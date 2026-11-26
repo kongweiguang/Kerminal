@@ -173,6 +173,11 @@ fn mount(
     (runtime, view, visual, calls)
 }
 
+#[path = "rdp_display_polish.rs"]
+mod display_polish;
+#[path = "rdp_ui_polish.rs"]
+mod ui_polish;
+
 /// 工厂只接受工作区标签，页面宿主不能复用远程会话。
 #[test]
 fn rdp_factory_supports_tabs_but_not_pages() {

@@ -4,14 +4,25 @@
 
 use std::ops::Range;
 
+use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::{
-    Bounds, Context, ElementInputHandler, EntityInputHandler, FocusHandle, IntoElement,
-    KeyDownEvent, Pixels, Point, Render, UTF16Selection, Window, canvas,
-    component::ActiveTheme as _, div, prelude::*,
+    Bounds, Context, ElementInputHandler, EntityInputHandler, EventEmitter, FocusHandle,
+    IntoElement, KeyDownEvent, Pixels, Point, Render, UTF16Selection, Window, canvas,
+    component::ActiveTheme as _, div, prelude::*, rems,
 };
 use zeroize::{Zeroize, Zeroizing};
 
 const MAX_PASSWORD_BYTES: usize = 4096;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/rdp_password.rs"]
+mod tests;
+
+/// 明确的提交事件使父视图复用按钮的重试流程，不在输入控件中持有会话。
+#[derive(Clone, Copy)]
+pub(super) struct RdpPasswordSubmit;
+
+impl EventEmitter<RdpPasswordSubmit> for RdpPasswordInput {}
 
 /// 避免通用输入组件保留撤销历史或未清零的字符串副本。
 pub(super) struct RdpPasswordInput {
@@ -54,6 +65,20 @@ impl RdpPasswordInput {
         }
     }
 
+    /// 粘贴按 UTF-8 字符逐个截断并过滤控制字符，避免额外明文字符串或超过预分配容量。
+    fn paste(&mut self, text: &str) {
+        self.marked = false;
+        for ch in text.chars().filter(|ch| !ch.is_control()) {
+            if self.bytes.len() + ch.len_utf8() > MAX_PASSWORD_BYTES {
+                break;
+            }
+            let mut buffer = [0; 4];
+            self.bytes
+                .extend_from_slice(ch.encode_utf8(&mut buffer).as_bytes());
+            buffer.zeroize();
+        }
+    }
+
     /// 删除末尾完整 UTF-8 字符时先覆盖其字节，避免截断后残留明文。
     fn backspace(&mut self) {
         let Some(index) = std::str::from_utf8(&self.bytes)
@@ -68,8 +93,8 @@ impl RdpPasswordInput {
 }
 
 impl Render for RdpPasswordInput {
-    /// 遮罩显示不暴露密码值；IME handler 只在本输入获得焦点时注册。
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    /// 掩码、占位符与焦点使用不同主题状态，IME 只在密码控件获得焦点时生效。
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let count = std::str::from_utf8(&self.bytes).map_or(0, |s| s.chars().count());
         let label = if count == 0 {
             crate::locale::text("一次性密码", "One-time password").to_string()
@@ -88,6 +113,7 @@ impl Render for RdpPasswordInput {
         .inset_0();
         div()
             .id("rdp-password-input")
+            .test_support()
             .role(gpui_kit::Role::PasswordInput)
             .aria_label(crate::locale::text("一次性密码", "One-time password"))
             .key_context("KerminalTextInput")
@@ -95,24 +121,52 @@ impl Render for RdpPasswordInput {
             .relative()
             .w_full()
             .min_w_0()
+            .h(rems(2.0))
+            .flex()
+            .items_center()
             .px_2()
-            .py_1()
             .rounded_sm()
             .border_1()
-            .border_color(cx.theme().border)
-            .text_color(cx.theme().foreground)
+            .border_color(if self.focus.is_focused(window) {
+                cx.theme().ring
+            } else {
+                cx.theme().border
+            })
+            .text_color(if count == 0 {
+                cx.theme().muted_foreground
+            } else {
+                cx.theme().foreground
+            })
             .child(label)
             .child(painter)
             .on_mouse_down(
                 gpui_kit::MouseButton::Left,
                 cx.listener(|input, _, window, cx| {
                     window.focus(&input.focus, cx);
+                    cx.stop_propagation();
                 }),
             )
             .on_key_down(cx.listener(|input, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key.eq_ignore_ascii_case("backspace") {
+                let key = event.keystroke.key.as_str();
+                if key.eq_ignore_ascii_case("backspace") {
                     input.backspace();
                     cx.notify();
+                    cx.stop_propagation();
+                } else if key.eq_ignore_ascii_case("escape") {
+                    input.clear();
+                    cx.notify();
+                    cx.stop_propagation();
+                } else if key.eq_ignore_ascii_case("enter") {
+                    cx.emit(RdpPasswordSubmit);
+                    cx.stop_propagation();
+                } else if key.eq_ignore_ascii_case("v")
+                    && (event.keystroke.modifiers.control || event.keystroke.modifiers.platform)
+                {
+                    if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                        let text = Zeroizing::new(text);
+                        input.paste(&text);
+                        cx.notify();
+                    }
                     cx.stop_propagation();
                 }
             }))

@@ -480,6 +480,46 @@ fn duplicate_sftp_as_ssh_preserves_endpoint_without_modifying_source(app: &mut T
     close_clean_editor(&panel, visual);
 }
 
+/// 内置 RDP 的实际表单说明应描述工作区与保存凭据，切换模式后说明同步变化。
+#[gpui_kit::test]
+fn connections_rdp_client_mode_helper_matches_selected_mode(app: &mut TestAppContext) {
+    use gpui_kit::ElementId;
+    let (_runtime, panel, visual) = fixture(app, Vec::new(), Vec::new());
+    update_panel(&panel, visual, |panel, window, cx| {
+        panel.create_host_with_protocol(RemoteProtocol::Rdp, window, cx);
+    });
+    let helper = |visual: &mut VisualTestContext| {
+        visual.update(|window, _| {
+            let id: ElementId = "rdp-client-mode-helper".into();
+            gpui_kit::base::test_support::find(window, &[], &id)
+                .expect("client mode helper")
+                .label()
+                .expect("accessible helper")
+                .to_owned()
+        })
+    };
+    assert_eq!(
+        helper(visual),
+        crate::locale::text(
+            "在工作区标签页内直接连接远程桌面，自动复用保存的密码，支持跨平台。",
+            "Open remote desktop inside a workspace tab with saved credentials across platforms.",
+        )
+        .as_ref()
+    );
+    update_panel(&panel, visual, |panel, _, cx| {
+        panel.editor.as_mut().unwrap().rdp_client_mode = RdpClientMode::External;
+        cx.notify();
+    });
+    assert_eq!(
+        helper(visual),
+        crate::locale::text(
+            "通过系统远程桌面客户端连接。",
+            "Connect with a system remote desktop client.",
+        )
+        .as_ref()
+    );
+}
+
 /// RDP 副本必须保留客户端和共享目录，即使复制后不再持有源主机或凭据引用。
 /// @author kongweiguang
 #[gpui_kit::test]

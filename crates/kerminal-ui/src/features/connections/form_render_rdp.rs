@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use super::*;
-use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::{base::TestSupportExt as _, component::tooltip::Tooltip};
 
 /// 模式由编辑器持有；切换时撤销旧探测和可能迟到的目录选择回执。
 /// @author kongweiguang
@@ -37,8 +37,8 @@ pub(super) fn render_rdp_client_mode(
         }));
     let helper = if embedded {
         crate::locale::text(
-            "内置会话待支持；当前使用外部客户端。",
-            "Built-in sessions pending; uses an external client.",
+            "在工作区标签页内直接连接远程桌面，自动复用保存的密码，支持跨平台。",
+            "Open remote desktop inside a workspace tab with saved credentials across platforms.",
         )
     } else {
         crate::locale::text(
@@ -61,6 +61,9 @@ pub(super) fn render_rdp_client_mode(
         .child(
             div()
                 .id("rdp-client-mode-helper")
+                .test_support()
+                .role(gpui_kit::Role::Label)
+                .aria_label(helper.clone())
                 .w_full()
                 .max_w(rems(form_field_row_max_width_rems()))
                 .text_xs()

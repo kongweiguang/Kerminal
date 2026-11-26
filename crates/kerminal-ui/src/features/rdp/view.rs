@@ -18,7 +18,7 @@ use gpui_kit::{
 use kerminal_application::{
     AppError, AppResult, ApplicationTaskExecutor, PublicErrorCode,
     connections::{
-        management::HostManagementService,
+        management::{HostManagementService, RdpDisplayOptions},
         rdp_session::{
             RdpCloseReason, RdpDirtyTile, RdpInputCommand, RdpSessionEvent, RdpSessionHandle,
             RdpSessionMetadata, RdpSessionOpenRequest, RdpSessionPhase, RdpSessionService,
@@ -34,6 +34,8 @@ mod lifecycle;
 #[path = "pending.rs"]
 mod pending;
 
+#[cfg(test)]
+use lifecycle::display_dimensions;
 use pending::PendingOpen;
 
 use super::content::{RdpSavedState, RdpScaleMode};
@@ -77,11 +79,13 @@ pub struct RdpSessionView {
     pub(super) saved: RdpSavedState,
     content_identity: Option<ContentInstanceIdentity>,
     sessions: Arc<RdpSessionService>,
+    hosts: Option<HostManagementService>,
     executor: ApplicationTaskExecutor,
     pub(super) focus: FocusHandle,
     owner_window: AnyWindowHandle,
     _blur: Subscription,
     _release: Subscription,
+    _password_submit: Subscription,
     pub(super) phase: RdpViewPhase,
     pub(super) detail: Option<String>,
     pub(super) host_name: String,
@@ -92,6 +96,9 @@ pub struct RdpSessionView {
     pending_tiles: HashMap<(u16, u16), RdpDirtyTile>,
     pub(super) tile_size: u16,
     pub(super) canvas_bounds: Option<Bounds<Pixels>>,
+    pub(super) native_scroll: (f32, f32),
+    display: Option<RdpDisplayOptions>,
+    pub(super) scale_factor: f32,
     resize_generation: u64,
     pub(super) ime_marked: bool,
     pub(super) skip_text: Option<(Zeroizing<String>, Instant)>,
@@ -133,6 +140,12 @@ impl RdpSessionView {
     ) -> Self {
         let focus = cx.focus_handle().tab_stop(true);
         let password = cx.new(super::password::RdpPasswordInput::new);
+        let password_submit = cx.subscribe(
+            &password,
+            |view, _, _: &super::password::RdpPasswordSubmit, cx| {
+                view.retry(cx);
+            },
+        );
         let blur = cx.on_blur(&focus, window, |view, window, cx| {
             if let Err(error) = view.release_capture() {
                 view.detail = Some(error.public_message().to_owned());
@@ -154,7 +167,7 @@ impl RdpSessionView {
                 });
             }
         });
-        if let Some(hosts) = hosts {
+        if let Some(hosts) = hosts.clone() {
             let id = saved.host_id.clone();
             let task_executor = executor.clone();
             cx.spawn(async move |this, cx| {
@@ -162,9 +175,15 @@ impl RdpSessionView {
                     .run(move |_| async move { hosts.load_host(&id).await })
                     .await;
                 let _ = this.update(cx, |view, cx| {
-                    if let Ok(Some(host)) = result {
+                    if (view.opening_generation == 0 || view.display.is_none())
+                        && let Ok(Some(host)) = result
+                    {
                         view.host_name = host.name;
                         view.endpoint = format!("{}:{}", host.endpoint.host, host.endpoint.port);
+                        // 打开流程自行读取当前显示配置，避免迟到的展示回执覆盖它。
+                        if view.opening_generation == 0 {
+                            view.display = Some(host.rdp_display);
+                        }
                         cx.emit(RdpContextChanged);
                         cx.notify();
                     }
@@ -178,11 +197,13 @@ impl RdpSessionView {
             saved,
             content_identity,
             sessions,
+            hosts,
             executor,
             focus,
             owner_window,
             _blur: blur,
             _release: release,
+            _password_submit: password_submit,
             phase: RdpViewPhase::Idle,
             detail: None,
             metadata: RdpSessionMetadata {
@@ -198,6 +219,9 @@ impl RdpSessionView {
             pending_tiles: HashMap::new(),
             tile_size: 0,
             canvas_bounds: None,
+            native_scroll: (0.0, 0.0),
+            display: None,
+            scale_factor: window.scale_factor(),
             resize_generation: 0,
             ime_marked: false,
             skip_text: None,
@@ -316,7 +340,7 @@ impl RdpSessionView {
                 self.detail = detail.or(release_error);
                 if phase == RdpSessionPhase::Connected {
                     if let Some(bounds) = self.canvas_bounds.take() {
-                        self.canvas_resized(bounds, cx);
+                        self.canvas_resized(bounds, self.scale_factor, cx);
                     }
                     if self.visible && self.window_active {
                         self.sync_clipboard(cx);
@@ -331,6 +355,9 @@ impl RdpSessionView {
                 self.retire_all();
                 self.pending_tiles.clear();
                 self.generation = 0;
+                if self.metadata.resolution != (width, height) {
+                    self.native_scroll = (0.0, 0.0);
+                }
                 self.metadata.resolution = (width, height);
                 self.tile_size = tile_size;
             }
@@ -346,12 +373,20 @@ impl RdpSessionView {
                 }
             }
             RdpSessionEvent::TilesUpdated { .. } => {}
-            RdpSessionEvent::MetadataUpdated(metadata) => self.metadata = metadata,
+            RdpSessionEvent::MetadataUpdated(metadata) => {
+                if self.metadata.resolution != metadata.resolution {
+                    self.native_scroll = (0.0, 0.0);
+                }
+                self.metadata = metadata;
+            }
             RdpSessionEvent::ClipboardTextReceived(text) => {
                 self.last_clipboard = Some(text.clone());
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
             }
             RdpSessionEvent::Closed { reason, message } => {
+                // 终态事件证明 actor 已结束；不再向失效队列发送释放或重复关闭。
+                self.session = None;
+                self.pending_open = None;
                 let release_error = self.release_capture().err();
                 self.retire_all();
                 self.pending_tiles.clear();
@@ -488,46 +523,6 @@ impl RdpSessionView {
         }
     }
 
-    /// 画布几何只在布局真正变化时提交；Fit 模式延迟 resize 以避免拖动时不断重建远端桌面。
-    pub(super) fn canvas_resized(&mut self, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
-        if self.canvas_bounds == Some(bounds) {
-            return;
-        }
-        self.canvas_bounds = Some(bounds);
-        self.resize_generation = self.resize_generation.wrapping_add(1);
-        let generation = self.resize_generation;
-        if self.saved.scale_mode != RdpScaleMode::Fit {
-            return;
-        }
-        cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(350))
-                .await;
-            let _ = this.update(cx, |view, cx| {
-                if view.resize_generation != generation
-                    || view.saved.scale_mode != RdpScaleMode::Fit
-                {
-                    return;
-                }
-                let width = f32::from(bounds.size.width).clamp(0., f32::from(u16::MAX)) as u16;
-                let height = f32::from(bounds.size.height).clamp(0., f32::from(u16::MAX)) as u16;
-                let (width, height, scale_percent) =
-                    kerminal_application::connections::rdp_session::normalize_rdp_dimensions(
-                        width, height, 100,
-                    );
-                view.send_input(
-                    RdpInputCommand::RequestResize {
-                        width,
-                        height,
-                        scale_percent,
-                    },
-                    cx,
-                );
-            });
-        })
-        .detach();
-    }
-
     /// 输入队列满或关闭时展示真实错误并退出捕获，不能静默丢弃释放事件。
     pub(super) fn send_input(&mut self, command: RdpInputCommand, cx: &mut Context<Self>) {
         if !self.is_connected() {
@@ -549,7 +544,7 @@ impl Render for RdpSessionView {
         for image in self.retired_images.drain(..) {
             let _ = window.drop_image(image);
         }
-        let toolbar: AnyElement = super::toolbar::render(self, cx);
+        let toolbar: AnyElement = super::toolbar::render(self, window, cx);
         div()
             .size_full()
             .flex()

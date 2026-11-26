@@ -8,7 +8,7 @@ use gpui_kit::{
     AnyElement, Bounds, Context, Corners, ElementInputHandler, EntityInputHandler, IntoElement,
     KeyDownEvent, KeyUpEvent, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, NavigationDirection, Pixels, Point, ScrollDelta, ScrollWheelEvent,
-    UTF16Selection, Window, canvas, div, point, prelude::*, px, size,
+    UTF16Selection, Window, canvas, component::ActiveTheme as _, div, point, prelude::*, px, size,
 };
 use kerminal_application::connections::rdp_session::{
     RdpInputCommand, RdpMouseButton, RdpScancodeKind,
@@ -75,7 +75,7 @@ pub(super) fn command(input: RdpEncodedInput) -> RdpInputCommand {
     }
 }
 
-/// 命中转换复用与绘制同一组尺寸，黑边和原生裁剪之外不发鼠标输入。
+/// 命中和绘制使用同一画布几何及原生滚动偏移，确保平移后点击仍准确。
 fn map_pointer(view: &RdpSessionView, position: Point<Pixels>) -> Option<(u16, u16)> {
     let bounds = view.canvas_bounds?;
     let geometry = RdpViewportGeometry::new(
@@ -85,6 +85,11 @@ fn map_pointer(view: &RdpSessionView, position: Point<Pixels>) -> Option<(u16, u
         view.metadata.resolution.1,
         view.saved.scale_mode == RdpScaleMode::Fit,
     );
+    let geometry = if view.saved.scale_mode == RdpScaleMode::Native {
+        geometry.with_native_scroll(view.native_scroll)
+    } else {
+        geometry
+    };
     geometry.map_pointer(
         f32::from(position.x - bounds.origin.x),
         f32::from(position.y - bounds.origin.y),
@@ -136,32 +141,43 @@ pub(super) fn render(view: &mut RdpSessionView, cx: &mut Context<RdpSessionView>
     let resolution = view.metadata.resolution;
     let tile_size = view.tile_size;
     let fit = view.saved.scale_mode == RdpScaleMode::Fit;
-    let capture = view.capturing;
+    let scroll = view.native_scroll;
+    let connected = view.is_connected();
     let focus = view.focus.clone();
     let entity = cx.entity().clone();
     let measure_entity = entity.downgrade();
     let draw_entity = entity.clone();
     let drawing = canvas(
-        move |bounds, _, app| {
+        move |bounds, window, app| {
+            let scale_factor = window.scale_factor();
             if let Some(entity) = measure_entity.upgrade()
-                && entity.read(app).canvas_bounds != Some(bounds)
+                && (entity.read(app).canvas_bounds != Some(bounds)
+                    || entity.read(app).scale_factor != scale_factor)
             {
                 app.defer(move |app| {
-                    entity.update(app, |view, cx| view.canvas_resized(bounds, cx))
+                    entity.update(app, |view, cx| {
+                        view.canvas_resized(bounds, scale_factor, cx)
+                    })
                 });
             }
         },
         move |bounds, (), window, app| {
-            if capture {
+            if connected {
                 window.handle_input(&focus, ElementInputHandler::new(bounds, draw_entity), app);
             }
-            let (x, y, width, height) = RdpViewportGeometry::compute_image_bounds(
+            let geometry = RdpViewportGeometry::new(
                 f32::from(bounds.size.width),
                 f32::from(bounds.size.height),
                 resolution.0,
                 resolution.1,
                 fit,
             );
+            let geometry = if fit {
+                geometry
+            } else {
+                geometry.with_native_scroll(scroll)
+            };
+            let (x, y, width, height) = geometry.image_bounds();
             if resolution.0 == 0 || resolution.1 == 0 || tile_size == 0 {
                 return;
             }
@@ -191,6 +207,7 @@ pub(super) fn render(view: &mut RdpSessionView, cx: &mut Context<RdpSessionView>
         .relative()
         .flex_1()
         .min_h_0()
+        .bg(cx.theme().muted)
         .overflow_hidden()
         .track_focus(&view.focus)
         .when(view.capturing, |area| {
@@ -208,6 +225,35 @@ pub(super) fn render(view: &mut RdpSessionView, cx: &mut Context<RdpSessionView>
         }))
         .on_scroll_wheel(cx.listener(|view, event: &ScrollWheelEvent, _, cx| {
             if !view.is_connected() {
+                return;
+            }
+            if view.saved.scale_mode == RdpScaleMode::Native
+                && event.modifiers.alt
+                && let Some(bounds) = view.canvas_bounds
+                && (f32::from(view.metadata.resolution.0) > f32::from(bounds.size.width)
+                    || f32::from(view.metadata.resolution.1) > f32::from(bounds.size.height))
+            {
+                let (mut dx, mut dy) = match event.delta {
+                    ScrollDelta::Lines(delta) => (delta.x * 40.0, delta.y * 40.0),
+                    ScrollDelta::Pixels(delta) => (f32::from(delta.x), f32::from(delta.y)),
+                };
+                if event.modifiers.shift && dx == 0.0 {
+                    dx = dy;
+                    dy = 0.0;
+                }
+                let old = view.native_scroll;
+                let next = RdpViewportGeometry::clamp_native_scroll(
+                    f32::from(bounds.size.width),
+                    f32::from(bounds.size.height),
+                    view.metadata.resolution.0,
+                    view.metadata.resolution.1,
+                    (old.0 - dx, old.1 - dy),
+                );
+                if next != old {
+                    view.native_scroll = next;
+                    cx.notify();
+                }
+                cx.stop_propagation();
                 return;
             }
             if let Some((x, y)) = map_pointer(view, event.position) {
@@ -234,14 +280,15 @@ pub(super) fn render(view: &mut RdpSessionView, cx: &mut Context<RdpSessionView>
                 cx.stop_propagation();
             }
         }))
-        .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
-            if !view.capturing {
+        .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
+            if !view.is_connected() || !view.focus.is_focused(window) {
                 return;
             }
-            if RdpKeyboardEncoder::is_release_capture_shortcut(&event.keystroke) {
+            if view.capturing && RdpKeyboardEncoder::is_release_capture_shortcut(&event.keystroke) {
                 if let Err(error) = view.release_capture() {
                     view.detail = Some(error.public_message().to_owned());
                 }
+                view.state_changed(window, cx);
                 cx.notify();
                 cx.stop_propagation();
                 return;
@@ -278,64 +325,71 @@ pub(super) fn render(view: &mut RdpSessionView, cx: &mut Context<RdpSessionView>
                     ));
                 }
                 view.send_input(command(encoded), cx);
+                cx.stop_propagation();
             }
-            cx.stop_propagation();
+            // 平台优先字符输入或无扫描码的按键继续传播，才能产生 IME/Unicode 提交。
         }))
-        .on_key_up(cx.listener(|view, event: &KeyUpEvent, _, cx| {
-            if view.capturing {
-                if let Some((scancode, kind)) = view.pressed_keys.remove(&event.keystroke.key) {
-                    view.send_input(
-                        RdpInputCommand::KeyScancode {
-                            scancode,
-                            kind,
-                            pressed: false,
-                        },
-                        cx,
-                    );
-                }
+        .on_key_up(cx.listener(|view, event: &KeyUpEvent, window, cx| {
+            if view.is_connected()
+                && view.focus.is_focused(window)
+                && let Some((scancode, kind)) = view.pressed_keys.remove(&event.keystroke.key)
+            {
+                view.send_input(
+                    RdpInputCommand::KeyScancode {
+                        scancode,
+                        kind,
+                        pressed: false,
+                    },
+                    cx,
+                );
                 cx.stop_propagation();
             }
         }))
-        .on_modifiers_changed(cx.listener(|view, event: &ModifiersChangedEvent, _, cx| {
-            if !view.capturing {
-                return;
-            }
-            let modifiers = event.modifiers;
-            if modifiers.control
-                && modifiers.alt
-                && modifiers.shift
-                && !modifiers.platform
-                && !modifiers.function
-            {
-                if let Err(error) = view.release_capture() {
-                    view.detail = Some(error.public_message().to_owned());
+        .on_modifiers_changed(
+            cx.listener(|view, event: &ModifiersChangedEvent, window, cx| {
+                if !view.is_connected() || !view.focus.is_focused(window) {
+                    return;
                 }
-                cx.notify();
-                return;
-            }
-            for encoded in view.keyboard.encode_modifiers_changed(modifiers) {
-                view.send_input(command(encoded), cx);
-            }
-            if event.capslock.on != view.caps_lock {
-                view.caps_lock = event.capslock.on;
-                for pressed in [true, false] {
-                    view.send_input(
-                        RdpInputCommand::KeyScancode {
-                            scancode: 0x3a,
-                            kind: RdpScancodeKind::Normal,
-                            pressed,
-                        },
-                        cx,
-                    );
+                let modifiers = event.modifiers;
+                if view.capturing
+                    && modifiers.control
+                    && modifiers.alt
+                    && modifiers.shift
+                    && !modifiers.platform
+                    && !modifiers.function
+                {
+                    if let Err(error) = view.release_capture() {
+                        view.detail = Some(error.public_message().to_owned());
+                    }
+                    view.state_changed(window, cx);
+                    cx.notify();
+                    return;
                 }
-            }
-        }));
+                for encoded in view.keyboard.encode_modifiers_changed(modifiers) {
+                    view.send_input(command(encoded), cx);
+                }
+                if event.capslock.on != view.caps_lock {
+                    view.caps_lock = event.capslock.on;
+                    for pressed in [true, false] {
+                        view.send_input(
+                            RdpInputCommand::KeyScancode {
+                                scancode: 0x3a,
+                                kind: RdpScancodeKind::Normal,
+                                pressed,
+                            },
+                            cx,
+                        );
+                    }
+                }
+            }),
+        );
     for mouse_button in MouseButton::all() {
         area = area
             .on_mouse_down(
                 mouse_button,
                 cx.listener(|view, event: &MouseDownEvent, window, cx| {
                     window.focus(&view.focus, cx);
+                    view.sync_clipboard(cx);
                     if !view.is_connected() {
                         return;
                     }
@@ -415,7 +469,7 @@ impl EntityInputHandler for RdpSessionView {
                 && at.elapsed() <= std::time::Duration::from_millis(150)
                 && previous.as_str() == text
         });
-        if self.capturing && !duplicate {
+        if self.is_connected() && !duplicate {
             for encoded in RdpKeyboardEncoder::encode_ime_text(text) {
                 self.send_input(command(encoded), cx);
             }

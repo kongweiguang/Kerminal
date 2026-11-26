@@ -106,7 +106,7 @@ impl RdpViewportGeometry {
         }
     }
 
-    /// 居中绘制等比缩放图像；原生尺寸大于容器时居中裁剪，不为无效尺寸生成命中区域。
+    /// Fit 居中等比缩放；原生尺寸溢出时从左上角开始，方便逐像素平移到任意边缘。
     pub(crate) fn compute_image_bounds(
         container_width: f32,
         container_height: f32,
@@ -136,12 +136,61 @@ impl RdpViewportGeometry {
         };
         let width = remote_width * scale;
         let height = remote_height * scale;
+        let origin_x = (container_width - width) / 2.0;
+        let origin_y = (container_height - height) / 2.0;
         (
-            ((container_width - width) / 2.0) as f32,
-            ((container_height - height) / 2.0) as f32,
+            (if fit { origin_x } else { origin_x.max(0.0) }) as f32,
+            (if fit { origin_y } else { origin_y.max(0.0) }) as f32,
             width as f32,
             height as f32,
         )
+    }
+
+    /// 溢出距离以逻辑像素表示；无效几何和非有限滚动值均归零，避免绘制与命中漂移。
+    pub(crate) fn clamp_native_scroll(
+        container_width: f32,
+        container_height: f32,
+        remote_width: u16,
+        remote_height: u16,
+        scroll: (f32, f32),
+    ) -> (f32, f32) {
+        if !container_width.is_finite()
+            || !container_height.is_finite()
+            || container_width <= 0.0
+            || container_height <= 0.0
+        {
+            return (0.0, 0.0);
+        }
+        let clamp = |value: f32, maximum: f32| {
+            if value.is_finite() {
+                value.clamp(0.0, maximum.max(0.0))
+            } else {
+                0.0
+            }
+        };
+        (
+            clamp(scroll.0, f32::from(remote_width) - container_width),
+            clamp(scroll.1, f32::from(remote_height) - container_height),
+        )
+    }
+
+    /// 相同的滚动几何供画面绘制和鼠标命中复用，避免任务栏与点击坐标错位。
+    pub(crate) fn with_native_scroll(mut self, scroll: (f32, f32)) -> Self {
+        let scroll = Self::clamp_native_scroll(
+            self.container_width,
+            self.container_height,
+            self.remote_width,
+            self.remote_height,
+            scroll,
+        );
+        self.image_bounds.0 -= scroll.0;
+        self.image_bounds.1 -= scroll.1;
+        self
+    }
+
+    /// 只暴露同一快照中的绘制边界，调用方不再独立推导位置。
+    pub(crate) fn image_bounds(&self) -> (f32, f32, f32, f32) {
+        self.image_bounds
     }
 
     /// 仅转换画布内真实绘制的半开区域；黑边和原生尺寸下被裁剪的区域不产生远端输入。

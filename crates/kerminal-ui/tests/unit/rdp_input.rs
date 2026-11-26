@@ -436,9 +436,9 @@ fn rdp_input_fit_mapping_excludes_letterbox_and_pillarbox() {
     assert_eq!(pillarbox.map_pointer(900.0, 300.0), None);
 }
 
-/// 原生尺寸以中心裁剪且保持 1:1；画布外的图像部分不可命中。
+/// 原生尺寸小于视口时居中，溢出时从左上角开始并可准确命中滚动后的四角。
 #[test]
-fn rdp_input_native_mapping_handles_centering_and_cropping() {
+fn rdp_input_native_mapping_handles_centering_and_scrolling() {
     let smaller = RdpViewportGeometry::new(1000.0, 800.0, 600, 400, false);
     assert_eq!(
         RdpViewportGeometry::compute_image_bounds(1000.0, 800.0, 600, 400, false),
@@ -447,14 +447,18 @@ fn rdp_input_native_mapping_handles_centering_and_cropping() {
     assert_eq!(smaller.map_pointer(200.0, 200.0), Some((0, 0)));
     assert_eq!(smaller.map_pointer(799.0, 599.0), Some((599, 399)));
     assert_eq!(smaller.map_pointer(800.0, 300.0), None);
-    let cropped = RdpViewportGeometry::new(400.0, 200.0, 800, 600, false);
-    assert_eq!(
-        RdpViewportGeometry::compute_image_bounds(400.0, 200.0, 800, 600, false),
-        (-200.0, -200.0, 800.0, 600.0)
-    );
-    assert_eq!(cropped.map_pointer(0.0, 0.0), Some((200, 200)));
-    assert_eq!(cropped.map_pointer(399.0, 199.0), Some((599, 399)));
-    assert_eq!(cropped.map_pointer(400.0, 100.0), None);
+    let top_left = RdpViewportGeometry::new(400.0, 200.0, 800, 600, false);
+    assert_eq!(top_left.image_bounds(), (0.0, 0.0, 800.0, 600.0));
+    assert_eq!(top_left.map_pointer(0.0, 0.0), Some((0, 0)));
+    let bottom_right = top_left.with_native_scroll((900.0, 900.0));
+    assert_eq!(bottom_right.image_bounds(), (-400.0, -400.0, 800.0, 600.0));
+    assert_eq!(bottom_right.map_pointer(0.0, 0.0), Some((400, 400)));
+    assert_eq!(bottom_right.map_pointer(399.0, 199.0), Some((799, 599)));
+    assert_eq!(bottom_right.map_pointer(400.0, 100.0), None);
+    let mixed =
+        RdpViewportGeometry::new(1000.0, 200.0, 800, 600, false).with_native_scroll((400.0, 100.0));
+    assert_eq!(mixed.image_bounds(), (100.0, -100.0, 800.0, 600.0));
+    assert_eq!(mixed.map_pointer(100.0, 0.0), Some((0, 100)));
 }
 
 /// 无效或尚未布局的尺寸和非有限指针不产生坐标，避免除零与饱和转换产生误点击。

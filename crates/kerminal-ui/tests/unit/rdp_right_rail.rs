@@ -216,7 +216,9 @@ fn rdp_switch_isolates_right_rail_and_keeps_agent_binding(app: &mut TestAppConte
     ));
     let injected_agents = agents.clone();
     let (runtime, root, visual) =
-        crate::root::external_auth::tests::host_file_workspace_fixture(app, move |services| {
+        crate::root::external_auth::tests::host_file_workspace_fixture(app, move |mut services| {
+            // 此场景的 RDP 主机由 FixtureRdpHosts 独立提供，不使用空的主机目录替身。
+            services.hosts = None;
             let (commands, _) =
                 root_commands_service::empty_commands_service_with_calls(services.sessions.clone());
             services
