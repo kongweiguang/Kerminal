@@ -19,7 +19,7 @@ pub fn drive_redirection_audio() -> Rdpsnd {
     Rdpsnd::new(Box::new(NoopRdpsndBackend))
 }
 
-/// 与初始尺寸共用边界，再交给上游构造符合协议的单主显示器布局。
+/// 与初始尺寸共用边界；上游会把 100..=500 的桌面比例映射到 100、140 或 180 的设备档位。
 pub fn display_control_layout(
     width: u16,
     height: u16,

@@ -32,6 +32,8 @@ use uuid::Uuid;
 pub mod channels;
 pub mod cliprdr;
 pub mod cliprdr_limit;
+mod config;
+mod diagnostics;
 mod events;
 pub mod framebuffer;
 mod handshake;

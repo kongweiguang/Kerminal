@@ -31,6 +31,7 @@ use tokio_util::sync::CancellationToken;
 use super::{
     channels::encode_display_control_resize,
     cliprdr_limit::ClipboardPduLimit,
+    diagnostics::{failure_reason, logon_error_is_auth_failure, remote_disconnect_message},
     events::EventHub,
     framebuffer::{TILE_SIZE, TileFramebuffer},
     handshake,
@@ -44,6 +45,9 @@ mod limits;
 mod reactivation;
 
 type RdpFramed = TokioFramed<ironrdp_tls::TlsStream<TcpStream>>;
+/// 成功终态携带可展示状态，失败终态携带类型化错误，避免取消和远端断开误报为失败。
+type CloseOutcome =
+    Result<(RdpCloseReason, Option<&'static str>), (RdpCloseReason, Option<AppError>)>;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -82,7 +86,7 @@ pub(super) async fn run(
         _ = open_cancel.cancelled() => Err((RdpCloseReason::Cancelled, None)),
         result = timeout(CONNECT_TIMEOUT, handshake::connect(target, &events, channels)) => match result {
             Err(_) => Err((RdpCloseReason::Timeout, Some(AppError::timeout("RDP 连接")))),
-            Ok(Err(error)) => Err((handshake_failure_reason(&error), Some(error))),
+            Ok(Err(error)) => Err((failure_reason(&error), Some(error))),
             Ok(Ok(connected)) => run_active(connected, &open_cancel, &close, input, &events).await,
         },
     };
@@ -103,27 +107,30 @@ pub(super) async fn run(
 }
 
 /// 只在协议和目录线程退出后发布终态；事件失败也不能伪装成已确认关闭。
-fn publish_terminal(
-    events: &EventHub,
-    outcome: Result<RdpCloseReason, (RdpCloseReason, Option<AppError>)>,
-) -> AppResult<()> {
-    let (reason, error) = match outcome {
-        Ok(reason) => (reason, None),
-        Err(value) => value,
+fn publish_terminal(events: &EventHub, outcome: CloseOutcome) -> AppResult<()> {
+    let (reason, error, status) = match outcome {
+        Ok((reason, status)) => (reason, None, status),
+        Err((reason, error)) => (reason, error, None),
     };
     let failed = error.is_some();
+    let message = error
+        .as_ref()
+        .map(|error| error.public_message().to_owned())
+        .or_else(|| status.map(str::to_owned))
+        .or_else(|| match reason {
+            RdpCloseReason::UserRequested => Some("RDP 会话已断开".to_owned()),
+            RdpCloseReason::Cancelled => Some("RDP 会话已取消".to_owned()),
+            _ => None,
+        });
     events.publish(RdpSessionEvent::PhaseChanged {
         phase: if failed {
             RdpSessionPhase::Failed
         } else {
             RdpSessionPhase::Disconnected
         },
-        detail: error.as_ref().map(ToString::to_string),
+        detail: message.clone(),
     })?;
-    events.publish(RdpSessionEvent::Closed {
-        reason,
-        message: error.map(|error| error.to_string()),
-    })
+    events.publish(RdpSessionEvent::Closed { reason, message })
 }
 
 struct ActiveConnection {
@@ -150,7 +157,7 @@ async fn run_active(
     close: &CancellationToken,
     mut input: mpsc::Receiver<RdpInputCommand>,
     events: &EventHub,
-) -> Result<RdpCloseReason, (RdpCloseReason, Option<AppError>)> {
+) -> CloseOutcome {
     let handshake::Connected {
         framed,
         result,
@@ -203,25 +210,25 @@ async fn run_active(
             biased;
             _ = close.cancelled() => {
                 connection.graceful_shutdown().await.map_err(network_failure)?;
-                return Ok(RdpCloseReason::UserRequested);
+                return Ok((RdpCloseReason::UserRequested, None));
             }
             _ = open_cancel.cancelled() => {
                 connection.graceful_shutdown().await.map_err(network_failure)?;
-                return Ok(RdpCloseReason::Cancelled);
+                return Ok((RdpCloseReason::Cancelled, None));
             }
             frame = connection.framed.read_pdu() => {
-                let (action, frame) = frame.map_err(|error| network_failure(AppError::infrastructure_with_source("读取 RDP 数据失败", error)))?;
+                let (action, frame) = frame.map_err(|error| network_failure(AppError::infrastructure_with_source("RDP 连接已中断，请检查网络后重试", error)))?;
                 let received = connection.framed.last_read_at();
                 connection.inspect_svc_frame(action, &frame).map_err(protocol_failure)?;
                 let output = connection.stage.process(&mut connection.image, action, &frame, received)
                     .map_err(|error| protocol_failure(AppError::infrastructure_with_source("解码 RDP 数据失败", error)))?;
                 let outcome = connection.process_outputs(output, events).await.map_err(protocol_failure)?;
-                if outcome.terminated { return Ok(RdpCloseReason::RemoteDisconnected); }
+                if let Some(message) = outcome.terminated { return Ok((RdpCloseReason::RemoteDisconnected, Some(message))); }
                 if outcome.reactivate
                     && let Err(error) = connection.reactivate(open_cancel, close, events).await
                 {
-                    if close.is_cancelled() { return Ok(RdpCloseReason::UserRequested); }
-                    if open_cancel.is_cancelled() { return Ok(RdpCloseReason::Cancelled); }
+                    if close.is_cancelled() { return Ok((RdpCloseReason::UserRequested, None)); }
+                    if open_cancel.is_cancelled() { return Ok((RdpCloseReason::Cancelled, None)); }
                     return Err(protocol_failure(error));
                 }
                 let phase = connection.phase();
@@ -232,7 +239,7 @@ async fn run_active(
                 }
             }
             command = input.recv() => {
-                let Some(command) = command else { connection.graceful_shutdown().await.map_err(network_failure)?; return Ok(RdpCloseReason::UserRequested); };
+                let Some(command) = command else { connection.graceful_shutdown().await.map_err(network_failure)?; return Ok((RdpCloseReason::UserRequested, None)); };
                 match command {
                     RdpInputCommand::RequestResize { width, height, scale_percent } => {
                         pending_resize = Some((width, height, scale_percent, tokio::time::Instant::now() + Duration::from_millis(350)));
@@ -294,7 +301,7 @@ async fn run_active(
 
 #[derive(Default)]
 struct OutputState {
-    terminated: bool,
+    terminated: Option<&'static str>,
     reactivate: bool,
 }
 
@@ -379,7 +386,12 @@ impl ActiveConnection {
                         bgra_bytes: None,
                     }))?
                 }
-                ActiveStageOutput::Terminate(_) => outcome.terminated = true,
+                ActiveStageOutput::LogonErrors(info) if logon_error_is_auth_failure(&info) => {
+                    return Err(AppError::authentication_failed());
+                }
+                ActiveStageOutput::Terminate(reason) => {
+                    outcome.terminated = Some(remote_disconnect_message(&reason));
+                }
                 ActiveStageOutput::DeactivateAll => outcome.reactivate = true,
                 _ => {}
             }
@@ -443,23 +455,6 @@ fn supports_fast_input(flags: InputFlags) -> bool {
     flags.intersects(InputFlags::FASTPATH_INPUT | InputFlags::FASTPATH_INPUT_2)
 }
 
-/// 根据握手阶段和稳定错误码区分认证、网络及协议失败。
-fn handshake_failure_reason(error: &AppError) -> RdpCloseReason {
-    if error.public_code() == kerminal_application::PublicErrorCode::AuthenticationFailed {
-        RdpCloseReason::AuthFailed
-    } else if matches!(
-        error,
-        AppError::Infrastructure {
-            context: "RDP TCP 连接失败",
-            ..
-        }
-    ) {
-        RdpCloseReason::NetworkError
-    } else {
-        RdpCloseReason::ProtocolError
-    }
-}
-
 /// 传输错误和协议错误分别归类，便于调用方展示重试状态。
 fn network_failure(error: AppError) -> (RdpCloseReason, Option<AppError>) {
     let reason = if error.public_code() == kerminal_application::PublicErrorCode::Timeout {
@@ -470,12 +465,7 @@ fn network_failure(error: AppError) -> (RdpCloseReason, Option<AppError>) {
     (reason, Some(error))
 }
 
-/// 协议处理失败不能伪装成远端主动断开，绝对超时保留独立分类。
+/// 协议处理中的认证、传输和超时分别保留原有语义，不能统一误报为协议错误。
 fn protocol_failure(error: AppError) -> (RdpCloseReason, Option<AppError>) {
-    let reason = if error.public_code() == kerminal_application::PublicErrorCode::Timeout {
-        RdpCloseReason::Timeout
-    } else {
-        RdpCloseReason::ProtocolError
-    };
-    (reason, Some(error))
+    (failure_reason(&error), Some(error))
 }

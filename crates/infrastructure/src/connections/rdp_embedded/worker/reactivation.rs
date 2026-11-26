@@ -14,7 +14,9 @@ use kerminal_application::{
 use tokio_util::sync::CancellationToken;
 
 use super::{ActiveConnection, CONNECT_TIMEOUT, supports_fast_input};
-use crate::connections::rdp_embedded::{events::EventHub, framebuffer::TileFramebuffer};
+use crate::connections::rdp_embedded::{
+    diagnostics::map_connector_error, events::EventHub, framebuffer::TileFramebuffer,
+};
 
 impl ActiveConnection {
     /// 按上游 activation 序列协商新尺寸，期间保留事件快照中的旧帧。
@@ -37,7 +39,7 @@ impl ActiveConnection {
                 _ = close.cancelled() => return Err(AppError::cancelled("RDP 会话关闭")),
                 _ = open_cancel.cancelled() => return Err(AppError::cancelled("RDP 会话已取消")),
                 _ = tokio::time::sleep_until(deadline) => return Err(AppError::timeout("RDP 重新激活")),
-                result = single_sequence_step(&mut self.framed, &mut sequence, &mut buffer) => result.map_err(|error| AppError::infrastructure_with_source("RDP 重新激活失败", error))?,
+                result = single_sequence_step(&mut self.framed, &mut sequence, &mut buffer) => result.map_err(|error| map_connector_error(error, "RDP 重新激活失败"))?,
             }
         }
         let ConnectionActivationState::Finalized {
