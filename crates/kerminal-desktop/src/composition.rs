@@ -26,6 +26,7 @@ use kerminal_application::{
         host_types::{BuiltinHostProvider, HostConfigurationCatalog, PluginHostService},
         management::{CredentialCleanupStatus, HostManagementRepository, HostManagementService},
         probe::{ConnectionProbeBackend, ConnectionProbeService},
+        rdp_session::RdpSessionService,
     },
     executor::ApplicationTaskExecutor,
     extensions::ExtensionsService,
@@ -72,6 +73,7 @@ use kerminal_infrastructure::{
         RusshRemoteConnectionService, SshSessionTransportFactory, SystemRdpPlatformLauncher,
         management::{AtomicHostCredentialCleanup, HostConfigurationRepository},
         probe::SystemConnectionProbe,
+        rdp_embedded::IronRdpSessionFactory,
         serial::{SerialRuntimeConfig, SerialSessionTransportFactory, TokioSerialPortRepository},
         telnet::{TelnetRuntimeConfig, TelnetSessionTransportFactory},
     },
@@ -177,6 +179,8 @@ pub struct DesktopComposition {
     transfers: TransferService,
     session_logs: SessionLogStore,
     rdp_platform: Arc<SystemRdpPlatformLauncher>,
+    /// 与 RDP 应用服务共享 owner；超时后保留原会话以供再次等待。
+    rdp_embedded_factory: Arc<IronRdpSessionFactory>,
     agent_manager: Arc<AgentSessionService>,
     commands: Arc<CommandsService>,
     // 保留同一 vault owner，避免组合根销毁其 credential/key 管理实例。
@@ -290,6 +294,7 @@ impl DesktopComposition {
     }
 
     /// 存储协调器与工厂一起注入，保证输入校验、配置恢复与后续仓储使用同一根锁。
+    /// 内置 RDP 服务与系统启动器共用保存的主机和凭据，服务另持同一冻结插件门禁。
     ///
     /// @author kongweiguang
     pub async fn build_with_plugin_factories_and_storage(
@@ -436,6 +441,16 @@ impl DesktopComposition {
             rdp_cache_root.join("Kerminal").join("runtime").join("rdp"),
         )?);
         let rdp_platform_port: Arc<dyn RdpPlatformLauncher> = rdp_platform.clone();
+        // 内置与外部模式共用保存的主机、Vault 和冻结插件门禁，避免入口间状态分叉。
+        let rdp_embedded_factory = Arc::new(IronRdpSessionFactory::new());
+        let rdp_sessions = Arc::new(
+            RdpSessionService::new(
+                saved_hosts.clone(),
+                vault_credential_resolver.clone(),
+                rdp_embedded_factory.clone(),
+            )
+            .with_plugins(plugins.clone()),
+        );
         let rdp_launch = Arc::new(
             RdpLaunchService::new(
                 saved_hosts.clone(),
@@ -740,6 +755,7 @@ impl DesktopComposition {
         .with_mcp_runtime(mcp_runtime.clone())
         .with_external_launch(external_launch.clone())
         .with_update_service(Some(update_service.clone()))
+        .with_rdp_sessions(rdp_sessions)
         .with_rdp_launch_status(rdp_platform.status_service())
         .with_operations(operations.clone())
         .with_agents(agent_service.clone())
@@ -780,6 +796,7 @@ impl DesktopComposition {
             transfers,
             session_logs,
             rdp_platform,
+            rdp_embedded_factory,
             agent_manager,
             commands,
             _vault: vault,
@@ -916,6 +933,7 @@ impl DesktopComposition {
 
     /// 先停 MCP 并清除 Agent endpoint，再用同一 deadline 等待后台用例和终端回收。
     /// 桌面退出只由 SessionManager 批量关闭终端，避免 Agent 与全局终端收尾争抢同一会话。
+    /// 内置和外部 RDP 与依赖它们的任务并发收尾；超时仍保留 owner 供同一退出流程重试。
     ///
     /// @author kongweiguang
     pub async fn shutdown_until(&mut self, deadline: Instant) -> AppResult<()> {
@@ -964,7 +982,7 @@ impl DesktopComposition {
             suggestion_result,
             git_sync_result,
             ssh_result,
-            (task_executor_result, session_result, rdp_result),
+            (task_executor_result, session_result, rdp_result, embedded_rdp_result),
         ) = tokio::join!(
             self.agent_manager
                 .wait_for_shutdown_operations_until(deadline),
@@ -983,6 +1001,12 @@ impl DesktopComposition {
                 self.task_executor.shutdown_until(deadline),
                 self.sessions.close_all_until(deadline),
                 shutdown_rdp(&self.rdp_platform, deadline),
+                async {
+                    self.rdp_embedded_factory
+                        .shutdown_until(deadline)
+                        .await
+                        .map(|_| ())
+                },
             ),
         );
         for (resource, result) in [
@@ -997,6 +1021,7 @@ impl DesktopComposition {
             ("task_executor", task_executor_result),
             ("terminal_sessions", session_result),
             ("rdp", rdp_result),
+            ("embedded_rdp", embedded_rdp_result),
             (
                 "session_logs",
                 self.session_logs.shutdown_until(deadline.into_std()).await,
@@ -1419,20 +1444,27 @@ async fn shutdown_rdp(rdp: &SystemRdpPlatformLauncher, deadline: Instant) -> App
     rdp.shutdown_until(deadline).await.map(|_| ())
 }
 
-/// 并行等待依赖同一会话资源的后台任务、PTY 与 RDP，避免先 join 写任务而阻塞其所需的 PTY close。
+/// 并行等待依赖同一会话资源的后台任务、PTY 和两种 RDP owner，避免互相等待导致超时。
 ///
 /// @author kongweiguang
-async fn join_session_dependent_shutdowns<E, S, R>(
+async fn join_session_dependent_shutdowns<E, S, R, I>(
     task_executor_shutdown: E,
     session_shutdown: S,
     rdp_shutdown: R,
-) -> (AppResult<()>, AppResult<()>, AppResult<()>)
+    embedded_rdp_shutdown: I,
+) -> (AppResult<()>, AppResult<()>, AppResult<()>, AppResult<()>)
 where
     E: Future<Output = AppResult<()>>,
     S: Future<Output = AppResult<()>>,
     R: Future<Output = AppResult<()>>,
+    I: Future<Output = AppResult<()>>,
 {
-    tokio::join!(task_executor_shutdown, session_shutdown, rdp_shutdown)
+    tokio::join!(
+        task_executor_shutdown,
+        session_shutdown,
+        rdp_shutdown,
+        embedded_rdp_shutdown
+    )
 }
 
 /// MCP listener 停止并清除活动 endpoint 后才关闭 Agent 写入口，失败时保留可重试顺序。
@@ -1524,6 +1556,10 @@ impl Error for StartupCleanupFailure {
 #[cfg(test)]
 #[path = "../tests/support/composition_shutdown_unit.rs"]
 mod shutdown_ordering_tests;
+
+#[cfg(test)]
+#[path = "../tests/support/rdp_composition_unit.rs"]
+mod rdp_composition_tests;
 
 #[cfg(test)]
 #[path = "../tests/support/serial_port_composition_unit.rs"]

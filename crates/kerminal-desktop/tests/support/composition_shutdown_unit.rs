@@ -173,12 +173,14 @@ async fn session_close_unblocks_tracked_task_during_shared_shutdown_join() {
         .expect("tracked operation should start before shutdown");
 
     let deadline = Instant::now() + Duration::from_secs(2);
-    let (executor_result, session_result, rdp_result) = join_session_dependent_shutdowns(
-        executor.shutdown_until(deadline),
-        sessions.close_all_until(deadline),
-        async { Ok::<(), kerminal_application::AppError>(()) },
-    )
-    .await;
+    let (executor_result, session_result, rdp_result, embedded_rdp_result) =
+        join_session_dependent_shutdowns(
+            executor.shutdown_until(deadline),
+            sessions.close_all_until(deadline),
+            async { Ok::<(), kerminal_application::AppError>(()) },
+            async { Ok::<(), kerminal_application::AppError>(()) },
+        )
+        .await;
 
     assert!(
         executor_result.is_ok(),
@@ -186,6 +188,7 @@ async fn session_close_unblocks_tracked_task_during_shared_shutdown_join() {
     );
     assert!(session_result.is_ok());
     assert!(rdp_result.is_ok());
+    assert!(embedded_rdp_result.is_ok());
     assert!(tracked_task.await.expect("task waiter should join").is_ok());
 }
 
