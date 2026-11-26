@@ -7,7 +7,10 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use kerminal_application::{
     AppError, AppResult,
-    connections::{CredentialResolver, HostConnectionRepository, ResolvedCredential},
+    connections::{
+        CredentialResolver, HostConnectionRepository, ResolvedCredential,
+        management::RdpSharedFolder, rdp_session::RdpHostSnapshot,
+    },
     platform::external_launch::{
         ExternalAuthenticationHint, ExternalTargetIdentity, ExternalTemporaryTargetRegistry,
         ExternalTemporaryTargetSpec,
@@ -51,6 +54,56 @@ fn isolated_registry() -> ExternalRuntimeRegistry {
         Arc::new(MissingSavedHosts),
         Arc::new(MissingSavedCredentials),
     )
+}
+
+struct RdpSavedHost(RdpHostSnapshot);
+
+#[async_trait]
+impl HostConnectionRepository for RdpSavedHost {
+    /// 新快照不应借用只包含连接字段的旧读取方法。
+    async fn load(&self, _host_id: &HostId) -> AppResult<HostConnectionProfile> {
+        Err(AppError::not_found("测试只提供 RDP 快照"))
+    }
+
+    /// 返回已保存的完整测试快照，用于核对代理层没有丢失共享目录。
+    async fn load_rdp_host(&self, host_id: &HostId) -> AppResult<RdpHostSnapshot> {
+        if &self.0.host_id != host_id {
+            return Err(AppError::not_found("测试主机不存在"));
+        }
+        Ok(self.0.clone())
+    }
+}
+
+/// 组合仓储对保存主机转发 RDP 快照，外部临时身份不允许借用该目标。
+#[tokio::test]
+async fn rdp_external_runtime_delegates_saved_host_snapshot() {
+    let host_id = HostId::new();
+    let snapshot = RdpHostSnapshot {
+        host_id: host_id.clone(),
+        host_name: "saved RDP".to_owned(),
+        protocol: RemoteProtocol::Rdp,
+        endpoint: HostEndpoint {
+            host: "example.test".to_owned(),
+            port: 3389,
+            username: "user".to_owned(),
+        },
+        password_ref: None,
+        shared_folders: vec![RdpSharedFolder {
+            name: "documents".to_owned(),
+            path: std::env::current_dir().expect("absolute test path"),
+            read_only: true,
+        }],
+    };
+    let registry = ExternalRuntimeRegistry::new(
+        Arc::new(RdpSavedHost(snapshot.clone())),
+        Arc::new(MissingSavedCredentials),
+    );
+    assert_eq!(
+        registry.load_rdp_host(&host_id).await.expect("saved RDP"),
+        snapshot
+    );
+    let external_id = HostId::parse("external:test").expect("temporary id");
+    assert!(registry.load_rdp_host(&external_id).await.is_err());
 }
 
 /// 生成有效的外部 SSH 密码提示目标，不携带任何实际凭据材料。

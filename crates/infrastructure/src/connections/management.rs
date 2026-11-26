@@ -22,6 +22,7 @@ use kerminal_application::{
             ManagedHost, ManagedJumpHost, RdpClientMode, RdpDisplayOptions, RdpSharedFolder,
             host_note_is_valid, is_reserved_serial_host_tag, normalize_host_note,
         },
+        rdp_session::RdpHostSnapshot,
     },
     platform::external_launch::{ExternalTargetIdentity, SavedExternalTargetLookup},
     preferences::ConfigurationRepository,
@@ -936,6 +937,22 @@ impl HostConnectionRepository for HostConfigurationRepository {
             shell_dialect: RemoteShellDialect::Unknown,
             connect_timeout_ms: managed.connect_timeout_ms,
             keepalive_interval_ms: managed.keepalive_interval_ms,
+        })
+    }
+
+    /// 从一次 schema v3 读取中提取 RDP 字段，避免凭据引用和共享目录来自不同修订。
+    async fn load_rdp_host(&self, host_id: &HostId) -> AppResult<RdpHostSnapshot> {
+        let managed = self
+            .load_host(host_id)
+            .await?
+            .ok_or_else(|| AppError::not_found("连接主机不存在"))?;
+        Ok(RdpHostSnapshot {
+            host_id: managed.id,
+            host_name: managed.name,
+            protocol: managed.protocol,
+            endpoint: managed.endpoint,
+            password_ref: managed.rdp_password,
+            shared_folders: managed.rdp_display.shared_folders,
         })
     }
 }

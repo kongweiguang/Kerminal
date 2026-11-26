@@ -10,7 +10,10 @@ use std::{
 use async_trait::async_trait;
 use kerminal_application::{
     AppError, AppResult,
-    connections::{CredentialResolver, HostConnectionRepository, ResolvedCredential},
+    connections::{
+        CredentialResolver, HostConnectionRepository, ResolvedCredential,
+        rdp_session::RdpHostSnapshot,
+    },
     platform::external_launch::{
         ExternalAuthenticationHint, ExternalTargetLease, ExternalTargetLeaseOwner,
         ExternalTemporaryTargetRegistry, ExternalTemporaryTargetSpec,
@@ -230,6 +233,14 @@ impl HostConnectionRepository for ExternalRuntimeRegistry {
                 .ok_or_else(|| AppError::not_found("临时外部连接已关闭"));
         }
         self.saved_hosts.load(host_id).await
+    }
+
+    /// 内存临时目标只支持 SSH/SFTP；保存主机的 RDP 快照必须继续委托给真实仓储。
+    async fn load_rdp_host(&self, host_id: &HostId) -> AppResult<RdpHostSnapshot> {
+        if host_id.as_str().starts_with("external:") {
+            return Err(AppError::capability_not_supported("external RDP host"));
+        }
+        self.saved_hosts.load_rdp_host(host_id).await
     }
 }
 

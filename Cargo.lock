@@ -5530,6 +5530,7 @@ dependencies = [
  "uuid",
  "windows 0.62.2",
  "windows-sys 0.61.2",
+ "x509-cert",
  "zbus",
  "zeroize",
  "zmodem2",

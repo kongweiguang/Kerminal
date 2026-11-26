@@ -8,6 +8,7 @@ pub mod leased_session_transport;
 pub mod management;
 pub mod probe;
 pub mod rdp_launch_status;
+pub mod rdp_session;
 
 use std::{
     collections::BTreeMap,
@@ -31,6 +32,12 @@ pub use leased_session_transport::LeasedSessionTransportControl;
 pub use rdp_launch_status::{
     RdpLaunchId, RdpLaunchStatus, RdpLaunchStatusMessage, RdpLaunchStatusService,
     RdpLaunchStatusSubscription,
+};
+pub use rdp_session::{
+    RdpCloseReason, RdpCursorUpdate, RdpDirtyTile, RdpHostSnapshot, RdpInputCommand,
+    RdpMouseButton, RdpScancodeKind, RdpSessionEvent, RdpSessionEventStream, RdpSessionFactory,
+    RdpSessionHandle, RdpSessionMetadata, RdpSessionOpenRequest, RdpSessionPhase,
+    RdpSessionService, RdpSessionTarget, RdpSpecialKeyCombo,
 };
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio_util::sync::CancellationToken;
@@ -104,6 +111,12 @@ pub enum ResolvedCredential {
 pub trait HostConnectionRepository: Send + Sync {
     /// 按稳定主机 ID 读取连接配置，避免 UI 或运行时依赖文件路径。
     async fn load(&self, host_id: &HostId) -> AppResult<HostConnectionProfile>;
+
+    /// 内置 RDP 需要同一份配置快照中的名称和共享目录；不支持的仓储必须明确拒绝，
+    /// 不能用空目录或 endpoint 冒充已读取的设置。
+    async fn load_rdp_host(&self, _host_id: &HostId) -> AppResult<rdp_session::RdpHostSnapshot> {
+        Err(AppError::capability_not_supported("RDP host snapshot"))
+    }
 }
 
 /// 凭据仅在使用时从加密 vault 解析，不复制到主机配置。

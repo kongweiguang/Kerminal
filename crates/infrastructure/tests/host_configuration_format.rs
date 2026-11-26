@@ -5,9 +5,12 @@
 use std::{fs, path::PathBuf, sync::Arc};
 
 use kerminal_application::{
-    connections::management::{
-        HostAuthenticationMode, HostDraft, HostManagementRepository, HostManagementService,
-        HostSftpOptions, RdpClientMode, RdpSharedFolder,
+    connections::{
+        HostConnectionRepository,
+        management::{
+            HostAuthenticationMode, HostDraft, HostManagementRepository, HostManagementService,
+            HostSftpOptions, RdpClientMode, RdpSharedFolder,
+        },
     },
     data_migration::{DataMigrationOutcome, DataMigrationRepository},
 };
@@ -55,6 +58,12 @@ async fn host_configuration_format_rdp_options_roundtrip_and_legacy_defaults() {
     }];
     let saved = service.save_host(draft.clone(), None).await.expect("save");
     assert_eq!(saved.rdp_display, draft.rdp_display);
+    let snapshot = repository.load_rdp_host(&id).await.expect("RDP snapshot");
+    assert_eq!(snapshot.host_id, id);
+    assert_eq!(snapshot.host_name, saved.name);
+    assert_eq!(snapshot.endpoint, saved.endpoint);
+    assert_eq!(snapshot.password_ref, saved.rdp_password);
+    assert_eq!(snapshot.shared_folders, saved.rdp_display.shared_folders);
     let path = root.path().join("hosts/rdp-stage-one.toml");
     let source = fs::read_to_string(&path).expect("source");
     assert!(source.contains("[[rdp_options.shared_folders]]"));

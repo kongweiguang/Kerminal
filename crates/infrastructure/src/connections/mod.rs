@@ -12,6 +12,7 @@ pub mod known_hosts;
 pub mod management;
 pub mod probe;
 pub mod rdp;
+pub mod rdp_embedded;
 pub mod serial;
 pub mod telnet;
 

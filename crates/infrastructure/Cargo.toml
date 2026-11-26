@@ -66,6 +66,7 @@ tempfile.workspace = true
 thiserror.workspace = true
 tokio-socks.workspace = true
 tokio.workspace = true
+tokio-rustls.workspace = true
 tokio_serial.workspace = true
 tokio-util.workspace = true
 tray_icon.workspace = true
@@ -74,6 +75,7 @@ toml_edit.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 url.workspace = true
+x509-cert = { version = "=0.3.1", default-features = false, features = ["std"] }
 zeroize.workspace = true
 zmodem2 = "=0.7.3"
 
@@ -82,7 +84,6 @@ blake2 = "=0.11.0"
 ed25519-dalek = "=3.0.0"
 rustls.workspace = true
 rustls-pemfile.workspace = true
-tokio-rustls.workspace = true
 
 [[example]]
 name = "session-acceptance"
