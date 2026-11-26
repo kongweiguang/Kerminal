@@ -8,4 +8,5 @@ pub mod content;
 pub(crate) mod input;
 mod password;
 mod toolbar;
+pub(crate) use toolbar::phase_label;
 pub mod view;

@@ -10,6 +10,7 @@ use gpui_kit::{
     px,
 };
 
+use super::rdp::target_rows;
 use crate::theme::ThemeTokens;
 
 mod sections;
@@ -237,6 +238,8 @@ fn empty_note(zh: &'static str, en: &'static str, theme: ThemeTokens) -> gpui_ki
 }
 
 /// Target 卡片的 host 导航只在有准确 HostId 时显示，不按名字匹配连接。
+///
+/// @author kongweiguang
 fn render_target_card(
     panel: &mut ContextPanel,
     theme: ThemeTokens,
@@ -247,6 +250,18 @@ fn render_target_card(
         return empty_note("当前没有可用目标。", "No target is available.", theme)
             .into_any_element();
     };
+    if let Some(rdp) = target.rdp.as_ref() {
+        let mut card = div()
+            .id("context-rdp-target")
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap_1();
+        for (label, value) in target_rows(rdp) {
+            card = card.child(detail_row(label, value, theme));
+        }
+        return card.into_any_element();
+    }
     let mut card = div()
         .id("context-target-card")
         .w_full()
@@ -526,6 +541,7 @@ fn connection_kind_label(kind: ContextConnectionKind) -> &'static str {
         ContextConnectionKind::Terminal => "终端",
         ContextConnectionKind::Local => "本地",
         ContextConnectionKind::Ssh => "SSH",
+        ContextConnectionKind::Rdp => "RDP",
         ContextConnectionKind::Telnet => "Telnet",
         ContextConnectionKind::Serial => "串口",
         ContextConnectionKind::Container => "容器",
@@ -540,6 +556,7 @@ fn connection_kind_label_en(kind: ContextConnectionKind) -> &'static str {
         ContextConnectionKind::Terminal => "Terminal",
         ContextConnectionKind::Local => "Local",
         ContextConnectionKind::Ssh => "SSH",
+        ContextConnectionKind::Rdp => "RDP",
         ContextConnectionKind::Telnet => "Telnet",
         ContextConnectionKind::Serial => "Serial",
         ContextConnectionKind::Container => "Container",

@@ -34,6 +34,7 @@ pub enum ContextConnectionKind {
     Terminal,
     Local,
     Ssh,
+    Rdp,
     Telnet,
     Serial,
     Container,
@@ -62,6 +63,21 @@ pub struct ContextTabSummary {
     pub active: bool,
 }
 
+/// RDP 信息仅来自活动内容实体，不持有凭据、图像或共享目录的本地路径。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ContextRdpProjection {
+    pub(crate) host_id: HostId,
+    pub(crate) host_name: String,
+    pub(crate) endpoint: Option<String>,
+    pub(crate) phase: crate::features::rdp::view::RdpViewPhase,
+    pub(crate) resolution: Option<(u16, u16)>,
+    pub(crate) rtt_ms: Option<u32>,
+    pub(crate) cert_sha256: Option<String>,
+    pub(crate) cert_subject: Option<String>,
+    pub(crate) clipboard_ready: bool,
+    pub(crate) shared_folder_names: Vec<String>,
+}
+
 /// 当前活动对象的目标摘要；不携带命令、认证信息或不可验证的原始配置。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContextTargetSummary {
@@ -70,6 +86,7 @@ pub struct ContextTargetSummary {
     pub host_id: Option<HostId>,
     pub container_id: Option<String>,
     pub reference: Option<String>,
+    pub(crate) rdp: Option<ContextRdpProjection>,
 }
 
 /// 位置来源和可信度分开表达，避免把保存时的 cwd 冒充当前 shell 的实时目录。
@@ -539,6 +556,7 @@ fn connection_kind_key(kind: ContextConnectionKind) -> &'static str {
         ContextConnectionKind::Terminal => "terminal",
         ContextConnectionKind::Local => "local",
         ContextConnectionKind::Ssh => "ssh",
+        ContextConnectionKind::Rdp => "rdp",
         ContextConnectionKind::Telnet => "telnet",
         ContextConnectionKind::Serial => "serial",
         ContextConnectionKind::Container => "container",

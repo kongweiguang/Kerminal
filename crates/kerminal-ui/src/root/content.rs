@@ -293,6 +293,39 @@ impl RootView {
                 };
                 self.content_host
                     .open(scope.clone(), content_id, Some(&saved), window, cx)?;
+                if content_id == crate::features::rdp::content::RDP_SESSION_CONTENT_ID
+                    && let Some(view) = self.content_host.view(&scope).and_then(|view| {
+                        view.downcast::<crate::features::rdp::view::RdpSessionView>()
+                            .ok()
+                    })
+                {
+                    let subscribed_scope = scope.clone();
+                    cx.subscribe(
+                        &view,
+                        move |root,
+                              source,
+                              _: &crate::features::rdp::view::RdpContextChanged,
+                              cx| {
+                            let active = match &subscribed_scope {
+                                crate::plugins::content::ContentScope::Tab(tab_id) => root
+                                    .workspace_controller
+                                    .as_ref()
+                                    .is_some_and(|controller| {
+                                        controller.snapshot().active_tab_id.as_ref() == Some(tab_id)
+                                    }),
+                                crate::plugins::content::ContentScope::Page(_) => false,
+                            };
+                            if active
+                                && root.content_host.view(&subscribed_scope).is_some_and(
+                                    |current| current.entity_id() == source.entity_id(),
+                                )
+                            {
+                                root.refresh_context_panel_projection(cx);
+                            }
+                        },
+                    )
+                    .detach();
+                }
             } else if self.content_host.content_id(&scope) != Some(content_id) {
                 return Err(kerminal_application::AppError::conflict(
                     "内容身份已变化，原实例仍保留",
@@ -327,6 +360,9 @@ impl RootView {
             )?;
         }
         self.sync_plugin_content_visibility(cx);
+        if content_id == crate::features::rdp::content::RDP_SESSION_CONTENT_ID {
+            self.refresh_context_panel_projection(cx);
+        }
         result
     }
 

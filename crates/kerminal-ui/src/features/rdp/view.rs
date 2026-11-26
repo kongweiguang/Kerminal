@@ -12,8 +12,8 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, Bounds, ClipboardItem, Context, Entity, FocusHandle, Pixels,
-    Render, RenderImage, Subscription, Window, div, prelude::*,
+    AnyElement, AnyWindowHandle, Bounds, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
+    Pixels, Render, RenderImage, Subscription, Window, div, prelude::*,
 };
 use kerminal_application::{
     AppError, AppResult, ApplicationTaskExecutor, PublicErrorCode,
@@ -53,8 +53,7 @@ pub enum RdpViewPhase {
 }
 
 /// Context 面板只读取可展示信息，不持有帧数据、凭据或本地共享路径。
-#[allow(dead_code)] // Stage 4 将消费此只读投影。
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RdpViewSnapshot {
     pub host_id: HostId,
     pub host_name: String,
@@ -67,6 +66,11 @@ pub struct RdpViewSnapshot {
     pub shared_folder_names: Vec<String>,
     pub clipboard_ready: bool,
 }
+
+/// 仅在可展示的会话信息实际变化时发出，画面瓦片不会触发右栏投影。
+pub(crate) struct RdpContextChanged;
+
+impl EventEmitter<RdpContextChanged> for RdpSessionView {}
 
 /// 只有此实体拥有当前窗口的纹理和对应会话，不跨标签共享焦点或连接。
 pub struct RdpSessionView {
@@ -161,6 +165,7 @@ impl RdpSessionView {
                     if let Ok(Some(host)) = result {
                         view.host_name = host.name;
                         view.endpoint = format!("{}:{}", host.endpoint.host, host.endpoint.port);
+                        cx.emit(RdpContextChanged);
                         cx.notify();
                     }
                 });
@@ -217,7 +222,6 @@ impl RdpSessionView {
     }
 
     /// 仅暴露上下文面板需要的只读投影，不让调用方访问会话和图像所有权。
-    #[allow(dead_code)] // 提供给随后接入的 Context 面板。
     pub fn snapshot(&self) -> RdpViewSnapshot {
         RdpViewSnapshot {
             host_id: self.saved.host_id.clone(),
@@ -275,8 +279,18 @@ impl RdpSessionView {
         }
     }
 
-    /// 逐帧事件先更新 CPU 状态；隐藏期间只保留每块最新数据，不申请 GPU 纹理。
+    /// 仅低频会话事件比较可展示快照，瓦片、光标和剪贴板文本不会触发右栏刷新。
+    ///
+    /// @author kongweiguang
     fn apply_event(&mut self, event: RdpSessionEvent, cx: &mut Context<Self>) {
+        let before = matches!(
+            &event,
+            RdpSessionEvent::PhaseChanged { .. }
+                | RdpSessionEvent::FrameResized { .. }
+                | RdpSessionEvent::MetadataUpdated(_)
+                | RdpSessionEvent::Closed { .. }
+        )
+        .then(|| self.snapshot());
         match event {
             RdpSessionEvent::PhaseChanged { phase, detail } => {
                 let release_error = if phase != RdpSessionPhase::Connected
@@ -291,6 +305,14 @@ impl RdpSessionView {
                     None
                 };
                 self.phase = RdpViewPhase::Session(phase);
+                if matches!(
+                    phase,
+                    RdpSessionPhase::Reconnecting
+                        | RdpSessionPhase::Disconnected
+                        | RdpSessionPhase::Failed
+                ) {
+                    self.metadata.clipboard_ready = false;
+                }
                 self.detail = detail.or(release_error);
                 if phase == RdpSessionPhase::Connected {
                     if let Some(bounds) = self.canvas_bounds.take() {
@@ -333,6 +355,7 @@ impl RdpSessionView {
                 let release_error = self.release_capture().err();
                 self.retire_all();
                 self.pending_tiles.clear();
+                self.metadata.clipboard_ready = false;
                 self.auth_failed = reason == RdpCloseReason::AuthFailed;
                 self.phase = RdpViewPhase::Session(if self.auth_failed {
                     RdpSessionPhase::Failed
@@ -343,6 +366,9 @@ impl RdpSessionView {
                     .or_else(|| release_error.map(|error| error.public_message().to_owned()));
             }
             RdpSessionEvent::CursorUpdated(_) => {}
+        }
+        if before.is_some_and(|before| before != self.snapshot()) {
+            cx.emit(RdpContextChanged);
         }
         cx.notify();
     }

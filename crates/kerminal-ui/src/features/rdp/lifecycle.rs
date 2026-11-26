@@ -45,8 +45,19 @@ impl RdpSessionView {
         };
         let pending = PendingOpen::new();
         self.pending_open = Some(pending.clone());
+        // 新连接必须等待自己的元数据，不能沿用上一次握手的证书或剪贴板状态。
+        self.metadata = RdpSessionMetadata {
+            resolution: (0, 0),
+            rtt_ms: None,
+            cert_sha256: None,
+            cert_subject: None,
+            shared_folder_names: Vec::new(),
+            clipboard_ready: false,
+        };
+        self.last_clipboard = None;
         self.phase = RdpViewPhase::Session(RdpSessionPhase::ConnectingTcp);
         self.detail = None;
+        cx.emit(RdpContextChanged);
         cx.spawn(async move |this, cx| {
             let result = executor
                 .run_cancellable(cancellation, move |cancel| async move {
@@ -69,6 +80,7 @@ impl RdpSessionView {
                         view.auth_failed =
                             error.public_code() == PublicErrorCode::AuthenticationFailed;
                         view.detail = Some(error.public_message().to_owned());
+                        cx.emit(RdpContextChanged);
                     }
                 }
                 cx.notify();
@@ -125,7 +137,9 @@ impl RdpSessionView {
                             let _ = this.update(cx, |view, cx| {
                                 if view.opening_generation == generation && !view.is_closing() {
                                     view.phase = RdpViewPhase::Session(RdpSessionPhase::Failed);
+                                    view.metadata.clipboard_ready = false;
                                     view.detail = Some(error.public_message().to_owned());
+                                    cx.emit(RdpContextChanged);
                                     cx.notify();
                                 }
                             });
@@ -186,7 +200,9 @@ impl RdpSessionView {
                         view.pending_open = None;
                         view.session = None;
                         view.phase = RdpViewPhase::Session(RdpSessionPhase::Disconnected);
+                        view.metadata.clipboard_ready = false;
                         view.detail = None;
+                        cx.emit(RdpContextChanged);
                         if reconnect {
                             view.connect_with_password(password, cx);
                         }

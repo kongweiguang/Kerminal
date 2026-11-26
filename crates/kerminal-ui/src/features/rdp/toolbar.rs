@@ -24,7 +24,9 @@ use super::{
 };
 
 /// 会话状态对应真实连接阶段；TCP 建立不能提前显示为已连接。
-fn phase_label(phase: RdpViewPhase) -> gpui_kit::SharedString {
+///
+/// @author kongweiguang
+pub(crate) fn phase_label(phase: RdpViewPhase) -> gpui_kit::SharedString {
     match phase {
         RdpViewPhase::Idle => crate::locale::text("准备连接", "Ready to connect"),
         RdpViewPhase::Session(RdpSessionPhase::ConnectingTcp) => {

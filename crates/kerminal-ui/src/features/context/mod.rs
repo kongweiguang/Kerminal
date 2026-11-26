@@ -14,6 +14,7 @@ use kerminal_domain::identity::{AgentSessionId, SessionId};
 use tokio_util::sync::CancellationToken;
 
 mod projection;
+pub(crate) mod rdp;
 mod render;
 
 pub use projection::{
@@ -26,7 +27,8 @@ pub use projection::{
 };
 
 pub(crate) use projection::{
-    ContextTerminalLinkIndex, ContextWorkspaceProjection, associated_agent_summaries,
+    ContextRdpProjection, ContextTerminalLinkIndex, ContextWorkspaceProjection,
+    associated_agent_summaries,
 };
 
 pub(crate) use projection::terminal_link_identity_matches;
@@ -132,6 +134,13 @@ impl ContextPanel {
         self.sessions = Some(sessions);
         self.reset_command_artifacts();
         self
+    }
+
+    /// 为宿主比较快照提供只读访问，避免不变的投影反复唤醒 inspector。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn projection(&self) -> &ContextWorkspaceProjection {
+        &self.projection
     }
 
     /// Root 传入同一工作区状态快照；普通 Tab 切换只更新 inspector 投影，不改 Agent 绑定。

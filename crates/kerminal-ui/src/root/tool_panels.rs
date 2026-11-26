@@ -133,10 +133,30 @@ impl RootView {
         commands_content_enabled(&self.services.plugins)
     }
 
-    /// 活动 terminal pane 优先；只有当前中心没有 terminal context 时才回退到明确选中的 SSH 主机。
+    /// 内置 RDP 是明确的图形目标；它不得触发“没有中心 pane”的 SSH 回退。
+    ///
+    /// @author kongweiguang
+    fn active_tab_is_rdp(&self) -> bool {
+        self.workspace_controller
+            .as_ref()
+            .is_some_and(|controller| {
+                let snapshot = controller.snapshot();
+                snapshot.active_tab_id.as_ref().is_some_and(|id| {
+                    snapshot
+                        .terminal_tabs
+                        .iter()
+                        .any(|tab| tab.id() == id && super::context_projection::is_rdp_tab(tab))
+                })
+            })
+    }
+
+    /// 活动 terminal pane 优先；RDP 有独立目标，不能回退到侧栏选择的 SSH 主机。
     ///
     /// @author kongweiguang
     fn active_operations_pane_target(&self) -> ActiveOperationsPaneTarget {
+        if self.active_tab_is_rdp() {
+            return ActiveOperationsPaneTarget::Unavailable;
+        }
         if !center_preserves_terminal_file_context(self.center_panel) {
             return ActiveOperationsPaneTarget::Absent;
         }
@@ -1774,11 +1794,13 @@ impl RootView {
     ///
     /// @author kongweiguang
     pub(super) fn refresh_context_panel_projection(&mut self, cx: &mut Context<Self>) {
-        let projection = self.context_workspace_projection();
+        let projection = self.context_workspace_projection_with_app(cx);
         let selected_agent = self.selected_agent_session_id.clone();
         if let Some(panel) = self.context_panel.clone() {
             panel.update(cx, move |panel, cx| {
-                panel.set_projection(projection, cx);
+                if panel.projection() != &projection {
+                    panel.set_projection(projection, cx);
+                }
                 panel.set_selected_agent(selected_agent, cx);
             });
         }
@@ -2438,6 +2460,10 @@ fn operations_unavailable_id(tool: ToolRailToolId) -> &'static str {
         _ => "tool-operations-unavailable",
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/rdp_right_rail.rs"]
+mod rdp_right_rail_tests;
 
 #[cfg(test)]
 #[path = "../../tests/unit/root_tool_panels.rs"]

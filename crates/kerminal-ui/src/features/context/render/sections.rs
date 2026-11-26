@@ -243,7 +243,7 @@ impl ContextPanel {
         section
     }
 
-    /// Runtime 计数来自当前 Root map；各状态独立显示并按最小宽度换行，避免窄栏拆分标签。
+    /// RDP 资源仅展示活动图形会话元数据；终端计数和 Shell 信息继续属于终端标签。
     ///
     /// @author kongweiguang
     pub(super) fn render_resources_section(
@@ -260,6 +260,36 @@ impl ContextPanel {
             cx,
         ));
         if !collapsed {
+            if projection
+                .tabs
+                .iter()
+                .any(|tab| tab.active && tab.kind == super::super::ContextConnectionKind::Rdp)
+            {
+                if let Some(rdp) = projection
+                    .active_target
+                    .as_ref()
+                    .and_then(|target| target.rdp.as_ref())
+                {
+                    let mut rows = div().id("context-rdp-resources").flex().flex_col().gap_1();
+                    for (label, value) in super::super::rdp::resource_rows(rdp) {
+                        rows = rows.child(detail_row(label, value, theme));
+                    }
+                    return section.child(section_content(
+                        "context-resources-content",
+                        theme,
+                        rows,
+                    ));
+                }
+                return section.child(section_content(
+                    "context-resources-content",
+                    theme,
+                    empty_note(
+                        "远程桌面状态不可用。",
+                        "Remote desktop status is unavailable.",
+                        theme,
+                    ),
+                ));
+            }
             let pane = projection.active_pane.as_ref();
             let mut content = section_content(
                 "context-resources-content",

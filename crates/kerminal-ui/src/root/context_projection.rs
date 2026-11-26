@@ -23,7 +23,40 @@ use kerminal_domain::{
 use super::{RootView, workspace_runtime::RuntimePanePhase};
 
 impl RootView {
-    /// 从已验证 workspace 和真实 pane owner 组装快照；不从终端输出或命令行推断上下文。
+    /// 从已验证 workspace 与内容实体组装快照，不从终端输出推断 RDP 上下文。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn context_workspace_projection_with_app(
+        &self,
+        cx: &gpui_kit::App,
+    ) -> ContextWorkspaceProjection {
+        let mut projection = self.context_workspace_projection();
+        let rdp_tab = self.workspace_controller.as_ref().and_then(|controller| {
+            let snapshot = controller.snapshot();
+            let id = snapshot.active_tab_id.as_ref()?;
+            snapshot
+                .terminal_tabs
+                .iter()
+                .find(|tab| tab.id() == id && is_rdp_tab(tab))
+        });
+        if let Some(tab) = rdp_tab {
+            let scope = crate::plugins::content::ContentScope::Tab(tab.id().clone());
+            if self.content_host.content_id(&scope)
+                == Some(crate::features::rdp::content::RDP_SESSION_CONTENT_ID)
+                && let Some(view) = self.content_host.view(&scope).and_then(|view| {
+                    view.downcast::<crate::features::rdp::view::RdpSessionView>()
+                        .ok()
+                })
+            {
+                projection.active_target = Some(crate::features::context::rdp::target_summary(
+                    view.read(cx).snapshot(),
+                ));
+            }
+        }
+        projection
+    }
+
+    /// 终端和文件投影保持原有纯快照边界，不能用其它标签的 pane 填充图形会话。
     ///
     /// @author kongweiguang
     pub(crate) fn context_workspace_projection(&self) -> ContextWorkspaceProjection {
@@ -53,6 +86,7 @@ impl RootView {
         let active_tab = active_tab_id
             .as_ref()
             .and_then(|tab_id| snapshot.terminal_tabs.iter().find(|tab| tab.id() == tab_id));
+        let rdp_tab = active_tab.is_some_and(is_rdp_tab);
         let active_tab_title = active_tab.map(|tab| safe_display_text(tab.title()));
         let tabs = snapshot
             .terminal_tabs
@@ -186,12 +220,16 @@ impl RootView {
         } else {
             ContextProjectionStatus::Ready
         };
-        let machine_id = active_pane
-            .as_ref()
-            .and(persisted_pane)
-            .map(|persisted| persisted.machine_id.clone())
-            .or_else(|| active_tab.and_then(tab_machine_id).map(str::to_owned))
-            .or_else(|| snapshot.selected_machine_id.clone());
+        let machine_id = (!rdp_tab)
+            .then(|| {
+                active_pane
+                    .as_ref()
+                    .and(persisted_pane)
+                    .map(|persisted| persisted.machine_id.clone())
+                    .or_else(|| active_tab.and_then(tab_machine_id).map(str::to_owned))
+                    .or_else(|| snapshot.selected_machine_id.clone())
+            })
+            .flatten();
         let terminal_runtime_source_status = match active_pane.as_ref().map(|pane| pane.status) {
             Some(ContextConnectionStatus::Ready) => ContextSourceStatus::Available,
             Some(ContextConnectionStatus::Restoring | ContextConnectionStatus::Starting) => {
@@ -212,7 +250,7 @@ impl RootView {
                 .or(active_tab_title)
                 .unwrap_or_else(|| "当前工作区".to_owned()),
             machine_id,
-            selected_host_id: self.selected_host_id.clone(),
+            selected_host_id: (!rdp_tab).then(|| self.selected_host_id.clone()).flatten(),
             tabs,
             active_tab_id,
             active_target,
@@ -496,6 +534,7 @@ fn tab_kind(tab: &WorkspaceSessionTab) -> ContextConnectionKind {
         WorkspaceSessionTab::SftpTransfer { .. }
         | WorkspaceSessionTab::FileWorkspace { .. }
         | WorkspaceSessionTab::WorkspaceFile { .. } => ContextConnectionKind::FileWorkspace,
+        WorkspaceSessionTab::Extension { .. } if is_rdp_tab(tab) => ContextConnectionKind::Rdp,
         WorkspaceSessionTab::Extension { .. } | WorkspaceSessionTab::Unsupported { .. } => {
             ContextConnectionKind::Unsupported
         }
@@ -696,7 +735,16 @@ fn target_summary(
         host_id,
         container_id,
         reference: reference.map(|value| safe_display_text(&value)),
+        rdp: None,
     }
+}
+
+/// 只有内置内容身份可触发 RDP 隔离，其他插件标签继续沿用原目标规则。
+///
+/// @author kongweiguang
+pub(super) fn is_rdp_tab(tab: &WorkspaceSessionTab) -> bool {
+    matches!(tab, WorkspaceSessionTab::Extension { content_id, .. }
+        if content_id == crate::features::rdp::content::RDP_SESSION_CONTENT_ID)
 }
 
 /// 移除控制字符并限制自由文本长度，避免标题、路径和设备名破坏 inspector 布局。
