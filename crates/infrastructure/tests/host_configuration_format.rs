@@ -7,7 +7,7 @@ use std::{fs, path::PathBuf, sync::Arc};
 use kerminal_application::{
     connections::management::{
         HostAuthenticationMode, HostDraft, HostManagementRepository, HostManagementService,
-        HostSftpOptions,
+        HostSftpOptions, RdpClientMode, RdpSharedFolder,
     },
     data_migration::{DataMigrationOutcome, DataMigrationRepository},
 };
@@ -29,6 +29,165 @@ const LEGACY_SERIAL_HOST: &str =
     include_str!("../../../tests/fixtures/configuration/host-schema-v2-serial-migration.toml");
 const CURRENT_SERIAL_HOST: &str =
     include_str!("../../../tests/fixtures/configuration/host-schema-v3-serial.toml");
+
+/// 新旧 RDP 配置经真实 CAS 往返，旧模式缺省和可选只读字段保持兼容。
+/// @author kongweiguang
+#[tokio::test]
+async fn host_configuration_format_rdp_options_roundtrip_and_legacy_defaults() {
+    let root = tempdir().expect("isolated root");
+    let store = ConfigurationStore::initialize(root.path()).expect("store");
+    let repository = HostConfigurationRepository::new(store);
+    let service = HostManagementService::new(Arc::new(repository.clone()));
+    let id = HostId::parse("rdp-stage-one").expect("id");
+    let mut draft = serial_draft(id.clone(), Vec::new());
+    draft.protocol = RemoteProtocol::Rdp;
+    draft.serial = None;
+    draft.endpoint = HostEndpoint {
+        host: "example.invalid".into(),
+        port: 3389,
+        username: "user".into(),
+    };
+    draft.rdp_display.client_mode = RdpClientMode::Embedded;
+    draft.rdp_display.shared_folders = vec![RdpSharedFolder {
+        name: "Downloads".into(),
+        path: root.path().join("Downloads"),
+        read_only: true,
+    }];
+    let saved = service.save_host(draft.clone(), None).await.expect("save");
+    assert_eq!(saved.rdp_display, draft.rdp_display);
+    let path = root.path().join("hosts/rdp-stage-one.toml");
+    let source = fs::read_to_string(&path).expect("source");
+    assert!(source.contains("[[rdp_options.shared_folders]]"));
+    let decorated = format!(
+        "# preserved top comment\ncustom_top = 'preserved'\n{}",
+        source
+            .replace(
+                "name = \"Downloads\"",
+                "name = \"Downloads\" # folder comment"
+            )
+            .replace("read_only = true", "read_only = true # readonly comment")
+    );
+    fs::write(&path, &decorated).expect("decorate");
+    let current = repository
+        .load_host(&id)
+        .await
+        .expect("read")
+        .expect("host");
+    service
+        .save_host(draft.clone(), Some(current.revision))
+        .await
+        .expect("save preserving comments");
+    let rewritten = fs::read_to_string(&path).expect("rewritten");
+    assert!(rewritten.contains("# preserved top comment"));
+    assert!(rewritten.contains("custom_top = 'preserved'"));
+    assert!(rewritten.contains("# folder comment"));
+    assert!(rewritten.contains("# readonly comment"));
+    let mut inline_document = rewritten
+        .parse::<toml_edit::DocumentMut>()
+        .expect("document");
+    let rdp = inline_document["rdp_options"]
+        .as_table_mut()
+        .expect("RDP table");
+    rdp.remove("shared_folders").expect("folder tables");
+    let mut inline_table = toml_edit::InlineTable::new();
+    inline_table.insert("name", toml_edit::Value::from("Downloads"));
+    inline_table.insert(
+        "path",
+        toml_edit::Value::from(
+            draft.rdp_display.shared_folders[0]
+                .path
+                .to_str()
+                .expect("UTF-8 path"),
+        ),
+    );
+    inline_table.insert("read_only", toml_edit::Value::from(true));
+    let mut array = toml_edit::Array::new();
+    array.push(toml_edit::Value::InlineTable(inline_table));
+    rdp.insert(
+        "shared_folders",
+        toml_edit::Item::Value(toml_edit::Value::Array(array)),
+    );
+    let inline_source = inline_document
+        .to_string()
+        .replace("}]", "}] # inline array comment");
+    assert!(inline_source.contains("# inline array comment"));
+    fs::write(&path, inline_source).expect("inline fixture");
+    let current = repository
+        .load_host(&id)
+        .await
+        .expect("inline read")
+        .expect("host");
+    service
+        .save_host(draft.clone(), Some(current.revision))
+        .await
+        .expect("save inline");
+    let inline_rewritten = fs::read_to_string(&path).expect("inline rewritten");
+    assert!(inline_rewritten.contains("# inline array comment"));
+    assert!(inline_rewritten.contains("shared_folders = ["));
+    let legacy = rewritten
+        .replace("client_mode = \"embedded\"\n", "")
+        .replace("read_only = true # readonly comment\n", "");
+    assert!(!legacy.contains("client_mode ="));
+    fs::write(&path, legacy).expect("legacy fixture");
+    let legacy = repository
+        .load_host(&id)
+        .await
+        .expect("legacy read")
+        .expect("host");
+    assert_eq!(legacy.rdp_display.client_mode, RdpClientMode::External);
+    assert!(!legacy.rdp_display.shared_folders[0].read_only);
+}
+
+/// 文件校验入口拒绝错误枚举、形状、重复名称与相对路径，并保留原始配置供恢复。
+/// @author kongweiguang
+#[tokio::test]
+async fn host_configuration_format_rdp_invalid_fields_enter_recovery() {
+    let root = tempdir().expect("isolated root");
+    let store = ConfigurationStore::initialize(root.path()).expect("store");
+    let repository = HostConfigurationRepository::new(store);
+    let service = HostManagementService::new(Arc::new(repository));
+    let id = HostId::parse("rdp-invalid").expect("id");
+    let mut draft = serial_draft(id, Vec::new());
+    draft.protocol = RemoteProtocol::Rdp;
+    draft.serial = None;
+    draft.endpoint = HostEndpoint {
+        host: "example.invalid".into(),
+        port: 3389,
+        username: "".into(),
+    };
+    draft.rdp_display.client_mode = RdpClientMode::Embedded;
+    draft.rdp_display.shared_folders = vec![RdpSharedFolder {
+        name: "Docs".into(),
+        path: root.path().join("docs"),
+        read_only: false,
+    }];
+    service.save_host(draft, None).await.expect("save");
+    let path = root.path().join("hosts/rdp-invalid.toml");
+    let source = fs::read_to_string(&path).expect("source");
+    for broken in [
+        source.replace("client_mode = \"embedded\"", "client_mode = \"unknown\""),
+        source.replace("client_mode = \"embedded\"", "client_mode = true"),
+        source.replace("read_only = false", "read_only = 1"),
+        source.replace("name = \"Docs\"", "name = \"../bad\""),
+        source.replace(
+            root.path().join("docs").to_string_lossy().as_ref(),
+            "relative",
+        ),
+        format!(
+            "{source}\n[[rdp_options.shared_folders]]\nname = 'docs'\npath = {}\n",
+            toml::Value::String(root.path().to_string_lossy().into_owned())
+        ),
+    ] {
+        assert_ne!(broken, source);
+        fs::write(&path, &broken).expect("invalid fixture");
+        let reloaded = ConfigurationStore::initialize(root.path()).expect("recovery store");
+        assert_eq!(
+            reloaded.recovery_state().mode,
+            ConfigurationMode::ReadOnlyRecovery
+        );
+        assert_eq!(fs::read_to_string(&path).expect("preserved"), broken);
+    }
+}
 
 /// 全部高级字段走真实配置 CAS 及 reader，再次编辑继续携带原值，不把回显当作实际持久化。
 ///

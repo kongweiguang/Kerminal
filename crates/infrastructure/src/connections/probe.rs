@@ -12,6 +12,7 @@ use std::{
 use async_trait::async_trait;
 use kerminal_application::{
     AppError, AppResult,
+    connections::management::RdpClientMode,
     connections::probe::{
         ConnectionProbeBackend, ConnectionProbeOutcome, ConnectionProbeTarget, ProbeCredential,
         ProbeCredentialMaterial, ProbeVerificationLevel, RdpClientKind, RdpConnectivityProbe,
@@ -298,7 +299,7 @@ impl SystemConnectionProbe {
         self.pending_cleanup.shutdown_until(deadline).await
     }
 
-    /// 按目标协议选用唯一适配器；RDP 分别检查本机启动能力和远端 TCP，不读取密码。
+    /// 按目标协议选用唯一适配器；RDP 根据模式判断本机能力并独立检查 TCP，不读取密码。
     /// 为每次请求固定总探测时限与后续清理上限，取消只打断 I/O 不丢失 worker 所有权。
     ///
     /// @author kongweiguang
@@ -326,6 +327,7 @@ impl SystemConnectionProbe {
                 RemoteProtocol::Rdp => {
                     probe_rdp_connectivity(
                         &target.profile.endpoint,
+                        target.rdp_client_mode,
                         &operation_token,
                         deadlines.operation,
                     )
@@ -798,30 +800,34 @@ fn map_sftp_probe_error(error: SftpError) -> AppError {
     }
 }
 
-/// 同时报告本机启动能力与真实 TCP 结果，防止本机客户端状态替代远端探测。
+/// 内置模式跳过外部客户端发现；两种模式都返回真实 TCP 结果而不执行认证。
 ///
 /// @author kongweiguang
 async fn probe_rdp_connectivity(
     endpoint: &HostEndpoint,
+    client_mode: RdpClientMode,
     cancellation: &CancellationToken,
     operation_deadline: tokio::time::Instant,
 ) -> AppResult<ConnectionProbeOutcome> {
     if cancellation.is_cancelled() {
         return Err(AppError::cancelled("RDP 连接测试已取消"));
     }
-    let local_availability = match rdp::probe_client_availability() {
-        Ok(RdpProbeAvailability::WindowsMstsc) => {
-            RdpLocalAvailability::ClientAvailable(RdpClientKind::WindowsMstsc)
-        }
-        Ok(RdpProbeAvailability::LinuxFreeRdp) => {
-            RdpLocalAvailability::ClientAvailable(RdpClientKind::LinuxFreeRdp)
-        }
-        Ok(RdpProbeAvailability::MacSystemLauncher) => {
-            RdpLocalAvailability::SystemLauncherAvailable {
-                association_verified: false,
+    let local_availability = match client_mode {
+        RdpClientMode::Embedded => RdpLocalAvailability::EmbeddedEngineReady,
+        RdpClientMode::External => match rdp::probe_client_availability() {
+            Ok(RdpProbeAvailability::WindowsMstsc) => {
+                RdpLocalAvailability::ClientAvailable(RdpClientKind::WindowsMstsc)
             }
-        }
-        Err(_) => RdpLocalAvailability::Unavailable,
+            Ok(RdpProbeAvailability::LinuxFreeRdp) => {
+                RdpLocalAvailability::ClientAvailable(RdpClientKind::LinuxFreeRdp)
+            }
+            Ok(RdpProbeAvailability::MacSystemLauncher) => {
+                RdpLocalAvailability::SystemLauncherAvailable {
+                    association_verified: false,
+                }
+            }
+            Err(_) => RdpLocalAvailability::Unavailable,
+        },
     };
     let remote_tcp = probe_rdp_tcp(endpoint, cancellation, operation_deadline).await?;
     Ok(ConnectionProbeOutcome::RdpConnectivity(

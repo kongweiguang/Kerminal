@@ -20,7 +20,7 @@ use gpui_kit::{
     prelude::*,
     px, rems,
 };
-use kerminal_application::connections::management::HostAuthenticationMode;
+use kerminal_application::connections::management::{HostAuthenticationMode, RdpClientMode};
 use kerminal_domain::connections::RemoteProtocol;
 
 use crate::theme::ThemeTokens;
@@ -38,6 +38,10 @@ use super::{
     local_hosts::{LocalHostEditorMode, LocalHostEditorSection},
     panel::{ConnectionsEditorKind, ConnectionsPanel, HostFilePickerTarget},
 };
+
+#[path = "form_render_rdp.rs"]
+mod rdp;
+use rdp::{render_rdp_client_mode, render_rdp_display};
 
 const ENDPOINT_PORT_LABEL_RESERVE_PX: f32 = 92.0;
 const FORM_FIELD_GAP_PX: f32 = 12.0;
@@ -1869,7 +1873,7 @@ fn editor_section_icon(section: HostEditorSection) -> IconName {
     }
 }
 
-/// 常规页统一字段对齐，SSH 认证内部按行预留校验位，避免外层重复预留。
+/// 常规页统一字段对齐，RDP 模式与认证相邻，SSH 校验位不重复预留。
 /// @author kongweiguang
 fn render_properties(
     panel: &ConnectionsPanel,
@@ -1935,6 +1939,7 @@ fn render_properties(
                 HostEditorField::Authentication,
                 theme,
             ));
+            fields = fields.child(render_rdp_client_mode(editor, disabled, theme, cx));
         }
         RemoteProtocol::Telnet | RemoteProtocol::Serial => {}
     }
@@ -2207,6 +2212,11 @@ fn probe_outcome_message(
         ),
         ConnectionProbeOutcome::RdpConnectivity(result) => {
             let (client_zh, client_en, client_warning) = match result.local_availability {
+                RdpLocalAvailability::EmbeddedEngineReady => (
+                    "内置 RDP 引擎就绪。".to_owned(),
+                    "Built-in RDP engine is ready.".to_owned(),
+                    false,
+                ),
                 RdpLocalAvailability::ClientAvailable(client) => {
                     let name = match client {
                         kerminal_application::connections::probe::RdpClientKind::WindowsMstsc => {
@@ -3319,82 +3329,6 @@ fn render_transfer_options(
             &field_scope,
             cx,
         ))
-}
-
-/// 显示模式互斥，宽高分别定位错误；全屏禁用尺寸草稿，成对校验仍由应用层执行。
-///
-/// @author kongweiguang
-fn render_rdp_display(
-    editor: &HostEditor,
-    disabled: bool,
-    theme: ThemeTokens,
-    cx: &mut Context<ConnectionsPanel>,
-) -> impl IntoElement {
-    let field_scope = host_editor_scope(editor, "display");
-    let display_mode = RadioGroup::horizontal("host-rdp-display-mode")
-        .w_full()
-        .disabled(disabled)
-        .selected_index(Some(usize::from(!editor.rdp_fullscreen)))
-        .children([
-            Radio::new("fullscreen").label(crate::locale::text("全屏", "Fullscreen")),
-            Radio::new("windowed").label(crate::locale::text("窗口", "Windowed")),
-        ])
-        .on_change(cx.listener(|panel, index: &usize, _, cx| {
-            if let Some(editor) = panel.editor.as_mut() {
-                editor.rdp_fullscreen = *index == 0;
-            }
-            panel.reset_connection_probe();
-            cx.notify();
-        }));
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .child(field(
-            crate::locale::text("显示模式", "Display mode"),
-            display_mode,
-            theme,
-            &field_scope,
-        ))
-        .child(with_validation_issue(
-            network_option_input_field(
-                crate::locale::text("窗口宽度（像素）", "Width (px)"),
-                "",
-                Input::new(&editor.inputs.rdp_width)
-                    .disabled(disabled || editor.rdp_fullscreen)
-                    .w_full(),
-                theme,
-                &field_scope,
-            ),
-            editor,
-            HostEditorField::RdpWidth,
-            theme,
-        ))
-        .child(with_validation_issue(
-            network_option_input_field(
-                crate::locale::text("窗口高度（像素）", "Height (px)"),
-                "",
-                Input::new(&editor.inputs.rdp_height)
-                    .disabled(disabled || editor.rdp_fullscreen)
-                    .w_full(),
-                theme,
-                &field_scope,
-            ),
-            editor,
-            HostEditorField::RdpHeight,
-            theme,
-        ))
-        .child(
-            div()
-                .max_w(rems(form_field_row_max_width_rems()))
-                .text_xs()
-                .text_color(theme.muted)
-                .child(crate::locale::text(
-                    "宽、高同时留空时使用系统客户端默认尺寸。",
-                    "Leave both dimensions blank to use the system client size.",
-                )),
-        )
 }
 
 /// 设备路径、候选菜单和刷新组成同一输入行；枚举反馈放在入口说明中，区分扫描中与空列表且不预留大块正文。

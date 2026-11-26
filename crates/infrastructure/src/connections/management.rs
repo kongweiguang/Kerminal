@@ -19,8 +19,8 @@ use kerminal_application::{
             HostAuthenticationMode, HostCatalog, HostCredentialReferenceCoverage,
             HostDocumentRevision, HostDraft, HostGroup, HostGroupDeletionReceipt, HostGroupDraft,
             HostGroupSnapshot, HostManagementRepository, HostSftpOptions, HostTerminalOptions,
-            ManagedHost, ManagedJumpHost, RdpDisplayOptions, host_note_is_valid,
-            is_reserved_serial_host_tag, normalize_host_note,
+            ManagedHost, ManagedJumpHost, RdpClientMode, RdpDisplayOptions, RdpSharedFolder,
+            host_note_is_valid, is_reserved_serial_host_tag, normalize_host_note,
         },
     },
     platform::external_launch::{ExternalTargetIdentity, SavedExternalTargetLookup},
@@ -199,8 +199,28 @@ impl Default for SftpOptionsFile {
     }
 }
 
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum RdpClientModeFile {
+    Embedded,
+    #[default]
+    External,
+}
+
+#[derive(Debug, Deserialize)]
+struct RdpSharedFolderFile {
+    name: String,
+    path: PathBuf,
+    #[serde(default)]
+    read_only: bool,
+}
+
 #[derive(Debug, Deserialize)]
 struct RdpOptionsFile {
+    #[serde(default)]
+    client_mode: RdpClientModeFile,
+    #[serde(default)]
+    shared_folders: Vec<RdpSharedFolderFile>,
     #[serde(default = "default_rdp_fullscreen")]
     fullscreen: bool,
     width: Option<u16>,
@@ -211,6 +231,8 @@ impl Default for RdpOptionsFile {
     /// 缺少 RDP 子表时继续采用已存在客户端的全屏行为，尺寸由客户端决定。
     fn default() -> Self {
         Self {
+            client_mode: RdpClientModeFile::External,
+            shared_folders: Vec::new(),
             fullscreen: default_rdp_fullscreen(),
             width: None,
             height: None,
@@ -246,7 +268,7 @@ impl HostConfigurationRepository {
         }
     }
 
-    /// 共用 schema 解析主机字段并保留全部普通标签；原始 TOML revision 用于保护并发编辑。
+    /// 共用 schema 解码主机与旧 RDP 默认值；原始 TOML revision 用于保护并发编辑。
     ///
     /// @author kongweiguang
     fn decode_host(document: ConfigDocument, requested_id: &HostId) -> AppResult<ManagedHost> {
@@ -324,6 +346,20 @@ impl HostConfigurationRepository {
                 concurrency: file.ssh_options.sftp.concurrency,
             },
             rdp_display: RdpDisplayOptions {
+                client_mode: match file.rdp_options.client_mode {
+                    RdpClientModeFile::Embedded => RdpClientMode::Embedded,
+                    RdpClientModeFile::External => RdpClientMode::External,
+                },
+                shared_folders: file
+                    .rdp_options
+                    .shared_folders
+                    .into_iter()
+                    .map(|folder| RdpSharedFolder {
+                        name: folder.name,
+                        path: folder.path,
+                        read_only: folder.read_only,
+                    })
+                    .collect(),
                 fullscreen: file.rdp_options.fullscreen,
                 width: file.rdp_options.width,
                 height: file.rdp_options.height,
@@ -1386,7 +1422,7 @@ fn apply_host_draft(
     Ok(())
 }
 
-/// 只更新编辑器拥有的选项键；保留第三方扩展，且秒数必须无损表达，避免保存后悄悄取整。
+/// 只更新编辑器拥有的选项键；RDP 目录沿用原表装饰，秒数必须无损表达。
 ///
 /// @author kongweiguang
 fn write_host_options(root: &mut Table, draft: &HostDraft) -> AppResult<()> {
@@ -1455,6 +1491,15 @@ fn write_host_options(root: &mut Table, draft: &HostDraft) -> AppResult<()> {
         sftp.remove("concurrency");
     }
     let rdp = ensure_table(root, "rdp_options")?;
+    set_string(
+        rdp,
+        "client_mode",
+        match draft.rdp_display.client_mode {
+            RdpClientMode::Embedded => "embedded",
+            RdpClientMode::External => "external",
+        },
+    );
+    write_rdp_shared_folders(rdp, &draft.rdp_display.shared_folders)?;
     set_value(rdp, "fullscreen", Value::from(draft.rdp_display.fullscreen));
     for (key, value) in [
         ("width", draft.rdp_display.width),
@@ -1465,6 +1510,77 @@ fn write_host_options(root: &mut Table, draft: &HostDraft) -> AppResult<()> {
         } else {
             rdp.remove(key);
         }
+    }
+    Ok(())
+}
+
+/// 按共享名复用原表的注释和扩展字段，删除目录时仅移除该目录对应的表。
+/// @author kongweiguang
+fn write_rdp_shared_folders(rdp: &mut Table, folders: &[RdpSharedFolder]) -> AppResult<()> {
+    if let Some(array) = rdp.get_mut("shared_folders").and_then(Item::as_array_mut) {
+        let previous = array.iter().cloned().collect::<Vec<_>>();
+        let mut rows = Vec::with_capacity(folders.len());
+        for folder in folders {
+            let path = folder
+                .path
+                .to_str()
+                .ok_or_else(|| AppError::invalid("RDP 共享目录路径必须能编码为 UTF-8"))?;
+            let mut row = previous
+                .iter()
+                .find(|value| {
+                    value
+                        .as_inline_table()
+                        .and_then(|table| table.get("name"))
+                        .and_then(Value::as_str)
+                        == Some(folder.name.as_str())
+                })
+                .cloned()
+                .unwrap_or_else(|| Value::InlineTable(toml_edit::InlineTable::new()));
+            let table = row
+                .as_inline_table_mut()
+                .ok_or_else(|| AppError::invalid("RDP 共享目录表格式无效"))?;
+            for (key, mut value) in [
+                ("name", Value::from(folder.name.as_str())),
+                ("path", Value::from(path)),
+                ("read_only", Value::from(folder.read_only)),
+            ] {
+                if let Some(existing) = table.get_mut(key) {
+                    *value.decor_mut() = existing.decor().clone();
+                    *existing = value;
+                } else {
+                    table.insert(key, value);
+                }
+            }
+            rows.push(row);
+        }
+        array.clear();
+        array.extend(rows);
+        return Ok(());
+    }
+    let previous = rdp.get("shared_folders").and_then(Item::as_array_of_tables);
+    let mut tables = ArrayOfTables::new();
+    for folder in folders {
+        let path = folder
+            .path
+            .to_str()
+            .ok_or_else(|| AppError::invalid("RDP 共享目录路径必须能编码为 UTF-8"))?;
+        let mut table = previous
+            .and_then(|items| {
+                items.iter().find(|item| {
+                    item.get("name").and_then(Item::as_str) == Some(folder.name.as_str())
+                })
+            })
+            .cloned()
+            .unwrap_or_default();
+        set_string(&mut table, "name", &folder.name);
+        set_string(&mut table, "path", path);
+        set_value(&mut table, "read_only", Value::from(folder.read_only));
+        tables.push(table);
+    }
+    if folders.is_empty() {
+        rdp.remove("shared_folders");
+    } else {
+        rdp.insert("shared_folders", Item::ArrayOfTables(tables));
     }
     Ok(())
 }

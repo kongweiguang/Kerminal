@@ -65,6 +65,7 @@ fn rdp_file_respects_window_mode_and_paired_dimensions() {
         fullscreen: false,
         width: Some(1440),
         height: Some(900),
+        ..Default::default()
     };
     let content = artifact::rdp_file_content(&endpoint("alice"), None, &display);
     assert!(content.contains("screen mode id:i:1\r\n"));

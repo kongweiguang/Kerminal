@@ -547,6 +547,7 @@ async fn fullscreen_rdp_ignores_and_clears_invalid_window_dimensions() {
         fullscreen: true,
         width: Some(1),
         height: Some(1),
+        ..RdpDisplayOptions::default()
     };
 
     let saved = service
@@ -557,6 +558,58 @@ async fn fullscreen_rdp_ignores_and_clears_invalid_window_dimensions() {
     assert!(saved.rdp_display.fullscreen);
     assert!(saved.rdp_display.width.is_none());
     assert!(saved.rdp_display.height.is_none());
+}
+
+/// 非 RDP 主机忽略隐藏共享目录的非法草稿，规范化后仍可安全持久化。
+/// @author kongweiguang
+#[tokio::test]
+async fn rdp_invalid_hidden_options_do_not_block_other_protocols() {
+    let host = password_host();
+    let service = HostManagementService::new(Arc::new(MemoryHosts::new(
+        host.clone(),
+        SaveDisposition::Commit,
+    )));
+    let mut draft = draft_for(&host, "SSH with stale RDP draft");
+    draft.rdp_display.shared_folders.push(
+        kerminal_application::connections::management::RdpSharedFolder {
+            name: "invalid/name".into(),
+            path: "relative".into(),
+            read_only: false,
+        },
+    );
+    let saved = service
+        .save_host(draft, Some(host.revision.clone()))
+        .await
+        .expect("inactive RDP options are cleared");
+    assert_eq!(saved.rdp_display, RdpDisplayOptions::default());
+}
+
+/// RDP 全屏也必须拒绝无效共享目录；不能把目录错误误归类为隐藏尺寸错误。
+/// @author kongweiguang
+#[tokio::test]
+async fn rdp_fullscreen_still_validates_shared_folders() {
+    let host = password_host();
+    let service = HostManagementService::new(Arc::new(MemoryHosts::new(
+        host.clone(),
+        SaveDisposition::Commit,
+    )));
+    let mut draft = draft_for(&host, "RDP shared folder");
+    draft.protocol = RemoteProtocol::Rdp;
+    draft.endpoint.port = 3389;
+    draft.authentication = None;
+    draft.rdp_display.shared_folders.push(
+        kerminal_application::connections::management::RdpSharedFolder {
+            name: "invalid/name".into(),
+            path: "relative".into(),
+            read_only: false,
+        },
+    );
+    assert!(
+        service
+            .save_host(draft, Some(host.revision.clone()))
+            .await
+            .is_err()
+    );
 }
 
 /// 独立 SFTP 即使来自旧 false 配置，显式保存也始终恢复其必需的文件能力。

@@ -260,6 +260,7 @@ fn transient_target(protocol: RemoteProtocol) -> ConnectionProbeTarget {
             .then(|| RemotePath::parse("/").expect("static SFTP root path")),
         check_optional_sftp: false,
         serial,
+        rdp_client_mode: Default::default(),
         timeout: Duration::from_secs(5),
         transient_credentials: Vec::new(),
     }
@@ -529,6 +530,7 @@ async fn rdp_probe_reports_local_and_loopback_states_independently() {
 
     let outcome = probe_rdp_connectivity(
         &endpoint,
+        RdpClientMode::External,
         &CancellationToken::new(),
         Instant::now() + Duration::from_secs(2),
     )
@@ -547,6 +549,36 @@ async fn rdp_probe_reports_local_and_loopback_states_independently() {
     assert_eq!(result.remote_port, endpoint.port);
     assert_eq!(result.remote_tcp, RdpTcpReachability::Reachable);
     drop(listener);
+}
+
+/// 内置模式仍执行真实 TCP 探测，但结果不依赖系统是否安装外部客户端。
+/// @author kongweiguang
+#[tokio::test]
+async fn rdp_embedded_probe_checks_loopback_without_external_client() {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("loopback");
+    let endpoint = HostEndpoint {
+        host: "127.0.0.1".to_owned(),
+        port: listener.local_addr().expect("address").port(),
+        username: String::new(),
+    };
+    let outcome = probe_rdp_connectivity(
+        &endpoint,
+        RdpClientMode::Embedded,
+        &CancellationToken::new(),
+        Instant::now() + Duration::from_secs(2),
+    )
+    .await
+    .expect("probe");
+    let ConnectionProbeOutcome::RdpConnectivity(result) = outcome else {
+        panic!("RDP result")
+    };
+    assert_eq!(
+        result.local_availability,
+        RdpLocalAvailability::EmbeddedEngineReady
+    );
+    assert_eq!(result.remote_tcp, RdpTcpReachability::Reachable);
 }
 
 /// Windows loopback 拒绝在验证机约 2.05 秒返回；测试单独留 5 秒预算，仍验证真实拒绝类别且不改生产 deadline。

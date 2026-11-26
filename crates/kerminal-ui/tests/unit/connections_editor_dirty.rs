@@ -20,7 +20,7 @@ use kerminal_application::{
             HostAuthenticationMode, HostDocumentRevision, HostDraft, HostGroup,
             HostGroupDeletionReceipt, HostGroupDraft, HostGroupSnapshot, HostManagementRepository,
             HostManagementService, HostRouteSettings, HostSftpOptions, HostTerminalOptions,
-            ManagedHost, RdpDisplayOptions,
+            ManagedHost, RdpClientMode, RdpDisplayOptions, RdpSharedFolder,
         },
     },
     plugins::PluginRegistry,
@@ -478,6 +478,206 @@ fn duplicate_sftp_as_ssh_preserves_endpoint_without_modifying_source(app: &mut T
         )
     });
     close_clean_editor(&panel, visual);
+}
+
+/// RDP 副本必须保留客户端和共享目录，即使复制后不再持有源主机或凭据引用。
+/// @author kongweiguang
+#[gpui_kit::test]
+fn connections_rdp_duplicate_preserves_display_options(app: &mut TestAppContext) {
+    let mut source = existing_host();
+    source.protocol = RemoteProtocol::Rdp;
+    source.endpoint.port = 3389;
+    source.authentication = None;
+    source.rdp_display.client_mode = RdpClientMode::Embedded;
+    source.rdp_display.fullscreen = true;
+    source.rdp_display.width = Some(1440);
+    source.rdp_display.height = Some(900);
+    source.rdp_display.shared_folders = vec![RdpSharedFolder {
+        name: "Docs".into(),
+        path: std::env::current_dir().expect("absolute path"),
+        read_only: true,
+    }];
+    let id = source.id.clone();
+    let (_runtime, panel, visual) = fixture(app, vec![source.clone()], Vec::new());
+    update_panel(&panel, visual, |panel, window, cx| {
+        panel.duplicate_saved_host(&id, window, cx);
+    });
+    update_panel(&panel, visual, |panel, _, cx| {
+        let editor = panel.editor.as_ref().expect("copy editor");
+        assert!(editor.original.is_none());
+        assert_eq!(
+            editor.to_draft(&[], cx).expect("RDP draft").rdp_display,
+            source.rdp_display
+        );
+    });
+}
+
+/// 新草稿切换协议后保留 RDP 模式和选择的目录，目录选择取消或过期回执不能改写草稿。
+/// @author kongweiguang
+#[gpui_kit::test]
+fn connections_rdp_picker_and_protocol_draft(app: &mut TestAppContext) {
+    use super::HostFilePickerTarget;
+    let (_runtime, panel, visual) = fixture(app, Vec::new(), Vec::new());
+    update_panel(&panel, visual, |panel, window, cx| {
+        panel.create_host_with_protocol(RemoteProtocol::Rdp, window, cx);
+    });
+    update_panel(&panel, visual, |panel, window, cx| {
+        assert_eq!(
+            panel.editor.as_ref().unwrap().rdp_client_mode,
+            RdpClientMode::Embedded
+        );
+        let generation = panel
+            .request_host_file_picker(HostFilePickerTarget::RdpSharedFolder, cx)
+            .expect("picker");
+        assert!(panel.set_host_file_path(
+            generation,
+            HostFilePickerTarget::RdpSharedFolder,
+            None,
+            window,
+            cx
+        ));
+        assert!(panel.editor.as_ref().unwrap().rdp_shared_folders.is_empty());
+        let generation = panel
+            .request_host_file_picker(HostFilePickerTarget::RdpSharedFolder, cx)
+            .expect("picker");
+        let path = std::env::current_dir().expect("absolute path");
+        assert!(panel.set_host_file_path(
+            generation,
+            HostFilePickerTarget::RdpSharedFolder,
+            Some(path.clone()),
+            window,
+            cx
+        ));
+        assert_eq!(
+            panel.editor.as_ref().unwrap().rdp_shared_folders[0].path,
+            path
+        );
+        assert!(!panel.set_host_file_path(
+            generation,
+            HostFilePickerTarget::RdpSharedFolder,
+            Some(path),
+            window,
+            cx
+        ));
+        assert!(panel.editor.as_ref().unwrap().is_dirty(cx));
+    });
+    update_panel(&panel, visual, |panel, window, cx| {
+        panel.activate_remote_protocol(RemoteProtocol::Ssh, window, cx);
+    });
+    update_panel(&panel, visual, |panel, window, cx| {
+        panel.activate_remote_protocol(RemoteProtocol::Rdp, window, cx);
+    });
+    visual.update(|_, app| {
+        let editor = panel.read(app).editor.as_ref().unwrap();
+        assert_eq!(editor.rdp_client_mode, RdpClientMode::Embedded);
+        assert_eq!(editor.rdp_shared_folders.len(), 1);
+    });
+}
+
+/// 外部客户端保存投影不接受隐藏的非法共享项，但返回内置模式时草稿仍在。
+/// @author kongweiguang
+#[gpui_kit::test]
+fn connections_rdp_external_ignores_invalid_hidden_folder_draft(app: &mut TestAppContext) {
+    let (_runtime, panel, visual) = fixture(app, Vec::new(), Vec::new());
+    update_panel(&panel, visual, |panel, window, cx| {
+        panel.create_host_with_protocol(RemoteProtocol::Rdp, window, cx);
+    });
+    update_panel(&panel, visual, |panel, _, cx| {
+        let editor = panel.editor.as_mut().expect("RDP editor");
+        editor.rdp_shared_folders.push(RdpSharedFolder {
+            name: "invalid/name".into(),
+            path: "relative".into(),
+            read_only: false,
+        });
+        editor.rdp_client_mode = RdpClientMode::External;
+        let draft = editor.to_draft(&[], cx).expect("external save projection");
+        assert!(draft.rdp_display.shared_folders.is_empty());
+        assert!(draft.rdp_display.validate().is_ok());
+        editor.rdp_client_mode = RdpClientMode::Embedded;
+        assert_eq!(editor.rdp_shared_folders.len(), 1);
+    });
+}
+
+/// 通过控件可访问名称点击单选、只读与移除，确认受控状态和探测失效真实接线。
+/// @author kongweiguang
+#[gpui_kit::test]
+fn connections_rdp_controls_update_draft_and_reset_probe(app: &mut TestAppContext) {
+    use super::HostFilePickerTarget;
+    use kerminal_application::connections::probe::{
+        ConnectionProbeOutcome, ProbeVerificationLevel,
+    };
+
+    /// 使用真实控件语义定位点击目标，避免根据固定像素猜测布局。
+    fn click_label(visual: &mut VisualTestContext, label: gpui_kit::SharedString) {
+        let bounds = visual.update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|item| item.label() == Some(label.as_ref()))
+                .expect("accessible control")
+                .bounds()
+        });
+        visual.simulate_click(bounds.center(), Default::default());
+        draw(visual);
+    }
+    let (_runtime, panel, visual) = fixture(app, Vec::new(), Vec::new());
+    visual.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(1200.)));
+    update_panel(&panel, visual, |panel, window, cx| {
+        panel.create_host_with_protocol(RemoteProtocol::Rdp, window, cx);
+        panel.probe_outcome = Some(ConnectionProbeOutcome::Verified(
+            ProbeVerificationLevel::TelnetTransportConnected,
+        ));
+    });
+    click_label(visual, crate::locale::text("外部客户端", "External client"));
+    visual.update(|_, app| {
+        let panel = panel.read(app);
+        assert_eq!(
+            panel.editor.as_ref().unwrap().rdp_client_mode,
+            RdpClientMode::External
+        );
+        assert!(panel.probe_outcome.is_none());
+    });
+    click_label(visual, crate::locale::text("内置客户端", "Built-in client"));
+    update_panel(&panel, visual, |panel, window, cx| {
+        panel.select_editor_section(HostEditorSection::Display, window, cx);
+        let generation = panel
+            .request_host_file_picker(HostFilePickerTarget::RdpSharedFolder, cx)
+            .expect("picker");
+        let path = std::env::current_dir().expect("absolute path");
+        assert!(panel.set_host_file_path(
+            generation,
+            HostFilePickerTarget::RdpSharedFolder,
+            Some(path),
+            window,
+            cx
+        ));
+    });
+    let name = visual.update(|_, app| {
+        panel.read(app).editor.as_ref().unwrap().rdp_shared_folders[0]
+            .name
+            .clone()
+    });
+    click_label(
+        visual,
+        crate::locale::text(format!("{name} 只读"), format!("{name} read-only")),
+    );
+    visual.update(|_, app| {
+        assert!(panel.read(app).editor.as_ref().unwrap().rdp_shared_folders[0].read_only)
+    });
+    click_label(
+        visual,
+        crate::locale::text(format!("移除 {name}"), format!("Remove {name}")),
+    );
+    visual.update(|_, app| {
+        assert!(
+            panel
+                .read(app)
+                .editor
+                .as_ref()
+                .unwrap()
+                .rdp_shared_folders
+                .is_empty()
+        )
+    });
 }
 
 /// 五种新建协议在真实输入控件完成初始化后均应可直接关闭。

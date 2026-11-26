@@ -108,6 +108,32 @@ fn probe_plan_drops_rdp_password_without_client_or_network_payload() {
     assert!(built.profile.rdp_password.is_none());
 }
 
+/// 客户端模式必须随草稿进入适配器；只有内置模式的共享目录参与测试校验。
+/// @author kongweiguang
+#[test]
+fn rdp_probe_plan_preserves_mode_and_ignores_external_folder_draft() {
+    let mut draft = ssh_draft(HostAuthenticationMode::Agent);
+    draft.protocol = RemoteProtocol::Rdp;
+    draft.endpoint.port = 3389;
+    draft.authentication = None;
+    draft.rdp_display.client_mode = RdpClientMode::Embedded;
+    let built = build_probe_target(request(draft.clone(), Vec::new())).expect("embedded probe");
+    assert_eq!(built.rdp_client_mode, RdpClientMode::Embedded);
+    draft
+        .rdp_display
+        .shared_folders
+        .push(crate::connections::management::RdpSharedFolder {
+            name: "bad/name".into(),
+            path: "relative".into(),
+            read_only: false,
+        });
+    assert!(build_probe_target(request(draft.clone(), Vec::new())).is_err());
+    draft.rdp_display.client_mode = RdpClientMode::External;
+    let built = build_probe_target(request(draft, Vec::new()))
+        .expect("external ignores hidden folder draft");
+    assert_eq!(built.rdp_client_mode, RdpClientMode::External);
+}
+
 /// 确保 SFTP 探测只传递已校验的起始目录，未配置时与 UI 一致指向根目录。
 ///
 /// @author kongweiguang

@@ -2,7 +2,11 @@
 //!
 //! @author kongweiguang
 
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashSet},
+    path::PathBuf,
+    sync::Arc,
+};
 
 use async_trait::async_trait;
 use kerminal_domain::{
@@ -110,18 +114,38 @@ impl HostSftpOptions {
     }
 }
 
-/// RDP 显示选项以同一配置快照驱动平台启动，不让客户端 adapter 猜测用户选择。
+/// 旧配置缺省使用外部客户端；新建表单可独立选择内置模式。
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum RdpClientMode {
+    Embedded,
+    #[default]
+    External,
+}
+
+/// 本地共享目录只保存配置，不暗示目录已授权或远端能够访问。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RdpSharedFolder {
+    pub name: String,
+    pub path: PathBuf,
+    pub read_only: bool,
+}
+
+/// RDP 显示与客户端选项共用配置快照，避免不同入口猜测用户选择。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RdpDisplayOptions {
+    pub client_mode: RdpClientMode,
+    pub shared_folders: Vec<RdpSharedFolder>,
     pub fullscreen: bool,
     pub width: Option<u16>,
     pub height: Option<u16>,
 }
 
 impl Default for RdpDisplayOptions {
-    /// 保持当前 launcher 的全屏默认值；缺省尺寸交由客户端选择。
+    /// 旧主机缺省为外部全屏客户端；新建表单可单独选择内置模式。
     fn default() -> Self {
         Self {
+            client_mode: RdpClientMode::External,
+            shared_folders: Vec::new(),
             fullscreen: true,
             width: None,
             height: None,
@@ -130,10 +154,16 @@ impl Default for RdpDisplayOptions {
 }
 
 impl RdpDisplayOptions {
-    /// 平台适配器和配置入口共用成对尺寸规则，拒绝半份或越界配置而非猜测补齐。
-    ///
+    /// 尺寸和共享目录采用统一规则，供保存、文件校验与客户端入口复用。
     /// @author kongweiguang
     pub fn validate(&self) -> AppResult<()> {
+        self.validate_dimensions()?;
+        Self::validate_shared_folders(&self.shared_folders)
+    }
+
+    /// 全屏隐藏尺寸时可单独检查并清理尺寸，不能误把共享目录错误当成尺寸错误。
+    /// @author kongweiguang
+    pub fn validate_dimensions(&self) -> AppResult<()> {
         if self.width.is_some() != self.height.is_some()
             || self
                 .width
@@ -143,6 +173,36 @@ impl RdpDisplayOptions {
                 .is_some_and(|height| !(480..=8192).contains(&height))
         {
             return Err(AppError::invalid("RDP 窗口尺寸必须成对填写且在支持范围内"));
+        }
+        Ok(())
+    }
+
+    /// 共享名按去除首尾空白后的大小写无关形式去重，路径必须可无损写入 TOML。
+    /// @author kongweiguang
+    pub fn validate_shared_folders(folders: &[RdpSharedFolder]) -> AppResult<()> {
+        if folders.len() > 16 {
+            return Err(AppError::invalid("RDP 共享目录最多允许 16 个"));
+        }
+        let mut names = HashSet::new();
+        for folder in folders {
+            let name = folder.name.trim();
+            if name.is_empty()
+                || folder.name.chars().count() > 64
+                || folder.name.chars().any(char::is_control)
+                || folder.name.contains(['/', '\\', ':'])
+                || folder.name.contains("..")
+                || !names.insert(name.to_lowercase())
+            {
+                return Err(AppError::invalid("RDP 共享目录名称无效或重复"));
+            }
+            if !folder.path.is_absolute()
+                || folder
+                    .path
+                    .to_str()
+                    .is_none_or(|path| path.trim().is_empty() || path.chars().any(char::is_control))
+            {
+                return Err(AppError::invalid("RDP 共享目录必须是有效的本地绝对路径"));
+            }
         }
         Ok(())
     }
@@ -1657,7 +1717,7 @@ fn normalize_protocol_host_options(draft: &mut HostDraft) {
     }
     if draft.protocol == RemoteProtocol::Rdp
         && draft.rdp_display.fullscreen
-        && draft.rdp_display.validate().is_err()
+        && draft.rdp_display.validate_dimensions().is_err()
     {
         draft.rdp_display.width = None;
         draft.rdp_display.height = None;
@@ -1810,7 +1870,7 @@ fn validate_host_draft(draft: &HostDraft) -> AppResult<()> {
     {
         return Err(AppError::invalid("SFTP 起始目录或主机并发数无效"));
     }
-    if draft.protocol == RemoteProtocol::Rdp && !draft.rdp_display.fullscreen {
+    if draft.protocol == RemoteProtocol::Rdp {
         draft.rdp_display.validate()?;
     }
     if let Some(proxy) = &draft.route.proxy

@@ -23,7 +23,8 @@ use kerminal_application::{
             CredentialCleanupStatus, HostAuthenticationMode, HostCredentialChange,
             HostCredentialSlot, HostDeletionReceipt, HostDraft, HostGroup,
             HostGroupDeletionReceipt, HostGroupDraft, HostGroupSnapshot, HostManagementService,
-            HostSaveRecoveryToken, ManagedHost, RecoverableHostSaveOutcome,
+            HostSaveRecoveryToken, ManagedHost, RdpClientMode, RdpDisplayOptions, RdpSharedFolder,
+            RecoverableHostSaveOutcome,
         },
         probe::{
             ConnectionProbeOutcome, ConnectionProbeRequest, ConnectionProbeService, ProbeField,
@@ -267,6 +268,51 @@ pub enum HostFilePickerTarget {
     LocalShell,
     LocalWorkingDirectory,
     SftpLocalDirectory,
+    RdpSharedFolder,
+}
+
+/// 从原生目录选择结果生成稳定且无重复的共享名；目录根或非法名称使用通用名称。
+/// @author kongweiguang
+fn rdp_shared_folder_from_path(
+    path: PathBuf,
+    existing: &[RdpSharedFolder],
+) -> Option<RdpSharedFolder> {
+    if existing.len() >= 16 {
+        return None;
+    }
+    let candidate = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("")
+        .trim();
+    let base = if candidate.is_empty()
+        || candidate.contains(['/', '\\', ':'])
+        || candidate.contains("..")
+        || candidate.chars().any(char::is_control)
+    {
+        "Shared folder"
+    } else {
+        candidate
+    };
+    let base = base.chars().take(56).collect::<String>();
+    for index in 1..=17 {
+        let name = if index == 1 {
+            base.clone()
+        } else {
+            format!("{base} ({index})")
+        };
+        let folder = RdpSharedFolder {
+            name,
+            path: path.clone(),
+            read_only: false,
+        };
+        let mut folders = existing.to_vec();
+        folders.push(folder.clone());
+        if RdpDisplayOptions::validate_shared_folders(&folders).is_ok() {
+            return Some(folder);
+        }
+    }
+    None
 }
 
 /// 本地与远程共用一个编辑弹层，但草稿各自独立保存以免切换协议覆盖输入。
@@ -1338,8 +1384,8 @@ impl ConnectionsPanel {
         let Some(path) = path.to_str() else {
             self.status = Some(
                 crate::locale::text(
-                    "所选路径无法编码为 UTF-8，请手动填写。",
-                    "The selected path is not valid UTF-8. Enter it manually.",
+                    "所选路径无法编码为 UTF-8，请选择其他路径。",
+                    "The selected path is not valid UTF-8. Choose another path.",
                 )
                 .to_string(),
             );
@@ -1371,6 +1417,26 @@ impl ConnectionsPanel {
                     .inputs
                     .sftp_local_directory
                     .update(cx, |input, cx| input.set_value(path.to_owned(), window, cx));
+                self.reset_connection_probe();
+            }
+            HostFilePickerTarget::RdpSharedFolder => {
+                let Some(editor) = self.editor.as_mut() else {
+                    return false;
+                };
+                match rdp_shared_folder_from_path(PathBuf::from(path), &editor.rdp_shared_folders) {
+                    Some(folder) => editor.rdp_shared_folders.push(folder),
+                    None => {
+                        self.status = Some(
+                            crate::locale::text(
+                                "无法添加该目录，请检查路径和目录数量。",
+                                "Could not add the folder. Check its path and the folder limit.",
+                            )
+                            .to_string(),
+                        );
+                        cx.notify();
+                        return true;
+                    }
+                }
                 self.reset_connection_probe();
             }
             HostFilePickerTarget::LocalShell | HostFilePickerTarget::LocalWorkingDirectory => {
@@ -1428,6 +1494,13 @@ impl ConnectionsPanel {
                 self.editor.as_ref().is_some_and(|editor| {
                     matches!(editor.protocol, RemoteProtocol::Ssh | RemoteProtocol::Sftp)
                         && editor.sftp_enabled
+                })
+            }
+            (Some(ConnectionsEditorKind::Remote), HostFilePickerTarget::RdpSharedFolder) => {
+                self.editor.as_ref().is_some_and(|editor| {
+                    editor.protocol == RemoteProtocol::Rdp
+                        && editor.rdp_client_mode == RdpClientMode::Embedded
+                        && editor.rdp_shared_folders.len() < 16
                 })
             }
             (Some(ConnectionsEditorKind::Local), HostFilePickerTarget::LocalShell)

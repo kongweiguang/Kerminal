@@ -18,7 +18,7 @@ use kerminal_application::{
     connections::management::{
         HostAuthenticationMode, HostCredentialChange, HostCredentialSlot, HostDraft, HostGroup,
         HostRouteSettings, HostSftpOptions, HostTerminalOptions, ManagedHost, ManagedJumpHost,
-        RdpDisplayOptions,
+        RdpClientMode, RdpDisplayOptions, RdpSharedFolder,
     },
 };
 use kerminal_domain::{
@@ -52,6 +52,8 @@ pub(super) struct HostEditor {
     pub(super) preserve_mtime: bool,
     pub(super) follow_source_symlinks: bool,
     pub(super) rdp_fullscreen: bool,
+    pub(super) rdp_client_mode: RdpClientMode,
+    pub(super) rdp_shared_folders: Vec<RdpSharedFolder>,
     pub(super) serial_data_bits: SerialDataBits,
     pub(super) serial_stop_bits: SerialStopBits,
     pub(super) serial_parity: SerialParity,
@@ -334,6 +336,8 @@ struct HostProtocolBaseline {
     preserve_mtime: bool,
     follow_source_symlinks: bool,
     rdp_fullscreen: bool,
+    rdp_client_mode: RdpClientMode,
+    rdp_shared_folders: Vec<RdpSharedFolder>,
     serial_data_bits: SerialDataBits,
     serial_stop_bits: SerialStopBits,
     serial_parity: SerialParity,
@@ -419,6 +423,8 @@ struct HostProtocolDraft {
     preserve_mtime: bool,
     follow_source_symlinks: bool,
     rdp_fullscreen: bool,
+    rdp_client_mode: RdpClientMode,
+    rdp_shared_folders: Vec<RdpSharedFolder>,
     serial_data_bits: SerialDataBits,
     serial_stop_bits: SerialStopBits,
     serial_parity: SerialParity,
@@ -448,6 +454,8 @@ impl HostProtocolDraft {
             preserve_mtime: editor.preserve_mtime,
             follow_source_symlinks: editor.follow_source_symlinks,
             rdp_fullscreen: editor.rdp_fullscreen,
+            rdp_client_mode: editor.rdp_client_mode,
+            rdp_shared_folders: editor.rdp_shared_folders.clone(),
             serial_data_bits: editor.serial_data_bits,
             serial_stop_bits: editor.serial_stop_bits,
             serial_parity: editor.serial_parity,
@@ -475,6 +483,8 @@ impl HostProtocolDraft {
         editor.preserve_mtime = self.preserve_mtime;
         editor.follow_source_symlinks = self.follow_source_symlinks;
         editor.rdp_fullscreen = self.rdp_fullscreen;
+        editor.rdp_client_mode = self.rdp_client_mode;
+        editor.rdp_shared_folders = self.rdp_shared_folders;
         editor.serial_data_bits = self.serial_data_bits;
         editor.serial_stop_bits = self.serial_stop_bits;
         editor.serial_parity = self.serial_parity;
@@ -915,6 +925,13 @@ impl HostEditor {
             rdp_fullscreen: host
                 .as_ref()
                 .is_none_or(|value| value.rdp_display.fullscreen),
+            rdp_client_mode: host.as_ref().map_or(RdpClientMode::Embedded, |value| {
+                value.rdp_display.client_mode
+            }),
+            rdp_shared_folders: host
+                .as_ref()
+                .map(|value| value.rdp_display.shared_folders.clone())
+                .unwrap_or_default(),
             serial_data_bits,
             serial_stop_bits,
             serial_parity,
@@ -966,6 +983,8 @@ impl HostEditor {
                     preserve_mtime: true,
                     follow_source_symlinks: false,
                     rdp_fullscreen: true,
+                    rdp_client_mode: RdpClientMode::Embedded,
+                    rdp_shared_folders: Vec::new(),
                     serial_data_bits,
                     serial_stop_bits,
                     serial_parity,
@@ -1432,6 +1451,8 @@ impl HostEditor {
             preserve_mtime: self.preserve_mtime,
             follow_source_symlinks: self.follow_source_symlinks,
             rdp_fullscreen: self.rdp_fullscreen,
+            rdp_client_mode: self.rdp_client_mode,
+            rdp_shared_folders: self.rdp_shared_folders.clone(),
             serial_data_bits: self.serial_data_bits,
             serial_stop_bits: self.serial_stop_bits,
             serial_parity: self.serial_parity,
@@ -1489,7 +1510,7 @@ impl HostEditor {
         }
     }
 
-    /// 仅投影当前协议生效的高级字段；禁用字段保留原值，避免无关草稿阻止保存。
+    /// 仅投影当前协议生效的高级字段；外部 RDP 隐藏的无效目录保留在编辑器而不阻断保存。
     /// 串口 endpoint 只由设备路径投影，SFTP-only 能力固定开启；所选私钥来源未完成时不退用隐藏材料。
     /// @author kongweiguang
     pub(super) fn to_draft(
@@ -1710,29 +1731,61 @@ impl HostEditor {
                     .map(|host| host.sftp_options.clone())
                     .unwrap_or_default(),
             },
-            rdp_display: if self.protocol == RemoteProtocol::Rdp && !self.rdp_fullscreen {
-                RdpDisplayOptions {
-                    fullscreen: false,
-                    width: parse_option_number(
-                        &read_input(&self.inputs.rdp_width, cx),
-                        640,
-                        8192,
-                        "RDP 宽度必须为 640 到 8192",
-                    )?,
-                    height: parse_option_number(
-                        &read_input(&self.inputs.rdp_height, cx),
-                        480,
-                        8192,
-                        "RDP 高度必须为 480 到 8192",
-                    )?,
-                }
-            } else if self.protocol == RemoteProtocol::Rdp {
+            rdp_display: if self.protocol == RemoteProtocol::Rdp {
                 let mut display = self
                     .original
                     .as_ref()
                     .map(|host| host.rdp_display.clone())
                     .unwrap_or_default();
-                display.fullscreen = true;
+                display.client_mode = self.rdp_client_mode;
+                display.shared_folders = if self.rdp_client_mode == RdpClientMode::External
+                    && RdpDisplayOptions::validate_shared_folders(&self.rdp_shared_folders).is_err()
+                {
+                    self.original
+                        .as_ref()
+                        .map(|host| host.rdp_display.shared_folders.clone())
+                        .filter(|folders| {
+                            RdpDisplayOptions::validate_shared_folders(folders).is_ok()
+                        })
+                        .unwrap_or_default()
+                } else {
+                    self.rdp_shared_folders.clone()
+                };
+                display.fullscreen = self.rdp_fullscreen;
+                if !self.rdp_fullscreen {
+                    display.width = parse_option_number(
+                        &read_input(&self.inputs.rdp_width, cx),
+                        640,
+                        8192,
+                        "RDP 宽度必须为 640 到 8192",
+                    )?;
+                    display.height = parse_option_number(
+                        &read_input(&self.inputs.rdp_height, cx),
+                        480,
+                        8192,
+                        "RDP 高度必须为 480 到 8192",
+                    )?;
+                } else if self.original.is_none() {
+                    // 副本没有原主机引用；只恢复完整且有效的隐藏尺寸，不让无效草稿阻断全屏保存。
+                    let width = parse_option_number(
+                        &read_input(&self.inputs.rdp_width, cx),
+                        640,
+                        8192,
+                        "RDP 宽度无效",
+                    );
+                    let height = parse_option_number(
+                        &read_input(&self.inputs.rdp_height, cx),
+                        480,
+                        8192,
+                        "RDP 高度无效",
+                    );
+                    if let (Ok(width), Ok(height)) = (width, height)
+                        && width.is_some() == height.is_some()
+                    {
+                        display.width = width;
+                        display.height = height;
+                    }
+                }
                 display
             } else {
                 self.original
@@ -1946,6 +1999,8 @@ impl HostEditor {
             self.preserve_mtime = true;
             self.follow_source_symlinks = false;
             self.rdp_fullscreen = true;
+            self.rdp_client_mode = RdpClientMode::Embedded;
+            self.rdp_shared_folders.clear();
             self.serial_data_bits = SerialDataBits::Eight;
             self.serial_stop_bits = SerialStopBits::One;
             self.serial_parity = SerialParity::None;

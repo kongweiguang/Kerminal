@@ -21,7 +21,7 @@ use super::{
     host_types::HostConfigurationCatalog,
     management::{
         HostAuthenticationMode, HostCredentialChange, HostCredentialSlot, HostDraft,
-        HostSftpOptions,
+        HostSftpOptions, RdpClientMode,
     },
 };
 use crate::{AppError, AppResult};
@@ -58,8 +58,12 @@ pub enum RdpClientKind {
 /// 本机 RDP 启动能力与远端 TCP 探测分别记录，避免一项结果冒充另一项。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RdpLocalAvailability {
+    /// 内置模式不依赖外部启动器；此结果不证明握手或登录成功。
+    EmbeddedEngineReady,
     ClientAvailable(RdpClientKind),
-    SystemLauncherAvailable { association_verified: bool },
+    SystemLauncherAvailable {
+        association_verified: bool,
+    },
     Unavailable,
 }
 
@@ -137,6 +141,8 @@ pub struct ConnectionProbeTarget {
     /// SSH 主认证成功后是否额外打开 SFTP 子系统；SFTP-only 始终执行自己的子系统探测。
     pub check_optional_sftp: bool,
     pub serial: Option<SerialSessionTarget>,
+    /// 模式随未保存草稿传递，适配器无需从磁盘猜测本机启动能力。
+    pub rdp_client_mode: RdpClientMode,
     pub timeout: Duration,
     pub transient_credentials: Vec<ProbeCredential>,
 }
@@ -234,7 +240,7 @@ impl ConnectionProbeService {
 }
 
 /// 把 UI 草稿转换为隔离 profile，并将秘密转成仅本次 resolver 可识别的随机引用。
-/// SFTP 起始目录在应用边界复用保存用例的约束，并归一化为领域 RemotePath 后交给 adapter。
+/// SFTP 起始目录归一化为领域路径，RDP 客户端模式随草稿传给 adapter。
 ///
 /// @author kongweiguang
 fn build_probe_target(mut request: ConnectionProbeRequest) -> AppResult<ConnectionProbeTarget> {
@@ -313,6 +319,7 @@ fn build_probe_target(mut request: ConnectionProbeRequest) -> AppResult<Connecti
         sftp_remote_start_directory,
         check_optional_sftp,
         serial,
+        rdp_client_mode: request.draft.rdp_display.client_mode,
         timeout: request.timeout,
         transient_credentials,
     })
@@ -335,7 +342,7 @@ fn serial_probe_input_issue(draft: &HostDraft) -> Option<(ProbeField, &'static s
 }
 
 /// 仅验证连接测试所需字段，避免调用主机保存路径或复用其持久化副作用。
-/// 保持 probe 与保存用例对远端起始目录采用同一绝对 POSIX 路径约束。
+/// SFTP 目录和内置共享目录复用保存约束，外部模式不因隐藏目录草稿阻塞探测。
 ///
 /// @author kongweiguang
 fn validate_probe_input(draft: &HostDraft, timeout: Duration) -> AppResult<()> {
@@ -391,6 +398,11 @@ fn validate_probe_input(draft: &HostDraft, timeout: Duration) -> AppResult<()> {
                 || draft.endpoint.username.chars().any(char::is_control)
             {
                 return Err(AppError::invalid("RDP 地址、端口或用户名无效"));
+            }
+            if draft.rdp_display.client_mode == RdpClientMode::Embedded {
+                super::management::RdpDisplayOptions::validate_shared_folders(
+                    &draft.rdp_display.shared_folders,
+                )?;
             }
             if draft.authentication.is_some()
                 || draft.serial.is_some()

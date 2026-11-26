@@ -11,7 +11,8 @@ use std::path::{Path, PathBuf};
 use kerminal_application::AppResult;
 use kerminal_application::connections::host_types::{HostConfigurationCatalog, valid_host_type_id};
 use kerminal_application::connections::management::{
-    host_note_is_valid, is_reserved_serial_host_tag, validate_local_environment_reference,
+    RdpDisplayOptions, RdpSharedFolder, host_note_is_valid, is_reserved_serial_host_tag,
+    validate_local_environment_reference,
 };
 use kerminal_application::preferences::{
     ConfigurationValidationDiagnostic, ConfigurationValidationReport, ConfigurationValidationScope,
@@ -1401,12 +1402,24 @@ fn validate_host_connection_options(
         validate_optional_fields(
             rdp,
             &[
+                ("client_mode", ValueKind::String),
+                ("shared_folders", ValueKind::TableArray),
                 ("fullscreen", ValueKind::Boolean),
                 ("width", ValueKind::Integer),
                 ("height", ValueKind::Integer),
             ],
             "RDP 显示选项类型无效",
         )?;
+        if rdp
+            .get("client_mode")
+            .and_then(toml::Value::as_str)
+            .is_some_and(|mode| !matches!(mode, "embedded" | "external"))
+        {
+            return Err(invalid_configuration_shape(
+                "RDP client_mode 必须为 embedded 或 external",
+            ));
+        }
+        validate_rdp_shared_folders(rdp)?;
         if rdp.contains_key("width") != rdp.contains_key("height")
             || rdp
                 .get("width")
@@ -1423,6 +1436,45 @@ fn validate_host_connection_options(
         }
     }
     Ok(())
+}
+
+/// 先验证 TOML 形状，再复用应用层共享目录规则，保证手工配置和编辑器一致。
+/// @author kongweiguang
+fn validate_rdp_shared_folders(
+    rdp: &toml::map::Map<String, toml::Value>,
+) -> Result<(), ValidationFailure> {
+    let Some(values) = rdp.get("shared_folders").and_then(toml::Value::as_array) else {
+        return Ok(());
+    };
+    let mut folders = Vec::with_capacity(values.len().min(17));
+    if values.len() > 16 {
+        return Err(invalid_configuration_shape("RDP 共享目录最多允许 16 个"));
+    }
+    for value in values {
+        let table = value
+            .as_table()
+            .ok_or_else(|| invalid_configuration_shape("RDP 共享目录必须为表"))?;
+        validate_required_fields(
+            table,
+            &[("name", ValueKind::String), ("path", ValueKind::String)],
+            "RDP 共享目录需要字符串名称和路径",
+        )?;
+        validate_optional_fields(
+            table,
+            &[("read_only", ValueKind::Boolean)],
+            "RDP 共享目录 read_only 必须为布尔值",
+        )?;
+        folders.push(RdpSharedFolder {
+            name: table["name"].as_str().unwrap_or_default().to_owned(),
+            path: PathBuf::from(table["path"].as_str().unwrap_or_default()),
+            read_only: table
+                .get("read_only")
+                .and_then(toml::Value::as_bool)
+                .unwrap_or(false),
+        });
+    }
+    RdpDisplayOptions::validate_shared_folders(&folders)
+        .map_err(|_| invalid_configuration_shape("RDP 共享目录名称或路径无效"))
 }
 
 /// 以当前格式的字段名、类型和枚举值校验串口目标，不提供旧短别名或默认补齐。

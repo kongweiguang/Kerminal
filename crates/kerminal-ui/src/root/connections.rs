@@ -1174,7 +1174,7 @@ pub(super) fn handle_connections_event(
     }
 }
 
-/// 按用途限制原生选择器类型，避免目录和可执行文件被误选后再走文本路径转换。
+/// 按用途限制原生选择器类型，包括 RDP 共享目录，避免将可执行文件误选为目录。
 ///
 /// @author kongweiguang
 fn host_file_picker_options(target: HostFilePickerTarget) -> PathPromptOptions {
@@ -1198,6 +1198,11 @@ fn host_file_picker_options(target: HostFilePickerTarget) -> PathPromptOptions {
             false,
             true,
             crate::locale::text("选择本地传输目录", "Select a local transfer directory"),
+        ),
+        HostFilePickerTarget::RdpSharedFolder => (
+            false,
+            true,
+            crate::locale::text("选择共享目录", "Select a shared folder"),
         ),
     };
     PathPromptOptions {
