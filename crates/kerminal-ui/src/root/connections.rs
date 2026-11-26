@@ -1144,6 +1144,31 @@ pub(super) fn handle_connections_event(
             root.open_shared_sftp_workbench(window, cx);
             true
         }
+        ConnectionsEvent::RdpSessionRequested { host_id, title } => {
+            if !root.services.plugins.is_enabled("kerminal.rdp") {
+                root.status = Some(crate::locale::text(
+                    "RDP 已禁用，请先在插件设置中启用。",
+                    "RDP is disabled. Enable it in plugin settings first.",
+                ));
+            } else if root.services.rdp_sessions.is_none() {
+                root.status = Some(crate::locale::text(
+                    "内置 RDP 服务尚未配置。",
+                    "The built-in RDP service is unavailable.",
+                ));
+            } else {
+                let request = crate::plugins::actions::OpenContentTab {
+                    content_id: crate::features::rdp::content::RDP_SESSION_CONTENT_ID.into(),
+                    title: title.clone(),
+                    state_version: 1,
+                    state: serde_json::json!({ "host_id": host_id.as_str(), "auto_connect": true }),
+                };
+                if let Err(error) = root.open_plugin_tab(&request, window, cx) {
+                    root.status = Some(error.public_message().to_owned().into());
+                }
+            }
+            cx.notify();
+            true
+        }
         ConnectionsEvent::RdpLaunchCompleted { receipt, .. } => {
             let message = match receipt.lifecycle {
                 RdpClientLifecycle::ManagedProcess => crate::locale::text(
@@ -2331,6 +2356,7 @@ pub(super) fn handle_host_navigation_event(
             return;
         }
         HostNavigationEvent::ConnectRequested { .. }
+        | HostNavigationEvent::RdpClientOverrideRequested { .. }
         | HostNavigationEvent::OpenSftpRequested { .. } => {}
         HostNavigationEvent::CreateSftpTransferTabRequested { .. }
         | HostNavigationEvent::PluginHostOpenRequested { .. } => {}
@@ -2398,6 +2424,9 @@ pub(super) fn handle_host_navigation_event(
         | HostNavigationEvent::PinnedContainerFilesRequested { .. } => {}
         HostNavigationEvent::ConnectRequested { host_id } => {
             panel.request_connect_host(host_id, cx)
+        }
+        HostNavigationEvent::RdpClientOverrideRequested { host_id, mode } => {
+            panel.request_connect_rdp_with_mode(host_id, *mode, cx)
         }
         HostNavigationEvent::OpenSftpRequested { host_id } => {
             panel.request_open_sftp_host(host_id, cx)

@@ -1,8 +1,11 @@
-//! RDP 画布使用的纯输入契约；会话接线由后续阶段负责。
+//! 内置 RDP 标签、画布与输入边界。
 //!
 //! @author kongweiguang
 
-// 纯编码器暂由单元测试使用，Stage 3B 接入画布与会话后移除此阶段性门禁。
-#![allow(dead_code)]
-
+mod canvas;
+pub mod content;
+#[allow(dead_code)] // 保留阶段 3A 的完整编码契约供后续输入适配和测试复用。
 pub(crate) mod input;
+mod password;
+mod toolbar;
+pub mod view;

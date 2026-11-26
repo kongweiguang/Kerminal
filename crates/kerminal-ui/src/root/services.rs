@@ -14,7 +14,7 @@ use kerminal_application::{
     connections::{
         RdpLaunchService, RdpLaunchStatusService, RemoteConnectionService, SerialPortService,
         credentials::VaultKeyManagementService, management::HostManagementService,
-        probe::ConnectionProbeService,
+        probe::ConnectionProbeService, rdp_session::RdpSessionService,
     },
     executor::ApplicationTaskExecutor,
     files::{
@@ -112,6 +112,8 @@ pub struct AppServices {
     /// 串口枚举通过应用端口注入；缺失时连接表单仍允许手工填写设备路径。
     pub serial_ports: Option<Arc<SerialPortService>>,
     pub rdp_launcher: Option<Arc<RdpLaunchService>>,
+    /// 内置会话由组合根提供，缺失时界面不得回退到外部客户端。
+    pub rdp_sessions: Option<Arc<RdpSessionService>>,
     /// RDP 请求状态复用同一 launcher 发布源，避免面板自行创建第二个状态 hub。
     pub rdp_launch_status: Option<Arc<dyn RdpLaunchStatusService>>,
     /// 运维 use case 在面板内按已选 HostId 显式作用于目标。
@@ -213,6 +215,7 @@ impl AppServices {
             connection_probe: None,
             serial_ports: None,
             rdp_launcher: None,
+            rdp_sessions: None,
             rdp_launch_status: None,
             operations: None,
             agents: None,
@@ -404,6 +407,14 @@ impl AppServices {
     /// @author kongweiguang
     pub fn with_serial_ports(mut self, service: Arc<SerialPortService>) -> Self {
         self.serial_ports = Some(service);
+        self
+    }
+
+    /// 内置会话与外部启动器独立注入，确保调用方可明确区分能力缺失与连接失败。
+    ///
+    /// @author kongweiguang
+    pub fn with_rdp_sessions(mut self, service: Arc<RdpSessionService>) -> Self {
+        self.rdp_sessions = Some(service);
         self
     }
 

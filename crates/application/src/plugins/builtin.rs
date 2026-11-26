@@ -53,6 +53,7 @@ pub(super) fn register(builder: &mut PluginRegistryBuilder) -> Result<(), Plugin
         ("connections", "Connections", CORE_PLUGIN_ID),
         ("agents", "Agents", "kerminal.agents"),
         ("sftpTransfer", "SFTP transfer", "kerminal.sftp"),
+        ("rdpSession", "Remote Desktop", "kerminal.rdp"),
         ("workspaceFile", "Workspace file", CORE_PLUGIN_ID),
     ] {
         builder.register_content_type(
@@ -67,7 +68,7 @@ pub(super) fn register(builder: &mut PluginRegistryBuilder) -> Result<(), Plugin
         ("sftp", "SFTP", Some("files"), "kerminal.sftp"),
         ("telnet", "Telnet", Some("terminal"), "kerminal.telnet"),
         ("serial", "Serial", Some("terminal"), "kerminal.serial"),
-        ("rdp", "RDP", None, "kerminal.rdp"),
+        ("rdp", "RDP", Some("rdpSession"), "kerminal.rdp"),
     ] {
         builder.register_host_type(
             HostTypeDescriptor::new(

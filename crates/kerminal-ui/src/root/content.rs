@@ -122,19 +122,50 @@ impl RootView {
             .ok_or_else(|| kerminal_application::AppError::conflict("工作区尚未就绪"))?;
         let tab_id = TabId::new();
         let mut snapshot = controller.snapshot().clone();
+        // 内置会话只接受 v1 的白名单字段；瞬时启动标记、秘密和帧数据都不能进入控制器快照。
+        let (persisted_state, rdp_auto_connect) =
+            if request.content_id == crate::features::rdp::content::RDP_SESSION_CONTENT_ID {
+                if request.state_version != 1 {
+                    return Err(kerminal_application::AppError::unsupported(
+                        "RDP 会话状态版本不受支持",
+                    ));
+                }
+                let state: crate::features::rdp::content::RdpSavedState =
+                    serde_json::from_value(request.state.clone())
+                        .map_err(|_| kerminal_application::AppError::invalid("RDP 会话状态无效"))?;
+                let auto_connect = state.auto_connect;
+                let value = serde_json::to_value(state)
+                    .map_err(|_| kerminal_application::AppError::invalid("RDP 会话状态无法保存"))?;
+                (value, auto_connect)
+            } else {
+                (request.state.clone(), false)
+            };
         snapshot.terminal_tabs.push(WorkspaceSessionTab::Extension {
             id: tab_id.clone(),
             tab_group_id: None,
             title: request.title.clone(),
             content_id: request.content_id.clone(),
             state_version: request.state_version,
-            state: request.state.clone(),
+            state: persisted_state,
             extra_fields: serde_json::Map::new(),
         });
         snapshot.active_tab_id = Some(tab_id.clone());
         snapshot.focused_pane_id = None;
         snapshot.selected_machine_id = None;
         controller.synchronize_snapshot(snapshot)?;
+        if rdp_auto_connect {
+            let state = crate::plugins::content::ContentSavedState {
+                version: request.state_version,
+                value: request.state.clone(),
+            };
+            self.content_host.open(
+                crate::plugins::content::ContentScope::Tab(tab_id.clone()),
+                &request.content_id,
+                Some(&state),
+                window,
+                cx,
+            )?;
+        }
         self.activate_workspace_tab_surface(&tab_id, true, window, cx);
         self.persist_workspace_snapshot(cx);
         Ok(tab_id)

@@ -3373,6 +3373,21 @@ impl RootView {
         let mut content_host = crate::plugins::content::ContentHost::default();
         let mut plugin_tools = crate::plugins::tools::PluginTools::default();
         let mut content_registration_error = None;
+        if let Some(sessions) = &services.rdp_sessions
+            && !services.content_factories.iter().any(|factory| {
+                factory.content_id() == crate::features::rdp::content::RDP_SESSION_CONTENT_ID
+            })
+        {
+            let factory = crate::features::rdp::content::RdpContentFactory::new(
+                sessions.clone(),
+                services.hosts.clone(),
+                services.executor.clone(),
+            );
+            if let Err(error) = content_host.register(Arc::new(factory)) {
+                content_registration_error
+                    .get_or_insert_with(|| error.public_message().to_owned().into());
+            }
+        }
         for factory in &services.content_factories {
             let result = if services
                 .plugins

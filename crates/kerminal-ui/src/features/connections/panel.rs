@@ -221,6 +221,11 @@ pub enum ConnectionsEvent {
         title: String,
         initial_local_directory: Option<PathBuf>,
     },
+    /// 明确指定主机身份，工作区负责打开属于该主机的内置会话标签。
+    RdpSessionRequested {
+        host_id: HostId,
+        title: String,
+    },
     RdpLaunchCompleted {
         host_id: HostId,
         receipt: RdpLaunchReceipt,
@@ -2518,6 +2523,34 @@ impl ConnectionsPanel {
         true
     }
 
+    /// 临时切换客户端只影响这次请求，并继续经过主机提供方和协议启用校验。
+    ///
+    /// @author kongweiguang
+    pub fn request_connect_rdp_with_mode(
+        &mut self,
+        host_id: &HostId,
+        mode: RdpClientMode,
+        cx: &mut Context<Self>,
+    ) {
+        if !host_rows_contain_protocol(
+            self.rows.iter().map(|host| (&host.id, host.protocol)),
+            host_id,
+            RemoteProtocol::Rdp,
+        ) {
+            self.status = Some(
+                crate::locale::text(
+                    "RDP 主机已变化，请刷新后重试。",
+                    "The RDP host has changed. Refresh and try again.",
+                )
+                .to_string(),
+            );
+            cx.notify();
+            return;
+        }
+        self.select_host(host_id.clone(), cx);
+        self.connect_selected_with_destination(false, false, None, Some(mode), cx);
+    }
+
     /// 由独立主机导航请求 SFTP 时复用现有协议与主机校验，且不从活动终端推断目标。
     pub fn request_open_sftp_host(&mut self, host_id: &HostId, cx: &mut Context<Self>) {
         self.select_host(host_id.clone(), cx);
@@ -3393,14 +3426,14 @@ impl ConnectionsPanel {
     ///
     /// @author kongweiguang
     pub(super) fn connect_selected(&mut self, sftp: bool, cx: &mut Context<Self>) {
-        self.connect_selected_with_destination(sftp, false, None, cx);
+        self.connect_selected_with_destination(sftp, false, None, None, cx);
     }
 
     /// 保留现有协议和连接准备，仅将 SSH 新传输意图记入待连接动作而非共享右栏面板。
     ///
     /// @author kongweiguang
     fn connect_selected_for_transfer_tab(&mut self, cx: &mut Context<Self>) {
-        self.connect_selected_with_destination(true, true, None, cx);
+        self.connect_selected_with_destination(true, true, None, None, cx);
     }
 
     /// 先由注册提供方核对主机，再交给原连接预检；取消和目标切换使迟到结果失效。
@@ -3411,10 +3444,17 @@ impl ConnectionsPanel {
         sftp: bool,
         create_transfer_tab: bool,
         intent_id: Option<String>,
+        rdp_override: Option<RdpClientMode>,
         cx: &mut Context<Self>,
     ) {
         let Some(service) = self.plugin_hosts.clone() else {
-            self.connect_selected_with_destination_direct(sftp, create_transfer_tab, intent_id, cx);
+            self.connect_selected_with_rdp_override(
+                sftp,
+                create_transfer_tab,
+                intent_id,
+                rdp_override,
+                cx,
+            );
             return;
         };
         self.cancel_connection_request(cx);
@@ -3423,7 +3463,13 @@ impl ConnectionsPanel {
             .as_ref()
             .and_then(|host_id| self.rows.iter().find(|host| &host.id == host_id).cloned())
         else {
-            self.connect_selected_with_destination_direct(sftp, create_transfer_tab, intent_id, cx);
+            self.connect_selected_with_rdp_override(
+                sftp,
+                create_transfer_tab,
+                intent_id,
+                rdp_override,
+                cx,
+            );
             return;
         };
         let host_id = host.id.clone();
@@ -3484,10 +3530,11 @@ impl ConnectionsPanel {
                         Err(AppError::conflict("主机配置已变化，请重新读取"))
                     };
                     match result {
-                        Ok(()) => panel.connect_selected_with_destination_direct(
+                        Ok(()) => panel.connect_selected_with_rdp_override(
                             sftp,
                             create_transfer_tab,
                             intent_id,
+                            rdp_override,
                             cx,
                         ),
                         Err(error) => {
@@ -3510,13 +3557,26 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 保留原协议、SFTP 与容器意图，连接准备及后续回执仍使用既有 owner。
+    /// 复用旧入口时不覆盖已保存模式，供内置协议和既有调用保持相同行为。
     /// @author kongweiguang
     fn connect_selected_with_destination_direct(
         &mut self,
         sftp: bool,
         create_transfer_tab: bool,
         intent_id: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.connect_selected_with_rdp_override(sftp, create_transfer_tab, intent_id, None, cx);
+    }
+
+    /// 保留原协议、SFTP 与容器意图；客户端覆盖只属于当前明确请求。
+    /// @author kongweiguang
+    fn connect_selected_with_rdp_override(
+        &mut self,
+        sftp: bool,
+        create_transfer_tab: bool,
+        intent_id: Option<String>,
+        rdp_override: Option<RdpClientMode>,
         cx: &mut Context<Self>,
     ) {
         self.cancel_connection_request(cx);
@@ -3639,6 +3699,13 @@ impl ConnectionsPanel {
                         .to_string(),
                     );
                     cx.notify();
+                    return;
+                }
+                if rdp_override.unwrap_or(host.rdp_display.client_mode) == RdpClientMode::Embedded {
+                    cx.emit(ConnectionsEvent::RdpSessionRequested {
+                        host_id: host.id.clone(),
+                        title: host.name.clone(),
+                    });
                     return;
                 }
                 let Some(service) = self.rdp.clone() else {
@@ -5594,6 +5661,10 @@ fn rdp_status_text(status: RdpLaunchStatus, lifecycle: RdpClientLifecycle) -> (S
         ),
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/rdp_routing.rs"]
+mod rdp_routing_tests;
 
 #[cfg(test)]
 #[path = "../../../tests/unit/rdp_status.rs"]

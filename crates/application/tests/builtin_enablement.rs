@@ -103,6 +103,7 @@ fn builtin_units_are_unique_and_own_all_contributions() {
         "connections",
         "agents",
         "sftpTransfer",
+        "rdpSession",
         "workspaceFile",
     ];
     let expected_hosts = ["local", "ssh", "sftp", "telnet", "serial", "rdp"];
@@ -171,6 +172,12 @@ fn builtin_units_are_unique_and_own_all_contributions() {
         Some("kerminal.sftp")
     );
     assert_eq!(
+        registry
+            .owner_of_content_type("rdpSession")
+            .map(PluginId::as_str),
+        Some("kerminal.rdp")
+    );
+    assert_eq!(
         registry.owner_of_tool("context").map(PluginId::as_str),
         Some(CORE_PLUGIN_ID)
     );
@@ -218,6 +225,24 @@ fn disabling_sftp_hides_host_content_and_tool_together() {
     assert!(registry.content_type_enabled("terminal"));
     assert!(registry.tool_enabled("tmux"));
     assert!(registry.host_type_enabled("ssh"));
+}
+
+/// 关闭 RDP 时主机和会话内容同时不可用，但声明仍保留供配置和恢复使用。
+///
+/// @author kongweiguang
+#[test]
+fn disabling_rdp_hides_host_and_session_together() {
+    let registry = freeze_states(&[("kerminal.rdp", false)]).expect("valid states");
+    assert!(!registry.host_type_enabled("rdp"));
+    assert!(!registry.content_type_enabled("rdpSession"));
+    assert_eq!(
+        registry
+            .host_type_for_configuration("kerminal", "rdp")
+            .and_then(|host| host.content_type.as_ref())
+            .map(ContentTypeId::as_str),
+        Some("rdpSession")
+    );
+    assert!(registry.content_type_enabled("terminal"));
 }
 
 /// Agents 单元的内容与工具共享同一开关，不影响 Commands 等相邻单元。

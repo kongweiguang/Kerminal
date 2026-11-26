@@ -26,7 +26,9 @@ use kerminal_application::{
     configuration_changes::ConfigurationChangeMessage,
     connections::{
         host_types::PluginHost,
-        management::{HostGroup, HostGroupDraft, HostManagementService, ManagedHost},
+        management::{
+            HostGroup, HostGroupDraft, HostManagementService, ManagedHost, RdpClientMode,
+        },
     },
     platform::window_state::HostNavigationWindowState,
     preferences::{InterfaceDensity, ProfileService, VersionedProfile},
@@ -194,6 +196,11 @@ pub enum HostNavigationEvent {
     },
     ConnectRequested {
         host_id: HostId,
+    },
+    /// 一次性覆盖客户端类型，不修改主机保存的默认模式。
+    RdpClientOverrideRequested {
+        host_id: HostId,
+        mode: RdpClientMode,
     },
     OpenSftpRequested {
         host_id: HostId,
@@ -1345,6 +1352,36 @@ impl HostNavigation {
             }
             HostPrimaryAction::OpenSftp => self.request_open_sftp(host_id, cx),
         }
+    }
+
+    /// 菜单可能停留在旧快照，因此再次核对主机协议与启用状态后才分发单次覆盖。
+    ///
+    /// @author kongweiguang
+    fn request_rdp_client_override(
+        &mut self,
+        host_id: HostId,
+        mode: RdpClientMode,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.hosts.protocol_enabled(RemoteProtocol::Rdp)
+            || !self
+                .rows
+                .iter()
+                .any(|host| host.id == host_id && host.protocol == RemoteProtocol::Rdp)
+        {
+            self.feedback = Some(NavigationFeedback {
+                message: crate::locale::text(
+                    "RDP 主机不可用，请刷新并检查插件设置。",
+                    "The RDP host is unavailable. Refresh and check plugin settings.",
+                )
+                .to_string(),
+                is_error: true,
+            });
+            cx.notify();
+            return;
+        }
+        self.select_host(host_id.clone(), cx);
+        cx.emit(HostNavigationEvent::RdpClientOverrideRequested { host_id, mode });
     }
 
     /// 菜单闭包可能捕获旧目录快照；每次执行前按当前 HostId 和已启用能力复核，避免热更新后误发请求。
@@ -4378,6 +4415,11 @@ fn host_row(
     };
     let menu_open_label = open_label.clone();
     let primary_action = primary_host_action(protocol);
+    let rdp_alternate =
+        (protocol == RemoteProtocol::Rdp).then_some(match host.rdp_display.client_mode {
+            RdpClientMode::Embedded => RdpClientMode::External,
+            RdpClientMode::External => RdpClientMode::Embedded,
+        });
     let menu_group_id = current_group.clone();
     let can_drag = !readonly
         && navigation.pending_host_move.is_none()
@@ -4539,6 +4581,25 @@ fn host_row(
                         });
                     }),
             );
+        }
+        if menu_actions.show_primary
+            && let Some(mode) = rdp_alternate
+        {
+            let action_entity = menu_entity.clone();
+            let action_id = menu_id.clone();
+            let label = match mode {
+                RdpClientMode::External => {
+                    crate::locale::text("使用外部客户端打开", "Open with external client")
+                }
+                RdpClientMode::Embedded => {
+                    crate::locale::text("使用内置客户端打开", "Open with built-in client")
+                }
+            };
+            menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, app| {
+                action_entity.update(app, |navigation, cx| {
+                    navigation.request_rdp_client_override(action_id.clone(), mode, cx);
+                });
+            }));
         }
         if menu_actions.show_open_files {
             let files_entity = menu_entity.clone();

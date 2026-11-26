@@ -22,6 +22,9 @@ pub(super) fn classify_focus_scope(
     if is_text_input_context(contexts) {
         return KeybindingFocusScope::Editor;
     }
+    if context_present(contexts, &["KerminalRdpCaptured"]) {
+        return KeybindingFocusScope::RdpCaptured;
+    }
     if context_present(contexts, &["KerminalTerminal"]) {
         return KeybindingFocusScope::Terminal;
     }
@@ -109,6 +112,10 @@ impl<T: PartialEq> KeybindingFocusTracker<T> {
         self.initialized = false;
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/rdp_focus.rs"]
+mod rdp_tests;
 
 #[cfg(test)]
 #[path = "../../tests/unit/root_keybinding_focus.rs"]
