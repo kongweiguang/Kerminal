@@ -170,9 +170,9 @@ SSH/SFTP 高级项使用当前 snake_case 字段：`[ssh_options.terminal]` 的 
 
 `[ssh_options.sftp]` 的 `enabled` 默认 true，仅控制 SSH 主机附带的文件能力；`protocol = "sftp"` 始终提供文件能力，旧文件的 `enabled = false` 不会禁用该类型，下次显式保存时规范化为 true。可选 `local_start_directory` 必须是当前平台绝对路径，`remote_start_directory` 使用规范远端路径；`preserve_mtime` 默认 true，`follow_source_symlinks` 默认 false。`concurrency` 省略时继承全局每主机并发，填写时为 1–8 且仍受全局总上限约束。SSH 关闭附带 SFTP 只拒绝之后的文件/传输准入，不断开 SSH 终端或强杀在途任务。链接选项仅解引用源端，并检查范围、环路和断链；目标写入和删除不跟随链接。
 
-RDP 选项位于 `[rdp_options]`。`client_mode` 可为 `"embedded"` 或 `"external"`；旧文件省略时按 `"external"` 读取，新建 RDP 主机表单默认为 `"embedded"`。当前阶段只保存模式与测试 TCP，实际连接仍由外部客户端启动。`fullscreen` 默认 true：内置模式表示自适应窗口，外部模式表示全屏；可选 `width`、`height` 必须成对出现，宽为 640–8192，高为 480–8192。
+RDP 选项位于 `[rdp_options]`。`client_mode` 可为 `"embedded"` 或 `"external"`；旧文件省略时按 `"external"` 读取，新建 RDP 主机表单默认为 `"embedded"`。`"embedded"` 使用 Kerminal 内置的 IronRDP 会话标签页，`"external"` 启动平台外部客户端。`fullscreen` 默认 true：内置模式表示自适应窗口，外部模式表示全屏；可选 `width`、`height` 必须成对出现，宽为 640–8192，高为 480–8192。
 
-可用 `[[rdp_options.shared_folders]]` 配置最多 16 个本地目录，供后续内置客户端使用。`name` 去除首尾空白后不能为空，最多 64 个字符，不能含控制字符、`/`、`\\`、`:` 或 `..`，名称不区分大小写且不能重复；`path` 必须是当前系统的 UTF-8 绝对路径，不能含控制字符；`read_only` 可省略，默认 false。外部模式保留这些配置，当前外部启动器不会映射目录。目录映射和内置会话尚未在本阶段实现。
+可用 `[[rdp_options.shared_folders]]` 配置最多 16 个本地目录。`name` 去除首尾空白后不能为空，最多 64 个字符，不能含控制字符、`/`、`\\`、`:` 或 `..`，名称不区分大小写且不能重复；`path` 必须是当前系统的 UTF-8 绝对路径，不能含控制字符；`read_only` 可省略，默认 false。内置模式通过 RDPDR 本地文件夹重定向映射这些目录；外部模式保留这些配置，但外部启动器不会映射目录。
 
 ```toml
 [rdp_options]
