@@ -3,6 +3,7 @@
 //! @author kongweiguang
 
 use super::{BuiltinContentInput, BuiltinPageRoute, FACTORIES, page_route, render};
+use crate::features::rdp::content::RDP_SESSION_CONTENT_ID;
 use gpui_kit::{IntoElement, div};
 
 /// 真实入口必须能创建元素，未知身份和错误输入应返回明确失败。
@@ -98,26 +99,37 @@ fn registered_factories_render_only_their_matching_workspace() {
     );
 }
 
-/// 内置声明与真实绘制工厂必须一一对应，新增页面不能只登记元数据。
+/// 每个内置声明必须由直接绘制或内容宿主工厂唯一覆盖，防止漏接线或重复注册。
 ///
 /// @author kongweiguang
 #[test]
 fn every_builtin_content_declaration_has_one_render_factory() {
     let registry = kerminal_application::plugins::PluginRegistry::builtin().unwrap();
-    // 扩展页已由设置弹框持有，内置声明与轻量绘制桥接表必须严格一一对应。
-    assert_eq!(registry.content_types().len(), FACTORIES.len());
+    // RdpContentFactory 由内容宿主管理，只支持标签，不能加入直接绘制和页面路由表。
+    let hosted_factories = [RDP_SESSION_CONTENT_ID];
+    assert_eq!(
+        registry.content_types().len(),
+        FACTORIES.len() + hosted_factories.len(),
+    );
     for content in registry.content_types() {
+        let direct_count = FACTORIES
+            .iter()
+            .filter(|(id, _, _)| *id == content.id.as_str())
+            .count();
+        let hosted_count = hosted_factories
+            .iter()
+            .filter(|id| **id == content.id.as_str())
+            .count();
         assert_eq!(
-            FACTORIES
-                .iter()
-                .filter(|(id, _, _)| *id == content.id.as_str())
-                .count(),
+            direct_count + hosted_count,
             1,
+            "内置内容 {} 必须恰好对应一个绘制工厂",
+            content.id.as_str(),
         );
     }
 }
 
-/// 所有内置声明使用稳定的 typed 导航意图；未知扩展身份继续进入插件内容宿主。
+/// 直接绘制的内置内容保留 typed 导航意图，宿主管理的 RDP 标签不得伪装成页面。
 ///
 /// @author kongweiguang
 #[test]
@@ -135,5 +147,6 @@ fn builtin_page_routes_preserve_tab_specific_intents() {
     ] {
         assert_eq!(page_route(id), Some(expected));
     }
+    assert_eq!(page_route(RDP_SESSION_CONTENT_ID), None);
     assert_eq!(page_route("example.custom"), None);
 }
