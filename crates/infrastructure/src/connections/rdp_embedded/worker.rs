@@ -8,10 +8,10 @@ use ironrdp_cliprdr::CliprdrClient;
 use ironrdp_connector::connection_activation::ConnectionActivationFactory;
 use ironrdp_core::WriteBuf;
 use ironrdp_graphics::image_processing::PixelFormat;
-use ironrdp_pdu::{
-    Action,
-    rdp::{autodetect::AutoDetectRequest, capability_sets::InputFlags, headers::ShareDataPdu},
+use ironrdp_pdu::rdp::{
+    autodetect::AutoDetectRequest, capability_sets::InputFlags, headers::ShareDataPdu,
 };
+use ironrdp_rdpdr::Rdpdr;
 use ironrdp_session::{ActiveStage, ActiveStageBuilder, ActiveStageOutput, image::DecodedImage};
 use ironrdp_tokio::{FramedWrite, TokioFramed};
 use kerminal_application::{
@@ -23,7 +23,7 @@ use kerminal_application::{
 };
 use tokio::{
     net::TcpStream,
-    sync::mpsc,
+    sync::{mpsc, oneshot},
     time::{MissedTickBehavior, timeout},
 };
 use tokio_util::sync::CancellationToken;
@@ -38,6 +38,9 @@ use super::{
     worker_clipboard,
 };
 
+mod drive;
+mod folders;
+mod limits;
 mod reactivation;
 
 type RdpFramed = TokioFramed<ironrdp_tls::TlsStream<TcpStream>>;
@@ -51,34 +54,76 @@ pub(super) async fn run(
     close: CancellationToken,
     input: mpsc::Receiver<RdpInputCommand>,
     events: Arc<EventHub>,
-) {
+    ready: Option<oneshot::Sender<AppResult<()>>>,
+) -> AppResult<()> {
+    let prepared =
+        folders::prepare(target.shared_folders.clone(), &open_cancel, &close, ready).await;
+    let (channels, folder_task) = match prepared {
+        Ok(Some((channels, task))) => (Some(channels), Some(task)),
+        Ok(None) => (None, None),
+        Err(failure) => {
+            let cleanup_error = if failure.cleanup_failed {
+                Some(
+                    failure
+                        .error
+                        .clone()
+                        .unwrap_or_else(|| AppError::infrastructure("RDP 共享目录清理失败")),
+                )
+            } else {
+                None
+            };
+            publish_terminal(&events, Err((failure.reason, failure.error)))?;
+            return cleanup_error.map_or(Ok(()), Err);
+        }
+    };
     let outcome = tokio::select! {
         biased;
         _ = close.cancelled() => Err((RdpCloseReason::UserRequested, None)),
         _ = open_cancel.cancelled() => Err((RdpCloseReason::Cancelled, None)),
-        result = timeout(CONNECT_TIMEOUT, handshake::connect(target, &events)) => match result {
+        result = timeout(CONNECT_TIMEOUT, handshake::connect(target, &events, channels)) => match result {
             Err(_) => Err((RdpCloseReason::Timeout, Some(AppError::timeout("RDP 连接")))),
             Ok(Err(error)) => Err((handshake_failure_reason(&error), Some(error))),
             Ok(Ok(connected)) => run_active(connected, &open_cancel, &close, input, &events).await,
         },
     };
+    close.cancel();
+    let cleanup = if let Some(task) = folder_task {
+        task.await.map_err(|error| {
+            AppError::infrastructure_with_source("RDP 共享目录工作线程异常终止", error)
+        })
+    } else {
+        Ok(())
+    };
+    let outcome = match &cleanup {
+        Ok(()) => outcome,
+        Err(error) => Err((RdpCloseReason::ProtocolError, Some(error.clone()))),
+    };
+    publish_terminal(&events, outcome)?;
+    cleanup
+}
+
+/// 只在协议和目录线程退出后发布终态；事件失败也不能伪装成已确认关闭。
+fn publish_terminal(
+    events: &EventHub,
+    outcome: Result<RdpCloseReason, (RdpCloseReason, Option<AppError>)>,
+) -> AppResult<()> {
     let (reason, error) = match outcome {
         Ok(reason) => (reason, None),
         Err(value) => value,
     };
     let failed = error.is_some();
-    let _ = events.publish(RdpSessionEvent::PhaseChanged {
+    events.publish(RdpSessionEvent::PhaseChanged {
         phase: if failed {
             RdpSessionPhase::Failed
         } else {
             RdpSessionPhase::Disconnected
         },
         detail: error.as_ref().map(ToString::to_string),
-    });
-    let _ = events.publish(RdpSessionEvent::Closed {
+    })?;
+    events.publish(RdpSessionEvent::Closed {
         reason,
         message: error.map(|error| error.to_string()),
-    });
+    })
 }
 
 struct ActiveConnection {
@@ -91,6 +136,8 @@ struct ActiveConnection {
     fast_input: bool,
     clipboard_id: Option<u16>,
     clipboard_limit: ClipboardPduLimit,
+    rdpdr_id: Option<u16>,
+    rdpdr_limit: ClipboardPduLimit,
     first_frame: bool,
     reconnecting: bool,
     generation: u64,
@@ -117,6 +164,7 @@ async fn run_active(
     let clipboard_id = result
         .static_channels
         .get_channel_id_by_type::<CliprdrClient>();
+    let rdpdr_id = result.static_channels.get_channel_id_by_type::<Rdpdr>();
     let activation = result.activation_factory;
     let mut stage = ActiveStageBuilder {
         static_channels: result.static_channels,
@@ -140,6 +188,8 @@ async fn run_active(
         fast_input,
         clipboard_id,
         clipboard_limit: ClipboardPduLimit::default(),
+        rdpdr_id,
+        rdpdr_limit: ClipboardPduLimit::for_rdpdr(),
         first_frame: false,
         reconnecting: false,
         generation: 0,
@@ -162,7 +212,7 @@ async fn run_active(
             frame = connection.framed.read_pdu() => {
                 let (action, frame) = frame.map_err(|error| network_failure(AppError::infrastructure_with_source("读取 RDP 数据失败", error)))?;
                 let received = connection.framed.last_read_at();
-                connection.inspect_clipboard_frame(action, &frame).map_err(protocol_failure)?;
+                connection.inspect_svc_frame(action, &frame).map_err(protocol_failure)?;
                 let output = connection.stage.process(&mut connection.image, action, &frame, received)
                     .map_err(|error| protocol_failure(AppError::infrastructure_with_source("解码 RDP 数据失败", error)))?;
                 let outcome = connection.process_outputs(output, events).await.map_err(protocol_failure)?;
@@ -177,6 +227,9 @@ async fn run_active(
                 let phase = connection.phase();
                 let frames = worker_clipboard::drain(&mut connection.stage, &mut connection.metadata, events, phase).map_err(protocol_failure)?;
                 connection.write_frames(frames).await.map_err(network_failure)?;
+                if let Some(frame) = drive::drain(&mut connection.stage, &mut connection.metadata, events).map_err(protocol_failure)? {
+                    connection.write_frame(&frame).await.map_err(network_failure)?;
+                }
             }
             command = input.recv() => {
                 let Some(command) = command else { connection.graceful_shutdown().await.map_err(network_failure)?; return Ok(RdpCloseReason::UserRequested); };
@@ -212,6 +265,9 @@ async fn run_active(
             }
             _ = tick.tick() => {
                 connection.flush_tiles(events).map_err(protocol_failure)?;
+                if let Some(frame) = drive::drain(&mut connection.stage, &mut connection.metadata, events).map_err(protocol_failure)? {
+                    connection.write_frame(&frame).await.map_err(network_failure)?;
+                }
                 if let Some((width, height, scale_percent, deadline)) = pending_resize
                     && tokio::time::Instant::now() >= deadline
                 {
@@ -243,21 +299,6 @@ struct OutputState {
 }
 
 impl ActiveConnection {
-    /// 在上游重组静态通道分片之前限制剪贴板数据，避免远端先耗尽内存再触发内容校验。
-    fn inspect_clipboard_frame(&mut self, action: Action, frame: &[u8]) -> AppResult<()> {
-        if action != Action::X224 {
-            return Ok(());
-        }
-        let Ok(indication) = ironrdp_pdu::mcs::decode_send_data_indication(frame) else {
-            // 断连等非数据 PDU 仍交由 ActiveStage 识别。
-            return Ok(());
-        };
-        if Some(indication.channel_id) == self.clipboard_id {
-            self.clipboard_limit.inspect(indication.user_data)?;
-        }
-        Ok(())
-    }
-
     /// 保持诊断事件与真实首帧和重新激活阶段一致。
     fn phase(&self) -> RdpSessionPhase {
         if self.reconnecting {

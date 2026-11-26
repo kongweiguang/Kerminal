@@ -27,10 +27,11 @@ use tokio::net::TcpStream;
 use zeroize::Zeroize;
 
 use super::{
-    channels::display_control_client,
+    channels::{display_control_client, drive_redirection_audio},
     cliprdr::TextClipboardBackend,
     events::EventHub,
     network::RdpNetworkClient,
+    rdpdr_worker::DriveChannels,
     tls::{RdpTlsConnection, upgrade_rdp_tls},
 };
 
@@ -42,22 +43,17 @@ pub(super) struct Connected {
 }
 
 /// 逐阶段完成协议握手；外层统一负责取消和截止时间，避免残留半开套接字。
-pub(super) async fn connect(target: RdpSessionTarget, events: &EventHub) -> AppResult<Connected> {
-    if !target.shared_folders.is_empty() {
-        return Err(AppError::capability_not_supported(
-            "RDP folder redirection is not available",
-        ));
-    }
+pub(super) async fn connect(
+    target: RdpSessionTarget,
+    events: &EventHub,
+    channels: Option<DriveChannels>,
+) -> AppResult<Connected> {
     let mut metadata = RdpSessionMetadata {
         resolution: (target.initial_width, target.initial_height),
         rtt_ms: None,
         cert_sha256: None,
         cert_subject: None,
-        shared_folder_names: target
-            .shared_folders
-            .iter()
-            .map(|folder| folder.name.clone())
-            .collect(),
+        shared_folder_names: Vec::new(),
         clipboard_ready: false,
     };
     events.publish(RdpSessionEvent::MetadataUpdated(metadata.clone()))?;
@@ -85,6 +81,12 @@ pub(super) async fn connect(target: RdpSessionTarget, events: &EventHub) -> AppR
     let mut connector = ClientConnector::new(config, local_address)
         .with_static_channel(display)
         .with_static_channel(clipboard);
+    if let Some(channels) = channels {
+        let rdpdr = ironrdp_rdpdr::Rdpdr::new(Box::new(channels.backend), "Kerminal".to_owned())
+            .with_drives(Some(channels.drives));
+        connector.attach_static_channel(rdpdr);
+        connector.attach_static_channel(drive_redirection_audio());
+    }
     let mut framed = TokioFramed::<TcpStream>::new(tcp);
     let should_upgrade = connect_begin(&mut framed, &mut connector)
         .await

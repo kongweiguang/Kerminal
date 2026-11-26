@@ -4,9 +4,23 @@
 
 use std::fs;
 
+use kerminal_infrastructure::connections::rdp_embedded::cliprdr_limit::ClipboardPduLimit;
 use kerminal_infrastructure::connections::rdp_embedded::rdpdr_path::{
     RelativePath, canonical_is_within_root, canonical_root, check_canonical_containment,
 };
+
+/// 目录静态通道在上游重组前拒绝超限消息，避免恶意写请求耗尽内存。
+#[test]
+fn rdp_rdpdr_rejects_oversized_channel_message() {
+    use ironrdp_pdu::rdp::vc::{ChannelControlFlags, ChannelPduHeader};
+    let mut limit = ClipboardPduLimit::for_rdpdr();
+    let header = ChannelPduHeader {
+        length: 1024 * 1024 + 64 * 1024 + 1,
+        flags: ChannelControlFlags::FLAG_FIRST,
+    };
+    let payload = ironrdp_core::encode_vec(&header).expect("header");
+    assert!(limit.inspect(&payload).is_err());
+}
 
 /// 所有平台都按同一规则拒绝混合分隔符穿越、绝对路径和设备别名。
 #[test]

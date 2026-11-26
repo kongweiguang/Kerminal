@@ -22,7 +22,7 @@ use kerminal_application::{
     },
 };
 use tokio::{
-    sync::{Mutex as AsyncMutex, mpsc},
+    sync::{Mutex as AsyncMutex, mpsc, oneshot},
     task::JoinHandle,
     time::{Instant as TokioInstant, timeout_at},
 };
@@ -37,7 +37,11 @@ pub mod framebuffer;
 mod handshake;
 pub mod input;
 mod network;
+pub mod rdpdr;
 pub mod rdpdr_path;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod rdpdr_unix;
+mod rdpdr_worker;
 pub mod tls;
 mod worker;
 mod worker_clipboard;
@@ -64,7 +68,7 @@ struct ManagedEmbeddedSession {
 }
 
 struct JoinState {
-    task: Option<JoinHandle<()>>,
+    task: Option<JoinHandle<AppResult<()>>>,
     result: Option<AppResult<()>>,
 }
 
@@ -133,11 +137,6 @@ impl RdpSessionFactory for IronRdpSessionFactory {
         if cancel.is_cancelled() {
             return Err(AppError::cancelled("RDP 会话打开已取消"));
         }
-        if !target.shared_folders.is_empty() {
-            return Err(AppError::capability_not_supported(
-                "RDP folder redirection is not available",
-            ));
-        }
         if !(640..=8192).contains(&target.initial_width)
             || !target.initial_width.is_multiple_of(2)
             || !(480..=8192).contains(&target.initial_height)
@@ -147,39 +146,76 @@ impl RdpSessionFactory for IronRdpSessionFactory {
         }
         let runtime = tokio::runtime::Handle::try_current()
             .map_err(|_| AppError::infrastructure("RDP 异步运行时不可用"))?;
-        let mut sessions = self
-            .sessions
-            .lock()
-            .map_err(|_| AppError::infrastructure("RDP 会话目录不可用"))?;
-        if self.shutting_down.load(Ordering::Acquire) {
-            return Err(AppError::cancelled("RDP 会话服务正在关闭"));
+        let needs_preflight = !target.shared_folders.is_empty();
+        let (ready_sender, ready_receiver) = if needs_preflight {
+            let (sender, receiver) = oneshot::channel();
+            (Some(sender), Some(receiver))
+        } else {
+            (None, None)
+        };
+        let managed = {
+            let mut sessions = self
+                .sessions
+                .lock()
+                .map_err(|_| AppError::infrastructure("RDP 会话目录不可用"))?;
+            if self.shutting_down.load(Ordering::Acquire) {
+                return Err(AppError::cancelled("RDP 会话服务正在关闭"));
+            }
+            if sessions.len() >= SESSION_CAPACITY {
+                return Err(AppError::conflict("RDP 会话数量已达上限"));
+            }
+            let id = Uuid::new_v4();
+            let cancellation = CancellationToken::new();
+            let events = EventHub::new();
+            let (input, receiver) = mpsc::channel(INPUT_CAPACITY);
+            let task = runtime.spawn(worker::run(
+                target,
+                cancel.clone(),
+                cancellation.clone(),
+                receiver,
+                events.clone(),
+                ready_sender,
+            ));
+            let managed = Arc::new(ManagedEmbeddedSession {
+                id,
+                input,
+                cancellation,
+                events,
+                join: AsyncMutex::new(JoinState {
+                    task: Some(task),
+                    result: None,
+                }),
+                registry: Arc::downgrade(&self.sessions),
+            });
+            sessions.insert(id, managed.clone());
+            managed
+        };
+        if let Some(ready_receiver) = ready_receiver {
+            // 打开 future 被丢弃时仍取消受管预检，owner 保留在注册表供 shutdown 等待。
+            let guard = managed.cancellation.clone().drop_guard();
+            let result = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => Err(AppError::cancelled("RDP 会话打开已取消")),
+                _ = managed.cancellation.cancelled() => Err(AppError::cancelled("RDP 会话服务正在关闭")),
+                result = ready_receiver => result.map_err(|_| AppError::infrastructure("RDP 共享目录预检未返回"))?,
+            };
+            if let Err(error) = result {
+                managed.cancellation.cancel();
+                // 预检失败应尽快回收；超时仍保留注册表 owner 供后续 shutdown。
+                if !matches!(error, AppError::Cancelled { .. })
+                    && let Err(cleanup) = managed
+                        .close_until(TokioInstant::now() + std::time::Duration::from_secs(5))
+                        .await
+                {
+                    return Err(error.with_source(cleanup));
+                }
+                return Err(error);
+            }
+            if cancel.is_cancelled() || managed.cancellation.is_cancelled() {
+                return Err(AppError::cancelled("RDP 会话打开已取消"));
+            }
+            let _ = guard.disarm();
         }
-        if sessions.len() >= SESSION_CAPACITY {
-            return Err(AppError::conflict("RDP 会话数量已达上限"));
-        }
-        let id = Uuid::new_v4();
-        let cancellation = CancellationToken::new();
-        let events = EventHub::new();
-        let (input, receiver) = mpsc::channel(INPUT_CAPACITY);
-        let task = runtime.spawn(worker::run(
-            target,
-            cancel,
-            cancellation.clone(),
-            receiver,
-            events.clone(),
-        ));
-        let managed = Arc::new(ManagedEmbeddedSession {
-            id,
-            input,
-            cancellation,
-            events,
-            join: AsyncMutex::new(JoinState {
-                task: Some(task),
-                result: None,
-            }),
-            registry: Arc::downgrade(&self.sessions),
-        });
-        sessions.insert(id, managed.clone());
         Ok(Arc::new(IronRdpSessionHandle { managed }))
     }
 }
@@ -198,9 +234,13 @@ impl ManagedEmbeddedSession {
             let result = timeout_at(deadline, task)
                 .await
                 .map_err(|_| AppError::timeout("等待 RDP 会话资源回收"))?;
-            let outcome = result.map_err(|error| {
-                AppError::infrastructure_with_source("RDP 会话任务异常终止", error)
-            });
+            let outcome = match result {
+                Ok(outcome) => outcome,
+                Err(error) => Err(AppError::infrastructure_with_source(
+                    "RDP 会话任务异常终止",
+                    error,
+                )),
+            };
             join.task = None;
             join.result = Some(outcome.clone());
             outcome?;

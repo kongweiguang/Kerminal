@@ -38,6 +38,7 @@ ironrdp-tls.workspace = true
 ironrdp-displaycontrol.workspace = true
 ironrdp-cliprdr.workspace = true
 ironrdp-rdpdr.workspace = true
+ironrdp-rdpdr-native.workspace = true
 ironrdp-rdpsnd.workspace = true
 ironrdp-echo.workspace = true
 kerminal-application.workspace = true

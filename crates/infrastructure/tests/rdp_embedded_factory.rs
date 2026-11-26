@@ -36,28 +36,55 @@ fn target() -> RdpSessionTarget {
     }
 }
 
-/// 未具备安全重定向后端时明确拒绝目录，不能启动不受约束的文件共享。
+/// 共享目录预检必须逐项失败关闭，并允许同时映射有效读写与只读目录。
 #[tokio::test]
-async fn rdp_factory_rejects_unavailable_shared_folder() {
+async fn rdp_factory_validates_shared_folder_roots_before_open() {
     let factory = IronRdpSessionFactory::new();
-    let mut requested = target();
-    requested.shared_folders.push(RdpSharedFolder {
-        name: "test".to_owned(),
-        path: std::env::current_dir().expect("absolute path"),
-        read_only: true,
-    });
-    assert!(
-        factory
-            .open(requested, CancellationToken::new())
-            .await
-            .is_err()
-    );
+    let temp = tempfile::tempdir().expect("isolated root");
+    let file = temp.path().join("file.txt");
+    std::fs::write(&file, b"data").expect("file fixture");
+    for path in [temp.path().join("missing"), file] {
+        let mut request = target();
+        request.shared_folders.push(RdpSharedFolder {
+            name: "invalid".to_owned(),
+            path,
+            read_only: true,
+        });
+        assert!(
+            factory
+                .open(request, CancellationToken::new())
+                .await
+                .is_err()
+        );
+    }
+    let writable = temp.path().join("writable");
+    let readonly = temp.path().join("readonly");
+    std::fs::create_dir_all(&writable).expect("writable root");
+    std::fs::create_dir_all(&readonly).expect("readonly root");
+    let mut request = target();
+    request.shared_folders = vec![
+        RdpSharedFolder {
+            name: "write".to_owned(),
+            path: writable,
+            read_only: false,
+        },
+        RdpSharedFolder {
+            name: "read".to_owned(),
+            path: readonly,
+            read_only: true,
+        },
+    ];
+    let handle = factory
+        .open(request, CancellationToken::new())
+        .await
+        .expect("valid roots");
+    assert_ne!(handle.session_id(), uuid::Uuid::nil());
     assert_eq!(
         factory
-            .shutdown_until(tokio::time::Instant::now() + Duration::from_secs(1))
+            .shutdown_until(tokio::time::Instant::now() + Duration::from_secs(3))
             .await
-            .expect("no session"),
-        0
+            .expect("cleanup"),
+        1
     );
 }
 
