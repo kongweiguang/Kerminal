@@ -344,3 +344,145 @@ fn plugin_shortcuts_share_focus_ime_repeat_and_conflict_gates() {
         KeybindingDispatch::Pending
     );
 }
+
+/// 已注册的应用、工作区、插件和 chord 快捷键在远端捕获时都不进入 Root 分发。
+#[test]
+fn root_keybindings_rdp_captured_passes_workspace_app_plugin_and_chord_shortcuts_through() {
+    use super::super::plugin_commands::{PluginCommand, PluginCommandId};
+    use crate::keybindings::KeybindingAction;
+
+    let mut runtime = RootKeybindingRuntime::default();
+    runtime.update(&[
+        preference("terminal.closeTab", "Ctrl+W", KeybindingScope::Workspace),
+        preference("terminal.newTab", "Ctrl+T", KeybindingScope::Workspace),
+        preference("terminal.nextTab", "Ctrl+Tab", KeybindingScope::Workspace),
+        preference("settings.open", "Ctrl+Alt+S", KeybindingScope::Global),
+        preference(
+            "workspace.quickOpen",
+            "Ctrl+K Ctrl+Z",
+            KeybindingScope::Workspace,
+        ),
+    ]);
+    let id = PluginCommandId {
+        plugin: "fixture.commands".into(),
+        command: "open".into(),
+    };
+    assert!(
+        runtime
+            .install_plugin_commands(&[PluginCommand {
+                id: id.clone(),
+                title: "Open".into(),
+                keybinding: Some("ctrl-alt-o".into()),
+            }])
+            .is_empty()
+    );
+
+    let cases = [
+        (
+            "ctrl-w",
+            KeybindingDispatch::Action(KeybindingAction::TerminalCloseTab),
+        ),
+        (
+            "ctrl-t",
+            KeybindingDispatch::Action(KeybindingAction::TerminalNewTab),
+        ),
+        (
+            "ctrl-tab",
+            KeybindingDispatch::Action(KeybindingAction::TerminalNextTab),
+        ),
+        (
+            "ctrl-alt-s",
+            KeybindingDispatch::Action(KeybindingAction::SettingsOpen),
+        ),
+        ("ctrl-alt-o", KeybindingDispatch::Plugin(id)),
+        ("ctrl-k", KeybindingDispatch::Pending),
+    ];
+    assert!(context_stack(KeybindingFocusScope::RdpCaptured).is_none());
+    for (key, expected) in cases {
+        let keystroke = Keystroke::parse(key).expect("valid shortcut");
+        assert_eq!(
+            runtime.dispatch(
+                &keystroke,
+                KeybindingFocusScope::Workspace,
+                false,
+                false,
+                false
+            ),
+            expected,
+            "baseline {key}"
+        );
+        runtime.clear_pending();
+        assert_eq!(
+            runtime.dispatch(
+                &keystroke,
+                KeybindingFocusScope::RdpCaptured,
+                false,
+                false,
+                false
+            ),
+            KeybindingDispatch::Unhandled,
+            "captured {key}"
+        );
+    }
+}
+
+/// 切入远端捕获必须清除普通和编辑器两份 chord，返回本地后不能拼接旧前缀。
+#[test]
+fn root_keybindings_rdp_captured_clears_pending_chords_before_passthrough() {
+    let mut runtime = RootKeybindingRuntime::default();
+    runtime.update(&[preference(
+        "settings.open",
+        "Ctrl+K Ctrl+S",
+        KeybindingScope::Global,
+    )]);
+    let prefix = Keystroke::parse("ctrl-k").expect("valid prefix");
+    let suffix = Keystroke::parse("ctrl-s").expect("valid suffix");
+    assert_eq!(
+        runtime.dispatch(
+            &prefix,
+            KeybindingFocusScope::Workspace,
+            false,
+            false,
+            false
+        ),
+        KeybindingDispatch::Pending
+    );
+    assert_eq!(
+        runtime.dispatch_editor_shortcut(&prefix, false, false, false),
+        KeybindingDispatch::Pending
+    );
+    assert_eq!(
+        runtime.dispatch(
+            &suffix,
+            KeybindingFocusScope::RdpCaptured,
+            false,
+            false,
+            false
+        ),
+        KeybindingDispatch::Unhandled
+    );
+    assert!(runtime.pending_strokes.is_empty());
+    assert!(runtime.pending_scope.is_none());
+    assert!(
+        runtime
+            .editor_global_runtime
+            .as_ref()
+            .expect("editor runtime")
+            .pending_strokes
+            .is_empty()
+    );
+    assert_eq!(
+        runtime.dispatch(
+            &suffix,
+            KeybindingFocusScope::Workspace,
+            false,
+            false,
+            false
+        ),
+        KeybindingDispatch::Unhandled
+    );
+    assert_eq!(
+        runtime.dispatch_editor_shortcut(&suffix, false, false, false),
+        KeybindingDispatch::Unhandled
+    );
+}

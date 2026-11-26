@@ -16,6 +16,7 @@ pub(crate) mod navigation_chrome;
 pub mod operations;
 pub mod preferences;
 pub mod quick_open;
+pub(crate) mod rdp;
 pub mod terminal_tools;
 pub mod updates;
 pub(crate) mod workspace_broadcast;

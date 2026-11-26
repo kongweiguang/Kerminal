@@ -28,6 +28,9 @@ pub(super) enum KeybindingFocusScope {
     Workspace,
     /// 终端画布焦点，可执行终端及上层快捷键。
     Terminal,
+    /// RDP 已捕获输入时，所有按键均交给远端处理。
+    #[allow(dead_code)] // Stage 3B 接入远端画布焦点后构造。
+    RdpCaptured,
     /// 原生编辑器焦点，避免应用快捷键截获编辑和输入法按键。
     Editor,
     /// 编辑器内仅解析退出和打开设置动作，其他全局动作不进入该作用域。
@@ -340,7 +343,7 @@ fn is_plain_text_stroke(keystroke: &Keystroke) -> bool {
 
 /// 将 Root 识别出的焦点映射为与已编译快捷键 predicate 一致的 GPUI context stack。
 ///
-/// `None` 表示当前按键必须留给模态控件处理；编辑器则保留上下文供观察，同时以
+/// `None` 表示当前按键必须留给模态控件或已捕获输入的远端桌面；编辑器则保留上下文供观察，同时以
 /// `KerminalTextInput` 明确屏蔽 Kerminal 全局快捷键。实际 IME、重复按键与 Keystroke
 /// 解析仍由 `CompiledKeybindings::resolve` 统一判断，避免出现第二套解析规则。
 ///
@@ -371,7 +374,7 @@ pub(super) fn context_stack(scope: KeybindingFocusScope) -> Option<Vec<KeyContex
             Some(vec![app, workspace, editor])
         }
         KeybindingFocusScope::EditorGlobal => Some(vec![app]),
-        KeybindingFocusScope::Modal => None,
+        KeybindingFocusScope::Modal | KeybindingFocusScope::RdpCaptured => None,
     }
 }
 
