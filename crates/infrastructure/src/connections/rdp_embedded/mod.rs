@@ -1,7 +1,262 @@
-//! 内置 RDP 适配器的图像处理组件。
+//! 内置 RDP 受管会话、事件与协议适配。
 //!
 //! @author kongweiguang
 
+use std::{
+    collections::HashMap,
+    future::Future,
+    pin::Pin,
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Instant,
+};
+
+use async_trait::async_trait;
+use kerminal_application::{
+    AppError, AppResult,
+    connections::rdp_session::{
+        RdpInputCommand, RdpSessionEventStream, RdpSessionFactory, RdpSessionHandle,
+        RdpSessionTarget,
+    },
+};
+use tokio::{
+    sync::{Mutex as AsyncMutex, mpsc},
+    task::JoinHandle,
+    time::{Instant as TokioInstant, timeout_at},
+};
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+
 pub mod channels;
+pub mod cliprdr;
+pub mod cliprdr_limit;
+mod events;
 pub mod framebuffer;
+mod handshake;
+pub mod input;
+mod network;
+pub mod rdpdr_path;
 pub mod tls;
+mod worker;
+mod worker_clipboard;
+
+use events::{EventHub, FailedEventStream};
+
+const INPUT_CAPACITY: usize = 256;
+const SESSION_CAPACITY: usize = 128;
+type Registry = Mutex<HashMap<Uuid, Arc<ManagedEmbeddedSession>>>;
+
+/// 工厂同步门禁和注册表共用锁域，关闭期间不能出现未登记的新会话。
+pub struct IronRdpSessionFactory {
+    sessions: Arc<Registry>,
+    shutting_down: AtomicBool,
+}
+
+struct ManagedEmbeddedSession {
+    id: Uuid,
+    input: mpsc::Sender<RdpInputCommand>,
+    cancellation: CancellationToken,
+    events: Arc<EventHub>,
+    join: AsyncMutex<JoinState>,
+    registry: Weak<Registry>,
+}
+
+struct JoinState {
+    task: Option<JoinHandle<()>>,
+    result: Option<AppResult<()>>,
+}
+
+/// 会话句柄与 registry 共享 owner；关闭超时后 join handle 仍保留供重试。
+pub struct IronRdpSessionHandle {
+    managed: Arc<ManagedEmbeddedSession>,
+}
+
+impl Default for IronRdpSessionFactory {
+    /// 默认实例独占自己的会话目录，不创建额外 Tokio runtime。
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl IronRdpSessionFactory {
+    /// 会话在调用方的共享 runtime 上执行，工厂只负责登记和关闭资源。
+    pub fn new() -> Self {
+        Self {
+            sessions: Arc::new(Mutex::new(HashMap::new())),
+            shutting_down: AtomicBool::new(false),
+        }
+    }
+
+    /// 先取消所有 owner，再逐个按同一绝对截止时间 join；超时保留未完成记录。
+    pub async fn shutdown_until(&self, deadline: TokioInstant) -> AppResult<usize> {
+        let sessions = {
+            let sessions = self
+                .sessions
+                .lock()
+                .map_err(|_| AppError::infrastructure("RDP 会话目录不可用"))?;
+            self.shutting_down.store(true, Ordering::Release);
+            sessions.values().cloned().collect::<Vec<_>>()
+        };
+        for session in &sessions {
+            session.cancellation.cancel();
+        }
+        let mut completed = 0;
+        for session in sessions {
+            session.close_until(deadline).await?;
+            completed += 1;
+        }
+        Ok(completed)
+    }
+}
+
+impl Drop for IronRdpSessionFactory {
+    /// 异常丢弃工厂也要通知所有 actor；最终回收仍由显式 shutdown 等待确认。
+    fn drop(&mut self) {
+        if let Ok(sessions) = self.sessions.lock() {
+            for session in sessions.values() {
+                session.cancellation.cancel();
+            }
+        }
+    }
+}
+
+#[async_trait]
+impl RdpSessionFactory for IronRdpSessionFactory {
+    /// 先登记 actor 与有界输入，再返回句柄；已关闭工厂不能与新建并发穿越门禁。
+    async fn open(
+        &self,
+        target: RdpSessionTarget,
+        cancel: CancellationToken,
+    ) -> AppResult<Arc<dyn RdpSessionHandle>> {
+        if cancel.is_cancelled() {
+            return Err(AppError::cancelled("RDP 会话打开已取消"));
+        }
+        if !target.shared_folders.is_empty() {
+            return Err(AppError::capability_not_supported(
+                "RDP folder redirection is not available",
+            ));
+        }
+        if !(640..=8192).contains(&target.initial_width)
+            || !target.initial_width.is_multiple_of(2)
+            || !(480..=8192).contains(&target.initial_height)
+            || !(100..=500).contains(&target.scale_percent)
+        {
+            return Err(AppError::invalid("RDP 会话初始尺寸无效"));
+        }
+        let runtime = tokio::runtime::Handle::try_current()
+            .map_err(|_| AppError::infrastructure("RDP 异步运行时不可用"))?;
+        let mut sessions = self
+            .sessions
+            .lock()
+            .map_err(|_| AppError::infrastructure("RDP 会话目录不可用"))?;
+        if self.shutting_down.load(Ordering::Acquire) {
+            return Err(AppError::cancelled("RDP 会话服务正在关闭"));
+        }
+        if sessions.len() >= SESSION_CAPACITY {
+            return Err(AppError::conflict("RDP 会话数量已达上限"));
+        }
+        let id = Uuid::new_v4();
+        let cancellation = CancellationToken::new();
+        let events = EventHub::new();
+        let (input, receiver) = mpsc::channel(INPUT_CAPACITY);
+        let task = runtime.spawn(worker::run(
+            target,
+            cancel,
+            cancellation.clone(),
+            receiver,
+            events.clone(),
+        ));
+        let managed = Arc::new(ManagedEmbeddedSession {
+            id,
+            input,
+            cancellation,
+            events,
+            join: AsyncMutex::new(JoinState {
+                task: Some(task),
+                result: None,
+            }),
+            registry: Arc::downgrade(&self.sessions),
+        });
+        sessions.insert(id, managed.clone());
+        Ok(Arc::new(IronRdpSessionHandle { managed }))
+    }
+}
+
+impl ManagedEmbeddedSession {
+    /// 单个 owner 可被多个关闭者等待；超时不会取走任务句柄或清理目录。
+    async fn close_until(&self, deadline: TokioInstant) -> AppResult<()> {
+        self.cancellation.cancel();
+        let mut join = timeout_at(deadline, self.join.lock())
+            .await
+            .map_err(|_| AppError::timeout("等待 RDP 会话关闭锁"))?;
+        if let Some(Err(error)) = &join.result {
+            return Err(error.clone());
+        }
+        if let Some(task) = &mut join.task {
+            let result = timeout_at(deadline, task)
+                .await
+                .map_err(|_| AppError::timeout("等待 RDP 会话资源回收"))?;
+            let outcome = result.map_err(|error| {
+                AppError::infrastructure_with_source("RDP 会话任务异常终止", error)
+            });
+            join.task = None;
+            join.result = Some(outcome.clone());
+            outcome?;
+        }
+        drop(join);
+        if let Some(registry) = self.registry.upgrade() {
+            let mut sessions = registry
+                .lock()
+                .map_err(|_| AppError::infrastructure("RDP 会话目录不可用"))?;
+            if sessions
+                .get(&self.id)
+                .is_some_and(|session| std::ptr::eq(Arc::as_ptr(session), self))
+            {
+                sessions.remove(&self.id);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl RdpSessionHandle for IronRdpSessionHandle {
+    /// 稳定身份只对应这个受管 actor，不按 endpoint 复用。
+    fn session_id(&self) -> Uuid {
+        self.managed.id
+    }
+
+    /// 队列满或关闭时返回明确错误，不能丢弃可能的按键释放。
+    fn try_send_input(&self, command: RdpInputCommand) -> AppResult<()> {
+        if self.managed.cancellation.is_cancelled() {
+            return Err(AppError::cancelled("RDP 会话正在关闭"));
+        }
+        if let RdpInputCommand::SetClipboardText(text) = &command {
+            cliprdr::validate_text(text)?;
+        }
+        self.managed
+            .input
+            .try_send(command)
+            .map_err(|error| match error {
+                mpsc::error::TrySendError::Full(_) => AppError::conflict("RDP 输入队列已满"),
+                mpsc::error::TrySendError::Closed(_) => AppError::cancelled("RDP 会话已关闭"),
+            })
+    }
+
+    /// 每次订阅取得状态和完整瓦片快照，丢帧后可以安全重订阅。
+    fn subscribe(&self) -> Box<dyn RdpSessionEventStream> {
+        self.managed
+            .events
+            .subscribe()
+            .unwrap_or_else(|error| Box::new(FailedEventStream(error)))
+    }
+
+    /// 适配应用层 std deadline，整个等待链不会延长调用方的绝对截止时间。
+    fn close_until(
+        &self,
+        deadline: Instant,
+    ) -> Pin<Box<dyn Future<Output = AppResult<()>> + Send + '_>> {
+        Box::pin(self.managed.close_until(TokioInstant::from_std(deadline)))
+    }
+}

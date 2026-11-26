@@ -19,6 +19,7 @@ pub mod telnet;
 pub use external_runtime::ExternalRuntimeRegistry;
 pub use known_hosts::KnownHostsStore;
 pub use rdp::SystemRdpPlatformLauncher;
+pub use rdp_embedded::IronRdpSessionFactory;
 pub use ssh::{
     RusshConnectionCleanupStatus, RusshRemoteConnectionDependencies, RusshRemoteConnectionService,
 };

@@ -3,6 +3,7 @@
 //! @author kongweiguang
 
 use ironrdp_displaycontrol::{client::DisplayControlClient, pdu::DisplayControlMonitorLayout};
+use ironrdp_rdpsnd::client::{NoopRdpsndBackend, Rdpsnd};
 use ironrdp_session::ActiveStage;
 use kerminal_application::{
     AppError, AppResult, connections::rdp_session::normalize_rdp_dimensions,
@@ -11,6 +12,11 @@ use kerminal_application::{
 /// 创建独立的动态通道处理器；真正发送前仍需等待服务端能力通告。
 pub fn display_control_client() -> DisplayControlClient {
     DisplayControlClient::new(|_| Ok(Vec::new()))
+}
+
+/// RDPDR 所需的音频通道只通告空格式，不启用音频播放。
+pub fn drive_redirection_audio() -> Rdpsnd {
+    Rdpsnd::new(Box::new(NoopRdpsndBackend))
 }
 
 /// 与初始尺寸共用边界，再交给上游构造符合协议的单主显示器布局。

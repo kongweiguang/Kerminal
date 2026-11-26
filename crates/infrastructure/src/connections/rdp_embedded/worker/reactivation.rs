@@ -1,0 +1,78 @@
+//! RDP 画面尺寸变化时的重激活序列。
+//!
+//! @author kongweiguang
+
+use ironrdp_connector::{Sequence, connection_activation::ConnectionActivationState};
+use ironrdp_core::WriteBuf;
+use ironrdp_graphics::image_processing::PixelFormat;
+use ironrdp_session::image::DecodedImage;
+use ironrdp_tokio::single_sequence_step;
+use kerminal_application::{
+    AppError, AppResult,
+    connections::rdp_session::{RdpSessionEvent, RdpSessionPhase},
+};
+use tokio_util::sync::CancellationToken;
+
+use super::{ActiveConnection, CONNECT_TIMEOUT, supports_fast_input};
+use crate::connections::rdp_embedded::{events::EventHub, framebuffer::TileFramebuffer};
+
+impl ActiveConnection {
+    /// 按上游 activation 序列协商新尺寸，期间保留事件快照中的旧帧。
+    pub(super) async fn reactivate(
+        &mut self,
+        open_cancel: &CancellationToken,
+        close: &CancellationToken,
+        events: &EventHub,
+    ) -> AppResult<()> {
+        events.publish(RdpSessionEvent::PhaseChanged {
+            phase: RdpSessionPhase::Reconnecting,
+            detail: None,
+        })?;
+        let mut sequence = self.activation.create();
+        let mut buffer = WriteBuf::new();
+        let deadline = tokio::time::Instant::now() + CONNECT_TIMEOUT;
+        while !sequence.state().is_terminal() {
+            tokio::select! {
+                biased;
+                _ = close.cancelled() => return Err(AppError::cancelled("RDP 会话关闭")),
+                _ = open_cancel.cancelled() => return Err(AppError::cancelled("RDP 会话已取消")),
+                _ = tokio::time::sleep_until(deadline) => return Err(AppError::timeout("RDP 重新激活")),
+                result = single_sequence_step(&mut self.framed, &mut sequence, &mut buffer) => result.map_err(|error| AppError::infrastructure_with_source("RDP 重新激活失败", error))?,
+            }
+        }
+        let ConnectionActivationState::Finalized {
+            desktop_size,
+            share_id,
+            input_flags,
+            static_channel_chunk_size,
+            enable_server_pointer,
+            pointer_software_rendering,
+            window_support_level,
+            ..
+        } = sequence.connection_activation_state()
+        else {
+            return Err(AppError::capability_not_supported("RDP server redirection"));
+        };
+        let framebuffer = TileFramebuffer::new(desktop_size.width, desktop_size.height)?;
+        let image = DecodedImage::new(PixelFormat::RgbA32, desktop_size.width, desktop_size.height);
+        if !self.stage.reactivate(
+            self.activation.io_channel_id(),
+            self.activation.user_channel_id(),
+            share_id,
+            enable_server_pointer,
+            pointer_software_rendering,
+            static_channel_chunk_size,
+        ) {
+            return Err(AppError::invalid("RDP 重新激活通道尺寸无效"));
+        }
+        self.stage.set_window_support_level(window_support_level);
+        self.image = image;
+        self.framebuffer = framebuffer;
+        self.first_frame = false;
+        self.reconnecting = true;
+        self.fast_input = supports_fast_input(input_flags);
+        self.metadata.resolution = (desktop_size.width, desktop_size.height);
+        events.publish(RdpSessionEvent::MetadataUpdated(self.metadata.clone()))?;
+        Ok(())
+    }
+}

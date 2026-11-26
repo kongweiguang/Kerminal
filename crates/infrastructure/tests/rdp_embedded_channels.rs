@@ -5,9 +5,18 @@
 use ironrdp_core::{decode, encode_vec};
 use ironrdp_displaycontrol::pdu::{DisplayControlCapabilities, DisplayControlPdu};
 use ironrdp_dvc::DvcProcessor;
+use ironrdp_rdpsnd::client::{NoopRdpsndBackend, Rdpsnd, RdpsndClientHandler};
+use ironrdp_svc::SvcProcessor;
 use kerminal_infrastructure::connections::rdp_embedded::channels::{
-    display_control_client, display_control_layout,
+    display_control_client, display_control_layout, drive_redirection_audio,
 };
+
+/// RDPDR 需要音频通道名，但空后端不得宣称可播放任何音频格式。
+#[test]
+fn rdp_rdpsnd_noop_has_channel_name_and_no_audio_formats() {
+    assert_eq!(drive_redirection_audio().channel_name(), Rdpsnd::NAME);
+    assert!(NoopRdpsndBackend.get_formats().is_empty());
+}
 
 /// 尺寸与缩放在构造协议消息前夹紧，并可由上游真实编码器往返解码。
 #[test]
