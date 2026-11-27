@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 use gpui_kit::{
     AnyWindowHandle, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable as _,
@@ -26,8 +26,8 @@ use kerminal_application::{
     platform::ExternalProtocolService,
     preferences::{
         AgentLauncherSettings, InterfaceLanguage, PreferencesService, ProfileDraft, ProfileService,
-        SettingsSnapshot, TerminalColorScheme, VersionedProfile, VersionedSettings,
-        WorkbenchLayoutSettings,
+        SettingsSnapshot, TerminalColorScheme, ThemeImportFileLoader, VersionedProfile,
+        VersionedSettings, WorkbenchLayoutSettings,
     },
 };
 use kerminal_domain::preferences::{
@@ -470,6 +470,7 @@ pub struct PreferencesPanel {
     screen_color_sampling: color_sampling::ScreenColorSamplingState,
     settings_autosave: autosave::SettingsAutosaveState,
     pub(super) keyword_editor: terminal::KeywordEditorState,
+    theme_import_loader: Option<Arc<dyn ThemeImportFileLoader>>,
     pub(super) theme_import_loading: bool,
     pub(super) theme_import_generation: u64,
     pub(super) theme_import_error: Option<String>,
@@ -706,6 +707,7 @@ impl PreferencesPanel {
             screen_color_sampling: color_sampling::ScreenColorSamplingState::default(),
             settings_autosave: autosave::SettingsAutosaveState::default(),
             keyword_editor,
+            theme_import_loader: None,
             theme_import_loading: false,
             theme_import_generation: 0,
             theme_import_error: None,
@@ -826,6 +828,13 @@ impl PreferencesPanel {
         panel.load_integrations(cx);
         panel.watch_configuration_changes(cx);
         panel
+    }
+
+    /// 由组合根提供有界文件读取服务，使面板只负责选择文件和更新草稿。
+    /// @author kongweiguang
+    pub fn with_theme_import_loader(mut self, loader: Arc<dyn ThemeImportFileLoader>) -> Self {
+        self.theme_import_loader = Some(loader);
+        self
     }
 
     /// 保留组合根注入接口供本地主机入口使用；Profile 模板自身不再拥有分组。

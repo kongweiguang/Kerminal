@@ -1,8 +1,6 @@
-//! 串口工具条只产生类型化意图；设备、会话代次和异步回执由挂载方管理。
+//! 串口分屏工具条发出类型化操作意图，由 Root 核对会话代次并回填设备状态。
 //!
 //! @author kongweiguang
-
-#![allow(dead_code, reason = "独立组件等待串口分屏挂载，当前任务不修改 Root")]
 
 use gpui_kit::{
     AppContext as _, ClickEvent, Context, Entity, EventEmitter, IntoElement, Render, Subscription,

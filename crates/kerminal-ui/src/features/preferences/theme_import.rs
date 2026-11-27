@@ -2,16 +2,18 @@
 //!
 //! @author kongweiguang
 
-use std::{io::Read, path::Path};
+use std::path::Path;
 
-use kerminal_application::{AppError, AppResult, preferences::settings::CustomTerminalColorScheme};
+use kerminal_application::{
+    AppError, AppResult,
+    preferences::{MAX_THEME_IMPORT_BYTES, settings::CustomTerminalColorScheme},
+};
 
 #[path = "theme_import_toml.rs"]
 mod toml;
 #[path = "theme_import_xml.rs"]
 mod xml;
 
-const MAX_THEME_BYTES: usize = 256 * 1024;
 const MAX_XML_DEPTH: usize = 32;
 const MAX_XML_NODES: usize = 8192;
 const INVALID_XML: &str = "主题 XML 格式无效或包含不支持的内容";
@@ -43,27 +45,22 @@ impl ParsedTheme {
     }
 }
 
-/// 先限制读取字节，再按文件扩展名解析；调用方必须将此函数放在后台线程。
+/// 在读取前确定解析格式和备用名称，仅检查路径以便拒绝不支持的文件。
 /// @author kongweiguang
-pub(super) fn read_theme(path: &Path) -> AppResult<ParsedTheme> {
-    let extension = path
+pub(super) fn validate_theme_path(path: &Path) -> AppResult<(&'static str, String)> {
+    let suffix = path
         .extension()
         .and_then(|value| value.to_str())
         .unwrap_or("");
-    if !extension.eq_ignore_ascii_case("toml") && !extension.eq_ignore_ascii_case("itermcolors") {
-        return Err(AppError::invalid("请选择 .itermcolors 或 .toml 主题文件"));
-    }
+    let extension = ["itermcolors", "toml"]
+        .into_iter()
+        .find(|format| suffix.eq_ignore_ascii_case(format))
+        .ok_or_else(|| AppError::invalid("请选择 .itermcolors 或 .toml 主题文件"))?;
     let name = path
         .file_stem()
         .and_then(|value| value.to_str())
         .unwrap_or("Imported theme");
-    let file = std::fs::File::open(path)
-        .map_err(|error| AppError::infrastructure_with_source("无法读取主题文件", error))?;
-    let mut bytes = Vec::new();
-    file.take((MAX_THEME_BYTES + 1) as u64)
-        .read_to_end(&mut bytes)
-        .map_err(|error| AppError::infrastructure_with_source("无法读取主题文件", error))?;
-    parse_theme(extension, &bytes, name)
+    Ok((extension, name.to_owned()))
 }
 
 /// 输入长度、编码和格式在同一纯边界检查，不能依赖文件后缀掩盖损坏内容。
@@ -73,7 +70,7 @@ pub(super) fn parse_theme(
     bytes: &[u8],
     fallback_name: &str,
 ) -> AppResult<ParsedTheme> {
-    if bytes.len() > MAX_THEME_BYTES {
+    if bytes.len() > MAX_THEME_IMPORT_BYTES {
         return Err(AppError::invalid("主题文件不能超过 256 KiB"));
     }
     let source = std::str::from_utf8(bytes)
@@ -111,5 +108,5 @@ fn color(value: &str) -> AppResult<String> {
 }
 
 #[cfg(test)]
-#[path = "theme_import_tests.rs"]
+#[path = "../../../tests/unit/theme_import_tests.rs"]
 mod tests;

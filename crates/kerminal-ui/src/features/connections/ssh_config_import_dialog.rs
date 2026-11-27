@@ -688,5 +688,5 @@ impl ConnectionsPanel {
 }
 
 #[cfg(test)]
-#[path = "ssh_config_import_tests.rs"]
+#[path = "../../../tests/unit/ssh_config_import_dialog_tests.rs"]
 mod tests;

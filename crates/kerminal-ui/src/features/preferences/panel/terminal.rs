@@ -18,14 +18,18 @@ use gpui_kit::{
     },
     rgb,
 };
-use kerminal_application::preferences::{
-    SettingsSnapshot, TerminalCommandSuggestionPresentation,
-    TerminalCommandSuggestionRemoteRefresh, TerminalInlineSuggestionAcceptKey,
-    TerminalKeywordHighlightCustomColors, TerminalKeywordHighlightMatchMode,
-    TerminalKeywordHighlightRule, TerminalKeywordHighlightStyle,
-    settings::TerminalKeywordTriggerAction,
+use kerminal_application::{
+    AppError,
+    preferences::{
+        MAX_THEME_IMPORT_BYTES, SettingsSnapshot, TerminalCommandSuggestionPresentation,
+        TerminalCommandSuggestionRemoteRefresh, TerminalInlineSuggestionAcceptKey,
+        TerminalKeywordHighlightCustomColors, TerminalKeywordHighlightMatchMode,
+        TerminalKeywordHighlightRule, TerminalKeywordHighlightStyle,
+        settings::TerminalKeywordTriggerAction,
+    },
 };
 
+use super::super::theme_import::{parse_theme, validate_theme_path};
 use super::forms::{set_input, set_textarea};
 use super::{PreferencesEvent, PreferencesPanel};
 
@@ -650,7 +654,7 @@ impl KeywordEditorState {
 }
 
 impl PreferencesPanel {
-    /// 文件选择、后台有界读取与草稿写入共用代次；关闭设置或只读恢复后丢弃迟到结果。
+    /// 文件选择和有界加载共用导入代次，确保只有当前可编辑草稿能接收解析结果。
     /// @author kongweiguang
     pub(in crate::features::preferences) fn choose_terminal_theme(
         &mut self,
@@ -672,8 +676,8 @@ impl PreferencesPanel {
                 "Choose a terminal theme file",
             )),
         });
+        let loader = self.theme_import_loader.clone();
         let executor = self.executor.clone();
-        let background = cx.background_executor().clone();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let selection = paths.await;
@@ -691,31 +695,25 @@ impl PreferencesPanel {
                         executor
                             .run(move |cancel| async move {
                                 if cancel.is_cancelled() {
-                                    return Err(kerminal_application::AppError::cancelled(
-                                        "主题导入已取消",
-                                    ));
+                                    return Err(AppError::cancelled("主题导入已取消"));
                                 }
-                                let result =
-                                    background
-                                        .spawn(async move {
-                                            super::super::theme_import::read_theme(&path)
-                                        })
-                                        .await;
+                                let (extension, name) = validate_theme_path(&path)?;
+                                let loader = loader.ok_or_else(|| {
+                                    AppError::infrastructure("主题文件加载服务尚未配置")
+                                })?;
+                                let bytes =
+                                    loader.load_theme_file(&path, MAX_THEME_IMPORT_BYTES).await;
                                 if cancel.is_cancelled() {
-                                    return Err(kerminal_application::AppError::cancelled(
-                                        "主题导入已取消",
-                                    ));
+                                    return Err(AppError::cancelled("主题导入已取消"));
                                 }
-                                result
+                                parse_theme(extension, &bytes?, &name)
                             })
                             .await,
                     ),
                     None => None,
                 },
                 Ok(Ok(None)) => None,
-                Ok(Err(_)) | Err(_) => Some(Err(kerminal_application::AppError::infrastructure(
-                    "系统文件选择器不可用",
-                ))),
+                Ok(Err(_)) | Err(_) => Some(Err(AppError::infrastructure("系统文件选择器不可用"))),
             };
             let _ = this.update_in(cx, |panel, _, cx| {
                 if panel.theme_import_generation != generation {
