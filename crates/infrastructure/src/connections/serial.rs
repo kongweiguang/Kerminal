@@ -20,14 +20,18 @@ use kerminal_application::{
     AppError, AppResult,
     connections::{SerialPortDescriptor, SerialPortRepository},
     sessions::{
-        SessionOpenCleanupOwner, SessionTransport, SessionTransportControl,
-        SessionTransportFactory, SessionTransportOpenError,
+        SerialDebugControl, SerialDebugRegistry, SerialDebugSnapshot, SessionOpenCleanupOwner,
+        SessionTransport, SessionTransportControl, SessionTransportFactory,
+        SessionTransportOpenError,
     },
 };
-use kerminal_domain::sessions::{
-    SerialDataBits, SerialDisplayOptions, SerialFlowControl, SerialLineControl, SerialLineEnding,
-    SerialParity, SerialSessionTarget, SerialStopBits, SessionExitStatus, SessionTarget,
-    TerminalSize,
+use kerminal_domain::{
+    identity::SessionId,
+    sessions::{
+        SerialDataBits, SerialDisplayOptions, SerialFlowControl, SerialLineControl,
+        SerialLineEnding, SerialParity, SerialSessionTarget, SerialStopBits, SessionExitStatus,
+        SessionTarget, TerminalSize,
+    },
 };
 use tokio::{
     io::{self, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf},
@@ -189,6 +193,7 @@ pub struct SerialSessionControlHandle {
     line_commands: mpsc::Sender<SerialLineCommand>,
     display: watch::Sender<DisplayState>,
     alive: Arc<AtomicBool>,
+    line_state: Arc<StdMutex<SerialLineControlState>>,
     cancellation: CancellationToken,
     buffer_capacity: usize,
 }
@@ -312,6 +317,7 @@ impl SerialSessionControlHandle {
 #[derive(Clone, Default)]
 pub struct SerialControlRegistry {
     entries: Arc<StdMutex<BTreeMap<Uuid, SerialSessionControlHandle>>>,
+    bindings: Arc<StdMutex<BTreeMap<SessionId, (u64, Uuid)>>>,
 }
 
 impl SerialControlRegistry {
@@ -334,6 +340,24 @@ impl SerialControlRegistry {
             .cloned()
     }
 
+    /// 会话发布后才关联实际 transport UUID 与应用代次；断开的 actor 不得重新登记。
+    ///
+    /// @author kongweiguang
+    fn bind(&self, session_id: &SessionId, generation: u64, id: Uuid) {
+        let entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if entries.get(&id).is_some_and(|handle| {
+            handle.alive.load(Ordering::Acquire) && !handle.cancellation.is_cancelled()
+        }) {
+            self.bindings
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .insert(session_id.clone(), (generation, id));
+        }
+    }
+
     /// 注册与设备 owner 同寿命的租约，避免取消或 panic 时遗留可操作的旧句柄。
     fn register(
         &self,
@@ -348,6 +372,7 @@ impl SerialControlRegistry {
     ) {
         let id = Uuid::new_v4();
         let alive = Arc::new(AtomicBool::new(true));
+        let line_state = Arc::new(StdMutex::new(SerialLineControlState::default()));
         let (commands, receiver) = mpsc::channel(16);
         let (line_commands, line_receiver) = mpsc::channel(16);
         let (display, display_receiver) = watch::channel(DisplayState::default());
@@ -358,6 +383,7 @@ impl SerialControlRegistry {
             line_commands,
             display,
             alive: Arc::clone(&alive),
+            line_state: Arc::clone(&line_state),
             cancellation,
             buffer_capacity,
         };
@@ -370,6 +396,7 @@ impl SerialControlRegistry {
                 registry: self.clone(),
                 id,
                 alive,
+                line_state,
             },
             receiver,
             line_receiver,
@@ -383,6 +410,7 @@ struct SerialRegistration {
     registry: SerialControlRegistry,
     id: Uuid,
     alive: Arc<AtomicBool>,
+    line_state: Arc<StdMutex<SerialLineControlState>>,
 }
 
 impl Drop for SerialRegistration {
@@ -394,6 +422,78 @@ impl Drop for SerialRegistration {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .remove(&self.id);
+        self.registry
+            .bindings
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .retain(|_, (_, bound_id)| *bound_id != self.id);
+    }
+}
+
+/// 公开应用端口只返回同一会话代次的活动实例，重连后的 UUID 不会被旧调用方取得。
+impl SerialDebugRegistry for SerialControlRegistry {
+    /// 查找先固定 UUID，再检查句柄存活；任何并发注销都使返回句柄自行拒绝写入。
+    ///
+    /// @author kongweiguang
+    fn for_session(
+        &self,
+        session_id: &SessionId,
+        session_generation: u64,
+    ) -> Option<Arc<dyn SerialDebugControl>> {
+        let (generation, id) = *self
+            .bindings
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(session_id)?;
+        if generation != session_generation {
+            return None;
+        }
+        let handle = self.get(id)?;
+        (handle.alive.load(Ordering::Acquire) && !handle.cancellation.is_cancelled())
+            .then(|| Arc::new(handle) as Arc<dyn SerialDebugControl>)
+    }
+}
+
+#[async_trait]
+impl SerialDebugControl for SerialSessionControlHandle {
+    /// 所有字段来自当前 actor 的确认状态；已关闭句柄不能报告可操作快照。
+    ///
+    /// @author kongweiguang
+    fn snapshot(&self) -> AppResult<SerialDebugSnapshot> {
+        if !self.alive.load(Ordering::Acquire) || self.cancellation.is_cancelled() {
+            return Err(AppError::conflict("串口会话已关闭"));
+        }
+        let lines = *self
+            .line_state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        Ok(SerialDebugSnapshot {
+            display: self.display_options(),
+            dtr: lines.dtr,
+            rts: lines.rts,
+        })
+    }
+
+    /// 共享显示状态由原 transport 的 watch 通道接收，不能转发给后继串口实例。
+    ///
+    /// @author kongweiguang
+    fn update_display(&self, options: SerialDisplayOptions) -> AppResult<()> {
+        self.set_display_options(options)
+    }
+
+    /// 使用原实例的有界队列及设备写入回执。
+    ///
+    /// @author kongweiguang
+    async fn send_hex(&self, text: &str) -> AppResult<usize> {
+        SerialSessionControlHandle::send_hex(self, text).await
+    }
+
+    /// 失败后仍可通过 snapshot 读取部分成功的线路，避免错误回执伪装成回滚。
+    ///
+    /// @author kongweiguang
+    async fn set_line_control(&self, control: SerialLineControl) -> AppResult<SerialDebugSnapshot> {
+        SerialSessionControlHandle::set_line_control(self, control).await?;
+        self.snapshot()
     }
 }
 
@@ -671,6 +771,9 @@ impl SerialDevice for SerialStream {
 }
 
 /// 建立有限缓冲和唯一设备 actor；注册租约与设备共同结束，支持关闭超时重试。
+/// 调试通道与线路共享状态一起移交 actor，保持它们属于同一个设备实例。
+///
+/// @author kongweiguang
 pub(crate) fn make_serial_transport<D: SerialDevice>(
     serial: D,
     channel_buffer_bytes: usize,
@@ -683,6 +786,8 @@ pub(crate) fn make_serial_transport<D: SerialDevice>(
     let task_cancellation = cancellation.clone();
     let (registration, commands, line_commands, display) =
         registry.register(device, channel_buffer_bytes, cancellation.clone());
+    let id = registration.id;
+    let line_state = Arc::clone(&registration.line_state);
     let task = tokio::spawn(async move {
         let _registration = registration;
         run_serial_actor(
@@ -690,13 +795,18 @@ pub(crate) fn make_serial_transport<D: SerialDevice>(
             bridge,
             channel_buffer_bytes,
             task_cancellation,
-            commands,
-            line_commands,
-            display,
+            SerialActorInputs {
+                commands,
+                line_commands,
+                display,
+                shared_line_state: line_state,
+            },
         )
         .await
     });
     let control = SerialSessionTransportControl {
+        registry,
+        id,
         cancellation,
         state: Mutex::new(SerialControlState {
             task: Some(task),
@@ -763,16 +873,31 @@ async fn serial_io_event<D: SerialDevice>(
     .await
 }
 
+/// 调试通道及线路状态共同归属一个串口 actor，随设备实例整体移交。
+struct SerialActorInputs {
+    commands: mpsc::Receiver<SerialSendCommand>,
+    line_commands: mpsc::Receiver<SerialLineCommand>,
+    display: watch::Receiver<DisplayState>,
+    shared_line_state: Arc<StdMutex<SerialLineControlState>>,
+}
+
 /// 分方向施加背压，并在所有等待点优先响应关闭；阻塞线路调用保留 owner 直至真实结束。
+/// 调试入口与共享状态作为同一实例的上下文传入，避免混淆不同设备的控制通道。
+///
+/// @author kongweiguang
 async fn run_serial_actor<D: SerialDevice>(
     mut serial: D,
     bridge: io::DuplexStream,
     buffer_capacity: usize,
     cancellation: CancellationToken,
-    mut commands: mpsc::Receiver<SerialSendCommand>,
-    mut line_commands: mpsc::Receiver<SerialLineCommand>,
-    mut display: watch::Receiver<DisplayState>,
+    inputs: SerialActorInputs,
 ) -> AppResult<SessionExitStatus> {
+    let SerialActorInputs {
+        mut commands,
+        mut line_commands,
+        mut display,
+        shared_line_state,
+    } = inputs;
     let (mut terminal_reader, mut terminal_writer) = io::split(bridge);
     let mut terminal_buffer = vec![0; buffer_capacity.min(8192)];
     let mut serial_buffer = vec![0; buffer_capacity.min(8192)];
@@ -1050,6 +1175,7 @@ async fn run_serial_actor<D: SerialDevice>(
                             Ok((device, state, result)) => {
                                 serial = device;
                                 line_state = state;
+                                *shared_line_state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = state;
                                 let _ = reply.send(result);
                             }
                             Err(error) => {
@@ -1219,6 +1345,8 @@ fn fail_pending(pending: &mut Option<PendingSerialSend>, error: &AppError) {
 
 /// 串口设备读取与终端输出共享同一个 Tokio task，避免双向写竞争和轮询线程。
 struct SerialSessionTransportControl {
+    registry: SerialControlRegistry,
+    id: Uuid,
     cancellation: CancellationToken,
     state: Mutex<SerialControlState>,
 }
@@ -1239,6 +1367,13 @@ struct SerialControlState {
 
 #[async_trait]
 impl SessionTransportControl for SerialSessionTransportControl {
+    /// 由 SessionManager 在发布后绑定 UUID 和会话代次；旧 transport 关闭不会移除新绑定。
+    ///
+    /// @author kongweiguang
+    fn bind_session(&self, session_id: &SessionId, session_generation: u64) {
+        self.registry.bind(session_id, session_generation, self.id);
+    }
+
     /// 调整终端 emulator 的显示尺寸；串口线路本身没有 PTY 的窗口尺寸控制协议。
     async fn resize(&self, _size: TerminalSize) -> AppResult<()> {
         if self.cancellation.is_cancelled() {

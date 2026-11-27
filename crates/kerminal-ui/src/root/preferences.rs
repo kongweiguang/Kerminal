@@ -354,7 +354,9 @@ pub(super) fn interaction_policy(root: &RootView) -> Option<TerminalInteractionP
 }
 
 /// 主题身份只有一份，浅深 palette 由实际应用外观选择，避免切换外观时换成另一主题。
+/// 生产色盘直接读取完整设置；此投影仅保留供兼容性测试核对。
 /// @author kongweiguang
+#[cfg(test)]
 pub(super) fn terminal_scheme_for_snapshot(
     snapshot: &SettingsSnapshot,
     _appearance: gpui_kit::WindowAppearance,

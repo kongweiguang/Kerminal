@@ -24,6 +24,9 @@ use tokio::io::{self, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBu
 #[path = "../src/connections/serial.rs"]
 mod serial_source;
 
+#[path = "support/serial_session_binding.rs"]
+mod serial_session_binding;
+
 /// 接受连续和分隔形式，且任何非法字符或半字节都不会产生部分结果。
 #[test]
 fn parses_complete_hex_bytes_and_rejects_bad_tokens() {

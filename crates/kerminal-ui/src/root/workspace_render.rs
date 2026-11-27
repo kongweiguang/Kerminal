@@ -333,6 +333,30 @@ impl WorkspaceRender {
         cx.notify();
     }
 
+    /// 临时终端绘制状态改变时唤醒持有 Canvas 的 pane 实体，避免只重绘外层 Root。
+    ///
+    /// @author kongweiguang
+    pub(super) fn invalidate_pane_contents(&mut self, cx: &mut Context<Self>) {
+        self.panes
+            .update(cx, |panes, cx| panes.invalidate_pane_contents(cx));
+    }
+
+    /// 在标签自身的 pane 视图内切换临时放大，不修改 reducer 或持久化快照。
+    ///
+    /// @author kongweiguang
+    pub(super) fn toggle_pane_zoom(&mut self, pane_id: &PaneId, cx: &mut Context<Self>) -> bool {
+        self.panes
+            .update(cx, |panes, cx| panes.toggle_pane_zoom(pane_id, cx))
+    }
+
+    /// 仅在 reducer 接受键盘比例后刷新控件缓存，普通拖拽仍保留原生状态。
+    ///
+    /// @author kongweiguang
+    pub(super) fn reset_resizable_after_keyboard(&mut self, cx: &mut Context<Self>) {
+        self.panes
+            .update(cx, |panes, cx| panes.reset_resizable_after_keyboard(cx));
+    }
+
     /// Root 在变更 topology 前读取 source 的同代真实 slot Bounds，供 candidate resizer 首帧定尺寸。
     ///
     /// @author kongweiguang

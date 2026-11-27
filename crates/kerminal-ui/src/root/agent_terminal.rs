@@ -679,7 +679,7 @@ impl RootView {
 
     /// 先订阅并同步当前 palette；终态更新回到所属 Window 线程，以便只在旧 Agent 仍聚焦时归还父级焦点。
     /// Exited 仅保留快照订阅，关闭、失败及其它非运行态停止。
-    /// 搜索重查跟随已接受的新网格，覆盖订阅先于显式补帧到达的路径；普通输出不形成搜索回路。
+    /// 搜索重查跟随已接受的新网格；复制模式在同一 binding 的新视口确认后恢复跨页动作。
     /// 画布读取取决于面板是否挂载；窗口失焦只影响焦点与附属工具，不中断终端输出投影。
     ///
     /// @author kongweiguang
@@ -863,6 +863,9 @@ impl RootView {
                                             let snapshot_has_selection = snapshot.selection.is_some();
                                             root.agent_terminal_size = Some(snapshot.size);
                                             root.agent_terminal_snapshot = Some(snapshot);
+                                            if let Some(binding) = root.terminal_view_bindings.get(&session_id).cloned() {
+                                                root.resume_keyboard_copy_after_snapshot(&binding, cx);
+                                            }
                                             root.agent_needs_snapshot = false;
                                             super::terminal_tools_runtime::reconcile_confirmed_selection_after_snapshot(
                                                 root,
@@ -1115,7 +1118,7 @@ impl RootView {
 
     /// 可见画布在失焦时也补取脏帧；迟到结果仍须匹配挂载代次、主题与 watcher，NotFound 由对应窗口收敛关闭和焦点。
     /// 同代次但实际配色仍旧时保留脏标记，交由已订阅的配色变更刷新，避免 render 通知形成即时重试环。
-    /// 新网格接受后重查当前搜索，不能在 resize ACK 时使用旧尺寸坐标，也不对普通输出快照重复重搜。
+    /// 新网格接受后重查当前搜索，复制模式也在此恢复；resize ACK 不使用旧尺寸坐标。
     ///
     /// @author kongweiguang
     pub(super) fn request_agent_snapshot(&mut self, cx: &mut Context<Self>) {
@@ -1222,6 +1225,9 @@ impl RootView {
                             let snapshot_has_selection = snapshot.selection.is_some();
                             root.agent_terminal_size = Some(snapshot.size);
                             root.agent_terminal_snapshot = Some(snapshot);
+                            if let Some(binding) = root.terminal_view_bindings.get(&session_id).cloned() {
+                                root.resume_keyboard_copy_after_snapshot(&binding, cx);
+                            }
                             super::terminal_tools_runtime::reconcile_confirmed_selection_after_snapshot(
                                 root,
                                 selection_target.as_ref(),

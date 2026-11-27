@@ -256,6 +256,43 @@ impl RootView {
                                 cx,
                             );
                         }
+                    } else if matches!(
+                        action,
+                        crate::keybindings::KeybindingAction::TerminalJumpPreviousPrompt
+                            | crate::keybindings::KeybindingAction::TerminalJumpNextPrompt
+                            | crate::keybindings::KeybindingAction::TerminalDuplicateTab
+                            | crate::keybindings::KeybindingAction::TerminalCopyLastCommandOutput
+                            | crate::keybindings::KeybindingAction::TerminalQuickSelect
+                            | crate::keybindings::KeybindingAction::TerminalToggleCopyMode
+                            | crate::keybindings::KeybindingAction::TerminalToggleSessionLog
+                            | crate::keybindings::KeybindingAction::TerminalToggleBroadcast
+                            | crate::keybindings::KeybindingAction::TerminalTogglePaneZoom
+                            | crate::keybindings::KeybindingAction::TerminalFocusPaneUp
+                            | crate::keybindings::KeybindingAction::TerminalFocusPaneDown
+                            | crate::keybindings::KeybindingAction::TerminalFocusPaneLeft
+                            | crate::keybindings::KeybindingAction::TerminalFocusPaneRight
+                            | crate::keybindings::KeybindingAction::TerminalResizePaneUp
+                            | crate::keybindings::KeybindingAction::TerminalResizePaneDown
+                            | crate::keybindings::KeybindingAction::TerminalResizePaneLeft
+                            | crate::keybindings::KeybindingAction::TerminalResizePaneRight
+                    ) {
+                        let Some(binding) = terminal_binding.as_ref() else {
+                            self.set_quick_open_status(
+                                "打开命令面板时没有捕获到终端目标。",
+                                "No terminal target was captured when the palette opened.",
+                                cx,
+                            );
+                            return;
+                        };
+                        if !terminal_keyboard::terminal_action_can_target_workspace(
+                            *action,
+                            &binding.owner,
+                        ) || !self.restore_quick_open_focus(binding, window, cx)
+                        {
+                            self.set_quick_open_status("原终端目标不可用或不支持此工作区操作。", "The captured terminal is unavailable or does not support this workspace action.", cx);
+                            return;
+                        }
+                        self.dispatch_keybinding_action(*action, window, cx);
                     } else {
                         self.dispatch_keybinding_action(*action, window, cx);
                     }

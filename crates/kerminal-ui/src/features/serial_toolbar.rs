@@ -29,7 +29,7 @@ pub(crate) enum SerialToolbarEvent {
     ToggleLineControl(SerialLineControl),
 }
 
-/// 只展示设备确认过的状态；未知线路不可切换，避免把未回执的请求伪装成成功。
+/// 只展示设备确认过的状态；未知线路的首次点击明确请求开启，不预先显示为已开启。
 pub(crate) struct SerialDebugToolbar {
     options: SerialDisplayOptions,
     dtr: Option<bool>,
@@ -137,11 +137,11 @@ fn line_ending_label(value: SerialLineEnding) -> &'static str {
     }
 }
 
-/// 只改变已知的目标线路，另一线路保持 None，避免误复位或猜测设备状态。
+/// 已确认线路按状态反转；未知线路首次显式设为开启，待设备回执后才显示选中态。
 /// @author kongweiguang
-fn line_control_request(is_dtr: bool, current: Option<bool>) -> Option<SerialLineControl> {
-    let next = !current?;
-    Some(if is_dtr {
+fn line_control_request(is_dtr: bool, current: Option<bool>) -> SerialLineControl {
+    let next = !current.unwrap_or(false);
+    if is_dtr {
         SerialLineControl {
             dtr: Some(next),
             rts: None,
@@ -151,7 +151,7 @@ fn line_control_request(is_dtr: bool, current: Option<bool>) -> Option<SerialLin
             dtr: None,
             rts: Some(next),
         }
-    })
+    }
 }
 
 impl Render for SerialDebugToolbar {
@@ -291,15 +291,14 @@ impl Render for SerialDebugToolbar {
                             .label(label)
                             .selected(state == Some(true))
                             .toggled(state == Some(true))
-                            .disabled(disabled || state.is_none())
+                            .disabled(disabled)
                             .on_click(cx.listener(move |toolbar, _: &ClickEvent, _, cx| {
                                 if toolbar.disabled {
                                     return;
                                 }
                                 let current = if is_dtr { toolbar.dtr } else { toolbar.rts };
-                                if let Some(control) = line_control_request(is_dtr, current) {
-                                    cx.emit(SerialToolbarEvent::ToggleLineControl(control));
-                                }
+                                let control = line_control_request(is_dtr, current);
+                                cx.emit(SerialToolbarEvent::ToggleLineControl(control));
                             }))
                     }),
             )

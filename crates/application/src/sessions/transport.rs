@@ -200,6 +200,16 @@ pub enum TerminalResizeCapability {
 /// @author kongweiguang
 #[async_trait]
 pub trait SessionTransportControl: Send + Sync {
+    /// 资源正式发布时绑定应用会话身份；默认无操作，串口实现用它建立精确调试路由。
+    ///
+    /// @author kongweiguang
+    fn bind_session(
+        &self,
+        _session_id: &kerminal_domain::identity::SessionId,
+        _session_generation: u64,
+    ) {
+    }
+
     /// 返回由实际 PTY 后端证明的 resize 能力；默认 generic 保护所有既有 adapter。
     ///
     /// @author kongweiguang

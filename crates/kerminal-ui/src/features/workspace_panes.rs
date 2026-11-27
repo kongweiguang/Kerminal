@@ -198,6 +198,8 @@ pub struct WorkspacePanes {
     layout: TerminalLayoutNode,
     layout_generation: u64,
     active_pane: PaneId,
+    /// 放大只属于当前标签的运行态，绝不改变布局树或其它 pane 的会话。
+    zoomed_pane: Option<PaneId>,
     resizable_states: HashMap<String, Entity<ResizableState>>,
     candidate_preview: Option<SplitCandidatePreview>,
     candidate_split_id: Option<String>,
@@ -261,6 +263,7 @@ impl WorkspacePanes {
             layout,
             layout_generation: 0,
             active_pane,
+            zoomed_pane: None,
             resizable_states: HashMap::new(),
             candidate_preview: None,
             candidate_split_id: None,
@@ -296,6 +299,12 @@ impl WorkspacePanes {
         }
         self.layout = layout;
         self.active_pane = active_pane;
+        self.zoomed_pane = zoom_for_projection(
+            self.zoomed_pane.as_ref(),
+            &self.layout,
+            &self.active_pane,
+            preview.is_some(),
+        );
         self.candidate_interaction_locked = candidate_interaction_locked;
 
         if self.candidate_preview != preview {
@@ -322,6 +331,43 @@ impl WorkspacePanes {
                     })
             });
         }
+        cx.notify();
+    }
+
+    /// 光标、临时字号或键盘覆盖层改变时只重绘 pane 内容，不重建布局或会话。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn invalidate_pane_contents(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+    }
+
+    /// 只改变视图投影；候选分屏尚未提交时不能隐藏其测量与取消入口。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn toggle_pane_zoom(&mut self, pane_id: &PaneId, cx: &mut Context<Self>) -> bool {
+        if self.candidate_preview.is_some()
+            || self.candidate_interaction_locked
+            || self.layout.pane_ids().len() <= 1
+            || !self.layout.contains_pane(pane_id)
+        {
+            return false;
+        }
+        self.zoomed_pane = if self.zoomed_pane.as_ref() == Some(pane_id) {
+            None
+        } else {
+            Some(pane_id.clone())
+        };
+        cx.notify();
+        true
+    }
+
+    /// 键盘按领域比例提交后重建 Kit 的尺寸缓存，避免控件继续沿用旧拖拽像素。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn reset_resizable_after_keyboard(&mut self, cx: &mut Context<Self>) {
+        self.layout_generation = self.layout_generation.wrapping_add(1);
+        self.resizable_states.clear();
+        self.pane_bounds.borrow_mut().clear();
         cx.notify();
     }
 
@@ -659,6 +705,28 @@ impl WorkspacePanes {
                 cx,
             ));
 
+        if self.zoomed_pane.as_ref() == Some(pane_id) {
+            let pane_for_restore = pane_id.clone();
+            let label = crate::locale::text("还原分屏", "Restore panes");
+            header = header.child(
+                Button::new(format!("pane-restore-{}", pane_id.as_str()))
+                    .compact()
+                    .ghost()
+                    .icon(IconName::Minimize)
+                    .w(px(22.))
+                    .h(px(22.))
+                    .flex_none()
+                    .accessibility_label(label.clone())
+                    .tooltip(label)
+                    .on_click(cx.listener(move |panes, _, _, cx| {
+                        cx.stop_propagation();
+                        panes.zoomed_pane = None;
+                        cx.emit(WorkspacePaneEvent::Activate(pane_for_restore.clone()));
+                        cx.notify();
+                    })),
+            );
+        }
+
         // 候选 pane 的关闭就是撤销这次未提交的分屏；Root 会先取消创建再回收占位。
         let close_label = if candidate_pane {
             crate::locale::text("取消分屏", "Cancel split")
@@ -832,10 +900,35 @@ impl Render for WorkspacePanes {
         let pane_count = self.layout.pane_ids().len();
         // 候选测量期的输入隔离由分隔线与 pane 交互的按元素禁用来完成；覆盖整块工作区的盾会连
         // 取消分屏和标题栏关闭一起吞掉，正是卡住后无法收尾的原因，因此不再使用。
+        if let Some(pane_id) = self.zoomed_pane.clone() {
+            return self
+                .render_pane(&pane_id, pane_count, theme, None, window, cx)
+                .into_any_element();
+        }
         self.render_node(&self.layout.clone(), pane_count, theme, None, window, cx)
             .into_any_element()
     }
 }
+
+/// 关闭放大 pane、退化为单 pane 或进入候选测量时解除放大；焦点导航跟随真实目标。
+///
+/// @author kongweiguang
+fn zoom_for_projection(
+    zoomed: Option<&PaneId>,
+    layout: &TerminalLayoutNode,
+    focused: &PaneId,
+    preview_active: bool,
+) -> Option<PaneId> {
+    let zoomed = zoomed?;
+    if preview_active || layout.pane_ids().len() <= 1 || !layout.contains_pane(zoomed) {
+        return None;
+    }
+    layout.contains_pane(focused).then(|| focused.clone())
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/workspace_pane_zoom_wp3b.rs"]
+mod zoom_tests;
 
 /// 以相邻 child 的稳定 ID 归一化 UI 实际尺寸，忽略 0、无穷与尚未布局完成的快照。
 pub fn normalize_child_sizes(child_ids: &[String], pixels: &[Pixels]) -> Option<SplitLayoutSizes> {

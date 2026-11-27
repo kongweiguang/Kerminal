@@ -20,8 +20,8 @@ use tokio_serial::{DataBits, FlowControl, Parity, StopBits};
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    SerialControlState, SerialOpenCleanupOwner, SerialRuntimeConfig, SerialSessionTransportControl,
-    SerialSessionTransportFactory, SerialSettings,
+    SerialControlRegistry, SerialControlState, SerialOpenCleanupOwner, SerialRuntimeConfig,
+    SerialSessionTransportControl, SerialSessionTransportFactory, SerialSettings,
 };
 
 /// 确认 UI/旧配置归一后的 5N2 软件流控参数不会被驱动适配器降级。
@@ -54,7 +54,7 @@ fn rejects_baud_rate_outside_legacy_range() {
     assert!(SerialSettings::from_target(&target).is_err());
 }
 
-/// 关闭 deadline 用尽时仍保留 JoinHandle，后续关闭可等待同一设备 owner 释放。
+/// 关闭 deadline 用尽时仍保留 JoinHandle，测试使用未发布的隔离 registry，后续关闭可等待同一设备 owner 释放。
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -73,6 +73,8 @@ async fn close_timeout_retains_serial_owner_for_retry() {
         })
     });
     let control = SerialSessionTransportControl {
+        registry: SerialControlRegistry::default(),
+        id: uuid::Uuid::new_v4(),
         cancellation,
         state: Mutex::new(SerialControlState {
             task: Some(task),

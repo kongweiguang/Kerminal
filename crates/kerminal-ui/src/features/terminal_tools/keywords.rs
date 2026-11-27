@@ -3,12 +3,15 @@
 //! @author kongweiguang
 
 use std::cell::RefCell;
+use std::collections::{HashSet, VecDeque};
+use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::sync::Arc;
 
 use kerminal_application::preferences::{
     TerminalKeywordHighlightMatchMode, TerminalKeywordHighlightRule,
     TerminalKeywordHighlightSettings, TerminalKeywordHighlightStyle,
+    settings::TerminalKeywordTriggerAction,
 };
 use kerminal_domain::identity::SessionId;
 use kerminal_terminal::snapshot::{
@@ -39,6 +42,8 @@ struct CompiledKeywordRule {
     regex: Regex,
     whole_word: bool,
     style: KeywordCellStyle,
+    trigger_id: String,
+    trigger_action: TerminalKeywordTriggerAction,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -160,6 +165,139 @@ impl KeywordOverlayProjector {
     }
 }
 
+/// 新命中仅携带规则身份与动作，通知不泄露终端正文。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct KeywordTrigger {
+    pub rule_id: String,
+    pub action: TerminalKeywordTriggerAction,
+}
+
+/// 连续观察同一会话的有界去重窗口；首帧只建基线，不把历史内容当成新输出。
+#[derive(Default)]
+pub(crate) struct KeywordTriggerTracker {
+    settings: Option<TerminalKeywordHighlightSettings>,
+    rules: Vec<CompiledKeywordRule>,
+    seen: HashSet<KeywordTriggerIdentity>,
+    order: VecDeque<KeywordTriggerIdentity>,
+    initialized: bool,
+    grid_epoch: Option<u64>,
+}
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+struct KeywordTriggerIdentity {
+    rule_id: String,
+    absolute_line: i128,
+    column: u16,
+    content_hash: u64,
+}
+
+const MAX_TRIGGER_IDENTITIES: usize = 4096;
+const MAX_TRIGGER_EVENTS: usize = 32;
+const MAX_TRIGGER_SCANS: usize = MAX_TRIGGER_IDENTITIES;
+
+impl KeywordTriggerTracker {
+    /// 只为首次出现的匹配发事件；重绘、重复快照和历史上滚不重复通知。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn observe(
+        &mut self,
+        settings: &TerminalKeywordHighlightSettings,
+        snapshot: &RenderSnapshot,
+    ) -> Result<Vec<KeywordTrigger>, String> {
+        if self.settings.as_ref() != Some(settings) {
+            self.rules = compile_rules(settings, false)?;
+            self.settings = Some(settings.clone());
+            self.seen.clear();
+            self.order.clear();
+            self.initialized = false;
+        }
+        if self.grid_epoch != Some(snapshot.grid_epoch) {
+            self.grid_epoch = Some(snapshot.grid_epoch);
+            self.seen.clear();
+            self.order.clear();
+            self.initialized = false;
+        }
+        let mut events = Vec::new();
+        let mut budget = MAX_TRIGGER_SCANS;
+        let mut logical = LogicalLine::default();
+        for row in snapshot.rows.iter() {
+            append_row(&mut logical, row, snapshot.size.columns());
+            if !row.wrapped || logical.text.len() >= MAX_LOGICAL_LINE_BYTES {
+                self.observe_line(&logical, snapshot.scroll_origin, &mut events, &mut budget);
+                logical = LogicalLine::default();
+                if budget == 0 {
+                    break;
+                }
+            }
+        }
+        if !logical.text.is_empty() && budget > 0 {
+            self.observe_line(&logical, snapshot.scroll_origin, &mut events, &mut budget);
+        }
+        self.initialized = true;
+        Ok(events)
+    }
+
+    /// 按逻辑行与真实 cell 映射生成稳定见证；队列受限并且单帧事件数量有上界。
+    ///
+    /// @author kongweiguang
+    fn observe_line(
+        &mut self,
+        logical: &LogicalLine,
+        scroll_origin: u64,
+        events: &mut Vec<KeywordTrigger>,
+        budget: &mut usize,
+    ) {
+        for rule in &self.rules {
+            if rule.trigger_action == TerminalKeywordTriggerAction::None {
+                continue;
+            }
+            for matched in rule.regex.find_iter(&logical.text) {
+                if *budget == 0 {
+                    return;
+                }
+                *budget -= 1;
+                if matched.start() == matched.end()
+                    || rule.whole_word && !whole_word_match(&logical.text, matched.range())
+                {
+                    continue;
+                }
+                let Some(range) = mapped_cell_ranges(&logical.mappings, matched.range())
+                    .into_iter()
+                    .next()
+                else {
+                    continue;
+                };
+                let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                matched.as_str().hash(&mut hasher);
+                let identity = KeywordTriggerIdentity {
+                    rule_id: rule.trigger_id.clone(),
+                    absolute_line: i128::from(scroll_origin) + i128::from(range.start.line),
+                    column: range.start.column,
+                    content_hash: hasher.finish(),
+                };
+                if self.seen.contains(&identity)
+                    || self.initialized && events.len() >= MAX_TRIGGER_EVENTS
+                {
+                    continue;
+                }
+                self.seen.insert(identity.clone());
+                self.order.push_back(identity);
+                while self.order.len() > MAX_TRIGGER_IDENTITIES {
+                    if let Some(old) = self.order.pop_front() {
+                        self.seen.remove(&old);
+                    }
+                }
+                if self.initialized {
+                    events.push(KeywordTrigger {
+                        rule_id: rule.trigger_id.clone(),
+                        action: rule.trigger_action,
+                    });
+                }
+            }
+        }
+    }
+}
+
 /// 预编译受限 regex，并将旧版预置色或当前明暗主题的自定义颜色解析为 RGB。
 fn compile_rules(
     settings: &TerminalKeywordHighlightSettings,
@@ -198,6 +336,8 @@ fn compile_rule(
         regex,
         whole_word: rule.match_mode == TerminalKeywordHighlightMatchMode::WholeWord,
         style: keyword_style(rule, dark_theme),
+        trigger_id: rule.id.clone(),
+        trigger_action: rule.trigger_action,
     })
 }
 
@@ -487,3 +627,7 @@ fn projection_key(snapshot: &RenderSnapshot, rule_generation: u64) -> CacheKey {
         rule_generation,
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/keyword_triggers_wp3b.rs"]
+mod trigger_tests;

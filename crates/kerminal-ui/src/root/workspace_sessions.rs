@@ -555,7 +555,7 @@ impl RootView {
     }
 
     /// 对指定 pane 读取引擎当前视口；绑定尚未安装时保留 dirty，由安装回调补读且不回写 offset。
-    /// 尺寸失效或主/备用屏等拓扑变化后的有效快照才重查搜索；普通输出不重查，避免搜索与快照互相触发。
+    /// 尺寸失效或主/备用屏等拓扑变化后的有效快照才重查搜索；复制模式仅在同代快照确认后恢复跨视口操作。
     ///
     /// @author kongweiguang
     pub(super) fn request_workspace_pane_snapshot(
@@ -671,6 +671,9 @@ impl RootView {
                     if accepted {
                         let binding_is_current =
                             root.terminal_view_bindings.get(&session_id) == Some(&callback_binding);
+                        if binding_is_current {
+                            root.resume_keyboard_copy_after_snapshot(&callback_binding, cx);
+                        }
                         if binding_is_current
                             && let Some(status) = zmodem_status
                             && let Some(id) =

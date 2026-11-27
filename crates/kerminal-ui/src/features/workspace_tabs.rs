@@ -2,7 +2,11 @@
 //!
 //! @author kongweiguang
 
-use std::{cell::Cell, collections::HashMap, rc::Rc};
+use std::{
+    cell::Cell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 use gpui_kit::{
     AppContext as _, Bounds, Context, Entity, EventEmitter, Pixels, Point, ScrollHandle,
@@ -399,6 +403,8 @@ impl WorkspaceCloseBatchIntent {
 /// 标签视图只保存 Root 的只读投影和临时表单，不复制 active tab 或持久化业务状态。
 pub struct WorkspaceTabs {
     projection: Vec<WorkspaceTabProjection>,
+    /// 仅存本窗口后台标签的临时提示，不进入工作区持久化。
+    attention_tabs: HashSet<TabId>,
     groups: Vec<WorkspaceTabGroupProjection>,
     host_navigation: Option<Entity<HostNavigation>>,
     create_target_picker_open: bool,
@@ -780,6 +786,7 @@ impl WorkspaceTabs {
     pub fn new(projection: Vec<WorkspaceTabProjection>) -> Self {
         Self {
             projection,
+            attention_tabs: HashSet::new(),
             groups: Vec::new(),
             host_navigation: None,
             create_target_picker_open: false,
@@ -826,8 +833,24 @@ impl WorkspaceTabs {
             &mut self.pending_tab_reveal,
             self.scroll_handle.offset(),
         );
+        self.attention_tabs
+            .retain(|id| projection.iter().any(|tab| &tab.id == id && !tab.active));
         self.projection = projection;
         cx.notify();
+    }
+
+    /// 后台信号只点亮真实存在且未选中的标签，重复信号合并；激活或关闭在投影刷新时清除。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn mark_background_attention(&mut self, tab_id: &TabId, cx: &mut Context<Self>) {
+        if self
+            .projection
+            .iter()
+            .any(|tab| &tab.id == tab_id && !tab.active)
+            && self.attention_tabs.insert(tab_id.clone())
+        {
+            cx.notify();
+        }
     }
 
     /// 用 controller 的完整组投影刷新空组和组标题；实际组变化会让旧标签 bounds 测量失效。

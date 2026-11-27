@@ -26,25 +26,37 @@ fn line_endings_keep_distinct_labels() {
     assert_eq!(line_ending_label(SerialLineEnding::CrLf), "CRLF");
 }
 
-/// 未知线路不可操作，切换一路时必须保留另一路的设备状态。
+/// 未知线路首次明确设为开启，切换一路时必须保留另一路的设备状态。
 /// @author kongweiguang
 #[test]
-fn line_control_requires_confirmed_state_and_only_changes_the_selected_line() {
-    assert_eq!(line_control_request(true, None), None);
-    assert_eq!(line_control_request(false, None), None);
+fn line_control_handles_unknown_state_and_only_changes_the_selected_line() {
     assert_eq!(
-        line_control_request(true, Some(false)),
-        Some(SerialLineControl {
+        line_control_request(true, None),
+        SerialLineControl {
             dtr: Some(true),
             rts: None
-        })
+        }
+    );
+    assert_eq!(
+        line_control_request(false, None),
+        SerialLineControl {
+            dtr: None,
+            rts: Some(true)
+        }
+    );
+    assert_eq!(
+        line_control_request(true, Some(false)),
+        SerialLineControl {
+            dtr: Some(true),
+            rts: None
+        }
     );
     assert_eq!(
         line_control_request(false, Some(true)),
-        Some(SerialLineControl {
+        SerialLineControl {
             dtr: None,
             rts: Some(false)
-        })
+        }
     );
 }
 

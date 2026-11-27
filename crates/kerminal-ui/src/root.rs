@@ -23,9 +23,11 @@ mod external_plugin_acceptance;
 mod keybinding_actions;
 mod keybinding_focus;
 mod keybindings;
+mod keyword_triggers;
 mod operations;
 pub(crate) mod pane_input;
 mod pane_input_runtime;
+mod paste_confirm;
 #[cfg(feature = "right-rail-acceptance")]
 mod plugin_acceptance;
 mod plugin_commands;
@@ -46,6 +48,9 @@ mod right_rail_acceptance;
 mod settings_acceptance;
 #[cfg(feature = "right-rail-acceptance")]
 mod suggestions_acceptance;
+#[cfg(test)]
+#[path = "../tests/unit/root_terminal_palette_wp3b.rs"]
+mod terminal_palette_wp3b_tests;
 #[cfg(feature = "right-rail-acceptance")]
 mod workbench_acceptance;
 #[cfg(feature = "right-rail-acceptance")]
@@ -54,7 +59,12 @@ pub use self::right_rail_acceptance::RightRailAcceptanceShellSnapshot;
 pub use self::settings_acceptance::SettingsAcceptanceState;
 #[cfg(feature = "right-rail-acceptance")]
 pub use self::suggestions_acceptance::{AcceptanceImeEvent, SuggestionsAcceptanceState};
+mod copy_mode;
 mod history;
+mod host_key;
+mod host_signals;
+mod prompt_actions;
+mod quick_select;
 #[cfg(feature = "right-rail-acceptance")]
 mod right_rail_acceptance_agent;
 #[cfg(feature = "right-rail-acceptance")]
@@ -69,13 +79,16 @@ mod right_rail_acceptance_operations;
 mod right_rail_acceptance_snippets;
 #[cfg(feature = "right-rail-acceptance")]
 mod right_rail_acceptance_transfers;
+mod serial_toolbar;
 mod services;
 mod session_command_pump;
+mod session_log_keyboard;
 mod session_queue;
 mod session_reconnect;
 mod sidebar_containers;
 mod snippet_editor;
 mod split_target_picker;
+mod ssh_file_drop;
 mod suggestion_overlay;
 mod tab_agent_panels;
 mod tab_tool_contents;
@@ -183,11 +196,15 @@ use crate::{
     },
     features::workspace_tabs::{WorkspaceTabEvent, WorkspaceTabs, WorkspaceTabsCreateEvent},
     terminal_canvas::{
-        TerminalCanvasFrame, TerminalLinkCandidateId, TerminalLinkDiscoveryCache,
-        TerminalLinkSnapshot, TerminalLinkSnapshotIdentity, terminal_canvas,
+        ExternalFileDropHandler, TerminalCanvasFrame, TerminalLinkCandidateId,
+        TerminalLinkDiscoveryCache, TerminalLinkSnapshot, TerminalLinkSnapshotIdentity,
+        terminal_canvas,
     },
     terminal_metrics::TerminalMetrics,
-    theme::{ThemeTokens, apply_theme_mode, terminal_background_color, terminal_palette_for_mode},
+    theme::{
+        ThemeTokens, apply_theme_mode, terminal_background_color, terminal_palette_for_mode,
+        terminal_palette_for_settings,
+    },
 };
 
 use self::pane_input::{PaneTerminalInputEvent, PaneTerminalInputHandler, PaneTextOrigin};
@@ -585,13 +602,23 @@ enum TerminalTargetRequest {
     ProfileLocal {
         profile_id: String,
     },
+    /// 复制已运行的本地终端时保留实际 shell、参数和环境，不重新猜默认 profile。
+    DirectLocal {
+        target: kerminal_domain::sessions::LocalSessionTarget,
+    },
     ExplicitHost {
         host_id: HostId,
         target: SessionTarget,
     },
+    /// 指纹确认续接保留临时目标 lease，避免重试时凭地址重建连接。
+    RetryHost {
+        host_id: HostId,
+        target: SessionTarget,
+        lease: Option<kerminal_application::platform::external_launch::ExternalTargetLease>,
+    },
 }
 
-/// 初始标签只投影已加载的本地主机或默认模板名称；持久化目标保留稳定 ID，不从终端内容推断。
+/// 初始标签只投影已加载的本地主机或默认模板名称；复制本地会话仍只呈现名称，不从终端内容推断目标。
 ///
 /// @author kongweiguang
 fn terminal_tab_title(
@@ -600,11 +627,12 @@ fn terminal_tab_title(
 ) -> SharedString {
     let cached_host_display_name = cached_host_display_name.filter(|name| !name.trim().is_empty());
     match target_request {
-        TerminalTargetRequest::ProfileLocal { .. } | TerminalTargetRequest::ProfileDefaultLocal => {
-            cached_host_display_name
-                .unwrap_or_else(|| crate::locale::text("本地终端", "Local terminal"))
-        }
-        TerminalTargetRequest::ExplicitHost { target, .. } => match target {
+        TerminalTargetRequest::ProfileLocal { .. }
+        | TerminalTargetRequest::ProfileDefaultLocal
+        | TerminalTargetRequest::DirectLocal { .. } => cached_host_display_name
+            .unwrap_or_else(|| crate::locale::text("本地终端", "Local terminal")),
+        TerminalTargetRequest::ExplicitHost { target, .. }
+        | TerminalTargetRequest::RetryHost { target, .. } => match target {
             SessionTarget::Local(_) => crate::locale::text("本地终端", "Local terminal"),
             SessionTarget::Ssh(_) => cached_host_display_name
                 .unwrap_or_else(|| crate::locale::text("SSH 终端", "SSH terminal")),
@@ -681,6 +709,18 @@ pub struct RootView {
     session_commands: session_queue::SessionCommandQueues,
     /// 高精度滚轮余量按不可变 pane binding 保存，关闭或换代时清除。
     terminal_wheels: terminal_wheel::TerminalWheelState,
+    /// 快速选择仅持有当前可见快照及短暂提示前缀。
+    quick_select: Option<quick_select::QuickSelectState>,
+    /// Vi 复制模式随输入 owner 失焦、关闭或换代而撤销。
+    copy_mode: Option<copy_mode::KeyboardCopyMode>,
+    /// 串口控件保留精确 binding 与原设备句柄，关闭后立即释放。
+    serial_toolbars: HashMap<SessionId, serial_toolbar::BoundSerialToolbar>,
+    /// 关键词触发只保留有界会话水位，不保存终端正文。
+    keyword_triggers: keyword_triggers::KeywordTriggerRuntime,
+    /// SSH 拖放气泡只持有用户刚选择的固定会话与路径。
+    pending_ssh_drop: Option<ssh_file_drop::PendingSshDrop>,
+    /// 指纹确认和写入回执共用代次，旧对话框不能续接新目标。
+    host_key_generation: u64,
     /// Ready pane 的 snapshot watcher 与 pane 共享取消边界；关闭开始时立即停止后续更新。
     session_watch_cancellations: HashMap<SessionId, CancellationToken>,
     zmodem_ui: zmodem::ZmodemUiState,
@@ -1021,6 +1061,10 @@ pub struct RootView {
     terminal_color_scheme: TerminalColorScheme,
     cursor_blink_enabled: bool,
     cursor_blink_phase_visible: bool,
+    /// 宿主信号监听和视觉响铃与窗口同寿命；代次防止旧计时器关闭较新的反馈。
+    host_signal_task: Option<gpui_kit::Task<()>>,
+    visual_bells: HashMap<SessionId, u64>,
+    visual_bell_generation: u64,
     /// 唯一窗口级时钟随 Root 释放，失焦时保持可见且不触发无效重绘。
     cursor_blink_task: Option<gpui_kit::Task<()>>,
     /// 窗口释放时取消插件 UI 接收循环，防止后台请求等待已关闭窗口。
@@ -2431,6 +2475,7 @@ impl RootView {
     }
 
     /// 为 ready pane 组合工具；split candidate 只绘制无输入探针，普通待恢复 pane 继续走原恢复测量。
+    /// 本机与 SSH 文件落放都绑定同代会话；串口调试只挂载精确匹配的设备实例。
     /// 搜索控件作为 Canvas 的绝对定位子层挂载，避免显隐或错误反馈改动 PTY 行列测量。
     /// 原位重启期间保留画面但不重新安装旧代次输入，直到新连接完成身份核对。
     /// Tab 覆盖仅在画布真实聚焦时启用，使终端补全与搜索框的焦点导航各归其主。
@@ -2556,21 +2601,43 @@ impl RootView {
             .unwrap_or_else(|| TerminalSettings::default().mac_option_is_meta);
         #[cfg(not(target_os = "macos"))]
         let mac_option_is_meta = false;
+        let (quick_select_matches, quick_select_prefix) =
+            self.quick_select_frame(self.terminal_view_bindings.get(&session_id), &snapshot);
         let canvas = terminal_canvas(
             TerminalCanvasFrame {
                 theme: ThemeTokens::current(window, cx),
                 view_binding: self.terminal_view_bindings.get(&session_id).cloned(),
-                snapshot: Some(snapshot.clone()),
+                snapshot: Some(self.keyboard_copy_snapshot(
+                    self.terminal_view_bindings.get(&session_id),
+                    snapshot.clone(),
+                )),
                 ime_preview,
                 mac_option_is_meta,
                 metrics: self.terminal_metrics.clone(),
                 overlays,
                 cursor_blink_phase_visible: blink_visible,
-                visual_bell_active: false,
-                quick_select_matches: Arc::from([]),
-                quick_select_prefix: SharedString::default(),
-                copy_mode_cursor: None,
-                on_external_files_dropped: None,
+                visual_bell_active: self.visual_bells.contains_key(&session_id),
+                quick_select_matches,
+                quick_select_prefix,
+                copy_mode_cursor: self
+                    .keyboard_copy_cursor(self.terminal_view_bindings.get(&session_id)),
+                on_external_files_dropped: match projection.target.as_ref() {
+                    Some(SessionTarget::Local(_)) => self
+                        .terminal_command_contexts
+                        .get(&session_id)
+                        .filter(|cached| {
+                            self.terminal_view_bindings.get(&session_id) == Some(&cached.binding)
+                        })
+                        .map(|cached| ExternalFileDropHandler::Local(cached.context.shell_dialect)),
+                    Some(SessionTarget::Ssh(_)) => input_handler.as_ref().map(|input| {
+                        ssh_file_drop::handler(
+                            cx.entity().downgrade(),
+                            input.clone(),
+                            tools.clone(),
+                        )
+                    }),
+                    _ => None,
+                },
             },
             cx.entity(),
             input_handler.clone(),
@@ -2690,6 +2757,17 @@ impl RootView {
             && let Some(overlay) = self.render_zmodem_overlay(binding, window, cx)
         {
             canvas_region = canvas_region.child(overlay);
+        }
+        if let Some(binding) = active_binding.as_ref()
+            && let Some(overlay) = self.render_ssh_drop_overlay(binding, window, cx)
+        {
+            canvas_region = canvas_region.child(overlay);
+        }
+        if matches!(projection.target.as_ref(), Some(SessionTarget::Serial(_)))
+            && let Some(binding) = active_binding.as_ref()
+            && let Some(toolbar) = self.render_serial_debug_toolbar(binding, window, cx)
+        {
+            container = container.child(toolbar);
         }
         container = container.child(canvas_region);
         container.into_any_element()
@@ -3660,11 +3738,15 @@ impl RootView {
             let recovery = configuration_recovery.clone();
             let configuration_changes = services.configuration_changes.clone();
             cx.new(|cx| {
-                let panel = crate::features::connections::ConnectionsPanel::new(
+                let mut panel = crate::features::connections::ConnectionsPanel::new(
                     hosts, rdp, executor, recovery, window, cx,
                 )
                 .with_profiles(profiles, cx)
                 .with_host_form_factories(services.host_form_factories.clone());
+                // 仅在并行向导提供 setter 后注入桌面服务；缺失能力时保留原有连接面板。
+                if let Some(service) = services.ssh_config_import.as_ref() {
+                    panel.set_ssh_config_import_service(service.clone());
+                }
                 let panel = match services.plugin_hosts.clone() {
                     Some(service) => panel.with_plugin_hosts(service),
                     None => panel,
@@ -4106,6 +4188,12 @@ impl RootView {
             window_appearance: initial_appearance,
             session_commands: session_queue::SessionCommandQueues::default(),
             terminal_wheels: terminal_wheel::TerminalWheelState::default(),
+            quick_select: None,
+            copy_mode: None,
+            serial_toolbars: HashMap::new(),
+            keyword_triggers: keyword_triggers::KeywordTriggerRuntime::default(),
+            pending_ssh_drop: None,
+            host_key_generation: 0,
             session_watch_cancellations: HashMap::new(),
             zmodem_ui: zmodem::ZmodemUiState::default(),
             pane_input_handlers: HashMap::new(),
@@ -4348,6 +4436,9 @@ impl RootView {
             terminal_color_scheme: initial_color_scheme,
             cursor_blink_enabled: TerminalSettings::default().cursor_blink,
             cursor_blink_phase_visible: true,
+            host_signal_task: None,
+            visual_bells: HashMap::new(),
+            visual_bell_generation: 0,
             cursor_blink_task: None,
             plugin_ui_task: None,
             pending_palette_update: None,
@@ -4363,6 +4454,7 @@ impl RootView {
         root.refresh_workspace_orphan_cleanup(cx);
         root.observe_application_executor(cx);
         root.start_cursor_blink_clock(window, cx);
+        root.start_host_signal_listener(window, cx);
         if let Some(bridge) = root.services.plugin_ui.clone() {
             match root.install_plugin_ui(&bridge, window, cx) {
                 Ok(task) => root.plugin_ui_task = Some(task),
@@ -4753,15 +4845,23 @@ impl RootView {
         .detach();
     }
 
-    /// 按窗口外观和用户设置取得此次渲染、OSC 响应都要使用的 engine 调色板。
+    /// 同一设置快照驱动画布与 OSC 色盘；尚未加载设置时保留既有预置色回退。
+    ///
+    /// @author kongweiguang
     fn current_terminal_palette(&self) -> TerminalPalette {
-        let scheme = self
-            .settings_snapshot
-            .as_ref()
-            .map_or(self.terminal_color_scheme, |settings| {
-                preferences::terminal_scheme_for_snapshot(settings, self.window_appearance)
-            });
-        terminal_palette_for_mode(self.window_appearance, self.theme_mode, scheme)
+        if let Some(settings) = self.settings_snapshot.as_ref() {
+            terminal_palette_for_settings(
+                self.window_appearance,
+                self.theme_mode,
+                &settings.terminal,
+            )
+        } else {
+            terminal_palette_for_mode(
+                self.window_appearance,
+                self.theme_mode,
+                self.terminal_color_scheme,
+            )
+        }
     }
 
     /// 同一快照驱动工作台与命令建议预览；应用配色只刷新外观，保留输入、会话和建议上下文。
@@ -5874,7 +5974,7 @@ impl RootView {
 
     /// 已加载目录名称只用于初始标签；默认 Profile 未就绪或缺失时回退，启动目标仍由既有用例解析。
     /// 退出阶段在预留 pane 前拒绝新建，避免恢复用例早退后遗留无法完成的创建状态。
-    /// 异步主机预检可能晚于另一创建请求返回，因此统一在此反馈忙状态，避免菜单请求静默丢失。
+    /// 异步主机预检可能晚于另一创建请求返回，复制本地会话也复用同一资源门禁并保留已确认的实际目标。
     ///
     /// @author kongweiguang
     fn create_terminal_for_target(
@@ -5906,9 +6006,11 @@ impl RootView {
         self.pending_terminal_creation_owner = None;
         self.status = Some(
             match &target_request {
-                TerminalTargetRequest::ProfileDefaultLocal => "正在启动本地终端…",
+                TerminalTargetRequest::ProfileDefaultLocal
+                | TerminalTargetRequest::DirectLocal { .. } => "正在启动本地终端…",
                 TerminalTargetRequest::ProfileLocal { .. } => "正在启动本地主机…",
-                TerminalTargetRequest::ExplicitHost { .. } => "正在连接终端…",
+                TerminalTargetRequest::ExplicitHost { .. }
+                | TerminalTargetRequest::RetryHost { .. } => "正在连接终端…",
             }
             .into(),
         );
@@ -5917,7 +6019,8 @@ impl RootView {
         let size =
             terminal_size_for_window(window, recovery_reserved_height, &self.terminal_metrics);
         let host_id = match &target_request {
-            TerminalTargetRequest::ExplicitHost { host_id, .. } => Some(host_id),
+            TerminalTargetRequest::ExplicitHost { host_id, .. }
+            | TerminalTargetRequest::RetryHost { host_id, .. } => Some(host_id),
             _ => None,
         };
         let cached_host_display_name = match &target_request {
@@ -5925,7 +6028,8 @@ impl RootView {
                 .host_navigation
                 .as_ref()
                 .and_then(|navigation| navigation.read(cx).display_profile_name_for(profile_id)),
-            TerminalTargetRequest::ProfileDefaultLocal => self
+            TerminalTargetRequest::ProfileDefaultLocal
+            | TerminalTargetRequest::DirectLocal { .. } => self
                 .host_navigation
                 .as_ref()
                 .and_then(|navigation| navigation.read(cx).display_default_profile_name()),
@@ -5936,10 +6040,10 @@ impl RootView {
             }),
         };
         let tab_title = terminal_tab_title(&target_request, cached_host_display_name);
-        let (target, pane, transient) = match target_request {
+        let (target, pane, transient, retry_lease) = match target_request {
             TerminalTargetRequest::ProfileDefaultLocal => {
                 let (pane, transient) = workspace_pane_for_terminal_target(None, &tab_title, None);
-                (None, pane, transient)
+                (None, pane, transient, None)
             }
             TerminalTargetRequest::ProfileLocal { profile_id } => {
                 let (mut pane, _) = workspace_pane_for_terminal_target(None, &tab_title, None);
@@ -5947,12 +6051,27 @@ impl RootView {
                 pane.target = Some(WorkspaceTargetRef::Local {
                     profile_id: Some(profile_id),
                 });
-                (None, pane, false)
+                (None, pane, false, None)
+            }
+            TerminalTargetRequest::DirectLocal { target } => {
+                let target = SessionTarget::Local(target);
+                let (pane, transient) =
+                    workspace_pane_for_terminal_target(Some(&target), &tab_title, None);
+                (Some(target), pane, transient, None)
             }
             TerminalTargetRequest::ExplicitHost { host_id, target } => {
                 let (pane, transient) =
                     workspace_pane_for_terminal_target(Some(&target), &tab_title, Some(&host_id));
-                (Some(target), pane, transient)
+                (Some(target), pane, transient, None)
+            }
+            TerminalTargetRequest::RetryHost {
+                host_id,
+                target,
+                lease,
+            } => {
+                let (pane, transient) =
+                    workspace_pane_for_terminal_target(Some(&target), &tab_title, Some(&host_id));
+                (Some(target), pane, transient || lease.is_some(), lease)
             }
         };
         let reservation = match self.reserve_new_workspace_terminal_tab(
@@ -6016,7 +6135,7 @@ impl RootView {
                     pane_id: pane_id.clone(),
                     kind: WorkspaceTerminalOpenKind::Direct(target),
                     size,
-                    lease: None,
+                    lease: retry_lease,
                     transient: reservation.transient,
                     generation: reservation.generation,
                     cancellation: reservation.cancellation.clone(),
@@ -7175,20 +7294,26 @@ impl Render for RootView {
                     .unwrap_or_else(|| TerminalSettings::default().mac_option_is_meta);
                 #[cfg(not(target_os = "macos"))]
                 let mac_option_is_meta = false;
+                let (quick_select_matches, quick_select_prefix) = self
+                    .quick_select_frame(self.terminal_view_bindings.get(&session_id), &snapshot);
                 let canvas = terminal_canvas(
                     TerminalCanvasFrame {
                         theme: ThemeTokens::current(window, cx),
                         view_binding: self.terminal_view_bindings.get(&session_id).cloned(),
-                        snapshot: Some(snapshot.clone()),
+                        snapshot: Some(self.keyboard_copy_snapshot(
+                            self.terminal_view_bindings.get(&session_id),
+                            snapshot.clone(),
+                        )),
                         ime_preview,
                         mac_option_is_meta,
                         metrics: self.terminal_metrics.clone(),
                         overlays,
                         cursor_blink_phase_visible: blink_visible,
-                        visual_bell_active: false,
-                        quick_select_matches: Arc::from([]),
-                        quick_select_prefix: SharedString::default(),
-                        copy_mode_cursor: None,
+                        visual_bell_active: self.visual_bells.contains_key(&session_id),
+                        quick_select_matches,
+                        quick_select_prefix,
+                        copy_mode_cursor: self
+                            .keyboard_copy_cursor(self.terminal_view_bindings.get(&session_id)),
                         on_external_files_dropped: None,
                     },
                     cx.entity(),

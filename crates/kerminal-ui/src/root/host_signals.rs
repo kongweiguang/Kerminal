@@ -1,0 +1,185 @@
+//! 将共享会话宿主信号投影到所属窗口；系统通知继续由桌面桥独立处理。
+//!
+//! @author kongweiguang
+
+use std::collections::HashMap;
+
+use gpui_kit::{ClipboardItem, Context, Window};
+use kerminal_application::{
+    preferences::{SettingsSnapshot, settings::TerminalBellMode},
+    sessions::TerminalHostSignal,
+};
+use kerminal_domain::identity::SessionId;
+
+use super::{RootView, RuntimePanePhase};
+
+impl RootView {
+    /// 监听任务由窗口持有，接收器只保存有界广播；窗口释放时停止等待，不建立额外运行时。
+    ///
+    /// @author kongweiguang
+    pub(super) fn start_host_signal_listener(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.host_signal_task.is_some() {
+            return;
+        }
+        let mut signals = self.services.sessions.subscribe_host_signals();
+        self.host_signal_task = Some(cx.spawn_in(window, async move |root, cx| {
+            loop {
+                let signal = match signals.recv().await {
+                    Ok(signal) => signal,
+                    Err(error) => {
+                        if signals.is_closed() && signals.is_empty() {
+                            break;
+                        }
+                        tracing::warn!(event = "UI_TERMINAL_HOST_SIGNALS_LAGGED", %error);
+                        continue;
+                    }
+                };
+                let active = cx.update(|window, app| {
+                    root.update(app, |root, cx| {
+                        if root.host_shutdown_requested {
+                            return false;
+                        }
+                        root.handle_host_signal(signal, window, cx);
+                        true
+                    })
+                });
+                if !matches!(active, Ok(Ok(true))) {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// 仅消费本窗口仍拥有的活动会话；后台铃声和命令结束标记所属标签，剪贴板写入遵循当前设置。
+    ///
+    /// @author kongweiguang
+    fn handle_host_signal(
+        &mut self,
+        signal: TerminalHostSignal,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let session_id = match &signal {
+            TerminalHostSignal::ClipboardWrite { session_id, .. }
+            | TerminalHostSignal::Bell { session_id, .. }
+            | TerminalHostSignal::DesktopNotification { session_id, .. }
+            | TerminalHostSignal::CommandCompleted { session_id, .. } => session_id,
+        };
+        if !self.owns_active_host_signal_session(session_id) {
+            return;
+        }
+        if matches!(
+            &signal,
+            TerminalHostSignal::Bell { .. } | TerminalHostSignal::CommandCompleted { .. }
+        ) && let Some(tab_id) = self
+            .workspace_runtime
+            .pane_for_session(session_id)
+            .and_then(|pane_id| self.workspace_runtime.pane(pane_id))
+            .map(|pane| pane.tab_id.clone())
+        {
+            self.workspace_tabs_view
+                .update(cx, |tabs, cx| tabs.mark_background_attention(&tab_id, cx));
+        }
+        match signal {
+            TerminalHostSignal::ClipboardWrite { text, .. } => {
+                if allows_clipboard_write(self.settings_snapshot.as_ref()) {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    self.status = Some(crate::locale::text(
+                        "终端内容已复制到剪贴板。",
+                        "Terminal content copied to the clipboard.",
+                    ));
+                    cx.notify();
+                }
+            }
+            TerminalHostSignal::Bell { session_id, .. } => {
+                let Some(settings) = self.settings_snapshot.as_ref() else {
+                    return;
+                };
+                match settings.terminal.bell_mode {
+                    TerminalBellMode::Visual
+                        if crate::ui_motion::motion_allowed(cx.reduce_motion()) =>
+                    {
+                        self.activate_visual_bell(session_id, window, cx);
+                    }
+                    TerminalBellMode::Sound => window.play_system_bell(),
+                    TerminalBellMode::None
+                    | TerminalBellMode::Visual
+                    | TerminalBellMode::Notification => {}
+                }
+            }
+            // 桌面通知桥已有唯一订阅，不在每个窗口重复发送。
+            TerminalHostSignal::DesktopNotification { .. }
+            | TerminalHostSignal::CommandCompleted { .. } => {}
+        }
+    }
+
+    /// 只接纳本窗口 Ready pane 或当前 Agent 终端；后台 MCP/服务会话不借用任意窗口。
+    ///
+    /// @author kongweiguang
+    fn owns_active_host_signal_session(&self, session_id: &SessionId) -> bool {
+        let workspace = self
+            .workspace_runtime
+            .pane_for_session(session_id)
+            .and_then(|pane_id| self.workspace_runtime.pane(pane_id))
+            .is_some_and(|pane| {
+                pane.phase == RuntimePanePhase::Ready
+                    && pane.session_id.as_ref() == Some(session_id)
+            });
+        let agent = self.agent_terminal_session_id.as_ref() == Some(session_id);
+        workspace || agent
+    }
+
+    /// 每次响铃延长自己的可见期，旧计时器不能提前清除新一轮反馈。
+    ///
+    /// @author kongweiguang
+    fn activate_visual_bell(
+        &mut self,
+        session_id: SessionId,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.visual_bell_generation = self.visual_bell_generation.wrapping_add(1).max(1);
+        let generation = self.visual_bell_generation;
+        self.visual_bells.insert(session_id.clone(), generation);
+        cx.notify();
+        cx.spawn_in(window, async move |root, cx| {
+            cx.background_executor()
+                .timer(crate::theme::UI_TRANSITION_DURATION)
+                .await;
+            let _ = cx.update(|_, app| {
+                root.update(app, |root, cx| {
+                    if expire_visual_bell(&mut root.visual_bells, &session_id, generation) {
+                        cx.notify();
+                    }
+                })
+            });
+        })
+        .detach();
+    }
+}
+
+/// 设置尚未加载或明确禁用时都拒绝剪贴板写入，避免启动期绕过用户选择。
+///
+/// @author kongweiguang
+fn allows_clipboard_write(settings: Option<&SettingsSnapshot>) -> bool {
+    settings.is_some_and(|settings| settings.terminal.osc52_clipboard_write)
+}
+
+/// 只清除计时器所属的那次响铃，避免较旧的回执截断新的视觉反馈。
+///
+/// @author kongweiguang
+fn expire_visual_bell(
+    bells: &mut HashMap<SessionId, u64>,
+    session_id: &SessionId,
+    generation: u64,
+) -> bool {
+    if bells.get(session_id) != Some(&generation) {
+        return false;
+    }
+    bells.remove(session_id);
+    true
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/root_host_signals.rs"]
+mod tests;

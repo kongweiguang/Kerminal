@@ -12,7 +12,8 @@ use kerminal_application::{
     configuration_directory::ConfigurationDirectoryService,
     configuration_sync::ConfigurationSyncService,
     connections::{
-        RdpLaunchService, RdpLaunchStatusService, RemoteConnectionService, SerialPortService,
+        KnownHostsRepository, RdpLaunchService, RdpLaunchStatusService, RemoteConnectionService,
+        SerialPortService, SshConfigImportService,
         credentials::VaultKeyManagementService,
         management::HostManagementService,
         probe::ConnectionProbeService,
@@ -28,7 +29,7 @@ use kerminal_application::{
         DesktopNotificationService, ExternalProtocolService, external_launch::ExternalLaunchService,
     },
     preferences::{ConfigurationValidationService, PreferencesService, ProfileService},
-    sessions::logging::SessionLogService,
+    sessions::{SerialDebugRegistry, logging::SessionLogService},
     transfers::TransferService,
     updates::UpdateService,
     workspace::{WorkspaceService, WorkspaceSessionService},
@@ -122,8 +123,14 @@ pub struct AppServices {
     pub remote_connections: Option<Arc<dyn RemoteConnectionService>>,
     /// 未保存连接探测只执行短生命周期用例，不暴露配置或凭据仓储给界面。
     pub connection_probe: Option<Arc<ConnectionProbeService>>,
+    /// SSH 配置预检和导入均由组合根提供同一应用端口，向导按需接入。
+    pub ssh_config_import: Option<Arc<dyn SshConfigImportService>>,
     /// 串口枚举通过应用端口注入；缺失时连接表单仍允许手工填写设备路径。
     pub serial_ports: Option<Arc<SerialPortService>>,
+    /// 串口调试按 session 与代次查找实际设备，不由 UI 解析设备名。
+    pub serial_debug: Option<Arc<dyn SerialDebugRegistry>>,
+    /// 指纹确认仅使用组合根注入的 known_hosts 原子端口。
+    pub known_hosts: Option<Arc<dyn KnownHostsRepository>>,
     pub rdp_launcher: Option<Arc<RdpLaunchService>>,
     /// 内置会话由组合根提供，缺失时界面不得回退到外部客户端。
     pub rdp_sessions: Option<Arc<RdpSessionService>>,
@@ -150,6 +157,30 @@ pub struct AppServices {
 }
 
 impl AppServices {
+    /// 注入按 session 代次绑定的串口调试端口，避免 UI 依赖基础设施实现。
+    ///
+    /// @author kongweiguang
+    pub fn with_serial_debug(mut self, service: Arc<dyn SerialDebugRegistry>) -> Self {
+        self.serial_debug = Some(service);
+        self
+    }
+
+    /// 首次信任只写共享 known_hosts，并沿用连接侧的原子冲突检查。
+    ///
+    /// @author kongweiguang
+    pub fn with_known_hosts(mut self, service: Arc<dyn KnownHostsRepository>) -> Self {
+        self.known_hosts = Some(service);
+        self
+    }
+
+    /// 导入能力由桌面组合根注入，界面不自行读取用户 SSH 配置文件。
+    ///
+    /// @author kongweiguang
+    pub fn with_ssh_config_import(mut self, service: Arc<dyn SshConfigImportService>) -> Self {
+        self.ssh_config_import = Some(service);
+        self
+    }
+
     /// 配置类型先冻结，表单只接收自身需要的服务，避免创建视图时再改变配置解释规则。
     ///
     /// @author kongweiguang
@@ -230,7 +261,10 @@ impl AppServices {
             plugin_hosts: None,
             remote_connections: None,
             connection_probe: None,
+            ssh_config_import: None,
             serial_ports: None,
+            serial_debug: None,
+            known_hosts: None,
             rdp_launcher: None,
             rdp_sessions: None,
             rdp_clipboard: None,

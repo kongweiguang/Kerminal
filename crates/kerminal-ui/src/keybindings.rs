@@ -61,6 +61,68 @@ pub enum KeybindingAction {
     TerminalPreviousTab,
     /// 切换到工作区下一个可激活 Tab，保留既有配置动作 ID。
     TerminalNextTab,
+    /// 跳到同一终端的上一个 Shell 提示符。
+    TerminalJumpPreviousPrompt,
+    /// 跳到同一终端的下一个 Shell 提示符。
+    TerminalJumpNextPrompt,
+    /// 使用当前连接目标创建独立终端标签。
+    TerminalDuplicateTab,
+    /// 复制最近完整命令的输出。
+    TerminalCopyLastCommandOutput,
+    /// 切换当前终端的 Vi 复制模式。
+    TerminalToggleCopyMode,
+    /// 从可见终端文本选择实体并复制。
+    TerminalQuickSelect,
+    /// 查询并切换当前终端的文本或回放录制。
+    TerminalToggleSessionLog,
+    /// 切换当前标签所选分屏的同步输入。
+    TerminalToggleBroadcast,
+    /// 临时调整终端字号，设置文件不变。
+    TerminalZoomIn,
+    /// 临时缩小终端字号。
+    TerminalZoomOut,
+    /// 恢复设置中的终端字号。
+    TerminalZoomReset,
+    /// 聚焦上方分屏。
+    TerminalFocusPaneUp,
+    /// 聚焦下方分屏。
+    TerminalFocusPaneDown,
+    /// 聚焦左侧分屏。
+    TerminalFocusPaneLeft,
+    /// 聚焦右侧分屏。
+    TerminalFocusPaneRight,
+    /// 临时放大或还原当前分屏。
+    TerminalTogglePaneZoom,
+    /// 向上调整分屏。
+    TerminalResizePaneUp,
+    /// 向下调整分屏。
+    TerminalResizePaneDown,
+    /// 向左调整分屏。
+    TerminalResizePaneLeft,
+    /// 向右调整分屏。
+    TerminalResizePaneRight,
+    /// 选择第 1 个标签。
+    TerminalSelectTab1,
+    /// 选择第 2 个标签。
+    TerminalSelectTab2,
+    /// 选择第 3 个标签。
+    TerminalSelectTab3,
+    /// 选择第 4 个标签。
+    TerminalSelectTab4,
+    /// 选择第 5 个标签。
+    TerminalSelectTab5,
+    /// 选择第 6 个标签。
+    TerminalSelectTab6,
+    /// 选择第 7 个标签。
+    TerminalSelectTab7,
+    /// 选择第 8 个标签。
+    TerminalSelectTab8,
+    /// 选择第 9 个标签。
+    TerminalSelectTab9,
+    /// 打开 tmux。
+    ToolTmux,
+    /// 打开容器。
+    ToolContainers,
     /// 打开 Agent Launcher。
     ToolAgentLauncher,
     /// 打开系统信息工具。
@@ -83,7 +145,7 @@ pub enum KeybindingAction {
 
 impl KeybindingAction {
     /// 返回由 Root 实际分发的完整 action 集，供命令面板复用而不维护第二份动作目录。
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 52] = [
         Self::SettingsOpen,
         Self::SettingsKeybindings,
         Self::TerminalFocus,
@@ -96,6 +158,37 @@ impl KeybindingAction {
         Self::TerminalSplitVertical,
         Self::TerminalPreviousTab,
         Self::TerminalNextTab,
+        Self::TerminalJumpPreviousPrompt,
+        Self::TerminalJumpNextPrompt,
+        Self::TerminalDuplicateTab,
+        Self::TerminalCopyLastCommandOutput,
+        Self::TerminalToggleCopyMode,
+        Self::TerminalQuickSelect,
+        Self::TerminalToggleSessionLog,
+        Self::TerminalToggleBroadcast,
+        Self::TerminalZoomIn,
+        Self::TerminalZoomOut,
+        Self::TerminalZoomReset,
+        Self::TerminalFocusPaneUp,
+        Self::TerminalFocusPaneDown,
+        Self::TerminalFocusPaneLeft,
+        Self::TerminalFocusPaneRight,
+        Self::TerminalTogglePaneZoom,
+        Self::TerminalResizePaneUp,
+        Self::TerminalResizePaneDown,
+        Self::TerminalResizePaneLeft,
+        Self::TerminalResizePaneRight,
+        Self::TerminalSelectTab1,
+        Self::TerminalSelectTab2,
+        Self::TerminalSelectTab3,
+        Self::TerminalSelectTab4,
+        Self::TerminalSelectTab5,
+        Self::TerminalSelectTab6,
+        Self::TerminalSelectTab7,
+        Self::TerminalSelectTab8,
+        Self::TerminalSelectTab9,
+        Self::ToolTmux,
+        Self::ToolContainers,
         Self::ToolAgentLauncher,
         Self::ToolSystem,
         Self::ToolSftp,
@@ -125,6 +218,37 @@ impl KeybindingAction {
             "terminal.splitVertical" => Some(Self::TerminalSplitVertical),
             "terminal.previousTab" => Some(Self::TerminalPreviousTab),
             "terminal.nextTab" => Some(Self::TerminalNextTab),
+            "terminal.jumpPreviousPrompt" => Some(Self::TerminalJumpPreviousPrompt),
+            "terminal.jumpNextPrompt" => Some(Self::TerminalJumpNextPrompt),
+            "terminal.duplicateTab" => Some(Self::TerminalDuplicateTab),
+            "terminal.copyLastCommandOutput" => Some(Self::TerminalCopyLastCommandOutput),
+            "terminal.toggleCopyMode" => Some(Self::TerminalToggleCopyMode),
+            "terminal.quickSelect" => Some(Self::TerminalQuickSelect),
+            "terminal.toggleSessionLog" => Some(Self::TerminalToggleSessionLog),
+            "terminal.toggleBroadcast" => Some(Self::TerminalToggleBroadcast),
+            "terminal.zoomIn" => Some(Self::TerminalZoomIn),
+            "terminal.zoomOut" => Some(Self::TerminalZoomOut),
+            "terminal.zoomReset" => Some(Self::TerminalZoomReset),
+            "terminal.focusPaneUp" => Some(Self::TerminalFocusPaneUp),
+            "terminal.focusPaneDown" => Some(Self::TerminalFocusPaneDown),
+            "terminal.focusPaneLeft" => Some(Self::TerminalFocusPaneLeft),
+            "terminal.focusPaneRight" => Some(Self::TerminalFocusPaneRight),
+            "terminal.togglePaneZoom" => Some(Self::TerminalTogglePaneZoom),
+            "terminal.resizePaneUp" => Some(Self::TerminalResizePaneUp),
+            "terminal.resizePaneDown" => Some(Self::TerminalResizePaneDown),
+            "terminal.resizePaneLeft" => Some(Self::TerminalResizePaneLeft),
+            "terminal.resizePaneRight" => Some(Self::TerminalResizePaneRight),
+            "terminal.selectTab1" => Some(Self::TerminalSelectTab1),
+            "terminal.selectTab2" => Some(Self::TerminalSelectTab2),
+            "terminal.selectTab3" => Some(Self::TerminalSelectTab3),
+            "terminal.selectTab4" => Some(Self::TerminalSelectTab4),
+            "terminal.selectTab5" => Some(Self::TerminalSelectTab5),
+            "terminal.selectTab6" => Some(Self::TerminalSelectTab6),
+            "terminal.selectTab7" => Some(Self::TerminalSelectTab7),
+            "terminal.selectTab8" => Some(Self::TerminalSelectTab8),
+            "terminal.selectTab9" => Some(Self::TerminalSelectTab9),
+            "tool.tmux" => Some(Self::ToolTmux),
+            "tool.containers" => Some(Self::ToolContainers),
             "tool.agentLauncher" => Some(Self::ToolAgentLauncher),
             "tool.system" => Some(Self::ToolSystem),
             "tool.sftp" => Some(Self::ToolSftp),
@@ -155,6 +279,37 @@ impl KeybindingAction {
             Self::TerminalSplitVertical => "terminal.splitVertical",
             Self::TerminalPreviousTab => "terminal.previousTab",
             Self::TerminalNextTab => "terminal.nextTab",
+            Self::TerminalJumpPreviousPrompt => "terminal.jumpPreviousPrompt",
+            Self::TerminalJumpNextPrompt => "terminal.jumpNextPrompt",
+            Self::TerminalDuplicateTab => "terminal.duplicateTab",
+            Self::TerminalCopyLastCommandOutput => "terminal.copyLastCommandOutput",
+            Self::TerminalToggleCopyMode => "terminal.toggleCopyMode",
+            Self::TerminalQuickSelect => "terminal.quickSelect",
+            Self::TerminalToggleSessionLog => "terminal.toggleSessionLog",
+            Self::TerminalToggleBroadcast => "terminal.toggleBroadcast",
+            Self::TerminalZoomIn => "terminal.zoomIn",
+            Self::TerminalZoomOut => "terminal.zoomOut",
+            Self::TerminalZoomReset => "terminal.zoomReset",
+            Self::TerminalFocusPaneUp => "terminal.focusPaneUp",
+            Self::TerminalFocusPaneDown => "terminal.focusPaneDown",
+            Self::TerminalFocusPaneLeft => "terminal.focusPaneLeft",
+            Self::TerminalFocusPaneRight => "terminal.focusPaneRight",
+            Self::TerminalTogglePaneZoom => "terminal.togglePaneZoom",
+            Self::TerminalResizePaneUp => "terminal.resizePaneUp",
+            Self::TerminalResizePaneDown => "terminal.resizePaneDown",
+            Self::TerminalResizePaneLeft => "terminal.resizePaneLeft",
+            Self::TerminalResizePaneRight => "terminal.resizePaneRight",
+            Self::TerminalSelectTab1 => "terminal.selectTab1",
+            Self::TerminalSelectTab2 => "terminal.selectTab2",
+            Self::TerminalSelectTab3 => "terminal.selectTab3",
+            Self::TerminalSelectTab4 => "terminal.selectTab4",
+            Self::TerminalSelectTab5 => "terminal.selectTab5",
+            Self::TerminalSelectTab6 => "terminal.selectTab6",
+            Self::TerminalSelectTab7 => "terminal.selectTab7",
+            Self::TerminalSelectTab8 => "terminal.selectTab8",
+            Self::TerminalSelectTab9 => "terminal.selectTab9",
+            Self::ToolTmux => "tool.tmux",
+            Self::ToolContainers => "tool.containers",
             Self::ToolAgentLauncher => "tool.agentLauncher",
             Self::ToolSystem => "tool.system",
             Self::ToolSftp => "tool.sftp",
@@ -481,3 +636,7 @@ fn scopes_overlap(left: KeybindingScope, right: KeybindingScope) -> bool {
             | (KeybindingScope::Terminal, KeybindingScope::Terminal)
     )
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/keybindings_wp3b.rs"]
+mod wp3b_tests;

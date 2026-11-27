@@ -10,7 +10,7 @@ use std::{
     },
 };
 
-use gpui_kit::{Context, Window};
+use gpui_kit::{AppContext as _, Context, Window};
 use kerminal_application::{
     AppError, PublicErrorCode, SessionService,
     sessions::{SessionFilter, UiSessionBinding},
@@ -680,6 +680,7 @@ impl RootView {
             cx.notify();
             return;
         }
+        let host_key_lease = pane.external_lease.clone();
         let Some((attempt_id, cancellation, operation)) = self.session_reconnect.begin_attempt(
             &pane_id,
             &tab_id,
@@ -710,6 +711,23 @@ impl RootView {
         let completion_session_id = binding.session_id.clone();
         let completion_pane = pane_id.clone();
         let completion_tab = tab_id.clone();
+        let host_key_retry = match &target {
+            SessionTarget::Ssh(target) => Some(super::host_key::HostKeyRetry {
+                tab_id: tab_id.clone(),
+                pane_id: pane_id.clone(),
+                generation: self
+                    .workspace_restore_generations
+                    .get(&pane_id)
+                    .copied()
+                    .unwrap_or_default(),
+                target: target.clone(),
+                new_tab: false,
+                lease: host_key_lease,
+                reconnect_binding: Some(binding.clone()),
+            }),
+            _ => None,
+        };
+        let window_handle = window.window_handle();
         let this = cx.weak_entity();
         self.refresh_workspace_views(cx);
         cx.spawn(async move |_, cx| {
@@ -782,7 +800,11 @@ impl RootView {
                     Ok(after)
                 })
                 .await;
-            let _ = this.update(cx, |root, cx| {
+            let host_key_issue = result
+                .as_ref()
+                .err()
+                .and_then(super::host_key::issue_from_error);
+            let completed = this.update(cx, |root, cx| {
                 if let Some(outcome) = root.session_reconnect.finish_attempt(attempt_id, result) {
                     if let ReconnectResultState::Failed(message) = outcome {
                         root.status = Some(message.into());
@@ -797,7 +819,91 @@ impl RootView {
                     root.refresh_workspace_views(cx);
                     root.refresh_proxy_panel(cx);
                     cx.notify();
+                    true
+                } else {
+                    false
                 }
+            });
+            if matches!(completed, Ok(true))
+                && let (Some(issue), Some(retry)) = (host_key_issue, host_key_retry)
+            {
+                let root = this.clone();
+                let _ = cx.update_window(window_handle, move |_, window, app| {
+                    let _ = root.update(app, |root, cx| {
+                        root.present_host_key_issue(issue, retry, window, cx)
+                    });
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// 指纹写入后先重读同一会话的失败状态，再在刷新回执中启动原 pane 的重连，避免使用重连前的旧生命周期。
+    ///
+    /// @author kongweiguang
+    pub(super) fn resume_reconnect_after_host_trust(
+        &mut self,
+        tab_id: TabId,
+        pane_id: PaneId,
+        binding: UiSessionBinding,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pane) = self.workspace_runtime.pane(&pane_id) else {
+            return;
+        };
+        let Some(target) = pane.target.clone() else {
+            return;
+        };
+        if pane.tab_id != tab_id
+            || pane.session_id.as_ref() != Some(&binding.session_id)
+            || pane.phase != RuntimePanePhase::Ready
+        {
+            return;
+        }
+        let expected_target = target.clone();
+        let sessions = Arc::clone(&self.services.sessions);
+        let executor = self.services.executor.clone();
+        let read_binding = binding.clone();
+        let window_handle = window.window_handle();
+        cx.spawn(async move |root, cx| {
+            let result = executor
+                .run(move |_| async move {
+                    read_live_observation(
+                        sessions,
+                        read_binding.session_id.clone(),
+                        read_binding.owner.clone(),
+                        target,
+                    )
+                    .await
+                })
+                .await;
+            let _ = cx.update_window(window_handle, |_, window, app| {
+                let _ = root.update(app, |root, cx| {
+                    let pane_current = root.workspace_runtime.pane(&pane_id).is_some_and(|pane| {
+                        pane.tab_id == tab_id && pane.phase == RuntimePanePhase::Ready
+                            && pane.session_id.as_ref() == Some(&binding.session_id)
+                            && pane.target.as_ref() == Some(&expected_target)
+                    });
+                    if !pane_current { return; }
+                    let observation = match result {
+                        Ok(observation) if observation.session_generation == binding.session_generation => observation,
+                        Ok(_) => {
+                            root.status = Some(crate::locale::text("会话已变化，未继续重连。", "The session changed; reconnection was not resumed."));
+                            cx.notify();
+                            return;
+                        }
+                        Err(error) => {
+                            root.status = Some(error.public_message().to_owned().into());
+                            cx.notify();
+                            return;
+                        }
+                    };
+                    // 在同一同步回调里注册新的刷新票据并安装观察，淘汰并发的旧刷新后再启动重连。
+                    let ticket = root.session_reconnect.begin_refresh(&pane_id, binding.session_id.clone(), binding.owner.clone(), expected_target);
+                    root.session_reconnect.finish_refresh(&pane_id, ticket, Ok(observation));
+                    root.reconnect_workspace_pane(tab_id, pane_id, binding, window, cx);
+                });
             });
         })
         .detach();

@@ -325,15 +325,31 @@ pub(super) fn paste_bound_terminal(
     accepted
 }
 
-/// Agent 终端没有中央标签或分屏身份，不能用当前显示的工作区代替按键目标。
-fn terminal_action_can_target_workspace(action: KeybindingAction, owner: &SessionOwner) -> bool {
+/// Agent 终端没有中央标签或分屏身份，命令面板和快捷键都不能借用当前显示的工作区作为目标。
+///
+/// @author kongweiguang
+pub(super) fn terminal_action_can_target_workspace(
+    action: KeybindingAction,
+    owner: &SessionOwner,
+) -> bool {
     !matches!(owner, SessionOwner::Agent { .. })
         || !matches!(
             action,
             KeybindingAction::TerminalCloseTab
+                | KeybindingAction::TerminalDuplicateTab
                 | KeybindingAction::TerminalClosePane
                 | KeybindingAction::TerminalSplitHorizontal
                 | KeybindingAction::TerminalSplitVertical
+                | KeybindingAction::TerminalToggleBroadcast
+                | KeybindingAction::TerminalFocusPaneUp
+                | KeybindingAction::TerminalFocusPaneDown
+                | KeybindingAction::TerminalFocusPaneLeft
+                | KeybindingAction::TerminalFocusPaneRight
+                | KeybindingAction::TerminalTogglePaneZoom
+                | KeybindingAction::TerminalResizePaneUp
+                | KeybindingAction::TerminalResizePaneDown
+                | KeybindingAction::TerminalResizePaneLeft
+                | KeybindingAction::TerminalResizePaneRight
         )
 }
 
@@ -374,7 +390,7 @@ impl RootView {
         })
     }
 
-    /// 先处理工作区拖动取消，再由 Quick Open 镜像门禁阻止迟到终端事件，随后处理本地手势和协议按键。
+    /// 先处理拖动和模态归属，再让复制/快速选择拥有本地键盘，最后执行终端快捷键和协议输入。
     /// 普通字符交还平台文本/IME；Windows 会用传播结果决定是否执行 TranslateMessage。
     ///
     /// @author kongweiguang
@@ -434,6 +450,36 @@ impl RootView {
             cx.stop_propagation();
             return;
         }
+        let plain_escape_press = !event.is_held
+            && !event.prefer_character_input
+            && !event.keystroke.modifiers.modified()
+            && event.keystroke.key.eq_ignore_ascii_case("escape");
+        if plain_escape_press
+            && self.ssh_drop_belongs_to(&binding)
+            && self.cancel_ssh_drop(window, cx)
+        {
+            self.consume_local_terminal_key(event, window, cx);
+            return;
+        }
+        if self.keyboard_copy_blocks_input(&binding)
+            && event.keystroke.modifiers.modified()
+            && matches!(
+                resolve_terminal_shortcut(&mut self.keybinding_runtime, event, ime_composing),
+                keybindings::KeybindingDispatch::Action(KeybindingAction::TerminalToggleCopyMode)
+            )
+        {
+            self.toggle_keyboard_copy_mode(cx);
+            self.consume_local_terminal_key(event, window, cx);
+            return;
+        }
+        if self.handle_keyboard_copy_key(&binding, event, cx) {
+            self.consume_local_terminal_key(event, window, cx);
+            return;
+        }
+        if self.handle_quick_select_key(&binding, event, cx) {
+            self.consume_local_terminal_key(event, window, cx);
+            return;
+        }
         if let Some(text) = platform_preferred_terminal_text(event) {
             self.keybinding_runtime.clear_pending();
             self.keybinding_runtime
@@ -443,10 +489,6 @@ impl RootView {
             });
             return;
         }
-        let plain_escape_press = !event.is_held
-            && !event.prefer_character_input
-            && !event.keystroke.modifiers.modified()
-            && event.keystroke.key.eq_ignore_ascii_case("escape");
         if plain_escape_press && self.cancel_workbench_drag(window, cx) {
             self.consume_local_terminal_key(event, window, cx);
             return;

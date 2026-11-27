@@ -6,7 +6,7 @@ use gpui_kit::{Context, Window};
 use kerminal_application::{preferences::ToolRailToolId, workspace::WorkspaceSessionTab};
 use kerminal_domain::{
     identity::{PaneId, TabId},
-    workspace::SplitDirection,
+    workspace::{PaneNavigationDirection, SplitDirection, SplitLayoutSizes, TerminalLayoutNode},
 };
 
 use crate::{
@@ -26,6 +26,26 @@ use super::{
 };
 
 impl RootView {
+    /// 临时绘制状态改变时刷新真实 pane 实体；隐藏会话保活，Agent 画布由 Root 同步重绘。
+    ///
+    /// @author kongweiguang
+    pub(super) fn refresh_transient_terminal(&mut self, cx: &mut Context<Self>) {
+        if let Some((tab_id, _)) = self.active_terminal_pane()
+            && let Some(render) = self.workspace_renders.get(&tab_id).cloned()
+        {
+            render.update(cx, |render, cx| render.invalidate_pane_contents(cx));
+        }
+        cx.notify();
+    }
+
+    /// 缩放只改变本窗口的运行态度量；Canvas 重绘后按新网格尺寸走已有 PTY resize 门禁。
+    ///
+    /// @author kongweiguang
+    pub(super) fn adjust_terminal_zoom(&mut self, delta: i8, cx: &mut Context<Self>) {
+        self.terminal_metrics = self.terminal_metrics.with_zoom_delta(delta);
+        self.refresh_transient_terminal(cx);
+    }
+
     /// 将快捷键交给同一宿主或 reducer；TerminalPaste 还必须服从 Root 的 Quick Open 模态镜像，
     /// 而面板选择事件会先解除该镜像再显式执行粘贴，避免既漏到底层也误阻合法动作。
     ///
@@ -201,6 +221,140 @@ impl RootView {
             KeybindingAction::TerminalNextTab => {
                 self.activate_adjacent_workspace_tab(false, window, cx);
             }
+            KeybindingAction::TerminalJumpPreviousPrompt | KeybindingAction::TerminalJumpNextPrompt => {
+                self.jump_to_adjacent_prompt(action == KeybindingAction::TerminalJumpPreviousPrompt, cx);
+            }
+            KeybindingAction::TerminalDuplicateTab => {
+                self.duplicate_current_terminal(window, cx);
+            }
+            KeybindingAction::TerminalCopyLastCommandOutput => {
+                self.copy_last_command_output(cx);
+            }
+            KeybindingAction::TerminalToggleCopyMode => {
+                self.toggle_keyboard_copy_mode(cx);
+            }
+            KeybindingAction::TerminalQuickSelect => {
+                self.start_quick_select(cx);
+            }
+            KeybindingAction::TerminalToggleSessionLog => {
+                self.toggle_keyboard_session_log(window, cx);
+            }
+            KeybindingAction::TerminalToggleBroadcast => {
+                let Some((tab_id, _)) = self.active_terminal_pane() else {
+                    self.set_action_status(
+                        "当前没有可同步的终端分屏。",
+                        "There is no terminal pane to synchronize.",
+                        cx,
+                    );
+                    return true;
+                };
+                self.handle_workspace_broadcast_bar_event(
+                    crate::features::workspace_broadcast::WorkspaceBroadcastBarEvent::ToggleSync {
+                        tab_id,
+                    },
+                    window,
+                    cx,
+                );
+            }
+            KeybindingAction::TerminalZoomIn | KeybindingAction::TerminalZoomOut => {
+                let delta = if action == KeybindingAction::TerminalZoomIn {
+                    1
+                } else {
+                    -1
+                };
+                self.adjust_terminal_zoom(delta, cx);
+            }
+            KeybindingAction::TerminalZoomReset => {
+                let settings = self
+                    .settings_snapshot
+                    .as_ref()
+                    .map(|snapshot| &snapshot.terminal)
+                    .cloned()
+                    .unwrap_or_default();
+                let installed_fonts = window.text_system().all_font_names();
+                self.terminal_metrics = crate::terminal_metrics::TerminalMetrics::from_settings(
+                    &settings,
+                    &installed_fonts,
+                );
+                self.resize_active_terminal(window, cx);
+                self.refresh_transient_terminal(cx);
+            }
+            KeybindingAction::TerminalFocusPaneUp
+            | KeybindingAction::TerminalFocusPaneDown
+            | KeybindingAction::TerminalFocusPaneLeft
+            | KeybindingAction::TerminalFocusPaneRight => {
+                let direction = match action {
+                    KeybindingAction::TerminalFocusPaneUp => PaneNavigationDirection::Up,
+                    KeybindingAction::TerminalFocusPaneDown => PaneNavigationDirection::Down,
+                    KeybindingAction::TerminalFocusPaneLeft => PaneNavigationDirection::Left,
+                    _ => PaneNavigationDirection::Right,
+                };
+                self.focus_adjacent_terminal_pane(direction, window, cx);
+            }
+            KeybindingAction::TerminalResizePaneUp
+            | KeybindingAction::TerminalResizePaneDown
+            | KeybindingAction::TerminalResizePaneLeft
+            | KeybindingAction::TerminalResizePaneRight => {
+                let direction = match action {
+                    KeybindingAction::TerminalResizePaneUp => PaneNavigationDirection::Up,
+                    KeybindingAction::TerminalResizePaneDown => PaneNavigationDirection::Down,
+                    KeybindingAction::TerminalResizePaneLeft => PaneNavigationDirection::Left,
+                    _ => PaneNavigationDirection::Right,
+                };
+                self.resize_adjacent_terminal_pane(direction, window, cx);
+            }
+            KeybindingAction::TerminalTogglePaneZoom => {
+                let Some((tab_id, pane_id)) = self.active_terminal_pane() else {
+                    self.set_action_status(
+                        "当前没有可放大的终端分屏。",
+                        "There is no terminal pane to zoom.",
+                        cx,
+                    );
+                    return true;
+                };
+                let changed = self
+                    .workspace_renders
+                    .get(&tab_id)
+                    .cloned()
+                    .is_some_and(|render| {
+                        render.update(cx, |render, cx| render.toggle_pane_zoom(&pane_id, cx))
+                    });
+                if !changed {
+                    self.set_action_status(
+                        "当前分屏无法放大或还原。",
+                        "This pane cannot be zoomed or restored.",
+                        cx,
+                    );
+                }
+            }
+            KeybindingAction::TerminalSelectTab1
+            | KeybindingAction::TerminalSelectTab2
+            | KeybindingAction::TerminalSelectTab3
+            | KeybindingAction::TerminalSelectTab4
+            | KeybindingAction::TerminalSelectTab5
+            | KeybindingAction::TerminalSelectTab6
+            | KeybindingAction::TerminalSelectTab7
+            | KeybindingAction::TerminalSelectTab8
+            | KeybindingAction::TerminalSelectTab9 => {
+                let index = match action {
+                    KeybindingAction::TerminalSelectTab1 => 0,
+                    KeybindingAction::TerminalSelectTab2 => 1,
+                    KeybindingAction::TerminalSelectTab3 => 2,
+                    KeybindingAction::TerminalSelectTab4 => 3,
+                    KeybindingAction::TerminalSelectTab5 => 4,
+                    KeybindingAction::TerminalSelectTab6 => 5,
+                    KeybindingAction::TerminalSelectTab7 => 6,
+                    KeybindingAction::TerminalSelectTab8 => 7,
+                    _ => 8,
+                };
+                self.activate_workspace_tab_at(index, window, cx);
+            }
+            KeybindingAction::ToolTmux => {
+                self.activate_tool_rail_panel_from_shortcut(ToolRailToolId::Tmux, window, cx);
+            }
+            KeybindingAction::ToolContainers => {
+                self.activate_tool_rail_panel_from_shortcut(ToolRailToolId::Containers, window, cx);
+            }
             KeybindingAction::ToolAgentLauncher => {
                 self.activate_tool_rail_panel_from_shortcut(
                     ToolRailToolId::AgentLauncher,
@@ -225,6 +379,57 @@ impl RootView {
             }
         }
         true
+    }
+
+    /// 复制已就绪 pane 的实际目标；临时外部连接的 lease 不能凭主机名重建，故明确拒绝。
+    ///
+    /// @author kongweiguang
+    fn duplicate_current_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((_, pane_id)) = self.active_terminal_pane() else {
+            return;
+        };
+        let Some(pane) = self.workspace_runtime.pane(&pane_id) else {
+            return;
+        };
+        if pane.phase != super::RuntimePanePhase::Ready {
+            self.set_action_status(
+                "当前终端尚未就绪，无法复制。",
+                "This terminal is not ready to duplicate.",
+                cx,
+            );
+            return;
+        }
+        if pane.transient || pane.external_lease.is_some() {
+            self.set_action_status(
+                "临时连接不能复制为新标签。",
+                "A temporary connection cannot be duplicated.",
+                cx,
+            );
+            return;
+        }
+        let Some(target) = pane.target.clone() else {
+            return;
+        };
+        let request = match target {
+            kerminal_domain::sessions::SessionTarget::Local(target) => {
+                TerminalTargetRequest::DirectLocal { target }
+            }
+            other => {
+                let Some(host_id) = pane.persisted.remote_host_id.clone() else {
+                    self.set_action_status(
+                        "当前终端缺少可复制的主机目标。",
+                        "This terminal has no host target that can be duplicated.",
+                        cx,
+                    );
+                    return;
+                };
+                TerminalTargetRequest::ExplicitHost {
+                    host_id,
+                    target: other,
+                }
+            }
+        };
+        self.create_terminal_for_target(request, window, cx);
     }
 
     /// 按可见 Tab 解析 reducer 中真实 Terminal；共享 SFTP 工作台显示时不能误关底层 active 终端。
@@ -257,6 +462,130 @@ impl RootView {
             .cloned()
             .or_else(|| layout.pane_ids().into_iter().next())?;
         Some((tab_id, pane_id))
+    }
+
+    /// 从已提交布局选择几何上相邻的分屏，再复用工作区焦点与目标同步入口。
+    ///
+    /// @author kongweiguang
+    fn focus_adjacent_terminal_pane(
+        &mut self,
+        direction: PaneNavigationDirection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((tab_id, pane_id)) = self.active_terminal_pane() else {
+            self.set_action_status(
+                "当前没有可聚焦的终端分屏。",
+                "There is no terminal pane to focus.",
+                cx,
+            );
+            return;
+        };
+        let adjacent = self.workspace_controller.as_ref().and_then(|controller| {
+            controller
+                .snapshot()
+                .terminal_tabs
+                .iter()
+                .find(|tab| tab.id() == &tab_id)
+                .and_then(WorkspaceSessionTab::terminal_layout)
+                .and_then(|layout| layout.adjacent_pane(&pane_id, direction))
+        });
+        if let Some(adjacent) = adjacent {
+            self.focus_workspace_pane(tab_id, adjacent, window, cx);
+        }
+    }
+
+    /// 使用领域布局计算比例，再通过既有 resize 事件提交，保留持久化与资源门禁。
+    ///
+    /// @author kongweiguang
+    fn resize_adjacent_terminal_pane(
+        &mut self,
+        direction: PaneNavigationDirection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        const RESIZE_STEP_PERCENT: f64 = 5.0;
+        let Some((tab_id, pane_id)) = self.active_terminal_pane() else {
+            return;
+        };
+        let layout = self.workspace_controller.as_ref().and_then(|controller| {
+            controller
+                .snapshot()
+                .terminal_tabs
+                .iter()
+                .find(|tab| tab.id() == &tab_id)
+                .and_then(WorkspaceSessionTab::terminal_layout)
+                .cloned()
+        });
+        let Some(layout) = layout else {
+            return;
+        };
+        match layout.adjust_pane_split_ratio(&pane_id, direction, RESIZE_STEP_PERCENT) {
+            Ok(Some(adjusted)) => {
+                if let Some((split_id, sizes)) = changed_split_sizes(&layout, &adjusted) {
+                    self.handle_workspace_render_event(
+                        WorkspaceRenderEvent::Pane {
+                            tab_id: tab_id.clone(),
+                            event: WorkspacePaneEvent::Resize { split_id, sizes },
+                        },
+                        window,
+                        cx,
+                    );
+                    let accepted = self.workspace_controller.as_ref().and_then(|controller| {
+                        controller
+                            .snapshot()
+                            .terminal_tabs
+                            .iter()
+                            .find(|tab| tab.id() == &tab_id)
+                            .and_then(WorkspaceSessionTab::terminal_layout)
+                    }) == Some(&adjusted);
+                    if accepted && let Some(render) = self.workspace_renders.get(&tab_id).cloned() {
+                        render.update(cx, |render, cx| render.reset_resizable_after_keyboard(cx));
+                    }
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                self.status = Some(error.to_string().into());
+                cx.notify();
+            }
+        }
+    }
+
+    /// 标签编号使用标签栏同一投影顺序，临时 SFTP 标签也沿用原有激活门禁。
+    ///
+    /// @author kongweiguang
+    fn activate_workspace_tab_at(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut projections = self
+            .workspace_controller
+            .as_ref()
+            .map(|controller| controller.tab_projections())
+            .unwrap_or_default();
+        if self.sftp_workbench_tab_open {
+            append_shared_sftp_workbench_projection(
+                &mut projections,
+                &self.sftp_workbench_tab_id,
+                self.shared_sftp_workbench_is_selected(),
+            );
+        }
+        let Some(projection) = projections.get(index) else {
+            return;
+        };
+        let tab_id = projection.id.clone();
+        if self.visible_workspace_tab_id().as_ref() == Some(&tab_id) {
+            return;
+        }
+        let temporary = matches!(projection.kind, WorkspaceTabKind::SftpWorkbench);
+        if self.handle_workspace_tab_event(&WorkspaceTabEvent::Activate(tab_id.clone()), window, cx)
+            && !temporary
+        {
+            self.activate_workspace_tab(&tab_id, window, cx);
+        }
     }
 
     /// 按标签栏实际投影顺序环绕切换，保留折叠组成员和临时工作台的可见身份语义。
@@ -323,6 +652,40 @@ impl RootView {
     ) {
         self.status = Some(crate::locale::text(zh_cn, en_us));
         cx.notify();
+    }
+}
+
+/// 领域操作只改变一处 split；提取精确的 ID 和权重以复用既有 reducer。
+///
+/// @author kongweiguang
+fn changed_split_sizes(
+    before: &TerminalLayoutNode,
+    after: &TerminalLayoutNode,
+) -> Option<(String, SplitLayoutSizes)> {
+    match (before, after) {
+        (
+            TerminalLayoutNode::Split {
+                id,
+                children,
+                sizes,
+                ..
+            },
+            TerminalLayoutNode::Split {
+                id: next_id,
+                children: next_children,
+                sizes: next_sizes,
+                ..
+            },
+        ) if id == next_id => {
+            if sizes != next_sizes {
+                return next_sizes.clone().map(|sizes| (id.clone(), sizes));
+            }
+            children
+                .iter()
+                .zip(next_children)
+                .find_map(|(left, right)| changed_split_sizes(left, right))
+        }
+        _ => None,
     }
 }
 

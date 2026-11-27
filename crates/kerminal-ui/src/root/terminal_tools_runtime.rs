@@ -260,8 +260,10 @@ impl TerminalToolsRuntime {
         }
     }
 
-    /// 只有 application 已接受同一 view binding 的 selection 后才 ACK，供紧随其后的 Copy 等待。
-    fn finish_selection(&mut self, request: &TerminalToolsRequest, accepted: bool) {
+    /// 只有 application 已接受同一 view binding 的 selection 后才 ACK；键盘选择也须唤醒等待复制的请求。
+    ///
+    /// @author kongweiguang
+    pub(super) fn finish_selection(&mut self, request: &TerminalToolsRequest, accepted: bool) {
         if let Some(active) = self.current_mut(request) {
             if let Some(ack) = &active.selection_ack {
                 ack.finish(accepted);
@@ -1266,8 +1268,10 @@ impl RootView {
         self.terminal_tools_runtime.install_task(&ticket, task);
     }
 
-    /// 搜索/选择后只为当前仍可见的 pane 取新快照；隐藏 Agent 不抢用中央工作区。
-    fn request_visible_snapshot_for_session(
+    /// 搜索、选择与键盘复制后只为当前仍可见的 pane 取新快照；隐藏 Agent 不抢用中央工作区。
+    ///
+    /// @author kongweiguang
+    pub(super) fn request_visible_snapshot_for_session(
         &mut self,
         session_id: &SessionId,
         cx: &mut Context<Self>,

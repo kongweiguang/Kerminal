@@ -72,8 +72,9 @@ use kerminal_infrastructure::{
     configuration_changes::ConfigurationChangeWatcher,
     configuration_sync::GitConfigurationSyncRepository,
     connections::{
-        ExternalRuntimeRegistry, KnownHostsStore, RusshRemoteConnectionDependencies,
-        RusshRemoteConnectionService, SshSessionTransportFactory, SystemRdpPlatformLauncher,
+        ExternalRuntimeRegistry, FileSshConfigImportService, KnownHostsStore,
+        RusshRemoteConnectionDependencies, RusshRemoteConnectionService,
+        SshSessionTransportFactory, SystemRdpPlatformLauncher,
         management::{AtomicHostCredentialCleanup, HostConfigurationRepository},
         probe::SystemConnectionProbe,
         rdp_embedded::IronRdpSessionFactory,
@@ -507,9 +508,10 @@ impl DesktopComposition {
         let telnet_transport: Arc<dyn SessionTransportFactory> = Arc::new(
             TelnetSessionTransportFactory::new(TelnetRuntimeConfig::default())?,
         );
-        let serial_transport: Arc<dyn SessionTransportFactory> = Arc::new(
-            SerialSessionTransportFactory::new(SerialRuntimeConfig::default())?,
-        );
+        let serial_factory = SerialSessionTransportFactory::new(SerialRuntimeConfig::default())?;
+        let serial_debug: Arc<dyn kerminal_application::sessions::SerialDebugRegistry> =
+            Arc::new(serial_factory.registry());
+        let serial_transport: Arc<dyn SessionTransportFactory> = Arc::new(serial_factory);
         let container_transport: Arc<dyn SessionTransportFactory> = Arc::new(
             ContainerSessionTransportFactory::new(remote_connections.clone()),
         );
@@ -523,7 +525,7 @@ impl DesktopComposition {
         let probe_transport_factory: Arc<dyn SessionTransportFactory> = session_factory.clone();
         let connection_probe_backend = Arc::new(SystemConnectionProbe::new(
             vault_credential_resolver,
-            known_hosts,
+            known_hosts.clone(),
             probe_transport_factory,
         ));
         let connection_probe_port: Arc<dyn ConnectionProbeBackend> =
@@ -785,7 +787,10 @@ impl DesktopComposition {
             Some(rdp_launch),
         )
         .with_connection_probe_service(connection_probe_service)
+        .with_ssh_config_import(Arc::new(FileSshConfigImportService))
         .with_serial_ports(serial_ports)
+        .with_serial_debug(serial_debug)
+        .with_known_hosts(known_hosts)
         .with_notifications(notifications.clone())
         .with_external_protocol(external_protocol)
         .with_mcp_runtime(mcp_runtime.clone())

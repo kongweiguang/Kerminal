@@ -58,6 +58,7 @@ const WORKSPACE_TAB_GAP: f32 = 4.;
 const WORKSPACE_TAB_HEIGHT: f32 = 36.;
 const WORKSPACE_TAB_PADDING_X: f32 = 10.;
 const WORKSPACE_TAB_CONTENT_GAP: f32 = 8.;
+const WORKSPACE_TAB_ATTENTION_DOT_SIZE: f32 = 6.;
 const WORKSPACE_TAB_DRAG_SCROLL_INTERVAL: Duration = Duration::from_millis(50);
 
 /// 固定一帧内的新建目标目录、搜索和 owner，避免列表内容与重试来源来自不同快照。
@@ -418,7 +419,7 @@ impl WorkspaceTabs {
     /// 外框统一使用 main 的高度、圆角和内距，关闭命中区独立保留 22px，末项不会贴右缘。
     /// 拖放边界绑定到完整标签外框，关闭按钮仍独立接收点击。
     /// 标签本身不叠加组内横向留白；分隔线到首项的距离由工作台唯一外层提供。
-    /// 插件内容沿用提供方给出的对象标题，不让内部类型身份挤占窄标签的阅读空间。
+    /// 插件内容沿用提供方给出的对象标题，不让内部类型身份挤占窄标签的阅读空间；终端提示点固定占位避免抖动。
     ///
     /// @author kongweiguang
     fn render_tab(
@@ -441,6 +442,7 @@ impl WorkspaceTabs {
         let preview_title = title.clone();
         let full_title = tab.title.clone();
         let active = tab.active;
+        let attention = self.attention_tabs.contains(&tab_id);
         let tab_kind = tab.kind.clone();
         let view = cx.entity().clone();
         let drag_validity_view = view.clone();
@@ -548,6 +550,20 @@ impl WorkspaceTabs {
                     .text_size(theme.text_sm)
                     .child(title),
             )
+            .when(tab_kind == WorkspaceTabKind::Terminal, |label| {
+                // 固定槽位防止后台提示出现和消失时挤动标签宽度。
+                label.child(
+                    div()
+                        .flex_none()
+                        .size(px(WORKSPACE_TAB_ATTENTION_DOT_SIZE))
+                        .rounded_full()
+                        .bg(if attention {
+                            theme.accent
+                        } else {
+                            theme.accent.opacity(0.)
+                        }),
+                )
+            })
             .when(
                 !matches!(
                     tab_kind,

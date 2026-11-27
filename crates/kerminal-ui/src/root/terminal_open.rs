@@ -121,6 +121,7 @@ enum WorkspaceSessionOpenResult {
         code: PublicErrorCode,
         message: SharedString,
         cleanup_pending: Option<(SessionInfo, Option<RenderSnapshot>)>,
+        host_key: Option<super::host_key::HostKeyIssue>,
     },
 }
 
@@ -558,6 +559,10 @@ impl RootView {
         let lifecycle_executor = services.executor.clone();
         let lifecycle_sessions = services.sessions.clone();
         let operations = services.operations.clone();
+        let host_key_target = match &kind {
+            WorkspaceTerminalOpenKind::Direct(SessionTarget::Ssh(target)) => Some(target.clone()),
+            _ => None,
+        };
         let direct_ssh_without_initial_command = matches!(
             &kind,
             WorkspaceTerminalOpenKind::Direct(SessionTarget::Ssh(target))
@@ -609,6 +614,7 @@ impl RootView {
                                 "Terminal pane restore was cancelled.",
                             ),
                             cleanup_pending: None,
+                            host_key: None,
                         });
                     }
                     let create_cancellation = task_cancellation.child_token();
@@ -647,6 +653,7 @@ impl RootView {
                     code: error.public_code(),
                     message: error.public_message().to_owned().into(),
                     cleanup_pending: None,
+                    host_key: super::host_key::issue_from_error(&error),
                 },
             };
 
@@ -684,6 +691,7 @@ impl RootView {
             let mut cleanup_pending = None;
             let mut external_sftp_after_ready = None;
             let mut initial_proxy_after_ready = None;
+            let mut host_key_prompt = None;
             // 批量分屏中止摘要必须保留到 cleanup 回投之后；用本任务内的标记区分，
             // 避免异步关闭结果把带真实原因的摘要覆盖成单条清理文案。
             let mut split_batch_aborted = false;
@@ -823,6 +831,7 @@ impl RootView {
                             return true;
                         }
 
+                        root.seed_keyword_trigger_snapshot(&session_id, &prepared.snapshot, cx);
                         if root.workspace_runtime.set_status(&pane_id, None).is_err() {
                             let message = crate::locale::text(
                                 "终端已就绪，但无法更新 pane 状态。",
@@ -986,6 +995,7 @@ impl RootView {
                         {
                             external_sftp_after_ready = Some(session_id.clone());
                         }
+                        root.request_keyword_trigger_snapshot(tab_id.clone(), pane_id.clone(), session_id.clone(), cx);
                         root.request_terminal_input_context_reconcile(
                             tab_id.clone(),
                             pane_id.clone(),
@@ -1002,7 +1012,17 @@ impl RootView {
                         code,
                         message,
                         cleanup_pending,
+                        host_key,
                     } => {
+                        if cleanup_pending.is_none()
+                            && let Some(issue) = host_key
+                            && let Some(target) = host_key_target.clone()
+                        {
+                            host_key_prompt = Some((issue, super::host_key::HostKeyRetry {
+                                tab_id: tab_id.clone(), pane_id: pane_id.clone(), generation,
+                                target, new_tab: is_new_tab_creation, lease: orphan_lease.clone(), reconnect_binding: None,
+                            }));
+                        }
                         root.offer_external_password_retry(
                             &pane_id,
                             generation,
@@ -1149,6 +1169,12 @@ impl RootView {
                 }
             });
 
+            if let Some((issue, retry)) = host_key_prompt.take() {
+                let root = this.clone();
+                let _ = cx.update_window(window_handle, move |_, window, app| {
+                    let _ = root.update(app, |root, cx| root.present_host_key_issue(issue, retry, window, cx));
+                });
+            }
             if accepted.as_ref().is_ok_and(|accepted| *accepted) {
                 if let Some(binding) = initial_proxy_after_ready.take() {
                     let _ = this.update(cx, |root, cx| {
@@ -1528,6 +1554,11 @@ impl RootView {
                     .unwrap_or(false);
                 if !session_is_current || change.kind == SessionChangeKind::Closed {
                     break;
+                }
+                if change.kind == SessionChangeKind::Output {
+                    let _ = this.update(cx, |root, cx| {
+                        root.request_keyword_trigger_snapshot(tab_id.clone(), pane_id.clone(), watch_session_id.clone(), cx);
+                    });
                 }
                 if change.kind != SessionChangeKind::Lifecycle {
                     let _ = this.update(cx, |root, cx| {
@@ -2606,6 +2637,7 @@ async fn prepare_workspace_session(
                         "Container terminal service is unavailable.",
                     ),
                     cleanup_pending: None,
+                    host_key: None,
                 };
             };
             operations
@@ -2622,6 +2654,7 @@ async fn prepare_workspace_session(
                         "Container logs service is unavailable.",
                     ),
                     cleanup_pending: None,
+                    host_key: None,
                 };
             };
             operations
@@ -2640,6 +2673,7 @@ async fn prepare_workspace_session(
                         "tmux terminal service is unavailable.",
                     ),
                     cleanup_pending: None,
+                    host_key: None,
                 };
             };
             operations
@@ -2655,6 +2689,7 @@ async fn prepare_workspace_session(
                 code: error.public_code(),
                 message: error.public_message().to_owned().into(),
                 cleanup_pending: None,
+                host_key: super::host_key::issue_from_error(&error),
             };
         }
     };
@@ -2689,6 +2724,7 @@ async fn prepare_workspace_session(
                     code: error.public_code(),
                     message,
                     cleanup_pending: None,
+                    host_key: None,
                 },
                 Err(cleanup_error) => {
                     let snapshot = sessions
@@ -2709,6 +2745,7 @@ async fn prepare_workspace_session(
                             cleanup_error.public_message()
                         )),
                         cleanup_pending: Some((session, snapshot)),
+                        host_key: None,
                     }
                 }
             }

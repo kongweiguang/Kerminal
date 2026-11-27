@@ -542,6 +542,8 @@ fn keybinding_action_tool(action: KeybindingAction) -> Option<ToolRailToolId> {
         KeybindingAction::ToolPorts => Some(ToolRailToolId::Ports),
         KeybindingAction::ToolSnippets => Some(ToolRailToolId::Snippets),
         KeybindingAction::ToolLogs => Some(ToolRailToolId::Logs),
+        KeybindingAction::ToolTmux => Some(ToolRailToolId::Tmux),
+        KeybindingAction::ToolContainers => Some(ToolRailToolId::Containers),
         _ => None,
     }
 }
@@ -570,6 +572,45 @@ fn action_label(action: KeybindingAction) -> String {
         KeybindingAction::ToolPorts => ("打开端口转发", "Open port forwards"),
         KeybindingAction::ToolSnippets => ("打开命令片段", "Open command snippets"),
         KeybindingAction::ToolLogs => ("打开命令历史", "Open command history"),
+        KeybindingAction::TerminalJumpPreviousPrompt => ("跳到上一个提示符", "Jump to previous prompt"),
+        KeybindingAction::TerminalJumpNextPrompt => ("跳到下一个提示符", "Jump to next prompt"),
+        KeybindingAction::TerminalDuplicateTab => ("复制当前终端标签", "Duplicate terminal tab"),
+        KeybindingAction::TerminalCopyLastCommandOutput => {
+            ("复制上一条命令输出", "Copy last command output")
+        }
+        KeybindingAction::TerminalToggleCopyMode => ("切换 Vi 复制模式", "Toggle Vi Copy Mode"),
+        KeybindingAction::TerminalQuickSelect => {
+            ("快速选择终端内容", "Quick Select terminal content")
+        }
+        KeybindingAction::TerminalToggleSessionLog => {
+            ("开始或停止终端录制", "Toggle terminal recording")
+        }
+        KeybindingAction::TerminalToggleBroadcast => {
+            ("切换分屏同步输入", "Toggle synchronized input")
+        }
+        KeybindingAction::TerminalZoomIn => ("放大终端字号", "Zoom terminal text in"),
+        KeybindingAction::TerminalZoomOut => ("缩小终端字号", "Zoom terminal text out"),
+        KeybindingAction::TerminalZoomReset => ("还原终端字号", "Reset terminal text size"),
+        KeybindingAction::TerminalFocusPaneUp => ("聚焦上方分屏", "Focus pane above"),
+        KeybindingAction::TerminalFocusPaneDown => ("聚焦下方分屏", "Focus pane below"),
+        KeybindingAction::TerminalFocusPaneLeft => ("聚焦左侧分屏", "Focus pane left"),
+        KeybindingAction::TerminalFocusPaneRight => ("聚焦右侧分屏", "Focus pane right"),
+        KeybindingAction::TerminalTogglePaneZoom => ("放大或还原分屏", "Toggle pane zoom"),
+        KeybindingAction::TerminalResizePaneUp => ("向上调整分屏", "Resize pane up"),
+        KeybindingAction::TerminalResizePaneDown => ("向下调整分屏", "Resize pane down"),
+        KeybindingAction::TerminalResizePaneLeft => ("向左调整分屏", "Resize pane left"),
+        KeybindingAction::TerminalResizePaneRight => ("向右调整分屏", "Resize pane right"),
+        KeybindingAction::TerminalSelectTab1 => ("选择第 1 个标签", "Select tab 1"),
+        KeybindingAction::TerminalSelectTab2 => ("选择第 2 个标签", "Select tab 2"),
+        KeybindingAction::TerminalSelectTab3 => ("选择第 3 个标签", "Select tab 3"),
+        KeybindingAction::TerminalSelectTab4 => ("选择第 4 个标签", "Select tab 4"),
+        KeybindingAction::TerminalSelectTab5 => ("选择第 5 个标签", "Select tab 5"),
+        KeybindingAction::TerminalSelectTab6 => ("选择第 6 个标签", "Select tab 6"),
+        KeybindingAction::TerminalSelectTab7 => ("选择第 7 个标签", "Select tab 7"),
+        KeybindingAction::TerminalSelectTab8 => ("选择第 8 个标签", "Select tab 8"),
+        KeybindingAction::TerminalSelectTab9 => ("选择第 9 个标签", "Select tab 9"),
+        KeybindingAction::ToolTmux => ("打开 tmux", "Open tmux"),
+        KeybindingAction::ToolContainers => ("打开容器", "Open containers"),
         KeybindingAction::WorkspaceQuickOpen => ("快速打开", "Quick Open"),
         KeybindingAction::WorkspaceCommandPalette => ("命令面板", "Command Palette"),
     };
@@ -592,17 +633,48 @@ fn action_category(action: KeybindingAction) -> String {
         | KeybindingAction::TerminalCloseTab
         | KeybindingAction::TerminalClosePane
         | KeybindingAction::TerminalSplitHorizontal
-        | KeybindingAction::TerminalSplitVertical => ("终端", "Terminal"),
+        | KeybindingAction::TerminalSplitVertical
+        | KeybindingAction::TerminalJumpPreviousPrompt
+        | KeybindingAction::TerminalJumpNextPrompt
+        | KeybindingAction::TerminalDuplicateTab
+        | KeybindingAction::TerminalCopyLastCommandOutput
+        | KeybindingAction::TerminalToggleCopyMode
+        | KeybindingAction::TerminalQuickSelect
+        | KeybindingAction::TerminalToggleSessionLog
+        | KeybindingAction::TerminalToggleBroadcast
+        | KeybindingAction::TerminalZoomIn
+        | KeybindingAction::TerminalZoomOut
+        | KeybindingAction::TerminalZoomReset
+        | KeybindingAction::TerminalFocusPaneUp
+        | KeybindingAction::TerminalFocusPaneDown
+        | KeybindingAction::TerminalFocusPaneLeft
+        | KeybindingAction::TerminalFocusPaneRight
+        | KeybindingAction::TerminalTogglePaneZoom
+        | KeybindingAction::TerminalResizePaneUp
+        | KeybindingAction::TerminalResizePaneDown
+        | KeybindingAction::TerminalResizePaneLeft
+        | KeybindingAction::TerminalResizePaneRight => ("终端", "Terminal"),
         KeybindingAction::ToolAgentLauncher
         | KeybindingAction::ToolSystem
         | KeybindingAction::ToolSftp
         | KeybindingAction::ToolPorts
         | KeybindingAction::ToolSnippets
-        | KeybindingAction::ToolLogs => ("工具", "Tools"),
+        | KeybindingAction::ToolLogs
+        | KeybindingAction::ToolTmux
+        | KeybindingAction::ToolContainers => ("工具", "Tools"),
         KeybindingAction::WorkspaceQuickOpen
         | KeybindingAction::WorkspaceCommandPalette
         | KeybindingAction::TerminalPreviousTab
-        | KeybindingAction::TerminalNextTab => ("工作区", "Workspace"),
+        | KeybindingAction::TerminalNextTab
+        | KeybindingAction::TerminalSelectTab1
+        | KeybindingAction::TerminalSelectTab2
+        | KeybindingAction::TerminalSelectTab3
+        | KeybindingAction::TerminalSelectTab4
+        | KeybindingAction::TerminalSelectTab5
+        | KeybindingAction::TerminalSelectTab6
+        | KeybindingAction::TerminalSelectTab7
+        | KeybindingAction::TerminalSelectTab8
+        | KeybindingAction::TerminalSelectTab9 => ("工作区", "Workspace"),
     };
     text(zh, en)
 }

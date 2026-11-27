@@ -1477,6 +1477,7 @@ fn commands_unit_gates_snippet_content_entry() {
 }
 
 /// 在真实工作区画布分发键盘事件，验证按下、长按、松开都遵守同一会话的粘贴归属。
+/// 多行粘贴默认进入确认弹框；每次取消后恢复原焦点，再检查下一种独立手势。
 ///
 /// @author kongweiguang
 #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -1484,7 +1485,7 @@ fn commands_unit_gates_snippet_content_entry() {
 fn standard_paste_gestures_dispatch_once_to_the_focused_terminal(app: &mut TestAppContext) {
     use std::{cell::RefCell, rc::Rc};
 
-    use gpui_kit::{ClipboardItem, KeyDownEvent, KeyUpEvent, Keystroke};
+    use gpui_kit::{ClipboardItem, KeyDownEvent, KeyUpEvent, Keystroke, component::WindowExt as _};
     use kerminal_terminal::{
         TerminalEngine, TerminalLimits,
         input::{KeyPhase, TerminalInputEvent, TerminalKey},
@@ -1593,6 +1594,20 @@ fn standard_paste_gestures_dispatch_once_to_the_focused_terminal(app: &mut TestA
             )],
             "{gesture}"
         );
+        visual.update(|window, app| {
+            assert!(window.has_active_dialog(app), "{gesture} 应打开多行粘贴确认");
+        });
+        visual.simulate_event(KeyDownEvent {
+            keystroke: Keystroke::parse("escape").expect("Escape 是有效按键"),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        visual.update(|window, app| {
+            assert!(!window.has_active_dialog(app), "Escape 应立即关闭确认");
+            let focused = root.read(app).pane_input_handlers.get(&session)
+                .is_some_and(|registration| registration.entity.read(app).focus_handle().is_focused(window));
+            assert!(focused, "取消后应恢复原终端焦点");
+        });
     };
     assert_paste_gesture("shift-insert", "insert");
     #[cfg(target_os = "windows")]

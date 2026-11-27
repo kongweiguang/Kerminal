@@ -53,6 +53,43 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{AppError, AppResult};
 
+/// 已确认的串口显示和线路状态；未知线路保留 None，不能推断设备物理状态。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SerialDebugSnapshot {
+    pub display: kerminal_domain::sessions::SerialDisplayOptions,
+    pub dtr: Option<bool>,
+    pub rts: Option<bool>,
+}
+
+/// 一个具体串口 transport 的调试能力；句柄失效后所有写操作必须拒绝。
+#[async_trait]
+pub trait SerialDebugControl: Send + Sync {
+    /// 返回设备 actor 最近确认的状态，不用配置草稿伪造线路回执。
+    fn snapshot(&self) -> AppResult<SerialDebugSnapshot>;
+    /// 显示选项更新作用于同一设备实例，而不是同名串口的后继连接。
+    fn update_display(
+        &self,
+        options: kerminal_domain::sessions::SerialDisplayOptions,
+    ) -> AppResult<()>;
+    /// 等待实际写入回执，避免把入队当成设备已接收。
+    async fn send_hex(&self, text: &str) -> AppResult<usize>;
+    /// 返回已确认线路状态，部分失败由实现保留真实结果。
+    async fn set_line_control(
+        &self,
+        control: kerminal_domain::sessions::SerialLineControl,
+    ) -> AppResult<SerialDebugSnapshot>;
+}
+
+/// 从 session ID 和应用会话代次取得唯一 transport 句柄；不能按设备名猜测目标。
+pub trait SerialDebugRegistry: Send + Sync {
+    /// 关闭或重连后旧代次必须返回 None，已取出的旧句柄也必须拒绝新写入。
+    fn for_session(
+        &self,
+        session_id: &SessionId,
+        session_generation: u64,
+    ) -> Option<Arc<dyn SerialDebugControl>>;
+}
+
 /// 默认 session 关闭预算；桌面批量关闭应据此只生成一个共享绝对 deadline。
 ///
 /// @author kongweiguang

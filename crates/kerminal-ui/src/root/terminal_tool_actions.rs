@@ -45,7 +45,13 @@ pub(super) fn handle_terminal_tools_event_from(
         TerminalToolsEvent::BroadcastStop => stop_broadcast(root, source, cx),
         TerminalToolsEvent::BroadcastCancel => cancel_broadcast_draft(root, source, cx),
         TerminalToolsEvent::LogStart { session_id } => {
-            run_log_action(root, source, session_id.clone(), LogAction::Start(SessionLogFormat::PlainText), cx);
+            run_log_action(
+                root,
+                source,
+                session_id.clone(),
+                LogAction::Start(SessionLogFormat::PlainText),
+                cx,
+            );
         }
         TerminalToolsEvent::LogStop { session_id } => {
             run_log_action(root, source, session_id.clone(), LogAction::Stop, cx);
@@ -439,7 +445,7 @@ struct LogActionResult {
     error: Option<String>,
 }
 
-/// 为工具栏和快捷键串行执行日志用例；失败后回读状态以闭合不确定结果，录制格式及首帧尺寸由调用者和当前会话明确提供。
+/// 为工具栏和快捷键串行执行日志用例；变更前核对原会话代次，失败后回读状态以闭合不确定结果。
 ///
 /// @author kongweiguang
 pub(super) fn run_log_action(
@@ -521,11 +527,24 @@ pub(super) fn run_log_action(
     let sessions = root.services.sessions.clone();
     let executor = root.services.executor.clone();
     let request_session_id = session_id.clone();
+    let expected_binding = root.terminal_view_bindings.get(&session_id).cloned();
+    let callback_binding = expected_binding.clone();
 
     let callback_request = request.clone();
     let task = cx.spawn(async move |this, cx| {
         let result = executor
             .run(move |cancellation| async move {
+                if matches!(action, LogAction::Start(_) | LogAction::Stop)
+                    && let Some(binding) = expected_binding.as_ref()
+                {
+                    let context = sessions.terminal_command_context(request_session_id.clone()).await?;
+                    if context.session_id != binding.session_id
+                        || context.owner != binding.owner
+                        || context.session_generation != binding.session_generation
+                    {
+                        return Err(AppError::conflict("终端已重连，请重新执行录制操作"));
+                    }
+                }
                 let operation_result = match action {
                     LogAction::Start(format) => {
                         let session =
@@ -581,7 +600,9 @@ pub(super) fn run_log_action(
                 return;
             }
             root.terminal_tools_runtime.finish(&callback_request);
-            if !owner_is_current(root, &callback_request.owner, cx) {
+            if !owner_is_current(root, &callback_request.owner, cx)
+                || callback_binding.as_ref().is_some_and(|binding| root.terminal_view_bindings.get(&session_id) != Some(binding))
+            {
                 return;
             }
             tools.update(cx, |tools, cx| match result {

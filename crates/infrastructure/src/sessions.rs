@@ -1095,6 +1095,9 @@ impl SessionManager {
                 .cleanup_unpublished_session(session, error, Some(reservation))
                 .await);
         }
+        // 只有 session 已正式发布才登记对应的 transport；失败路径仍由原控制句柄回收。
+        let shell_generation = session.shell_integration.lock().await.session_generation;
+        transport.control.bind_session(&session_id, shell_generation);
         drop(_publication);
         Ok(session.state.lock().await.info.clone())
     }
@@ -2423,6 +2426,8 @@ impl SessionManager {
                 return Err(cleanup);
             }
             state.info.exit_status = None;
+            let shell_generation = session.shell_integration.lock().await.session_generation;
+            new_control.bind_session(&session_id, shell_generation);
             session.changes.send_replace(SessionChange {
                 revision: state.engine.revision(),
                 kind: SessionChangeKind::Lifecycle,

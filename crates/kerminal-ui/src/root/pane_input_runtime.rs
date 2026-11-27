@@ -220,15 +220,26 @@ impl RootView {
             self.resume_bound_workspace_snapshot(&binding, cx);
             return;
         }
+        let keyword_state = self.take_keyword_state_for_binding(&binding);
         self.invalidate_pane_input_handler(&binding.session_id, cx);
+        self.restore_keyword_state(binding.session_id.clone(), keyword_state);
         self.terminal_view_bindings
             .insert(binding.session_id.clone(), binding.clone());
         let input = cx.new(|input_cx| {
             PaneTerminalInputHandler::new(binding.clone(), input_cx.focus_handle())
         });
-        let subscription = cx.subscribe(
+        let subscription = cx.subscribe_in(
             &input,
-            |root, _input, event: &PaneTerminalInputEvent, cx| {
+            window,
+            |root, input, event: &PaneTerminalInputEvent, window, cx| {
+                if root.quick_select_blocks_input(&event.binding)
+                    || root.keyboard_copy_blocks_input(&event.binding)
+                {
+                    return;
+                }
+                if super::paste_confirm::intercept(root, input, event, window, cx) {
+                    return;
+                }
                 root.handle_pane_input_event(event, cx);
             },
         );
@@ -246,7 +257,10 @@ impl RootView {
                 }
             },
         );
-        let focus_out_subscription = cx.on_blur(&focus_handle, window, |root, window, cx| {
+        let blur_session = binding.session_id.clone();
+        let focus_out_subscription = cx.on_blur(&focus_handle, window, move |root, window, cx| {
+            root.cancel_quick_select_for_session(&blur_session, cx);
+            root.cancel_keyboard_copy_for_session(&blur_session, cx);
             root.cancel_unfocused_pane_compositions(window, cx);
             cx.notify();
         });
@@ -277,6 +291,14 @@ impl RootView {
         self.refresh_commands_session(cx);
         self.restore_pending_pane_focus(&binding, cx);
         self.resume_bound_workspace_snapshot(&binding, cx);
+        if let SessionOwner::Ui { tab_id, pane_id } = &binding.owner {
+            self.request_keyword_trigger_snapshot(
+                tab_id.clone(),
+                pane_id.clone(),
+                binding.session_id.clone(),
+                cx,
+            );
+        }
         cx.notify();
     }
 
@@ -535,7 +557,7 @@ impl RootView {
     }
 
     /// 关闭/换代时先失效 handler 与缓存，再同步清理命令面板 binding，避免旧代次继续执行。
-    /// 尺寸失败只抑制当前绑定的自动重绘重试，不能泄漏到重连后的新输入归属；搜索计时器随同失效。
+    /// 尺寸失败、响铃和本地键盘模式只属于当前代次，换代时一并清理；搜索计时器随同失效。
     ///
     /// @author kongweiguang
     pub(super) fn invalidate_pane_input_handler(
@@ -543,11 +565,17 @@ impl RootView {
         session_id: &SessionId,
         cx: &mut Context<Self>,
     ) {
+        self.cancel_quick_select_for_session(session_id, cx);
+        self.cancel_keyboard_copy_for_session(session_id, cx);
+        self.invalidate_serial_toolbar(session_id);
+        self.invalidate_keyword_triggers(session_id);
+        self.invalidate_ssh_drop(session_id);
         self.cancel_terminal_drag_for_session(session_id, cx);
         self.suspend_terminal_search(session_id, cx);
         self.terminal_tools_runtime.cancel_session(session_id);
         self.session_commands.cancel_pending(session_id);
         self.terminal_view_bindings.remove(session_id);
+        self.visual_bells.remove(session_id);
         self.failed_session_resizes.remove(session_id);
         self.pane_input_binding_requests.remove(session_id);
         self.pane_input_binding_failures.remove(session_id);
@@ -837,7 +865,11 @@ impl RootView {
     /// 隔离诊断仅公开固定阶段和拒绝码；准入记录必须位于去重之后，不能把随后丢弃的提交记成已接受。
     ///
     /// @author kongweiguang
-    fn handle_pane_input_event(&mut self, event: &PaneTerminalInputEvent, cx: &mut Context<Self>) {
+    pub(super) fn handle_pane_input_event(
+        &mut self,
+        event: &PaneTerminalInputEvent,
+        cx: &mut Context<Self>,
+    ) {
         let text_probe = if pane_input::ime_diagnostics_enabled() {
             match &event.event {
                 TerminalInputEvent::Text(text) => Some((
