@@ -5,9 +5,10 @@
 use gpui_kit::{KeyDownEvent, Keystroke};
 use kerminal_terminal::copy_mode::CopyModeKey;
 
-use super::{copy_key, copy_witness_expired};
+use super::{KeyboardCopyMode, copy_key, copy_witness_expired};
 use crate::root::{copy_test_frames::frame, terminal_viewport::copy_frame_matches};
-use kerminal_domain::identity::SessionId;
+use kerminal_application::sessions::UiSessionBinding;
+use kerminal_domain::{identity::SessionId, sessions::SessionOwner};
 use kerminal_terminal::{
     copy_mode::{CopyModeAction, CopyModeExitReason, CopyModeState},
     snapshot::{
@@ -97,4 +98,49 @@ fn copy_mode_resolves_control_and_shift_independently() {
         prefer_character_input: false,
     };
     assert_eq!(copy_key(&escape), Some(CopyModeKey::Escape));
+}
+
+/// 用真实按键切换选区来核对角标，重连后的同名会话也必须看不到旧标签。
+///
+/// @author kongweiguang
+#[test]
+fn overlay_label_follows_selection_only_for_its_binding() {
+    let binding = UiSessionBinding {
+        session_id: SessionId::new(),
+        owner: SessionOwner::Mcp,
+        session_generation: 1,
+    };
+    let frame = kerminal_terminal::TerminalEngine::new(
+        binding.session_id.clone(),
+        Default::default(),
+        Default::default(),
+    )
+    .expect("测试终端")
+    .render_snapshot(Default::default());
+    let mut mode = KeyboardCopyMode {
+        binding: binding.clone(),
+        state: CopyModeState::new(&frame),
+        pending_offset: None,
+    };
+    assert_eq!(
+        mode.overlay_label(&binding),
+        Some(crate::locale::text("复制", "COPY"))
+    );
+    for (key, zh, en) in [
+        (CopyModeKey::Character('v'), "字符选区", "CHAR"),
+        (CopyModeKey::Character('V'), "行选区", "LINE"),
+        (CopyModeKey::Control('v'), "块选区", "BLOCK"),
+        (CopyModeKey::Control('v'), "复制", "COPY"),
+    ] {
+        mode.state.handle_key(key, &frame);
+        assert_eq!(
+            mode.overlay_label(&binding),
+            Some(crate::locale::text(zh, en))
+        );
+    }
+    let reconnected = UiSessionBinding {
+        session_generation: 2,
+        ..binding
+    };
+    assert_eq!(mode.overlay_label(&reconnected), None);
 }

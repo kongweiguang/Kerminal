@@ -13,6 +13,7 @@ use kerminal_domain::identity::SessionId;
 
 use super::RootView;
 use crate::features::serial_toolbar::{SerialDebugToolbar, SerialToolbarEvent};
+use crate::theme::ThemeTokens;
 
 /// 控件和异步工作始终属于同一个设备实例；关闭或重连时整条记录随 binding 失效。
 pub(super) struct BoundSerialToolbar {
@@ -146,11 +147,18 @@ impl RootView {
                     root.refresh_transient_terminal(cx);
                 }
             }));
+        let theme = ThemeTokens::current(window, cx);
         Some(
             div()
                 .w_full()
                 .flex()
                 .flex_col()
+                .px_2()
+                .py_1()
+                .gap_1()
+                .bg(theme.panel)
+                .border_b_1()
+                .border_color(theme.border)
                 .child(div().flex().justify_end().child(toggle))
                 .when(visible, |row| row.child(toolbar))
                 .into_any_element(),

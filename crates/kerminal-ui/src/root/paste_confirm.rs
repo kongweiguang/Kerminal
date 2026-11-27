@@ -7,7 +7,7 @@ use std::rc::Rc;
 use gpui_kit::{
     App, Context, Entity, EntityId, ParentElement as _, Styled as _, Window,
     component::{
-        WindowExt as _,
+        ActiveTheme as _, WindowExt as _,
         button::{Button, ButtonVariants as _},
     },
     div,
@@ -19,6 +19,7 @@ use super::{
     RootView,
     pane_input::{PaneTerminalInputEvent, PaneTerminalInputHandler},
 };
+use crate::theme::ThemeTokens;
 
 const PREVIEW_LINES: usize = 4;
 const PREVIEW_LINE_CHARS: usize = 120;
@@ -74,7 +75,8 @@ pub(super) fn intercept(
         pending_broadcast_generation: root.pending_broadcast_generation,
     });
     let root = cx.entity().downgrade();
-    window.open_dialog(cx, move |dialog, _, _| {
+    window.open_dialog(cx, move |dialog, window, cx| {
+        let theme = ThemeTokens::current(window, cx);
         let merge_root = root.clone();
         let confirm_root = root.clone();
         let enter_root = root.clone();
@@ -97,8 +99,16 @@ pub(super) fn intercept(
                 div()
                     .flex()
                     .flex_col()
-                    .text_sm()
+                    .w_full()
                     .min_w_0()
+                    .p_2()
+                    .rounded(theme.radius)
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.materials.panel)
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .text_xs()
+                    .text_color(theme.foreground)
                     .children(preview.split('\n').map(|line| {
                         div()
                             .overflow_hidden()

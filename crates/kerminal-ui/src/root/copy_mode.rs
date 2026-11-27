@@ -2,11 +2,16 @@
 //!
 //! @author kongweiguang
 
-use gpui_kit::{ClipboardItem, Context, KeyDownEvent};
+use gpui_kit::{
+    AnyElement, ClipboardItem, Context, IntoElement as _, KeyDownEvent, ParentElement as _,
+    SharedString, Styled as _, Window, div,
+};
 use kerminal_application::sessions::UiSessionBinding;
 use kerminal_domain::{identity::SessionId, sessions::SessionOwner};
 use kerminal_terminal::{
-    copy_mode::{CopyModeAction, CopyModeExitReason, CopyModeKey, CopyModeState},
+    copy_mode::{
+        CopyModeAction, CopyModeExitReason, CopyModeKey, CopyModeSelectionMode, CopyModeState,
+    },
     snapshot::{RenderSnapshot, TerminalPoint, TerminalSelection},
 };
 
@@ -17,6 +22,7 @@ use super::{
     },
     terminal_viewport::{copy_frame_matches, verify_live_copy_frame},
 };
+use crate::theme::ThemeTokens;
 
 /// 等待滚动回执时禁止继续推进词运动，直到同一 binding 的新视口被接受。
 pub(super) struct KeyboardCopyMode {
@@ -25,7 +31,64 @@ pub(super) struct KeyboardCopyMode {
     pending_offset: Option<usize>,
 }
 
+impl KeyboardCopyMode {
+    /// 角标从原绑定的选区状态直接取文案，分屏或重连后沿用的会话名不足以识别目标。
+    ///
+    /// @author kongweiguang
+    fn overlay_label(&self, binding: &UiSessionBinding) -> Option<SharedString> {
+        if &self.binding != binding {
+            return None;
+        }
+        Some(match self.state.selection_mode() {
+            CopyModeSelectionMode::None => crate::locale::text("复制", "COPY"),
+            CopyModeSelectionMode::Character => crate::locale::text("字符选区", "CHAR"),
+            CopyModeSelectionMode::Line => crate::locale::text("行选区", "LINE"),
+            CopyModeSelectionMode::Block => crate::locale::text("块选区", "BLOCK"),
+        })
+    }
+}
+
 impl RootView {
+    /// 只在原画布右上角绘制只读提示，保留终端网格尺寸和复制模式的键盘焦点。
+    ///
+    /// @author kongweiguang
+    pub(super) fn render_keyboard_copy_overlay(
+        &self,
+        binding: &UiSessionBinding,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let label = self.copy_mode.as_ref()?.overlay_label(binding)?;
+        let theme = ThemeTokens::current(window, cx);
+        Some(
+            div()
+                .absolute()
+                .top(theme.metrics.gap)
+                .right(theme.metrics.gap)
+                .max_w_full()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .py_1()
+                .rounded_full()
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.floating_surface)
+                .whitespace_nowrap()
+                .text_size(theme.text_xs)
+                .child(div().flex_shrink_0().text_color(theme.accent).child(label))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(theme.muted)
+                        .child("hjkl · v/V/Ctrl+V · y · Esc"),
+                )
+                .into_any_element(),
+        )
+    }
+
     /// 进入或退出当前 pane 的复制状态；重连和换焦点不能复用旧网格坐标。
     ///
     /// @author kongweiguang

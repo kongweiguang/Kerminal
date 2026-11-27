@@ -5,6 +5,7 @@
 use gpui_kit::{
     AppContext as _, ClickEvent, Context, Entity, EventEmitter, IntoElement, Render, Subscription,
     Window,
+    base::TestSupportExt as _,
     component::{
         Disableable, Selectable as _,
         button::Button,
@@ -212,6 +213,7 @@ impl Render for SerialDebugToolbar {
             .child(
                 div()
                     .id("serial-hex-input-group")
+                    .flex_shrink_0()
                     .role(gpui_kit::Role::Group)
                     .aria_label(crate::locale::text("十六进制发送内容", "Hex data to send"))
                     .child(
@@ -233,17 +235,6 @@ impl Render for SerialDebugToolbar {
                     .label(crate::locale::text("发送", "Send"))
                     .disabled(disabled)
                     .on_click(cx.listener(|toolbar, _: &ClickEvent, _, cx| toolbar.send_hex(cx))),
-            )
-            .child(
-                div()
-                    .w(rems(8.))
-                    .text_size(theme.text_xs)
-                    .text_color(theme.error)
-                    .child(if self.hex_error {
-                        crate::locale::text("Hex 格式无效", "Invalid hex")
-                    } else {
-                        "".into()
-                    }),
             )
             .child(
                 Button::new("serial-line-ending")
@@ -300,6 +291,19 @@ impl Render for SerialDebugToolbar {
                             }))
                     }),
             )
+            .when(self.hex_error, |row| {
+                row.child(
+                    div()
+                        .id("serial-hex-error")
+                        .role(gpui_kit::Role::Status)
+                        .test_support()
+                        .flex_shrink_0()
+                        .whitespace_nowrap()
+                        .text_size(theme.text_xs)
+                        .text_color(theme.error)
+                        .child(crate::locale::text("Hex 格式无效", "Invalid hex")),
+                )
+            })
     }
 }
 

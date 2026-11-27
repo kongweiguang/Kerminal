@@ -7,7 +7,10 @@ use std::{collections::HashSet, sync::Arc};
 use gpui_kit::{
     AnyElement, Context, Entity, ExternalPaths, IntoElement as _, KeyDownEvent, ParentElement as _,
     Styled as _, Window,
-    component::{Disableable as _, WindowExt as _, button::Button},
+    component::{
+        Disableable as _, IconName, WindowExt as _,
+        button::{Button, ButtonVariants as _},
+    },
     div,
     prelude::*,
     px,
@@ -224,6 +227,7 @@ impl RootView {
             self.services.files.is_some() && self.services.transfers.is_some(),
         ) == SshDropChoice::Upload;
         let theme = ThemeTokens::current(window, cx);
+        let cancel = crate::locale::text("取消", "Cancel");
         let overlay = div()
             .id("ssh-file-drop-actions")
             .absolute()
@@ -248,6 +252,7 @@ impl RootView {
             .child(
                 div()
                     .flex()
+                    .items_center()
                     .gap_2()
                     .child(
                         Button::new("ssh-drop-insert")
@@ -269,6 +274,19 @@ impl RootView {
                             ))
                             .on_click(cx.listener(|root, _, window, cx| {
                                 root.finish_ssh_drop(true, window, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("ssh-drop-cancel")
+                            .compact()
+                            .ghost()
+                            .icon(IconName::Close)
+                            .w(px(22.))
+                            .h(px(22.))
+                            .accessibility_label(cancel.clone())
+                            .tooltip(cancel)
+                            .on_click(cx.listener(|root, _, window, cx| {
+                                root.cancel_ssh_drop(window, cx);
                             })),
                     ),
             )

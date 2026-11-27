@@ -2777,6 +2777,11 @@ impl RootView {
             ));
         }
         if let Some(binding) = active_binding.as_ref()
+            && let Some(overlay) = self.render_keyboard_copy_overlay(binding, window, cx)
+        {
+            canvas_region = canvas_region.child(overlay);
+        }
+        if let Some(binding) = active_binding.as_ref()
             && let Some(overlay) = self.render_zmodem_overlay(binding, window, cx)
         {
             canvas_region = canvas_region.child(overlay);

@@ -2,7 +2,9 @@
 //!
 //! @author kongweiguang
 
-use super::{line_control_request, line_ending_label, valid_hex_payload};
+use super::{SerialDebugToolbar, line_control_request, line_ending_label, valid_hex_payload};
+use crate::theme::ThemeTokens;
+use gpui_kit::{TestAppContext, Window, base::test_support::find};
 use kerminal_domain::sessions::{SerialLineControl, SerialLineEnding};
 
 /// 合法格式与后端解析器保持一致，错误半字节和非 ASCII 不得触发发送。
@@ -58,6 +60,56 @@ fn line_control_handles_unknown_state_and_only_changes_the_selected_line() {
             rts: Some(false)
         }
     );
+}
+
+/// 对照实际按钮边界，校验失败只在 RTS 后出现，发送与行尾之间始终只留一个组内间距。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn hex_error_uses_only_trailing_space(app: &mut TestAppContext) {
+    app.update(crate::init);
+    let (toolbar, visual) = app.add_window_view(SerialDebugToolbar::new);
+    toolbar.update(visual, |toolbar, cx| {
+        toolbar.set_snapshot(Default::default(), None, None, false, cx);
+    });
+    let controls = |window: &Window| {
+        [
+            "serial-send-hex",
+            "serial-line-ending",
+            "serial-dtr",
+            "serial-rts",
+        ]
+        .map(|id| find(window, &[], &id.into()).expect(id).bounds())
+    };
+    let error_id = "serial-hex-error".into();
+    let before = visual.update(|window, app| {
+        window.draw(app).clear(app);
+        assert!(find(window, &[], &error_id).is_none());
+        let bounds = controls(window);
+        let gap = ThemeTokens::current(window, app).metrics.gap;
+        assert_eq!(bounds[1].left() - bounds[0].right(), gap);
+        bounds
+    });
+    visual.simulate_click(before[0].center(), Default::default());
+    visual.update(|window, app| {
+        window.draw(app).clear(app);
+        assert_eq!(controls(window), before);
+        let error = find(window, &[], &error_id).expect("Hex 错误提示");
+        assert!(error.bounds().left() >= before[3].right());
+        toolbar
+            .read(app)
+            .hex_input
+            .clone()
+            .update(app, |input, cx| {
+                input.replace_all("00 FF", window, cx);
+            });
+    });
+    visual.run_until_parked();
+    visual.update(|window, app| {
+        window.draw(app).clear(app);
+        assert!(find(window, &[], &error_id).is_none());
+        assert_eq!(controls(window), before);
+    });
 }
 
 mod events {
