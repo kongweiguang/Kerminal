@@ -29,7 +29,7 @@ fn select_on_change_ignores_synchronization_and_dispatches_confirmed_value(
         generation: 1,
     };
     let view = Arc::new(kerminal_plugin_protocol::native::parse_native_view(
-        br#"{"schema":1,"data":{"address":"a","options":[{"label":"A","value":"a"},{"label":"B","value":"b"}]},"root":{"type":"input","bind":"address","x-kerminal-select-options":"$options","x-kerminal-on-change":"changed"}}"#,
+        br#"{"schema":1,"data":{"address":"a","options":[{"label":"A","value":"a"},{"label":"B","value":"b"}]},"root":{"type":"input","bind":"address","select_options":"$options","on_change":"changed"}}"#,
     ).unwrap());
     let backend = Arc::new(PendingOpenRuntime::default());
     let config = super::NativeRendererConfig {
@@ -100,7 +100,7 @@ fn inline_action_error_must_match_current_business_reply() {
     let root = serde_json::from_value(json!({
         "type": "scroll",
         "child": { "type": "text", "text": "$feedback.error" },
-        "x-kerminal-action-error": "$feedback.error"
+        "action_error": "$feedback.error"
     }))
     .expect("valid scroll");
     let path = inline_action_error_path(&root).expect("explicit error binding");
@@ -550,9 +550,10 @@ fn reopen_failure_is_scoped_to_the_instance_and_preserves_drafts(
     });
 }
 
-/// 两个真实原生实体的 textarea 草稿跨重新挂载恢复；插件的 opaque 状态不因宿主输入而改变。
+/// 移除版本零信封后，状态快照直接透传插件 opaque 状态；`dirty` 草稿在远端补丁期间仍受保护，秘密输入不落入快照。
+/// @author kongweiguang
 #[gpui_kit::test]
-fn native_content_restart_restores_two_drafts_without_saving_plugin_action(
+fn native_content_preserves_opaque_state_secret_isolation_and_dirty_drafts(
     app: &mut gpui_kit::TestAppContext,
 ) {
     use kerminal_application::{
@@ -615,7 +616,7 @@ fn native_content_restart_restores_two_drafts_without_saving_plugin_action(
             .enumerate()
             .map(|(index, entity)| {
                 entity.update(cx, |renderer, cx| {
-                    renderer.edit_field("text", json!(format!("RESTART_DRAFT_{index}")), cx);
+                    renderer.edit_field("text", json!(format!("LOCAL_DRAFT_{index}")), cx);
                     renderer.edit_field("count", json!(7), cx);
                     renderer
                         .field_errors
@@ -628,12 +629,17 @@ fn native_content_restart_restores_two_drafts_without_saving_plugin_action(
                         panic!("secret input missing");
                     }
                     let snapshot = renderer.content_saved_state().unwrap().unwrap();
-                    assert_eq!(snapshot.state["plugin_state"]["state"], plugin_state.state);
-                    assert_eq!(
-                        snapshot.state["drafts"],
-                        json!([{"path":"text","value":format!("RESTART_DRAFT_{index}")} ])
-                    );
+                    assert_eq!(snapshot, plugin_state);
+                    assert_ne!(snapshot.state_version, 0);
                     assert!(!snapshot.state.to_string().contains("NEVER_PERSIST_SECRET"));
+                    assert!(
+                        !renderer
+                            .projection
+                            .state()
+                            .data()
+                            .to_string()
+                            .contains("NEVER_PERSIST_SECRET")
+                    );
                     renderer.cancellation.cancel();
                     snapshot
                 })
@@ -651,19 +657,24 @@ fn native_content_restart_restores_two_drafts_without_saving_plugin_action(
             restored.update(cx, |renderer, cx| {
                 assert_eq!(renderer.saved_state.as_ref(), Some(&plugin_state));
                 let path = super::super::state::BindingPath::parse("text").unwrap();
-                renderer
-                    .projection
-                    .state_mut()
-                    .replace_remote(json!({"text":"REMOTE_UPDATE","count":0}))
-                    .unwrap();
+                let draft = format!("LOCAL_DRAFT_{index}");
+                renderer.edit_field("text", json!(draft), cx);
                 renderer.sync_controls(window, cx);
+                renderer.process_generation = Some(1);
+                renderer.status = super::OpenStatus::Ready;
+                renderer.event(
+                    super::RuntimeEvent::ViewUpdate {
+                        identity: renderer.identity.clone(),
+                        process_generation: 1,
+                        patch: json!({"text":"REMOTE_UPDATE","count":0}),
+                    },
+                    window,
+                    cx,
+                );
                 assert!(renderer.projection.state().is_dirty(&path));
                 assert!(renderer.projection.state().has_new_value(&path));
                 if let super::FieldControl::Textarea { state, .. } = &renderer.fields["root.0"] {
-                    assert_eq!(
-                        state.read(cx).value().as_ref(),
-                        format!("RESTART_DRAFT_{index}")
-                    );
+                    assert_eq!(state.read(cx).value().as_ref(), draft);
                 } else {
                     panic!("textarea missing");
                 }
@@ -699,7 +710,7 @@ fn runtime_select_tracks_patched_options_and_commits_confirmed_value(
     };
     let view = Arc::new(
         kerminal_plugin_protocol::native::parse_native_view(
-            br#"{"schema":1,"data":{"address":"192.168.1.10","address_options":[{"label":"Ethernet","value":"192.168.1.10"},{"label":"Wi-Fi","value":"10.0.0.2"}]},"root":{"type":"input","bind":"address","label":"Listen address","placeholder":"Select an address","x-kerminal-select-options":"$address_options"}}"#,
+            br#"{"schema":1,"data":{"address":"192.168.1.10","address_options":[{"label":"Ethernet","value":"192.168.1.10"},{"label":"Wi-Fi","value":"10.0.0.2"}]},"root":{"type":"input","bind":"address","label":"Listen address","placeholder":"Select an address","select_options":"$address_options"}}"#,
         )
         .unwrap(),
     );
@@ -1284,6 +1295,169 @@ fn qrcode_and_directory_path_render_through_real_renderer(app: &mut gpui_kit::Te
             {"type":"path","bind":"share.dir","label":"共享目录","mode":"directory"},
             {"type":"qrcode","matrix":"$qr","label":"扫码打开"}
         ]}
+    });
+    let view = Arc::new(
+        kerminal_plugin_protocol::native::parse_native_view(
+            &serde_json::to_vec(&view_json).unwrap(),
+        )
+        .unwrap(),
+    );
+    let config = super::NativeRendererConfig {
+        prepared,
+        view,
+        identity,
+        scope: serde_json::json!({}),
+        saved_state: None,
+        initial_data: None,
+        runtime: Arc::new(PendingOpenRuntime::default()),
+        executor,
+        locale: "en".into(),
+        content_identity: None,
+        embedded_form: None,
+    };
+    app.update(crate::init);
+    let slot = Rc::new(RefCell::new(None));
+    let mounted = slot.clone();
+    let (_, visual) = app.add_window_view(move |window, cx| {
+        let renderer = super::NativeRenderer::mount(config, window, cx).unwrap();
+        *mounted.borrow_mut() = Some(renderer.clone());
+        gpui_kit::base::Root::new(renderer, window, cx)
+    });
+    let renderer = slot.borrow_mut().take().expect("renderer mounted");
+    visual.run_until_parked();
+    visual.update(|_, cx| {
+        assert!(renderer.read(cx).error.is_none());
+        renderer.update(cx, |renderer, _| renderer.cancellation.cancel());
+    });
+}
+
+/// 外部内容工厂只接受清单声明的 `state_version`，不再允许版本零宿主恢复信封。
+/// @author kongweiguang
+#[test]
+fn external_content_factory_rejects_state_version_zero_and_mismatched_versions() {
+    use super::super::factories::{ExternalContentFactory, ExternalViewServices};
+    use crate::plugins::content::ContentFactory;
+    use kerminal_application::{ApplicationTaskExecutor, plugin_ports::PreparedPlugin};
+    use kerminal_domain::plugins::{PluginId, PluginVersion};
+    use kerminal_plugin_protocol::{ManifestPolicy, ValidatedPackage, parse_manifest};
+    use std::{path::PathBuf, sync::Arc};
+
+    let runtime_guard = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let manifest_json = serde_json::json!({
+        "schema":1, "id":"acme.notes", "name":{"en":"Notes"},
+        "description":{"en":"Notes"}, "version":"1.0.0", "api":"^1.0",
+        "publisher":"acme", "runtime":{"kind":"none"},
+        "views":{"main":{"kind":"native","file":"views/main.json"}},
+        "contributes":{"tabs":[{"id":"editor","title":"Editor","view":"main","state_version":2}]}
+    });
+    let manifest = parse_manifest(
+        &serde_json::to_vec(&manifest_json).unwrap(),
+        ManifestPolicy::ThirdParty,
+    )
+    .unwrap();
+    let contribution = manifest.contributes.tabs[0].clone();
+    let prepared = Arc::new(PreparedPlugin {
+        id: PluginId::parse("acme.notes").unwrap(),
+        version: PluginVersion::parse("1.0.0").unwrap(),
+        directory: PathBuf::from("fixture"),
+        package: Arc::new(ValidatedPackage {
+            manifest,
+            files: BTreeMap::new(),
+            views: BTreeMap::new(),
+            configuration_schemas: BTreeMap::new(),
+        }),
+        native_views: BTreeMap::from([(
+            "main".to_owned(),
+            Arc::new(serde_json::json!({"schema":1,"root":{"type":"text","text":"Hello"}})),
+        )]),
+        localizations: BTreeMap::new(),
+        resources: BTreeMap::new(),
+    });
+    let services = ExternalViewServices::new(
+        Arc::new(PendingOpenRuntime::default()),
+        ApplicationTaskExecutor::new(runtime_guard.handle().clone()),
+        "en",
+    );
+    let factory = ExternalContentFactory::new(prepared, contribution, services).unwrap();
+    assert!(factory.supports_state_version(2));
+    assert!(!factory.supports_state_version(0));
+    assert!(!factory.supports_state_version(1));
+    assert!(!factory.supports_state_version(3));
+}
+
+/// `KeyValue` 节点与全部类型化外观字段能通过真实渲染实体正常挂载与绘制。
+/// @author kongweiguang
+#[gpui_kit::test]
+fn keyvalue_and_typed_appearance_nodes_render_through_real_renderer(
+    app: &mut gpui_kit::TestAppContext,
+) {
+    use kerminal_application::{ApplicationTaskExecutor, plugin_ports::PluginViewIdentity};
+    use std::{cell::RefCell, rc::Rc, sync::Arc};
+
+    let runtime_guard = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let executor = ApplicationTaskExecutor::new(runtime_guard.handle().clone());
+    let prepared = pending_open_plugin();
+    let identity = PluginViewIdentity {
+        plugin: prepared.id.clone(),
+        view: "main".into(),
+        instance: "instance-keyvalue".into(),
+        generation: 1,
+    };
+    let view_json = serde_json::json!({
+        "schema": 1,
+        "data": {
+            "endpoint": "127.0.0.1:8080",
+            "selected": "eth0",
+            "copied": "",
+            "feedback": {"error": ""},
+            "rows": [
+                {"id": "eth0", "title": "192.168.1.10", "group": "LAN"}
+            ]
+        },
+        "root": {
+            "type": "scroll",
+            "appearance": "inset",
+            "action_error": "$feedback.error",
+            "child": {
+                "type": "section",
+                "title": "Status",
+                "appearance": "grouped",
+                "children": [
+                    {
+                        "type": "keyvalue",
+                        "label": "Endpoint",
+                        "value": "$endpoint",
+                        "copyable": true,
+                        "monospace": true,
+                        "tone": "success"
+                    },
+                    {
+                        "type": "list",
+                        "items": "$rows",
+                        "key": "id",
+                        "title": "title",
+                        "subtitle": "group",
+                        "appearance": "flat-copy-list",
+                        "selected_binding": "$selected",
+                        "copied_binding": "$copied",
+                        "row_action": "copy",
+                        "on_activate": "select"
+                    },
+                    {
+                        "type": "button",
+                        "label": "Open",
+                        "action": "open",
+                        "requires_text": "$endpoint"
+                    }
+                ]
+            }
+        }
     });
     let view = Arc::new(
         kerminal_plugin_protocol::native::parse_native_view(

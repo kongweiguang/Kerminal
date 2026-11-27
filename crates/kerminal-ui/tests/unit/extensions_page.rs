@@ -1,7 +1,7 @@
 //! 扩展页选择只使用当前平台的受信资产和语义版本。
 //! @author kongweiguang
 
-use super::render::{ExtensionRow, ListEntry, RowGroup, detail_version_line};
+use super::state::{ExtensionRow, ListEntry, RowGroup, detail_version_line};
 use super::{
     CatalogPlugin, Confirmation, DropInState, EmptyStateKind, ExtensionsPage, Operation,
     RetryOperation, SelectedEntry, StoredActionsPolicy, drop_in_confirmable,

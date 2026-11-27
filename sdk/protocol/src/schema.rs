@@ -339,10 +339,56 @@ fn constrain_native_view_schema(schema: &mut Value) {
                 .unwrap_or_default()
                 .to_owned();
             match kind.as_str() {
+                "scroll" => {
+                    set_property_schema(variant, "action_error", nullable(binding_schema(true)));
+                    set_property_schema(
+                        variant,
+                        "appearance",
+                        nullable(json!({"type":"string","enum":["inset"]})),
+                    );
+                }
+                "row" => {
+                    set_property_schema(
+                        variant,
+                        "appearance",
+                        nullable(
+                            json!({"type":"string","enum":["header","stretch-first","between"]}),
+                        ),
+                    );
+                }
+                "toolbar" => {
+                    set_property_schema(
+                        variant,
+                        "appearance",
+                        nullable(json!({"type":"string","enum":["header"]})),
+                    );
+                }
+                "section" => {
+                    set_property_schema(
+                        variant,
+                        "appearance",
+                        nullable(json!({"type":"string","enum":["grouped"]})),
+                    );
+                }
+                "text" | "badge" | "notice" => {
+                    set_property_schema(
+                        variant,
+                        "appearance",
+                        nullable(
+                            json!({"type":"string","enum":["title","label","caption","centered-caption","value","mono"]}),
+                        ),
+                    );
+                }
+                "keyvalue" => {
+                    set_property_schema(variant, "label", text_schema(512));
+                    set_property_schema(variant, "value", text_schema(4096));
+                }
                 "input" | "textarea" | "number" | "select" | "switch" | "checkbox" | "path"
                 | "secret" => {
                     set_property_schema(variant, "bind", binding_schema(false));
                     set_property_schema(variant, "on_submit", nullable(local_id_schema(128)));
+                    set_property_schema(variant, "on_change", nullable(local_id_schema(128)));
+                    set_property_schema(variant, "select_options", nullable(binding_schema(true)));
                 }
                 "split" => {
                     if let Some(children) = variant.pointer_mut("/properties/children") {
@@ -352,6 +398,7 @@ fn constrain_native_view_schema(schema: &mut Value) {
                 "button" => {
                     set_property_schema(variant, "action", local_id_schema(128));
                     set_property_schema(variant, "busy", nullable(binding_schema(true)));
+                    set_property_schema(variant, "requires_text", nullable(binding_schema(true)));
                     variant["allOf"] = json!([{"anyOf":[
                         {"required":["label"],"properties":{"label":{"type":"string"}}},
                         {"required":["icon"],"properties":{"icon":{"type":"string"}}}
@@ -363,6 +410,24 @@ fn constrain_native_view_schema(schema: &mut Value) {
                     set_property_schema(variant, "on_activate", nullable(local_id_schema(128)));
                     if kind != "table" {
                         set_property_schema(variant, "title", binding_schema(false));
+                    }
+                    if kind == "list" {
+                        set_property_schema(
+                            variant,
+                            "appearance",
+                            nullable(json!({"type":"string","enum":["flat-copy-list"]})),
+                        );
+                        set_property_schema(
+                            variant,
+                            "selected_binding",
+                            nullable(binding_schema(true)),
+                        );
+                        set_property_schema(
+                            variant,
+                            "copied_binding",
+                            nullable(binding_schema(true)),
+                        );
+                        set_property_schema(variant, "row_action", nullable(local_id_schema(128)));
                     }
                     if kind == "table"
                         && let Some(columns) = variant.pointer_mut("/properties/columns")

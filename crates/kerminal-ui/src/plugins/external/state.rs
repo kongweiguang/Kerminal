@@ -132,7 +132,6 @@ pub struct ViewState {
     remote: Value,
     data: Value,
     dirty: BTreeSet<BindingPath>,
-    pending_restores: BTreeSet<BindingPath>,
     new_values: BTreeSet<BindingPath>,
     generation: u64,
     sequence: u64,
@@ -148,7 +147,6 @@ impl ViewState {
             remote: data.clone(),
             data,
             dirty: BTreeSet::new(),
-            pending_restores: BTreeSet::new(),
             new_values: BTreeSet::new(),
             generation,
             sequence: 0,
@@ -188,28 +186,6 @@ impl ViewState {
         !self.dirty.is_empty()
     }
 
-    /// 只导出脏路径的值，宿主还须按当前控件白名单过滤，不能把整份远端数据落盘。
-    pub(super) fn draft_values(&self) -> Vec<(BindingPath, Value)> {
-        self.dirty
-            .iter()
-            .filter_map(|path| self.value(path).cloned().map(|value| (path.clone(), value)))
-            .collect()
-    }
-
-    /// 静态默认值不能确认恢复草稿；单独保留待权威基线标记，避免无关编辑清掉脏保护。
-    pub(super) fn restore_draft(
-        &mut self,
-        path: &BindingPath,
-        value: Value,
-    ) -> Result<(), ViewStateError> {
-        self.ensure_open()?;
-        validate_write_path(&self.data, path.segments())?;
-        set_value(&mut self.data, path.segments(), value);
-        self.dirty.insert(path.clone());
-        self.pending_restores.insert(path.clone());
-        Ok(())
-    }
-
     /// 隔离验收只读取脏绑定身份，不能借此修改用户草稿。
     #[cfg(feature = "right-rail-acceptance")]
     pub(crate) fn acceptance_dirty_paths(&self) -> Vec<String> {
@@ -238,8 +214,6 @@ impl ViewState {
         let value = self.remote_value(path).cloned();
         restore_value(&mut self.data, path.segments(), value);
         self.dirty.retain(|entry| !is_prefix(path, entry));
-        self.pending_restores
-            .retain(|entry| !is_prefix(path, entry));
         self.new_values.retain(|entry| !is_prefix(path, entry));
         let remaining = self
             .dirty
@@ -260,8 +234,6 @@ impl ViewState {
         let value = self.value(path).cloned();
         restore_value(&mut self.remote, path.segments(), value);
         self.dirty.retain(|entry| !is_prefix(path, entry));
-        self.pending_restores
-            .retain(|entry| !is_prefix(path, entry));
         self.new_values.retain(|entry| !is_prefix(path, entry));
         self.clear_equal_drafts();
         Ok(())
@@ -296,7 +268,6 @@ impl ViewState {
         merge_patch(&mut self.data, patch);
         for (path, value, touched) in protected {
             if touched {
-                self.pending_restores.remove(&path);
                 self.new_values.insert(path.clone());
             }
             restore_value(&mut self.data, path.segments(), value);
@@ -321,7 +292,6 @@ impl ViewState {
             .collect::<Vec<_>>();
         self.remote = data.clone();
         self.data = data;
-        self.pending_restores.clear();
         for (path, value, changed) in drafts {
             if changed {
                 self.new_values.insert(path.clone());
@@ -527,15 +497,14 @@ impl ViewState {
         }
     }
 
-    /// 仅已确认远端基线的等值草稿可以消除，重启恢复路径不能与静态默认值比较后提前失去保护。
+    /// 仅已确认远端基线的等值草稿可以消除，保护仍与远端存在差异的未提交输入。
+    /// @author kongweiguang
     fn clear_equal_drafts(&mut self) {
         let equal = self
             .dirty
             .iter()
             .filter(|path| {
-                !self.pending_restores.contains(*path)
-                    && value_at(&self.data, path.segments())
-                        == value_at(&self.remote, path.segments())
+                value_at(&self.data, path.segments()) == value_at(&self.remote, path.segments())
             })
             .cloned()
             .collect::<Vec<_>>();

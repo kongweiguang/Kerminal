@@ -136,7 +136,8 @@ impl ExternalRenderer {
         });
     }
 
-    /// 原生标签保存宿主草稿信封，窗口线程不等待进程。
+    /// 直接返回插件已确认的状态快照，窗口线程不等待进程。
+    /// @author kongweiguang
     fn cached_state(&self, cx: &App) -> AppResult<Option<PluginViewSavedState>> {
         self.0.read(cx).content_saved_state()
     }
@@ -372,7 +373,8 @@ impl ExternalContentFactory {
         })
     }
 
-    /// 零版本仅为原生宿主草稿信封；先验证内部插件版本，网页仍只接受声明版本。
+    /// 只接受清单声明的状态版本；不再为原生视图拆封版本零宿主恢复信封。
+    /// @author kongweiguang
     fn mount(
         &self,
         scope: &ContentScope,
@@ -389,21 +391,10 @@ impl ExternalContentFactory {
             .runtime
             .prepared_plugin(&self.prepared.id)?
             .unwrap_or_else(|| self.prepared.clone());
-        if let Some(state) = state {
-            let native_envelope = state.version == 0
-                && matches!(
-                    prepared.package.manifest.views.get(&self.contribution.view),
-                    Some(kerminal_plugin_protocol::ViewDefinition::Native { .. })
-                );
-            if native_envelope {
-                super::renderer::validate_native_content_state(
-                    &state.value,
-                    &self.contribution.view,
-                    self.contribution.state_version,
-                )?;
-            } else if state.version != self.contribution.state_version {
-                return Err(AppError::unsupported("插件标签状态版本不受支持"));
-            }
+        if let Some(state) = state
+            && state.version != self.contribution.state_version
+        {
+            return Err(AppError::unsupported("插件标签状态版本不受支持"));
         }
         let identity = identity(&prepared, &self.contribution.view);
         let registration = register(&self.services, &identity)?;
@@ -440,18 +431,10 @@ impl ContentFactory for ExternalContentFactory {
     fn supports(&self, kind: ContentKind) -> bool {
         kind == ContentKind::Tab
     }
-    /// 原生宿主信封在 mount 再校验，网页不能借零版本跳过清单约束。
+    /// 仅接受清单声明的插件状态版本，拒绝版本零或其它不匹配版本。
+    /// @author kongweiguang
     fn supports_state_version(&self, version: u32) -> bool {
         version == self.contribution.state_version
-            || (version == 0
-                && matches!(
-                    self.prepared
-                        .package
-                        .manifest
-                        .views
-                        .get(&self.contribution.view),
-                    Some(kerminal_plugin_protocol::ViewDefinition::Native { .. })
-                ))
     }
     /// 兼容没有变化通知需求的直接调用方，仍保持独立实例。
     fn create(

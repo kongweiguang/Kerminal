@@ -146,10 +146,6 @@ use super::{
 };
 use crate::plugins::content::{ContentInstanceIdentity, ContentStateChanged};
 
-#[path = "recovery.rs"]
-mod recovery;
-pub(crate) use recovery::validate_native_content_state;
-
 const OPEN_TIMEOUT: Duration = Duration::from_secs(5);
 const ACTION_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_PENDING_UPDATES: usize = 128;
@@ -280,21 +276,13 @@ impl NativeRenderer {
         })
     }
 
-    /// 宿主草稿先恢复到独立数据模型；订阅先于打开请求，且插件只接收自身不透明状态。
+    /// 订阅先于打开请求；插件自有恢复状态保持不透明，不再拆封版本零宿主信封。
+    /// @author kongweiguang
     pub fn mount(
         config: NativeRendererConfig,
         window: &mut Window,
         cx: &mut App,
     ) -> AppResult<Entity<Self>> {
-        let (saved_state, recovered_drafts) =
-            recovery::decode(config.saved_state, &config.identity.view)?;
-        let policy = recovery::DraftPolicy::from_view(&config.view.root, &config.prepared);
-        if recovered_drafts
-            .iter()
-            .any(|draft| !policy.permits(&draft.path, &draft.value))
-        {
-            return Err(AppError::invalid("插件草稿与当前视图不兼容"));
-        }
         let subscription = config.runtime.subscribe(&config.identity)?;
         let mut projection = NativeViewProjection::new(Arc::clone(&config.view), 1)
             .with_translations(
@@ -307,14 +295,7 @@ impl NativeRenderer {
                 .replace_remote(data)
                 .map_err(|_| AppError::invalid("插件视图初始数据无效"))?;
         }
-        for draft in recovered_drafts {
-            let path = super::state::BindingPath::parse(&draft.path)
-                .map_err(|_| AppError::invalid("插件草稿绑定无效"))?;
-            projection
-                .state_mut()
-                .restore_draft(&path, draft.value)
-                .map_err(|_| AppError::invalid("插件草稿与当前数据不兼容"))?;
-        }
+        let saved_state = config.saved_state;
         let entity = cx.new(|cx| {
             let mut renderer = Self {
                 projection,
@@ -386,50 +367,10 @@ impl NativeRenderer {
         }
     }
 
-    /// 插件状态保持 opaque；宿主草稿使用独立版本零信封，绝不合并进插件的状态对象。
+    /// 直接返回插件自身已确认的状态快照，不再包装版本零宿主草稿信封。
+    /// @author kongweiguang
     pub(crate) fn content_saved_state(&self) -> AppResult<Option<PluginViewSavedState>> {
-        let policy = self.draft_policy();
-        let drafts = self
-            .projection
-            .state()
-            .draft_values()
-            .into_iter()
-            .map(|(path, value)| recovery::NativeDraft {
-                path: path.segments().join("."),
-                value,
-            })
-            .filter(|draft| {
-                !self
-                    .field_errors
-                    .keys()
-                    .any(|binding| binding.strip_prefix('$').unwrap_or(binding) == draft.path)
-                    && policy.permits(&draft.path, &draft.value)
-            })
-            .collect::<Vec<_>>();
-        let state = match self.cached_state() {
-            Ok(state) => state,
-            Err(_)
-                if !drafts.is_empty()
-                    && matches!(
-                        self.status,
-                        OpenStatus::Opening | OpenStatus::Recovering | OpenStatus::Failed(_)
-                    ) =>
-            {
-                None
-            }
-            Err(error) => return Err(error),
-        };
-        recovery::encode(&self.identity.view, state, drafts)
-    }
-
-    /// 当前静态树和已展开表单共同限定可恢复字段，移除或改为秘密的绑定不会被旧草稿回填。
-    fn draft_policy(&self) -> recovery::DraftPolicy {
-        let mut policy = recovery::DraftPolicy::default();
-        policy.add_node(&self.projection.view().root);
-        for form in self.forms.values().filter_map(|form| form.as_ref().ok()) {
-            policy.add_node(&form.root);
-        }
-        policy
+        self.cached_state()
     }
 
     /// 本地有效编辑只通知既有工作区去抖保存路径，不为每次按键请求插件快照。
@@ -1123,13 +1064,14 @@ impl NativeRenderer {
     }
 }
 
-/// 只接受根滚动区显式声明的绑定，避免改变已有面板的错误展示。
+/// 只接受根滚动区显式声明的类型化 `action_error` 绑定，避免改变已有面板的错误展示。
+/// @author kongweiguang
 fn inline_action_error_path(root: &NativeNode) -> Option<BindingPath> {
-    let kerminal_plugin_protocol::native::NativeNodeKind::Scroll { extensions, .. } = &root.kind
+    let kerminal_plugin_protocol::native::NativeNodeKind::Scroll { action_error, .. } = &root.kind
     else {
         return None;
     };
-    let binding = extensions.get("x-kerminal-action-error")?.as_str()?;
+    let binding = action_error.as_deref()?;
     BindingPath::parse(binding.strip_prefix('$')?).ok()
 }
 

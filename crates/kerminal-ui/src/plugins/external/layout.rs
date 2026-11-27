@@ -22,6 +22,7 @@ use gpui_kit::{
         ActiveTheme as _, Icon, Sizable as _,
         button::{Button as KitButton, ButtonVariants as _},
         checkbox::Checkbox as KitCheckbox,
+        clipboard::Clipboard as KitClipboard,
         group_box::{GroupBox, GroupBoxVariants as _},
         input::{Editor, Input, Textarea},
         menu::{DropdownMenu as _, PopupMenuItem},
@@ -38,8 +39,8 @@ use gpui_kit::{
 use kerminal_application::external_contributions::PreparedPlugin;
 use kerminal_plugin_protocol::{
     native::{
-        ButtonVariant, Gap, NativeNode, NativeNodeKind, PickerMode, QR_QUIET_ZONE, Tone,
-        validate_qr_matrix,
+        Appearance, ButtonVariant, Gap, NativeNode, NativeNodeKind, PickerMode, QR_QUIET_ZONE,
+        Tone, validate_qr_matrix,
     },
     runtime::ViewFetchResult,
 };
@@ -94,7 +95,7 @@ impl NativeRenderer {
                     );
                 }
             }
-            List { .. } if has_appearance(node, "flat-copy-list") => {}
+            List { .. } if has_appearance(node, Appearance::FlatCopyList) => {}
             List { .. } | Table { .. } | Tree { .. } => {
                 let key = node.id.clone().unwrap_or(path);
                 let translations = self
@@ -309,10 +310,11 @@ impl NativeRenderer {
             | Row { children, .. }
             | Toolbar { children, .. } => {
                 let horizontal = matches!(&node.kind, Row { .. } | Toolbar { .. });
-                let header = horizontal && has_appearance(node, "header");
-                let stretch_first =
-                    matches!(&node.kind, Row { .. }) && has_appearance(node, "stretch-first");
-                let between = matches!(&node.kind, Row { .. }) && has_appearance(node, "between");
+                let header = horizontal && has_appearance(node, Appearance::Header);
+                let stretch_first = matches!(&node.kind, Row { .. })
+                    && has_appearance(node, Appearance::StretchFirst);
+                let between =
+                    matches!(&node.kind, Row { .. }) && has_appearance(node, Appearance::Between);
                 let gap = match &node.kind {
                     Stack { gap, .. }
                     | Section { gap, .. }
@@ -339,8 +341,8 @@ impl NativeRenderer {
                 };
                 // 分组外观由节点自身声明决定，不以“是否声明了标题”为条件：
                 // 无标题的分组也要渲染卡片，否则插件无法只靠间距分组而不占用标题槽。
-                let grouped =
-                    matches!(&node.kind, Section { .. }) && has_appearance(node, "grouped");
+                let grouped = matches!(&node.kind, Section { .. })
+                    && has_appearance(node, Appearance::Grouped);
                 if let Some(title) = section_title.as_ref().filter(|_| !grouped) {
                     box_ = box_.child(div().font_medium().child(title.clone()));
                 }
@@ -397,7 +399,7 @@ impl NativeRenderer {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .child(if has_appearance(node, "inset") {
+                    .child(if has_appearance(node, Appearance::Inset) {
                         // 滚动条贴面板边缘；内容限宽，避免右栏放大后表单和按钮相距过远。
                         div()
                             .flex()
@@ -458,24 +460,24 @@ impl NativeRenderer {
                 div()
                     .min_w_0()
                     .text_color(color)
-                    .when(has_appearance(node, "title"), |d| {
+                    .when(has_appearance(node, Appearance::Title), |d| {
                         d.text_xl().font_semibold()
                     })
-                    .when(has_appearance(node, "label"), |d| {
+                    .when(has_appearance(node, Appearance::Label), |d| {
                         d.text_sm()
                             .font_semibold()
                             .text_color(cx.theme().foreground)
                     })
-                    .when(has_appearance(node, "caption"), |d| d.text_sm())
-                    .when(has_appearance(node, "centered-caption"), |d| {
+                    .when(has_appearance(node, Appearance::Caption), |d| d.text_sm())
+                    .when(has_appearance(node, Appearance::CenteredCaption), |d| {
                         d.w_full().text_sm().text_center()
                     })
-                    .when(has_appearance(node, "value"), |d| {
+                    .when(has_appearance(node, Appearance::Value), |d| {
                         d.text_sm()
                             .text_color(cx.theme().foreground)
                             .whitespace_normal()
                     })
-                    .when(has_appearance(node, "mono"), |d| {
+                    .when(has_appearance(node, Appearance::Mono), |d| {
                         d.font_family(cx.theme().mono_font_family.clone())
                             .text_sm()
                             .font_medium()
@@ -483,6 +485,23 @@ impl NativeRenderer {
                     .child(self.projection.text(text))
                     .into_any_element()
             }
+            KeyValue {
+                label,
+                value,
+                copyable,
+                monospace,
+                tone,
+                ..
+            } => self.render_key_value(
+                &path,
+                label,
+                value,
+                copyable.unwrap_or(false),
+                monospace.unwrap_or(false),
+                tone.unwrap_or(Tone::Default),
+                window,
+                cx,
+            ),
             Markdown { text, .. } => super::markdown::render_markdown(
                 format!("external-markdown-{path}"),
                 self.projection.text(text),
@@ -708,14 +727,14 @@ impl NativeRenderer {
                 icon,
                 variant,
                 busy,
-                extensions,
+                requires_text,
+                ..
             } => {
                 let key = node.id.clone().unwrap_or(path.clone());
                 let action = action.clone();
                 // 可编辑草稿即时更新入口；Sidecar 仍负责实际目录和地址校验。
-                let missing_text = extensions
-                    .get("x-kerminal-requires-text")
-                    .and_then(Value::as_str)
+                let missing_text = requires_text
+                    .as_deref()
                     .and_then(|binding| binding.strip_prefix('$'))
                     .is_some_and(|binding| {
                         self.is_stale_runtime_binding(binding)
@@ -816,9 +835,11 @@ impl NativeRenderer {
                 subtitle,
                 items,
                 on_activate,
-                extensions,
+                selected_binding,
+                copied_binding,
+                row_action,
                 ..
-            } if has_appearance(node, "flat-copy-list") => self.render_flat_copy_list(
+            } if has_appearance(node, Appearance::FlatCopyList) => self.render_flat_copy_list(
                 &path,
                 node.id.as_deref(),
                 key,
@@ -826,7 +847,9 @@ impl NativeRenderer {
                 subtitle.as_deref(),
                 items.as_deref(),
                 on_activate.as_deref(),
-                extensions,
+                selected_binding.as_deref(),
+                copied_binding.as_deref(),
+                row_action.as_deref(),
                 window,
                 cx,
             ),
@@ -866,12 +889,97 @@ impl NativeRenderer {
         }
     }
 
+    /// 将结构化键值对渲染为语义化对齐行，并在需要时提供原生剪贴板复制入口。
+    ///
+    /// 颜色、字号与间距统一取自 `ThemeTokens` 和 `UiMetrics`，值过长时单行截断并附带
+    /// tooltip，避免窄栏内长主机地址或标识符推挤标签列宽。
+    /// @author kongweiguang
+    #[allow(clippy::too_many_arguments)]
+    fn render_key_value(
+        &self,
+        path: &str,
+        label: &str,
+        value: &str,
+        copyable: bool,
+        monospace: bool,
+        tone: Tone,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = crate::theme::ThemeTokens::current(window, cx).for_workbench();
+        let label_text = self.projection.text(label);
+        let value_text = self.projection.text(value);
+        let value_color = match tone {
+            Tone::Default => theme.foreground,
+            Tone::Muted => theme.muted,
+            Tone::Success => theme.success,
+            Tone::Warning => theme.warning,
+            Tone::Danger => theme.error,
+        };
+        let mut value_box = div()
+            .id(format!("external-kv-value-{path}"))
+            .min_w_0()
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(theme.text_sm)
+                    .text_color(value_color)
+                    .when(monospace, |d| {
+                        d.font_family(cx.theme().mono_font_family.clone())
+                    })
+                    .child(value_text.clone()),
+            );
+        if !value_text.is_empty() {
+            let tooltip_text = value_text.clone();
+            value_box = value_box
+                .tooltip(move |window, cx| Tooltip::new(tooltip_text.clone()).build(window, cx));
+        }
+        let mut trailing = div()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap(theme.metrics.gap / 2.)
+            .min_w_0()
+            .flex_1()
+            .child(value_box);
+        if copyable && !value_text.is_empty() {
+            let copy_label =
+                crate::locale::text(format!("复制 {label_text}"), format!("Copy {label_text}"));
+            trailing = trailing.child(
+                KitClipboard::new(format!("external-kv-copy-{path}"))
+                    .value(value_text)
+                    .xsmall()
+                    .accessibility_label(copy_label.clone())
+                    .tooltip(copy_label),
+            );
+        }
+        div()
+            .id(format!("external-kv-{path}"))
+            .w_full()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(theme.metrics.gap)
+            .py_1()
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(theme.text_sm)
+                    .text_color(theme.field_label)
+                    .child(label_text),
+            )
+            .child(trailing)
+            .into_any_element()
+    }
+
     /// 将小型内联集合渲染为“左侧分组标签 + 等宽地址 + 行尾复制图标”的紧凑平铺列表。
     ///
     /// 用于多网卡地址、端口端点等需要一眼扫视并单点复制的场景：不套虚拟列表的固定
     /// 高度盒，按内容自然撑开；同组标签只在首行显示一次，保持与桌面参考规范一致的
     /// 双列对齐。点击整行触发 `on_activate`（如切换二维码），点击行尾图标按钮则以
-    /// `item_key` 直接触发 `x-kerminal-row-action`（如复制该行链接）。
+    /// `item_key` 直接触发 `row_action`（如复制该行链接）。
     ///
     /// @author kongweiguang
     #[allow(clippy::too_many_arguments)]
@@ -884,7 +992,9 @@ impl NativeRenderer {
         subtitle_field: Option<&str>,
         items_binding: Option<&str>,
         on_activate: Option<&str>,
-        extensions: &BTreeMap<String, Value>,
+        selected_binding: Option<&str>,
+        copied_binding: Option<&str>,
+        row_action: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -899,21 +1009,15 @@ impl NativeRenderer {
         }
         let theme = crate::theme::ThemeTokens::current(window, cx).for_workbench();
         let mono_font = cx.theme().mono_font_family.clone();
-        let selected = extensions
-            .get("x-kerminal-selected-binding")
-            .and_then(Value::as_str)
+        let selected = selected_binding
             .and_then(|binding| self.field_value(binding))
             .and_then(Value::as_str)
             .map(str::to_owned);
-        let copied = extensions
-            .get("x-kerminal-copied-binding")
-            .and_then(Value::as_str)
+        let copied = copied_binding
             .and_then(|binding| self.field_value(binding))
             .and_then(Value::as_str)
             .map(str::to_owned);
-        let row_action = extensions
-            .get("x-kerminal-row-action")
-            .and_then(Value::as_str)
+        let row_action = row_action
             .filter(|action| !action.trim().is_empty())
             .map(str::to_owned);
         let disabled = !matches!(self.status, OpenStatus::Ready)
@@ -1267,24 +1371,22 @@ impl NativeRenderer {
     }
 }
 
-/// 只识别宿主提供的外观名称，旧包和未知扩展继续使用默认布局。
-fn has_appearance(node: &NativeNode, appearance: &str) -> bool {
+/// 只识别节点类型化字段声明的宿主演示外观，不再解析非结构化扩展字典。
+/// @author kongweiguang
+fn has_appearance(node: &NativeNode, target: Appearance) -> bool {
     use NativeNodeKind::*;
-    let extensions = match &node.kind {
-        Scroll { extensions, .. }
-        | Row { extensions, .. }
-        | Toolbar { extensions, .. }
-        | Section { extensions, .. }
-        | Text { extensions, .. }
-        | Badge { extensions, .. }
-        | Notice { extensions, .. }
-        | List { extensions, .. } => extensions,
+    let appearance = match &node.kind {
+        Scroll { appearance, .. }
+        | Row { appearance, .. }
+        | Toolbar { appearance, .. }
+        | Section { appearance, .. }
+        | Text { appearance, .. }
+        | Badge { appearance, .. }
+        | Notice { appearance, .. }
+        | List { appearance, .. } => appearance,
         _ => return false,
     };
-    extensions
-        .get("x-kerminal-appearance")
-        .and_then(Value::as_str)
-        == Some(appearance)
+    *appearance == Some(target)
 }
 
 /// 打开/保存/仅目录三种模式到平台选择参数的唯一映射；保存走独立的新路径对话框。

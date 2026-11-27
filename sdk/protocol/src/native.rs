@@ -70,6 +70,25 @@ pub enum CollectionSource {
     Rpc,
 }
 
+/// 各节点允许的宿主演示外观样式，替代原先非结构化的 `x-kerminal-appearance`。
+/// @author kongweiguang
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Appearance {
+    Header,
+    StretchFirst,
+    Between,
+    Grouped,
+    Inset,
+    FlatCopyList,
+    Title,
+    Label,
+    Caption,
+    CenteredCaption,
+    Value,
+    Mono,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct NativeNode {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -103,34 +122,35 @@ macro_rules! native_nodes {
 
 native_nodes! {
     Stack { required { children: Vec<NativeNode> } optional { gap: Gap } },
-    Row { required { children: Vec<NativeNode> } optional { gap: Gap } },
-    Section { required { title: String, children: Vec<NativeNode> } optional { gap: Gap } },
-    Scroll { required { child: Box<NativeNode> } optional {} },
+    Row { required { children: Vec<NativeNode> } optional { gap: Gap, appearance: Appearance } },
+    Section { required { title: String, children: Vec<NativeNode> } optional { gap: Gap, appearance: Appearance } },
+    Scroll { required { child: Box<NativeNode> } optional { appearance: Appearance, action_error: String } },
     Split { required { children: Vec<NativeNode> } optional {} },
     Tabs { required { tabs: Vec<TabPane> } optional {} },
-    Text { required { text: String } optional { tone: Tone } },
+    Text { required { text: String } optional { tone: Tone, appearance: Appearance } },
     Markdown { required { text: String } optional {} },
-    Badge { required { text: String } optional { tone: Tone } },
+    Badge { required { text: String } optional { tone: Tone, appearance: Appearance } },
     Icon { required { icon: String } optional {} },
+    KeyValue { required { label: String, value: String } optional { copyable: bool, monospace: bool, tone: Tone } },
     Code { required { code: String } optional { language: String } },
     Progress { required { value: Value } optional { max: f64 } },
     // 只承载插件生成的无静区模块方阵；宿主负责校验、加静区与原生绘制，
     // 不接受 SVG、URL 或任意图片字节，避免插件内容越界到加载器或网络。
     Qrcode { required { matrix: String } optional { label: String } },
     Empty { required { title: String } optional { icon: String, description: String } },
-    Notice { required { text: String } optional { tone: Tone } },
-    Input { required { bind: String } optional { label: String, placeholder: String, on_submit: String } },
+    Notice { required { text: String } optional { tone: Tone, appearance: Appearance } },
+    Input { required { bind: String } optional { label: String, placeholder: String, on_submit: String, select_options: String, on_change: String } },
     Textarea { required { bind: String } optional { label: String, placeholder: String } },
     Number { required { bind: String } optional { label: String, min: f64, max: f64, step: f64 } },
-    Select { required { bind: String, options: Vec<SelectOption> } optional { label: String } },
+    Select { required { bind: String, options: Vec<SelectOption> } optional { label: String, on_change: String } },
     Switch { required { bind: String } optional { label: String } },
     Checkbox { required { bind: String } optional { label: String } },
     Path { required { bind: String } optional { label: String, mode: PickerMode } },
     Secret { required { bind: String } optional { label: String } },
-    Button { required { action: String } optional { label: String, icon: String, variant: ButtonVariant, busy: String } },
-    Toolbar { required { children: Vec<NativeNode> } optional { gap: Gap } },
+    Button { required { action: String } optional { label: String, icon: String, variant: ButtonVariant, busy: String, requires_text: String } },
+    Toolbar { required { children: Vec<NativeNode> } optional { gap: Gap, appearance: Appearance } },
     Menu { required { items: Vec<MenuItem> } optional {} },
-    List { required { key: String, title: String } optional { items: String, source: CollectionSource, subtitle: String, on_activate: String, menu: Vec<MenuItem>, empty: EmptyState } },
+    List { required { key: String, title: String } optional { items: String, source: CollectionSource, subtitle: String, on_activate: String, menu: Vec<MenuItem>, empty: EmptyState, appearance: Appearance, selected_binding: String, copied_binding: String, row_action: String } },
     Table { required { key: String, columns: Vec<TableColumn> } optional { items: String, source: CollectionSource, on_activate: String, menu: Vec<MenuItem>, empty: EmptyState } },
     Tree { required { key: String, title: String } optional { items: String, source: CollectionSource, on_activate: String, menu: Vec<MenuItem>, empty: EmptyState } },
     Form { required { schema: String } optional { bind: String } },
@@ -211,7 +231,7 @@ impl NativeView {
         if self.schema != VIEW_SCHEMA_VERSION {
             return Err(invalid("view.schema", "不支持的视图版本"));
         }
-        validate_extensions(&self.extensions, "view")?;
+        validate_native_extensions(&self.extensions, "view")?;
         let mut budget = MAX_VIEW_NODES;
         let mut ids = BTreeSet::new();
         self.root.validate(1, &mut budget, &mut ids, &self.data)
@@ -231,7 +251,10 @@ impl NativeNode {
             return Err(invalid("view.root", "视图节点数量或深度超限"));
         }
         *budget -= 1;
-        validate_extensions(self.kind.extensions(), "view.node")?;
+        validate_native_extensions(self.kind.extensions(), "view.node")?;
+        if !valid_appearance_for_node(&self.kind) {
+            return Err(invalid("view.node.appearance", "节点不支持该外观样式"));
+        }
         if let Some(id) = &self.id
             && (!valid_local_id(id) || !ids.insert(id))
         {
@@ -255,6 +278,14 @@ impl NativeNode {
         if action.is_some_and(|action| !valid_local_id(action)) {
             return Err(invalid("view.action", "动作标识无效"));
         }
+        let secondary_action = match &self.kind {
+            Input { on_change, .. } | Select { on_change, .. } => on_change.as_deref(),
+            List { row_action, .. } => row_action.as_deref(),
+            _ => None,
+        };
+        if secondary_action.is_some_and(|action| !valid_local_id(action)) {
+            return Err(invalid("view.action", "动作标识无效"));
+        }
         match &self.kind {
             Stack { children, .. }
             | Row { children, .. }
@@ -268,11 +299,26 @@ impl NativeNode {
                     child.validate(depth + 1, budget, ids, data)?;
                 }
             }
-            Scroll { child, .. } => child.validate(depth + 1, budget, ids, data)?,
+            Scroll {
+                child,
+                action_error,
+                ..
+            } => {
+                if action_error
+                    .as_deref()
+                    .is_some_and(|value| !valid_binding(value, true))
+                {
+                    return Err(invalid(
+                        "view.scroll.action_error",
+                        "动作错误绑定必须是只读绑定",
+                    ));
+                }
+                child.validate(depth + 1, budget, ids, data)?;
+            }
             Tabs { tabs, .. } => {
                 let mut pane_ids = BTreeSet::new();
                 for tab in tabs {
-                    validate_extensions(&tab.extensions, "view.tabs")?;
+                    validate_native_extensions(&tab.extensions, "view.tabs")?;
                     if !valid_local_id(&tab.id)
                         || !valid_text(&tab.title, 512)
                         || !pane_ids.insert(&tab.id)
@@ -282,8 +328,30 @@ impl NativeNode {
                     tab.content.validate(depth + 1, budget, ids, data)?;
                 }
             }
-            Input { bind, .. }
-            | Textarea { bind, .. }
+            KeyValue { label, value, .. } => {
+                if !valid_text(label, 512) || !valid_text(value, 4096) {
+                    return Err(invalid("view.keyvalue", "键值对标签或内容无效"));
+                }
+            }
+            Input {
+                bind,
+                select_options,
+                ..
+            } => {
+                if !valid_binding(bind, false) {
+                    return Err(invalid("view.bind", "双向绑定必须是对象键链"));
+                }
+                if select_options
+                    .as_deref()
+                    .is_some_and(|value| !valid_binding(value, true))
+                {
+                    return Err(invalid(
+                        "view.input.select_options",
+                        "下拉选项绑定必须是只读绑定",
+                    ));
+                }
+            }
+            Textarea { bind, .. }
             | Number { bind, .. }
             | Select { bind, .. }
             | Switch { bind, .. }
@@ -299,6 +367,7 @@ impl NativeNode {
                 label,
                 icon,
                 busy,
+                requires_text,
                 ..
             } => {
                 if !valid_local_id(action)
@@ -306,8 +375,14 @@ impl NativeNode {
                     || busy
                         .as_ref()
                         .is_some_and(|value| !valid_binding(value, true))
+                    || requires_text
+                        .as_deref()
+                        .is_some_and(|value| !valid_binding(value, true))
                 {
-                    return Err(invalid("view.button", "按钮动作、名称或忙碌绑定无效"));
+                    return Err(invalid(
+                        "view.button",
+                        "按钮动作、名称、忙碌或文本依赖绑定无效",
+                    ));
                 }
             }
             Qrcode { matrix, label, .. } => {
@@ -328,9 +403,26 @@ impl NativeNode {
                 title,
                 menu,
                 empty,
+                selected_binding,
+                copied_binding,
                 ..
+            } => {
+                validate_collection(self.id.as_deref(), items.as_deref(), *source, key, data)?;
+                if !valid_binding(title, false) {
+                    return Err(invalid("view.collection.title", "集合标题字段无效"));
+                }
+                if selected_binding
+                    .as_deref()
+                    .is_some_and(|value| !valid_binding(value, true))
+                    || copied_binding
+                        .as_deref()
+                        .is_some_and(|value| !valid_binding(value, true))
+                {
+                    return Err(invalid("view.list", "列表选中或复制绑定必须是只读绑定"));
+                }
+                validate_collection_details(menu.as_deref(), empty.as_ref())?;
             }
-            | Tree {
+            Tree {
                 items,
                 source,
                 key,
@@ -359,7 +451,7 @@ impl NativeNode {
                     return Err(invalid("view.table", "表格需要列定义"));
                 }
                 for column in columns {
-                    validate_extensions(&column.extensions, "view.table.column")?;
+                    validate_native_extensions(&column.extensions, "view.table.column")?;
                     if !valid_binding(&column.key, false) || !valid_text(&column.title, 512) {
                         return Err(invalid("view.table.column", "列键或标题无效"));
                     }
@@ -379,13 +471,76 @@ impl NativeNode {
         }
         if let Select { options, .. } = &self.kind {
             for option in options {
-                validate_extensions(&option.extensions, "view.select.option")?;
+                validate_native_extensions(&option.extensions, "view.select.option")?;
                 if !valid_text(&option.label, 512) {
                     return Err(invalid("view.select.option", "选项文案无效"));
                 }
             }
         }
         Ok(())
+    }
+}
+
+/// 视图只保留第三方 `x-*` 私有元数据；已结构化的 `x-kerminal-*` 扩展一律在协议入口拒绝。
+/// @author kongweiguang
+fn validate_native_extensions(
+    extensions: &BTreeMap<String, Value>,
+    location: &str,
+) -> Result<(), ProtocolError> {
+    validate_extensions(extensions, location)?;
+    for key in extensions.keys() {
+        if key.starts_with("x-kerminal-") {
+            return Err(invalid(
+                location,
+                format!("已移除的视图扩展 {key}，请使用结构化字段"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// 仅允许各节点变体自身语义支持的 `appearance`，防止跨节点误用导致静默失效。
+/// @author kongweiguang
+fn valid_appearance_for_node(kind: &NativeNodeKind) -> bool {
+    use Appearance::*;
+    use NativeNodeKind::*;
+    match kind {
+        Scroll {
+            appearance: Some(appearance),
+            ..
+        } => matches!(appearance, Inset),
+        Row {
+            appearance: Some(appearance),
+            ..
+        } => matches!(appearance, Header | StretchFirst | Between),
+        Toolbar {
+            appearance: Some(appearance),
+            ..
+        } => matches!(appearance, Header),
+        Section {
+            appearance: Some(appearance),
+            ..
+        } => matches!(appearance, Grouped),
+        Text {
+            appearance: Some(appearance),
+            ..
+        }
+        | Badge {
+            appearance: Some(appearance),
+            ..
+        }
+        | Notice {
+            appearance: Some(appearance),
+            ..
+        } => matches!(
+            appearance,
+            Title | Label | Caption | CenteredCaption | Value | Mono
+        ),
+        List {
+            appearance: Some(appearance),
+            ..
+        } => matches!(appearance, FlatCopyList),
+        _ => true,
     }
 }
 
@@ -453,7 +608,7 @@ fn validate_collection_details(
         validate_menu(menu)?;
     }
     if let Some(empty) = empty {
-        validate_extensions(&empty.extensions, "view.empty")?;
+        validate_native_extensions(&empty.extensions, "view.empty")?;
         if !valid_text(&empty.title, 512) {
             return Err(invalid("view.empty", "空状态标题无效"));
         }
@@ -464,7 +619,7 @@ fn validate_collection_details(
 /// 菜单动作只传递稳定身份，不接受可执行脚本。
 fn validate_menu(items: &[MenuItem]) -> Result<(), ProtocolError> {
     for item in items {
-        validate_extensions(&item.extensions, "view.menu")?;
+        validate_native_extensions(&item.extensions, "view.menu")?;
         if !valid_text(&item.label, 512) || !valid_local_id(&item.action) {
             return Err(invalid("view.menu", "菜单项无效"));
         }

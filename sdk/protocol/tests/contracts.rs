@@ -236,6 +236,7 @@ fn all_native_node_kinds_parse() {
         json!({"type":"markdown","text":"x"}),
         json!({"type":"badge","text":"x"}),
         json!({"type":"icon","icon":"file"}),
+        json!({"type":"keyvalue","label":"Host","value":"$host","copyable":true,"monospace":true,"tone":"muted"}),
         json!({"type":"code","code":"x"}),
         json!({"type":"progress","value":1}),
         json!({"type":"qrcode","matrix":"$qr","label":"%scan%"}),
@@ -913,11 +914,95 @@ fn native_view_schema_matches_local_runtime_constraints() {
             json!({"schema":1,"root":{"type":"form","schema":"../evil.json"}}),
             false,
         ),
+        (
+            json!({"schema":1,"root":{"type":"keyvalue","label":"Address","value":"$addr","copyable":true,"monospace":true,"tone":"success"}}),
+            true,
+        ),
+        (
+            json!({"schema":1,"root":{"type":"keyvalue","label":" ","value":"ok"}}),
+            false,
+        ),
+        (
+            json!({"schema":1,"root":{"type":"scroll","appearance":"inset","action_error":"$feedback.error","child":{"type":"text","text":"x","appearance":"title"}}}),
+            true,
+        ),
+        (
+            json!({"schema":1,"root":{"type":"text","text":"x","appearance":"grouped"}}),
+            false,
+        ),
+        (
+            json!({"schema":1,"root":{"type":"input","bind":"addr","select_options":"$options","on_change":"changed"}}),
+            true,
+        ),
+        (
+            json!({"schema":1,"root":{"type":"input","bind":"addr","select_options":"options"}}),
+            false,
+        ),
+        (
+            json!({"schema":1,"root":{"type":"button","label":"Start","action":"start","requires_text":"$addr"}}),
+            true,
+        ),
+        (
+            json!({"schema":1,"root":{"type":"list","items":"$rows","key":"id","title":"name","appearance":"flat-copy-list","selected_binding":"$sel","copied_binding":"$copied","row_action":"copy"}}),
+            true,
+        ),
+        (
+            json!({"schema":1,"root":{"type":"list","items":"$rows","key":"id","title":"name","row_action":"bad action"}}),
+            false,
+        ),
     ] {
         let runtime_valid = parse_native_view(&serde_json::to_vec(&view).unwrap()).is_ok();
         assert_eq!(runtime_valid, expected, "runtime: {view}");
         assert_eq!(validator.is_valid(&view), expected, "schema: {view}");
     }
+}
+
+/// 已废弃的 `x-kerminal-*` 扩展在解析入口被拒绝，且 `keyvalue` 标签与内容参与包内翻译检查。
+/// @author kongweiguang
+#[test]
+fn removed_kerminal_extensions_are_rejected_and_keyvalue_collects_l10n() {
+    for legacy in [
+        json!({"schema":1,"root":{"type":"input","bind":"addr","x-kerminal-select-options":"$opts"}}),
+        json!({"schema":1,"root":{"type":"select","bind":"addr","options":[{"label":"A","value":"a"}],"x-kerminal-on-change":"changed"}}),
+        json!({"schema":1,"root":{"type":"scroll","x-kerminal-action-error":"$err","child":{"type":"text","text":"x"}}}),
+        json!({"schema":1,"root":{"type":"button","label":"Run","action":"run","x-kerminal-requires-text":"$addr"}}),
+        json!({"schema":1,"root":{"type":"list","items":"$rows","key":"id","title":"name","x-kerminal-selected-binding":"$sel"}}),
+        json!({"schema":1,"root":{"type":"list","items":"$rows","key":"id","title":"name","x-kerminal-copied-binding":"$copied"}}),
+        json!({"schema":1,"root":{"type":"list","items":"$rows","key":"id","title":"name","x-kerminal-row-action":"copy"}}),
+        json!({"schema":1,"root":{"type":"text","text":"x","x-kerminal-appearance":"title"}}),
+    ] {
+        assert!(
+            parse_native_view(&serde_json::to_vec(&legacy).unwrap()).is_err(),
+            "legacy extension should be rejected: {legacy}"
+        );
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let mut manifest = valid_manifest();
+    manifest["views"] = json!({"main":{"kind":"native","file":"views/main.json"}});
+    manifest["l10n"] = json!("l10n");
+    write_file(
+        root,
+        MANIFEST_FILE_NAME,
+        &serde_json::to_vec(&manifest).unwrap(),
+    );
+    write_file(
+        root,
+        "views/main.json",
+        &serde_json::to_vec(&json!({
+            "schema":1,
+            "data":{"endpoint":"127.0.0.1:8080"},
+            "root":{"type":"keyvalue","label":"%kv.label%","value":"$endpoint","copyable":true}
+        }))
+        .unwrap(),
+    );
+    write_file(
+        root,
+        "l10n/en.json",
+        &serde_json::to_vec(&json!({"kv.label":"Endpoint"})).unwrap(),
+    );
+    validate_package(root, ManifestPolicy::ThirdParty).unwrap();
 }
 
 #[test]

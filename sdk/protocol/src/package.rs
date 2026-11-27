@@ -372,6 +372,10 @@ fn inspect_node_references(
             collect_l10n(text, keys)
         }
         Icon { icon, .. } => inspect_icon_reference(Some(icon), files)?,
+        KeyValue { label, value, .. } => {
+            collect_l10n(label, keys);
+            collect_l10n(value, keys);
+        }
         Empty {
             title,
             icon,

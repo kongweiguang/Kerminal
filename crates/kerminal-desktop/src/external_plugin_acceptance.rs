@@ -40,7 +40,6 @@ use tokio_util::sync::CancellationToken;
 const CONTENT: &str = "acme.notes/notes-editor";
 const DRAFT: &str = "独立插件草稿-A";
 const SAVED: &str = "独立插件保存-B";
-const RESTART_DRAFT: &str = "独立插件重启草稿-A";
 const TITLE: &str = "Kerminal External Plugin Acceptance";
 const TIMEOUT: Duration = Duration::from_secs(45);
 const POLL: Duration = Duration::from_millis(120);
@@ -63,7 +62,8 @@ struct UiResult {
 }
 
 /// 先取得独立根的真实单实例身份，再走启动快照、冻结目录和正式运行服务装配。
-/// 成功报告只在界面退出、运行服务关闭和磁盘回读全部完成后提交；原生宿主草稿与插件 opaque 状态分别核对。
+/// 成功报告只在界面退出、运行服务关闭和磁盘回读全部完成后提交；直接核对插件声明的 `state_version` 与透传状态快照。
+/// @author kongweiguang
 pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let options = parse_options(std::env::args_os().skip(2))?;
     let prepare = options.phase == "prepare";
@@ -151,21 +151,12 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     if disk["state"]["text"] != DRAFT
         || disk["settings"]["showPreview"] != false
         || !disk["tabs"].as_array().is_some_and(|tabs| {
-            tabs.iter().any(|tab| {
-                tab["stateVersion"] == 0
-                    && tab["state"]["format"] == "kerminal.native-content"
-                    && tab["state"]["schema"] == 1
-                    && tab["state"]["view"] == "notes.editor"
-                    && tab["state"]["drafts"].as_array().is_some_and(|drafts| {
-                        drafts
-                            .iter()
-                            .any(|draft| draft["path"] == "text" && draft["value"] == RESTART_DRAFT)
-                    })
-            })
+            tabs.iter()
+                .any(|tab| tab["stateVersion"] == 1 && tab["state"]["text"] == DRAFT)
         })
     {
         return Err(
-            io::Error::other(format!("插件磁盘回读未确认保存、设置和重启草稿：{disk}")).into(),
+            io::Error::other(format!("插件磁盘回读未确认保存、设置和重启状态：{disk}")).into(),
         );
     }
     ui.report["candidateSha256"] = json!(candidate_hash);

@@ -106,7 +106,8 @@ pub(super) fn run_window(
 }
 
 /// 先证明真实窗口和生产服务就绪，再验证实例隔离、草稿、保存、设置及跨进程恢复。
-/// 重启只恢复标签草稿和配置；侧栏工具沿正式导航按需挂载，不把可用性误当作自动打开承诺。
+/// 重启只恢复插件声明版本与透传状态快照；侧栏工具沿正式导航按需挂载，不把可用性误当作自动打开承诺。
+/// @author kongweiguang
 async fn exercise(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
@@ -254,17 +255,12 @@ async fn exercise(
         })
         .await?;
         capture_frame(cx, window, &output.join("prepare-tool-and-tab.png")).await?;
-        edit_input(cx, window, "external-field-root.0", RESTART_DRAFT)?;
-        wait(cx, root, window, "未提交重启草稿", |snapshot| {
-            active_text(snapshot) == Some(RESTART_DRAFT)
-        })
-        .await?;
     } else {
-        let restored = wait(cx, root, window, "新进程恢复草稿", |snapshot| {
-            active_text(snapshot) == Some(RESTART_DRAFT)
+        let restored = wait(cx, root, window, "新进程恢复插件状态", |snapshot| {
+            active_text(snapshot) == Some(DRAFT)
         })
         .await?;
-        steps.push(json!({"step":"restored-tab-draft","snapshot":restored}));
+        steps.push(json!({"step":"restored-tab-state","snapshot":restored}));
         window.update(cx, |_, window, app| {
             root.update(app, |root, cx| {
                 root.external_plugin_acceptance_toggle_notes_tool(window, cx)
@@ -324,9 +320,9 @@ async fn exercise(
         window.dispatch_keystroke(Keystroke::parse("escape").map_err(io::Error::other)?, app);
         Ok::<_, io::Error>(())
     })??;
-    let final_state = wait(cx, root, window, "关闭设置后恢复草稿", |snapshot| {
+    let final_state = wait(cx, root, window, "关闭设置后恢复状态", |snapshot| {
         snapshot["preferencesOpen"] == false
-            && active_text(snapshot) == Some(RESTART_DRAFT)
+            && active_text(snapshot) == Some(DRAFT)
             && snapshot["toolMounted"] == true
             && snapshot["tool"]["data"]["showPreview"] == false
     })

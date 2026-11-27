@@ -19,7 +19,7 @@ use kerminal_plugin_protocol::native::{NativeNode, NativeNodeKind, SelectOption}
 use serde_json::{Number, Value};
 use std::{
     cell::Cell,
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -33,7 +33,6 @@ use super::{
 
 /// 运行时选项来自实例数据而非静态视图，因此必须在渲染前限制条数和单值大小，
 /// 避免插件用超大补丁撑爆下拉列表或把草稿写出协议允许的范围。
-const RUNTIME_SELECT_OPTIONS_EXTENSION: &str = "x-kerminal-select-options";
 const MAX_RUNTIME_SELECT_OPTIONS: usize = 500;
 const MAX_RUNTIME_OPTION_LABEL_CHARS: usize = 512;
 const MAX_RUNTIME_OPTION_VALUE_BYTES: usize = 512;
@@ -137,12 +136,10 @@ pub(super) enum SelectSource {
 }
 
 /// 只接受显式的只读绑定；格式不符时回退普通文本输入，
-/// 让旧宿主和新宿主都不会因扩展字段写错而丢失可编辑能力。
-fn runtime_select_binding(extensions: &BTreeMap<String, Value>) -> Option<String> {
-    let binding = extensions
-        .get(RUNTIME_SELECT_OPTIONS_EXTENSION)?
-        .as_str()?
-        .strip_prefix('$')?;
+/// 避免因字段写错而丢失可编辑能力。
+/// @author kongweiguang
+fn runtime_select_binding(select_options: Option<&str>) -> Option<String> {
+    let binding = select_options?.strip_prefix('$')?;
     BindingPath::parse(binding).ok()?;
     Some(binding.to_owned())
 }
@@ -292,10 +289,11 @@ impl NativeRenderer {
                 bind,
                 placeholder,
                 on_submit,
-                extensions,
+                select_options,
+                on_change,
                 ..
             } => {
-                if let Some(binding) = runtime_select_binding(extensions) {
+                if let Some(binding) = runtime_select_binding(select_options.as_deref()) {
                     let choices = self.runtime_select_choices(&binding);
                     self.add_select(
                         key,
@@ -305,9 +303,8 @@ impl NativeRenderer {
                             choices,
                             stale: false,
                         },
-                        extensions
-                            .get("x-kerminal-on-change")
-                            .and_then(Value::as_str)
+                        on_change
+                            .as_deref()
                             .filter(|action| !action.trim().is_empty())
                             .map(str::to_owned),
                         window,
@@ -413,15 +410,14 @@ impl NativeRenderer {
             Select {
                 bind,
                 options,
-                extensions,
+                on_change,
                 ..
             } => self.add_select(
                 key,
                 bind,
                 SelectSource::Static(options.clone()),
-                extensions
-                    .get("x-kerminal-on-change")
-                    .and_then(Value::as_str)
+                on_change
+                    .as_deref()
                     .filter(|action| !action.trim().is_empty())
                     .map(str::to_owned),
                 window,
@@ -573,7 +569,7 @@ impl NativeRenderer {
         data
     }
 
-    /// `x-kerminal-requires-text` 等显式依赖只把失效下拉当成缺值，
+    /// `requires_text` 等显式依赖只把失效下拉当成缺值，
     /// 这样 Start 会被禁用，而其他没有声明依赖的动作继续可用。
     pub(super) fn is_stale_runtime_binding(&self, bind: &str) -> bool {
         self.fields.values().any(|field| {

@@ -1,8 +1,6 @@
 //! 验证 Vault 写入期间的秘密草稿与重复操作门禁，以及运行时下拉选项的输入规则。
 //! @author kongweiguang
 
-use std::collections::BTreeMap;
-
 use serde_json::json;
 
 use super::SecretWriteState;
@@ -22,32 +20,25 @@ fn secret_write_preserves_edits_and_rejects_overlapping_writes() {
     assert!(!state.is_pending());
 }
 
-/// 扩展只接受带 `$` 的合法只读绑定；缺少前缀、空路径或非法段都回退普通输入。
+/// 运行时下拉绑定只接受带 `$` 的合法只读绑定；缺少前缀、空路径或非法段都回退普通输入。
+/// @author kongweiguang
 #[test]
-fn runtime_select_extension_requires_a_read_only_binding() {
-    let mut extensions = BTreeMap::new();
-    extensions.insert(
-        "x-kerminal-select-options".into(),
-        json!("$address_options"),
-    );
+fn runtime_select_binding_requires_a_read_only_binding() {
     assert_eq!(
-        super::runtime_select_binding(&extensions).as_deref(),
+        super::runtime_select_binding(Some("$address_options")).as_deref(),
         Some("address_options")
     );
 
     for invalid in [
-        json!("address_options"),
-        json!("$"),
-        json!("$address..options"),
-        json!("$address.options!"),
-        json!(7),
+        "address_options",
+        "$",
+        "$address..options",
+        "$address.options!",
     ] {
-        extensions.insert("x-kerminal-select-options".into(), invalid);
-        assert!(super::runtime_select_binding(&extensions).is_none());
+        assert!(super::runtime_select_binding(Some(invalid)).is_none());
     }
 
-    extensions.remove("x-kerminal-select-options");
-    assert!(super::runtime_select_binding(&extensions).is_none());
+    assert!(super::runtime_select_binding(None).is_none());
 }
 
 /// 运行时候选只接受非空字符串标签和值；重复值保留首个，避免选择位置歧义。
