@@ -508,6 +508,8 @@ fn fixture_profile(
         shell_dialect: RemoteShellDialect::Posix,
         connect_timeout_ms: 20_000,
         keepalive_interval_ms: None,
+        forward_agent: false,
+        host_key_policy: Default::default(),
     }
 }
 

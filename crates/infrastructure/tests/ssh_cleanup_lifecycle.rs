@@ -48,6 +48,8 @@ fn test_service(
         shell_dialect: RemoteShellDialect::Posix,
         connect_timeout_ms: 2_000,
         keepalive_interval_ms: None,
+        forward_agent: false,
+        host_key_policy: Default::default(),
     };
     let credentials = Arc::new(TestCredentialResolver::default());
     credentials.insert_password("cleanup-test:password", "test-password");

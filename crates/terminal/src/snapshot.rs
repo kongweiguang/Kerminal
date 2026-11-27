@@ -482,6 +482,15 @@ impl Default for RenderSnapshotRequest {
     }
 }
 
+/// 可映射到当前活动网格的 prompt 起始行；退出码来自同一命令块的完成标记。
+///
+/// @author kongweiguang
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TerminalPromptMarker {
+    pub absolute_line: i64,
+    pub exit_code: Option<i32>,
+}
+
 /// RenderSnapshot 是 engine 到 UI 的 typed view model，不包含 GPU/GPUI 对象。
 ///
 /// @author kongweiguang
@@ -505,6 +514,8 @@ pub struct RenderSnapshot {
     pub modes: TerminalModes,
     pub palette: TerminalPalette,
     pub rows: Arc<[TerminalRow]>,
+    /// 坐标与 `rows` 共用当前 grid 和 scroll origin；被裁剪或失效的标记不会返回。
+    pub prompt_markers: Arc<[TerminalPromptMarker]>,
     pub dirty_rows: Arc<[u16]>,
     pub selection: Option<TerminalSelection>,
     pub search_matches: Arc<[TerminalSearchMatch]>,

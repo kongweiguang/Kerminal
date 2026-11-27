@@ -111,6 +111,8 @@ fn rdp_profile(protocol: RemoteProtocol) -> HostConnectionProfile {
         shell_dialect: RemoteShellDialect::Unknown,
         connect_timeout_ms: 2_000,
         keepalive_interval_ms: None,
+        forward_agent: false,
+        host_key_policy: Default::default(),
     }
 }
 

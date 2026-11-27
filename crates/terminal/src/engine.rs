@@ -24,12 +24,13 @@ use crate::output_capture::{
     OutputCapture, TerminalOutputEvent, TerminalTranscriptSnapshot, TranscriptCaptureId,
     TranscriptIncompleteReason, TranscriptUnavailableReason,
 };
+use crate::prompt_index::PromptHistory;
 use crate::shell_integration::{Osc133Scanner, ShellIntegrationMarker};
 use crate::snapshot::{
     OutputRevision, PlainTextSnapshot, PlainTextSnapshotRequest, RenderSnapshot,
     RenderSnapshotRequest, SelectionViewport, TerminalAttributes, TerminalColor, TerminalCursor,
     TerminalCursorCell, TerminalCursorShape, TerminalHyperlink, TerminalModes, TerminalPalette,
-    TerminalPoint, TerminalRgb, TerminalRow, TerminalRowWitness, TerminalRun,
+    TerminalPoint, TerminalPromptMarker, TerminalRgb, TerminalRow, TerminalRowWitness, TerminalRun,
     TerminalSearchLogicalLineWitness, TerminalSearchMatch, TerminalSearchProjection,
     TerminalSearchRequest, TerminalSearchResult, TerminalSearchRowWitness, TerminalSelection,
     TerminalSelectionKind, TerminalStyle, TerminalTextCellSpan, UnderlineStyle,
@@ -345,7 +346,10 @@ pub struct TerminalEngine {
     /// 记录 MouseDown 空锚点的坐标水位，避免 Alacritty 在历史满后把已裁掉的锚点夹到新行。
     selection_gesture_empty_anchor: Option<EmptySelectionGestureAnchor>,
     shell_integration_scanner: Osc133Scanner,
+    /// 仅保存可映射的主屏命令块，行坐标采用 origin 平移前的稳定值。
+    prompt_history: PromptHistory,
     output_capture: OutputCapture,
+    last_completed_capture: Option<TranscriptCaptureId>,
     cursor_style_tracker: CursorStyleTracker,
 }
 
@@ -380,6 +384,11 @@ pub struct TerminalOutput {
 ///
 /// @author kongweiguang
 pub enum TerminalHostEvent {
+    /// 由 PTY 提供的文本，宿主应自行决定是否显示通知。
+    DesktopNotification {
+        title: Option<String>,
+        body: String,
+    },
     ClipboardStore {
         kind: ClipboardType,
         text: String,
@@ -491,7 +500,9 @@ impl TerminalEngine {
             selection_gesture_had_range: false,
             selection_gesture_empty_anchor: None,
             shell_integration_scanner: Osc133Scanner::default(),
+            prompt_history: PromptHistory::default(),
             output_capture: OutputCapture::default(),
+            last_completed_capture: None,
             cursor_style_tracker: CursorStyleTracker::default(),
         })
     }
@@ -504,8 +515,43 @@ impl TerminalEngine {
     pub fn process_output(&mut self, bytes: &[u8]) -> TerminalOutput {
         let scanned_markers = self.shell_integration_scanner.advance_with_offsets(bytes);
         self.cursor_style_tracker.advance(bytes);
-        self.parser.advance(&mut self.term, bytes);
+        let notifications = self.shell_integration_scanner.take_notifications();
+        let mut output = TerminalOutput::default();
+        let mut offset = 0;
+        let mut markers = scanned_markers.iter().peekable();
+        let mut notifications = notifications.into_iter().peekable();
+        while markers.peek().is_some() || notifications.peek().is_some() {
+            let marker_offset = markers
+                .peek()
+                .map_or(usize::MAX, |marker| marker.end_offset);
+            let notification_offset = notifications
+                .peek()
+                .map_or(usize::MAX, |event| event.end_offset);
+            let end = marker_offset
+                .min(notification_offset)
+                .min(bytes.len())
+                .max(offset);
+            self.parser.advance(&mut self.term, &bytes[offset..end]);
+            self.sync_term_grid_epoch();
+            self.drain_host_events(&mut output);
+            if marker_offset <= notification_offset {
+                if let Some(marker) = markers.next() {
+                    self.record_prompt_marker(marker.marker);
+                }
+            } else if let Some(notification) = notifications.next() {
+                output
+                    .host_events
+                    .push(TerminalHostEvent::DesktopNotification {
+                        title: notification.title,
+                        body: notification.body,
+                    });
+            }
+            offset = end;
+        }
+        self.parser.advance(&mut self.term, &bytes[offset..]);
         self.sync_term_grid_epoch();
+        self.prune_prompt_history();
+        self.drain_host_events(&mut output);
         let alternate_screen = self
             .term
             .renderable_content()
@@ -527,8 +573,14 @@ impl TerminalEngine {
             self.last_grid_revision = self.revision;
         }
         self.collect_damage();
-        let mut output = TerminalOutput::default();
         self.capture_output_segments(bytes, &scanned_markers, &mut output);
+        output
+    }
+
+    /// 在每个扫描边界消费 VT 回调，使通知和宿主事件保持 PTY 字节顺序。
+    ///
+    /// @author kongweiguang
+    fn drain_host_events(&mut self, output: &mut TerminalOutput) {
         let events = std::mem::take(
             &mut *self
                 .event_proxy
@@ -595,7 +647,6 @@ impl TerminalEngine {
                 }
             }
         }
-        output
     }
 
     /// 让 transcript capture 与 OSC marker 共用同一 wire 顺序，避免同块 C/D 的 block-ID 错配。
@@ -627,6 +678,9 @@ impl TerminalEngine {
                 ShellIntegrationMarker::CommandFinished { exit_code } => {
                     let id = self.output_capture.active_id();
                     output.events.extend(self.output_capture.finish(exit_code));
+                    if id.is_some() {
+                        self.last_completed_capture = id;
+                    }
                     id
                 }
                 ShellIntegrationMarker::PromptStart | ShellIntegrationMarker::PromptEnd => None,
@@ -642,6 +696,135 @@ impl TerminalEngine {
                 .events
                 .extend(self.output_capture.advance(&bytes[offset..]));
         }
+    }
+
+    /// 在标记完成的真实 VT 位置记录命令块；备用屏和缺少 prompt 的边界不猜测关联。
+    ///
+    /// @author kongweiguang
+    fn record_prompt_marker(&mut self, marker: ShellIntegrationMarker) {
+        if self
+            .term
+            .renderable_content()
+            .mode
+            .contains(TermMode::ALT_SCREEN)
+        {
+            return;
+        }
+        let grid = self.term.grid();
+        self.prompt_history.record(
+            marker,
+            i64::from(grid.cursor.point.line.0),
+            grid.scroll_origin(),
+        );
+    }
+
+    /// 历史满后 origin 继续递增，只有仍在网格内的 prompt 才能用于跳转。
+    ///
+    /// @author kongweiguang
+    fn prune_prompt_history(&mut self) {
+        let grid = self.term.grid();
+        self.prompt_history.prune(
+            grid.scroll_origin(),
+            i64::from(grid.topmost_line().0),
+            i64::from(grid.bottommost_line().0),
+        );
+    }
+
+    /// 将已验证的稳定行转换到当前网格，避免把历史裁剪后的旧坐标暴露给界面。
+    ///
+    /// @author kongweiguang
+    fn prompt_markers(&self) -> Vec<TerminalPromptMarker> {
+        let grid = self.term.grid();
+        self.prompt_history.markers(
+            grid.scroll_origin(),
+            i64::from(grid.topmost_line().0),
+            i64::from(grid.bottommost_line().0),
+        )
+    }
+
+    /// 从当前视口顶端向历史方向寻找最近的可滚动 prompt，返回绝对 offset。
+    ///
+    /// @author kongweiguang
+    pub fn previous_prompt_scroll_offset(&self) -> Option<usize> {
+        let current = self.term.grid().display_offset();
+        self.prompt_markers()
+            .into_iter()
+            .filter_map(|marker| usize::try_from(-i128::from(marker.absolute_line)).ok())
+            .filter(|offset| *offset > current)
+            .min()
+    }
+
+    /// 从当前视口顶端向实时屏幕寻找下一个 prompt；没有更近目标时回到底端。
+    ///
+    /// @author kongweiguang
+    pub fn next_prompt_scroll_offset(&self) -> Option<usize> {
+        let current = self.term.grid().display_offset();
+        if current == 0 {
+            return None;
+        }
+        self.prompt_markers()
+            .into_iter()
+            .filter_map(|marker| usize::try_from((-i128::from(marker.absolute_line)).max(0)).ok())
+            .filter(|offset| *offset < current)
+            .max()
+            .or(Some(0))
+    }
+
+    /// 优先复用最近完整转录，读取预算只截取 UTF-8 前缀，不把活动或断开的命令当作完成。
+    ///
+    /// @author kongweiguang
+    pub fn last_command_output(&self, max_bytes: usize) -> Option<String> {
+        let id = self.last_completed_capture?;
+        self.output_capture
+            .snapshot(id, max_bytes)
+            .ok()
+            .map(|snapshot| snapshot.text.to_string())
+    }
+
+    /// 清空活动屏幕和主屏历史但保留 parser、会话及转录句柄；所有旧网格坐标立即失效。
+    ///
+    /// @author kongweiguang
+    pub fn clear_history(&mut self) {
+        if self.term.mode().contains(TermMode::ALT_SCREEN) {
+            // Alacritty 只暴露活动 grid；暂时缩小历史容量可安全清理隐藏的主屏，
+            // 不切换屏幕或改写其已保存光标。set_options 只额外产生标题事件。
+            let pending = std::mem::take(
+                &mut *self
+                    .event_proxy
+                    .0
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()),
+            );
+            self.term.set_options(Config {
+                scrolling_history: 0,
+                ..Config::default()
+            });
+            self.term.set_options(Config {
+                scrolling_history: self.scrollback_limit,
+                ..Config::default()
+            });
+            *self
+                .event_proxy
+                .0
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = pending;
+            self.sync_term_grid_epoch();
+        }
+        self.term.grid_mut().reset_region(..);
+        self.term.grid_mut().clear_history();
+        self.term.selection = None;
+        self.selection = None;
+        self.selection_gesture_ended = self.selection_gesture_id.is_some();
+        self.selection_gesture_had_range = false;
+        self.selection_gesture_empty_anchor = None;
+        self.prompt_history.clear();
+        self.last_completed_capture = None;
+        self.grid_epoch = self.grid_epoch.wrapping_add(1);
+        self.invalidate_all_render_rows();
+        self.revision = self.revision.wrapping_add(1);
+        self.last_grid_revision = self.revision;
+        self.record_damage((0..self.size.rows()).collect());
+        self.term.reset_damage();
     }
 
     /// 查询当前 engine 保留的 command transcript；字节上限在 UTF-8 边界处裁剪。
@@ -704,10 +887,7 @@ impl TerminalEngine {
     /// @author kongweiguang
     pub fn reset_for_reconnect(&mut self) -> Result<(), TerminalEngineError> {
         let next_revision = self.revision.wrapping_add(1);
-        let next_grid_epoch = self
-            .grid_epoch
-            .checked_add(1)
-            .expect("terminal grid epoch exhausted");
+        let next_grid_epoch = self.grid_epoch.wrapping_add(1);
         let palette = self.palette;
         let mut output_capture = std::mem::take(&mut self.output_capture);
         output_capture.invalidate_active(TranscriptIncompleteReason::Reconnected);
@@ -1082,11 +1262,9 @@ impl TerminalEngine {
     fn sync_term_grid_epoch(&mut self) {
         let term_epoch = self.term.grid_epoch();
         if term_epoch != self.observed_term_grid_epoch {
-            self.grid_epoch = self
-                .grid_epoch
-                .checked_add(1)
-                .expect("terminal grid epoch exhausted");
+            self.grid_epoch = self.grid_epoch.wrapping_add(1);
             self.observed_term_grid_epoch = term_epoch;
+            self.prompt_history.clear();
         }
     }
 
@@ -1328,6 +1506,7 @@ impl TerminalEngine {
             modes,
             palette: self.effective_palette(),
             rows: rows.into(),
+            prompt_markers: self.prompt_markers().into(),
             dirty_rows: self.dirty_since(request.since_revision).into(),
             selection,
             search_matches: Arc::from([]),
@@ -1913,7 +2092,7 @@ fn cursor_cell_from_cell(
     }
 }
 
-/// 將相邻且同样式的 cell 合并为一段，宽字符 spacer 仅扩展列宽不重复绘字。
+/// 将相邻同样式的 cell 合并；宽字 spacer 只占列，不得进入软换行的逻辑文本。
 ///
 /// @author kongweiguang
 fn push_cell_run(
@@ -1923,7 +2102,9 @@ fn push_cell_run(
     style: TerminalStyle,
     hyperlink: Option<TerminalHyperlink>,
 ) {
-    let spacer = cell.flags.contains(Flags::WIDE_CHAR_SPACER);
+    let spacer = cell
+        .flags
+        .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER);
     if let Some(last) = runs.last_mut().filter(|last| {
         last.style == style && last.hyperlink == hyperlink && last.end_column == column
     }) {

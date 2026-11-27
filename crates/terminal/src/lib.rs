@@ -2,15 +2,19 @@
 //!
 //! @author kongweiguang
 
+pub mod copy_mode;
 mod cursor_style;
 pub mod cursor_visibility;
 pub mod engine;
 pub mod input;
 pub mod output_capture;
+mod prompt_index;
+pub mod quick_select;
 pub mod shell_editing;
 pub mod shell_integration;
 pub mod snapshot;
 
+pub use copy_mode::{CopyModeAction, CopyModeKey, CopyModeSelectionMode, CopyModeState};
 pub use engine::{
     TerminalEngine, TerminalEngineError, TerminalHostEvent, TerminalLimits, TerminalOutput,
 };
@@ -19,9 +23,12 @@ pub use output_capture::{
     TerminalOutputEvent, TerminalTranscriptSnapshot, TerminalTranscriptState, TranscriptCaptureId,
     TranscriptIncompleteReason, TranscriptUnavailableReason,
 };
+pub use quick_select::{
+    QuickSelectFilter, QuickSelectKind, QuickSelectMatch, filter_quick_select, find_quick_select,
+};
 pub use shell_integration::ShellIntegrationMarker;
 pub use snapshot::{
     PlainTextSnapshot, PlainTextSnapshotRequest, RenderSnapshot, RenderSnapshotRequest,
-    TerminalColor, TerminalCursorCell, TerminalModes, TerminalPalette, TerminalRgb,
-    TerminalSearchRequest, TerminalSearchResult, TerminalSelection,
+    TerminalColor, TerminalCursorCell, TerminalModes, TerminalPalette, TerminalPromptMarker,
+    TerminalRgb, TerminalSearchRequest, TerminalSearchResult, TerminalSelection,
 };

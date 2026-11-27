@@ -161,6 +161,7 @@ fn snapshot(
         dirty_rows: dirty_rows.into(),
         selection: None,
         search_matches: Arc::from([]),
+        prompt_markers: Default::default(),
     }
 }
 

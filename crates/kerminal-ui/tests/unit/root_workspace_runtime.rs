@@ -242,6 +242,7 @@ fn render_snapshot(
         dirty_rows: Arc::from(Vec::<u16>::new()),
         selection: None,
         search_matches: Arc::from([]),
+        prompt_markers: Default::default(),
     }
 }
 

@@ -313,6 +313,8 @@ fn build_probe_target(mut request: ConnectionProbeRequest) -> AppResult<Connecti
         shell_dialect: RemoteShellDialect::Unknown,
         connect_timeout_ms: request.timeout.as_millis().min(u64::MAX as u128) as u64,
         keepalive_interval_ms: None,
+        forward_agent: request.draft.terminal_options.forward_agent,
+        host_key_policy: request.draft.terminal_options.host_key_policy,
     };
     Ok(ConnectionProbeTarget {
         profile,

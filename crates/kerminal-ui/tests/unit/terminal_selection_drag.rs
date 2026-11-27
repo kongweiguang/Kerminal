@@ -108,6 +108,7 @@ fn terminal_point_projection_keeps_its_viewport_metadata() {
         dirty_rows: Arc::from([]),
         selection: None,
         search_matches: Arc::from([]),
+        prompt_markers: Default::default(),
     };
 
     let (point, viewport) = terminal_point_and_viewport_from_cell(

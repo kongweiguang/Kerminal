@@ -21,14 +21,14 @@ pub use advanced::{
 pub use keybindings::{KeybindingPreference, KeybindingScope};
 pub use mcp::{McpBindMode, McpSettings};
 pub use terminal::{
-    TerminalColorScheme, TerminalCommandSuggestionMenuShortcut,
-    TerminalCommandSuggestionPresentation, TerminalCommandSuggestionRemoteRefresh,
-    TerminalCursorStyle, TerminalFontWeight, TerminalInlineSuggestionAcceptKey,
-    TerminalInlineSuggestionProviderSettings, TerminalInlineSuggestionSettings,
-    TerminalKeywordHighlightColorPair, TerminalKeywordHighlightCustomColors,
-    TerminalKeywordHighlightMatchMode, TerminalKeywordHighlightRule,
-    TerminalKeywordHighlightSettings, TerminalKeywordHighlightStyle, TerminalRightClickBehavior,
-    TerminalSettings,
+    CustomTerminalColorScheme, TerminalBellMode, TerminalColorScheme,
+    TerminalCommandSuggestionMenuShortcut, TerminalCommandSuggestionPresentation,
+    TerminalCommandSuggestionRemoteRefresh, TerminalCursorStyle, TerminalFontWeight,
+    TerminalInlineSuggestionAcceptKey, TerminalInlineSuggestionProviderSettings,
+    TerminalInlineSuggestionSettings, TerminalKeywordHighlightColorPair,
+    TerminalKeywordHighlightCustomColors, TerminalKeywordHighlightMatchMode,
+    TerminalKeywordHighlightRule, TerminalKeywordHighlightSettings, TerminalKeywordHighlightStyle,
+    TerminalKeywordTriggerAction, TerminalRightClickBehavior, TerminalSettings,
 };
 /// 设置用例使用的稳定应用投影；它不直接描述任何 TOML 表层级。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

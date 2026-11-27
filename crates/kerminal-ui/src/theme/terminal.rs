@@ -103,6 +103,96 @@ pub(crate) fn terminal_palette_for_mode(
                 0x6e7681, 0xffa198, 0x7ee787, 0xd29922, 0x79c0ff, 0xd2a8ff, 0x56d4dd, 0xf0f6fc,
             ],
         },
+        (TerminalColorScheme::Catppuccin, false) => TerminalThemePalette {
+            foreground: 0x4c4f69,
+            background: 0xeff1f5,
+            cursor: 0x4c4f69,
+            ansi: [
+                0x5c5f77, 0xd20f39, 0x40a02b, 0xdf8e1d, 0x1e66f5, 0xea76cb, 0x179299, 0xacb0be,
+                0x6c6f85, 0xd20f39, 0x40a02b, 0xdf8e1d, 0x1e66f5, 0xea76cb, 0x179299, 0xbcc0cc,
+            ],
+        },
+        (TerminalColorScheme::Catppuccin, true) => TerminalThemePalette {
+            foreground: 0xcdd6f4,
+            background: 0x1e1e2e,
+            cursor: 0xf5e0dc,
+            ansi: [
+                0x45475a, 0xf38ba8, 0xa6e3a1, 0xf9e2af, 0x89b4fa, 0xf5c2e7, 0x94e2d5, 0xbac2de,
+                0x585b70, 0xf38ba8, 0xa6e3a1, 0xf9e2af, 0x89b4fa, 0xf5c2e7, 0x94e2d5, 0xa6adc8,
+            ],
+        },
+        (TerminalColorScheme::Dracula, false) => TerminalThemePalette {
+            foreground: 0x282a36,
+            background: 0xf8f8f2,
+            cursor: 0x6272a4,
+            ansi: [
+                0x282a36, 0xd53e4f, 0x2b8a5e, 0x9a6700, 0x4b62a8, 0x8a4fb5, 0x087f8c, 0xe8e8e2,
+                0x6272a4, 0xb83245, 0x218052, 0x865900, 0x40549b, 0x7942a4, 0x06717d, 0xffffff,
+            ],
+        },
+        (TerminalColorScheme::Dracula, true) => TerminalThemePalette {
+            foreground: 0xf8f8f2,
+            background: 0x282a36,
+            cursor: 0xf8f8f2,
+            ansi: [
+                0x21222c, 0xff5555, 0x50fa7b, 0xf1fa8c, 0xbd93f9, 0xff79c6, 0x8be9fd, 0xf8f8f2,
+                0x6272a4, 0xff6e6e, 0x69ff94, 0xffffa5, 0xd6acff, 0xff92df, 0xa4ffff, 0xffffff,
+            ],
+        },
+        (TerminalColorScheme::Nord, false) => TerminalThemePalette {
+            foreground: 0x2e3440,
+            background: 0xeceff4,
+            cursor: 0x4c566a,
+            ansi: [
+                0x3b4252, 0xbf616a, 0x6b8055, 0x9b7639, 0x4c7193, 0x9a648a, 0x528b91, 0xe5e9f0,
+                0x4c566a, 0xbf616a, 0x6b8055, 0x9b7639, 0x4c7193, 0x9a648a, 0x528b91, 0xeceff4,
+            ],
+        },
+        (TerminalColorScheme::Nord, true) => TerminalThemePalette {
+            foreground: 0xd8dee9,
+            background: 0x2e3440,
+            cursor: 0xd8dee9,
+            ansi: [
+                0x3b4252, 0xbf616a, 0xa3be8c, 0xebcb8b, 0x81a1c1, 0xb48ead, 0x88c0d0, 0xe5e9f0,
+                0x4c566a, 0xbf616a, 0xa3be8c, 0xebcb8b, 0x81a1c1, 0xb48ead, 0x8fbcbb, 0xeceff4,
+            ],
+        },
+        (TerminalColorScheme::Gruvbox, false) => TerminalThemePalette {
+            foreground: 0x3c3836,
+            background: 0xfbf1c7,
+            cursor: 0x3c3836,
+            ansi: [
+                0x282828, 0xcc241d, 0x98971a, 0xd79921, 0x458588, 0xb16286, 0x689d6a, 0xa89984,
+                0x928374, 0x9d0006, 0x79740e, 0xb57614, 0x076678, 0x8f3f71, 0x427b58, 0x7c6f64,
+            ],
+        },
+        (TerminalColorScheme::Gruvbox, true) => TerminalThemePalette {
+            foreground: 0xebdbb2,
+            background: 0x282828,
+            cursor: 0xebdbb2,
+            ansi: [
+                0x282828, 0xcc241d, 0x98971a, 0xd79921, 0x458588, 0xb16286, 0x689d6a, 0xa89984,
+                0x928374, 0xfb4934, 0xb8bb26, 0xfabd2f, 0x83a598, 0xd3869b, 0x8ec07c, 0xebdbb2,
+            ],
+        },
+        (TerminalColorScheme::OneDark, false) => TerminalThemePalette {
+            foreground: 0x383a42,
+            background: 0xfafafa,
+            cursor: 0x526fff,
+            ansi: [
+                0x383a42, 0xe45649, 0x50a14f, 0xc18401, 0x4078f2, 0xa626a4, 0x0184bc, 0xa0a1a7,
+                0x696c77, 0xe45649, 0x50a14f, 0xc18401, 0x4078f2, 0xa626a4, 0x0184bc, 0xffffff,
+            ],
+        },
+        (TerminalColorScheme::OneDark, true) => TerminalThemePalette {
+            foreground: 0xabb2bf,
+            background: 0x282c34,
+            cursor: 0x528bff,
+            ansi: [
+                0x282c34, 0xe06c75, 0x98c379, 0xe5c07b, 0x61afef, 0xc678dd, 0x56b6c2, 0xabb2bf,
+                0x5c6370, 0xe06c75, 0x98c379, 0xe5c07b, 0x61afef, 0xc678dd, 0x56b6c2, 0xffffff,
+            ],
+        },
     };
     TerminalPalette::from_ansi(
         rgb_from_hex(palette.foreground),

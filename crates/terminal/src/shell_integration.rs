@@ -27,6 +27,14 @@ pub(crate) struct ScannedShellMarker {
     pub end_offset: usize,
 }
 
+/// 通知与标记共享同一条扫描流，offset 用来与 VT 宿主事件合并排序。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ScannedNotification {
+    pub title: Option<String>,
+    pub body: String,
+    pub end_offset: usize,
+}
+
 /// 跨 PTY 读取块保留的有限状态机，避免 chunk 边界切断 OSC 或复制无限 payload。
 ///
 /// @author kongweiguang
@@ -39,6 +47,7 @@ pub(crate) struct Osc133Scanner {
     payload: Vec<u8>,
     /// 仅暂存本次扫描最后一个有效目录，取走后不形成第二份持久目录状态。
     current_working_directory: Option<String>,
+    notifications: Vec<ScannedNotification>,
 }
 
 impl Osc133Scanner {
@@ -92,6 +101,13 @@ impl Osc133Scanner {
         self.current_working_directory.take()
     }
 
+    /// 把本次扫描识别的通知交还引擎，避免跨读取块重复发出。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn take_notifications(&mut self) -> Vec<ScannedNotification> {
+        std::mem::take(&mut self.notifications)
+    }
+
     /// 在发现完整 ESC ] 序列后开始一个有最大 payload 的 OSC 候选。
     ///
     /// @author kongweiguang
@@ -125,6 +141,12 @@ impl Osc133Scanner {
                 markers.push(ScannedShellMarker { marker, end_offset });
             } else if let Some(directory) = parse_working_directory(&self.payload) {
                 self.current_working_directory = Some(directory);
+            } else if let Some((title, body)) = parse_notification(&self.payload) {
+                self.notifications.push(ScannedNotification {
+                    title,
+                    body,
+                    end_offset,
+                });
             }
         }
         self.discard_osc();
@@ -140,6 +162,40 @@ impl Osc133Scanner {
         self.overflowed = false;
         self.payload.clear();
     }
+}
+
+/// 只接收两种明确的通知协议，按字符裁剪并删除控制字符以约束不可信文本。
+///
+/// @author kongweiguang
+fn parse_notification(payload: &[u8]) -> Option<(Option<String>, String)> {
+    let (title, body, require_body) = if let Some(message) = payload.strip_prefix(b"9;") {
+        if message.starts_with(b"4;") {
+            return None;
+        }
+        (None, message, true)
+    } else {
+        let fields = payload.strip_prefix(b"777;notify;")?;
+        let separator = fields.iter().position(|byte| *byte == b';')?;
+        let title = sanitize_notification(&fields[..separator], 128);
+        (
+            (!title.is_empty()).then_some(title),
+            &fields[separator + 1..],
+            false,
+        )
+    };
+    let body = sanitize_notification(body, 512);
+    (!require_body || !body.is_empty()).then_some((title, body))
+}
+
+/// 替换非法 UTF-8 并限制字符数；原始 OSC 已有独立字节上限。
+///
+/// @author kongweiguang
+fn sanitize_notification(bytes: &[u8], limit: usize) -> String {
+    String::from_utf8_lossy(bytes)
+        .chars()
+        .filter(|character| !character.is_control())
+        .take(limit)
+        .collect()
 }
 
 /// 从 OSC payload 解析 OSC 133 子类型和可选退出码，忽略其它 OSC 与扩展字段。

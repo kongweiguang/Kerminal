@@ -83,6 +83,20 @@ fn probe_plan_uses_ephemeral_reference_for_new_password() {
     assert!(!format!("{:?}", built.transient_credentials[0]).contains("test secret"));
 }
 
+/// 临时连接探测沿用主机草稿中的 SSH 安全选项，避免探测与保存后的 profile 分叉。
+#[test]
+fn ssh_probe_plan_preserves_host_security_options() {
+    let mut draft = ssh_draft(HostAuthenticationMode::Agent);
+    draft.terminal_options.forward_agent = true;
+    draft.terminal_options.host_key_policy = kerminal_domain::connections::SshHostKeyPolicy::Strict;
+    let built = build_probe_target(request(draft, Vec::new())).expect("合法 SSH 草稿");
+    assert!(built.profile.forward_agent);
+    assert_eq!(
+        built.profile.host_key_policy,
+        kerminal_domain::connections::SshHostKeyPolicy::Strict
+    );
+}
+
 /// 确认 RDP 可用性探测不会把输入的秘密放进客户端或网络目标。
 #[test]
 fn probe_plan_drops_rdp_password_without_client_or_network_payload() {

@@ -1327,9 +1327,18 @@ fn validate_host_connection_options(
                     ("keepalive_seconds", ValueKind::Integer),
                     ("term", ValueKind::String),
                     ("working_directory", ValueKind::String),
+                    ("forward_agent", ValueKind::Boolean),
+                    ("host_key_policy", ValueKind::String),
                 ],
                 "SSH 终端选项类型无效",
             )?;
+            if terminal
+                .get("host_key_policy")
+                .and_then(toml::Value::as_str)
+                .is_some_and(|policy| !matches!(policy, "autoTrust" | "strict"))
+            {
+                return Err(invalid_configuration_shape("SSH 主机密钥策略无效"));
+            }
             for (key, minimum) in [("connect_timeout_seconds", 1), ("keepalive_seconds", 0)] {
                 if terminal
                     .get(key)

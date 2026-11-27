@@ -214,6 +214,8 @@ where
         shell_dialect: RemoteShellDialect::Posix,
         connect_timeout_ms: 20_000,
         keepalive_interval_ms: None,
+        forward_agent: false,
+        host_key_policy: Default::default(),
     };
     let host_id = profile.host_id.clone();
     let remote: Arc<dyn RemoteConnectionService> =

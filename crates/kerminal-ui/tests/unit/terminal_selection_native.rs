@@ -1004,6 +1004,11 @@ fn scheme_name(scheme: TerminalColorScheme) -> &'static str {
         TerminalColorScheme::TokyoNight => "tokyonight",
         TerminalColorScheme::Solarized => "solarized",
         TerminalColorScheme::Github => "github",
+        TerminalColorScheme::Catppuccin => "catppuccin",
+        TerminalColorScheme::Dracula => "dracula",
+        TerminalColorScheme::Nord => "nord",
+        TerminalColorScheme::Gruvbox => "gruvbox",
+        TerminalColorScheme::OneDark => "onedark",
     }
 }
 

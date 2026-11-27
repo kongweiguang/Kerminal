@@ -1844,6 +1844,12 @@ impl HostEditor {
                         &self.inputs.working_directory,
                         cx,
                     )),
+                    // 编辑器尚未暴露这两项，必须沿用原快照以免保存主机时重置。
+                    ..self
+                        .original
+                        .as_ref()
+                        .map(|host| host.terminal_options.clone())
+                        .unwrap_or_default()
                 }
             } else {
                 self.original

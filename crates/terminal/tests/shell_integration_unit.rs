@@ -225,6 +225,27 @@ fn cancelled_directory_notification_does_not_consume_the_next_osc() {
     }
 }
 
+/// 校验通知仍使用同一跨块扫描器，并能在消费后清空暂存事件。
+///
+/// @author kongweiguang
+#[test]
+fn notifications_share_scanner_and_report_offsets() {
+    let mut scanner = Osc133Scanner::default();
+    assert!(scanner.advance_with_offsets(b"\x1b]9;hello").is_empty());
+    assert!(scanner.take_notifications().is_empty());
+    let events =
+        scanner.advance_with_offsets(b"\x07\x1b]777;notify;title;body\x1b\\\x1b]133;A\x07");
+    let notifications = scanner.take_notifications();
+    assert_eq!(notifications.len(), 2);
+    assert_eq!(notifications[0].end_offset, 1);
+    assert_eq!(notifications[0].title, None);
+    assert_eq!(notifications[0].body, "hello");
+    assert_eq!(notifications[1].title.as_deref(), Some("title"));
+    assert_eq!(notifications[1].body, "body");
+    assert_eq!(events[0].marker, ShellIntegrationMarker::PromptStart);
+    assert!(scanner.take_notifications().is_empty());
+}
+
 /// 未以 ST 结束的 OSC 被新 ESC 打断时不得吞掉紧随其后的合法目录和命令标记。
 ///
 /// @author kongweiguang

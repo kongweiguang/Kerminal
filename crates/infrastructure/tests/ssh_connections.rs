@@ -74,6 +74,8 @@ fn profile_for(
         shell_dialect: RemoteShellDialect::Posix,
         connect_timeout_ms: 2_000,
         keepalive_interval_ms: None,
+        forward_agent: false,
+        host_key_policy: Default::default(),
     }
 }
 
@@ -641,6 +643,8 @@ async fn generated_proxy_scope_reaches_runtime_credential_resolver() {
         shell_dialect: RemoteShellDialect::Unknown,
         connect_timeout_ms: 1_000,
         keepalive_interval_ms: None,
+        forward_agent: false,
+        host_key_policy: Default::default(),
     };
     profile.route.proxy = Some(ProxyProfile {
         protocol: ProxyProtocol::Socks5,
@@ -1101,6 +1105,8 @@ async fn network_failure_is_not_classified_as_host_key_error() {
         shell_dialect: RemoteShellDialect::Posix,
         connect_timeout_ms: 2_000,
         keepalive_interval_ms: None,
+        forward_agent: false,
+        host_key_policy: Default::default(),
     };
     let host_id = profile.host_id.clone();
     let credentials = Arc::new(TestCredentialResolver::default());

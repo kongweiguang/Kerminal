@@ -188,6 +188,15 @@ pub struct SshRoute {
     pub jump_hosts: Vec<SshJumpHost>,
 }
 
+/// SSH 主机密钥策略作为纯领域契约，配置缺省时保持当前自动信任行为。
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SshHostKeyPolicy {
+    #[default]
+    AutoTrust,
+    Strict,
+}
+
 /// 经 repository 解析的连接目标。该值只有配置与引用，不能保存秘密。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HostConnectionProfile {
@@ -201,6 +210,10 @@ pub struct HostConnectionProfile {
     pub shell_dialect: RemoteShellDialect,
     pub connect_timeout_ms: u64,
     pub keepalive_interval_ms: Option<u64>,
+    /// SSH Agent 转发默认关闭；连接适配器按显式策略决定是否启用。
+    pub forward_agent: bool,
+    /// 主机密钥策略随主机配置传递，缺省兼容既有自动信任行为。
+    pub host_key_policy: SshHostKeyPolicy,
 }
 
 /// TCP endpoint for a local/remote tunnel; hostnames remain data, never shell text.

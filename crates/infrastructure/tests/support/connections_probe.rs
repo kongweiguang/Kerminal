@@ -255,6 +255,8 @@ fn transient_target(protocol: RemoteProtocol) -> ConnectionProbeTarget {
             shell_dialect: RemoteShellDialect::Unknown,
             connect_timeout_ms: 1_000,
             keepalive_interval_ms: None,
+            forward_agent: false,
+            host_key_policy: Default::default(),
         },
         sftp_remote_start_directory: (protocol == RemoteProtocol::Sftp)
             .then(|| RemotePath::parse("/").expect("static SFTP root path")),

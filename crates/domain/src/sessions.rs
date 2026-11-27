@@ -1,6 +1,8 @@
 //! 终端会话的领域类型。
 //!
 //! 这里仅描述会话身份、目标、所有者和生命周期，不持有窗口、PTY 或 SSH 资源。
+//!
+//! @author kongweiguang
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -203,6 +205,32 @@ pub enum SerialFlowControl {
     None,
     Software,
     Hardware,
+}
+
+/// 串口发送换行方式与平台无关，默认使用单个 LF。
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SerialLineEnding {
+    #[default]
+    Lf,
+    Cr,
+    CrLf,
+}
+
+/// 调试显示与发送选项仅表达用户意图，不持有串口资源或触发实际发送。
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SerialDisplayOptions {
+    pub hex_view: bool,
+    pub hex_send: bool,
+    pub show_timestamps: bool,
+    pub local_echo: bool,
+    pub line_ending: SerialLineEnding,
+}
+
+/// `None` 表示保持原线路状态，避免仅修改一路时意外重置另一路。
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SerialLineControl {
+    pub dtr: Option<bool>,
+    pub rts: Option<bool>,
 }
 
 /// 串口目标与线制配置；保留既有字段语义并显式表达 8N1/无流控等冻结配置。

@@ -23,6 +23,7 @@ fn terminal_options_apply_only_when_target_has_no_explicit_directory() {
     let options = HostTerminalOptions {
         term: Some("screen-256color".to_owned()),
         initial_working_directory: Some("/srv/default".to_owned()),
+        ..HostTerminalOptions::default()
     };
     let request = ssh_terminal_open_request(&target, TerminalSize::default(), options.clone());
     assert_eq!(request.term, "screen-256color");

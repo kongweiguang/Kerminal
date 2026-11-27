@@ -16,6 +16,15 @@ pub enum SplitDirection {
     Vertical,
 }
 
+/// 焦点导航方向独立于分屏轴，调用方无需根据布局结构推断相邻 pane。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PaneNavigationDirection {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
 /// v3 使用子 pane/split ID 作为键；保留键形状以便旧布局原样读写。
 pub type SplitLayoutSizes = std::collections::BTreeMap<String, f64>;
 
@@ -86,6 +95,68 @@ impl TerminalLayoutNode {
                 children.iter().any(|child| child.contains_pane(pane_id))
             }
         }
+    }
+
+    /// 按实际分屏权重投影整棵树，选择方向上最近且正交投影重叠最多的叶子。
+    ///
+    /// @author kongweiguang
+    pub fn adjacent_pane(
+        &self,
+        current: &PaneId,
+        direction: PaneNavigationDirection,
+    ) -> Option<PaneId> {
+        self.validate().ok()?;
+        let mut panes = Vec::new();
+        project_panes(self, PaneRect::unit(), &mut panes);
+        let origin = panes.iter().find(|(id, _)| id == current)?.1;
+        let mut best: Option<(PaneId, f64, f64)> = None;
+        for (id, rect) in panes {
+            if &id == current {
+                continue;
+            }
+            let (distance, overlap) = origin.distance_and_overlap(rect, direction);
+            if distance < 0.0 || overlap <= 0.0 {
+                continue;
+            }
+            if best
+                .as_ref()
+                .is_none_or(|(_, best_distance, best_overlap)| {
+                    distance < *best_distance
+                        || (distance == *best_distance && overlap > *best_overlap)
+                })
+            {
+                best = Some((id, distance, overlap));
+            }
+        }
+        best.map(|(id, _, _)| id)
+    }
+
+    /// 从叶子向上查找有目标方向相邻兄弟的最近同轴 split；正数扩大当前子树。
+    ///
+    /// `delta_percent` 是该 split 总权重的百分比；只改变相邻两项并各保留至少 10%。
+    /// 若已有布局的这两项合计不足 20%，无法同时满足约束，返回比例错误而不改写。
+    ///
+    /// @author kongweiguang
+    pub fn adjust_pane_split_ratio(
+        &self,
+        current: &PaneId,
+        direction: PaneNavigationDirection,
+        delta_percent: f64,
+    ) -> Result<Option<Self>, WorkspaceLayoutError> {
+        self.validate()?;
+        if !self.contains_pane(current) {
+            return Err(WorkspaceLayoutError::PaneNotFound(current.clone()));
+        }
+        if !delta_percent.is_finite() {
+            return Err(WorkspaceLayoutError::InvalidStructure(
+                "split adjustment must be finite".to_owned(),
+            ));
+        }
+        let Some(next) = adjust_split_inner(self, current, direction, delta_percent)? else {
+            return Ok(None);
+        };
+        next.validate()?;
+        Ok(Some(next))
     }
 
     /// 验证可持久化结构，包含 split 唯一性和 child-size 映射而不只验证叶子 ID。
@@ -378,6 +449,186 @@ impl TerminalLayoutNode {
             },
         }
     }
+}
+
+/// 使用归一化矩形隔离几何计算，避免 UI 布局和物理像素影响焦点导航。
+#[derive(Clone, Copy)]
+struct PaneRect {
+    left: f64,
+    top: f64,
+    right: f64,
+    bottom: f64,
+}
+
+impl PaneRect {
+    /// 固定根矩形便于跨窗口大小比较各 pane 的距离和重叠。
+    fn unit() -> Self {
+        Self {
+            left: 0.0,
+            top: 0.0,
+            right: 1.0,
+            bottom: 1.0,
+        }
+    }
+
+    /// 方向轴距离以边界计算，正交轴重叠排除仅在角落相接的 pane。
+    fn distance_and_overlap(self, other: Self, direction: PaneNavigationDirection) -> (f64, f64) {
+        match direction {
+            PaneNavigationDirection::Left => (
+                self.left - other.right,
+                self.bottom.min(other.bottom) - self.top.max(other.top),
+            ),
+            PaneNavigationDirection::Right => (
+                other.left - self.right,
+                self.bottom.min(other.bottom) - self.top.max(other.top),
+            ),
+            PaneNavigationDirection::Up => (
+                self.top - other.bottom,
+                self.right.min(other.right) - self.left.max(other.left),
+            ),
+            PaneNavigationDirection::Down => (
+                other.top - self.bottom,
+                self.right.min(other.right) - self.left.max(other.left),
+            ),
+        }
+    }
+}
+
+/// 将每层相对权重转换为矩形；按最大权重缩放后求和，避免合法大数求和溢出。
+fn project_panes(node: &TerminalLayoutNode, rect: PaneRect, panes: &mut Vec<(PaneId, PaneRect)>) {
+    match node {
+        TerminalLayoutNode::Pane { pane_id } => panes.push((pane_id.clone(), rect)),
+        TerminalLayoutNode::Split {
+            direction,
+            children,
+            sizes,
+            ..
+        } => {
+            let weights: Vec<f64> = children
+                .iter()
+                .map(|child| {
+                    sizes
+                        .as_ref()
+                        .and_then(|map| map.get(layout_child_id(child)))
+                        .copied()
+                        .unwrap_or(1.0)
+                })
+                .collect();
+            let max = weights.iter().copied().fold(0.0_f64, f64::max);
+            let total: f64 = weights.iter().map(|weight| weight / max).sum();
+            let mut start = match direction {
+                SplitDirection::Horizontal => rect.left,
+                SplitDirection::Vertical => rect.top,
+            };
+            let end = match direction {
+                SplitDirection::Horizontal => rect.right,
+                SplitDirection::Vertical => rect.bottom,
+            };
+            let length = end - start;
+            for (index, (child, weight)) in children.iter().zip(weights).enumerate() {
+                let next = if index + 1 == children.len() {
+                    end
+                } else {
+                    start + length * (weight / max) / total
+                };
+                let child_rect = match direction {
+                    SplitDirection::Horizontal => PaneRect {
+                        left: start,
+                        right: next,
+                        ..rect
+                    },
+                    SplitDirection::Vertical => PaneRect {
+                        top: start,
+                        bottom: next,
+                        ..rect
+                    },
+                };
+                project_panes(child, child_rect, panes);
+                start = next;
+            }
+        }
+    }
+}
+
+/// 递归优先处理更深的可调整祖先，跨层返回时保持其它权重与子树原样。
+fn adjust_split_inner(
+    node: &TerminalLayoutNode,
+    current: &PaneId,
+    direction: PaneNavigationDirection,
+    delta_percent: f64,
+) -> Result<Option<TerminalLayoutNode>, WorkspaceLayoutError> {
+    let TerminalLayoutNode::Split {
+        id,
+        direction: axis,
+        children,
+        sizes,
+    } = node
+    else {
+        return Ok(None);
+    };
+    let Some(index) = children
+        .iter()
+        .position(|child| child.contains_pane(current))
+    else {
+        return Ok(None);
+    };
+    if let Some(updated) = adjust_split_inner(&children[index], current, direction, delta_percent)?
+    {
+        let mut next = children.clone();
+        next[index] = updated;
+        return Ok(Some(TerminalLayoutNode::Split {
+            id: id.clone(),
+            direction: *axis,
+            children: next,
+            sizes: sizes.clone(),
+        }));
+    }
+    let (wanted_axis, before) = match direction {
+        PaneNavigationDirection::Left => (SplitDirection::Horizontal, true),
+        PaneNavigationDirection::Right => (SplitDirection::Horizontal, false),
+        PaneNavigationDirection::Up => (SplitDirection::Vertical, true),
+        PaneNavigationDirection::Down => (SplitDirection::Vertical, false),
+    };
+    if *axis != wanted_axis {
+        return Ok(None);
+    }
+    let neighbor = if before {
+        index.checked_sub(1)
+    } else {
+        (index + 1 < children.len()).then_some(index + 1)
+    };
+    let Some(neighbor) = neighbor else {
+        return Ok(None);
+    };
+    let mut next_sizes = sizes.clone().unwrap_or_else(|| {
+        children
+            .iter()
+            .map(|child| {
+                (
+                    layout_child_id(child).to_owned(),
+                    1.0 / children.len() as f64,
+                )
+            })
+            .collect()
+    });
+    let current_key = layout_child_id(&children[index]);
+    let neighbor_key = layout_child_id(&children[neighbor]);
+    let total: f64 = next_sizes.values().sum();
+    let pair = next_sizes[current_key] + next_sizes[neighbor_key];
+    let minimum = total * 0.1;
+    if !total.is_finite() || !pair.is_finite() || minimum <= 0.0 || pair < 2.0 * minimum {
+        return Err(WorkspaceLayoutError::InvalidSplitSizes(id.clone()));
+    }
+    let updated = (next_sizes[current_key] + total * (delta_percent.clamp(-100.0, 100.0) / 100.0))
+        .clamp(minimum, pair - minimum);
+    next_sizes.insert(current_key.to_owned(), updated);
+    next_sizes.insert(neighbor_key.to_owned(), pair - updated);
+    Ok(Some(TerminalLayoutNode::Split {
+        id: id.clone(),
+        direction: *axis,
+        children: children.clone(),
+        sizes: Some(next_sizes),
+    }))
 }
 
 /// 子节点大小按稳定 ID 一一映射；非有限或非正值无法安全参与 flex 布局。

@@ -13,7 +13,10 @@ use kerminal_domain::{
     connections::credentials::{
         CredentialKind, CredentialMaterial, CredentialReference, CredentialScope,
     },
-    connections::{CredentialRef, HostEndpoint, ProxyProfile, RemoteProtocol, SshAuthentication},
+    connections::{
+        CredentialRef, HostEndpoint, ProxyProfile, RemoteProtocol, SshAuthentication,
+        SshHostKeyPolicy,
+    },
     identity::HostId,
     preferences::{ConfigDocumentPath, ConfigRevision},
     sessions::SerialSessionTarget,
@@ -76,6 +79,8 @@ pub struct HostRouteSettings {
 pub struct HostTerminalOptions {
     pub term: Option<String>,
     pub initial_working_directory: Option<String>,
+    pub forward_agent: bool,
+    pub host_key_policy: SshHostKeyPolicy,
 }
 
 /// 单份主机 SFTP 设置供首次文件工作区和队列策略共用，避免 UI 与执行器各自缓存配置。

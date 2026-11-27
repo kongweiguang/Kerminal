@@ -167,6 +167,8 @@ impl HostConnectionRepository for MemoryHostRepository {
             shell_dialect: RemoteShellDialect::Unknown,
             connect_timeout_ms: host.connect_timeout_ms,
             keepalive_interval_ms: host.keepalive_interval_ms,
+            forward_agent: host.terminal_options.forward_agent,
+            host_key_policy: host.terminal_options.host_key_policy,
         })
     }
 }

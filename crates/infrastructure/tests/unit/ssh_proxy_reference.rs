@@ -62,6 +62,8 @@ fn profile_with_proxy(
         shell_dialect: RemoteShellDialect::Unknown,
         connect_timeout_ms: 10_000,
         keepalive_interval_ms: None,
+        forward_agent: false,
+        host_key_policy: Default::default(),
     }
 }
 

@@ -30,7 +30,7 @@ use kerminal_application::{
 use kerminal_domain::{
     connections::{
         CredentialRef, HostConnectionProfile, HostEndpoint, ProxyProfile, ProxyProtocol,
-        RemoteProtocol, RemoteShellDialect, SshAuthentication, SshRoute,
+        RemoteProtocol, RemoteShellDialect, SshAuthentication, SshHostKeyPolicy, SshRoute,
         credentials::{CredentialMaterial, CredentialReference},
     },
     identity::HostId,
@@ -159,6 +159,10 @@ struct TerminalOptionsFile {
     keepalive_seconds: u16,
     term: Option<String>,
     working_directory: Option<String>,
+    #[serde(default)]
+    forward_agent: bool,
+    #[serde(default)]
+    host_key_policy: SshHostKeyPolicy,
 }
 
 impl Default for TerminalOptionsFile {
@@ -169,6 +173,8 @@ impl Default for TerminalOptionsFile {
             keepalive_seconds: default_keepalive_seconds(),
             term: None,
             working_directory: None,
+            forward_agent: false,
+            host_key_policy: SshHostKeyPolicy::default(),
         }
     }
 }
@@ -332,6 +338,8 @@ impl HostConfigurationRepository {
             terminal_options: HostTerminalOptions {
                 term: file.ssh_options.terminal.term.clone(),
                 initial_working_directory: file.ssh_options.terminal.working_directory.clone(),
+                forward_agent: file.ssh_options.terminal.forward_agent,
+                host_key_policy: file.ssh_options.terminal.host_key_policy,
             },
             sftp_options: HostSftpOptions {
                 enabled: HostSftpOptions::enabled_for(protocol, file.ssh_options.sftp.enabled),
@@ -937,6 +945,8 @@ impl HostConnectionRepository for HostConfigurationRepository {
             shell_dialect: RemoteShellDialect::Unknown,
             connect_timeout_ms: managed.connect_timeout_ms,
             keepalive_interval_ms: managed.keepalive_interval_ms,
+            forward_agent: managed.terminal_options.forward_agent,
+            host_key_policy: managed.terminal_options.host_key_policy,
         })
     }
 
@@ -1469,6 +1479,19 @@ fn write_host_options(root: &mut Table, draft: &HostDraft) -> AppResult<()> {
         terminal,
         "keepalive_seconds",
         (draft.keepalive_interval_ms.unwrap_or(0) / 1000) as i64,
+    );
+    set_value(
+        terminal,
+        "forward_agent",
+        Value::from(draft.terminal_options.forward_agent),
+    );
+    set_string(
+        terminal,
+        "host_key_policy",
+        match draft.terminal_options.host_key_policy {
+            SshHostKeyPolicy::AutoTrust => "autoTrust",
+            SshHostKeyPolicy::Strict => "strict",
+        },
     );
     set_optional_string(terminal, "term", draft.terminal_options.term.as_deref());
     set_optional_string(

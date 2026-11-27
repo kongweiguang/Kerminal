@@ -92,6 +92,7 @@ fn test_snapshot(rows: Vec<TerminalRow>) -> RenderSnapshot {
         dirty_rows: Arc::from([]),
         selection: None,
         search_matches: Arc::from([]),
+        prompt_markers: Default::default(),
     }
 }
 

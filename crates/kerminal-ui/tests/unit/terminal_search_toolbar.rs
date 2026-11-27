@@ -259,7 +259,7 @@ mod accepted_revision_gpui {
         cx.run_until_parked();
     }
 
-    /// Build two real renderer snapshots with a size and revision change but stable absolute hit coordinates.
+    /// 保持绝对命中坐标稳定，以隔离尺寸和修订变化对搜索预览的影响。
     ///
     /// @author kongweiguang
     fn snapshot(session_id: &SessionId, revision: u64, size: TerminalSize) -> RenderSnapshot {
@@ -294,6 +294,7 @@ mod accepted_revision_gpui {
             dirty_rows: Arc::from([]),
             selection: None,
             search_matches: Arc::from([]),
+            prompt_markers: Default::default(),
         }
     }
 

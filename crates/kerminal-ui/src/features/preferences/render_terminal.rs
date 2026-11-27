@@ -55,7 +55,7 @@ struct SettingsDropdownSpec<T> {
     update: fn(&mut SettingsSnapshot, T),
 }
 
-const SCHEME_OPTIONS: [SchemeOption; 4] = [
+const SCHEME_OPTIONS: [SchemeOption; 9] = [
     SchemeOption {
         id: "kerminal",
         value: TerminalColorScheme::Kerminal,
@@ -75,6 +75,31 @@ const SCHEME_OPTIONS: [SchemeOption; 4] = [
         id: "github",
         value: TerminalColorScheme::Github,
         label: "GitHub",
+    },
+    SchemeOption {
+        id: "catppuccin",
+        value: TerminalColorScheme::Catppuccin,
+        label: "Catppuccin",
+    },
+    SchemeOption {
+        id: "dracula",
+        value: TerminalColorScheme::Dracula,
+        label: "Dracula",
+    },
+    SchemeOption {
+        id: "nord",
+        value: TerminalColorScheme::Nord,
+        label: "Nord",
+    },
+    SchemeOption {
+        id: "gruvbox",
+        value: TerminalColorScheme::Gruvbox,
+        label: "Gruvbox",
+    },
+    SchemeOption {
+        id: "one-dark",
+        value: TerminalColorScheme::OneDark,
+        label: "One Dark",
     },
 ];
 
@@ -1203,6 +1228,76 @@ pub(in crate::features::preferences) fn terminal_preview_colors(
             green: 0x3fb950,
             cyan: 0x39c5cf,
             cursor: 0xf0f6fc,
+        },
+        (TerminalColorScheme::Catppuccin, false) => TerminalPreviewColors {
+            background: 0xeff1f5,
+            foreground: 0x4c4f69,
+            green: 0x40a02b,
+            cyan: 0x179299,
+            cursor: 0x4c4f69,
+        },
+        (TerminalColorScheme::Catppuccin, true) => TerminalPreviewColors {
+            background: 0x1e1e2e,
+            foreground: 0xcdd6f4,
+            green: 0xa6e3a1,
+            cyan: 0x94e2d5,
+            cursor: 0xf5e0dc,
+        },
+        (TerminalColorScheme::Dracula, false) => TerminalPreviewColors {
+            background: 0xf8f8f2,
+            foreground: 0x282a36,
+            green: 0x2b8a5e,
+            cyan: 0x087f8c,
+            cursor: 0x6272a4,
+        },
+        (TerminalColorScheme::Dracula, true) => TerminalPreviewColors {
+            background: 0x282a36,
+            foreground: 0xf8f8f2,
+            green: 0x50fa7b,
+            cyan: 0x8be9fd,
+            cursor: 0xf8f8f2,
+        },
+        (TerminalColorScheme::Nord, false) => TerminalPreviewColors {
+            background: 0xeceff4,
+            foreground: 0x2e3440,
+            green: 0x6b8055,
+            cyan: 0x528b91,
+            cursor: 0x4c566a,
+        },
+        (TerminalColorScheme::Nord, true) => TerminalPreviewColors {
+            background: 0x2e3440,
+            foreground: 0xd8dee9,
+            green: 0xa3be8c,
+            cyan: 0x88c0d0,
+            cursor: 0xd8dee9,
+        },
+        (TerminalColorScheme::Gruvbox, false) => TerminalPreviewColors {
+            background: 0xfbf1c7,
+            foreground: 0x3c3836,
+            green: 0x98971a,
+            cyan: 0x689d6a,
+            cursor: 0x3c3836,
+        },
+        (TerminalColorScheme::Gruvbox, true) => TerminalPreviewColors {
+            background: 0x282828,
+            foreground: 0xebdbb2,
+            green: 0x98971a,
+            cyan: 0x689d6a,
+            cursor: 0xebdbb2,
+        },
+        (TerminalColorScheme::OneDark, false) => TerminalPreviewColors {
+            background: 0xfafafa,
+            foreground: 0x383a42,
+            green: 0x50a14f,
+            cyan: 0x0184bc,
+            cursor: 0x526fff,
+        },
+        (TerminalColorScheme::OneDark, true) => TerminalPreviewColors {
+            background: 0x282c34,
+            foreground: 0xabb2bf,
+            green: 0x98c379,
+            cyan: 0x56b6c2,
+            cursor: 0x528bff,
         },
     }
 }

@@ -15,7 +15,7 @@ use kerminal_application::{
     data_migration::{DataMigrationOutcome, DataMigrationRepository},
 };
 use kerminal_domain::{
-    connections::{HostEndpoint, RemoteProtocol},
+    connections::{HostEndpoint, RemoteProtocol, SshHostKeyPolicy},
     identity::HostId,
     preferences::ConfigurationMode,
     sessions::{
@@ -281,6 +281,108 @@ async fn host_advanced_options_round_trip_through_current_configuration() {
             ConfigurationMode::ReadOnlyRecovery
         );
         assert_eq!(fs::read_to_string(&path).expect("原值保留"), broken);
+    }
+}
+
+/// SSH 新选项经过真实保存、profile 解码及旧字段缺省，非法输入保留原文并进入恢复。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn ssh_terminal_security_options_roundtrip_and_legacy_defaults() {
+    let root = tempdir().expect("隔离配置根");
+    let store = ConfigurationStore::initialize(root.path()).expect("初始化配置");
+    let repository = HostConfigurationRepository::new(store);
+    let service = HostManagementService::new(Arc::new(repository.clone()));
+    let id = HostId::parse("ssh-options-contract").expect("合法主机 ID");
+    let mut draft = serial_draft(id.clone(), Vec::new());
+    draft.protocol = RemoteProtocol::Ssh;
+    draft.serial = None;
+    draft.endpoint = HostEndpoint {
+        host: "example.invalid".into(),
+        port: 22,
+        username: "user".into(),
+    };
+    draft.terminal_options.forward_agent = true;
+    draft.terminal_options.host_key_policy = SshHostKeyPolicy::Strict;
+    let saved = service
+        .save_host(draft.clone(), None)
+        .await
+        .expect("保存新选项");
+    let profile = repository.load(&id).await.expect("读取连接 profile");
+    assert!(profile.forward_agent);
+    assert_eq!(profile.host_key_policy, SshHostKeyPolicy::Strict);
+    let path = root.path().join("hosts/ssh-options-contract.toml");
+    let raw = fs::read_to_string(&path).expect("读取 TOML");
+    let parsed: toml::Value = toml::from_str(&raw).expect("TOML 合法");
+    assert_eq!(
+        parsed["ssh_options"]["terminal"]["forward_agent"].as_bool(),
+        Some(true)
+    );
+    assert_eq!(
+        parsed["ssh_options"]["terminal"]["host_key_policy"].as_str(),
+        Some("strict")
+    );
+    draft.name = "保留选项".into();
+    let updated = service
+        .save_host(draft.clone(), Some(saved.revision))
+        .await
+        .expect("CAS 编辑");
+    assert!(updated.terminal_options.forward_agent);
+    assert_eq!(
+        updated.terminal_options.host_key_policy,
+        SshHostKeyPolicy::Strict
+    );
+
+    let legacy = raw
+        .replace("forward_agent = true\n", "")
+        .replace("host_key_policy = \"strict\"\n", "");
+    assert_ne!(legacy, raw);
+    fs::write(&path, &legacy).expect("写入旧配置");
+    let reopened = ConfigurationStore::initialize(root.path()).expect("读取旧配置");
+    assert_eq!(reopened.recovery_state().mode, ConfigurationMode::ReadWrite);
+    let old_repository = HostConfigurationRepository::new(reopened);
+    let old_profile = old_repository.load(&id).await.expect("旧配置 profile");
+    assert!(!old_profile.forward_agent);
+    assert_eq!(old_profile.host_key_policy, SshHostKeyPolicy::AutoTrust);
+    assert_eq!(fs::read_to_string(&path).expect("未改写旧配置"), legacy);
+    let old_host = old_repository
+        .load_host(&id)
+        .await
+        .expect("读取旧主机")
+        .expect("主机存在");
+    draft.terminal_options.forward_agent = false;
+    draft.terminal_options.host_key_policy = SshHostKeyPolicy::AutoTrust;
+    HostManagementService::new(Arc::new(old_repository))
+        .save_host(draft, Some(old_host.revision))
+        .await
+        .expect("显式保存缺省策略");
+    let defaults: toml::Value =
+        toml::from_str(&fs::read_to_string(&path).expect("读取缺省 TOML")).expect("TOML 合法");
+    assert_eq!(
+        defaults["ssh_options"]["terminal"]["forward_agent"].as_bool(),
+        Some(false)
+    );
+    assert_eq!(
+        defaults["ssh_options"]["terminal"]["host_key_policy"].as_str(),
+        Some("autoTrust")
+    );
+
+    for broken in [
+        raw.replace("forward_agent = true", "forward_agent = 1"),
+        raw.replace(
+            "host_key_policy = \"strict\"",
+            "host_key_policy = \"unknown\"",
+        ),
+        raw.replace("host_key_policy = \"strict\"", "host_key_policy = true"),
+    ] {
+        assert_ne!(broken, raw);
+        fs::write(&path, &broken).expect("写入非法样本");
+        let invalid = ConfigurationStore::initialize(root.path()).expect("恢复态可打开");
+        assert_eq!(
+            invalid.recovery_state().mode,
+            ConfigurationMode::ReadOnlyRecovery
+        );
+        assert_eq!(fs::read_to_string(&path).expect("原文保留"), broken);
     }
 }
 
