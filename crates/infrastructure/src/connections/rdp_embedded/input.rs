@@ -67,6 +67,25 @@ pub fn slow_path_input(events: &[FastPathInputEvent]) -> AppResult<InputEventPdu
     Ok(InputEventPdu(converted))
 }
 
+/// 只折叠连续移动，保留按钮、滚轮、按键和通道命令作为顺序边界，避免拖拽或点击落错位置。
+pub fn coalesce_mouse_moves(
+    commands: impl IntoIterator<Item = RdpInputCommand>,
+) -> Vec<RdpInputCommand> {
+    let mut result = Vec::new();
+    for command in commands {
+        match (result.last_mut(), command) {
+            (
+                Some(last @ RdpInputCommand::MouseMove { .. }),
+                next @ RdpInputCommand::MouseMove { .. },
+            ) => {
+                *last = next;
+            }
+            (_, command) => result.push(command),
+        }
+    }
+    result
+}
+
 /// 输入数据库负责消除重复释放；E1 单独维护，因为上游 Scancode 只支持普通与 E0。
 #[derive(Default)]
 pub struct RdpInputTranslator {

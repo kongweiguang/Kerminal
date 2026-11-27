@@ -36,7 +36,7 @@ pub(super) struct Connected {
     pub metadata: RdpSessionMetadata,
 }
 
-/// 逐阶段完成协议握手；外层统一负责取消和截止时间，避免残留半开套接字。
+/// 逐阶段完成协议握手并禁用 Nagle；外层统一负责取消和截止时间，避免残留半开套接字。
 pub(super) async fn connect(
     target: RdpSessionTarget,
     events: &EventHub,
@@ -61,6 +61,10 @@ pub(super) async fn connect(
     let tcp = TcpStream::connect((hostname.as_str(), target.endpoint.port))
         .await
         .map_err(|error| AppError::infrastructure_with_source("RDP TCP 连接失败", error))?;
+    // 交互输入经 TLS 发送小包，禁用 Nagle 可避免等待后续数据才发出按键或鼠标事件。
+    tcp.set_nodelay(true).map_err(|error| {
+        AppError::infrastructure_with_source("设置 RDP TCP_NODELAY 失败", error)
+    })?;
     let local_address = tcp
         .local_addr()
         .map_err(|error| AppError::infrastructure_with_source("读取 RDP 本地地址失败", error))?;

@@ -6,11 +6,8 @@ use std::{sync::Arc, time::Duration};
 
 use ironrdp_cliprdr::CliprdrClient;
 use ironrdp_connector::connection_activation::ConnectionActivationFactory;
-use ironrdp_core::WriteBuf;
 use ironrdp_graphics::image_processing::PixelFormat;
-use ironrdp_pdu::rdp::{
-    autodetect::AutoDetectRequest, capability_sets::InputFlags, headers::ShareDataPdu,
-};
+use ironrdp_pdu::rdp::{autodetect::AutoDetectRequest, capability_sets::InputFlags};
 use ironrdp_rdpdr::Rdpdr;
 use ironrdp_session::{ActiveStage, ActiveStageBuilder, ActiveStageOutput, image::DecodedImage};
 use ironrdp_tokio::{FramedWrite, TokioFramed};
@@ -24,7 +21,7 @@ use kerminal_application::{
 use tokio::{
     net::TcpStream,
     sync::{mpsc, oneshot},
-    time::{MissedTickBehavior, timeout},
+    time::{Instant, MissedTickBehavior, timeout},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -35,21 +32,23 @@ use super::{
     events::EventHub,
     framebuffer::{TILE_SIZE, TileFramebuffer},
     handshake,
-    input::{RdpInputTranslator, slow_path_input},
+    input::RdpInputTranslator,
     worker_clipboard,
 };
 
 mod drive;
 mod folders;
+mod input_batch;
 mod limits;
 mod reactivation;
 
 type RdpFramed = TokioFramed<ironrdp_tls::TlsStream<TcpStream>>;
-/// 成功终态携带可展示状态，失败终态携带类型化错误，避免取消和远端断开误报为失败。
-type CloseOutcome =
-    Result<(RdpCloseReason, Option<&'static str>), (RdpCloseReason, Option<AppError>)>;
+/// 输入及会话终态保留同一错误分类，避免传输故障被折叠为协议错误。
+type ActiveResult<T> = Result<T, (RdpCloseReason, Option<AppError>)>;
+type CloseOutcome = ActiveResult<(RdpCloseReason, Option<&'static str>)>;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+const FRAME_INTERVAL: Duration = Duration::from_millis(16);
 
 /// 统一上报终态；连接失败和资源回收是不同事实，任务退出后 socket 才被释放。
 pub(super) async fn run(
@@ -148,9 +147,10 @@ struct ActiveConnection {
     first_frame: bool,
     reconnecting: bool,
     generation: u64,
+    last_flush: Instant,
 }
 
-/// 只在收到真实首帧后发布 Connected；新分辨率在新帧到达前不会替换旧快照。
+/// 只在收到真实首帧后发布 Connected；公平调度网络、输入和刷新，避免持续画面饿死交互。
 async fn run_active(
     connected: handshake::Connected,
     open_cancel: &CancellationToken,
@@ -166,7 +166,7 @@ async fn run_active(
     let width = result.desktop_size.width;
     let height = result.desktop_size.height;
     let framebuffer = TileFramebuffer::new(width, height).map_err(protocol_failure)?;
-    let image = DecodedImage::new(PixelFormat::RgbA32, width, height);
+    let image = DecodedImage::new(PixelFormat::BgrA32, width, height);
     let fast_input = supports_fast_input(result.input_flags);
     let clipboard_id = result
         .static_channels
@@ -200,14 +200,29 @@ async fn run_active(
         first_frame: false,
         reconnecting: false,
         generation: 0,
+        last_flush: Instant::now(),
     };
     let mut translator = RdpInputTranslator::default();
-    let mut tick = tokio::time::interval(Duration::from_millis(16));
+    let mut tick = tokio::time::interval(FRAME_INTERVAL);
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut pending_resize = None;
     loop {
+        // 每轮先检查取消；业务 select 保持公平，避免持续到达的图形包压住输入和时钟。
+        if close.is_cancelled() {
+            connection
+                .graceful_shutdown()
+                .await
+                .map_err(network_failure)?;
+            return Ok((RdpCloseReason::UserRequested, None));
+        }
+        if open_cancel.is_cancelled() {
+            connection
+                .graceful_shutdown()
+                .await
+                .map_err(network_failure)?;
+            return Ok((RdpCloseReason::Cancelled, None));
+        }
         tokio::select! {
-            biased;
             _ = close.cancelled() => {
                 connection.graceful_shutdown().await.map_err(network_failure)?;
                 return Ok((RdpCloseReason::UserRequested, None));
@@ -240,35 +255,7 @@ async fn run_active(
             }
             command = input.recv() => {
                 let Some(command) = command else { connection.graceful_shutdown().await.map_err(network_failure)?; return Ok((RdpCloseReason::UserRequested, None)); };
-                match command {
-                    RdpInputCommand::RequestResize { width, height, scale_percent } => {
-                        pending_resize = Some((width, height, scale_percent, tokio::time::Instant::now() + Duration::from_millis(350)));
-                    }
-                    RdpInputCommand::SetClipboardText(text) => {
-                        match worker_clipboard::set_text(&mut connection.stage, text) {
-                            Ok(Some(frame)) => connection.write_frame(&frame).await.map_err(network_failure)?,
-                            Ok(None) => {},
-                            Err(error) => {
-                                connection.metadata.clipboard_ready = false;
-                                events.publish(RdpSessionEvent::MetadataUpdated(connection.metadata.clone())).map_err(protocol_failure)?;
-                                events.publish(RdpSessionEvent::PhaseChanged { phase: connection.phase(), detail: Some(error.to_string()) }).map_err(protocol_failure)?;
-                            }
-                        }
-                    }
-                    command => {
-                        let input = translator.translate(&command).map_err(protocol_failure)?;
-                        if connection.fast_input {
-                            let output = connection.stage.process_fastpath_input(&mut connection.image, &input)
-                                .map_err(|error| protocol_failure(AppError::infrastructure_with_source("编码 RDP 输入失败", error)))?;
-                            connection.process_outputs(output, events).await.map_err(protocol_failure)?;
-                        } else if !input.is_empty() {
-                            let mut output = WriteBuf::new();
-                            connection.stage.encode_static(&mut output, ShareDataPdu::Input(slow_path_input(&input).map_err(protocol_failure)?))
-                                .map_err(|error| protocol_failure(AppError::infrastructure_with_source("编码 RDP 慢速输入失败", error)))?;
-                            connection.write_frame(output.filled()).await.map_err(network_failure)?;
-                        }
-                    }
-                }
+                input_batch::process(&mut connection, &mut translator, &mut input, command, &mut pending_resize, events, (close, open_cancel)).await?;
             }
             _ = tick.tick() => {
                 connection.flush_tiles(events).map_err(protocol_failure)?;
@@ -317,7 +304,7 @@ impl ActiveConnection {
         }
     }
 
-    /// 按输出顺序处理协议回包和画面，证书/剪贴板等元数据不包含认证材料。
+    /// 按顺序处理协议回包和画面；持续图形流也要在刷新间隔到期时及时发布脏块。
     async fn process_outputs(
         &mut self,
         output: Vec<ActiveStageOutput>,
@@ -344,6 +331,8 @@ impl ActiveConnection {
                             phase: RdpSessionPhase::Connected,
                             detail: None,
                         })?;
+                    } else if self.last_flush.elapsed() >= FRAME_INTERVAL {
+                        self.flush_tiles(events)?;
                     }
                 }
                 ActiveStageOutput::AutoDetect(
@@ -415,6 +404,7 @@ impl ActiveConnection {
                 tiles,
             })?;
         }
+        self.last_flush = Instant::now();
         Ok(())
     }
 

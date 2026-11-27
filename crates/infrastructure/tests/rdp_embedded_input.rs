@@ -8,7 +8,7 @@ use kerminal_application::connections::rdp_session::{
     RdpInputCommand, RdpMouseButton, RdpScancodeKind, RdpSpecialKeyCombo,
 };
 use kerminal_infrastructure::connections::rdp_embedded::input::{
-    RdpInputTranslator, slow_path_input,
+    RdpInputTranslator, coalesce_mouse_moves, slow_path_input,
 };
 
 /// 把按键前缀和松开状态组成输入，供线格式与状态回归共用。
@@ -18,6 +18,61 @@ fn key(scancode: u8, kind: RdpScancodeKind, pressed: bool) -> RdpInputCommand {
         kind,
         pressed,
     }
+}
+
+/// 连续移动只保留最后坐标，按钮前后的移动、通道命令与按键仍严格按原顺序发送。
+#[test]
+fn rdp_input_coalesces_moves_without_crossing_order_boundaries() {
+    let click = RdpInputCommand::MouseButton {
+        button: RdpMouseButton::Left,
+        pressed: true,
+        x: 2,
+        y: 2,
+    };
+    let clipboard = RdpInputCommand::SetClipboardText("copy".to_owned());
+    let resize = RdpInputCommand::RequestResize {
+        width: 800,
+        height: 600,
+        scale_percent: 100,
+    };
+    let commands = vec![
+        RdpInputCommand::MouseMove { x: 1, y: 1 },
+        RdpInputCommand::MouseMove { x: 2, y: 2 },
+        click.clone(),
+        RdpInputCommand::MouseMove { x: 3, y: 3 },
+        RdpInputCommand::MouseMove { x: 4, y: 4 },
+        clipboard.clone(),
+        RdpInputCommand::MouseMove { x: 5, y: 5 },
+        resize.clone(),
+        RdpInputCommand::MouseMove { x: 6, y: 6 },
+        key(0x1e, RdpScancodeKind::Normal, true),
+    ];
+    let coalesced = coalesce_mouse_moves(commands);
+    assert_eq!(
+        coalesced,
+        vec![
+            RdpInputCommand::MouseMove { x: 2, y: 2 },
+            click,
+            RdpInputCommand::MouseMove { x: 4, y: 4 },
+            clipboard,
+            RdpInputCommand::MouseMove { x: 5, y: 5 },
+            resize,
+            RdpInputCommand::MouseMove { x: 6, y: 6 },
+            key(0x1e, RdpScancodeKind::Normal, true),
+        ]
+    );
+    let mut translator = RdpInputTranslator::default();
+    let events: Vec<_> = coalesced[..2]
+        .iter()
+        .flat_map(|command| translator.translate(command).expect("mouse input"))
+        .collect();
+    assert_eq!(events.len(), 2);
+    assert!(
+        matches!(&events[0], FastPathInputEvent::MouseEvent(mouse) if (mouse.x_position, mouse.y_position) == (2, 2) && mouse.flags.contains(ironrdp_pdu::input::mouse::PointerFlags::MOVE))
+    );
+    assert!(
+        matches!(&events[1], FastPathInputEvent::MouseEvent(mouse) if (mouse.x_position, mouse.y_position) == (2, 2) && mouse.flags.contains(ironrdp_pdu::input::mouse::PointerFlags::DOWN | ironrdp_pdu::input::mouse::PointerFlags::LEFT_BUTTON))
+    );
 }
 
 /// 普通、E0、E1 在真实 Fast-Path 编码后仍能区分；多余松开不重复发送。

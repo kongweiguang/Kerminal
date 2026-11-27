@@ -19,7 +19,7 @@ use crate::connections::rdp_embedded::{
 };
 
 impl ActiveConnection {
-    /// 按上游 activation 序列协商新尺寸，期间保留事件快照中的旧帧。
+    /// 按上游 activation 序列协商新尺寸，期间保留旧帧并继续输出 BGRA 瓦片。
     pub(super) async fn reactivate(
         &mut self,
         open_cancel: &CancellationToken,
@@ -56,7 +56,7 @@ impl ActiveConnection {
             return Err(AppError::capability_not_supported("RDP server redirection"));
         };
         let framebuffer = TileFramebuffer::new(desktop_size.width, desktop_size.height)?;
-        let image = DecodedImage::new(PixelFormat::RgbA32, desktop_size.width, desktop_size.height);
+        let image = DecodedImage::new(PixelFormat::BgrA32, desktop_size.width, desktop_size.height);
         if !self.stage.reactivate(
             self.activation.io_channel_id(),
             self.activation.user_channel_id(),

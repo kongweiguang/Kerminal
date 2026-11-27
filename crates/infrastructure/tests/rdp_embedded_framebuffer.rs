@@ -2,9 +2,15 @@
 //!
 //! @author kongweiguang
 
-use ironrdp_graphics::image_processing::PixelFormat;
-use ironrdp_pdu::geometry::InclusiveRectangle;
-use ironrdp_session::image::DecodedImage;
+use ironrdp_graphics::{
+    image_processing::{ImageRegion, ImageRegionMut, PixelFormat},
+    rdp6::{BitmapStreamEncoder, RgbChannels},
+};
+use ironrdp_pdu::{
+    bitmap::{BitmapData, BitmapUpdateData, Compression},
+    geometry::InclusiveRectangle,
+};
+use ironrdp_session::{fast_path::ProcessorBuilder, image::DecodedImage};
 use kerminal_infrastructure::connections::rdp_embedded::framebuffer::{TILE_SIZE, TileFramebuffer};
 
 /// 测试矩形按 IronRDP 的包含右下边界语义构造。
@@ -41,6 +47,96 @@ fn rdp_framebuffer_converts_rgba_and_copies_bgra() {
     let tiles = framebuffer.take_dirty_tiles();
     assert_eq!(&*tiles[0].bgra_bytes, &[10, 20, 30, 40, 7, 8, 9, 6]);
     assert!(framebuffer.take_dirty_tiles().is_empty());
+}
+
+/// 通过上游实际位图处理器验证原始、交错 RLE 和 RDP6 输出均使用目标 BGRA 通道顺序。
+#[test]
+fn rdp_framebuffer_bgra_decodes_raw_rle_and_rdp6() {
+    let mut processor = ProcessorBuilder {
+        io_channel_id: 0,
+        user_channel_id: 0,
+        share_id: 0,
+        enable_server_pointer: false,
+        pointer_software_rendering: false,
+    }
+    .build();
+    let mut image = DecodedImage::new(PixelFormat::BgrA32, 2, 1);
+    let rect = rect(0, 0, 1, 0);
+    // 24 位原始位图每行补齐到 4 字节；RLE color-image 则无行填充。
+    let raw = [3, 2, 1, 6, 5, 4, 0, 0];
+    let rle = [0x82, 3, 2, 1, 6, 5, 4];
+    for (data, flags) in [
+        (raw.as_slice(), Compression::empty()),
+        (rle.as_slice(), Compression::BITMAP_COMPRESSION),
+    ] {
+        processor
+            .process_bitmap_update(
+                &mut image,
+                BitmapUpdateData {
+                    rectangles: vec![BitmapData {
+                        rectangle: rect.clone(),
+                        width: 2,
+                        height: 1,
+                        bits_per_pixel: 24,
+                        compression_flags: flags,
+                        compressed_data_header: None,
+                        bitmap_data: data,
+                    }],
+                },
+            )
+            .expect("decode bitmap");
+        assert_eq!(image.data(), &[3, 2, 1, 255, 6, 5, 4, 255]);
+    }
+    let rgb = [1, 2, 3, 4, 5, 6];
+    for rle in [false, true] {
+        let mut encoded = vec![0; 32];
+        let written = BitmapStreamEncoder::new(2, 1)
+            .encode_bitmap::<RgbChannels>(&rgb, &mut encoded, rle)
+            .expect("encode RDP6 bitmap");
+        processor
+            .process_bitmap_update(
+                &mut image,
+                BitmapUpdateData {
+                    rectangles: vec![BitmapData {
+                        rectangle: rect.clone(),
+                        width: 2,
+                        height: 1,
+                        bits_per_pixel: 32,
+                        compression_flags: Compression::BITMAP_COMPRESSION,
+                        compressed_data_header: None,
+                        bitmap_data: &encoded[..written],
+                    }],
+                },
+            )
+            .expect("decode RDP6 bitmap");
+        assert_eq!(image.data(), &[3, 2, 1, 255, 6, 5, 4, 255]);
+    }
+    let mut framebuffer = TileFramebuffer::new(2, 1).expect("framebuffer");
+    framebuffer
+        .update_decoded(&image, rect)
+        .expect("copy decoded BGRA");
+    assert_eq!(&*framebuffer.take_dirty_tiles()[0].bgra_bytes, image.data());
+}
+
+/// RemoteFX 解码器先产出 RGBA 瓦片，再通过上游 ImageRegion 转写 BGRA 目标缓冲。
+#[test]
+fn rdp_framebuffer_remotefx_tile_conversion_uses_bgra_destination() {
+    let source = [1, 2, 3, 255, 4, 5, 6, 255];
+    let mut destination = [0; 8];
+    ImageRegion {
+        region: rect(0, 0, 1, 0),
+        step: 8,
+        pixel_format: PixelFormat::RgbA32,
+        data: &source,
+    }
+    .copy_to(&mut ImageRegionMut {
+        region: rect(0, 0, 1, 0),
+        step: 8,
+        pixel_format: PixelFormat::BgrA32,
+        data: &mut destination,
+    })
+    .expect("convert RemoteFX tile");
+    assert_eq!(destination, [3, 2, 1, 255, 6, 5, 4, 255]);
 }
 
 /// 包含边界的矩形同时标记四个瓦片，边缘瓦片只包含有效像素。

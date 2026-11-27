@@ -15,6 +15,9 @@ use ironrdp_displaycontrol::pdu::{DisplayControlCapabilities, DisplayControlPdu}
 use ironrdp_pdu::{
     mcs::ConnectInitial,
     nego::SecurityProtocol,
+    rdp::capability_sets::{
+        BitmapCodecs, CODEC_ID_REMOTEFX, CodecId, CodecProperty, RemoteFxContainer,
+    },
     x224::{X224, X224Data},
 };
 use kerminal_application::connections::rdp_session::RdpSessionTarget;
@@ -45,6 +48,23 @@ fn rdp_connector_keeps_local_pointer_without_software_composition() {
     let config = connector_config(target("user", 100)).expect("connector config");
     assert!(!config.enable_server_pointer);
     assert!(!config.pointer_software_rendering);
+}
+
+/// 实际编码后仍携带上游可解码的 RemoteFX 客户端能力，并允许服务端使用有损位图。
+#[test]
+fn rdp_connector_encodes_remotefx_client_capability() {
+    let config = connector_config(target("user", 100)).expect("connector config");
+    let bitmap = config.bitmap.expect("bitmap config");
+    assert!(bitmap.lossy_compression);
+    let encoded = encode_vec(&bitmap.codecs).expect("encode bitmap codecs");
+    let decoded: BitmapCodecs = decode(&encoded).expect("decode bitmap codecs");
+    assert!(decoded.0.iter().any(|codec| {
+        CodecId::from_u8(codec.id) == Some(CODEC_ID_REMOTEFX)
+            && matches!(
+                codec.property,
+                CodecProperty::RemoteFx(RemoteFxContainer::ClientContainer(_))
+            )
+    }));
 }
 
 /// 与上游监视器布局采用同一设备缩放档位，防止握手与窗口缩放的 DPI 不一致。
