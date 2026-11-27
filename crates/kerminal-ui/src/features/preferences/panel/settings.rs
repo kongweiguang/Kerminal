@@ -104,6 +104,66 @@ impl PreferencesPanel {
                 value.terminal.font_family = text;
                 ("font_family", None)
             }
+            SettingsTextField::FontFallbacks => {
+                let families: Vec<String> = if text.trim().is_empty() {
+                    Vec::new()
+                } else {
+                    text.split(',').map(|name| name.trim().to_owned()).collect()
+                };
+                if families.len() > 8
+                    || families.iter().any(|name| {
+                        name.is_empty()
+                            || name.chars().count() > 128
+                            || name.chars().any(char::is_control)
+                    })
+                {
+                    (
+                        "font_fallbacks",
+                        Some(
+                            crate::locale::text(
+                                "备用字体最多 8 项，每项须为 1–128 个字符。",
+                                "Use up to 8 fallback fonts, each 1–128 characters.",
+                            )
+                            .to_string(),
+                        ),
+                    )
+                } else {
+                    value.terminal.font_fallbacks = families;
+                    ("font_fallbacks", None)
+                }
+            }
+            SettingsTextField::MinimumContrast => match text.trim().parse::<f32>() {
+                Ok(contrast) if contrast.is_finite() && (1.0..=21.0).contains(&contrast) => {
+                    value.terminal.minimum_contrast = contrast;
+                    ("minimum_contrast", None)
+                }
+                _ => (
+                    "minimum_contrast",
+                    Some(
+                        crate::locale::text(
+                            "最小对比度需要在 1.0 到 21.0 之间。",
+                            "Minimum contrast must be between 1.0 and 21.0.",
+                        )
+                        .to_string(),
+                    ),
+                ),
+            },
+            SettingsTextField::BackgroundCommandNotifySeconds => match text.trim().parse::<u32>() {
+                Ok(seconds) if seconds <= 3600 => {
+                    value.terminal.background_command_notify_seconds = seconds;
+                    ("background_command_notify_seconds", None)
+                }
+                _ => (
+                    "background_command_notify_seconds",
+                    Some(
+                        crate::locale::text(
+                            "通知阈值需要在 0 到 3600 秒之间。",
+                            "Notification threshold must be between 0 and 3,600 seconds.",
+                        )
+                        .to_string(),
+                    ),
+                ),
+            },
             SettingsTextField::FontSize => parse_update(&text, "font_size", |parsed| {
                 value.terminal.font_size = parsed
             }),

@@ -9,6 +9,7 @@ mod form_layout;
 mod form_render;
 #[cfg(feature = "right-rail-acceptance")]
 pub mod host_editor_acceptance;
+pub(crate) mod host_key_dialog;
 mod host_navigation;
 mod keyboard;
 mod local_hosts;

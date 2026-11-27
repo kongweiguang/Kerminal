@@ -12,6 +12,7 @@ use gpui_kit::{
         ActiveTheme, Disableable,
         button::{Button, ButtonVariants},
         input::Textarea,
+        menu::{DropdownMenu as _, PopupMenuItem},
         scroll::ScrollableElement,
         switch::Switch,
     },
@@ -21,6 +22,7 @@ use gpui_kit::{
 };
 use kerminal_application::preferences::{
     TerminalKeywordHighlightMatchMode, TerminalKeywordHighlightRule, TerminalKeywordHighlightStyle,
+    settings::TerminalKeywordTriggerAction,
 };
 
 use crate::theme::ThemeTokens;
@@ -101,6 +103,68 @@ impl Render for KeywordRuleDragPreview {
             .rounded_md()
             .child(self.pattern.clone())
     }
+}
+
+/// 动作选项固定顺序，显示文本与持久化枚举分离。
+/// @author kongweiguang
+fn trigger_options() -> [TerminalKeywordTriggerAction; 3] {
+    [
+        TerminalKeywordTriggerAction::None,
+        TerminalKeywordTriggerAction::Notify,
+        TerminalKeywordTriggerAction::TabBadge,
+    ]
+}
+
+/// 保持列表和编辑器的动作名称一致。
+/// @author kongweiguang
+fn trigger_label(action: TerminalKeywordTriggerAction) -> gpui_kit::SharedString {
+    match action {
+        TerminalKeywordTriggerAction::None => crate::locale::text("仅高亮", "Highlight"),
+        TerminalKeywordTriggerAction::Notify => crate::locale::text("桌面通知", "Notification"),
+        TerminalKeywordTriggerAction::TabBadge => crate::locale::text("标签徽标", "Tab badge"),
+    }
+}
+
+/// 新建规则尚无列表行，动作必须随编辑草稿一起提交或取消。
+/// @author kongweiguang
+fn trigger_draft_picker(
+    current: TerminalKeywordTriggerAction,
+    disabled: bool,
+    cx: &mut Context<PreferencesPanel>,
+) -> impl IntoElement {
+    let owner = cx.entity();
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(crate::locale::text("命中动作", "Trigger action"))
+        .child(
+            Button::new("keyword-trigger-draft")
+                .compact()
+                .outline()
+                .dropdown_caret(true)
+                .label(trigger_label(current))
+                .disabled(disabled)
+                .dropdown_menu(move |mut menu, _, _| {
+                    for action in trigger_options() {
+                        let owner = owner.clone();
+                        menu = menu.item(
+                            PopupMenuItem::new(trigger_label(action))
+                                .checked(action == current)
+                                .on_click(move |_, _, app| {
+                                    owner.update(app, |panel, cx| {
+                                        panel.update_keyword_rule_draft(
+                                            |rule| rule.trigger_action = action,
+                                            cx,
+                                        )
+                                    });
+                                }),
+                        );
+                    }
+                    menu
+                }),
+        )
 }
 
 impl PreferencesPanel {
@@ -229,8 +293,8 @@ impl PreferencesPanel {
                                         .child(crate::locale::text("关键词高亮", "Keyword highlights")))
                                     .child(div().text_size(theme.text_xs).text_color(theme.muted)
                                         .child(crate::locale::text(
-                                            "全局匹配普通终端可见文本；靠上的规则优先。",
-                                            "Rules match visible text in regular terminals; earlier rules have priority.",
+                                            "全局匹配普通终端可见文本；靠上的规则优先。通知与徽标动作暂未生效。",
+                                            "Rules match visible text in regular terminals; earlier rules have priority. Notifications and badges are not yet active.",
                                         ))),
                             ),
                     )
@@ -540,6 +604,9 @@ impl PreferencesPanel {
         let drag_target_id = target_id.clone();
         let drag_id = id.clone();
         let drag_pattern = rule.pattern.clone();
+        let trigger_id = id.clone();
+        let trigger = rule.trigger_action;
+        let trigger_owner = cx.entity();
         let swatches = rule_swatch_colors(rule);
         let drag_payload = KeywordRuleDrag {
             id: drag_id,
@@ -659,6 +726,34 @@ impl PreferencesPanel {
                     .on_click(cx.listener(move |panel, _: &ClickEvent, window, cx| {
                         panel.select_keyword_rule(&selected_id, window, cx);
                     })),
+            )
+            .child(
+                Button::new(format!("keyword-rule-trigger-{id}"))
+                    .compact()
+                    .outline()
+                    .dropdown_caret(true)
+                    .label(trigger_label(trigger))
+                    .accessibility_label(crate::locale::text(
+                        format!("规则 {} 的命中动作", rule.pattern),
+                        format!("Trigger action for {}", rule.pattern),
+                    ))
+                    .disabled(mutation_locked)
+                    .dropdown_menu(move |mut menu, _, _| {
+                        for action in trigger_options() {
+                            let owner = trigger_owner.clone();
+                            let id = trigger_id.clone();
+                            menu = menu.item(
+                                PopupMenuItem::new(trigger_label(action))
+                                    .checked(action == trigger)
+                                    .on_click(move |_, _, app| {
+                                        owner.update(app, |panel, cx| {
+                                            panel.set_keyword_rule_trigger(&id, action, cx)
+                                        });
+                                    }),
+                            );
+                        }
+                        menu
+                    }),
             )
             .child(
                 Button::new(format!("keyword-rule-up-{id}"))
@@ -900,6 +995,7 @@ impl PreferencesPanel {
                             ]),
                     ),
             )
+            .child(trigger_draft_picker(draft.trigger_action, locked || pending, cx))
             .child(
                 div()
                     .id("keyword-case-sensitive-row")

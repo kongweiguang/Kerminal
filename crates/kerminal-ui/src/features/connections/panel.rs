@@ -6105,3 +6105,7 @@ mod connections_panel_tests;
 #[cfg(test)]
 #[path = "../../../tests/unit/connections_editor_dirty.rs"]
 pub(super) mod connections_editor_dirty_tests;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/connections_ssh_security.rs"]
+mod connections_ssh_security_tests;

@@ -15,13 +15,14 @@ use gpui_kit::{
         scroll::ScrollableElement as _,
         select::Select,
         spinner::Spinner,
+        switch::Switch,
     },
     div,
     prelude::*,
     px, rems,
 };
 use kerminal_application::connections::management::{HostAuthenticationMode, RdpClientMode};
-use kerminal_domain::connections::RemoteProtocol;
+use kerminal_domain::connections::{RemoteProtocol, SshHostKeyPolicy};
 
 use crate::theme::ThemeTokens;
 use gpui_kit::base::{FocusTrapElement as _, Selectable};
@@ -1707,7 +1708,7 @@ fn render_editor_section(
             }
         }
         HostEditorSection::Network => with_validation_issue(
-            render_network_options(editor, disabled, theme),
+            render_network_options(editor, disabled, theme, cx),
             editor,
             HostEditorField::Network,
             theme,
@@ -3068,9 +3069,10 @@ fn render_network_options(
     editor: &HostEditor,
     disabled: bool,
     theme: ThemeTokens,
+    cx: &mut Context<ConnectionsPanel>,
 ) -> impl IntoElement {
     let field_scope = host_editor_scope(editor, "network");
-    div()
+    let mut section = div()
         .w_full()
         .flex()
         .flex_col()
@@ -3092,7 +3094,56 @@ fn render_network_options(
                 .w_full(),
             theme,
             &field_scope,
-        ))
+        ));
+    if editor.protocol == RemoteProtocol::Ssh {
+        let policy = RadioGroup::horizontal("host-key-policy")
+            .disabled(disabled)
+            .selected_index(Some(usize::from(
+                editor.host_key_policy == SshHostKeyPolicy::Strict,
+            )))
+            .children([
+                Radio::new("auto").label(crate::locale::text("自动信任", "Automatically trust")),
+                Radio::new("strict").label(crate::locale::text("严格校验", "Strict verification")),
+            ])
+            .on_change(cx.listener(|panel, index: &usize, _, cx| {
+                if let Some(editor) = panel.editor.as_mut() {
+                    editor.host_key_policy = if *index == 0 {
+                        SshHostKeyPolicy::AutoTrust
+                    } else {
+                        SshHostKeyPolicy::Strict
+                    };
+                }
+                panel.reset_connection_probe();
+                cx.notify();
+            }));
+        section = section
+            .child(field(
+                crate::locale::text("主机密钥校验策略", "Host key verification"),
+                policy,
+                theme,
+                &field_scope,
+            ))
+            .child(note_card(crate::locale::text(
+                "严格校验要求密钥已在 known_hosts 中登记；未知或变更的密钥会被拒绝。",
+                "Strict verification requires a known_hosts entry; unknown or changed keys are rejected.",
+            ), theme))
+            .child(field_scope.wrap("host-forward-agent", Switch::new("host-forward-agent")
+                .label(crate::locale::text("转发本机 SSH Agent", "Forward local SSH agent"))
+                .checked(editor.forward_agent)
+                .disabled(disabled)
+                .on_change(cx.listener(|panel, enabled: &bool, _, cx| {
+                    if let Some(editor) = panel.editor.as_mut() {
+                        editor.forward_agent = *enabled;
+                    }
+                    panel.reset_connection_probe();
+                    cx.notify();
+                }))))
+            .child(note_card(crate::locale::text(
+                "远端可使用转发的 Agent 进行认证，请仅对可信主机开启。",
+                "The remote host can use the forwarded agent for authentication; enable only for trusted hosts.",
+            ), theme));
+    }
+    section
 }
 
 #[derive(Clone, Copy)]

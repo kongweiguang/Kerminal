@@ -17,6 +17,7 @@ pub mod operations;
 pub mod preferences;
 pub mod quick_open;
 pub(crate) mod rdp;
+pub(crate) mod serial_toolbar;
 pub mod terminal_tools;
 pub mod updates;
 pub(crate) mod workspace_broadcast;

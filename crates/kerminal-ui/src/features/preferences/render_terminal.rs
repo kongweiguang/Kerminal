@@ -11,6 +11,7 @@ use gpui_kit::{
         button::{Button, ButtonCustomVariant, ButtonVariants as _},
         input::{InputState, NumberInput, NumberStep},
         menu::{DropdownMenu as _, PopupMenuItem},
+        radio::{Radio, RadioGroup},
         searchable_list::SearchableVec,
         select::{Select, SelectEvent, SelectState},
         switch::Switch,
@@ -21,9 +22,13 @@ use gpui_kit::{
 };
 use kerminal_application::preferences::{
     SettingsSnapshot, TerminalColorScheme, TerminalCursorStyle, TerminalFontWeight,
-    TerminalRightClickBehavior, ThemeMode,
+    TerminalRightClickBehavior, ThemeMode, settings::TerminalBellMode,
 };
 use std::time::Duration;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/preferences_terminal_extended.rs"]
+mod tests;
 
 use crate::{
     terminal_metrics::{TerminalMetrics, font_weight},
@@ -194,6 +199,15 @@ impl PreferencesPanel {
     ) {
         configure_number(&inputs.font_size, 10., 24., 1., window, cx);
         configure_number(&inputs.line_height, 1., 1.8, 0.05, window, cx);
+        configure_number(&inputs.minimum_contrast, 1., 21., 0.1, window, cx);
+        configure_number(
+            &inputs.background_command_notify_seconds,
+            0.,
+            3600.,
+            1.,
+            window,
+            cx,
+        );
         configure_number(&inputs.scrollback, 1_000., 50_000., 500., window, cx);
         configure_number(&inputs.sftp_global_transfers, 1., 16., 1., window, cx);
         configure_number(&inputs.sftp_host_transfers, 1., 8., 1., window, cx);
@@ -359,15 +373,62 @@ impl PreferencesPanel {
         )
         .child(scheme_picker(
             "terminal-scheme",
-            terminal.color_scheme,
+            terminal
+                .custom_color_scheme_id
+                .is_none()
+                .then_some(terminal.color_scheme),
             is_dark,
             wide_layout,
             locked,
             theme,
             cx,
         ))
+        .child(custom_scheme_picker(&terminal, locked, theme, cx))
         .child(section_separator(theme))
         .child(font_family_control)
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(field_label(
+                    crate::locale::text("备用字体", "Fallback fonts"),
+                    theme,
+                ))
+                .child(
+                    super::render_settings::settings_input(
+                        &self.settings_inputs.font_fallbacks,
+                        theme,
+                    )
+                    .accessibility_id("terminal-font-fallbacks")
+                    .disabled(locked)
+                    .w_full(),
+                ),
+        )
+        .child(policy_switch(
+            "terminal-font-ligatures",
+            crate::locale::text("字体连字", "Font ligatures"),
+            None,
+            terminal.font_ligatures,
+            locked,
+            theme,
+            cx.listener(|panel, enabled: &bool, _, cx| {
+                panel.edit_settings(|settings| settings.terminal.font_ligatures = *enabled, cx);
+            }),
+        ))
+        .child(number_setting_field(
+            crate::locale::text("最小对比度", "Minimum contrast"),
+            &self.settings_inputs.minimum_contrast,
+            None,
+            Some(crate::locale::text(
+                "1.0 保留原色；最大 21.0。",
+                "1.0 preserves original colors; maximum 21.0.",
+            )),
+            true,
+            locked,
+            theme,
+        ))
         .child(super::render_settings::settings_grid_rows(
             font_controls,
             if medium_layout {
@@ -389,6 +450,69 @@ impl PreferencesPanel {
             crate::locale::text("操作与连接", "Interaction and connections"),
             theme,
         )
+        .child(div().w_full().flex().flex_col().gap_2()
+            .child(field_label(crate::locale::text("终端响铃", "Terminal bell"), theme))
+            .child(RadioGroup::horizontal("terminal-bell-mode")
+                .disabled(locked)
+                .selected_index(Some(match terminal.bell_mode {
+                    TerminalBellMode::None => 0,
+                    TerminalBellMode::Visual => 1,
+                    TerminalBellMode::Sound => 2,
+                    TerminalBellMode::Notification => 3,
+                }))
+                .children([
+                    Radio::new("off").label(crate::locale::text("关闭", "Off")),
+                    Radio::new("visual").label(crate::locale::text("视觉闪烁", "Visual")),
+                    Radio::new("sound").label(crate::locale::text("提示音", "Sound")),
+                    Radio::new("notification").label(crate::locale::text("桌面通知", "Notification")),
+                ])
+                .on_change(cx.listener(|panel, index: &usize, _, cx| {
+                    let mode = match index {
+                        0 => TerminalBellMode::None,
+                        1 => TerminalBellMode::Visual,
+                        2 => TerminalBellMode::Sound,
+                        _ => TerminalBellMode::Notification,
+                    };
+                    panel.edit_settings(|settings| settings.terminal.bell_mode = mode, cx);
+                })))
+            .child(div().text_size(theme.text_xs).text_color(theme.muted)
+                .child(crate::locale::text(
+                    "视觉闪烁和提示音当前尚不可用。",
+                    "Visual flashes and sounds are not yet available.",
+                ))))
+        .child(section_separator(theme))
+        .child(number_setting_field(
+            crate::locale::text("后台命令完成通知阈值", "Background command notification threshold"),
+            &self.settings_inputs.background_command_notify_seconds,
+            Some(crate::locale::text("秒", "seconds")),
+            Some(crate::locale::text("0 表示关闭，最大 3600 秒。", "0 disables; maximum 3,600 seconds.")),
+            true, locked, theme,
+        ))
+        .child(section_separator(theme))
+        .child(policy_switch(
+            "terminal-osc52-clipboard",
+            crate::locale::text("允许 OSC 52 写入系统剪贴板", "Allow OSC 52 clipboard writes"),
+            Some(crate::locale::text(
+                "当前终端尚不支持通过 OSC 52 写入剪贴板。",
+                "The terminal does not yet support OSC 52 clipboard writes.",
+            )), terminal.osc52_clipboard_write, locked, theme,
+            cx.listener(|panel, enabled: &bool, _, cx| {
+                panel.edit_settings(|settings| settings.terminal.osc52_clipboard_write = *enabled, cx);
+            }),
+        ))
+        .child(section_separator(theme))
+        .child(policy_switch(
+            "terminal-confirm-multiline-paste",
+            crate::locale::text("多行粘贴安全确认", "Confirm multiline paste"),
+            Some(crate::locale::text(
+                "当前终端尚不提供多行粘贴确认。",
+                "The terminal does not yet confirm multiline paste.",
+            )), terminal.confirm_multiline_paste, locked, theme,
+            cx.listener(|panel, enabled: &bool, _, cx| {
+                panel.edit_settings(|settings| settings.terminal.confirm_multiline_paste = *enabled, cx);
+            }),
+        ))
+        .child(section_separator(theme))
         .child(policy_switch(
             "terminal-selection-copy",
             crate::locale::text("选中即复制", "Copy on selection"),
@@ -746,7 +870,7 @@ fn section_separator(theme: ThemeTokens) -> gpui_kit::Div {
 /// @author kongweiguang
 fn scheme_picker(
     id_prefix: &'static str,
-    current: TerminalColorScheme,
+    current: Option<TerminalColorScheme>,
     is_dark: bool,
     wide: bool,
     disabled: bool,
@@ -759,7 +883,7 @@ fn scheme_picker(
             .map(|row_options| {
                 div().w_full().min_w(px(0.)).flex().gap_2().children(
                     row_options.iter().copied().map(|option| {
-                        let selected = option.value == current;
+                        let selected = current == Some(option.value);
                         let value = option.value;
                         let colors = terminal_preview_colors(value, is_dark);
                         let swatches = [
@@ -850,11 +974,142 @@ fn scheme_picker(
             }),
     )
 }
+/// 自定义色盘以稳定 ID 选择和删除；删除当前选择时立即回退到已保存的内置主题。
+/// @author kongweiguang
+fn custom_scheme_picker(
+    terminal: &kerminal_application::preferences::TerminalSettings,
+    disabled: bool,
+    theme: ThemeTokens,
+    cx: &mut Context<PreferencesPanel>,
+) -> impl IntoElement {
+    let mut list = div().w_full().flex().flex_col().gap_2();
+    for scheme in &terminal.custom_color_schemes {
+        let selected = terminal.custom_color_scheme_id.as_deref() == Some(scheme.id.as_str());
+        let select_id = scheme.id.clone();
+        let delete_id = scheme.id.clone();
+        let colors = [
+            &scheme.background,
+            &scheme.foreground,
+            &scheme.ansi[2],
+            &scheme.ansi[6],
+        ];
+        let swatches = colors
+            .into_iter()
+            .filter_map(|color| preview_rgb(color))
+            .collect::<Vec<_>>();
+        list = list.child(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    Button::new(format!("terminal-custom-{}", scheme.id))
+                        .flex_1()
+                        .min_w_0()
+                        .compact()
+                        .outline()
+                        .selected(selected)
+                        .focus_ring(true)
+                        .disabled(disabled)
+                        .accessibility_label(crate::locale::text(
+                            format!("选择 {} 终端主题", scheme.name),
+                            format!("Select {} terminal theme", scheme.name),
+                        ))
+                        .child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .child(scheme.name.clone()),
+                                )
+                                .children(swatches.into_iter().map(|color| {
+                                    div().size_3().rounded_sm().bg(gpui_kit::rgb(color))
+                                })),
+                        )
+                        .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
+                            panel.edit_settings(
+                                |settings| {
+                                    settings.terminal.custom_color_scheme_id =
+                                        Some(select_id.clone())
+                                },
+                                cx,
+                            );
+                        })),
+                )
+                .child(
+                    Button::new(format!("terminal-custom-delete-{}", scheme.id))
+                        .compact()
+                        .danger()
+                        .disabled(disabled)
+                        .label(crate::locale::text("删除", "Delete"))
+                        .accessibility_label(crate::locale::text(
+                            format!("删除 {} 主题", scheme.name),
+                            format!("Delete {} theme", scheme.name),
+                        ))
+                        .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
+                            panel.edit_settings(
+                                |settings| {
+                                    settings
+                                        .terminal
+                                        .custom_color_schemes
+                                        .retain(|scheme| scheme.id != delete_id);
+                                    if settings.terminal.custom_color_scheme_id.as_deref()
+                                        == Some(delete_id.as_str())
+                                    {
+                                        settings.terminal.custom_color_scheme_id = None;
+                                    }
+                                },
+                                cx,
+                            );
+                        })),
+                ),
+        );
+    }
+    list.text_color(theme.foreground)
+}
+
+/// 只有完整 RGB 色值可进入预览，避免无效配置误显示为另一套主题。
+/// @author kongweiguang
+fn preview_rgb(color: &str) -> Option<u32> {
+    let digits = color.strip_prefix('#')?;
+    if digits.len() != 6 || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(digits, 16).ok()
+}
+
+/// 字体与光标预览使用当前自定义色盘，而不是仍显示旧的内置主题。
+/// @author kongweiguang
+fn custom_preview_colors(
+    terminal: &kerminal_application::preferences::TerminalSettings,
+) -> Option<TerminalPreviewColors> {
+    let id = terminal.custom_color_scheme_id.as_deref()?;
+    let scheme = terminal
+        .custom_color_schemes
+        .iter()
+        .find(|scheme| scheme.id == id)?;
+    Some(TerminalPreviewColors {
+        background: preview_rgb(&scheme.background)?,
+        foreground: preview_rgb(&scheme.foreground)?,
+        cursor: preview_rgb(&scheme.cursor)?,
+        green: preview_rgb(&scheme.ansi[2])?,
+        cyan: preview_rgb(&scheme.ansi[6])?,
+    })
+}
+
 /// 单一主题同步旧版浅深字段，避免旧配置读取者与当前选择产生不同结果。
 ///
 /// @author kongweiguang
 fn set_terminal_scheme(settings: &mut SettingsSnapshot, value: TerminalColorScheme) {
     settings.terminal.color_scheme = value;
+    settings.terminal.custom_color_scheme_id = None;
     settings.terminal.dark_color_scheme = value;
     settings.terminal.light_color_scheme = value;
     settings.terminal.legacy_color_scheme_missing = false;
@@ -1020,7 +1275,8 @@ fn font_preview(
     resolved_font_family: SharedString,
     theme: ThemeTokens,
 ) -> impl IntoElement {
-    let colors = terminal_preview_colors(terminal.color_scheme, is_dark);
+    let colors = custom_preview_colors(terminal)
+        .unwrap_or_else(|| terminal_preview_colors(terminal.color_scheme, is_dark));
     // 预览模拟终端栅格，因此保留与运行时相同的物理字号和行高，不跟随界面 rem 二次缩放。
     let font_size = px(f32::from(terminal.font_size));
     let line_height = px(f32::from(terminal.font_size) * terminal.line_height as f32);
@@ -1312,7 +1568,8 @@ fn cursor_section(
     theme: ThemeTokens,
     cx: &mut Context<PreferencesPanel>,
 ) -> impl IntoElement {
-    let colors = terminal_preview_colors(terminal.color_scheme, is_dark);
+    let colors = custom_preview_colors(terminal)
+        .unwrap_or_else(|| terminal_preview_colors(terminal.color_scheme, is_dark));
     let choices = [
         (TerminalCursorStyle::Block, "cursor-block", "块状", "Block"),
         (TerminalCursorStyle::Bar, "cursor-bar", "竖线", "Bar"),

@@ -23,7 +23,8 @@ use kerminal_application::{
 };
 use kerminal_domain::{
     connections::{
-        CredentialRef, HostEndpoint, ProxyProfile, ProxyProtocol, RemoteProtocol, SshAuthentication,
+        CredentialRef, HostEndpoint, ProxyProfile, ProxyProtocol, RemoteProtocol,
+        SshAuthentication, SshHostKeyPolicy,
     },
     sessions::{
         SerialDataBits, SerialFlowControl, SerialParity, SerialSessionTarget, SerialStopBits,
@@ -49,6 +50,8 @@ pub(super) struct HostEditor {
     pub(super) selected_group: Option<String>,
     pub(super) proxy_enabled: bool,
     pub(super) proxy_protocol: ProxyProtocol,
+    pub(super) forward_agent: bool,
+    pub(super) host_key_policy: SshHostKeyPolicy,
     pub(super) sftp_enabled: bool,
     pub(super) preserve_mtime: bool,
     pub(super) follow_source_symlinks: bool,
@@ -336,6 +339,8 @@ struct HostProtocolBaseline {
     private_key_file_source: bool,
     proxy_enabled: bool,
     proxy_protocol: ProxyProtocol,
+    forward_agent: bool,
+    host_key_policy: SshHostKeyPolicy,
     sftp_enabled: bool,
     preserve_mtime: bool,
     follow_source_symlinks: bool,
@@ -423,6 +428,8 @@ struct HostProtocolDraft {
     private_key_file_source: bool,
     proxy_enabled: bool,
     proxy_protocol: ProxyProtocol,
+    forward_agent: bool,
+    host_key_policy: SshHostKeyPolicy,
     sftp_enabled: bool,
     preserve_mtime: bool,
     follow_source_symlinks: bool,
@@ -449,6 +456,8 @@ impl HostProtocolDraft {
             private_key_file_source: editor.private_key_file_source,
             proxy_enabled: editor.proxy_enabled,
             proxy_protocol: editor.proxy_protocol,
+            forward_agent: editor.forward_agent,
+            host_key_policy: editor.host_key_policy,
             sftp_enabled: editor.sftp_enabled,
             preserve_mtime: editor.preserve_mtime,
             follow_source_symlinks: editor.follow_source_symlinks,
@@ -473,6 +482,8 @@ impl HostProtocolDraft {
         editor.private_key_file_source = self.private_key_file_source;
         editor.proxy_enabled = self.proxy_enabled;
         editor.proxy_protocol = self.proxy_protocol;
+        editor.forward_agent = self.forward_agent;
+        editor.host_key_policy = self.host_key_policy;
         editor.sftp_enabled = self.sftp_enabled;
         editor.preserve_mtime = self.preserve_mtime;
         editor.follow_source_symlinks = self.follow_source_symlinks;
@@ -904,6 +915,12 @@ impl HostEditor {
             selected_group,
             proxy_enabled: proxy.is_some(),
             proxy_protocol: proxy.map_or(ProxyProtocol::Socks5, |value| value.protocol),
+            forward_agent: host
+                .as_ref()
+                .is_some_and(|value| value.terminal_options.forward_agent),
+            host_key_policy: host.as_ref().map_or(SshHostKeyPolicy::AutoTrust, |value| {
+                value.terminal_options.host_key_policy
+            }),
             sftp_enabled: host.as_ref().is_none_or(|value| {
                 HostSftpOptions::enabled_for(value.protocol, value.sftp_options.enabled)
             }),
@@ -971,6 +988,8 @@ impl HostEditor {
                     private_key_file_source: false,
                     proxy_enabled: false,
                     proxy_protocol: ProxyProtocol::Socks5,
+                    forward_agent: false,
+                    host_key_policy: SshHostKeyPolicy::AutoTrust,
                     sftp_enabled: true,
                     preserve_mtime: true,
                     follow_source_symlinks: false,
@@ -1597,6 +1616,8 @@ impl HostEditor {
             private_key_file_source: self.private_key_file_source,
             proxy_enabled: self.proxy_enabled,
             proxy_protocol: self.proxy_protocol,
+            forward_agent: self.forward_agent,
+            host_key_policy: self.host_key_policy,
             sftp_enabled: self.sftp_enabled,
             preserve_mtime: self.preserve_mtime,
             follow_source_symlinks: self.follow_source_symlinks,
@@ -1844,12 +1865,8 @@ impl HostEditor {
                         &self.inputs.working_directory,
                         cx,
                     )),
-                    // 编辑器尚未暴露这两项，必须沿用原快照以免保存主机时重置。
-                    ..self
-                        .original
-                        .as_ref()
-                        .map(|host| host.terminal_options.clone())
-                        .unwrap_or_default()
+                    forward_agent: self.forward_agent,
+                    host_key_policy: self.host_key_policy,
                 }
             } else {
                 self.original
@@ -2180,6 +2197,8 @@ impl HostEditor {
             self.private_key_input_mode = PrivateKeyInputMode::File;
             self.proxy_enabled = false;
             self.proxy_protocol = ProxyProtocol::Socks5;
+            self.forward_agent = false;
+            self.host_key_policy = SshHostKeyPolicy::AutoTrust;
             self.sftp_enabled = true;
             self.preserve_mtime = true;
             self.follow_source_symlinks = false;
@@ -2397,6 +2416,7 @@ fn proxy_password_matches_route(
 /// - 存在已回显基线且用户清空输入：提交 `Clear` 清除已保存凭据；
 /// - 存在已回显基线且用户改写为新值，或无基线时输入非空值：提交 `Replace`；
 /// - 无已回显基线且输入为空：不提交变更，避免无解析器或解密失败时误删已有引用。
+///
 /// @author kongweiguang
 fn append_secret_credential_change(
     changes: &mut Vec<HostCredentialChange>,

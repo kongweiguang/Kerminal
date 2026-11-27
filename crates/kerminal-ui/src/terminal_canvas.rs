@@ -5,6 +5,8 @@
 //!
 //! @author kongweiguang
 
+mod enhancements;
+mod external_files;
 mod geometry;
 mod interaction;
 mod links;
@@ -27,11 +29,11 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use gpui_kit::{
-    AnyElement, App, Bounds, ContentMask, ElementInputHandler, Entity, FocusHandle, Hsla,
-    IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    ScrollWheelEvent, ShapedLine, SharedString, TextAlign, TextRun, TextStyle,
-    UnderlineStyle as GpuiUnderlineStyle, WeakEntity, Window, canvas,
-    component::menu::ContextMenuExt, div, fill, point, prelude::*, px, size,
+    AnyElement, App, BorderStyle, Bounds, BoxShadow, ContentMask, ElementInputHandler, Entity,
+    ExternalPaths, FocusHandle, FontWeight, Hsla, IntoElement, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollWheelEvent, ShapedLine, SharedString,
+    TextAlign, TextRun, TextStyle, UnderlineStyle as GpuiUnderlineStyle, WeakEntity, Window,
+    canvas, component::menu::ContextMenuExt, div, fill, point, prelude::*, px, size,
 };
 use kerminal_application::preferences::TerminalRightClickBehavior;
 use kerminal_application::sessions::UiSessionBinding;
@@ -43,7 +45,7 @@ use kerminal_terminal::input::{
 };
 use kerminal_terminal::snapshot::{
     MouseTrackingMode, RenderSnapshot, TerminalColor, TerminalCursorShape, TerminalPalette,
-    TerminalRun, TerminalSelectionKind,
+    TerminalPoint, TerminalRun, TerminalSelectionKind,
 };
 
 #[cfg(feature = "acceptance-metrics")]
@@ -66,10 +68,14 @@ use crate::root::{
 use crate::terminal_input_handler::TerminalImePreferenceHandler;
 use crate::terminal_interaction::TerminalRightClickAction;
 use crate::terminal_metrics::{TerminalMetrics, cursor_visible_in_phase, effective_cursor_shape};
-use crate::theme::{TerminalSelectionStyle, ThemeTokens, terminal_selection_style};
+use crate::theme::{
+    TerminalSelectionStyle, ThemeTokens, enforce_minimum_contrast, terminal_selection_style,
+};
 #[cfg(feature = "acceptance-metrics")]
 use kerminal_terminal::snapshot::TerminalRow;
 
+use self::enhancements::{align_ascii_ligatures, prompt_marker_offset, visible_cell_origin};
+pub(crate) use self::external_files::ExternalFileDropHandler;
 pub(crate) use self::geometry::scrollbar_drag_offset;
 pub(crate) use self::geometry::{
     CanvasResizeRequest, binding_matches_current, terminal_size_for_canvas,
@@ -83,8 +89,8 @@ use self::overlay::{
 };
 use self::selection_geometry::{SelectionRowSpan, selection_paths};
 use self::style::{
-    apply_overlay_paint, apply_terminal_style, effective_terminal_foreground, hide_text,
-    highlight_colors, terminal_rgb,
+    apply_minimum_contrast, apply_overlay_paint, apply_terminal_style,
+    effective_terminal_foreground, hide_text, highlight_colors, readable_foreground, terminal_rgb,
 };
 
 /// 用无输入行为的 Canvas 测量真实首帧网格；弱 Root 与恢复代次阻止迟到 prepaint 复活旧 pane。
@@ -648,6 +654,16 @@ fn split_probe_rect_contains(parent: SplitProbeRect, child: SplitProbeRect) -> b
         && child.y + child.height <= parent.y + parent.height + SPLIT_GEOMETRY_TOLERANCE
 }
 
+const VISUAL_BELL_OPACITY: f32 = 0.08;
+const VISUAL_BELL_BORDER_OPACITY: f32 = 0.55;
+const PROMPT_MARKER_HEIGHT: f32 = 2.0;
+const PROMPT_MARKER_NORMAL_WIDTH_RATIO: f32 = 0.5;
+const PROMPT_MARKER_MUTED_OPACITY: f32 = 0.55;
+const HINT_UNMATCHED_OPACITY: f32 = 0.4;
+const HINT_MINIMUM_CONTRAST: f32 = 4.5;
+/// 徽标两侧各留一个光学像素，避免等宽粗体紧贴圆角。
+const HINT_HORIZONTAL_PADDING: f32 = 1.0;
+
 struct PaintedRun {
     origin: Point<Pixels>,
     clip: Bounds<Pixels>,
@@ -666,6 +682,9 @@ struct TerminalPaintState {
     cursor_backgrounds: Vec<(Bounds<Pixels>, Hsla)>,
     cursor_glyphs: Vec<PaintedRun>,
     cursor_marks: Vec<(Bounds<Pixels>, Hsla)>,
+    copy_cursor: Option<Bounds<Pixels>>,
+    hints: Vec<TerminalHintPaint>,
+    visual_bell_active: bool,
     scroll_chrome: Option<TerminalScrollChromePaint>,
     #[cfg(feature = "acceptance-metrics")]
     echo_candidate: Option<TerminalPaintEchoCandidate>,
@@ -682,10 +701,20 @@ struct TerminalPaintEchoCandidate {
     at_bottom: bool,
 }
 
+/// 标签背景与字形共用一次定位，防止快照滚动后分离。
+struct TerminalHintPaint {
+    bounds: Bounds<Pixels>,
+    background: Hsla,
+    glyph: ShapedLine,
+    origin: Point<Pixels>,
+    line_height: Pixels,
+}
+
 /// 绘制期缓存细滚动条与回到底部按钮的形状，所有 hit-test 复用同一份 bounds。
 struct TerminalScrollChromePaint {
     track: Bounds<Pixels>,
     thumb: Bounds<Pixels>,
+    prompt_markers: Vec<(Bounds<Pixels>, Hsla)>,
     return_button: Option<Bounds<Pixels>>,
     return_arrow: Option<(ShapedLine, Point<Pixels>, Pixels)>,
     track_color: Hsla,
@@ -723,6 +752,11 @@ pub(crate) struct TerminalCanvasFrame {
     pub(crate) metrics: TerminalMetrics,
     pub(crate) overlays: Arc<[TerminalCellOverlay]>,
     pub(crate) cursor_blink_phase_visible: bool,
+    pub(crate) visual_bell_active: bool,
+    pub(crate) quick_select_matches: Arc<[kerminal_terminal::QuickSelectMatch]>,
+    pub(crate) quick_select_prefix: SharedString,
+    pub(crate) copy_mode_cursor: Option<TerminalPoint>,
+    pub(crate) on_external_files_dropped: Option<ExternalFileDropHandler>,
     pub(crate) theme: ThemeTokens,
 }
 
@@ -841,6 +875,11 @@ pub(crate) fn terminal_canvas(
         metrics,
         overlays,
         cursor_blink_phase_visible,
+        visual_bell_active,
+        quick_select_matches,
+        quick_select_prefix,
+        copy_mode_cursor,
+        on_external_files_dropped,
         theme,
     } = frame;
     let pointer_bounds = Arc::new(Mutex::new(None::<Bounds<Pixels>>));
@@ -877,6 +916,8 @@ pub(crate) fn terminal_canvas(
             let mut cursor_backgrounds = Vec::new();
             let mut cursor_glyphs = Vec::new();
             let mut cursor_marks = Vec::new();
+            let mut copy_cursor = None;
+            let mut hints = Vec::new();
             #[cfg(feature = "acceptance-metrics")]
             let mut echo_candidate = None;
             let font_size = px(metrics.font_size);
@@ -1044,6 +1085,7 @@ pub(crate) fn terminal_canvas(
                                         run.style,
                                         &snapshot.palette,
                                         selection_style,
+                                        metrics.minimum_contrast,
                                     );
                                 }
                                 continue;
@@ -1065,6 +1107,7 @@ pub(crate) fn terminal_canvas(
                                 segment.paint,
                                 &snapshot.palette,
                                 selection_style,
+                                metrics.minimum_contrast,
                             );
                             if let Some(clip) =
                                 cell_clip(&grid, row.viewport_row, segment.visible_columns.clone())
@@ -1128,12 +1171,18 @@ pub(crate) fn terminal_canvas(
                         snapshot.cursor.column,
                         cell_width,
                     );
-                    let foreground =
-                        terminal_rgb(snapshot.palette.resolve(TerminalColor::DefaultForeground));
+                    let foreground = terminal_rgb(enforce_minimum_contrast(
+                        snapshot.palette.resolve(TerminalColor::DefaultForeground),
+                        snapshot.palette.resolve(TerminalColor::DefaultBackground),
+                        metrics.minimum_contrast,
+                    ));
                     let selected_background =
                         terminal_rgb(snapshot.palette.resolve(TerminalColor::Cursor));
-                    let selected_foreground =
-                        terminal_rgb(snapshot.palette.resolve(TerminalColor::DefaultBackground));
+                    let selected_foreground = terminal_rgb(enforce_minimum_contrast(
+                        snapshot.palette.resolve(TerminalColor::DefaultBackground),
+                        snapshot.palette.resolve(TerminalColor::Cursor),
+                        metrics.minimum_contrast,
+                    ));
                     let (selection_start, selection_end) = utf8_safe_range(text, selection.clone());
                     let mut preview_runs = Vec::with_capacity(3);
                     if selection_start > 0 {
@@ -1177,10 +1226,73 @@ pub(crate) fn terminal_canvas(
                     }
                 }
 
+                if let Some(point) = copy_mode_cursor
+                    && let Some((origin, _)) = visible_cell_origin(
+                        &snapshot.rows,
+                        point,
+                        row_limit,
+                        visible_columns,
+                        bounds.origin,
+                        cell_width,
+                        metrics,
+                    )
+                {
+                    copy_cursor = Some(gpui_kit::bounds(origin, size(cell_width, line_height)));
+                }
+                let hint_foreground = if quick_select_matches.is_empty() {
+                    theme.primary_foreground
+                } else {
+                    readable_foreground(
+                        theme.primary_foreground,
+                        theme.accent,
+                        HINT_MINIMUM_CONTRAST,
+                    )
+                };
+                for item in quick_select_matches.iter() {
+                    let Some((origin, column)) = visible_cell_origin(
+                        &snapshot.rows,
+                        item.range.start,
+                        row_limit,
+                        visible_columns,
+                        bounds.origin,
+                        cell_width,
+                        metrics,
+                    ) else {
+                        continue;
+                    };
+                    let matched = item.hint.starts_with(quick_select_prefix.as_ref());
+                    let opacity = if matched { 1.0 } else { HINT_UNMATCHED_OPACITY };
+                    let font_size = px(metrics.font_size.min(theme.text_xs.as_f32()));
+                    let mut hint_style = text_style.clone();
+                    hint_style.font_weight = FontWeight::BOLD;
+                    hint_style.color = hint_foreground.opacity(opacity);
+                    let glyph = shape_cached_line(
+                        window,
+                        &item.hint,
+                        font_size,
+                        &[hint_style.to_run(item.hint.len())],
+                        None,
+                    );
+                    let available_width = cell_width * usize::from(visible_columns - column);
+                    let width =
+                        (glyph.width() + px(HINT_HORIZONTAL_PADDING * 2.0)).min(available_width);
+                    let height = (font_size + px(2.0)).min(line_height);
+                    if width > px(0.0) && height > px(0.0) {
+                        hints.push(TerminalHintPaint {
+                            bounds: gpui_kit::bounds(origin, size(width, height)),
+                            background: theme.accent.opacity(opacity),
+                            glyph,
+                            origin: point(origin.x + px(HINT_HORIZONTAL_PADDING), origin.y),
+                            line_height: height,
+                        });
+                    }
+                }
+
                 let ime_is_active = ime_preview
                     .as_ref()
                     .is_some_and(|(text, _)| !text.is_empty());
                 if snapshot.cursor.visible
+                    && copy_mode_cursor.is_none()
                     && cursor_visible_in_phase(
                         &snapshot.cursor,
                         metrics.cursor_blink,
@@ -1235,9 +1347,11 @@ pub(crate) fn terminal_canvas(
                                         } else {
                                             cell.style.background
                                         };
-                                        glyph_run.color = terminal_rgb(
+                                        glyph_run.color = terminal_rgb(enforce_minimum_contrast(
                                             snapshot.palette.resolve(original_background),
-                                        );
+                                            snapshot.palette.resolve(TerminalColor::Cursor),
+                                            metrics.minimum_contrast,
+                                        ));
                                         glyph_run.background_color = None;
                                     }
                                     let glyph = shape_cached_line(
@@ -1305,9 +1419,46 @@ pub(crate) fn terminal_canvas(
                             );
                             (line, origin, px(18.0))
                         });
+                        let prompt_markers = snapshot
+                            .prompt_markers
+                            .iter()
+                            .filter_map(|marker| {
+                                let y = prompt_marker_offset(
+                                    marker.absolute_line,
+                                    snapshot.history_size,
+                                    snapshot.size.rows(),
+                                    layout.track.size.height.as_f32(),
+                                    PROMPT_MARKER_HEIGHT,
+                                )?;
+                                let failed = marker.exit_code.is_some_and(|code| code != 0);
+                                // 失败刻度覆盖整条轨道，其他刻度只占半宽；即使不能辨色也有形状区别。
+                                let width = if failed {
+                                    layout.track.size.width
+                                } else {
+                                    layout.track.size.width * PROMPT_MARKER_NORMAL_WIDTH_RATIO
+                                };
+                                let marker_bounds = gpui_kit::bounds(
+                                    point(
+                                        layout.track.origin.x + layout.track.size.width - width,
+                                        layout.track.origin.y + px(y),
+                                    ),
+                                    size(
+                                        width,
+                                        px(PROMPT_MARKER_HEIGHT).min(layout.track.size.height),
+                                    ),
+                                );
+                                let color = if failed {
+                                    theme.error
+                                } else {
+                                    theme.muted.opacity(PROMPT_MARKER_MUTED_OPACITY)
+                                };
+                                Some((marker_bounds, color))
+                            })
+                            .collect();
                         Some(TerminalScrollChromePaint {
                             track: layout.track,
                             thumb: layout.thumb,
+                            prompt_markers,
                             return_button: layout.return_button,
                             return_arrow: arrow,
                             track_color: theme.border.opacity(0.24),
@@ -1326,6 +1477,9 @@ pub(crate) fn terminal_canvas(
                 cursor_backgrounds,
                 cursor_glyphs,
                 cursor_marks,
+                copy_cursor,
+                hints,
+                visual_bell_active,
                 scroll_chrome,
                 #[cfg(feature = "acceptance-metrics")]
                 echo_candidate,
@@ -1423,6 +1577,9 @@ pub(crate) fn terminal_canvas(
                 if let Some(chrome) = state.scroll_chrome {
                     window.paint_quad(fill(chrome.track, chrome.track_color));
                     window.paint_quad(fill(chrome.thumb, chrome.thumb_color));
+                    for (marker, color) in chrome.prompt_markers {
+                        window.paint_quad(fill(marker, color));
+                    }
                     if let Some(button) = chrome.return_button {
                         window.paint_quad(fill(button, chrome.button_color));
                     }
@@ -1439,6 +1596,64 @@ pub(crate) fn terminal_canvas(
                         });
                     }
                 }
+                if state.visual_bell_active {
+                    window.paint_quad(fill(
+                        bounds,
+                        paint_theme.accent.opacity(VISUAL_BELL_OPACITY),
+                    ));
+                    window.paint_quad(gpui_kit::outline(
+                        bounds,
+                        paint_theme.accent.opacity(VISUAL_BELL_BORDER_OPACITY),
+                        BorderStyle::default(),
+                    ));
+                }
+                if let Some(cursor) = state.copy_cursor {
+                    window.paint_quad(gpui_kit::outline(
+                        cursor,
+                        paint_theme.accent,
+                        BorderStyle::default(),
+                    ));
+                    let inset = px(1.0);
+                    let inner_size = size(
+                        (cursor.size.width - inset * 2.0).max(px(0.0)),
+                        (cursor.size.height - inset * 2.0).max(px(0.0)),
+                    );
+                    if inner_size.width > px(0.0) && inner_size.height > px(0.0) {
+                        let inner = gpui_kit::bounds(
+                            point(cursor.origin.x + inset, cursor.origin.y + inset),
+                            inner_size,
+                        );
+                        window.paint_quad(gpui_kit::outline(
+                            inner,
+                            readable_foreground(
+                                paint_theme.primary_foreground,
+                                paint_theme.accent,
+                                HINT_MINIMUM_CONTRAST,
+                            ),
+                            BorderStyle::default(),
+                        ));
+                    }
+                }
+                for hint in state.hints {
+                    window.paint_quad(
+                        fill(hint.bounds, hint.background).corner_radii(paint_theme.radius_sm),
+                    );
+                    window.with_content_mask(
+                        Some(ContentMask {
+                            bounds: hint.bounds,
+                        }),
+                        |window| {
+                            let _ = hint.glyph.paint(
+                                hint.origin,
+                                hint.line_height,
+                                TextAlign::Left,
+                                None,
+                                window,
+                                cx,
+                            );
+                        },
+                    );
+                }
             });
         },
     )
@@ -1451,8 +1666,69 @@ pub(crate) fn terminal_canvas(
     let down_tools = tools.clone();
     let down_input_handler = input_handler.clone();
     let down_view = view.clone();
+    let drop_view = view.clone();
+    let drop_binding = view_binding.clone();
+    let drop_session_id = snapshot
+        .as_ref()
+        .map(|snapshot| snapshot.session_id.clone());
+    let drop_input_handler = input_handler.clone();
+    let drop_tools = tools.clone();
     let mut element = div()
         .size_full()
+        // 内侧一像素描边不占布局空间，拖入和离开均不会触发终端网格变化。
+        .drag_over::<ExternalPaths>(move |style, paths, _, _| {
+            if paths.paths().is_empty() {
+                style
+            } else {
+                style.shadow(vec![
+                    BoxShadow::new(px(0.0), px(0.0), theme.accent)
+                        .spread_radius(px(1.0))
+                        .inset(),
+                ])
+            }
+        })
+        .on_drop::<ExternalPaths>(move |paths, window, cx| {
+            if paths.paths().is_empty() {
+                return;
+            }
+            let result = match (on_external_files_dropped.as_ref(), drop_binding.as_ref()) {
+                (Some(handler), Some(binding))
+                    if drop_session_id.as_ref() == Some(&binding.session_id) =>
+                {
+                    match handler {
+                        ExternalFileDropHandler::Local(dialect) => drop_input_handler
+                            .as_ref()
+                            .ok_or(external_files::ExternalFileDropError::Unavailable)
+                            .and_then(|input| {
+                                let focused = drop_view.update(cx, |root, cx| {
+                                    root.focus_terminal_canvas_target(
+                                        binding,
+                                        input.clone(),
+                                        drop_tools.clone(),
+                                        window,
+                                        cx,
+                                    )
+                                });
+                                if !focused {
+                                    return Err(external_files::ExternalFileDropError::Unavailable);
+                                }
+                                external_files::paste_external_files(
+                                    paths, *dialect, binding, input, cx,
+                                )
+                            }),
+                        ExternalFileDropHandler::Remote(callback) => {
+                            callback(paths, binding, window, cx);
+                            Ok(())
+                        }
+                    }
+                }
+                _ => Err(external_files::ExternalFileDropError::Unavailable),
+            };
+            if let Err(error) = result {
+                drop_view.update(cx, |root, cx| root.report_host_status(error.message(), cx));
+            }
+            cx.stop_propagation();
+        })
         .on_any_mouse_down(move |event, window, cx| {
             handle_mouse_down(
                 &TerminalPointerContext {
@@ -2799,6 +3075,7 @@ fn text_run_for_segment(
     paint: Option<CellOverlayPaint>,
     palette: &TerminalPalette,
     selection: TerminalSelectionStyle,
+    minimum_contrast: f32,
 ) -> TextRun {
     let mut run = text_style.to_run(byte_len);
     apply_terminal_style(&mut run, terminal_style, palette);
@@ -2806,6 +3083,14 @@ fn text_run_for_segment(
         let effective_foreground = effective_terminal_foreground(terminal_style, palette);
         apply_overlay_paint(&mut run, paint, palette, effective_foreground, selection);
     }
+    apply_minimum_contrast(
+        &mut run,
+        terminal_style,
+        paint,
+        palette,
+        selection,
+        minimum_contrast,
+    );
     if terminal_style.attributes.hidden {
         hide_text(&mut run);
     }
@@ -2822,6 +3107,7 @@ fn append_text_segment(
     terminal_style: kerminal_terminal::snapshot::TerminalStyle,
     palette: &TerminalPalette,
     selection: TerminalSelectionStyle,
+    minimum_contrast: f32,
 ) {
     let length = segment.byte_range.len();
     if batch.last_paint == Some(segment.paint) {
@@ -2836,6 +3122,7 @@ fn append_text_segment(
             segment.paint,
             palette,
             selection,
+            minimum_contrast,
         ));
         batch.last_paint = Some(segment.paint);
     }
@@ -2843,7 +3130,7 @@ fn append_text_segment(
     batch.columns.end = segment.column_range.end;
 }
 
-/// 结束连续 ASCII 批次并复用该帧网格；force_width 仍为单字形 cell advance，裁剪按整段列数计算且不复制文本。
+/// 结束连续 ASCII 批次并复用该帧网格；连字压缩字形后按原字节列修正位置，裁剪仍按整段列数计算。
 ///
 /// @author kongweiguang
 fn flush_ascii_batch(
@@ -2869,7 +3156,10 @@ fn flush_ascii_batch(
         return;
     };
     let text = &source[batch.byte_range];
-    let line = shape_cached_line(window, text, font_size, &batch.text_runs, Some(cell_width));
+    let mut line = shape_cached_line(window, text, font_size, &batch.text_runs, Some(cell_width));
+    if metrics.font_ligatures {
+        align_ascii_ligatures(&mut line, cell_width);
+    }
     let origin = metrics.cell_origin(
         canvas_bounds.origin,
         viewport_row,

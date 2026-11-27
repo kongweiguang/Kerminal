@@ -23,6 +23,7 @@ use kerminal_application::preferences::{
     TerminalCommandSuggestionRemoteRefresh, TerminalInlineSuggestionAcceptKey,
     TerminalKeywordHighlightCustomColors, TerminalKeywordHighlightMatchMode,
     TerminalKeywordHighlightRule, TerminalKeywordHighlightStyle,
+    settings::TerminalKeywordTriggerAction,
 };
 
 use super::forms::{set_input, set_textarea};
@@ -1317,6 +1318,50 @@ impl PreferencesPanel {
             session.draft.enabled = enabled;
             if let Some(base) = session.base.as_mut() {
                 base.enabled = enabled;
+            }
+        }
+    }
+
+    /// 列表动作与打开或暂存的同一规则同步，避免之后保存编辑草稿覆盖用户刚选择的动作。
+    /// @author kongweiguang
+    pub(in crate::features::preferences) fn set_keyword_rule_trigger(
+        &mut self,
+        id: &str,
+        action: TerminalKeywordTriggerAction,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings_controls_locked() || self.keyword_editor.save_pending.is_some() {
+            return;
+        }
+        self.edit_settings(
+            |settings| {
+                if let Some(rule) = settings
+                    .terminal
+                    .keyword_highlights
+                    .rules
+                    .iter_mut()
+                    .find(|rule| rule.id == id)
+                {
+                    rule.trigger_action = action;
+                }
+            },
+            cx,
+        );
+        if let Some(session) = self
+            .keyword_editor
+            .session
+            .as_mut()
+            .filter(|session| session.draft.id == id)
+        {
+            session.draft.trigger_action = action;
+            if let Some(base) = session.base.as_mut() {
+                base.trigger_action = action;
+            }
+        }
+        if let Some(session) = self.keyword_editor.parked_sessions.get_mut(id) {
+            session.draft.trigger_action = action;
+            if let Some(base) = session.base.as_mut() {
+                base.trigger_action = action;
             }
         }
     }

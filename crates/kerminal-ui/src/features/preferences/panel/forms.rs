@@ -126,6 +126,18 @@ impl PreferencesPanel {
                 crate::locale::text("终端字体", "Terminal font"),
             ),
             (
+                &self.settings_inputs.font_fallbacks,
+                crate::locale::text("备用字体，逗号分隔", "Fallback fonts, comma separated"),
+            ),
+            (
+                &self.settings_inputs.minimum_contrast,
+                crate::locale::text("最小对比度 1.0–21.0", "Minimum contrast 1.0–21.0"),
+            ),
+            (
+                &self.settings_inputs.background_command_notify_seconds,
+                crate::locale::text("通知阈值（秒）", "Notification threshold (seconds)"),
+            ),
+            (
                 &self.settings_inputs.font_size,
                 crate::locale::text("字号 10–24", "Font size 10–24"),
             ),
@@ -251,6 +263,18 @@ impl PreferencesPanel {
                 SettingsTextField::FontFamily,
             ),
             (
+                crate::locale::text("备用字体，逗号分隔", "Fallback fonts, comma separated"),
+                SettingsTextField::FontFallbacks,
+            ),
+            (
+                crate::locale::text("最小对比度 1.0–21.0", "Minimum contrast 1.0–21.0"),
+                SettingsTextField::MinimumContrast,
+            ),
+            (
+                crate::locale::text("通知阈值（秒）", "Notification threshold (seconds)"),
+                SettingsTextField::BackgroundCommandNotifySeconds,
+            ),
+            (
                 crate::locale::text("字号 10–24", "Font size 10–24"),
                 SettingsTextField::FontSize,
             ),
@@ -308,6 +332,9 @@ impl PreferencesPanel {
         ];
         let [
             (font_family, font_family_subscription),
+            (font_fallbacks, font_fallbacks_subscription),
+            (minimum_contrast, minimum_contrast_subscription),
+            (background_command_notify_seconds, background_command_notify_seconds_subscription),
             (font_size, font_size_subscription),
             (line_height, line_height_subscription),
             (scrollback, scrollback_subscription),
@@ -325,6 +352,9 @@ impl PreferencesPanel {
             .map(|(placeholder, field)| create_settings_input(placeholder, field, window, cx));
         let values = SettingsInputs {
             font_family,
+            font_fallbacks,
+            minimum_contrast,
+            background_command_notify_seconds,
             font_size,
             line_height,
             scrollback,
@@ -341,6 +371,9 @@ impl PreferencesPanel {
         };
         let subscriptions = vec![
             font_family_subscription,
+            font_fallbacks_subscription,
+            minimum_contrast_subscription,
+            background_command_notify_seconds_subscription,
             font_size_subscription,
             line_height_subscription,
             scrollback_subscription,

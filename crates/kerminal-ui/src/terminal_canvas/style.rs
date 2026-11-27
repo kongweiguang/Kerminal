@@ -12,7 +12,7 @@ use kerminal_terminal::snapshot::{
 };
 
 use super::overlay::{CellOverlayPaint, TerminalOverlayKind};
-use crate::theme::TerminalSelectionStyle;
+use crate::theme::{TerminalSelectionStyle, enforce_minimum_contrast};
 
 /// 将终端样式映射到文字属性，网格背景由独立 cell quad 绘制以填满空白列。
 ///
@@ -105,6 +105,67 @@ fn resolve_foreground(color: TerminalColor, dim: bool, palette: &TerminalPalette
         | TerminalColor::Indexed(_)
         | TerminalColor::Rgb { .. } => dim_rgb(palette.resolve(color)),
     }
+}
+
+/// 在覆盖层完成后按实际 cell 背景补偿前景，关闭时不做颜色转换或亮度计算。
+///
+/// @author kongweiguang
+pub(super) fn apply_minimum_contrast(
+    run: &mut TextRun,
+    style: TerminalStyle,
+    paint: Option<CellOverlayPaint>,
+    palette: &TerminalPalette,
+    selection: TerminalSelectionStyle,
+    minimum_contrast: f32,
+) {
+    if minimum_contrast <= 1.0 || !minimum_contrast.is_finite() {
+        return;
+    }
+    let background = paint
+        .and_then(|overlay| {
+            overlay
+                .style
+                .and_then(|style| style.background)
+                .or_else(|| {
+                    (overlay.style.is_none() && overlay.kind == TerminalOverlayKind::Selection)
+                        .then_some(selection.background)
+                        .or_else(|| {
+                            overlay
+                                .style
+                                .is_none()
+                                .then(|| highlight_colors(overlay.kind, palette))
+                                .flatten()
+                                .map(|(_, bg)| bg)
+                        })
+                })
+        })
+        .unwrap_or_else(|| {
+            palette.resolve(if style.attributes.inverse {
+                style.foreground
+            } else {
+                style.background
+            })
+        });
+    run.color = readable_foreground(run.color, terminal_rgb(background), minimum_contrast);
+    if let Some(strikethrough) = &mut run.strikethrough {
+        strikethrough.color = Some(run.color);
+    }
+}
+
+/// 在主题强调色之上选择可读前景，也复用终端正文的 WCAG 补偿规则。
+///
+/// @author kongweiguang
+pub(super) fn readable_foreground(foreground: Hsla, background: Hsla, minimum: f32) -> Hsla {
+    let to_terminal_rgb = |color: Hsla| {
+        let color: gpui_kit::Rgba = color.into();
+        let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+        TerminalRgb::new(channel(color.r), channel(color.g), channel(color.b))
+    };
+    terminal_rgb(enforce_minimum_contrast(
+        to_terminal_rgb(foreground),
+        to_terminal_rgb(background),
+        minimum,
+    ))
 }
 
 /// 令 hidden 属性只隐藏 glyph 与装饰，不抹去终端背景或其他 cell overlay。

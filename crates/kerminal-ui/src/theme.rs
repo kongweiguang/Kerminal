@@ -17,9 +17,12 @@ mod terminal;
 pub(crate) use materials::{BackgroundMaterialSettings, BackgroundMaterials};
 pub(crate) use metrics::{ActiveInterfaceDensity, UiMetrics};
 pub(crate) use terminal::{
-    TerminalSelectionStyle, terminal_background_color, terminal_palette_for_mode,
-    terminal_selection_style,
+    TerminalSelectionStyle, enforce_minimum_contrast, terminal_background_color,
+    terminal_palette_for_mode, terminal_selection_style,
 };
+
+#[allow(unused_imports, reason = "供后续工作区和 OSC 色盘入口接入")]
+pub(crate) use terminal::terminal_palette_for_settings;
 
 /// 共享短过渡仅表达表面关系，不参与终端测量或阻塞业务完成。
 pub(crate) const UI_TRANSITION_DURATION: Duration = Duration::from_millis(140);

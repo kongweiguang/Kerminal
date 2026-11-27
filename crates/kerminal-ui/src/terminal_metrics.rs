@@ -4,7 +4,10 @@
 
 use std::sync::{Arc, OnceLock};
 
-use gpui_kit::{FontWeight, Pixels, Point, SharedString, TextStyle, Window, point, px};
+use gpui_kit::{
+    FontFallbacks, FontFeatures, FontWeight, Pixels, Point, SharedString, TextStyle, Window, point,
+    px,
+};
 use kerminal_application::preferences::{
     TerminalCursorStyle, TerminalFontWeight, TerminalSettings,
 };
@@ -17,6 +20,10 @@ use crate::features::terminal_tools::selection::ViewportCell;
 pub struct TerminalMetrics {
     /// GPUI 接受单个字体族；CSS 候选列表按顺序选择首个已安装字体。
     pub font_family: SharedString,
+    /// 仅保存已安装且不重复的回退族，供正文与网格测量使用同一字体链。
+    pub font_fallbacks: Option<FontFallbacks>,
+    pub font_ligatures: bool,
+    pub minimum_contrast: f32,
     /// 字体点阵大小以 UI 像素解释，且范围受限以防损坏配置压垮网格布局。
     pub font_size: f32,
     /// 设置中的 lineHeight 是相对字体大小的倍率，转成绝对行高供所有入口共用。
@@ -39,12 +46,28 @@ impl TerminalMetrics {
     /// @author kongweiguang
     pub fn from_settings(settings: &TerminalSettings, installed_font_families: &[String]) -> Self {
         let font_family = resolve_font_family(&settings.font_family, installed_font_families);
+        let mut fallbacks: Vec<String> = Vec::new();
+        for configured in &settings.font_fallbacks {
+            if let Some(installed) = installed_font_families
+                .iter()
+                .find(|family| family.eq_ignore_ascii_case(configured.trim()))
+                && !installed.eq_ignore_ascii_case(&font_family)
+                && !fallbacks
+                    .iter()
+                    .any(|family| family.eq_ignore_ascii_case(installed))
+            {
+                fallbacks.push(installed.clone());
+            }
+        }
         let font_size = f32::from(settings.font_size.clamp(8, 72));
         let line_height =
             (font_size * settings.line_height as f32).clamp(font_size, font_size * 3.0);
 
         Self {
             font_family: SharedString::from(font_family),
+            font_fallbacks: (!fallbacks.is_empty()).then(|| FontFallbacks::from_fonts(fallbacks)),
+            font_ligatures: settings.font_ligatures,
+            minimum_contrast: settings.minimum_contrast,
             font_size,
             line_height,
             font_weight: settings.font_weight,
@@ -56,13 +79,39 @@ impl TerminalMetrics {
     }
 
     /// 正文、行内提示和网格测量必须共用字体与字重，并保留小数行高，不能继承 UI 文本的取整布局。
+    ///
+    /// @author kongweiguang
     pub(crate) fn text_style(&self, window: &Window) -> TextStyle {
-        let mut style = window.text_style();
+        self.apply_text_style(window.text_style())
+    }
+
+    /// 显式覆盖继承的字体特性，确保启用连字时不会残留上层关闭的 calt 设置。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn apply_text_style(&self, mut style: TextStyle) -> TextStyle {
         style.font_family = self.font_family.clone();
+        style.font_fallbacks = self.font_fallbacks.clone();
+        style.font_features = if self.font_ligatures {
+            FontFeatures::default()
+        } else {
+            FontFeatures::disable_ligatures()
+        };
         style.font_size = px(self.font_size).into();
         style.line_height = px(self.line_height).into();
         style.font_weight = font_weight(self.font_weight);
         style
+    }
+
+    /// 缩放只生成新的运行态度量；行高倍率保持不变，宽度缓存不能沿用旧字号的测量。
+    ///
+    /// @author kongweiguang
+    #[allow(dead_code, reason = "供后续工作区快捷键执行临时缩放")]
+    pub fn with_zoom_delta(&self, delta: i8) -> Self {
+        let mut metrics = self.clone();
+        metrics.font_size = (self.font_size + f32::from(delta)).clamp(8.0, 48.0);
+        metrics.line_height = metrics.font_size * (self.line_height / self.font_size);
+        metrics.cell_width_cache = Arc::new(OnceLock::new());
+        metrics
     }
 
     /// 用绘制同源的字体样式测量固定宽度字形一次，后续渲染、resize、IME 与鼠标共享结果。

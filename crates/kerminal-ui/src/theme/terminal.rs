@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{Hsla, WindowAppearance};
-use kerminal_application::preferences::{TerminalColorScheme, ThemeMode};
+use kerminal_application::preferences::{TerminalColorScheme, TerminalSettings, ThemeMode};
 use kerminal_terminal::snapshot::{TerminalColor, TerminalPalette, TerminalRgb};
 
 use super::is_dark_appearance;
@@ -200,6 +200,88 @@ pub(crate) fn terminal_palette_for_mode(
         rgb_from_hex(palette.cursor),
         palette.ansi.map(rgb_from_hex),
     )
+}
+
+/// 优先解析完整自定义色盘；引用缺失或颜色损坏时整体回退，避免混用两套 ANSI 颜色。
+///
+/// @author kongweiguang
+#[allow(dead_code, reason = "供后续工作区和 OSC 色盘入口接入")]
+pub(crate) fn terminal_palette_for_settings(
+    appearance: WindowAppearance,
+    mode: ThemeMode,
+    settings: &TerminalSettings,
+) -> TerminalPalette {
+    let custom = settings.custom_color_scheme_id.as_ref().and_then(|id| {
+        settings
+            .custom_color_schemes
+            .iter()
+            .find(|scheme| &scheme.id == id)
+    });
+    if let Some(scheme) = custom {
+        let parsed = (|| {
+            let foreground = parse_custom_rgb(&scheme.foreground)?;
+            let background = parse_custom_rgb(&scheme.background)?;
+            let cursor = parse_custom_rgb(&scheme.cursor)?;
+            let mut ansi = [BLACK; 16];
+            for (slot, value) in ansi.iter_mut().zip(&scheme.ansi) {
+                *slot = parse_custom_rgb(value)?;
+            }
+            Some(TerminalPalette::from_ansi(
+                foreground, background, cursor, ansi,
+            ))
+        })();
+        if let Some(palette) = parsed {
+            return palette;
+        }
+    }
+    terminal_palette_for_mode(appearance, mode, settings.color_scheme)
+}
+
+/// 仅接受配置契约中的 ASCII #RRGGBB；防止损坏快照造成 UTF-8 切片 panic。
+///
+/// @author kongweiguang
+fn parse_custom_rgb(value: &str) -> Option<TerminalRgb> {
+    let bytes = value.as_bytes();
+    if bytes.len() != 7 || bytes[0] != b'#' || !bytes[1..].iter().all(u8::is_ascii_hexdigit) {
+        return None;
+    }
+    u32::from_str_radix(value.get(1..)?, 16)
+        .ok()
+        .map(rgb_from_hex)
+}
+
+/// 按 WCAG 对比度向与背景对比更高的无彩色端点逼近；不可达时返回该端点。
+///
+/// 关闭时直接返回原值，8 次二分始终保留已达标的一侧以吸收 RGB 取整误差。
+///
+/// @author kongweiguang
+pub(crate) fn enforce_minimum_contrast(
+    fg: TerminalRgb,
+    bg: TerminalRgb,
+    min_contrast: f32,
+) -> TerminalRgb {
+    if min_contrast <= 1.0 || !min_contrast.is_finite() || contrast_ratio(fg, bg) >= min_contrast {
+        return fg;
+    }
+    let endpoint = if contrast_ratio(WHITE, bg) >= contrast_ratio(BLACK, bg) {
+        WHITE
+    } else {
+        BLACK
+    };
+    if contrast_ratio(endpoint, bg) < min_contrast {
+        return endpoint;
+    }
+    let mut low = 0.0;
+    let mut high = 1.0;
+    for _ in 0..8 {
+        let middle = (low + high) * 0.5;
+        if contrast_ratio(mix_srgb(fg, endpoint, middle), bg) >= min_contrast {
+            high = middle;
+        } else {
+            low = middle;
+        }
+    }
+    mix_srgb(fg, endpoint, high)
 }
 
 /// 让终端面板底色直接来自同一份 engine palette，避免设置 scheme 后外沿与文本背景不一致。

@@ -288,6 +288,9 @@ pub(super) enum PreferencesSection {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SettingsTextField {
     FontFamily,
+    FontFallbacks,
+    MinimumContrast,
+    BackgroundCommandNotifySeconds,
     FontSize,
     LineHeight,
     Scrollback,
@@ -386,6 +389,9 @@ impl ShortcutBindingField {
 /// 固定设置字段使用 GPUI Kit 输入状态，便于在异步 reload/save 后同步控件值。
 pub(super) struct SettingsInputs {
     pub(super) font_family: Entity<InputState>,
+    pub(super) font_fallbacks: Entity<InputState>,
+    pub(super) minimum_contrast: Entity<InputState>,
+    pub(super) background_command_notify_seconds: Entity<InputState>,
     pub(super) font_size: Entity<InputState>,
     pub(super) line_height: Entity<InputState>,
     pub(super) scrollback: Entity<InputState>,
@@ -1489,6 +1495,27 @@ impl PreferencesPanel {
         set_input(
             &self.settings_inputs.font_family,
             settings.terminal.font_family.clone(),
+            window,
+            cx,
+        );
+        set_input(
+            &self.settings_inputs.font_fallbacks,
+            settings.terminal.font_fallbacks.join(", "),
+            window,
+            cx,
+        );
+        set_input(
+            &self.settings_inputs.minimum_contrast,
+            settings.terminal.minimum_contrast.to_string(),
+            window,
+            cx,
+        );
+        set_input(
+            &self.settings_inputs.background_command_notify_seconds,
+            settings
+                .terminal
+                .background_command_notify_seconds
+                .to_string(),
             window,
             cx,
         );
