@@ -3062,7 +3062,7 @@ fn render_ssh_terminal(
         .child(note_card(crate::locale::text("仅用于新终端；恢复或显式指定的目录优先。", "Applies to new terminals only; restored or explicitly selected directories take precedence."), theme))
 }
 
-/// 网络预算仍按秒写入现有草稿；单位和范围作为次级提示，避免挤进主标签破坏可读性。
+/// SSH 与 SFTP 共用握手策略，只有 SSH 终端可配置 Agent 转发。网络预算继续按秒显示。
 ///
 /// @author kongweiguang
 fn render_network_options(
@@ -3095,7 +3095,7 @@ fn render_network_options(
             theme,
             &field_scope,
         ));
-    if editor.protocol == RemoteProtocol::Ssh {
+    if matches!(editor.protocol, RemoteProtocol::Ssh | RemoteProtocol::Sftp) {
         let policy = RadioGroup::horizontal("host-key-policy")
             .disabled(disabled)
             .selected_index(Some(usize::from(
@@ -3124,9 +3124,12 @@ fn render_network_options(
                 &field_scope,
             ))
             .child(note_card(crate::locale::text(
-                "严格校验要求密钥已在 known_hosts 中登记；未知或变更的密钥会被拒绝。",
-                "Strict verification requires a known_hosts entry; unknown or changed keys are rejected.",
-            ), theme))
+                "严格校验时，未知指纹需要先核对并信任，已变更的指纹会被拒绝。",
+                "Strict verification requires you to verify and trust unknown fingerprints and rejects changed fingerprints.",
+            ), theme));
+    }
+    if editor.protocol == RemoteProtocol::Ssh {
+        section = section
             .child(field_scope.wrap("host-forward-agent", Switch::new("host-forward-agent")
                 .label(crate::locale::text("转发本机 SSH Agent", "Forward local SSH agent"))
                 .checked(editor.forward_agent)

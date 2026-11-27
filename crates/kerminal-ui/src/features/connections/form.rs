@@ -1682,7 +1682,8 @@ impl HostEditor {
     }
 
     /// 仅投影当前协议生效的高级字段；外部 RDP 隐藏的无效目录保留在编辑器而不阻断保存。
-    /// 串口 endpoint 只由设备路径投影，SFTP-only 能力固定开启；所选私钥来源未完成时不退用隐藏材料。
+    /// SFTP 只编辑终端选项里的密钥策略，沿用其余原值或默认值。串口 endpoint 只由设备路径投影。
+    /// SFTP-only 能力固定开启，所选私钥来源未完成时不退用隐藏材料。
     /// @author kongweiguang
     pub(super) fn to_draft(
         &self,
@@ -1869,10 +1870,15 @@ impl HostEditor {
                     host_key_policy: self.host_key_policy,
                 }
             } else {
-                self.original
+                let mut options = self
+                    .original
                     .as_ref()
                     .map(|host| host.terminal_options.clone())
-                    .unwrap_or_default()
+                    .unwrap_or_default();
+                if self.protocol == RemoteProtocol::Sftp {
+                    options.host_key_policy = self.host_key_policy;
+                }
+                options
             },
             sftp_options: match self.protocol {
                 RemoteProtocol::Ssh if !self.sftp_enabled => {

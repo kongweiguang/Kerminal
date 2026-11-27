@@ -9,16 +9,16 @@ use std::{
 };
 
 use gpui_kit::{
-    AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Window,
-    component::input::InputState,
+    AppContext as _, Context, Entity, EntityId, EventEmitter, FocusHandle, Focusable, SharedString,
+    Window, component::input::InputState,
 };
 use kerminal_application::{
     AppError, ApplicationTaskExecutor, ConfigurationChangeService, ProfileService, PublicErrorCode,
     configuration_changes::{ConfigurationChangeEvent, ConfigurationChangeMessage},
     connections::{
-        RdpClientLifecycle, RdpLaunchId, RdpLaunchReceipt, RdpLaunchRequest, RdpLaunchService,
-        RdpLaunchStatus, RdpLaunchStatusService, SerialPortDescriptor, SerialPortService,
-        SshConfigImportService,
+        KnownHostsRepository, RdpClientLifecycle, RdpLaunchId, RdpLaunchReceipt, RdpLaunchRequest,
+        RdpLaunchService, RdpLaunchStatus, RdpLaunchStatusService, SerialPortDescriptor,
+        SerialPortService, SshConfigImportService, UnknownHostKey,
         host_types::{PluginHostOpenIntent, PluginHostService},
         management::{
             CredentialCleanupStatus, HostAuthenticationMode, HostCredentialChange,
@@ -107,9 +107,15 @@ fn apply_host_snapshot_read_if_current(
     *group_revision = loaded_groups.revision;
     true
 }
-use super::form::{
-    HostEditor, HostEditorField, HostEditorSection, HostEditorValidationIssue, clear_textarea,
-    create_input, set_input_placeholder,
+use super::{
+    form::{
+        HostEditor, HostEditorField, HostEditorSection, HostEditorValidationIssue, clear_textarea,
+        create_input, set_input_placeholder,
+    },
+    host_key_dialog::{
+        HostKeyChallenge, HostKeyChallengeKind, HostKeyDecision, HostKeyIssue,
+        host_key_issue_from_error, open_host_key_dialog, record_and_verify_unknown_host_key,
+    },
 };
 
 /// 字段类别与真实输入句柄一一对应，宽高和目录错误不得都落到分区首项。
@@ -1030,6 +1036,28 @@ impl ConnectionRequestEpoch {
     }
 }
 
+/// 探测、用户确认和仓储回执共用一次请求身份，不持有编辑器或凭据。
+#[derive(Clone)]
+struct ProbeAttempt {
+    generation: u64,
+    cancellation: ConnectionRequestCancellation,
+    editor_host_input: EntityId,
+}
+
+impl ProbeAttempt {
+    /// 世代识别输入修改和取消，地址控件身份另外区分重开或切换协议后的编辑器。
+    /// @author kongweiguang
+    fn is_current(&self, panel: &ConnectionsPanel) -> bool {
+        panel
+            .probe_request
+            .is_current(self.generation, &self.cancellation)
+            && panel
+                .editor
+                .as_ref()
+                .is_some_and(|editor| editor.inputs.host.entity_id() == self.editor_host_input)
+    }
+}
+
 /// 外部凭据提示卡内的独立消息，避免 root prompt-only 只绘制确认层时普通面板 status 被遮住。
 /// 错误与进行中文案共用同一字段但区分样式，提交结束后只由本次提示世代清理。
 ///
@@ -1087,6 +1115,7 @@ pub struct ConnectionsPanel {
     host_save_readback_in_progress: bool,
     pending_new_host_id: Option<HostId>,
     pub(super) probe_service: Option<Arc<ConnectionProbeService>>,
+    known_hosts: Option<Arc<dyn KnownHostsRepository>>,
     pub(super) probe_running: bool,
     pub(super) probe_cancelled: bool,
     pub(super) probe_outcome: Option<ConnectionProbeOutcome>,
@@ -1213,6 +1242,7 @@ impl ConnectionsPanel {
             host_save_readback_in_progress: false,
             pending_new_host_id: None,
             probe_service: None,
+            known_hosts: None,
             probe_running: false,
             probe_cancelled: false,
             probe_outcome: None,
@@ -1345,6 +1375,13 @@ impl ConnectionsPanel {
     /// @author kongweiguang
     pub fn with_connection_probe_service(mut self, service: Arc<ConnectionProbeService>) -> Self {
         self.probe_service = Some(service);
+        self
+    }
+
+    /// 探测与真实握手共用同一信任仓储，只有能写入并严格回读时才提供首次信任。
+    /// @author kongweiguang
+    pub fn with_known_hosts(mut self, repository: Arc<dyn KnownHostsRepository>) -> Self {
+        self.known_hosts = Some(repository);
         self
     }
 
@@ -4444,7 +4481,7 @@ impl ConnectionsPanel {
         if self.refuse_conflict_reload_mutation(cx) {
             return;
         }
-        self.run_connection_probe(window, cx);
+        self.run_connection_probe(false, window, cx);
     }
 
     /// 用户取消是中性终态，撤销当前世代并保留表单，迟到结果不能冒充成功或失败。
@@ -4461,9 +4498,14 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 一次性测试保持原输入实体；世代隔离迟到回执，窗口上下文仅用于定位结构化字段错误。
+    /// 以当前草稿启动一次探测，首次信任后的探测仍执行严格握手，但不会再次征求信任。
     /// @author kongweiguang
-    fn run_connection_probe(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn run_connection_probe(
+        &mut self,
+        retried_after_host_key_trust: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.host_editor_fields_disabled() {
             return;
         }
@@ -4491,7 +4533,11 @@ impl ConnectionsPanel {
         };
         let executor = self.executor.clone();
         let (generation, request_cancellation) = self.probe_request.begin();
-        let callback_cancellation = request_cancellation.clone();
+        let attempt = ProbeAttempt {
+            generation,
+            cancellation: request_cancellation.clone(),
+            editor_host_input: editor.inputs.host.entity_id(),
+        };
         self.probe_running = true;
         self.probe_outcome = None;
         self.probe_error = None;
@@ -4505,11 +4551,7 @@ impl ConnectionsPanel {
                 .await;
             let _ = cx.update_window(window_handle, |_, window, app| {
                 let _ = this.update(app, |panel, cx| {
-                    if !panel
-                        .probe_request
-                        .is_current(generation, &callback_cancellation)
-                        || panel.editor.is_none()
-                    {
+                    if !attempt.is_current(panel) {
                         return;
                     }
                     panel.probe_running = false;
@@ -4536,10 +4578,20 @@ impl ConnectionsPanel {
                         }
                         Err(error) => {
                             panel.probe_outcome = None;
-                            panel.probe_cancelled =
-                                error.public_code() == PublicErrorCode::Cancelled;
-                            panel.probe_error =
-                                (!panel.probe_cancelled).then(|| localized_error(&error));
+                            if let Some(issue) = host_key_issue_from_error(&error) {
+                                panel.present_probe_host_key_issue(
+                                    issue,
+                                    attempt,
+                                    retried_after_host_key_trust,
+                                    window,
+                                    cx,
+                                );
+                            } else {
+                                panel.probe_cancelled =
+                                    error.public_code() == PublicErrorCode::Cancelled;
+                                panel.probe_error =
+                                    (!panel.probe_cancelled).then(|| localized_error(&error));
+                            }
                         }
                     }
                     cx.notify();
@@ -4548,6 +4600,125 @@ impl ConnectionsPanel {
         })
         .detach();
         cx.notify();
+    }
+
+    /// 展示本次握手返回的端点和指纹。变化密钥只能查看拒绝原因，首次未知密钥才可写入。
+    /// @author kongweiguang
+    fn present_probe_host_key_issue(
+        &mut self,
+        issue: HostKeyIssue,
+        attempt: ProbeAttempt,
+        retried_after_host_key_trust: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (endpoint, identity, kind) = match &issue {
+            HostKeyIssue::Changed(key) => {
+                (&key.endpoint, &key.identity, HostKeyChallengeKind::Changed)
+            }
+            HostKeyIssue::Unknown(key) => {
+                (&key.endpoint, &key.identity, HostKeyChallengeKind::Unknown)
+            }
+        };
+        let challenge = HostKeyChallenge {
+            host: endpoint.host.clone(),
+            port: endpoint.port,
+            algorithm: identity.algorithm.clone(),
+            fingerprint_sha256: identity.fingerprint_sha256.clone(),
+            kind,
+        };
+        let HostKeyIssue::Unknown(unknown) = issue else {
+            self.probe_error = Some(crate::locale::text(
+                "主机指纹已变更，连接测试已拒绝。请核查服务器身份。",
+                "The host fingerprint changed. The connection test was rejected. Verify the server's identity.",
+            ).to_string());
+            open_host_key_dialog(challenge, window, cx, |_, _, _| {});
+            return;
+        };
+        if retried_after_host_key_trust {
+            self.probe_error = Some(crate::locale::text(
+                "重试仍遇到未知主机指纹，连接测试已停止。",
+                "The retry encountered an unknown host fingerprint. The connection test stopped.",
+            ).to_string());
+            return;
+        }
+        let Some(known_hosts) = self.known_hosts.clone() else {
+            self.probe_error = Some(crate::locale::text(
+                "主机指纹未知，指纹存储不可用，连接测试已停止。",
+                "The host fingerprint is unknown and known_hosts storage is unavailable. The connection test stopped.",
+            ).to_string());
+            return;
+        };
+        self.probe_running = true;
+        let panel = cx.weak_entity();
+        open_host_key_dialog(challenge, window, cx, move |decision, window, app| {
+            let _ = panel.update(app, |panel, cx| {
+                if !attempt.is_current(panel) {
+                    return;
+                }
+                match decision {
+                    HostKeyDecision::Cancel => {
+                        panel.cancel_connection_probe(cx);
+                        panel.probe_error = Some(crate::locale::text(
+                            "已取消信任主机指纹，连接测试已停止。",
+                            "Host fingerprint trust was cancelled. The connection test stopped.",
+                        ).to_string());
+                    }
+                    HostKeyDecision::TrustAndContinue => panel.verify_probe_host_key(
+                        attempt.clone(),
+                        known_hosts.clone(),
+                        unknown.clone(),
+                        window,
+                        cx,
+                    ),
+                }
+            });
+        });
+    }
+
+    /// 确认后在共享执行器写入并回读原公钥，只有仍指向同一草稿的成功回执可触发一次重试。
+    /// @author kongweiguang
+    fn verify_probe_host_key(
+        &mut self,
+        attempt: ProbeAttempt,
+        known_hosts: Arc<dyn KnownHostsRepository>,
+        unknown: UnknownHostKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let executor = self.executor.clone();
+        let cancellation = attempt.cancellation.clone();
+        let window_handle = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            let result = executor
+                .run(move |token| async move {
+                    if cancellation.bind_to(&token).is_cancelled() {
+                        return Err(AppError::cancelled("主机指纹确认已取消"));
+                    }
+                    record_and_verify_unknown_host_key(known_hosts.as_ref(), &unknown).await
+                })
+                .await;
+            let _ = cx.update_window(window_handle, |_, window, app| {
+                let _ = this.update(app, |panel, cx| {
+                    if !attempt.is_current(panel) {
+                        return;
+                    }
+                    panel.probe_running = false;
+                    match result {
+                        Ok(()) => panel.run_connection_probe(true, window, cx),
+                        Err(error) => {
+                            let message = crate::locale::text(
+                                "未能确认主机指纹已保存，连接测试已停止。",
+                                "Could not verify the stored host fingerprint. The connection test stopped.",
+                            );
+                            panel.probe_error = Some(format!("{message} {}", localized_error(&error)));
+                        }
+                    }
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
     }
 
     /// 输入或目标变化时取消旧 probe，并清除它或旧校验对应的草稿反馈。
@@ -5851,6 +6022,13 @@ mod rdp_status_tests;
 /// @author kongweiguang
 pub(super) fn localized_error(error: &AppError) -> String {
     if let Some((chinese, english)) = match error.public_message() {
+        "SSH known_hosts atomic commit failed" | "SSH known_hosts 写入任务失败" => {
+            Some(("无法写入 known_hosts。", "Could not write to known_hosts."))
+        }
+        "主机指纹回读不一致，连接未继续" => Some((
+            "回读的主机指纹与确认值不一致。",
+            "The stored host fingerprint did not match the confirmed key.",
+        )),
         "SSH private-key file could not be read" => Some((
             "无法读取私钥文件。请重新选择可读取的私钥文件。",
             "Couldn't read the private key file. Select a readable private key file and try again.",
@@ -6152,3 +6330,7 @@ pub(super) mod connections_editor_dirty_tests;
 #[cfg(test)]
 #[path = "../../../tests/unit/connections_ssh_security.rs"]
 mod connections_ssh_security_tests;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/connections_probe_host_key.rs"]
+mod connections_probe_host_key_tests;
