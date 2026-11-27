@@ -59,7 +59,7 @@ fn main_search_targets_cover_each_settings_page() {
         .filter(|target| !target.category)
         .collect::<Vec<_>>();
 
-    assert_eq!(entries.len(), 19);
+    assert_eq!(entries.len(), 20);
     for (id, section) in [
         (
             "settings-interface-appearance-panel",
@@ -102,6 +102,7 @@ fn main_search_targets_cover_each_settings_page() {
             "settings-external-launch-compatibility",
             PreferencesSection::ExternalLaunch,
         ),
+        ("settings-mcp-stdio", PreferencesSection::Mcp),
         ("settings-mcp-connection-info", PreferencesSection::Mcp),
         ("settings-sync-panel", PreferencesSection::ConfigurationSync),
         ("settings-desktop-panel", PreferencesSection::Desktop),
@@ -162,8 +163,9 @@ fn app_palette_search_finds_the_application_appearance() {
 #[test]
 fn mcp_and_about_search_stay_inside_the_settings_pages() {
     for (query, expected_id, section) in [
+        ("MCP", "settings-mcp-stdio", PreferencesSection::Mcp),
         (
-            "MCP",
+            "MCP HTTP",
             "settings-mcp-connection-info",
             PreferencesSection::Mcp,
         ),

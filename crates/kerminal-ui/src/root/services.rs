@@ -42,6 +42,8 @@ use crate::features::commands::CommandsConfigurationActions;
 pub struct McpStdioLaunchInfo {
     pub command: String,
     pub config_root_override: Option<String>,
+    /// 组合根启动时检查同目录可执行文件是否就绪；缺失时仅做克制提示，不阻断查看路径。
+    pub executable_exists: bool,
 }
 
 /// 可克隆的界面依赖；桌面组合根持有运行时并统一注入。

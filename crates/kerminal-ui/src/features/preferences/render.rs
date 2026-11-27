@@ -366,10 +366,17 @@ fn navigation_targets(
             0,
         ),
         (
+            "settings-mcp-stdio",
+            PreferencesSection::Mcp,
+            "MCP 本地 stdio",
+            "无需打开桌面的本地 CLI MCP 配置，支持 Claude、Codex、Pi。 mcp stdio cli claude codex pi 本地命令",
+            0,
+        ),
+        (
             "settings-mcp-connection-info",
             PreferencesSection::Mcp,
-            "MCP Server",
-            "Kerminal MCP Server 状态、endpoint 和工具导航。 mcp server endpoint agent 工具",
+            "MCP HTTP 服务",
+            "Kerminal MCP HTTP Server 监听端口、局域网连接、endpoint 和工具导航。 mcp server http endpoint lan agent 工具",
             0,
         ),
         (
@@ -998,7 +1005,13 @@ impl PreferencesPanel {
             "settings-external-launch-compatibility" => {
                 self.reveal_connectivity_target("external-sources", cx)
             }
-            "settings-mcp-connection-info" => self.reveal_connectivity_target("mcp-connection", cx),
+            "settings-mcp-stdio" => {
+                self.select_mcp_access_mode(super::panel::McpAccessMode::Stdio, cx)
+            }
+            "settings-mcp-connection-info" => {
+                self.select_mcp_access_mode(super::panel::McpAccessMode::Http, cx);
+                self.reveal_connectivity_target("mcp-connection", cx);
+            }
             _ => {}
         }
         match section {

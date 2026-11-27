@@ -181,6 +181,7 @@ impl PreferencesPanel {
         };
         let heading = div()
             .w_full()
+            .min_h(theme.metrics.toolbar_height)
             .flex()
             .flex_wrap()
             .items_center()
@@ -790,6 +791,7 @@ impl PreferencesPanel {
             ),
         };
         let copy_available = launch.is_some();
+        let executable_missing = launch.is_some_and(|info| !info.executable_exists);
         let client_button = |target, id, label: &'static str| {
             Button::new(id)
                 .compact()
@@ -851,6 +853,19 @@ impl PreferencesPanel {
                             })),
                     ),
             )
+            .when(executable_missing, |section| {
+                section.child(
+                    div()
+                        .id("mcp-stdio-executable-missing")
+                        .text_size(theme.text_xs)
+                        .text_color(theme.muted)
+                        .child(crate::locale::text(
+                            "未在程序目录找到 kerminal-mcp，请先构建或重新安装。",
+                            "kerminal-mcp was not found next to Kerminal. Build or reinstall it first.",
+                        ))
+                        .test_support(),
+                )
+            })
             .child(
                 div()
                     .w_full()

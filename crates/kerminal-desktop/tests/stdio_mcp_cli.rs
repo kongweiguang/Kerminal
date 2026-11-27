@@ -207,6 +207,96 @@ fn stdio_binary_runs_end_to_end_terminal_lifecycle_and_exits_cleanly() {
     let validation = client.call_tool("kerminal.config.validate", json!({}));
     assert_eq!(validation["isError"], Value::Bool(false));
 
+    // 覆盖帮助、历史查询、端口转发查询、凭据加密、主机保存与本机文件传输闭环。
+    let help = client.call_tool("kerminal.help", json!({ "topic": "overview" }));
+    assert_eq!(help["isError"], Value::Bool(false));
+    assert_eq!(help["structuredContent"]["data"]["transport"], "stdio");
+
+    let history = client.call_tool("history.search", json!({ "limit": 5 }));
+    assert_eq!(history["isError"], Value::Bool(false));
+
+    let forwards = client.call_tool("port_forward.list", json!({}));
+    assert_eq!(forwards["isError"], Value::Bool(false));
+
+    let upserted = client.call_tool(
+        "kerminal.host.upsert_with_credential",
+        json!({
+            "name": "stdio-lab",
+            "host": "127.0.0.1",
+            "port": 2222,
+            "username": "tester",
+            "password": "stdio-host-password"
+        }),
+    );
+    assert_eq!(
+        upserted["isError"],
+        Value::Bool(false),
+        "host upsert failed: {upserted}"
+    );
+    let host_id = upserted["structuredContent"]["data"]["hostId"]
+        .as_str()
+        .expect("upserted host id")
+        .to_owned();
+
+    let encrypted = client.call_tool(
+        "kerminal.vault.encrypt_secret",
+        json!({
+            "kind": "ssh-host",
+            "hostId": host_id,
+            "scope": "target",
+            "material": "password",
+            "plaintext": "stdio-test-secret"
+        }),
+    );
+    assert_eq!(
+        encrypted["isError"],
+        Value::Bool(false),
+        "vault encrypt failed: {encrypted}"
+    );
+    assert!(
+        encrypted["structuredContent"]["data"]["secretRef"]
+            .as_str()
+            .is_some_and(|value| !value.is_empty())
+    );
+
+    let source_file = root.path().join("stdio-transfer-src.txt");
+    let destination_file = root.path().join("stdio-transfer-dst.txt");
+    fs::write(&source_file, "kerminal-stdio-transfer-payload").expect("write transfer source");
+    let enqueued = client.call_tool(
+        "sftp.transfer.enqueue",
+        json!({
+            "source": { "type": "local", "path": source_file.to_string_lossy() },
+            "destination": { "type": "local", "path": destination_file.to_string_lossy() },
+            "kind": "file",
+            "conflictPolicy": "overwrite"
+        }),
+    );
+    assert_eq!(enqueued["isError"], Value::Bool(false));
+    let transfer_id = enqueued["structuredContent"]["data"]["transfer"]["id"]
+        .as_str()
+        .expect("enqueued transfer id")
+        .to_owned();
+    let transfer_deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let listed = client.call_tool("sftp.transfer.list", json!({ "transferId": transfer_id }));
+        assert_eq!(listed["isError"], Value::Bool(false));
+        let status = listed["structuredContent"]["data"]["transfers"][0]["status"]
+            .as_str()
+            .unwrap_or_default();
+        if status == "succeeded" {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < transfer_deadline,
+            "local transfer did not reach succeeded state: {listed}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(
+        fs::read_to_string(&destination_file).expect("read copied destination file"),
+        "kerminal-stdio-transfer-payload"
+    );
+
     let created = client.call_tool("terminal.create", json!({ "target": "local" }));
     assert_eq!(created["isError"], Value::Bool(false));
     let session_id = created["structuredContent"]["data"]["session"]["id"]
@@ -348,4 +438,34 @@ fn concurrent_stdio_processes_isolate_runtime_sessions() {
 
     assert!(first.close_and_wait().success());
     assert!(second.close_and_wait().success());
+}
+
+/// `--config-root` 传入相对路径时必须在入口归一化为绝对路径，不因插件存储拒绝相对根而启动失败。
+///
+/// @author kongweiguang
+#[test]
+fn stdio_binary_accepts_relative_config_root_argument() {
+    let parent = TempDir::new().expect("create temporary parent dir");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_kerminal-mcp"))
+        .current_dir(parent.path())
+        .arg("--config-root")
+        .arg("relative-kerminal-root")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn kerminal-mcp with relative config root");
+    let stdin = child.stdin.take().expect("piped stdin");
+    let stdout = BufReader::new(child.stdout.take().expect("piped stdout"));
+    let mut process = StdioMcpProcess {
+        child,
+        stdin: Some(stdin),
+        stdout,
+        next_id: 1,
+    };
+    process.initialize();
+    let validation = process.call_tool("kerminal.config.validate", json!({}));
+    assert_eq!(validation["isError"], Value::Bool(false));
+    assert!(process.close_and_wait().success());
+    assert!(parent.path().join("relative-kerminal-root").is_dir());
 }

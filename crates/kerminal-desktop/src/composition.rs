@@ -150,21 +150,30 @@ fn configuration_validator_command(executable: &Path, configuration_root: &Path)
 
 /// 由主程序同目录推导随包分发的 `kerminal-mcp` 绝对路径，仅在显式覆盖根时携带环境变量。
 ///
+/// 统一移除 Windows `\\?\` verbatim 前缀，避免外部 AI 客户端把 verbatim 路径直接传给子进程失败。
+///
 /// @author kongweiguang
 fn mcp_stdio_launch_info(configuration_root: &Path) -> Option<McpStdioLaunchInfo> {
     let executable = std::env::current_exe().ok()?;
-    let sibling = executable.parent()?.join(if cfg!(windows) {
-        "kerminal-mcp.exe"
-    } else {
-        "kerminal-mcp"
-    });
+    let sibling =
+        crate::config_root::normalize_path(&executable.parent()?.join(if cfg!(windows) {
+            "kerminal-mcp.exe"
+        } else {
+            "kerminal-mcp"
+        }));
+    let executable_exists = sibling.is_file();
     let command = sibling.to_str()?.to_owned();
     let config_root_override = std::env::var_os(crate::config_root::CONFIG_ROOT_ENV)
         .filter(|value| !value.is_empty())
-        .and_then(|_| configuration_root.to_str().map(str::to_owned));
+        .and_then(|_| {
+            crate::config_root::normalize_path(configuration_root)
+                .to_str()
+                .map(str::to_owned)
+        });
     Some(McpStdioLaunchInfo {
         command,
         config_root_override,
+        executable_exists,
     })
 }
 

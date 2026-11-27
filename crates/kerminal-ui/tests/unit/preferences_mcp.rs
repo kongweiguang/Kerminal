@@ -257,6 +257,7 @@ fn stdio_tab_is_default_and_copies_claude_codex_pi_configs(app: &mut TestAppCont
             panel.mcp_settings.stdio_launch = Some(crate::McpStdioLaunchInfo {
                 command: r"C:\Program Files\Kerminal\kerminal-mcp.exe".to_owned(),
                 config_root_override: Some(r"C:\Temp\kerminal-isolated".to_owned()),
+                executable_exists: true,
             });
             cx.notify();
         });
@@ -319,6 +320,18 @@ fn stdio_tab_is_default_and_copies_claude_codex_pi_configs(app: &mut TestAppCont
         .update(|_, app| app.read_from_clipboard().and_then(|item| item.text()))
         .expect("stdio command path copied");
     assert_eq!(path_text, r"C:\Program Files\Kerminal\kerminal-mcp.exe");
+
+    // 当同目录缺少 kerminal-mcp 时，页面展示克制的缺失提示，不隐藏预期路径。
+    visual.update(|_, app| {
+        panel.update(app, |panel, cx| {
+            if let Some(launch) = panel.mcp_settings.stdio_launch.as_mut() {
+                launch.executable_exists = false;
+            }
+            cx.notify();
+        });
+    });
+    super::draw(visual);
+    let _ = observed_element(visual, "mcp-stdio-executable-missing");
 }
 
 /// 真正点击两次停止再启动，确认超时不会把用户困在显示可点却无效果的按钮上。

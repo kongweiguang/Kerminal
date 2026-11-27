@@ -132,11 +132,20 @@ fn run_stdio_server(explicit_root: Option<PathBuf>) -> AppResult<()> {
     }
 
     let explicit = explicit_root.is_some();
-    let root = match explicit_root {
+    let raw_root = match explicit_root {
         Some(path) => path,
         None => ConfigRoot::resolve()
             .map(|root| root.as_path().to_path_buf())
             .map_err(|error| AppError::invalid("无法解析 Kerminal 数据目录").with_source(error))?,
+    };
+    // 统一在入口将相对路径转为规范绝对路径，保证迁移门禁、插件只读快照与组合根共用同一根锁。
+    let root = if raw_root.is_absolute() {
+        config_root::normalize_path(&raw_root)
+    } else {
+        let current_dir = std::env::current_dir().map_err(|source| {
+            AppError::infrastructure_with_source("无法读取当前工作目录以解析配置根", source)
+        })?;
+        config_root::normalize_path(&current_dir.join(raw_root))
     };
 
     // 迁移屏障必须先于任何普通读写服务和运行态资源装配执行。
