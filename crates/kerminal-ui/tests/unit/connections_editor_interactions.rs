@@ -228,7 +228,7 @@ fn new_credential_placeholders_remain_accurate_when_switching_protocols(app: &mu
             panel.add_jump(window, cx);
             let editor = panel.editor.as_ref().unwrap();
             editor.refresh_locale(window, cx);
-            assert!(!editor.has_target_credential());
+            assert!(editor.inputs.secret.read(cx).value().is_empty());
             for (state, placeholder) in [
                 (
                     &editor.inputs.secret,

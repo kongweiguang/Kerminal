@@ -27,6 +27,27 @@ pub struct PluginSettingsSnapshot {
     pub revision: Option<ConfigRevision>,
 }
 
+/// 供插件设置表单回显已保存秘密的编辑快照；广播事件仍只发送脱敏的 `PluginSettingsSnapshot`。
+///
+/// @author kongweiguang
+pub struct EditablePluginSettingsSnapshot {
+    pub snapshot: PluginSettingsSnapshot,
+    pub secrets: BTreeMap<String, Zeroizing<String>>,
+}
+
+impl std::fmt::Debug for EditablePluginSettingsSnapshot {
+    /// 只输出脱敏快照与已保存秘密数量，避免明文进入日志。
+    ///
+    /// @author kongweiguang
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("EditablePluginSettingsSnapshot")
+            .field("snapshot", &self.snapshot)
+            .field("secret_count", &self.secrets.len())
+            .finish()
+    }
+}
+
 /// 原始快照只在服务与仓储之间传递，秘密字段持有引用而非明文。
 #[derive(Clone, Debug, PartialEq)]
 pub struct StoredPluginSettings {
@@ -204,8 +225,22 @@ impl PluginSettingsService {
         schema: &ConfigurationSchema,
         cancellation: CancellationToken,
     ) -> AppResult<PluginSettingsSnapshot> {
+        let editable = self.load_for_editing(plugin, schema, cancellation).await?;
+        Ok(editable.snapshot)
+    }
+
+    /// 为插件设置编辑表单读取已校验配置及零化秘密明文，使秘密框可直接回显与编辑。
+    ///
+    /// @author kongweiguang
+    pub async fn load_for_editing(
+        &self,
+        plugin: &PluginId,
+        schema: &ConfigurationSchema,
+        cancellation: CancellationToken,
+    ) -> AppResult<EditablePluginSettingsSnapshot> {
         let stored = self.settings.load(plugin, cancellation.clone()).await?;
-        self.decode(plugin, schema, stored, cancellation).await
+        self.decode_for_editing(plugin, schema, stored, cancellation)
+            .await
     }
 
     /// 先校验明文与 schema，再建立独立候选并 CAS 发布引用；失败保留候选供恢复。
@@ -213,9 +248,25 @@ impl PluginSettingsService {
         &self,
         plugin: &PluginId,
         schema: &ConfigurationSchema,
-        mut request: PluginSettingsSave,
+        request: PluginSettingsSave,
         cancellation: CancellationToken,
     ) -> AppResult<PluginSettingsSnapshot> {
+        let editable = self
+            .save_for_editing(plugin, schema, request, cancellation)
+            .await?;
+        Ok(editable.snapshot)
+    }
+
+    /// 保存插件设置并返回最新编辑快照与秘密明文；事件广播仍只推送脱敏快照。
+    ///
+    /// @author kongweiguang
+    pub async fn save_for_editing(
+        &self,
+        plugin: &PluginId,
+        schema: &ConfigurationSchema,
+        mut request: PluginSettingsSave,
+        cancellation: CancellationToken,
+    ) -> AppResult<EditablePluginSettingsSnapshot> {
         let _guard = self.lock_operation(&cancellation).await?;
         ensure_active(&cancellation)?;
         let current = self.settings.load(plugin, cancellation.clone()).await?;
@@ -308,8 +359,8 @@ impl PluginSettingsService {
             }
             Err(error) => return Err(error),
         };
-        let snapshot = self
-            .decode(
+        let editable = self
+            .decode_for_editing(
                 plugin,
                 schema,
                 StoredPluginSettings {
@@ -322,9 +373,9 @@ impl PluginSettingsService {
             .map_err(|_| AppError::outcome_unknown("插件设置已提交，状态尚未确认，请读回核对"))?;
         let _ = self.changes.send(PluginSettingsChanged {
             plugin: plugin.clone(),
-            snapshot: snapshot.clone(),
+            snapshot: editable.snapshot.clone(),
         });
-        Ok(snapshot)
+        Ok(editable)
     }
 
     /// 状态限制按实际 JSON 字节计算，避免多字节内容绕过上限。
@@ -427,19 +478,24 @@ impl PluginSettingsService {
             })
     }
 
-    /// 解密只用于相同 schema 的真实值校验，返回前清零并用 null 表达已保存状态。
-    async fn decode(
+    /// 解密并按同一 schema 校验实际值；脱敏快照用于广播，零化秘密单独交给编辑表单回显。
+    ///
+    /// @author kongweiguang
+    async fn decode_for_editing(
         &self,
         plugin: &PluginId,
         schema: &ConfigurationSchema,
         stored: StoredPluginSettings,
         cancellation: CancellationToken,
-    ) -> AppResult<PluginSettingsSnapshot> {
+    ) -> AppResult<EditablePluginSettingsSnapshot> {
         let Some(mut values) = stored.values else {
-            return Ok(PluginSettingsSnapshot {
-                values: serde_json::json!({}),
-                secret_paths: BTreeSet::new(),
-                revision: stored.revision,
+            return Ok(EditablePluginSettingsSnapshot {
+                snapshot: PluginSettingsSnapshot {
+                    values: serde_json::json!({}),
+                    secret_paths: BTreeSet::new(),
+                    revision: stored.revision,
+                },
+                secrets: BTreeMap::new(),
             });
         };
         if !values.is_object() {
@@ -468,10 +524,13 @@ impl PluginSettingsService {
         })();
         clear_secret_values(&mut values, &paths);
         validation?;
-        Ok(PluginSettingsSnapshot {
-            values,
-            secret_paths: paths,
-            revision: stored.revision,
+        Ok(EditablePluginSettingsSnapshot {
+            snapshot: PluginSettingsSnapshot {
+                values,
+                secret_paths: paths,
+                revision: stored.revision,
+            },
+            secrets: plaintext,
         })
     }
 }

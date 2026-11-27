@@ -6,12 +6,9 @@ use super::{
     host_forms::{HostFormFactory, HostFormInstance, HostFormPrepare, HostFormSeed, HostFormTest},
 };
 use gpui_kit::{
-    AnyView, App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Window,
-    component::{
-        Disableable as _,
-        button::{Button, ButtonVariants as _},
-        input::{Input, InputState},
-    },
+    AnyView, App, AppContext as _, Context, Entity, IntoElement, Render, SharedString,
+    Subscription, Window,
+    component::input::{Input, InputContentType, InputEvent, InputState},
     div,
     prelude::*,
 };
@@ -20,6 +17,7 @@ use kerminal_application::{
     connections::host_types::{
         ExternalHostSecretService, PluginHost, PluginHostDraft, host_configuration_from_json,
     },
+    executor::ApplicationTaskExecutor,
     external_contributions::PreparedPlugin,
     plugin_runtime::PluginRuntimeService,
     plugin_settings::{PluginSecretEdit, PluginSecretRepository},
@@ -32,6 +30,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
 /// 自动表单不能编辑动态字段或对象秘密，提前拒绝以免静默丢失配置或展示秘密。
@@ -71,6 +70,7 @@ pub struct ExternalHostFormFactory {
     type_id: String,
     local_type: String,
     runtime: Arc<PluginRuntimeService>,
+    executor: ApplicationTaskExecutor,
     title: String,
     schema: ConfigurationSchema,
     secrets: ExternalHostSecretService,
@@ -83,6 +83,7 @@ impl ExternalHostFormFactory {
         local_type: &str,
         vault: Arc<dyn PluginSecretRepository>,
         runtime: Arc<PluginRuntimeService>,
+        executor: ApplicationTaskExecutor,
         locale: &str,
     ) -> AppResult<Self> {
         let host = plugin
@@ -127,6 +128,7 @@ impl ExternalHostFormFactory {
             type_id,
             local_type: local_type.to_owned(),
             runtime,
+            executor,
             title,
             schema,
             secrets,
@@ -186,6 +188,7 @@ impl HostFormFactory for ExternalHostFormFactory {
         let view = cx.new(|cx| {
             let name = cx.new(|cx| InputState::new(window, cx).default_value(initial_name.clone()));
             let mut controls = BTreeMap::new();
+            let mut subscriptions = Vec::new();
             for field in &fields {
                 let value = if matches!(field.kind, FieldKind::Secret) {
                     String::new()
@@ -200,27 +203,76 @@ impl HostFormFactory for ExternalHostFormFactory {
                 let input = cx.new(|cx| InputState::new(window, cx).default_value(value));
                 if matches!(field.kind, FieldKind::Secret) {
                     input.update(cx, |input, cx| input.set_masked(true, window, cx));
+                    let pointer = field.pointer.clone();
+                    subscriptions.push(cx.subscribe(
+                        &input,
+                        move |view: &mut HostFormView, input, event: &InputEvent, cx| {
+                            if !matches!(event, InputEvent::Change) {
+                                return;
+                            }
+                            let current = input.read(cx).value();
+                            if view
+                                .loaded_secrets
+                                .get(&pointer)
+                                .is_some_and(|saved| saved.as_str() == current.as_ref())
+                            {
+                                return;
+                            }
+                            view.touched_secrets.insert(pointer.clone());
+                        },
+                    ));
                 }
                 controls.insert(field.pointer.clone(), input);
+            }
+            let cancellation = CancellationToken::new();
+            if let Some(host) = original.as_ref()
+                && fields
+                    .iter()
+                    .any(|field| matches!(field.kind, FieldKind::Secret))
+            {
+                let host_id = host.id.clone();
+                let configuration = host.configuration.clone();
+                let secrets = self.secrets.clone();
+                let executor = self.executor.clone();
+                let token = cancellation.child_token();
+                let window_handle = window.window_handle();
+                cx.spawn(async move |this, cx| {
+                    let result = executor
+                        .run_cancellable(token, move |cancel| async move {
+                            secrets
+                                .load_secrets(&host_id, configuration.as_ref(), cancel)
+                                .await
+                        })
+                        .await;
+                    if let Ok(loaded) = result {
+                        let _ = cx.update_window(window_handle, |_, window, app| {
+                            let _ = this.update(app, |view: &mut HostFormView, cx| {
+                                for (pointer, secret) in loaded {
+                                    if !view.touched_secrets.contains(&pointer)
+                                        && let Some(input) = view.controls.get(&pointer)
+                                    {
+                                        input.update(cx, |input, cx| {
+                                            input.set_value(secret.as_str().to_owned(), window, cx);
+                                        });
+                                    }
+                                    view.loaded_secrets.insert(pointer, secret);
+                                }
+                                cx.notify();
+                            });
+                        });
+                    }
+                })
+                .detach();
             }
             HostFormView {
                 name,
                 controls,
                 fields: fields.clone(),
-                saved_secrets: fields
-                    .iter()
-                    .filter(|field| {
-                        matches!(field.kind, FieldKind::Secret)
-                            && original
-                                .as_ref()
-                                .and_then(|host| host.configuration.as_ref())
-                                .and_then(|value| serde_json::to_value(value).ok())
-                                .is_some_and(|value| value.pointer(&field.pointer).is_some())
-                    })
-                    .map(|field| field.pointer.clone())
-                    .collect(),
-                removed: BTreeSet::new(),
+                loaded_secrets: BTreeMap::new(),
+                touched_secrets: BTreeSet::new(),
                 enabled: true,
+                cancellation,
+                _subscriptions: subscriptions,
             }
         });
         Ok(Box::new(ExternalHostForm {
@@ -243,13 +295,24 @@ struct HostFormView {
     name: Entity<InputState>,
     controls: BTreeMap<String, Entity<InputState>>,
     fields: Vec<FieldSpec>,
-    saved_secrets: BTreeSet<String>,
-    removed: BTreeSet<String>,
+    loaded_secrets: BTreeMap<String, Zeroizing<String>>,
+    touched_secrets: BTreeSet<String>,
     enabled: bool,
+    cancellation: CancellationToken,
+    _subscriptions: Vec<Subscription>,
 }
+
+impl Drop for HostFormView {
+    /// 关闭插件主机表单时取消未完成的秘密回填，并释放零化秘密基线。
+    /// @author kongweiguang
+    fn drop(&mut self) {
+        self.cancellation.cancel();
+    }
+}
+
 impl Render for HostFormView {
-    /// 同一实体持续持有输入，异步保存期间禁用而不替换控件。
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    /// 同一实体持续持有输入，异步保存期间禁用而不替换控件；秘密输入带显隐切换且直接回显。
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let mut body = div()
             .flex()
             .flex_col()
@@ -259,32 +322,39 @@ impl Render for HostFormView {
             .child(Input::new(&self.name).disabled(!self.enabled).w_full());
         for field in &self.fields {
             if let Some(input) = self.controls.get(&field.pointer) {
-                body = body
-                    .child(div().child(field.label.clone()))
-                    .child(Input::new(input).disabled(!self.enabled).w_full());
-                if self.saved_secrets.contains(&field.pointer) {
-                    let pointer = field.pointer.clone();
-                    let removed = self.removed.contains(&pointer);
-                    body = body.child(
-                        Button::new(format!("host-secret-remove-{pointer}"))
-                            .ghost()
-                            .disabled(!self.enabled)
-                            .label(if removed {
-                                crate::locale::text("撤销删除", "Undo removal")
-                            } else {
-                                crate::locale::text("删除已保存的秘密", "Remove saved secret")
-                            })
-                            .on_click(cx.listener(move |view, _, _, cx| {
-                                if !view.removed.remove(&pointer) {
-                                    view.removed.insert(pointer.clone());
-                                }
-                                cx.notify();
-                            })),
-                    );
-                }
+                let is_secret = matches!(field.kind, FieldKind::Secret);
+                body = body.child(div().child(field.label.clone())).child(
+                    Input::new(input)
+                        .when(is_secret, |input| {
+                            input.mask_toggle().content_type(InputContentType::Password)
+                        })
+                        .disabled(!self.enabled)
+                        .w_full(),
+                );
             }
         }
         body
+    }
+}
+
+/// 按已回显秘密基线计算提交动作：未改动保持原引用，清空则移除，新值则替换。
+/// @author kongweiguang
+fn host_secret_edit(
+    value: Zeroizing<String>,
+    loaded: Option<&Zeroizing<String>>,
+) -> Option<PluginSecretEdit> {
+    if let Some(saved) = loaded {
+        if value.as_str() == saved.as_str() {
+            None
+        } else if value.is_empty() {
+            Some(PluginSecretEdit::Remove)
+        } else {
+            Some(PluginSecretEdit::Replace(value))
+        }
+    } else if value.is_empty() {
+        None
+    } else {
+        Some(PluginSecretEdit::Replace(value))
     }
 }
 
@@ -369,10 +439,9 @@ impl HostFormInstance for ExternalHostForm {
                         .value()
                         .to_string(),
                 );
-                if view.removed.contains(&field.pointer) {
-                    edits.insert(field.pointer.clone(), PluginSecretEdit::Remove);
-                } else if !value.is_empty() {
-                    edits.insert(field.pointer.clone(), PluginSecretEdit::Replace(value));
+                if let Some(edit) = host_secret_edit(value, view.loaded_secrets.get(&field.pointer))
+                {
+                    edits.insert(field.pointer.clone(), edit);
                 }
             }
         }
@@ -426,10 +495,10 @@ impl HostFormInstance for ExternalHostForm {
                         .value()
                         .to_string(),
                 );
-                if view.removed.contains(&field.pointer) {
-                    edits.insert(field.pointer.clone(), PluginSecretEdit::Remove);
-                } else if !secret.is_empty() {
-                    edits.insert(field.pointer.clone(), PluginSecretEdit::Replace(secret));
+                if let Some(edit) =
+                    host_secret_edit(secret, view.loaded_secrets.get(&field.pointer))
+                {
+                    edits.insert(field.pointer.clone(), edit);
                 }
             }
         }
@@ -474,13 +543,18 @@ impl HostFormInstance for ExternalHostForm {
             })
         }))
     }
-    /// 包含未提交秘密输入，切换或关闭时不丢弃草稿。
+    /// 包含未提交秘密输入，切换或关闭时不丢弃草稿；已回显且未改动的秘密不视为脏态。
     fn is_dirty(&self, cx: &App) -> bool {
         let view = self.view.read(cx);
         view.name.read(cx).value().as_ref() != self.initial_name
-            || !view.removed.is_empty()
             || view.controls.iter().any(|(path, input)| {
-                input.read(cx).value().as_ref() != self.initial.get(path).map_or("", String::as_str)
+                let baseline = view
+                    .loaded_secrets
+                    .get(path)
+                    .map(|secret| secret.as_str())
+                    .or_else(|| self.initial.get(path).map(String::as_str))
+                    .unwrap_or("");
+                input.read(cx).value().as_ref() != baseline
             })
     }
     /// 保存期间禁用全部控件，防止异步回执覆盖新编辑。

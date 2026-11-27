@@ -17,6 +17,7 @@ use kerminal_domain::{
     sessions::SessionTarget,
 };
 use tokio_util::sync::CancellationToken;
+use zeroize::Zeroizing;
 
 use super::{
     management::{HostDraft, HostManagementService, ManagedHost, ManagedLocalHost},
@@ -181,6 +182,36 @@ impl ExternalHostSecretService {
             schema,
             vault,
         }
+    }
+
+    /// 编辑已有插件主机时按 schema 秘密路径解密已保存条目，供表单直接回显与修改。
+    ///
+    /// @author kongweiguang
+    pub async fn load_secrets(
+        &self,
+        host: &HostId,
+        configuration: Option<&toml::Value>,
+        cancellation: CancellationToken,
+    ) -> AppResult<BTreeMap<String, Zeroizing<String>>> {
+        let Some(configuration) = configuration else {
+            return Ok(BTreeMap::new());
+        };
+        let value = serde_json::to_value(configuration)
+            .map_err(|_| AppError::invalid("插件主机配置无效"))?;
+        let paths = crate::plugin_settings::schema::secret_paths(&self.schema, &value)?;
+        let mut secrets = BTreeMap::new();
+        for path in paths {
+            let Some(reference) = value.pointer(&path).and_then(serde_json::Value::as_str) else {
+                continue;
+            };
+            let slot = format!("host/{}/{}", host.as_str(), path);
+            let secret = self
+                .vault
+                .read_setting(&self.plugin, &slot, reference, cancellation.clone())
+                .await?;
+            secrets.insert(path, secret);
+        }
+        Ok(secrets)
     }
 
     /// 测试未保存草稿时仅读取已有引用，不创建 Vault 候选或提交主机配置。

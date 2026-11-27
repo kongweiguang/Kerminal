@@ -27,10 +27,7 @@ use crate::theme::ThemeTokens;
 use gpui_kit::base::{FocusTrapElement as _, Selectable};
 
 use super::{
-    form::{
-        HostEditor, HostEditorField, HostEditorSection, JumpInputs, PrivateKeyInputMode,
-        clear_input,
-    },
+    form::{HostEditor, HostEditorField, HostEditorSection, JumpInputs, PrivateKeyInputMode},
     form_layout::{
         EditorField, EditorFieldScope, FORM_FIELD_LABEL_WIDTH_REM, compact_editor,
         form_field_row_max_width_rems,
@@ -1919,22 +1916,13 @@ fn render_properties(
             theme,
         ))
         .child(render_endpoint(editor, disabled, theme));
-    let has_target = editor.has_target_credential();
-    let has_passphrase = editor.has_target_passphrase();
     match editor.protocol {
         RemoteProtocol::Ssh | RemoteProtocol::Sftp => {
-            fields = fields.child(render_ssh_auth(
-                editor,
-                has_target,
-                has_passphrase,
-                disabled,
-                theme,
-                cx,
-            ));
+            fields = fields.child(render_ssh_auth(editor, disabled, theme, cx));
         }
         RemoteProtocol::Rdp => {
             fields = fields.child(with_validation_issue(
-                render_rdp_auth(editor, has_target, disabled, theme, cx),
+                render_rdp_auth(editor, disabled, theme),
                 editor,
                 HostEditorField::Authentication,
                 theme,
@@ -2841,8 +2829,6 @@ fn render_endpoint(editor: &HostEditor, disabled: bool, theme: ThemeTokens) -> i
 /// @author kongweiguang
 fn render_ssh_auth(
     editor: &HostEditor,
-    has_credential: bool,
-    has_passphrase: bool,
     disabled: bool,
     theme: ThemeTokens,
     cx: &mut Context<ConnectionsPanel>,
@@ -2924,24 +2910,6 @@ fn render_ssh_auth(
                     theme,
                     &field_scope,
                 ));
-            let password_section = password_section.child(credential_status(
-                &field_scope,
-                "target-password-clear",
-                has_credential,
-                editor.clear_target_credential,
-                disabled,
-                crate::locale::text("密码", "Password"),
-                cx.listener(|panel, _: &ClickEvent, window, cx| {
-                    if let Some(editor) = panel.editor.as_mut() {
-                        editor.clear_target_credential = !editor.clear_target_credential;
-                        if editor.clear_target_credential {
-                            clear_input(&editor.inputs.secret, window, cx);
-                        }
-                    }
-                    panel.reset_connection_probe();
-                    cx.notify();
-                }),
-            ));
             section = section.child(with_validation_issue(
                 password_section,
                 editor,
@@ -3024,33 +2992,7 @@ fn render_ssh_auth(
                     theme,
                 ),
             });
-            let key_tail = div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(credential_status(
-                    &field_scope,
-                    "target-private-key-clear",
-                    editor.has_target_private_key(),
-                    editor.clear_private_key,
-                    disabled,
-                    crate::locale::text("私钥", "Private key"),
-                    cx.listener(|panel, _: &ClickEvent, window, cx| {
-                        if let Some(editor) = panel.editor.as_mut() {
-                            editor.clear_private_key = !editor.clear_private_key;
-                            if editor.clear_private_key {
-                                editor
-                                    .inputs
-                                    .private_key
-                                    .update(cx, |state, cx| state.set_value("", window, cx));
-                            }
-                        }
-                        panel.reset_connection_probe();
-                        cx.notify();
-                    }),
-                ));
-            let key_tail = key_tail.child(input_field(
+            let key_tail = div().w_full().flex().flex_col().gap_2().child(input_field(
                 crate::locale::text("私钥口令", "Key passphrase"),
                 password_input(Input::new(&editor.inputs.passphrase))
                     .disabled(disabled)
@@ -3058,39 +3000,15 @@ fn render_ssh_auth(
                 theme,
                 &field_scope,
             ));
-            let key_tail = key_tail.child(credential_status(
-                &field_scope,
-                "target-passphrase-clear",
-                has_passphrase,
-                editor.clear_passphrase,
-                disabled,
-                crate::locale::text("私钥口令", "Key passphrase"),
-                cx.listener(|panel, _: &ClickEvent, window, cx| {
-                    if let Some(editor) = panel.editor.as_mut() {
-                        editor.clear_passphrase = !editor.clear_passphrase;
-                        if editor.clear_passphrase {
-                            clear_input(&editor.inputs.passphrase, window, cx);
-                        }
-                    }
-                    panel.reset_connection_probe();
-                    cx.notify();
-                }),
-            ));
             section = section.child(with_validation_issue(key_tail, editor, None, theme));
         }
     }
     section.into_any_element()
 }
 
-/// RDP 只说明可用的客户端认证方式，已有密码可用独立状态与动作管理。
+/// RDP 密码直接回显在带显隐切换的密码框中，用户可直接查看、修改或清空。
 /// @author kongweiguang
-fn render_rdp_auth(
-    editor: &HostEditor,
-    has_credential: bool,
-    disabled: bool,
-    theme: ThemeTokens,
-    cx: &mut Context<ConnectionsPanel>,
-) -> impl IntoElement {
+fn render_rdp_auth(editor: &HostEditor, disabled: bool, theme: ThemeTokens) -> impl IntoElement {
     let field_scope = host_editor_scope(editor, "rdp-authentication");
     let credential_note = if cfg!(target_os = "windows") {
         crate::locale::text(
@@ -3116,33 +3034,14 @@ fn render_rdp_auth(
             theme,
         ));
     if cfg!(target_os = "windows") {
-        section = section
-            .child(input_field(
-                crate::locale::text("密码", "Password"),
-                password_input(Input::new(&editor.inputs.secret))
-                    .disabled(disabled)
-                    .w_full(),
-                theme,
-                &field_scope,
-            ))
-            .child(credential_status(
-                &field_scope,
-                "rdp-password-clear",
-                has_credential,
-                editor.clear_rdp_password,
-                disabled,
-                crate::locale::text("RDP 密码", "RDP password"),
-                cx.listener(|panel, _: &ClickEvent, window, cx| {
-                    if let Some(editor) = panel.editor.as_mut() {
-                        editor.clear_rdp_password = !editor.clear_rdp_password;
-                        if editor.clear_rdp_password {
-                            clear_input(&editor.inputs.secret, window, cx);
-                        }
-                    }
-                    panel.reset_connection_probe();
-                    cx.notify();
-                }),
-            ));
+        section = section.child(input_field(
+            crate::locale::text("密码", "Password"),
+            password_input(Input::new(&editor.inputs.secret))
+                .disabled(disabled)
+                .w_full(),
+            theme,
+            &field_scope,
+        ));
     }
     section.child(authentication_note(credential_note, theme))
 }
@@ -3609,7 +3508,7 @@ fn serial_port_list_state(
 #[path = "../../../tests/unit/connections_serial.rs"]
 mod connections_serial_tests;
 
-/// 代理开关卸载字段时交接表单焦点；密码仍走 CAS/vault，空输入保留原引用。
+/// 代理开关卸载字段时交接表单焦点；密码直接回显于掩码输入框，清空即可删除已保存凭据。
 /// 端口和可选用户名独立成行，避免百分比宽度在无确定尺寸的横排中收缩，也便于窄窗口阅读。
 /// @author kongweiguang
 fn render_proxy_route(
@@ -3619,7 +3518,6 @@ fn render_proxy_route(
     cx: &mut Context<ConnectionsPanel>,
 ) -> impl IntoElement {
     let field_scope = host_editor_scope(editor, "proxy");
-    let has_proxy_password = editor.has_proxy_password(cx);
     let mut section = div()
         .w_full()
         .flex()
@@ -3675,24 +3573,6 @@ fn render_proxy_route(
                     .w_full(),
                 theme,
                 &field_scope,
-            ))
-            .child(credential_status(
-                &field_scope,
-                "proxy-password-clear",
-                has_proxy_password,
-                editor.clear_proxy_password,
-                disabled,
-                crate::locale::text("代理密码", "proxy password"),
-                cx.listener(|panel, _: &ClickEvent, window, cx| {
-                    if let Some(editor) = panel.editor.as_mut() {
-                        editor.clear_proxy_password = !editor.clear_proxy_password;
-                        if editor.clear_proxy_password {
-                            clear_input(&editor.inputs.proxy_password, window, cx);
-                        }
-                    }
-                    panel.reset_connection_probe();
-                    cx.notify();
-                }),
             ))
             .child(note_card(
                 crate::locale::text(
@@ -3804,7 +3684,6 @@ fn render_jump(
         ),
     );
     let jump_id = format!("{:?}", jump.host.entity_id());
-    let original = jump.original_authentication_ref();
     let mut card = div()
         .id(("connections-jump-card", jump.host.entity_id()))
         .w_full()
@@ -3974,35 +3853,6 @@ fn render_jump(
                 theme,
                 &field_scope,
             ));
-            if jump.has_password() {
-                card = card.child(
-                    field_scope.wrap(
-                        "clear-password",
-                        Button::new(format!("connections-jump-{jump_id}-clear-password"))
-                            .compact()
-                            .label(if jump.clear_credential {
-                                crate::locale::text("保留原密码", "Keep existing password")
-                            } else {
-                                crate::locale::text("清除已保存密码", "Clear saved password")
-                            })
-                            .disabled(disabled)
-                            .on_click(cx.listener(move |panel, _: &ClickEvent, window, cx| {
-                                if let Some(jump) = panel
-                                    .editor
-                                    .as_mut()
-                                    .and_then(|editor| editor.jumps.get_mut(index))
-                                {
-                                    jump.clear_credential = !jump.clear_credential;
-                                    if jump.clear_credential {
-                                        clear_input(&jump.secret, window, cx);
-                                    }
-                                }
-                                panel.reset_connection_probe();
-                                cx.notify();
-                            })),
-                    ),
-                );
-            }
         }
         HostAuthenticationMode::PrivateKey => {
             card = card
@@ -4020,49 +3870,6 @@ fn render_jump(
                     theme,
                     &field_scope,
                 ));
-            if matches!(
-                original,
-                Some(
-                    kerminal_domain::connections::SshAuthentication::PrivateKey {
-                        passphrase: Some(_),
-                        ..
-                    }
-                )
-            ) {
-                card = card.child(
-                    field_scope.wrap(
-                        "clear-passphrase",
-                        Button::new(format!("connections-jump-{jump_id}-clear-passphrase"))
-                            .compact()
-                            .label(if jump.clear_passphrase {
-                                crate::locale::text(
-                                    "保留原私钥口令",
-                                    "Keep existing key passphrase",
-                                )
-                            } else {
-                                crate::locale::text(
-                                    "清除已保存私钥口令",
-                                    "Clear saved key passphrase",
-                                )
-                            })
-                            .disabled(disabled)
-                            .on_click(cx.listener(move |panel, _: &ClickEvent, window, cx| {
-                                if let Some(jump) = panel
-                                    .editor
-                                    .as_mut()
-                                    .and_then(|editor| editor.jumps.get_mut(index))
-                                {
-                                    jump.clear_passphrase = !jump.clear_passphrase;
-                                    if jump.clear_passphrase {
-                                        clear_input(&jump.passphrase, window, cx);
-                                    }
-                                }
-                                panel.reset_connection_probe();
-                                cx.notify();
-                            })),
-                    ),
-                );
-            }
         }
     }
     card
@@ -4184,8 +3991,7 @@ fn authentication_note(
         .child(message.into())
 }
 
-/// 秘密输入统一启用眼睛切换和密码语义；值仍由掩码 InputState 持有，
-/// 不会为了显示而把已保存凭据回填到表单。
+/// 秘密输入统一启用眼睛切换和密码语义；已保存密码按掩码回显，可直接显隐、编辑或清空。
 /// @author kongweiguang
 fn password_input(input: Input) -> Input {
     input.mask_toggle().content_type(InputContentType::Password)
@@ -4273,52 +4079,4 @@ fn note_card(message: impl Into<gpui_kit::SharedString>, theme: ThemeTokens) -> 
         .text_xs()
         .text_color(theme.muted)
         .child(message.into())
-}
-
-/// 只在已有凭据可管理时显示状态和按钮，避免空白表单反复显示无操作价值的提示。
-/// 标记清除后仍保留原行与按钮，让用户保存前可以撤销，并区分待清除和实际未保存。
-/// @author kongweiguang
-fn credential_status(
-    scope: &EditorFieldScope,
-    identity: &str,
-    exists: bool,
-    clearing: bool,
-    disabled: bool,
-    label: impl Into<gpui_kit::SharedString>,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
-) -> impl IntoElement {
-    if !exists {
-        return div().hidden();
-    }
-    let label = label.into();
-    div()
-        .w_full()
-        .flex()
-        .items_center()
-        .gap_3()
-        .child(div().flex_1().text_xs().child(if clearing {
-            crate::locale::text("保存后清除", "Clears on save")
-        } else {
-            crate::locale::text("已关联加密凭据", "Encrypted credential linked")
-        }))
-        .child(
-            scope.wrap(
-                identity,
-                Button::new(format!("connections-clear-{label}"))
-                    .compact()
-                    .label(if clearing {
-                        crate::locale::text(
-                            format!("保留原{label}"),
-                            format!("Keep existing {label}"),
-                        )
-                    } else {
-                        crate::locale::text(
-                            format!("清除已保存{label}"),
-                            format!("Clear saved {label}"),
-                        )
-                    })
-                    .disabled(disabled)
-                    .on_click(on_click),
-            ),
-        )
 }

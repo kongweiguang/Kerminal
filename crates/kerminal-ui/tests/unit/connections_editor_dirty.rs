@@ -336,6 +336,17 @@ pub(in crate::features::connections) fn fixture_with_services(
     fixture_with_services_and_profiles(app, rows, groups, plugins, rdp, None)
 }
 
+/// 需要测试已保存密码与私钥回显时，向同一生产面板注入只读凭据解析器。
+/// @author kongweiguang
+pub(in crate::features::connections) fn fixture_with_credential_resolver(
+    app: &mut TestAppContext,
+    rows: Vec<ManagedHost>,
+    groups: Vec<HostGroup>,
+    resolver: Arc<dyn kerminal_application::connections::CredentialResolver>,
+) -> (Runtime, Entity<ConnectionsPanel>, &mut VisualTestContext) {
+    fixture_with_services_profiles_and_resolver(app, rows, groups, None, None, None, Some(resolver))
+}
+
 fn fixture_with_services_and_profiles(
     app: &mut TestAppContext,
     rows: Vec<ManagedHost>,
@@ -344,11 +355,27 @@ fn fixture_with_services_and_profiles(
     rdp: Option<Arc<RdpLaunchService>>,
     profiles: Option<ProfileService>,
 ) -> (Runtime, Entity<ConnectionsPanel>, &mut VisualTestContext) {
+    fixture_with_services_profiles_and_resolver(app, rows, groups, plugins, rdp, profiles, None)
+}
+
+fn fixture_with_services_profiles_and_resolver(
+    app: &mut TestAppContext,
+    rows: Vec<ManagedHost>,
+    groups: Vec<HostGroup>,
+    plugins: Option<Arc<PluginRegistry>>,
+    rdp: Option<Arc<RdpLaunchService>>,
+    profiles: Option<ProfileService>,
+    resolver: Option<Arc<dyn kerminal_application::connections::CredentialResolver>>,
+) -> (Runtime, Entity<ConnectionsPanel>, &mut VisualTestContext) {
     let runtime = Builder::new_current_thread().enable_all().build().unwrap();
     let executor = ApplicationTaskExecutor::new(runtime.handle().clone());
     let hosts = HostManagementService::new(Arc::new(ReadOnlyHostDirectory { rows, groups }));
     let hosts = match plugins {
         Some(plugins) => hosts.with_plugins(plugins),
+        None => hosts,
+    };
+    let hosts = match resolver {
+        Some(resolver) => hosts.with_local_environment_resolver(resolver),
         None => hosts,
     };
     app.update(|app| {

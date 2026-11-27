@@ -1717,3 +1717,143 @@ async fn default_catalog_falls_back_to_existing_lists() {
     assert!(catalog.plugin_hosts.is_empty(), "未实现的扩展列表保持为空");
     assert!(catalog.local_hosts.is_empty(), "未实现的本地列表保持为空");
 }
+
+/// 编辑主机时可从已装配的解析器解密全部密码、私钥正文与口令，同时 Debug 保持脱敏。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn load_editable_credentials_resolves_all_host_secrets_and_redacts_debug() {
+    use kerminal_application::connections::{
+        CredentialResolver, ResolvedCredential, management::ManagedJumpHost,
+    };
+    use zeroize::Zeroizing;
+
+    struct StaticResolver(HashMap<String, ResolvedCredential>);
+
+    #[async_trait]
+    impl CredentialResolver for StaticResolver {
+        async fn resolve(
+            &self,
+            reference: &CredentialRef,
+            _cancel: &CancellationToken,
+        ) -> AppResult<ResolvedCredential> {
+            match self.0.get(reference.as_str()) {
+                Some(ResolvedCredential::Password(value)) => {
+                    Ok(ResolvedCredential::Password(value.clone()))
+                }
+                Some(ResolvedCredential::KeyPassphrase(value)) => {
+                    Ok(ResolvedCredential::KeyPassphrase(value.clone()))
+                }
+                Some(ResolvedCredential::PrivateKey(value)) => {
+                    Ok(ResolvedCredential::PrivateKey(value.clone()))
+                }
+                None => Err(AppError::not_found("缺失测试凭据")),
+            }
+        }
+    }
+
+    let rdp_ref = CredentialRef::new("credential:kerminal:rdp:h1:target:password:v1").unwrap();
+    let key_ref = CredentialRef::new("credential:kerminal:ssh:h2:target:private-key:v1").unwrap();
+    let phrase_ref =
+        CredentialRef::new("credential:kerminal:ssh:h2:target:key-passphrase:v1").unwrap();
+    let proxy_ref = CredentialRef::new("credential:kerminal:ssh:h2:proxy:password:v1").unwrap();
+    let jump_ref = CredentialRef::new("credential:kerminal:ssh:h2:jump-0:password:v1").unwrap();
+
+    let resolver = Arc::new(StaticResolver(HashMap::from([
+        (
+            rdp_ref.as_str().to_owned(),
+            ResolvedCredential::Password(Zeroizing::new("rdp-pass".to_owned())),
+        ),
+        (
+            key_ref.as_str().to_owned(),
+            ResolvedCredential::PrivateKey(Zeroizing::new(b"PEM-BODY".to_vec())),
+        ),
+        (
+            phrase_ref.as_str().to_owned(),
+            ResolvedCredential::KeyPassphrase(Zeroizing::new("key-phrase".to_owned())),
+        ),
+        (
+            proxy_ref.as_str().to_owned(),
+            ResolvedCredential::Password(Zeroizing::new("proxy-pass".to_owned())),
+        ),
+        (
+            jump_ref.as_str().to_owned(),
+            ResolvedCredential::Password(Zeroizing::new("jump-pass".to_owned())),
+        ),
+    ])));
+
+    let service = HostManagementService::new(Arc::new(MemoryHosts::new(
+        password_host(),
+        SaveDisposition::Commit,
+    )))
+    .with_local_environment_resolver(resolver);
+    assert!(service.can_resolve_credentials());
+
+    let mut rdp_host = password_host();
+    rdp_host.protocol = RemoteProtocol::Rdp;
+    rdp_host.authentication = None;
+    rdp_host.rdp_password = Some(rdp_ref);
+    let rdp_loaded = service
+        .load_editable_credentials(&rdp_host, &CancellationToken::new())
+        .await
+        .expect("RDP 凭据应成功解密");
+    assert_eq!(
+        rdp_loaded.rdp_password.as_deref().map(String::as_str),
+        Some("rdp-pass")
+    );
+    assert!(!format!("{rdp_loaded:?}").contains("rdp-pass"));
+
+    let mut ssh_host = password_host();
+    ssh_host.authentication_mode = HostAuthenticationMode::PrivateKey;
+    ssh_host.authentication = Some(SshAuthentication::PrivateKey {
+        path: None,
+        secret: Some(key_ref),
+        passphrase: Some(phrase_ref),
+    });
+    ssh_host.route.proxy = Some(ProxyProfile {
+        protocol: ProxyProtocol::Socks5,
+        endpoint: HostEndpoint {
+            host: "proxy.example".to_owned(),
+            port: 1080,
+            username: "u".to_owned(),
+        },
+        password: Some(proxy_ref),
+    });
+    ssh_host.route.jump_hosts = vec![ManagedJumpHost {
+        name: "Jump".to_owned(),
+        endpoint: HostEndpoint {
+            host: "jump.example".to_owned(),
+            port: 22,
+            username: "u".to_owned(),
+        },
+        authentication_mode: HostAuthenticationMode::Password,
+        authentication: Some(SshAuthentication::Password { secret: jump_ref }),
+    }];
+    let ssh_loaded = service
+        .load_editable_credentials(&ssh_host, &CancellationToken::new())
+        .await
+        .expect("SSH 凭据应全部成功解密");
+    assert_eq!(
+        ssh_loaded.target_private_key.as_deref().map(String::as_str),
+        Some("PEM-BODY")
+    );
+    assert_eq!(
+        ssh_loaded.target_passphrase.as_deref().map(String::as_str),
+        Some("key-phrase")
+    );
+    assert_eq!(
+        ssh_loaded.proxy_password.as_deref().map(String::as_str),
+        Some("proxy-pass")
+    );
+    assert_eq!(
+        ssh_loaded
+            .jump_passwords
+            .get(&0)
+            .map(|value| value.as_str()),
+        Some("jump-pass")
+    );
+    let debug = format!("{ssh_loaded:?}");
+    for secret in ["PEM-BODY", "key-phrase", "proxy-pass", "jump-pass"] {
+        assert!(!debug.contains(secret));
+    }
+}

@@ -155,25 +155,28 @@ fn native_settings_use_validated_package_schema_without_web_resources() {
     assert!(super::settings_schema(&package, "schemas/missing.json").is_err());
 }
 
-/// 最后的删除操作覆盖已有输入；撤销删除或再次输入则恢复替换意图。
+/// 插件秘密输入按回显基线提交动作：未改动保持原引用，清空删除，改写替换。
+/// @author kongweiguang
 #[test]
-fn secret_edit_respects_the_latest_remove_or_input_intent() {
+fn secret_edit_respects_echoed_baseline_and_direct_edits() {
     use kerminal_application::plugin_settings::PluginSecretEdit;
     use zeroize::Zeroizing;
 
+    let saved = Zeroizing::new("saved-secret".into());
+    assert!(super::secret_edit(Zeroizing::new("saved-secret".into()), Some(&saved)).is_none());
     assert!(matches!(
-        super::secret_edit(Zeroizing::new("replacement".into()), true),
+        super::secret_edit(Zeroizing::new(String::new()), Some(&saved)),
         Some(PluginSecretEdit::Remove)
     ));
     assert!(matches!(
-        super::secret_edit(Zeroizing::new("replacement".into()), false),
+        super::secret_edit(Zeroizing::new("replacement".into()), Some(&saved)),
         Some(PluginSecretEdit::Replace(value)) if value.as_str() == "replacement"
     ));
     assert!(matches!(
-        super::secret_edit(Zeroizing::new(String::new()), true),
-        Some(PluginSecretEdit::Remove)
+        super::secret_edit(Zeroizing::new("fresh".into()), None),
+        Some(PluginSecretEdit::Replace(value)) if value.as_str() == "fresh"
     ));
-    assert!(super::secret_edit(Zeroizing::new(String::new()), false).is_none());
+    assert!(super::secret_edit(Zeroizing::new(String::new()), None).is_none());
 }
 
 /// 有符号边界以上和 u64 上限都应保持整数精度，超出范围的输入必须拒绝。

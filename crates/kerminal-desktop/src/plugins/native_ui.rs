@@ -40,6 +40,7 @@ pub fn install(
                 &contribution.id,
                 plugins.vault.clone(),
                 plugins.runtime.clone(),
+                services.executor.clone(),
                 locale,
             )?));
         }

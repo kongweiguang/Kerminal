@@ -1112,6 +1112,8 @@ pub struct ConnectionsPanel {
     rdp_status_cancellation: CancellationToken,
     serial_port_scan_cancellation: ConnectionRequestCancellation,
     serial_port_scan_generation: u64,
+    editor_credentials_cancellation: ConnectionRequestCancellation,
+    editor_credentials_generation: u64,
     rdp_status_launch_id: Option<RdpLaunchId>,
     rdp_request_generation: u64,
     reload_pending: bool,
@@ -1229,6 +1231,8 @@ impl ConnectionsPanel {
             rdp_status_cancellation: CancellationToken::new(),
             serial_port_scan_cancellation: ConnectionRequestCancellation::new(),
             serial_port_scan_generation: 0,
+            editor_credentials_cancellation: ConnectionRequestCancellation::new(),
+            editor_credentials_generation: 0,
             rdp_status_launch_id: None,
             rdp_request_generation: 0,
             reload_pending: false,
@@ -1863,16 +1867,27 @@ impl ConnectionsPanel {
         if let Some(host) = latest {
             let needs_serial_scan = host.protocol == RemoteProtocol::Serial;
             self.cancel_serial_port_scan();
-            self.editor = Some(HostEditor::new(Some(host), &self.groups, window, cx));
+            self.cancel_editor_credentials_load();
+            if let Some(mut editor) = self.editor.take() {
+                editor.clear_secrets(window, cx);
+            }
+            self.editor = Some(HostEditor::new(
+                Some(host.clone()),
+                &self.groups,
+                window,
+                cx,
+            ));
             self.editor_group_revision = self.group_revision.clone();
             self.external_conflict = false;
             self.status = None;
+            self.load_editor_credentials(host, window, cx);
             if needs_serial_scan {
                 self.refresh_serial_ports(cx);
             }
         } else {
             self.cancel_serial_port_scan();
-            if let Some(editor) = self.editor.take() {
+            self.cancel_editor_credentials_load();
+            if let Some(mut editor) = self.editor.take() {
                 editor.clear_secrets(window, cx);
             }
             self.editor_group_revision = None;
@@ -2071,14 +2086,20 @@ impl ConnectionsPanel {
                 self.host_snapshot_generation
                     .invalidate_after_authoritative_readback();
                 self.cancel_serial_port_scan();
+                self.cancel_editor_credentials_load();
                 self.invalidate_host_file_picker();
                 self.reset_connection_probe();
-                if let Some(editor) = self.editor.take() {
+                if let Some(mut editor) = self.editor.take() {
                     editor.clear_secrets(window, cx);
                 }
                 upsert_saved_host_row(&mut self.rows, host.clone());
                 self.selected_host = Some(host_id);
-                self.editor = Some(HostEditor::new(Some(host), &self.groups, window, cx));
+                self.editor = Some(HostEditor::new(
+                    Some(host.clone()),
+                    &self.groups,
+                    window,
+                    cx,
+                ));
                 self.editor_group_revision = self.group_revision.clone();
                 self.pending_new_host_id = None;
                 self.external_conflict = false;
@@ -2086,6 +2107,7 @@ impl ConnectionsPanel {
                     "已重新读取当前主机配置；表单现在基于最新 revision。",
                     "The current host configuration was reloaded. The form now uses its latest revision.",
                 ).to_string());
+                self.load_editor_credentials(host, window, cx);
                 if needs_serial_scan {
                     self.refresh_serial_ports(cx);
                 }
@@ -2684,6 +2706,10 @@ impl ConnectionsPanel {
         }
         self.select_saved_host(host_id, cx);
         self.cancel_serial_port_scan();
+        self.cancel_editor_credentials_load();
+        if let Some(mut editor) = self.editor.take() {
+            editor.clear_secrets(window, cx);
+        }
         self.editor = Some(HostEditor::duplicate(&host, &self.groups, window, cx));
         self.pending_new_host_id = None;
         self.editor_group_revision = self.group_revision.clone();
@@ -3854,7 +3880,11 @@ impl ConnectionsPanel {
         self.cancel_local_host_background_requests();
         self.invalidate_host_file_picker();
         self.cancel_serial_port_scan();
+        self.cancel_editor_credentials_load();
         self.reset_connection_probe();
+        if let Some(mut editor) = self.editor.take() {
+            editor.clear_secrets(window, cx);
+        }
         self.pending_editor_discard = false;
         self.editor = Some(HostEditor::new_with_protocol(
             None,
@@ -4115,9 +4145,10 @@ impl ConnectionsPanel {
         let outcome_unknown = self.save_outcome_unknown;
         self.cancel_sftp_host_creation_intent(cx);
         self.cancel_serial_port_scan();
+        self.cancel_editor_credentials_load();
         self.invalidate_host_file_picker();
         self.reset_connection_probe();
-        if let Some(editor) = &self.editor {
+        if let Some(editor) = self.editor.as_mut() {
             editor.clear_secrets(window, cx);
         }
         self.editor = None;
@@ -4164,18 +4195,111 @@ impl ConnectionsPanel {
         self.cancel_local_host_background_requests();
         self.invalidate_host_file_picker();
         self.cancel_serial_port_scan();
+        self.cancel_editor_credentials_load();
         self.reset_connection_probe();
+        if let Some(mut editor) = self.editor.take() {
+            editor.clear_secrets(window, cx);
+        }
         self.pending_editor_discard = false;
-        self.editor = Some(HostEditor::new(Some(host), &self.groups, window, cx));
+        self.editor = Some(HostEditor::new(
+            Some(host.clone()),
+            &self.groups,
+            window,
+            cx,
+        ));
         self.active_editor_kind = Some(ConnectionsEditorKind::Remote);
         self.pending_new_host_id = None;
         self.editor_group_revision = self.group_revision.clone();
         self.external_conflict = false;
         self.status = None;
+        self.load_editor_credentials(host, window, cx);
         if needs_serial_scan {
             self.refresh_serial_ports(cx);
         }
         cx.notify();
+    }
+
+    /// 取消旧的主机凭据解密回填任务并推进代次，避免迟到回执写入新打开的表单。
+    /// @author kongweiguang
+    fn cancel_editor_credentials_load(&mut self) {
+        self.editor_credentials_generation = self.editor_credentials_generation.wrapping_add(1);
+        self.editor_credentials_cancellation.cancel();
+    }
+
+    /// 编辑已有主机时通过应用执行器异步解密已保存的密码与私钥正文并回填到对应输入框。
+    /// @author kongweiguang
+    fn load_editor_credentials(
+        &mut self,
+        host: ManagedHost,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.cancel_editor_credentials_load();
+        if !self.hosts.can_resolve_credentials() {
+            return;
+        }
+        let Some(editor_name_id) = self
+            .editor
+            .as_ref()
+            .map(|editor| editor.inputs.name.entity_id())
+        else {
+            return;
+        };
+        let generation = self.editor_credentials_generation;
+        let request_cancellation = ConnectionRequestCancellation::new();
+        self.editor_credentials_cancellation = request_cancellation.clone();
+        let host_id = host.id.clone();
+        let revision = host.revision.clone();
+        let hosts = self.hosts.clone();
+        let executor = self.executor.clone();
+        let window_handle = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            let result = executor
+                .run(move |executor_cancel| async move {
+                    let operation_cancel = request_cancellation.bind_to(&executor_cancel);
+                    hosts
+                        .load_editable_credentials(&host, &operation_cancel)
+                        .await
+                })
+                .await;
+            let _ = cx.update_window(window_handle, |_, window, app| {
+                let _ = this.update(app, |panel, cx| {
+                    if panel.editor_credentials_generation != generation
+                        || panel.active_editor_kind != Some(ConnectionsEditorKind::Remote)
+                    {
+                        return;
+                    }
+                    let Some(editor) = panel.editor.as_mut() else {
+                        return;
+                    };
+                    if editor.inputs.name.entity_id() != editor_name_id
+                        || editor
+                            .original
+                            .as_ref()
+                            .is_none_or(|orig| orig.id != host_id || orig.revision != revision)
+                    {
+                        return;
+                    }
+                    match result {
+                        Ok(credentials) => {
+                            editor.apply_loaded_credentials(credentials, window, cx);
+                            cx.notify();
+                        }
+                        Err(error)
+                            if !matches!(
+                                error.public_code(),
+                                PublicErrorCode::Cancelled | PublicErrorCode::Unsupported
+                            ) =>
+                        {
+                            panel.status = Some(localized_error(&error));
+                            cx.notify();
+                        }
+                        Err(_) => {}
+                    }
+                });
+            });
+        })
+        .detach();
     }
 
     /// 取消旧的设备快照请求并使它的迟到结果失效。
@@ -4543,11 +4667,12 @@ impl ConnectionsPanel {
         let changes = editor.credential_changes(cx);
         if matches!(draft.protocol, RemoteProtocol::Ssh | RemoteProtocol::Sftp) {
             match draft.authentication_mode {
-                HostAuthenticationMode::Password
-                    if !matches!(
+                HostAuthenticationMode::Password => {
+                    let has_saved_password = matches!(
                         draft.authentication.as_ref(),
                         Some(SshAuthentication::Password { .. })
-                    ) && !changes.iter().any(|change| {
+                    );
+                    let replaces_password = changes.iter().any(|change| {
                         matches!(
                             change,
                             HostCredentialChange::Replace {
@@ -4555,15 +4680,24 @@ impl ConnectionsPanel {
                                 ..
                             }
                         )
-                    }) =>
-                {
-                    self.set_editor_validation_error(
-                        &AppError::invalid("密码认证需要输入新口令或保留已有 vault 凭据。"),
-                        window,
-                        cx,
-                    );
-                    cx.notify();
-                    return;
+                    });
+                    let clears_password = changes.iter().any(|change| {
+                        matches!(
+                            change,
+                            HostCredentialChange::Clear {
+                                slot: HostCredentialSlot::TargetPassword
+                            }
+                        )
+                    });
+                    if !replaces_password && (!has_saved_password || clears_password) {
+                        self.set_editor_validation_error(
+                            &AppError::invalid("密码认证需要输入新口令或保留已有 vault 凭据。"),
+                            window,
+                            cx,
+                        );
+                        cx.notify();
+                        return;
+                    }
                 }
                 HostAuthenticationMode::PrivateKey => {
                     let valid_key =
@@ -5455,7 +5589,7 @@ impl ConnectionsPanel {
         if let Some(editor) = self.editor.as_mut()
             && index < editor.jumps.len()
         {
-            let jump = editor.jumps.remove(index);
+            let mut jump = editor.jumps.remove(index);
             jump.clear_secrets(window, cx);
             editor.subscribe_probe_invalidations(window, cx);
             let focus = editor

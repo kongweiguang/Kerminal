@@ -15,7 +15,7 @@ use gpui_kit::{
     component::{
         ActiveTheme as _, Disableable as _,
         button::{Button, ButtonVariants as _},
-        input::{Input, InputEvent, InputState},
+        input::{Input, InputContentType, InputEvent, InputState},
         searchable_list::SearchableListItem,
         select::{Select, SelectEvent, SelectState},
         switch::Switch,
@@ -28,16 +28,14 @@ use kerminal_application::{
     executor::ApplicationTaskExecutor,
     plugin_ports::{PluginViewIdentity, PreparedPlugin},
     plugin_settings::{
-        PluginSecretEdit, PluginSettingsSave, PluginSettingsService, PluginSettingsSnapshot,
+        EditablePluginSettingsSnapshot, PluginSecretEdit, PluginSettingsSave,
+        PluginSettingsService, PluginSettingsSnapshot,
     },
 };
 use kerminal_domain::plugins::PluginId;
 use kerminal_plugin_protocol::{ConfigurationSchema, SettingsContribution, ValidatedPackage};
 use serde_json::{Map, Number, Value, json};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Arc,
-};
+use std::{collections::BTreeMap, sync::Arc};
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
@@ -88,10 +86,20 @@ fn settings_schema(package: &ValidatedPackage, path: &str) -> AppResult<Configur
         .ok_or_else(|| AppError::not_found("插件设置 schema 资源"))
 }
 
-/// 删除标记代表最后一次按钮操作；后续输入事件会撤销标记并恢复替换意图。
-fn secret_edit(secret: Zeroizing<String>, removed: bool) -> Option<PluginSecretEdit> {
-    if removed {
-        Some(PluginSecretEdit::Remove)
+/// 按已回显秘密基线计算提交动作：未改动保持原引用，清空则删除，新值则替换。
+/// @author kongweiguang
+fn secret_edit(
+    secret: Zeroizing<String>,
+    loaded: Option<&Zeroizing<String>>,
+) -> Option<PluginSecretEdit> {
+    if let Some(saved) = loaded {
+        if secret.as_str() == saved.as_str() {
+            None
+        } else if secret.is_empty() {
+            Some(PluginSecretEdit::Remove)
+        } else {
+            Some(PluginSecretEdit::Replace(secret))
+        }
     } else if secret.is_empty() {
         None
     } else {
@@ -282,7 +290,7 @@ struct SettingsForm {
     snapshot: Option<PluginSettingsSnapshot>,
     draft: Value,
     errors: BTreeMap<String, String>,
-    removed: BTreeSet<String>,
+    loaded_secrets: BTreeMap<String, Zeroizing<String>>,
     cancellation: CancellationToken,
     busy: bool,
     dirty: bool,
@@ -312,7 +320,7 @@ impl SettingsForm {
             snapshot: None,
             draft: json!({}),
             errors: BTreeMap::new(),
-            removed: BTreeSet::new(),
+            loaded_secrets: BTreeMap::new(),
             cancellation: CancellationToken::new(),
             busy: false,
             dirty: false,
@@ -339,13 +347,13 @@ impl SettingsForm {
         cx.spawn(async move |this, cx| {
             let result = executor
                 .run_cancellable(cancellation, move |token| async move {
-                    service.load(&plugin, &schema, token).await
+                    service.load_for_editing(&plugin, &schema, token).await
                 })
                 .await;
             let _ = this.update_in(cx, |form, window, cx| {
                 form.busy = false;
                 match result {
-                    Ok(snapshot) => form.apply_snapshot(snapshot, window, cx),
+                    Ok(editable) => form.apply_snapshot(editable, window, cx),
                     Err(error) => {
                         form.error = Some(error.public_message().to_owned());
                         cx.notify();
@@ -356,14 +364,15 @@ impl SettingsForm {
         .detach();
     }
 
-    /// 读取确认后才替换草稿与控件；schema 默认值属于展示基线，不能被误判为用户编辑。
-    /// 秘密回显为空，已保存状态只显示标记；真正输入仍由编辑事件单独建立脏态。
+    /// 读取确认后才替换草稿与控件；schema 默认值与已保存秘密均作为展示基线回显，不误判为脏态。
+    /// @author kongweiguang
     fn apply_snapshot(
         &mut self,
-        snapshot: PluginSettingsSnapshot,
+        editable: EditablePluginSettingsSnapshot,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let EditablePluginSettingsSnapshot { snapshot, secrets } = editable;
         let mut draft = snapshot.values.clone();
         for field in &self.fields {
             if !matches!(field.kind, FieldKind::Secret)
@@ -381,7 +390,7 @@ impl SettingsForm {
         self.controls.clear();
         self.subscriptions.clear();
         self.errors.clear();
-        self.removed.clear();
+        self.loaded_secrets = secrets;
         self.require_readback = None;
         self.dirty = false;
         self.error = None;
@@ -431,7 +440,10 @@ impl SettingsForm {
                 _ => {
                     let secret = matches!(field.kind, FieldKind::Secret);
                     let value = if secret {
-                        String::new()
+                        self.loaded_secrets
+                            .get(&field.pointer)
+                            .map(|saved| saved.as_str().to_owned())
+                            .unwrap_or_default()
                     } else {
                         self.draft
                             .pointer(&field.pointer)
@@ -453,8 +465,14 @@ impl SettingsForm {
                                 return;
                             }
                             if secret {
-                                form.dirty = true;
-                                form.removed.remove(&spec.pointer);
+                                let saved = form
+                                    .loaded_secrets
+                                    .get(&spec.pointer)
+                                    .map(|value| value.as_str())
+                                    .unwrap_or_default();
+                                if input.read(cx).value().as_ref() != saved {
+                                    form.dirty = true;
+                                }
                                 cx.notify();
                                 return;
                             }
@@ -552,7 +570,7 @@ impl SettingsForm {
                 continue;
             };
             let secret = Zeroizing::new(input.read(cx).value().to_string());
-            if let Some(edit) = secret_edit(secret, self.removed.contains(&field.pointer)) {
+            if let Some(edit) = secret_edit(secret, self.loaded_secrets.get(&field.pointer)) {
                 if let Err(error) = set_field(&mut values, &field.segments, Value::Null) {
                     self.error = Some(error.public_message().to_owned());
                     cx.notify();
@@ -577,13 +595,15 @@ impl SettingsForm {
         cx.spawn(async move |this, cx| {
             let result = executor
                 .run_cancellable(cancellation, move |token| async move {
-                    service.save(&plugin, &schema, request, token).await
+                    service
+                        .save_for_editing(&plugin, &schema, request, token)
+                        .await
                 })
                 .await;
             let _ = this.update_in(cx, |form, window, cx| {
                 form.busy = false;
                 match result {
-                    Ok(snapshot) => form.apply_snapshot(snapshot, window, cx),
+                    Ok(editable) => form.apply_snapshot(editable, window, cx),
                     Err(error) => {
                         form.require_readback = match error.public_code() {
                             PublicErrorCode::Conflict => Some(SettingsReadbackReason::Conflict),
@@ -654,35 +674,17 @@ impl Render for SettingsForm {
                     if let Some(control) = self.controls.get(&field.pointer) {
                         match control {
                             Control::Text(input) => {
-                                row = row.child(Input::new(input).disabled(disabled).w_full());
-                                if matches!(field.kind, FieldKind::Secret)
-                                    && self.snapshot.as_ref().is_some_and(|snapshot| {
-                                        snapshot.secret_paths.contains(&field.pointer)
-                                    })
-                                {
-                                    let pointer = field.pointer.clone();
-                                    let removed = self.removed.contains(&pointer);
-                                    row = row.child(
-                                        Button::new(format!("plugin-secret-remove-{pointer}"))
-                                            .ghost()
-                                            .disabled(disabled)
-                                            .label(if removed {
-                                                crate::locale::text("撤销删除", "Undo removal")
-                                            } else {
-                                                crate::locale::text(
-                                                    "删除已保存的秘密",
-                                                    "Remove saved secret",
-                                                )
-                                            })
-                                            .on_click(cx.listener(move |form, _, _, cx| {
-                                                if !form.removed.remove(&pointer) {
-                                                    form.removed.insert(pointer.clone());
-                                                }
-                                                form.dirty = true;
-                                                cx.notify();
-                                            })),
-                                    );
-                                }
+                                let is_secret = matches!(field.kind, FieldKind::Secret);
+                                row = row.child(
+                                    Input::new(input)
+                                        .when(is_secret, |input| {
+                                            input
+                                                .mask_toggle()
+                                                .content_type(InputContentType::Password)
+                                        })
+                                        .disabled(disabled)
+                                        .w_full(),
+                                );
                             }
                             Control::Choice(state) => {
                                 row = row.child(Select::new(state).disabled(disabled).w_full());

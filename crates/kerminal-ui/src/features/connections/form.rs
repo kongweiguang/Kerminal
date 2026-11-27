@@ -2,11 +2,11 @@
 //!
 //! @author kongweiguang
 
-use std::path::PathBuf;
+use std::{collections::HashSet, path::PathBuf};
 
 use gpui_kit::{
-    AppContext as _, Context, Entity, Focusable as _, ScrollAnchor, ScrollHandle, SharedString,
-    Subscription, Window,
+    AppContext as _, Context, Entity, EntityId, Focusable as _, ScrollAnchor, ScrollHandle,
+    SharedString, Subscription, Window,
     component::{
         input::{InputEvent, InputState, TextareaState},
         searchable_list::SearchableListItem,
@@ -16,9 +16,9 @@ use gpui_kit::{
 use kerminal_application::{
     AppError,
     connections::management::{
-        HostAuthenticationMode, HostCredentialChange, HostCredentialSlot, HostDraft, HostGroup,
-        HostRouteSettings, HostSftpOptions, HostTerminalOptions, ManagedHost, ManagedJumpHost,
-        RdpClientMode, RdpDisplayOptions, RdpSharedFolder,
+        EditableHostCredentials, HostAuthenticationMode, HostCredentialChange, HostCredentialSlot,
+        HostDraft, HostGroup, HostRouteSettings, HostSftpOptions, HostTerminalOptions, ManagedHost,
+        ManagedJumpHost, RdpClientMode, RdpDisplayOptions, RdpSharedFolder,
     },
 };
 use kerminal_domain::{
@@ -29,6 +29,7 @@ use kerminal_domain::{
         SerialDataBits, SerialFlowControl, SerialParity, SerialSessionTarget, SerialStopBits,
     },
 };
+use zeroize::Zeroizing;
 
 use super::{
     editor_text::{ListSeparator, format_list, parse_list},
@@ -60,13 +61,16 @@ pub(super) struct HostEditor {
     pub(super) serial_flow_control: SerialFlowControl,
     pub(super) inputs: HostEditorInputs,
     pub(super) jumps: Vec<JumpInputs>,
-    pub(super) clear_target_credential: bool,
-    pub(super) clear_private_key: bool,
     /// 用户本次明确选择文件来源；仅在路径非空时替换旧的 Vault 私钥引用。
     pub(super) private_key_file_source: bool,
-    pub(super) clear_passphrase: bool,
-    pub(super) clear_rdp_password: bool,
-    pub(super) clear_proxy_password: bool,
+    /// 从 Vault 解密回显的已保存凭据基线；用于区分未改动、修改与清空，关闭表单时清零。
+    loaded_target_password: Option<Zeroizing<String>>,
+    loaded_target_private_key: Option<Zeroizing<String>>,
+    loaded_target_passphrase: Option<Zeroizing<String>>,
+    loaded_rdp_password: Option<Zeroizing<String>>,
+    loaded_proxy_password: Option<Zeroizing<String>>,
+    /// 记录异步解密返回前已被用户主动编辑过的秘密输入框，避免迟到回填覆盖用户输入。
+    touched_secret_inputs: HashSet<EntityId>,
     pub(super) group_select: Entity<SelectState<Vec<HostGroupOption>>>,
     pub(super) serial_data_bits_select:
         Entity<SelectState<Vec<SerialSelectOption<SerialDataBits>>>>,
@@ -430,11 +434,6 @@ struct HostProtocolDraft {
     serial_parity: SerialParity,
     serial_flow_control: SerialFlowControl,
     jumps: Vec<JumpInputs>,
-    clear_target_credential: bool,
-    clear_private_key: bool,
-    clear_passphrase: bool,
-    clear_rdp_password: bool,
-    clear_proxy_password: bool,
 }
 
 impl HostProtocolDraft {
@@ -461,11 +460,6 @@ impl HostProtocolDraft {
             serial_parity: editor.serial_parity,
             serial_flow_control: editor.serial_flow_control,
             jumps: editor.jumps.iter().map(JumpInputs::clone).collect(),
-            clear_target_credential: editor.clear_target_credential,
-            clear_private_key: editor.clear_private_key,
-            clear_passphrase: editor.clear_passphrase,
-            clear_rdp_password: editor.clear_rdp_password,
-            clear_proxy_password: editor.clear_proxy_password,
         }
     }
 
@@ -490,11 +484,6 @@ impl HostProtocolDraft {
         editor.serial_parity = self.serial_parity;
         editor.serial_flow_control = self.serial_flow_control;
         editor.jumps = self.jumps;
-        editor.clear_target_credential = self.clear_target_credential;
-        editor.clear_private_key = self.clear_private_key;
-        editor.clear_passphrase = self.clear_passphrase;
-        editor.clear_rdp_password = self.clear_rdp_password;
-        editor.clear_proxy_password = self.clear_proxy_password;
     }
 }
 
@@ -533,12 +522,14 @@ pub(super) struct JumpInputs {
     pub(super) key_path: Entity<InputState>,
     pub(super) passphrase: Entity<InputState>,
     pub(super) authentication_mode: HostAuthenticationMode,
-    pub(super) clear_credential: bool,
-    pub(super) clear_passphrase: bool,
+    /// 打开编辑器时在原主机跳板数组中的下标，用于重排或删除后仍精准回填异步解密的凭据。
+    original_index: Option<usize>,
+    loaded_secret: Option<Zeroizing<String>>,
+    loaded_passphrase: Option<Zeroizing<String>>,
     original_authentication: Option<SshAuthentication>,
 }
 
-/// 将已保存主机映射成可编辑输入；密码只显示“已关联”状态，不从 vault 解密回填。
+/// 将已保存主机映射成可编辑输入；已保存密码、私钥和口令通过异步 Vault 解密回填到对应控件。
 impl HostEditor {
     /// 创建新或已保存主机表单；空的新建表单折叠低频元信息，有保存值时展开以便核对和编辑。
     /// 高级项仍使用同一输入/脏状态链路，不维护绕过 CAS 的配置副本；已存 Vault 私钥优先于历史路径显示来源。
@@ -902,10 +893,10 @@ impl HostEditor {
         };
         let jumps = host
             .as_ref()
-            .map(|value| value.route.jump_hosts.iter())
+            .map(|value| value.route.jump_hosts.iter().enumerate())
             .into_iter()
             .flatten()
-            .map(|jump| JumpInputs::from_model(jump, window, cx))
+            .map(|(index, jump)| JumpInputs::from_model(index, jump, window, cx))
             .collect();
         let mut editor = Self {
             section: HostEditorSection::Properties,
@@ -955,12 +946,13 @@ impl HostEditor {
             validation_anchor,
             inputs,
             jumps,
-            clear_target_credential: false,
-            clear_private_key: false,
             private_key_file_source: false,
-            clear_passphrase: false,
-            clear_rdp_password: false,
-            clear_proxy_password: false,
+            loaded_target_password: None,
+            loaded_target_private_key: None,
+            loaded_target_passphrase: None,
+            loaded_rdp_password: None,
+            loaded_proxy_password: None,
+            touched_secret_inputs: HashSet::new(),
             group_select,
             serial_data_bits_select,
             serial_stop_bits_select,
@@ -1083,6 +1075,9 @@ impl HostEditor {
         let mut editor = Self::new(Some(host.clone()), groups, window, cx);
         editor.original = None;
         for jump in &mut editor.jumps {
+            jump.original_index = None;
+            jump.loaded_secret = None;
+            jump.loaded_passphrase = None;
             jump.original_authentication =
                 authentication_without_credentials(jump.original_authentication.take());
         }
@@ -1109,10 +1104,17 @@ impl HostEditor {
             .map(|input| {
                 cx.subscribe(input, |panel, changed_input, event: &InputEvent, cx| {
                     if matches!(event, InputEvent::Change) {
-                        if let Some(editor) = panel.editor.as_mut() {
-                            editor.cancel_pending_credential_clear(&changed_input, cx);
+                        let is_programmatic_echo = panel.editor.as_mut().is_some_and(|editor| {
+                            if editor.is_echoed_secret_input(&changed_input, cx) {
+                                true
+                            } else {
+                                editor.record_touched_secret_input(&changed_input);
+                                false
+                            }
+                        });
+                        if !is_programmatic_echo {
+                            panel.reset_connection_probe();
                         }
-                        panel.reset_connection_probe();
                         cx.notify();
                     }
                 })
@@ -1157,13 +1159,24 @@ impl HostEditor {
             &private_key,
             move |panel, emitted, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
+                    let mut is_programmatic_echo = false;
                     let key_path = panel.editor.as_mut().and_then(|editor| {
-                        if editor.inputs.private_key.entity_id() != emitted.entity_id()
-                            || editor.inputs.private_key.read(cx).value().trim().is_empty()
-                        {
+                        if editor.inputs.private_key.entity_id() != emitted.entity_id() {
                             return None;
                         }
-                        editor.clear_private_key = false;
+                        let current = editor.inputs.private_key.read(cx).value();
+                        if editor
+                            .loaded_target_private_key
+                            .as_deref()
+                            .is_some_and(|saved| saved.as_str() == current.as_ref())
+                        {
+                            is_programmatic_echo = true;
+                            return None;
+                        }
+                        editor.touched_secret_inputs.insert(emitted.entity_id());
+                        if current.trim().is_empty() {
+                            return None;
+                        }
                         editor.private_key_file_source = false;
                         editor.private_key_input_mode = PrivateKeyInputMode::Paste;
                         Some(editor.inputs.key_path.clone())
@@ -1175,7 +1188,9 @@ impl HostEditor {
                             });
                         });
                     }
-                    panel.reset_connection_probe();
+                    if !is_programmatic_echo {
+                        panel.reset_connection_probe();
+                    }
                     cx.notify();
                 }
             },
@@ -1241,6 +1256,14 @@ impl HostEditor {
             PrivateKeyInputMode::Paste => {
                 clear_input(&self.inputs.key_path, window, cx);
                 self.private_key_file_source = false;
+                if self.inputs.private_key.read(cx).value().is_empty()
+                    && let Some(saved) = self.loaded_target_private_key.as_ref()
+                {
+                    let restored = saved.as_str().to_owned();
+                    self.inputs
+                        .private_key
+                        .update(cx, |input, cx| input.set_value(restored, window, cx));
+                }
                 self.inputs.private_key.read(cx).focus_handle(cx)
             }
         };
@@ -1281,46 +1304,168 @@ impl HostEditor {
         self.validation_issue.take().map(|issue| issue.message)
     }
 
-    /// 非空秘密表示用户已选择替换凭据，因此撤销对应 Clear 状态并同步按钮反馈。
+    /// 将从 Vault 解密出的已保存凭据回填到对应控件并记录为基线；
+    /// 若用户在异步加载返回前已编辑该字段，则只更新基线而不覆盖用户输入。
     /// @author kongweiguang
-    fn cancel_pending_credential_clear(
+    pub(super) fn apply_loaded_credentials(
         &mut self,
+        credentials: EditableHostCredentials,
+        window: &mut Window,
+        cx: &mut Context<ConnectionsPanel>,
+    ) {
+        let apply_input = |input: &Entity<InputState>,
+                           value: &Zeroizing<String>,
+                           touched: &HashSet<EntityId>,
+                           window: &mut Window,
+                           cx: &mut Context<ConnectionsPanel>| {
+            if !touched.contains(&input.entity_id()) {
+                input.update(cx, |state, cx| {
+                    state.set_value(value.as_str().to_owned(), window, cx);
+                });
+            }
+        };
+
+        match self.protocol {
+            RemoteProtocol::Ssh | RemoteProtocol::Sftp => {
+                if let Some(password) = credentials.target_password {
+                    apply_input(
+                        &self.inputs.secret,
+                        &password,
+                        &self.touched_secret_inputs,
+                        window,
+                        cx,
+                    );
+                    self.loaded_target_password = Some(password);
+                }
+                if let Some(private_key) = credentials.target_private_key {
+                    if !self
+                        .touched_secret_inputs
+                        .contains(&self.inputs.private_key.entity_id())
+                    {
+                        self.inputs.private_key.update(cx, |state, cx| {
+                            state.set_value(private_key.as_str().to_owned(), window, cx);
+                        });
+                    }
+                    self.loaded_target_private_key = Some(private_key);
+                }
+                if let Some(passphrase) = credentials.target_passphrase {
+                    apply_input(
+                        &self.inputs.passphrase,
+                        &passphrase,
+                        &self.touched_secret_inputs,
+                        window,
+                        cx,
+                    );
+                    self.loaded_target_passphrase = Some(passphrase);
+                }
+            }
+            RemoteProtocol::Rdp => {
+                if let Some(password) = credentials.rdp_password {
+                    apply_input(
+                        &self.inputs.secret,
+                        &password,
+                        &self.touched_secret_inputs,
+                        window,
+                        cx,
+                    );
+                    self.loaded_rdp_password = Some(password);
+                }
+            }
+            RemoteProtocol::Telnet | RemoteProtocol::Serial => {}
+        }
+
+        if let Some(proxy_password) = credentials.proxy_password {
+            apply_input(
+                &self.inputs.proxy_password,
+                &proxy_password,
+                &self.touched_secret_inputs,
+                window,
+                cx,
+            );
+            self.loaded_proxy_password = Some(proxy_password);
+        }
+
+        for jump in &mut self.jumps {
+            let Some(index) = jump.original_index else {
+                continue;
+            };
+            if let Some(password) = credentials.jump_passwords.get(&index) {
+                apply_input(
+                    &jump.secret,
+                    password,
+                    &self.touched_secret_inputs,
+                    window,
+                    cx,
+                );
+                jump.loaded_secret = Some(password.clone());
+            }
+            if let Some(passphrase) = credentials.jump_passphrases.get(&index) {
+                apply_input(
+                    &jump.passphrase,
+                    passphrase,
+                    &self.touched_secret_inputs,
+                    window,
+                    cx,
+                );
+                jump.loaded_passphrase = Some(passphrase.clone());
+            }
+        }
+    }
+
+    /// 返回当前协议下主密码框对应的已回显基线，SSH/SFTP 与 RDP 共享同一输入控件。
+    /// @author kongweiguang
+    fn loaded_primary_secret(&self) -> Option<&Zeroizing<String>> {
+        match self.protocol {
+            RemoteProtocol::Ssh | RemoteProtocol::Sftp => self.loaded_target_password.as_ref(),
+            RemoteProtocol::Rdp => self.loaded_rdp_password.as_ref(),
+            RemoteProtocol::Telnet | RemoteProtocol::Serial => None,
+        }
+    }
+
+    /// 判断变更事件是否来自刚回填的已保存秘密，避免程序性回显触发探测重置或覆盖记录。
+    /// @author kongweiguang
+    fn is_echoed_secret_input(
+        &self,
         changed_input: &Entity<InputState>,
         cx: &gpui_kit::App,
-    ) {
-        if input_is_empty(changed_input, cx) {
-            return;
-        }
+    ) -> bool {
         let changed_id = changed_input.entity_id();
+        let current = changed_input.read(cx).value();
+        let matches_loaded = |loaded: Option<&Zeroizing<String>>| {
+            loaded.is_some_and(|saved| saved.as_str() == current.as_ref())
+        };
         if self.inputs.secret.entity_id() == changed_id {
-            match self.protocol {
-                RemoteProtocol::Ssh | RemoteProtocol::Sftp => {
-                    self.clear_target_credential =
-                        clear_requested_after_input(self.clear_target_credential, true);
-                }
-                RemoteProtocol::Rdp => {
-                    self.clear_rdp_password =
-                        clear_requested_after_input(self.clear_rdp_password, true);
-                }
-                RemoteProtocol::Telnet | RemoteProtocol::Serial => {}
-            }
+            return matches_loaded(self.loaded_primary_secret());
         }
-        if self.inputs.passphrase.entity_id() == changed_id
-            && matches!(self.protocol, RemoteProtocol::Ssh | RemoteProtocol::Sftp)
-        {
-            self.clear_passphrase = clear_requested_after_input(self.clear_passphrase, true);
+        if self.inputs.passphrase.entity_id() == changed_id {
+            return matches_loaded(self.loaded_target_passphrase.as_ref());
         }
         if self.inputs.proxy_password.entity_id() == changed_id {
-            self.clear_proxy_password =
-                clear_requested_after_input(self.clear_proxy_password, true);
+            return matches_loaded(self.loaded_proxy_password.as_ref());
         }
-        for jump in &mut self.jumps {
+        for jump in &self.jumps {
             if jump.secret.entity_id() == changed_id {
-                jump.clear_credential = clear_requested_after_input(jump.clear_credential, true);
+                return matches_loaded(jump.loaded_secret.as_ref());
             }
             if jump.passphrase.entity_id() == changed_id {
-                jump.clear_passphrase = clear_requested_after_input(jump.clear_passphrase, true);
+                return matches_loaded(jump.loaded_passphrase.as_ref());
             }
+        }
+        false
+    }
+
+    /// 记录用户主动编辑过的秘密控件，防止迟到的异步 Vault 解密回填覆盖正在输入的密码。
+    /// @author kongweiguang
+    fn record_touched_secret_input(&mut self, changed_input: &Entity<InputState>) {
+        let changed_id = changed_input.entity_id();
+        let is_secret_input = self.inputs.secret.entity_id() == changed_id
+            || self.inputs.passphrase.entity_id() == changed_id
+            || self.inputs.proxy_password.entity_id() == changed_id
+            || self.jumps.iter().any(|jump| {
+                jump.secret.entity_id() == changed_id || jump.passphrase.entity_id() == changed_id
+            });
+        if is_secret_input {
+            self.touched_secret_inputs.insert(changed_id);
         }
     }
 
@@ -1412,20 +1557,25 @@ impl HostEditor {
     /// @author kongweiguang
     fn current_protocol_is_dirty(&self, cx: &gpui_kit::App) -> bool {
         self.protocol_snapshot(cx) != self.baseline.protocol
-            || !input_is_empty(&self.inputs.secret, cx)
-            || !self.inputs.private_key.read(cx).value().is_empty()
-            || !input_is_empty(&self.inputs.passphrase, cx)
-            || self.clear_target_credential
-            || self.clear_private_key
-            || self.clear_passphrase
-            || self.clear_rdp_password
-            || !input_is_empty(&self.inputs.proxy_password, cx)
-            || self.clear_proxy_password
+            || secret_input_is_dirty(&self.inputs.secret, self.loaded_primary_secret(), cx)
+            || secret_textarea_is_dirty(
+                &self.inputs.private_key,
+                self.loaded_target_private_key.as_ref(),
+                cx,
+            )
+            || secret_input_is_dirty(
+                &self.inputs.passphrase,
+                self.loaded_target_passphrase.as_ref(),
+                cx,
+            )
+            || secret_input_is_dirty(
+                &self.inputs.proxy_password,
+                self.loaded_proxy_password.as_ref(),
+                cx,
+            )
             || self.jumps.iter().any(|jump| {
-                !input_is_empty(&jump.secret, cx)
-                    || !input_is_empty(&jump.passphrase, cx)
-                    || jump.clear_credential
-                    || jump.clear_passphrase
+                secret_input_is_dirty(&jump.secret, jump.loaded_secret.as_ref(), cx)
+                    || secret_input_is_dirty(&jump.passphrase, jump.loaded_passphrase.as_ref(), cx)
             })
     }
 
@@ -1538,13 +1688,19 @@ impl HostEditor {
         if matches!(self.protocol, RemoteProtocol::Ssh | RemoteProtocol::Sftp)
             && self.authentication_mode == HostAuthenticationMode::PrivateKey
             && self.private_key_input_mode == PrivateKeyInputMode::Paste
-            && (self.clear_private_key || !self.has_target_private_key())
+            && (self.loaded_target_private_key.is_some() || !self.has_target_private_key())
             && pasted_private_key.trim().is_empty()
         {
             return Err(AppError::invalid("请粘贴私钥内容或切换为文件"));
         }
+        let echoed_saved_private_key = self
+            .loaded_target_private_key
+            .as_deref()
+            .map(String::as_str)
+            == Some(pasted_private_key.as_str());
         if matches!(self.protocol, RemoteProtocol::Ssh | RemoteProtocol::Sftp)
             && self.authentication_mode == HostAuthenticationMode::PrivateKey
+            && !echoed_saved_private_key
             && !pasted_private_key.trim().is_empty()
             && !read_input(&self.inputs.key_path, cx).trim().is_empty()
         {
@@ -1796,7 +1952,7 @@ impl HostEditor {
         })
     }
 
-    /// 仅将新输入或显式来源切换交给 Vault 组合用例；空路径继续保留原私钥引用。
+    /// 仅将相对已回显基线发生新增、替换或清空的秘密交给 Vault 组合用例；未改动的回显值保持原引用。
     /// @author kongweiguang
     pub(super) fn credential_changes(
         &mut self,
@@ -1806,49 +1962,59 @@ impl HostEditor {
         match self.protocol {
             RemoteProtocol::Ssh | RemoteProtocol::Sftp => match self.authentication_mode {
                 HostAuthenticationMode::Password => {
-                    append_clearable_credential_change(
+                    append_secret_credential_change(
                         &mut changes,
                         HostCredentialSlot::TargetPassword,
-                        self.clear_target_credential,
+                        self.loaded_target_password.as_ref(),
                         read_input(&self.inputs.secret, cx),
+                        true,
                     );
                 }
                 HostAuthenticationMode::PrivateKey => {
                     let key = self.inputs.private_key.read(cx).value().to_string();
-                    if !key.trim().is_empty() {
+                    if should_clear_saved_private_key_for_file_source(
+                        self.private_key_file_source,
+                        &read_input(&self.inputs.key_path, cx),
+                        self.has_target_private_key(),
+                    ) {
+                        changes.push(HostCredentialChange::Clear {
+                            slot: HostCredentialSlot::TargetPrivateKey,
+                        });
+                    } else if key.trim().is_empty() {
+                        if self.loaded_target_private_key.is_some() {
+                            changes.push(HostCredentialChange::Clear {
+                                slot: HostCredentialSlot::TargetPrivateKey,
+                            });
+                        }
+                    } else if self
+                        .loaded_target_private_key
+                        .as_deref()
+                        .map(String::as_str)
+                        != Some(key.as_str())
+                    {
                         push_replace_textarea(
                             &mut changes,
                             HostCredentialSlot::TargetPrivateKey,
                             key,
                         );
-                    } else if self.clear_private_key
-                        || should_clear_saved_private_key_for_file_source(
-                            self.private_key_file_source,
-                            &read_input(&self.inputs.key_path, cx),
-                            self.has_target_private_key(),
-                        )
-                    {
-                        changes.push(HostCredentialChange::Clear {
-                            slot: HostCredentialSlot::TargetPrivateKey,
-                        });
-                    } else {
-                        // 空输入保持已保存引用不变；只有显式清除标记会生成 Clear 用例。
                     }
-                    append_clearable_credential_change(
+                    append_secret_credential_change(
                         &mut changes,
                         HostCredentialSlot::TargetKeyPassphrase,
-                        self.clear_passphrase,
+                        self.loaded_target_passphrase.as_ref(),
                         read_input(&self.inputs.passphrase, cx),
+                        true,
                     );
                 }
                 HostAuthenticationMode::Agent => {}
             },
             RemoteProtocol::Rdp => {
-                append_clearable_credential_change(
+                append_secret_credential_change(
                     &mut changes,
                     HostCredentialSlot::RdpPassword,
-                    self.clear_rdp_password,
+                    self.loaded_rdp_password.as_ref(),
                     read_input(&self.inputs.secret, cx),
+                    true,
                 );
             }
             RemoteProtocol::Telnet | RemoteProtocol::Serial => {}
@@ -1857,11 +2023,12 @@ impl HostEditor {
             match jump.authentication_mode {
                 HostAuthenticationMode::Agent => {}
                 HostAuthenticationMode::Password => {
-                    append_clearable_credential_change(
+                    append_secret_credential_change(
                         &mut changes,
                         HostCredentialSlot::JumpPassword(index),
-                        jump.clear_credential,
+                        jump.loaded_secret.as_ref(),
                         read_input(&jump.secret, cx),
+                        true,
                     );
                 }
                 HostAuthenticationMode::PrivateKey => {
@@ -1870,21 +2037,25 @@ impl HostEditor {
                             slot: HostCredentialSlot::JumpPrivateKey(index),
                         });
                     }
-                    append_clearable_credential_change(
+                    append_secret_credential_change(
                         &mut changes,
                         HostCredentialSlot::JumpKeyPassphrase(index),
-                        jump.clear_passphrase,
+                        jump.loaded_passphrase.as_ref(),
                         read_input(&jump.passphrase, cx),
+                        true,
                     );
                 }
             }
         }
         if matches!(self.protocol, RemoteProtocol::Ssh | RemoteProtocol::Sftp) && self.proxy_enabled
         {
-            append_proxy_credential_change(
+            let keep_existing = self.has_proxy_password(cx);
+            append_secret_credential_change(
                 &mut changes,
-                self.clear_proxy_password,
+                HostCredentialSlot::ProxyPassword,
+                self.loaded_proxy_password.as_ref(),
                 read_input(&self.inputs.proxy_password, cx),
+                keep_existing,
             );
         }
         changes
@@ -1942,25 +2113,33 @@ impl HostEditor {
         Ok(HostRouteSettings { proxy, jump_hosts })
     }
 
-    /// 将已输入密钥和口令字段清空，缩短秘密在界面组件状态中的驻留时间。
+    /// 将已输入和已回显的密钥与口令字段立即清空，缩短秘密在界面组件状态中的驻留时间。
     /// @author kongweiguang
-    pub(super) fn clear_secrets(&self, window: &mut Window, cx: &mut Context<ConnectionsPanel>) {
+    pub(super) fn clear_secrets(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<ConnectionsPanel>,
+    ) {
+        self.loaded_target_password = None;
+        self.loaded_target_private_key = None;
+        self.loaded_target_passphrase = None;
+        self.loaded_rdp_password = None;
+        self.loaded_proxy_password = None;
+        self.touched_secret_inputs.clear();
         clear_input(&self.inputs.secret, window, cx);
         clear_textarea(&self.inputs.private_key, window, cx);
         clear_input(&self.inputs.passphrase, window, cx);
         clear_input(&self.inputs.proxy_password, window, cx);
-        for jump in &self.jumps {
-            clear_input(&jump.secret, window, cx);
-            clear_input(&jump.passphrase, window, cx);
+        for jump in &mut self.jumps {
+            jump.clear_secrets(window, cx);
         }
-        for (_, draft) in &self.protocol_drafts {
+        for (_, draft) in &mut self.protocol_drafts {
             clear_input(&draft.inputs.secret, window, cx);
             clear_textarea(&draft.inputs.private_key, window, cx);
             clear_input(&draft.inputs.passphrase, window, cx);
             clear_input(&draft.inputs.proxy_password, window, cx);
-            for jump in &draft.jumps {
-                clear_input(&jump.secret, window, cx);
-                clear_input(&jump.passphrase, window, cx);
+            for jump in &mut draft.jumps {
+                jump.clear_secrets(window, cx);
             }
         }
     }
@@ -2006,12 +2185,7 @@ impl HostEditor {
             self.serial_parity = SerialParity::None;
             self.serial_flow_control = SerialFlowControl::None;
             self.jumps.clear();
-            self.clear_target_credential = false;
-            self.clear_private_key = false;
             self.private_key_file_source = false;
-            self.clear_passphrase = false;
-            self.clear_rdp_password = false;
-            self.clear_proxy_password = false;
             false
         };
         self.protocol = protocol;
@@ -2135,27 +2309,7 @@ impl HostEditor {
         }
     }
 
-    /// 只报告是否已有 opaque 密文关联，界面据此显示状态但不检查或读取秘密正文。
-    pub(super) fn has_target_credential(&self) -> bool {
-        let Some(host) = self.original.as_ref() else {
-            return false;
-        };
-        match (self.protocol, self.authentication_mode) {
-            (RemoteProtocol::Ssh | RemoteProtocol::Sftp, HostAuthenticationMode::Password) => {
-                matches!(
-                    host.authentication.as_ref(),
-                    Some(SshAuthentication::Password { .. })
-                )
-            }
-            (RemoteProtocol::Ssh | RemoteProtocol::Sftp, HostAuthenticationMode::PrivateKey) => {
-                self.has_target_private_key()
-            }
-            (RemoteProtocol::Rdp, _) => host.rdp_password.is_some(),
-            _ => false,
-        }
-    }
-
-    /// 只报告已保存私钥正文的 opaque vault 引用，绝不读取或回显解密内容。
+    /// 只报告已保存私钥正文的 opaque vault 引用，供私钥来源切换与无 Vault 夹具保持既有引用。
     /// @author kongweiguang
     pub(super) fn has_target_private_key(&self) -> bool {
         self.original.as_ref().is_some_and(|host| {
@@ -2169,20 +2323,7 @@ impl HostEditor {
         })
     }
 
-    /// 查询目标私钥口令是否存在，只回传状态以阻止 UI 回显 vault 内容。
-    pub(super) fn has_target_passphrase(&self) -> bool {
-        self.original.as_ref().is_some_and(|host| {
-            matches!(
-                host.authentication.as_ref(),
-                Some(SshAuthentication::PrivateKey {
-                    passphrase: Some(_),
-                    ..
-                })
-            )
-        })
-    }
-
-    /// 只报告代理密码是否关联 opaque vault ref，不读取解密后的秘密正文。
+    /// 判断代理密码是否仍对应原路由的已保存 Vault 引用，用于路由变更时决定是否按回显值重新密封。
     pub(super) fn has_proxy_password(&self, cx: &mut Context<ConnectionsPanel>) -> bool {
         let original_proxy = self
             .original
@@ -2244,34 +2385,34 @@ fn proxy_password_matches_route(
     })
 }
 
-/// 将代理密码表单状态投影成 Replace/Clear；空输入本身不产生改动，保留旧 opaque ref。
-/// 非空新密码优先于待清除状态，避免 UI 允许输入却静默忽略新值。
+/// 按已回显基线与当前输入投影 Replace/Clear：
+/// - 存在已回显基线且值未变：`keep_existing_when_unchanged` 为真时保持原 Vault 引用，
+///   否则（如代理路由标识变化）用当前可见密码重新密封；
+/// - 存在已回显基线且用户清空输入：提交 `Clear` 清除已保存凭据；
+/// - 存在已回显基线且用户改写为新值，或无基线时输入非空值：提交 `Replace`；
+/// - 无已回显基线且输入为空：不提交变更，避免无解析器或解密失败时误删已有引用。
 /// @author kongweiguang
-fn append_proxy_credential_change(
-    changes: &mut Vec<HostCredentialChange>,
-    clearing: bool,
-    secret: String,
-) {
-    append_clearable_credential_change(
-        changes,
-        HostCredentialSlot::ProxyPassword,
-        clearing,
-        secret,
-    );
-}
-
-/// 非空输入一律替换；只有空值与显式清除同时存在时才移除 Vault 引用。
-/// @author kongweiguang
-fn append_clearable_credential_change(
+fn append_secret_credential_change(
     changes: &mut Vec<HostCredentialChange>,
     slot: HostCredentialSlot,
-    clearing: bool,
-    secret: String,
+    loaded: Option<&Zeroizing<String>>,
+    current: String,
+    keep_existing_when_unchanged: bool,
 ) {
-    if !secret.is_empty() {
-        push_replace(changes, slot, secret);
-    } else if clearing {
-        changes.push(HostCredentialChange::Clear { slot });
+    if let Some(saved) = loaded {
+        if current == saved.as_str() {
+            if !keep_existing_when_unchanged && !current.is_empty() {
+                push_replace(changes, slot, current);
+            }
+            return;
+        }
+        if current.is_empty() {
+            changes.push(HostCredentialChange::Clear { slot });
+        } else {
+            push_replace(changes, slot, current);
+        }
+    } else if !current.is_empty() {
+        push_replace(changes, slot, current);
     }
 }
 
@@ -2328,8 +2469,10 @@ impl JumpInputs {
         }
     }
 
-    /// 只回显公开路径与认证模式，密码框用中性占位，已有凭据状态由原引用决定。
+    /// 映射跳板公开路径与认证模式，并记录原下标以便异步回填对应的 Vault 密码与口令。
+    /// @author kongweiguang
     fn from_model(
+        index: usize,
         jump: &ManagedJumpHost,
         window: &mut Window,
         cx: &mut Context<ConnectionsPanel>,
@@ -2394,8 +2537,9 @@ impl JumpInputs {
                 true,
             ),
             authentication_mode: jump.authentication_mode,
-            clear_credential: false,
-            clear_passphrase: false,
+            original_index: Some(index),
+            loaded_secret: None,
+            loaded_passphrase: None,
             original_authentication: jump.authentication.clone(),
         }
     }
@@ -2453,8 +2597,9 @@ impl JumpInputs {
                 true,
             ),
             authentication_mode: HostAuthenticationMode::Agent,
-            clear_credential: false,
-            clear_passphrase: false,
+            original_index: None,
+            loaded_secret: None,
+            loaded_passphrase: None,
             original_authentication: Some(SshAuthentication::Agent),
         }
     }
@@ -2527,23 +2672,17 @@ impl JumpInputs {
         })
     }
 
-    /// 清空跳板表单中仍持有的秘密文本，避免删除路由后暂存引用继续保留在 UI。
-    pub(super) fn clear_secrets(&self, window: &mut Window, cx: &mut Context<ConnectionsPanel>) {
+    /// 清空跳板表单中仍持有的秘密文本及回显基线，避免删除路由后暂存凭据继续留在 UI。
+    /// @author kongweiguang
+    pub(super) fn clear_secrets(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<ConnectionsPanel>,
+    ) {
+        self.loaded_secret = None;
+        self.loaded_passphrase = None;
         clear_input(&self.secret, window, cx);
         clear_input(&self.passphrase, window, cx);
-    }
-
-    /// 只报告跳板凭据是否通过 opaque ref 保存，不读取解密后的秘密。
-    pub(super) fn has_password(&self) -> bool {
-        matches!(
-            self.original_authentication.as_ref(),
-            Some(SshAuthentication::Password { .. })
-        )
-    }
-
-    /// 返回原认证快照供表单显示是否存在 vault ref，不读取也不复制秘密正文。
-    pub(super) fn original_authentication_ref(&self) -> Option<&SshAuthentication> {
-        self.original_authentication.as_ref()
     }
 }
 
@@ -2614,15 +2753,32 @@ pub(super) fn read_input(input: &Entity<InputState>, cx: &gpui_kit::App) -> Stri
     input.read(cx).value().to_string()
 }
 
-/// 只读取秘密输入是否为空，避免脏状态检查复制口令或私钥正文。
-fn input_is_empty(input: &Entity<InputState>, cx: &gpui_kit::App) -> bool {
-    input.read(cx).value().is_empty()
+/// 按已回显基线比较单行秘密输入是否发生变化，未改动的回显密码不触发脏态。
+/// @author kongweiguang
+fn secret_input_is_dirty(
+    input: &Entity<InputState>,
+    loaded: Option<&Zeroizing<String>>,
+    cx: &gpui_kit::App,
+) -> bool {
+    let value = input.read(cx).value();
+    match loaded {
+        Some(saved) => value.as_ref() != saved.as_str(),
+        None => !value.is_empty(),
+    }
 }
 
-/// 仅非空新值撤销显式清除；清除按钮清空输入时仍保留待删状态。
+/// 按已回显基线比较私钥多行输入是否发生变化，避免回填私钥后误判为未保存修改。
 /// @author kongweiguang
-fn clear_requested_after_input(clear_requested: bool, has_new_value: bool) -> bool {
-    clear_requested && !has_new_value
+fn secret_textarea_is_dirty(
+    input: &Entity<TextareaState>,
+    loaded: Option<&Zeroizing<String>>,
+    cx: &gpui_kit::App,
+) -> bool {
+    let value = input.read(cx).value();
+    match loaded {
+        Some(saved) => value.as_ref() != saved.as_str(),
+        None => !value.is_empty(),
+    }
 }
 
 /// 保存完成或表单取消后清空输入组件内仍持有的秘密文本。

@@ -7,11 +7,11 @@ use super::super::form_render::{
 };
 use super::{
     HostCredentialChange, HostCredentialSlot, HostEditorField, HostEditorSection,
-    HostEditorValidationIssue, append_clearable_credential_change, append_proxy_credential_change,
-    clear_requested_after_input, default_authentication, has_unsaved_protocol_draft,
-    initial_host_editor_protocol, optional_option_text, parse_option_number,
-    private_key_file_source_selected, project_rdp_password, proxy_password_matches_route,
-    serial_data_bits_options, serial_flow_options, serial_parity_options, serial_stop_bits_options,
+    HostEditorValidationIssue, append_secret_credential_change, default_authentication,
+    has_unsaved_protocol_draft, initial_host_editor_protocol, optional_option_text,
+    parse_option_number, private_key_file_source_selected, project_rdp_password,
+    proxy_password_matches_route, serial_data_bits_options, serial_flow_options,
+    serial_parity_options, serial_stop_bits_options,
     should_clear_saved_private_key_for_file_source,
 };
 use kerminal_application::{
@@ -22,6 +22,7 @@ use kerminal_domain::connections::{
     CredentialRef, HostEndpoint, ProxyProfile, ProxyProtocol, RemoteProtocol,
 };
 use kerminal_domain::sessions::{SerialDataBits, SerialFlowControl, SerialParity, SerialStopBits};
+use zeroize::Zeroizing;
 
 /// 新建表单只展示启用协议；Local 恒可用，已锁定表单的原协议即使刚被禁用也保留。
 /// @author kongweiguang
@@ -135,20 +136,34 @@ fn network_numeric_fields_keep_readable_labels_and_bounded_controls() {
     assert!((144.0..=224.0).contains(&control_max_width));
 }
 
-/// 空白字段只表示保留已保存的 opaque ref，不得生成 vault 写入请求。
+/// 未回显基线且输入为空时保持原引用，避免无解析器或解密失败时误删已保存凭据。
+/// @author kongweiguang
 #[test]
-fn empty_proxy_password_keeps_saved_reference() {
+fn empty_unloaded_password_keeps_saved_reference() {
     let mut changes = Vec::new();
-    append_proxy_credential_change(&mut changes, false, String::new());
+    append_secret_credential_change(
+        &mut changes,
+        HostCredentialSlot::ProxyPassword,
+        None,
+        String::new(),
+        true,
+    );
 
     assert!(changes.is_empty());
 }
 
-/// 新密码只产生代理密码槽位的替换请求，明文不会被放入主机草稿。
+/// 新密码只产生对应槽位的替换请求，明文不会被放入主机草稿。
+/// @author kongweiguang
 #[test]
 fn entered_proxy_password_replaces_the_proxy_slot() {
     let mut changes = Vec::new();
-    append_proxy_credential_change(&mut changes, false, "one-time secret".to_owned());
+    append_secret_credential_change(
+        &mut changes,
+        HostCredentialSlot::ProxyPassword,
+        None,
+        "one-time secret".to_owned(),
+        true,
+    );
 
     assert!(matches!(
         changes.as_slice(),
@@ -159,33 +174,11 @@ fn entered_proxy_password_replaces_the_proxy_slot() {
     ));
 }
 
-/// 用户显式点选清除时，即使密码输入为空也要提交独立的 Clear 操作。
-#[test]
-fn explicit_clear_removes_the_proxy_slot() {
-    let mut changes = Vec::new();
-    append_proxy_credential_change(&mut changes, true, String::new());
-
-    assert!(matches!(
-        changes.as_slice(),
-        [HostCredentialChange::Clear {
-            slot: HostCredentialSlot::ProxyPassword
-        }]
-    ));
-}
-
-/// 清除已选中后输入新密码应立刻撤销清除状态，空值时仍保留待删标记。
+/// 回显已保存密码后，未改动保持原引用、清空提交 Clear、改写提交 Replace。
 /// @author kongweiguang
 #[test]
-fn nonempty_secret_input_cancels_pending_clear_state() {
-    assert!(!clear_requested_after_input(true, true));
-    assert!(clear_requested_after_input(true, false));
-    assert!(!clear_requested_after_input(false, true));
-}
-
-/// 新值覆盖待清除状态，所有可替换口令字段都提交 Replace 而非静默 Clear。
-/// @author kongweiguang
-#[test]
-fn entered_secret_replaces_even_when_clear_was_requested() {
+fn echoed_secret_keeps_clears_or_replaces_based_on_direct_input_edits() {
+    let saved = Zeroizing::new("saved-secret".to_owned());
     for slot in [
         HostCredentialSlot::TargetPassword,
         HostCredentialSlot::TargetKeyPassphrase,
@@ -194,26 +187,51 @@ fn entered_secret_replaces_even_when_clear_was_requested() {
         HostCredentialSlot::JumpPassword(0),
         HostCredentialSlot::JumpKeyPassphrase(0),
     ] {
-        let mut changes = Vec::new();
-        append_clearable_credential_change(
-            &mut changes,
+        let mut unchanged = Vec::new();
+        append_secret_credential_change(
+            &mut unchanged,
             slot,
+            Some(&saved),
+            "saved-secret".to_owned(),
             true,
-            "replacement secret".to_owned(),
+        );
+        assert!(unchanged.is_empty());
+
+        let mut cleared = Vec::new();
+        append_secret_credential_change(&mut cleared, slot, Some(&saved), String::new(), true);
+        assert!(matches!(
+            cleared.as_slice(),
+            [HostCredentialChange::Clear { slot: actual }] if *actual == slot
+        ));
+
+        let mut replaced = Vec::new();
+        append_secret_credential_change(
+            &mut replaced,
+            slot,
+            Some(&saved),
+            "replacement-secret".to_owned(),
+            true,
         );
         assert!(matches!(
-            changes.as_slice(),
+            replaced.as_slice(),
             [HostCredentialChange::Replace { slot: actual, .. }] if *actual == slot
         ));
     }
 }
 
-/// 代理清除后输入新密码应替换旧凭据，按钮状态与保存行为采用同一优先级。
+/// 代理路由变化使原密码引用失效时，输入框中仍保留的回显密码需重新密封保存。
 /// @author kongweiguang
 #[test]
-fn entered_proxy_password_overrides_pending_clear() {
+fn unchanged_echoed_proxy_password_reseals_when_route_identity_changes() {
+    let saved = Zeroizing::new("proxy-secret".to_owned());
     let mut changes = Vec::new();
-    append_proxy_credential_change(&mut changes, true, "replacement proxy password".to_owned());
+    append_secret_credential_change(
+        &mut changes,
+        HostCredentialSlot::ProxyPassword,
+        Some(&saved),
+        "proxy-secret".to_owned(),
+        false,
+    );
 
     assert!(matches!(
         changes.as_slice(),

@@ -320,31 +320,67 @@ fn empty_file_source_blocks_probe_and_save_without_clearing_saved_key(app: &mut 
     }
 }
 
-/// 以可访问按钮名称驱动清除/撤销，避免测试直接置位而遗漏实际回调的凭据与探测清理。
+/// 内存凭据解析器：供 UI 回显回归测试返回受控明文，不触碰真实 Vault 文件。
 /// @author kongweiguang
-fn click_saved_private_key_action(visual: &mut VisualTestContext, clearing: bool) {
-    let label = if clearing {
-        crate::locale::text("保留原私钥", "Keep existing Private key")
-    } else {
-        crate::locale::text("清除已保存私钥", "Clear saved Private key")
-    };
-    let bounds = visual.update(|window, _| {
-        gpui_kit::base::test_support::snapshots(window)
-            .into_iter()
-            .find(|item| item.label() == Some(label.as_ref()))
-            .expect("私钥应提供清除及撤销按钮")
-            .bounds()
-    });
-    visual.simulate_click(bounds.center(), Default::default());
-    draw(visual);
+struct StaticCredentialResolver {
+    entries:
+        std::collections::HashMap<String, kerminal_application::connections::ResolvedCredential>,
 }
 
-/// 历史双来源在清除或复制移除 Vault 后必须由用户补正文或改选文件，隐藏路径不能绕过当前来源。
+impl kerminal_application::connections::CredentialResolver for StaticCredentialResolver {
+    fn resolve<'a, 'b, 'c, 'f>(
+        &'a self,
+        reference: &'b kerminal_domain::connections::CredentialRef,
+        cancel: &'c CancellationToken,
+    ) -> Pin<
+        Box<
+            dyn Future<Output = AppResult<kerminal_application::connections::ResolvedCredential>>
+                + Send
+                + 'f,
+        >,
+    >
+    where
+        'a: 'f,
+        'b: 'f,
+        'c: 'f,
+        Self: 'f,
+    {
+        Box::pin(async move {
+            if cancel.is_cancelled() {
+                return Err(AppError::cancelled("测试凭据解析已取消"));
+            }
+            match self.entries.get(reference.as_str()) {
+                Some(kerminal_application::connections::ResolvedCredential::Password(value)) => Ok(
+                    kerminal_application::connections::ResolvedCredential::Password(value.clone()),
+                ),
+                Some(kerminal_application::connections::ResolvedCredential::KeyPassphrase(
+                    value,
+                )) => Ok(
+                    kerminal_application::connections::ResolvedCredential::KeyPassphrase(
+                        value.clone(),
+                    ),
+                ),
+                Some(kerminal_application::connections::ResolvedCredential::PrivateKey(value)) => {
+                    Ok(
+                        kerminal_application::connections::ResolvedCredential::PrivateKey(
+                            value.clone(),
+                        ),
+                    )
+                }
+                None => Err(AppError::not_found("测试凭据缺失")),
+            }
+        })
+    }
+}
+
+/// 历史双来源在清空已回显私钥正文或复制移除 Vault 后必须由用户补正文或改选文件，隐藏路径不能绕过当前来源。
 /// @author kongweiguang
 #[gpui_kit::test]
 fn pasted_key_does_not_fall_back_to_hidden_file_after_clear_or_duplicate(app: &mut TestAppContext) {
     use super::super::super::form::{HostEditorField, PrivateKeyInputMode};
+    use kerminal_application::connections::ResolvedCredential;
     use kerminal_domain::connections::CredentialRef;
+    use zeroize::Zeroizing;
 
     for (protocol, duplicate) in [
         (RemoteProtocol::Ssh, false),
@@ -355,14 +391,24 @@ fn pasted_key_does_not_fall_back_to_hidden_file_after_clear_or_duplicate(app: &m
         let mut host = existing_host();
         host.protocol = protocol;
         host.authentication_mode = HostAuthenticationMode::PrivateKey;
+        let saved_ref = CredentialRef::new("fixture-saved-private-key").unwrap();
         let saved = SshAuthentication::PrivateKey {
             path: Some("historical-private-key".into()),
-            secret: Some(CredentialRef::new("fixture-saved-private-key").unwrap()),
+            secret: Some(saved_ref.clone()),
             passphrase: None,
         };
         host.authentication = Some(saved.clone());
         let id = host.id.clone();
-        let (runtime, panel, visual) = fixture(app, vec![host], Vec::new());
+        let resolver = Arc::new(StaticCredentialResolver {
+            entries: std::collections::HashMap::from([(
+                saved_ref.as_str().to_owned(),
+                ResolvedCredential::PrivateKey(Zeroizing::new(
+                    PASTED_PRIVATE_KEY.as_bytes().to_vec(),
+                )),
+            )]),
+        });
+        let (runtime, panel, visual) =
+            fixture_with_credential_resolver(app, vec![host], Vec::new(), resolver);
         visual.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(1200.)));
         let (service, mut started, mut finished, release) = gated_probe_service();
         install_probe_service(&panel, visual, service);
@@ -377,8 +423,22 @@ fn pasted_key_does_not_fall_back_to_hidden_file_after_clear_or_duplicate(app: &m
                 PrivateKeyInputMode::Paste
             );
         });
+        pump_runtime(&runtime, visual);
+        draw(visual);
         if !duplicate {
-            click_saved_private_key_action(visual, false);
+            update_panel(&panel, visual, |panel, window, cx| {
+                let editor = panel.editor.as_ref().unwrap();
+                assert_eq!(
+                    editor.inputs.private_key.read(cx).value().as_ref(),
+                    PASTED_PRIVATE_KEY
+                );
+                assert!(!editor.is_dirty(cx));
+                editor
+                    .inputs
+                    .private_key
+                    .update(cx, |state, cx| state.set_value("", window, cx));
+            });
+            draw(visual);
         }
         click_probe_action(visual);
         let save = visual.debug_bounds("connections-editor-save").unwrap();
@@ -393,7 +453,6 @@ fn pasted_key_does_not_fall_back_to_hidden_file_after_clear_or_duplicate(app: &m
         update_panel(&panel, visual, |panel, window, cx| {
             assert!(!panel.saving && !panel.probe_running);
             let editor = panel.editor.as_ref().unwrap();
-            assert_eq!(editor.clear_private_key, !duplicate);
             assert_eq!(
                 editor.validation_issue.as_ref().unwrap().field,
                 HostEditorField::PrivateKey
@@ -413,15 +472,15 @@ fn pasted_key_does_not_fall_back_to_hidden_file_after_clear_or_duplicate(app: &m
                 (!duplicate).then(|| Some(saved.clone()))
             );
         });
-        if !duplicate {
-            click_saved_private_key_action(visual, true);
-        }
         update_panel(&panel, visual, |panel, window, cx| {
             let editor = panel.editor.as_mut().unwrap();
             if duplicate {
                 editor.select_private_key_input_mode(PrivateKeyInputMode::File, window, cx);
+            } else {
+                editor.inputs.private_key.update(cx, |state, cx| {
+                    state.set_value(PASTED_PRIVATE_KEY, window, cx)
+                });
             }
-            assert!(!editor.clear_private_key);
             assert!(editor.credential_changes(cx).is_empty());
             assert_eq!(
                 editor.to_draft(&[], cx).unwrap().authentication,
@@ -441,6 +500,231 @@ fn pasted_key_does_not_fall_back_to_hidden_file_after_clear_or_duplicate(app: &m
         assert!(!probe.private_key_reference_is_ephemeral);
         release_probe(&runtime, visual, &release, &mut finished, probe.id);
     }
+}
+
+/// 编辑 RDP、SSH 密码、私钥口令、代理密码与跳板密码时全部回显到掩码框，不显示清除按钮，
+/// 且未改动保持干净/零变更，清空和改写分别产生 Clear/Replace。
+/// @author kongweiguang
+#[gpui_kit::test]
+fn host_editor_echoes_all_saved_passwords_without_clear_buttons(app: &mut TestAppContext) {
+    use kerminal_application::connections::{
+        ResolvedCredential,
+        management::{HostCredentialChange, HostCredentialSlot, ManagedJumpHost},
+    };
+    use kerminal_domain::connections::{CredentialRef, HostEndpoint, ProxyProfile, ProxyProtocol};
+    use zeroize::Zeroizing;
+
+    let rdp_ref = CredentialRef::new("fixture-rdp-pass").unwrap();
+    let ssh_ref = CredentialRef::new("fixture-ssh-pass").unwrap();
+    let proxy_ref = CredentialRef::new("fixture-proxy-pass").unwrap();
+    let jump_pass_ref = CredentialRef::new("fixture-jump-pass").unwrap();
+    let jump_phrase_ref = CredentialRef::new("fixture-jump-phrase").unwrap();
+
+    let mut rdp_host = existing_host();
+    rdp_host.id = HostId::parse("host-rdp-echo").unwrap();
+    rdp_host.protocol = RemoteProtocol::Rdp;
+    rdp_host.authentication = None;
+    rdp_host.authentication_mode = HostAuthenticationMode::Password;
+    rdp_host.rdp_password = Some(rdp_ref.clone());
+
+    let mut ssh_host = existing_host();
+    ssh_host.id = HostId::parse("host-ssh-echo").unwrap();
+    ssh_host.protocol = RemoteProtocol::Ssh;
+    ssh_host.authentication_mode = HostAuthenticationMode::Password;
+    ssh_host.authentication = Some(SshAuthentication::Password {
+        secret: ssh_ref.clone(),
+    });
+    ssh_host.route.proxy = Some(ProxyProfile {
+        protocol: ProxyProtocol::Socks5,
+        endpoint: HostEndpoint {
+            host: "proxy.example".to_owned(),
+            port: 1080,
+            username: "proxy-user".to_owned(),
+        },
+        password: Some(proxy_ref.clone()),
+    });
+    ssh_host.route.jump_hosts = vec![
+        ManagedJumpHost {
+            name: "Jump 1".to_owned(),
+            endpoint: HostEndpoint {
+                host: "jump1.example".to_owned(),
+                port: 22,
+                username: "jump-user".to_owned(),
+            },
+            authentication_mode: HostAuthenticationMode::Password,
+            authentication: Some(SshAuthentication::Password {
+                secret: jump_pass_ref.clone(),
+            }),
+        },
+        ManagedJumpHost {
+            name: "Jump 2".to_owned(),
+            endpoint: HostEndpoint {
+                host: "jump2.example".to_owned(),
+                port: 22,
+                username: "jump-key".to_owned(),
+            },
+            authentication_mode: HostAuthenticationMode::PrivateKey,
+            authentication: Some(SshAuthentication::PrivateKey {
+                path: Some("~/.ssh/id_ed25519".into()),
+                secret: None,
+                passphrase: Some(jump_phrase_ref.clone()),
+            }),
+        },
+    ];
+
+    let resolver = Arc::new(StaticCredentialResolver {
+        entries: std::collections::HashMap::from([
+            (
+                rdp_ref.as_str().to_owned(),
+                ResolvedCredential::Password(Zeroizing::new("rdp-secret-123".to_owned())),
+            ),
+            (
+                ssh_ref.as_str().to_owned(),
+                ResolvedCredential::Password(Zeroizing::new("ssh-secret-456".to_owned())),
+            ),
+            (
+                proxy_ref.as_str().to_owned(),
+                ResolvedCredential::Password(Zeroizing::new("proxy-secret-789".to_owned())),
+            ),
+            (
+                jump_pass_ref.as_str().to_owned(),
+                ResolvedCredential::Password(Zeroizing::new("jump-secret-abc".to_owned())),
+            ),
+            (
+                jump_phrase_ref.as_str().to_owned(),
+                ResolvedCredential::KeyPassphrase(Zeroizing::new("jump-phrase-def".to_owned())),
+            ),
+        ]),
+    });
+
+    let rdp_id = rdp_host.id.clone();
+    let ssh_id = ssh_host.id.clone();
+    let (runtime, panel, visual) =
+        fixture_with_credential_resolver(app, vec![rdp_host, ssh_host], Vec::new(), resolver);
+    visual.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(900.)));
+
+    // 1. 验证 RDP 密码回显、无清除按钮，清空直接提交 Clear。
+    update_panel(&panel, visual, |panel, window, cx| {
+        panel.edit_host(&rdp_id, window, cx);
+    });
+    pump_runtime(&runtime, visual);
+    draw(visual);
+    let rdp_labels: Vec<String> = visual.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .filter_map(|item| item.label().map(str::to_owned))
+            .collect()
+    });
+    assert!(
+        !rdp_labels
+            .iter()
+            .any(|label| label.contains("清除已保存") || label.contains("Clear saved")),
+        "RDP 编辑表单不应出现清除已保存密码按钮：{rdp_labels:?}"
+    );
+    update_panel(&panel, visual, |panel, window, cx| {
+        let editor = panel.editor.as_mut().unwrap();
+        assert_eq!(
+            editor.inputs.secret.read(cx).value().as_ref(),
+            "rdp-secret-123"
+        );
+        assert!(!editor.is_dirty(cx));
+        assert!(editor.credential_changes(cx).is_empty());
+
+        editor
+            .inputs
+            .secret
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        assert!(editor.is_dirty(cx));
+        assert!(matches!(
+            editor.credential_changes(cx).as_slice(),
+            [HostCredentialChange::Clear {
+                slot: HostCredentialSlot::RdpPassword
+            }]
+        ));
+    });
+
+    // 2. 验证 SSH 目标密码、代理密码和跳板密码/口令全部回显、无清除按钮。
+    update_panel(&panel, visual, |panel, window, cx| {
+        panel.close_unified_editor(window, cx);
+        panel.edit_host(&ssh_id, window, cx);
+    });
+    pump_runtime(&runtime, visual);
+    draw(visual);
+    let ssh_labels: Vec<String> = visual.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .filter_map(|item| item.label().map(str::to_owned))
+            .collect()
+    });
+    assert!(
+        !ssh_labels
+            .iter()
+            .any(|label| label.contains("清除已保存") || label.contains("Clear saved")),
+        "SSH 编辑表单不应出现清除已保存密码按钮：{ssh_labels:?}"
+    );
+    update_panel(&panel, visual, |panel, window, cx| {
+        let editor = panel.editor.as_mut().unwrap();
+        assert_eq!(
+            editor.inputs.secret.read(cx).value().as_ref(),
+            "ssh-secret-456"
+        );
+        assert_eq!(
+            editor.inputs.proxy_password.read(cx).value().as_ref(),
+            "proxy-secret-789"
+        );
+        assert_eq!(
+            editor.jumps[0].secret.read(cx).value().as_ref(),
+            "jump-secret-abc"
+        );
+        assert_eq!(
+            editor.jumps[1].passphrase.read(cx).value().as_ref(),
+            "jump-phrase-def"
+        );
+        assert!(!editor.is_dirty(cx));
+        assert!(editor.credential_changes(cx).is_empty());
+
+        editor.inputs.secret.update(cx, |state, cx| {
+            state.set_value("ssh-secret-new", window, cx)
+        });
+        editor
+            .inputs
+            .proxy_password
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        editor.jumps[0].secret.update(cx, |state, cx| {
+            state.set_value("jump-secret-new", window, cx)
+        });
+        editor.jumps[1]
+            .passphrase
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        assert!(editor.is_dirty(cx));
+        let changes = editor.credential_changes(cx);
+        assert!(changes.iter().any(|change| matches!(
+            change,
+            HostCredentialChange::Replace {
+                slot: HostCredentialSlot::TargetPassword,
+                ..
+            }
+        )));
+        assert!(changes.iter().any(|change| matches!(
+            change,
+            HostCredentialChange::Clear {
+                slot: HostCredentialSlot::ProxyPassword
+            }
+        )));
+        assert!(changes.iter().any(|change| matches!(
+            change,
+            HostCredentialChange::Replace {
+                slot: HostCredentialSlot::JumpPassword(0),
+                ..
+            }
+        )));
+        assert!(changes.iter().any(|change| matches!(
+            change,
+            HostCredentialChange::Clear {
+                slot: HostCredentialSlot::JumpKeyPassphrase(1)
+            }
+        )));
+    });
 }
 
 /// 底栏三个动作共享尺寸，探测期间仅替换局部状态；编辑会取消旧请求且迟到成功不能复活。

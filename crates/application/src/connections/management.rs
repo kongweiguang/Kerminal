@@ -20,11 +20,12 @@ use kerminal_domain::{
 };
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
     AppError, AppResult,
     connections::{
-        CredentialResolver,
+        CredentialResolver, ResolvedCredential,
         credentials::{CredentialService, SaveCredentialRequest, SecretValue},
         host_types::{PluginHost, PluginHostDraft, valid_host_type_id},
     },
@@ -463,6 +464,41 @@ pub enum HostCredentialChange {
     Clear {
         slot: HostCredentialSlot,
     },
+}
+
+/// 编辑已有主机时从 Vault 解密出的已保存凭据快照；Debug 脱敏，释放时自动清零。
+///
+/// 仅用于编辑表单回显密码与私钥正文，避免表单保存空值或依赖额外的清除按钮；
+/// 目录列表、广播与日志仍只持有 opaque 引用。
+///
+/// @author kongweiguang
+#[derive(Default, Eq, PartialEq)]
+pub struct EditableHostCredentials {
+    pub target_password: Option<Zeroizing<String>>,
+    pub target_private_key: Option<Zeroizing<String>>,
+    pub target_passphrase: Option<Zeroizing<String>>,
+    pub rdp_password: Option<Zeroizing<String>>,
+    pub proxy_password: Option<Zeroizing<String>>,
+    pub jump_passwords: BTreeMap<usize, Zeroizing<String>>,
+    pub jump_passphrases: BTreeMap<usize, Zeroizing<String>>,
+}
+
+impl std::fmt::Debug for EditableHostCredentials {
+    /// 只报告各槽位是否存在，防止编辑凭据明文意外进入调试输出或日志。
+    ///
+    /// @author kongweiguang
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("EditableHostCredentials")
+            .field("target_password", &self.target_password.is_some())
+            .field("target_private_key", &self.target_private_key.is_some())
+            .field("target_passphrase", &self.target_passphrase.is_some())
+            .field("rdp_password", &self.rdp_password.is_some())
+            .field("proxy_password", &self.proxy_password.is_some())
+            .field("jump_password_count", &self.jump_passwords.len())
+            .field("jump_passphrase_count", &self.jump_passphrases.len())
+            .finish()
+    }
 }
 
 /// 组合保存回执：新 refs 与 host 快照来自同一已确认提交，清理失败会显式保留状态。
@@ -1002,7 +1038,7 @@ impl HostManagementService {
         self
     }
 
-    /// 本地环境仅在编辑或启动时解密，目录与普通远程连接仍无需读取秘密。
+    /// 本地环境与主机编辑凭据共享同一个 Vault 解析器，目录读取仍无需接触秘密。
     ///
     /// @author kongweiguang
     pub fn with_local_environment_resolver(
@@ -1011,6 +1047,120 @@ impl HostManagementService {
     ) -> Self {
         self.local_environment_resolver = Some(resolver);
         self
+    }
+
+    /// 判断当前服务是否已装配 Vault 解析器，供 UI 区分生产解密与无 Vault 测试夹具。
+    ///
+    /// @author kongweiguang
+    pub fn can_resolve_credentials(&self) -> bool {
+        self.local_environment_resolver.is_some()
+    }
+
+    /// 编辑已有主机时按主机当前快照解密已保存的密码、私钥正文与口令供表单回显。
+    ///
+    /// 没有任何凭据引用的主机直接返回空快照，不触碰 Vault；所有明文均包装在
+    /// `Zeroizing` 中，由调用方在表单关闭或替换时立即清除。
+    ///
+    /// @author kongweiguang
+    pub async fn load_editable_credentials(
+        &self,
+        host: &ManagedHost,
+        cancel: &CancellationToken,
+    ) -> AppResult<EditableHostCredentials> {
+        if cancel.is_cancelled() {
+            return Err(AppError::cancelled("凭据读取已取消"));
+        }
+        let target_password_ref = match host.authentication.as_ref() {
+            Some(SshAuthentication::Password { secret }) => Some(secret),
+            _ => None,
+        };
+        let (target_private_key_ref, target_passphrase_ref) = match host.authentication.as_ref() {
+            Some(SshAuthentication::PrivateKey {
+                secret, passphrase, ..
+            }) => (secret.as_ref(), passphrase.as_ref()),
+            _ => (None, None),
+        };
+        let rdp_password_ref = host.rdp_password.as_ref();
+        let proxy_password_ref = host
+            .route
+            .proxy
+            .as_ref()
+            .and_then(|proxy| proxy.password.as_ref());
+        let jump_password_refs = host
+            .route
+            .jump_hosts
+            .iter()
+            .enumerate()
+            .filter_map(|(index, jump)| match jump.authentication.as_ref() {
+                Some(SshAuthentication::Password { secret }) => Some((index, secret)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let jump_passphrase_refs = host
+            .route
+            .jump_hosts
+            .iter()
+            .enumerate()
+            .filter_map(|(index, jump)| match jump.authentication.as_ref() {
+                Some(SshAuthentication::PrivateKey {
+                    passphrase: Some(passphrase),
+                    ..
+                }) => Some((index, passphrase)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+
+        if target_password_ref.is_none()
+            && target_private_key_ref.is_none()
+            && target_passphrase_ref.is_none()
+            && rdp_password_ref.is_none()
+            && proxy_password_ref.is_none()
+            && jump_password_refs.is_empty()
+            && jump_passphrase_refs.is_empty()
+        {
+            return Ok(EditableHostCredentials::default());
+        }
+
+        let resolver = self
+            .local_environment_resolver
+            .as_ref()
+            .ok_or_else(|| AppError::unsupported("凭据解密不可用"))?;
+        let mut credentials = EditableHostCredentials::default();
+
+        if let Some(reference) = target_password_ref {
+            credentials.target_password =
+                Some(resolve_password_secret(resolver.as_ref(), reference, cancel).await?);
+        }
+        if let Some(reference) = target_private_key_ref {
+            credentials.target_private_key =
+                Some(resolve_private_key_secret(resolver.as_ref(), reference, cancel).await?);
+        }
+        if let Some(reference) = target_passphrase_ref {
+            credentials.target_passphrase =
+                Some(resolve_passphrase_secret(resolver.as_ref(), reference, cancel).await?);
+        }
+        if let Some(reference) = rdp_password_ref {
+            credentials.rdp_password =
+                Some(resolve_password_secret(resolver.as_ref(), reference, cancel).await?);
+        }
+        if let Some(reference) = proxy_password_ref {
+            credentials.proxy_password =
+                Some(resolve_password_secret(resolver.as_ref(), reference, cancel).await?);
+        }
+        for (index, reference) in jump_password_refs {
+            credentials.jump_passwords.insert(
+                index,
+                resolve_password_secret(resolver.as_ref(), reference, cancel).await?,
+            );
+        }
+        for (index, reference) in jump_passphrase_refs {
+            credentials.jump_passphrases.insert(
+                index,
+                resolve_passphrase_secret(resolver.as_ref(), reference, cancel).await?,
+            );
+        }
+
+        Ok(credentials)
     }
 
     /// 返回主机目录的稳定排序视图；目录损坏会回到调用方显示错误，而非部分成功。
@@ -1681,6 +1831,55 @@ impl HostManagementService {
                 expected_hosts,
             )
             .await
+    }
+}
+
+/// 从 Vault 解析密码类凭据并核对材料类型，避免把私钥字节当作密码回显。
+///
+/// @author kongweiguang
+async fn resolve_password_secret(
+    resolver: &dyn CredentialResolver,
+    reference: &CredentialRef,
+    cancel: &CancellationToken,
+) -> AppResult<Zeroizing<String>> {
+    match resolver.resolve(reference, cancel).await? {
+        ResolvedCredential::Password(secret) => Ok(secret),
+        _ => Err(AppError::configuration_corrupt("密码凭据材料类型无效")),
+    }
+}
+
+/// 从 Vault 解析私钥口令并核对材料类型，确保口令槽位与 Vault 条目一致。
+///
+/// @author kongweiguang
+async fn resolve_passphrase_secret(
+    resolver: &dyn CredentialResolver,
+    reference: &CredentialRef,
+    cancel: &CancellationToken,
+) -> AppResult<Zeroizing<String>> {
+    match resolver.resolve(reference, cancel).await? {
+        ResolvedCredential::KeyPassphrase(secret) => Ok(secret),
+        _ => Err(AppError::configuration_corrupt("私钥口令材料类型无效")),
+    }
+}
+
+/// 将 Vault 中的私钥字节按 UTF-8 转为零化文本供多行输入框回显，编码失败时立即清零原始字节。
+///
+/// @author kongweiguang
+async fn resolve_private_key_secret(
+    resolver: &dyn CredentialResolver,
+    reference: &CredentialRef,
+    cancel: &CancellationToken,
+) -> AppResult<Zeroizing<String>> {
+    match resolver.resolve(reference, cancel).await? {
+        ResolvedCredential::PrivateKey(bytes) => {
+            let text = std::str::from_utf8(bytes.as_slice())
+                .map(str::to_owned)
+                .map_err(|_| AppError::configuration_corrupt("私钥凭据不是有效文本"));
+            let mut raw = bytes;
+            raw.zeroize();
+            text.map(Zeroizing::new)
+        }
+        _ => Err(AppError::configuration_corrupt("私钥凭据材料类型无效")),
     }
 }
 
