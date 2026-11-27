@@ -210,6 +210,7 @@ impl RootView {
                 return;
             }
         };
+        self.rdp_detached.remove(&tab_id);
         let executor = self.services.executor.clone();
         cx.spawn(async move |this, cx| {
             let result = executor.run(move |_| async move {

@@ -135,7 +135,7 @@ fn release_mouse(
     }
 }
 
-/// 画布先在 prepaint 阶段测量，实际纹理上传与绘制只发生在窗口 paint 阶段。
+/// 画布在 prepaint 测量并在 paint 上传纹理；本地全屏组合键先于远端输入处理。
 pub(super) fn render(view: &mut RdpSessionView, cx: &mut Context<RdpSessionView>) -> AnyElement {
     let images = view
         .tiles
@@ -209,18 +209,26 @@ pub(super) fn render(view: &mut RdpSessionView, cx: &mut Context<RdpSessionView>
     let accent = cx.theme().ring;
     let mut area = div()
         .id("rdp-canvas")
+        .debug_selector(|| "rdp-canvas".into())
         .relative()
         .flex_1()
         .min_h_0()
         .bg(cx.theme().muted)
         .overflow_hidden()
         .track_focus(&view.focus)
-        .when(connected, |area| {
-            area.border_2()
-                .border_color(cx.theme().muted)
-                .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(accent))
-                .on_drop::<ExternalPaths>(cx.listener(drag::drop_files))
-        })
+        .when(
+            connected && !view.fullscreen.active && !view.saved.toolbar_hidden,
+            |area| {
+                area.border_2()
+                    .border_color(cx.theme().muted)
+                    .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(accent))
+                    .on_drop::<ExternalPaths>(cx.listener(drag::drop_files))
+            },
+        )
+        .when(
+            connected && (view.fullscreen.active || view.saved.toolbar_hidden),
+            |area| area.on_drop::<ExternalPaths>(cx.listener(drag::drop_files)),
+        )
         .when(view.capturing, |area| {
             area.key_context("KerminalRdpCaptured")
         })
@@ -294,7 +302,24 @@ pub(super) fn render(view: &mut RdpSessionView, cx: &mut Context<RdpSessionView>
             }
         }))
         .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
-            if !view.is_connected() || !view.focus.is_focused(window) {
+            if !view.focus.is_focused(window) {
+                return;
+            }
+            if super::fullscreen::is_fullscreen_shortcut(&event.keystroke)
+                && (view.is_connected() || (view.fullscreen.active && view.fullscreen_available()))
+            {
+                // Ctrl/Alt 可能先于 Enter 已送出，先按原编码器释放，避免远端卡住修饰键。
+                if !event.is_held {
+                    for encoded in view.keyboard.release_all_modifiers() {
+                        view.send_input(command(encoded), cx);
+                    }
+                    view.request_fullscreen(window, cx);
+                }
+                cx.stop_propagation();
+                window.prevent_default();
+                return;
+            }
+            if !view.is_connected() {
                 return;
             }
             if view.capturing && RdpKeyboardEncoder::is_release_capture_shortcut(&event.keystroke) {

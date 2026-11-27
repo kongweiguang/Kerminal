@@ -15,10 +15,12 @@ fn rdp_saved_state_never_serializes_auto_connect_or_unknown_secrets() {
     assert!(state.auto_connect);
     assert_eq!(state.scale_mode, RdpScaleMode::Fit);
     assert!(!state.capture_keyboard);
+    assert!(!state.toolbar_hidden);
     assert_eq!(
         serde_json::to_value(state).expect("snapshot"),
         serde_json::json!({
-            "host_id": "test-host", "scale_mode": "fit", "capture_keyboard": false
+            "host_id": "test-host", "scale_mode": "fit", "capture_keyboard": false,
+            "toolbar_hidden": false
         })
     );
 }

@@ -4,7 +4,7 @@
 
 use gpui_kit::{
     AnyElement, Context, IntoElement, SharedString, Window,
-    base::StyledExt as _,
+    base::{StyledExt as _, TestSupportExt as _},
     component::{
         ActiveTheme as _, Disableable as _, Sizable as _,
         button::{Button, ButtonVariants as _},
@@ -18,7 +18,10 @@ use gpui_kit::{
 use kerminal_application::connections::rdp_session::RdpSessionPhase;
 
 use super::{
-    toolbar_controls::{display_button, shortcuts_button},
+    toolbar_controls::{
+        capture_button, detach_button, display_button, fullscreen_button, shortcuts_button,
+        toolbar_visibility_button,
+    },
     view::{RdpSessionView, RdpViewPhase},
 };
 
@@ -70,7 +73,7 @@ pub(super) fn status_summary(view: &RdpSessionView) -> SharedString {
     summary.into()
 }
 
-/// 工具栏只在活动会话提供三个操作；其他阶段的连接入口归属于状态卡。
+/// 工具栏仅在活动会话提供连接操作；全屏入口与其它控件共享窄窗布局。
 pub(super) fn render(
     view: &mut RdpSessionView,
     window: &mut Window,
@@ -157,32 +160,10 @@ pub(super) fn render(
         bar = bar
             .child(display_button(view, cx))
             .child(shortcuts_button(view, compact, cx))
-            .child(
-                Button::new("rdp-capture")
-                    .small()
-                    .when(view.capturing, |button| button.primary())
-                    .when(!view.capturing, |button| button.ghost())
-                    .accessibility_label(crate::locale::text("锁定快捷键", "Lock shortcuts"))
-                    .when(compact, |button| button.icon(gpui_kit::assets::IconName::Keyboard))
-                    .when(!compact, |button| button.label(crate::locale::text("锁定快捷键", "Lock shortcuts")))
-                    .tooltip(crate::locale::text(
-                        "开启后将 Ctrl+W / Ctrl+Tab 等快捷键发给远端桌面；按 Ctrl+Alt+Shift 退出",
-                        "Send host shortcuts (Ctrl+W, Ctrl+Tab, etc.) to remote desktop; press Ctrl+Alt+Shift to release",
-                    ))
-                    .disabled(!view.is_connected())
-                    .on_click(cx.listener(|view, _, window: &mut Window, cx| {
-                        if view.capturing {
-                            if let Err(error) = view.release_capture() {
-                                view.detail = Some(error.public_message().to_owned());
-                            }
-                        } else {
-                            view.capturing = true;
-                            window.focus(&view.focus, cx);
-                        }
-                        view.state_changed(window, cx);
-                        cx.notify();
-                    })),
-            );
+            .child(capture_button(view, compact, cx))
+            .child(fullscreen_button(view, compact, cx))
+            .child(detach_button(view, cx))
+            .child(toolbar_visibility_button(false, cx));
     } else if connecting {
         let label = crate::locale::text("取消", "Cancel");
         bar = bar.child(
@@ -197,7 +178,55 @@ pub(super) fn render(
                 .on_click(cx.listener(|view, _, _, cx| view.disconnect(false, cx))),
         );
     }
+    if view.detached && !connected && !reconnecting {
+        // 断线与认证状态仍须允许返回原标签，不以连接状态阻断窗口所有权恢复。
+        bar = bar.child(detach_button(view, cx));
+    }
     bar.into_any_element()
+}
+
+/// 隐藏时入口绝对定位在画布上方，悬停展开快捷操作且不改变画布尺寸。
+pub(super) fn render_hidden(view: &RdpSessionView, cx: &mut Context<RdpSessionView>) -> AnyElement {
+    let mut handle = div()
+        .id("rdp-hidden-toolbar-handle")
+        .test_support()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_b_md()
+        .border_1()
+        .border_t_0()
+        .border_color(cx.theme().border)
+        .bg(cx.theme().popover)
+        .on_hover(cx.listener(|view, hovered: &bool, _, cx| {
+            if view.hidden_toolbar_hovered != *hovered {
+                view.hidden_toolbar_hovered = *hovered;
+                cx.notify();
+            }
+        }));
+    if view.hidden_toolbar_hovered {
+        // 展开按钮始终保持居中，悬停后用户原本的点击不会落到别的操作上。
+        handle = handle
+            .child(fullscreen_button(view, true, cx))
+            .child(toolbar_visibility_button(true, cx))
+            .child(detach_button(view, cx));
+    } else {
+        handle = handle.child(
+            toolbar_visibility_button(true, cx)
+                .xsmall()
+                .w(rems(2.25))
+                .h(rems(0.875)),
+        );
+    }
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .w_full()
+        .flex()
+        .justify_center()
+        .child(handle)
+        .into_any_element()
 }
 
 /// 空闲和终态提供唯一连接入口；连接中保留进度，重连时保留最后一帧。

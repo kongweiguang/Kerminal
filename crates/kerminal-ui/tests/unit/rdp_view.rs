@@ -159,6 +159,7 @@ fn mount(
         host_id: HostId::parse("test-rdp").expect("id"),
         scale_mode: RdpScaleMode::Fit,
         capture_keyboard: false,
+        toolbar_hidden: false,
         auto_connect,
     };
     let mounted = Rc::new(RefCell::new(None));
@@ -175,6 +176,8 @@ fn mount(
 
 #[path = "rdp_clipboard.rs"]
 mod clipboard;
+#[path = "rdp_detach_tiles.rs"]
+mod detach_tiles;
 #[path = "rdp_display_polish.rs"]
 mod display_polish;
 #[path = "rdp_pointer_polish.rs"]

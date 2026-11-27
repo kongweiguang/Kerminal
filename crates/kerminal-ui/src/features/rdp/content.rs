@@ -46,6 +46,8 @@ pub struct RdpSavedState {
     pub scale_mode: RdpScaleMode,
     #[serde(default)]
     pub capture_keyboard: bool,
+    #[serde(default)]
+    pub toolbar_hidden: bool,
     #[serde(default, skip_serializing)]
     pub auto_connect: bool,
 }
@@ -175,22 +177,31 @@ impl ContentInstance for RdpContentInstance {
         Ok(())
     }
 
-    /// 隐藏或窗口失活必须先释放远端修饰键；恢复显示后再上传最新瓦片。
+    /// 独立窗口自行报告活动状态，主窗口切换标签不能暂停仍可见的桌面。
     fn visibility_changed(&mut self, visible: bool, active: bool, cx: &mut App) -> AppResult<()> {
-        self.view
-            .update(cx, |view, cx| view.visibility_changed(visible, active, cx))
+        self.view.update(cx, |view, cx| {
+            if view.is_detached() {
+                Ok(())
+            } else {
+                view.visibility_changed(visible, active, cx)
+            }
+        })
     }
 
-    /// 仅显式导航才把焦点交给该会话画布。
+    /// 独立窗口拥有焦点时，主标签导航不能把焦点错误绑定到另一个窗口。
     fn focus(&mut self, window: &mut Window, cx: &mut App) -> AppResult<()> {
-        let focus = self.view.read(cx).focus_handle().clone();
-        window.focus(&focus, cx);
+        if !self.view.read(cx).is_detached() {
+            let focus = self.view.read(cx).focus_handle().clone();
+            window.focus(&focus, cx);
+        }
         Ok(())
     }
 
-    /// 所有关闭步骤共享同一截止时间；图像先安排在原窗口回收。
+    /// 宿主关闭先回收独立窗口及其纹理，所有会话关闭仍共享原截止时间。
     fn begin_close(&mut self, deadline: Instant, cx: &mut App) -> AppResult<ContentCloseFuture> {
-        self.view
-            .update(cx, |view, cx| view.begin_close(deadline, cx))
+        self.view.update(cx, |view, cx| {
+            view.close_detached_window(cx)?;
+            view.begin_close(deadline, cx)
+        })
     }
 }

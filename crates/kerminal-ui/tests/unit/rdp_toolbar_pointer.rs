@@ -31,12 +31,22 @@ fn rdp_toolbar_phases_and_certificate_summary(app: &mut TestAppContext) {
         ),
         (
             RdpViewPhase::Session(RdpSessionPhase::Connected),
-            vec!["rdp-scale", "rdp-special-keys", "rdp-capture"],
+            vec![
+                "rdp-scale",
+                "rdp-special-keys",
+                "rdp-capture",
+                "rdp-fullscreen",
+            ],
             false,
         ),
         (
             RdpViewPhase::Session(RdpSessionPhase::Reconnecting),
-            vec!["rdp-scale", "rdp-special-keys", "rdp-capture"],
+            vec![
+                "rdp-scale",
+                "rdp-special-keys",
+                "rdp-capture",
+                "rdp-fullscreen",
+            ],
             false,
         ),
         (
@@ -64,6 +74,7 @@ fn rdp_toolbar_phases_and_certificate_summary(app: &mut TestAppContext) {
                     "rdp-scale",
                     "rdp-special-keys",
                     "rdp-capture",
+                    "rdp-fullscreen",
                     "rdp-overlay-connect",
                 ] {
                     let id: ElementId = name.into();

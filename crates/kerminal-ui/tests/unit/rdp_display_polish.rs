@@ -199,6 +199,7 @@ fn mount_with_gated_display(app: &mut TestAppContext) -> GatedDisplayFixture<'_>
         host_id,
         scale_mode: RdpScaleMode::Fit,
         capture_keyboard: false,
+        toolbar_hidden: false,
         auto_connect: true,
     };
     let slot = Rc::new(RefCell::new(None));

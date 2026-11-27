@@ -3,7 +3,8 @@
 //! @author kongweiguang
 
 use gpui_kit::{
-    Context,
+    Context, Window,
+    assets::IconName,
     component::{
         Disableable as _, Sizable as _,
         button::{Button, ButtonVariants as _},
@@ -38,6 +39,7 @@ pub(super) fn display_button(
         crate::locale::text("自适应", "Fit")
     };
     let owner = cx.entity().clone();
+    let menu_owner = owner.clone();
     Button::new("rdp-scale")
         .small()
         .ghost()
@@ -106,6 +108,9 @@ pub(super) fn display_button(
                 ));
             }
             menu
+        })
+        .on_open_change(move |open, _, app| {
+            menu_owner.update(app, |view, cx| view.fullscreen_menu_changed(0, *open, cx));
         })
 }
 
@@ -181,6 +186,7 @@ pub(super) fn shortcuts_button(
     cx: &mut Context<RdpSessionView>,
 ) -> impl gpui_kit::IntoElement + use<> {
     let owner = cx.entity().clone();
+    let menu_owner = owner.clone();
     Button::new("rdp-special-keys")
         .small()
         .ghost()
@@ -220,4 +226,134 @@ pub(super) fn shortcuts_button(
             }
             menu
         })
+        .on_open_change(move |open, _, app| {
+            menu_owner.update(app, |view, cx| view.fullscreen_menu_changed(1, *open, cx));
+        })
+}
+
+/// 按钮共用于普通工具栏和悬浮栏，捕获状态仍由会话实体唯一持有。
+pub(super) fn capture_button(
+    view: &RdpSessionView,
+    compact: bool,
+    cx: &mut Context<RdpSessionView>,
+) -> Button {
+    Button::new("rdp-capture")
+        .small()
+        .when(view.capturing, |button| button.primary())
+        .when(!view.capturing, |button| button.ghost())
+        .accessibility_label(crate::locale::text("锁定快捷键", "Lock shortcuts"))
+        .when(compact, |button| button.icon(IconName::Keyboard))
+        .when(!compact, |button| button.label(crate::locale::text("锁定快捷键", "Lock shortcuts")))
+        .tooltip(crate::locale::text(
+            "开启后将 Ctrl+W / Ctrl+Tab 等快捷键发给远端桌面；按 Ctrl+Alt+Shift 退出",
+            "Send host shortcuts (Ctrl+W, Ctrl+Tab, etc.) to remote desktop; press Ctrl+Alt+Shift to release",
+        ))
+        .disabled(!view.is_connected())
+        .on_click(cx.listener(|view, _, window: &mut Window, cx| {
+            if view.capturing {
+                if let Err(error) = view.release_capture() {
+                    view.detail = Some(error.public_message().to_owned());
+                }
+            } else {
+                view.capturing = true;
+                window.focus(&view.focus, cx);
+            }
+            view.state_changed(window, cx);
+            cx.notify();
+        }))
+}
+
+/// 窗口操作只改变展示位置；会话及其生命周期始终由原内容宿主持有。
+pub(super) fn detach_button(view: &RdpSessionView, cx: &mut Context<RdpSessionView>) -> Button {
+    let detached = view.detached;
+    let label = if detached {
+        crate::locale::text("嵌回标签页", "Re-attach tab")
+    } else {
+        crate::locale::text("拆出窗口", "Detach window")
+    };
+    let tooltip = if detached {
+        crate::locale::text("嵌回主窗口标签页", "Re-attach to main tab")
+    } else {
+        crate::locale::text("拆出到独立窗口", "Detach to standalone window")
+    };
+    Button::new(if detached {
+        "rdp-reattach"
+    } else {
+        "rdp-detach"
+    })
+    .small()
+    .ghost()
+    .icon(IconName::ExternalLink)
+    .accessibility_label(label)
+    .tooltip(tooltip)
+    .disabled(!detached && !view.is_connected())
+    .on_click(cx.listener(|view, _, window, cx| view.request_detached(window, cx)))
+}
+
+/// 隐藏状态进入工作区快照；恢复按钮复用同一写入通知和实体。
+pub(super) fn toolbar_visibility_button(hidden: bool, cx: &mut Context<RdpSessionView>) -> Button {
+    let label = if hidden {
+        crate::locale::text("展开工具栏", "Show toolbar")
+    } else {
+        crate::locale::text("隐藏工具栏", "Hide toolbar")
+    };
+    Button::new(if hidden {
+        "rdp-show-toolbar"
+    } else {
+        "rdp-hide-toolbar"
+    })
+    .small()
+    .ghost()
+    .icon(if hidden {
+        IconName::ChevronDown
+    } else {
+        IconName::ChevronUp
+    })
+    .accessibility_label(label.clone())
+    .tooltip(label)
+    .on_click(cx.listener(move |view, _, window, cx| {
+        view.saved.toolbar_hidden = !hidden;
+        view.hidden_toolbar_hovered = false;
+        view.state_changed(window, cx);
+        cx.notify();
+    }))
+}
+
+/// 同一动作用于进入和退出；文案与提示明确其快捷键及当前方向。
+pub(super) fn fullscreen_button(
+    view: &RdpSessionView,
+    compact: bool,
+    cx: &mut Context<RdpSessionView>,
+) -> Button {
+    let exit = view.fullscreen.active;
+    let label = if exit {
+        crate::locale::text("退出全屏", "Exit fullscreen")
+    } else {
+        crate::locale::text("全屏", "Fullscreen")
+    };
+    let tooltip = if exit {
+        crate::locale::text(
+            "退出全屏 (Ctrl+Alt+Enter)",
+            "Exit fullscreen (Ctrl+Alt+Enter)",
+        )
+    } else {
+        crate::locale::text("全屏 (Ctrl+Alt+Enter)", "Fullscreen (Ctrl+Alt+Enter)")
+    };
+    Button::new(if exit {
+        "rdp-exit-fullscreen"
+    } else {
+        "rdp-fullscreen"
+    })
+    .small()
+    .ghost()
+    .icon(if exit {
+        IconName::Minimize
+    } else {
+        IconName::Maximize
+    })
+    .accessibility_label(label.clone())
+    .when(!compact, |button| button.label(label))
+    .tooltip(tooltip)
+    .disabled(!exit && !view.is_connected())
+    .on_click(cx.listener(|view, _, window, cx| view.request_fullscreen(window, cx)))
 }

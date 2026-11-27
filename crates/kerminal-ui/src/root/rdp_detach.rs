@@ -1,0 +1,502 @@
+//! 独立 RDP 窗口与原工作区标签共享同一内容实例。
+//!
+//! @author kongweiguang
+
+use std::time::{Duration, Instant};
+
+use crate::{
+    features::rdp::{
+        content::RDP_SESSION_CONTENT_ID,
+        fullscreen::ToggleRdpFullscreen,
+        view::{RdpSessionView, detached_window::ToggleRdpDetached},
+    },
+    plugins::content::{ContentInstanceIdentity, ContentScope, ContentStateChanged},
+};
+use gpui_kit::{
+    AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, IntoElement, Render,
+    Subscription, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowOptions,
+    base::{StyledExt as _, TestSupportExt as _},
+    component::{
+        ActiveTheme as _, Sizable as _,
+        button::{Button, ButtonVariants as _},
+    },
+    div,
+    prelude::*,
+    px, rems, size,
+};
+
+use super::{CenterPanel, RootView};
+
+/// 只保存当前窗口及其内容代次，实际连接仍归原 ContentHost。
+pub(super) struct DetachedRdpState {
+    pub(super) identity: ContentInstanceIdentity,
+    pub(super) view: Entity<RdpSessionView>,
+    pub(super) window: AnyWindowHandle,
+    host_name: String,
+}
+
+/// 独立窗口接管实体的绘制和窗口活动状态，宿主弱引用避免形成循环。
+struct DetachedRdpWindow {
+    view: Entity<RdpSessionView>,
+    identity: ContentInstanceIdentity,
+    root: WeakEntity<RootView>,
+    main_window: AnyWindowHandle,
+    fullscreen_started: Option<Instant>,
+    fullscreen_observed: bool,
+    fullscreen_exit_requested: bool,
+    fullscreen_toggled_os: bool,
+    _activation: Subscription,
+}
+
+impl DetachedRdpWindow {
+    /// 窗口激活变化只影响本窗口的输入和剪贴板，不依赖主窗口当前标签。
+    fn new(
+        view: Entity<RdpSessionView>,
+        identity: ContentInstanceIdentity,
+        root: WeakEntity<RootView>,
+        main_window: AnyWindowHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let activation = cx.observe_window_activation(window, |this, window, cx| {
+            this.view.update(cx, |view, cx| {
+                if let Err(error) = view.visibility_changed(true, window.is_window_active(), cx) {
+                    tracing::warn!(message = %error.public_message(), "RDP window activation failed");
+                }
+            });
+        });
+        let close_root = root.clone();
+        let close_identity = identity.clone();
+        let detached_window = window.window_handle();
+        window.on_window_should_close(cx, move |_, app| {
+            let root = close_root.clone();
+            let identity = close_identity.clone();
+            // 平台关闭回调必须先返回，再迁移和销毁窗口，避免重入原生关闭事件。
+            app.spawn(async move |app| {
+                app.background_executor()
+                    .timer(Duration::from_millis(1))
+                    .await;
+                app.update(|app| {
+                    schedule_reattach(root, main_window, detached_window, identity, app);
+                });
+            })
+            .detach();
+            false
+        });
+        Self {
+            view,
+            identity,
+            root,
+            main_window,
+            fullscreen_started: None,
+            fullscreen_observed: false,
+            fullscreen_exit_requested: false,
+            fullscreen_toggled_os: false,
+            _activation: activation,
+        }
+    }
+
+    /// 退出等待迟到的原生进入回执；已由用户全屏的窗口不由 RDP 退出。
+    fn exit_fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.view
+            .update(cx, |view, cx| view.set_fullscreen(false, cx));
+        if self.fullscreen_toggled_os && window.is_fullscreen() {
+            window.toggle_fullscreen();
+            self.fullscreen_started = None;
+        } else if self.fullscreen_toggled_os && !self.fullscreen_observed {
+            self.fullscreen_exit_requested = true;
+        } else {
+            self.fullscreen_started = None;
+        }
+    }
+
+    /// 平台全屏可能异步完成，轮询保留迟到回执并处理系统或连接状态变化。
+    fn toggle_fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.fullscreen_started.is_some() {
+            if !self.fullscreen_exit_requested {
+                self.exit_fullscreen(window, cx);
+            }
+            return;
+        }
+        if !self.view.read(cx).is_connected() {
+            return;
+        }
+        self.fullscreen_started = Some(Instant::now());
+        self.fullscreen_observed = window.is_fullscreen();
+        self.fullscreen_exit_requested = false;
+        self.fullscreen_toggled_os = !window.is_fullscreen();
+        if self.fullscreen_toggled_os {
+            window.toggle_fullscreen();
+        }
+        self.view
+            .update(cx, |view, cx| view.set_fullscreen(true, cx));
+        let handle = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
+                let keep = handle
+                    .update(cx, |_, window, app| {
+                        this.update(app, |this, cx| {
+                            let Some(started) = this.fullscreen_started else {
+                                return false;
+                            };
+                            if window.is_fullscreen() {
+                                this.fullscreen_observed = true;
+                                if this.fullscreen_exit_requested {
+                                    this.exit_fullscreen(window, cx);
+                                    return false;
+                                }
+                            } else if this.fullscreen_observed {
+                                this.fullscreen_started = None;
+                                this.view
+                                    .update(cx, |view, cx| view.set_fullscreen(false, cx));
+                                return false;
+                            }
+                            if !this.fullscreen_exit_requested
+                                && (!this.view.read(cx).fullscreen_available()
+                                    || (!this.fullscreen_observed
+                                        && started.elapsed() >= Duration::from_secs(3)))
+                            {
+                                this.exit_fullscreen(window, cx);
+                            }
+                            this.fullscreen_started.is_some()
+                        })
+                        .unwrap_or(false)
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+}
+
+impl Render for DetachedRdpWindow {
+    /// 窗口根只转发原身份的动作，画面和会话状态仍来自同一个实体。
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .on_action(cx.listener(|this, action: &ToggleRdpDetached, window, cx| {
+                if action.identity == this.identity {
+                    schedule_reattach(
+                        this.root.clone(),
+                        this.main_window,
+                        window.window_handle(),
+                        action.identity.clone(),
+                        cx,
+                    );
+                }
+            }))
+            .on_action(
+                cx.listener(|this, action: &ToggleRdpFullscreen, window, cx| {
+                    if action.identity == this.identity {
+                        this.toggle_fullscreen(window, cx);
+                    }
+                }),
+            )
+            .on_action(cx.listener(|this, action: &ContentStateChanged, _, cx| {
+                if action.identity == this.identity {
+                    let root = this.root.clone();
+                    let action = action.clone();
+                    cx.defer(move |app| {
+                        let _ = root.update(app, |root, cx| {
+                            root.plugin_content_state_changed(&action, cx)
+                        });
+                    });
+                }
+            }))
+            .child(self.view.clone())
+    }
+}
+
+/// 必须在当前独立窗口事件结束后更新主窗口，避免重入已借用的窗口和视图。
+fn schedule_reattach(
+    root: WeakEntity<RootView>,
+    main_window: AnyWindowHandle,
+    detached_window: AnyWindowHandle,
+    identity: ContentInstanceIdentity,
+    app: &mut App,
+) {
+    app.defer(move |app| {
+        let result = main_window.update(app, |_, window, app| {
+            root.update(app, |root, cx| root.reattach_rdp(&identity, window, cx))
+        });
+        if !matches!(result, Ok(Ok(()))) {
+            let _ = detached_window.update(app, |_, window, _| window.remove_window());
+        }
+    });
+}
+
+impl RootView {
+    /// 只允许当前可见、已连接且代次匹配的 RDP 标签拆出。
+    pub(super) fn toggle_rdp_detached(
+        &mut self,
+        action: &ToggleRdpDetached,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ContentScope::Tab(tab_id) = action.identity.scope() else {
+            return;
+        };
+        if self.rdp_detached.contains_key(tab_id) {
+            self.reattach_rdp(&action.identity, window, cx);
+            return;
+        }
+        let scope = ContentScope::Tab(tab_id.clone());
+        if self.host_shutdown_requested
+            || self.center_panel != CenterPanel::Contributed
+            || self.visible_workspace_tab_id().as_ref() != Some(tab_id)
+            || !self.content_host.matches_identity(&action.identity)
+            || self.content_host.content_id(&scope) != Some(RDP_SESSION_CONTENT_ID)
+            || !self.plugin_content_is_ready(&scope)
+        {
+            return;
+        }
+        let Some(view) = self
+            .content_host
+            .view(&scope)
+            .and_then(|view| view.downcast::<RdpSessionView>().ok())
+        else {
+            return;
+        };
+        if !view.read(cx).is_connected() {
+            return;
+        }
+        if self.rdp_fullscreen_visible() {
+            self.exit_rdp_fullscreen(window, cx);
+        }
+        if let Err(error) = view.update(cx, |view, cx| view.prepare_window_transfer(window, cx)) {
+            self.status = Some(error.public_message().to_owned().into());
+            cx.notify();
+            return;
+        }
+        self.plugin_content_state_changed(
+            &ContentStateChanged {
+                identity: action.identity.clone(),
+            },
+            cx,
+        );
+        let snapshot = view.read(cx).snapshot();
+        let width = if snapshot.resolution.0 == 0 {
+            1280
+        } else {
+            snapshot.resolution.0.clamp(640, 1600)
+        };
+        let height = if snapshot.resolution.1 == 0 {
+            800
+        } else {
+            snapshot.resolution.1.clamp(480, 1000)
+        };
+        let bounds = WindowBounds::centered(size(px(f32::from(width)), px(f32::from(height))), cx);
+        let options = WindowOptions {
+            window_bounds: Some(bounds),
+            titlebar: Some(TitlebarOptions {
+                title: Some(format!("{} — Kerminal RDP", snapshot.host_name).into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let weak_root = cx.entity().downgrade();
+        let identity = action.identity.clone();
+        let detached_view = view.clone();
+        let main_window = window.window_handle();
+        match gpui_kit::open_window(options, cx, move |new_window, app| {
+            detached_view.update(app, |view, cx| {
+                view.rebind_window(new_window, true, cx);
+                if let Err(error) = view.visibility_changed(true, new_window.is_window_active(), cx) {
+                    tracing::warn!(message = %error.public_message(), "RDP window visibility failed");
+                }
+            });
+            let focus = detached_view.read(app).focus_handle().clone();
+            new_window.focus(&focus, app);
+            app.new(|cx| {
+                DetachedRdpWindow::new(
+                    detached_view,
+                    identity,
+                    weak_root,
+                    main_window,
+                    new_window,
+                    cx,
+                )
+            })
+        }) {
+            Ok((handle, _)) => {
+                self.rdp_detached.insert(
+                    tab_id.clone(),
+                    DetachedRdpState {
+                        identity: action.identity.clone(),
+                        view,
+                        window: handle,
+                        host_name: snapshot.host_name,
+                    },
+                );
+                cx.notify();
+            }
+            Err(error) => {
+                view.update(cx, |view, cx| {
+                    view.rebind_window(window, false, cx);
+                    let _ = view.visibility_changed(true, window.is_window_active(), cx);
+                });
+                self.status = Some(crate::locale::text(
+                    "无法打开 RDP 独立窗口。",
+                    "Could not open the RDP window.",
+                ));
+                tracing::warn!(%error, "could not open RDP window");
+                cx.notify();
+            }
+        }
+    }
+
+    /// 先释放独立窗口的 atlas，再把同一实体迁回主窗口并销毁独立窗口。
+    fn reattach_rdp(
+        &mut self,
+        identity: &ContentInstanceIdentity,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ContentScope::Tab(tab_id) = identity.scope() else {
+            return;
+        };
+        let Some(state) = self.rdp_detached.get(tab_id) else {
+            return;
+        };
+        if state.identity != *identity
+            || !self.content_host.matches_identity(identity)
+            || self.host_shutdown_requested
+        {
+            return;
+        }
+        let detached = state.window;
+        let view = state.view.clone();
+        let result = detached.update(cx, |_, old_window, app| {
+            view.update(app, |view, cx| view.prepare_window_transfer(old_window, cx))
+        });
+        match result {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                self.status = Some(error.public_message().to_owned().into());
+                cx.notify();
+                return;
+            }
+            Err(error) => {
+                self.status = Some(crate::locale::text(
+                    "无法访问 RDP 独立窗口。",
+                    "Could not access the RDP window.",
+                ));
+                tracing::warn!(%error, "could not reattach RDP window");
+                cx.notify();
+                return;
+            }
+        }
+        view.update(cx, |view, cx| {
+            view.set_fullscreen(false, cx);
+            view.rebind_window(window, false, cx);
+            let visible = self.center_panel == CenterPanel::Contributed
+                && self.visible_workspace_tab_id().as_ref() == Some(tab_id);
+            let _ = view.visibility_changed(visible, window.is_window_active(), cx);
+        });
+        self.rdp_detached.remove(tab_id);
+        let _ = detached.update(cx, |_, old_window, _| old_window.remove_window());
+        self.plugin_content_state_changed(
+            &ContentStateChanged {
+                identity: identity.clone(),
+            },
+            cx,
+        );
+        let event = super::WorkspaceTabEvent::Activate(tab_id.clone());
+        if self.handle_workspace_tab_event(&event, window, cx) {
+            self.activate_workspace_tab(tab_id, window, cx);
+            view.update(cx, |view, cx| {
+                if let Err(error) = view.visibility_changed(true, window.is_window_active(), cx) {
+                    tracing::warn!(message = %error.public_message(), "RDP window visibility failed");
+                }
+            });
+        }
+        window.activate_window();
+        cx.notify();
+    }
+
+    /// 占位卡只包含当前主机和两个明确动作，标签结构与实体身份保持稳定。
+    pub(super) fn render_detached_rdp_placeholder(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.center_panel != CenterPanel::Contributed {
+            return None;
+        }
+        let ContentScope::Tab(tab_id) = self.active_content_scope.as_ref()? else {
+            return None;
+        };
+        let state = self.rdp_detached.get(tab_id)?;
+        let name = state.host_name.clone();
+        let focus_window = state.window;
+        let identity = state.identity.clone();
+        Some(
+            div()
+                .id("rdp-detached-placeholder")
+                .test_support()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p_4()
+                .child(
+                    div()
+                        .w(rems(22.))
+                        .max_w_full()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .p_5()
+                        .rounded_lg()
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .bg(cx.theme().popover)
+                        .text_color(cx.theme().foreground)
+                        .child(div().font_semibold().truncate().child(name))
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(crate::locale::text(
+                                    "已在独立窗口中打开",
+                                    "Open in a standalone window",
+                                )),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap_2()
+                                .child(
+                                    Button::new("rdp-focus-detached")
+                                        .small()
+                                        .primary()
+                                        .label(crate::locale::text("聚焦窗口", "Focus window"))
+                                        .on_click(move |_, _, app| {
+                                            let _ = focus_window.update(app, |_, window, _| {
+                                                window.activate_window()
+                                            });
+                                        }),
+                                )
+                                .child(
+                                    Button::new("rdp-placeholder-reattach")
+                                        .small()
+                                        .outline()
+                                        .label(crate::locale::text(
+                                            "嵌回标签页",
+                                            "Re-attach to tab",
+                                        ))
+                                        .on_click(cx.listener(move |root, _, window, cx| {
+                                            root.reattach_rdp(&identity, window, cx)
+                                        })),
+                                ),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+}

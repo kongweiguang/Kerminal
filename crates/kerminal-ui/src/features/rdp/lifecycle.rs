@@ -410,6 +410,7 @@ impl RdpSessionView {
         self.cancellation.cancel();
         self.retire_all();
         self.pending_tiles.clear();
+        self.latest_tiles.clear();
         let images = std::mem::take(&mut self.retired_images);
         let owner = self.owner_window;
         cx.defer(move |cx| {

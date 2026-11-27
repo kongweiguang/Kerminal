@@ -12,8 +12,8 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, Bounds, Context, Entity, EventEmitter, FocusHandle, Pixels,
-    Render, RenderImage, Subscription, Window, div, prelude::*,
+    AnyWindowHandle, Bounds, Context, Entity, EventEmitter, FocusHandle, Pixels, Render,
+    RenderImage, Subscription, Window, div, prelude::*,
 };
 use kerminal_application::{
     AppError, AppResult, ApplicationTaskExecutor, PublicErrorCode,
@@ -32,6 +32,8 @@ use zeroize::Zeroizing;
 
 #[path = "clipboard.rs"]
 mod clipboard;
+#[path = "detached_window.rs"]
+pub(crate) mod detached_window;
 #[path = "lifecycle.rs"]
 mod lifecycle;
 #[path = "pending.rs"]
@@ -80,12 +82,15 @@ impl EventEmitter<RdpContextChanged> for RdpSessionView {}
 /// 只有此实体拥有当前窗口的纹理和对应会话，不跨标签共享焦点或连接。
 pub struct RdpSessionView {
     pub(super) saved: RdpSavedState,
-    content_identity: Option<ContentInstanceIdentity>,
+    pub(super) content_identity: Option<ContentInstanceIdentity>,
     sessions: Arc<RdpSessionService>,
     hosts: Option<HostManagementService>,
     executor: ApplicationTaskExecutor,
     pub(super) focus: FocusHandle,
     owner_window: AnyWindowHandle,
+    workspace_window: AnyWindowHandle,
+    pub(super) detached: bool,
+    pub(super) hidden_toolbar_hovered: bool,
     _blur: Subscription,
     _release: Subscription,
     _password_submit: Subscription,
@@ -97,6 +102,7 @@ pub struct RdpSessionView {
     pub(super) tiles: HashMap<(u16, u16), Arc<RenderImage>>,
     pub(super) retired_images: Vec<Arc<RenderImage>>,
     pending_tiles: HashMap<(u16, u16), RdpDirtyTile>,
+    latest_tiles: HashMap<(u16, u16), RdpDirtyTile>,
     pub(super) tile_size: u16,
     pub(super) canvas_bounds: Option<Bounds<Pixels>>,
     pub(super) native_scroll: (f32, f32),
@@ -123,6 +129,8 @@ pub struct RdpSessionView {
     pub(super) password: Entity<super::password::RdpPasswordInput>,
     pub(super) auth_failed: bool,
     pub(super) capturing: bool,
+    /// 全屏与悬浮栏只属于当前窗口，不写入会话配置。
+    pub(super) fullscreen: super::fullscreen::FullscreenHud,
     pub(super) session: Option<Arc<dyn RdpSessionHandle>>,
     pending_open: Option<PendingOpen>,
     cancellation: CancellationToken,
@@ -160,6 +168,7 @@ impl RdpSessionView {
         });
         let owner_window = window.window_handle();
         let release = cx.on_release(move |view: &mut Self, app| {
+            let owner_window = view.owner_window;
             let mut images = std::mem::take(&mut view.retired_images);
             images.extend(view.tiles.drain().map(|(_, image)| image));
             if !images.is_empty() {
@@ -206,6 +215,9 @@ impl RdpSessionView {
             executor,
             focus,
             owner_window,
+            workspace_window: owner_window,
+            detached: false,
+            hidden_toolbar_hovered: false,
             _blur: blur,
             _release: release,
             _password_submit: password_submit,
@@ -222,6 +234,7 @@ impl RdpSessionView {
             tiles: HashMap::new(),
             retired_images: Vec::new(),
             pending_tiles: HashMap::new(),
+            latest_tiles: HashMap::new(),
             tile_size: 0,
             canvas_bounds: None,
             native_scroll: (0.0, 0.0),
@@ -242,6 +255,7 @@ impl RdpSessionView {
             password,
             auth_failed: false,
             capturing: false,
+            fullscreen: super::fullscreen::FullscreenHud::default(),
             session: None,
             pending_open: None,
             cancellation: CancellationToken::new(),
@@ -277,7 +291,7 @@ impl RdpSessionView {
     }
 
     /// 焦点句柄由内容宿主使用，避免重绘时抢走其他控件焦点。
-    pub(super) fn focus_handle(&self) -> &FocusHandle {
+    pub(crate) fn focus_handle(&self) -> &FocusHandle {
         &self.focus
     }
 
@@ -287,7 +301,7 @@ impl RdpSessionView {
     }
 
     /// 仅完成首帧握手的连接接收普通输入，重连期间的手势不能排入新会话。
-    pub(super) fn is_connected(&self) -> bool {
+    pub(crate) fn is_connected(&self) -> bool {
         self.phase == RdpViewPhase::Session(RdpSessionPhase::Connected) && !self.is_closing()
     }
 
@@ -377,6 +391,7 @@ impl RdpSessionView {
                 let _ = self.pointer_throttle.reset();
                 self.retire_all();
                 self.pending_tiles.clear();
+                self.latest_tiles.clear();
                 self.generation = 0;
                 if self.metadata.resolution != (width, height) {
                     self.native_scroll = (0.0, 0.0);
@@ -392,7 +407,9 @@ impl RdpSessionView {
                     return;
                 }
                 for tile in tiles {
-                    self.pending_tiles.insert((tile.col, tile.row), tile);
+                    let key = (tile.col, tile.row);
+                    self.latest_tiles.insert(key, tile.clone());
+                    self.pending_tiles.insert(key, tile);
                 }
                 if self.visible {
                     self.flush_tiles();
@@ -422,6 +439,7 @@ impl RdpSessionView {
                 let release_error = self.release_capture().err();
                 self.retire_all();
                 self.pending_tiles.clear();
+                self.latest_tiles.clear();
                 self.metadata.clipboard_ready = false;
                 self.auth_failed = reason == RdpCloseReason::AuthFailed;
                 self.phase = RdpViewPhase::Session(if self.auth_failed {
@@ -466,7 +484,7 @@ impl RdpSessionView {
     }
 
     /// 隐藏或失焦即解除捕获，重新显示时再把最新待处理瓦片交给 GPU。
-    pub(super) fn visibility_changed(
+    pub(crate) fn visibility_changed(
         &mut self,
         visible: bool,
         active: bool,
@@ -566,17 +584,21 @@ impl RdpSessionView {
 }
 
 impl Render for RdpSessionView {
-    /// 绘制前先回收退休图像，保证持续更新时 atlas 使用量有界。
+    /// 绘制前回收退休图像；全屏悬浮栏叠在画布上，不占远端桌面的布局高度。
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         for image in self.retired_images.drain(..) {
             let _ = window.drop_image(image);
         }
-        let toolbar: AnyElement = super::toolbar::render(self, window, cx);
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(toolbar)
-            .child(super::canvas::render(self, cx))
+        let mut content = div().size_full().relative().flex().flex_col();
+        if !self.fullscreen.active && !self.saved.toolbar_hidden {
+            content = content.child(super::toolbar::render(self, window, cx));
+        }
+        content = content.child(super::canvas::render(self, cx));
+        if self.fullscreen.active {
+            content = content.child(super::fullscreen::render(self, window, cx));
+        } else if self.saved.toolbar_hidden {
+            content = content.child(super::toolbar::render_hidden(self, cx));
+        }
+        content
     }
 }

@@ -40,6 +40,8 @@ mod preferences;
 mod proxy_runtime;
 mod quick_open;
 mod quit;
+mod rdp_detach;
+mod rdp_fullscreen;
 #[cfg(feature = "right-rail-acceptance")]
 mod right_rail_acceptance;
 #[cfg(feature = "right-rail-acceptance")]
@@ -659,6 +661,11 @@ pub(super) enum WorkspaceTerminalOpenKind {
 pub struct RootView {
     /// 异步 session ACK 需要回到 Root 所属窗口，以便安装带窗口上下文的 follow-up UI。
     window_handle: AnyWindowHandle,
+    /// 全屏只属于原 RDP 标签与该窗口的生命周期。
+    rdp_fullscreen: Option<rdp_fullscreen::RdpFullscreenState>,
+    rdp_fullscreen_generation: u64,
+    /// 每个独立窗口仍由原内容实例拥有，标签身份是唯一索引。
+    rdp_detached: std::collections::HashMap<TabId, rdp_detach::DetachedRdpState>,
     services: AppServices,
     /// Close-to-tray is enabled only after the desktop confirms a real tray owner.
     tray_owner_installed: bool,
@@ -4039,6 +4046,7 @@ impl RootView {
                 cx.notify();
             });
         let window_bounds_subscription = cx.observe_window_bounds(window, |root, window, cx| {
+            root.reconcile_rdp_fullscreen(window, cx);
             root.reconcile_snippets_host(window, cx);
         });
         let root_entity = cx.entity();
@@ -4234,6 +4242,9 @@ impl RootView {
             workspace_session_error: None,
             workspace_persistence_error: None,
             workspace_persistence_readback_in_flight: false,
+            rdp_fullscreen: None,
+            rdp_fullscreen_generation: 0,
+            rdp_detached: std::collections::HashMap::new(),
             workspace_controller: None,
             workspace_runtime: WorkspaceRuntime::default(),
             workspace_files: workspace_files::WorkspaceFileRuntime::default(),
@@ -7066,16 +7077,18 @@ impl Render for RootView {
     /// 其它右栏工具也按标签换挂；停用隐藏运维视图，保留其筛选与选择状态。
     /// 群发栏与终端共用左右缩进；发送结果只进弹层，候选与现有 pane 从稳定剩余高度测量 PTY。
     /// 容器只由固定右栏挂载；退出准备失败提示保留在工作台，不伪造服务已停止。
-    /// 中央正文委派给内容宿主，窗口外壳不承担各内容视图的工厂和资源创建。
+    /// 中央正文委派给内容宿主；全屏与独立窗口占位都保留原 RDP 实体。
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.reconcile_rdp_fullscreen(window, cx);
         if let Some(stopping) = self.render_host_shutdown(window, cx) {
             return stopping;
         }
         self.reconcile_agent_panel_for_tab(window, cx);
         self.reconcile_tab_tool_contents(window, cx);
         self.sync_pending_root_confirmation(window, cx);
+        self.reconcile_rdp_fullscreen(window, cx);
         self.restore_workspace_files(window, cx);
         self.ensure_workspace_render_entities(window, cx);
         let theme = ThemeTokens::current(window, cx);
@@ -7097,7 +7110,9 @@ impl Render for RootView {
             window.focus(&self.focus_handle, cx);
         }
 
-        let center_content = self.render_center_content(active_workspace_tab.as_ref(), window, cx);
+        let center_content = self.render_detached_rdp_placeholder(cx).unwrap_or_else(|| {
+            self.render_center_content(active_workspace_tab.as_ref(), window, cx)
+        });
         let center_key_context = if self.center_panel == CenterPanel::Terminal {
             crate::keybindings::KeybindingContext::Terminal.as_gpui_identifier()
         } else {
@@ -7226,19 +7241,40 @@ impl Render for RootView {
             });
 
         let tool_panels = self.workbench_tool_panels(window, cx);
-        let workbench = workbench::render_workbench(
-            self,
-            self.host_navigation.clone(),
-            center_content,
-            agent_terminal_content,
-            tool_panels,
-            window,
-            cx,
-        );
+        let workbench = if self.rdp_fullscreen_visible() {
+            center_content
+        } else {
+            workbench::render_workbench(
+                self,
+                self.host_navigation.clone(),
+                center_content,
+                agent_terminal_content,
+                tool_panels,
+                window,
+                cx,
+            )
+            .into_any_element()
+        };
         let workbench = div()
             .id("workbench-app-key-context")
             .size_full()
             .key_context(crate::keybindings::KeybindingContext::App.as_gpui_identifier())
+            .on_action(cx.listener(
+                |root,
+                 action: &crate::features::rdp::fullscreen::ToggleRdpFullscreen,
+                 window,
+                 cx| {
+                    root.toggle_rdp_fullscreen(action, window, cx);
+                },
+            ))
+            .on_action(cx.listener(
+                |root,
+                 action: &crate::features::rdp::view::detached_window::ToggleRdpDetached,
+                 window,
+                 cx| {
+                    root.toggle_rdp_detached(action, window, cx);
+                },
+            ))
             .on_action(cx.listener(
                 |root, action: &plugin_commands::PluginCommandAction, _, cx| {
                     root.run_external_plugin_command(action.id.clone(), cx);
@@ -7306,17 +7342,21 @@ impl Render for RootView {
             .flex()
             .flex_col()
             .relative();
-        if let Some(notice) = self.render_quit_preparation_failure(window, cx) {
+        if !self.rdp_fullscreen_visible()
+            && let Some(notice) = self.render_quit_preparation_failure(window, cx)
+        {
             workbench_shell = workbench_shell.child(notice);
         }
         if let Some(panel) = self
             .workspace_orphan_cleanup_panel
             .as_ref()
-            .filter(|panel| !panel.read(cx).is_empty())
+            .filter(|panel| !self.rdp_fullscreen_visible() && !panel.read(cx).is_empty())
         {
             workbench_shell = workbench_shell.child(panel.clone());
         }
-        if let Some(notice) = self.initial_proxy_notice.as_ref() {
+        if !self.rdp_fullscreen_visible()
+            && let Some(notice) = self.initial_proxy_notice.as_ref()
+        {
             let message = notice.message.clone();
             let retryable = notice.retry_intent.is_some()
                 && !notice.retrying
@@ -7352,7 +7392,9 @@ impl Render for RootView {
                 .min_h(px(0.))
                 .child(workbench),
         );
-        if let Some(recovery) = self.render_workspace_persistence_recovery(window, cx) {
+        if !self.rdp_fullscreen_visible()
+            && let Some(recovery) = self.render_workspace_persistence_recovery(window, cx)
+        {
             workbench_shell = workbench_shell.child(recovery);
         }
         if !self.preferences_modal_open
@@ -7365,7 +7407,10 @@ impl Render for RootView {
             preferences::background_settings(self),
             theme,
         );
-        let background_status = if self.preferences_modal_open || self.connections_modal_open {
+        let background_status = if self.preferences_modal_open
+            || self.connections_modal_open
+            || self.rdp_fullscreen_visible()
+        {
             None
         } else {
             background.status
