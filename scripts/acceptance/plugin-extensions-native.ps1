@@ -1,4 +1,4 @@
-# @author kongweiguang
+﻿# @author kongweiguang
 param(
     [Parameter(Mandatory)][string]$ExecutablePath,
     [Parameter(Mandatory)][string]$LocalPackagePath,
@@ -575,34 +575,23 @@ function Initialize-ExtensionsLauncher {
     # 共用已校验的后台启动器与首线程挂起Job绑定，差异仅限命令和独立类型名。
     # @author kongweiguang
     $tokens=$null; $errors=$null
-    $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'webview-native.ps1'),[ref]$tokens,[ref]$errors)
+    $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'native-desktop-launcher.ps1'),[ref]$tokens,[ref]$errors)
     if($errors.Count){throw 'Cannot parse the existing native launcher.'}
     $parts=[Collections.Generic.List[string]]::new()
-    foreach($name in @('Get-WebViewLauncherSource','Replace-WebViewLauncherPart','Stop-OwnedProbe')){
+    foreach($name in @('Get-NativeDesktopLauncherSource','Replace-NativeDesktopLauncherPart','Stop-OwnedDesktopProbe')){
         $matches=@($ast.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $name},$true))
         if($matches.Count -ne 1){throw "Launcher function missing or ambiguous: $name"}
         $parts.Add($matches[0].Extent.Text)
     }
     $jobs=@($ast.FindAll({param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -ceq '$jobSource'},$true))
-    $launch=@($ast.FindAll({param($n) $n -is [Management.Automation.Language.IfStatementAst] -and $n.Extent.Text.StartsWith("if (-not ('Kerminal.WebViewProbe.NativeDesktopLauncher'",[StringComparison]::Ordinal)},$true))
+    $launch=@($ast.FindAll({param($n) $n -is [Management.Automation.Language.IfStatementAst] -and $n.Extent.Text.StartsWith("if (-not ('Kerminal.NativeDesktopAcceptance.NativeDesktopLauncher'",[StringComparison]::Ordinal)},$true))
     if($jobs.Count -ne 1 -or $launch.Count -ne 1){throw 'Complete Job launcher not found.'}
     $parts.Add($jobs[0].Extent.Text); $parts.Add($launch[0].Extent.Text)
     $source=($parts -join "`n").Replace('$PSScriptRoot',("'"+$PSScriptRoot.Replace("'","''")+"'"))
-    $old='--webview-probe --output '
+    $old='--native-acceptance --output-dir '
     $new='--plugin-extensions-acceptance --local-package " + QuoteArgument(Environment.GetEnvironmentVariable("KERMINAL_PLUGIN_EXTENSIONS_PACKAGE")) + " --output-dir '
     if($source.Split($old).Count -ne 2){throw 'Native launcher command changed.'}
-    $source=$source.Replace($old,$new).Replace('Kerminal.WebViewProbe','Kerminal.PluginExtensionsAcceptance')
-    # 本验收用GPUI私有桌面帧，不需要WGC；编译前恢复桌面创建和隐藏启动，保留原Job绑定。
-    $compile='Add-Type -TypeDefinition ($source + "`n" + $jobSource) -Language CSharp'
-    $private=@'
-    $source = Replace-WebViewLauncherPart $source 'if (!String.Equals(desktopName, "Default", StringComparison.OrdinalIgnoreCase))' 'if (String.IsNullOrWhiteSpace(desktopName) || !desktopName.StartsWith("KerminalRail-settings-", StringComparison.Ordinal))'
-    $source = Replace-WebViewLauncherPart $source 'EntryPoint = "OpenDesktopW"' 'EntryPoint = "CreateDesktopW"'
-    $source = Replace-WebViewLauncherPart $source 'private static extern IntPtr OpenDesktop(string desktopName, uint flags, bool inherit, uint desiredAccess);' 'private static extern IntPtr CreateDesktop(string desktopName, IntPtr device, IntPtr devmode, uint flags, uint desiredAccess, IntPtr securityAttributes);'
-    $source = Replace-WebViewLauncherPart $source 'OpenDesktop(desktopName, 0, false, desktopAccess)' 'CreateDesktop(desktopName, IntPtr.Zero, IntPtr.Zero, 0, desktopAccess, IntPtr.Zero)'
-    $source = Replace-WebViewLauncherPart $source 'startupInfo.StartupInfo.Flags = StartfUseStdHandles | 1; startupInfo.StartupInfo.ShowWindow = 4;' 'startupInfo.StartupInfo.Flags = StartfUseStdHandles;'
-'@
-    if($source.Split($compile).Count -ne 2){throw 'Native launcher compile point changed.'}
-    $source=$source.Replace($compile,($private+"`n"+$compile))
+    $source=$source.Replace($old,$new).Replace('Kerminal.NativeDesktopAcceptance','Kerminal.PluginExtensionsAcceptance')
     . ([scriptblock]::Create($source))
 }
 
@@ -614,7 +603,7 @@ if(Test-Path -LiteralPath $base){throw 'Output root must not exist.'}
 [void][IO.Directory]::CreateDirectory($base)
 $candidate=Assert-ExtensionsDigest -Value ((Get-FileHash -LiteralPath $executable -Algorithm SHA256).Hash.ToLowerInvariant()) -Field 'candidate'
 $packageHash=Assert-ExtensionsDigest -Value ((Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant()) -Field 'localPackage'
-$names=@('KERMINAL_PLUGIN_EXTENSIONS_PACKAGE','KERMINAL_PLUGIN_EXTENSIONS_DESKTOP','KERMINAL_PLUGIN_CATALOG_URL','KERMINAL_WEBVIEW_PROBE_THEME','KERMINAL_WEBVIEW_BACKGROUND')
+$names=@('KERMINAL_PLUGIN_EXTENSIONS_PACKAGE','KERMINAL_PLUGIN_EXTENSIONS_DESKTOP','KERMINAL_PLUGIN_CATALOG_URL','KERMINAL_ACCEPTANCE_THEME')
 $previous=@{}
 foreach($name in $names){$previous[$name]=[Environment]::GetEnvironmentVariable($name,'Process')}
 $process=$null; $fixture=$null; $fixtureOutput=$null; $fixtureError=$null; $receipts=@(); $failure=$null
@@ -643,7 +632,6 @@ try {
     if($catalogUrl -cnotmatch '^http://127\.0\.0\.1:\d{1,5}/catalog\.json$'){throw 'Fixture URL is not a loopback catalog.'}
     [Environment]::SetEnvironmentVariable('KERMINAL_PLUGIN_EXTENSIONS_PACKAGE',$package,'Process')
     [Environment]::SetEnvironmentVariable('KERMINAL_PLUGIN_CATALOG_URL',$catalogUrl,'Process')
-    [Environment]::SetEnvironmentVariable('KERMINAL_WEBVIEW_BACKGROUND','0','Process')
     Initialize-ExtensionsLauncher
     Initialize-ExtensionsNativeEvidence
     foreach($currentTheme in $(if($Theme -ceq 'all'){@('light','dark','system')}else{@($Theme)})){
@@ -653,7 +641,7 @@ try {
         # 每轮启动前重新采样输入桌面，避免用户中途切换桌面后把合法回执误判成候选隔离失败。
         $inputDesktop=[Kerminal.PluginExtensionsAcceptance.NativeEvidence]::InputDesktop()
         if([string]::IsNullOrWhiteSpace($inputDesktop) -or $desktop.Equals($inputDesktop,[StringComparison]::OrdinalIgnoreCase)){throw 'The fresh acceptance desktop is not independent of input.'}
-        [Environment]::SetEnvironmentVariable('KERMINAL_WEBVIEW_PROBE_THEME',$currentTheme,'Process')
+        [Environment]::SetEnvironmentVariable('KERMINAL_ACCEPTANCE_THEME',$currentTheme,'Process')
         [Environment]::SetEnvironmentVariable('KERMINAL_PLUGIN_EXTENSIONS_DESKTOP',$desktop,'Process')
         $stderrPath=Join-Path $base "$currentTheme.stderr.log"
         $process=[Kerminal.PluginExtensionsAcceptance.NativeDesktopLauncher]::Start($executable,$repositoryRoot,$output,(Join-Path $base "$currentTheme.stdout.log"),$stderrPath,$desktop,1200,800)

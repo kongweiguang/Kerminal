@@ -55,7 +55,7 @@ pub struct AppServices {
     pub plugins: Arc<kerminal_application::plugins::PluginRegistry>,
     /// 插件窗口能力通过有界桥接交给所属 Root，后台进程不直接持有 GPUI 对象。
     pub plugin_ui: Option<Arc<super::PluginUiBridge>>,
-    /// 原生工厂、命令与 WebView 复用同一实例路由和设置用例。
+    /// 原生工厂与命令复用同一实例路由和设置用例。
     pub external_plugin_runtime:
         Option<Arc<kerminal_application::plugin_runtime::PluginRuntimeService>>,
     /// 设置页与工具、标签共用同一视图运行适配器和窗口桥接。

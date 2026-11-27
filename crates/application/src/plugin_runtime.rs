@@ -30,8 +30,7 @@ use crate::{
     plugin_ports::{
         PluginHostApi, PluginHostError, PluginHostRouter, PluginProcessPort,
         PluginResponseObserver, PluginRuntime, PluginRuntimeEvent, PluginViewDataSnapshot,
-        PluginViewIdentity, PluginViewSavedState, PluginWebViewEventSubscription,
-        PluginWebViewEventTarget, PreparedPlugin,
+        PluginViewIdentity, PluginViewSavedState, PreparedPlugin,
     },
 };
 
@@ -112,99 +111,6 @@ impl PluginRuntimeService {
         let router: Arc<dyn PluginHostRouter> = service.clone();
         process.register_host_router(Arc::downgrade(&router))?;
         Ok(service)
-    }
-
-    /// WebView 与进程请求复用同一实例绑定；实例身份由宿主覆盖而非信任页面。
-    pub async fn route_webview(
-        &self,
-        identity: &PluginViewIdentity,
-        method: &str,
-        mut params: Value,
-        cancellation: CancellationToken,
-    ) -> Result<Value, PluginHostError> {
-        if method == "events.subscribe" {
-            return Err(host_error(
-                error_code::INVALID_PARAMS,
-                "WebView events require a page-bound stream",
-            ));
-        }
-        let (generation, wire) =
-            binding(&self.shared, identity).map_err(|_| host_error(error_code::STALE, "stale"))?;
-        let object = params
-            .as_object_mut()
-            .ok_or_else(|| host_error(error_code::INVALID_PARAMS, "invalid params"))?;
-        object.insert("instance".into(), wire.into());
-        let service = self.clone();
-        let plugin = identity.plugin.clone();
-        let method = method.to_owned();
-        self.shared
-            .executor
-            .run_cancellable(cancellation, move |token| async move {
-                Ok(service
-                    .route(&plugin, generation, &method, params, token)
-                    .await)
-            })
-            .await
-            .map_err(|error| match error {
-                AppError::Cancelled { .. } => host_error(error_code::CANCELLED, "cancelled"),
-                _ => host_error(error_code::STALE, "stale"),
-            })?
-    }
-
-    /// 页面订阅复用相同实例绑定规则，并强制交付独立流，禁止转发到插件进程。
-    pub fn subscribe_webview_events(
-        &self,
-        target: PluginWebViewEventTarget,
-        params: Value,
-        request_cancellation: CancellationToken,
-        lifetime: CancellationToken,
-    ) -> Result<PluginWebViewEventSubscription, PluginHostError> {
-        if request_cancellation.is_cancelled() || lifetime.is_cancelled() {
-            return Err(host_error(error_code::CANCELLED, "cancelled"));
-        }
-        let (generation, wire) = binding(&self.shared, &target.identity)
-            .map_err(|_| host_error(error_code::STALE, "stale"))?;
-        if generation != target.process_generation {
-            return Err(host_error(error_code::STALE, "stale"));
-        }
-        let descriptor = self
-            .shared
-            .plugins
-            .get(&target.identity.plugin)
-            .ok_or_else(|| host_error(error_code::STALE, "stale"))?;
-        if !matches!(
-            descriptor
-                .prepared
-                .package
-                .manifest
-                .views
-                .get(&target.identity.view),
-            Some(kerminal_plugin_protocol::ViewDefinition::Webview { .. })
-        ) {
-            return Err(host_error(error_code::INVALID_PARAMS, "WebView required"));
-        }
-        let names = params
-            .get("names")
-            .and_then(Value::as_array)
-            .ok_or_else(|| host_error(error_code::INVALID_PARAMS, "invalid params"))?
-            .iter()
-            .map(|name| {
-                name.as_str()
-                    .map(str::to_owned)
-                    .ok_or_else(|| host_error(error_code::INVALID_PARAMS, "invalid params"))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let identity = target.identity.clone();
-        let stream = self
-            .shared
-            .host
-            .subscribe_webview_events(target, names, lifetime)?;
-        if request_cancellation.is_cancelled() {
-            return Err(host_error(error_code::CANCELLED, "cancelled"));
-        }
-        ensure_binding(&self.shared, &identity, generation, &wire)
-            .map_err(|_| host_error(error_code::STALE, "stale"))?;
-        Ok(stream)
     }
 
     /// 当前就绪代次来自监督器；纯声明插件约定零代次，不创建空进程。
@@ -869,7 +775,7 @@ impl PluginHostRouter for PluginRuntimeService {
     }
 }
 
-/// 相同的内存路由用于插件同步帧和 WebView，身份校验与补丁提交均不得退回其他实例。
+/// 视图数据同步帧须经过严格的进程代次与实例身份校验，补丁提交不得退回其他实例。
 fn route_view_update(
     shared: &Shared,
     plugin: &PluginId,

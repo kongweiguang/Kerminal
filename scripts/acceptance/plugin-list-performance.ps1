@@ -1,4 +1,4 @@
-# @author kongweiguang
+﻿# @author kongweiguang
 #Requires -Version 7.0
 param(
     [Parameter(Mandatory)][string]$ExecutablePath,
@@ -16,29 +16,25 @@ function Initialize-PluginListLauncher {
     # 只抽取既有后台启动器的声明与完整Job装配块，不执行旧探针或自行拼装平台生命周期。
     # @author kongweiguang
     $tokens=$null; $errors=$null
-    $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'webview-native.ps1'),[ref]$tokens,[ref]$errors)
-    if ($errors.Count) { throw 'Cannot parse the existing WebView launcher.' }
+    $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'native-desktop-launcher.ps1'),[ref]$tokens,[ref]$errors)
+    if ($errors.Count) { throw 'Cannot parse the existing native desktop launcher.' }
     $parts=[Collections.Generic.List[string]]::new()
-    foreach ($name in @('Get-WebViewLauncherSource','Replace-WebViewLauncherPart','Stop-OwnedProbe')) {
+    foreach ($name in @('Get-NativeDesktopLauncherSource','Replace-NativeDesktopLauncherPart','Stop-OwnedDesktopProbe')) {
         $matches=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name},$true))
         if ($matches.Count -ne 1) { throw "Launcher function is missing or ambiguous: $name" }
         $parts.Add($matches[0].Extent.Text)
     }
     $jobs=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -ceq '$jobSource'},$true))
-    $launch=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.IfStatementAst] -and $node.Extent.Text.StartsWith("if (-not ('Kerminal.WebViewProbe.NativeDesktopLauncher'",[StringComparison]::Ordinal)},$true))
+    $launch=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.IfStatementAst] -and $node.Extent.Text.StartsWith("if (-not ('Kerminal.NativeDesktopAcceptance.NativeDesktopLauncher'",[StringComparison]::Ordinal)},$true))
     if ($jobs.Count -ne 1 -or $launch.Count -ne 1) { throw 'The complete Job launcher cannot be identified.' }
-    $parts.Add($jobs[0].Extent.Text)
-    # 列表不需要WGC输入桌面：删去网页启动器专用的五处OpenDesktop改写，保留Job回收。
-    $launchSource = $launch[0].Extent.Text -split "`r?`n"
-    $skip = @('String.IsNullOrWhiteSpace(desktopName)', 'EntryPoint = "CreateDesktopW"', 'private static extern IntPtr CreateDesktop(', 'CreateDesktop(desktopName, IntPtr.Zero', 'startupInfo.StartupInfo.Flags = StartfUseStdHandles;')
-    $parts.Add(($launchSource | Where-Object { $line=$_; -not ($line.Contains('Replace-WebViewLauncherPart $source') -and @($skip | Where-Object { $line.Contains($_) }).Count -gt 0) }) -join "`n")
+    $parts.Add($jobs[0].Extent.Text); $parts.Add($launch[0].Extent.Text)
     $source=$parts -join "`n"
     # 动态脚本块没有来源文件，先固定被抽取函数的依赖目录，避免其 PSScriptRoot 变为空。
     $source=$source.Replace('$PSScriptRoot',("'"+$PSScriptRoot.Replace("'","''")+"'"))
-    $old='--webview-probe --output '
-    $new='--plugin-list-performance-acceptance --dev-plugin " + QuoteArgument(Environment.GetEnvironmentVariable("KERMINAL_PLUGIN_WEBVIEW_DIRECTORY")) + " --output-dir '
-    if ($source.Split($old).Count -ne 2) { throw 'The WebView launcher command changed.' }
-    $source=$source.Replace($old,$new).Replace('Kerminal.WebViewProbe','Kerminal.PluginListPerformance')
+    $old='--native-acceptance --output-dir '
+    $new='--plugin-list-performance-acceptance --dev-plugin " + QuoteArgument(Environment.GetEnvironmentVariable("KERMINAL_PLUGIN_LIST_DEV_PLUGIN")) + " --output-dir '
+    if ($source.Split($old).Count -ne 2) { throw 'The native desktop launcher command changed.' }
+    $source=$source.Replace($old,$new).Replace('Kerminal.NativeDesktopAcceptance','Kerminal.PluginListPerformance')
     . ([scriptblock]::Create($source))
 }
 
@@ -726,17 +722,17 @@ if(-not [string]::IsNullOrWhiteSpace($ExpectedSidecarSha256)){
 }
 $copyDigest=$null
 Get-ListHardwareMetadata | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $base 'hardware.json') -Encoding utf8
-$previous=[Environment]::GetEnvironmentVariable('KERMINAL_PLUGIN_WEBVIEW_DIRECTORY','Process')
-$previousTheme=[Environment]::GetEnvironmentVariable('KERMINAL_WEBVIEW_PROBE_THEME','Process')
+$previous=[Environment]::GetEnvironmentVariable('KERMINAL_PLUGIN_LIST_DEV_PLUGIN','Process')
+$previousTheme=[Environment]::GetEnvironmentVariable('KERMINAL_ACCEPTANCE_THEME','Process')
 $process=$null
 $receipts=@()
 $primaryFailure=$null
 try {
-    [Environment]::SetEnvironmentVariable('KERMINAL_PLUGIN_WEBVIEW_DIRECTORY',$plugin,'Process')
+    [Environment]::SetEnvironmentVariable('KERMINAL_PLUGIN_LIST_DEV_PLUGIN',$plugin,'Process')
     Initialize-PluginListLauncher
     foreach($currentTheme in $(if($Theme -ceq 'all'){@('light','dark','system')}else{@($Theme)})) {
         $output=Join-Path $base $currentTheme
-        [Environment]::SetEnvironmentVariable('KERMINAL_WEBVIEW_PROBE_THEME',$currentTheme,'Process')
+        [Environment]::SetEnvironmentVariable('KERMINAL_ACCEPTANCE_THEME',$currentTheme,'Process')
         $desktop='KerminalRail-settings-'+[Guid]::NewGuid().ToString('N')
         $process=[Kerminal.PluginListPerformance.NativeDesktopLauncher]::Start($executable,$repositoryRoot,$output,(Join-Path $base "$currentTheme.stdout.log"),(Join-Path $base "$currentTheme.stderr.log"),$desktop,1024,720)
         $samples=[Collections.Generic.List[object]]::new()
@@ -793,8 +789,8 @@ try {
 } finally {
     # 清理失败只聚合为附加诊断，并继续尝试后续步骤；环境变量恢复始终执行。
     $cleanupErrors=Complete-OwnedProcessCleanup $process
-    try { [Environment]::SetEnvironmentVariable('KERMINAL_PLUGIN_WEBVIEW_DIRECTORY',$previous,'Process') } catch { $cleanupErrors.Add("Restore KERMINAL_PLUGIN_WEBVIEW_DIRECTORY failed: $($_.Exception.Message)") }
-    try { [Environment]::SetEnvironmentVariable('KERMINAL_WEBVIEW_PROBE_THEME',$previousTheme,'Process') } catch { $cleanupErrors.Add("Restore KERMINAL_WEBVIEW_PROBE_THEME failed: $($_.Exception.Message)") }
+    try { [Environment]::SetEnvironmentVariable('KERMINAL_PLUGIN_LIST_DEV_PLUGIN',$previous,'Process') } catch { $cleanupErrors.Add("Restore KERMINAL_PLUGIN_LIST_DEV_PLUGIN failed: $($_.Exception.Message)") }
+    try { [Environment]::SetEnvironmentVariable('KERMINAL_ACCEPTANCE_THEME',$previousTheme,'Process') } catch { $cleanupErrors.Add("Restore KERMINAL_ACCEPTANCE_THEME failed: $($_.Exception.Message)") }
     $failure=Get-CleanupFailureMessage $primaryFailure $cleanupErrors
     if($null -ne $failure){throw $failure}
 }

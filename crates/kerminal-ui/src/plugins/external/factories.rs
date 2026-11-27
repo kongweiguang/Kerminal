@@ -6,7 +6,6 @@ use super::{
     renderer::{NativeRenderer, NativeRendererConfig},
     runtime::AsyncViewRuntime,
 };
-use crate::plugins::external_webview::renderer::{WebViewRenderer, WebViewRendererConfig};
 use crate::{
     PluginUiBridge, PluginUiRegistration,
     plugins::{
@@ -76,17 +75,9 @@ pub(crate) fn native_view(prepared: &PreparedPlugin, id: &str) -> AppResult<Arc<
     Ok(Arc::new(view))
 }
 
-/// 正式贡献只接受声明与资源一致的视图，网页不会经过原生 JSON 解析器。
+/// 正式贡献只接受声明与清单一致的原生视图。
 fn validate_view(prepared: &PreparedPlugin, id: &str) -> AppResult<()> {
     match prepared.package.manifest.views.get(id) {
-        Some(kerminal_plugin_protocol::ViewDefinition::Webview { .. }) => {
-            crate::plugins::webview::PluginWebViewResourceDocument::from_prepared(
-                prepared,
-                id,
-                "validation".into(),
-            )
-            .map(|_| ())
-        }
         Some(kerminal_plugin_protocol::ViewDefinition::Native { .. }) => {
             native_view(prepared, id).map(|_| ())
         }
@@ -94,7 +85,7 @@ fn validate_view(prepared: &PreparedPlugin, id: &str) -> AppResult<()> {
     }
 }
 
-/// 两种整块 renderer 共用工厂生命周期，表单仍明确只接收原生视图。
+/// 视图配置与原生 renderer 共用工厂生命周期。
 struct RendererConfig {
     prepared: Arc<PreparedPlugin>,
     identity: PluginViewIdentity,
@@ -106,98 +97,53 @@ struct RendererConfig {
     content_identity: Option<ContentInstanceIdentity>,
 }
 
-enum ExternalRenderer {
-    Native(Entity<NativeRenderer>),
-    WebView(Entity<WebViewRenderer>),
-}
+struct ExternalRenderer(Entity<NativeRenderer>);
 
 impl ExternalRenderer {
     /// 分派依据当前确认资源快照，开发重载后新实例不会使用过期视图。
     fn mount(config: RendererConfig, window: &mut Window, cx: &mut App) -> AppResult<Self> {
         validate_view(&config.prepared, &config.identity.view)?;
-        if matches!(
-            config
-                .prepared
-                .package
-                .manifest
-                .views
-                .get(&config.identity.view),
-            Some(kerminal_plugin_protocol::ViewDefinition::Webview { .. })
-        ) {
-            WebViewRenderer::mount(
-                WebViewRendererConfig {
-                    prepared: config.prepared,
-                    identity: config.identity,
-                    scope: config.scope,
-                    saved_state: config.saved_state,
-                    runtime: config.runtime,
-                    executor: config.executor,
-                    locale: config.locale,
-                    content_identity: config.content_identity,
-                },
-                window,
-                cx,
-            )
-            .map(Self::WebView)
-        } else {
-            let view = native_view(&config.prepared, &config.identity.view)?;
-            NativeRenderer::mount(
-                NativeRendererConfig {
-                    prepared: config.prepared,
-                    view,
-                    identity: config.identity,
-                    scope: config.scope,
-                    saved_state: config.saved_state,
-                    initial_data: None,
-                    runtime: config.runtime,
-                    executor: config.executor,
-                    locale: config.locale,
-                    content_identity: config.content_identity,
-                    embedded_form: None,
-                },
-                window,
-                cx,
-            )
-            .map(Self::Native)
-        }
+        let view = native_view(&config.prepared, &config.identity.view)?;
+        NativeRenderer::mount(
+            NativeRendererConfig {
+                prepared: config.prepared,
+                view,
+                identity: config.identity,
+                scope: config.scope,
+                saved_state: config.saved_state,
+                initial_data: None,
+                runtime: config.runtime,
+                executor: config.executor,
+                locale: config.locale,
+                content_identity: config.content_identity,
+                embedded_form: None,
+            },
+            window,
+            cx,
+        )
+        .map(Self)
     }
 
-    /// 挂载的实体保持自身类型，原有原生验收与网页子窗都能读到真实实体。
+    /// 挂载的实体保持自身类型，原有原生验收都能读到真实实体。
     fn view(&self) -> AnyView {
-        match self {
-            Self::Native(renderer) => renderer.clone().into(),
-            Self::WebView(renderer) => renderer.clone().into(),
-        }
+        self.0.clone().into()
     }
 
-    /// 各 renderer 独立持有显隐状态，宿主不需要了解页面或原生控件细节。
+    /// 各 renderer 独立持有显隐状态，宿主不需要了解底层细节。
     fn visibility_changed(&self, visible: bool, active: bool, cx: &mut App) {
-        match self {
-            Self::Native(renderer) => renderer.update(cx, |renderer, cx| {
-                renderer.visibility_changed(visible, active, cx)
-            }),
-            Self::WebView(renderer) => renderer.update(cx, |renderer, cx| {
-                renderer.visibility_changed(visible, active, cx)
-            }),
-        }
+        self.0.update(cx, |renderer, cx| {
+            renderer.visibility_changed(visible, active, cx)
+        });
     }
 
-    /// 原生标签保存宿主草稿信封；网页保持插件原始状态，窗口线程不等待进程。
+    /// 原生标签保存宿主草稿信封，窗口线程不等待进程。
     fn cached_state(&self, cx: &App) -> AppResult<Option<PluginViewSavedState>> {
-        match self {
-            Self::Native(renderer) => renderer.read(cx).content_saved_state(),
-            Self::WebView(renderer) => renderer.read(cx).cached_state(),
-        }
+        self.0.read(cx).content_saved_state()
     }
 
     /// 关闭传递同一绝对截止时间，失败时由内容宿主继续持有实例供恢复。
     fn close(&self, deadline: Instant, cx: &mut App) -> super::runtime::RuntimeFuture<()> {
-        match self {
-            Self::Native(renderer) => renderer.read(cx).close(deadline),
-            Self::WebView(renderer) => {
-                renderer.update(cx, |renderer, cx| renderer.begin_close(deadline, cx))
-            }
-        }
+        self.0.read(cx).close(deadline)
     }
 }
 

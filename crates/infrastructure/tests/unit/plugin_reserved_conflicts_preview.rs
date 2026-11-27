@@ -60,7 +60,7 @@ fn state_with_unsupported_record(id: &PluginId, revision: u64) -> PluginStoreSta
     let mut state = empty_state(revision);
     let mut record = installed(None);
     record.status = PluginInstallStatus::Unsupported {
-        reason: PluginUnsupportedReason::ReservedIdentity,
+        reason: PluginUnsupportedReason::ScriptRemoved,
     };
     record.enabled = false;
     let _ = state.plugins.insert(id.clone(), record);
@@ -735,42 +735,6 @@ fn directory_replacement_invalidates_snapshot_evidence() {
     );
     assert_ne!(after.observed_fingerprint(), before.observed_fingerprint());
     assert_ne!(after.evidence_digest, before.evidence_digest);
-}
-
-#[test]
-/// `Unsupported` 的具体 reason 必须进入摘要，否则两种拒绝会被摘要成同一证据。
-fn unsupported_reason_participates_in_evidence_digest() {
-    let root = tempfile::tempdir().unwrap();
-    let id = PluginId::parse("kerminal.core").unwrap();
-    let actual = create_package(root.path(), id.as_str());
-
-    let mut script = installed(Some(actual.clone()));
-    script.status = PluginInstallStatus::Unsupported {
-        reason: PluginUnsupportedReason::ScriptRemoved,
-    };
-    let mut reserved = installed(Some(actual));
-    reserved.status = PluginInstallStatus::Unsupported {
-        reason: PluginUnsupportedReason::ReservedIdentity,
-    };
-
-    let mut script_state = empty_state(141);
-    let _ = script_state.plugins.insert(id.clone(), script);
-    let mut reserved_state = empty_state(141);
-    let _ = reserved_state.plugins.insert(id.clone(), reserved);
-
-    let script_preview = preview_for(&store_with_state(root.path(), &script_state), &script_state);
-    let reserved_preview = preview_for(
-        &store_with_state(root.path(), &reserved_state),
-        &reserved_state,
-    );
-    assert_eq!(
-        script_preview.classification,
-        reserved_preview.classification
-    );
-    assert_ne!(
-        script_preview.evidence_digest,
-        reserved_preview.evidence_digest
-    );
 }
 
 #[test]

@@ -49,7 +49,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use kerminal_application::plugins::{is_builtin_unit, is_reserved_plugin_id};
+use kerminal_application::plugins::is_reserved_plugin_id;
 use kerminal_domain::plugins::{
     InstalledPlugin, PendingPluginChange, PluginFingerprint, PluginId, PluginInstallStatus,
     PluginSource, PluginStoreState, PluginUnsupportedReason, PluginVersion,
@@ -177,9 +177,6 @@ impl ReservedPluginIdentity {
         }
         if raw == RESERVED_PROVIDER_NAME {
             return Ok(Self::BuiltinProvider);
-        }
-        if !is_builtin_unit(raw) {
-            return Err(ReservedPreviewError::UnsupportedReservedName);
         }
         // 先解析再构造，避免把变体构造器包成多余闭包，也保留明确的失败映射。
         let id = PluginId::parse(raw).map_err(|_| ReservedPreviewError::ReservedNameNotPluginId)?;
@@ -1114,7 +1111,6 @@ fn status_code(status: PluginInstallStatus) -> &'static str {
         PluginInstallStatus::Corrupt => "corrupt",
         PluginInstallStatus::Unsupported { reason } => match reason {
             PluginUnsupportedReason::ScriptRemoved => "unsupported_script_removed",
-            PluginUnsupportedReason::ReservedIdentity => "unsupported_reserved_identity",
         },
     }
 }

@@ -11,10 +11,7 @@ use gpui_kit::{
 };
 use kerminal_application::{
     platform::external_launch::ExternalTargetLease,
-    plugins::{
-        PluginRegistry,
-        capabilities::{COMMANDS_UNIT, SSH_UNIT},
-    },
+    plugins::PluginRegistry,
     preferences::{ToolRailPanelPlacement, ToolRailSettings, ToolRailToolId},
     sessions::UiSessionBinding,
     transfers::TransferOrigin,
@@ -64,41 +61,20 @@ struct SnippetHostFocusIntent {
     focus_generation: u64,
 }
 
-/// ToolRail 工具在目录归属之外还依赖的启停单元；UI 侧只在本文维护这一张映射。
-/// 与 MCP `capabilities::tool_units` 和 `guides_tools` 保持一致：tmux、服务器信息、
-/// 容器都经 SSH 会话执行，端口转发同时要求 ports 与 SSH；ports/containers 的自身
-/// 单元已由注册表 owner 判定覆盖，这里只补跨族依赖，避免入口与真实执行能力对不上。
-/// sftp 只按自身单元判定，目标协议是否可用由连接层拒绝；context、agentLauncher、
-/// snippets、logs 维持目录 owner 的原有依赖，不在这里重复推断。
-///
-/// @author kongweiguang
-fn tool_rail_required_units(tool: ToolRailToolId) -> &'static [&'static str] {
-    match tool {
-        ToolRailToolId::Tmux
-        | ToolRailToolId::System
-        | ToolRailToolId::Containers
-        | ToolRailToolId::Ports => &[SSH_UNIT],
-        _ => &[],
-    }
-}
-
 /// 右栏入口、快捷键、程序化导航和命令面板统一读取冻结插件目录的启用视图。
 /// ToolRail 身份到目录工具 ID 的映射只放在这里，避免各处各写一份判定后互相漂移；
 /// 禁用只过滤入口，持久顺序与停靠仍由设置层保留，重新启用后按原偏好复原。
 /// 空目录代表独立界面/测试未装配插件服务（生产组合根始终注入完整快照），
 /// 此时沿用原有入口，避免把所有 Rail 工具误判为禁用。
+/// SSH 为核心固有能力，tmux、系统信息、容器与端口转发不再额外受伪内置单元门控。
 ///
 /// @author kongweiguang
 pub(super) fn tool_rail_tool_enabled(plugins: &PluginRegistry, tool: ToolRailToolId) -> bool {
-    plugins.tools().is_empty()
-        || (plugins.tool_enabled(tool.as_str())
-            && tool_rail_required_units(tool)
-                .iter()
-                .all(|unit| plugins.is_enabled(unit)))
+    plugins.tools().is_empty() || plugins.tool_enabled(tool.as_str())
 }
 
 /// 命令面板需要一份禁用工具身份集合；复用与右栏完全相同的判定，
-/// 使 SSH 依赖导致的隐藏（tmux、容器、端口、服务器信息）不会只发生在图标入口。
+/// 使入口可见性与真实启用视图保持一致。
 ///
 /// @author kongweiguang
 pub(super) fn disabled_tool_rail_tools(plugins: &PluginRegistry) -> BTreeSet<ToolRailToolId> {
@@ -110,12 +86,13 @@ pub(super) fn disabled_tool_rail_tools(plugins: &PluginRegistry) -> BTreeSet<Too
         .collect()
 }
 
-/// 片段与工作流内容直接依赖 commands 单元；程序化入口不经过 Rail 图标，
-/// 必须在改动中心页或宿主状态前用同一启用视图拒绝。空目录仍视为未装配插件服务。
+/// 片段与工作流内容依赖 `commands` 内容声明；程序化入口不经过 Rail 图标，
+/// 必须在改动中心页或宿主状态前用同一启用视图拒绝。空目录仍视为未装配插件服务，
+/// Commands 在核心注册表以 `kerminal` 静态注册时始终可用。
 ///
 /// @author kongweiguang
 pub(super) fn commands_content_enabled(plugins: &PluginRegistry) -> bool {
-    plugins.tools().is_empty() || plugins.is_enabled(COMMANDS_UNIT)
+    plugins.tools().is_empty() || plugins.content_type_enabled("commands")
 }
 
 impl RootView {

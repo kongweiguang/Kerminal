@@ -3,7 +3,6 @@
 //! @author kongweiguang
 
 use std::{
-    collections::BTreeMap,
     future::{Future, pending},
     pin::Pin,
     sync::{
@@ -24,7 +23,7 @@ use kerminal_application::{
             RdpSessionHandle, RdpSessionOpenRequest, RdpSessionService, RdpSessionTarget,
         },
     },
-    plugins::{PluginId, PluginRegistry, PluginRegistryBuilder},
+    plugins::PluginRegistry,
 };
 use kerminal_domain::{
     connections::{CredentialRef, HostConnectionProfile, HostEndpoint, RemoteProtocol},
@@ -185,31 +184,14 @@ fn request(host_id: HostId) -> RdpSessionOpenRequest {
     }
 }
 
-/// 禁用插件和非 RDP 协议都必须在访问密码及工厂前拒绝。
+/// 非 RDP 协议必须在访问密码及工厂前拒绝。
 #[tokio::test]
-async fn rdp_session_plugin_gate_and_protocol_gate_precede_side_effects() {
-    let (hosts, credentials, factory) = fixture(RemoteProtocol::Rdp);
-    let mut builder = PluginRegistryBuilder::new();
-    builder.register_builtins().expect("builtin declarations");
-    let states = BTreeMap::from([(PluginId::new("kerminal.rdp").expect("plugin id"), false)]);
-    let disabled = builder
-        .freeze_with_builtin_states(&states)
-        .expect("disabled registry");
-    assert!(disabled.plugin("kerminal.rdp").is_some());
+async fn rdp_session_protocol_gate_precedes_side_effects() {
+    let (hosts, credentials, factory) = fixture(RemoteProtocol::Ssh);
     let service = RdpSessionService::new(hosts.clone(), credentials.clone(), factory.clone())
-        .with_plugins(Arc::new(disabled));
-    assert!(
-        service
-            .open(
-                request(hosts.snapshot.host_id.clone()),
-                CancellationToken::new()
-            )
-            .await
-            .is_err()
-    );
-    assert_eq!(hosts.calls.load(Ordering::SeqCst), 0);
-    let (hosts, credentials2, factory2) = fixture(RemoteProtocol::Ssh);
-    let service = RdpSessionService::new(hosts.clone(), credentials2.clone(), factory2.clone());
+        .with_plugins(Arc::new(
+            PluginRegistry::builtin().expect("enabled builtins"),
+        ));
     assert!(
         service
             .open(
@@ -220,9 +202,7 @@ async fn rdp_session_plugin_gate_and_protocol_gate_precede_side_effects() {
             .is_err()
     );
     assert_eq!(credentials.calls.load(Ordering::SeqCst), 0);
-    assert_eq!(credentials2.calls.load(Ordering::SeqCst), 0);
     assert!(factory.targets.lock().expect("mutex").is_empty());
-    assert!(factory2.targets.lock().expect("mutex").is_empty());
 }
 
 /// Vault 与覆盖密码两条路径都验证目标、范围及日志脱敏。

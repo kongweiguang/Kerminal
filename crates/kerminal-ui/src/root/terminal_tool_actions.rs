@@ -10,7 +10,7 @@ use kerminal_application::{
     sessions::{
         SessionFilter, SessionService, TerminalCommandContext, UiSessionBinding,
         broadcast::{BroadcastTargetCheck, validate_broadcast_targets},
-        logging::{SessionLogStartRequest, SessionLogState},
+        logging::{SessionLogFormat, SessionLogStartRequest, SessionLogState},
     },
 };
 use kerminal_domain::{
@@ -45,7 +45,7 @@ pub(super) fn handle_terminal_tools_event_from(
         TerminalToolsEvent::BroadcastStop => stop_broadcast(root, source, cx),
         TerminalToolsEvent::BroadcastCancel => cancel_broadcast_draft(root, source, cx),
         TerminalToolsEvent::LogStart { session_id } => {
-            run_log_action(root, source, session_id.clone(), LogAction::Start, cx);
+            run_log_action(root, source, session_id.clone(), LogAction::Start(SessionLogFormat::PlainText), cx);
         }
         TerminalToolsEvent::LogStop { session_id } => {
             run_log_action(root, source, session_id.clone(), LogAction::Stop, cx);
@@ -428,8 +428,8 @@ fn broadcast_target_failure_message(checks: &[BroadcastTargetCheck]) -> String {
 }
 
 #[derive(Clone, Copy)]
-enum LogAction {
-    Start,
+pub(super) enum LogAction {
+    Start(SessionLogFormat),
     Stop,
     Refresh,
 }
@@ -439,8 +439,10 @@ struct LogActionResult {
     error: Option<String>,
 }
 
-/// 在应用 runtime 中执行日志用例，并在 start/stop 报错后读回状态以闭合不确定结果。
-fn run_log_action(
+/// 为工具栏和快捷键串行执行日志用例；失败后回读状态以闭合不确定结果，录制格式及首帧尺寸由调用者和当前会话明确提供。
+///
+/// @author kongweiguang
+pub(super) fn run_log_action(
     root: &mut RootView,
     source: Entity<TerminalToolsView>,
     session_id: SessionId,
@@ -467,7 +469,7 @@ fn run_log_action(
     };
 
     let (request_kind, policy) = match action {
-        LogAction::Start | LogAction::Stop => (
+        LogAction::Start(_) | LogAction::Stop => (
             TerminalToolsRequestKind::LogMutation,
             TerminalToolsRequestPolicy::RejectWhileRunning,
         ),
@@ -525,7 +527,7 @@ fn run_log_action(
         let result = executor
             .run(move |cancellation| async move {
                 let operation_result = match action {
-                    LogAction::Start => {
+                    LogAction::Start(format) => {
                         let session =
                             find_running_session(sessions.as_ref(), &request_session_id).await?;
                         let (shell, cwd) = session_log_metadata(&session);
@@ -535,8 +537,8 @@ fn run_log_action(
                                 session_id: request_session_id.clone(),
                                 shell,
                                 cwd,
-                                format: Default::default(),
-                                initial_size: None,
+                                format,
+                                initial_size: Some(session.size),
                             },
                         )
                         .await
@@ -558,7 +560,7 @@ fn run_log_action(
                     }),
                     Err(error) => {
                         let message = error.public_message().to_owned();
-                        let state = if matches!(action, LogAction::Start | LogAction::Stop)
+                        let state = if matches!(action, LogAction::Start(_) | LogAction::Stop)
                             && !cancellation.is_cancelled()
                         {
                             logs.state(cancellation, request_session_id).await.ok()

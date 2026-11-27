@@ -316,7 +316,7 @@ async fn exercise(
         snapshot["workspaceReady"] == true && snapshot["settingsReady"] == true
     })
     .await?;
-    // plugin_webview 快照的 registeredContent 固定检查 file-search；这里按本轮插件的真实内容身份断言。
+    // 这里按本轮插件的真实结果内容身份断言，确保 http-check 结果视图已冻结注册。
     if services.plugins.content_type(RESULT_CONTENT).is_none() {
         return Err(io::Error::other("http-check 结果内容未注册").into());
     }

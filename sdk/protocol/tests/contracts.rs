@@ -129,24 +129,31 @@ fn script_runtime_is_rejected() {
 }
 
 #[test]
-/// 旧清单中的 network 与 csp 可以继续解析，但不会授予联网或改变视图语义。
-fn legacy_permissions_and_csp_parse_without_effect() {
+/// 旧清单中的描述性权限可继续解析但不产生授权；已移除的 webview 视图必须在解析与 Schema 边界被拒绝。
+fn legacy_permissions_parse_without_effect_and_webview_views_are_rejected() {
     let mut value = valid_manifest();
     value["permissions"] = json!(["ui.notify", "network:example.com"]);
     value["views"] = json!({
-        "page": {"kind":"webview","entry":"web/index.html","csp":"https://example.com"}
+        "page": {"kind":"native","file":"views/page.json"}
     });
     value["contributes"] = json!({
         "commands": [{"id":"refresh","title":"Refresh","keybinding":"ctrl+r"}],
         "settings": {"schema":"schemas/settings.json"},
         "tools": [{"id":"panel","title":"Panel","view":"page","scope":"tab"}]
     });
-    let parsed = parse(&value).expect("legacy manifest");
+    let parsed = parse(&value).expect("native manifest");
     assert_eq!(parsed.permissions, ["ui.notify", "network:example.com"]);
     assert!(matches!(
         parsed.views.get("page"),
-        Some(ViewDefinition::Webview { .. })
+        Some(ViewDefinition::Native { .. })
     ));
+
+    value["views"] = json!({
+        "page": {"kind":"webview","entry":"web/index.html","csp":"https://example.com"}
+    });
+    assert!(parse(&value).is_err());
+    let schema = schema::manifest_json_schema();
+    assert!(!jsonschema::validator_for(&schema).unwrap().is_valid(&value));
 }
 
 #[test]
@@ -181,21 +188,24 @@ fn package_paths_are_portable() {
 }
 
 #[test]
-/// 贡献共享局部命名空间，设置视图和主机表单不能使用 WebView。
+/// 贡献共享局部命名空间，所有视图贡献均只接受已声明的原生视图。
 fn contribution_references_and_ids_are_checked() {
     let mut value = valid_manifest();
-    value["views"] = json!({"panel":{"kind":"native","file":"views/panel.json"}, "web":{"kind":"webview","entry":"web/index.html"}});
+    value["views"] = json!({"panel":{"kind":"native","file":"views/panel.json"}, "editor":{"kind":"native","file":"views/editor.json"}});
     value["contributes"]["tools"] =
         json!([{"id":"panel","title":"Panel","view":"panel","scope":"tab"}]);
     value["contributes"]["tabs"] =
-        json!([{"id":"panel","title":"Tab","view":"web","state_version":1}]);
+        json!([{"id":"panel","title":"Tab","view":"editor","state_version":1}]);
     assert!(parse(&value).is_err());
     value["contributes"]["tabs"][0]["id"] = json!("editor");
     assert!(parse(&value).is_ok());
-    value["contributes"]["settings"] = json!({"schema":"schemas/settings.json","view":"web"});
+    value["contributes"]["settings"] = json!({"schema":"schemas/settings.json","view":"missing"});
     assert!(parse(&value).is_err());
     value["contributes"]["settings"]["view"] = json!("panel");
     assert!(parse(&value).is_ok());
+    value["contributes"]["tabs"][0]["view"] = json!("missing");
+    assert!(parse(&value).is_err());
+    value["contributes"]["tabs"][0]["view"] = json!("editor");
     value["contributes"]["tabs"][0]["id"] = json!("a".repeat(64));
     assert!(parse(&value).is_err());
 }

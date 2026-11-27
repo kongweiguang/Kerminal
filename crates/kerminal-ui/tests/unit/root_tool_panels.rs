@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     ffi::OsString,
     path::PathBuf,
     sync::{
@@ -20,7 +20,8 @@ use gpui_kit::{
 use kerminal_application::{
     AppError, AppResult,
     plugins::{
-        PluginDescriptor, PluginId, PluginRegistry, PluginRegistryBuilder, ToolDescriptor, ToolId,
+        ContentDescriptor, ContentTypeId, PluginDescriptor, PluginId, PluginRegistry,
+        PluginRegistryBuilder, ToolDescriptor, ToolId,
     },
     preferences::{SettingsSnapshot, ToolRailPanelPlacement, ToolRailSettings, ToolRailToolId},
     sessions::{
@@ -1347,9 +1348,56 @@ fn file_target_requires_persisted_ssh_host_identity() {
 /// 构造带内置与外部贡献的冻结目录，验证门禁只读取启用视图而不改写声明。
 ///
 /// @author kongweiguang
-fn gating_registry(builtin_states: &[(&str, bool)]) -> PluginRegistry {
+/// 构造测试冻结目录：核心内置贡献以 `kerminal` 注册，被测停用项归属到默认停用的外部测试提供方。
+///
+/// @author kongweiguang
+fn gating_registry(disabled: &[&str]) -> PluginRegistry {
     let mut builder = PluginRegistryBuilder::new();
-    builder.register_builtins().expect("valid builtins");
+    let kerminal = PluginId::new("kerminal").expect("valid core provider");
+    let disabled_provider = PluginId::new("test.disabled").expect("valid disabled provider");
+    builder.register_provider(PluginDescriptor::builtin(
+        kerminal.clone(),
+        "Kerminal",
+        false,
+    ));
+    builder.register_provider(PluginDescriptor::new(
+        disabled_provider.clone(),
+        "Disabled",
+        false,
+    ));
+    let commands_provider = if disabled.contains(&"commands") {
+        disabled_provider.clone()
+    } else {
+        kerminal.clone()
+    };
+    builder.register_content_type(ContentDescriptor::new(
+        ContentTypeId::new("commands").expect("valid content id"),
+        commands_provider,
+        "Commands",
+    ));
+    for (id, name) in [
+        ("agentLauncher", "Agent"),
+        ("sftp", "SFTP"),
+        ("snippets", "Snippets"),
+        ("tmux", "tmux"),
+        ("ports", "Port forwarding"),
+        ("system", "System"),
+        ("logs", "Logs"),
+        ("containers", "Containers"),
+        ("context", "Context"),
+    ] {
+        let provider = if disabled.contains(&id) {
+            disabled_provider.clone()
+        } else {
+            kerminal.clone()
+        };
+        builder.register_tool(ToolDescriptor::new(
+            ToolId::new(id).expect("valid tool id"),
+            provider,
+            name,
+            None,
+        ));
+    }
     // 同名外部 provider 分别覆盖启用与禁用来源，确认 Plugin 工具按 owner 状态过滤。
     for (provider, enabled) in [("acme.panel", true), ("acme.off", false)] {
         let id = PluginId::new(provider).expect("valid provider");
@@ -1361,13 +1409,7 @@ fn gating_registry(builtin_states: &[(&str, bool)]) -> PluginRegistry {
             None,
         ));
     }
-    let states = builtin_states
-        .iter()
-        .map(|(id, enabled)| (PluginId::new(*id).expect("valid unit id"), *enabled))
-        .collect::<BTreeMap<_, _>>();
-    builder
-        .freeze_with_builtin_states(&states)
-        .expect("valid registry")
+    builder.freeze().expect("valid registry")
 }
 
 /// 右栏集中门禁同时覆盖内置与外部工具：禁用只影响对应 owner，
@@ -1376,7 +1418,7 @@ fn gating_registry(builtin_states: &[(&str, bool)]) -> PluginRegistry {
 /// @author kongweiguang
 #[test]
 fn rail_gate_reads_frozen_builtin_and_external_enablement() {
-    let registry = gating_registry(&[("kerminal.sftp", false), ("kerminal.tmux", false)]);
+    let registry = gating_registry(&["sftp", "tmux"]);
     assert!(!tool_rail_tool_enabled(&registry, ToolRailToolId::Sftp));
     assert!(!tool_rail_tool_enabled(&registry, ToolRailToolId::Tmux));
     assert!(tool_rail_tool_enabled(&registry, ToolRailToolId::Snippets));
@@ -1402,73 +1444,12 @@ fn empty_registry_keeps_standalone_rail_entries_available() {
     assert!(disabled_tool_rail_tools(&registry).is_empty());
 }
 
-/// SSH 是 tmux、服务器信息、容器与端口转发的真实执行通道；关闭 SSH 后这些入口
-/// 必须与 MCP guides_tools 的 ssh-command/tmux/server-info/container/port-forward
-/// 规则一致地消失，而只依赖自身单元的 SFTP、日志、片段和 Agent 不受影响。
-///
-/// @author kongweiguang
-#[test]
-fn ssh_dependency_hides_operations_tools_only() {
-    let registry = gating_registry(&[("kerminal.ssh", false)]);
-    for tool in [
-        ToolRailToolId::Tmux,
-        ToolRailToolId::System,
-        ToolRailToolId::Containers,
-        ToolRailToolId::Ports,
-    ] {
-        assert!(
-            !tool_rail_tool_enabled(&registry, tool),
-            "{tool:?} must require the SSH unit"
-        );
-    }
-    for tool in [
-        ToolRailToolId::Sftp,
-        ToolRailToolId::Logs,
-        ToolRailToolId::Snippets,
-        ToolRailToolId::AgentLauncher,
-        ToolRailToolId::Context,
-    ] {
-        assert!(
-            tool_rail_tool_enabled(&registry, tool),
-            "{tool:?} keeps only its own unit"
-        );
-    }
-    assert_eq!(
-        disabled_tool_rail_tools(&registry),
-        BTreeSet::from([
-            ToolRailToolId::Containers,
-            ToolRailToolId::Ports,
-            ToolRailToolId::System,
-            ToolRailToolId::Tmux,
-            ToolRailToolId::from_id("acme.off/panel").expect("valid disabled plugin id"),
-        ]),
-        "command palette candidates must skip the same SSH-dependent and disabled-plugin tools"
-    );
-
-    // 恢复 SSH 后同一持久偏好重新投影，确认过滤只读取启用视图而不删除偏好。
-    let restored = gating_registry(&[]);
-    assert!(tool_rail_tool_enabled(&restored, ToolRailToolId::Tmux));
-    assert!(tool_rail_tool_enabled(&restored, ToolRailToolId::Ports));
-    let restored_disabled = disabled_tool_rail_tools(&restored);
-    for tool in [
-        ToolRailToolId::Tmux,
-        ToolRailToolId::System,
-        ToolRailToolId::Containers,
-        ToolRailToolId::Ports,
-    ] {
-        assert!(
-            !restored_disabled.contains(&tool),
-            "{tool:?} returns after SSH is re-enabled"
-        );
-    }
-}
-
-/// ports 与 containers 的自身单元仍由 owner 判定；关闭自身单元不能只靠 SSH 恢复。
+/// ports 与 containers 的自身工具按 owner 启停判定；关闭时只影响对应工具而保持其余工具可用。
 ///
 /// @author kongweiguang
 #[test]
 fn operations_owner_unit_still_required_when_ssh_enabled() {
-    let registry = gating_registry(&[("kerminal.ports", false), ("kerminal.containers", false)]);
+    let registry = gating_registry(&["ports", "containers"]);
     assert!(!tool_rail_tool_enabled(&registry, ToolRailToolId::Ports));
     assert!(!tool_rail_tool_enabled(
         &registry,
@@ -1478,13 +1459,13 @@ fn operations_owner_unit_still_required_when_ssh_enabled() {
     assert!(tool_rail_tool_enabled(&registry, ToolRailToolId::System));
 }
 
-/// 片段内容由 commands 单元承载；程序化 OpenSnippetPanel 入口和 Rail 图标
-/// 必须共享同一判定，禁用时保持原工作区而不切换到命令中心页。
+/// 片段内容由 `commands` 内容声明承载；程序化 OpenSnippetPanel 入口和 Rail 图标
+/// 在 `commands`/`snippets` 不可用时共享拒绝语义，核心静态注册下保持放行。
 ///
 /// @author kongweiguang
 #[test]
 fn commands_unit_gates_snippet_content_entry() {
-    let registry = gating_registry(&[("kerminal.commands", false)]);
+    let registry = gating_registry(&["commands", "snippets"]);
     assert!(!commands_content_enabled(&registry));
     assert!(!tool_rail_tool_enabled(&registry, ToolRailToolId::Snippets));
     assert!(disabled_tool_rail_tools(&registry).contains(&ToolRailToolId::Snippets));

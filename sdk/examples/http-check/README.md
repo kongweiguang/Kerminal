@@ -6,6 +6,6 @@
 
 插件启用后完全信任：Sidecar 以当前用户权限运行，具备完整文件、网络和进程能力，HTTP 请求由 Sidecar 直接发起，清单不声明也不要求任何网络权限。实际连通范围受操作系统网络机制约束，插件不宣称绕过。
 
-开发时使用 Node.js 24 运行 `node scripts/build.mjs`，只生成随包的静态视图与资源；Sidecar 二进制由 `kerminal-plugin build --platform <platform>` 构建，构建时注入清单版本作为握手身份。安装用户无需 Node 或 Rust。
+开发与构建全程基于 Rust，不依赖任何 JavaScript 运行时：使用 `kerminal-plugin build --platform <platform> --official` 复制 `resources/` 静态视图与资源并编译 Sidecar 二进制（构建时注入清单版本作为握手身份）；安装用户无需 Rust。
 
 网络检查复用宿主同一套 `reqwest 0.12.28` + `rustls-tls`，不引入第二套 TLS 栈。桌面端到端主机类型表单与结果标签验收仍需真实窗口执行，本目录不声称已完成。

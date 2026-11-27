@@ -1,21 +1,16 @@
-//! 验证帮助与运行态快照按插件启用视图裁剪推荐内容。
+//! 验证帮助与运行态快照与核心目录、端点作用域的一致性。
 //!
 //! 帮助工具容易被外部 Agent 当作调用入口，因此这里走真实 RMCP 往返，
 //! 同时核对目录、工作流、快照工具族与 refreshTools，而不是只测内部映射。
 //!
 //! @author kongweiguang
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    net::SocketAddr,
-    sync::Arc,
-    time::Duration,
-};
+use std::{collections::BTreeSet, net::SocketAddr, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use kerminal_application::{
     AppError, AppResult,
-    plugins::{PluginId, PluginRegistry, PluginRegistryBuilder},
+    plugins::{PluginRegistry, PluginRegistryBuilder},
     sessions::{
         CreateSessionRequest, PlainTextSnapshot, PlainTextSnapshotRequest, RenderSnapshot,
         RenderSnapshotRequest, ScrollRequest, SessionFilter, SessionRuntimeMetadata,
@@ -227,21 +222,13 @@ impl SessionService for EmptySessionService {
     }
 }
 
-/// 构造带指定禁用单元的真实冻结视图；其余内置单元保持启用。
+/// 构造仅包含核心默认能力的冻结插件注册表。
 ///
 /// @author kongweiguang
-fn registry_with_disabled(disabled: &[&str]) -> Arc<PluginRegistry> {
+fn default_plugin_registry() -> Arc<PluginRegistry> {
     let mut builder = PluginRegistryBuilder::new();
     builder.register_builtins().expect("内置声明应可注册");
-    let states = disabled
-        .iter()
-        .map(|id| (PluginId::new(*id).expect("valid builtin unit id"), false))
-        .collect::<BTreeMap<_, _>>();
-    Arc::new(
-        builder
-            .freeze_with_builtin_states(&states)
-            .expect("启用视图应可冻结"),
-    )
+    Arc::new(builder.freeze().expect("启用视图应可冻结"))
 }
 
 /// 启动真实 loopback server 并完成 RMCP 握手。
@@ -340,7 +327,7 @@ fn area_families(app: &Value) -> Vec<String> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn full_enablement_keeps_guide_structure() {
     let services =
-        McpServices::new(Arc::new(EmptySessionService)).with_plugins(registry_with_disabled(&[]));
+        McpServices::new(Arc::new(EmptySessionService)).with_plugins(default_plugin_registry());
     let (client, server) = start_client(services).await;
 
     let app = call(&client, "kerminal.help", json!({"topic":"app"})).await;
@@ -405,151 +392,13 @@ async fn full_enablement_keeps_guide_structure() {
     stop(client, server).await;
 }
 
-/// 关闭 SSH、RDP 与容器族后，帮助与快照不再引用对应入口或工具。
+/// 会话 endpoint 在默认核心能力下保持 target_context 推荐，不回落到核心终端读取。
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn disabled_ssh_rdp_and_containers_trim_recommendations() {
-    let services =
-        McpServices::new(Arc::new(EmptySessionService)).with_plugins(registry_with_disabled(&[
-            "kerminal.ssh",
-            "kerminal.rdp",
-            "kerminal.containers",
-        ]));
-    let (client, server) = start_client(services).await;
-
-    let app = call(&client, "kerminal.help", json!({"topic":"app"})).await;
-    let app_text = app.to_string();
-    assert!(!app_text.contains("ssh.command"), "{app_text}");
-    assert!(!app_text.contains("port-forward"), "{app_text}");
-    assert!(!app_text.contains("\"credentials\""), "{app_text}");
-    assert!(app.get("containerPanel").is_none());
-    let families = area_families(&app);
-    assert!(!families.iter().any(|family| family == "ssh"));
-    assert!(!families.iter().any(|family| family == "port-forward"));
-    assert!(!families.iter().any(|family| family == "credentials"));
-    assert!(families.iter().any(|family| family == "terminal"));
-
-    let ssh_intent = call(
-        &client,
-        "kerminal.help",
-        json!({"topic":"operation","intent":"ssh-command"}),
-    )
-    .await;
-    assert_eq!(ssh_intent["intent"], "overview");
-    assert!(!ssh_intent.to_string().contains("ssh.command"));
-
-    let port_intent = call(
-        &client,
-        "kerminal.help",
-        json!({"topic":"operation","intent":"port-forward"}),
-    )
-    .await;
-    assert_eq!(port_intent["intent"], "overview");
-    assert!(!port_intent.to_string().contains("port_forward"));
-
-    let credentials_intent = call(
-        &client,
-        "kerminal.help",
-        json!({"topic":"operation","intent":"credentials"}),
-    )
-    .await;
-    // 仅 SFTP 启用时带凭据主机保存仍可见，凭据意图保留但不得推荐不可见的 vault。
-    assert_eq!(credentials_intent["intent"], "credentials");
-    assert!(
-        credentials_intent["availableReferencedToolIds"]
-            .as_array()
-            .expect("available ids")
-            .iter()
-            .any(|id| id == "kerminal.host.upsert_with_credential")
-    );
-    assert!(!credentials_intent.to_string().contains("kerminal.vault"));
-
-    let snapshot = call(&client, "kerminal.runtime_snapshot", json!({})).await;
-    let snapshot_families = snapshot["toolFamilies"]
-        .as_array()
-        .expect("families")
-        .iter()
-        .filter_map(Value::as_str)
-        .collect::<Vec<_>>();
-    for family in ["ssh", "credentials", "port-forward"] {
-        assert!(!snapshot_families.contains(&family), "{family}");
-    }
-    assert!(snapshot_families.contains(&"sftp"));
-    stop(client, server).await;
-}
-
-/// 关闭 SFTP 后不推荐传输工具，SSH 入口与终端核心能力不受影响。
-///
-/// @author kongweiguang
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn disabled_sftp_trims_transfer_recommendations() {
+async fn agent_recommendations_keep_target_context() {
     let services = McpServices::new(Arc::new(EmptySessionService))
-        .with_plugins(registry_with_disabled(&["kerminal.sftp"]));
-    let (client, server) = start_client(services).await;
-
-    let app = call(&client, "kerminal.help", json!({"topic":"app"})).await;
-    let app_text = app.to_string();
-    assert!(!app_text.contains("sftp.transfer"), "{app_text}");
-    assert!(!area_families(&app).iter().any(|family| family == "sftp"));
-    assert!(app_text.contains("ssh.command"));
-
-    let sftp_intent = call(
-        &client,
-        "kerminal.help",
-        json!({"topic":"operation","intent":"sftp"}),
-    )
-    .await;
-    assert_eq!(sftp_intent["intent"], "overview");
-    assert!(!sftp_intent.to_string().contains("sftp.transfer"));
-
-    let snapshot = call(&client, "kerminal.runtime_snapshot", json!({})).await;
-    let snapshot_families = snapshot["toolFamilies"]
-        .as_array()
-        .expect("families")
-        .iter()
-        .filter_map(Value::as_str)
-        .collect::<Vec<_>>();
-    assert!(!snapshot_families.contains(&"sftp"));
-    assert!(snapshot_families.contains(&"ssh"));
-    stop(client, server).await;
-}
-
-/// 会话 endpoint 在 Agent 单元关闭时不再推荐 target_context，会话意图回落到 overview。
-/// 启用时保持原有 target_context 推荐，避免裁剪逻辑误伤正常会话。
-///
-/// @author kongweiguang
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn agent_recommendations_follow_agents_unit() {
-    let services = McpServices::new(Arc::new(EmptySessionService))
-        .with_plugins(registry_with_disabled(&["kerminal.agents"]))
-        .for_agent_session(AgentSessionId::new());
-    let (client, server) = start_client(services).await;
-
-    let app = call(&client, "kerminal.help", json!({"topic":"app"})).await;
-    assert_eq!(
-        app["sessionWorkspace"]["refreshTools"],
-        json!(["terminal.list", "terminal.snapshot"])
-    );
-    assert!(!app.to_string().contains("target_context"));
-    assert!(
-        !area_families(&app)
-            .iter()
-            .any(|family| family == "agent-session")
-    );
-
-    let session_intent = call(
-        &client,
-        "kerminal.help",
-        json!({"topic":"operation","intent":"session-terminal"}),
-    )
-    .await;
-    assert_eq!(session_intent["intent"], "overview");
-    assert!(!session_intent.to_string().contains("target_context"));
-    stop(client, server).await;
-
-    let services = McpServices::new(Arc::new(EmptySessionService))
-        .with_plugins(registry_with_disabled(&[]))
+        .with_plugins(default_plugin_registry())
         .for_agent_session(AgentSessionId::new());
     let (client, server) = start_client(services).await;
     let app = call(&client, "kerminal.help", json!({"topic":"app"})).await;
@@ -574,22 +423,19 @@ async fn agent_recommendations_follow_agents_unit() {
     stop(client, server).await;
 }
 
-/// 帮助的实体、writeToolIds 与 tool_help 必须与 tools/list 共用同一可见集合。
-///
-/// ssh 与 rdp 禁用但 sftp 启用时，带凭据主机保存仍可调用；凭据加密与
-/// credentials 显示族同时隐藏，不能出现“目录已隐藏却仍在推荐”的漂移。
+/// 帮助的实体、writeToolIds 与 tool_help 必须与 tools/list 共用同一核心目录可见集合。
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn help_surfaces_share_catalog_visibility_with_tools_list() {
-    let services = McpServices::new(Arc::new(EmptySessionService))
-        .with_plugins(registry_with_disabled(&["kerminal.ssh", "kerminal.rdp"]));
+    let services =
+        McpServices::new(Arc::new(EmptySessionService)).with_plugins(default_plugin_registry());
     let (client, server) = start_client(services).await;
     let names = tool_names(&client)
         .await
         .into_iter()
         .collect::<BTreeSet<_>>();
-    assert!(!names.contains("kerminal.vault.encrypt_secret"));
+    assert!(names.contains("kerminal.vault.encrypt_secret"));
     assert!(names.contains("kerminal.host.upsert_with_credential"));
 
     let overview = call_envelope(&client, "kerminal.help", json!({"topic":"overview"})).await;
@@ -608,17 +454,14 @@ async fn help_surfaces_share_catalog_visibility_with_tools_list() {
         .filter_map(Value::as_str)
         .collect::<BTreeSet<_>>();
     assert!(write_ids.contains("kerminal.host.upsert_with_credential"));
-    assert!(!write_ids.contains("kerminal.vault.encrypt_secret"));
+    assert!(write_ids.contains("kerminal.vault.encrypt_secret"));
     let families = overview["data"]["runtimeToolFamilies"]
         .as_array()
         .expect("runtime tool families")
         .iter()
         .filter_map(|family| family["id"].as_str())
         .collect::<BTreeSet<_>>();
-    assert!(
-        !families.contains("credentials"),
-        "credentials family hides when SSH and RDP are both disabled"
-    );
+    assert!(families.contains("credentials"));
     assert!(families.contains("sftp"));
 
     let host_help = call(
@@ -634,39 +477,25 @@ async fn help_surfaces_share_catalog_visibility_with_tools_list() {
         json!({"topic":"tools","toolId":"kerminal.vault.encrypt_secret"}),
     )
     .await;
-    assert_eq!(vault_help["matchedToolCount"], 0, "{vault_help}");
+    assert_eq!(vault_help["matchedToolCount"], 1, "{vault_help}");
+    let missing_help = call(
+        &client,
+        "kerminal.help",
+        json!({"topic":"tools","toolId":"ssh.exec"}),
+    )
+    .await;
+    assert_eq!(missing_help["matchedToolCount"], 0, "{missing_help}");
     assert!(
-        vault_help["missingToolIds"]
+        missing_help["missingToolIds"]
             .as_array()
             .expect("missing ids")
             .iter()
-            .any(|id| id == "kerminal.vault.encrypt_secret")
-    );
-    stop(client, server).await;
-
-    // 仅关闭 SSH、保留 RDP 时两个凭据工具都可发现，credentials 显示族也保留。
-    let services = McpServices::new(Arc::new(EmptySessionService))
-        .with_plugins(registry_with_disabled(&["kerminal.ssh"]));
-    let (client, server) = start_client(services).await;
-    let names = tool_names(&client).await;
-    for tool in [
-        "kerminal.vault.encrypt_secret",
-        "kerminal.host.upsert_with_credential",
-    ] {
-        assert!(names.iter().any(|name| name == tool), "{tool}: {names:?}");
-    }
-    let overview = call(&client, "kerminal.help", json!({"topic":"overview"})).await;
-    assert!(
-        overview["runtimeToolFamilies"]
-            .as_array()
-            .expect("runtime tool families")
-            .iter()
-            .any(|family| family["id"] == "credentials")
+            .any(|id| id == "ssh.exec")
     );
     stop(client, server).await;
 }
 
-/// 全局 endpoint 上的 session-terminal 意图缺少主工具是范围限制，不是插件禁用。
+/// 全局 endpoint 上的 session-terminal 意图缺少主工具是范围限制，不是能力禁用。
 ///
 /// 误报 capabilities disabled 会引导调用方去扩展页徒劳启用插件。
 ///
@@ -674,7 +503,7 @@ async fn help_surfaces_share_catalog_visibility_with_tools_list() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn global_session_intent_reports_endpoint_scope_not_disabled() {
     let services =
-        McpServices::new(Arc::new(EmptySessionService)).with_plugins(registry_with_disabled(&[]));
+        McpServices::new(Arc::new(EmptySessionService)).with_plugins(default_plugin_registry());
     let (client, server) = start_client(services).await;
     let guide = call(
         &client,
@@ -693,30 +522,5 @@ async fn global_session_intent_reports_endpoint_scope_not_disabled() {
             .iter()
             .any(|id| id == "kerminal.agent.target_context")
     );
-    stop(client, server).await;
-}
-
-/// SSH 禁用后帮助静态文案不再把 SSH 能力描述为工作区或容器面板能力。
-///
-/// @author kongweiguang
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn ssh_disabled_guide_stops_describing_ssh_capabilities() {
-    let services = McpServices::new(Arc::new(EmptySessionService))
-        .with_plugins(registry_with_disabled(&["kerminal.ssh"]));
-    let (client, server) = start_client(services).await;
-    let app = call(&client, "kerminal.help", json!({"topic":"app"})).await;
-    assert!(
-        app.get("containerPanel").is_none(),
-        "container panel binds SSH hosts: {app}"
-    );
-    let terminal_purpose = app["areas"]
-        .as_array()
-        .expect("areas")
-        .iter()
-        .find(|area| area["id"] == "terminal-workspace")
-        .and_then(|area| area["purpose"].as_str())
-        .expect("terminal workspace purpose");
-    assert!(!terminal_purpose.contains("SSH"), "{terminal_purpose}");
-    assert!(!app.to_string().contains("ssh.command"), "{app}");
     stop(client, server).await;
 }

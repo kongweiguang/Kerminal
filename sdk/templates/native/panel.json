@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "data": {},
+  "root": {
+    "type": "text",
+    "text": "%panel.body%"
+  }
+}

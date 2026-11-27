@@ -1,13 +1,10 @@
-//! 验证 `kerminal.commands` 启停视图对 `::` 片段建议的入口门禁。
+//! 验证 `::` 片段建议在注入唯一内置注册表与未注入注册表时均保持正常候选。
 //!
 //! @author kongweiguang
 
-use std::{
-    collections::BTreeMap,
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
 };
 
 use async_trait::async_trait;
@@ -19,7 +16,7 @@ use kerminal_application::{
         SnippetImportBatchRequest, SnippetImportBatchState, SnippetRepository,
         VersionedCommandDefinition,
     },
-    plugins::{PluginId, PluginRegistry, PluginRegistryBuilder, capabilities::COMMANDS_UNIT},
+    plugins::PluginRegistry,
 };
 use kerminal_domain::{
     commands::{
@@ -242,23 +239,6 @@ fn catalog_item() -> SnippetCatalogItem {
     }
 }
 
-/// 用显式内置状态冻结生产声明，只改变 commands 单元的启用视图。
-///
-/// @author kongweiguang
-fn registry(commands_enabled: bool) -> Arc<PluginRegistry> {
-    let mut builder = PluginRegistryBuilder::new();
-    builder.register_builtins().expect("内置声明应可注册");
-    let states = BTreeMap::from([(
-        PluginId::new(COMMANDS_UNIT).expect("commands 是合法单元身份"),
-        commands_enabled,
-    )]);
-    Arc::new(
-        builder
-            .freeze_with_builtin_states(&states)
-            .expect("内置启停视图应可冻结"),
-    )
-}
-
 /// 输入固定为 `::de`，只请求 Snippet 来源，避免历史查询干扰仓储计数。
 ///
 /// @author kongweiguang
@@ -281,45 +261,23 @@ fn request() -> CommandSuggestionRequest {
     }
 }
 
-/// commands 禁用时 `::` 前缀必须立即返回空，且不访问片段目录。
-///
-/// 片段面板已经拒绝打开，若此处仍产出候选，用户会看到一个无法完成的能力入口。
-///
-/// @author kongweiguang
-#[tokio::test]
-async fn disabled_commands_suppress_snippet_candidates_without_repository_access() {
-    let snippets = Arc::new(CountingSnippets::new());
-    let provider = HistoryCommandSuggestionProvider::new(
-        Arc::new(UnusedHistory),
-        Arc::clone(&snippets) as Arc<dyn SnippetRepository>,
-    )
-    .with_plugins(registry(false));
-
-    let candidates = provider
-        .suggest(request(), CancellationToken::new())
-        .await
-        .expect("禁用 commands 应按空建议成功返回");
-
-    assert!(candidates.is_empty());
-    assert_eq!(snippets.list_count(), 0);
-}
-
-/// commands 启用时保持既有片段候选与目录查询行为。
+/// 注入唯一内置注册表时保持既有片段候选与目录查询行为。
 ///
 /// @author kongweiguang
 #[tokio::test]
 async fn enabled_commands_keep_snippet_candidates() {
     let snippets = Arc::new(CountingSnippets::new());
+    let registry = Arc::new(PluginRegistry::builtin().expect("内置声明应可冻结"));
     let provider = HistoryCommandSuggestionProvider::new(
         Arc::new(UnusedHistory),
         Arc::clone(&snippets) as Arc<dyn SnippetRepository>,
     )
-    .with_plugins(registry(true));
+    .with_plugins(registry);
 
     let candidates = provider
         .suggest(request(), CancellationToken::new())
         .await
-        .expect("启用 commands 时片段建议应正常返回");
+        .expect("注入内置目录时片段建议应正常返回");
 
     assert_eq!(candidates.len(), 1);
     assert_eq!(candidates[0].id, "snippet:user-deploy");

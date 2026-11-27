@@ -11,7 +11,10 @@ use std::{
 use gpui_kit::SharedString;
 use kerminal_application::{
     PublicErrorCode,
-    plugins::{PluginId, PluginRegistry, PluginRegistryBuilder},
+    plugins::{
+        HostTypeDescriptor, HostTypeId, PluginDescriptor, PluginId, PluginRegistry,
+        PluginRegistryBuilder, ToolDescriptor, ToolId,
+    },
     workspace::{
         WorkspaceFileAccess, WorkspaceFileSource, WorkspaceLocalMachineScope,
         WorkspaceMachineStatus, WorkspacePaneMode, WorkspaceSessionDocument,
@@ -60,7 +63,7 @@ use crate::{
         workspace_runtime::{OrphanCleanupInput, RuntimePanePhase, WorkspaceRuntime},
         workspace_sessions::{
             StartupWorkspaceFocusGate, container_exec_command, container_restore_gate,
-            ensure_workspace_protocol_enabled, frozen_unit_enabled,
+            ensure_workspace_protocol_enabled, frozen_host_type_enabled, frozen_tool_enabled,
             initial_workspace_file_center_panel, record_workspace_restore_failure,
             should_recover_snapshot_conflict, startup_workspace_terminal_focus_target,
             tmux_binding_matches_target, tmux_restore_gate, workspace_protocol_disabled,
@@ -2003,47 +2006,73 @@ fn workspace_restore_gates_reject_disabled_ssh_containers_and_tmux() {
     assert!(error.public_message().contains("原标签和状态仍保留"));
 }
 
-/// 冻结视图只在单元已注册且被禁用时拒绝；空目录代表测试/离线宿主未接入插件，
+/// 冻结视图只在能力已注册且所属提供方禁用时拒绝；空目录代表测试/离线宿主未接入插件，
 /// 与既有 Rail 门禁一致保持放行，生产组合根始终注入完整内置快照。
 ///
 /// @author kongweiguang
 #[test]
 fn frozen_plugin_view_blocks_only_registered_disabled_units() {
-    assert!(frozen_unit_enabled(
-        &PluginRegistry::default(),
-        "kerminal.tmux"
-    ));
+    assert!(frozen_host_type_enabled(&PluginRegistry::default(), "ssh"));
+    assert!(frozen_tool_enabled(&PluginRegistry::default(), "tmux"));
 
-    let registry =
-        gated_workspace_plugins(&["kerminal.ssh", "kerminal.containers", "kerminal.tmux"]);
-    assert!(!frozen_unit_enabled(&registry, "kerminal.ssh"));
-    assert!(!frozen_unit_enabled(&registry, "kerminal.containers"));
-    assert!(!frozen_unit_enabled(&registry, "kerminal.tmux"));
-    assert!(frozen_unit_enabled(&registry, "kerminal.sftp"));
+    let registry = gated_workspace_plugins(&["ssh", "containers", "tmux"]);
+    assert!(!frozen_host_type_enabled(&registry, "ssh"));
+    assert!(!frozen_tool_enabled(&registry, "containers"));
+    assert!(!frozen_tool_enabled(&registry, "tmux"));
+    assert!(frozen_host_type_enabled(&registry, "sftp"));
     assert!(
         container_restore_gate(
-            frozen_unit_enabled(&registry, "kerminal.ssh"),
-            frozen_unit_enabled(&registry, "kerminal.containers"),
+            frozen_host_type_enabled(&registry, "ssh"),
+            frozen_tool_enabled(&registry, "containers"),
         )
         .is_err()
     );
-    assert!(tmux_restore_gate(frozen_unit_enabled(&registry, "kerminal.tmux")).is_err());
+    assert!(tmux_restore_gate(frozen_tool_enabled(&registry, "tmux")).is_err());
 }
 
-/// 只关闭指定内置单元的冻结目录；其余单元保持启用，避免测试自行推断插件族。
+/// 只关闭指定测试能力的冻结目录；核心内建提供方 `kerminal` 始终启用，被关闭项归属到停用提供方。
+///
+/// @author kongweiguang
 fn gated_workspace_plugins(disabled: &[&str]) -> PluginRegistry {
     let mut builder = PluginRegistryBuilder::new();
-    builder.register_builtins().expect("valid builtins");
-    let states = kerminal_application::plugins::builtin_unit_ids()
-        .iter()
-        .map(|id| {
-            (
-                PluginId::new(*id).expect("valid builtin id"),
-                !disabled.contains(id),
-            )
-        })
-        .collect::<BTreeMap<_, _>>();
-    builder
-        .freeze_with_builtin_states(&states)
-        .expect("valid gated registry")
+    let kerminal = PluginId::new("kerminal").expect("valid core provider id");
+    let disabled_provider = PluginId::new("test.disabled").expect("valid disabled provider id");
+    builder.register_provider(PluginDescriptor::builtin(
+        kerminal.clone(),
+        "Kerminal",
+        false,
+    ));
+    builder.register_provider(PluginDescriptor::new(
+        disabled_provider.clone(),
+        "Disabled",
+        false,
+    ));
+    for kind in ["ssh", "sftp"] {
+        let provider = if disabled.contains(&kind) {
+            disabled_provider.clone()
+        } else {
+            kerminal.clone()
+        };
+        builder.register_host_type(HostTypeDescriptor::new(
+            HostTypeId::new(format!("host.{kind}")).expect("valid host type id"),
+            provider,
+            kind,
+            kind,
+            None,
+        ));
+    }
+    for tool in ["containers", "tmux"] {
+        let provider = if disabled.contains(&tool) {
+            disabled_provider.clone()
+        } else {
+            kerminal.clone()
+        };
+        builder.register_tool(ToolDescriptor::new(
+            ToolId::new(tool).expect("valid tool id"),
+            provider,
+            tool,
+            None,
+        ));
+    }
+    builder.freeze().expect("valid gated registry")
 }

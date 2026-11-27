@@ -102,8 +102,8 @@ pub(super) fn open_pinned_files(
         cx.notify();
         return;
     };
-    if !(root.services.plugins.providers().is_empty()
-        || root.services.plugins.is_enabled("kerminal.containers"))
+    if !(root.services.plugins.tools().is_empty()
+        || root.services.plugins.tool_enabled("containers"))
     {
         root.status = Some(crate::locale::text(
             "容器插件已禁用，请先在插件设置中启用。",

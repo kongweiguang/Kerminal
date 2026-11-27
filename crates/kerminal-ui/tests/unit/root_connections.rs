@@ -13,7 +13,10 @@ use kerminal_application::{
         HostGroupDraft, HostGroupSnapshot, HostManagementRepository, HostManagementService,
         HostRouteSettings, HostSftpOptions, HostTerminalOptions, ManagedHost, RdpDisplayOptions,
     },
-    plugins::{PluginId, PluginRegistry, PluginRegistryBuilder},
+    plugins::{
+        HostTypeDescriptor, HostTypeId, PluginDescriptor, PluginId, PluginRegistry,
+        PluginRegistryBuilder, ToolDescriptor, ToolId,
+    },
     workspace::{
         WorkspaceContainerRuntime, WorkspaceMachineStatus, WorkspacePaneMode,
         WorkspacePinnedContainer, WorkspaceSessionDocument, WorkspaceSessionPane,
@@ -441,17 +444,7 @@ fn settle(runtime: &tokio::runtime::Runtime, visual: &mut VisualTestContext) {
 /// @author kongweiguang
 #[gpui_kit::test]
 fn disabled_sftp_workbench_entry_fails_without_opening_the_editor(app: &mut TestAppContext) {
-    let mut builder = PluginRegistryBuilder::new();
-    builder.register_builtins().expect("内置声明应可注册");
-    let states = std::collections::BTreeMap::from([(
-        PluginId::new("kerminal.sftp").expect("插件 ID 应合法"),
-        false,
-    )]);
-    let registry = Arc::new(
-        builder
-            .freeze_with_builtin_states(&states)
-            .expect("内置状态应可冻结"),
-    );
+    let registry = registry_with_disabled(&["kerminal.sftp"]);
     let (runtime, root, visual) =
         crate::root::external_auth::tests::host_file_workspace_fixture(app, |services| services);
     settle(&runtime, visual);
@@ -584,19 +577,60 @@ impl HostManagementRepository for PickerDirectory {
     }
 }
 
-/// 冻结测试插件视图；未列出的内置单元保持生产默认启用。
+/// 冻结测试插件视图；核心贡献以 `kerminal` 静态注册，被关闭项归属到停用测试提供方。
+///
+/// @author kongweiguang
 fn registry_with_disabled(disabled: &[&str]) -> Arc<PluginRegistry> {
     let mut builder = PluginRegistryBuilder::new();
-    builder.register_builtins().expect("内置声明应可注册");
-    let states: BTreeMap<PluginId, bool> = disabled
-        .iter()
-        .map(|id| (PluginId::new(*id).expect("插件 ID 应合法"), false))
-        .collect();
-    Arc::new(
-        builder
-            .freeze_with_builtin_states(&states)
-            .expect("内置状态应可冻结"),
-    )
+    let kerminal = PluginId::new("kerminal").expect("核心提供方 ID 应合法");
+    let disabled_provider = PluginId::new("test.disabled").expect("停用提供方 ID 应合法");
+    builder.register_provider(PluginDescriptor::builtin(
+        kerminal.clone(),
+        "Kerminal",
+        false,
+    ));
+    builder.register_provider(PluginDescriptor::new(
+        disabled_provider.clone(),
+        "Disabled",
+        false,
+    ));
+    for (kind, name) in [
+        ("local", "Local"),
+        ("ssh", "SSH"),
+        ("sftp", "SFTP"),
+        ("telnet", "Telnet"),
+        ("serial", "Serial"),
+        ("rdp", "RDP"),
+    ] {
+        let legacy_unit = format!("kerminal.{kind}");
+        let provider = if disabled.contains(&legacy_unit.as_str()) || disabled.contains(&kind) {
+            disabled_provider.clone()
+        } else {
+            kerminal.clone()
+        };
+        builder.register_host_type(HostTypeDescriptor::new(
+            HostTypeId::new(format!("host.{kind}")).expect("主机类型 ID 应合法"),
+            provider,
+            kind,
+            name,
+            None,
+        ));
+    }
+    for (id, name) in [("containers", "Containers"), ("sftp", "SFTP")] {
+        let legacy_unit = format!("kerminal.{id}");
+        let provider = if disabled.contains(&legacy_unit.as_str()) || disabled.contains(&id) {
+            disabled_provider.clone()
+        } else {
+            kerminal.clone()
+        };
+        builder.register_tool(ToolDescriptor::new(
+            ToolId::new(id).expect("工具 ID 应合法"),
+            provider,
+            name,
+            None,
+        ));
+    }
+    Arc::new(builder.freeze().expect("测试目录应可冻结"))
 }
 
 /// 候选过滤测试主机默认启用主机级 SFTP；只改变协议，避免测试复制另一套默认值。

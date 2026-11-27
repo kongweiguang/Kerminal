@@ -1,4 +1,4 @@
-//! 将作者源码转换为可由宿主独立加载的已验证目录。
+//! 将作者源码与静态资源转换为可由宿主独立加载的已验证目录，全程不依赖外部 JS 工具链。
 //! @author kongweiguang
 
 use std::{
@@ -12,14 +12,12 @@ use kerminal_plugin_protocol::{
     ManifestPolicy, Platform, PluginRuntime, parse_manifest, validate_package,
     validate_package_path,
 };
-use serde_json::Value;
 
 use crate::{Result, platform_name};
 
-const ESBUILD: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/kerminal-esbuild"));
 const OWNER_MARKER: &[u8] = b"kerminal-plugin build v1\n";
 
-/// 暂存完整结果并通过宿主同一校验后才替换旧构建，失败时保留上一次有效结果。
+/// 暂存完整资源与可选 Rust Sidecar，并通过宿主同一校验后才替换旧构建，失败时保留上一次有效结果。
 pub fn build(
     project: &Path,
     selected: Option<Platform>,
@@ -66,7 +64,6 @@ pub fn build(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }
-    let executable = extract_esbuild(temporary.path())?;
     match &manifest.runtime {
         PluginRuntime::Sidecar { main, .. } => {
             let platform = selected
@@ -103,26 +100,6 @@ pub fn build(
             }
         }
         PluginRuntime::None { .. } => {}
-    }
-    // 浏览器入口独立打包，不能把 DOM 代码放入插件进程。
-    let browser_source = project.join("src/web.ts");
-    if browser_source.is_file() {
-        let web_output = staged.join("web/main.js");
-        fs::create_dir_all(web_output.parent().ok_or("网页输出缺少父目录")?)?;
-        run_esbuild(
-            &executable,
-            &project,
-            &browser_source,
-            &web_output,
-            "esm",
-            "browser",
-        )?;
-    }
-    let views = project.join("src/views.ts");
-    if views.exists() {
-        let bundle = temporary.path().join("views.cjs");
-        run_esbuild(&executable, &project, &views, &bundle, "cjs", "node")?;
-        write_views(&project, &bundle, &staged)?;
     }
     let package = validate_package(&staged, policy)?;
     let platform = match package.manifest.runtime {
@@ -242,88 +219,6 @@ fn is_link(metadata: &fs::Metadata) -> bool {
 fn ordinary_directory(path: &Path) -> Result<bool> {
     let metadata = fs::symlink_metadata(path)?;
     Ok(metadata.is_dir() && !is_link(&metadata))
-}
-
-/// 内嵌程序只写入本次私有暂存，用户不需要安装全局 esbuild。
-fn extract_esbuild(directory: &Path) -> Result<PathBuf> {
-    let path = directory.join(if cfg!(windows) {
-        "esbuild.exe"
-    } else {
-        "esbuild"
-    });
-    let mut output = fs::File::create(&path)?;
-    output.write_all(ESBUILD)?;
-    drop(output);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
-    }
-    Ok(path)
-}
-
-/// 明确平台与模块格式，避免 Node 专用内置模块被错误打进浏览器脚本。
-fn run_esbuild(
-    executable: &Path,
-    project: &Path,
-    source: &Path,
-    destination: &Path,
-    format: &str,
-    platform: &str,
-) -> Result<()> {
-    let status = Command::new(executable)
-        .current_dir(project)
-        .arg(source)
-        .args([
-            "--bundle",
-            &format!("--format={format}"),
-            &format!("--platform={platform}"),
-            "--target=es2020",
-        ])
-        .arg(format!("--outfile={}", destination.display()))
-        .status()?;
-    if !status.success() {
-        return Err("esbuild 打包失败".into());
-    }
-    Ok(())
-}
-
-/// 构建入口导出路径到静态视图的映射；Rust 校验所有路径并由协议校验最终内容。
-fn write_views(project: &Path, bundle: &Path, destination: &Path) -> Result<()> {
-    // Windows canonicalize 返回 \\?\ 路径，Node 的 require 会错误处理此前缀。
-    let relative = bundle
-        .strip_prefix(project)
-        .map_err(|_| "视图构建产物不在项目目录中")?;
-    let module = Path::new(".").join(relative);
-    let output = Command::new("node")
-        .current_dir(project)
-        .args(["-e", "const x=require(process.argv[1]);const v=x.default??x;if(!v||typeof v!=='object'||Array.isArray(v))throw Error('views entry must export an object');process.stdout.write(JSON.stringify(v));"])
-        .arg(module)
-        .output()?;
-    if !output.status.success() {
-        return Err(format!(
-            "视图构建入口执行失败: {}",
-            String::from_utf8_lossy(&output.stderr)
-        )
-        .into());
-    }
-    if output.stdout.len() > 16 * 1024 * 1024 {
-        return Err("生成的视图超过大小限制".into());
-    }
-    let value: Value = serde_json::from_slice(&output.stdout)?;
-    let views = value.as_object().ok_or("视图构建入口必须导出对象")?;
-    for (path, view) in views {
-        validate_package_path(path)?;
-        let file = destination.join(path);
-        fs::create_dir_all(file.parent().ok_or("视图缺少父目录")?)?;
-        let mut output = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(file)?;
-        serde_json::to_writer_pretty(&mut output, view)?;
-        output.write_all(b"\n")?;
-    }
-    Ok(())
 }
 
 /// 发布矩阵的四个目标使用明确映射，其他平台不能错误复用相邻架构。

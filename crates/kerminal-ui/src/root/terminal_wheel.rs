@@ -50,6 +50,7 @@ struct WheelBehaviorKey {
     alternate_scroll: bool,
     application_cursor: bool,
     shift: bool,
+    control: bool,
     line_height_bits: u32,
 }
 
@@ -74,7 +75,7 @@ pub(super) enum WheelDispatch {
     Ignore,
 }
 
-/// 对新的 owner、模式或字体行高清零余量，避免半步跨越重连或鼠标策略变化。
+/// 对新的 owner、模式、Control 缩放状态或字体行高清零余量，避免半步跨越重连或滚动策略变化。
 ///
 /// @author kongweiguang
 pub(super) fn accumulate(
@@ -87,6 +88,7 @@ pub(super) fn accumulate(
         alternate_scroll: request.alternate_scroll,
         application_cursor: request.application_cursor,
         shift: request.shift,
+        control: request.modifiers.control,
         line_height_bits: request.line_height.as_f32().to_bits(),
     };
     let pane = state
@@ -200,7 +202,7 @@ fn dispatch_for_input_target(
     }
 }
 
-/// 滚动条和历史翻页只依赖只读 view binding，退出后的历史仍可浏览；
+/// Control 滚轮只改变运行态字号，不透传给 TUI；滚动条和历史翻页只依赖只读 view binding，退出后的历史仍可浏览；
 /// TUI 鼠标与替代滚动仍要求实时输入 handler，避免向已退出的 shell 投递事件。
 /// 替代滚动按有界 count 逐键进入 FIFO，遇背压即停；不自行编码协议字节。过期滚轮仍被消费以避免误滚动到父容器。
 /// owner-bound work 预先盒装，
@@ -234,6 +236,18 @@ pub(crate) fn handle(
         return true;
     }
     let steps = accumulate(&mut root.terminal_wheels, &request);
+    if request.modifiers.control
+        && !request.modifiers.shift
+        && !request.modifiers.alt
+        && !request.modifiers.super_key
+    {
+        // 缩放属于本地视图，不能同时发送鼠标报告或滚动历史；步数受限以避免异常设备放大过量。
+        let delta = steps.vertical.clamp(-8, 8) as i8;
+        if delta != 0 {
+            root.adjust_terminal_zoom(delta, cx);
+        }
+        return true;
+    }
     let has_live_input_handler = root
         .pane_input_handlers
         .get(&request.binding.session_id)

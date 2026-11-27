@@ -264,8 +264,9 @@ async fn declarative_views_do_not_activate_a_process() {
         true
     );
     let result = service
-        .route_webview(
-            &instance,
+        .route(
+            &plugin,
+            0,
             "ui.notify",
             json!({"message":"hello"}),
             CancellationToken::new(),
@@ -333,49 +334,6 @@ async fn reopened_view_rejects_old_wire_identity() {
         result.expect_err("old message rejected").code,
         error_code::STALE
     );
-}
-
-#[tokio::test]
-/// WebView 与无进程宿主路由共用实例门禁，已知方法不再按权限拒绝，未知方法仍拒绝。
-async fn webview_and_host_route_share_instance_gate() {
-    let (service, _process, plugin) = fixture_with_runtime(true);
-    let instance = identity(&plugin, "notes.editor", 0);
-    service
-        .open(
-            instance.clone(),
-            json!({}),
-            None,
-            deadline(),
-            CancellationToken::new(),
-        )
-        .await
-        .expect("open");
-    let prompt = service
-        .route_webview(&instance, "ui.prompt", json!({}), CancellationToken::new())
-        .await
-        .expect("known method allowed without declaration");
-    assert_eq!(prompt["accepted"], true);
-    let result = service
-        .route(
-            &plugin,
-            0,
-            "ui.notify",
-            json!({"message":"hi"}),
-            CancellationToken::new(),
-        )
-        .await
-        .expect("notification allowed");
-    assert_eq!(result["accepted"], true);
-    let unknown = service
-        .route_webview(
-            &instance,
-            "arbitrary.operation",
-            json!({}),
-            CancellationToken::new(),
-        )
-        .await
-        .expect_err("unknown denied");
-    assert_eq!(unknown.code, error_code::METHOD_NOT_FOUND);
 }
 
 #[tokio::test]

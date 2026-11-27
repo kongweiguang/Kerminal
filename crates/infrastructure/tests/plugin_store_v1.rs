@@ -357,7 +357,7 @@ fn stale_boot_identity_update_leaves_state_untouched() {
 }
 
 #[test]
-/// 阶段推进基于读取到的最新状态做单次 CAS：此前写入的内置开关不能丢失，
+/// 阶段推进基于读取到的最新状态做单次 CAS：此前写入的状态字段不能丢失，
 /// 一次成功推进只增加一个 revision。
 fn phase_update_commits_on_latest_state_with_single_revision() {
     let root = tempfile::tempdir().unwrap();
@@ -365,15 +365,18 @@ fn phase_update_commits_on_latest_state_with_single_revision() {
     let boot = store.begin_startup(&FixtureValidator, false).unwrap();
     let current = store.load().unwrap();
     let mut next = current.state.clone();
-    let ssh = PluginId::parse("kerminal.ssh").unwrap();
-    next.builtins.insert(ssh.clone(), false);
+    let plugin = PluginId::parse("acme.notes").unwrap();
+    next.failures.insert(plugin.clone(), "pending".into());
     let updated = store.compare_and_swap(&current, next).unwrap();
 
     let marked = store
         .mark_boot_phase(&boot.boot_id, PluginBootPhase::RegistryFrozen)
         .unwrap();
     assert_eq!(marked.state.revision, updated.state.revision + 1);
-    assert_eq!(marked.state.builtins.get(&ssh), Some(&false));
+    assert_eq!(
+        marked.state.failures.get(&plugin).map(String::as_str),
+        Some("pending")
+    );
     assert_eq!(
         marked.state.boot.as_ref().map(|boot| boot.phase),
         Some(PluginBootPhase::RegistryFrozen)
@@ -1174,8 +1177,8 @@ fn missing_staging_evidence_requires_recovery() {
 }
 
 #[test]
-/// 启动后视图、翻译、schema 和网页资源来自内存快照，文件改变不会改变当前会话。
-fn protocol_boot_freezes_views_translations_and_web_resources() {
+/// 启动后视图、翻译、schema 和包内资源来自内存快照，文件改变不会改变当前会话。
+fn protocol_boot_freezes_views_translations_and_resources() {
     use kerminal_infrastructure::plugins::boot::ProtocolBootValidator;
     use kerminal_plugin_protocol::{MANIFEST_FILE_NAME, Platform};
     use serde_json::json;
@@ -1188,17 +1191,17 @@ fn protocol_boot_freezes_views_translations_and_web_resources() {
     let staging = layout::staging_directory(root.path(), &id, &operation_id).unwrap();
     fs::remove_file(staging.join("kerminal-plugin.json")).unwrap();
     fs::create_dir_all(staging.join("views")).unwrap();
-    fs::create_dir_all(staging.join("web")).unwrap();
+    fs::create_dir_all(staging.join("assets")).unwrap();
     fs::create_dir_all(staging.join("l10n")).unwrap();
     let manifest = json!({
         "schema":1, "id":"acme.notes", "name":{"en":"Notes"}, "description":{"en":"Notes"},
         "version":"1.0.0", "api":"^1.0", "publisher":"acme", "runtime":{"kind":"none"},
+        "icon":"assets/icon.svg",
         "l10n":"l10n", "views":{
-            "native":{"kind":"native","file":"views/main.json"},
-            "web":{"kind":"webview","entry":"web/index.html"}
+            "native":{"kind":"native","file":"views/main.json"}
         }, "contributes":{
             "tools":[{"id":"panel","title":"%panel%","view":"native","scope":"window"}],
-            "tabs":[{"id":"browser","title":"Browser","view":"web","state_version":1}],
+            "tabs":[{"id":"editor","title":"Editor","view":"native","state_version":1}],
             "settings":{"schema":"schema.json"}
         }
     });
@@ -1213,8 +1216,11 @@ fn protocol_boot_freezes_views_translations_and_web_resources() {
     )
     .unwrap();
     fs::write(staging.join("schema.json"), br#"{"type":"object"}"#).unwrap();
-    fs::write(staging.join("web/index.html"), b"<html>original</html>").unwrap();
-    fs::write(staging.join("web/app.css"), b"body{} ").unwrap();
+    fs::write(
+        staging.join("assets/icon.svg"),
+        br#"<svg viewBox="0 0 16 16"/>"#,
+    )
+    .unwrap();
     fs::write(
         staging.join("l10n/en.json"),
         br#"{"hello":"Hello","panel":"Panel"}"#,
@@ -1253,15 +1259,15 @@ fn protocol_boot_freezes_views_translations_and_web_resources() {
     );
     assert!(prepared.native_views.contains_key("native"));
     assert_eq!(
-        &*prepared.resources["web/index.html"],
-        b"<html>original</html>"
+        &*prepared.resources["assets/icon.svg"],
+        br#"<svg viewBox="0 0 16 16"/>"#
     );
     let directory = layout::package_directory(root.path(), &id);
-    fs::write(directory.join("web/index.html"), b"changed").unwrap();
+    fs::write(directory.join("assets/icon.svg"), b"<svg>changed</svg>").unwrap();
     fs::write(directory.join("l10n/en.json"), b"changed").unwrap();
     assert_eq!(
-        &*prepared.resources["web/index.html"],
-        b"<html>original</html>"
+        &*prepared.resources["assets/icon.svg"],
+        br#"<svg viewBox="0 0 16 16"/>"#
     );
     assert_eq!(prepared.localizations["en"]["hello"], "Hello");
 }

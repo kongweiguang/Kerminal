@@ -18,8 +18,8 @@ use gpui_kit::{AnyView, App, Context, Focusable as _, IntoElement, Render, Windo
 use kerminal_application::plugins::{
     ContentDescriptor, ContentTypeId, PluginDescriptor, PluginId, PluginRegistryBuilder,
 };
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Default)]
 struct FailureSwitches {
@@ -373,22 +373,35 @@ fn page_activation_failure_keeps_a_working_retry(app: &mut TestAppContext) {
     exercise_page_failure(app, false);
 }
 
-/// 禁用内置内容后只拒绝新建或恢复实例，不删除工作区标签材料；核心终端内容保持可用。
+/// 禁用内容后只拒绝新建或恢复实例，不删除工作区标签材料；核心终端内容保持以 `kerminal` 可用。
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
 fn disabled_content_refuses_open_without_consuming_workspace_materials(app: &mut TestAppContext) {
     let mut builder = PluginRegistryBuilder::new();
-    builder.register_builtins().expect("内置声明应可注册");
-    let states = BTreeMap::from([(
-        PluginId::new("kerminal.sftp").expect("插件 ID 应合法"),
+    let kerminal = PluginId::new("kerminal").expect("核心提供方 ID 应合法");
+    let disabled_provider = PluginId::new("test.disabled").expect("停用提供方 ID 应合法");
+    builder.register_provider(PluginDescriptor::builtin(
+        kerminal.clone(),
+        "Kerminal",
         false,
-    )]);
-    let registry = Arc::new(
-        builder
-            .freeze_with_builtin_states(&states)
-            .expect("内置状态应可冻结"),
-    );
+    ));
+    builder.register_provider(PluginDescriptor::new(
+        disabled_provider.clone(),
+        "Disabled",
+        false,
+    ));
+    builder.register_content_type(ContentDescriptor::new(
+        ContentTypeId::new("terminal").expect("内容类型 ID 应合法"),
+        kerminal,
+        "Terminal",
+    ));
+    builder.register_content_type(ContentDescriptor::new(
+        ContentTypeId::new("sftpTransfer").expect("内容类型 ID 应合法"),
+        disabled_provider,
+        "SFTP transfer",
+    ));
+    let registry = Arc::new(builder.freeze().expect("测试目录应可冻结"));
     let (runtime, root, _, _, visual) = fixture_with_configuration_and_services(
         app,
         Arc::new(EmptyConfiguration),

@@ -10,8 +10,7 @@ use std::{
 };
 
 use kerminal_application::{
-    external_contributions::PreparedPlugin,
-    plugins::{CORE_PLUGIN_ID, is_builtin_unit, is_reserved_plugin_id},
+    external_contributions::PreparedPlugin, plugins::is_reserved_plugin_id,
 };
 use kerminal_domain::plugins::{
     InstalledPlugin, PendingPluginChange, PluginBootMarker, PluginBootPhase, PluginFingerprint,
@@ -65,7 +64,7 @@ impl ProtocolBootValidator {
     /// 只完成包级校验并返回已验证内容，不提前构造 UI 资源快照。
     ///
     /// 扩展页图标读取只需要清单和文件清点；若复用完整 `validate`，会为每个
-    /// 已安装插件复制所有 WebView 资源。把纯校验与资源物化拆开，既保持同一
+    /// 已安装插件复制所有静态资源。把纯校验与资源物化拆开，既保持同一
     /// 身份/API/平台规则，又避免只为一个小图标付出整包内存。
     ///
     /// @author kongweiguang
@@ -124,8 +123,6 @@ fn prepare_plugin(
     version: &PluginVersion,
     package: kerminal_plugin_protocol::ValidatedPackage,
 ) -> Result<PreparedPlugin, BootPackageError> {
-    use kerminal_plugin_protocol::ViewDefinition;
-
     let mut localizations = BTreeMap::new();
     let mut total = 0u64;
     if let Some(l10n) = &package.manifest.l10n {
@@ -180,22 +177,8 @@ fn prepare_plugin(
         collect_icon_paths(&value, &package.files, &mut resource_paths);
         native_views.insert(view_id.clone(), Arc::new(value));
     }
-    if package
-        .manifest
-        .views
-        .values()
-        .any(|view| matches!(view, ViewDefinition::Webview { .. }))
-    {
-        resource_paths.extend(
-            package
-                .files
-                .keys()
-                .filter(|path| is_webview_resource(path))
-                .cloned(),
-        );
-    }
     let mut resources = BTreeMap::new();
-    // 翻译字典和网页资源分别计费，避免同一 JSON 作为网页资源时被重复扣减限额。
+    // 翻译字典和包内静态资源分别计费，避免同一目录文件被重复扣减限额。
     let mut total = 0u64;
     for path in resource_paths {
         let file = package.files.get(&path).ok_or(BootPackageError::Corrupt)?;
@@ -243,32 +226,6 @@ fn collect_icon_paths(
         }
         _ => {}
     }
-}
-
-/// 资源类型与 WebView 宿主接受的白名单保持一致，不能从扩展名回退到任意文件。
-fn is_webview_resource(path: &str) -> bool {
-    path.rsplit_once('.').is_some_and(|(_, extension)| {
-        matches!(
-            extension.to_ascii_lowercase().as_str(),
-            "html"
-                | "htm"
-                | "js"
-                | "mjs"
-                | "css"
-                | "json"
-                | "png"
-                | "jpg"
-                | "jpeg"
-                | "gif"
-                | "webp"
-                | "ico"
-                | "svg"
-                | "woff"
-                | "woff2"
-                | "ttf"
-                | "otf"
-        )
-    })
 }
 
 /// 再次检查路径每一级及打开句柄，防止资源阶段跟随链接或读取超过清点大小。
@@ -403,10 +360,6 @@ pub enum BootPackageError {
     Unconfirmed,
     /// 单版本布局取消了人工回退，服务端必须显式拒绝旧 pending。
     RollbackRemoved,
-    /// 核心单元承载基础装配，停用后没有可替代的启动根。
-    ImmutableCore,
-    /// 外部插件目录或操作占用了内置单元身份，不能把两者混为同一能力。
-    ReservedIdentity,
 }
 
 /// 安装选择与声明一并冻结；禁用插件仍可提供静态主机配置校验信息。
@@ -479,7 +432,7 @@ impl PluginStore {
             // 旧状态可能保留占用内置身份的外部目录；离线工具同样不能读取它，
             // 否则会把内置单元与外部内容重复暴露给同一装配入口。
             if is_reserved_plugin_id(id.as_str()) {
-                rejected.insert(id.clone(), BootPackageError::ReservedIdentity);
+                rejected.insert(id.clone(), BootPackageError::Unsupported);
                 continue;
             }
             match read_record_package(self, validator, id, installed) {
@@ -664,35 +617,6 @@ impl From<LayoutError> for ApplyFailure {
     }
 }
 
-/// 内置单元的开关以缺省启用表示：启用即删除覆盖项，停用写入 false。
-/// 使用缺省值让旧状态无需一次写入补齐全部内置开关，也让新增单元自动保持启用。
-fn apply_builtin_change(
-    state: &mut PluginStoreState,
-    change: &PendingPluginChange,
-) -> Result<(), ApplyFailure> {
-    let id = change.plugin_id();
-    match change {
-        PendingPluginChange::Enable { .. } => {
-            state.builtins.remove(id);
-        }
-        PendingPluginChange::Disable { .. } => {
-            if id.as_str() == CORE_PLUGIN_ID {
-                return Err(BootPackageError::ImmutableCore.into());
-            }
-            state.builtins.insert(id.clone(), false);
-        }
-        PendingPluginChange::Install { .. }
-        | PendingPluginChange::Update { .. }
-        | PendingPluginChange::Uninstall { .. } => {
-            return Err(BootPackageError::ReservedIdentity.into());
-        }
-        PendingPluginChange::Rollback { .. } => {
-            return Err(BootPackageError::RollbackRemoved.into());
-        }
-    }
-    Ok(())
-}
-
 /// 同一插件较早的操作失败时保留后续操作，避免顺序被错误地重排。
 /// 成功返回时目录已经位于活动位置、状态投影也已更新；journal 留给 CAS 后收尾。
 fn apply_change<V: BootPackageValidator>(
@@ -702,10 +626,10 @@ fn apply_change<V: BootPackageValidator>(
     change: &PendingPluginChange,
     journals: &mut Vec<PluginLayoutJournal>,
 ) -> Result<(), ApplyFailure> {
-    // 内置单元的启停只改开关投影，不读也不能改写 `state.plugins` 或插件目录；
-    // 这样旧外部目录即使占用了内置身份，也不会被这条 pending 重新解释。
-    if is_builtin_unit(change.plugin_id().as_str()) {
-        return apply_builtin_change(state, change);
+    // 保留身份不可作为外部插件安装、更新、启停或卸载；
+    // 旧外部目录即使占用了保留身份，也不会被 pending 重新解释。
+    if is_reserved_plugin_id(change.plugin_id().as_str()) {
+        return Err(BootPackageError::Unsupported.into());
     }
     let root = store.root();
     match change {
@@ -1332,8 +1256,6 @@ fn failure_text(reason: BootPackageError) -> &'static str {
         BootPackageError::Unsupported => "插件运行时已不再支持",
         BootPackageError::Unconfirmed => "手动放入的插件需要先确认启用",
         BootPackageError::RollbackRemoved => "插件回退功能已移除，请重新安装旧版本",
-        BootPackageError::ImmutableCore => "核心插件不可停用",
-        BootPackageError::ReservedIdentity => "插件身份与内置单元冲突",
     }
 }
 
@@ -1512,22 +1434,21 @@ fn refresh_plugins<V: BootPackageValidator>(
     let mut plugins = Vec::new();
     for id in ids {
         let mut installed = state.plugins.get(&id).cloned().expect("iterating own keys");
-        // 占用内置身份的外部记录不能读取目录：身份冲突不是包损坏，也不该因为
-        // 目录内容不同而变化；保留记录与目录，让用户仍可在插件列表中卸载。
+        // 占用内置保留身份的外部记录不能读取目录：标记为不支持并保留记录与目录，供用户卸载。
         if is_reserved_plugin_id(id.as_str()) {
             installed.status = PluginInstallStatus::Unsupported {
-                reason: PluginUnsupportedReason::ReservedIdentity,
+                reason: PluginUnsupportedReason::ScriptRemoved,
             };
             installed.enabled = false;
             // 旧数据可能仍引用保留身份；留着 pending 会让每次启动重复失败，
             // 并因绑定存在而拒绝任何新操作。这里丢弃这些待处理意图，但保留
-            // 记录和目录，让用户仍能看到固定原因并可撤销/卸载外部材料。
+            // 记录和目录，让用户仍能看到原因并可卸载外部材料。
             let had_pending = state.pending.iter().any(|change| change.plugin_id() == &id);
             if had_pending {
                 state.pending.retain(|change| change.plugin_id() != &id);
                 state.failures.insert(
                     id.clone(),
-                    failure_text(BootPackageError::ReservedIdentity).to_owned(),
+                    failure_text(BootPackageError::Unsupported).to_owned(),
                 );
             } else {
                 // 没有待处理意图时，旧失败文本已无对象，不能继续悬挂。
@@ -1535,7 +1456,7 @@ fn refresh_plugins<V: BootPackageValidator>(
             }
             // pending 已不存在或不再可撤销，绑定必须一并清除。
             state.pending_failures.remove(&id);
-            rejected.insert(id.clone(), BootPackageError::ReservedIdentity);
+            rejected.insert(id.clone(), BootPackageError::Unsupported);
             state.plugins.insert(id, installed);
             continue;
         }

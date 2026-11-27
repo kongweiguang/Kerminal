@@ -926,8 +926,8 @@ impl RootView {
                 .as_ref()
                 .is_none_or(|hosts| hosts.protocol_enabled(protocol))
         };
-        let containers_enabled = self.services.plugins.providers().is_empty()
-            || self.services.plugins.is_enabled("kerminal.containers");
+        let containers_enabled = self.services.plugins.tools().is_empty()
+            || self.services.plugins.tool_enabled("containers");
         file_workspace_target_gate(target, host_protocol, protocol_enabled, containers_enabled)
     }
 
@@ -965,8 +965,8 @@ impl RootView {
                 .as_ref()
                 .is_none_or(|hosts| hosts.protocol_enabled(protocol))
         };
-        let containers_enabled = self.services.plugins.providers().is_empty()
-            || self.services.plugins.is_enabled("kerminal.containers");
+        let containers_enabled = self.services.plugins.tools().is_empty()
+            || self.services.plugins.tool_enabled("containers");
         file_workspace_confirmed_target_gate(target, lookup, protocol_enabled, containers_enabled)
     }
 }

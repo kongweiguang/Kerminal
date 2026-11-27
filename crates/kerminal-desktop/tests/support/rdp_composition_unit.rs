@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use std::{collections::BTreeMap, path::Path, sync::Arc, time::Duration};
+use std::{path::Path, sync::Arc, time::Duration};
 
 use gpui_kit::{App, Window};
 use kerminal_application::{
@@ -13,13 +13,12 @@ use kerminal_application::{
             RdpInputCommand, RdpSessionFactory, RdpSessionOpenRequest, RdpSessionTarget,
         },
     },
-    plugins::PluginId as RegistryPluginId,
 };
 use kerminal_domain::{
     connections::{HostEndpoint, RemoteProtocol},
     identity::HostId,
 };
-use kerminal_infrastructure::{plugins::store::PluginStore, storage::StorageCoordinator};
+use kerminal_infrastructure::storage::StorageCoordinator;
 use kerminal_ui::plugins::content::{
     ContentFactory, ContentInstance, ContentKind, ContentSavedState, ContentScope,
 };
@@ -145,7 +144,7 @@ async fn builtin_service_uses_saved_hosts_and_shuts_down_its_session() {
         .await
         .expect("build desktop");
     let services = composition.app_services();
-    assert!(services.plugins.is_enabled("kerminal.rdp"));
+    assert!(services.plugins.is_enabled("kerminal"));
     assert!(services.plugins.content_type_enabled("rdpSession"));
     assert!(services.rdp_clipboard.is_some(), "RDP clipboard injected");
     let sessions = services
@@ -184,21 +183,11 @@ async fn builtin_service_uses_saved_hosts_and_shuts_down_its_session() {
     assert!(matches!(result, Err(AppError::Cancelled { .. })));
 }
 
-/// 禁用内置单元仍保留静态声明和已有工厂；真实外部标签追加后两者不能互相覆盖。
+/// 内置 RDP 声明与既有工厂在真实外部标签追加后共同保留，两者不能互相覆盖。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn disabled_rdp_and_custom_factory_survive_external_plugin_installation() {
+async fn builtin_rdp_and_custom_factory_survive_external_plugin_installation() {
     let root = tempfile::tempdir().expect("isolated root");
     let storage = StorageCoordinator::new(root.path().join("config"));
-    let store = PluginStore::new(storage.clone()).expect("plugin store");
-    let snapshot = store.load().expect("initial plugin state");
-    let mut state = snapshot.state.clone();
-    state.builtins.insert(
-        kerminal_domain::plugins::PluginId::parse("kerminal.rdp").expect("RDP id"),
-        false,
-    );
-    store
-        .compare_and_swap(&snapshot, state)
-        .expect("disable RDP");
     let plugin_dir = root.path().join("dev-plugin");
     create_external_plugin(&plugin_dir);
     let startup = Arc::new(
@@ -212,13 +201,13 @@ async fn disabled_rdp_and_custom_factory_survive_external_plugin_installation() 
         .expect("load external fixture"),
     );
     let (plugins, hosts) = startup.catalogs("en").expect("freeze catalogs");
-    assert!(!plugins.is_enabled("kerminal.rdp"));
+    assert!(plugins.is_enabled("kerminal"));
     assert!(plugins.content_type("rdpSession").is_some());
-    assert!(!plugins.content_type_enabled("rdpSession"));
+    assert!(plugins.content_type_enabled("rdpSession"));
 
     let original: Arc<dyn ContentFactory> = Arc::new(ExistingRdpFactory);
     builtin_plugins::validate_content_factories(&plugins, std::slice::from_ref(&original))
-        .expect("disabled declaration still validates");
+        .expect("builtin declaration validates");
     let mut composition = DesktopComposition::build_with_plugin_factories_and_storage(
         Handle::current(),
         None,
@@ -238,12 +227,6 @@ async fn disabled_rdp_and_custom_factory_survive_external_plugin_installation() 
         .as_ref()
         .expect("RDP service injected")
         .clone();
-    assert!(matches!(
-        sessions
-            .open(request(HostId::new()), CancellationToken::new())
-            .await,
-        Err(AppError::CapabilityNotSupported { .. })
-    ));
     composition
         .install_external_plugins(startup)
         .await
@@ -341,20 +324,13 @@ async fn embedded_shutdown_timeout_is_reported_and_retry_reclaims_original_owner
     worker.join().expect("join actor runtime");
 }
 
-/// 启用与禁用的冻结目录都保留 RDP 声明，工厂校验不能把停用误判为缺失。
+/// 冻结目录保留唯一内置提供方及 RDP 内容声明，工厂校验正常通过。
 #[test]
-fn rdp_content_declaration_validates_for_both_plugin_states() {
-    for enabled in [true, false] {
-        let states = BTreeMap::from([(
-            RegistryPluginId::new("kerminal.rdp").expect("RDP id"),
-            enabled,
-        )]);
-        let (plugins, _) =
-            crate::plugin_catalogs::catalogs_for_plugins_inner(&[], &[], "en", &states, false)
-                .expect("freeze registry");
-        let factory: Arc<dyn ContentFactory> = Arc::new(ExistingRdpFactory);
-        builtin_plugins::validate_content_factories(&plugins, &[factory])
-            .expect("RDP declaration exists");
-        assert_eq!(plugins.content_type_enabled("rdpSession"), enabled);
-    }
+fn rdp_content_declaration_validates_in_builtin_catalog() {
+    let (plugins, _) = crate::plugin_catalogs::catalogs_for_plugins_inner(&[], &[], "en", false)
+        .expect("freeze registry");
+    let factory: Arc<dyn ContentFactory> = Arc::new(ExistingRdpFactory);
+    builtin_plugins::validate_content_factories(&plugins, &[factory])
+        .expect("RDP declaration exists");
+    assert!(plugins.content_type_enabled("rdpSession"));
 }

@@ -5,10 +5,13 @@
 use super::*;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
 use gpui_kit::{px, size};
-use kerminal_application::plugins::{PluginId, PluginRegistryBuilder};
+use kerminal_application::plugins::{
+    ContentDescriptor, ContentTypeId, PluginDescriptor, PluginId, PluginRegistryBuilder,
+    ToolDescriptor, ToolId,
+};
 use kerminal_application::preferences::{ThemeMode, ToolRailPanelPlacement, ToolRailToolId};
 use kerminal_domain::files::{DirectoryListing, FileEntryKind};
 
@@ -53,27 +56,66 @@ fn fixture_with_commands(app: &mut TestAppContext) -> CommandsFixture<'_> {
     (runtime, root, sessions, temporary, visual, calls)
 }
 
-/// 以内置目录的显式启停状态创建真实 Root；仍注入命令服务，
-/// 使片段入口若漏过门禁会真正切换到 CenterPanel，而不是因服务缺失被掩盖。
+/// 以显式启停的贡献目录创建真实 Root；其余核心贡献保持以 `kerminal` 静态注册，
+/// 使片段或工具入口若漏过门禁会真正切换到对应宿主，而不是因服务缺失被掩盖。
 ///
 /// @author kongweiguang
-fn fixture_with_disabled_builtin_units<'a>(
+fn fixture_with_disabled_contributions<'a>(
     app: &'a mut TestAppContext,
-    disabled_units: &[&str],
+    disabled: &[&str],
 ) -> (Runtime, Entity<RootView>, &'a mut VisualTestContext) {
-    let states = disabled_units
-        .iter()
-        .map(|unit| (PluginId::new(*unit).expect("valid builtin unit"), false))
-        .collect::<BTreeMap<_, _>>();
+    let disabled_set: Vec<String> = disabled.iter().map(|item| (*item).to_owned()).collect();
     let fixture = fixture_with_configuration_and_services(
         app,
         Arc::new(SidebarConfiguration::default()),
         move |services| {
             let mut builder = PluginRegistryBuilder::new();
-            builder.register_builtins().expect("valid builtins");
-            let registry = builder
-                .freeze_with_builtin_states(&states)
-                .expect("valid builtin states");
+            let kerminal = PluginId::new("kerminal").expect("core provider id");
+            let disabled_provider = PluginId::new("test.disabled").expect("disabled provider id");
+            builder.register_provider(PluginDescriptor::builtin(
+                kerminal.clone(),
+                "Kerminal",
+                false,
+            ));
+            builder.register_provider(PluginDescriptor::new(
+                disabled_provider.clone(),
+                "Disabled",
+                false,
+            ));
+            let commands_provider = if disabled_set.iter().any(|item| item == "commands") {
+                disabled_provider.clone()
+            } else {
+                kerminal.clone()
+            };
+            builder.register_content_type(ContentDescriptor::new(
+                ContentTypeId::new("commands").expect("valid content id"),
+                commands_provider,
+                "Commands",
+            ));
+            for (id, name) in [
+                ("agentLauncher", "Agent"),
+                ("sftp", "SFTP"),
+                ("snippets", "Snippets"),
+                ("tmux", "tmux"),
+                ("ports", "Port forwarding"),
+                ("system", "System"),
+                ("logs", "Logs"),
+                ("containers", "Containers"),
+                ("context", "Context"),
+            ] {
+                let provider = if disabled_set.iter().any(|item| item == id) {
+                    disabled_provider.clone()
+                } else {
+                    kerminal.clone()
+                };
+                builder.register_tool(ToolDescriptor::new(
+                    ToolId::new(id).expect("valid tool id"),
+                    provider,
+                    name,
+                    None,
+                ));
+            }
+            let registry = builder.freeze().expect("valid test registry");
             let (commands, _) =
                 root_commands_service::empty_commands_service_with_calls(services.sessions.clone());
             services
@@ -740,13 +782,14 @@ fn sftp_listing_survives_host_sidebar_toggle(app: &mut TestAppContext) {
     drop(file_runtime);
 }
 
-/// SSH 关闭后，运维工具族的图标 toggle、快捷键和 compact 直达入口都必须拒绝，
+/// 工具禁用后，对应运维工具族的图标 toggle、快捷键和 compact 直达入口都必须拒绝，
 /// 不能只靠 Rail 列表隐藏而留下可被程序化导航打开的空白抽屉。
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
-fn ssh_disabled_operations_tools_reject_toggle_shortcut_and_compact(app: &mut TestAppContext) {
-    let (runtime, root, visual) = fixture_with_disabled_builtin_units(app, &["kerminal.ssh"]);
+fn disabled_operations_tools_reject_toggle_shortcut_and_compact(app: &mut TestAppContext) {
+    let (runtime, root, visual) =
+        fixture_with_disabled_contributions(app, &["tmux", "system", "containers", "ports"]);
     settle(&runtime, visual);
     visual.update(|window, app| {
         root.update(app, |root, cx| {
@@ -758,7 +801,7 @@ fn ssh_disabled_operations_tools_reject_toggle_shortcut_and_compact(app: &mut Te
             ] {
                 assert!(
                     !root.tool_rail_tool_enabled(tool),
-                    "{tool:?} must inherit the SSH unit"
+                    "{tool:?} must follow its disabled tool state"
                 );
                 let settings = root.current_tool_rail_settings();
                 let before = root.tool_rail_state.project(&settings).panels;
@@ -768,7 +811,7 @@ fn ssh_disabled_operations_tools_reject_toggle_shortcut_and_compact(app: &mut Te
                 assert_eq!(
                     root.tool_rail_state.project(&settings).panels,
                     before,
-                    "toggle must not open {tool:?} while SSH is disabled"
+                    "toggle must not open {tool:?} while disabled"
                 );
                 assert_eq!(root.right_dock_collapsed, collapsed_before);
 
@@ -794,7 +837,7 @@ fn ssh_disabled_operations_tools_reject_toggle_shortcut_and_compact(app: &mut Te
             ] {
                 assert!(
                     root.tool_rail_tool_enabled(tool),
-                    "{tool:?} does not depend on SSH"
+                    "{tool:?} remains enabled under kerminal"
                 );
             }
         });
@@ -807,7 +850,7 @@ fn ssh_disabled_operations_tools_reject_toggle_shortcut_and_compact(app: &mut Te
 /// @author kongweiguang
 #[gpui_kit::test]
 fn commands_disabled_snippet_entry_keeps_center_panel(app: &mut TestAppContext) {
-    let (runtime, root, visual) = fixture_with_disabled_builtin_units(app, &["kerminal.commands"]);
+    let (runtime, root, visual) = fixture_with_disabled_contributions(app, &["commands"]);
     settle(&runtime, visual);
     visual.update(|window, app| {
         root.update(app, |root, cx| {

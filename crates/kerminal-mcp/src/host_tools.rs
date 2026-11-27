@@ -7,7 +7,6 @@ use std::collections::HashMap;
 use kerminal_application::{
     AppError,
     connections::management::{HostAuthenticationMode, HostSftpOptions, ManagedHost},
-    plugins::capabilities,
 };
 use kerminal_domain::connections::RemoteProtocol;
 use rmcp::model::CallToolResult;
@@ -182,7 +181,7 @@ async fn list_hosts(
                 .group_id
                 .as_deref()
                 .and_then(|id| group_names.get(id).copied());
-            project_host(services, host, group_name)
+            project_host(host, group_name)
         })
         .collect();
     let group_items: Vec<Value> = groups_snapshot
@@ -237,15 +236,11 @@ async fn list_hosts(
     )
 }
 
-/// 投影只读安全主机摘要，显式排除密钥、私钥路径和 vault 引用，同时标注协议当前启用状态。
+/// 投影只读安全主机摘要，显式排除密钥、私钥路径和 vault 引用，同时标注核心协议保持启用。
 ///
 /// @author kongweiguang
-fn project_host(services: &McpServices, host: &ManagedHost, group_name: Option<&str>) -> Value {
-    let protocol_token = capabilities::remote_protocol_token(host.protocol);
-    let protocol_enabled = services
-        .plugins
-        .as_deref()
-        .is_none_or(|registry| capabilities::host_protocol_enabled(registry, protocol_token));
+fn project_host(host: &ManagedHost, group_name: Option<&str>) -> Value {
+    let protocol_token = remote_protocol_token(host.protocol);
     let auth_mode = match host.authentication_mode {
         HostAuthenticationMode::Agent => "agent",
         HostAuthenticationMode::Password => "password",
@@ -256,7 +251,7 @@ fn project_host(services: &McpServices, host: &ManagedHost, group_name: Option<&
         "hostId": host.id.as_str(),
         "name": host.name,
         "protocol": protocol_token,
-        "protocolEnabled": protocol_enabled,
+        "protocolEnabled": true,
         "groupId": host.group_id,
         "groupName": group_name,
         "host": host.endpoint.host,
@@ -267,6 +262,19 @@ fn project_host(services: &McpServices, host: &ManagedHost, group_name: Option<&
         "tags": host.tags,
         "note": host.note,
     })
+}
+
+/// 将领域远程协议枚举映射为稳定小写 wire 标识，供主机目录与凭据工具复用。
+///
+/// @author kongweiguang
+pub(crate) fn remote_protocol_token(protocol: RemoteProtocol) -> &'static str {
+    match protocol {
+        RemoteProtocol::Ssh => "ssh",
+        RemoteProtocol::Sftp => "sftp",
+        RemoteProtocol::Rdp => "rdp",
+        RemoteProtocol::Telnet => "telnet",
+        RemoteProtocol::Serial => "serial",
+    }
 }
 
 /// 将外部协议筛选词映射为领域协议枚举，拒绝未知协议词避免静默返回空集。

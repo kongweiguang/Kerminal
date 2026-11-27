@@ -71,6 +71,7 @@ pub(super) async fn compose_workspace_documents(
     plugins: Option<&PluginRegistry>,
     cancellation: tokio_util::sync::CancellationToken,
 ) -> AppResult<Vec<AgentWorkspaceDocument>> {
+    let _ = plugins;
     let SessionDocumentWrite {
         session,
         expected_revision: session_revision,
@@ -162,6 +163,7 @@ pub(super) async fn compose_agent_runtime_documents(
     plugins: Option<&PluginRegistry>,
     cancellation: tokio_util::sync::CancellationToken,
 ) -> AppResult<Vec<AgentWorkspaceDocument>> {
+    let _ = plugins;
     // 调用方只提供已验证的全局 listener 基地址；写入磁盘前统一派生 scoped 路径，
     // 使 provider 原生配置与 context 元数据使用同一个入口。
     let endpoint = agent_mcp_endpoint(endpoint, &session.agent_session_id);
@@ -169,7 +171,7 @@ pub(super) async fn compose_agent_runtime_documents(
         repository,
         session,
         AgentWorkspaceDocumentKind::AgentInstructions,
-        &agent_instructions_with(session, &endpoint, plugins),
+        &agent_instructions_with(session, &endpoint),
         cancellation.clone(),
     )
     .await?;
@@ -184,7 +186,7 @@ pub(super) async fn compose_agent_runtime_documents(
                     repository,
                     session,
                     AgentWorkspaceDocumentKind::ClaudeInstructions,
-                    &claude_instructions(&endpoint, plugins),
+                    &claude_instructions(&endpoint),
                     cancellation.clone(),
                 )
                 .await?,
@@ -408,108 +410,51 @@ fn ensure_toml_table<'a>(parent: &'a mut Table, key: &str) -> AppResult<&'a mut 
 
 /// 所有 provider 使用唯一 live 上下文入口与保留的运行态工具；审批仍由 host 决定。
 ///
-/// 先给出绑定终端的执行规则，再说明独立后台工具。按插件启用视图裁剪对应条目，
-/// 避免通用 SSH 建议覆盖当前会话的执行位置。
+/// 先给出绑定终端的执行规则，再说明独立后台工具；SSH、SFTP 与 Agents 为核心固有能力，始终可用。
 ///
 /// @author kongweiguang
-fn agent_instructions_with(
-    session: &AgentSession,
-    endpoint: &str,
-    plugins: Option<&PluginRegistry>,
-) -> String {
+fn agent_instructions_with(session: &AgentSession, endpoint: &str) -> String {
     let id = session.agent_session_id.as_str();
-    let ssh_enabled = unit_enabled(plugins, crate::plugins::capabilities::SSH_UNIT);
-    let sftp_enabled = unit_enabled(plugins, crate::plugins::capabilities::SFTP_UNIT);
-    let agents_enabled = unit_enabled(plugins, crate::plugins::capabilities::AGENTS_UNIT);
-    let mut bullets = vec![
+    let bullets = [
         "- This session has global Kerminal runtime access. Its preferred terminal is context only, not an authorization boundary.".to_owned(),
         "- Before using Kerminal, read `session.toml` and `context/mcp-endpoint.json`, `context/target-binding.json`, `context/terminal-snapshot.json`, and `context/workspace-snapshot.json`.".to_owned(),
-    ];
-    if agents_enabled {
-        bullets.push(format!(
+        format!(
             "- Refresh live state with `kerminal.agent.target_context`, passing `agentSessionId = \"{id}\"`."
-        ));
-    }
-    bullets.extend([
+        ),
         "- Use `kerminal.help` for tool discovery; `topic = \"config\"` returns configuration rules.".to_owned(),
         format!(
             "- The session endpoint is `{endpoint}`. Use its MCP tools directly; the MCP host owns approval and audit policy."
         ),
-    ]);
-    if agents_enabled {
-        bullets.push(
-            "- Read `nextHints` from the live target context before running commands. In visible mode, use `terminal.write` for commands on the bound terminal, ending `data` with a carriage return (`\\r`). Omit `sessionId` and pass `targetBinding.generation` as `bindingGeneration`. Check completion with `terminal.snapshot` on the same `targetTerminalSessionId`. If the binding is stale or missing, ask the user to confirm the target. Switching Tabs preserves the binding.".to_owned(),
-        );
-    }
-    if ssh_enabled {
-        bullets.push(
-            "- Use `ssh.command` for one-shot server commands in background mode or on an explicitly requested different host. Apply the same routing to shell commands for containers and tmux.".to_owned(),
-        );
-    }
-    if sftp_enabled {
-        bullets.push(
-            "- For local/remote file transfers use `sftp.transfer.enqueue`, then query `sftp.transfer.list` until completion.".to_owned(),
-        );
-    }
-    bullets.push(
+        "- Read `nextHints` from the live target context before running commands. In visible mode, use `terminal.write` for commands on the bound terminal, ending `data` with a carriage return (`\\r`). Omit `sessionId` and pass `targetBinding.generation` as `bindingGeneration`. Check completion with `terminal.snapshot` on the same `targetTerminalSessionId`. If the binding is stale or missing, ask the user to confirm the target. Switching Tabs preserves the binding.".to_owned(),
+        "- Use `ssh.command` for one-shot server commands in background mode or on an explicitly requested different host. Apply the same routing to shell commands for containers and tmux.".to_owned(),
+        "- For local/remote file transfers use `sftp.transfer.enqueue`, then query `sftp.transfer.list` until completion.".to_owned(),
         "- For an independent background shell, call `terminal.create`, use its explicit `sessionId` for reads and writes, and close it after the task.".to_owned(),
-    );
-    bullets.push(
         "- Keep custom text outside the managed block below; Kerminal updates only this marked block.".to_owned(),
-    );
+    ];
     format!(
         "{BLOCK_START}\n# Kerminal Agent session\n\n{}\n{BLOCK_END}\n",
         bullets.join("\n")
     )
 }
 
-/// Claude 复用同一目标上下文规则，避免 provider 文档保留已移除工具造成循环重试。
-///
-/// Agent 单元关闭时同时移除“刷新目标上下文”提示；其余 host 策略与 endpoint
-/// 说明不依赖该工具，保持原样以免改写 provider 交接契约。
+/// Claude 复用同一目标上下文规则，保持 provider 交接契约一致。
 ///
 /// @author kongweiguang
-fn claude_instructions(endpoint: &str, plugins: Option<&PluginRegistry>) -> String {
-    let agents_enabled = unit_enabled(plugins, crate::plugins::capabilities::AGENTS_UNIT);
-    let ssh_enabled = unit_enabled(plugins, crate::plugins::capabilities::SSH_UNIT);
-    let mut section: Vec<String> = Vec::new();
-    if agents_enabled {
-        section.push(
-            "- Follow `AGENTS.md` and refresh the live target with `kerminal.agent.target_context` before using a preferred terminal.".to_owned(),
-        );
-        section.push(
-            "- Read the live `nextHints` before terminal commands: with visible routing use `terminal.write` and `terminal.snapshot`; in background routing do not write to the preferred visible terminal and use `terminal.create` with an explicit `sessionId` instead.".to_owned(),
-        );
-        if ssh_enabled {
-            section.push(
-            "- Use `ssh.command` for one-shot server commands in background mode or on an explicitly requested different host."
-                    .to_owned(),
-            );
-        }
-        section.push(
-            "- Do not intercept or replace the user's own Agent CLI shell; these rules apply only to Kerminal terminal tools.".to_owned(),
-        );
-    }
-    section.extend([
+fn claude_instructions(endpoint: &str) -> String {
+    let section = [
+        "- Follow `AGENTS.md` and refresh the live target with `kerminal.agent.target_context` before using a preferred terminal.".to_owned(),
+        "- Read the live `nextHints` before terminal commands: with visible routing use `terminal.write` and `terminal.snapshot`; in background routing do not write to the preferred visible terminal and use `terminal.create` with an explicit `sessionId` instead.".to_owned(),
+        "- Use `ssh.command` for one-shot server commands in background mode or on an explicitly requested different host.".to_owned(),
+        "- Do not intercept or replace the user's own Agent CLI shell; these rules apply only to Kerminal terminal tools.".to_owned(),
         "- MCP host policy owns confirmation, approval, permissions, hooks, and audit. Kerminal adds no second prompt.".to_owned(),
         format!(
             "- Use the session scoped Kerminal endpoint `{endpoint}`. A stale preferred target never falls back to another Tab."
         ),
-    ]);
-    // 段落标题只在仍有说明行时出现，避免生成空章节。
-    let claude_section = if section.is_empty() {
-        String::new()
-    } else {
-        format!("\n## Claude Code\n\n{}\n", section.join("\n"))
-    };
-    format!("{BLOCK_START}\n@AGENTS.md\n{claude_section}{BLOCK_END}\n")
-}
-
-/// 未注入 registry 时按全部启用处理，与 MCP 目录的离线缺省语义一致。
-///
-/// @author kongweiguang
-fn unit_enabled(plugins: Option<&PluginRegistry>, unit: &str) -> bool {
-    plugins.is_none_or(|registry| registry.is_enabled(unit))
+    ];
+    format!(
+        "{BLOCK_START}\n@AGENTS.md\n\n## Claude Code\n\n{}\n{BLOCK_END}\n",
+        section.join("\n")
+    )
 }
 
 /// 序列化一个固定路径的 JSON context 文件，避免调用者传入路径或暴露绝对目录。

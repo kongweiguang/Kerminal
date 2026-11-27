@@ -37,7 +37,7 @@ impl Drop for TestProcess {
 }
 
 #[test]
-/// 无后端原生模板经内嵌 esbuild、静态视图生成、宿主校验和归档形成可重复的闭环。
+/// 无后端原生模板经静态视图复制、宿主校验和归档形成可重复的闭环，不依赖外部 JS 工具链。
 fn native_template_builds_checks_and_packages() {
     let directory = tempfile::tempdir().unwrap();
     let created = cli(directory.path(), &["create", "acme.notes", "--no-backend"]);
@@ -48,8 +48,17 @@ fn native_template_builds_checks_and_packages() {
     );
     let project = directory.path().join("acme.notes");
     assert!(project.join(".github/workflows/release.yml").is_file());
+    assert!(project.join("resources/views/panel.json").is_file());
+    assert!(project.join("resources/l10n/en.json").is_file());
     assert!(!project.join("src/main.rs").exists());
     assert!(!project.join("Cargo.toml").exists());
+    assert!(!project.join("package.json").exists());
+    assert!(!project.join("src/views.ts").exists());
+    assert!(
+        !fs::read_to_string(project.join(".gitignore"))
+            .unwrap()
+            .contains("node_modules")
+    );
     let manifest: serde_json::Value =
         serde_json::from_slice(&fs::read(project.join("kerminal-plugin.json")).unwrap()).unwrap();
     assert_eq!(manifest["runtime"]["kind"], "none");
@@ -94,54 +103,14 @@ fn native_template_builds_checks_and_packages() {
 }
 
 #[test]
-/// 二进制分发须能直接展示内嵌 esbuild 的版权、许可和固定来源。
-fn embedded_esbuild_license_is_accessible() {
+/// 纯 Rust CLI 的许可输出只声明自身工具，不再携带内嵌打包器声明。
+fn cli_licenses_prints_notice_without_esbuild() {
     let directory = tempfile::tempdir().unwrap();
     let output = cli(directory.path(), &["--licenses"]);
     assert!(output.status.success());
     let text = String::from_utf8(output.stdout).unwrap();
-    assert!(text.contains("esbuild 0.28.2"));
-    assert!(text.contains("Copyright (c) 2020 Evan Wallace"));
-    assert!(text.contains("Permission is hereby granted"));
-}
-
-#[test]
-/// WebView 模板的静态资源也必须进入最终包，无后端模式不生成 Rust 后端文件。
-fn webview_template_builds_with_its_resources() {
-    let directory = tempfile::tempdir().unwrap();
-    assert!(
-        cli(
-            directory.path(),
-            &[
-                "create",
-                "acme.web",
-                "--template",
-                "webview",
-                "--no-backend"
-            ]
-        )
-        .status
-        .success()
-    );
-    let project = directory.path().join("acme.web");
-    assert!(!project.join("src/main.rs").exists());
-    assert!(!project.join("Cargo.toml").exists());
-    let output = cli(&project, &["build"]);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(project.join(".kerminal/build/web/index.html").is_file());
-    assert!(project.join(".kerminal/build/web/style.css").is_file());
-    assert!(project.join(".kerminal/build/web/main.js").is_file());
-    assert!(
-        fs::read_to_string(project.join(".kerminal/build/web/main.js"))
-            .unwrap()
-            .contains("view.action")
-    );
-    assert!(project.join("README.md").is_file());
-    assert!(cli(&project, &["check"]).status.success());
+    assert!(text.contains("kerminal-plugin CLI"));
+    assert!(!text.to_ascii_lowercase().contains("esbuild"));
 }
 
 #[test]
@@ -196,12 +165,13 @@ fn sidecar_template_builds_with_manifest_identity() {
     } else {
         "sidecar"
     });
+    assert!(project.join(".kerminal/build/views/panel.json").is_file());
     assert!(conformance::run(&executable, "acme.sidecar", "0.2.3", false).is_ok());
     assert!(!directory.path().join("unrelated-target").exists());
 }
 
 #[test]
-/// 编译失败不得替换上一份有效视图，开发模式才可安全继续使用。
+/// 资源校验失败不得替换上一份有效视图，开发模式才可安全继续使用。
 fn failed_build_keeps_previous_package() {
     let directory = tempfile::tempdir().unwrap();
     assert!(
@@ -213,7 +183,7 @@ fn failed_build_keeps_previous_package() {
     assert!(cli(&project, &["build"]).status.success());
     let artifact = project.join(".kerminal/build/views/panel.json");
     let previous = fs::read(&artifact).unwrap();
-    fs::write(project.join("src/views.ts"), "const = invalid;").unwrap();
+    fs::write(project.join("resources/views/panel.json"), b"{invalid").unwrap();
     assert!(!cli(&project, &["build"]).status.success());
     assert_eq!(fs::read(artifact).unwrap(), previous);
     assert!(cli(&project, &["check"]).status.success());
@@ -327,7 +297,7 @@ fn archive_rejects_links_traversal_and_case_aliases() {
 }
 
 #[test]
-/// 模板身份和目标目录由协议与无覆盖规则约束，旧脚本模板和未知模板明确拒绝。
+/// 模板身份和目标目录由协议与无覆盖规则约束，旧模板和未知模板明确拒绝。
 fn create_rejects_invalid_ids_and_existing_targets() {
     let directory = tempfile::tempdir().unwrap();
     assert!(
@@ -341,6 +311,12 @@ fn create_rejects_invalid_ids_and_existing_targets() {
     );
     assert!(!legacy.status.success());
     assert!(String::from_utf8_lossy(&legacy.stderr).contains("--no-backend"));
+    let webview = cli(
+        directory.path(),
+        &["create", "acme.web", "--template", "webview"],
+    );
+    assert!(!webview.status.success());
+    assert!(String::from_utf8_lossy(&webview.stderr).contains("--template native"));
     assert!(
         !cli(
             directory.path(),
@@ -352,7 +328,7 @@ fn create_rejects_invalid_ids_and_existing_targets() {
     assert!(
         cli(
             directory.path(),
-            &["create", "acme.test", "--template", "webview"]
+            &["create", "acme.test", "--template", "native"]
         )
         .status
         .success()
@@ -453,12 +429,19 @@ fn dev_reloads_changed_source_in_an_isolated_root() {
         thread::sleep(Duration::from_millis(25));
     }
     assert!(ready.is_file(), "dev did not start the desktop fixture");
-    let source = project.join("src/views.ts");
-    let original = fs::read_to_string(&source).unwrap();
+    let source = project.join("resources/views/panel.json");
     let reload = control.join("reload.json");
     let mut attempt = 0;
     while !reload.exists() && Instant::now() < deadline {
-        fs::write(&source, format!("{original}\n// reload {attempt}\n")).unwrap();
+        let updated = json!({
+            "schema": 1,
+            "data": { "attempt": attempt },
+            "root": {
+                "type": "text",
+                "text": "%panel.body%"
+            }
+        });
+        fs::write(&source, serde_json::to_vec_pretty(&updated).unwrap()).unwrap();
         attempt += 1;
         thread::sleep(Duration::from_millis(400));
     }

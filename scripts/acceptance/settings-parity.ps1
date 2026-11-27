@@ -1,4 +1,4 @@
-# @author kongweiguang
+﻿# @author kongweiguang
 param(
     [string]$ExecutablePath,
 
@@ -745,11 +745,11 @@ namespace Kerminal.SettingsParity
         [DllImport("kernel32.dll", SetLastError = true)]
         internal static extern bool CloseHandle(IntPtr handle);
 
-        // 恢复 HEAD 版八参数入口：webview/plugin/sftp-follow 等派生消费者仍按八参数调用各自从本脚本
+        // 恢复 HEAD 版八参数入口：plugin/sftp-follow 等派生消费者仍按八参数调用各自从本脚本
         // 提取的 launcher 副本，缺此重载会在 Add-Type 编译后按“无匹配重载”失败。这里显式委托九参数并
         // 传 useJobObject=false，逐字保持原实现的“无 Job Object”语义；不能默认 true，否则会改变这些
         // 消费者原本的后代回收边界，把兼容修复变成行为变更。
-        // 方法头刻意保持单行且不插入换行，因为 plugin-restart-native.ps1 与 webview-native.test.ps1 以
+        // 方法头刻意保持单行且不插入换行，因为 plugin-restart-native.ps1 与 plugin-host-form-native.ps1 以
         // 这行旧八参数签名的精确文本作为替换锚点；拆行会让它们的唯一替换点检查失败。
         public static NativeDesktopProcess Start(string executable, string workingDirectory, string outputDirectory, string stdoutPath, string stderrPath, string desktopName, uint width, uint height)
         {

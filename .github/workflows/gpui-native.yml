@@ -21,7 +21,7 @@ jobs:
   native:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
-    # macOS 全量构建与测试（含 WebView 探针）耗时明显长于其他平台：150 分钟窗口
+    # macOS 全量构建与测试耗时明显长于其他平台：150 分钟窗口
     # 仍会在测试接近完成时被取消，GitHub 的 Intel runner 尤其慢，因此放宽到 300 分钟。
     timeout-minutes: 300
     strategy:
@@ -79,7 +79,7 @@ jobs:
             libx11-dev libx11-xcb-dev libxcb-render0-dev \
             libxcb-shape0-dev libxcb-xfixes0-dev libxcb-randr0-dev \
             libxcb-xkb-dev libxkbcommon-dev libxkbcommon-x11-dev \
-            libegl1-mesa-dev libudev-dev libgtk-3-dev libwebkit2gtk-4.1-dev \
+            libegl1-mesa-dev libudev-dev \
             xvfb dbus-x11
 
       - name: Install Rust toolchain
@@ -95,19 +95,6 @@ jobs:
 
       - name: Verify architecture, format, lint, and tests
         run: cargo xtask ci
-
-      - name: Install SDK test runtime
-        uses: actions/setup-node@v7
-        with:
-          node-version: '24'
-
-      - name: Verify generated SDK and browser contracts
-        shell: bash
-        run: |
-          set -euo pipefail
-          npm ci --prefix sdk/ts --no-audit --no-fund
-          npm test --prefix sdk/ts
-          node crates/kerminal-ui/tests/support/check_plugin_browser_sdk.mjs
 
       - name: Build plugin helper and acceptance entry points
         shell: bash
@@ -129,7 +116,7 @@ jobs:
           cli="target/debug/kerminal-plugin${suffix}"
           evidence="target/diagnostics/plugin-examples"
           mkdir -p "$evidence"
-          for example in acme-notes http-check file-search; do
+          for example in acme-notes http-check; do
             project="sdk/examples/$example"
             output="$evidence/$example"
             mkdir -p "$output"
@@ -139,31 +126,10 @@ jobs:
             if [[ "$example" != acme-notes ]]; then official=(--official); fi
             "$cli" build --project "$project" --platform "$platform" ${official[@]+"${official[@]}"} 2>&1 | tee "$output/build.log"
             "$cli" check "$project/.kerminal/build" --platform "$platform" ${official[@]+"${official[@]}"} 2>&1 | tee "$output/check.log"
-            if [[ "$example" == file-search ]]; then
-              "$cli" conformance "$project/.kerminal/build/bin/file-search${suffix}" --id kerminal.file-search --version 1.0.0 2>&1 | tee "$output/conformance.log"
-            fi
             "$cli" package --dir "$project/.kerminal/build" --out "$output" --platform "$platform" ${official[@]+"${official[@]}"} 2>&1 | tee "$output/package.log"
             packages=("$output"/*.kplugin)
             [[ ${#packages[@]} -eq 1 && -f "${packages[0]}" ]]
             "$cli" check "${packages[0]}" --platform "$platform" ${official[@]+"${official[@]}"} 2>&1 | tee "$output/package-check.log"
-          done
-
-      - name: Verify macOS WebView without desktop interaction
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          set -euo pipefail
-          export KERMINAL_CONFIG_ROOT="${RUNNER_TEMP}/plugin-webview-config"
-          # 探针只接受绝对路径，且要求输出目录在启动前不存在（见
-          # crates/kerminal-desktop/src/webview_probe.rs 的 parse_options 校验），
-          # 因此这里显式拼出工作区绝对路径，并在每个主题运行前清理自己的子目录；
-          # 只删 webview-* 子目录，保留同目录下 plugin-examples 的验收产物。
-          workspace="${GITHUB_WORKSPACE:-$PWD}"
-          mkdir -p "$workspace/target/diagnostics"
-          for theme in light dark system; do
-            output="$workspace/target/diagnostics/webview-$theme"
-            rm -rf "$output"
-            target/debug/kerminal --webview-probe --headless-check --theme "$theme" --output "$output"
           done
 
       - name: Preserve native verification evidence

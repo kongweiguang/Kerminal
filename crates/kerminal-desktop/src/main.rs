@@ -42,8 +42,6 @@ mod plugin_list_performance_acceptance;
 mod plugin_performance_acceptance;
 #[cfg(all(windows, feature = "right-rail-acceptance"))]
 mod plugin_restart_acceptance;
-#[cfg(all(feature = "acceptance-metrics", feature = "right-rail-acceptance"))]
-mod plugin_webview_acceptance;
 mod plugins;
 mod profile_import;
 #[cfg(feature = "right-rail-acceptance")]
@@ -52,8 +50,6 @@ mod runtime;
 #[cfg(feature = "right-rail-acceptance")]
 mod settings_acceptance;
 mod update_configuration;
-#[cfg(feature = "acceptance-metrics")]
-mod webview_probe;
 
 use std::{
     error::Error,
@@ -128,16 +124,10 @@ struct MacApplicationQuit;
 fn main() {
     #[cfg(not(feature = "acceptance-metrics"))]
     if std::env::args_os().nth(1).is_some_and(|argument| {
-        argument == "--native-list-probe"
-            || argument == "--native-list-probe-worker"
-            || argument == "--webview-probe"
+        argument == "--native-list-probe" || argument == "--native-list-probe-worker"
     }) {
         eprintln!("原生列表探针未编译；请使用 --features acceptance-metrics 构建。");
         std::process::exit(2);
-    }
-    #[cfg(feature = "acceptance-metrics")]
-    if let Some(exit_code) = webview_probe::run_from_args(std::env::args_os().skip(1)) {
-        std::process::exit(exit_code);
     }
     // 原生性能探针只编译进验收构建，始终使用显式隔离根，不进入普通迁移或服务装配。
     #[cfg(feature = "acceptance-metrics")]
@@ -200,25 +190,6 @@ fn main() {
         #[cfg(not(all(feature = "acceptance-metrics", feature = "right-rail-acceptance")))]
         {
             eprintln!("插件列表性能验收需要 acceptance-metrics 与 right-rail-acceptance features");
-            std::process::exit(1);
-        }
-    }
-    // 网页验收使用正式工厂和独立配置根，默认构建不开放此运行入口。
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|argument| argument == "--plugin-webview-acceptance")
-    {
-        #[cfg(all(feature = "acceptance-metrics", feature = "right-rail-acceptance"))]
-        {
-            if let Err(error) = plugin_webview_acceptance::run() {
-                eprintln!("插件网页验收运行失败：{error}");
-                std::process::exit(1);
-            }
-            return;
-        }
-        #[cfg(not(all(feature = "acceptance-metrics", feature = "right-rail-acceptance")))]
-        {
-            eprintln!("插件网页验收需要 acceptance-metrics 与 right-rail-acceptance features");
             std::process::exit(1);
         }
     }

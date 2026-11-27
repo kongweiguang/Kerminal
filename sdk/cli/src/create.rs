@@ -9,7 +9,7 @@ use crate::Result;
 
 const RELEASE: &str = include_str!("../../templates/release.yml");
 
-/// 先由协议验证身份，再在同一父目录暂存；默认生成 Sidecar，无后端时只生成声明式视图。
+/// 先由协议验证身份，再在同一父目录暂存；默认生成纯原生视图与 Rust Sidecar，无后端时只生成声明式视图与本地化资源。
 pub fn create(
     id: &str,
     template: &str,
@@ -21,7 +21,6 @@ pub fn create(
         .split_once('.')
         .map(|(publisher, _)| publisher)
         .ok_or("插件 ID 必须是 publisher.name")?;
-    // 两种模板共用资源与视图，只有后端文件和清单随选项变化；旧脚本运行时不复生成。
     let (manifest, mut files): (&str, Vec<(&str, &str)>) = match template {
         "native" => (
             if no_backend {
@@ -31,8 +30,8 @@ pub fn create(
             },
             vec![
                 (
-                    "src/views.ts",
-                    include_str!("../../templates/native/views.ts"),
+                    "resources/views/panel.json",
+                    include_str!("../../templates/native/panel.json"),
                 ),
                 (
                     "resources/l10n/en.json",
@@ -40,50 +39,28 @@ pub fn create(
                 ),
             ],
         ),
-        "webview" => (
-            if no_backend {
-                include_str!("../../templates/webview/manifest.json")
-            } else {
-                include_str!("../../templates/webview/manifest.sidecar.json")
-            },
-            vec![
-                ("src/web.ts", include_str!("../../templates/webview/web.ts")),
-                (
-                    "resources/l10n/en.json",
-                    include_str!("../../templates/webview/en.json"),
-                ),
-                (
-                    "resources/web/index.html",
-                    include_str!("../../templates/webview/index.html"),
-                ),
-                (
-                    "resources/web/style.css",
-                    include_str!("../../templates/webview/style.css"),
-                ),
-            ],
-        ),
-        "sidecar-rust" => {
+        "webview" => {
             return Err(
-                "旧模板 sidecar-rust 已移除；请使用 --template native|webview 生成 Rust Sidecar，或加 --no-backend 生成无后端插件"
+                "WebView 模板已移除；请使用 --template native 生成 Rust Sidecar，或加 --no-backend 生成无后端插件"
                     .into(),
             );
         }
-        _ => return Err("模板必须是 native 或 webview".into()),
+        "sidecar-rust" => {
+            return Err(
+                "旧模板 sidecar-rust 已移除；请使用 --template native 生成 Rust Sidecar，或加 --no-backend 生成无后端插件"
+                    .into(),
+            );
+        }
+        _ => return Err("模板只支持 native".into()),
     };
     if !no_backend {
         files.push((
             "src/main.rs",
-            match template {
-                "native" => include_str!("../../templates/native/main.rs"),
-                _ => include_str!("../../templates/webview/main.rs"),
-            },
+            include_str!("../../templates/native/main.rs"),
         ));
         files.push((
             "Cargo.toml",
-            match template {
-                "native" => include_str!("../../templates/native/Cargo.toml.in"),
-                _ => include_str!("../../templates/webview/Cargo.toml.in"),
-            },
+            include_str!("../../templates/native/Cargo.toml.in"),
         ));
     }
     let declaration = manifest
@@ -114,12 +91,7 @@ pub fn create(
     write_file(
         &staged,
         ".gitignore",
-        "# @author kongweiguang\n.kerminal/\n.kerminal-sdk/\nnode_modules/\ntarget/\n",
-    )?;
-    write_file(
-        &staged,
-        "package.json",
-        "{\n  \"private\": true,\n  \"type\": \"module\"\n}\n",
+        "# @author kongweiguang\n.kerminal/\n.kerminal-sdk/\ntarget/\n",
     )?;
     // 目录竞争不能依赖预先 exists 检查；无覆盖重命名不支持时安全失败。
     tempfile::TempPath::try_from_path(staged)?

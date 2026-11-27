@@ -16,7 +16,6 @@ use kerminal_application::{
         DropInInspection, ExtensionChange, ExtensionIcon, ExtensionReceipt, ExtensionsService,
         InstallProgress, LocalPackageInspection, PluginPackageStore,
     },
-    plugins::CORE_PLUGIN_ID,
 };
 use kerminal_domain::plugins::{PluginId, PluginInstallStatus, PluginStoreState, PluginVersion};
 use tokio::sync::watch;
@@ -244,66 +243,7 @@ async fn missing_record_removal_is_forwarded() {
     );
 }
 
-/// 内置条目必须直接来自冻结注册表：数量和顺序稳定，界面才不必复制名单；
-/// 只有核心单元不可关闭，名称保持注册表原文交给界面本地化。
-#[test]
-fn builtin_units_expose_static_identity_in_registry_order() {
-    let packages = Arc::new(FakePackages::default());
-    let service = service(&packages);
-    let units = service.builtin_units().unwrap();
-    assert_eq!(units.len(), 13);
-    assert_eq!(units[0].id.as_str(), CORE_PLUGIN_ID);
-    assert!(!units[0].can_disable);
-    assert!(units[1..].iter().all(|unit| unit.can_disable));
-    assert!(
-        units
-            .iter()
-            .all(|unit| !unit.id.as_str().is_empty() && !unit.name.trim().is_empty())
-    );
-}
-
-/// 核心停用是界面语义错误，必须在触达存储前拒绝，避免排队一个永远生效不了的意图。
-#[tokio::test]
-async fn core_disable_is_rejected_without_touching_store() {
-    let packages = Arc::new(FakePackages::default());
-    let service = service(&packages);
-    let core = PluginId::parse(CORE_PLUGIN_ID).unwrap();
-    let error = service
-        .change(ExtensionChange::Disable(core))
-        .await
-        .unwrap_err();
-    assert_eq!(error.public_code(), PublicErrorCode::Invalid);
-    assert_eq!(error.public_message(), "核心插件不可停用");
-    assert!(packages.changes.lock().unwrap().is_empty());
-}
-
-/// 内置单元没有安装记录，卸载类意图在应用层拒绝；启停仍按普通意图转发给存储端。
-#[tokio::test]
-async fn builtin_enable_is_forwarded_but_uninstall_is_rejected() {
-    let packages = Arc::new(FakePackages::default());
-    let service = service(&packages);
-    let ssh = PluginId::parse("kerminal.ssh").unwrap();
-
-    let receipt = service
-        .change(ExtensionChange::Enable(ssh.clone()))
-        .await
-        .unwrap();
-    assert!(receipt.restart_required);
-
-    for change in [
-        ExtensionChange::Uninstall(ssh.clone()),
-        ExtensionChange::RemoveMissingRecord(ssh.clone()),
-    ] {
-        let error = service.change(change).await.unwrap_err();
-        assert_eq!(error.public_code(), PublicErrorCode::Invalid);
-        assert_eq!(error.public_message(), "内置单元没有安装记录");
-    }
-
-    let changes = packages.changes.lock().unwrap();
-    assert!(matches!(changes.as_slice(), [ExtensionChange::Enable(changed)] if changed == &ssh));
-}
-
-/// 非内置身份不受内置语义校验影响，启停意图保持原样转发。
+/// 外部插件启停意图按原样转发给存储端。
 #[tokio::test]
 async fn non_builtin_disable_is_still_forwarded() {
     let packages = Arc::new(FakePackages::default());

@@ -13,7 +13,10 @@ use kerminal_application::{
         CredentialResolver, HostConnectionRepository, RdpLaunchReceipt, RdpLaunchService,
         RdpLaunchTarget, RdpPlatformLauncher, ResolvedCredential,
     },
-    plugins::{PluginId, PluginRegistry, PluginRegistryBuilder},
+    plugins::{
+        HostTypeDescriptor, HostTypeId, PluginDescriptor, PluginId, PluginRegistry,
+        PluginRegistryBuilder,
+    },
 };
 use kerminal_domain::connections::{CredentialRef, HostConnectionProfile, RemoteProtocol};
 use tokio_util::sync::CancellationToken;
@@ -22,20 +25,49 @@ use crate::features::connections::ConnectionsEvent;
 
 use super::*;
 
-/// 构造只关闭指定内置单元的冻结目录，其余单元保持生产默认启用。
+/// 构造只关闭指定主机类型的冻结目录，其余内置主机类型保持以 `kerminal` 静态启用。
+///
+/// 核心内置提供方不可关闭，测试将禁用协议的主机类型归属到默认停用的外部测试提供方，
+/// 使 `host_type_enabled` 返回 `false` 且保留完整主机类型声明。
+///
 /// @author kongweiguang
 fn registry_disabling(units: &[&str]) -> Arc<PluginRegistry> {
     let mut builder = PluginRegistryBuilder::new();
-    builder.register_builtins().expect("内置声明应可注册");
-    let states = units
-        .iter()
-        .map(|unit| (PluginId::new(*unit).expect("测试单元 ID 应合法"), false))
-        .collect();
-    Arc::new(
-        builder
-            .freeze_with_builtin_states(&states)
-            .expect("内置状态应可冻结"),
-    )
+    let kerminal = PluginId::new("kerminal").expect("测试提供方 ID 应合法");
+    let disabled_provider = PluginId::new("test.disabled").expect("停用提供方 ID 应合法");
+    builder.register_provider(PluginDescriptor::builtin(
+        kerminal.clone(),
+        "Kerminal",
+        false,
+    ));
+    builder.register_provider(PluginDescriptor::new(
+        disabled_provider.clone(),
+        "Disabled",
+        false,
+    ));
+    for (kind, name) in [
+        ("local", "Local"),
+        ("ssh", "SSH"),
+        ("sftp", "SFTP"),
+        ("telnet", "Telnet"),
+        ("serial", "Serial"),
+        ("rdp", "RDP"),
+    ] {
+        let legacy_unit = format!("kerminal.{kind}");
+        let provider = if units.contains(&legacy_unit.as_str()) || units.contains(&kind) {
+            disabled_provider.clone()
+        } else {
+            kerminal.clone()
+        };
+        builder.register_host_type(HostTypeDescriptor::new(
+            HostTypeId::new(format!("host.{kind}")).expect("测试主机类型 ID 应合法"),
+            provider,
+            kind,
+            name,
+            None,
+        ));
+    }
+    Arc::new(builder.freeze().expect("测试目录应可冻结"))
 }
 
 /// 只在被真正调用时累加，门禁回归据此证明禁用 RDP 没有创建启动请求。

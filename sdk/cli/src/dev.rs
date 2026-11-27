@@ -77,7 +77,7 @@ pub fn run(project: &Path, executable: Option<&Path>, policy: ManifestPolicy) ->
     }
 }
 
-/// 只响应源码变更，构建产物和依赖目录不能触发无限重建。
+/// 只响应源码和资源变更，构建产物和依赖目录不能触发无限重建。
 fn relevant(project: &Path, event: &Event) -> bool {
     if !matches!(
         event.kind,
@@ -86,15 +86,9 @@ fn relevant(project: &Path, event: &Event) -> bool {
         return false;
     }
     event.paths.iter().any(|path| {
-        ![
-            ".kerminal",
-            ".kerminal-sdk",
-            ".git",
-            "node_modules",
-            "target",
-        ]
-        .iter()
-        .any(|name| path.starts_with(project.join(name)))
+        ![".kerminal", ".kerminal-sdk", ".git", "target"]
+            .iter()
+            .any(|name| path.starts_with(project.join(name)))
     })
 }
 

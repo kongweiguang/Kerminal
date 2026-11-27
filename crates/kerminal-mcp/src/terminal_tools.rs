@@ -7,7 +7,6 @@ use std::ffi::OsString;
 use kerminal_application::{
     AppError, AppResult,
     agents::AgentTerminalSnapshotRequest,
-    plugins::capabilities,
     sessions::{
         CreateSessionRequest, PlainTextSnapshotRequest, SessionFilter, SessionRuntimeMetadata,
         logging::redact_terminal_text,
@@ -186,14 +185,6 @@ pub(crate) async fn create(
         }
         _ => return failure(AppError::invalid("target must be local or ssh")),
     };
-    // 本地目标不依赖 SSH；只有解析出 SSH 主机后才追加请求级门禁，避免禁用远程插件影响本地终端。
-    let target_units: &[&str] = match &target {
-        SessionTarget::Ssh(_) => capabilities::host_protocol_units("ssh"),
-        _ => &[],
-    };
-    if let Some(result) = units_gate(services, "terminal.create", target_units) {
-        return result;
-    }
     let size = match terminal_size(
         args.cols.unwrap_or(DEFAULT_COLUMNS),
         args.rows.unwrap_or(DEFAULT_ROWS),
@@ -290,11 +281,6 @@ pub(crate) async fn write(
             Err(error) => return failure(error),
         };
         if session.as_ref().is_some_and(is_running_mcp_session) {
-            if let Some(result) =
-                session_target_gate_for(services, "terminal.write", session.as_ref())
-            {
-                return result;
-            }
             return write_terminal_input(services, session_id, args.data, wait_ms, cancellation)
                 .await;
         }
@@ -313,11 +299,7 @@ pub(crate) async fn write(
             }
             // 后台模式只接受 terminal.create 创建的 Running MCP headless 会话；
             // Agent 自身的 CLI、UI pane 和内部 service 会话都不是命令落点。
-            return agent_write_requires_explicit_headless(ssh_command_available(services));
-        }
-        if let Some(result) = session_target_gate_for(services, "terminal.write", session.as_ref())
-        {
-            return result;
+            return agent_write_requires_explicit_headless();
         }
         return write_terminal_input(services, session_id, args.data, wait_ms, cancellation).await;
     }
@@ -329,7 +311,7 @@ pub(crate) async fn write(
             Err(result) => return *result,
         };
         if routing == AgentCommandRouting::Background {
-            return agent_write_requires_explicit_headless(ssh_command_available(services));
+            return agent_write_requires_explicit_headless();
         }
     }
     let session_id = match resolve_session_id(
@@ -344,9 +326,6 @@ pub(crate) async fn write(
         Ok(session_id) => session_id,
         Err(error) => return failure(error),
     };
-    if let Some(result) = session_target_gate(services, "terminal.write", &session_id).await {
-        return result;
-    }
     write_terminal_input(services, session_id, args.data, wait_ms, cancellation).await
 }
 
@@ -449,9 +428,6 @@ pub(crate) async fn snapshot(
         Ok(session_id) => session_id,
         Err(error) => return failure(error),
     };
-    if let Some(result) = session_target_gate(services, "terminal.snapshot", &session_id).await {
-        return result;
-    }
     let session = match services.sessions.list(SessionFilter::default()).await {
         Ok(sessions) => match sessions
             .into_iter()
@@ -567,9 +543,6 @@ pub(crate) async fn resize(
             return failure(AppError::invalid("session id"));
         }
     };
-    if let Some(result) = session_target_gate(services, "terminal.resize", &session_id).await {
-        return result;
-    }
     let size = match terminal_size(args.cols, args.rows) {
         Ok(size) => size,
         Err(error) => return failure(error),
@@ -900,129 +873,6 @@ fn terminal_size(columns: u16, rows: u16) -> Result<TerminalSize, AppError> {
     TerminalSize::new(columns, rows, 0, 0).map_err(|_| AppError::invalid("terminal size"))
 }
 
-/// 检查工具目录可见性；未注入 registry 的离线/测试装配按全部启用处理。
-///
-/// 使用 `tool_visibility_gate` 而不是 `tool_units`，让 any-of 凭据工具在整族禁用时
-/// 仍返回完整的候选/禁用单元，而不是空 requiredUnits 的歧义拒绝。
-///
-/// 生产 `validate_complete` 已要求注入 registry，因此这里的宽松分支只服务离线调用方。
-///
-/// @author kongweiguang
-pub(crate) fn plugin_gate(services: &McpServices, tool: &str) -> Option<CallToolResult> {
-    let registry = services.plugins.as_deref()?;
-    let (required_units, disabled_units) = capabilities::tool_visibility_gate(registry, tool)?;
-    Some(plugin_disabled(tool, required_units, &disabled_units))
-}
-
-/// 对已解析出的真实目标追加单元要求；只有实际禁用时才生成结构化拒绝。
-///
-/// 空集合直接放行，避免核心工具因空映射被误判为未注册。
-///
-/// @author kongweiguang
-pub(crate) fn units_gate(
-    services: &McpServices,
-    tool: &str,
-    required_units: &[&str],
-) -> Option<CallToolResult> {
-    if required_units.is_empty() {
-        return None;
-    }
-    let registry = services.plugins.as_deref()?;
-    let disabled_units = required_units
-        .iter()
-        .copied()
-        .filter(|unit| !registry.is_enabled(unit))
-        .collect::<Vec<_>>();
-    (!disabled_units.is_empty()).then(|| plugin_disabled(tool, required_units, &disabled_units))
-}
-
-/// 生成稳定的 `plugin_disabled` 业务结果，复用其余失败分支的 JSON 外形。
-///
-/// 不复用 `PublicErrorCode` 变体，避免为一个目录层状态扩散全仓匹配；
-/// 调用方拿到结构化错误后可区分“工具未知”（协议错误）与“能力被关闭”。
-///
-/// @author kongweiguang
-pub(crate) fn plugin_disabled(
-    tool: &str,
-    required_units: &[&str],
-    disabled_units: &[&str],
-) -> CallToolResult {
-    let unit_list = disabled_units.join("、");
-    let message = format!("工具 {tool} 依赖已禁用的插件：{unit_list}。请在扩展页启用后重试。");
-    CallToolResult::structured_error(json!({
-        "summary": message,
-        "error": message,
-        "data": {
-            "toolId": tool,
-            "requiredUnits": required_units,
-            "disabledUnits": disabled_units,
-        },
-        "entities": [],
-        "errorKind": "plugin_disabled",
-        "recoverable": false,
-        "nextHints": [format!("在扩展管理页启用 {unit_list} 后重试。")]
-    }))
-}
-
-/// 按会话既有目标追加协议门禁，避免禁用某协议后仍能写入、读取或调整其会话。
-///
-/// Telnet 与串口各有独立启停单元，不能只检查 SSH；否则关闭 Telnet 后
-/// 仍可通过 write/snapshot/resize 操作既有会话。Container 会话保持不门禁：
-/// 已有本地容器会话仍需要可回收和观察，禁用插件不阻断既有资源。
-///
-/// 找不到会话或读取失败时不在这里伪造结论，交给原操作返回其稳定错误；
-/// 关闭与列表不经过此门禁，保证禁用插件后仍可回收资源。
-///
-/// @author kongweiguang
-async fn session_target_gate(
-    services: &McpServices,
-    tool: &str,
-    session_id: &SessionId,
-) -> Option<CallToolResult> {
-    let registry = services.plugins.as_deref()?;
-    // 常见路径下三个协议都启用，无需查询会话即可放行，避免给每次 write 增加列表开销。
-    if registry.is_enabled(capabilities::SSH_UNIT)
-        && registry.is_enabled(capabilities::TELNET_UNIT)
-        && registry.is_enabled(capabilities::SERIAL_UNIT)
-    {
-        return None;
-    }
-    let sessions = services
-        .sessions
-        .list(SessionFilter::default())
-        .await
-        .ok()?;
-    let session = sessions
-        .iter()
-        .find(|session| &session.session_id == session_id)?;
-    session_target_gate_for(services, tool, Some(session))
-}
-
-/// 复用调用方已读取的会话执行协议门禁，后台路由的 owner 判定不重复 list。
-///
-/// @author kongweiguang
-fn session_target_gate_for(
-    services: &McpServices,
-    tool: &str,
-    session: Option<&SessionInfo>,
-) -> Option<CallToolResult> {
-    let registry = services.plugins.as_deref()?;
-    if registry.is_enabled(capabilities::SSH_UNIT)
-        && registry.is_enabled(capabilities::TELNET_UNIT)
-        && registry.is_enabled(capabilities::SERIAL_UNIT)
-    {
-        return None;
-    }
-    let session = session?;
-    let required_units: &[&str] = match &session.target {
-        SessionTarget::Ssh(_) => capabilities::host_protocol_units("ssh"),
-        SessionTarget::Telnet(_) => capabilities::host_protocol_units("telnet"),
-        SessionTarget::Serial(_) => capabilities::host_protocol_units("serial"),
-        SessionTarget::Local(_) | SessionTarget::Container(_) => &[],
-    };
-    units_gate(services, tool, required_units)
-}
-
 /// Agent 终端命令的当前路由；与设置页共用同一已提交设置，不建立第二份运行态缓存。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum AgentCommandRouting {
@@ -1115,19 +965,13 @@ async fn find_session(
         .find(|session| &session.session_id == session_id))
 }
 
-/// 后台模式下拒绝可见终端写入，并给出可执行的替代路径。
+/// 后台模式下拒绝可见终端写入，并给出可执行的替代路径；`ssh.command` 随核心能力固有启用。
 ///
-/// SSH 替代路径只在 ssh.command 通过插件门禁时出现；关闭 SSH 后仍然只提示
-/// terminal.create，避免调用方按提示调用一个已被目录隐藏的工具。两条文案都保持
-/// `&'static str`，以沿用稳定的 conflict 错误构造而不拼接用户输入。
+/// 提示保持 `&'static str`，以沿用稳定的 conflict 错误构造而不拼接用户输入。
 ///
 /// @author kongweiguang
-fn agent_write_requires_explicit_headless(ssh_available: bool) -> CallToolResult {
-    let message = if ssh_available {
-        "Agent command routing is set to background; use terminal.create with an explicit headless sessionId, or ssh.command for non-interactive remote work"
-    } else {
-        "Agent command routing is set to background; use terminal.create with an explicit headless sessionId"
-    };
+fn agent_write_requires_explicit_headless() -> CallToolResult {
+    let message = "Agent command routing is set to background; use terminal.create with an explicit headless sessionId, or ssh.command for non-interactive remote work";
     failure_with_data(
         AppError::conflict(message),
         json!({
@@ -1136,15 +980,6 @@ fn agent_write_requires_explicit_headless(ssh_available: bool) -> CallToolResult
             "route": "background"
         }),
     )
-}
-
-/// 判断 ssh.command 是否通过当前插件门禁；目录隐藏时提示不能把它当作备用路径。
-///
-/// 未注入 registry 的离线装配按可用处理，与插件门禁工具的宽松分支保持一致。
-fn ssh_command_available(services: &McpServices) -> bool {
-    services.plugins.as_deref().is_none_or(|registry| {
-        capabilities::tool_visibility_gate(registry, "ssh.command").is_none()
-    })
 }
 
 /// 后台模式下显式 session 已消失或退出时，在 writer 前给出可恢复的替代路径。
@@ -1177,7 +1012,6 @@ pub(crate) async fn agent_routing_hints(
     services: &McpServices,
     has_live_preferred_target: bool,
 ) -> Vec<String> {
-    let ssh_available = ssh_command_available(services);
     match stored_agent_command_routing(services).await {
         Ok(None) => Vec::new(),
         Ok(Some(AgentCommandRouting::Visible)) if has_live_preferred_target => vec![
@@ -1186,16 +1020,9 @@ pub(crate) async fn agent_routing_hints(
         Ok(Some(AgentCommandRouting::Visible)) => vec![
             "可见终端模式已开启，当前没有可用的首选终端。请让用户确认目标后再执行绑定终端的命令。".to_owned(),
         ],
-        Ok(Some(AgentCommandRouting::Background)) => {
-            let ssh_hint = if ssh_available {
-                "，非交互远程命令也可使用 ssh.command"
-            } else {
-                ""
-            };
-            vec![format!(
-                "当前设置为后台执行：不要写入首选可见终端；一次性或交互式命令都先用 terminal.create 创建 headless 会话并显式传入返回的 sessionId{ssh_hint}。"
-            )]
-        }
+        Ok(Some(AgentCommandRouting::Background)) => vec![
+            "当前设置为后台执行：不要写入首选可见终端；一次性或交互式命令都先用 terminal.create 创建 headless 会话并显式传入返回的 sessionId，非交互远程命令也可使用 ssh.command。".to_owned(),
+        ],
         Err(_) => vec![
             "无法读取 Agent 命令路由设置；写入可见终端前请先确认设置页中的终端命令路由状态。".to_owned(),
         ],

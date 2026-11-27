@@ -1,4 +1,4 @@
-//! 验证内置单元开关、保留身份与外部插件记录的启动边界。
+//! 验证保留身份与外部插件记录的启动边界。
 //! @author kongweiguang
 
 use std::{
@@ -15,7 +15,7 @@ use kerminal_infrastructure::{
     plugins::{
         boot::{BootPackageError, BootPackageValidator},
         layout,
-        store::{PluginStore, PluginStoreError},
+        store::PluginStore,
     },
     storage::StorageCoordinator,
 };
@@ -111,96 +111,6 @@ fn push_pending(store: &PluginStore, change: PendingPluginChange) {
     store.compare_and_swap(&current, next).unwrap();
 }
 
-/// 合法内置开关与保留身份的外部记录都必须能读回，避免一次启动前的拒绝
-/// 把历史记录变成整份状态损坏，导致用户无法卸载。
-#[test]
-fn legal_builtins_and_reserved_external_records_round_trip() {
-    let temp = tempfile::tempdir().unwrap();
-    let store = store(temp.path());
-    let ssh = PluginId::parse("kerminal.ssh").unwrap();
-    let logs = PluginId::parse("kerminal.logs").unwrap();
-    let core = PluginId::parse("kerminal.core").unwrap();
-    let current = store.load().unwrap();
-    let mut next = current.state.clone();
-    next.builtins.insert(ssh.clone(), false);
-    next.builtins.insert(logs.clone(), true);
-    next.plugins.insert(
-        core.clone(),
-        installed(temp.path(), &core, version("1.0.0")),
-    );
-    let committed = store.compare_and_swap(&current, next).unwrap();
-    let loaded = store.load().unwrap();
-    assert_eq!(loaded.state, committed.state);
-    assert!(!loaded.state.builtins[&ssh]);
-    assert!(loaded.state.builtins[&logs]);
-    assert!(loaded.state.plugins.contains_key(&core));
-}
-
-/// 未知内置键说明状态来自不兼容的写入方；必须保留原文件进入恢复判定，
-/// 不能静默丢弃该键后继续启动。
-#[test]
-fn unknown_builtin_key_is_invalid_and_preserves_file() {
-    let temp = tempfile::tempdir().unwrap();
-    let store = store(temp.path());
-    let current = store.load().unwrap();
-    let mut value = serde_json::to_value(&current.state).unwrap();
-    value["builtins"]["acme.unknown"] = serde_json::json!(false);
-    std::fs::create_dir_all(temp.path().join("plugins")).unwrap();
-    let path = temp.path().join("plugins/state.json");
-    let bytes = serde_json::to_vec(&value).unwrap();
-    fs::write(&path, &bytes).unwrap();
-    assert!(matches!(store.load(), Err(PluginStoreError::InvalidState)));
-    assert_eq!(fs::read(&path).unwrap(), bytes);
-}
-
-/// 核心单元停用会使状态无法解释启动根，必须在写入边界直接拒绝。
-#[test]
-fn disabled_core_builtin_is_invalid_and_preserves_file() {
-    let temp = tempfile::tempdir().unwrap();
-    let store = store(temp.path());
-    let current = store.load().unwrap();
-    let mut value = serde_json::to_value(&current.state).unwrap();
-    value["builtins"]["kerminal.core"] = serde_json::json!(false);
-    std::fs::create_dir_all(temp.path().join("plugins")).unwrap();
-    let path = temp.path().join("plugins/state.json");
-    let bytes = serde_json::to_vec(&value).unwrap();
-    fs::write(&path, &bytes).unwrap();
-    assert!(matches!(store.load(), Err(PluginStoreError::InvalidState)));
-    assert_eq!(fs::read(&path).unwrap(), bytes);
-}
-
-/// 内置启停只写开关覆盖项：停用写 false，启用删除覆盖项，重复启动保持幂等。
-#[test]
-fn builtin_enable_disable_is_idempotent_across_restarts() {
-    let temp = tempfile::tempdir().unwrap();
-    let store = store(temp.path());
-    let validator = FixtureValidator;
-    let ssh = PluginId::parse("kerminal.ssh").unwrap();
-
-    let initial = store.begin_startup(&validator, false).unwrap();
-    assert!(initial.store.state.builtins.is_empty());
-
-    push_pending(&store, PendingPluginChange::Disable { id: ssh.clone() });
-    let disabled = store.begin_startup(&validator, false).unwrap();
-    assert!(!disabled.store.state.builtins[&ssh]);
-    assert!(disabled.store.state.pending.is_empty());
-    assert!(disabled.rejected.is_empty());
-    assert!(disabled.plugins.is_empty());
-
-    let again = store.begin_startup(&validator, false).unwrap();
-    assert!(!again.store.state.builtins[&ssh]);
-
-    push_pending(&store, PendingPluginChange::Enable { id: ssh.clone() });
-    let enabled = store.begin_startup(&validator, false).unwrap();
-    assert!(!enabled.store.state.builtins.contains_key(&ssh));
-    assert!(enabled.store.state.pending.is_empty());
-
-    push_pending(&store, PendingPluginChange::Enable { id: ssh.clone() });
-    let repeated = store.begin_startup(&validator, false).unwrap();
-    assert!(!repeated.store.state.builtins.contains_key(&ssh));
-    assert!(repeated.rejected.is_empty());
-}
-
 /// schema1 迁移可合法产出“缺失目录且无摘要”的保留身份记录；首次启动
 /// 必须能写入 Unsupported 状态，而不是让整份 next 状态被校验拒绝。
 #[test]
@@ -226,12 +136,12 @@ fn missing_reserved_record_without_fingerprint_starts_unsupported() {
     store.compare_and_swap(&current, next).unwrap();
 
     let boot = store.begin_startup(&FixtureValidator, false).unwrap();
-    assert_eq!(boot.rejected[&reserved], BootPackageError::ReservedIdentity);
+    assert_eq!(boot.rejected[&reserved], BootPackageError::Unsupported);
     let stored = &boot.store.state.plugins[&reserved];
     assert_eq!(
         stored.status,
         PluginInstallStatus::Unsupported {
-            reason: PluginUnsupportedReason::ReservedIdentity
+            reason: PluginUnsupportedReason::ScriptRemoved
         }
     );
     assert!(stored.fingerprint.is_none());
@@ -239,27 +149,7 @@ fn missing_reserved_record_without_fingerprint_starts_unsupported() {
     assert!(!boot.store.state.failures.contains_key(&reserved));
 }
 
-/// 核心停用是可记录的插件失败：整个启动继续、pending 保留供撤销，
-/// 但不得写入 false 让下一次启动误以为核心真的已停用。
-#[test]
-fn core_disable_fails_without_mutating_builtins() {
-    let temp = tempfile::tempdir().unwrap();
-    let store = store(temp.path());
-    let core = PluginId::parse("kerminal.core").unwrap();
-    push_pending(&store, PendingPluginChange::Disable { id: core.clone() });
-
-    let boot = store.begin_startup(&FixtureValidator, false).unwrap();
-    assert_eq!(boot.rejected[&core], BootPackageError::ImmutableCore);
-    assert_eq!(boot.store.state.failures[&core], "核心插件不可停用");
-    assert!(boot.store.state.builtins.is_empty());
-    assert!(matches!(
-        boot.store.state.pending.as_slice(),
-        [PendingPluginChange::Disable { id }] if id == &core
-    ));
-    assert!(boot.plugins.is_empty());
-}
-
-/// 占用内置身份的安装、更新、卸载都不会移动目录或创建外部记录，
+/// 占用保留身份的安装、更新、卸载都不会移动目录或创建外部记录，
 /// 失败只绑定当前 pending，其他插件仍能正常启动。
 #[test]
 fn reserved_install_pending_fails_without_touching_directories() {
@@ -290,11 +180,8 @@ fn reserved_install_pending_fails_without_touching_directories() {
     store.compare_and_swap(&current, next).unwrap();
 
     let boot = store.begin_startup(&FixtureValidator, false).unwrap();
-    assert_eq!(boot.rejected[&reserved], BootPackageError::ReservedIdentity);
-    assert_eq!(
-        boot.store.state.failures[&reserved],
-        "插件身份与内置单元冲突"
-    );
+    assert_eq!(boot.rejected[&reserved], BootPackageError::Unsupported);
+    assert_eq!(boot.store.state.failures[&reserved], "插件运行时已不再支持");
     assert!(boot.store.state.pending.iter().any(|change| {
         matches!(change, PendingPluginChange::Install { id, .. } if id == &reserved)
     }));
@@ -328,11 +215,8 @@ fn reserved_update_pending_fails_without_creating_record() {
     );
 
     let boot = store.begin_startup(&FixtureValidator, false).unwrap();
-    assert_eq!(boot.rejected[&reserved], BootPackageError::ReservedIdentity);
-    assert_eq!(
-        boot.store.state.failures[&reserved],
-        "插件身份与内置单元冲突"
-    );
+    assert_eq!(boot.rejected[&reserved], BootPackageError::Unsupported);
+    assert_eq!(boot.store.state.failures[&reserved], "插件运行时已不再支持");
     assert!(!boot.store.state.plugins.contains_key(&reserved));
     assert!(!layout::package_directory(temp.path(), &reserved).exists());
     assert!(staged.exists());
@@ -341,7 +225,7 @@ fn reserved_update_pending_fails_without_creating_record() {
     }));
 }
 
-/// 旧 pending 中的内置卸载不能进入目录换位，也不能删除外部记录；
+/// 旧 pending 中的保留身份卸载不能进入目录换位，也不能删除外部记录；
 /// 记录随后只转为不可支持状态，仍保留卸载/撤销入口。
 #[test]
 fn reserved_uninstall_pending_preserves_external_record_and_directory() {
@@ -361,7 +245,7 @@ fn reserved_uninstall_pending_preserves_external_record_and_directory() {
     store.compare_and_swap(&current, next).unwrap();
 
     let boot = store.begin_startup(&FixtureValidator, false).unwrap();
-    assert_eq!(boot.rejected[&reserved], BootPackageError::ReservedIdentity);
+    assert_eq!(boot.rejected[&reserved], BootPackageError::Unsupported);
     assert!(boot.store.state.plugins.contains_key(&reserved));
     assert!(directory.exists());
     assert!(
@@ -370,13 +254,10 @@ fn reserved_uninstall_pending_preserves_external_record_and_directory() {
             .exists()
     );
     assert!(boot.store.state.pending.is_empty());
-    assert_eq!(
-        boot.store.state.failures[&reserved],
-        "插件身份与内置单元冲突"
-    );
+    assert_eq!(boot.store.state.failures[&reserved], "插件运行时已不再支持");
 }
 
-/// 外部记录一旦占用内置身份就不能读取目录，也不能进入启动快照；
+/// 外部记录一旦占用保留身份就不能读取目录，也不能进入启动快照；
 /// 记录与目录保留用于卸载，且不能阻止其他插件加载。
 #[test]
 fn reserved_external_record_is_unsupported_and_preserved() {
@@ -397,14 +278,14 @@ fn reserved_external_record_is_unsupported_and_preserved() {
     store.compare_and_swap(&current, next).unwrap();
 
     let boot = store.begin_startup(&FixtureValidator, false).unwrap();
-    assert_eq!(boot.rejected[&reserved], BootPackageError::ReservedIdentity);
+    assert_eq!(boot.rejected[&reserved], BootPackageError::Unsupported);
     assert!(boot.plugins.iter().all(|plugin| plugin.id != reserved));
     assert!(boot.plugins.iter().any(|plugin| plugin.id == normal));
     let stored = &boot.store.state.plugins[&reserved];
     assert_eq!(
         stored.status,
         PluginInstallStatus::Unsupported {
-            reason: PluginUnsupportedReason::ReservedIdentity
+            reason: PluginUnsupportedReason::ScriptRemoved
         }
     );
     assert!(!stored.enabled);
@@ -431,14 +312,14 @@ fn static_snapshot_rejects_reserved_identity_without_reading_package() {
 
     let validator = CountingValidator(AtomicUsize::new(0));
     let (plugins, rejected) = store.read_static_plugins(&validator).unwrap();
-    assert_eq!(rejected[&reserved], BootPackageError::ReservedIdentity);
+    assert_eq!(rejected[&reserved], BootPackageError::Unsupported);
     assert!(plugins.iter().all(|plugin| plugin.id != reserved));
     assert!(plugins.iter().any(|plugin| plugin.id == normal));
     assert_eq!(validator.0.load(Ordering::SeqCst), 1);
 }
 
 /// 保留身份目录名、以及仍引用保留身份的 pending，都不能被认领成 drop-in；
-/// 目录保留原样，避免启动扫描把内置能力改写成外部插件。
+/// 目录保留原样，避免启动扫描把保留身份改写成外部插件。
 #[test]
 fn discover_skips_reserved_drop_in_directories() {
     let temp = tempfile::tempdir().unwrap();
@@ -495,22 +376,10 @@ fn pending_reserved_install_does_not_create_record() {
     );
     let boot = store.begin_startup(&FixtureValidator, false).unwrap();
     assert!(!boot.store.state.plugins.contains_key(&reserved));
-    assert_eq!(boot.rejected[&reserved], BootPackageError::ReservedIdentity);
+    assert_eq!(boot.rejected[&reserved], BootPackageError::Unsupported);
     assert!(boot.store.state.pending.iter().any(|change| {
         matches!(change, PendingPluginChange::Install { id, .. } if id == &reserved)
     }));
-}
-
-/// 保留身份原因必须稳定序列化为 snake_case，旧版本读回时才能识别固定类别。
-#[test]
-fn reserved_identity_reason_uses_snake_case() {
-    let reason = PluginInstallStatus::Unsupported {
-        reason: PluginUnsupportedReason::ReservedIdentity,
-    };
-    assert_eq!(
-        serde_json::to_value(reason).unwrap(),
-        serde_json::json!({"kind": "unsupported", "reason": "reserved_identity"})
-    );
 }
 
 /// 发现阶段为坏目录写下失败但不产生记录；用户删除目录后，这条没有归属的
@@ -535,25 +404,27 @@ fn orphaned_drop_in_failure_is_cleared_after_directory_removal() {
     assert!(!second.rejected.contains_key(&broken));
 }
 
-/// 无头只读快照必须返回持久化内置开关，且绝不写入桌面启动标记或改写状态文件。
+/// 无头只读快照绝不写入桌面启动标记或改写状态文件。
 ///
 /// @author kongweiguang
 #[test]
-fn read_static_catalog_returns_persisted_builtins_without_mutating_boot_state() {
+fn read_static_catalog_remains_strictly_read_only() {
     let temp = tempfile::tempdir().unwrap();
     let store = store(temp.path());
-    let ssh = PluginId::parse("kerminal.ssh").unwrap();
+    let normal = PluginId::parse("acme.notes").unwrap();
+    let record = installed(temp.path(), &normal, version("1.0.0"));
 
     let loaded = store.load().unwrap();
     let mut next = loaded.state.clone();
-    next.builtins.insert(ssh.clone(), false);
+    next.plugins.insert(normal.clone(), record);
     store.compare_and_swap(&loaded, next).unwrap();
 
     let state_path = temp.path().join("plugins/state.json");
     let raw_before = fs::read(&state_path).unwrap();
 
     let snapshot = store.read_static_catalog(&FixtureValidator).unwrap();
-    assert_eq!(snapshot.builtins.get(&ssh), Some(&false));
+    assert_eq!(snapshot.plugins.len(), 1);
+    assert_eq!(snapshot.plugins[0].id, normal);
     assert_eq!(
         fs::read(&state_path).unwrap(),
         raw_before,

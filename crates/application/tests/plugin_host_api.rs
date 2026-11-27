@@ -18,7 +18,7 @@ use kerminal_application::{
     },
     plugin_ports::{
         PluginHostApi, PluginHostError, PluginHostRouter, PluginProcessMessage, PluginProcessPort,
-        PluginRuntime, PluginViewIdentity, PluginWebViewEventTarget, PreparedPlugin,
+        PluginRuntime, PluginViewIdentity, PreparedPlugin,
     },
     plugin_runtime::{PluginRuntimeDescriptor, PluginRuntimeService},
     plugin_settings::{
@@ -219,6 +219,7 @@ struct Process {
     changes: broadcast::Sender<PluginProcessMessage>,
     blocked_notify: Mutex<Option<PluginId>>,
     notify_attempts: Mutex<Vec<PluginId>>,
+    last_wire: Mutex<Option<String>>,
 }
 impl Process {
     /// 模拟监督器的代次状态，与事件发送记录共用同一实例。
@@ -235,6 +236,7 @@ impl Process {
             changes,
             blocked_notify: Mutex::new(None),
             notify_attempts: Mutex::new(Vec::new()),
+            last_wire: Mutex::new(None),
         }
     }
 }
@@ -266,7 +268,7 @@ impl PluginProcessPort for Process {
         plugin: &PluginId,
         generation: u64,
         method: &str,
-        _: Value,
+        params: Value,
         _: Instant,
         _: CancellationToken,
     ) -> AppResult<Value> {
@@ -276,6 +278,10 @@ impl PluginProcessPort for Process {
         if method != "view.open" {
             return Err(AppError::unsupported("测试只允许打开视图"));
         }
+        *self.last_wire.lock().unwrap() = params
+            .get("instance")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         Ok(json!({"data":{}}))
     }
     /// 验证通知固定在指定代次；可冻结指定接收方，检查取消是否真的停止在途广播。
@@ -771,8 +777,8 @@ async fn view_subscription_uses_trusted_generation_after_process_restart() {
         vec![1, 2]
     );
 }
-/// 同一构造器覆盖 Sidecar 与纯声明网页，权限声明不再参与运行服务装配。
-fn webview_runtime(f: &Fixture, declarative: bool) -> Arc<PluginRuntimeService> {
+/// 构造包含原生视图的运行服务，验证无权限声明时已知宿主方法仍经主路由直达后端。
+fn native_runtime(f: &Fixture, declarative: bool) -> Arc<PluginRuntimeService> {
     let mut prepared_plugin = (*prepared(f.first.as_str())).clone();
     let manifest = &mut Arc::make_mut(&mut prepared_plugin.package).manifest;
     if declarative {
@@ -782,12 +788,14 @@ fn webview_runtime(f: &Fixture, declarative: bool) -> Arc<PluginRuntimeService> 
     }
     manifest.views.insert(
         "editor".into(),
-        kerminal_plugin_protocol::ViewDefinition::Webview {
-            entry: "views/editor.html".into(),
-            csp: None,
+        kerminal_plugin_protocol::ViewDefinition::Native {
+            file: "views/editor.json".into(),
             extensions: BTreeMap::new(),
         },
     );
+    prepared_plugin
+        .native_views
+        .insert("editor".into(), Arc::new(json!({})));
     let prepared_plugin = Arc::new(prepared_plugin);
     let settings = PluginSettingsService::new(f.store.clone(), f.store.clone(), f.store.clone());
     let api = Arc::new(
@@ -812,74 +820,10 @@ fn webview_runtime(f: &Fixture, declarative: bool) -> Arc<PluginRuntimeService> 
 }
 
 #[tokio::test]
-/// 网页通过真实权限路由拿到独立接收端，不能把进程收到通知当作网页交付成功。
-async fn runtime_routes_webview_subscription_with_verified_generation() {
-    let f = fixture();
-    let runtime = webview_runtime(&f, false);
-    let identity = PluginViewIdentity {
-        plugin: f.first.clone(),
-        view: "editor".into(),
-        instance: "tab".into(),
-        generation: 3,
-    };
-    let deadline = Instant::now() + Duration::from_secs(2);
-    runtime
-        .open(
-            identity.clone(),
-            json!({}),
-            None,
-            deadline,
-            CancellationToken::new(),
-        )
-        .await
-        .unwrap();
-    let error = runtime
-        .route_webview(
-            &identity,
-            "events.subscribe",
-            json!({"names":["host.connected"]}),
-            CancellationToken::new(),
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(error.code, error_code::INVALID_PARAMS);
-    let mut stream = runtime
-        .subscribe_webview_events(
-            PluginWebViewEventTarget::new(identity.clone(), 1, 1, 1),
-            json!({"names":["host.connected"]}),
-            CancellationToken::new(),
-            CancellationToken::new(),
-        )
-        .unwrap();
-    assert_eq!(
-        f.events
-            .publish("host.connected", json!({"host":"one"}), deadline)
-            .await
-            .unwrap(),
-        1
-    );
-    assert_eq!(
-        stream.recv().await.unwrap(),
-        Some(json!({"name":"host.connected","payload":{"host":"one"}}))
-    );
-    assert!(f.process.sent.lock().unwrap().is_empty());
-    let error = runtime
-        .subscribe_webview_events(
-            PluginWebViewEventTarget::new(identity, 2, 1, 2),
-            json!({"names":[]}),
-            CancellationToken::new(),
-            CancellationToken::new(),
-        )
-        .err()
-        .unwrap();
-    assert_eq!(error.code, error_code::STALE);
-}
-
-#[tokio::test]
 /// 插件启用后不再检查权限声明：所有已实现宿主方法都进入业务分支，未知方法仍无路由。
 async fn known_host_methods_reach_backends_without_permission_declarations() {
     let f = fixture();
-    let runtime = webview_runtime(&f, false);
+    let runtime = native_runtime(&f, false);
     let identity = PluginViewIdentity {
         plugin: f.first.clone(),
         view: "editor".into(),
@@ -896,7 +840,8 @@ async fn known_host_methods_reach_backends_without_permission_declarations() {
         )
         .await
         .unwrap();
-    for (method, params) in [
+    let wire = f.process.last_wire.lock().unwrap().clone().unwrap();
+    for (method, mut params) in [
         ("ui.notify", json!({"message":"hello"})),
         ("ui.confirm", json!({})),
         ("ui.pickFile", json!({})),
@@ -916,168 +861,26 @@ async fn known_host_methods_reach_backends_without_permission_declarations() {
         ),
         ("terminal.paste", json!({"text":"ls"})),
     ] {
+        params
+            .as_object_mut()
+            .unwrap()
+            .insert("instance".into(), json!(wire));
         runtime
-            .route_webview(&identity, method, params, CancellationToken::new())
+            .route(&f.first, 1, method, params, CancellationToken::new())
             .await
             .unwrap_or_else(|error| panic!("{method} should reach its backend: {error:?}"));
     }
     let unknown = runtime
-        .route_webview(
-            &identity,
+        .route(
+            &f.first,
+            1,
             "unknown.method",
-            json!({}),
+            json!({"instance":wire}),
             CancellationToken::new(),
         )
         .await
         .unwrap_err();
     assert_eq!(unknown.code, error_code::METHOD_NOT_FOUND);
-}
-
-#[tokio::test]
-/// 多个网页各占独立槽；取消、空集合及旧序列都不能改写另一页。
-async fn webview_events_isolate_pages_and_cleanup() {
-    let f = fixture();
-    let identity = |instance: &str| PluginViewIdentity {
-        plugin: f.first.clone(),
-        view: "editor".into(),
-        instance: instance.into(),
-        generation: 3,
-    };
-    let target = |instance: &str, epoch, sequence| {
-        PluginWebViewEventTarget::new(identity(instance), 1, epoch, sequence)
-    };
-    let page1_lifetime = CancellationToken::new();
-    let mut first = f
-        .api
-        .subscribe_webview_events(
-            target("first", 1, 1),
-            vec!["host.connected".into()],
-            page1_lifetime.clone(),
-        )
-        .unwrap();
-    let mut second = f
-        .api
-        .subscribe_webview_events(
-            target("second", 1, 1),
-            vec!["host.connected".into()],
-            CancellationToken::new(),
-        )
-        .unwrap();
-    invoke(
-        &f.api,
-        &f.first,
-        None,
-        "events.subscribe",
-        json!({"names":["host.connected"]}),
-    )
-    .await
-    .unwrap();
-    let publish = || {
-        f.events.publish(
-            "host.connected",
-            json!({}),
-            Instant::now() + Duration::from_secs(1),
-        )
-    };
-    assert_eq!(publish().await.unwrap(), 3);
-    // first 的事件故意留在队列中，替换必须先取消再丢弃旧页缓冲。
-    assert!(second.recv().await.unwrap().is_some());
-    let mut unsubscribed = f
-        .api
-        .subscribe_webview_events(target("first", 1, 3), vec![], page1_lifetime.clone())
-        .unwrap();
-    assert!(first.recv().await.unwrap().is_none());
-    let stale = f
-        .api
-        .subscribe_webview_events(
-            target("first", 1, 2),
-            vec!["host.connected".into()],
-            page1_lifetime.clone(),
-        )
-        .err()
-        .unwrap();
-    assert_eq!(stale.code, error_code::STALE);
-    // 旧 receiver Drop 不能删掉替换后的空订阅墓碑。
-    drop(first);
-    assert_eq!(publish().await.unwrap(), 2);
-    assert!(second.recv().await.unwrap().is_some());
-    page1_lifetime.cancel();
-    assert!(unsubscribed.recv().await.unwrap().is_none());
-    drop(unsubscribed);
-    let mut reloaded = f
-        .api
-        .subscribe_webview_events(
-            target("first", 2, 1),
-            vec!["host.connected".into()],
-            CancellationToken::new(),
-        )
-        .unwrap();
-    assert_eq!(publish().await.unwrap(), 3);
-    assert!(reloaded.recv().await.unwrap().is_some());
-    drop(reloaded);
-    drop(second);
-    assert_eq!(publish().await.unwrap(), 1);
-    assert_eq!(f.process.sent.lock().unwrap().len(), 4);
-}
-
-#[tokio::test]
-/// 纯声明网页不需要伪造就绪进程；未声明权限仍可订阅，不存在的实例仍返回 stale。
-async fn declarative_webview_events_use_zero_generation_without_permission_gate() {
-    let f = fixture();
-    f.process
-        .states
-        .lock()
-        .unwrap()
-        .insert(f.first.clone(), PluginRuntimeState::Idle);
-    let runtime = webview_runtime(&f, true);
-    let identity = PluginViewIdentity {
-        plugin: f.first.clone(),
-        view: "editor".into(),
-        instance: "declarative".into(),
-        generation: 1,
-    };
-    let deadline = Instant::now() + Duration::from_secs(2);
-    runtime
-        .open(
-            identity.clone(),
-            json!({}),
-            None,
-            deadline,
-            CancellationToken::new(),
-        )
-        .await
-        .unwrap();
-    let mut stream = runtime
-        .subscribe_webview_events(
-            PluginWebViewEventTarget::new(identity.clone(), 0, 1, 1),
-            json!({"names":["tab.changed"]}),
-            CancellationToken::new(),
-            CancellationToken::new(),
-        )
-        .unwrap();
-    assert_eq!(
-        f.events
-            .publish("tab.changed", json!({}), deadline)
-            .await
-            .unwrap(),
-        1
-    );
-    assert_eq!(
-        stream.recv().await.unwrap(),
-        Some(json!({"name":"tab.changed","payload":{}}))
-    );
-    let mut stale_identity = identity;
-    stale_identity.instance = "never-opened".into();
-    let error = runtime
-        .subscribe_webview_events(
-            PluginWebViewEventTarget::new(stale_identity, 0, 1, 1),
-            json!({"names":[]}),
-            CancellationToken::new(),
-            CancellationToken::new(),
-        )
-        .err()
-        .unwrap();
-    assert_eq!(error.code, error_code::STALE);
 }
 
 #[tokio::test]
@@ -1319,89 +1122,4 @@ async fn cancelling_blocked_process_event_stops_later_subscribers() {
         vec![f.first.clone()]
     );
     assert!(f.process.sent.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
-/// 网页通道填满后取消，未提交的消息不能滞留或继续投递给后续页面。
-async fn cancelling_full_webview_event_queue_stops_later_pages() {
-    let f = fixture();
-    let identity = |instance: &str| PluginViewIdentity {
-        plugin: f.first.clone(),
-        view: "editor".into(),
-        instance: instance.into(),
-        generation: 1,
-    };
-    let mut blocked_page = f
-        .events
-        .subscribe_webview(
-            PluginWebViewEventTarget::new(identity("a-blocked"), 0, 1, 1),
-            vec!["tab.changed".into()],
-            CancellationToken::new(),
-        )
-        .unwrap();
-    for index in 0..64 {
-        assert_eq!(
-            f.events
-                .publish(
-                    "tab.changed",
-                    json!({"index":index}),
-                    Instant::now() + Duration::from_secs(1)
-                )
-                .await
-                .unwrap(),
-            1
-        );
-    }
-    let mut later_page = f
-        .events
-        .subscribe_webview(
-            PluginWebViewEventTarget::new(identity("z-later"), 0, 1, 1),
-            vec!["tab.changed".into()],
-            CancellationToken::new(),
-        )
-        .unwrap();
-    let cancellation = CancellationToken::new();
-    let mut publish = Box::pin(f.events.publish_cancellable(
-        "tab.changed",
-        json!({"cancelled":true}),
-        Instant::now() + Duration::from_secs(5),
-        cancellation.clone(),
-    ));
-    assert!(event_delivery_is_pending(publish.as_mut()).await);
-    cancellation.cancel();
-    let result = tokio::time::timeout(Duration::from_millis(250), publish)
-        .await
-        .expect("取消不等待满通道的五秒截止时间");
-    assert_eq!(
-        result.unwrap_err().public_code(),
-        kerminal_application::PublicErrorCode::Cancelled
-    );
-    for index in 0..64 {
-        assert_eq!(
-            blocked_page.recv().await.unwrap().unwrap()["payload"]["index"],
-            index
-        );
-    }
-    assert!(event_delivery_is_pending(Box::pin(blocked_page.recv()).as_mut()).await);
-    assert!(event_delivery_is_pending(Box::pin(later_page.recv()).as_mut()).await);
-    // 取消属于单次广播，两个页面的订阅仍可接收后续明确的新事件。
-    assert_eq!(
-        f.events
-            .publish(
-                "tab.changed",
-                json!({"retry":true}),
-                Instant::now() + Duration::from_secs(1)
-            )
-            .await
-            .unwrap(),
-        2
-    );
-    assert_eq!(
-        blocked_page.recv().await.unwrap().unwrap()["payload"],
-        json!({"retry":true})
-    );
-    assert_eq!(
-        later_page.recv().await.unwrap().unwrap()["payload"],
-        json!({"retry":true})
-    );
 }

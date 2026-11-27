@@ -1550,73 +1550,23 @@ async fn confirm_drop_in_rejects_reserved_identity() {
     assert_eq!(store.load().unwrap().state, before);
 }
 
-/// 内置单元启停只改覆盖项：核心不可停用、默认启用不能重复启用、
-/// 停用后可以启用，卸载与缺失记录移除不进入外部安装路径。
+/// 保留身份不可作为外部插件启停或卸载；未知插件保持 NotFound。
 #[tokio::test]
-async fn builtin_changes_use_builtin_state_not_plugin_records() {
+async fn reserved_identity_changes_are_rejected_and_unknown_is_not_found() {
     let (_root, store, installer) = bare_installer();
-    let core = PluginId::parse("kerminal.core").unwrap();
     let ssh = PluginId::parse("kerminal.ssh").unwrap();
     let before = store.load().unwrap().state;
 
-    let error = installer
-        .change(ExtensionChange::Disable(core.clone()))
-        .await
-        .unwrap_err();
-    assert_eq!(error.public_code(), PublicErrorCode::Invalid);
+    for change in [
+        ExtensionChange::Enable(ssh.clone()),
+        ExtensionChange::Disable(ssh.clone()),
+        ExtensionChange::Uninstall(ssh.clone()),
+        ExtensionChange::RemoveMissingRecord(ssh),
+    ] {
+        let error = installer.change(change).await.unwrap_err();
+        assert_eq!(error.public_code(), PublicErrorCode::Invalid);
+    }
     assert_eq!(store.load().unwrap().state, before);
-
-    let error = installer
-        .change(ExtensionChange::Enable(ssh.clone()))
-        .await
-        .unwrap_err();
-    assert_eq!(error.public_code(), PublicErrorCode::Conflict);
-
-    let receipt = installer
-        .change(ExtensionChange::Disable(ssh.clone()))
-        .await
-        .unwrap();
-    assert!(receipt.restart_required);
-    let state = store.load().unwrap().state;
-    assert!(matches!(
-        state.pending.as_slice(),
-        [PendingPluginChange::Disable { id }] if id == &ssh
-    ));
-    assert!(!state.plugins.contains_key(&ssh));
-
-    let validator = ProtocolBootValidator {
-        host_api: "1.0.0".into(),
-        platform: Platform::current().unwrap(),
-    };
-    let boot = store.begin_startup(&validator, false).unwrap();
-    assert!(!boot.store.state.builtins[&ssh]);
-    assert!(boot.store.state.pending.is_empty());
-
-    let steady = store.load().unwrap().state;
-    let error = installer
-        .change(ExtensionChange::Disable(ssh.clone()))
-        .await
-        .unwrap_err();
-    assert_eq!(error.public_code(), PublicErrorCode::Conflict);
-    assert_eq!(store.load().unwrap().state, steady);
-
-    installer
-        .change(ExtensionChange::Enable(ssh.clone()))
-        .await
-        .unwrap();
-    let boot = store.begin_startup(&validator, false).unwrap();
-    assert!(!boot.store.state.builtins.contains_key(&ssh));
-
-    let error = installer
-        .change(ExtensionChange::Uninstall(ssh.clone()))
-        .await
-        .unwrap_err();
-    assert_eq!(error.public_code(), PublicErrorCode::Invalid);
-    let error = installer
-        .change(ExtensionChange::RemoveMissingRecord(ssh.clone()))
-        .await
-        .unwrap_err();
-    assert_eq!(error.public_code(), PublicErrorCode::Invalid);
 
     let unknown = PluginId::parse("acme.unknown").unwrap();
     let error = installer
@@ -1627,7 +1577,7 @@ async fn builtin_changes_use_builtin_state_not_plugin_records() {
 }
 
 /// 提交阶段在解包和完整校验之后仍有独立身份门禁：即使官方目录包能通过
-/// 命名空间规则，内置单元也不允许被安装成外部插件，且不会产生暂存槽。
+/// 命名空间规则，内置保留身份也不允许被安装成外部插件，且不会产生暂存槽。
 #[test]
 fn prepare_rejects_reserved_identity_before_staging_move() {
     let (root, store, installer) = bare_installer();
@@ -1737,10 +1687,10 @@ fn custom_source_cannot_install_official_namespace_package() {
 }
 
 /// 保留身份记录上的旧卸载 pending 必须被启动清理：否则失败绑定会拒绝撤销，
-/// 也会让后续每次启动重复失败。清理后记录仍可见，内置启停可以正常排队。
+/// 也会让后续每次启动重复失败。
 #[tokio::test]
-async fn reserved_record_failed_uninstall_clears_pending_and_allows_builtin_toggle() {
-    let (_root, store, installer) = bare_installer();
+async fn reserved_record_failed_uninstall_clears_pending() {
+    let (_root, store, _installer) = bare_installer();
     let id = PluginId::parse("kerminal.ssh").unwrap();
     update_drop_in_state(&store, |state| {
         state.plugins.insert(
@@ -1769,35 +1719,17 @@ async fn reserved_record_failed_uninstall_clears_pending_and_allows_builtin_togg
         platform: Platform::current().unwrap(),
     };
     let boot = store.begin_startup(&validator, false).unwrap();
-    assert_eq!(boot.rejected[&id], BootPackageError::ReservedIdentity);
+    assert_eq!(boot.rejected[&id], BootPackageError::Unsupported);
     assert!(boot.store.state.pending.is_empty());
     assert!(boot.store.state.pending_failures.is_empty());
-    assert_eq!(boot.store.state.failures[&id], "插件身份与内置单元冲突");
+    assert_eq!(boot.store.state.failures[&id], "插件运行时已不再支持");
     let stored = &boot.store.state.plugins[&id];
     assert_eq!(
         stored.status,
         PluginInstallStatus::Unsupported {
-            reason: PluginUnsupportedReason::ReservedIdentity
+            reason: PluginUnsupportedReason::ScriptRemoved
         }
     );
-
-    installer
-        .change(ExtensionChange::Disable(id.clone()))
-        .await
-        .unwrap();
-    assert!(matches!(
-        store.load().unwrap().state.pending.as_slice(),
-        [PendingPluginChange::Disable { id: pending }] if pending == &id
-    ));
-    let boot = store.begin_startup(&validator, false).unwrap();
-    assert!(!boot.store.state.builtins[&id]);
-
-    installer
-        .change(ExtensionChange::Enable(id.clone()))
-        .await
-        .unwrap();
-    let boot = store.begin_startup(&validator, false).unwrap();
-    assert!(!boot.store.state.builtins.contains_key(&id));
 }
 
 /// 已知 CAS 失败（同版本重复安装）在暂存槽移走后发生：槽与因此变空的

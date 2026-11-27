@@ -20,20 +20,35 @@ use super::{
 
 static NEXT_FIXTURE_ID: AtomicU64 = AtomicU64::new(0);
 
-/// 原生子窗口的依赖例外不能被用来取得文件系统、进程或跨平台系统接口。
+/// 彻底移除 WebView 后，`kerminal-ui` 不得直接依赖跨平台 WebView 或原生子窗口 API，
+/// 同时保留 Windows 拖放所需的 `futures` 执行器工具依赖。
 #[test]
-fn native_window_dependencies_are_scoped_to_windows_and_rendering_features() {
-    let mut valid = json!({"dependencies":[{"name":"windows-sys", "target":"cfg(windows)", "features":["Win32_Graphics_Gdi"]}]});
+fn ui_rejects_webview_and_native_window_dependencies_but_allows_windows_futures() {
+    let allowed = json!({
+        "dependencies": [
+            {"name": "futures", "target": "cfg(windows)", "features": ["executor"]},
+            {"name": "windows-sys", "kind": "dev"}
+        ]
+    });
     let mut violations = Vec::new();
-    super::validate_ui_native_window_dependencies(&valid, &mut violations);
+    super::validate_ui_webview_and_window_dependencies(&allowed, &mut violations);
     assert!(violations.is_empty());
-    valid["dependencies"][0]["features"] = json!(["Win32_Storage_FileSystem"]);
-    super::validate_ui_native_window_dependencies(&valid, &mut violations);
-    assert_eq!(violations.len(), 1);
-    valid["dependencies"][0]["features"] = json!(["Win32_Graphics_Gdi"]);
-    valid["dependencies"][0]["target"] = json!(null);
-    super::validate_ui_native_window_dependencies(&valid, &mut violations);
-    assert_eq!(violations.len(), 2);
+
+    let forbidden = json!({
+        "dependencies": [
+            {"name": "wry"},
+            {"name": "webview2-com", "target": "cfg(windows)"},
+            {"name": "webkit2gtk"},
+            {"name": "gtk"},
+            {"name": "x11-dl"},
+            {"name": "cairo-rs"},
+            {"name": "objc2-web-kit"},
+            {"name": "windows", "target": "cfg(windows)", "features": ["Win32_System_Com"]},
+            {"name": "windows-sys", "target": "cfg(windows)", "features": ["Win32_Graphics_Gdi"]}
+        ]
+    });
+    super::validate_ui_webview_and_window_dependencies(&forbidden, &mut violations);
+    assert_eq!(violations.len(), 9);
 }
 
 /// 插件协议与开发工具不得链接产品实现，宿主也只能消费独立协议。

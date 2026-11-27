@@ -24,6 +24,8 @@ struct AgentContextArgs {
 }
 
 /// 统一返回 Agent 记录、绑定和有界终端上下文，避免调用方拼接多个不同代次的查询。
+///
+/// @author kongweiguang
 pub(crate) async fn target_context(
     services: &McpServices,
     arguments: Map<String, Value>,
@@ -31,10 +33,6 @@ pub(crate) async fn target_context(
 ) -> CallToolResult {
     if cancellation.is_cancelled() {
         return terminal_tools::failure(AppError::cancelled("MCP request was cancelled"));
-    }
-    // Agent 目标上下文整族依赖 agents 单元；禁用后不得读取生命周期或终端上下文。
-    if let Some(result) = terminal_tools::plugin_gate(services, "kerminal.agent.target_context") {
-        return result;
     }
     let args = match terminal_tools::parse_args::<AgentContextArgs>(arguments) {
         Ok(args) => args,

@@ -1,0 +1,185 @@
+﻿# @author kongweiguang
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+function Get-NativeDesktopLauncherSource {
+    # 按语法树读取既有私有桌面启动器，并校验每个替换点唯一，避免不匹配时误启动普通用户桌面。
+    # 现行 settings-parity 启动器已内建 Job、挂起创建和句柄回收；这里只保留通用桌面验收
+    # 必需的命令锚点、隔离目录和命名空间差异，保留私有桌面创建，不能重复注入第二套 Job 逻辑。
+    # @author kongweiguang
+    $tokens = $null
+    $errors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'settings-parity.ps1'), [ref]$tokens, [ref]$errors)
+    if ($errors.Count) { throw '无法解析私有桌面启动器' }
+    $matches = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -ceq '$script:NativeDesktopLauncherSource' }, $true))
+    if ($matches.Count -ne 1 -or $matches[0].Right.Expression -isnot [System.Management.Automation.Language.StringConstantExpressionAst]) { throw '私有桌面启动器不唯一' }
+    # 统一换行后再做整段方法体匹配，避免 CRLF 与 LF 的差异把结构锚点拆成两个。
+    $source = $matches[0].Right.Expression.Value.Replace("`r`n", "`n")
+    $defaultCommand = '+ " --native-acceptance --output-dir " + QuoteArgument(outputDirectory) + " --theme " + QuoteArgument(Environment.GetEnvironmentVariable("KERMINAL_ACCEPTANCE_THEME") ?? "system")'
+    $replacements = @{
+        'string scope = Environment.GetEnvironmentVariable("KERMINAL_SETTINGS_ACCEPTANCE_SCOPE");' = 'string scope = "suggestions";'
+        'var profileRoot = System.IO.Path.Combine(outputDirectory, "config");' = 'var profileRoot = outputDirectory + "-profile"; System.IO.Directory.CreateDirectory(System.IO.Path.Combine(profileRoot, "AppData", "Local")); System.IO.Directory.CreateDirectory(System.IO.Path.Combine(profileRoot, "AppData", "Roaming"));'
+        'variables["USERPROFILE"] = profileRoot;' = 'var systemRoot = System.IO.Directory.GetParent(Environment.SystemDirectory)?.FullName; if (String.IsNullOrWhiteSpace(systemRoot) || !System.IO.Path.IsPathFullyQualified(systemRoot)) throw new InvalidOperationException("无法确定 Windows 系统目录"); var systemDrive = System.IO.Path.GetPathRoot(systemRoot)?.TrimEnd(System.IO.Path.DirectorySeparatorChar); if (String.IsNullOrWhiteSpace(systemDrive)) throw new InvalidOperationException("无法确定 Windows 系统盘"); var programData = System.IO.Path.Combine(profileRoot, "ProgramData"); var temp = System.IO.Path.Combine(profileRoot, "Temp"); System.IO.Directory.CreateDirectory(programData); System.IO.Directory.CreateDirectory(temp); variables["SystemRoot"] = systemRoot; variables["windir"] = systemRoot; variables["SystemDrive"] = systemDrive; variables["ProgramData"] = programData; variables["ALLUSERSPROFILE"] = programData; variables["TEMP"] = temp; variables["TMP"] = temp; variables["USERPROFILE"] = profileRoot;'
+        'namespace Kerminal.SettingsParity' = 'namespace Kerminal.NativeDesktopAcceptance'
+    }
+    foreach ($entry in $replacements.GetEnumerator()) {
+        $first = $source.IndexOf($entry.Key, [StringComparison]::Ordinal)
+        if ($first -lt 0 -or $source.IndexOf($entry.Key, $first + $entry.Key.Length, [StringComparison]::Ordinal) -ge 0) { throw "启动器替换点发生变化：$($entry.Key)" }
+        $source = $source.Replace($entry.Key, $entry.Value)
+    }
+    # 现行启动器把命令放在九参数入口、实现放在 StartCore；派生消费者仍以八参数入口作为
+    # 命令和 Job 的注入锚点。先把九参数入口改成委托，再把命令移到八参数入口，并给实现
+    # 改名，避免 plugin-restart 的既有变换把八参数体重命名为 StartCore 后递归调用自身。
+    $nineParameterBody = @'
+        {
+            string command = QuoteArgument(executable)
+                + " --settings-acceptance --output-dir " + QuoteArgument(outputDirectory)
+                + " --width " + width.ToString(CultureInfo.InvariantCulture)
+                + " --height " + height.ToString(CultureInfo.InvariantCulture);
+            return StartCore(executable, workingDirectory, outputDirectory, stdoutPath, stderrPath, desktopName, useJobObject, command, false);
+        }
+'@
+    $nineParameterDelegation = @'
+        {
+            return Start(executable, workingDirectory, outputDirectory, stdoutPath, stderrPath, desktopName, width, height);
+        }
+'@
+    $source = Replace-NativeDesktopLauncherPart $source $nineParameterBody.Replace("`r`n", "`n") $nineParameterDelegation.Replace("`r`n", "`n")
+    $eightParameterBody = @'
+        {
+            return Start(executable, workingDirectory, outputDirectory, stdoutPath, stderrPath, desktopName, width, height, false);
+        }
+'@
+    $eightParameterCommand = @"
+        {
+            string command = QuoteArgument(executable)
+                $defaultCommand;
+            return StartCoreImpl(executable, workingDirectory, outputDirectory, stdoutPath, stderrPath, desktopName, true, command, false);
+        }
+"@
+    $source = Replace-NativeDesktopLauncherPart $source $eightParameterBody.Replace("`r`n", "`n") $eightParameterCommand.Replace("`r`n", "`n")
+    $source = Replace-NativeDesktopLauncherPart $source 'private static NativeDesktopProcess StartCore(' 'private static NativeDesktopProcess StartCoreImpl('
+    $source = Replace-NativeDesktopLauncherPart $source 'return StartCore(executable, workingDirectory, outputDirectory, stdoutPath, stderrPath, desktopName, useJobObject, command.ToString(), true);' 'return StartCoreImpl(executable, workingDirectory, outputDirectory, stdoutPath, stderrPath, desktopName, useJobObject, command.ToString(), true);'
+    return $source
+}
+
+function Replace-NativeDesktopLauncherPart {
+    # 设置启动器来自另一脚本，必须在结构完全匹配时才注入作业约束。
+    # @author kongweiguang
+    param([string]$Source, [string]$Old, [string]$New)
+    $first = $Source.IndexOf($Old, [StringComparison]::Ordinal)
+    if ($first -lt 0 -or $Source.IndexOf($Old, $first + $Old.Length, [StringComparison]::Ordinal) -ge 0) { throw "私有桌面启动器作业注入点发生变化：$Old" }
+    return $Source.Replace($Old, $New)
+}
+
+function Stop-OwnedDesktopProbe {
+    # Job 在候选首线程恢复前绑定，只终止本轮继承的进程；避免 PID 复用和按名称误杀。
+    # @author kongweiguang
+    param([Parameter(Mandatory)]$Process)
+    $snapshot = $Process.GetJobSnapshot()
+    if ($snapshot.ActiveProcesses -gt 0) { $Process.TerminateJob(1) }
+    $deadline = [DateTime]::UtcNow.AddSeconds(10)
+    while ($Process.GetJobSnapshot().ActiveProcesses -gt 0 -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
+    if ($Process.GetJobSnapshot().ActiveProcesses -gt 0) { throw '验收 Job 仍有活动进程' }
+    if (-not $Process.WaitForExit(10000)) { $Process.Terminate(1) }
+    if (-not $Process.WaitForExit(10000)) { throw '探针进程未退出' }
+}
+
+$jobSource = @'
+namespace Kerminal.NativeDesktopAcceptance {
+    public sealed class JobSnapshot {
+        public uint TotalProcesses, ActiveProcesses, TerminatedProcesses;
+    }
+    internal static class ProbeJob {
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        private struct Accounting {
+            public long UserTime, KernelTime, PeriodUserTime, PeriodKernelTime;
+            public uint PageFaults, TotalProcesses, ActiveProcesses, TerminatedProcesses;
+        }
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode, SetLastError=true)]
+        private static extern System.IntPtr CreateJobObjectW(System.IntPtr attributes, string name);
+        // Windows 的指针对齐必须与 JOBOBJECT_EXTENDED_LIMIT_INFORMATION 一致，避免仅设置了表面标志。
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        private struct BasicLimits {
+            public long PerProcessUserTimeLimit, PerJobUserTimeLimit;
+            public uint LimitFlags;
+            public System.UIntPtr MinimumWorkingSetSize, MaximumWorkingSetSize;
+            public uint ActiveProcessLimit;
+            public System.UIntPtr Affinity;
+            public uint PriorityClass, SchedulingClass;
+        }
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        private struct IoCounters {
+            public ulong ReadOperationCount, WriteOperationCount, OtherOperationCount;
+            public ulong ReadTransferCount, WriteTransferCount, OtherTransferCount;
+        }
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        private struct ExtendedLimits {
+            public BasicLimits BasicLimitInformation;
+            public IoCounters IoInfo;
+            public System.UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed;
+        }
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError=true)]
+        private static extern bool SetInformationJobObject(System.IntPtr job, int informationClass, ref ExtendedLimits information, uint length);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError=true)]
+        private static extern bool QueryInformationJobObject(System.IntPtr job, int informationClass, out Accounting information, uint length, out uint written);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError=true)]
+        private static extern bool TerminateJobObject(System.IntPtr job, uint code);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError=true)]
+        internal static extern uint ResumeThread(System.IntPtr thread);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError=true)]
+        private static extern bool CloseHandle(System.IntPtr handle);
+
+        // Job 不可继承；创建子进程前设置关闭即终止，配置失败时必须关闭句柄并拒绝启动。
+        internal static System.IntPtr Create() {
+            var job=CreateJobObjectW(System.IntPtr.Zero,null);
+            if(job==System.IntPtr.Zero) throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error(),"创建验收 Job 失败");
+            try {
+                var limits=new ExtendedLimits();
+                limits.BasicLimitInformation.LimitFlags=0x00002000; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                if(!SetInformationJobObject(job,9,ref limits,(uint)System.Runtime.InteropServices.Marshal.SizeOf(typeof(ExtendedLimits))))
+                    throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error(),"配置验收 Job 关闭即终止失败");
+                return job;
+            } catch(System.Exception setupError) {
+                if(!CloseHandle(job))
+                    throw new System.AggregateException("验收 Job 配置失败且句柄未关闭",setupError,new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error()));
+                throw;
+            }
+        }
+        // 使用 Job 内核计数而不是重新打开 PID，能够检查已退出父进程留下的后代。
+        internal static JobSnapshot Query(System.IntPtr job) {
+            if(job==System.IntPtr.Zero) throw new System.ObjectDisposedException("acceptance job");
+            Accounting stats; uint written;
+            if(!QueryInformationJobObject(job,1,out stats,(uint)System.Runtime.InteropServices.Marshal.SizeOf(typeof(Accounting)),out written))
+                throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error(),"读取验收 Job 状态失败");
+            return new JobSnapshot { TotalProcesses=stats.TotalProcesses, ActiveProcesses=stats.ActiveProcesses, TerminatedProcesses=stats.TerminatedProcesses };
+        }
+        // 只作用于此次独占 Job；关闭前仍须回读活动计数。
+        internal static void Terminate(System.IntPtr job,uint code) {
+            if(!TerminateJobObject(job,code)) throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error(),"终止验收 Job 失败");
+        }
+        // 两步必须独立尝试并保留各自错误；关闭失败也不能遮蔽此前的启动异常。
+        internal static void Abort(System.IntPtr job,System.Collections.Generic.List<System.Exception> errors) {
+            try {
+                if(!TerminateJobObject(job,1)) errors.Add(new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error(),"终止启动失败的验收 Job 失败"));
+            } catch(System.Exception error) { errors.Add(new System.InvalidOperationException("终止启动失败的验收 Job 出错",error)); }
+            try {
+                if(!CloseHandle(job)) errors.Add(new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error(),"关闭启动失败的验收 Job 失败"));
+            } catch(System.Exception error) { errors.Add(new System.InvalidOperationException("关闭启动失败的验收 Job 出错",error)); }
+        }
+    }
+}
+'@
+
+if (-not ('Kerminal.NativeDesktopAcceptance.NativeDesktopLauncher' -as [type])) {
+    $source = Get-NativeDesktopLauncherSource
+    # 现行启动器已内建 Job；这里只补充消费者共用的查询与终止方法，不再复制创建和清理逻辑。
+    $jobMethods = @'
+        // Job 句柄只归启动器所有，返回的计数不会受 PID 重用影响。
+        public JobSnapshot GetJobSnapshot() { return ProbeJob.Query(_jobHandle); }
+        // 只终止与候选首线程一起绑定的进程集合。
+        public void TerminateJob(uint code) { ProbeJob.Terminate(_jobHandle, code); }
+'@
+    $source = Replace-NativeDesktopLauncherPart $source '        public void Dispose()' ($jobMethods + "`n" + '        public void Dispose()')
+    Add-Type -TypeDefinition ($source + "`n" + $jobSource) -Language CSharp
+}

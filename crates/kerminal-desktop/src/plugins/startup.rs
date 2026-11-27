@@ -5,10 +5,7 @@
 use std::path::Path;
 use std::{collections::BTreeMap, sync::Arc};
 
-use kerminal_application::{
-    AppError, AppResult, external_contributions::PreparedPlugin,
-    plugins::PluginId as RegistryPluginId,
-};
+use kerminal_application::{AppError, AppResult, external_contributions::PreparedPlugin};
 use kerminal_domain::plugins::{PluginBootPhase, PluginId, PluginSource, PluginVersion};
 use kerminal_infrastructure::{
     plugins::{
@@ -52,27 +49,6 @@ impl StartupPlugins {
         options
     }
 
-    /// 持久状态以领域 `PluginId` 保存，目录冻结用应用层贡献身份；两层类型刻意分离，
-    /// 是因为前者受存储格式约束、后者受静态贡献校验约束。这里逐项转换而不静默丢弃：
-    /// 状态文件里出现目录无法表达的键代表已停用单元不会再被尊重，宁可让启动失败。
-    ///
-    /// @author kongweiguang
-    pub(crate) fn builtin_states(&self) -> AppResult<BTreeMap<RegistryPluginId, bool>> {
-        self.snapshot
-            .store
-            .state
-            .builtins
-            .iter()
-            .map(|(id, enabled)| {
-                RegistryPluginId::new(id.as_str())
-                    .map(|id| (id, *enabled))
-                    .map_err(|source| {
-                        AppError::infrastructure_with_source("内置插件启停身份无效", source)
-                    })
-            })
-            .collect()
-    }
-
     /// 声明先于配置扫描冻结；当前阶段的主机 codec 由同一启动目录装配，不能动态替换。
     pub fn catalogs(&self, locale: &str) -> AppResult<crate::plugin_catalogs::PluginCatalogs> {
         // 开发插件覆盖相同身份的已安装版本；禁用包只为静态扫描提供声明。
@@ -87,13 +63,10 @@ impl StartupPlugins {
                 .iter()
                 .map(|plugin| (plugin.id.clone(), plugin.clone())),
         );
-        // 冻结失败保留错误而不退回全启用：把用户停用的单元静默启用等于越权。
-        let builtin_states = self.builtin_states()?;
         let (registry, hosts) = crate::plugin_catalogs::catalogs_for_plugins(
             &plugins.into_values().collect::<Vec<_>>(),
             &self.enabled,
             locale,
-            &builtin_states,
         )?;
         self.store
             .mark_boot_phase(&self.snapshot.boot_id, PluginBootPhase::RegistryFrozen)

@@ -100,10 +100,6 @@ jobs:
           persist-credentials: false
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
-      - name: Install Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: '24'
       - name: Install CLI from the selected SDK commit
         shell: pwsh
         working-directory: .kerminal-sdk
@@ -115,30 +111,12 @@ jobs:
           cargo install --path sdk/cli --locked --root $toolRoot
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Join-Path $toolRoot 'bin' | Add-Content -LiteralPath $env:GITHUB_PATH -Encoding utf8
-      - name: Install plugin dependencies
+      - name: Add Rust target for Sidecar
+        if: env.PLUGIN_TARGET != ''
         shell: pwsh
         run: |
-          if (Test-Path -LiteralPath 'package.json') {
-            $package = Get-Content -LiteralPath 'package.json' -Raw | ConvertFrom-Json
-            if ($package.devDependencies.'@kerminal/sdk' -eq 'file:.kerminal-sdk/sdk/ts') {
-              # 独立示例使用与 CLI 相同提交的 SDK，避免尚未发布的 npm 版本漂移。
-              npm ci --prefix .kerminal-sdk/sdk/ts --no-audit --no-fund
-              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-              npm run build --prefix .kerminal-sdk/sdk/ts
-              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            }
-          }
-          if (Test-Path -LiteralPath 'package-lock.json') {
-            npm ci
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          } elseif (Test-Path -LiteralPath 'package.json') {
-            npm install --no-audit --no-fund
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-          if ($env:PLUGIN_TARGET) {
-            rustup target add $env:PLUGIN_TARGET
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
+          rustup target add $env:PLUGIN_TARGET
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build and validate plugin
         shell: pwsh
         run: |

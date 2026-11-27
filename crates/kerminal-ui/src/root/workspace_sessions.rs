@@ -1178,11 +1178,11 @@ async fn resolve_workspace_open_target(
                 AppError::unsupported("容器终端不能恢复为 tmux attach"),
             ));
         }
-        // 容器 exec 经 SSH 会话执行，入口归属 containers 单元；恢复前先按冻结视图拒绝，
+        // 容器 exec 经 SSH 会话执行，恢复前先按冻结主机类型与工具视图拒绝，
         // 避免禁用后仅凭保存的容器目标重开远端资源。已有本地容器会话的关闭/回收不走这里。
         container_restore_gate(
-            frozen_unit_enabled(plugins, "kerminal.ssh"),
-            frozen_unit_enabled(plugins, "kerminal.containers"),
+            frozen_host_type_enabled(plugins, "ssh"),
+            frozen_tool_enabled(plugins, "containers"),
         )?;
         let runtime = match runtime {
             WorkspaceContainerRuntime::Docker => ContainerRuntime::Docker,
@@ -1213,9 +1213,9 @@ async fn resolve_workspace_open_target(
 
     let target = resolve_workspace_target(profiles, hosts, pane, cancel).await?;
     if let Some(binding) = pane.tmux_binding.as_ref() {
-        // 只有 tmux 单元启用才重开 attach；本地目标不触发 SSH 门禁，远端仍由上面的
+        // 只有 tmux 工具启用才重开 attach；本地目标不触发 SSH 门禁，远端仍由上面的
         // resolve_workspace_target 负责。禁用时保留原标签和状态供重新启用后重试。
-        tmux_restore_gate(frozen_unit_enabled(plugins, "kerminal.tmux"))?;
+        tmux_restore_gate(frozen_tool_enabled(plugins, "tmux"))?;
         let (host_id, profile_id) = match pane.target.as_ref() {
             Some(WorkspaceTargetRef::Local { profile_id }) => (
                 None,
@@ -1360,14 +1360,22 @@ pub(in crate::root) fn workspace_unit_disabled(
     )
 }
 
-/// 冻结启用视图查询；空目录代表独立界面/测试尚未装配插件服务，沿用原有放行行为。
+/// 冻结主机类型启用查询；未注册主机类型代表独立界面或轻量测试未装配目录，沿用原有放行行为。
 ///
-/// 生产组合根始终注入完整内置快照，因此禁用后的拒绝只依赖真实冻结状态，不会因
-/// 测试装配缺省而放宽。
+/// 生产组合根始终注入完整内置声明，因此禁用后的拒绝只依赖真实冻结状态。
 ///
 /// @author kongweiguang
-fn frozen_unit_enabled(plugins: &PluginRegistry, unit: &str) -> bool {
-    plugins.providers().is_empty() || plugins.is_enabled(unit)
+fn frozen_host_type_enabled(plugins: &PluginRegistry, configuration_type: &str) -> bool {
+    plugins.host_types().is_empty() || plugins.host_type_enabled(configuration_type)
+}
+
+/// 冻结工具能力启用查询；未注册工具代表独立界面或轻量测试未装配目录，沿用原有放行行为。
+///
+/// 生产组合根始终注入完整内置声明，容器/tmux 门禁只读取真实工具启用状态。
+///
+/// @author kongweiguang
+fn frozen_tool_enabled(plugins: &PluginRegistry, tool_id: &str) -> bool {
+    plugins.tools().is_empty() || plugins.tool_enabled(tool_id)
 }
 
 /// 容器恢复要求 SSH 与 containers 单元同时启用；先判 SSH，使错误指向真正缺失的传输能力。

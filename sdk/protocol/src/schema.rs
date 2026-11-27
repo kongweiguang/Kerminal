@@ -315,7 +315,6 @@ fn constrain_manifest_schema(schema: &mut Value) {
     {
         for variant in variants {
             set_property_schema(variant, "file", package_path_schema());
-            set_property_schema(variant, "entry", package_path_schema());
         }
     }
 }

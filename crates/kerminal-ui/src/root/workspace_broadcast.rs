@@ -858,10 +858,10 @@ impl RootView {
         });
     }
 
-    /// 工具栏事件先校验捕获的 Tab，再更新状态或启动异步操作，防止旧投影写入当前 Tab。
+    /// 工具栏和快捷键共用事件入口，先校验捕获的 Tab，避免旧投影或异步操作写入当前 Tab。
     ///
     /// @author kongweiguang
-    fn handle_workspace_broadcast_bar_event(
+    pub(super) fn handle_workspace_broadcast_bar_event(
         &mut self,
         event: WorkspaceBroadcastBarEvent,
         window: &mut Window,

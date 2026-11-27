@@ -29,7 +29,7 @@ use super::{
 ///
 /// @author kongweiguang
 fn agent_instructions(session: &AgentSession, endpoint: &str) -> String {
-    agent_instructions_with(session, endpoint, None)
+    agent_instructions_with(session, endpoint)
 }
 
 struct CodexConfigRepository {

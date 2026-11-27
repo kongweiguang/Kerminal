@@ -14,7 +14,6 @@ use kerminal_application::{
         ShellScriptRequest,
         management::{HostGroupSnapshot, ManagedHost},
     },
-    plugins::capabilities,
 };
 use kerminal_domain::identity::HostId;
 use rmcp::model::CallToolResult;
@@ -27,7 +26,7 @@ use crate::{
     McpServices,
     terminal_tools::{
         AgentCommandRouting, failure, failure_with_data, parse_args, require_agent_command_routing,
-        success, units_gate,
+        success,
     },
 };
 
@@ -231,15 +230,6 @@ pub(crate) async fn command(
         .as_deref()
         .and_then(|id| group_names.get(id))
         .cloned();
-    // SSH 执行工具还要遵守主机自身协议：SFTP-only 主机启用 sftp 后仍不得借用 shell 通道。
-    let target_protocol = capabilities::remote_protocol_token(resolved.protocol);
-    if let Some(result) = units_gate(
-        services,
-        "ssh.command",
-        capabilities::host_protocol_units(target_protocol),
-    ) {
-        return result;
-    }
     if let Err(result) =
         enforce_agent_ssh_routing(services, &resolved.id, &hosts, cancel.clone()).await
     {

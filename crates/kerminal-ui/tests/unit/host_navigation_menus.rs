@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use async_trait::async_trait;
 use gpui_kit::{
@@ -18,7 +18,10 @@ use kerminal_application::{
             HostGroupSnapshot, HostManagementRepository, HostManagementService,
         },
     },
-    plugins::{PluginId, PluginRegistry, PluginRegistryBuilder},
+    plugins::{
+        HostTypeDescriptor, HostTypeId, PluginDescriptor, PluginId, PluginRegistry,
+        PluginRegistryBuilder,
+    },
     workspace::WorkspaceTargetRef,
 };
 use kerminal_domain::preferences::{ConfigurationMode, ConfigurationRecoveryState};
@@ -180,19 +183,46 @@ fn fixture_with_plugins(
     (runtime, navigation, subscription, visual)
 }
 
-/// 构造只关闭指定内置单元的冻结视图，复用生产声明与归属映射。
+/// 构造只关闭指定主机类型的冻结视图，其余核心内置贡献保持以 `kerminal` 静态注册。
+///
+/// @author kongweiguang
 fn registry_with_disabled(disabled: &[&str]) -> Arc<PluginRegistry> {
     let mut builder = PluginRegistryBuilder::new();
-    builder.register_builtins().expect("内置声明应可注册");
-    let states: BTreeMap<PluginId, bool> = disabled
-        .iter()
-        .map(|id| (PluginId::new(*id).expect("插件 ID 应合法"), false))
-        .collect();
-    Arc::new(
-        builder
-            .freeze_with_builtin_states(&states)
-            .expect("内置状态应可冻结"),
-    )
+    let kerminal = PluginId::new("kerminal").expect("核心提供方 ID 应合法");
+    let disabled_provider = PluginId::new("test.disabled").expect("停用提供方 ID 应合法");
+    builder.register_provider(PluginDescriptor::builtin(
+        kerminal.clone(),
+        "Kerminal",
+        false,
+    ));
+    builder.register_provider(PluginDescriptor::new(
+        disabled_provider.clone(),
+        "Disabled",
+        false,
+    ));
+    for (kind, name) in [
+        ("local", "Local"),
+        ("ssh", "SSH"),
+        ("sftp", "SFTP"),
+        ("telnet", "Telnet"),
+        ("serial", "Serial"),
+        ("rdp", "RDP"),
+    ] {
+        let legacy_unit = format!("kerminal.{kind}");
+        let provider = if disabled.contains(&legacy_unit.as_str()) || disabled.contains(&kind) {
+            disabled_provider.clone()
+        } else {
+            kerminal.clone()
+        };
+        builder.register_host_type(HostTypeDescriptor::new(
+            HostTypeId::new(format!("host.{kind}")).expect("主机类型 ID 应合法"),
+            provider,
+            kind,
+            name,
+            None,
+        ));
+    }
+    Arc::new(builder.freeze().expect("测试目录应可冻结"))
 }
 
 /// 插件主机快照保持最小可运行身份，供导航与 PluginHostService 使用同一 provider/type。

@@ -4,8 +4,6 @@
 
 use std::path::{Path, PathBuf};
 
-use kerminal_application::plugins::PluginId as RegistryPluginId;
-
 /// 夹具来自仓库根；复制到隔离根后仍保持 journal 的相对路径与摘要一致。
 fn fixture_root(name: &str) -> (tempfile::TempDir, PathBuf) {
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -52,42 +50,8 @@ fn recovered_migration_keeps_legacy_host_codecs() {
     }
 }
 
-/// 持久停用只收窄可用视图，不能删掉声明：已有主机仍要按原类型解析，
-/// 只是打开、探测和入口会被门禁拒绝。四个查询分别覆盖插件、工具、内容与主机，
-/// 防止某个入口忘了读取 owner 而继续放行。
-#[test]
-fn disabled_builtin_keeps_declarations_but_hides_runtime_capabilities() {
-    use std::collections::BTreeMap;
-
-    let states = BTreeMap::from([(
-        RegistryPluginId::new("kerminal.sftp").expect("sftp identity"),
-        false,
-    )]);
-    let (registry, hosts) =
-        crate::plugin_catalogs::catalogs_for_plugins_inner(&[], &[], "en", &states, false)
-            .expect("停用内置单元后目录仍须可冻结");
-    assert!(!registry.is_enabled("kerminal.sftp"));
-    assert!(!registry.tool_enabled("sftp"));
-    assert!(!registry.content_type_enabled("sftpTransfer"));
-    assert!(!registry.host_type_enabled("sftp"));
-    assert!(
-        registry
-            .host_types()
-            .iter()
-            .any(|host| host.configuration_type == "sftp"),
-        "停用不能删除主机声明"
-    );
-    assert!(
-        hosts.get("kerminal", "sftp").is_some(),
-        "已有主机仍须能解析"
-    );
-    assert!(registry.is_enabled("kerminal.ssh"));
-    assert!(registry.is_enabled("kerminal.core"));
-    assert!(registry.content_type_enabled("terminal"));
-}
-
 /// 旧数据可能把 `kerminal.*` 保留身份写成普通插件；迁移目录必须跳过外部注册，
-/// 同时保留内置声明。否则 provider 重复会让冻结失败，旧主机也无法在恢复期读取。
+/// 同时保留内置声明。否则主机 codec 重复会让冻结失败，旧主机也无法在恢复期读取。
 #[test]
 fn legacy_reserved_plugin_identity_is_not_registered_as_external() {
     let temp = tempfile::tempdir().expect("隔离旧插件根");
@@ -149,18 +113,19 @@ fn legacy_reserved_plugin_identity_is_not_registered_as_external() {
 
     let (registry, hosts) = crate::plugin_catalogs::legacy_catalogs(root)
         .expect("保留身份旧材料应被跳过而不是让冻结失败");
-    // 内置 ssh 单元仍由内置声明拥有，旧材料不能替换或重复其身份。
-    assert!(registry.is_enabled("kerminal.ssh"));
+    // 唯一内置提供方为 `kerminal`，旧材料不能替换或重复其身份。
+    assert!(registry.is_enabled("kerminal"));
     assert!(
         registry
-            .provider("kerminal.ssh")
+            .provider("kerminal")
             .is_some_and(|provider| provider.source.is_builtin())
     );
+    assert!(registry.provider("kerminal.ssh").is_none());
     assert_eq!(
         registry
-            .owner_of_host_type("host.ssh")
-            .map(RegistryPluginId::as_str),
-        Some("kerminal.ssh")
+            .host_type("host.ssh")
+            .map(|host| host.provider.as_str()),
+        Some("kerminal")
     );
     assert!(hosts.get("kerminal", "ssh").is_some());
     // 跳过的外部 codec 不应进入目录；内置 codec 已覆盖同一协议。
@@ -263,14 +228,9 @@ fn external_catalogs_use_authoritative_host_api_version() {
         localizations: BTreeMap::new(),
         resources: BTreeMap::new(),
     };
-    let (registry, _) = crate::plugin_catalogs::catalogs_for_plugins_inner(
-        &[Arc::new(prepared)],
-        &[],
-        "en",
-        &BTreeMap::new(),
-        false,
-    )
-    .expect("1.1 范围插件在权威宿主契约下必须可装配");
+    let (registry, _) =
+        crate::plugin_catalogs::catalogs_for_plugins_inner(&[Arc::new(prepared)], &[], "en", false)
+            .expect("1.1 范围插件在权威宿主契约下必须可装配");
     assert!(
         registry.plugin("acme.qrcode").is_some(),
         "新能力插件必须进入目录"

@@ -144,9 +144,6 @@ pub fn validate_package(
                 inspect_node_references(&parsed.root, &files, &mut schema_paths, &mut l10n_keys)?;
                 views.insert(id.clone(), parsed);
             }
-            ViewDefinition::Webview { entry, .. } => {
-                require_file(&files, entry)?;
-            }
         }
     }
     let mut configuration_schemas = BTreeMap::new();

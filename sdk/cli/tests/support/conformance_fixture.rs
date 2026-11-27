@@ -1,4 +1,4 @@
-//! 自包含测试 Sidecar，不依赖开发机的 Node 或真实用户数据。
+//! 自包含测试 Sidecar，不依赖外部运行时或真实用户数据。
 //! @author kongweiguang
 
 use std::io::{self, BufRead, Write};

@@ -2,12 +2,12 @@
 //!
 //! @author kongweiguang
 
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use kerminal_application::{
     AppError, AppResult,
-    plugins::{PluginId, PluginRegistry, PluginRegistryBuilder, capabilities},
+    plugins::{PluginRegistry, PluginRegistryBuilder},
     sessions::{
         CreateSessionRequest, PlainTextSnapshot, PlainTextSnapshotRequest, RenderSnapshot,
         RenderSnapshotRequest, ScrollRequest, SessionFilter, SessionRuntimeMetadata,
@@ -185,18 +185,13 @@ impl SessionService for EmptySessionService {
     }
 }
 
-fn registry_with_disabled(disabled: &[&str]) -> Arc<PluginRegistry> {
+/// 构造仅包含核心默认能力的冻结插件注册表。
+///
+/// @author kongweiguang
+fn default_plugin_registry() -> Arc<PluginRegistry> {
     let mut builder = PluginRegistryBuilder::new();
     builder.register_builtins().expect("register builtins");
-    let states = disabled
-        .iter()
-        .map(|id| (PluginId::new(*id).expect("valid plugin id"), false))
-        .collect::<BTreeMap<_, _>>();
-    Arc::new(
-        builder
-            .freeze_with_builtin_states(&states)
-            .expect("freeze builtin states"),
-    )
+    Arc::new(builder.freeze().expect("freeze plugin registry"))
 }
 
 async fn connect_duplex(
@@ -262,7 +257,7 @@ async fn headless_validation_excludes_desktop_agents_and_blocks_partial_stdio() 
 #[tokio::test]
 async fn stdio_transport_exposes_headless_catalog_and_closes_cleanly_on_eof() {
     let services =
-        McpServices::new(Arc::new(EmptySessionService)).with_plugins(registry_with_disabled(&[]));
+        McpServices::new(Arc::new(EmptySessionService)).with_plugins(default_plugin_registry());
     let shutdown = CancellationToken::new();
     let (client, server_task) = connect_duplex(services, shutdown).await;
 
@@ -324,29 +319,18 @@ async fn stdio_transport_exposes_headless_catalog_and_closes_cleanly_on_eof() {
     server_result.expect("stdio server exits cleanly");
 }
 
-/// 禁用内置插件单元时，stdio 目录与调用门禁保持一致，且外部取消令牌能立即收尾。
+/// 核心能力随内置提供方固有启用时，stdio 目录包含 ssh.command 且外部取消令牌能立即收尾。
 ///
 /// @author kongweiguang
 #[tokio::test]
-async fn stdio_transport_enforces_plugin_gating_and_external_cancellation() {
-    let services = McpServices::new(Arc::new(EmptySessionService))
-        .with_plugins(registry_with_disabled(&[capabilities::SSH_UNIT]));
+async fn stdio_transport_exits_cleanly_on_external_cancellation() {
+    let services =
+        McpServices::new(Arc::new(EmptySessionService)).with_plugins(default_plugin_registry());
     let shutdown = CancellationToken::new();
     let (client, server_task) = connect_duplex(services, shutdown.clone()).await;
 
     let tools = client.list_all_tools().await.expect("list_tools succeeds");
-    assert!(!tools.iter().any(|tool| tool.name == "ssh.command"));
-
-    let denied = client
-        .call_tool(call_params(
-            "ssh.command",
-            json!({ "hostId": "host-1", "command": "uname" }),
-        ))
-        .await
-        .expect("disabled tool returns structured business error");
-    assert_eq!(denied.is_error, Some(true));
-    let payload = denied.structured_content.expect("structured error payload");
-    assert_eq!(payload["errorKind"], "plugin_disabled");
+    assert!(tools.iter().any(|tool| tool.name == "ssh.command"));
 
     shutdown.cancel();
     let server_result = timeout(Duration::from_secs(5), server_task)

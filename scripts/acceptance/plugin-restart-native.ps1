@@ -1,4 +1,4 @@
-# @author kongweiguang
+﻿# @author kongweiguang
 param(
     [Parameter(Mandatory)][string]$ExecutablePath,
     [Parameter(Mandatory)][string]$OutputDirectory,
@@ -13,32 +13,27 @@ function Initialize-RestartLauncher {
     # 普通重启和有界 CLI 打包共用独占 Job；只调整参数及继任句柄，不复制生产重启逻辑。
     # @author kongweiguang
     $tokens=$null; $errors=$null
-    $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'webview-native.ps1'),[ref]$tokens,[ref]$errors)
+    $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'native-desktop-launcher.ps1'),[ref]$tokens,[ref]$errors)
     if($errors.Count){throw 'Cannot parse the existing native launcher.'}
     $parts=[Collections.Generic.List[string]]::new()
-    foreach($name in @('Get-WebViewLauncherSource','Replace-WebViewLauncherPart','Stop-OwnedProbe')){
+    foreach($name in @('Get-NativeDesktopLauncherSource','Replace-NativeDesktopLauncherPart','Stop-OwnedDesktopProbe')){
         $matches=@($ast.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $name},$true))
         if($matches.Count -ne 1){throw "Launcher function missing or ambiguous: $name"}
         $parts.Add($matches[0].Extent.Text)
     }
     $jobs=@($ast.FindAll({param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -ceq '$jobSource'},$true))
-    $launch=@($ast.FindAll({param($n) $n -is [Management.Automation.Language.IfStatementAst] -and $n.Extent.Text.StartsWith("if (-not ('Kerminal.WebViewProbe.NativeDesktopLauncher'",[StringComparison]::Ordinal)},$true))
+    $launch=@($ast.FindAll({param($n) $n -is [Management.Automation.Language.IfStatementAst] -and $n.Extent.Text.StartsWith("if (-not ('Kerminal.NativeDesktopAcceptance.NativeDesktopLauncher'",[StringComparison]::Ordinal)},$true))
     if($jobs.Count -ne 1 -or $launch.Count -ne 1){throw 'Complete Job launcher not found.'}
     $parts.Add($jobs[0].Extent.Text); $parts.Add($launch[0].Extent.Text)
     $source=($parts -join "`n").Replace('$PSScriptRoot',("'"+$PSScriptRoot.Replace("'","''")+"'"))
-    $command='+ " --webview-probe --output " + QuoteArgument(outputDirectory) + " --theme " + QuoteArgument(Environment.GetEnvironmentVariable("KERMINAL_WEBVIEW_PROBE_THEME") ?? "system")'
+    $command='+ " --native-acceptance --output-dir " + QuoteArgument(outputDirectory) + " --theme " + QuoteArgument(Environment.GetEnvironmentVariable("KERMINAL_ACCEPTANCE_THEME") ?? "system")'
     if($source.Split($command).Count -ne 2){throw 'Native launcher command changed.'}
     $packageCommand='+ (packageInput == null ? "" : " package --dir " + QuoteArgument(packageInput) + " --out " + QuoteArgument(packageOutput))'
-    $source=$source.Replace($command,$packageCommand).Replace('Kerminal.WebViewProbe','Kerminal.PluginRestartAcceptance')
+    $source=$source.Replace($command,$packageCommand).Replace('Kerminal.NativeDesktopAcceptance','Kerminal.PluginRestartAcceptance')
     $compile='Add-Type -TypeDefinition ($source + "`n" + $jobSource) -Language CSharp'
     $private=@'
-    $source = Replace-WebViewLauncherPart $source 'if (!String.Equals(desktopName, "Default", StringComparison.OrdinalIgnoreCase))' 'if (String.IsNullOrWhiteSpace(desktopName) || !desktopName.StartsWith("KerminalRail-settings-", StringComparison.Ordinal))'
-    $source = Replace-WebViewLauncherPart $source 'EntryPoint = "OpenDesktopW"' 'EntryPoint = "CreateDesktopW"'
-    $source = Replace-WebViewLauncherPart $source 'private static extern IntPtr OpenDesktop(string desktopName, uint flags, bool inherit, uint desiredAccess);' 'private static extern IntPtr CreateDesktop(string desktopName, IntPtr device, IntPtr devmode, uint flags, uint desiredAccess, IntPtr securityAttributes);'
-    $source = Replace-WebViewLauncherPart $source 'OpenDesktop(desktopName, 0, false, desktopAccess)' 'CreateDesktop(desktopName, IntPtr.Zero, IntPtr.Zero, 0, desktopAccess, IntPtr.Zero)'
-    $source = Replace-WebViewLauncherPart $source 'startupInfo.StartupInfo.Flags = StartfUseStdHandles | 1; startupInfo.StartupInfo.ShowWindow = 4;' 'startupInfo.StartupInfo.Flags = StartfUseStdHandles;'
-    $source = Replace-WebViewLauncherPart $source 'public static NativeDesktopProcess Start(string executable, string workingDirectory, string outputDirectory, string stdoutPath, string stderrPath, string desktopName, uint width, uint height)' '/* 普通重启沿用原始入口，不能意外带上打包参数。 */ public static NativeDesktopProcess Start(string executable, string workingDirectory, string outputDirectory, string stdoutPath, string stderrPath, string desktopName, uint width, uint height) { return StartCore(executable, workingDirectory, outputDirectory, stdoutPath, stderrPath, desktopName, width, height, null, null); } /* 打包进程也必须在创建时加入专属 Job，参数只按 Windows 命令行规则引用。 */ public static NativeDesktopProcess StartPackage(string executable, string workingDirectory, string outputDirectory, string stdoutPath, string stderrPath, string desktopName, string packageInput, string packageOutput) { if (String.IsNullOrWhiteSpace(packageInput) || String.IsNullOrWhiteSpace(packageOutput)) throw new ArgumentException("Package paths are required."); return StartCore(executable, workingDirectory, outputDirectory, stdoutPath, stderrPath, desktopName, 0, 0, packageInput, packageOutput); } /* 所有入口复用同一安全启动及句柄所有权。 */ private static NativeDesktopProcess StartCore(string executable, string workingDirectory, string outputDirectory, string stdoutPath, string stderrPath, string desktopName, uint width, uint height, string packageInput, string packageOutput)'
-    $source = Replace-WebViewLauncherPart $source 'public JobSnapshot GetJobSnapshot() { return ProbeJob.Query(_jobHandle); }' 'public JobSnapshot GetJobSnapshot() { return ProbeJob.Query(_jobHandle); } public bool ContainsProcess(IntPtr process) { return RestartHandle.IsInJob(process, _jobHandle); }'
+    $source = Replace-NativeDesktopLauncherPart $source 'public static NativeDesktopProcess Start(string executable, string workingDirectory, string outputDirectory, string stdoutPath, string stderrPath, string desktopName, uint width, uint height)' '/* 普通重启沿用原始入口，不能意外带上打包参数。 */ public static NativeDesktopProcess Start(string executable, string workingDirectory, string outputDirectory, string stdoutPath, string stderrPath, string desktopName, uint width, uint height) { return StartCore(executable, workingDirectory, outputDirectory, stdoutPath, stderrPath, desktopName, width, height, null, null); } /* 打包进程也必须在创建时加入专属 Job，参数只按 Windows 命令行规则引用。 */ public static NativeDesktopProcess StartPackage(string executable, string workingDirectory, string outputDirectory, string stdoutPath, string stderrPath, string desktopName, string packageInput, string packageOutput) { if (String.IsNullOrWhiteSpace(packageInput) || String.IsNullOrWhiteSpace(packageOutput)) throw new ArgumentException("Package paths are required."); return StartCore(executable, workingDirectory, outputDirectory, stdoutPath, stderrPath, desktopName, 0, 0, packageInput, packageOutput); } /* 所有入口复用同一安全启动及句柄所有权。 */ private static NativeDesktopProcess StartCore(string executable, string workingDirectory, string outputDirectory, string stdoutPath, string stderrPath, string desktopName, uint width, uint height, string packageInput, string packageOutput)'
+    $source = Replace-NativeDesktopLauncherPart $source 'public JobSnapshot GetJobSnapshot() { return ProbeJob.Query(_jobHandle); }' 'public JobSnapshot GetJobSnapshot() { return ProbeJob.Query(_jobHandle); } public bool ContainsProcess(IntPtr process) { return RestartHandle.IsInJob(process, _jobHandle); }'
 '@
     if($source.Split($compile).Count -ne 2){throw 'Native launcher compile point changed.'}
     $source=$source.Replace($compile,($private+"`n"+$compile))

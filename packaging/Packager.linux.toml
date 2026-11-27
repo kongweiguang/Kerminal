@@ -25,7 +25,7 @@ resources = [
 ]
 
 [deb]
-depends = ["libc6 (>= 2.35)", "libegl1", "libgcc-s1", "libudev1", "libvulkan1", "libwayland-client0", "libxcb1", "libxkbcommon0", "libxkbcommon-x11-0", "libgtk-3-0", "libwebkit2gtk-4.1-0"]
+depends = ["libc6 (>= 2.35)", "libegl1", "libgcc-s1", "libudev1", "libvulkan1", "libwayland-client0", "libxcb1", "libxkbcommon0", "libxkbcommon-x11-0"]
 
 [[binaries]]
 # 显式固定旧快捷方式和更新器所依赖的主程序名，目标目录由 xtask 按平台注入。

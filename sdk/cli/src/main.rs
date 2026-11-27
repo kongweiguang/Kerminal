@@ -32,16 +32,12 @@ fn execute() -> Result<()> {
         if arguments.next().is_some() {
             return Err("--licenses 不接受额外参数".into());
         }
-        println!(
-            "{}\n{}",
-            include_str!("../licenses/NOTICE.txt"),
-            include_str!("../licenses/esbuild-LICENSE.md")
-        );
+        println!("{}", include_str!("../licenses/NOTICE.txt"));
         return Ok(());
     }
     if matches!(command, "help" | "--help" | "-h") {
         println!(
-            "kerminal-plugin create <id> [--template native|webview] [--no-backend] [--out DIR] [--official]\n\
+            "kerminal-plugin create <id> [--template native] [--no-backend] [--out DIR] [--official]\n\
 kerminal-plugin build [--project DIR] [--platform PLATFORM] [--official]\n\
 kerminal-plugin check [DIR|FILE.kplugin] [--platform PLATFORM] [--official]\n\
 kerminal-plugin package [--dir DIR] [--out DIR] [--platform PLATFORM] [--official]\n\

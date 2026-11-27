@@ -1,4 +1,4 @@
-# 在私有桌面比较真实启动和内存；不将汇总统计冒充原始帧数据。
+﻿# 在私有桌面比较真实启动和内存；不将汇总统计冒充原始帧数据。
 # @author kongweiguang
 param(
     [Parameter(Mandatory)][string]$ExecutablePath,
@@ -42,24 +42,23 @@ function Assert-PerformanceBudget {
 function Initialize-PerformanceLauncher {
     # 复用已验证的挂起启动与 Job 绑定块；保留私有桌面，确保成功时能核对全部后代自然退出。
     $tokens = $null; $errors = $null
-    $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'webview-native.ps1'), [ref]$tokens, [ref]$errors)
+    $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'native-desktop-launcher.ps1'), [ref]$tokens, [ref]$errors)
     if ($errors.Count) { throw 'Cannot parse existing Job launcher.' }
     $parts = [Collections.Generic.List[string]]::new()
-    foreach ($name in @('Get-WebViewLauncherSource', 'Replace-WebViewLauncherPart')) {
+    foreach ($name in @('Get-NativeDesktopLauncherSource', 'Replace-NativeDesktopLauncherPart')) {
         $matches = @($ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name }, $true))
         if ($matches.Count -ne 1) { throw "Launcher function is ambiguous: $name" }
         $parts.Add($matches[0].Extent.Text)
     }
     $jobs = @($ast.FindAll({ param($node) $node -is [Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -ceq '$jobSource' }, $true))
-    $launch = @($ast.FindAll({ param($node) $node -is [Management.Automation.Language.IfStatementAst] -and $node.Extent.Text.StartsWith("if (-not ('Kerminal.WebViewProbe.NativeDesktopLauncher'", [StringComparison]::Ordinal) }, $true))
+    $launch = @($ast.FindAll({ param($node) $node -is [Management.Automation.Language.IfStatementAst] -and $node.Extent.Text.StartsWith("if (-not ('Kerminal.NativeDesktopAcceptance.NativeDesktopLauncher'", [StringComparison]::Ordinal) }, $true))
     if ($jobs.Count -ne 1 -or $launch.Count -ne 1) { throw 'The complete Job launcher cannot be identified.' }
     $parts.Add($jobs[0].Extent.Text)
-    $skip = @('String.IsNullOrWhiteSpace(desktopName)', 'EntryPoint = "CreateDesktopW"', 'private static extern IntPtr CreateDesktop(', 'CreateDesktop(desktopName, IntPtr.Zero', 'startupInfo.StartupInfo.Flags = StartfUseStdHandles;')
-    $parts.Add((($launch[0].Extent.Text -split "`r?`n") | Where-Object { $line = $_; -not ($line.Contains('Replace-WebViewLauncherPart $source') -and @($skip | Where-Object { $line.Contains($_) }).Count -gt 0) }) -join "`n")
+    $parts.Add($launch[0].Extent.Text)
     $source = ($parts -join "`n").Replace('$PSScriptRoot', ("'" + $PSScriptRoot.Replace("'", "''") + "'"))
-    $command = '+ " --webview-probe --output " + QuoteArgument(outputDirectory) + " --theme " + QuoteArgument(Environment.GetEnvironmentVariable("KERMINAL_WEBVIEW_PROBE_THEME") ?? "system")'
+    $command = '+ " --native-acceptance --output-dir " + QuoteArgument(outputDirectory) + " --theme " + QuoteArgument(Environment.GetEnvironmentVariable("KERMINAL_ACCEPTANCE_THEME") ?? "system")'
     if ($source.Split([string[]]@($command), [StringSplitOptions]::None).Count -ne 2) { throw 'The Job launcher command changed.' }
-    $source = $source.Replace($command, '').Replace('Kerminal.WebViewProbe', 'Kerminal.PluginPerformanceAcceptance')
+    $source = $source.Replace($command, '').Replace('Kerminal.NativeDesktopAcceptance', 'Kerminal.PluginPerformanceAcceptance')
     . ([scriptblock]::Create($source))
 }
 

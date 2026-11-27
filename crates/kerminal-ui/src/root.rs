@@ -34,8 +34,6 @@ mod plugin_hosts;
 #[cfg(feature = "right-rail-acceptance")]
 mod plugin_list_performance_acceptance;
 mod plugin_tab_close;
-#[cfg(feature = "right-rail-acceptance")]
-mod plugin_webview_acceptance;
 mod preferences;
 mod proxy_runtime;
 mod quick_open;
@@ -7288,18 +7286,6 @@ impl Render for RootView {
             .on_action(cx.listener(
                 |root, action: &plugin_commands::PluginCommandAction, _, cx| {
                     root.run_external_plugin_command(action.id.clone(), cx);
-                },
-            ))
-            .on_action(cx.listener(
-                |root,
-                 _: &crate::plugins::external_webview::OpenWebViewCommandPalette,
-                 window,
-                 cx| {
-                    root.dispatch_keybinding_action(
-                        crate::keybindings::KeybindingAction::WorkspaceCommandPalette,
-                        window,
-                        cx,
-                    );
                 },
             ))
             .on_action(cx.listener(

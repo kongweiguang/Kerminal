@@ -4,12 +4,9 @@
 
 use super::*;
 
-use std::{
-    collections::BTreeMap,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
-    },
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
 use async_trait::async_trait;
@@ -21,7 +18,10 @@ use kerminal_application::{
         HostRouteSettings, ManagedHost,
     },
     files::{FileAccessProvider, FileBookmarkRepository, FileService, editor::FileEditorService},
-    plugins::{PluginId, PluginRegistry, PluginRegistryBuilder},
+    plugins::{
+        HostTypeDescriptor, HostTypeId, PluginDescriptor, PluginId, PluginRegistry,
+        PluginRegistryBuilder,
+    },
     workspace::WorkspaceSessionSnapshot,
 };
 use kerminal_domain::connections::{HostEndpoint, RemoteProtocol};
@@ -193,24 +193,46 @@ fn fixture_with(
     (runtime, root, visual)
 }
 
-/// 冻结启用视图只关闭指定内置单元，其余保持生产默认；用于验证协议与容器/tmux 门禁。
+/// 冻结启用视图只关闭指定主机类型，其余核心贡献保持以 `kerminal` 静态注册；用于验证协议门禁。
+///
+/// @author kongweiguang
 fn gated_plugins(disabled: &[&str]) -> Arc<PluginRegistry> {
     let mut builder = PluginRegistryBuilder::new();
-    builder.register_builtins().expect("valid builtins");
-    let states = kerminal_application::plugins::builtin_unit_ids()
-        .iter()
-        .map(|id| {
-            (
-                PluginId::new(*id).expect("valid builtin id"),
-                !disabled.contains(id),
-            )
-        })
-        .collect::<BTreeMap<_, _>>();
-    Arc::new(
-        builder
-            .freeze_with_builtin_states(&states)
-            .expect("valid gated registry"),
-    )
+    let kerminal = PluginId::new("kerminal").expect("core provider id");
+    let disabled_provider = PluginId::new("test.disabled").expect("disabled provider id");
+    builder.register_provider(PluginDescriptor::builtin(
+        kerminal.clone(),
+        "Kerminal",
+        false,
+    ));
+    builder.register_provider(PluginDescriptor::new(
+        disabled_provider.clone(),
+        "Disabled",
+        false,
+    ));
+    for (kind, name) in [
+        ("local", "Local"),
+        ("ssh", "SSH"),
+        ("sftp", "SFTP"),
+        ("telnet", "Telnet"),
+        ("serial", "Serial"),
+        ("rdp", "RDP"),
+    ] {
+        let legacy_unit = format!("kerminal.{kind}");
+        let provider = if disabled.contains(&legacy_unit.as_str()) || disabled.contains(&kind) {
+            disabled_provider.clone()
+        } else {
+            kerminal.clone()
+        };
+        builder.register_host_type(HostTypeDescriptor::new(
+            HostTypeId::new(format!("host.{kind}")).expect("valid host type id"),
+            provider,
+            kind,
+            name,
+            None,
+        ));
+    }
+    Arc::new(builder.freeze().expect("valid gated registry"))
 }
 
 /// 权威确认回执的三种测试结局：配置中缺失、持久协议与读取失败。

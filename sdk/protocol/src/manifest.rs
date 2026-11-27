@@ -166,15 +166,6 @@ pub enum ViewDefinition {
         #[serde(flatten)]
         extensions: BTreeMap<String, Value>,
     },
-    Webview {
-        entry: String,
-        /// 旧清单仍可携带 CSP；宿主不再据此限制网络，仅保留解析兼容。
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[schemars(skip)]
-        csp: Option<String>,
-        #[serde(flatten)]
-        extensions: BTreeMap<String, Value>,
-    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -389,14 +380,14 @@ impl PluginManifest {
         let mut ids = BTreeSet::new();
         for tool in &contributions.tools {
             validate_contribution(&tool.id, &tool.title, &tool.extensions, &mut ids)?;
-            self.require_view(&tool.view, false)?;
+            self.require_view(&tool.view)?;
             if let Some(icon) = &tool.icon {
                 classify_icon_reference(icon)?;
             }
         }
         for tab in &contributions.tabs {
             validate_contribution(&tab.id, &tab.title, &tab.extensions, &mut ids)?;
-            self.require_view(&tab.view, false)?;
+            self.require_view(&tab.view)?;
             if tab.state_version == 0 {
                 return Err(invalid("contributes.tabs", "状态版本必须大于零"));
             }
@@ -405,14 +396,14 @@ impl PluginManifest {
             validate_extensions(&settings.extensions, "contributes.settings")?;
             validate_package_path(&settings.schema)?;
             if let Some(view) = &settings.view {
-                self.require_view(view, true)?;
+                self.require_view(view)?;
             }
         }
         for host in &contributions.host_types {
             validate_contribution(&host.id, &host.title, &host.extensions, &mut ids)?;
             validate_package_path(&host.schema)?;
             if let Some(view) = &host.view {
-                self.require_view(view, true)?;
+                self.require_view(view)?;
             }
         }
         for command in &contributions.commands {
@@ -434,26 +425,16 @@ impl PluginManifest {
                     validate_extensions(extensions, "views")?;
                     validate_package_path(file)?;
                 }
-                ViewDefinition::Webview {
-                    entry, extensions, ..
-                } => {
-                    validate_extensions(extensions, "views")?;
-                    validate_package_path(entry)?;
-                }
             }
         }
         Ok(())
     }
 
-    /// 事务式设置和主机表单只接受原生视图。
-    fn require_view(&self, view: &str, native_only: bool) -> Result<(), ProtocolError> {
+    /// 所有视图贡献均只接受清单中已声明的原生视图。
+    fn require_view(&self, view: &str) -> Result<(), ProtocolError> {
         match self.views.get(view) {
             Some(ViewDefinition::Native { .. }) => Ok(()),
-            Some(ViewDefinition::Webview { .. }) if !native_only => Ok(()),
-            _ => Err(invalid(
-                "contributes.view",
-                "视图不存在或不允许使用 WebView",
-            )),
+            None => Err(invalid("contributes.view", "引用的视图不存在")),
         }
     }
 }

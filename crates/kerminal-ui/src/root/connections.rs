@@ -1145,7 +1145,14 @@ pub(super) fn handle_connections_event(
             true
         }
         ConnectionsEvent::RdpSessionRequested { host_id, title } => {
-            if !root.services.plugins.is_enabled("kerminal.rdp") {
+            if root
+                .services
+                .hosts
+                .as_ref()
+                .is_some_and(|hosts| !hosts.protocol_enabled(RemoteProtocol::Rdp))
+                || (!root.services.plugins.host_types().is_empty()
+                    && !root.services.plugins.host_type_enabled("rdp"))
+            {
                 root.status = Some(crate::locale::text(
                     "RDP 已禁用，请先在插件设置中启用。",
                     "RDP is disabled. Enable it in plugin settings first.",
@@ -2171,10 +2178,10 @@ fn open_pinned_container(
             .hosts
             .as_ref()
             .is_some_and(|hosts| !hosts.protocol_enabled(RemoteProtocol::Ssh));
-        // 空 registry 表示测试或离线装配未注入插件声明，按启用处理；与冻结视图和工作区
-        // 恢复保持一致，避免禁用判定只覆盖已声明内置单元而误伤轻量装配。
-        let containers_disabled = !(root.services.plugins.providers().is_empty()
-            || root.services.plugins.is_enabled("kerminal.containers"));
+        // 空工具目录表示测试或离线装配未注入插件声明，按启用处理；与冻结视图和工作区
+        // 恢复保持一致，避免禁用判定只覆盖已声明内置工具而误伤轻量装配。
+        let containers_disabled = !(root.services.plugins.tools().is_empty()
+            || root.services.plugins.tool_enabled("containers"));
         if ssh_disabled || containers_disabled {
             root.status = Some(if ssh_disabled {
                 crate::locale::text(

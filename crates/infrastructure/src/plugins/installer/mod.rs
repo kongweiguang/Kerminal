@@ -14,7 +14,7 @@ use kerminal_application::{
         PluginPackageStore,
     },
     plugin_settings::PluginSettingsService,
-    plugins::{CORE_PLUGIN_ID, is_builtin_unit, is_reserved_plugin_id},
+    plugins::is_reserved_plugin_id,
 };
 use kerminal_domain::plugins::{
     InstalledPlugin, PendingPluginChange, PluginFingerprint, PluginId, PluginInstallStatus,
@@ -1295,57 +1295,34 @@ impl PluginPackageStore for PackageInstaller {
             if next.pending.iter().any(|item| item.plugin_id() == id) {
                 return Err(AppError::conflict("插件已有待处理操作"));
             }
-            let pending = if is_builtin_unit(id.as_str()) {
-                // 内置单元不是安装出来的包：开关用缺省启用表示，未写入等同 true。
-                // 外部记录若占用同一身份仍留在 state.plugins，但这里只操作内置开关。
-                match &change {
-                    ExtensionChange::Enable(_) => {
-                        if next.builtins.get(id).copied().unwrap_or(true) {
-                            return Err(AppError::conflict("插件已处于目标状态"));
-                        }
-                        PendingPluginChange::Enable { id: id.clone() }
-                    }
-                    ExtensionChange::Disable(_) => {
-                        if id.as_str() == CORE_PLUGIN_ID {
-                            return Err(AppError::invalid("核心插件不可停用"));
-                        }
-                        if !next.builtins.get(id).copied().unwrap_or(true) {
-                            return Err(AppError::conflict("插件已处于目标状态"));
-                        }
-                        PendingPluginChange::Disable { id: id.clone() }
-                    }
-                    ExtensionChange::Uninstall(_) => {
-                        return Err(AppError::invalid("插件身份与内置单元冲突"));
-                    }
-                    _ => return Err(AppError::invalid("插件身份与内置单元冲突")),
+            if is_reserved_plugin_id(id.as_str()) {
+                return Err(AppError::invalid("保留插件身份不可操作"));
+            }
+            let installed = next
+                .plugins
+                .get(id)
+                .ok_or_else(|| AppError::not_found("插件未安装"))?;
+            if matches!(&change, ExtensionChange::Enable(_))
+                && installed.source == PluginSource::DropIn
+                && !installed.confirmed
+            {
+                // 普通 Enable 不核对目录指纹；未确认的 drop-in 只能走 confirm_drop_in，
+                // 否则旧界面可以直接把手工放入的内容提升成受信任插件。
+                return Err(AppError::conflict("手动放入的插件需要先确认启用"));
+            }
+            let pending = match change {
+                ExtensionChange::Enable(id) if !installed.enabled => {
+                    PendingPluginChange::Enable { id }
                 }
-            } else {
-                let installed = next
-                    .plugins
-                    .get(id)
-                    .ok_or_else(|| AppError::not_found("插件未安装"))?;
-                if matches!(&change, ExtensionChange::Enable(_))
-                    && installed.source == PluginSource::DropIn
-                    && !installed.confirmed
-                {
-                    // 普通 Enable 不核对目录指纹；未确认的 drop-in 只能走 confirm_drop_in，
-                    // 否则旧界面可以直接把手工放入的内容提升成受信任插件。
-                    return Err(AppError::conflict("手动放入的插件需要先确认启用"));
+                ExtensionChange::Disable(id) if installed.enabled => {
+                    PendingPluginChange::Disable { id }
                 }
-                match change {
-                    ExtensionChange::Enable(id) if !installed.enabled => {
-                        PendingPluginChange::Enable { id }
-                    }
-                    ExtensionChange::Disable(id) if installed.enabled => {
-                        PendingPluginChange::Disable { id }
-                    }
-                    ExtensionChange::Uninstall(id) => PendingPluginChange::Uninstall {
-                        id,
-                        // UUID 让卸载备份在崩溃后仍能被 journal 唯一定位。
-                        operation_id: uuid::Uuid::new_v4().to_string(),
-                    },
-                    _ => return Err(AppError::conflict("插件已处于目标状态")),
-                }
+                ExtensionChange::Uninstall(id) => PendingPluginChange::Uninstall {
+                    id,
+                    // UUID 让卸载备份在崩溃后仍能被 journal 唯一定位。
+                    operation_id: uuid::Uuid::new_v4().to_string(),
+                },
+                _ => return Err(AppError::conflict("插件已处于目标状态")),
             };
             next.pending.push(pending);
             let snapshot = store

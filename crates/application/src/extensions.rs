@@ -12,10 +12,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-use crate::{
-    AppError, AppResult,
-    plugins::{CORE_PLUGIN_ID, PluginRegistry, is_builtin_unit},
-};
+use crate::{AppError, AppResult};
 
 /// 官方目录地址是产品缺省值；设置留空时组合根也归一化为该地址。
 ///
@@ -178,23 +175,6 @@ pub struct CatalogSelection {
     pub version: PluginVersion,
     pub platform: Platform,
     pub identity: CatalogIdentity,
-}
-
-/// 扩展页展示的内置单元静态身份，不包含运行时启停结果。
-///
-/// 内置单元不存在于插件安装记录中，因此这里只承载身份与可关闭性：启用态仍以
-/// 权威 `PluginStoreState.builtins`（缺省 true）为准。页面通过本 DTO 枚举条目，
-/// 无需复制内置名单或直接持有 `PluginRegistry`。
-///
-/// @author kongweiguang
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct BuiltinUnit {
-    /// 固定稳定身份；显示名变化不影响持久引用。
-    pub id: PluginId,
-    /// 注册表原文名称；本地化由界面按 `id` 处理，应用层不做语言选择。
-    pub name: String,
-    /// 核心单元为 false，其余内置单元允许关闭；持久化受理由存储端负责。
-    pub can_disable: bool,
 }
 
 /// 扩展页可安全消费的图标来源。
@@ -416,31 +396,6 @@ impl ExtensionsService {
         self.catalog.set_source_url(source_url)
     }
 
-    /// 枚举内置单元供扩展页展示；只读冻结目录，不触碰目录端口或安装存储。
-    ///
-    /// 页面在 activate 时同步调用即可，顺序与 `providers()` 的注册顺序一致，
-    /// 避免界面另维护名单后与启动装配漂移。身份转换失败说明内置声明本身无效，
-    /// 属于启动级基础设施问题，因此带 source 返回而不是静默丢弃条目。
-    ///
-    /// @author kongweiguang
-    pub fn builtin_units(&self) -> AppResult<Vec<BuiltinUnit>> {
-        let registry = PluginRegistry::builtin()?;
-        registry
-            .providers()
-            .iter()
-            .map(|descriptor| {
-                let id = PluginId::parse(descriptor.id.as_str()).map_err(|source| {
-                    AppError::infrastructure_with_source("内置插件身份无效", source)
-                })?;
-                Ok(BuiltinUnit {
-                    id,
-                    name: descriptor.name.clone(),
-                    can_disable: descriptor.can_disable,
-                })
-            })
-            .collect()
-    }
-
     /// 缓存和刷新分开，页面可以先显示已有内容再异步更新。
     pub async fn cached_catalog(&self) -> AppResult<Option<CatalogSnapshot>> {
         self.catalog.cached().await
@@ -577,26 +532,12 @@ impl ExtensionsService {
     /// 生命周期操作只排队；取消失败意图只撤销该次排队，不热替换运行中的贡献。
     ///
     /// 回退变体只为界面编译保留：单版本目录没有旧版本可切回，固定返回类型化错误，
-    /// 且不把任何排队意图写入存储。内置单元不存在安装记录，卸载类意图在转发前拒绝；
-    /// 核心单元也不能停用。这些校验都发生在触达存储之前，避免仓储承担 UI 语义判断。
+    /// 且不把任何排队意图写入存储。
     ///
     /// @author kongweiguang
     pub async fn change(&self, change: ExtensionChange) -> AppResult<ExtensionReceipt> {
         if matches!(&change, ExtensionChange::Rollback(_)) {
             return Err(AppError::invalid("插件回退已移除"));
-        }
-        match &change {
-            // 核心单元是应用基本可用的前提，必须始终启用；先于通用内置判断返回明确文案。
-            ExtensionChange::Disable(id) if id.as_str() == CORE_PLUGIN_ID => {
-                return Err(AppError::invalid("核心插件不可停用"));
-            }
-            // 内置单元没有安装记录，卸载与移除缺失记录都无从执行；启停则正常排队。
-            ExtensionChange::Uninstall(id) | ExtensionChange::RemoveMissingRecord(id)
-                if is_builtin_unit(id.as_str()) =>
-            {
-                return Err(AppError::invalid("内置单元没有安装记录"));
-            }
-            _ => {}
         }
         self.packages.change(change).await
     }

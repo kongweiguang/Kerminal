@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use std::{collections::BTreeMap, path::Path, sync::Arc};
+use std::{path::Path, sync::Arc};
 
 use kerminal_application::{
     AppError, AppResult,
@@ -32,19 +32,15 @@ pub(crate) fn builtin_catalogs() -> AppResult<PluginCatalogs> {
     Ok((plugins, hosts))
 }
 
-/// 清单和 codec 同时冻结，禁用插件保留静态配置能力但不创建运行服务。
-///
-/// 内置启停状态来自启动快照而非插件包，必须作为独立参数传入，避免目录装配
-/// 自己去猜测适用哪些单元；空表表示全部内置单元启用。
+/// 清单和 codec 同时冻结，禁用外部插件保留静态配置能力但不创建运行服务。
 ///
 /// @author kongweiguang
 pub(crate) fn catalogs_for_plugins(
     plugins: &[Arc<PreparedPlugin>],
     active: &[Arc<PreparedPlugin>],
     locale: &str,
-    builtin_states: &BTreeMap<RegistryPluginId, bool>,
 ) -> AppResult<PluginCatalogs> {
-    catalogs_for_plugins_inner(plugins, active, locale, builtin_states, false)
+    catalogs_for_plugins_inner(plugins, active, locale, false)
 }
 
 /// 只有验收入口能附加宿主声明，所有来源仍在首次扫描前共同校验和冻结。
@@ -52,7 +48,6 @@ pub(crate) fn catalogs_for_plugins_inner(
     plugins: &[Arc<PreparedPlugin>],
     active: &[Arc<PreparedPlugin>],
     locale: &str,
-    builtin_states: &BTreeMap<RegistryPluginId, bool>,
     host_list: bool,
 ) -> AppResult<PluginCatalogs> {
     let mut builder = PluginRegistryBuilder::new();
@@ -62,22 +57,19 @@ pub(crate) fn catalogs_for_plugins_inner(
     #[cfg(all(feature = "acceptance-metrics", feature = "right-rail-acceptance"))]
     if host_list {
         use kerminal_application::plugins::{
-            CORE_PLUGIN_ID, ContentDescriptor, ContentTypeId, PluginId,
+            BUILTIN_PROVIDER_ID, ContentDescriptor, ContentTypeId, PluginId,
         };
         let content = ContentTypeId::new(kerminal_ui::RootView::HOST_LIST_PERFORMANCE_CONTENT_ID)
             .map_err(|source| {
             AppError::infrastructure_with_source("宿主列表贡献身份无效", source)
         })?;
-        let provider = PluginId::new("kerminal")
+        let provider = PluginId::new(BUILTIN_PROVIDER_ID)
             .map_err(|source| AppError::infrastructure_with_source("宿主来源身份无效", source))?;
-        // 验收宿主沿用兼容 provider `kerminal`，但该键不会作为插件注册；冻结要求
-        // 兼容 provider 的贡献必须有真实内置归属，因此这里显式声明由核心单元拥有。
-        // 该声明只服务验收窗口，不进入生产配置或插件状态。
-        let owner = PluginId::new(CORE_PLUGIN_ID)
-            .map_err(|source| AppError::infrastructure_with_source("宿主归属身份无效", source))?;
-        builder.register_content_type(
-            ContentDescriptor::new(content, provider, "Host list acceptance").owned_by(owner),
-        );
+        builder.register_content_type(ContentDescriptor::new(
+            content,
+            provider,
+            "Host list acceptance",
+        ));
     }
     #[cfg(not(all(feature = "acceptance-metrics", feature = "right-rail-acceptance")))]
     let _ = host_list;
@@ -107,7 +99,7 @@ pub(crate) fn catalogs_for_plugins_inner(
     }
     let registry = Arc::new(
         builder
-            .freeze_with_builtin_states(builtin_states)
+            .freeze()
             .map_err(|source| AppError::infrastructure_with_source("冻结插件贡献失败", source))?,
     );
     let mut types = Vec::new();
@@ -251,13 +243,11 @@ pub(crate) fn offline_catalogs(root: &Path) -> AppResult<PluginCatalogs> {
             .collect::<Vec<_>>(),
         &[],
         "en",
-        // 离线入口只读取已生效包，不解析持久内置状态；全启用与迁移前目录一致。
-        &BTreeMap::new(),
     )
 }
 
-/// 无窗口运行态只读冻结插件目录：同时尊重用户持久化的内置单元开关与已生效外部主机声明，
-/// 且绝不写入桌面启动事务、boot_phase 或崩溃安全模式状态。
+/// 无窗口运行态只读冻结插件目录：加载内置目录与已生效外部主机声明，
+/// 绝不写入桌面启动事务、boot_phase 或崩溃安全模式状态。
 ///
 /// @author kongweiguang
 #[allow(dead_code)] // 由无窗口 kerminal-mcp 二进制调用，桌面主程序沿用 StartupPlugins 事务路径。
@@ -280,24 +270,13 @@ pub(crate) fn readonly_runtime_catalogs(
             platform,
         })
         .map_err(|source| AppError::infrastructure_with_source("读取插件只读快照失败", source))?;
-    let builtin_states = snapshot
-        .builtins
-        .iter()
-        .map(|(id, enabled)| {
-            RegistryPluginId::new(id.as_str())
-                .map(|id| (id, *enabled))
-                .map_err(|source| {
-                    AppError::infrastructure_with_source("内置插件启停身份无效", source)
-                })
-        })
-        .collect::<AppResult<BTreeMap<RegistryPluginId, bool>>>()?;
     let all_plugins = snapshot
         .plugins
         .iter()
         .map(|plugin| Arc::new(plugin.manifest.clone()))
         .collect::<Vec<_>>();
-    // 无窗口 MCP 只加载静态主机 codec 与内置单元启停视图，不拉起外部插件 sidecar。
-    catalogs_for_plugins(&all_plugins, &[], locale, &builtin_states)
+    // 无窗口 MCP 只加载静态主机 codec 与内置目录，不拉起外部插件 sidecar。
+    catalogs_for_plugins(&all_plugins, &[], locale)
 }
 
 /// 只接受双向对应的声明和 codec，避免扫描后才发现孤立或错误提供方。

@@ -6,11 +6,10 @@
 //! @author kongweiguang
 
 use super::{
-    BuiltinRow, Confirmation, DetailTab, DropInState, EmptyStateKind, ExtensionsEvent,
-    ExtensionsPage, Operation, SelectedEntry, StoredActionsPolicy, builtin_display_name,
-    builtin_enabled, builtin_pending, builtin_rows, cancelable_failed_change,
-    drop_in_confirmation_operation, drop_in_state, empty_state_kind, is_reserved_identity, label,
-    pending_only_failure, selection, stored_actions_policy, unconfirmed_drop_in,
+    Confirmation, DetailTab, DropInState, EmptyStateKind, ExtensionsEvent, ExtensionsPage,
+    Operation, SelectedEntry, StoredActionsPolicy, cancelable_failed_change,
+    drop_in_confirmation_operation, drop_in_state, empty_state_kind, label, pending_only_failure,
+    selection, stored_actions_policy, unconfirmed_drop_in,
 };
 use crate::theme::ThemeTokens;
 use gpui_kit::{
@@ -813,24 +812,13 @@ impl ExtensionsPage {
             .flex()
             .flex_col()
             .gap_1();
-        // 搜索命中会临时展开内置组；箭头必须反映实际可见状态，而不是用户的
-        // 持久展开选择，否则标题说“收起”但行已经显示。
-        let builtin_expanded =
-            self.builtin_expanded || !self.search.read(cx).value().trim().is_empty();
         // 首个实际出现的组贴列表顶部，后续组用更大的上间距呼吸；只看渲染顺序，
         // 不假设某个组一定存在。
         let mut first_group = true;
         for entry in entries {
             match entry {
                 ListEntry::Header { group, count } => {
-                    list = list.child(group_header(
-                        *group,
-                        *count,
-                        builtin_expanded,
-                        first_group,
-                        theme,
-                        cx,
-                    ));
+                    list = list.child(group_header(*group, *count, first_group, theme));
                     first_group = false;
                 }
                 ListEntry::Row(row) => {
@@ -1017,165 +1005,7 @@ impl ExtensionsPage {
             .flex_col()
             .gap_5();
 
-        let selected_reserved = self
-            .selected_reserved_record()
-            .map(|(id, _installed)| id.clone());
-        let selected_builtin = self.selected_builtin_unit().cloned();
-
-        if let Some(id) = selected_reserved {
-            let (status, tone) = drop_in_status_label(DropInState::ReservedIdentity);
-            fixed = fixed
-                .pb_5()
-                .border_b_1()
-                .border_color(theme.border)
-                .child(detail_header(
-                    ToolIcon::builtin(IconName::Puzzle),
-                    id.as_str().to_owned(),
-                    Some(
-                        div()
-                            .text_size(theme.text_xs)
-                            .text_color(theme.muted)
-                            .child(crate::locale::text(
-                                "身份冲突 · 不可加载",
-                                "Identity conflict · not loadable",
-                            ))
-                            .into_any_element(),
-                    ),
-                    Some(
-                        div()
-                            .text_size(theme.text_xs)
-                            .text_color(tone.color(theme))
-                            .child(status)
-                            .into_any_element(),
-                    ),
-                    theme,
-                ));
-            if let Some(feedback) =
-                self.feedback_block(&SelectedEntry::Plugin(id.clone()), true, theme, cx)
-            {
-                fixed = fixed.child(feedback);
-            }
-            scroll = scroll
-                .child(
-                    div()
-                        .text_size(theme.text_sm)
-                        .line_height(relative(1.6))
-                        .text_color(theme.foreground)
-                        .child(crate::locale::text(
-                            "该记录占用了内置单元身份，不能作为扩展加载。",
-                            "This record occupies a built-in identity and cannot be loaded as an extension.",
-                        )),
-                )
-                .child(
-                    div()
-                        .text_size(theme.text_xs)
-                        .line_height(relative(1.6))
-                        .text_color(theme.muted)
-                        .child(crate::locale::text(
-                            "磁盘上的冲突材料仍保留；移除对应目录后才能恢复该身份。",
-                            "The conflicting material remains on disk; remove its directory to free the identity.",
-                        )),
-                );
-        } else if let Some(unit) = selected_builtin {
-            let enabled = builtin_enabled(self.state.as_ref(), &unit.id);
-            let pending = builtin_pending(self.state.as_ref(), &unit.id);
-            let mut action_row = div().flex().flex_wrap().items_center().gap_3();
-            if pending {
-                action_row = action_row.child(pending_restart_text(theme));
-            } else if !unit.can_disable {
-                action_row = action_row.child(
-                    div()
-                        .text_size(theme.text_xs)
-                        .text_color(theme.muted)
-                        .child(crate::locale::text(
-                            "核心组件 · 始终启用",
-                            "Core component · always enabled",
-                        )),
-                );
-            } else {
-                let id = unit.id.clone();
-                let feedback = SelectedEntry::Builtin(id.clone());
-                action_row = action_row
-                    .child(
-                        Button::new(format!("extension-builtin-toggle-{}", id.as_str()))
-                            .small()
-                            .outline()
-                            .label(if enabled {
-                                crate::locale::text("禁用", "Disable")
-                            } else {
-                                crate::locale::text("启用", "Enable")
-                            })
-                            .disabled(self.busy || pending || self.state_error.is_some())
-                            .on_click(cx.listener(move |page, _, _, cx| {
-                                page.run_operation_with_feedback(
-                                    Operation::Change(if enabled {
-                                        ExtensionChange::Disable(id.clone())
-                                    } else {
-                                        ExtensionChange::Enable(id.clone())
-                                    }),
-                                    Some(feedback.clone()),
-                                    cx,
-                                )
-                            })),
-                    )
-                    .child(
-                        div()
-                            .text_size(theme.text_xs)
-                            .text_color(theme.muted)
-                            .child(if enabled {
-                                crate::locale::text("已启用", "Enabled")
-                            } else {
-                                crate::locale::text("已禁用", "Disabled")
-                            }),
-                    );
-            }
-            fixed = fixed
-                .pb_5()
-                .border_b_1()
-                .border_color(theme.border)
-                .child(detail_header(
-                    self.entry_icon(&SelectedEntry::Builtin(unit.id.clone())),
-                    builtin_display_name(&unit),
-                    Some(
-                        div()
-                            .text_size(theme.text_xs)
-                            .text_color(theme.muted)
-                            .child(crate::locale::text(
-                                format!("内置插件 · {}", unit.id.as_str()),
-                                format!("Built-in · {}", unit.id.as_str()),
-                            ))
-                            .into_any_element(),
-                    ),
-                    Some(action_row.into_any_element()),
-                    theme,
-                ));
-            if let Some(error) = &self.state_error {
-                fixed = fixed.child(state_error_note(error, theme));
-            }
-            if let Some(feedback) =
-                self.feedback_block(&SelectedEntry::Builtin(unit.id.clone()), false, theme, cx)
-            {
-                fixed = fixed.child(feedback);
-            }
-            let builtin_summary = if unit.can_disable {
-                crate::locale::text(
-                    "内置插件随 Kerminal 一起提供，可按需启用或停用，变更在重启后生效。",
-                    "Built-in extensions ship with Kerminal and can be enabled or disabled here; changes take effect after restart.",
-                )
-            } else {
-                crate::locale::text(
-                    "该组件为 Kerminal 运行所需的核心能力，始终保持启用，无法停用。",
-                    "This component provides core Kerminal functionality and stays enabled at all times.",
-                )
-            };
-            scroll = scroll.child(
-                div()
-                    .text_size(theme.text_sm)
-                    .line_height(relative(1.65))
-                    .text_color(theme.foreground)
-                    .child(builtin_summary),
-            );
-        } else if let Some(plugin) = self.selected_plugin().cloned() {
+        if let Some(plugin) = self.selected_plugin().cloned() {
             let current = self
                 .state
                 .as_ref()
@@ -1477,9 +1307,7 @@ impl ExtensionsPage {
                 }
             }
         } else if let Some((id, installed)) = self.selected.as_ref().and_then(|entry| {
-            let SelectedEntry::Plugin(id) = entry else {
-                return None;
-            };
+            let SelectedEntry::Plugin(id) = entry;
             self.state
                 .as_ref()?
                 .plugins
@@ -1584,7 +1412,7 @@ impl ExtensionsPage {
                             )
                         }),
                 );
-            } else if policy != StoredActionsPolicy::None {
+            } else {
                 let target = id.clone();
                 let delete_target = id.clone();
                 let delete_disabled = self.busy || self.state_error.is_some();
@@ -1658,9 +1486,8 @@ impl ExtensionsPage {
             if let Some(error) = &self.state_error {
                 fixed = fixed.child(state_error_note(error, theme));
             }
-            if policy != StoredActionsPolicy::None
-                && let Some(feedback) =
-                    self.feedback_block(&SelectedEntry::Plugin(id.clone()), true, theme, cx)
+            if let Some(feedback) =
+                self.feedback_block(&SelectedEntry::Plugin(id.clone()), true, theme, cx)
             {
                 fixed = fixed.child(feedback);
             }
@@ -1734,9 +1561,7 @@ impl ExtensionsPage {
                 ));
             }
         } else if let Some(id) = self.selected.as_ref().and_then(|entry| {
-            let SelectedEntry::Plugin(id) = entry else {
-                return None;
-            };
+            let SelectedEntry::Plugin(id) = entry;
             self.state
                 .as_ref()
                 .is_some_and(|state| {
@@ -2498,10 +2323,7 @@ impl ExtensionsPage {
             // 这类身份不计入已安装组，只在待重启组出现。
             for change in &state.pending {
                 let id = change.plugin_id();
-                if state.plugins.contains_key(id)
-                    || self.builtin_units.iter().any(|unit| &unit.id == id)
-                    || !query_matches(query, &[id.as_str()])
-                {
+                if state.plugins.contains_key(id) || !query_matches(query, &[id.as_str()]) {
                     continue;
                 }
                 pending.push(pending_only_row(
@@ -2512,21 +2334,6 @@ impl ExtensionsPage {
             }
         }
         push_group(&mut entries, RowGroup::External, installed);
-        // 内置组默认收起；搜索命中时临时展开，不改变用户的展开选择。收起时
-        // 仍保留组标题，键盘滚动序号与渲染条目保持一致。
-        let builtin_rows = builtin_rows(&self.builtin_units, state, query);
-        if !builtin_rows.is_empty() {
-            entries.push(ListEntry::Header {
-                group: RowGroup::Builtin,
-                count: builtin_rows.len(),
-            });
-            if self.builtin_expanded || !query.trim().is_empty() {
-                for row in builtin_rows {
-                    let selected = self.row_selected(&SelectedEntry::Builtin(row.id.clone()));
-                    entries.push(ListEntry::Row(Box::new(builtin_row(row, selected))));
-                }
-            }
-        }
         push_group(&mut entries, RowGroup::Pending, pending);
         for plugin in plugins {
             if let Some(row) = self.market_row(plugin, state, query) {
@@ -2559,8 +2366,8 @@ impl ExtensionsPage {
                 .iter()
                 .find(|plugin| &plugin.id == id)
         });
-        let drop_state = (record.source == PluginSource::DropIn || is_reserved_identity(record))
-            .then(|| drop_in_state(record, inspection));
+        let drop_state =
+            (record.source == PluginSource::DropIn).then(|| drop_in_state(record, inspection));
         let name = inspection
             .filter(|inspection| !inspection.name.is_empty())
             .map(|inspection| label(&inspection.name, id.as_str()).to_owned())
@@ -2615,9 +2422,6 @@ impl ExtensionsPage {
             return None;
         }
         if state.is_some_and(|state| state.pending.iter().any(|change| change.plugin_id() == id)) {
-            return None;
-        }
-        if self.builtin_units.iter().any(|unit| &unit.id == id) {
             return None;
         }
         // 未确认投放的目录行会绕开确认门禁；列表只保留带确认入口的记录行。
@@ -2693,14 +2497,12 @@ impl ExtensionsPage {
 impl ExtensionsPage {
     /// 把条目身份投影成行首与详情头共用的图标。
     ///
-    /// 内置单元直接查静态身份表，不发任何 I/O；外部条目只读页面已缓存的
-    /// 应用层结果。未加载、没有图标或任何读取失败都落到同一个 Puzzle 占位，
-    /// 因此图标槽尺寸与行高在加载前后完全一致。
+    /// 外部条目只读页面已缓存的应用层结果。未加载、没有图标或任何读取失败都落到
+    /// 同一个 Puzzle 占位，因此图标槽尺寸与行高在加载前后完全一致。
     ///
     /// @author kongweiguang
     fn entry_icon(&self, selection: &SelectedEntry) -> ToolIcon {
         match selection {
-            SelectedEntry::Builtin(id) => ToolIcon::builtin(builtin_unit_icon(id.as_str())),
             SelectedEntry::Plugin(id) => {
                 match self.installed_icons.get(id).and_then(Option::as_ref) {
                     // 清单声明的内置名必须能在当前 Kit 图标表中解析；未知名称
@@ -2721,29 +2523,6 @@ impl ExtensionsPage {
                 }
             }
         }
-    }
-}
-
-/// 内置单元身份到 Kit 图标的唯一映射。
-///
-/// 身份是稳定 ID，显示名会随语言变化，所以不能按名称匹配；未列出的身份
-/// 统一回退 Blocks 而不是随便借用相邻插件图标，避免制造错误的能力暗示。
-fn builtin_unit_icon(id: &str) -> IconName {
-    match id {
-        "kerminal.core" => IconName::SquareTerminal,
-        "kerminal.ssh" => IconName::Server,
-        "kerminal.sftp" => IconName::FolderOpen,
-        "kerminal.telnet" => IconName::Globe,
-        "kerminal.serial" => IconName::Cable,
-        "kerminal.rdp" => IconName::Monitor,
-        "kerminal.agents" => IconName::Bot,
-        "kerminal.commands" => IconName::FileText,
-        "kerminal.tmux" => IconName::PanelsTopLeft,
-        "kerminal.containers" => IconName::Container,
-        "kerminal.ports" => IconName::Network,
-        "kerminal.system" => IconName::Cpu,
-        "kerminal.logs" => IconName::RotateCcwClock,
-        _ => IconName::Blocks,
     }
 }
 
@@ -2771,7 +2550,6 @@ pub(super) enum RowGroup {
     Market,
     External,
     Pending,
-    Builtin,
 }
 
 impl RowGroup {
@@ -2779,15 +2557,13 @@ impl RowGroup {
     pub(super) fn acceptance_kind(self) -> &'static str {
         match self {
             RowGroup::External => "installed",
-            RowGroup::Builtin => "builtin",
             RowGroup::Pending => "pending",
             RowGroup::Market => "market",
         }
     }
 }
 
-/// 列表条目把组标题和行合成同一序列：渲染、键盘移动与滚动定位消费同一份
-/// 索引，折叠内置组时标题仍在序列里，不会出现两套序号错位。
+/// 列表条目把组标题和行合成同一序列：渲染、键盘移动与滚动定位消费同一份索引。
 ///
 /// @author kongweiguang
 #[derive(Clone)]
@@ -2855,47 +2631,6 @@ fn pending_only_row(state: &PluginStoreState, id: &PluginId, selected: bool) -> 
     }
 }
 
-/// 内置单元行与外部记录共用行结构，但身份保持 `SelectedEntry::Builtin`，
-/// 同名冲突时仍能区分并各自选中。
-fn builtin_row(row: BuiltinRow, selected: bool) -> ExtensionRow {
-    let icon = ToolIcon::builtin(builtin_unit_icon(row.id.as_str()));
-    let (status, tone) = if row.pending {
-        (
-            crate::locale::text("重启生效", "Restart required"),
-            RowTone::Warning,
-        )
-    } else if row.enabled {
-        (crate::locale::text("已启用", "Enabled"), RowTone::Muted)
-    } else {
-        (crate::locale::text("已禁用", "Disabled"), RowTone::Muted)
-    };
-    ExtensionRow {
-        element_key: format!("builtin-{}", row.id.as_str()),
-        selection: SelectedEntry::Builtin(row.id.clone()),
-        icon,
-        name: row.name,
-        description: crate::locale::text(
-            if row.can_disable {
-                "内置插件"
-            } else {
-                "内置插件 · 核心"
-            },
-            if row.can_disable {
-                "Built-in extension"
-            } else {
-                "Built-in extension · Core"
-            },
-        )
-        .to_string(),
-        progress: None,
-        status: Some((status, tone)),
-        action: None,
-        installing: false,
-        cancel_enabled: false,
-        selected,
-    }
-}
-
 /// 安装动作绑定已选中的受信目录版本，界面不能在渲染后拼出下载地址。
 #[derive(Clone)]
 pub(super) struct ExtensionRowAction {
@@ -2947,18 +2682,10 @@ impl RowTone {
 }
 
 /// 组标题统一贴同一条左侧脊线：外层只用 `px_2`，与行容器的内边距一致，
-/// 因此四类标题文字和行首图标槽从同一 x 开始。非折叠组不再插入假箭头空槽，
-/// 否则 `已安装` 会被凭空右移；只有内置组在标题行右端保留披露箭头。
+/// 因此标题文字和行首图标槽从同一 x 开始。
 ///
 /// @author kongweiguang
-fn group_header(
-    group: RowGroup,
-    count: usize,
-    expanded: bool,
-    first: bool,
-    theme: ThemeTokens,
-    cx: &mut Context<ExtensionsPage>,
-) -> AnyElement {
+fn group_header(group: RowGroup, count: usize, first: bool, theme: ThemeTokens) -> AnyElement {
     let label = match group {
         RowGroup::Market => {
             crate::locale::text(format!("可安装 {count}"), format!("Available {count}"))
@@ -2970,12 +2697,8 @@ fn group_header(
             format!("待重启 {count}"),
             format!("Pending restart {count}"),
         ),
-        RowGroup::Builtin => {
-            crate::locale::text(format!("内置 {count}"), format!("Built-in {count}"))
-        }
     };
     let kind = group.acceptance_kind();
-    let arrow_selector = format!("extensions-group-arrow-{kind}");
     let title = div()
         .min_w(px(0.))
         .truncate()
@@ -2986,72 +2709,15 @@ fn group_header(
             let selector = format!("extensions-group-title-{kind}");
             move || selector.clone()
         })
-        .child(label.clone())
+        .child(label)
         .into_any_element();
     // 分组呼吸间距只由“是否首组”决定，不由组类型决定：任何组被过滤掉后，
     // 下一组都会自然接替首组位置，不会留下顶部空洞。
-    let container = div()
+    div()
         .w_full()
         .px_2()
         .when(first, |header| header.pt_1().pb_1())
-        .when(!first, |header| header.pt_3().pb_1());
-    if group == RowGroup::Builtin {
-        // 组标题必须是真实 Button：只有可聚焦控件才保留 Tab 停靠与 Enter/Space
-        // 激活。按钮铺满整行，点击标题任意位置都能折叠；文字在左、箭头在右，
-        // 文字左缘与其它三组严格同一条脊线，箭头不再占据标题前面的位置。
-        let arrow = div()
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(theme.metrics.icon_size)
-            .debug_selector(move || arrow_selector.clone())
-            .child(
-                Icon::new(if expanded {
-                    IconName::ChevronDown
-                } else {
-                    IconName::ChevronRight
-                })
-                .size(theme.metrics.icon_size)
-                .text_color(theme.muted),
-            );
-        return container
-            .flex()
-            .items_center()
-            .child(
-                Button::new("extensions-group-builtin")
-                    .ghost()
-                    // XSmall 让按钮内容沿用标题的 text_xs；自定义 Pixels 尺寸会把
-                    // 内容字号提升到 text_base，破坏组标题与行内容的视觉层级。
-                    .xsmall()
-                    .p_0()
-                    .w_full()
-                    .text_color(theme.muted)
-                    // 选择器只挂在真实可点控件上，避免外层容器与按钮重复登记
-                    // 同名 selector 导致验收取到不可点击的更大区域。
-                    .debug_selector(|| "extensions-group-builtin".into())
-                    .accessibility_label(crate::locale::text(
-                        format!("{label}，展开或收起内置扩展"),
-                        format!("{label}, expand or collapse built-in extensions"),
-                    ))
-                    .child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .child(title)
-                            .child(arrow),
-                    )
-                    .on_click(cx.listener(|page, _, _, cx| {
-                        page.builtin_expanded = !page.builtin_expanded;
-                        cx.notify();
-                    })),
-            )
-            .into_any_element();
-    }
-    container
+        .when(!first, |header| header.pt_3().pb_1())
         .flex()
         .items_center()
         .child(title)
@@ -3265,7 +2931,9 @@ fn query_matches(query: &str, values: &[&str]) -> bool {
             .any(|value| value.to_lowercase().contains(query))
 }
 
-/// 已安装记录的行状态；磁盘冲突、缺失与损坏优先于陈旧的 pending 标记。
+/// 已安装记录的行状态；磁盘缺失与损坏优先于陈旧的 pending 标记。
+///
+/// @author kongweiguang
 fn installed_row_status(
     drop_state: Option<DropInState>,
     pending_change: bool,
@@ -3273,12 +2941,9 @@ fn installed_row_status(
     installed: &kerminal_domain::plugins::InstalledPlugin,
 ) -> (SharedString, RowTone) {
     match drop_state {
-        Some(
-            state @ (DropInState::ReservedIdentity
-            | DropInState::Missing
-            | DropInState::Corrupt
-            | DropInState::Unsupported),
-        ) => drop_in_status_label(state),
+        Some(state @ (DropInState::Missing | DropInState::Corrupt | DropInState::Unsupported)) => {
+            drop_in_status_label(state)
+        }
         Some(DropInState::PendingConfirmation) => {
             if pending_change {
                 (
@@ -3327,11 +2992,6 @@ pub(super) fn installed_description(
     catalog_description: Option<&str>,
 ) -> String {
     match drop_state {
-        Some(DropInState::ReservedIdentity) => crate::locale::text(
-            "占用内置单元身份，不可用",
-            "Conflicts with a built-in identity; unavailable",
-        )
-        .to_string(),
         Some(DropInState::PendingConfirmation) => crate::locale::text(
             "手动放入，等待确认",
             "Manually added; awaiting confirmation",
@@ -3690,7 +3350,9 @@ fn pending_restart_text(theme: ThemeTokens) -> AnyElement {
         .into_any_element()
 }
 
-/// drop-in 的磁盘证据与冲突身份在列表和详情使用同一组文案与色调，避免两处判断漂移。
+/// drop-in 的磁盘证据在列表和详情使用同一组文案与色调，避免两处判断漂移。
+///
+/// @author kongweiguang
 fn drop_in_status_label(state: DropInState) -> (SharedString, RowTone) {
     match state {
         DropInState::PendingConfirmation => (
@@ -3706,10 +3368,6 @@ fn drop_in_status_label(state: DropInState) -> (SharedString, RowTone) {
         DropInState::Unsupported => (
             crate::locale::text("不受支持", "Unsupported"),
             RowTone::Muted,
-        ),
-        DropInState::ReservedIdentity => (
-            crate::locale::text("身份冲突", "Identity conflict"),
-            RowTone::Error,
         ),
     }
 }

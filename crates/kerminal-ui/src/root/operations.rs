@@ -899,8 +899,8 @@ pub(super) fn open_container_files(
     window: &mut Window,
     cx: &mut Context<RootView>,
 ) {
-    let containers_enabled = root.services.plugins.providers().is_empty()
-        || root.services.plugins.is_enabled("kerminal.containers");
+    let containers_enabled = root.services.plugins.tools().is_empty()
+        || root.services.plugins.tool_enabled("containers");
     if !containers_enabled {
         root.status = Some(crate::locale::text(
             "容器插件已禁用，请先在插件设置中启用。",

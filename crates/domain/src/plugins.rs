@@ -265,9 +265,6 @@ pub enum PluginInstallStatus {
 #[serde(rename_all = "snake_case")]
 pub enum PluginUnsupportedReason {
     ScriptRemoved,
-    /// 旧记录占用了内置单元身份；保留记录与目录是为了让用户仍能卸载，
-    /// 但不能把这份外部内容当作可加载插件。
-    ReservedIdentity,
 }
 
 /// 单版本目录：活动版本就是 `plugins/<id>/`，`previous` 仅为 UI 编译兼容保留，

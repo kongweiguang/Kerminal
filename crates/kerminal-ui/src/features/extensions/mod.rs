@@ -18,14 +18,14 @@ use gpui_kit::{
 use kerminal_application::{
     ApplicationTaskExecutor, PublicErrorCode,
     extensions::{
-        BuiltinUnit, CatalogIdentity, CatalogPlugin, CatalogSelection, CatalogSnapshot,
+        CatalogIdentity, CatalogPlugin, CatalogSelection, CatalogSnapshot,
         DEFAULT_PLUGIN_CATALOG_URL, DropInInspection, ExtensionChange, ExtensionIcon,
         ExtensionsService, InstallProgress, LocalPackageInspection,
     },
 };
 use kerminal_domain::plugins::{
     InstalledPlugin, PendingPluginChange, PluginId, PluginInstallStatus, PluginSource,
-    PluginStoreState, PluginUnsupportedReason, PluginVersion,
+    PluginStoreState, PluginVersion,
 };
 use kerminal_plugin_protocol::Platform;
 use std::{
@@ -63,12 +63,9 @@ struct Filter {
     category: Option<String>,
 }
 
-/// 选择必须带来源：内置单元与磁盘冲突记录可能共用同一身份，
-/// 只按 id 记录会让两行同时高亮，并让先匹配的详情分支挡住另一个入口。
+/// 选择来源：目录、安装记录或 pending 行按目录与记录规则投影。
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum SelectedEntry {
-    /// 注册表内置行，详情走内置启停而非磁盘记录。
-    Builtin(PluginId),
     /// 目录、安装记录或 pending 行，详情按目录与记录规则投影。
     Plugin(PluginId),
 }
@@ -109,7 +106,7 @@ impl SelectedEntry {
     /// 列表、README 回执与详情查询只需要稳定身份，来源由调用方另行判断。
     fn id(&self) -> &PluginId {
         match self {
-            Self::Builtin(id) | Self::Plugin(id) => id,
+            Self::Plugin(id) => id,
         }
     }
 }
@@ -221,8 +218,6 @@ pub struct ExtensionsPage {
     /// 已安装状态读取失败独立保存：市场仍可浏览，但涉及写入的动作必须禁用并说明原因。
     state_error: Option<String>,
     state: Option<PluginStoreState>,
-    /// 内置单元名单来自静态注册表，只提供身份与可关闭性；实际启停仍看 state.builtins。
-    builtin_units: Vec<BuiltinUnit>,
     /// 手动投放记录的只读观察；确认按钮必须使用这里的指纹与修订。
     drop_ins: Vec<DropInInspection>,
     /// 已安装外部插件的图标结果；`None` 表示已确认没有可渲染图标，统一回退 Puzzle。
@@ -304,8 +299,6 @@ pub struct ExtensionsPage {
     /// 详情焦点：窄窗里列表被卸载后，Enter/点击进入详情必须把焦点交给它，
     /// Escape 也由它所在的详情子树处理，避免冒泡到 Root 关闭整个设置。
     detail_focus: FocusHandle,
-    /// 内置组默认收起；搜索命中时由渲染层临时展开，不改变用户选择。
-    builtin_expanded: bool,
     /// 窄窗详情打开后，返回列表只隐藏详情，不丢失模式、搜索、选中项与滚动位置。
     back_to_list: bool,
     /// 上一帧列表是否挂载；只在挂载面发生切换的边沿做一次焦点交接，
@@ -365,7 +358,6 @@ impl ExtensionsPage {
             catalog_error: None,
             state_error: None,
             state: None,
-            builtin_units: Vec::new(),
             drop_ins: Vec::new(),
             installed_icons: BTreeMap::new(),
             installed_icon_versions: BTreeMap::new(),
@@ -417,7 +409,6 @@ impl ExtensionsPage {
             // 详情根是焦点容器而不是 Tab 停靠点：行点击/Enter 可程序化聚焦它，
             // Tab 则直接进入返回按钮与详情动作，避免多一次空停靠。
             detail_focus: cx.focus_handle().tab_stop(false),
-            builtin_expanded: false,
             back_to_list: false,
             last_list_visible: None,
         }
@@ -470,15 +461,6 @@ impl ExtensionsPage {
         }
         if let Some(token) = self.state_cancel.take() {
             token.cancel();
-        }
-        // 内置名单是编译期静态数据；读取失败说明注册表自身无效，不能带着空名单继续。
-        match self.service.builtin_units() {
-            Ok(units) => self.builtin_units = units,
-            Err(error) => {
-                self.state_error = Some(error.public_message().to_owned());
-                cx.notify();
-                return;
-            }
         }
         // drop-in 观察与目录/状态读取并行启动：三者是彼此独立的只读来源，
         // 任何一个慢或失败都不应推迟另外两个的结果落地。
@@ -1067,12 +1049,6 @@ impl ExtensionsPage {
                 state
                     .plugins
                     .iter()
-                    .filter(|(id, record)| {
-                        // 内置身份与占用内置身份的冲突记录由内置映射或 Puzzle 表达，
-                        // 不需要也不应该去读一个不属于外部包的目录。
-                        !is_reserved_identity(record)
-                            && !self.builtin_units.iter().any(|unit| &unit.id == *id)
-                    })
                     .map(|(id, record)| (id.clone(), record.active.clone()))
                     .collect()
             })
@@ -2000,7 +1976,7 @@ impl ExtensionsPage {
                 render::ListEntry::Header { group, count } => Some(ExtensionGroupSnapshot {
                     kind: group.acceptance_kind(),
                     count,
-                    collapsed: group == render::RowGroup::Builtin && !self.builtin_expanded,
+                    collapsed: false,
                 }),
                 render::ListEntry::Row(_) => None,
             })
@@ -2025,7 +2001,7 @@ impl ExtensionsPage {
                 .catalog
                 .as_ref()
                 .map_or(0, |value| value.catalog.plugins.len()),
-            installed: installed_total(self.state.as_ref(), &self.builtin_units),
+            installed: installed_total(self.state.as_ref()),
             pending: self.state.as_ref().map_or(0, |value| value.pending.len()),
             offline: self.offline,
             busy: self.busy,
@@ -2615,10 +2591,7 @@ impl ExtensionsPage {
             state.plugins.contains_key(id)
                 || state.pending.iter().any(|change| change.plugin_id() == id)
         });
-        // 内置行与磁盘记录可能共用身份，剪枝必须按选择来源判断，不能把仅存于另一来源的选择清掉。
-        let in_builtin = self.builtin_units.iter().any(|unit| &unit.id == id);
         let valid = match entry {
-            SelectedEntry::Builtin(_) => in_builtin,
             SelectedEntry::Plugin(_) => in_catalog || in_store,
         };
         if valid {
@@ -2662,9 +2635,7 @@ impl ExtensionsPage {
     /// 列表和详情共用同一受信目录记录，避免使用未校验的界面 URL 作为安装目标。
     fn selected_plugin(&self) -> Option<&CatalogPlugin> {
         // 内置详情和未确认投放记录都有自己的详情分支；只有普通 Plugin 选择才允许目录条目优先。
-        let SelectedEntry::Plugin(id) = self.selected.as_ref()? else {
-            return None;
-        };
+        let SelectedEntry::Plugin(id) = self.selected.as_ref()?;
         // 未确认的手动投放即使与目录同 id，也必须先展示确认入口；目录行同步隐藏，避免两个入口竞争。
         if unconfirmed_drop_in(self.state.as_ref(), id).is_some() {
             return None;
@@ -2678,24 +2649,7 @@ impl ExtensionsPage {
         })
     }
 
-    /// 内置详情只在选择来自内置行时成立；同身份记录行不能借用它显示启停按钮。
-    fn selected_builtin_unit(&self) -> Option<&BuiltinUnit> {
-        let SelectedEntry::Builtin(id) = self.selected.as_ref()? else {
-            return None;
-        };
-        self.builtin_units.iter().find(|unit| &unit.id == id)
-    }
-
-    /// 冲突记录详情只在选择来自记录行时成立，避免遮蔽同名内置行的启用入口。
-    fn selected_reserved_record(&self) -> Option<(&PluginId, &InstalledPlugin)> {
-        let SelectedEntry::Plugin(id) = self.selected.as_ref()? else {
-            return None;
-        };
-        let installed = self.state.as_ref()?.plugins.get(id)?;
-        is_reserved_identity(installed).then_some((id, installed))
-    }
-
-    /// 行高亮按完整选择来源比较；同 id 的内置行与记录行不能同时选中。
+    /// 行高亮按完整选择来源比较。
     fn row_selected(&self, entry: &SelectedEntry) -> bool {
         self.selected.as_ref() == Some(entry)
     }
@@ -2993,8 +2947,9 @@ struct RetryOperation {
     feedback: Option<SelectedEntry>,
 }
 
-/// 反馈归属默认按插件记录来源；内置启停由调用方显式传入 `SelectedEntry::Builtin`，
-/// 因为同一个 `ExtensionChange` 类型无法从身份反推用户点的是哪一行。
+/// 反馈归属默认按插件记录来源投影。
+///
+/// @author kongweiguang
 fn operation_entry(operation: &Operation) -> Option<SelectedEntry> {
     match operation {
         Operation::Install(selection) => Some(SelectedEntry::Plugin(selection.id.clone())),
@@ -3107,111 +3062,20 @@ fn label<'a>(map: &'a std::collections::BTreeMap<String, String>, fallback: &'a 
         .map_or(fallback, String::as_str)
 }
 
-/// 应用层 DTO 只带注册表英文名；中文界面按稳定 id 本地化，未知 id 才回落到注册表名称。
-fn builtin_name_pair(id: &PluginId, registry_name: &str) -> (String, String) {
-    let pair = match id.as_str() {
-        "kerminal.core" => ("核心", "Core"),
-        "kerminal.ssh" => ("SSH", "SSH"),
-        "kerminal.sftp" => ("SFTP", "SFTP"),
-        "kerminal.telnet" => ("Telnet", "Telnet"),
-        "kerminal.serial" => ("串口", "Serial"),
-        "kerminal.rdp" => ("远程桌面", "RDP"),
-        "kerminal.agents" => ("Agent", "Agents"),
-        "kerminal.commands" => ("命令", "Commands"),
-        "kerminal.tmux" => ("tmux", "tmux"),
-        "kerminal.containers" => ("容器", "Containers"),
-        "kerminal.ports" => ("端口转发", "Port forwarding"),
-        "kerminal.system" => ("系统", "System"),
-        "kerminal.logs" => ("日志", "Logs"),
-        _ => return (registry_name.to_owned(), registry_name.to_owned()),
-    };
-    (pair.0.to_owned(), pair.1.to_owned())
-}
-
-/// 行与详情共用同一个展示名，避免列表中文、详情英文的割裂。
-fn builtin_display_name(unit: &BuiltinUnit) -> String {
-    let (zh_cn, en_us) = builtin_name_pair(&unit.id, &unit.name);
-    crate::locale::text(zh_cn, en_us).to_string()
-}
-
-/// 内置启停状态只认权威 `builtins` 表；缺省表示启用，界面不能自行推断。
-fn builtin_enabled(state: Option<&PluginStoreState>, id: &PluginId) -> bool {
-    state
-        .and_then(|state| state.builtins.get(id))
-        .copied()
-        .unwrap_or(true)
-}
-
-/// 任一 pending 变更都意味着运行态尚未切换，行与详情都要提示重启。
-fn builtin_pending(state: Option<&PluginStoreState>, id: &PluginId) -> bool {
-    state.is_some_and(|state| state.pending.iter().any(|change| change.plugin_id() == id))
-}
-
-/// 内置行只投影身份、名称与启停状态；抽出后过滤、搜索和状态可直接单测。
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct BuiltinRow {
-    id: PluginId,
-    name: String,
-    can_disable: bool,
-    enabled: bool,
-    pending: bool,
-}
-
-/// 内置单元属于已安装能力，在统一列表里单独成组；搜索同时匹配稳定身份与
-/// 当前语言展示名，界面看到什么就能搜到什么。
+/// 已安装扩展计数，只统计外部插件安装记录。
 ///
-/// 分类筛选只收窄目录组，不能把内置组一起藏掉，因此这里不再接收筛选条件。
-///
-/// @author kongweiguang
-fn builtin_rows(
-    units: &[BuiltinUnit],
-    state: Option<&PluginStoreState>,
-    query: &str,
-) -> Vec<BuiltinRow> {
-    let query = query.trim().to_lowercase();
-    units
-        .iter()
-        .filter_map(|unit| {
-            let name = builtin_display_name(unit);
-            let matches = query.is_empty()
-                || unit.id.as_str().to_lowercase().contains(&query)
-                || name.to_lowercase().contains(&query);
-            matches.then(|| BuiltinRow {
-                id: unit.id.clone(),
-                name,
-                can_disable: unit.can_disable,
-                enabled: builtin_enabled(state, &unit.id),
-                pending: builtin_pending(state, &unit.id),
-            })
-        })
-        .collect()
-}
-
-/// 已安装计数取安装记录与内置身份的并集；使用同一身份的外部冲突记录不能重复计数。
-///
-/// 统一列表的页头不再展示总计，生产渲染没有读者；只保留验收快照与测试使用，
+/// 统一列表的页头不再展示总计，生产渲染没有读者；只保留验收快照使用，
 /// 避免默认构建把辅助函数报成 dead_code。
-#[cfg(any(test, feature = "right-rail-acceptance"))]
-fn installed_total(state: Option<&PluginStoreState>, units: &[BuiltinUnit]) -> usize {
-    let mut ids = BTreeSet::new();
-    if let Some(state) = state {
-        ids.extend(state.plugins.keys().map(PluginId::as_str));
-    }
-    ids.extend(units.iter().map(|unit| unit.id.as_str()));
-    ids.len()
-}
-
-/// 占用内置身份的记录是磁盘上的冲突材料，不是可加载的扩展；状态优先于普通失败标记。
-fn is_reserved_identity(installed: &InstalledPlugin) -> bool {
-    matches!(
-        installed.status,
-        PluginInstallStatus::Unsupported {
-            reason: PluginUnsupportedReason::ReservedIdentity
-        }
-    )
+#[cfg(feature = "right-rail-acceptance")]
+fn installed_total(state: Option<&PluginStoreState>) -> usize {
+    state.map_or(0, |state| state.plugins.len())
 }
 
 /// drop-in 行与详情共用的语义状态；与本地化文案分离，便于测试和复用。
+///
+/// 身份冲突已在安装与扫描入口过滤，状态表不再单独区分保留身份。
+///
+/// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum DropInState {
     PendingConfirmation,
@@ -3219,7 +3083,6 @@ enum DropInState {
     Missing,
     Corrupt,
     Unsupported,
-    ReservedIdentity,
 }
 
 /// 未确认的手动投放即使同 id 出现在市场目录，也必须由记录行提供确认入口。
@@ -3234,13 +3097,12 @@ fn unconfirmed_drop_in<'a>(
 }
 
 /// 记录状态来自启动复验，观察结果补充当前磁盘证据；两者都不可信时才回退到记录。
+///
+/// @author kongweiguang
 fn drop_in_state(
     installed: &InstalledPlugin,
     inspection: Option<&DropInInspection>,
 ) -> DropInState {
-    if is_reserved_identity(installed) {
-        return DropInState::ReservedIdentity;
-    }
     let status = inspection.map_or(installed.status, |value| value.status);
     match status {
         PluginInstallStatus::Ready
@@ -3262,22 +3124,23 @@ fn drop_in_confirmable(inspection: &DropInInspection) -> bool {
         && inspection.fingerprint.is_some()
 }
 
-/// 详情动作策略集中判定：冲突记录无动作，未确认 drop-in 只暴露确认，其余沿用现有管理入口。
+/// 详情动作策略集中判定：未确认 drop-in 只暴露确认，其余沿用现有管理入口或不可用卸载入口。
+///
+/// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum StoredActionsPolicy {
-    None,
     ConfirmDropIn,
     Unavailable,
     Manage,
 }
 
+/// 依据安装来源与磁盘状态判定详情可执行动作；未确认 drop-in 不得绕过确认直接启用。
+///
+/// @author kongweiguang
 fn stored_actions_policy(
     installed: &InstalledPlugin,
     inspection: Option<&DropInInspection>,
 ) -> StoredActionsPolicy {
-    if is_reserved_identity(installed) {
-        return StoredActionsPolicy::None;
-    }
     if installed.source != PluginSource::DropIn {
         return StoredActionsPolicy::Manage;
     }

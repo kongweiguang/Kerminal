@@ -170,7 +170,7 @@ fn validate_packages(root: &Path, packages: &BTreeMap<String, Value>) -> Vec<Str
         validate_version_pins(name, package, &mut violations);
         validate_external_tests(name, package, &mut violations);
         if name == "kerminal-ui" {
-            validate_ui_native_window_dependencies(package, &mut violations);
+            validate_ui_webview_and_window_dependencies(package, &mut violations);
             validate_ui_resource_sources(package, &mut violations);
         }
     }
@@ -179,44 +179,43 @@ fn validate_packages(root: &Path, packages: &BTreeMap<String, Value>) -> Vec<Str
     violations
 }
 
-/// WebView 子窗口必须调用系统绘制 API；只放行 Windows 目标与明确的窗口/内存 COM 功能。
-/// 文件、进程和网络功能仍不属于 UI，即使通过依赖别名或新增 feature 请求也必须拒绝。
-fn validate_ui_native_window_dependencies(package: &Value, violations: &mut Vec<String>) {
+const UI_FORBIDDEN_WEBVIEW_WINDOW_DEPENDENCIES: &[&str] = &[
+    "wry",
+    "webview2-com",
+    "webkit2gtk",
+    "gtk",
+    "x11-dl",
+    "cairo-rs",
+    "objc2-web-kit",
+    "windows",
+    "windows-sys",
+];
+
+/// GPUI 原生界面不再内嵌 WebView，禁止 `kerminal-ui` 直接引入跨平台 WebView 或原生子窗口 API；
+/// Windows 拖放仍依赖 `futures` 的本地执行器特性，保留纯异步工具依赖放行。
+fn validate_ui_webview_and_window_dependencies(package: &Value, violations: &mut Vec<String>) {
     for dependency in package
         .get("dependencies")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
     {
-        let name = dependency.get("name").and_then(Value::as_str).unwrap_or("");
-        let allowed: &[&str] = match name {
-            "windows" => &["Win32_Foundation", "Win32_System_Com"],
-            "windows-sys" => &[
-                "Win32_Foundation",
-                "Win32_Graphics_Gdi",
-                "Win32_UI_WindowsAndMessaging",
-                "Win32_UI_Input_KeyboardAndMouse",
-            ],
-            _ => continue,
-        };
         if dependency.get("kind").and_then(Value::as_str) == Some("dev") {
             continue;
         }
-        let target = dependency.get("target").and_then(Value::as_str);
-        let features_valid = dependency
-            .get("features")
-            .and_then(Value::as_array)
-            .is_some_and(|features| {
-                features.iter().all(|feature| {
-                    feature
-                        .as_str()
-                        .is_some_and(|feature| allowed.contains(&feature))
-                })
-            });
-        if target != Some("cfg(windows)") || !features_valid {
-            violations.push(format!(
-                "kerminal-ui {name} may only enable reviewed Windows child-window features"
-            ));
+        let names = [
+            dependency.get("name").and_then(Value::as_str),
+            dependency.get("rename").and_then(Value::as_str),
+        ]
+        .into_iter()
+        .flatten();
+        for dep_name in names {
+            if UI_FORBIDDEN_WEBVIEW_WINDOW_DEPENDENCIES.contains(&dep_name) {
+                violations.push(format!(
+                    "kerminal-ui has forbidden WebView or native window dependency {dep_name}"
+                ));
+                break;
+            }
         }
     }
 }

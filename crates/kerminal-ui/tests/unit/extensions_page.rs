@@ -3,12 +3,11 @@
 
 use super::render::{ExtensionRow, ListEntry, RowGroup, detail_version_line};
 use super::{
-    BuiltinRow, CatalogPlugin, Confirmation, DropInState, EmptyStateKind, ExtensionsPage,
-    Operation, RetryOperation, SelectedEntry, StoredActionsPolicy, builtin_display_name,
-    builtin_name_pair, builtin_rows, cancelable_failed_change, drop_in_confirmable,
-    drop_in_confirmation_operation, drop_in_state, empty_state_kind, finish_initial_load,
-    installed_total, is_reserved_identity, pending_only_failure, row_entry_indices, selection,
-    stored_actions_policy, unconfirmed_drop_in,
+    CatalogPlugin, Confirmation, DropInState, EmptyStateKind, ExtensionsPage, Operation,
+    RetryOperation, SelectedEntry, StoredActionsPolicy, cancelable_failed_change,
+    drop_in_confirmable, drop_in_confirmation_operation, drop_in_state, empty_state_kind,
+    finish_initial_load, pending_only_failure, row_entry_indices, selection, stored_actions_policy,
+    unconfirmed_drop_in,
 };
 use async_trait::async_trait;
 use gpui_kit::{
@@ -19,7 +18,7 @@ use gpui_kit::{
 use kerminal_application::{
     AppError, AppResult, ApplicationTaskExecutor,
     extensions::{
-        BuiltinUnit, CatalogIdentity, CatalogSelection, CatalogSnapshot, CatalogSource,
+        CatalogIdentity, CatalogSelection, CatalogSnapshot, CatalogSource,
         DEFAULT_PLUGIN_CATALOG_URL, DropInInspection, ExtensionChange, ExtensionIcon,
         ExtensionReceipt, ExtensionsService, InstallProgress, LocalPackageInspection,
         PluginCatalog, PluginPackageStore,
@@ -33,7 +32,7 @@ use kerminal_plugin_protocol::Platform;
 use serde_json::json;
 use std::{
     cell::{Cell, RefCell},
-    collections::{BTreeSet, VecDeque},
+    collections::VecDeque,
     path::PathBuf,
     rc::Rc,
     sync::{
@@ -218,120 +217,14 @@ fn installed_record(source: PluginSource, status: PluginInstallStatus) -> Instal
     }
 }
 
-/// 通过真实内置注册表拿到 13 个单元，避免测试复制一份会漂移的名单。
-fn builtin_units_for_test() -> Vec<BuiltinUnit> {
-    let service = ExtensionsService::new(
-        Arc::new(FakeCatalog::default()),
-        Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new())),
-    );
-    service.builtin_units().expect("内置注册表应可枚举")
-}
-
-/// 内置行同时受“全部/已安装”、搜索与权威启停表控制；核心不提供停用路径。
-#[test]
-fn builtin_rows_follow_filters_search_and_authoritative_state() {
-    let units = builtin_units_for_test();
-    assert_eq!(units.len(), 13);
-    let core = PluginId::parse("kerminal.core").unwrap();
-    let sftp = PluginId::parse("kerminal.sftp").unwrap();
-    assert!(
-        !units
-            .iter()
-            .find(|unit| unit.id == core)
-            .expect("核心单元存在")
-            .can_disable
-    );
-
-    let enabled = PluginStoreState::default();
-    let rows: Vec<BuiltinRow> = builtin_rows(&units, Some(&enabled), "");
-    assert_eq!(rows.len(), 13);
-    assert_eq!(builtin_rows(&units, Some(&enabled), "").len(), 13);
-
-    // 搜索同时覆盖稳定身份与当前语言展示名，界面看到什么就能搜到什么。
-    let by_id = builtin_rows(&units, Some(&enabled), "sftp");
-    assert_eq!(by_id.len(), 1);
-    assert_eq!(by_id[0].id, sftp);
-    let ports = units
-        .iter()
-        .find(|unit| unit.id.as_str() == "kerminal.ports")
-        .expect("端口转发单元存在");
-    let ports_name = builtin_display_name(ports);
-    let by_name = builtin_rows(&units, Some(&enabled), &ports_name.to_lowercase());
-    assert_eq!(by_name.len(), 1);
-    assert_eq!(by_name[0].id.as_str(), "kerminal.ports");
-    assert_eq!(by_name[0].name, ports_name);
-    // 中文界面按 id 本地化，不能直接显示应用层的英文注册表名。
-    let serial = PluginId::parse("kerminal.serial").unwrap();
-    assert_eq!(builtin_name_pair(&serial, "Serial").0, "串口");
-    assert_eq!(
-        builtin_name_pair(
-            &PluginId::parse("kerminal.ports").unwrap(),
-            "Port forwarding"
-        )
-        .0,
-        "端口转发"
-    );
-    assert_eq!(
-        builtin_display_name(ports),
-        crate::locale::text("端口转发", "Port forwarding").to_string()
-    );
-    // 未知 id 保留注册表名，新增单元不会因缺少映射变成空白行。
-    let unknown = BuiltinUnit {
-        id: PluginId::parse("kerminal.future").unwrap(),
-        name: "Future".to_owned(),
-        can_disable: true,
-    };
-    assert_eq!(builtin_display_name(&unknown), "Future");
-
-    let mut disabled = enabled.clone();
-    disabled.builtins.insert(sftp.clone(), false);
-    let row = builtin_rows(&units, Some(&disabled), "kerminal.sftp");
-    assert!(!row[0].enabled);
-    assert!(!row[0].pending);
-
-    // 排队启停后必须显示重启生效，而不是把旧启停状态当成最终结果。
-    disabled
-        .pending
-        .push(PendingPluginChange::Enable { id: sftp.clone() });
-    let row = builtin_rows(&units, Some(&disabled), "kerminal.sftp");
-    assert!(row[0].pending);
-    assert!(!row[0].enabled);
-}
-
-/// 已安装计数与页头总数都按身份去重，冲突记录不能把同名内置身份算两次。
-#[test]
-fn installed_counts_union_builtin_and_stored_identities() {
-    let units = builtin_units_for_test();
-    assert_eq!(installed_total(None, &units), 13);
-    assert_eq!(extension_total(&[], &units), 13);
-
-    let mut state = PluginStoreState::default();
-    state.plugins.insert(
-        PluginId::parse("kerminal.sftp").unwrap(),
-        installed_record(
-            PluginSource::Local,
-            PluginInstallStatus::Unsupported {
-                reason: PluginUnsupportedReason::ReservedIdentity,
-            },
-        ),
-    );
-    assert_eq!(installed_total(Some(&state), &units), 13);
-
-    state.plugins.insert(
-        PluginId::parse("acme.notes").unwrap(),
-        installed_record(PluginSource::Official, PluginInstallStatus::Ready),
-    );
-    assert_eq!(installed_total(Some(&state), &units), 14);
-}
-
-/// 统一列表顺序固定为已安装→内置→待重启→可安装，同一身份只出现一次；
-/// 内置收起时仍保留标题，搜索展开不改变用户的折叠选择。
+/// 统一列表顺序固定为已安装→待重启→可安装，同一身份只出现一次。
+///
+/// @author kongweiguang
 #[gpui_kit::test]
 fn unified_list_orders_groups_and_dedupes_identities(app: &mut TestAppContext) {
     let installed = PluginId::parse("acme.installed").unwrap();
     let pending = PluginId::parse("acme.pending").unwrap();
     let market = PluginId::parse("acme.market").unwrap();
-    let builtin = PluginId::parse("kerminal.sftp").unwrap();
     let mut state = PluginStoreState::default();
     state.plugins.insert(
         installed.clone(),
@@ -357,14 +250,8 @@ fn unified_list_orders_groups_and_dedupes_identities(app: &mut TestAppContext) {
     );
     visual.update(|_, app| {
         page.update(app, |page, _| {
-            page.builtin_units = vec![BuiltinUnit {
-                id: builtin.clone(),
-                name: "SFTP".to_owned(),
-                can_disable: true,
-            }];
             page.state = Some(state.clone());
             page.catalog = Some(snapshot.clone());
-            page.builtin_expanded = false;
             page.active = true;
         });
         let entries = page.read(app).list_entries(&snapshot.catalog.plugins, "");
@@ -379,7 +266,6 @@ fn unified_list_orders_groups_and_dedupes_identities(app: &mut TestAppContext) {
             headers,
             vec![
                 (RowGroup::External, 1),
-                (RowGroup::Builtin, 1),
                 (RowGroup::Pending, 1),
                 (RowGroup::Market, 1),
             ],
@@ -401,32 +287,17 @@ fn unified_list_orders_groups_and_dedupes_identities(app: &mut TestAppContext) {
             1,
             "待重启身份不能在目录组重复"
         );
-        assert!(
-            rows_in_group(&entries, RowGroup::Builtin).is_empty(),
-            "默认收起时内置组只保留标题"
-        );
         let market_rows = rows_in_group(&entries, RowGroup::Market);
         assert_eq!(market_rows.len(), 1);
         assert_eq!(market_rows[0].element_key, market.as_str());
-
-        // 搜索只临时展开内置命中，不写回 builtin_expanded。
-        let searched = page
-            .read(app)
-            .list_entries(&snapshot.catalog.plugins, "sftp");
-        assert!(
-            !rows_in_group(&searched, RowGroup::Builtin).is_empty(),
-            "搜索命中必须临时展开内置组"
-        );
-        assert!(
-            !page.read(app).builtin_expanded,
-            "搜索不能改写用户的折叠选择"
-        );
     });
 }
 
-/// 未确认 drop-in 只有就绪且带指纹的观察才能确认；缺失、损坏与身份冲突一律无动作。
+/// 未确认 drop-in 只有就绪且带指纹的观察才能确认；缺失与损坏只允许卸载或清理，不得确认启用。
+///
+/// @author kongweiguang
 #[test]
-fn drop_in_actions_require_ready_observation_and_reserve_conflicts() {
+fn drop_in_actions_require_ready_observation() {
     let id = "acme.notes";
     let ready = drop_in_inspection(
         id,
@@ -479,22 +350,6 @@ fn drop_in_actions_require_ready_observation_and_reserve_conflicts() {
     assert_eq!(
         stored_actions_policy(&unconfirmed, Some(&corrupt)),
         StoredActionsPolicy::Unavailable
-    );
-
-    let reserved = installed_record(
-        PluginSource::Local,
-        PluginInstallStatus::Unsupported {
-            reason: PluginUnsupportedReason::ReservedIdentity,
-        },
-    );
-    assert!(is_reserved_identity(&reserved));
-    assert_eq!(
-        drop_in_state(&reserved, None),
-        DropInState::ReservedIdentity
-    );
-    assert_eq!(
-        stored_actions_policy(&reserved, None),
-        StoredActionsPolicy::None
     );
 }
 
@@ -773,7 +628,9 @@ impl PluginPackageStore for FakeStore {
         Err(AppError::invalid("测试不安装本地包"))
     }
 
-    /// 内置启停写入同一权威状态，供可见行断言重启生效。
+    /// 外部插件启停写入同一权威状态，供可见行断言重启生效。
+    ///
+    /// @author kongweiguang
     async fn change(&self, change: ExtensionChange) -> AppResult<ExtensionReceipt> {
         self.change_calls.fetch_add(1, Ordering::SeqCst);
         if self.change_outcome_unknown.load(Ordering::SeqCst) {
@@ -788,7 +645,6 @@ impl PluginPackageStore for FakeStore {
         if let Some(record) = state.plugins.get_mut(&id) {
             record.enabled = enabled;
         }
-        state.builtins.insert(id.clone(), enabled);
         state.pending.push(if enabled {
             PendingPluginChange::Enable { id }
         } else {
@@ -1070,9 +926,11 @@ fn probe_fixture(
     (runtime, page, escapes_out, visual)
 }
 
-/// 选中内置或 drop-in 只切换详情；只有普通目录条目才会向 README 服务发起读取。
+/// 选中 drop-in 只切换详情；只有普通目录条目才会向 README 服务发起读取。
+///
+/// @author kongweiguang
 #[gpui_kit::test]
-fn selecting_builtin_or_drop_in_skips_readme(app: &mut TestAppContext) {
+fn selecting_drop_in_skips_readme(app: &mut TestAppContext) {
     let drop_in = drop_in_inspection(
         "acme.notes",
         PluginInstallStatus::Ready,
@@ -1093,24 +951,11 @@ fn selecting_builtin_or_drop_in_skips_readme(app: &mut TestAppContext) {
     let calls = catalog.readme_calls.clone();
     let (runtime, page, visual) = page_fixture(app, store, catalog);
 
-    let builtin = BuiltinUnit {
-        id: PluginId::parse("kerminal.ssh").unwrap(),
-        name: "SSH".to_owned(),
-        can_disable: true,
-    };
     visual.update(|_, app| {
         page.update(app, |page, cx| {
-            page.builtin_units = vec![builtin.clone()];
             page.state = Some(state.clone());
             page.catalog = Some(empty_catalog_snapshot());
-            page.select(SelectedEntry::Builtin(builtin.id.clone()), cx);
-        });
-    });
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
-
-    visual.update(|_, app| {
-        page.update(app, |page, cx| {
-            page.select(SelectedEntry::Plugin(drop_in.id.clone()), cx)
+            page.select(SelectedEntry::Plugin(drop_in.id.clone()), cx);
         });
     });
     assert_eq!(calls.load(Ordering::SeqCst), 0);
@@ -1126,149 +971,6 @@ fn selecting_builtin_or_drop_in_skips_readme(app: &mut TestAppContext) {
     });
     pump(&runtime, visual);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-}
-
-/// 全启用状态下 13 个内置单元都进入“全部/已安装”列表；搜索与 pending 不产生重复行。
-#[gpui_kit::test]
-fn visible_rows_append_builtin_units_without_duplicate_pending_rows(app: &mut TestAppContext) {
-    let units = builtin_units_for_test();
-    let (_, page, visual) = page_fixture(
-        app,
-        Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new())),
-        Arc::new(FakeCatalog::default()),
-    );
-    visual.update(|_, app| {
-        page.update(app, |page, _| {
-            page.builtin_units = units.clone();
-            page.state = Some(PluginStoreState::default());
-            page.builtin_expanded = true;
-        });
-        assert_eq!(page.read(app).visible_rows(&[], "").len(), 13);
-
-        let installed = page.read(app).visible_rows(&[], "").len();
-        assert_eq!(installed, 13);
-
-        assert_eq!(page.read(app).visible_rows(&[], "sftp").len(), 1);
-
-        // 权威启停表与 pending 都不应让内置行变成 pending-only 的第二行。
-        let sftp = PluginId::parse("kerminal.sftp").unwrap();
-        let mut disabled = PluginStoreState::default();
-        disabled.builtins.insert(sftp.clone(), false);
-        page.update(app, |page, _| page.state = Some(disabled.clone()));
-        assert_eq!(
-            page.read(app).visible_rows(&[], "sftp").len(),
-            1,
-            "禁用后仍应只有内置行"
-        );
-        disabled
-            .pending
-            .push(PendingPluginChange::Enable { id: sftp });
-        page.update(app, |page, _| page.state = Some(disabled.clone()));
-        assert_eq!(
-            page.read(app).visible_rows(&[], "sftp").len(),
-            1,
-            "pending 不能追加重复行"
-        );
-    });
-}
-
-/// ReservedIdentity 记录不能被隐藏，但详情策略禁止启用、卸载与确认。
-#[gpui_kit::test]
-fn reserved_identity_row_stays_visible_without_actions(app: &mut TestAppContext) {
-    let id = PluginId::parse("kerminal.sftp").unwrap();
-    let mut state = PluginStoreState::default();
-    state.plugins.insert(
-        id.clone(),
-        installed_record(
-            PluginSource::Local,
-            PluginInstallStatus::Unsupported {
-                reason: PluginUnsupportedReason::ReservedIdentity,
-            },
-        ),
-    );
-    let (_, page, visual) = page_fixture(
-        app,
-        Arc::new(FakeStore::new(state.clone(), Vec::new())),
-        Arc::new(FakeCatalog::default()),
-    );
-    visual.update(|_, app| {
-        page.update(app, |page, _| {
-            page.state = Some(state.clone());
-        });
-        // 身份冲突不能因“不受支持”被静默隐藏，必须保留一行供用户识别。
-        assert_eq!(
-            page.read(app).visible_rows(&[], "").len(),
-            1,
-            "冲突记录必须保持可见"
-        );
-        // 冲突记录不可启停、确认或重试，只在详情里解释原因。
-        assert_eq!(
-            stored_actions_policy(&state.plugins[&id], None,),
-            StoredActionsPolicy::None
-        );
-    });
-}
-
-/// 同名内置行与冲突记录各自高亮：选内置进启停详情，选记录进冲突详情。
-#[gpui_kit::test]
-fn same_identity_builtin_and_conflict_rows_select_independently(app: &mut TestAppContext) {
-    let units = builtin_units_for_test();
-    let id = PluginId::parse("kerminal.sftp").unwrap();
-    let mut state = PluginStoreState::default();
-    state.plugins.insert(
-        id.clone(),
-        installed_record(
-            PluginSource::Local,
-            PluginInstallStatus::Unsupported {
-                reason: PluginUnsupportedReason::ReservedIdentity,
-            },
-        ),
-    );
-    let (_, page, visual) = page_fixture(
-        app,
-        Arc::new(FakeStore::new(state.clone(), Vec::new())),
-        Arc::new(FakeCatalog::default()),
-    );
-    visual.update(|_, app| {
-        page.update(app, |page, _| {
-            page.builtin_units = units.clone();
-            page.state = Some(state.clone());
-            page.active = true;
-            page.builtin_expanded = true;
-        });
-        // 两行按不同元素键共存，计数仍按身份只算一个内置/安装身份。
-        assert_eq!(page.read(app).visible_rows(&[], "").len(), 14);
-    });
-
-    visual.update(|_, app| {
-        page.update(app, |page, cx| {
-            page.select(SelectedEntry::Builtin(id.clone()), cx)
-        });
-        let page = page.read(app);
-        assert_eq!(page.selected, Some(SelectedEntry::Builtin(id.clone())));
-        assert!(page.selected_builtin_unit().is_some());
-        assert!(page.selected_reserved_record().is_none());
-        assert!(page.selected_plugin().is_none());
-        assert!(page.row_selected(&SelectedEntry::Builtin(id.clone())));
-        assert!(!page.row_selected(&SelectedEntry::Plugin(id.clone())));
-    });
-
-    visual.update(|_, app| {
-        page.update(app, |page, cx| {
-            page.select(SelectedEntry::Plugin(id.clone()), cx)
-        });
-        let page = page.read(app);
-        assert_eq!(page.selected, Some(SelectedEntry::Plugin(id.clone())));
-        assert!(page.selected_builtin_unit().is_none());
-        assert!(page.selected_reserved_record().is_some());
-        assert!(page.selected_plugin().is_none());
-        assert!(page.row_selected(&SelectedEntry::Plugin(id.clone())));
-        assert!(!page.row_selected(&SelectedEntry::Builtin(id.clone())));
-        assert_eq!(
-            stored_actions_policy(&state.plugins[&id], None),
-            StoredActionsPolicy::None
-        );
-    });
 }
 
 /// 同 id 的目录条目不能遮住未确认投放记录；只保留带确认入口的记录行。
@@ -1534,7 +1236,9 @@ fn stale_drop_in_confirmation_prompts_and_reloads_without_retry(app: &mut TestAp
     });
 }
 
-/// 目录缓存失败只记录目录错误；已安装记录与内置单元仍必须可管理。
+/// 目录缓存失败只记录目录错误；已安装记录仍必须可管理。
+///
+/// @author kongweiguang
 #[gpui_kit::test]
 fn catalog_failure_does_not_block_installed_state(app: &mut TestAppContext) {
     let id = PluginId::parse("acme.notes").unwrap();
@@ -1548,9 +1252,6 @@ fn catalog_failure_does_not_block_installed_state(app: &mut TestAppContext) {
     catalog.fail_cached.store(true, Ordering::SeqCst);
     let (runtime, page, visual) = page_fixture(app, store, catalog);
     visual.update(|_, app| {
-        page.update(app, |page, _| {
-            page.builtin_expanded = true;
-        });
         page.update(app, |page, cx| page.activate(cx));
     });
     pump(&runtime, visual);
@@ -1566,7 +1267,7 @@ fn catalog_failure_does_not_block_installed_state(app: &mut TestAppContext) {
                 .any(|row| row.selection == SelectedEntry::Plugin(id.clone())),
             "已安装记录必须保持可见"
         );
-        assert_eq!(rows.len(), 14, "13 个内置单元与 1 个已安装记录");
+        assert_eq!(rows.len(), 1, "已安装记录必须保留可见");
     });
 }
 
@@ -2580,17 +2281,12 @@ fn list_entries_keep_header_and_row_indices_aligned() {
         ListEntry::Row(Box::new(row(RowGroup::External, "acme.cc"))),
         ListEntry::Row(Box::new(row(RowGroup::External, "acme.dd"))),
         ListEntry::Header {
-            group: RowGroup::Builtin,
-            count: 1,
-        },
-        ListEntry::Row(Box::new(row(RowGroup::Builtin, "kerminal.sftp"))),
-        ListEntry::Header {
             group: RowGroup::Market,
             count: 1,
         },
         ListEntry::Row(Box::new(row(RowGroup::Market, "acme.aa"))),
     ];
-    assert_eq!(row_entry_indices(&entries), vec![1, 2, 4, 6]);
+    assert_eq!(row_entry_indices(&entries), vec![1, 2, 4]);
 }
 
 /// 已安装行优先使用可信目录元数据，不能把市场插件显示成纯 ID 或“目录不可用”。
@@ -2617,7 +2313,6 @@ fn installed_rows_prefer_catalog_metadata(app: &mut TestAppContext) {
         page.update(app, |page, _| {
             page.state = Some(state.clone());
             page.catalog = Some(snapshot.clone());
-            page.builtin_expanded = false;
         });
         let rows = page.read(app).visible_rows(&snapshot.catalog.plugins, "");
         assert_eq!(rows.len(), 1);
@@ -3232,7 +2927,6 @@ fn catalog_empty_state_has_no_second_retry_entry(app: &mut TestAppContext) {
     );
     visual.update(|_, app| {
         page.update(app, |page, _| {
-            page.builtin_units.clear();
             page.catalog = None;
             page.catalog_error = Some("目录不可用".to_owned());
             page.state = Some(PluginStoreState::default());
@@ -3650,7 +3344,7 @@ fn batch_scope_excludes_pending_unsupported_and_unknown_state(app: &mut TestAppC
         installed_record(
             PluginSource::Local,
             PluginInstallStatus::Unsupported {
-                reason: PluginUnsupportedReason::ReservedIdentity,
+                reason: PluginUnsupportedReason::ScriptRemoved,
             },
         ),
     );
@@ -3704,7 +3398,6 @@ fn batch_scope_excludes_pending_unsupported_and_unknown_state(app: &mut TestAppC
             });
         });
         assert_eq!(page.read(app).update_candidates().len(), 1);
-        assert!(!page.read(app).builtin_expanded);
 
         page.update(app, |page, cx| page.open_batch_update(cx));
         let confirmation = page.read(app).confirmation.clone();
@@ -4247,51 +3940,6 @@ fn detail_blocks_update_for_non_market_source(app: &mut TestAppContext) {
     );
 }
 
-/// 内置组标题是列表内第一个可聚焦控件；键盘 Tab 后按 Enter 必须能展开。
-#[gpui_kit::test]
-fn builtin_group_header_is_keyboard_reachable(app: &mut TestAppContext) {
-    let (_, page, visual) = page_fixture(
-        app,
-        Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new())),
-        Arc::new(FakeCatalog::default()),
-    );
-    visual.update(|window, app| {
-        page.update(app, |page, _| {
-            page.builtin_units = vec![BuiltinUnit {
-                id: PluginId::parse("kerminal.sftp").unwrap(),
-                name: "SFTP".to_owned(),
-                can_disable: true,
-            }];
-            page.state = Some(PluginStoreState::default());
-            page.catalog = Some(empty_catalog_snapshot());
-            page.builtin_expanded = false;
-            page.active = true;
-        });
-        let search = page.read(app).search.clone();
-        let handle = search.read(app).focus_handle(app);
-        window.focus(&handle, app);
-    });
-    let mut on_list = false;
-    for _ in 0..20 {
-        visual.simulate_keystrokes("tab");
-        on_list = visual.update(|window, app| page.read(app).list_focus.is_focused(window));
-        if on_list {
-            break;
-        }
-    }
-    assert!(on_list, "Tab 必须先到达列表");
-    let mut expanded = false;
-    for _ in 0..4 {
-        visual.simulate_keystrokes("tab");
-        press_enter(visual);
-        expanded = visual.update(|_, app| page.read(app).builtin_expanded);
-        if expanded {
-            break;
-        }
-    }
-    assert!(expanded, "内置组标题必须能通过键盘展开");
-}
-
 /// 列表容器必须是真实 Tab 停靠点：从搜索出发只靠 Tab 序列就能到达列表。
 #[gpui_kit::test]
 fn tab_reaches_list_from_search(app: &mut TestAppContext) {
@@ -4495,14 +4143,14 @@ fn extension_list_scrollbar_stays_at_viewport_edge(app: &mut TestAppContext) {
     }
 }
 
-/// 四类组标题与列表行首图标槽共享同一条左侧脊线；内置箭头在标题右侧，
-/// 折叠仍然只由组标题按钮驱动。
+/// 三类组标题与列表行首图标槽共享同一条左侧脊线，所有行文字严格对齐。
+///
+/// @author kongweiguang
 #[gpui_kit::test]
-fn group_headers_share_left_spine_and_builtin_toggles(app: &mut TestAppContext) {
+fn group_headers_share_left_spine(app: &mut TestAppContext) {
     let installed = PluginId::parse("acme.installed").unwrap();
     let pending = PluginId::parse("acme.pending").unwrap();
     let market = PluginId::parse("acme.market").unwrap();
-    let builtin = PluginId::parse("kerminal.sftp").unwrap();
     let mut state = PluginStoreState::default();
     state.plugins.insert(
         installed.clone(),
@@ -4528,15 +4176,8 @@ fn group_headers_share_left_spine_and_builtin_toggles(app: &mut TestAppContext) 
     );
     visual.update(|_, app| {
         page.update(app, |page, _| {
-            page.builtin_units = vec![BuiltinUnit {
-                id: builtin.clone(),
-                name: "SFTP".to_owned(),
-                can_disable: true,
-            }];
             page.state = Some(state.clone());
             page.catalog = Some(snapshot.clone());
-            // 展开内置组，让四个分组都能同时看到标题与行。
-            page.builtin_expanded = true;
             page.active = true;
         });
     });
@@ -4544,7 +4185,6 @@ fn group_headers_share_left_spine_and_builtin_toggles(app: &mut TestAppContext) 
 
     let title_selectors = [
         "extensions-group-title-installed",
-        "extensions-group-title-builtin",
         "extensions-group-title-pending",
         "extensions-group-title-market",
     ];
@@ -4564,15 +4204,11 @@ fn group_headers_share_left_spine_and_builtin_toggles(app: &mut TestAppContext) 
         );
     }
 
-    // 行首固定图标槽与组标题同缘；四类行的文字列也严格同缘。
+    // 行首固定图标槽与组标题同缘；三类行的文字列也严格同缘。
     let row_selectors = [
         (
             "extension-row-icon-acme.installed",
             "extension-row-content-acme.installed",
-        ),
-        (
-            "extension-row-icon-builtin-kerminal.sftp",
-            "extension-row-content-builtin-kerminal.sftp",
         ),
         (
             "extension-row-icon-acme.pending",
@@ -4608,48 +4244,6 @@ fn group_headers_share_left_spine_and_builtin_toggles(app: &mut TestAppContext) 
             "所有行文字必须严格同缘: {content:?}"
         );
     }
-
-    let arrow = visual
-        .debug_bounds("extensions-group-arrow-builtin")
-        .expect("内置组箭头应渲染");
-    assert!(
-        arrow.origin.x > titles[1].origin.x,
-        "披露箭头应在标题右侧而不是占据标题前的空槽: arrow={:?} title={:?}",
-        arrow.origin,
-        titles[1].origin
-    );
-
-    // 点击整行标题仍能折叠内置组；搜索只临时展开，不改写用户选择。
-    let header = visual
-        .debug_bounds("extensions-group-builtin")
-        .expect("内置组标题应可点击");
-    visual.simulate_click(header.center(), Modifiers::default());
-    pump(&runtime, visual);
-    visual.update(|_, app| {
-        assert!(!page.read(app).builtin_expanded, "点击标题必须收起内置组");
-    });
-    assert!(
-        visual
-            .debug_bounds("extension-row-builtin-kerminal.sftp")
-            .is_none(),
-        "收起后内置行不应继续渲染"
-    );
-    visual.update(|window, app| {
-        page.update(app, |page, cx| {
-            page.search.update(cx, |input, cx| {
-                input.set_value("sftp".to_owned(), window, cx)
-            });
-        });
-    });
-    pump(&runtime, visual);
-    visual.update(|_, app| {
-        assert!(!page.read(app).builtin_expanded, "搜索不能改写折叠状态");
-        assert_eq!(
-            page.read(app).visible_rows(&[], "sftp").len(),
-            1,
-            "搜索命中必须临时展示内置行"
-        );
-    });
 }
 
 /// 行首图标槽始终是固定 32px：内置映射、已安装图标、缺失图标与未知内置名
@@ -4685,14 +4279,8 @@ fn extension_rows_render_fixed_icon_slot(app: &mut TestAppContext) {
     let (runtime, page, visual) = page_fixture(app, store, Arc::new(FakeCatalog::default()));
     visual.update(|_, app| {
         page.update(app, |page, _| {
-            page.builtin_units = vec![BuiltinUnit {
-                id: PluginId::parse("kerminal.sftp").unwrap(),
-                name: "SFTP".to_owned(),
-                can_disable: true,
-            }];
             page.state = Some(state.clone());
             page.catalog = Some(snapshot.clone());
-            page.builtin_expanded = true;
             page.active = true;
         });
     });
@@ -4700,7 +4288,6 @@ fn extension_rows_render_fixed_icon_slot(app: &mut TestAppContext) {
     for selector in [
         "extension-row-icon-acme.good",
         "extension-row-icon-acme.bad",
-        "extension-row-icon-builtin-kerminal.sftp",
         "extension-row-icon-acme.market",
     ] {
         let icon = visual
@@ -4998,16 +4585,4 @@ impl ExtensionsPage {
             })
             .collect()
     }
-}
-
-/// 页头总数按稳定身份去重，目录与内置名单出现同名身份时只算一个。
-///
-/// 双模式改造后页头分别展示目录行数与已安装数，生产渲染不再需要合并计数；
-/// 该约定只由测试固定，因此实现放在测试模块，避免源码出现测试专用函数。
-///
-/// @author kongweiguang
-fn extension_total(plugins: &[CatalogPlugin], units: &[BuiltinUnit]) -> usize {
-    let mut ids: BTreeSet<&str> = plugins.iter().map(|plugin| plugin.id.as_str()).collect();
-    ids.extend(units.iter().map(|unit| unit.id.as_str()));
-    ids.len()
 }

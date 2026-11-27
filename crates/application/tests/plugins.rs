@@ -3,8 +3,9 @@
 //! @author kongweiguang
 
 use kerminal_application::plugins::{
-    ContentDescriptor, ContentTypeId, HostTypeDescriptor, HostTypeId, PluginDescriptor, PluginId,
-    PluginRegistry, PluginRegistryBuilder, PluginRegistryError, ToolDescriptor, ToolId,
+    BUILTIN_PROVIDER_ID, ContentDescriptor, ContentTypeId, HostTypeDescriptor, HostTypeId,
+    PluginDescriptor, PluginId, PluginRegistry, PluginRegistryBuilder, PluginRegistryError,
+    PluginSource, ToolDescriptor, ToolId,
 };
 
 /// 使用同一测试插件构造三类贡献，避免共享产品实现或启用生产测试入口。
@@ -193,24 +194,44 @@ fn rejects_invalid_ids_and_empty_names() {
     );
 }
 
-/// 生产内置目录覆盖现有主机键及工具键，空目录适用于无插件的测试构造。
+/// 生产内置目录保留唯一 `kerminal` 提供方及核心内容/主机/工具静态注册，空目录适用于无插件的测试构造。
 ///
 /// @author kongweiguang
 #[test]
 fn builtin_registry_covers_existing_configuration_keys() {
     let registry = PluginRegistry::builtin().expect("valid builtins");
-    assert!(
-        registry
-            .providers()
-            .iter()
-            .all(|provider| provider.default_enabled)
-    );
+    assert_eq!(registry.providers().len(), 1);
+    let builtin = registry
+        .provider(BUILTIN_PROVIDER_ID)
+        .expect("sole builtin provider kerminal");
+    assert_eq!(builtin.source, PluginSource::Builtin);
+    assert!(builtin.default_enabled);
+    assert!(!builtin.can_disable);
+    assert!(registry.is_enabled(BUILTIN_PROVIDER_ID));
+
+    for id in [
+        "terminal",
+        "files",
+        "editor",
+        "preferences",
+        "commands",
+        "connections",
+        "agents",
+        "sftpTransfer",
+        "rdpSession",
+        "workspaceFile",
+    ] {
+        let content = registry.content_type(id).expect("builtin content type");
+        assert_eq!(content.provider.as_str(), BUILTIN_PROVIDER_ID);
+        assert!(registry.content_type_enabled(id));
+    }
     for kind in ["local", "ssh", "sftp", "telnet", "serial", "rdp"] {
         assert!(
             registry
-                .host_type_for_configuration("kerminal", kind)
+                .host_type_for_configuration(BUILTIN_PROVIDER_ID, kind)
                 .is_some()
         );
+        assert!(registry.host_type_enabled(kind));
     }
     for id in [
         "agentLauncher",
@@ -223,7 +244,9 @@ fn builtin_registry_covers_existing_configuration_keys() {
         "containers",
         "context",
     ] {
-        assert!(registry.tool(id).is_some());
+        let tool = registry.tool(id).expect("builtin tool");
+        assert_eq!(tool.provider.as_str(), BUILTIN_PROVIDER_ID);
+        assert!(registry.tool_enabled(id));
     }
     assert!(PluginRegistry::default().providers().is_empty());
 }

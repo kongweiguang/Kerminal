@@ -350,7 +350,7 @@ impl RdpSessionService {
         if self
             .plugins
             .as_ref()
-            .is_some_and(|plugins| !plugins.is_enabled("kerminal.rdp"))
+            .is_some_and(|plugins| !plugins.host_type_enabled("rdp"))
         {
             return Err(AppError::capability_not_supported("RDP plugin disabled"));
         }

@@ -22,7 +22,6 @@ use kerminal_application::{
         AgentTextSubmissionReceipt, CreateAgentSessionFromHistoryRequest,
         CreateAgentSessionRequest, RenameAgentSessionTitleRequest, SendAgentCommandRequest,
     },
-    plugins::PluginRegistry,
     preferences::{
         ConfigurationGuideStatus, ConfigurationRepository, PreferencesService, SettingsRepository,
         SettingsSnapshot, VersionedSettings,
@@ -1637,48 +1636,6 @@ async fn missing_routing_settings_fail_closed_except_explicit_mcp_headless() {
             .await
             .is_empty(),
         "fixtures without injected preferences keep the old empty hint contract"
-    );
-}
-
-/// 关闭 SSH 插件时后台提示不应再引导 ssh.command，terminal.create 路径保持可用。
-///
-/// @author kongweiguang
-#[tokio::test]
-async fn background_hint_follows_ssh_command_visibility_gate() {
-    let fixture = routing_fixture().await;
-    let services = fixture
-        .services(Some(routing_preferences(false)), true)
-        .with_plugins(Arc::new(PluginRegistry::empty()));
-    let hints = terminal_tools::agent_routing_hints(&services, true)
-        .await
-        .join(" ");
-    assert!(
-        hints.contains("terminal.create"),
-        "local headless creation must remain the primary recovery path"
-    );
-    assert!(
-        !hints.contains("ssh.command"),
-        "hidden ssh.command must not be suggested by live hints"
-    );
-
-    let rejection = terminal_tools::write(
-        &services,
-        args(json!({
-            "data": "echo hidden ssh\n",
-            "sessionId": fixture.ui_session.as_str(),
-            "agentSessionId": fixture.agent_id.as_str()
-        })),
-        CancellationToken::new(),
-    )
-    .await;
-    let summary = rejection
-        .structured_content
-        .expect("hidden SSH background write returns a structured error")["summary"]
-        .to_string();
-    assert!(summary.contains("terminal.create"));
-    assert!(
-        !summary.contains("ssh.command"),
-        "background rejection must not point at a hidden ssh.command tool"
     );
 }
 

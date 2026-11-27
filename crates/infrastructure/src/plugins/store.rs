@@ -8,7 +8,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use kerminal_application::plugins::{CORE_PLUGIN_ID, is_builtin_unit};
 use kerminal_domain::plugins::{
     PendingPluginChange, PluginInstallStatus, PluginSource, PluginStoreState,
 };
@@ -691,13 +690,6 @@ pub(crate) fn validate_state(state: &PluginStoreState) -> Result<(), PluginStore
             .is_some_and(|boot| uuid::Uuid::parse_str(&boot.id).is_err())
     {
         return Err(PluginStoreError::InvalidState);
-    }
-    // 内置开关只能引用已知内置单元；未知键会随下一次写入扩散成无法解释的状态。
-    // 核心单元不可停用，否则启动后没有可承载基础能力的装配根。
-    for (id, enabled) in &state.builtins {
-        if !is_builtin_unit(id.as_str()) || (id.as_str() == CORE_PLUGIN_ID && !enabled) {
-            return Err(PluginStoreError::InvalidState);
-        }
     }
     for plugin in state.plugins.values() {
         // 单版本布局没有“上一版本”；字段只为 UI 编译兼容，写入和校验都要求为空。
