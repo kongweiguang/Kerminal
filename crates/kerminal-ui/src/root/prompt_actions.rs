@@ -17,16 +17,22 @@ const MAX_COMMAND_OUTPUT_BYTES: usize = 1024 * 1024;
 /// 从同一快照的全部有效提示符计算相邻视口，滚动提交仍走 binding 的会话队列。
 ///
 /// @author kongweiguang
-fn adjacent_prompt_offset(markers: &[kerminal_terminal::snapshot::TerminalPromptMarker], current: usize, previous: bool) -> Option<usize> {
+fn adjacent_prompt_offset(
+    markers: &[kerminal_terminal::snapshot::TerminalPromptMarker],
+    current: usize,
+    previous: bool,
+) -> Option<usize> {
     if previous {
-        markers.iter()
+        markers
+            .iter()
             .filter_map(|marker| usize::try_from(-i128::from(marker.absolute_line)).ok())
             .filter(|offset| *offset > current)
             .min()
     } else if current == 0 {
         None
     } else {
-        markers.iter()
+        markers
+            .iter()
             .filter_map(|marker| usize::try_from((-i128::from(marker.absolute_line)).max(0)).ok())
             .filter(|offset| *offset < current)
             .max()
@@ -39,12 +45,25 @@ impl RootView {
     ///
     /// @author kongweiguang
     pub(super) fn jump_to_adjacent_prompt(&mut self, previous: bool, cx: &mut Context<Self>) {
-        let Some(binding) = self.logical_focused_terminal_view_binding(cx) else { return; };
-        let offset = self.terminal_snapshot_for_binding(&binding).and_then(|snapshot| adjacent_prompt_offset(&snapshot.prompt_markers, snapshot.scrollback_offset, previous));
+        let Some(binding) = self.logical_focused_terminal_view_binding(cx) else {
+            return;
+        };
+        let offset = self
+            .terminal_snapshot_for_binding(&binding)
+            .and_then(|snapshot| {
+                adjacent_prompt_offset(
+                    &snapshot.prompt_markers,
+                    snapshot.scrollback_offset,
+                    previous,
+                )
+            });
         if let Some(offset) = offset {
             self.handle_terminal_viewport_scroll(binding, offset, cx);
         } else {
-            self.status = Some(crate::locale::text("没有找到相邻提示符。", "No adjacent prompt was found."));
+            self.status = Some(crate::locale::text(
+                "没有找到相邻提示符。",
+                "No adjacent prompt was found.",
+            ));
             cx.notify();
         }
     }

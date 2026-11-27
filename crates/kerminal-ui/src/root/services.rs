@@ -37,6 +37,7 @@ use kerminal_application::{
 use kerminal_domain::files::FileEndpoint;
 
 use crate::features::commands::CommandsConfigurationActions;
+use kerminal_application::preferences::ThemeImportFileLoader;
 
 /// 组合根投影的本地 stdio MCP 启动信息，UI 不自行探测可执行文件路径或进程环境变量。
 ///
@@ -88,6 +89,8 @@ pub struct AppServices {
     /// 屏幕采样仅在用户点击色盘吸管后启动，由平台适配器拥有临时系统资源。
     pub screen_color_sampler:
         Option<Arc<dyn kerminal_application::preferences::color_sampler::ScreenColorSampler>>,
+    /// 主题文件由应用端口限量读取，面板只接收导入结果。
+    pub theme_import_loader: Option<Arc<dyn ThemeImportFileLoader>>,
     /// 文件与传输服务按组合根结果注入；缺失时不显示不可操作的文件入口。
     pub files: Option<FileService>,
     pub transfers: Option<TransferService>,
@@ -162,6 +165,14 @@ impl AppServices {
     /// @author kongweiguang
     pub fn with_serial_debug(mut self, service: Arc<dyn SerialDebugRegistry>) -> Self {
         self.serial_debug = Some(service);
+        self
+    }
+
+    /// 只在宿主提供文件读取能力时启用主题导入，复用偏好页的验证流程。
+    ///
+    /// @author kongweiguang
+    pub fn with_theme_import_loader(mut self, loader: Arc<dyn ThemeImportFileLoader>) -> Self {
+        self.theme_import_loader = Some(loader);
         self
     }
 
@@ -242,6 +253,7 @@ impl AppServices {
             profiles,
             vault_keys: None,
             screen_color_sampler: None,
+            theme_import_loader: None,
             files: None,
             transfers: None,
             file_clipboard_download: None,

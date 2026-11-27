@@ -557,7 +557,7 @@ impl RootView {
     }
 
     /// 关闭/换代时先失效 handler 与缓存，再同步清理命令面板 binding，避免旧代次继续执行。
-    /// 尺寸失败、响铃和本地键盘模式只属于当前代次，换代时一并清理；搜索计时器随同失效。
+    /// 尺寸、响铃与工具条句柄随代次释放。串口在途写入保留独立回执，以便断连后报告部分发送。
     ///
     /// @author kongweiguang
     pub(super) fn invalidate_pane_input_handler(

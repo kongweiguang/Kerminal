@@ -537,7 +537,9 @@ pub(super) fn run_log_action(
                 if matches!(action, LogAction::Start(_) | LogAction::Stop)
                     && let Some(binding) = expected_binding.as_ref()
                 {
-                    let context = sessions.terminal_command_context(request_session_id.clone()).await?;
+                    let context = sessions
+                        .terminal_command_context(request_session_id.clone())
+                        .await?;
                     if context.session_id != binding.session_id
                         || context.owner != binding.owner
                         || context.session_generation != binding.session_generation
@@ -601,7 +603,9 @@ pub(super) fn run_log_action(
             }
             root.terminal_tools_runtime.finish(&callback_request);
             if !owner_is_current(root, &callback_request.owner, cx)
-                || callback_binding.as_ref().is_some_and(|binding| root.terminal_view_bindings.get(&session_id) != Some(binding))
+                || callback_binding.as_ref().is_some_and(|binding| {
+                    root.terminal_view_bindings.get(&session_id) != Some(binding)
+                })
             {
                 return;
             }

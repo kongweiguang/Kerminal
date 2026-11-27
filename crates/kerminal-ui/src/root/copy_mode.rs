@@ -6,7 +6,7 @@ use gpui_kit::{ClipboardItem, Context, KeyDownEvent};
 use kerminal_application::sessions::UiSessionBinding;
 use kerminal_domain::{identity::SessionId, sessions::SessionOwner};
 use kerminal_terminal::{
-    copy_mode::{CopyModeAction, CopyModeKey, CopyModeState},
+    copy_mode::{CopyModeAction, CopyModeExitReason, CopyModeKey, CopyModeState},
     snapshot::{RenderSnapshot, TerminalPoint, TerminalSelection},
 };
 
@@ -15,6 +15,7 @@ use super::{
     terminal_tools_runtime::{
         TerminalToolsRequestKind, TerminalToolsRequestPolicy, owner_is_current, resolve_owner,
     },
+    terminal_viewport::{copy_frame_matches, verify_live_copy_frame},
 };
 
 /// 等待滚动回执时禁止继续推进词运动，直到同一 binding 的新视口被接受。
@@ -81,9 +82,7 @@ impl RootView {
         let action = key.map_or(CopyModeAction::None, |key| {
             mode.state.handle_key(key, &snapshot)
         });
-        self.copy_mode = Some(mode);
-        self.apply_keyboard_copy_action(binding, &snapshot, action, cx);
-        self.refresh_transient_terminal(cx);
+        self.finish_keyboard_copy_step(mode, &snapshot, action, cx);
         true
     }
 
@@ -114,8 +113,27 @@ impl RootView {
         }
         mode.pending_offset = None;
         let action = mode.state.resume(&snapshot);
-        self.copy_mode = Some(mode);
-        self.apply_keyboard_copy_action(binding, &snapshot, action, cx);
+        self.finish_keyboard_copy_step(mode, &snapshot, action, cx);
+    }
+
+    /// 按键和异步快照都可能发现可见行已替换，须先消费退出原因再决定是否向引擎提交选择。
+    ///
+    /// @author kongweiguang
+    fn finish_keyboard_copy_step(
+        &mut self,
+        mode: KeyboardCopyMode,
+        snapshot: &RenderSnapshot,
+        action: CopyModeAction,
+        cx: &mut Context<Self>,
+    ) {
+        if copy_witness_expired(&mode.state) {
+            self.copy_mode = None;
+            self.status = Some(expired_copy_notice());
+        } else {
+            let binding = mode.binding.clone();
+            self.copy_mode = Some(mode);
+            self.apply_keyboard_copy_action(&binding, snapshot, action, cx);
+        }
         self.refresh_transient_terminal(cx);
     }
 
@@ -255,9 +273,14 @@ impl RootView {
         let callback_binding = binding.clone();
         let callback_ticket = ticket.clone();
         let revision = snapshot.revision;
+        let captured = snapshot.clone();
+        let query_frame = captured.clone();
         let task = cx.spawn(async move |root, cx| {
             let result = executor
                 .run_cancellable(cancel, move |cancel| async move {
+                    if copy {
+                        verify_live_copy_frame(sessions.as_ref(), &binding, &query_frame).await?;
+                    }
                     sessions
                         .set_ui_selection_cancellable_with_revision(
                             binding.clone(),
@@ -268,7 +291,9 @@ impl RootView {
                         )
                         .await?;
                     if copy {
-                        sessions.selected_text_ui(binding).await
+                        let text = sessions.selected_text_ui(binding.clone()).await?;
+                        verify_live_copy_frame(sessions.as_ref(), &binding, &query_frame).await?;
+                        Ok(text)
                     } else {
                         Ok(None)
                     }
@@ -301,13 +326,29 @@ impl RootView {
                             && root.logical_focused_pane_binding(cx).as_ref()
                                 == Some(&callback_binding) =>
                     {
-                        cx.write_to_clipboard(ClipboardItem::new_string(text))
+                        if root
+                            .terminal_snapshot_for_binding(&callback_binding)
+                            .is_some_and(|frame| copy_frame_matches(&captured, frame))
+                        {
+                            cx.write_to_clipboard(ClipboardItem::new_string(text));
+                        } else {
+                            root.status = Some(expired_copy_notice());
+                        }
                     }
                     Err(error)
                         if error.public_code()
                             != kerminal_application::PublicErrorCode::Cancelled =>
                     {
-                        root.status = Some(error.public_message().to_owned().into())
+                        root.status = Some(
+                            if copy
+                                && error.public_code()
+                                    == kerminal_application::PublicErrorCode::Conflict
+                            {
+                                expired_copy_notice()
+                            } else {
+                                error.public_message().to_owned().into()
+                            },
+                        );
                     }
                     _ => {}
                 }
@@ -316,6 +357,26 @@ impl RootView {
         });
         self.terminal_tools_runtime.install_task(&ticket, task);
     }
+}
+
+/// 网格变化、内容替换或坐标无法验证时提示；用户主动退出须继续处理对应的按键动作。
+fn copy_witness_expired(state: &CopyModeState) -> bool {
+    matches!(
+        state.exit_reason(),
+        Some(
+            CopyModeExitReason::GridChanged
+                | CopyModeExitReason::ContentChanged
+                | CopyModeExitReason::UnverifiedPosition
+        )
+    )
+}
+
+/// 同一提示涵盖状态机检测与写入前的运行态复核，明确说明剪贴板结果。
+fn expired_copy_notice() -> gpui_kit::SharedString {
+    crate::locale::text(
+        "可见终端内容已变化，复制模式已退出，未复制。",
+        "Visible terminal content changed. Copy Mode exited without copying.",
+    )
 }
 
 #[cfg(test)]

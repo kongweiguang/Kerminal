@@ -288,6 +288,27 @@ fn global_close_waits_for_each_secondary_and_rejects_late_receipts() {
     assert!(coordinator.global_close_ready(next_round));
 }
 
+/// 用户在等待首窗时关闭另一个窗口，该身份立即失效，其余窗口仍须逐个确认。
+///
+/// @author kongweiguang
+#[test]
+fn independently_closed_queued_window_is_skipped() {
+    let mut coordinator = WindowCoordinator::default();
+    let a = coordinator.reserve_secondary().expect("A");
+    let b = coordinator.reserve_secondary().expect("B");
+    let c = coordinator.reserve_secondary().expect("C");
+    let (round, _) = coordinator.begin_global_close().expect("退出轮次");
+    assert_eq!(coordinator.next_secondary_to_close(round), Some(a));
+    assert!(!coordinator.secondary_close_ready(round, b));
+    assert!(coordinator.remove_secondary(b));
+    assert_eq!(coordinator.next_secondary_to_close(round), Some(a));
+    assert!(coordinator.secondary_close_ready(round, a));
+    assert_eq!(coordinator.next_secondary_to_close(round), Some(c));
+    assert!(!coordinator.global_close_ready(round));
+    assert!(coordinator.secondary_close_ready(round, c));
+    assert!(coordinator.global_close_ready(round));
+}
+
 /// 多个临时容器 pane 必须作为同一标签通过受控转移，不能逐个建立不完整布局。
 ///
 /// @author kongweiguang

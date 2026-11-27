@@ -792,6 +792,9 @@ impl DesktopComposition {
         .with_serial_ports(serial_ports)
         .with_serial_debug(serial_debug)
         .with_known_hosts(known_hosts)
+        .with_theme_import_loader(Arc::new(
+            kerminal_infrastructure::configuration::theme_import_fs::LocalThemeImportFileLoader,
+        ))
         .with_notifications(notifications.clone())
         .with_external_protocol(external_protocol)
         .with_mcp_runtime(mcp_runtime.clone())

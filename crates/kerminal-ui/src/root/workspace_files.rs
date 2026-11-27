@@ -26,8 +26,8 @@ use kerminal_domain::{
 use crate::features::{
     editor::EditorWorkspaceProjection,
     files::{
-        ActivateEditorFileRequested, CreateSftpHostRequested, FilesPane, FilesPaneEvent,
-        OpenFileRequested, SftpHostRequested,
+        ActivateEditorFileRequested, CreateSftpHostRequested, FilePaneSide, FilesPane,
+        FilesPaneEvent, OpenFileRequested, SftpHostRequested,
     },
     workspace_controller::{WorkspaceRestoreFailure, WorkspaceRestoreItemId},
     workspace_tabs::WorkspaceFileTabAction,
@@ -75,6 +75,44 @@ impl FilesWorkspaceSelection {
                 })
             })
             .unwrap_or_default();
+    }
+}
+
+/// 弹框只持有原面板的弱引用，关闭标签会立即撤销续接资格。
+#[derive(Clone)]
+struct FileHostKeyRetry {
+    pane: gpui_kit::WeakEntity<FilesPane>,
+    side: FilePaneSide,
+    generation: u64,
+    endpoint: FileEndpoint,
+}
+
+impl super::host_key::HostKeyRetryTarget for FileHostKeyRetry {
+    /// 原面板须仍归本窗口持有，窗口退出或导航换代都撤销弹框及回读的回投资格。
+    fn is_current(&self, root: &RootView, cx: &Context<RootView>) -> bool {
+        self.pane.upgrade().is_some_and(|pane| {
+            !root.host_shutdown_requested
+                && root.pending_quit_intent.is_none()
+                && root.quit_ready_intent.is_none()
+                && !root.is_cached_sftp_panel(&pane)
+                && (root.files_pane.as_ref() == Some(&pane)
+                    || root.sftp_panel.as_ref() == Some(&pane)
+                    || root.workspace_files.files_panes().contains(&pane))
+                && pane.read(cx).host_key_challenge_is_current(
+                    self.side,
+                    self.generation,
+                    &self.endpoint,
+                )
+        })
+    }
+
+    /// 成功回读后仅重开捕获的端点，不能跟随当前活动侧或选中的主机。
+    fn resume(self, _: &mut RootView, _: &mut Window, cx: &mut Context<RootView>) {
+        if let Some(pane) = self.pane.upgrade() {
+            pane.update(cx, |pane, cx| {
+                pane.retry_after_host_trust(self.side, self.generation, self.endpoint, cx)
+            });
+        }
     }
 }
 
@@ -736,11 +774,29 @@ impl RootView {
         let pane_events = cx.subscribe_in(
             pane,
             window,
-            move |root, source, event: &FilesPaneEvent, _, cx| {
+            move |root, source, event: &FilesPaneEvent, window, cx| {
                 if root.is_cached_sftp_panel(source) {
                     return;
                 }
                 match event {
+                    FilesPaneEvent::HostKeyChallenge {
+                        side,
+                        generation,
+                        endpoint,
+                        issue,
+                    } => {
+                        root.present_host_key_issue(
+                            issue.clone(),
+                            FileHostKeyRetry {
+                                pane: source.downgrade(),
+                                side: *side,
+                                generation: *generation,
+                                endpoint: endpoint.clone(),
+                            },
+                            window,
+                            cx,
+                        );
+                    }
                     FilesPaneEvent::TransferEndpointsChanged { left, right } => {
                         root.sync_sftp_transfer_endpoints(source, left, right, cx);
                     }

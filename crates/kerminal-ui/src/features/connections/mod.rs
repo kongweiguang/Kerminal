@@ -16,9 +16,9 @@ mod local_hosts;
 mod panel;
 mod plugin_forms;
 mod render;
-pub(crate) mod ssh_config_import_dialog;
 #[cfg(feature = "right-rail-acceptance")]
 mod settings_acceptance;
+pub(crate) mod ssh_config_import_dialog;
 
 pub(crate) use form_layout::host_editor_size;
 pub use host_navigation::{

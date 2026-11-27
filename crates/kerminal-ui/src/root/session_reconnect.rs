@@ -881,15 +881,25 @@ impl RootView {
             let _ = cx.update_window(window_handle, |_, window, app| {
                 let _ = root.update(app, |root, cx| {
                     let pane_current = root.workspace_runtime.pane(&pane_id).is_some_and(|pane| {
-                        pane.tab_id == tab_id && pane.phase == RuntimePanePhase::Ready
+                        pane.tab_id == tab_id
+                            && pane.phase == RuntimePanePhase::Ready
                             && pane.session_id.as_ref() == Some(&binding.session_id)
                             && pane.target.as_ref() == Some(&expected_target)
                     });
-                    if !pane_current { return; }
+                    if !pane_current {
+                        return;
+                    }
                     let observation = match result {
-                        Ok(observation) if observation.session_generation == binding.session_generation => observation,
+                        Ok(observation)
+                            if observation.session_generation == binding.session_generation =>
+                        {
+                            observation
+                        }
                         Ok(_) => {
-                            root.status = Some(crate::locale::text("会话已变化，未继续重连。", "The session changed; reconnection was not resumed."));
+                            root.status = Some(crate::locale::text(
+                                "会话已变化，未继续重连。",
+                                "The session changed; reconnection was not resumed.",
+                            ));
                             cx.notify();
                             return;
                         }
@@ -900,8 +910,14 @@ impl RootView {
                         }
                     };
                     // 在同一同步回调里注册新的刷新票据并安装观察，淘汰并发的旧刷新后再启动重连。
-                    let ticket = root.session_reconnect.begin_refresh(&pane_id, binding.session_id.clone(), binding.owner.clone(), expected_target);
-                    root.session_reconnect.finish_refresh(&pane_id, ticket, Ok(observation));
+                    let ticket = root.session_reconnect.begin_refresh(
+                        &pane_id,
+                        binding.session_id.clone(),
+                        binding.owner.clone(),
+                        expected_target,
+                    );
+                    root.session_reconnect
+                        .finish_refresh(&pane_id, ticket, Ok(observation));
                     root.reconnect_workspace_pane(tab_id, pane_id, binding, window, cx);
                 });
             });

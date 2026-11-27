@@ -3,10 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{AppContext as _, Context, Window};
-use kerminal_application::{
-    AppError,
-    connections::{ChangedHostKey, HostKeyStatus, UnknownHostKey},
-};
+use kerminal_application::{AppError, connections::UnknownHostKey};
 use kerminal_domain::{
     identity::{PaneId, TabId},
     sessions::{SessionTarget, SshSessionTarget},
@@ -17,33 +14,12 @@ use super::{
 };
 use crate::features::connections::host_key_dialog::{
     HostKeyChallenge, HostKeyChallengeKind, HostKeyDecision, open_host_key_dialog,
+    record_and_verify_unknown_host_key,
 };
 
-#[derive(Clone, Debug)]
-pub(super) enum HostKeyIssue {
-    Unknown(UnknownHostKey),
-    Changed(ChangedHostKey),
-}
-
-/// 错误链只按类型提取挑战，不能根据公开文案或地址推测密钥。
-///
-/// @author kongweiguang
-pub(super) fn issue_from_error(error: &AppError) -> Option<HostKeyIssue> {
-    if error.public_code() == kerminal_application::PublicErrorCode::Cancelled {
-        return None;
-    }
-    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(error);
-    while let Some(current) = source {
-        if let Some(issue) = current.downcast_ref::<UnknownHostKey>() {
-            return Some(HostKeyIssue::Unknown(issue.clone()));
-        }
-        if let Some(issue) = current.downcast_ref::<ChangedHostKey>() {
-            return Some(HostKeyIssue::Changed(issue.clone()));
-        }
-        source = current.source();
-    }
-    None
-}
+pub(super) use crate::features::connections::host_key_dialog::{
+    HostKeyIssue, host_key_issue_from_error as issue_from_error,
+};
 
 /// 只有未知密钥和显式信任组合才可写入；变化密钥无论回调如何都保持拒绝。
 ///
@@ -52,33 +28,6 @@ fn trusted_unknown(issue: &HostKeyIssue, decision: HostKeyDecision) -> Option<&U
     match (issue, decision) {
         (HostKeyIssue::Unknown(issue), HostKeyDecision::TrustAndContinue) => Some(issue),
         _ => None,
-    }
-}
-
-/// 安全新增后严格回读；提交结果未知时也先回读，不能盲目重试或将变化密钥当作信任成功。
-///
-/// @author kongweiguang
-async fn record_and_verify(
-    known_hosts: &dyn kerminal_application::connections::KnownHostsRepository,
-    issue: &UnknownHostKey,
-) -> kerminal_application::AppResult<()> {
-    let write = known_hosts
-        .record_unknown(&issue.endpoint, &issue.identity)
-        .await;
-    if let Err(error) = &write
-        && error.public_code() != kerminal_application::PublicErrorCode::OutcomeUnknown
-    {
-        return Err(error.clone());
-    }
-    match known_hosts
-        .inspect_strict(&issue.endpoint, &issue.identity)
-        .await
-    {
-        Ok(HostKeyStatus::Known) => Ok(()),
-        Ok(HostKeyStatus::Unknown | HostKeyStatus::Changed { .. }) => Err(write
-            .err()
-            .unwrap_or_else(|| AppError::conflict("主机指纹回读不一致，连接未继续"))),
-        Err(error) => Err(write.err().unwrap_or(error)),
     }
 }
 
@@ -98,6 +47,47 @@ pub(super) struct HostKeyRetry {
     pub reconnect_binding: Option<kerminal_application::sessions::UiSessionBinding>,
 }
 
+/// 终端和文件读取共用确认、原子新增与严格回读，只各自决定目标有效期和续接动作。
+pub(super) trait HostKeyRetryTarget: Clone + 'static {
+    /// 弹框、写入前和回读后均要核对发起方的身份。
+    fn is_current(&self, root: &RootView, cx: &Context<RootView>) -> bool;
+    /// 只在已严格回读原公钥后消费原始请求。
+    fn resume(self, root: &mut RootView, window: &mut Window, cx: &mut Context<RootView>);
+}
+
+impl HostKeyRetryTarget for HostKeyRetry {
+    /// 重连和首次打开使用各自原有的工作区代次门禁。
+    fn is_current(&self, root: &RootView, _: &Context<RootView>) -> bool {
+        host_key_retry_is_current(root, self)
+    }
+
+    /// 恢复固定 pane 或原来未能创建的新标签，目标来自发起挑战的请求。
+    fn resume(self, root: &mut RootView, window: &mut Window, cx: &mut Context<RootView>) {
+        if let Some(binding) = self.reconnect_binding {
+            root.resume_reconnect_after_host_trust(self.tab_id, self.pane_id, binding, window, cx);
+        } else if root.workspace_runtime.pane(&self.pane_id).is_some() {
+            root.handle_workspace_render_event(
+                WorkspaceRenderEvent::RetryPane {
+                    tab_id: self.tab_id,
+                    pane_id: self.pane_id,
+                },
+                window,
+                cx,
+            );
+        } else if self.new_tab {
+            root.create_terminal_for_target(
+                TerminalTargetRequest::RetryHost {
+                    host_id: self.target.host_id.clone(),
+                    target: SessionTarget::Ssh(self.target),
+                    lease: self.lease,
+                },
+                window,
+                cx,
+            );
+        }
+    }
+}
+
 impl RootView {
     /// 变化密钥只展示拒绝；未知密钥的确认回调持有同一次握手的完整公钥。
     ///
@@ -105,30 +95,34 @@ impl RootView {
     pub(super) fn present_host_key_issue(
         &mut self,
         issue: HostKeyIssue,
-        retry: HostKeyRetry,
+        retry: impl HostKeyRetryTarget,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !host_key_retry_is_current(self, &retry) {
+        if !retry.is_current(self, cx) {
             return;
         }
         self.host_key_generation = self.host_key_generation.wrapping_add(1).max(1);
         let generation = self.host_key_generation;
-        let challenge = match &issue {
-            HostKeyIssue::Unknown(issue) => HostKeyChallenge {
-                host: issue.endpoint.host.clone(),
-                port: issue.endpoint.port,
-                algorithm: issue.identity.algorithm.clone(),
-                fingerprint_sha256: issue.identity.fingerprint_sha256.clone(),
-                kind: HostKeyChallengeKind::Unknown,
-            },
-            HostKeyIssue::Changed(issue) => HostKeyChallenge {
-                host: issue.endpoint.host.clone(),
-                port: issue.endpoint.port,
-                algorithm: issue.identity.algorithm.clone(),
-                fingerprint_sha256: issue.identity.fingerprint_sha256.clone(),
-                kind: HostKeyChallengeKind::Changed,
-            },
+        let (endpoint, identity, kind) = match &issue {
+            HostKeyIssue::Unknown(key) => {
+                (&key.endpoint, &key.identity, HostKeyChallengeKind::Unknown)
+            }
+            HostKeyIssue::Changed(key) => {
+                self.status = Some(crate::locale::text(
+                    "主机密钥已变化，已拒绝连接。",
+                    "The host key changed. The connection was refused.",
+                ));
+                cx.notify();
+                (&key.endpoint, &key.identity, HostKeyChallengeKind::Changed)
+            }
+        };
+        let challenge = HostKeyChallenge {
+            host: endpoint.host.clone(),
+            port: endpoint.port,
+            algorithm: identity.algorithm.clone(),
+            fingerprint_sha256: identity.fingerprint_sha256.clone(),
+            kind,
         };
         let root = cx.entity().downgrade();
         open_host_key_dialog(challenge, window, cx, move |decision, window, app| {
@@ -154,7 +148,7 @@ impl RootView {
     fn trust_host_key(
         &mut self,
         issue: UnknownHostKey,
-        retry: HostKeyRetry,
+        retry: impl HostKeyRetryTarget,
         generation: u64,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -167,7 +161,7 @@ impl RootView {
             cx.notify();
             return;
         };
-        if !host_key_retry_is_current(self, &retry) {
+        if !retry.is_current(self, cx) {
             self.status = Some(crate::locale::text(
                 "连接目标已变化，指纹未写入。",
                 "The connection target changed; the host key was not stored.",
@@ -183,13 +177,13 @@ impl RootView {
                     if cancel.is_cancelled() {
                         return Err(AppError::cancelled("主机指纹确认已取消"));
                     }
-                    record_and_verify(known_hosts.as_ref(), &issue).await
+                    record_and_verify_unknown_host_key(known_hosts.as_ref(), &issue).await
                 })
                 .await;
             let _ = cx.update_window(window_handle, |_, window, app| {
                 let _ = root.update(app, |root, cx| {
                     if root.host_key_generation != generation { return; }
-                    if !host_key_retry_is_current(root, &retry) {
+                    if !retry.is_current(root, cx) {
                         root.status = Some(match &result {
                             Ok(()) => crate::locale::text("指纹已保存，但连接目标已变化，未继续连接。", "The host key was stored, but the connection target changed and was not resumed."),
                             Err(error) => error.public_message().to_owned().into(),
@@ -199,36 +193,7 @@ impl RootView {
                     }
                     root.host_key_generation = root.host_key_generation.wrapping_add(1).max(1);
                     match result {
-                        Ok(()) if retry.reconnect_binding.is_some() => {
-                            if let Some(binding) = retry.reconnect_binding {
-                                root.resume_reconnect_after_host_trust(
-                                    retry.tab_id,
-                                    retry.pane_id,
-                                    binding,
-                                    window,
-                                    cx,
-                                );
-                            }
-                        }
-                        Ok(()) if root.workspace_runtime.pane(&retry.pane_id).is_some() => root
-                            .handle_workspace_render_event(
-                                WorkspaceRenderEvent::RetryPane {
-                                    tab_id: retry.tab_id,
-                                    pane_id: retry.pane_id,
-                                },
-                                window,
-                                cx,
-                            ),
-                        Ok(()) if retry.new_tab => root.create_terminal_for_target(
-                            TerminalTargetRequest::RetryHost {
-                                host_id: retry.target.host_id.clone(),
-                                target: SessionTarget::Ssh(retry.target),
-                                lease: retry.lease,
-                            },
-                            window,
-                            cx,
-                        ),
-                        Ok(()) => {}
+                        Ok(()) => retry.resume(root, window, cx),
                         Err(error) => {
                             root.status = Some(error.public_message().to_owned().into());
                             cx.notify();

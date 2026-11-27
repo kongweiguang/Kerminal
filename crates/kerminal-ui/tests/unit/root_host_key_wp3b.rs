@@ -4,8 +4,9 @@
 
 use std::sync::Mutex;
 
-use super::{HostKeyIssue, issue_from_error, record_and_verify, trusted_unknown};
+use super::{HostKeyIssue, issue_from_error, trusted_unknown};
 use crate::features::connections::host_key_dialog::HostKeyDecision;
+use crate::features::connections::host_key_dialog::record_and_verify_unknown_host_key as record_and_verify;
 use async_trait::async_trait;
 use kerminal_application::{
     AppError, AppResult,

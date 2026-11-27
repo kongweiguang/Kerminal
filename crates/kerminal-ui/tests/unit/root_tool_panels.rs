@@ -1595,7 +1595,10 @@ fn standard_paste_gestures_dispatch_once_to_the_focused_terminal(app: &mut TestA
             "{gesture}"
         );
         visual.update(|window, app| {
-            assert!(window.has_active_dialog(app), "{gesture} 应打开多行粘贴确认");
+            assert!(
+                window.has_active_dialog(app),
+                "{gesture} 应打开多行粘贴确认"
+            );
         });
         visual.simulate_event(KeyDownEvent {
             keystroke: Keystroke::parse("escape").expect("Escape 是有效按键"),
@@ -1604,8 +1607,17 @@ fn standard_paste_gestures_dispatch_once_to_the_focused_terminal(app: &mut TestA
         });
         visual.update(|window, app| {
             assert!(!window.has_active_dialog(app), "Escape 应立即关闭确认");
-            let focused = root.read(app).pane_input_handlers.get(&session)
-                .is_some_and(|registration| registration.entity.read(app).focus_handle().is_focused(window));
+            let focused = root
+                .read(app)
+                .pane_input_handlers
+                .get(&session)
+                .is_some_and(|registration| {
+                    registration
+                        .entity
+                        .read(app)
+                        .focus_handle()
+                        .is_focused(window)
+                });
             assert!(focused, "取消后应恢复原终端焦点");
         });
     };

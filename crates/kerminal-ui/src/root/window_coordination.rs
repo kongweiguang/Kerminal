@@ -338,13 +338,25 @@ impl WindowCoordinator {
         Some((round_id, ids))
     }
 
-    /// 仅同一轮中登记的窗口可报告准备完成；重复和迟到回执均不能解除门禁。
+    /// 从仍待关闭的集合取队首，独立关闭的窗口已由 remove_secondary 同步移除。
+    ///
+    /// @author kongweiguang
+    pub fn next_secondary_to_close(&self, round_id: u64) -> Option<u64> {
+        self.pending_close
+            .as_ref()
+            .filter(|round| round.id == round_id)?
+            .pending
+            .first()
+            .copied()
+    }
+
+    /// 仅队首可应答当前询问，避免尚未被询问的窗口推进下一步。
     ///
     /// @author kongweiguang
     pub fn secondary_close_ready(&mut self, round_id: u64, id: u64) -> bool {
-        self.pending_close
-            .as_mut()
-            .is_some_and(|round| round.id == round_id && round.pending.remove(&id))
+        self.pending_close.as_mut().is_some_and(|round| {
+            round.id == round_id && round.pending.first() == Some(&id) && round.pending.remove(&id)
+        })
     }
 
     /// 所有真实窗口都回执后才能交给主窗口继续已有关闭和宿主收尾。

@@ -63,6 +63,9 @@ pub use self::settings_acceptance::SettingsAcceptanceState;
 #[cfg(feature = "right-rail-acceptance")]
 pub use self::suggestions_acceptance::{AcceptanceImeEvent, SuggestionsAcceptanceState};
 mod copy_mode;
+#[cfg(test)]
+#[path = "../tests/unit/root_copy_frames.rs"]
+mod copy_test_frames;
 mod history;
 mod host_key;
 mod host_signals;
@@ -731,6 +734,8 @@ pub struct RootView {
     copy_mode: Option<copy_mode::KeyboardCopyMode>,
     /// 串口控件保留精确 binding 与原设备句柄，关闭后立即释放。
     serial_toolbars: HashMap<SessionId, serial_toolbar::BoundSerialToolbar>,
+    /// 工具条随设备解绑，已发出的设备操作仍须消费一次回执。
+    serial_requests: serial_toolbar::SerialRequests,
     /// 关键词触发只保留有界会话水位，不保存终端正文。
     keyword_triggers: keyword_triggers::KeywordTriggerRuntime,
     /// SSH 拖放气泡只持有用户刚选择的固定会话与路径。
@@ -3627,6 +3632,7 @@ impl RootView {
             // 扩展页随设置弹框创建，服务与兼容 API 仍由组合根冻结后注入。
             let extensions = services.extensions.clone();
             let mcp_stdio_launch = services.mcp_stdio_launch.clone();
+            let theme_import_loader = services.theme_import_loader.clone();
             cx.new(|cx| {
                 let services = PreferencesPanelServices {
                     preferences,
@@ -3653,6 +3659,10 @@ impl RootView {
                         extensions,
                         kerminal_application::plugins::HOST_API_VERSION.into(),
                     );
+                let panel = match theme_import_loader {
+                    Some(loader) => panel.with_theme_import_loader(loader),
+                    None => panel,
+                };
                 match hosts {
                     Some(hosts) => panel.with_host_management_service(hosts),
                     None => panel,
@@ -3808,6 +3818,10 @@ impl RootView {
                 if let Some(service) = services.ssh_config_import.as_ref() {
                     panel.set_ssh_config_import_service(service.clone());
                 }
+                let panel = match services.known_hosts.clone() {
+                    Some(known_hosts) => panel.with_known_hosts(known_hosts),
+                    None => panel,
+                };
                 let panel = match services.plugin_hosts.clone() {
                     Some(service) => panel.with_plugin_hosts(service),
                     None => panel,
@@ -4272,6 +4286,7 @@ impl RootView {
             quick_select: None,
             copy_mode: None,
             serial_toolbars: HashMap::new(),
+            serial_requests: Default::default(),
             keyword_triggers: keyword_triggers::KeywordTriggerRuntime::default(),
             pending_ssh_drop: None,
             host_key_generation: 0,

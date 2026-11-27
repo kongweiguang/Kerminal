@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, IntoElement as _, ParentElement as _,
@@ -20,8 +20,61 @@ pub(super) struct BoundSerialToolbar {
     control: Arc<dyn SerialDebugControl>,
     toolbar: Entity<SerialDebugToolbar>,
     visible: bool,
-    pending: bool,
+    pending: Option<u64>,
     _subscription: Subscription,
+}
+
+/// 同代设备串行发送，卸载控件只撤销展示资格，真实设备回执另行结算。
+#[derive(Default)]
+pub(super) struct SerialRequests {
+    next_id: u64,
+    pending: HashMap<(SessionId, u64), u64>,
+}
+
+impl SerialRequests {
+    /// 每代最多一个在途操作，防止断连后同代重挂时重复发送。
+    fn begin(&mut self, binding: &UiSessionBinding) -> Option<u64> {
+        let slot = self
+            .pending
+            .entry((binding.session_id.clone(), binding.session_generation));
+        let std::collections::hash_map::Entry::Vacant(slot) = slot else {
+            return None;
+        };
+        self.next_id = self.next_id.wrapping_add(1).max(1);
+        slot.insert(self.next_id);
+        Some(self.next_id)
+    }
+
+    /// 只消费精确请求，并区分仍可更新的原工具条与只可投递警告的历史操作。
+    fn finish(
+        &mut self,
+        binding: &UiSessionBinding,
+        request_id: u64,
+        toolbar_request: Option<u64>,
+    ) -> Option<bool> {
+        let key = (binding.session_id.clone(), binding.session_generation);
+        if self.pending.get(&key) != Some(&request_id) {
+            return None;
+        }
+        self.pending.remove(&key);
+        Some(toolbar_request == Some(request_id))
+    }
+}
+
+/// 设备写入错误附上原代次，断连及重连后的警告也能准确归因。
+fn serial_write_failure(
+    binding: &UiSessionBinding,
+    error: &kerminal_application::AppError,
+) -> gpui_kit::SharedString {
+    let id = binding.session_id.as_str();
+    let generation = binding.session_generation;
+    let detail = error.public_message();
+    crate::locale::text(
+        format!("串口 {id}（代次 {generation}）可能已部分发送，请核对设备状态。{detail}"),
+        format!(
+            "Serial {id} (generation {generation}) may have been partially written. Check the device state. {detail}"
+        ),
+    )
 }
 
 impl RootView {
@@ -65,7 +118,7 @@ impl RootView {
                     control,
                     toolbar,
                     visible: false,
-                    pending: false,
+                    pending: None,
                     _subscription: subscription,
                 },
             );
@@ -128,11 +181,14 @@ impl RootView {
         let Some(entry) = self
             .serial_toolbars
             .get_mut(&binding.session_id)
-            .filter(|entry| entry.binding == *binding && !entry.pending)
+            .filter(|entry| entry.binding == *binding && entry.pending.is_none())
         else {
             return;
         };
-        entry.pending = true;
+        let Some(request_id) = self.serial_requests.begin(binding) else {
+            return;
+        };
+        entry.pending = Some(request_id);
         let control = entry.control.clone();
         let toolbar = entry.toolbar.clone();
         if let Ok(snapshot) = control.snapshot() {
@@ -140,6 +196,7 @@ impl RootView {
         }
         let executor = self.services.executor.clone();
         let binding = binding.clone();
+        let device_write = !matches!(event, SerialToolbarEvent::UpdateDisplayOptions(_));
         cx.spawn(async move |root, cx| {
             let result = executor
                 .run(move |cancel| async move {
@@ -163,33 +220,54 @@ impl RootView {
                 })
                 .await;
             let _ = root.update(cx, |root, cx| {
-                if root.terminal_view_bindings.get(&binding.session_id) != Some(&binding) {
-                    return;
-                }
-                let Some(entry) = root
+                let entry = root
                     .serial_toolbars
                     .get_mut(&binding.session_id)
-                    .filter(|entry| entry.binding == binding)
-                else {
+                    .filter(|entry| {
+                        entry.binding == binding
+                            && root.terminal_view_bindings.get(&binding.session_id)
+                                == Some(&binding)
+                    });
+                let Some(attached) = root.serial_requests.finish(
+                    &binding,
+                    request_id,
+                    entry.as_ref().and_then(|entry| entry.pending),
+                ) else {
                     return;
                 };
-                entry.pending = false;
-                match result {
-                    Ok((action, snapshot)) => {
-                        match snapshot {
-                            Ok(snapshot) => set_toolbar_snapshot(&toolbar, snapshot, false, cx),
-                            Err(error) => {
-                                root.status = Some(error.public_message().to_owned().into())
-                            }
+                let mut entry = entry.filter(|_| attached);
+                let (action, snapshot) = match result {
+                    Ok((action, snapshot)) => (action, Some(snapshot)),
+                    Err(error) => (
+                        Err(error),
+                        entry.as_ref().map(|entry| entry.control.snapshot()),
+                    ),
+                };
+                if let Some(entry) = entry.as_mut() {
+                    entry.pending = None;
+                    match snapshot {
+                        Some(Ok(snapshot)) => {
+                            set_toolbar_snapshot(&entry.toolbar, snapshot, false, cx)
                         }
-                        if let Err(error) = action {
-                            root.status = Some(error.public_message().to_owned().into());
+                        Some(Err(error)) => {
+                            root.status = Some(error.public_message().to_owned().into())
                         }
+                        None => {}
                     }
-                    Err(error) => {
-                        if let Ok(snapshot) = entry.control.snapshot() {
-                            set_toolbar_snapshot(&toolbar, snapshot, false, cx);
-                        }
+                }
+                if let Err(error) = action {
+                    use kerminal_application::PublicErrorCode;
+                    if device_write
+                        && !matches!(
+                            error.public_code(),
+                            PublicErrorCode::Invalid
+                                | PublicErrorCode::CapabilityNotSupported
+                                | PublicErrorCode::Unsupported
+                                | PublicErrorCode::Cancelled
+                        )
+                    {
+                        root.status = Some(serial_write_failure(&binding, &error));
+                    } else if attached {
                         root.status = Some(error.public_message().to_owned().into());
                     }
                 }
@@ -206,6 +284,10 @@ impl RootView {
         self.serial_toolbars.remove(session_id);
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/root_serial_toolbar.rs"]
+mod tests;
 
 /// 只显示设备确认过的投影；忙状态统一禁用重复提交。
 ///

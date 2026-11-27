@@ -218,21 +218,14 @@ fn palette_change_does_not_hide_other_runtime_changes() {
 /// @author kongweiguang
 #[test]
 fn terminal_palette_selection_keeps_theme_identity_across_appearances() {
-    use crate::root::preferences::terminal_scheme_for_snapshot;
-    use gpui_kit::WindowAppearance;
     let mut snapshot = SettingsSnapshot::default();
     snapshot.terminal.color_scheme = TerminalColorScheme::Solarized;
     snapshot.terminal.light_color_scheme = TerminalColorScheme::Github;
     snapshot.terminal.dark_color_scheme = TerminalColorScheme::TokyoNight;
-    for (mode, appearance) in [
-        (ThemeMode::Light, WindowAppearance::Dark),
-        (ThemeMode::Dark, WindowAppearance::Light),
-        (ThemeMode::System, WindowAppearance::Light),
-        (ThemeMode::System, WindowAppearance::Dark),
-    ] {
+    for mode in [ThemeMode::Light, ThemeMode::Dark, ThemeMode::System] {
         snapshot.theme_mode = mode;
         assert_eq!(
-            terminal_scheme_for_snapshot(&snapshot, appearance),
+            RuntimePreferences::from_snapshot(&snapshot, &[]).terminal_color_scheme,
             TerminalColorScheme::Solarized
         );
     }

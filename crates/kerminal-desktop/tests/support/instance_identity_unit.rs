@@ -19,8 +19,15 @@ use tokio::time::Instant;
 
 use super::{
     APPLICATION_ID, ApplicationRuntime, HostCommand, RootViewEvent, activate_existing_instance,
-    host_command_from_root_event, normalize_path, single_instance_id, spawn_window_state_flush,
+    normalize_path, single_instance_id, spawn_window_state_flush, try_host_command_from_root_event,
 };
+
+/// 宿主测试只构造有关闭截止时间的事件，遇到其它事件应在断言处失败。
+///
+/// @author kongweiguang
+fn host_command_from_root_event(event: &RootViewEvent) -> (HostCommand, Instant) {
+    try_host_command_from_root_event(event).expect("test fixture must be a host event")
+}
 
 static NEXT_TEST_INSTANCE: AtomicU64 = AtomicU64::new(1);
 
@@ -333,6 +340,58 @@ fn window_state_flush_bridge_accepts_non_tokio_waiter() {
     assert_eq!(
         block_on_without_tokio(receipt).expect("runtime task should return a receipt"),
         None
+    );
+}
+
+/// 通过桌面驱动实际使用的步骤核对 A 确认后直接继续主窗口退出，无需再访问 B 的原生句柄。
+///
+/// @author kongweiguang
+#[test]
+fn desktop_finishes_quit_after_queued_window_closed_independently() {
+    use super::{DesktopWindowQuit, DesktopWindows, QuitIntent, WindowCloseStep};
+    let mut windows = DesktopWindows {
+        coordinator: Default::default(),
+        primary: None,
+        secondary: Default::default(),
+        pending_quit: None,
+    };
+    let a = windows
+        .coordinator
+        .borrow_mut()
+        .reserve_secondary()
+        .expect("A");
+    let b = windows
+        .coordinator
+        .borrow_mut()
+        .reserve_secondary()
+        .expect("B");
+    let (round_id, _) = windows
+        .coordinator
+        .borrow_mut()
+        .begin_global_close()
+        .expect("退出轮次");
+    windows.pending_quit = Some(DesktopWindowQuit {
+        round_id,
+        intent: QuitIntent::Exit,
+    });
+    assert_eq!(
+        windows.next_close_step(),
+        Some(WindowCloseStep::Confirm {
+            round_id,
+            window_id: a
+        })
+    );
+    assert!(windows.coordinator.borrow_mut().remove_secondary(b));
+    assert!(
+        windows
+            .coordinator
+            .borrow_mut()
+            .secondary_close_ready(round_id, a)
+    );
+    assert!(windows.coordinator.borrow_mut().remove_secondary(a));
+    assert_eq!(
+        windows.next_close_step(),
+        Some(WindowCloseStep::Finish { round_id })
     );
 }
 

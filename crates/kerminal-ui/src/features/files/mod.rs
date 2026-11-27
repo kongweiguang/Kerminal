@@ -6,6 +6,7 @@ mod context_menu;
 mod dialog;
 mod directory_follow;
 mod drag_drop;
+mod host_key;
 mod host_picker;
 mod host_tabs;
 mod permissions;
@@ -64,8 +65,10 @@ use workspace_context::CompactFilesContext;
 pub(crate) use workspace_context::FileBrowserContextSnapshot;
 pub use workspace_context::{FileWorkspaceDirectoryChanged, OpenDirectoryInWorkspaceRequested};
 
+use crate::features::connections::host_key_dialog::HostKeyIssue;
 use crate::locale;
 use crate::ui_motion::{TargetDataEntrance, motion_allowed};
+use host_key::DirectoryReadAttempt;
 use transfer_refresh::{
     TransferRefreshScope, completed_transfer_refresh_directories, panel_needs_transfer_refresh,
 };
@@ -84,8 +87,14 @@ pub(crate) struct ActivateEditorFileRequested {
 }
 
 /// 文件面板只向 Root 投递端点变化与主机选择，不在 UI 安装远端 Shell 配置。
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(crate) enum FilesPaneEvent {
+    HostKeyChallenge {
+        side: FilePaneSide,
+        generation: u64,
+        endpoint: FileEndpoint,
+        issue: HostKeyIssue,
+    },
     TransferEndpointsChanged {
         left: FileEndpoint,
         right: Option<FileEndpoint>,
@@ -125,6 +134,8 @@ struct BrowserPanel {
     directory_error: Option<String>,
     /// 失败读取仍指向原请求，重试不能退回保留旧清单的已提交目录。
     failed_directory: Option<FileEndpoint>,
+    /// 仅最近仍可续接的握手保留资格，重试原请求时消费。
+    host_key_endpoint: Option<FileEndpoint>,
     generation: u64,
     tree: tree::FileTreeBrowser,
     tree_widget: Option<tree::TreeWidget>,
@@ -1758,6 +1769,15 @@ impl FilesPane {
             }
             TreeEvent::Collapsed(_) => {
                 self.panels[side].tree.collapse(&endpoint);
+                if self.panels[side]
+                    .host_key_endpoint
+                    .as_ref()
+                    .is_some_and(|pending| {
+                        pending == &endpoint || tree::is_descendant_endpoint(pending, &endpoint)
+                    })
+                {
+                    self.panels[side].host_key_endpoint = None;
+                }
                 if let Some(entry) = self.panels[side].tree.entry(&endpoint)
                     && self.panels[side].selected.as_ref().is_some_and(|selected| {
                         parent_endpoint(&selected.endpoint).as_ref() == Some(&endpoint)
@@ -1829,6 +1849,17 @@ impl FilesPane {
     ///
     /// @author kongweiguang
     fn load_tree_directory(&mut self, side: usize, endpoint: FileEndpoint, cx: &mut Context<Self>) {
+        self.read_tree_directory(side, endpoint, DirectoryReadAttempt::Initial, cx);
+    }
+
+    /// 树节点只在回执仍能结束原请求时投递握手挑战，自动重试保留自己的次数限制。
+    fn read_tree_directory(
+        &mut self,
+        side: usize,
+        endpoint: FileEndpoint,
+        attempt: DirectoryReadAttempt,
+        cx: &mut Context<Self>,
+    ) {
         if self.panels[side].loading {
             return;
         }
@@ -1843,6 +1874,9 @@ impl FilesPane {
         let external_target_lease = self.external_target_lease_for_endpoint(&endpoint);
         let files = self.files.clone();
         let executor = self.executor.clone();
+        if self.panels[side].host_key_endpoint.as_ref() == Some(&endpoint) {
+            self.panels[side].host_key_endpoint = None;
+        }
         let request_endpoint = endpoint.clone();
         cx.spawn(async move |this, cx| {
             let result = executor
@@ -1851,8 +1885,7 @@ impl FilesPane {
                     let _external_target_scope = external_target_lease;
                     files.list_directory(cancel, request_endpoint).await
                 })
-                .await
-                .map_err(|error| localized_error(&error));
+                .await;
             cx.update(|app| {
                 let _ = this.update(app, |pane, cx| {
                     if pane.panels[side].generation != generation {
@@ -1882,6 +1915,12 @@ impl FilesPane {
                         cx.notify();
                         return;
                     }
+                    let mut issue = None;
+                    let result = result.map_err(|error| {
+                        let (message, challenge) = attempt.failure(&endpoint, &error);
+                        issue = challenge;
+                        message
+                    });
                     let completed = pane.panels[side].tree.complete_directory_request(
                         &endpoint,
                         generation,
@@ -1890,6 +1929,9 @@ impl FilesPane {
                         result,
                     );
                     if completed {
+                        if let Some(issue) = issue {
+                            pane.emit_host_key_challenge(side, generation, endpoint, issue, cx);
+                        }
                         cx.notify();
                     }
                 });
@@ -3755,6 +3797,18 @@ impl FilesPane {
     ///
     /// @author kongweiguang
     fn load_panel_at(&mut self, side: usize, endpoint: FileEndpoint, cx: &mut Context<Self>) {
+        self.read_panel_directory(side, endpoint, DirectoryReadAttempt::Initial, cx);
+    }
+
+    /// 保留用户请求的端点直到握手确认完成，自动续接仍通过正常导航代次收尾。
+    fn read_panel_directory(
+        &mut self,
+        side: usize,
+        endpoint: FileEndpoint,
+        attempt: DirectoryReadAttempt,
+        cx: &mut Context<Self>,
+    ) {
+        self.panels[side].host_key_endpoint = None;
         if side == 1 {
             self.terminal_directory_follow_generation = None;
         }
@@ -3940,10 +3994,19 @@ impl FilesPane {
                             }
                         }
                         Err(error) => {
-                            let error_message = localized_error(&error);
-                            panel.directory_error = Some(error_message);
+                            let (message, issue) = attempt.failure(&requested_endpoint, &error);
+                            panel.directory_error = Some(message);
                             panel.failed_directory = Some(requested_endpoint.clone());
-                            pane.panels[side].pending_selection = None;
+                            panel.pending_selection = None;
+                            if let Some(issue) = issue {
+                                pane.emit_host_key_challenge(
+                                    side,
+                                    generation,
+                                    requested_endpoint.clone(),
+                                    issue,
+                                    cx,
+                                );
+                            }
                         }
                     }
                     if entrance_succeeded && side == 1 && pane.compact_layout {
@@ -5173,6 +5236,7 @@ impl BrowserPanel {
             loading: false,
             directory_error: None,
             failed_directory: None,
+            host_key_endpoint: None,
             generation: 0,
             tree: tree::FileTreeBrowser::default(),
             tree_widget: None,

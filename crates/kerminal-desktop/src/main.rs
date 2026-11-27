@@ -53,7 +53,7 @@ mod update_configuration;
 
 use std::{
     cell::RefCell,
-    collections::{BTreeMap, VecDeque},
+    collections::BTreeMap,
     error::Error,
     future::Future,
     io,
@@ -771,11 +771,36 @@ struct DesktopWindows {
     pending_quit: Option<DesktopWindowQuit>,
 }
 
-/// 每轮全局退出冻结窗口顺序与用户意图，取消后不能由迟到回执复活。
+/// 宿主只保存轮次与退出意图，窗口顺序由协调器的存活集合决定。
 struct DesktopWindowQuit {
     round_id: u64,
     intent: QuitIntent,
-    remaining: VecDeque<u64>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum WindowCloseStep {
+    Confirm { round_id: u64, window_id: u64 },
+    Finish { round_id: u64 },
+}
+
+impl DesktopWindows {
+    /// 每次应答后重查权威集合，确保等待期间独立关闭的窗口不会再被索取句柄。
+    ///
+    /// @author kongweiguang
+    fn next_close_step(&self) -> Option<WindowCloseStep> {
+        let round_id = self.pending_quit.as_ref()?.round_id;
+        let coordinator = self.coordinator.borrow();
+        if let Some(window_id) = coordinator.next_secondary_to_close(round_id) {
+            Some(WindowCloseStep::Confirm {
+                round_id,
+                window_id,
+            })
+        } else {
+            coordinator
+                .global_close_ready(round_id)
+                .then_some(WindowCloseStep::Finish { round_id })
+        }
+    }
 }
 
 /// 在原窗口上下文更新 Root，避免从另一个窗口重入焦点和弹层状态。
@@ -1007,7 +1032,12 @@ fn route_secondary_window_event(
             });
         }
         RootViewEvent::SecondaryWindowCloseReady { window_id } => {
-            if !close_secondary_window(&windows, window_id, app) {
+            let active = matches!(windows.borrow().next_close_step(), Some(WindowCloseStep::Confirm { window_id: active, .. }) if active == window_id);
+            if close_secondary_window(&windows, window_id, app) {
+                if active {
+                    drive_global_window_close(windows, app);
+                }
+            } else {
                 source.update(app, |root, cx| {
                     root.report_quit_failure(QuitIntent::Exit, "窗口未能关闭，请重试。", cx)
                 });
@@ -1034,10 +1064,17 @@ fn route_secondary_window_event(
             }
         }
         RootViewEvent::SecondaryWindowCloseCancelledForRound {
-            window_id: _,
+            window_id,
             round_id,
         } => {
-            cancel_global_window_close(&windows, round_id, app);
+            if windows.borrow().next_close_step()
+                == Some(WindowCloseStep::Confirm {
+                    round_id,
+                    window_id,
+                })
+            {
+                cancel_global_window_close(&windows, round_id, app);
+            }
         }
         RootViewEvent::CoordinateGlobalQuit { intent, update_id } => {
             let primary = windows.borrow().primary.clone();
@@ -1112,39 +1149,37 @@ fn cancel_global_window_close(windows: &Rc<RefCell<DesktopWindows>>, round_id: u
 ///
 /// @author kongweiguang
 fn drive_global_window_close(windows: Rc<RefCell<DesktopWindows>>, app: &mut App) {
-    let next = {
-        let mut state = windows.borrow_mut();
-        let Some(pending) = state.pending_quit.as_mut() else {
-            return;
-        };
-        let round_id = pending.round_id;
-        let next = pending.remaining.pop_front();
-        (round_id, next)
+    let Some(step) = windows.borrow().next_close_step() else {
+        return;
     };
-    if let Some(window_id) = next.1 {
+    if let WindowCloseStep::Confirm {
+        round_id,
+        window_id,
+    } = step
+    {
         let target = windows.borrow().secondary.get(&window_id).cloned();
         let Some((root, handle)) =
             target.and_then(|(root, handle)| root.upgrade().map(|root| (root, handle)))
         else {
-            cancel_global_window_close(&windows, next.0, app);
+            cancel_global_window_close(&windows, round_id, app);
             return;
         };
         let accepted = update_window_root(&root, handle, app, |root, window, cx| {
-            root.request_secondary_window_close(Some(next.0), window, cx);
+            root.request_secondary_window_close(Some(round_id), window, cx);
             true
         });
         if !accepted {
-            cancel_global_window_close(&windows, next.0, app);
+            cancel_global_window_close(&windows, round_id, app);
         }
         return;
     }
+    let WindowCloseStep::Finish { round_id } = step else {
+        return;
+    };
     let completion = {
         let mut state = windows.borrow_mut();
-        if !state.coordinator.borrow().global_close_ready(next.0) {
-            return;
-        }
         let pending = state.pending_quit.take();
-        state.coordinator.borrow_mut().cancel_global_close(next.0);
+        state.coordinator.borrow_mut().cancel_global_close(round_id);
         pending.zip(state.primary.clone())
     };
     if let Some((pending, (root, _))) = completion
@@ -1165,14 +1200,10 @@ fn begin_global_window_close(
     app: &mut App,
 ) {
     let coordinator = windows.borrow().coordinator.clone();
-    let Some((round_id, ids)) = coordinator.borrow_mut().begin_global_close() else {
+    let Some((round_id, _)) = coordinator.borrow_mut().begin_global_close() else {
         return;
     };
-    windows.borrow_mut().pending_quit = Some(DesktopWindowQuit {
-        round_id,
-        intent,
-        remaining: ids.into(),
-    });
+    windows.borrow_mut().pending_quit = Some(DesktopWindowQuit { round_id, intent });
     drive_global_window_close(windows, app);
 }
 
@@ -1578,14 +1609,6 @@ fn try_host_command_from_root_event(event: &RootViewEvent) -> Option<(HostComman
         _ => return None,
     };
     Some((command, deadline))
-}
-
-/// 旧宿主契约测试只构造收尾事件，测试适配保留原返回形状而生产路径显式拒绝其他事件。
-///
-/// @author kongweiguang
-#[cfg(test)]
-fn host_command_from_root_event(event: &RootViewEvent) -> (HostCommand, TokioInstant) {
-    try_host_command_from_root_event(event).expect("test fixture must be a host event")
 }
 
 /// 将 Tokio timer 与窗口持久化等待放进共享 runtime，GPUI 只接收无 runtime 要求的 oneshot 回执。

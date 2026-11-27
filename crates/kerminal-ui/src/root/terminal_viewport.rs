@@ -9,6 +9,38 @@ use kerminal_terminal::snapshot::RenderSnapshot;
 
 use super::{CenterPanel, RootView, RuntimePanePhase, SessionCommand};
 
+/// 会话、输出、网格和视口须来自同一帧，单看界面缓存可能错过尚未回投的滚动。
+///
+/// @author kongweiguang
+pub(super) fn copy_frame_matches(captured: &RenderSnapshot, current: &RenderSnapshot) -> bool {
+    captured.session_id == current.session_id
+        && captured.revision == current.revision
+        && captured.grid_epoch == current.grid_epoch
+        && captured.size == current.size
+        && captured.scroll_origin == current.scroll_origin
+        && captured.scrollback_offset == current.scrollback_offset
+}
+
+/// 从持有 binding 的引擎重新读取视口，用于提交剪贴板前的校验。
+///
+/// @author kongweiguang
+pub(super) async fn verify_live_copy_frame(
+    sessions: &dyn kerminal_application::SessionService,
+    binding: &UiSessionBinding,
+    captured: &RenderSnapshot,
+) -> kerminal_application::AppResult<()> {
+    let current = sessions
+        .render_snapshot_ui(binding.clone(), Default::default())
+        .await?;
+    if copy_frame_matches(captured, &current) {
+        Ok(())
+    } else {
+        Err(kerminal_application::AppError::conflict(
+            "终端内容或视口已变化，复制已取消。",
+        ))
+    }
+}
+
 impl RootView {
     /// 历史页持有 Root 的只读焦点；明确更新逻辑 pane 后才聚焦，避免分屏间的复制落错目标。
     pub(crate) fn focus_terminal_history_target(

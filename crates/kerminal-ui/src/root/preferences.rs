@@ -353,17 +353,6 @@ pub(super) fn interaction_policy(root: &RootView) -> Option<TerminalInteractionP
     interaction_policy_from_snapshot(root.settings_snapshot.as_ref())
 }
 
-/// 主题身份只有一份，浅深 palette 由实际应用外观选择，避免切换外观时换成另一主题。
-/// 生产色盘直接读取完整设置；此投影仅保留供兼容性测试核对。
-/// @author kongweiguang
-#[cfg(test)]
-pub(super) fn terminal_scheme_for_snapshot(
-    snapshot: &SettingsSnapshot,
-    _appearance: gpui_kit::WindowAppearance,
-) -> kerminal_application::preferences::TerminalColorScheme {
-    snapshot.terminal.color_scheme
-}
-
 /// 关键词只从已加载快照刷新各 pane；失败提示和旧规则保留由工具叶子统一负责。
 ///
 /// @author kongweiguang
