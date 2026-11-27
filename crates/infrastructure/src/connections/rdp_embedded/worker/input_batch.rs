@@ -21,6 +21,8 @@ use crate::connections::rdp_embedded::{
     events::EventHub,
     input::{RdpInputTranslator, coalesce_mouse_moves, slow_path_input},
     worker_clipboard,
+    worker_clipboard_files::ClipboardFileManager,
+    worker_clipboard_io::report,
 };
 
 const INPUT_BATCH_LIMIT: usize = 64;
@@ -28,13 +30,14 @@ const INPUT_BATCH_LIMIT: usize = 64;
 /// 有界读取队列并只合并连续鼠标移动；通道边界及每次写入之间检查取消，防止长批次延迟关闭。
 pub(super) async fn process(
     connection: &mut ActiveConnection,
-    translator: &mut RdpInputTranslator,
+    actors: (&mut RdpInputTranslator, &mut ClipboardFileManager),
     input: &mut mpsc::Receiver<RdpInputCommand>,
     first: RdpInputCommand,
     pending_resize: &mut Option<(u16, u16, u16, Instant)>,
     events: &EventHub,
     cancellations: (&CancellationToken, &CancellationToken),
 ) -> ActiveResult<()> {
+    let (translator, files) = actors;
     let mut commands = Vec::with_capacity(INPUT_BATCH_LIMIT);
     commands.push(first);
     while commands.len() < INPUT_BATCH_LIMIT {
@@ -136,6 +139,38 @@ pub(super) async fn process(
                     }
                 }
             }
+            RdpInputCommand::SetClipboardFiles(paths) => {
+                send_input(connection, &batch, events, cancellations).await?;
+                if cancelled(cancellations) {
+                    return Ok(());
+                }
+                batch.clear();
+                if connection.clipboard_id.is_none() {
+                    report(events, connection.phase(), "远端未提供 RDP 剪贴板通道")
+                        .map_err(protocol_failure)?;
+                    continue;
+                }
+                if let Err(error) = files.begin_local(&mut connection.stage, paths, None) {
+                    report(events, connection.phase(), error.public_message())
+                        .map_err(protocol_failure)?;
+                }
+            }
+            RdpInputCommand::DropLocalFiles { paths, x, y } => {
+                send_input(connection, &batch, events, cancellations).await?;
+                if cancelled(cancellations) {
+                    return Ok(());
+                }
+                batch.clear();
+                if connection.clipboard_id.is_none() {
+                    report(events, connection.phase(), "远端未提供 RDP 剪贴板通道")
+                        .map_err(protocol_failure)?;
+                    continue;
+                }
+                if let Err(error) = files.begin_local(&mut connection.stage, paths, Some((x, y))) {
+                    report(events, connection.phase(), error.public_message())
+                        .map_err(protocol_failure)?;
+                }
+            }
             command => batch.extend(translator.translate(&command).map_err(protocol_failure)?),
         }
     }
@@ -148,7 +183,7 @@ fn cancelled((close, open_cancel): (&CancellationToken, &CancellationToken)) -> 
 }
 
 /// 同段输入按序合并；按协议事件上限切分，并保留网络写入失败的分类。
-async fn send_input(
+pub(super) async fn send_input(
     connection: &mut ActiveConnection,
     input: &[FastPathInputEvent],
     events: &EventHub,

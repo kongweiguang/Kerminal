@@ -3,8 +3,9 @@
 //! @author kongweiguang
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     future::Future,
+    path::PathBuf,
     pin::Pin,
     sync::{
         Arc, Mutex, Weak,
@@ -31,9 +32,15 @@ use uuid::Uuid;
 
 pub mod channels;
 pub mod cliprdr;
+pub mod cliprdr_cache;
+pub mod cliprdr_download;
+pub mod cliprdr_drop;
+mod cliprdr_file_worker;
 pub mod cliprdr_files;
 pub mod cliprdr_image;
 pub mod cliprdr_limit;
+pub mod cliprdr_raw;
+pub mod cliprdr_raw_frames;
 mod config;
 mod diagnostics;
 mod events;
@@ -49,6 +56,8 @@ mod rdpdr_worker;
 pub mod tls;
 mod worker;
 mod worker_clipboard;
+mod worker_clipboard_files;
+mod worker_clipboard_io;
 
 use events::{EventHub, FailedEventStream};
 
@@ -60,6 +69,9 @@ type Registry = Mutex<HashMap<Uuid, Arc<ManagedEmbeddedSession>>>;
 pub struct IronRdpSessionFactory {
     sessions: Arc<Registry>,
     shutting_down: AtomicBool,
+    cache_root: PathBuf,
+    cache_sessions: Mutex<HashSet<Uuid>>,
+    cache_cleanup: AsyncMutex<Option<JoinHandle<AppResult<()>>>>,
 }
 
 struct ManagedEmbeddedSession {
@@ -91,9 +103,25 @@ impl Default for IronRdpSessionFactory {
 impl IronRdpSessionFactory {
     /// 会话在调用方的共享 runtime 上执行，工厂只负责登记和关闭资源。
     pub fn new() -> Self {
+        Self::build(cliprdr_cache::clipboard_cache_root())
+    }
+
+    /// 测试或隔离宿主可指定绝对缓存根，避免接触真实用户会话目录。
+    pub fn with_cache_root(root: PathBuf) -> AppResult<Self> {
+        if !root.is_absolute() {
+            return Err(AppError::invalid("RDP 剪贴板缓存根必须为绝对路径"));
+        }
+        Ok(Self::build(root))
+    }
+
+    /// 缓存登记与受管清理任务由工厂持有，单个会话关闭后仍可继续粘贴。
+    fn build(root: PathBuf) -> Self {
         Self {
             sessions: Arc::new(Mutex::new(HashMap::new())),
             shutting_down: AtomicBool::new(false),
+            cache_root: root,
+            cache_sessions: Mutex::new(HashSet::new()),
+            cache_cleanup: AsyncMutex::new(None),
         }
     }
 
@@ -115,7 +143,50 @@ impl IronRdpSessionFactory {
             session.close_until(deadline).await?;
             completed += 1;
         }
+        self.cleanup_clipboard_cache(deadline).await?;
         Ok(completed)
+    }
+
+    /// 清理任务跨超时保留 owner；重试等待同一任务，不冒称缓存已释放。
+    async fn cleanup_clipboard_cache(&self, deadline: TokioInstant) -> AppResult<()> {
+        let mut cleanup = timeout_at(deadline, self.cache_cleanup.lock())
+            .await
+            .map_err(|_| AppError::timeout("等待 RDP 剪贴板缓存清理锁"))?;
+        if cleanup.is_none() {
+            let ids = self
+                .cache_sessions
+                .lock()
+                .map_err(|_| AppError::infrastructure("RDP 剪贴板缓存目录不可用"))?
+                .iter()
+                .copied()
+                .collect::<Vec<_>>();
+            if ids.is_empty() {
+                return Ok(());
+            }
+            let root = self.cache_root.clone();
+            *cleanup = Some(tokio::task::spawn_blocking(move || {
+                for id in ids {
+                    cliprdr_cache::cleanup_session(&root, id)?;
+                }
+                Ok(())
+            }));
+        }
+        let task = cleanup
+            .as_mut()
+            .ok_or_else(|| AppError::infrastructure("RDP 剪贴板清理任务不可用"))?;
+        let outcome = timeout_at(deadline, task)
+            .await
+            .map_err(|_| AppError::timeout("等待 RDP 剪贴板缓存清理"))?;
+        *cleanup = None;
+        let result = outcome.map_err(|error| {
+            AppError::infrastructure_with_source("RDP 剪贴板缓存清理任务失败", error)
+        })?;
+        result?;
+        self.cache_sessions
+            .lock()
+            .map_err(|_| AppError::infrastructure("RDP 剪贴板缓存目录不可用"))?
+            .clear();
+        Ok(())
     }
 }
 
@@ -169,6 +240,10 @@ impl RdpSessionFactory for IronRdpSessionFactory {
                 return Err(AppError::conflict("RDP 会话数量已达上限"));
             }
             let id = Uuid::new_v4();
+            self.cache_sessions
+                .lock()
+                .map_err(|_| AppError::infrastructure("RDP 剪贴板缓存目录不可用"))?
+                .insert(id);
             let cancellation = CancellationToken::new();
             let events = EventHub::new();
             let (input, receiver) = mpsc::channel(INPUT_CAPACITY);
@@ -179,6 +254,10 @@ impl RdpSessionFactory for IronRdpSessionFactory {
                 receiver,
                 events.clone(),
                 ready_sender,
+                worker::ClipboardSession {
+                    id,
+                    root: self.cache_root.clone(),
+                },
             ));
             let managed = Arc::new(ManagedEmbeddedSession {
                 id,
@@ -284,9 +363,13 @@ impl RdpSessionHandle for IronRdpSessionHandle {
             {
                 return Err(AppError::invalid("RDP 剪贴板图片无效或过大"));
             }
-            // 尚未接入协议时在入队前明确拒绝，避免普通输入翻译器关闭当前会话。
-            RdpInputCommand::SetClipboardFiles(_) | RdpInputCommand::DropLocalFiles { .. } => {
-                return Err(AppError::capability_not_supported("RDP file clipboard"));
+            RdpInputCommand::SetClipboardFiles(paths)
+            | RdpInputCommand::DropLocalFiles { paths, .. }
+                if paths.is_empty()
+                    || paths.len() > cliprdr_files::MAX_FILE_ENTRIES
+                    || paths.iter().any(|path| !path.is_absolute()) =>
+            {
+                return Err(AppError::invalid("RDP 文件剪贴板路径无效"));
             }
             _ => {}
         }

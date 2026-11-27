@@ -8,13 +8,18 @@ use ironrdp_cliprdr::{
     backend::CliprdrBackend,
     pdu::{
         ClipboardFormat, ClipboardFormatId, ClipboardFormatName, ClipboardGeneralCapabilityFlags,
-        FileContentsRequest, FileContentsResponse, FormatDataRequest, FormatDataResponse,
-        LockDataId, OwnedFormatDataResponse,
+        FileContentsRequest, FileContentsResponse, FileDescriptor, FormatDataRequest,
+        FormatDataResponse, LockDataId, OwnedFileContentsResponse, OwnedFormatDataResponse,
     },
 };
 use ironrdp_core::{IntoOwned, impl_as_any};
-use kerminal_application::{AppError, AppResult};
-use sha2::{Digest, Sha256};
+use kerminal_application::{AppError, AppResult, connections::rdp_session::RdpInputCommand};
+
+mod file_state;
+mod text;
+use file_state::FileState;
+pub(super) use text::validate_text;
+use text::{decode_unicode_text, text_hash};
 
 use super::cliprdr_image::ClipboardImage;
 use crate::platform::rdp_clipboard::image::MAX_IMAGE_BYTES;
@@ -43,12 +48,36 @@ pub enum ClipboardAction {
         bytes: Vec<u8>,
     },
     SendFileError(FileContentsResponse<'static>),
+    RequestFiles {
+        generation: u64,
+        format: ClipboardFormatId,
+    },
+    RemoteFiles {
+        generation: u64,
+        files: Vec<FileDescriptor>,
+        data_id: Option<u32>,
+    },
+    LocalFileRequest {
+        generation: u64,
+        request: FileContentsRequest,
+    },
+    RemoteFileResponse {
+        generation: u64,
+        response: OwnedFileContentsResponse,
+    },
+    CancelFileDownload {
+        generation: u64,
+    },
+    DropInput(Vec<RdpInputCommand>),
+    DropFailed(&'static str),
+    FileFailed(&'static str),
     RemoteText(String),
     Failed(&'static str),
 }
 
 /// 每个会话独立保存文本状态；Debug 不能输出可能包含密码的剪贴板内容。
 pub struct TextClipboardBackend {
+    file_state: FileState,
     local_text: Option<String>,
     local_image: Option<ClipboardImage>,
     local_image_hash: Option<[u8; 32]>,
@@ -79,6 +108,7 @@ impl Default for TextClipboardBackend {
     /// 新会话不继承前一会话的剪贴板内容与回声状态。
     fn default() -> Self {
         Self {
+            file_state: FileState::default(),
             local_text: None,
             local_image: None,
             local_image_hash: None,
@@ -112,6 +142,11 @@ impl TextClipboardBackend {
             self.generation = self.generation.wrapping_add(1);
             self.remote_hash = None;
             self.remote_image_hash = None;
+            self.file_state.local_generation = None;
+            self.file_state.drops.cancel();
+            if let Some(generation) = self.file_state.remote_generation.take() {
+                self.enqueue(ClipboardAction::CancelFileDownload { generation });
+            }
         }
         self.local_text = Some(text);
         self.local_hash = Some(hash);
@@ -126,6 +161,11 @@ impl TextClipboardBackend {
         if advertise {
             self.generation = self.generation.wrapping_add(1);
             self.remote_image_hash = None;
+            self.file_state.local_generation = None;
+            self.file_state.drops.cancel();
+            if let Some(generation) = self.file_state.remote_generation.take() {
+                self.enqueue(ClipboardAction::CancelFileDownload { generation });
+            }
         }
         self.local_text = None;
         self.local_hash = None;
@@ -171,8 +211,8 @@ impl TextClipboardBackend {
     }
 
     /// 只有成功交给通道编码的通告才能清除待发送标记。
-    pub fn mark_local_advertised(&mut self) {
-        self.local_pending = false;
+    pub fn mark_local_advertised(&mut self) -> AppResult<()> {
+        self.mark_non_file_advertised()
     }
 
     /// 在发送请求前登记代次；远端连续复制时旧响应不能覆盖新内容。
@@ -230,9 +270,11 @@ impl CliprdrBackend for TextClipboardBackend {
         ""
     }
 
-    /// 文本和图片使用基础格式，不宣称文件或锁定能力。
+    /// 协商文件流和大文件；不宣称尚未实现的跨代次锁定能力。
     fn client_capabilities(&self) -> ClipboardGeneralCapabilityFlags {
-        ClipboardGeneralCapabilityFlags::empty()
+        ClipboardGeneralCapabilityFlags::STREAM_FILECLIP_ENABLED
+            | ClipboardGeneralCapabilityFlags::FILECLIP_NO_FILE_PATHS
+            | ClipboardGeneralCapabilityFlags::HUGE_FILE_SUPPORT_ENABLED
     }
 
     /// 通知 actor 真实通道已就绪，不能把初始化中的格式请求当成可用状态。
@@ -252,11 +294,14 @@ impl CliprdrBackend for TextClipboardBackend {
 
     /// 远端明确拒绝通告时不得静默声称剪贴板同步成功。
     fn on_format_list_response(&mut self, ok: bool) {
+        let drop_failure = self.handle_file_ack(ok);
         if !ok {
-            self.rejected = true;
+            self.rejected = !drop_failure;
             self.local_hash = None;
             self.local_image_hash = None;
-            self.enqueue(ClipboardAction::Failed("远端拒绝 RDP 剪贴板格式"));
+            if !drop_failure {
+                self.enqueue(ClipboardAction::Failed("远端拒绝 RDP 剪贴板格式"));
+            }
         } else if self.rejected {
             self.rejected = false;
             self.enqueue(ClipboardAction::Ready);
@@ -273,7 +318,12 @@ impl CliprdrBackend for TextClipboardBackend {
     /// 混合格式同时拉取文本和图片，保留旧 UI 的文本行为并按代次丢弃过期响应。
     fn on_remote_copy(&mut self, formats: &[ClipboardFormat]) {
         self.generation = self.generation.wrapping_add(1);
-        if formats.iter().any(|format| {
+        self.file_state.local_generation = None;
+        self.file_state.drops.cancel();
+        if let Some(generation) = self.file_state.remote_generation.take() {
+            self.enqueue(ClipboardAction::CancelFileDownload { generation });
+        }
+        if let Some(format) = formats.iter().find(|format| {
             format
                 .name()
                 .is_some_and(|name| name.value() == "FileGroupDescriptorW")
@@ -284,7 +334,14 @@ impl CliprdrBackend for TextClipboardBackend {
             self.remote_image_hash = None;
             self.local_text = None;
             self.local_image = None;
-            self.enqueue(ClipboardAction::Failed("当前不支持 RDP 文件剪贴板"));
+            if format.id().is_registered() {
+                self.enqueue(ClipboardAction::RequestFiles {
+                    generation: self.generation,
+                    format: format.id(),
+                });
+            } else {
+                self.enqueue(ClipboardAction::FileFailed("远端 RDP 文件剪贴板格式无效"));
+            }
             return;
         }
         let image = formats
@@ -350,6 +407,12 @@ impl CliprdrBackend for TextClipboardBackend {
             self.enqueue(ClipboardAction::Failed("RDP 剪贴板收到未请求的响应"));
             return;
         };
+        if self.retire_failed_file_request((generation, format)) {
+            if generation == self.generation {
+                self.enqueue(ClipboardAction::FileFailed("远端 RDP 文件列表读取失败"));
+            }
+            return;
+        }
         if generation != self.generation {
             return;
         }
@@ -391,60 +454,38 @@ impl CliprdrBackend for TextClipboardBackend {
         }
     }
 
-    /// 不支持文件剪贴板时明确回复失败，避免远端请求悬挂。
+    /// 文件请求只绑定已通告的当前本地快照；未协商锁定时拒绝带 data_id 的请求。
     fn on_file_contents_request(&mut self, request: FileContentsRequest) {
-        self.enqueue(ClipboardAction::SendFileError(
-            FileContentsResponse::new_error(request.stream_id),
-        ));
+        if request.data_id.is_some() || self.file_state.local_generation != Some(self.generation) {
+            self.enqueue(ClipboardAction::SendFileError(
+                FileContentsResponse::new_error(request.stream_id),
+            ));
+        } else {
+            self.enqueue(ClipboardAction::LocalFileRequest {
+                generation: self.generation,
+                request,
+            });
+        }
     }
 
-    /// 从未发起文件请求，因此无需维护远端文件流状态。
-    fn on_file_contents_response(&mut self, _response: FileContentsResponse<'_>) {}
+    /// 文件响应只排队给 actor，磁盘写入必须在受管阻塞线程执行。
+    fn on_file_contents_response(&mut self, response: FileContentsResponse<'_>) {
+        if let Some(generation) = self.file_state.remote_generation {
+            self.enqueue(ClipboardAction::RemoteFileResponse {
+                generation,
+                response: response.into_owned(),
+            });
+        }
+    }
+
+    /// 原始列表已在 SVC 门禁验证，上游拆分的相对路径仍由下载器再次校验。
+    fn on_remote_file_list(&mut self, files: &[FileDescriptor], data_id: Option<u32>) {
+        self.accept_file_list(files, data_id);
+    }
 
     /// 未协商文件剪贴板锁定能力，不持有可锁定的文件快照。
     fn on_lock(&mut self, _data_id: LockDataId) {}
 
     /// 与不支持文件快照的锁定路径保持对称。
     fn on_unlock(&mut self, _data_id: LockDataId) {}
-}
-
-/// 两种编码都受限，避免短 UTF-8 字符串编码后超过线消息上限。
-pub(super) fn validate_text(text: &str) -> AppResult<()> {
-    if text.contains('\0') || text.len() > MAX_CLIPBOARD_BYTES {
-        return Err(AppError::invalid("RDP 剪贴板文本无效或过大"));
-    }
-    let wire_bytes = text
-        .encode_utf16()
-        .count()
-        .checked_add(1)
-        .and_then(|count| count.checked_mul(2));
-    if wire_bytes.is_none_or(|size| size > MAX_CLIPBOARD_BYTES) {
-        return Err(AppError::invalid("RDP 剪贴板文本无效或过大"));
-    }
-    Ok(())
-}
-
-/// 校验终止符和 UTF-16 配对，不能将损坏的远端字节静默替换为别的文本。
-fn decode_unicode_text(bytes: &[u8]) -> AppResult<String> {
-    if bytes.len() < 2 || bytes.len() > MAX_CLIPBOARD_BYTES || !bytes.len().is_multiple_of(2) {
-        return Err(AppError::invalid("RDP 剪贴板 UTF-16 数据无效"));
-    }
-    let units: Vec<u16> = bytes
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| u16::from_le_bytes(*pair))
-        .collect();
-    if units.last() != Some(&0) || units[..units.len() - 1].contains(&0) {
-        return Err(AppError::invalid("RDP 剪贴板 UTF-16 终止符无效"));
-    }
-    let text = String::from_utf16(&units[..units.len() - 1])
-        .map_err(|_| AppError::invalid("RDP 剪贴板 UTF-16 数据无效"))?;
-    validate_text(&text)?;
-    Ok(text)
-}
-
-/// 只保存内容摘要用于抑制跨端回声，避免长期保留额外明文副本。
-fn text_hash(text: &str) -> [u8; 32] {
-    Sha256::digest(text.as_bytes()).into()
 }

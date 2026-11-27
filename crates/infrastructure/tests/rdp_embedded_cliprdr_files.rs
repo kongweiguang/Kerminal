@@ -76,6 +76,52 @@ fn rdp_cliprdr_file_tree_and_range_requests() {
     assert!(read_local_file(&entries, &request, &cancel).is_err());
 }
 
+/// 扫描后父目录若被替换为链接，范围读取不得跟随到快照以外的文件。
+#[test]
+fn rdp_cliprdr_local_range_rejects_replaced_parent_junction() {
+    let root = tempfile::tempdir().expect("temp");
+    let folder = root.path().join("source");
+    let child = folder.join("child");
+    let outside = root.path().join("outside");
+    fs::create_dir_all(&child).expect("child");
+    fs::create_dir(&outside).expect("outside");
+    fs::write(child.join("data.txt"), b"safe").expect("source file");
+    fs::write(outside.join("data.txt"), b"leak").expect("outside file");
+    let cancel = CancellationToken::new();
+    let entries = collect_local_files(std::slice::from_ref(&folder), &cancel).expect("scan");
+    fs::rename(&child, folder.join("saved")).expect("move child");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, &child).expect("symlink");
+    #[cfg(windows)]
+    if std::os::windows::fs::symlink_dir(&outside, &child).is_err() {
+        let output = std::process::Command::new("cmd.exe")
+            .args(["/C", "mklink", "/J"])
+            .arg(&child)
+            .arg(&outside)
+            .output()
+            .expect("junction");
+        assert!(output.status.success());
+    }
+    let request = FileContentsRequest {
+        stream_id: 1,
+        index: 2,
+        flags: FileContentsFlags::RANGE,
+        position: 0,
+        requested_size: 4,
+        data_id: None,
+    };
+    let result = read_local_file(&entries, &request, &cancel);
+    #[cfg(unix)]
+    fs::remove_file(&child).expect("remove symlink");
+    #[cfg(windows)]
+    fs::remove_dir(&child).expect("remove junction");
+    assert!(result.is_err());
+    assert_eq!(
+        fs::read(outside.join("data.txt")).expect("outside"),
+        b"leak"
+    );
+}
+
 /// Windows 设备名、绝对路径和遍历在任何宿主平台都必须拒绝。
 #[test]
 fn rdp_cliprdr_rejects_dangerous_remote_names() {

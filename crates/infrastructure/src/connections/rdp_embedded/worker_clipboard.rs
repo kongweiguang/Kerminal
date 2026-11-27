@@ -6,17 +6,21 @@ use ironrdp_cliprdr::{CliprdrClient, pdu::ClipboardFormatId};
 use ironrdp_session::ActiveStage;
 use kerminal_application::{
     AppError, AppResult,
-    connections::rdp_session::{RdpSessionEvent, RdpSessionMetadata, RdpSessionPhase},
+    connections::rdp_session::{
+        RdpInputCommand, RdpSessionEvent, RdpSessionMetadata, RdpSessionPhase,
+    },
 };
 
 use super::{
     cliprdr::{ClipboardAction, TextClipboardBackend},
     cliprdr_image::ClipboardImage,
     events::EventHub,
+    worker_clipboard_files::ClipboardFileManager,
+    worker_clipboard_io::{report, submit_file_response},
 };
 
 /// 读取可变通道时明确验证 backend 身份，避免误投其他静态通道。
-fn clipboard(stage: &mut ActiveStage) -> AppResult<&mut CliprdrClient> {
+pub(super) fn clipboard(stage: &mut ActiveStage) -> AppResult<&mut CliprdrClient> {
     stage
         .get_svc_processor_mut::<CliprdrClient>()
         .ok_or_else(|| AppError::capability_not_supported("RDP clipboard channel"))
@@ -39,7 +43,7 @@ pub(super) fn set_text(stage: &mut ActiveStage, text: String) -> AppResult<Optio
     channel
         .downcast_backend_mut::<TextClipboardBackend>()
         .ok_or_else(|| AppError::infrastructure("RDP 剪贴板后端不可用"))?
-        .mark_local_advertised();
+        .mark_local_advertised()?;
     stage
         .process_svc_processor_messages(messages)
         .map(Some)
@@ -66,28 +70,36 @@ pub(super) fn set_image(
     channel
         .downcast_backend_mut::<TextClipboardBackend>()
         .ok_or_else(|| AppError::infrastructure("RDP 剪贴板后端不可用"))?
-        .mark_local_advertised();
+        .mark_local_advertised()?;
     stage
         .process_svc_processor_messages(messages)
         .map(Some)
         .map_err(|error| AppError::infrastructure_with_source("编码 RDP 剪贴板通告失败", error))
 }
 
-/// 按回调顺序处理格式和响应；图片解码交给 blocking pool 并等待任务回收。
+/// 已编码帧与拖放输入分开返回，actor 在同一连接上保持发送顺序。
+pub(super) struct ClipboardDrain {
+    pub(super) frames: Vec<Vec<u8>>,
+    pub(super) input: Vec<RdpInputCommand>,
+}
+
+/// 按回调顺序处理格式和响应；文件 I/O 交给受管阻塞线程。
 pub(super) async fn drain(
     stage: &mut ActiveStage,
     metadata: &mut RdpSessionMetadata,
     events: &EventHub,
     phase: RdpSessionPhase,
-) -> AppResult<Vec<Vec<u8>>> {
+    files: &mut ClipboardFileManager,
+) -> AppResult<ClipboardDrain> {
     let mut frames = Vec::new();
+    let mut input = Vec::new();
     for _ in 0..128 {
         let actions = clipboard(stage)?
             .downcast_backend_mut::<TextClipboardBackend>()
             .ok_or_else(|| AppError::infrastructure("RDP 剪贴板后端不可用"))?
             .take_actions()?;
         if actions.is_empty() {
-            return Ok(frames);
+            return Ok(ClipboardDrain { frames, input });
         }
         for action in actions {
             match action {
@@ -107,9 +119,14 @@ pub(super) async fn drain(
                     })?;
                 }
                 ClipboardAction::Advertise(formats) => {
-                    let messages = clipboard(stage)?.initiate_copy(&formats).map_err(|error| {
+                    let channel = clipboard(stage)?;
+                    let messages = channel.initiate_copy(&formats).map_err(|error| {
                         AppError::infrastructure_with_source("RDP 剪贴板格式通告失败", error)
                     })?;
+                    channel
+                        .downcast_backend_mut::<TextClipboardBackend>()
+                        .ok_or_else(|| AppError::infrastructure("RDP 剪贴板后端不可用"))?
+                        .mark_local_advertised()?;
                     frames.push(stage.process_svc_processor_messages(messages).map_err(
                         |error| {
                             AppError::infrastructure_with_source("编码 RDP 剪贴板格式失败", error)
@@ -186,6 +203,53 @@ pub(super) async fn drain(
                         }
                     }
                 }
+                ClipboardAction::RequestFiles { generation, format } => {
+                    match files.request_remote_list(stage, generation, format) {
+                        Ok(Some(frame)) => frames.push(frame),
+                        Ok(None) => {}
+                        Err(error) => report(events, phase, error.public_message())?,
+                    }
+                }
+                ClipboardAction::RemoteFiles {
+                    generation,
+                    files: descriptors,
+                    data_id,
+                } => {
+                    if let Err(error) = files.start_remote(stage, generation, descriptors, data_id)
+                    {
+                        report(events, phase, error.public_message())?;
+                    }
+                }
+                ClipboardAction::LocalFileRequest {
+                    generation,
+                    request,
+                } => {
+                    if let Some(response) = files.local_request(generation, request)? {
+                        frames.push(submit_file_response(stage, response)?);
+                    }
+                }
+                ClipboardAction::RemoteFileResponse {
+                    generation,
+                    response,
+                } => {
+                    if let Err(error) = files.remote_response(generation, response) {
+                        report(events, phase, error.public_message())?;
+                    }
+                }
+                ClipboardAction::CancelFileDownload { generation } => {
+                    if let Err(error) = files.cancel_remote_generation(generation) {
+                        report(events, phase, error.public_message())?;
+                    }
+                }
+                ClipboardAction::DropInput(commands) => {
+                    files.finish_drop();
+                    input.extend(commands);
+                }
+                ClipboardAction::DropFailed(message) => {
+                    files.finish_drop();
+                    report(events, phase, message)?;
+                }
+                ClipboardAction::FileFailed(message) => report(events, phase, message)?,
                 ClipboardAction::SendText(response) => {
                     let messages =
                         clipboard(stage)?

@@ -41,6 +41,11 @@ impl ClipboardPduLimit {
         }
     }
 
+    /// 已交给上游的分片必须继续使用同一限额路径，不能中途切换门禁。
+    pub fn is_active(&self) -> bool {
+        self.active
+    }
+
     /// 在上游 ChunkProcessor 分配或追加前检查声明长度及实际分片总量。
     pub fn inspect(&mut self, payload: &[u8]) -> AppResult<()> {
         let mut cursor = ReadCursor::new(payload);

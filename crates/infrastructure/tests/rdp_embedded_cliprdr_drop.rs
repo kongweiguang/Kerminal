@@ -1,0 +1,95 @@
+//! RDP 拖放格式确认、超时与输入顺序测试。
+//!
+//! @author kongweiguang
+
+use std::time::{Duration, Instant};
+
+use kerminal_application::connections::rdp_session::{
+    RdpInputCommand, RdpMouseButton, RdpScancodeKind,
+};
+use kerminal_infrastructure::connections::rdp_embedded::cliprdr_drop::{
+    ClipboardDropTracker, DropAcknowledgement,
+};
+
+/// 较早的普通通告 ACK 不能触发拖放，匹配 ACK 后才精确发出鼠标和 Ctrl+V。
+#[test]
+fn rdp_cliprdr_drop_waits_for_matching_ack_and_clicks_target() {
+    let now = Instant::now();
+    let mut tracker = ClipboardDropTracker::default();
+    tracker.announced(1, None, now).expect("initial");
+    tracker.announced(2, Some((123, 456)), now).expect("drop");
+    assert!(matches!(
+        tracker.acknowledge(true, 2, now),
+        DropAcknowledgement::None
+    ));
+    let DropAcknowledgement::Paste(commands) = tracker.acknowledge(true, 2, now) else {
+        panic!("paste")
+    };
+    assert_eq!(
+        commands,
+        vec![
+            RdpInputCommand::MouseMove { x: 123, y: 456 },
+            RdpInputCommand::MouseButton {
+                button: RdpMouseButton::Left,
+                pressed: true,
+                x: 123,
+                y: 456
+            },
+            RdpInputCommand::MouseButton {
+                button: RdpMouseButton::Left,
+                pressed: false,
+                x: 123,
+                y: 456
+            },
+            RdpInputCommand::KeyScancode {
+                scancode: 0x1d,
+                kind: RdpScancodeKind::Normal,
+                pressed: true
+            },
+            RdpInputCommand::KeyScancode {
+                scancode: 0x2f,
+                kind: RdpScancodeKind::Normal,
+                pressed: true
+            },
+            RdpInputCommand::KeyScancode {
+                scancode: 0x2f,
+                kind: RdpScancodeKind::Normal,
+                pressed: false
+            },
+            RdpInputCommand::KeyScancode {
+                scancode: 0x1d,
+                kind: RdpScancodeKind::Normal,
+                pressed: false
+            },
+        ]
+    );
+}
+
+/// 拒绝、超时、取消和旧代次的 ACK 均不能产生粘贴动作。
+#[test]
+fn rdp_cliprdr_drop_rejection_timeout_and_stale_ack_are_safe() {
+    let now = Instant::now();
+    let mut tracker = ClipboardDropTracker::default();
+    tracker.announced(1, Some((1, 2)), now).expect("drop");
+    assert!(matches!(
+        tracker.acknowledge(false, 1, now),
+        DropAcknowledgement::Rejected
+    ));
+    tracker.announced(2, Some((3, 4)), now).expect("drop");
+    assert!(tracker.expire(now + Duration::from_secs(6)));
+    assert!(matches!(
+        tracker.acknowledge(true, 2, now + Duration::from_secs(6)),
+        DropAcknowledgement::None
+    ));
+    tracker.announced(3, Some((5, 6)), now).expect("drop");
+    tracker.cancel();
+    tracker.announced(4, Some((7, 8)), now).expect("new drop");
+    assert!(matches!(
+        tracker.acknowledge(true, 4, now),
+        DropAcknowledgement::None
+    ));
+    assert!(matches!(
+        tracker.acknowledge(true, 4, now),
+        DropAcknowledgement::Paste(_)
+    ));
+}

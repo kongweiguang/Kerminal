@@ -88,6 +88,82 @@ async fn rdp_factory_validates_shared_folder_roots_before_open() {
     );
 }
 
+/// 已关闭会话的完整批次在工厂退出前仍可粘贴，shutdown 必须清理其隔离缓存。
+#[tokio::test(flavor = "current_thread")]
+async fn rdp_factory_shutdown_cleans_closed_session_clipboard_cache() {
+    let temp = tempfile::tempdir().expect("isolated root");
+    let root = temp.path().join("rdp-clipboard");
+    let factory = IronRdpSessionFactory::with_cache_root(root.clone()).expect("factory");
+    let handle = factory
+        .open(target(), CancellationToken::new())
+        .await
+        .expect("open");
+    let session_dir = root.join(handle.session_id().to_string());
+    let batch_dir = session_dir.join(format!("batch-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&batch_dir).expect("batch");
+    let file = batch_dir.join("file.txt");
+    std::fs::write(&file, b"cached").expect("file");
+    handle
+        .close_until(Instant::now() + Duration::from_secs(3))
+        .await
+        .expect("close");
+    assert!(file.exists());
+    factory
+        .shutdown_until(tokio::time::Instant::now() + Duration::from_secs(3))
+        .await
+        .expect("shutdown");
+    assert!(!session_dir.exists());
+}
+
+/// 清理遇到会话目录链接必须拒绝，移除链接后仍可按原登记重试且不删除外部目标。
+#[tokio::test(flavor = "current_thread")]
+async fn rdp_factory_cache_cleanup_rejects_junction_and_retries() {
+    let temp = tempfile::tempdir().expect("isolated root");
+    let root = temp.path().join("cache");
+    let outside = temp.path().join("outside");
+    std::fs::create_dir_all(&root).expect("cache");
+    std::fs::create_dir(&outside).expect("outside");
+    std::fs::write(outside.join("keep.txt"), b"keep").expect("sentinel");
+    let factory = IronRdpSessionFactory::with_cache_root(root.clone()).expect("factory");
+    let handle = factory
+        .open(target(), CancellationToken::new())
+        .await
+        .expect("open");
+    let link = root.join(handle.session_id().to_string());
+    handle
+        .close_until(Instant::now() + Duration::from_secs(3))
+        .await
+        .expect("close");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, &link).expect("symlink");
+    #[cfg(windows)]
+    if std::os::windows::fs::symlink_dir(&outside, &link).is_err() {
+        let output = std::process::Command::new("cmd.exe")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(&outside)
+            .output()
+            .expect("junction");
+        assert!(output.status.success());
+    }
+    assert!(
+        factory
+            .shutdown_until(tokio::time::Instant::now() + Duration::from_secs(3))
+            .await
+            .is_err()
+    );
+    assert!(outside.join("keep.txt").exists());
+    #[cfg(unix)]
+    std::fs::remove_file(&link).expect("remove symlink");
+    #[cfg(windows)]
+    std::fs::remove_dir(&link).expect("remove junction");
+    factory
+        .shutdown_until(tokio::time::Instant::now() + Duration::from_secs(3))
+        .await
+        .expect("retry");
+    assert!(outside.join("keep.txt").exists());
+}
+
 /// 未调度 actor 时输入队列可确定地填满，验证按键不会静默丢失。
 #[tokio::test(flavor = "current_thread")]
 async fn rdp_factory_bounded_input_and_shutdown_gate() {
@@ -104,7 +180,7 @@ async fn rdp_factory_bounded_input_and_shutdown_gate() {
     ));
     assert!(matches!(
         handle.try_send_input(RdpInputCommand::SetClipboardFiles(Vec::new())),
-        Err(AppError::CapabilityNotSupported { .. })
+        Err(AppError::Invalid { .. })
     ));
     for _ in 0..256 {
         handle

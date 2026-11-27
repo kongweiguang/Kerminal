@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use std::{sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use ironrdp_cliprdr::CliprdrClient;
 use ironrdp_connector::connection_activation::ConnectionActivationFactory;
@@ -24,20 +24,25 @@ use tokio::{
     time::{Instant, MissedTickBehavior, timeout},
 };
 use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
 
 use super::{
     channels::encode_display_control_resize,
     cliprdr_limit::ClipboardPduLimit,
+    cliprdr_raw_frames::RawClipboardGate,
     diagnostics::{failure_reason, logon_error_is_auth_failure, remote_disconnect_message},
     events::EventHub,
     framebuffer::{TILE_SIZE, TileFramebuffer},
     handshake,
     input::RdpInputTranslator,
-    worker_clipboard,
+    worker_clipboard_files::ClipboardFileManager,
+    worker_clipboard_io::report,
 };
 
+mod clipboard;
 mod drive;
 mod folders;
+mod frame;
 mod input_batch;
 mod limits;
 mod reactivation;
@@ -50,6 +55,12 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 const FRAME_INTERVAL: Duration = Duration::from_millis(16);
 
+/// 缓存身份由工厂生成，文件名和删除范围不由远端数据控制。
+pub(super) struct ClipboardSession {
+    pub(super) id: Uuid,
+    pub(super) root: PathBuf,
+}
+
 /// 统一上报终态；连接失败和资源回收是不同事实，任务退出后 socket 才被释放。
 pub(super) async fn run(
     target: RdpSessionTarget,
@@ -58,6 +69,7 @@ pub(super) async fn run(
     input: mpsc::Receiver<RdpInputCommand>,
     events: Arc<EventHub>,
     ready: Option<oneshot::Sender<AppResult<()>>>,
+    clipboard_session: ClipboardSession,
 ) -> AppResult<()> {
     let prepared =
         folders::prepare(target.shared_folders.clone(), &open_cancel, &close, ready).await;
@@ -79,6 +91,8 @@ pub(super) async fn run(
             return cleanup_error.map_or(Ok(()), Err);
         }
     };
+    let mut clipboard_files =
+        ClipboardFileManager::new(clipboard_session.id, clipboard_session.root, close.clone());
     let outcome = tokio::select! {
         biased;
         _ = close.cancelled() => Err((RdpCloseReason::UserRequested, None)),
@@ -86,23 +100,41 @@ pub(super) async fn run(
         result = timeout(CONNECT_TIMEOUT, handshake::connect(target, &events, channels)) => match result {
             Err(_) => Err((RdpCloseReason::Timeout, Some(AppError::timeout("RDP 连接")))),
             Ok(Err(error)) => Err((failure_reason(&error), Some(error))),
-            Ok(Ok(connected)) => run_active(connected, &open_cancel, &close, input, &events).await,
+            Ok(Ok(connected)) => run_active(connected, &open_cancel, &close, input, &events, &mut clipboard_files).await,
         },
     };
+    let drop_status = if clipboard_files.cancel_drop() {
+        report(&events, RdpSessionPhase::Disconnected, "RDP 文件拖放已取消")
+    } else {
+        Ok(())
+    };
     close.cancel();
-    let cleanup = if let Some(task) = folder_task {
+    let clipboard_cleanup = clipboard_files.shutdown().await;
+    let folder_cleanup = if let Some(task) = folder_task {
         task.await.map_err(|error| {
             AppError::infrastructure_with_source("RDP 共享目录工作线程异常终止", error)
         })
     } else {
         Ok(())
     };
+    let cleanup = merge_cleanup(
+        merge_cleanup(folder_cleanup, clipboard_cleanup),
+        drop_status,
+    );
     let outcome = match &cleanup {
         Ok(()) => outcome,
         Err(error) => Err((RdpCloseReason::ProtocolError, Some(error.clone()))),
     };
     publish_terminal(&events, outcome)?;
     cleanup
+}
+
+/// 多个受管资源同时失败时保留次要错误链，不能把未完成的清理静默丢掉。
+fn merge_cleanup(first: AppResult<()>, second: AppResult<()>) -> AppResult<()> {
+    match (first, second) {
+        (Ok(()), result) | (result, Ok(())) => result,
+        (Err(first), Err(second)) => Err(first.with_source(second)),
+    }
 }
 
 /// 只在协议和目录线程退出后发布终态；事件失败也不能伪装成已确认关闭。
@@ -142,6 +174,7 @@ struct ActiveConnection {
     fast_input: bool,
     clipboard_id: Option<u16>,
     clipboard_limit: ClipboardPduLimit,
+    clipboard_raw: RawClipboardGate,
     rdpdr_id: Option<u16>,
     rdpdr_limit: ClipboardPduLimit,
     first_frame: bool,
@@ -157,6 +190,7 @@ async fn run_active(
     close: &CancellationToken,
     mut input: mpsc::Receiver<RdpInputCommand>,
     events: &EventHub,
+    clipboard_files: &mut ClipboardFileManager,
 ) -> CloseOutcome {
     let handshake::Connected {
         framed,
@@ -195,6 +229,7 @@ async fn run_active(
         fast_input,
         clipboard_id,
         clipboard_limit: ClipboardPduLimit::default(),
+        clipboard_raw: RawClipboardGate::default(),
         rdpdr_id,
         rdpdr_limit: ClipboardPduLimit::for_rdpdr(),
         first_frame: false,
@@ -234,31 +269,23 @@ async fn run_active(
             frame = connection.framed.read_pdu() => {
                 let (action, frame) = frame.map_err(|error| network_failure(AppError::infrastructure_with_source("RDP 连接已中断，请检查网络后重试", error)))?;
                 let received = connection.framed.last_read_at();
-                connection.inspect_svc_frame(action, &frame).map_err(protocol_failure)?;
-                let output = connection.stage.process(&mut connection.image, action, &frame, received)
-                    .map_err(|error| protocol_failure(AppError::infrastructure_with_source("解码 RDP 数据失败", error)))?;
-                let outcome = connection.process_outputs(output, events).await.map_err(protocol_failure)?;
-                if let Some(message) = outcome.terminated { return Ok((RdpCloseReason::RemoteDisconnected, Some(message))); }
-                if outcome.reactivate
-                    && let Err(error) = connection.reactivate(open_cancel, close, events).await
-                {
-                    if close.is_cancelled() { return Ok((RdpCloseReason::UserRequested, None)); }
-                    if open_cancel.is_cancelled() { return Ok((RdpCloseReason::Cancelled, None)); }
-                    return Err(protocol_failure(error));
+                match frame::process(&mut connection, (action, frame.as_ref(), received), clipboard_files, events, (open_cancel, close)).await? {
+                    frame::FrameOutcome::Pending => continue,
+                    frame::FrameOutcome::Continue => {}
+                    frame::FrameOutcome::Closed(reason, message) => return Ok((reason, message)),
                 }
-                let phase = connection.phase();
-                let frames = worker_clipboard::drain(&mut connection.stage, &mut connection.metadata, events, phase).await.map_err(protocol_failure)?;
-                connection.write_frames(frames).await.map_err(network_failure)?;
+                clipboard::process(&mut connection, &mut translator, clipboard_files, events, (close, open_cancel)).await?;
                 if let Some(frame) = drive::drain(&mut connection.stage, &mut connection.metadata, events).map_err(protocol_failure)? {
                     connection.write_frame(&frame).await.map_err(network_failure)?;
                 }
             }
             command = input.recv() => {
                 let Some(command) = command else { connection.graceful_shutdown().await.map_err(network_failure)?; return Ok((RdpCloseReason::UserRequested, None)); };
-                input_batch::process(&mut connection, &mut translator, &mut input, command, &mut pending_resize, events, (close, open_cancel)).await?;
+                input_batch::process(&mut connection, (&mut translator, clipboard_files), &mut input, command, &mut pending_resize, events, (close, open_cancel)).await?;
             }
             _ = tick.tick() => {
                 connection.flush_tiles(events).map_err(protocol_failure)?;
+                clipboard::process(&mut connection, &mut translator, clipboard_files, events, (close, open_cancel)).await?;
                 if let Some(frame) = drive::drain(&mut connection.stage, &mut connection.metadata, events).map_err(protocol_failure)? {
                     connection.write_frame(&frame).await.map_err(network_failure)?;
                 }

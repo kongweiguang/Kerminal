@@ -4,7 +4,7 @@
 
 use std::{
     collections::HashSet,
-    fs,
+    fs::{self, OpenOptions},
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
@@ -15,6 +15,8 @@ use ironrdp_cliprdr::pdu::{
 };
 use kerminal_application::{AppError, AppResult};
 use tokio_util::sync::CancellationToken;
+
+use super::cliprdr_cache::{ensure_existing_chain, is_link};
 
 /// 文件清单和请求块分别受限，避免一次复制占用无界资源。
 pub const MAX_FILE_ENTRIES: usize = 2_000;
@@ -70,9 +72,10 @@ fn collect_one(
     if output.len() >= MAX_FILE_ENTRIES || wire.encode_utf16().count() > 259 {
         return Err(invalid());
     }
+    ensure_existing_chain(path.parent().ok_or_else(invalid)?)?;
     let metadata = fs::symlink_metadata(path)
         .map_err(|error| AppError::infrastructure_with_source("读取 RDP 剪贴板文件失败", error))?;
-    if unsafe_link(&metadata) || (!metadata.is_file() && !metadata.is_dir()) {
+    if is_link(&metadata) || (!metadata.is_file() && !metadata.is_dir()) {
         return Err(invalid());
     }
     let (parent, name) = wire
@@ -135,6 +138,7 @@ pub fn read_local_file(
     if entry.directory || request.flags.validate().is_err() {
         return Err(invalid());
     }
+    ensure_existing_chain(entry.path.parent().ok_or_else(invalid)?)?;
     if request.flags == FileContentsFlags::SIZE {
         if request.position != 0 || request.requested_size != 8 {
             return Err(invalid());
@@ -142,7 +146,7 @@ pub fn read_local_file(
         let metadata = fs::symlink_metadata(&entry.path).map_err(|error| {
             AppError::infrastructure_with_source("读取 RDP 剪贴板文件失败", error)
         })?;
-        if unsafe_link(&metadata) || !metadata.is_file() || metadata.len() != entry.size {
+        if is_link(&metadata) || !metadata.is_file() || metadata.len() != entry.size {
             return Err(invalid());
         }
         return Ok(FileContentsResponse::new_size_response(
@@ -158,11 +162,30 @@ pub fn read_local_file(
     }
     let metadata = fs::symlink_metadata(&entry.path)
         .map_err(|error| AppError::infrastructure_with_source("读取 RDP 剪贴板文件失败", error))?;
-    if unsafe_link(&metadata) || !metadata.is_file() || metadata.len() != entry.size {
+    if is_link(&metadata) || !metadata.is_file() || metadata.len() != entry.size {
         return Err(invalid());
     }
-    let mut file = fs::File::open(&entry.path)
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(0x0020_0000);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    let mut file = options
+        .open(&entry.path)
         .map_err(|error| AppError::infrastructure_with_source("打开 RDP 剪贴板文件失败", error))?;
+    let opened = file.metadata().map_err(|error| {
+        AppError::infrastructure_with_source("读取 RDP 剪贴板文件状态失败", error)
+    })?;
+    if is_link(&opened) || !opened.is_file() || opened.len() != entry.size {
+        return Err(invalid());
+    }
     file.seek(SeekFrom::Start(request.position))
         .map_err(|error| AppError::infrastructure_with_source("定位 RDP 剪贴板文件失败", error))?;
     let length = u64::from(request.requested_size).min(entry.size - request.position) as usize;
@@ -246,22 +269,6 @@ fn validate_component(name: &str) -> AppResult<()> {
         return Err(invalid());
     }
     Ok(())
-}
-
-/// Windows junction 也是重解析点，单查 is_symlink 会漏掉目录跳转。
-fn unsafe_link(metadata: &fs::Metadata) -> bool {
-    if metadata.file_type().is_symlink() {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        metadata.file_attributes() & 0x400 != 0
-    }
-    #[cfg(not(windows))]
-    {
-        false
-    }
 }
 
 /// 对外使用固定错误文案，不泄露远端或本机文件名。
