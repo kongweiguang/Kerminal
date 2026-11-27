@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 pub(super) const MARKER_FILE_NAME: &str = ".kerminal-format.toml";
 pub(super) const CURRENT_DATA_FORMAT: u32 = 4;
 pub(super) const CURRENT_MIGRATION_CONTRACT: u32 = 4;
+/// 契约 3 首次完成 Profile 与独立本地主机的拆分，后续升级不得重新创建已删除的快照。
+pub(super) const PROFILE_HOST_SPLIT_CONTRACT: u32 = 3;
 /// 契约 3 已发布的独立文件标签仍需保留精确 journal 摘要，再进入聚合迁移。
 pub(super) const FILE_TABS_MIGRATION_CONTRACT: u32 = 3;
 pub(super) const PREVIOUS_MIGRATION_CONTRACT: u32 = 2;

@@ -141,8 +141,13 @@ fn apply_new_transaction(
     previous_committed: Option<&MigrationJournal>,
     host_types: Option<&HostConfigurationCatalog>,
 ) -> AppResult<DataMigrationReport> {
-    let mut edits = inspection::collect_plan(root, legacy_window_state.as_deref(), host_types)
-        .map_err(|_| AppError::conflict("用户数据不满足当前迁移规则"))?;
+    let mut edits = inspection::collect_plan(
+        root,
+        legacy_window_state.as_deref(),
+        host_types,
+        inspection_result.migration_contract,
+    )
+    .map_err(|_| AppError::conflict("用户数据不满足当前迁移规则"))?;
     if inspection_result.readiness == DataMigrationReadiness::Fresh {
         edits.extend(super::profile_hosts::plan_initial_profiles()?);
     }

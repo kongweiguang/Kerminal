@@ -114,7 +114,7 @@ pub(super) fn inspect_root(
                 blockers.push(DataMigrationBlocker::CorruptMigrationJournal);
             }
             if !journal_scan.recovery_pending && !plugin_migration && blockers.is_empty() {
-                match collect_plan(root, legacy_window_state, host_types) {
+                match collect_plan(root, legacy_window_state, host_types, Some(contract)) {
                     Ok(edits) => {
                         if let Err(blocker) = validate_edits(root, &edits) {
                             blockers.push(blocker);
@@ -190,7 +190,7 @@ pub(super) fn inspect_root(
 
     let mut notices = plugin.notices;
     inspect_legacy_sqlite(root, &mut blockers, &mut notices)?;
-    let mut edits = match collect_plan(root, legacy_window_state, host_types) {
+    let mut edits = match collect_plan(root, legacy_window_state, host_types, None) {
         Ok(edits) => edits,
         Err(blocker) => {
             blockers.push(blocker);
@@ -281,11 +281,14 @@ pub(super) fn inspect_current_fast_path(root: &Path) -> AppResult<Option<DataMig
     }
 }
 
-/// 合并各业务 planner 的变更；错误只映射为安全分类，不把路径或配置正文写入 DTO。
+/// 合并各业务 planner 的变更；按已完成契约区分首次拆分与后续升级。
+/// 日志只含公开错误码和受控文案，阻断项 DTO 保持原有兼容格式。
+/// @author kongweiguang
 pub(super) fn collect_plan(
     root: &Path,
     legacy_window_state: Option<&Path>,
     host_types: Option<&HostConfigurationCatalog>,
+    source_contract: Option<u32>,
 ) -> Result<Vec<FileEdit>, DataMigrationBlocker> {
     let mut edits = Vec::new();
     let mut vault_edits = vault::plan_vault_migration(root).map_err(|_| {
@@ -293,16 +296,48 @@ pub(super) fn collect_plan(
             relative_path: "secrets/vault.toml".to_owned(),
         }
     })?;
-    let profiles =
-        super::profile_hosts::plan_profile_hosts(root, root, &mut vault_edits, &Default::default())
-            .map_err(|_| DataMigrationBlocker::ConfigurationNotMigratable)?;
+    let profiles = super::profile_hosts::plan_profile_hosts(
+        root,
+        root,
+        &mut vault_edits,
+        &Default::default(),
+        super::profile_hosts::ProfileHostMode::InPlace {
+            create_missing: source_contract
+                .is_none_or(|contract| contract < marker::PROFILE_HOST_SPLIT_CONTRACT),
+        },
+    )
+    .map_err(|error| {
+        tracing::warn!(
+            stage = "profile_hosts",
+            error_code = error.public_code().as_str(),
+            message = error.public_message(),
+            "数据迁移规划失败"
+        );
+        DataMigrationBlocker::ConfigurationNotMigratable
+    })?;
     edits.extend(
-        configuration::plan_configuration_migration_with_host_types(root, host_types)
-            .map_err(|_| DataMigrationBlocker::ConfigurationNotMigratable)?,
+        configuration::plan_configuration_migration_with_host_types(root, host_types).map_err(
+            |error| {
+                tracing::warn!(
+                    stage = "configuration",
+                    error_code = error.public_code().as_str(),
+                    message = error.public_message(),
+                    "数据迁移规划失败"
+                );
+                DataMigrationBlocker::ConfigurationNotMigratable
+            },
+        )?,
     );
     edits.extend(
-        agents::plan_agent_migration_with_profiles(root, &profiles.mapping)
-            .map_err(|_| DataMigrationBlocker::AgentWorkspaceNotMigratable)?,
+        agents::plan_agent_migration_with_profiles(root, &profiles.mapping).map_err(|error| {
+            tracing::warn!(
+                stage = "agent_workspace",
+                error_code = error.public_code().as_str(),
+                message = error.public_message(),
+                "数据迁移规划失败"
+            );
+            DataMigrationBlocker::AgentWorkspaceNotMigratable
+        })?,
     );
     let workspace_source = read_optional_regular_file(
         root,

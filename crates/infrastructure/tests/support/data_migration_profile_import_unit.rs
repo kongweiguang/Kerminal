@@ -118,8 +118,71 @@ fn edited_imported_host_blocks_repeat_without_overwriting() {
         .unwrap()
         .replace("name = \"Work\"", "name = \"Edited\"");
     fs::write(&path, &changed).unwrap();
-    assert!(repository.import_legacy_profiles(&source).is_err());
+    let preview_error = repository.preview_legacy_profiles(&source).unwrap_err();
+    assert_eq!(preview_error.public_code().as_str(), "conflict");
+    let import_error = repository.import_legacy_profiles(&source).unwrap_err();
+    assert_eq!(import_error.public_code().as_str(), "conflict");
     assert_eq!(fs::read_to_string(path).unwrap(), changed);
+    assert_eq!(fs::read_dir(target.join("hosts")).unwrap().count(), 2);
+}
+
+/// 导入后若基础 ID 变为空，仍须发现后缀上的同来源主机并拒绝其用户修改。
+/// @author kongweiguang
+#[test]
+fn edited_imported_host_after_id_gap_still_blocks_repeat() {
+    let parent = tempfile::tempdir().unwrap();
+    let source = parent.path().join("source");
+    let target = parent.path().join("target");
+    fs::create_dir_all(&source).unwrap();
+    fs::create_dir_all(target.join("hosts")).unwrap();
+    legacy_source(&source);
+    fs::write(
+        target.join(".kerminal-format.toml"),
+        b"data_format = 4\nmigration_contract = 4\n",
+    )
+    .unwrap();
+    let host_id = format!("local-{}", super::super::journal::sha256(b"work"));
+    let base = target.join("hosts").join(format!("{host_id}.toml"));
+    fs::write(
+        &base,
+        format!(
+            concat!(
+                "schema_version = 3\nprotocol = \"local\"\nid = \"{host_id}\"\n",
+                "name = \"Occupied\"\nsort_order = 0\ncreated_at = \"1\"\nupdated_at = \"2\"\n",
+                "[local]\nshell = \"cmd.exe\"\nargs = []\n",
+            ),
+            host_id = host_id,
+        ),
+    )
+    .unwrap();
+    let repository = FileDataMigrationRepository::new(&target);
+    repository
+        .import_legacy_profiles(&source)
+        .expect("首次导入使用后缀");
+    let imported = target.join("hosts").join(format!("{host_id}-1.toml"));
+    let changed = fs::read_to_string(&imported)
+        .unwrap()
+        .replace("name = \"Work\"", "name = \"Edited\"");
+    fs::write(&imported, &changed).unwrap();
+    fs::remove_file(&base).unwrap();
+    assert_eq!(
+        repository
+            .preview_legacy_profiles(&source)
+            .unwrap_err()
+            .public_code()
+            .as_str(),
+        "conflict"
+    );
+    assert_eq!(
+        repository
+            .import_legacy_profiles(&source)
+            .unwrap_err()
+            .public_code()
+            .as_str(),
+        "conflict"
+    );
+    assert_eq!(fs::read_to_string(imported).unwrap(), changed);
+    assert!(!base.exists());
     assert_eq!(fs::read_dir(target.join("hosts")).unwrap().count(), 2);
 }
 

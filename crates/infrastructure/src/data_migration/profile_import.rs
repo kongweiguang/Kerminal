@@ -33,7 +33,8 @@ pub(super) struct ProfileImportPlan {
     pub(super) edits: Vec<FileEdit>,
 }
 
-/// 只规划模板、分组、本地主机和密文变化；目标的格式标记由事务层作为同值哨兵。
+/// 只规划模板、分组、本地主机和密文变化；跨根调用严格保护目标快照，格式标记由事务层作哨兵。
+/// @author kongweiguang
 pub(super) fn plan_profile_import(source: &Path, target: &Path) -> AppResult<ProfileImportPlan> {
     let profiles = source_profiles(source)?;
     if profiles.is_empty() {
@@ -54,7 +55,13 @@ pub(super) fn plan_profile_import(source: &Path, target: &Path) -> AppResult<Pro
         .collect::<BTreeSet<_>>();
     let (group_edit, groups) = plan_groups(source, target, &required_groups)?;
     let mut vault_edits = Vec::new();
-    let hosts = profile_hosts::plan_profile_hosts(source, target, &mut vault_edits, &groups)?;
+    let hosts = profile_hosts::plan_profile_hosts(
+        source,
+        target,
+        &mut vault_edits,
+        &groups,
+        profile_hosts::ProfileHostMode::ExternalImport,
+    )?;
     for profile in &profiles {
         let relative = ConfigDocumentPath::Profile(profile.id.clone())
             .relative_path()

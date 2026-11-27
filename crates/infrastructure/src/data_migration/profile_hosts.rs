@@ -107,6 +107,13 @@ struct ExistingLocalFields {
     environment_ref: Option<String>,
 }
 
+/// 原地迁移按已完成的契约决定是否创建缺失主机；跨根导入始终保护目标快照。
+#[derive(Clone, Copy)]
+pub(super) enum ProfileHostMode {
+    InPlace { create_missing: bool },
+    ExternalImport,
+}
+
 /// 同一映射供 workspace、Agent 与主机快照共同使用，避免独立生成不同 ID。
 pub(super) struct ProfileHostPlan {
     pub(super) mapping: BTreeMap<String, String>,
@@ -207,12 +214,16 @@ fn programs_match(candidate: &LocalShellCandidate, default: &std::ffi::OsStr) ->
     }
 }
 
-/// 只读规划独立本地主机；调用方负责将全部文件并入一个 journal 和最终 marker。
+/// 原地迁移以来源标记认领现有主机，保留用户编辑；契约 3 及以后不重建缺失快照。
+/// 契约 1、2 和无标记旧根仍须首次创建；跨根导入则严格比较已有快照以防覆盖。
+/// 查找来源先于空 ID 分配，避免基础 ID 被删除后漏掉已有后缀主机。
+/// @author kongweiguang
 pub(super) fn plan_profile_hosts(
     source_root: &Path,
     target_root: &Path,
     vault_edits: &mut Vec<FileEdit>,
     imported_groups: &BTreeSet<String>,
+    mode: ProfileHostMode,
 ) -> AppResult<ProfileHostPlan> {
     let profiles = read_legacy_profiles(source_root)?;
     if profiles.is_empty() {
@@ -225,10 +236,39 @@ pub(super) fn plan_profile_hosts(
     let mut groups = group_ids(target_root)?;
     groups.extend(imported_groups.iter().cloned());
     let mut occupied = existing_host_paths(target_root)?;
+    let existing_hosts = existing_migrated_hosts(&occupied)?;
     let normalized_vault = vault_edits.first().map(|edit| edit.after.as_slice());
     let mut mapping = BTreeMap::new();
     let mut create = Vec::new();
     for profile in &profiles {
+        let origin = migration_origin(&source_identity, &profile.id);
+        let matching = existing_hosts.get(&origin);
+        if matches!(mode, ProfileHostMode::ExternalImport)
+            && let Some(hosts) = matching
+        {
+            for host in hosts {
+                if !host_matches_profile(target_root, host, profile, normalized_vault)? {
+                    return Err(AppError::conflict("已迁移的本地主机已被修改，导入未覆盖"));
+                }
+            }
+        }
+        if let Some(host) = matching.and_then(|hosts| hosts.first()) {
+            if mapping
+                .insert(profile.id.clone(), host.id.clone())
+                .is_some()
+            {
+                return Err(AppError::conflict("旧 Profile ID 重复，迁移未执行"));
+            }
+            continue;
+        }
+        if matches!(
+            mode,
+            ProfileHostMode::InPlace {
+                create_missing: false
+            }
+        ) {
+            continue;
+        }
         if profile
             .sidebar_group_id
             .as_ref()
@@ -236,26 +276,16 @@ pub(super) fn plan_profile_hosts(
         {
             return Err(AppError::conflict("本地主机的旧分组不存在，迁移未执行"));
         }
-        let origin = migration_origin(&source_identity, &profile.id);
         let base = format!("local-{}", journal::sha256(profile.id.as_bytes()));
         let mut suffix = 0usize;
-        let (host_id, existing) = loop {
+        let host_id = loop {
             let candidate = if suffix == 0 {
                 base.clone()
             } else {
                 format!("{base}-{suffix}")
             };
-            match occupied.get(&candidate.to_ascii_lowercase()) {
-                None => break (candidate, false),
-                Some(path) => {
-                    if let Some(existing) = read_matching_host(path, &origin)? {
-                        if !host_matches_profile(target_root, &existing, profile, normalized_vault)?
-                        {
-                            return Err(AppError::conflict("已迁移的本地主机已被修改，导入未覆盖"));
-                        }
-                        break (existing.id, true);
-                    }
-                }
+            if !occupied.contains_key(&candidate.to_ascii_lowercase()) {
+                break candidate;
             }
             suffix = suffix
                 .checked_add(1)
@@ -270,13 +300,11 @@ pub(super) fn plan_profile_hosts(
         {
             return Err(AppError::conflict("旧 Profile ID 重复，迁移未执行"));
         }
-        if !existing {
-            occupied.insert(
-                host_id.to_ascii_lowercase(),
-                target_root.join("hosts").join(format!("{host_id}.toml")),
-            );
-            create.push((profile, host_id, origin));
-        }
+        occupied.insert(
+            host_id.to_ascii_lowercase(),
+            target_root.join("hosts").join(format!("{host_id}.toml")),
+        );
+        create.push((profile, host_id, origin));
     }
 
     let environments = create
@@ -337,7 +365,7 @@ pub(super) fn plan_profile_hosts(
             after: after.into_bytes(),
         });
     }
-    if source_root == target_root {
+    if matches!(mode, ProfileHostMode::InPlace { .. }) {
         for profile in &profiles {
             if profile.sidebar_group_id.is_none() {
                 let path = ConfigDocumentPath::Profile(profile.id.clone());
@@ -519,21 +547,37 @@ fn existing_host_paths(root: &Path) -> AppResult<BTreeMap<String, PathBuf>> {
     Ok(paths)
 }
 
-/// 仅在确切来源匹配且是普通文件时复用已有主机，其他占用交给确定性后缀避让。
-fn read_matching_host(path: &Path, origin: &str) -> AppResult<Option<ExistingLocalHost>> {
-    let metadata = fs::symlink_metadata(path).map_err(|_| AppError::conflict("主机文件已变化"))?;
-    if metadata.file_type().is_symlink() || !metadata.is_file() {
-        return Ok(None);
+/// 按来源索引现有本地主机，覆盖被删除的基础 ID 与仍存在的后缀，且不依赖用户可编辑字段。
+/// 同来源多份快照保留稳定文件名顺序；外部导入会逐个检查，不能借重复来源绕过冲突保护。
+/// @author kongweiguang
+fn existing_migrated_hosts(
+    occupied: &BTreeMap<String, PathBuf>,
+) -> AppResult<BTreeMap<String, Vec<ExistingLocalHost>>> {
+    let mut hosts: BTreeMap<String, Vec<ExistingLocalHost>> = BTreeMap::new();
+    for (id, path) in occupied {
+        if !id.starts_with("local-") {
+            continue;
+        }
+        let metadata =
+            fs::symlink_metadata(path).map_err(|_| AppError::conflict("主机文件已变化"))?;
+        if metadata.file_type().is_symlink() || !metadata.is_file() {
+            continue;
+        }
+        if metadata.len() > 16 * 1024 * 1024 {
+            return Err(AppError::invalid("主机文件超出迁移限制"));
+        }
+        let source =
+            fs::read_to_string(path).map_err(|_| AppError::conflict("主机文件不可读取"))?;
+        let Ok(host) = toml::from_str::<ExistingLocalHost>(&source) else {
+            continue;
+        };
+        if host.protocol == "local"
+            && let Some(origin) = host.migration_origin.clone()
+        {
+            hosts.entry(origin).or_default().push(host);
+        }
     }
-    let source = fs::read_to_string(path).map_err(|_| AppError::conflict("主机文件不可读取"))?;
-    let Ok(host) = toml::from_str::<ExistingLocalHost>(&source) else {
-        return Ok(None);
-    };
-    if host.protocol == "local" && host.migration_origin.as_deref() == Some(origin) {
-        Ok(Some(host))
-    } else {
-        Ok(None)
-    }
+    Ok(hosts)
 }
 
 /// 二次导入只接受尚未更改的快照；环境值以 Vault 解密结果比较，不写入日志。
