@@ -25,6 +25,10 @@ pub use ssh::{
     RusshConnectionCleanupStatus, RusshRemoteConnectionDependencies, RusshRemoteConnectionService,
 };
 pub use ssh_config_import::{
-    FileSshConfigImportService, import_ssh_config_entries, preview_ssh_config_import,
+    FileSshConfigImportService, SshConfigImportCandidate, SshConfigImportPolicyConflict,
+    SshConfigImportPolicyPreview, import_ssh_config_entries, import_ssh_config_entries_with_policy,
+    preview_ssh_config_import, preview_ssh_config_import_in_root,
+    preview_ssh_config_import_with_root,
 };
 pub use terminal::SshSessionTransportFactory;
+pub(crate) use terminal::attach_owned_ssh_lease;

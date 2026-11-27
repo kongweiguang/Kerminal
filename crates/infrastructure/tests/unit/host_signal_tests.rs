@@ -48,17 +48,22 @@ async fn deliver(session: &ManagedSession, bytes: &[u8]) {
 /// @author kongweiguang
 #[tokio::test]
 async fn reader_forwards_validated_clipboard_and_desktop_notifications() {
-    let (session, _, _) = test_session().await;
-    let mut receiver = session.host_signals.subscribe();
+    let (mut session, _, _) = test_session().await;
+    let (sender, mut receiver) = broadcast::channel(256);
+    Arc::get_mut(&mut session)
+        .expect("unique fixture")
+        .host_signals = HostSignalPublisher::new(sender);
+    session.shell_integration.lock().await.session_generation = 42;
     deliver(
         &session,
-        b"\x1b]52;c;aGVsbG8=\x07\x1b]52;c;YQBi\x07\x1b]9;hello notice\x07",
+        b"\x1b]52;c;aGVsbG8=\x07\x1b]52;c;YQBi\x07\x1b]9;hello notice\x07\x07",
     )
     .await;
     assert_eq!(
         receiver.try_recv().expect("clipboard"),
         TerminalHostSignal::ClipboardWrite {
             session_id: session.session_id.clone(),
+            session_generation: 42,
             text: "hello".to_owned()
         }
     );
@@ -66,8 +71,17 @@ async fn reader_forwards_validated_clipboard_and_desktop_notifications() {
         receiver.try_recv().expect("notification"),
         TerminalHostSignal::DesktopNotification {
             session_id: session.session_id.clone(),
+            session_generation: 42,
             title: None,
             body: "hello notice".to_owned()
+        }
+    );
+    assert_eq!(
+        receiver.try_recv().expect("bell"),
+        TerminalHostSignal::Bell {
+            session_id: session.session_id.clone(),
+            session_generation: 42,
+            count: 1,
         }
     );
     assert!(matches!(
@@ -91,6 +105,7 @@ async fn command_completion_clear_and_prompt_navigation_share_session_state() {
         .expect("unique fixture")
         .host_signals = HostSignalPublisher::new(manager.host_signals.clone());
     let session_id = session.session_id.clone();
+    session.shell_integration.lock().await.session_generation = 93;
     manager
         .sessions
         .lock()
@@ -125,6 +140,7 @@ async fn command_completion_clear_and_prompt_navigation_share_session_state() {
     assert!(matches!(
         signals.try_recv().expect("completion"),
         TerminalHostSignal::CommandCompleted {
+            session_generation: 93,
             exit_code: Some(7),
             ..
         }
@@ -172,6 +188,7 @@ async fn host_signal_stream_is_bounded_and_reports_lag() {
     for _ in 0..300 {
         let _ = manager.host_signals.send(TerminalHostSignal::Bell {
             session_id: SessionId::new(),
+            session_generation: 0,
             count: 1,
         });
     }

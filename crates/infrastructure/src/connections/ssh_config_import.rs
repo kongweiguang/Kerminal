@@ -23,7 +23,7 @@ use kerminal_application::{
     },
 };
 use kerminal_domain::{
-    connections::{HostEndpoint, RemoteProtocol, SshAuthentication},
+    connections::{HostEndpoint, RemoteProtocol, SshAuthentication, SshHostKeyPolicy},
     identity::HostId,
 };
 
@@ -34,6 +34,28 @@ const MAX_STATEMENTS: usize = 16_384;
 const MAX_HOST_PATTERNS: usize = 4_096;
 const MAX_TOTAL_BYTES: usize = 16 * 1024 * 1024;
 const MAX_JUMPS: usize = 8;
+
+/// 保留现有应用层 DTO 的兼容性，同时在基础设施明确携带主机密钥策略。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SshConfigImportCandidate {
+    pub entry: SshConfigImportEntry,
+    pub host_key_policy: SshHostKeyPolicy,
+}
+
+/// 带策略的冲突仍保留原候选，调用方不能因冲突处理而丢失严格策略。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SshConfigImportPolicyConflict {
+    pub candidate: SshConfigImportCandidate,
+    pub reason: String,
+}
+
+/// 新接口将策略随候选一起返回；旧接口无法表达 Strict 时必须显式跳过。
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SshConfigImportPolicyPreview {
+    pub candidates: Vec<SshConfigImportCandidate>,
+    pub conflicts: Vec<SshConfigImportPolicyConflict>,
+    pub skipped: Vec<SshConfigImportSkipped>,
+}
 
 /// 无状态适配器不持有用户目录或私钥；每次预览都读取调用方指定的配置快照。
 pub struct FileSshConfigImportService;
@@ -68,13 +90,67 @@ pub async fn preview_ssh_config_import(
     let ssh_directory = dirs::home_dir()
         .ok_or_else(|| AppError::not_found("无法确定用户主目录"))?
         .join(".ssh");
+    let preview = preview_ssh_config_import_with_root(path, &ssh_directory, existing_hosts).await?;
+    Ok(legacy_preview(preview))
+}
+
+/// 显式限定 Include 根目录并返回策略；入口配置本身可由调用方单独指定。
+pub async fn preview_ssh_config_import_with_root(
+    path: Option<&Path>,
+    include_root: &Path,
+    existing_hosts: &[ManagedHost],
+) -> AppResult<SshConfigImportPolicyPreview> {
     let path = path
         .map(Path::to_path_buf)
-        .unwrap_or_else(|| ssh_directory.join("config"));
+        .unwrap_or_else(|| include_root.join("config"));
+    let include_root = include_root.to_path_buf();
     let existing = existing_hosts.to_vec();
-    tokio::task::spawn_blocking(move || preview_blocking(&path, &ssh_directory, &existing))
+    tokio::task::spawn_blocking(move || preview_blocking(&path, &include_root, &existing))
         .await
         .map_err(|error| AppError::infrastructure_with_source("SSH 配置解析任务失败", error))?
+}
+
+/// 兼容 DTO 没有策略字段，因此严格候选必须跳过，不能作为 AutoTrust 返回。
+fn legacy_preview(preview: SshConfigImportPolicyPreview) -> SshConfigImportPreview {
+    let mut result = SshConfigImportPreview {
+        skipped: preview.skipped,
+        ..Default::default()
+    };
+    for candidate in preview.candidates {
+        if candidate.host_key_policy == SshHostKeyPolicy::Strict {
+            result.skipped.push(SshConfigImportSkipped {
+                name: candidate.entry.name,
+                reason: "严格主机密钥策略需要使用带策略的导入接口".into(),
+            });
+        } else {
+            result.candidates.push(candidate.entry);
+        }
+    }
+    for conflict in preview.conflicts {
+        if conflict.candidate.host_key_policy == SshHostKeyPolicy::Strict {
+            result.skipped.push(SshConfigImportSkipped {
+                name: conflict.candidate.entry.name,
+                reason: "严格主机密钥策略需要使用带策略的导入接口".into(),
+            });
+        } else {
+            result.conflicts.push(SshConfigImportConflict {
+                entry: conflict.candidate.entry,
+                reason: conflict.reason,
+            });
+        }
+    }
+    result
+}
+
+/// 指定隔离根目录的兼容预览供旧调用方使用，严格策略仍会显式跳过。
+pub async fn preview_ssh_config_import_in_root(
+    path: Option<&Path>,
+    include_root: &Path,
+    existing_hosts: &[ManagedHost],
+) -> AppResult<SshConfigImportPreview> {
+    Ok(legacy_preview(
+        preview_ssh_config_import_with_root(path, include_root, existing_hosts).await?,
+    ))
 }
 
 /// 导入前逐项回读目录并分配稳定 ID；结果未知立即停止，避免盲目重复写入。
@@ -83,9 +159,29 @@ pub async fn import_ssh_config_entries(
     hosts: &HostManagementService,
     group_id: Option<String>,
 ) -> AppResult<SshConfigImportReport> {
+    let entries = entries
+        .into_iter()
+        .map(|entry| SshConfigImportCandidate {
+            entry,
+            host_key_policy: SshHostKeyPolicy::AutoTrust,
+        })
+        .collect();
+    import_ssh_config_entries_with_policy(entries, hosts, group_id).await
+}
+
+/// 带策略的入口一次提交全部主机字段，严格策略与候选绑定并通过原主机服务写入。
+pub async fn import_ssh_config_entries_with_policy(
+    entries: Vec<SshConfigImportCandidate>,
+    hosts: &HostManagementService,
+    group_id: Option<String>,
+) -> AppResult<SshConfigImportReport> {
     let mut report = SshConfigImportReport::default();
     let mut entries = entries.into_iter();
-    while let Some(entry) = entries.next() {
+    while let Some(candidate) = entries.next() {
+        let SshConfigImportCandidate {
+            entry,
+            host_key_policy,
+        } = candidate;
         if let Err(error) = validate_import_entry(&entry) {
             report.failed.push(SshConfigImportFailure {
                 name: entry.name,
@@ -104,8 +200,8 @@ pub async fn import_ssh_config_entries(
                 });
                 report
                     .skipped
-                    .extend(entries.map(|entry| SshConfigImportSkipped {
-                        name: entry.name,
+                    .extend(entries.map(|candidate| SshConfigImportSkipped {
+                        name: candidate.entry.name,
                         reason: "主机目录不可读，未继续写入".into(),
                     }));
                 break;
@@ -121,7 +217,10 @@ pub async fn import_ssh_config_entries(
         let id = HostId::new();
         let name = entry.name.clone();
         match hosts
-            .save_host(entry_to_draft(entry, id.clone(), group_id.clone()), None)
+            .save_host(
+                entry_to_draft(entry, id.clone(), group_id.clone(), host_key_policy),
+                None,
+            )
             .await
         {
             Ok(host) => report.imported.push(host),
@@ -135,8 +234,8 @@ pub async fn import_ssh_config_entries(
                 if unknown {
                     report
                         .skipped
-                        .extend(entries.map(|entry| SshConfigImportSkipped {
-                            name: entry.name,
+                        .extend(entries.map(|candidate| SshConfigImportSkipped {
+                            name: candidate.entry.name,
                             reason: "前一项写入结果未知，须先按主机 ID 回读".into(),
                         }));
                     break;
@@ -204,7 +303,12 @@ fn authentication_for_path(
 }
 
 /// 一次性构造完整草稿，避免保存后再补跳板或转发选项造成半成品。
-fn entry_to_draft(entry: SshConfigImportEntry, id: HostId, group_id: Option<String>) -> HostDraft {
+fn entry_to_draft(
+    entry: SshConfigImportEntry,
+    id: HostId,
+    group_id: Option<String>,
+    host_key_policy: SshHostKeyPolicy,
+) -> HostDraft {
     let (authentication, authentication_mode) = authentication_for_path(entry.identity_file);
     let jump_hosts = entry
         .jump_hosts
@@ -240,6 +344,7 @@ fn entry_to_draft(entry: SshConfigImportEntry, id: HostId, group_id: Option<Stri
         keepalive_interval_ms: None,
         terminal_options: HostTerminalOptions {
             forward_agent: entry.forward_agent,
+            host_key_policy,
             ..Default::default()
         },
         sftp_options: Default::default(),
@@ -285,6 +390,21 @@ struct Loader {
     files: usize,
     total_bytes: usize,
     statements: usize,
+    include_root: Option<PathBuf>,
+}
+
+impl Loader {
+    /// 首次 Include 固定规范化根；后续递归不能因根目录符号链接被切换而扩大范围。
+    fn include_root(&mut self, base: &Path) -> AppResult<PathBuf> {
+        if let Some(root) = &self.include_root {
+            return Ok(root.clone());
+        }
+        let root = fs::canonicalize(base).map_err(|error| {
+            AppError::infrastructure_with_source("SSH Include 根目录无法读取", error)
+        })?;
+        self.include_root = Some(root.clone());
+        Ok(root)
+    }
 }
 
 /// 构造有序语句树再逐别名求值，保留 Include 的位置和 Host 条件。
@@ -292,10 +412,10 @@ fn preview_blocking(
     path: &Path,
     include_root: &Path,
     existing: &[ManagedHost],
-) -> AppResult<SshConfigImportPreview> {
+) -> AppResult<SshConfigImportPolicyPreview> {
     let mut loader = Loader::default();
     let statements = load_file(path, include_root, 0, &mut Vec::new(), &mut loader)?;
-    let mut preview = SshConfigImportPreview {
+    let mut preview = SshConfigImportPolicyPreview {
         skipped: loader.skipped,
         ..Default::default()
     };
@@ -323,22 +443,110 @@ fn preview_blocking(
                 continue;
             }
         };
-        let conflict = conflict_reason(&entry, existing).or_else(|| {
+        let conflict = conflict_reason(&entry.entry, existing).or_else(|| {
             preview
                 .candidates
                 .iter()
-                .find(|other| same_endpoint(&entry.endpoint, &other.endpoint))
+                .find(|other| same_endpoint(&entry.entry.endpoint, &other.entry.endpoint))
                 .map(|_| "与本次预览中的其他主机具有相同网络端点".to_owned())
         });
         if let Some(reason) = conflict {
-            preview
-                .conflicts
-                .push(SshConfigImportConflict { entry, reason });
+            preview.conflicts.push(SshConfigImportPolicyConflict {
+                candidate: entry,
+                reason,
+            });
         } else {
             preview.candidates.push(entry);
         }
     }
     Ok(preview)
+}
+
+/// Include 打开的句柄也要校验，防止规范化后路径被并发替换为根外符号链接。
+fn open_ssh_config_file(path: &Path, include_root: Option<&Path>) -> AppResult<File> {
+    let file = File::open(path)
+        .map_err(|error| AppError::infrastructure_with_source("SSH 配置文件无法读取", error))?;
+    if let Some(root) = include_root {
+        let actual = opened_config_path(&file)?;
+        if !actual.starts_with(root) {
+            return Err(AppError::invalid(
+                "SSH Include 打开的文件超出允许的配置根目录",
+            ));
+        }
+    }
+    Ok(file)
+}
+
+/// Linux 从已打开描述符读取内核解析结果，不再次跟随可被置换的路径。
+#[cfg(target_os = "linux")]
+fn opened_config_path(file: &File) -> AppResult<PathBuf> {
+    use std::os::fd::AsRawFd;
+    fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())).map_err(|error| {
+        AppError::infrastructure_with_source("SSH Include 句柄路径无法读取", error)
+    })
+}
+
+/// macOS 直接查询已打开句柄，不能对返回路径再次规范化并引入路径置换窗口。
+#[cfg(target_os = "macos")]
+fn opened_config_path(file: &File) -> AppResult<PathBuf> {
+    use std::{
+        ffi::CStr,
+        os::{fd::AsRawFd, unix::ffi::OsStrExt},
+    };
+    let mut buffer = [0u8; libc::PATH_MAX as usize];
+    // SAFETY: 文件描述符有效，F_GETPATH 写入固定 PATH_MAX 缓冲并在调用期间存活。
+    if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, buffer.as_mut_ptr()) } < 0 {
+        return Err(AppError::infrastructure_with_source(
+            "SSH Include 句柄路径无法读取",
+            std::io::Error::last_os_error(),
+        ));
+    }
+    let bytes = CStr::from_bytes_until_nul(&buffer)
+        .map_err(|_| AppError::invalid("SSH Include 句柄路径无效"))?
+        .to_bytes();
+    Ok(PathBuf::from(std::ffi::OsStr::from_bytes(bytes)))
+}
+
+/// Windows 从已打开文件句柄查询最终路径，确保重解析点置换不能绕过边界。
+#[cfg(windows)]
+fn opened_config_path(file: &File) -> AppResult<PathBuf> {
+    use std::{
+        os::windows::{ffi::OsStringExt, io::AsRawHandle},
+        ptr,
+    };
+    use windows_sys::Win32::Storage::FileSystem::GetFinalPathNameByHandleW;
+    // SAFETY: 文件句柄在调用期间存活；长度为零时系统只返回需要的字符数。
+    let needed = unsafe { GetFinalPathNameByHandleW(file.as_raw_handle(), ptr::null_mut(), 0, 0) };
+    if needed == 0 {
+        return Err(AppError::infrastructure_with_source(
+            "SSH Include 句柄路径无法读取",
+            std::io::Error::last_os_error(),
+        ));
+    }
+    let capacity = needed
+        .checked_add(1)
+        .ok_or_else(|| AppError::invalid("SSH Include 句柄路径过长"))?;
+    let mut buffer = vec![0u16; capacity as usize];
+    // SAFETY: 句柄有效，缓冲区可写且容量与传入字符数一致。
+    let written = unsafe {
+        GetFinalPathNameByHandleW(file.as_raw_handle(), buffer.as_mut_ptr(), capacity, 0)
+    };
+    if written == 0 || written >= capacity {
+        return Err(AppError::infrastructure_with_source(
+            "SSH Include 句柄路径无法读取",
+            std::io::Error::last_os_error(),
+        ));
+    }
+    buffer.truncate(written as usize);
+    Ok(PathBuf::from(std::ffi::OsString::from_wide(&buffer)))
+}
+
+/// 不支持句柄路径查询的平台保持拒绝，避免把路径字符串误当作安全边界。
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+fn opened_config_path(_: &File) -> AppResult<PathBuf> {
+    Err(AppError::unsupported(
+        "当前平台无法校验 SSH Include 文件句柄",
+    ))
 }
 
 /// 打开文件后限制实际读取字节；规范化当前递归栈以检测符号链接及相对路径循环。
@@ -354,12 +562,20 @@ fn load_file(
     }
     let canonical = fs::canonicalize(path)
         .map_err(|error| AppError::infrastructure_with_source("SSH 配置文件无法打开", error))?;
+    let include_root = if depth > 0 {
+        let root = loader.include_root(base)?;
+        if !canonical.starts_with(&root) {
+            return Err(AppError::invalid("SSH Include 超出允许的配置根目录"));
+        }
+        Some(root)
+    } else {
+        None
+    };
     if stack.contains(&canonical) {
         return Err(AppError::invalid("SSH Include 存在循环引用"));
     }
     loader.files += 1;
-    let file = File::open(&canonical)
-        .map_err(|error| AppError::infrastructure_with_source("SSH 配置文件无法读取", error))?;
+    let file = open_ssh_config_file(&canonical, include_root.as_deref())?;
     let mut bytes = Vec::new();
     file.take(MAX_FILE_BYTES + 1)
         .read_to_end(&mut bytes)
@@ -410,7 +626,8 @@ fn load_file(
                     return Err(AppError::invalid("SSH Include 缺少路径"));
                 }
                 for word in words {
-                    for included in expand_include(&word, base)? {
+                    let root = loader.include_root(base)?;
+                    for included in expand_include(&word, base, &root)? {
                         result.push(Statement::Include(load_file(
                             &included,
                             base,
@@ -484,83 +701,115 @@ fn tokenize(line: &str) -> Result<Vec<String>, ()> {
     Ok(words)
 }
 
-/// OpenSSH 通配符仅用于匹配路径分量；排序使 Include 展开顺序稳定。
-fn expand_include(value: &str, base: &Path) -> AppResult<Vec<PathBuf>> {
+/// 逐层规范化 Include 路径后才读取目录，避免通配符、父级和符号链接逃出允许根。
+fn expand_include(value: &str, base: &Path, root: &Path) -> AppResult<Vec<PathBuf>> {
     if value.contains(['[', ']']) {
         return Err(AppError::unsupported(
             "SSH Include 字符类模式暂不支持，无法保证预览完整",
         ));
     }
-    let path = expand_home(value).map_err(|_| AppError::invalid("SSH Include 主目录无法展开"))?;
-    let path = if path.is_absolute() {
-        path
+    let base = if base.is_absolute() {
+        base.to_path_buf()
     } else {
-        base.join(path)
+        std::env::current_dir()
+            .map_err(|error| {
+                AppError::infrastructure_with_source("SSH Include 根目录无法解析", error)
+            })?
+            .join(base)
     };
-    let mut paths = vec![PathBuf::new()];
-    for component in path.components() {
-        match component {
-            Component::Normal(part) if part.to_string_lossy().contains(['*', '?']) => {
-                let pattern = part.to_string_lossy();
-                let mut matches = Vec::new();
-                for parent in &paths {
-                    match fs::read_dir(parent) {
-                        Ok(entries) => {
-                            for entry in entries {
-                                let entry = entry.map_err(|error| {
-                                    AppError::infrastructure_with_source(
-                                        "SSH Include 目录读取失败",
-                                        error,
-                                    )
-                                })?;
-                                if wildcard_match_case(
-                                    &pattern,
-                                    &entry.file_name().to_string_lossy(),
-                                    cfg!(windows),
-                                ) {
-                                    matches.push(entry.path());
-                                    if matches.len() > MAX_FILES {
-                                        return Err(AppError::invalid(
-                                            "SSH Include 匹配文件数量超过上限",
-                                        ));
-                                    }
-                                }
-                            }
-                        }
-                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                        Err(error) => {
-                            return Err(AppError::infrastructure_with_source(
-                                "SSH Include 目录读取失败",
-                                error,
-                            ));
+    let base = normalize_include_path(&base)?;
+    let input = expand_home(value).map_err(|_| AppError::invalid("SSH Include 主目录无法展开"))?;
+    let path = normalize_include_path(&if input.is_absolute() {
+        input
+    } else {
+        base.join(input)
+    })?;
+    let relative = path
+        .strip_prefix(&base)
+        .map_err(|_| AppError::invalid("SSH Include 超出允许的配置根目录"))?;
+    let mut paths = vec![root.to_path_buf()];
+    for component in relative.components() {
+        let Component::Normal(part) = component else {
+            return Err(AppError::invalid("SSH Include 路径无效"));
+        };
+        let pattern = part.to_string_lossy();
+        let mut matches = Vec::new();
+        for parent in &paths {
+            if pattern.contains(['*', '?']) {
+                let entries = match fs::read_dir(parent) {
+                    Ok(entries) => entries,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                    Err(error) => {
+                        return Err(AppError::infrastructure_with_source(
+                            "SSH Include 目录读取失败",
+                            error,
+                        ));
+                    }
+                };
+                for entry in entries {
+                    let entry = entry.map_err(|error| {
+                        AppError::infrastructure_with_source("SSH Include 目录读取失败", error)
+                    })?;
+                    if wildcard_match_case(
+                        &pattern,
+                        &entry.file_name().to_string_lossy(),
+                        cfg!(windows),
+                    ) && let Some(path) = canonical_include(&entry.path(), root)?
+                    {
+                        matches.push(path);
+                        if matches.len() > MAX_FILES {
+                            return Err(AppError::invalid("SSH Include 匹配文件数量超过上限"));
                         }
                     }
                 }
-                matches.sort();
-                paths = matches;
+            } else if let Some(path) = canonical_include(&parent.join(part), root)? {
+                matches.push(path);
             }
-            _ => {
-                for parent in &mut paths {
-                    parent.push(component.as_os_str());
+        }
+        matches.sort();
+        paths = matches;
+    }
+    Ok(paths)
+}
+
+/// 先约简父级组件，再做词法边界检查；不访问用户提供的越界路径。
+fn normalize_include_path(path: &Path) -> AppResult<PathBuf> {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !normalized.pop() {
+                    return Err(AppError::invalid("SSH Include 路径超出允许根目录"));
                 }
             }
+            _ => normalized.push(component.as_os_str()),
         }
     }
-    // OpenSSH 忽略没有匹配的 Include；其它文件系统错误不能伪装成完整预览。
-    let mut existing = Vec::new();
-    for path in paths {
-        match fs::metadata(&path) {
-            Ok(_) => existing.push(path),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(AppError::infrastructure_with_source(
-                    "SSH Include 路径无法读取",
-                    error,
-                ));
-            }
-        }
+    if !normalized.is_absolute() {
+        return Err(AppError::invalid("SSH Include 路径必须是绝对路径"));
     }
-    Ok(existing)
+    Ok(normalized)
+}
+
+/// 每个已存在的分量都按真实路径校验；不存在的普通 Include 按 OpenSSH 语义忽略。
+fn canonical_include(path: &Path, root: &Path) -> AppResult<Option<PathBuf>> {
+    let canonical = match fs::canonicalize(path) {
+        Ok(path) => path,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(AppError::infrastructure_with_source(
+                "SSH Include 路径无法读取",
+                error,
+            ));
+        }
+    };
+    if !canonical.starts_with(root) {
+        return Err(AppError::invalid(
+            "SSH Include 符号链接超出允许的配置根目录",
+        ));
+    }
+    Ok(Some(canonical))
 }
 
 /// 路径只展开当前用户的 ~/，不读取 IdentityFile 的内容。
@@ -685,7 +934,10 @@ fn evaluate(statements: &[Statement], alias: &str, active: &mut bool, values: &m
                             values.unsupported = Some(format!("{} 参数无效", key));
                         }
                     }
-                } else if matches!(key.as_str(), "hostname" | "user" | "port" | "forwardagent") {
+                } else if matches!(
+                    key.as_str(),
+                    "hostname" | "user" | "port" | "forwardagent" | "stricthostkeychecking"
+                ) {
                     if args.len() != 1 {
                         values.unsupported = Some(format!("{} 参数无效", key));
                     } else {
@@ -707,6 +959,7 @@ struct Resolved {
     identity: Option<PathBuf>,
     proxy_jump: Option<String>,
     forward_agent: bool,
+    host_key_policy: SshHostKeyPolicy,
 }
 
 /// 未支持的 token、多私钥和 ProxyCommand 会明确跳过，避免预览与实际 SSH 语义不一致。
@@ -760,6 +1013,16 @@ fn resolve(
         Some(_) => return Err("ForwardAgent 仅支持 yes 或 no".into()),
         None => false,
     };
+    let host_key_policy = match values
+        .values
+        .get("stricthostkeychecking")
+        .map(|value| value.to_ascii_lowercase())
+    {
+        Some(value) if value == "yes" => SshHostKeyPolicy::Strict,
+        Some(value) if value == "no" || value == "off" => SshHostKeyPolicy::AutoTrust,
+        Some(_) => return Err("StrictHostKeyChecking 策略无法无损导入".into()),
+        None => SshHostKeyPolicy::AutoTrust,
+    };
     let identities: Vec<_> = values
         .identities
         .iter()
@@ -786,6 +1049,7 @@ fn resolve(
         identity,
         proxy_jump: values.values.get("proxyjump").cloned(),
         forward_agent,
+        host_key_policy,
     })
 }
 
@@ -794,7 +1058,10 @@ fn resolve(
 mod relative_include_tests;
 
 /// ProxyJump 支持显式用户、端口、IPv6 方括号及有序多跳，并沿用各别名的认证配置。
-fn resolve_entry(alias: &str, statements: &[Statement]) -> Result<SshConfigImportEntry, String> {
+fn resolve_entry(
+    alias: &str,
+    statements: &[Statement],
+) -> Result<SshConfigImportCandidate, String> {
     let target = resolve(alias, statements, None)?;
     let mut jumps = Vec::new();
     if let Some(proxy) = target
@@ -808,6 +1075,9 @@ fn resolve_entry(alias: &str, statements: &[Statement]) -> Result<SshConfigImpor
             }
             let (user, host, port) = parse_jump(item)?;
             let mut jump = resolve(host, statements, user)?;
+            if jump.host_key_policy != target.host_key_policy {
+                return Err("跳板与目标的主机密钥策略不同，无法无损导入".into());
+            }
             if jump
                 .proxy_jump
                 .as_deref()
@@ -832,12 +1102,15 @@ fn resolve_entry(alias: &str, statements: &[Statement]) -> Result<SshConfigImpor
             });
         }
     }
-    Ok(SshConfigImportEntry {
-        name: alias.to_owned(),
-        endpoint: target.endpoint,
-        identity_file: target.identity,
-        jump_hosts: jumps,
-        forward_agent: target.forward_agent,
+    Ok(SshConfigImportCandidate {
+        host_key_policy: target.host_key_policy,
+        entry: SshConfigImportEntry {
+            name: alias.to_owned(),
+            endpoint: target.endpoint,
+            identity_file: target.identity,
+            jump_hosts: jumps,
+            forward_agent: target.forward_agent,
+        },
     })
 }
 

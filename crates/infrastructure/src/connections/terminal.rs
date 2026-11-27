@@ -38,7 +38,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     exec::{encode_exec_command, encode_terminal_shell_command},
-    ssh::{RusshPeer, russh_error},
+    ssh::{AgentGrant, RusshPeer, russh_error},
 };
 
 const MAX_SETUP_OUTPUT_BYTES: usize = 1024 * 1024;
@@ -120,22 +120,37 @@ async fn open_ssh_target(
     let transport_result = lease
         .open_terminal(ssh_terminal_open_request(target, size, options), cancel)
         .await;
-    let mut transport = match transport_result {
+    let transport = match transport_result {
         Ok(transport) => transport,
         Err(error) => return Err(close_failed_ssh_lease(lease, error).await),
     };
+    Ok(attach_owned_ssh_lease(
+        transport,
+        lease,
+        "SSH terminal session closed",
+    ))
+}
+
+/// 普通 SSH 与远程容器共用独占 lease 控制器，关闭时以同一绝对期限等待通道和连接。
+pub(crate) fn attach_owned_ssh_lease(
+    mut transport: SessionTransport,
+    lease: RemoteConnectionLease,
+    close_reason: &'static str,
+) -> SessionTransport {
     let channel_control = Arc::clone(&transport.control);
     transport.control = Arc::new(OwnedSshTerminalControl {
         channel: channel_control,
         lease,
+        close_reason,
     });
-    Ok(transport)
+    transport
 }
 
 /// 当前终端独占 SSH lease；并行结束 channel 和父连接，避免忙碌远端等待双方互相退出。
 struct OwnedSshTerminalControl {
     channel: Arc<dyn SessionTransportControl>,
     lease: RemoteConnectionLease,
+    close_reason: &'static str,
 }
 
 #[async_trait]
@@ -154,8 +169,7 @@ impl SessionTransportControl for OwnedSshTerminalControl {
         let (channel, lease) = tokio::join!(
             biased;
             self.channel.close_until(deadline),
-            self.lease
-                .close_until(deadline, "SSH terminal session closed")
+            self.lease.close_until(deadline, self.close_reason)
         );
         match (channel, lease) {
             (Ok(()), Ok(())) => Ok(()),
@@ -243,6 +257,12 @@ impl SessionOpenCleanupOwner for SshLeaseCleanupOwner {
     }
 }
 
+/// PTY 与父连接及其转发授权一起交接，避免独立 channel 丢失清理责任。
+pub(super) struct SshTerminalOwner {
+    pub peer: Arc<RusshPeer>,
+    pub agent_grant: Option<Arc<AgentGrant>>,
+}
+
 /// 把一次 SSH PTY channel 的 bytes 和退出消息通过有界队列送给终端会话。
 ///
 /// 默认交互 shell 通过 exec channel 启动，确保启动脚本和 cwd 不进入可能尚处于 canonical
@@ -256,14 +276,14 @@ pub(super) async fn make_ssh_terminal_transport(
     dialect: RemoteShellDialect,
     shell_kind: RemoteShellKind,
     request_timeout: Duration,
-    peer: Arc<RusshPeer>,
+    owner: SshTerminalOwner,
     cancel: CancellationToken,
 ) -> AppResult<SessionTransport> {
-    validate_terminal_command(&request)?;
     let mut initial_messages = VecDeque::new();
     let mut shell_integration_enabled = false;
     let mut shell_editing_nonce = None;
     let setup = async {
+        validate_terminal_command(&request)?;
         send_channel_request(
             channel.request_pty(
                 true,
@@ -399,6 +419,9 @@ pub(super) async fn make_ssh_terminal_transport(
         result = setup => result,
     };
     if let Err(error) = setup_result {
+        if let Some(grant) = &owner.agent_grant {
+            grant.revoke();
+        }
         let _ = tokio::time::timeout(Duration::from_secs(5), channel.close()).await;
         return Err(error);
     }
@@ -424,6 +447,7 @@ pub(super) async fn make_ssh_terminal_transport(
             cancel: pump_cancel,
             local_close_requested: Arc::clone(&local_close_requested),
             remote_channel_end_confirmed: Arc::clone(&remote_channel_end_confirmed),
+            agent_grant: AgentReaderGrantGuard(owner.agent_grant.clone()),
             initial_messages,
         },
     );
@@ -441,7 +465,8 @@ pub(super) async fn make_ssh_terminal_transport(
         close_sent,
         local_close_requested,
         remote_channel_end_confirmed,
-        _peer: peer,
+        agent_grant: owner.agent_grant,
+        _peer: owner.peer,
     };
     Ok(SessionTransport::new(reader, channel_writer, control)
         .with_shell_dialect(dialect)
@@ -655,6 +680,25 @@ fn ssh_terminal_reader_end_result(
     })
 }
 
+/// 读泵被取消、panic 或自然结束都必须撤销其 PTY 授权，不能依赖普通退出分支。
+struct AgentReaderGrantGuard(Option<Arc<AgentGrant>>);
+
+impl AgentReaderGrantGuard {
+    /// 同步撤销准入；异步回收仍由终端控制器和连接 owner 等待。
+    fn revoke(&self) {
+        if let Some(grant) = &self.0 {
+            grant.revoke();
+        }
+    }
+}
+
+impl Drop for AgentReaderGrantGuard {
+    /// Future 在首次 poll 前或执行期间被丢弃时也执行同一撤销路径。
+    fn drop(&mut self) {
+        self.revoke();
+    }
+}
+
 /// 单个 PTY 读泵的有界通道与退出、取消、关闭状态，作为一个任务上下文交接。
 ///
 /// @author kongweiguang
@@ -666,6 +710,7 @@ struct SshTerminalReaderContext {
     cancel: CancellationToken,
     local_close_requested: Arc<AtomicBool>,
     remote_channel_end_confirmed: Arc<AtomicBool>,
+    agent_grant: AgentReaderGrantGuard,
     initial_messages: VecDeque<ChannelMsg>,
 }
 
@@ -686,6 +731,7 @@ fn spawn_ssh_terminal_reader(
         cancel,
         local_close_requested,
         remote_channel_end_confirmed,
+        agent_grant,
         initial_messages,
     } = context;
     tokio::spawn(async move {
@@ -708,6 +754,7 @@ fn spawn_ssh_terminal_reader(
                     } {
                         Ok(()) => {}
                         Err(_) => {
+                            agent_grant.revoke();
                             let _ = close_ssh_channel_writer_until(
                                 &writer,
                                 &close_sent,
@@ -743,6 +790,7 @@ fn spawn_ssh_terminal_reader(
                 _ => {}
             }
         };
+        agent_grant.revoke();
         if matches!(
             end,
             SshPtyReaderEnd::RemoteChannelClosed | SshPtyReaderEnd::RemoteTransportEnded
@@ -807,29 +855,13 @@ struct SshSessionTransportControl {
     close_sent: Arc<Mutex<bool>>,
     local_close_requested: Arc<AtomicBool>,
     remote_channel_end_confirmed: Arc<AtomicBool>,
+    agent_grant: Option<Arc<AgentGrant>>,
     _peer: Arc<RusshPeer>,
 }
 
-#[async_trait]
-impl SessionTransportControl for SshSessionTransportControl {
-    /// 把终端网格变化发送给远端 PTY，像素尺寸允许为零。
-    async fn resize(&self, size: TerminalSize) -> AppResult<()> {
-        self.write_half
-            .window_change(
-                u32::from(size.columns()),
-                u32::from(size.rows()),
-                u32::from(size.pixel_width()),
-                u32::from(size.pixel_height()),
-            )
-            .await
-            .map_err(|error| russh_error("SSH PTY resize 失败", error))
-    }
-
-    /// 共用 SessionService 的绝对 deadline；只有同一 reader 确认 channel end 后才跳过 Close，
-    /// 仍须 join 读泵，外层 leased control 仍须取得 parent lease 的清理 ACK。
-    ///
-    /// @author kongweiguang
-    async fn close_until(&self, deadline: tokio::time::Instant) -> AppResult<()> {
+impl SshSessionTransportControl {
+    /// PTY 通道仍独立确认远端结束并 join 原读泵，超时后保留句柄供重试。
+    async fn close_channel_until(&self, deadline: tokio::time::Instant) -> AppResult<()> {
         self.local_close_requested.store(true, Ordering::Release);
         if tokio::time::Instant::now() >= deadline {
             return Err(AppError::timeout("SSH PTY channel close deadline"));
@@ -882,6 +914,52 @@ impl SessionTransportControl for SshSessionTransportControl {
                 ))
             }
             Err(_) => Err(AppError::timeout("SSH PTY reader shutdown")),
+        }
+    }
+}
+
+impl Drop for SshSessionTransportControl {
+    /// 控制器丢弃时同步撤销 PTY 授权，连接 owner 继续持有未完成的转发任务。
+    fn drop(&mut self) {
+        if let Some(grant) = &self.agent_grant {
+            grant.revoke();
+        }
+    }
+}
+
+#[async_trait]
+impl SessionTransportControl for SshSessionTransportControl {
+    /// 把终端网格变化发送给远端 PTY，像素尺寸允许为零。
+    async fn resize(&self, size: TerminalSize) -> AppResult<()> {
+        self.write_half
+            .window_change(
+                u32::from(size.columns()),
+                u32::from(size.rows()),
+                u32::from(size.pixel_width()),
+                u32::from(size.pixel_height()),
+            )
+            .await
+            .map_err(|error| russh_error("SSH PTY resize 失败", error))
+    }
+
+    /// 同时等待 PTY 通道和本次授权的转发批次，二者使用调用方同一绝对期限。
+    ///
+    /// @author kongweiguang
+    async fn close_until(&self, deadline: tokio::time::Instant) -> AppResult<()> {
+        if let Some(grant) = &self.agent_grant {
+            grant.revoke();
+        }
+        let agent = async {
+            match &self.agent_grant {
+                Some(grant) => grant.close_until(deadline).await,
+                None => Ok(()),
+            }
+        };
+        let (channel, agent) = tokio::join!(self.close_channel_until(deadline), agent);
+        match (channel, agent) {
+            (Ok(()), Ok(())) => Ok(()),
+            (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
+            (Err(error), Err(cleanup)) => Err(error.with_source(cleanup)),
         }
     }
 

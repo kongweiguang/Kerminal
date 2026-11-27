@@ -8,7 +8,7 @@ use std::{
     io::{self, BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicU64, Ordering},
         mpsc::{self, Receiver, SyncSender, TrySendError},
     },
@@ -37,6 +37,7 @@ const MAX_QUEUE_CAPACITY: usize = 1_024;
 const MAX_OUTPUT_CHUNK_BYTES: usize = 64 * 1024;
 const MAX_ACTIVE_RECORDINGS: usize = 64;
 const MAX_REDACTION_BUFFER_BYTES: usize = 64 * 1024;
+const MAX_PENDING_OUTPUT_FRAGMENTS: usize = 4_096;
 const COMPLETED_STATE_LIMIT: usize = 128;
 const STOP_TIMEOUT: Duration = Duration::from_secs(30);
 const LOG_RELATIVE_PATH: &str = "logs/sessions";
@@ -692,7 +693,17 @@ fn fail_recording(
     control.sender.take();
 }
 
-/// writer 只在完整行或关闭尾部脱敏后写入，帧时间沿用产生该边界的最后一块输出。
+/// 每个未落盘输出片段保留原始序号、剩余字节和入队时间，供失败定位与录制回放共用。
+#[derive(Clone, Copy)]
+struct PendingOutputFragment {
+    sequence: u64,
+    remaining: usize,
+    elapsed: Duration,
+}
+
+/// writer 在安全边界执行整段脱敏；未改写的录制内容按原始片段时间输出。
+///
+/// @author kongweiguang
 fn run_writer(
     file: File,
     receiver: Receiver<WriterMessage>,
@@ -700,7 +711,7 @@ fn run_writer(
     format: SessionLogFormat,
 ) {
     let mut pending = Zeroizing::new(Vec::new());
-    let mut pending_sequences = VecDeque::<(u64, usize)>::new();
+    let mut pending_sequences = VecDeque::<PendingOutputFragment>::new();
     let mut write_failed = false;
     let mut last_elapsed = Duration::ZERO;
     while let Ok(WriterMessage::Output {
@@ -709,40 +720,48 @@ fn run_writer(
         bytes,
     }) = receiver.recv()
     {
-        last_elapsed = elapsed;
         if !bytes.is_empty() {
-            pending_sequences.push_back((sequence, bytes.len()));
+            last_elapsed = elapsed;
+            pending_sequences.push_back(PendingOutputFragment {
+                sequence,
+                remaining: bytes.len(),
+                elapsed,
+            });
             pending.extend_from_slice(bytes.as_slice());
         }
-        let Some(flush_end) = redactable_prefix_end(&pending) else {
-            if pending.len() > MAX_REDACTION_BUFFER_BYTES {
-                let first_missing = pending_sequences
-                    .front()
-                    .map(|(sequence, _)| *sequence)
-                    .unwrap_or(sequence);
+        while let Some(flush_end) = redactable_prefix_end(&pending) {
+            if let Err(failure_sequence) = write_redacted_prefix(
+                &file,
+                &recording,
+                &mut pending,
+                &mut pending_sequences,
+                flush_end,
+                format,
+                elapsed,
+            ) {
                 mark_writer_failure(
                     &recording,
-                    first_missing,
-                    SessionLogFailureReason::RedactionSafetyLimit,
+                    failure_sequence,
+                    SessionLogFailureReason::WriterIo,
                 );
                 write_failed = true;
                 break;
             }
-            continue;
-        };
-        if let Err(failure_sequence) = write_redacted_prefix(
-            &file,
-            &recording,
-            &mut pending,
-            &mut pending_sequences,
-            flush_end,
-            format,
-            elapsed,
-        ) {
+        }
+        if write_failed {
+            break;
+        }
+        if pending.len() > MAX_REDACTION_BUFFER_BYTES
+            || pending_sequences.len() > MAX_PENDING_OUTPUT_FRAGMENTS
+        {
+            let first_missing = pending_sequences
+                .front()
+                .map(|fragment| fragment.sequence)
+                .unwrap_or(sequence);
             mark_writer_failure(
                 &recording,
-                failure_sequence,
-                SessionLogFailureReason::WriterIo,
+                first_missing,
+                SessionLogFailureReason::RedactionSafetyLimit,
             );
             write_failed = true;
             break;
@@ -752,7 +771,7 @@ fn run_writer(
     if !write_failed && !pending.is_empty() {
         let failure_sequence = pending_sequences
             .front()
-            .map(|(sequence, _)| *sequence)
+            .map(|fragment| fragment.sequence)
             .unwrap_or(1);
         let length = pending.len();
         if write_redacted_prefix(
@@ -789,42 +808,69 @@ fn run_writer(
     }
 }
 
-/// 先共享凭据脱敏，再按格式写入完整片段；只有成功后才推进文件字节与源序号。
+/// 先对完整安全片段统一脱敏；原文未变时保留 UTF-8 安全边界和每个 PTY 片段的时间。
+///
+/// @author kongweiguang
 fn write_redacted_prefix(
     file: &File,
     recording: &Recording,
     pending: &mut Zeroizing<Vec<u8>>,
-    pending_sequences: &mut VecDeque<(u64, usize)>,
+    pending_sequences: &mut VecDeque<PendingOutputFragment>,
     flush_end: usize,
     format: SessionLogFormat,
     elapsed: Duration,
 ) -> Result<(), u64> {
     let failure_sequence = pending_sequences
         .front()
-        .map(|(sequence, _)| *sequence)
+        .map(|fragment| fragment.sequence)
         .unwrap_or(1);
     let tail = Zeroizing::new(pending.split_off(flush_end));
     let raw = std::mem::replace(pending, tail);
-    // 延迟到完整输出边界再解码，使跨 reader chunk 的 UTF-8 字节合并后再解析。
     let data = Zeroizing::new(String::from_utf8_lossy(&raw).into_owned());
-    let (redacted, _) = redact_terminal_text(&data);
-    let encoded = match format {
-        SessionLogFormat::PlainText => None,
-        SessionLogFormat::AsciicastV2 => {
-            let mut frame = serde_json::to_vec(&(elapsed.as_secs_f64(), "o", redacted.as_str()))
+    let (redacted, changed) = redact_terminal_text(&data);
+    match format {
+        SessionLogFormat::PlainText => write_recorded_bytes(file, recording, redacted.as_bytes())
+            .map_err(|_| failure_sequence)?,
+        SessionLogFormat::AsciicastV2 if changed || std::str::from_utf8(&raw).is_err() => {
+            write_asciicast_frame(file, recording, elapsed, &redacted)
                 .map_err(|_| failure_sequence)?;
-            frame.push(b'\n');
-            Some(Zeroizing::new(frame))
         }
-    };
-    let bytes = encoded
-        .as_deref()
-        .map_or(redacted.as_bytes(), Vec::as_slice);
-    let mut writer = file;
-    if writer.write_all(bytes).is_err() {
-        return Err(failure_sequence);
+        SessionLogFormat::AsciicastV2 => {
+            let mut consumed = 0usize;
+            let mut emitted = 0usize;
+            for fragment in pending_sequences.iter() {
+                let end = consumed.saturating_add(fragment.remaining).min(flush_end);
+                let mut boundary = end;
+                while !data.is_char_boundary(boundary) {
+                    boundary -= 1;
+                }
+                if boundary > emitted {
+                    write_asciicast_frame(
+                        file,
+                        recording,
+                        fragment.elapsed,
+                        &data[emitted..boundary],
+                    )
+                    .map_err(|_| failure_sequence)?;
+                    emitted = boundary;
+                }
+                consumed = end;
+                if consumed == flush_end {
+                    break;
+                }
+            }
+        }
     }
     consume_source_prefix(pending_sequences, flush_end);
+    Ok(())
+}
+
+/// 每次成功写入后更新字节计数，避免多帧录制中后续失败掩盖已落盘的前缀。
+///
+/// @author kongweiguang
+fn write_recorded_bytes(file: &File, recording: &Recording, bytes: &[u8]) -> io::Result<()> {
+    let mut writer = file;
+    writer.write_all(bytes)?;
     if let Ok(mut control) = recording.control.lock() {
         control.state.bytes_written = control
             .state
@@ -834,19 +880,38 @@ fn write_redacted_prefix(
     Ok(())
 }
 
-/// 从 pending sequence 队列移除已写入字符，保留失败时首个未落盘的原始 PTY 序号。
-fn consume_source_prefix(pending_sequences: &mut VecDeque<(u64, usize)>, mut consumed: usize) {
+/// 以原始片段的到达时间生成 v2 输出帧，编码缓存退出后清零。
+///
+/// @author kongweiguang
+fn write_asciicast_frame(
+    file: &File,
+    recording: &Recording,
+    elapsed: Duration,
+    text: &str,
+) -> io::Result<()> {
+    let mut frame = Zeroizing::new(
+        serde_json::to_vec(&(elapsed.as_secs_f64(), "o", text)).map_err(io::Error::other)?,
+    );
+    frame.push(b'\n');
+    write_recorded_bytes(file, recording, &frame)
+}
+
+/// 只在成功写入后消费相应源字节，确保失败记录仍指向最早未确认的 PTY 序号。
+///
+/// @author kongweiguang
+fn consume_source_prefix(
+    pending_sequences: &mut VecDeque<PendingOutputFragment>,
+    mut consumed: usize,
+) {
     while consumed > 0 {
-        let Some((_, length)) = pending_sequences.front() else {
+        let Some(fragment) = pending_sequences.front_mut() else {
             break;
         };
-        if *length <= consumed {
-            consumed -= *length;
+        if fragment.remaining <= consumed {
+            consumed -= fragment.remaining;
             pending_sequences.pop_front();
         } else {
-            if let Some((_, length)) = pending_sequences.front_mut() {
-                *length -= consumed;
-            }
+            fragment.remaining -= consumed;
             consumed = 0;
         }
     }
@@ -1108,12 +1173,44 @@ fn safe_session_suffix(session_id: &str) -> String {
         .collect()
 }
 
-/// 只把完整行交给凭据正则；按原始字节保留 UTF-8 carry 与 reader 序号边界。
+/// 普通回车进度可作为安全边界；包含凭据前缀时仍等完整换行，避免跨回车泄露。
+/// 关键词须与 application 的赋值、Bearer 脱敏规则同步；sk- 规则自身不能跨回车。
+///
+/// @author kongweiguang
 fn redactable_prefix_end(input: &[u8]) -> Option<usize> {
-    input
+    if !input
         .iter()
-        .rposition(|byte| *byte == b'\n')
-        .map(|index| index + 1)
+        .take(MAX_REDACTION_BUFFER_BYTES)
+        .any(|byte| matches!(*byte, b'\r' | b'\n'))
+    {
+        return None;
+    }
+    // 与共享脱敏使用相同的 Unicode 大小写折叠，否则例如 paſſword 会在回车处漏过前缀检测。
+    static SENSITIVE_MARKER: OnceLock<regex::bytes::Regex> = OnceLock::new();
+    let sensitive_start = SENSITIVE_MARKER
+        .get_or_init(|| {
+            regex::bytes::Regex::new(r"(?i)(password|passwd|token|secret|api[_-]?key|bearer)")
+                .expect("terminal credential marker pattern is valid")
+        })
+        .find(input)
+        .map(|matched| matched.start())
+        .unwrap_or(usize::MAX);
+    // 只选预算内的边界；同一批完整行可共同脱敏，保留旧正则对跨行空白的覆盖。
+    let mut safe_boundary = None;
+    let mut last_newline = None;
+    for (index, byte) in input.iter().take(MAX_REDACTION_BUFFER_BYTES).enumerate() {
+        match byte {
+            b'\r' if index < sensitive_start => safe_boundary = Some(index + 1),
+            b'\n' => {
+                last_newline = Some(index + 1);
+                if index < sensitive_start {
+                    safe_boundary = Some(index + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    safe_boundary.or(last_newline)
 }
 
 /// 返回与旧 MCP 文件名一致的秒级 UTC Unix 时间戳文本。

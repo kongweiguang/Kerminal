@@ -55,10 +55,11 @@ use zeroize::Zeroizing;
 use super::{
     exec::{encode_exec_command, encode_shell_script},
     proxy::connect_via_proxy,
-    terminal::make_ssh_terminal_transport,
+    terminal::{SshTerminalOwner, make_ssh_terminal_transport},
 };
 
 mod agent_forward;
+pub(super) use agent_forward::AgentGrant;
 mod command_stream;
 #[path = "ssh_cleanup.rs"]
 mod ssh_cleanup;
@@ -633,16 +634,25 @@ impl RemoteConnectionHandle for RusshPeer {
             self.shell_dialect,
             self.shell_kind,
             self.operation_timeout,
-            Arc::new(self.clone_for_channel()),
+            SshTerminalOwner {
+                peer: Arc::new(self.clone_for_channel()),
+                agent_grant: grant.clone(),
+            },
             cancel,
         )
         .await;
-        if result.is_ok()
-            && let Some(grant) = grant
-        {
-            grant.commit();
+        match result {
+            Ok(transport) => Ok(transport),
+            Err(error) => {
+                if let Some(grant) = grant {
+                    let deadline = tokio::time::Instant::now() + CLOSE_OPERATION_TIMEOUT;
+                    if let Err(cleanup) = grant.close_until(deadline).await {
+                        return Err(error.with_source(cleanup));
+                    }
+                }
+                Err(error)
+            }
         }
-        result
     }
 
     /// 建立独立 exec channel，并通过有界事件队列分发 stdout、stderr 和真实退出状态。

@@ -374,6 +374,7 @@ async fn revoked_key_is_rejected_only_by_strict_policy() {
 async fn concurrent_first_trust_cannot_replace_a_different_key() {
     let root = tempdir().expect("root");
     let store = KnownHostsStore::new(StorageCoordinator::new(root.path()), true);
+    let independent_store = KnownHostsStore::new(StorageCoordinator::new(root.path()), true);
     let endpoint = HostEndpoint {
         host: "example.test".into(),
         port: 22,
@@ -387,7 +388,7 @@ async fn concurrent_first_trust_cannot_replace_a_different_key() {
     );
     let (one, two) = tokio::join!(
         store.record_unknown(&endpoint, &first),
-        store.record_unknown(&endpoint, &second)
+        independent_store.record_unknown(&endpoint, &second)
     );
     assert_ne!(one.is_ok(), two.is_ok());
     let (known, changed) = if one.is_ok() {
@@ -404,4 +405,62 @@ async fn concurrent_first_trust_cannot_replace_a_different_key() {
         HostKeyStatus::Changed { .. }
     ));
     assert!(store.record_unknown(&endpoint, changed).await.is_err());
+}
+
+/// 不同协调器必须竞争同一个 .storage.lock，信任写入在持锁方释放前不能开始。
+#[tokio::test]
+async fn first_trust_waits_for_shared_storage_file_lock() {
+    let root = tempdir().expect("root");
+    let coordinator = StorageCoordinator::new(root.path());
+    let (locked_tx, locked_rx) = std::sync::mpsc::sync_channel(1);
+    let (release_tx, release_rx) = std::sync::mpsc::sync_channel(1);
+    let holder = std::thread::spawn(move || {
+        let guard = coordinator.lock().expect("shared storage lock");
+        locked_tx.send(()).expect("notify lock held");
+        release_rx.recv().expect("release signal");
+        drop(guard);
+    });
+    locked_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("lock acquired");
+    assert!(root.path().join(".storage.lock").exists());
+    let store = Arc::new(KnownHostsStore::new(
+        StorageCoordinator::new(root.path()),
+        true,
+    ));
+    let endpoint = HostEndpoint {
+        host: "lock.test".into(),
+        port: 22,
+        username: "test".into(),
+    };
+    let key = identity(
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJdD7y3aLq454yWBdwLWbieU1ebz9/cu7/QEXn9OIeZJ",
+    );
+    let writer_store = store.clone();
+    let writer_endpoint = endpoint.clone();
+    let writer_key = key.clone();
+    let mut writer = tokio::spawn(async move {
+        writer_store
+            .record_unknown(&writer_endpoint, &writer_key)
+            .await
+    });
+    let blocked = tokio::time::timeout(Duration::from_millis(100), &mut writer)
+        .await
+        .is_err();
+    let unchanged_while_locked = !root.path().join("known_hosts").exists();
+    release_tx.send(()).expect("release lock");
+    holder.join().expect("holder joined");
+    writer
+        .await
+        .expect("writer joined")
+        .expect("trust committed");
+    assert!(blocked, "write must wait for an independent coordinator");
+    assert!(
+        unchanged_while_locked,
+        "known_hosts cannot change before lock release"
+    );
+    assert_eq!(
+        store.inspect(&endpoint, &key).await.expect("read back"),
+        HostKeyStatus::Known
+    );
 }

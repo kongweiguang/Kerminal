@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -63,6 +63,20 @@ impl ConfigurationGuideStatus {
     pub const fn needs_notice(self) -> bool {
         !matches!(self, Self::Created | Self::Current)
     }
+}
+
+/// 单个导入主题的硬上限与现有解析器一致，调用方只能进一步收紧预算。
+pub const MAX_THEME_IMPORT_BYTES: usize = 256 * 1024;
+
+/// 主题文件读取由基础设施完成；调用方指定字节预算并在共享运行时执行，避免 UI 直接访问磁盘。
+///
+/// @author kongweiguang
+#[async_trait]
+pub trait ThemeImportFileLoader: Send + Sync + 'static {
+    /// 按调用方预算读取原始字节，预算不能超过全局主题上限；失败时不解析或修改文件。
+    ///
+    /// @author kongweiguang
+    async fn load_theme_file(&self, path: &Path, max_bytes: usize) -> AppResult<Vec<u8>>;
 }
 
 /// 设置用例只依赖 typed 仓储；磁盘格式转换与 CAS 细节由基础设施适配器承担。

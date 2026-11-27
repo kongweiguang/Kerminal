@@ -20,6 +20,7 @@ use kerminal_domain::sessions::TerminalSize;
 use regex::RegexBuilder;
 
 use crate::cursor_style::CursorStyleTracker;
+use crate::osc_filter::OscInputFilter;
 use crate::output_capture::{
     OutputCapture, TerminalOutputEvent, TerminalTranscriptSnapshot, TranscriptCaptureId,
     TranscriptIncompleteReason, TranscriptUnavailableReason,
@@ -345,6 +346,8 @@ pub struct TerminalEngine {
     selection_gesture_had_range: bool,
     /// 记录 MouseDown 空锚点的坐标水位，避免 Alacritty 在历史满后把已裁掉的锚点夹到新行。
     selection_gesture_empty_anchor: Option<EmptySelectionGestureAnchor>,
+    /// 所有 VT 消费者共享同一有界输入，避免解析器累积未闭合的 OSC。
+    osc_filter: OscInputFilter,
     shell_integration_scanner: Osc133Scanner,
     /// 仅保存可映射的主屏命令块，行坐标采用 origin 平移前的稳定值。
     prompt_history: PromptHistory,
@@ -499,6 +502,7 @@ impl TerminalEngine {
             selection_gesture_ended: false,
             selection_gesture_had_range: false,
             selection_gesture_empty_anchor: None,
+            osc_filter: OscInputFilter::default(),
             shell_integration_scanner: Osc133Scanner::default(),
             prompt_history: PromptHistory::default(),
             output_capture: OutputCapture::default(),
@@ -511,8 +515,13 @@ impl TerminalEngine {
     /// 任意非空 VT chunk 都可能移动行坐标，因此推进 grid watermark；零字节观察不使坐标失效。
     /// 不按 chunk 末态过滤备用屏，避免真实 prompt 与屏幕切换同块时丢目录；OSC133 仍保留精确 offset。
     ///
+    /// 未受信任 OSC 在到达任一 VTE 解析器前完成受界过滤；事件偏移基于同一过滤流。
+    ///
     /// @author kongweiguang
     pub fn process_output(&mut self, bytes: &[u8]) -> TerminalOutput {
+        let has_input = !bytes.is_empty();
+        let filtered = self.osc_filter.advance(bytes);
+        let bytes = filtered.as_slice();
         let scanned_markers = self.shell_integration_scanner.advance_with_offsets(bytes);
         self.cursor_style_tracker.advance(bytes);
         let notifications = self.shell_integration_scanner.take_notifications();
@@ -568,7 +577,7 @@ impl TerminalEngine {
             self.current_working_directory = Some(directory.into());
         }
         self.revision = self.revision.wrapping_add(1);
-        if !bytes.is_empty() {
+        if has_input {
             // 任意非空 VT 输入都可能换行、滚屏或切换网格，保守地使旧行坐标失效。
             self.last_grid_revision = self.revision;
         }

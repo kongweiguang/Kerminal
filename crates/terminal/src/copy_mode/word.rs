@@ -2,13 +2,28 @@
 //!
 //! @author kongweiguang
 
-use super::{CopyModeState, RenderSnapshot, TerminalPoint};
+use std::sync::Arc;
+
+use super::{CopyModeState, RenderSnapshot, TerminalPoint, TerminalRowWitness, row_witness};
 
 /// 词运动跨视口时保留扫描阶段，等待调用方提供滚动后的新快照。
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct PendingWord {
     pub(super) phase: WordPhase,
     pub(super) last_match: Option<TerminalPoint>,
+    pub(super) last_witness: Option<Arc<TerminalRowWitness>>,
+}
+
+impl PendingWord {
+    /// 词扫描可能跨屏；保存候选行的原始证据，以便目标重新可见时拒绝覆盖。
+    ///
+    /// @author kongweiguang
+    fn remember(&mut self, snapshot: &RenderSnapshot, point: TerminalPoint) {
+        if self.last_match.is_none_or(|last| last.line != point.line) {
+            self.last_witness = row_witness(snapshot, point.line);
+        }
+        self.last_match = Some(point);
+    }
 }
 
 /// 前进、后退和词尾查找需要保留各自的空白与词类边界。
@@ -61,6 +76,7 @@ impl CopyModeState {
             PendingWord {
                 phase,
                 last_match: None,
+                last_witness: None,
             },
         );
     }
@@ -111,28 +127,33 @@ impl CopyModeState {
                 WordPhase::BackwardSpace if class == 0 => None,
                 WordPhase::BackwardSpace => {
                     pending.phase = WordPhase::BackwardRun(class);
-                    pending.last_match = Some(point);
+                    pending.remember(snapshot, point);
                     None
                 }
                 WordPhase::BackwardRun(expected) if class == expected => {
-                    pending.last_match = Some(point);
+                    pending.remember(snapshot, point);
                     None
                 }
                 WordPhase::BackwardRun(_) => pending.last_match,
                 WordPhase::EndSpace if class == 0 => None,
                 WordPhase::EndSpace => {
                     pending.phase = WordPhase::EndRun(class);
-                    pending.last_match = Some(point);
+                    pending.remember(snapshot, point);
                     None
                 }
                 WordPhase::EndRun(expected) if class == expected => {
-                    pending.last_match = Some(point);
+                    pending.remember(snapshot, point);
                     None
                 }
                 WordPhase::EndRun(_) => pending.last_match,
             };
             if let Some(target) = target {
                 self.cursor = target;
+                self.cursor_witness = if pending.last_match == Some(target) {
+                    pending.last_witness.clone()
+                } else {
+                    row_witness(snapshot, target.line)
+                };
                 return;
             }
             index = if pending.phase.backwards() {
@@ -151,15 +172,18 @@ impl CopyModeState {
                 line: viewport_top - 1,
                 column: snapshot.size.columns().saturating_sub(1),
             };
+            self.cursor_witness = None;
             self.pending_word = Some(pending);
         } else if !backwards && viewport_bottom < grid_bottom {
             self.cursor = TerminalPoint {
                 line: viewport_bottom + 1,
                 column: 0,
             };
+            self.cursor_witness = None;
             self.pending_word = Some(pending);
         } else if let Some(target) = pending.last_match {
             self.cursor = target;
+            self.cursor_witness = pending.last_witness;
         } else {
             let target = if backwards {
                 cells
@@ -173,6 +197,7 @@ impl CopyModeState {
             };
             if let Some((point, _)) = target {
                 self.cursor = *point;
+                self.cursor_witness = row_witness(snapshot, point.line);
             }
         }
     }

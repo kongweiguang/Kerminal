@@ -2,20 +2,178 @@
 //! @author kongweiguang
 
 use kerminal_application::connections::management::HostManagementService;
-use kerminal_domain::connections::SshAuthentication;
+use kerminal_domain::connections::{SshAuthentication, SshHostKeyPolicy};
 use kerminal_infrastructure::{
     configuration::ConfigurationStore,
     connections::{
-        import_ssh_config_entries, management::HostConfigurationRepository,
-        preview_ssh_config_import,
+        import_ssh_config_entries, import_ssh_config_entries_with_policy,
+        management::HostConfigurationRepository, preview_ssh_config_import_in_root,
+        preview_ssh_config_import_with_root,
     },
 };
 use std::{fs, path::Path, sync::Arc};
 use tempfile::tempdir;
 
+/// 自定义配置的 Include 只能读取该测试自己的显式根目录。
+async fn preview_ssh_config_import(
+    path: Option<&Path>,
+    existing: &[kerminal_application::connections::management::ManagedHost],
+) -> kerminal_application::AppResult<kerminal_application::connections::SshConfigImportPreview> {
+    let path = path.expect("test config path");
+    let root = path.parent().expect("test config parent");
+    preview_ssh_config_import_in_root(Some(path), root, existing).await
+}
+
 /// 用绝对测试路径隔离 Include；斜杠写法兼容 Windows 和 Unix 的 OpenSSH 配置。
 fn include_path(path: &Path) -> String {
     format!("\"{}\"", path.to_string_lossy().replace('\\', "/"))
+}
+
+/// 严格策略随预览候选写入主机；旧 DTO 无法承载时必须明确跳过。
+#[tokio::test]
+async fn strict_host_key_policy_is_preserved_and_unsupported_values_are_skipped() {
+    let root = tempdir().expect("isolated root");
+    let config = root.path().join("config");
+    fs::write(&config, "Host strict\n User u\n StrictHostKeyChecking yes\nHost relaxed\n User u\n StrictHostKeyChecking no\nHost disabled\n User u\n StrictHostKeyChecking off\nHost ask\n User u\n StrictHostKeyChecking ask\nHost accept\n User u\n StrictHostKeyChecking accept-new\n").expect("config");
+    let preview = preview_ssh_config_import_with_root(Some(&config), root.path(), &[])
+        .await
+        .expect("policy preview");
+    assert_eq!(preview.candidates.len(), 3);
+    assert_eq!(
+        preview
+            .candidates
+            .iter()
+            .find(|item| item.entry.name == "strict")
+            .expect("strict")
+            .host_key_policy,
+        SshHostKeyPolicy::Strict
+    );
+    for name in ["relaxed", "disabled"] {
+        assert_eq!(
+            preview
+                .candidates
+                .iter()
+                .find(|item| item.entry.name == name)
+                .expect("auto trust")
+                .host_key_policy,
+            SshHostKeyPolicy::AutoTrust
+        );
+    }
+    for name in ["ask", "accept"] {
+        assert!(
+            preview
+                .skipped
+                .iter()
+                .any(|item| item.name == name && item.reason.contains("StrictHostKeyChecking"))
+        );
+    }
+    let legacy = preview_ssh_config_import_in_root(Some(&config), root.path(), &[])
+        .await
+        .expect("legacy preview");
+    assert!(legacy.candidates.iter().all(|entry| entry.name != "strict"));
+    assert!(
+        legacy
+            .skipped
+            .iter()
+            .any(|item| item.name == "strict" && item.reason.contains("严格"))
+    );
+    let store = ConfigurationStore::initialize(root.path().join("app")).expect("store");
+    let hosts = HostManagementService::new(Arc::new(HostConfigurationRepository::new(store)));
+    let report = import_ssh_config_entries_with_policy(preview.candidates, &hosts, None)
+        .await
+        .expect("import");
+    assert!(report.failed.is_empty());
+    assert_eq!(report.imported.len(), 3);
+    let saved = hosts.list_hosts().await.expect("read back");
+    assert_eq!(
+        saved
+            .iter()
+            .find(|host| host.name == "strict")
+            .expect("strict saved")
+            .terminal_options
+            .host_key_policy,
+        SshHostKeyPolicy::Strict
+    );
+    for name in ["relaxed", "disabled"] {
+        assert_eq!(
+            saved
+                .iter()
+                .find(|host| host.name == name)
+                .expect("saved")
+                .terminal_options
+                .host_key_policy,
+            SshHostKeyPolicy::AutoTrust
+        );
+    }
+}
+
+/// 父级路径和绝对路径均不能越过显式授权根，合法子目录仍可导入。
+#[tokio::test]
+async fn include_cannot_escape_explicit_root() {
+    let temp = tempdir().expect("root");
+    let root = temp.path().join("ssh");
+    fs::create_dir(&root).expect("ssh root");
+    let outside = temp.path().join("outside");
+    fs::write(&outside, "Host unsafe\n User u\n").expect("outside");
+    let config = root.join("config");
+    fs::write(&config, "Include ../outside\n").expect("config");
+    assert!(
+        preview_ssh_config_import_with_root(Some(&config), &root, &[])
+            .await
+            .is_err()
+    );
+    fs::write(&config, format!("Include {}\n", include_path(&outside))).expect("config");
+    assert!(
+        preview_ssh_config_import_with_root(Some(&config), &root, &[])
+            .await
+            .is_err()
+    );
+    fs::write(root.join("allowed"), "Host safe\n User u\n").expect("allowed");
+    fs::write(&config, "Include allowed\n").expect("config");
+    let preview = preview_ssh_config_import_with_root(Some(&config), &root, &[])
+        .await
+        .expect("safe include");
+    assert_eq!(preview.candidates[0].entry.name, "safe");
+}
+
+/// 旧预览入口也默认限制在用户 .ssh 根，不因主配置位于临时目录而放宽 Include。
+#[tokio::test]
+async fn default_preview_rejects_include_outside_user_ssh_root() {
+    let temp = tempdir().expect("root");
+    let config = temp.path().join("config");
+    let outside = temp.path().join("outside");
+    fs::write(&outside, "Host unsafe\n User u\n").expect("outside");
+    fs::write(&config, format!("Include {}\n", include_path(&outside))).expect("config");
+    let result =
+        kerminal_infrastructure::connections::preview_ssh_config_import(Some(&config), &[]).await;
+    assert!(
+        result.is_err(),
+        "default root must reject an external Include"
+    );
+}
+
+/// 存在实际符号链接时，解析器不能跟随文件或目录链接读取根目录外的配置。
+#[cfg(unix)]
+#[tokio::test]
+async fn include_cannot_follow_symlinks_outside_root() {
+    use std::os::unix::fs::symlink;
+    let temp = tempdir().expect("root");
+    let root = temp.path().join("ssh");
+    let outside = temp.path().join("outside");
+    fs::create_dir(&root).expect("ssh root");
+    fs::create_dir(&outside).expect("outside");
+    fs::write(outside.join("entry.conf"), "Host unsafe\n User u\n").expect("outside file");
+    symlink(outside.join("entry.conf"), root.join("link.conf")).expect("file symlink");
+    symlink(&outside, root.join("linkdir")).expect("directory symlink");
+    let config = root.join("config");
+    for include in ["link.conf", "linkdir/*.conf"] {
+        fs::write(&config, format!("Include {include}\n")).expect("config");
+        assert!(
+            preview_ssh_config_import_with_root(Some(&config), &root, &[])
+                .await
+                .is_err()
+        );
+    }
 }
 
 /// 多别名、先值优先、条件 Include 和跳板逐项投影，同时确认来源和密钥文件未被修改。

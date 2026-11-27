@@ -8,6 +8,8 @@
 
 use vte::{Params, Perform};
 
+use crate::osc_filter::OscInputFilter;
+
 /// 一段输入处理后的可见性结果。
 ///
 /// `newly_hidden` 只由真实的可见→隐藏转换产生，并保证片段结尾仍隐藏；重复的 `?25l`
@@ -25,6 +27,7 @@ pub struct CursorVisibilityChange {
 /// 使用真实 CSI 解析而不是字节搜索，OSC/DCS/APC 字符串中的同样文本不会被误判；
 /// 未完成的转义序列会保留到下一次 `advance`。
 pub struct CursorVisibilityTracker {
+    osc_filter: OscInputFilter,
     parser: vte::Parser,
     visible: bool,
 }
@@ -35,6 +38,7 @@ impl Default for CursorVisibilityTracker {
     /// @author kongweiguang
     fn default() -> Self {
         Self {
+            osc_filter: OscInputFilter::default(),
             parser: vte::Parser::new(),
             visible: true,
         }
@@ -42,16 +46,19 @@ impl Default for CursorVisibilityTracker {
 }
 
 impl CursorVisibilityTracker {
-    /// 消费连续字节并返回本片段最后的可见性和是否留下新的隐藏周期。
+    /// 在解析前隔离超长 OSC，避免合批跟踪器绕过主引擎的内存边界。
     ///
     /// @author kongweiguang
     pub fn advance(&mut self, bytes: &[u8]) -> CursorVisibilityChange {
-        let Self { parser, visible } = self;
+        let filtered = self.osc_filter.advance(bytes);
+        let Self {
+            parser, visible, ..
+        } = self;
         let mut performer = VisibilityPerformer {
             visible,
             hid: false,
         };
-        parser.advance(&mut performer, bytes);
+        parser.advance(&mut performer, &filtered);
         CursorVisibilityChange {
             after_visible: *performer.visible,
             newly_hidden: performer.hid && !*performer.visible,

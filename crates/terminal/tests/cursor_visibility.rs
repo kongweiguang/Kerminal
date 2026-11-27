@@ -99,6 +99,26 @@ fn string_control_payloads_do_not_change_visibility() {
     assert!(change.after_visible);
 }
 
+/// 超长 OSC 内的伪 CSI 不得改变合批可见性，终止后真实隐藏序列仍须生效。
+///
+/// @author kongweiguang
+#[test]
+fn oversized_osc_does_not_escape_into_visibility_tracker() {
+    let mut tracker = CursorVisibilityTracker::default();
+    tracker.advance(b"\x1b]52;c;");
+    for _ in 0..64 {
+        let change = tracker.advance(&[b'A'; 4096]);
+        assert!(change.after_visible);
+        assert!(!change.newly_hidden);
+    }
+    let fake = tracker.advance(b"\x1b[?25l");
+    assert!(fake.after_visible);
+    assert!(!fake.newly_hidden);
+    let real = tracker.advance(b"\x07\x1b[?25l");
+    assert!(real.newly_hidden);
+    assert!(!real.after_visible);
+}
+
 /// RIS 会恢复默认可见光标；隐藏期间的 RIS 结束等待。
 ///
 /// @author kongweiguang

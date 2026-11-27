@@ -624,6 +624,165 @@ async fn asciicast_records_sanitized_output_with_monotonic_capture_times() {
     );
 }
 
+/// 回车进度跨 reader 片段时保留各自的采集时间；凭据跨片段闭合时只生成脱敏后的闭合帧。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn asciicast_progress_retains_fragment_timing_and_redaction_closure() {
+    let root = TestRoot::new();
+    let (service, store) = test_service(&root);
+    let session_id = SessionId::parse("session-cast-progress").expect("session id");
+    let mut request = start_request(session_id.clone());
+    request.format = SessionLogFormat::AsciicastV2;
+    let started = service
+        .start(CancellationToken::new(), request)
+        .await
+        .expect("start cast");
+    assert_eq!(
+        store.try_record_output(&session_id, 1, b"10%"),
+        OutputRecordResult::Queued
+    );
+    tokio::time::sleep(Duration::from_millis(25)).await;
+    assert_eq!(
+        store.try_record_output(&session_id, 2, b"\r20%"),
+        OutputRecordResult::Queued
+    );
+    tokio::time::sleep(Duration::from_millis(25)).await;
+    assert_eq!(
+        store.try_record_output(&session_id, 3, b"\r30%\r"),
+        OutputRecordResult::Queued
+    );
+    assert_eq!(
+        store.try_record_output(&session_id, 4, b"TOKEN=split-"),
+        OutputRecordResult::Queued
+    );
+    tokio::time::sleep(Duration::from_millis(25)).await;
+    assert_eq!(
+        store.try_record_output(&session_id, 5, b"secret-value\n"),
+        OutputRecordResult::Queued
+    );
+    let stopped = service
+        .stop(CancellationToken::new(), session_id)
+        .await
+        .expect("stop cast");
+    assert!(!stopped.truncated);
+    let path = PathBuf::from(started.path.expect("cast path"));
+    let raw = fs::read_to_string(&path).expect("read cast");
+    assert!(!raw.contains("split-secret-value"));
+    let recording = read_asciicast(&path, raw.len(), 10).expect("parse cast");
+    let frames = &recording.events;
+    assert_eq!(frames.len(), 5);
+    assert_eq!(
+        (
+            &frames[0].text,
+            &frames[1].text,
+            &frames[2].text,
+            &frames[3].text
+        ),
+        (
+            &"10%".to_owned(),
+            &"\r".to_owned(),
+            &"20%".to_owned(),
+            &"\r30%\r".to_owned()
+        )
+    );
+    assert!(frames[1].elapsed_seconds - frames[0].elapsed_seconds >= 0.01);
+    assert!(frames[3].elapsed_seconds - frames[2].elapsed_seconds >= 0.01);
+    assert_eq!(frames[4].text, "TOKEN=[已脱敏]\n");
+    assert!(frames[4].elapsed_seconds - frames[3].elapsed_seconds >= 0.01);
+}
+
+/// 长时间只有回车进度的输出不应因累计超过单行预算而被误判为截断。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn asciicast_carriage_return_progress_can_exceed_line_buffer() {
+    let root = TestRoot::new();
+    let (service, store) = test_service(&root);
+    let session_id = SessionId::parse("session-cast-long-progress").expect("session id");
+    let mut request = start_request(session_id.clone());
+    request.format = SessionLogFormat::AsciicastV2;
+    let started = service
+        .start(CancellationToken::new(), request)
+        .await
+        .expect("start cast");
+    let chunk = b"progress\r".repeat(4_444);
+    assert_eq!(
+        store.try_record_output(&session_id, 1, &chunk),
+        OutputRecordResult::Queued
+    );
+    assert_eq!(
+        store.try_record_output(&session_id, 2, &chunk),
+        OutputRecordResult::Queued
+    );
+    let stopped = service
+        .stop(CancellationToken::new(), session_id)
+        .await
+        .expect("stop cast");
+    assert!(!stopped.truncated);
+    let path = PathBuf::from(started.path.expect("cast path"));
+    let raw = fs::read(&path).expect("read cast");
+    let recording = read_asciicast(&path, raw.len(), 10).expect("parse cast");
+    assert_eq!(
+        recording
+            .events
+            .iter()
+            .map(|event| event.text.len())
+            .sum::<usize>(),
+        chunk.len() * 2
+    );
+    assert!(chunk.len() * 2 > 64 * 1024);
+}
+
+/// 回车后的凭据赋值仍属于同一脱敏边界，拆分的 UTF-8 字符只在完整时写入。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn asciicast_retains_secret_boundary_and_split_utf8_across_fragments() {
+    let root = TestRoot::new();
+    let (service, store) = test_service(&root);
+    let session_id = SessionId::parse("session-cast-boundaries").expect("session id");
+    let mut request = start_request(session_id.clone());
+    request.format = SessionLogFormat::AsciicastV2;
+    let started = service
+        .start(CancellationToken::new(), request)
+        .await
+        .expect("start cast");
+    for (sequence, bytes) in [
+        (1, b"password\r".as_slice()),
+        (2, b"=private-value\r".as_slice()),
+        (3, b"finish\n".as_slice()),
+        (4, b"token\n=second-private\n".as_slice()),
+        (5, "paſſword\r".as_bytes()),
+        (6, b"=third-private\r".as_slice()),
+        (7, b"end\n".as_slice()),
+        (8, b"ok \xe4\xb8".as_slice()),
+        (9, b"\xad\n".as_slice()),
+    ] {
+        assert_eq!(
+            store.try_record_output(&session_id, sequence, bytes),
+            OutputRecordResult::Queued
+        );
+    }
+    let stopped = service
+        .stop(CancellationToken::new(), session_id)
+        .await
+        .expect("stop cast");
+    assert!(!stopped.truncated);
+    let path = PathBuf::from(started.path.expect("cast path"));
+    let raw = fs::read_to_string(&path).expect("read cast");
+    assert!(!raw.contains("private-value"));
+    assert!(!raw.contains("second-private"));
+    assert!(!raw.contains("third-private"));
+    let recording = read_asciicast(&path, raw.len(), 10).expect("parse cast");
+    assert_eq!(recording.events.len(), 5);
+    assert_eq!(recording.events[0].text, "password=[已脱敏]\rfinish\n");
+    assert_eq!(recording.events[1].text, "token=[已脱敏]\n");
+    assert_eq!(recording.events[2].text, "paſſword=[已脱敏]\rend\n");
+    assert_eq!(recording.events[3].text, "ok ");
+    assert_eq!(recording.events[4].text, "中\n");
+}
+
 /// 缺省尺寸与旧状态反序列化必须稳定，空录制也应是合法完整的 v2 文件。
 #[tokio::test]
 async fn asciicast_defaults_and_legacy_state_are_compatible() {

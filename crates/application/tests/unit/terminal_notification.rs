@@ -2,8 +2,93 @@
 //!
 //! @author kongweiguang
 
-use super::*;
-use crate::preferences::settings::DesktopNotificationSettings as PreferenceSettings;
+use std::{
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+use crate::{
+    AppError, AppResult,
+    platform::{
+        DesktopNotificationEvent, DesktopNotificationService, NotificationDisposition,
+        NotificationPayload, NotificationPort, WindowVisibility,
+    },
+    preferences::settings::{
+        DesktopNotificationSettings as PreferenceSettings, TerminalBellMode, TerminalSettings,
+    },
+    sessions::{
+        TerminalCommandAvailability, TerminalCommandContext, TerminalCommandUnavailableReason,
+        TerminalHostSignal,
+    },
+};
+use async_trait::async_trait;
+use kerminal_domain::{
+    connections::RemoteShellDialect, identity::SessionId, sessions::SessionOwner,
+};
+
+/// 四种信号都必须绑定同一 SessionId 和当前代次，重连或目标变化时不能触发宿主副作用。
+///
+/// @author kongweiguang
+#[test]
+fn host_signals_reject_old_generation_and_unrelated_session_context() {
+    let id = SessionId::new();
+    let mut context = TerminalCommandContext {
+        session_id: id.clone(),
+        owner: SessionOwner::Mcp,
+        session_generation: 7,
+        prompt_epoch: 0,
+        input_generation: 0,
+        shell_dialect: RemoteShellDialect::Posix,
+        prompt_ready: false,
+        prompt_line_empty: false,
+        alternate_screen: false,
+        availability: TerminalCommandAvailability::Unavailable(
+            TerminalCommandUnavailableReason::NonUiOwner,
+        ),
+    };
+    let signals = [
+        TerminalHostSignal::ClipboardWrite {
+            session_id: id.clone(),
+            session_generation: 7,
+            text: String::new(),
+        },
+        TerminalHostSignal::Bell {
+            session_id: id.clone(),
+            session_generation: 7,
+            count: 1,
+        },
+        TerminalHostSignal::DesktopNotification {
+            session_id: id.clone(),
+            session_generation: 7,
+            title: None,
+            body: String::new(),
+        },
+        TerminalHostSignal::CommandCompleted {
+            session_id: id,
+            session_generation: 7,
+            exit_code: Some(0),
+            duration_ms: 1,
+        },
+    ];
+    assert!(
+        signals
+            .iter()
+            .all(|signal| signal.matches_session_context(&context))
+    );
+    context.session_generation = 8;
+    assert!(
+        signals
+            .iter()
+            .all(|signal| !signal.matches_session_context(&context))
+    );
+    context.session_generation = 7;
+    context.session_id = SessionId::new();
+    assert!(
+        signals
+            .iter()
+            .all(|signal| !signal.matches_session_context(&context))
+    );
+}
 
 #[derive(Default)]
 struct RecordingPort {
@@ -113,6 +198,7 @@ async fn terminal_cooldown_survives_full_reservation_table() {
         },
     );
     let first = SessionId::new();
+    let started = Instant::now();
     for index in 0..256 {
         let session_id = if index == 0 {
             first.clone()
@@ -132,35 +218,24 @@ async fn terminal_cooldown_survives_full_reservation_table() {
             NotificationDisposition::Submitted
         );
     }
-    // 避免慢机器构造 256 个通知时耗尽保护期；后续断言仍走实际发送路径。
-    let now = Instant::now();
-    for reservation in service
-        .terminal_last_sent_at
-        .lock()
-        .expect("reservations")
-        .values_mut()
-    {
-        reservation.0 = now;
-    }
     let event = |session_id| DesktopNotificationEvent::TerminalNotification {
         session_id,
         title: None,
         body: String::new(),
     };
-    assert_eq!(
-        service
-            .notify(event(SessionId::new()), WindowVisibility::Hidden)
-            .await
-            .expect("full"),
-        NotificationDisposition::Throttled
-    );
-    assert_eq!(
-        service
-            .notify(event(first), WindowVisibility::Hidden)
-            .await
-            .expect("original cooldown"),
-        NotificationDisposition::Throttled
-    );
+    let overflow = service
+        .notify(event(SessionId::new()), WindowVisibility::Hidden)
+        .await
+        .expect("full");
+    let original = service
+        .notify(event(first), WindowVisibility::Hidden)
+        .await
+        .expect("original cooldown");
+    // 慢机器若已经超过真实冷却期，不能把过期后的合法发送误报为回归。
+    if started.elapsed() < Duration::from_secs(3) {
+        assert_eq!(overflow, NotificationDisposition::Throttled);
+        assert_eq!(original, NotificationDisposition::Throttled);
+    }
 }
 
 /// 只有已注入的终端设置允许符合阈值的命令和 notification 模式响铃；零秒表示关闭。

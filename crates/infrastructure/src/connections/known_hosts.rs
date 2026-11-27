@@ -102,7 +102,8 @@ impl KnownHostsRepository for KnownHostsStore {
 }
 
 impl KnownHostsStore {
-    /// 复用原子文件写入；显式首次信任遇到已变化的同算法密钥时必须保留原记录。
+    /// 共享 `.storage.lock` 覆盖读取、分类、staging、比较和原子提交；只有同锁的写者被串行化。
+    /// 显式首次信任遇到同算法变化时必须拒绝；非合作进程在最终比较与重命名之间仍可能竞争。
     async fn record_with_policy(
         &self,
         endpoint: &HostEndpoint,

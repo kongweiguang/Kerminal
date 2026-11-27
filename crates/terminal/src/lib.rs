@@ -7,6 +7,7 @@ mod cursor_style;
 pub mod cursor_visibility;
 pub mod engine;
 pub mod input;
+mod osc_filter;
 pub mod output_capture;
 mod prompt_index;
 pub mod quick_select;
@@ -14,7 +15,9 @@ pub mod shell_editing;
 pub mod shell_integration;
 pub mod snapshot;
 
-pub use copy_mode::{CopyModeAction, CopyModeKey, CopyModeSelectionMode, CopyModeState};
+pub use copy_mode::{
+    CopyModeAction, CopyModeExitReason, CopyModeKey, CopyModeSelectionMode, CopyModeState,
+};
 pub use engine::{
     TerminalEngine, TerminalEngineError, TerminalHostEvent, TerminalLimits, TerminalOutput,
 };

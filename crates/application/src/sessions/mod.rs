@@ -12,6 +12,10 @@ pub mod shell_editing;
 mod transport;
 mod zmodem;
 
+#[cfg(test)]
+#[path = "../../tests/unit/terminal_notification.rs"]
+mod terminal_notification_tests;
+
 pub use agent_input::{AgentTerminalSubmissionRequest, MAX_AGENT_TERMINAL_SUBMISSION_BYTES};
 pub use command_blocks::{
     COMMAND_BLOCK_RETENTION_LIMIT, CommandBlock, CommandBlockId,
@@ -154,22 +158,64 @@ pub struct SessionFilter {
 pub enum TerminalHostSignal {
     ClipboardWrite {
         session_id: SessionId,
+        session_generation: u64,
         text: String,
     },
     Bell {
         session_id: SessionId,
+        session_generation: u64,
         count: usize,
     },
     DesktopNotification {
         session_id: SessionId,
+        session_generation: u64,
         title: Option<String>,
         body: String,
     },
     CommandCompleted {
         session_id: SessionId,
+        session_generation: u64,
         exit_code: Option<i32>,
         duration_ms: u64,
     },
+}
+
+impl TerminalHostSignal {
+    /// 同一身份用于所有宿主副作用，消费端须核验当前会话代次后再处理。
+    ///
+    /// @author kongweiguang
+    pub fn session_identity(&self) -> (&SessionId, u64) {
+        match self {
+            Self::ClipboardWrite {
+                session_id,
+                session_generation,
+                ..
+            }
+            | Self::Bell {
+                session_id,
+                session_generation,
+                ..
+            }
+            | Self::DesktopNotification {
+                session_id,
+                session_generation,
+                ..
+            }
+            | Self::CommandCompleted {
+                session_id,
+                session_generation,
+                ..
+            } => (session_id, *session_generation),
+        }
+    }
+
+    /// 校验完整会话身份，避免错用其他会话快照或同 SessionId 重连前的信号。
+    ///
+    /// @author kongweiguang
+    pub fn matches_session_context(&self, context: &TerminalCommandContext) -> bool {
+        let (session_id, generation) = self.session_identity();
+        context.session_id == *session_id && context.session_generation == generation
+    }
 }
 
 /// 终端输出、生命周期或几何变化；watch 只保留最新状态，不堆积无界 UI 通知。

@@ -22,6 +22,8 @@ impl RootView {
             return;
         }
         let mut signals = self.services.sessions.subscribe_host_signals();
+        let sessions = self.services.sessions.clone();
+        let executor = self.services.executor.clone();
         self.host_signal_task = Some(cx.spawn_in(window, async move |root, cx| {
             loop {
                 let signal = match signals.recv().await {
@@ -34,6 +36,26 @@ impl RootView {
                         continue;
                     }
                 };
+                // 读取运行时真实代次后再投回窗口，避免队列中的旧连接信号命中重连后的 pane。
+                let (session_id, _) = signal.session_identity();
+                let session_id = session_id.clone();
+                let sessions = sessions.clone();
+                match executor
+                    .run(
+                        move |_| async move { sessions.terminal_command_context(session_id).await },
+                    )
+                    .await
+                {
+                    Ok(context) if signal.matches_session_context(&context) => {}
+                    Ok(_) => continue,
+                    Err(error) => {
+                        tracing::warn!(
+                            event = "UI_TERMINAL_SIGNAL_GENERATION_UNAVAILABLE",
+                            code = error.public_code().as_str()
+                        );
+                        continue;
+                    }
+                }
                 let active = cx.update(|window, app| {
                     root.update(app, |root, cx| {
                         if root.host_shutdown_requested {
@@ -59,13 +81,8 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let session_id = match &signal {
-            TerminalHostSignal::ClipboardWrite { session_id, .. }
-            | TerminalHostSignal::Bell { session_id, .. }
-            | TerminalHostSignal::DesktopNotification { session_id, .. }
-            | TerminalHostSignal::CommandCompleted { session_id, .. } => session_id,
-        };
-        if !self.owns_active_host_signal_session(session_id) {
+        let (session_id, session_generation) = signal.session_identity();
+        if !self.owns_active_host_signal_session(session_id, session_generation) {
             return;
         }
         if matches!(
@@ -113,10 +130,21 @@ impl RootView {
         }
     }
 
-    /// 只接纳本窗口 Ready pane 或当前 Agent 终端；后台 MCP/服务会话不借用任意窗口。
+    /// 仅接纳与当前 view binding 代次一致的 Ready pane 或 Agent 终端；缺少绑定时不猜测目标。
     ///
     /// @author kongweiguang
-    fn owns_active_host_signal_session(&self, session_id: &SessionId) -> bool {
+    fn owns_active_host_signal_session(
+        &self,
+        session_id: &SessionId,
+        session_generation: u64,
+    ) -> bool {
+        if !self
+            .terminal_view_bindings
+            .get(session_id)
+            .is_some_and(|binding| binding.session_generation == session_generation)
+        {
+            return false;
+        }
         let workspace = self
             .workspace_runtime
             .pane_for_session(session_id)

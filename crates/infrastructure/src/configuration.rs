@@ -42,6 +42,7 @@ mod local_host_recovery;
 mod plugin_settings;
 mod profile_default_transaction;
 mod settings;
+pub mod theme_import_fs;
 mod validation;
 
 pub(crate) use host_types::ensure_builtin_types;

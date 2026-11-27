@@ -1097,7 +1097,9 @@ impl SessionManager {
         }
         // 只有 session 已正式发布才登记对应的 transport；失败路径仍由原控制句柄回收。
         let shell_generation = session.shell_integration.lock().await.session_generation;
-        transport.control.bind_session(&session_id, shell_generation);
+        transport
+            .control
+            .bind_session(&session_id, shell_generation);
         drop(_publication);
         Ok(session.state.lock().await.info.clone())
     }
@@ -1582,6 +1584,7 @@ impl SessionManager {
         let output_recorder = self.output_recorder.clone();
         let manager = self.clone();
         self.runtime.spawn(async move {
+            let session_generation = session.shell_integration.lock().await.session_generation;
             let bell_stop = CancellationToken::new();
             // reader 被异常中止时也要取消子任务，不能留下脱离会话的响铃 owner。
             let _bell_stop_guard = bell_stop.clone().drop_guard();
@@ -1589,7 +1592,11 @@ impl SessionManager {
                 let publisher = session.host_signals.clone();
                 let session_id = session.session_id.clone();
                 let cancellation = bell_stop.clone();
-                async move { publisher.run_bells(session_id, cancellation).await }
+                async move {
+                    publisher
+                        .run_bells(session_id, session_generation, cancellation)
+                        .await
+                }
             });
             let mut buffer = vec![0_u8; maximum_chunk];
             // 门控只读当前代 EditingRuntime；重连替换后旧 reader 的克隆会因代次不符自动失效。
@@ -2606,9 +2613,13 @@ async fn deliver_visible_segment(
     let before = diagnostic.map(|_| (state.engine.size(), state.engine.revision()));
     let output = state.engine.process_output(bytes);
     let after = diagnostic.map(|_| (state.engine.size(), state.engine.revision()));
-    session
-        .host_signals
-        .publish_output(&session.session_id, output.host_events, output.bell_count);
+    let session_generation = session.shell_integration.lock().await.session_generation;
+    session.host_signals.publish_output(
+        &session.session_id,
+        session_generation,
+        output.host_events,
+        output.bell_count,
+    );
     apply_terminal_output_events(
         session,
         &output.events,
@@ -5190,6 +5201,7 @@ async fn apply_terminal_output_events(
                         .host_signals
                         .send(TerminalHostSignal::CommandCompleted {
                             session_id: session.session_id.clone(),
+                            session_generation: shell.session_generation,
                             exit_code,
                             duration_ms,
                         });
@@ -7120,7 +7132,7 @@ mod conpty_output_coalescer_tests;
 mod managed_shell_encoding_tests;
 
 #[cfg(test)]
-#[path = "sessions/host_signal_tests.rs"]
+#[path = "../tests/unit/host_signal_tests.rs"]
 mod host_signal_tests;
 
 #[cfg(test)]

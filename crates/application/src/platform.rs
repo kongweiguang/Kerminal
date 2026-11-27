@@ -23,10 +23,6 @@ pub mod external_launch;
 pub mod window_state;
 pub use external_launch::ExternalActivation;
 
-#[cfg(test)]
-#[path = "sessions/terminal_notification_tests.rs"]
-mod terminal_notification_tests;
-
 /// 系统托盘菜单保留旧版显示、隐藏和退出三种明确动作。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TrayAction {

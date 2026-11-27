@@ -21,7 +21,7 @@ use kerminal_domain::{
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::local_pty::LocalPtySessionTransportFactory;
+use crate::{connections::attach_owned_ssh_lease, local_pty::LocalPtySessionTransportFactory};
 
 const LEASE_CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -137,7 +137,11 @@ impl ContainerSessionTransportFactory {
             )
             .await
         {
-            Ok(transport) => Ok(transport),
+            Ok(transport) => Ok(attach_owned_ssh_lease(
+                transport,
+                lease,
+                "remote container terminal session closed",
+            )),
             Err(error) => Err(close_failed_lease(lease, error).await),
         }
     }

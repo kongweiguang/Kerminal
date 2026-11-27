@@ -2,7 +2,8 @@
 //!
 //! @author kongweiguang
 
-const MAX_OSC_BYTES: usize = 16 * 1024;
+/// 单个 OSC 的原始载荷预算，所有 VTE 输入与 shell 标记扫描共用。
+pub(crate) const MAX_OSC_BYTES: usize = 16 * 1024;
 const MAX_SHELL_MARKER_BYTES: usize = 256;
 
 /// OSC 133 可证明 shell prompt 与命令生命周期边界的标准标记。

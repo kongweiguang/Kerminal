@@ -2,7 +2,13 @@
 //!
 //! @author kongweiguang
 
-use crate::snapshot::{RenderSnapshot, TerminalPoint, TerminalSelection, TerminalSelectionKind};
+use std::sync::Arc;
+
+use kerminal_domain::identity::SessionId;
+
+use crate::snapshot::{
+    RenderSnapshot, TerminalPoint, TerminalRowWitness, TerminalSelection, TerminalSelectionKind,
+};
 
 mod word;
 use word::{PendingWord, visible_cells};
@@ -41,14 +47,27 @@ pub enum CopyModeAction {
     Exit,
 }
 
-/// 光标和锚点绑定同一网格代次；普通上滚按 origin 平移，重排或裁剪后退出。
+/// 退出原因供宿主区分用户取消与失效证据，并在后者向用户说明。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CopyModeExitReason {
+    User,
+    GridChanged,
+    ContentChanged,
+    UnverifiedPosition,
+}
+
+/// 光标和锚点绑定同一网格代次及行证据；普通上滚按 origin 平移，覆盖或裁剪后退出。
 pub struct CopyModeState {
+    session_id: SessionId,
     cursor: TerminalPoint,
+    cursor_witness: Option<Arc<TerminalRowWitness>>,
     anchor: Option<TerminalPoint>,
+    anchor_witness: Option<Arc<TerminalRowWitness>>,
     mode: CopyModeSelectionMode,
     grid_epoch: u64,
     scroll_origin: u64,
     pending_word: Option<PendingWord>,
+    exit_reason: Option<CopyModeExitReason>,
     active: bool,
 }
 
@@ -57,20 +76,25 @@ impl CopyModeState {
     ///
     /// @author kongweiguang
     pub fn new(snapshot: &RenderSnapshot) -> Self {
+        let cursor = TerminalPoint {
+            line: i64::from(snapshot.cursor.row)
+                - snapshot.scrollback_offset.min(i64::MAX as usize) as i64,
+            column: snapshot
+                .cursor
+                .column
+                .min(snapshot.size.columns().saturating_sub(1)),
+        };
         Self {
-            cursor: TerminalPoint {
-                line: i64::from(snapshot.cursor.row)
-                    - snapshot.scrollback_offset.min(i64::MAX as usize) as i64,
-                column: snapshot
-                    .cursor
-                    .column
-                    .min(snapshot.size.columns().saturating_sub(1)),
-            },
+            session_id: snapshot.session_id.clone(),
+            cursor,
+            cursor_witness: row_witness(snapshot, cursor.line),
             anchor: None,
+            anchor_witness: None,
             mode: CopyModeSelectionMode::None,
             grid_epoch: snapshot.grid_epoch,
             scroll_origin: snapshot.scroll_origin,
             pending_word: None,
+            exit_reason: None,
             active: true,
         }
     }
@@ -87,6 +111,13 @@ impl CopyModeState {
     /// @author kongweiguang
     pub fn selection_mode(&self) -> CopyModeSelectionMode {
         self.mode
+    }
+
+    /// 退出动作后提供可显示的原因，避免宿主把内容被覆盖误认为普通取消。
+    ///
+    /// @author kongweiguang
+    pub fn exit_reason(&self) -> Option<CopyModeExitReason> {
+        self.exit_reason
     }
 
     /// 端点为包含式终端坐标，与 `TerminalEngine::set_selection` 使用相同契约。
@@ -110,9 +141,11 @@ impl CopyModeState {
     ///
     /// @author kongweiguang
     pub fn handle_key(&mut self, key: CopyModeKey, snapshot: &RenderSnapshot) -> CopyModeAction {
-        if !self.active || !self.rebase(snapshot) {
-            self.active = false;
+        if !self.active {
             return CopyModeAction::Exit;
+        }
+        if let Err(reason) = self.rebase(snapshot) {
+            return self.exit(reason);
         }
         self.pending_word = None;
         let old = self.cursor;
@@ -121,10 +154,14 @@ impl CopyModeState {
         let right = snapshot.size.columns().saturating_sub(1);
         match key {
             CopyModeKey::Escape | CopyModeKey::Character('q') => {
-                self.active = false;
-                return CopyModeAction::Exit;
+                return self.exit(CopyModeExitReason::User);
             }
             CopyModeKey::Enter | CopyModeKey::Character('y') => {
+                if self.cursor_witness.is_none()
+                    || (self.anchor.is_some() && self.anchor_witness.is_none())
+                {
+                    return self.exit(CopyModeExitReason::UnverifiedPosition);
+                }
                 self.active = false;
                 return CopyModeAction::CopyAndExit(self.selection().unwrap_or(
                     TerminalSelection {
@@ -177,6 +214,9 @@ impl CopyModeState {
             }
             _ => return CopyModeAction::None,
         }
+        if self.cursor.line != old.line && !matches!(key, CopyModeKey::Character('w' | 'b' | 'e')) {
+            self.cursor_witness = row_witness(snapshot, self.cursor.line);
+        }
         self.movement_action(old, snapshot)
     }
 
@@ -184,9 +224,11 @@ impl CopyModeState {
     ///
     /// @author kongweiguang
     pub fn resume(&mut self, snapshot: &RenderSnapshot) -> CopyModeAction {
-        if !self.active || !self.rebase(snapshot) {
-            self.active = false;
+        if !self.active {
             return CopyModeAction::Exit;
+        }
+        if let Err(reason) = self.rebase(snapshot) {
+            return self.exit(reason);
         }
         let Some(pending) = self.pending_word.take() else {
             return CopyModeAction::None;
@@ -241,15 +283,30 @@ impl CopyModeState {
             mode
         };
         self.anchor = (self.mode != CopyModeSelectionMode::None).then_some(self.cursor);
+        self.anchor_witness = self.anchor.and(self.cursor_witness.clone());
         CopyModeAction::UpdateSelection(self.selection())
     }
 
-    /// 拒绝拓扑重排和已裁剪锚点；全屏上滚则用 origin 差值准确平移。
+    /// 退出时撤销未完成的选择及词扫描，同时保留可供界面提示的失效原因。
     ///
     /// @author kongweiguang
-    fn rebase(&mut self, snapshot: &RenderSnapshot) -> bool {
-        if self.grid_epoch != snapshot.grid_epoch {
-            return false;
+    fn exit(&mut self, reason: CopyModeExitReason) -> CopyModeAction {
+        self.active = false;
+        self.exit_reason = Some(reason);
+        self.mode = CopyModeSelectionMode::None;
+        self.anchor = None;
+        self.anchor_witness = None;
+        self.cursor_witness = None;
+        self.pending_word = None;
+        CopyModeAction::Exit
+    }
+
+    /// 按 origin 映射后核对可见行证据，拒绝同一网格中原地覆盖导致的过期端点。
+    ///
+    /// @author kongweiguang
+    fn rebase(&mut self, snapshot: &RenderSnapshot) -> Result<(), CopyModeExitReason> {
+        if self.session_id != snapshot.session_id || self.grid_epoch != snapshot.grid_epoch {
+            return Err(CopyModeExitReason::GridChanged);
         }
         let delta = i128::from(self.scroll_origin) - i128::from(snapshot.scroll_origin);
         let top = -(snapshot.history_size as i128);
@@ -273,11 +330,57 @@ impl CopyModeState {
                 .and_then(|pending| pending.last_match.as_mut())
                 .is_some_and(|point| !map(point))
         {
-            return false;
+            return Err(CopyModeExitReason::GridChanged);
+        }
+        check_witness(snapshot, self.cursor.line, &mut self.cursor_witness)?;
+        if let Some(anchor) = self.anchor {
+            check_witness(snapshot, anchor.line, &mut self.anchor_witness)?;
+        }
+        if let Some(pending) = self.pending_word.as_mut()
+            && let Some(point) = pending.last_match
+        {
+            check_witness(snapshot, point.line, &mut pending.last_witness)?;
         }
         self.scroll_origin = snapshot.scroll_origin;
-        true
+        Ok(())
     }
+}
+
+/// 只为可见端点构造行证据；离屏时保留原证据，待重新可见后再核验。
+///
+/// @author kongweiguang
+fn row_witness(snapshot: &RenderSnapshot, line: i64) -> Option<Arc<TerminalRowWitness>> {
+    snapshot
+        .rows
+        .iter()
+        .find(|row| row.absolute_line == line)
+        .map(|row| row.witness())
+}
+
+/// 已有证据必须与新行的文字、列宽及软换行完全一致；不可见行不能伪造新证据。
+///
+/// @author kongweiguang
+fn check_witness(
+    snapshot: &RenderSnapshot,
+    line: i64,
+    witness: &mut Option<Arc<TerminalRowWitness>>,
+) -> Result<(), CopyModeExitReason> {
+    if let Some(current) = row_witness(snapshot, line) {
+        if witness
+            .as_ref()
+            .is_some_and(|previous| **previous != *current)
+        {
+            return Err(CopyModeExitReason::ContentChanged);
+        }
+        *witness = Some(current);
+    } else {
+        let top = -(snapshot.scrollback_offset as i128);
+        let bottom = top + i128::from(snapshot.size.rows().saturating_sub(1));
+        if (top..=bottom).contains(&i128::from(line)) {
+            return Err(CopyModeExitReason::UnverifiedPosition);
+        }
+    }
+    Ok(())
 }
 
 /// 查找行首非空 cell；不可见或空行安全退回列零。
