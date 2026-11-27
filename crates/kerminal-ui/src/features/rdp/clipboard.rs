@@ -3,14 +3,16 @@
 //! @author kongweiguang
 
 use std::{
-    collections::hash_map::DefaultHasher,
+    collections::{VecDeque, hash_map::DefaultHasher},
+    future::Future,
     hash::{Hash, Hasher},
     path::PathBuf,
-    sync::Arc,
+    pin::Pin,
+    sync::{Arc, Mutex, MutexGuard},
+    task::{Context as TaskContext, Poll, Waker},
     time::Duration,
 };
 
-use futures::lock::Mutex;
 use gpui_kit::{ClipboardItem, Context, SharedString};
 use kerminal_application::{
     AppError, AppResult,
@@ -18,6 +20,125 @@ use kerminal_application::{
 };
 
 use super::{RdpSessionView, RdpViewPhase};
+
+/// 系统剪贴板操作跨 await 串行，等待者按首次轮询顺序排队且可随时取消。
+#[derive(Default)]
+pub(super) struct ClipboardLock {
+    state: Mutex<ClipboardLockState>,
+}
+
+#[derive(Default)]
+struct ClipboardLockState {
+    locked: bool,
+    waiters: VecDeque<(Arc<()>, Waker)>,
+}
+
+pub(super) struct ClipboardLockFuture<'a> {
+    lock: &'a ClipboardLock,
+    waiter: Option<Arc<()>>,
+}
+
+pub(super) struct ClipboardLockGuard<'a> {
+    lock: &'a ClipboardLock,
+}
+
+impl ClipboardLock {
+    /// 短暂持有同步锁保护队列；等待系统剪贴板时不会阻塞执行器线程。
+    pub(super) fn lock(&self) -> ClipboardLockFuture<'_> {
+        ClipboardLockFuture {
+            lock: self,
+            waiter: None,
+        }
+    }
+
+    /// 队列不包含外部数据，意外 panic 后仍可取回状态并让等待者继续。
+    fn state(&self) -> MutexGuard<'_, ClipboardLockState> {
+        self.state.lock().unwrap_or_else(|error| error.into_inner())
+    }
+}
+
+impl<'a> Future for ClipboardLockFuture<'a> {
+    type Output = ClipboardLockGuard<'a>;
+
+    /// 已排队任务只能从队首取得锁，重新轮询时更新其执行器唤醒句柄。
+    fn poll(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Self::Output> {
+        let this = self.get_mut();
+        let mut state = this.lock.state();
+        let at_front = this.waiter.as_ref().is_some_and(|waiter| {
+            state
+                .waiters
+                .front()
+                .is_some_and(|(front, _)| Arc::ptr_eq(front, waiter))
+        });
+        if !state.locked && (at_front || state.waiters.is_empty()) {
+            if at_front {
+                state.waiters.pop_front();
+                this.waiter = None;
+            }
+            state.locked = true;
+            return Poll::Ready(ClipboardLockGuard { lock: this.lock });
+        }
+        if let Some(waiter) = &this.waiter {
+            if let Some((_, waker)) = state
+                .waiters
+                .iter_mut()
+                .find(|(candidate, _)| Arc::ptr_eq(candidate, waiter))
+            {
+                waker.clone_from(cx.waker());
+            }
+        } else {
+            let waiter = Arc::new(());
+            state
+                .waiters
+                .push_back((waiter.clone(), cx.waker().clone()));
+            this.waiter = Some(waiter);
+        }
+        Poll::Pending
+    }
+}
+
+impl Drop for ClipboardLockFuture<'_> {
+    /// 被取消的队首不能占据空闲锁；移除后在同步锁外唤醒下一位。
+    fn drop(&mut self) {
+        let Some(waiter) = self.waiter.take() else {
+            return;
+        };
+        let wake = {
+            let mut state = self.lock.state();
+            let index = state
+                .waiters
+                .iter()
+                .position(|(candidate, _)| Arc::ptr_eq(candidate, &waiter));
+            if let Some(index) = index {
+                state.waiters.remove(index);
+                if index == 0 && !state.locked {
+                    state.waiters.front().map(|(_, waker)| waker.clone())
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        };
+        if let Some(waker) = wake {
+            waker.wake();
+        }
+    }
+}
+
+impl Drop for ClipboardLockGuard<'_> {
+    /// 释放与选择队首在同一临界区内完成，唤醒则放在临界区外避免重入。
+    fn drop(&mut self) {
+        let wake = {
+            let mut state = self.lock.state();
+            state.locked = false;
+            state.waiters.front().map(|(_, waker)| waker.clone())
+        };
+        if let Some(waker) = wake {
+            waker.wake();
+        }
+    }
+}
 
 /// 只保留小型摘要，避免视图长期持有可能很大的图片和文件列表。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -84,9 +205,9 @@ pub(super) struct ClipboardState {
     generation: u64,
     epoch: u64,
     digest: Option<RdpClipboardDigest>,
-    lock: Arc<Mutex<()>>,
+    lock: Arc<ClipboardLock>,
     writing: bool,
-    pending_remote: Option<RemoteClipboard>,
+    pending_remote: Option<(u64, RemoteClipboard)>,
     sync_after_write: bool,
     pending_keys: Option<Vec<RdpInputCommand>>,
     pub(super) notice: Option<SharedString>,
@@ -100,7 +221,7 @@ impl Default for ClipboardState {
             generation: 0,
             epoch: 0,
             digest: None,
-            lock: Arc::new(Mutex::new(())),
+            lock: Arc::new(ClipboardLock::default()),
             writing: false,
             pending_remote: None,
             sync_after_write: false,
@@ -117,6 +238,15 @@ impl RdpSessionView {
         self.clipboard.generation = self.clipboard.generation.wrapping_add(1);
         self.clipboard.pending_keys = None;
         self.clipboard.sync_after_write = false;
+    }
+
+    /// 拖放已改变远端剪贴板；作废旧读取并重新驱动已排队的粘贴，保留远端写入。
+    pub(in crate::features::rdp) fn invalidate_clipboard_digest(&mut self, cx: &mut Context<Self>) {
+        self.clipboard.digest = None;
+        self.clipboard.generation = self.clipboard.generation.wrapping_add(1);
+        if self.clipboard.pending_keys.is_some() {
+            self.sync_clipboard(cx);
+        }
     }
 
     /// 重连和关闭清除可见反馈及摘要；已开始的系统写入仍由执行器等待收尾。
@@ -351,7 +481,7 @@ impl RdpSessionView {
         }
         self.clipboard.generation = self.clipboard.generation.wrapping_add(1);
         self.clipboard.sync_after_write |= self.clipboard.pending_keys.is_some();
-        self.clipboard.pending_remote = Some(content);
+        self.clipboard.pending_remote = Some((self.clipboard.generation, content));
         self.write_next_clipboard(cx);
     }
 
@@ -360,16 +490,18 @@ impl RdpSessionView {
         if self.clipboard.writing || !self.accepts_remote_clipboard() {
             return;
         }
-        let Some(content) = self.clipboard.pending_remote.take() else {
+        let Some((generation, content)) = self.clipboard.pending_remote.take() else {
             if std::mem::take(&mut self.clipboard.sync_after_write) {
                 self.sync_clipboard(cx);
             }
             return;
         };
         if let RemoteClipboard::Text(text) = content {
-            self.clipboard.digest = Some(RdpClipboardDigest::of(&RdpClipboardContent::Text(
-                text.clone(),
-            )));
+            if self.clipboard.generation == generation {
+                self.clipboard.digest = Some(RdpClipboardDigest::of(&RdpClipboardContent::Text(
+                    text.clone(),
+                )));
+            }
             cx.write_to_clipboard(ClipboardItem::new_string(text));
             self.write_next_clipboard(cx);
             return;
@@ -416,7 +548,9 @@ impl RdpSessionView {
                 {
                     match result {
                         Ok(digest) => {
-                            view.clipboard.digest = Some(digest);
+                            if view.clipboard.generation == generation {
+                                view.clipboard.digest = Some(digest);
+                            }
                             let message = match count {
                                 Some(count) => crate::locale::text(
                                     format!("已复制 {count} 个远端文件，可在本机粘贴"),

@@ -43,6 +43,7 @@ pub(super) fn drop_files(
         .map(|session| session.try_send_input(RdpInputCommand::DropLocalFiles { paths, x, y }));
     match result {
         Some(Ok(())) => {
+            view.invalidate_clipboard_digest(cx);
             window.focus(&view.focus, cx);
             view.clipboard_notice(
                 crate::locale::text(

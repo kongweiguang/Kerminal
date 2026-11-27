@@ -94,6 +94,47 @@ fn connect(
     });
 }
 
+/// 使用画布实际命中区域投递文件，避免测试绕过拖放入口。
+fn drop_on_canvas(
+    view: &Entity<RdpSessionView>,
+    visual: &mut VisualTestContext,
+    paths: Vec<PathBuf>,
+) {
+    visual.update(|window, app| window.draw(app).clear(app));
+    visual.run_until_parked();
+    visual.update(|window, app| window.draw(app).clear(app));
+    let position = visual.update(|_, app| {
+        let bounds = view.read(app).canvas_bounds.expect("canvas measured");
+        point(
+            bounds.origin.x + bounds.size.width / 2.0,
+            bounds.origin.y + bounds.size.height / 2.0,
+        )
+    });
+    let paths = ExternalPaths(paths.into_iter().collect());
+    visual.simulate_event(FileDropEvent::Entered {
+        position: point(px(1.0), px(1.0)),
+        paths,
+    });
+    visual.simulate_event(FileDropEvent::Pending { position });
+    visual.simulate_event(FileDropEvent::Submit { position });
+}
+
+/// 模拟完整 Ctrl+V，便于验证剪贴板投递和按键之间的顺序。
+fn press_paste(visual: &mut VisualTestContext) {
+    visual.simulate_modifiers_change(Modifiers {
+        control: true,
+        ..Default::default()
+    });
+    let keystroke = Keystroke::parse("ctrl-v").expect("paste shortcut");
+    visual.simulate_event(KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    visual.simulate_event(KeyUpEvent { keystroke });
+    visual.simulate_modifiers_change(Modifiers::none());
+}
+
 /// 三种类型均精确发送一次；文件顺序变化不会造成重复发布。
 #[gpui_kit::test]
 fn rdp_clipboard_local_types_and_duplicates(app: &mut TestAppContext) {
@@ -433,6 +474,294 @@ fn rdp_clipboard_late_results_do_not_leak_to_reconnect(app: &mut TestAppContext)
     sender.send(()).unwrap();
     pump(&runtime, visual);
     visual.update(|_, app| assert!(view.read(app).clipboard_message().is_none()));
+}
+
+/// 成功拖放会替换远端剪贴板；随后粘贴相同本地内容时必须先重新发送。
+#[gpui_kit::test]
+fn rdp_clipboard_paste_resends_local_content_after_file_drop(app: &mut TestAppContext) {
+    let (runtime, view, visual, _) = mount(app, false);
+    let port = Arc::new(MockClipboard::default());
+    let commands = Arc::new(Mutex::new(Vec::new()));
+    *port.content.lock().unwrap() = Some(RdpClipboardContent::Text("local A".into()));
+    connect(&view, visual, port, commands.clone());
+    visual.update(|_, app| view.update(app, |view, cx| view.sync_clipboard(cx)));
+    pump(&runtime, visual);
+    assert_eq!(
+        *commands.lock().unwrap(),
+        vec![RdpInputCommand::SetClipboardText("local A".into())]
+    );
+
+    drop_on_canvas(&view, visual, vec![PathBuf::from("drop B")]);
+    assert!(matches!(
+        commands.lock().unwrap().last(),
+        Some(RdpInputCommand::DropLocalFiles { .. })
+    ));
+
+    press_paste(visual);
+    pump(&runtime, visual);
+    let commands = commands.lock().unwrap();
+    let drop_ix = commands
+        .iter()
+        .position(|command| matches!(command, RdpInputCommand::DropLocalFiles { .. }))
+        .expect("drop");
+    let resend_ix = commands
+        .iter()
+        .rposition(|command| *command == RdpInputCommand::SetClipboardText("local A".into()))
+        .expect("local content");
+    let paste_ix = commands
+        .iter()
+        .position(|command| {
+            matches!(
+                command,
+                RdpInputCommand::KeyScancode {
+                    scancode: 0x2f,
+                    pressed: true,
+                    ..
+                }
+            )
+        })
+        .expect("V down");
+    assert!(drop_ix < resend_ix && resend_ix < paste_ix);
+}
+
+/// 已受理拖放使在途读取失效，但等待中的粘贴按键仍须由新读取继续投递。
+#[gpui_kit::test]
+fn rdp_clipboard_drop_restarts_pending_paste_read(app: &mut TestAppContext) {
+    let (runtime, view, visual, _) = mount(app, false);
+    let port = Arc::new(MockClipboard::default());
+    let commands = Arc::new(Mutex::new(Vec::new()));
+    *port.content.lock().unwrap() = Some(RdpClipboardContent::Text("local A".into()));
+    connect(&view, visual, port.clone(), commands.clone());
+    visual.update(|_, app| view.update(app, |view, cx| view.sync_clipboard(cx)));
+    pump(&runtime, visual);
+    visual.update(|window, app| {
+        view.update(app, |view, cx| window.focus(&view.focus, cx));
+        window.draw(app).clear(app);
+    });
+    pump(&runtime, visual);
+    let (sender, receiver) = oneshot::channel();
+    *port.read_gate.lock().unwrap() = Some(receiver);
+    *port.content.lock().unwrap() = Some(RdpClipboardContent::Text("stale read".into()));
+    press_paste(visual);
+    pump(&runtime, visual);
+    assert!(
+        port.read_gate.lock().unwrap().is_none(),
+        "paste read must be in flight"
+    );
+    {
+        let recorded = commands.lock().unwrap();
+        assert!(
+            !recorded.iter().any(|command| matches!(
+                command,
+                RdpInputCommand::KeyScancode {
+                    scancode: 0x2f,
+                    pressed: true,
+                    ..
+                }
+            )),
+            "paste must remain queued while the read is blocked"
+        );
+        assert!(
+            !recorded.iter().any(|command| matches!(command, RdpInputCommand::SetClipboardText(text) if text == "stale read")),
+            "old read must still be blocked before the drop: {recorded:?}"
+        );
+    }
+    *port.content.lock().unwrap() = Some(RdpClipboardContent::Text("local A".into()));
+    // 画布接收路径由独立拖放回归覆盖；这里直接进入已受理后的状态边界。
+    visual.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.session
+                .as_ref()
+                .expect("connected session")
+                .try_send_input(RdpInputCommand::DropLocalFiles {
+                    paths: vec![PathBuf::from("drop B")],
+                    x: 0,
+                    y: 0,
+                })
+                .expect("accept drop");
+            view.invalidate_clipboard_digest(cx);
+        });
+    });
+    sender.send(()).expect("release old read");
+    pump(&runtime, visual);
+    let commands = commands.lock().unwrap();
+    assert!(
+        !commands.contains(&RdpInputCommand::SetClipboardText("stale read".into())),
+        "stale clipboard result reached remote: {commands:?}"
+    );
+    let drop_ix = commands
+        .iter()
+        .position(|command| matches!(command, RdpInputCommand::DropLocalFiles { .. }))
+        .expect("drop");
+    let resend_ix = commands
+        .iter()
+        .rposition(|command| *command == RdpInputCommand::SetClipboardText("local A".into()))
+        .expect("local content");
+    let paste_ix = commands
+        .iter()
+        .position(|command| {
+            matches!(
+                command,
+                RdpInputCommand::KeyScancode {
+                    scancode: 0x2f,
+                    pressed: true,
+                    ..
+                }
+            )
+        })
+        .expect("V down");
+    assert!(drop_ix < resend_ix && resend_ix < paste_ix);
+}
+
+/// 拖放不取消已排队的远端写入；这些旧回执不能使后续粘贴误判成回声。
+#[gpui_kit::test]
+fn rdp_clipboard_drop_keeps_remote_writes_without_restoring_stale_digest(app: &mut TestAppContext) {
+    let (runtime, view, visual, _) = mount(app, false);
+    let port = Arc::new(MockClipboard::default());
+    let commands = Arc::new(Mutex::new(Vec::new()));
+    connect(&view, visual, port.clone(), commands.clone());
+    let image: Arc<[u8]> = Arc::from([1, 2, 3]);
+    let paths = vec![PathBuf::from("remote file")];
+    let (sender, receiver) = oneshot::channel();
+    *port.write_gate.lock().unwrap() = Some(receiver);
+    visual.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.apply_event(RdpSessionEvent::ClipboardImageReceived(image.clone()), cx);
+        });
+    });
+    pump(&runtime, visual);
+    visual.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.apply_event(
+                RdpSessionEvent::ClipboardFilesReceived {
+                    count: 1,
+                    paths: paths.clone(),
+                },
+                cx,
+            );
+        });
+    });
+    drop_on_canvas(&view, visual, vec![PathBuf::from("drop B")]);
+    press_paste(visual);
+    pump(&runtime, visual);
+    assert!(port.writes.lock().unwrap().is_empty());
+    sender.send(()).expect("release remote write");
+    pump(&runtime, visual);
+    assert_eq!(
+        *port.writes.lock().unwrap(),
+        vec![
+            RdpClipboardContent::ImagePng(image),
+            RdpClipboardContent::Files(paths.clone())
+        ]
+    );
+    let commands = commands.lock().unwrap();
+    let drop_ix = commands
+        .iter()
+        .position(|command| matches!(command, RdpInputCommand::DropLocalFiles { .. }))
+        .expect("drop");
+    let resend_ix = commands
+        .iter()
+        .position(|command| *command == RdpInputCommand::SetClipboardFiles(paths.clone()))
+        .expect("remote content resynchronized");
+    let paste_ix = commands
+        .iter()
+        .position(|command| {
+            matches!(
+                command,
+                RdpInputCommand::KeyScancode {
+                    scancode: 0x2f,
+                    pressed: true,
+                    ..
+                }
+            )
+        })
+        .expect("V down");
+    assert!(drop_ix < resend_ix && resend_ix < paste_ix);
+}
+
+/// 按入队顺序唤醒，取消已唤醒的队首后交给下一位，新任务不能抢占等待者。
+#[test]
+fn rdp_clipboard_lock_is_fifo_and_cancellation_safe() {
+    use std::task::{Context as TaskContext, Poll, Wake, Waker};
+
+    struct CountWake(Arc<AtomicUsize>);
+    impl Wake for CountWake {
+        /// 独立计数可区分旧句柄、队首和后续等待者。
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+    let lock = super::super::clipboard::ClipboardLock::default();
+    let counts: Vec<_> = (0..5).map(|_| Arc::new(AtomicUsize::new(0))).collect();
+    let wakers: Vec<_> = counts
+        .iter()
+        .map(|count| Waker::from(Arc::new(CountWake(count.clone()))))
+        .collect();
+    let mut first = Box::pin(lock.lock());
+    let guard = match first
+        .as_mut()
+        .poll(&mut TaskContext::from_waker(&wakers[0]))
+    {
+        Poll::Ready(guard) => guard,
+        Poll::Pending => panic!("uncontended lock"),
+    };
+    let mut cancelled = Box::pin(lock.lock());
+    let mut second = Box::pin(lock.lock());
+    let mut third = Box::pin(lock.lock());
+    assert!(
+        cancelled
+            .as_mut()
+            .poll(&mut TaskContext::from_waker(&wakers[0]))
+            .is_pending()
+    );
+    assert!(
+        second
+            .as_mut()
+            .poll(&mut TaskContext::from_waker(&wakers[1]))
+            .is_pending()
+    );
+    assert!(
+        third
+            .as_mut()
+            .poll(&mut TaskContext::from_waker(&wakers[3]))
+            .is_pending()
+    );
+    assert!(
+        second
+            .as_mut()
+            .poll(&mut TaskContext::from_waker(&wakers[2]))
+            .is_pending()
+    );
+    drop(cancelled);
+    drop(guard);
+    assert_eq!(counts[1].load(Ordering::SeqCst), 0);
+    assert_eq!(counts[2].load(Ordering::SeqCst), 1);
+    assert_eq!(counts[3].load(Ordering::SeqCst), 0);
+    let mut newcomer = Box::pin(lock.lock());
+    assert!(
+        newcomer
+            .as_mut()
+            .poll(&mut TaskContext::from_waker(&wakers[4]))
+            .is_pending()
+    );
+    drop(second);
+    assert_eq!(counts[3].load(Ordering::SeqCst), 1);
+    let guard = match third
+        .as_mut()
+        .poll(&mut TaskContext::from_waker(&wakers[3]))
+    {
+        Poll::Ready(guard) => guard,
+        Poll::Pending => panic!("next waiter should acquire"),
+    };
+    assert_eq!(counts[4].load(Ordering::SeqCst), 0);
+    drop(guard);
+    assert_eq!(counts[4].load(Ordering::SeqCst), 1);
+    assert!(
+        newcomer
+            .as_mut()
+            .poll(&mut TaskContext::from_waker(&wakers[4]))
+            .is_ready()
+    );
 }
 
 /// 原生拖放事件经过真实 GPUI 画布命中并使用释放坐标；断开后不再接收文件。
