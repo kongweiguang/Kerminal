@@ -27,14 +27,17 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::{
-    channels::encode_display_control_resize,
+    channels::{display_control_ready, encode_display_control_resize},
     cliprdr_limit::ClipboardPduLimit,
     cliprdr_raw_frames::RawClipboardGate,
     diagnostics::{failure_reason, logon_error_is_auth_failure, remote_disconnect_message},
+    dvc_channel::DvcChannel,
+    dvc_guard::DvcGate,
+    egfx::{DecoderInitialization, GraphicsChannel, GraphicsEvent},
     events::EventHub,
-    framebuffer::{TILE_SIZE, TileFramebuffer},
     handshake,
     input::RdpInputTranslator,
+    presentation::FramePresentation,
     worker_clipboard_files::ClipboardFileManager,
     worker_clipboard_io::report,
 };
@@ -93,16 +96,19 @@ pub(super) async fn run(
     };
     let mut clipboard_files =
         ClipboardFileManager::new(clipboard_session.id, clipboard_session.root, close.clone());
+    let mut decoder_init = DecoderInitialization::default();
     let outcome = tokio::select! {
         biased;
         _ = close.cancelled() => Err((RdpCloseReason::UserRequested, None)),
         _ = open_cancel.cancelled() => Err((RdpCloseReason::Cancelled, None)),
-        result = timeout(CONNECT_TIMEOUT, handshake::connect(target, &events, channels)) => match result {
+        result = timeout(CONNECT_TIMEOUT, handshake::connect(target, &events, channels, &mut decoder_init)) => match result {
             Err(_) => Err((RdpCloseReason::Timeout, Some(AppError::timeout("RDP 连接")))),
             Ok(Err(error)) => Err((failure_reason(&error), Some(error))),
             Ok(Ok(connected)) => run_active(connected, &open_cancel, &close, input, &events, &mut clipboard_files).await,
         },
     };
+    // 取消握手不会丢弃正在初始化的系统资源；等待真实结束后再发布关闭。
+    drop(decoder_init.finish().await);
     let drop_status = if clipboard_files.cancel_drop() {
         report(&events, RdpSessionPhase::Disconnected, "RDP 文件拖放已取消")
     } else {
@@ -169,18 +175,17 @@ struct ActiveConnection {
     stage: ActiveStage,
     activation: ConnectionActivationFactory,
     image: DecodedImage,
-    framebuffer: TileFramebuffer,
+    presentation: FramePresentation,
     metadata: RdpSessionMetadata,
     fast_input: bool,
     clipboard_id: Option<u16>,
+    dvc_id: Option<u16>,
+    dvc_guard: DvcGate,
     clipboard_limit: ClipboardPduLimit,
     clipboard_raw: RawClipboardGate,
     rdpdr_id: Option<u16>,
     rdpdr_limit: ClipboardPduLimit,
-    first_frame: bool,
     reconnecting: bool,
-    generation: u64,
-    last_flush: Instant,
 }
 
 /// 只在收到真实首帧后发布 Connected；公平调度网络、输入和刷新，避免持续画面饿死交互。
@@ -199,12 +204,15 @@ async fn run_active(
     } = connected;
     let width = result.desktop_size.width;
     let height = result.desktop_size.height;
-    let framebuffer = TileFramebuffer::new(width, height).map_err(protocol_failure)?;
+    let presentation = FramePresentation::new(width, height).map_err(protocol_failure)?;
     let image = DecodedImage::new(PixelFormat::BgrA32, width, height);
     let fast_input = supports_fast_input(result.input_flags);
     let clipboard_id = result
         .static_channels
         .get_channel_id_by_type::<CliprdrClient>();
+    let dvc_id = result
+        .static_channels
+        .get_channel_id_by_type::<DvcChannel>();
     let rdpdr_id = result.static_channels.get_channel_id_by_type::<Rdpdr>();
     let activation = result.activation_factory;
     let mut stage = ActiveStageBuilder {
@@ -224,18 +232,17 @@ async fn run_active(
         stage,
         activation,
         image,
-        framebuffer,
+        presentation,
         metadata,
         fast_input,
         clipboard_id,
+        dvc_id,
+        dvc_guard: DvcGate::default(),
         clipboard_limit: ClipboardPduLimit::default(),
         clipboard_raw: RawClipboardGate::default(),
         rdpdr_id,
         rdpdr_limit: ClipboardPduLimit::for_rdpdr(),
-        first_frame: false,
         reconnecting: false,
-        generation: 0,
-        last_flush: Instant::now(),
     };
     let mut translator = RdpInputTranslator::default();
     let mut tick = tokio::time::interval(FRAME_INTERVAL);
@@ -257,7 +264,18 @@ async fn run_active(
                 .map_err(network_failure)?;
             return Ok((RdpCloseReason::Cancelled, None));
         }
+        let legacy_deadline = connection.presentation.legacy_deadline();
         tokio::select! {
+            _ = tokio::time::sleep_until(legacy_deadline.unwrap_or_else(Instant::now)), if legacy_deadline.is_some() => {
+                if connection.presentation.flush_legacy(events, Instant::now()).map_err(protocol_failure)? {
+                    connection.reconnecting = false;
+                    let size = connection.presentation.size();
+                    if connection.metadata.resolution != size {
+                        connection.metadata.resolution = size;
+                        events.publish(RdpSessionEvent::MetadataUpdated(connection.metadata.clone())).map_err(protocol_failure)?;
+                    }
+                }
+            }
             _ = close.cancelled() => {
                 connection.graceful_shutdown().await.map_err(network_failure)?;
                 return Ok((RdpCloseReason::UserRequested, None));
@@ -284,7 +302,6 @@ async fn run_active(
                 input_batch::process(&mut connection, (&mut translator, clipboard_files), &mut input, command, &mut pending_resize, events, (close, open_cancel)).await?;
             }
             _ = tick.tick() => {
-                connection.flush_tiles(events).map_err(protocol_failure)?;
                 clipboard::process(&mut connection, &mut translator, clipboard_files, events, (close, open_cancel)).await?;
                 if let Some(frame) = drive::drain(&mut connection.stage, &mut connection.metadata, events).map_err(protocol_failure)? {
                     connection.write_frame(&frame).await.map_err(network_failure)?;
@@ -292,7 +309,7 @@ async fn run_active(
                 if let Some((width, height, scale_percent, deadline)) = pending_resize
                     && tokio::time::Instant::now() >= deadline
                 {
-                    match connection.stage.display_control_ready() {
+                    match display_control_ready(&mut connection.stage) {
                         Some(true) => {
                             let frame = encode_display_control_resize(&mut connection.stage, width, height, scale_percent).map_err(protocol_failure)?;
                             connection.write_frame(&frame).await.map_err(network_failure)?;
@@ -324,14 +341,14 @@ impl ActiveConnection {
     fn phase(&self) -> RdpSessionPhase {
         if self.reconnecting {
             RdpSessionPhase::Reconnecting
-        } else if self.first_frame {
+        } else if self.presentation.is_ready() {
             RdpSessionPhase::Connected
         } else {
             RdpSessionPhase::WaitingFirstFrame
         }
     }
 
-    /// 按顺序处理协议回包和画面；持续图形流也要在刷新间隔到期时及时发布脏块。
+    /// 先发送协议回复；旧位图只记录脏区，等待静默窗口后再统一提交。
     async fn process_outputs(
         &mut self,
         output: Vec<ActiveStageOutput>,
@@ -344,22 +361,14 @@ impl ActiveConnection {
                     self.write_frame(&frame).await?
                 }
                 ActiveStageOutput::GraphicsUpdate(rect) => {
-                    self.framebuffer.update_decoded(&self.image, rect)?;
-                    if !self.first_frame {
-                        self.first_frame = true;
-                        self.reconnecting = false;
-                        events.publish(RdpSessionEvent::FrameResized {
-                            width: self.image.width(),
-                            height: self.image.height(),
-                            tile_size: TILE_SIZE,
-                        })?;
-                        self.flush_tiles(events)?;
-                        events.publish(RdpSessionEvent::PhaseChanged {
-                            phase: RdpSessionPhase::Connected,
-                            detail: None,
-                        })?;
-                    } else if self.last_flush.elapsed() >= FRAME_INTERVAL {
-                        self.flush_tiles(events)?;
+                    let egfx_active = self
+                        .stage
+                        .get_svc_processor::<DvcChannel>()
+                        .and_then(|channel| channel.client.get_dvc::<GraphicsChannel>())
+                        .is_some_and(|channel| channel.processor().is_active());
+                    if !egfx_active {
+                        self.presentation
+                            .legacy_update(&self.image, rect, Instant::now())?;
                     }
                 }
                 ActiveStageOutput::AutoDetect(
@@ -415,23 +424,40 @@ impl ActiveConnection {
         Ok(outcome)
     }
 
-    /// 以约 16ms 为界合批，单次发布只复制脏瓦片并单调推进代次。
-    fn flush_tiles(&mut self, events: &EventHub) -> AppResult<()> {
-        if !self.first_frame {
+    /// 网络处理返回后按协议顺序提交完整 EGFX 帧；重置期间视图继续显示旧画面。
+    fn drain_graphics(&mut self, events: &EventHub) -> AppResult<()> {
+        let Some((mut pending, failure)) = self
+            .stage
+            .get_svc_processor_mut::<DvcChannel>()
+            .and_then(|channel| channel.client.get_dvc_mut::<GraphicsChannel>())
+            .map(|mut channel| {
+                let channel = channel.processor_mut();
+                (channel.take_events(), channel.take_error())
+            })
+        else {
             return Ok(());
+        };
+        while let Some(event) = pending.pop_front() {
+            let reset = matches!(&event, GraphicsEvent::Reset { .. });
+            let frame = matches!(&event, GraphicsEvent::Frame { updates } if !updates.is_empty());
+            if self.presentation.graphics_event(event, events)? {
+                self.reconnecting = false;
+            }
+            let (width, height) = self.presentation.size();
+            if reset {
+                self.image = DecodedImage::new(PixelFormat::BgrA32, width, height);
+            }
+            if frame && self.metadata.resolution != (width, height) {
+                self.metadata.resolution = (width, height);
+                events.publish(RdpSessionEvent::MetadataUpdated(self.metadata.clone()))?;
+            }
         }
-        let tiles = self.framebuffer.take_dirty_tiles();
-        if !tiles.is_empty() {
-            self.generation = self
-                .generation
-                .checked_add(1)
-                .ok_or_else(|| AppError::conflict("RDP 画面代次耗尽"))?;
-            events.publish(RdpSessionEvent::TilesUpdated {
-                generation: self.generation,
-                tiles,
-            })?;
+        if let Some(error) = failure {
+            return Err(AppError::infrastructure_with_source(
+                "解码 RDP 图形帧失败",
+                error,
+            ));
         }
-        self.last_flush = Instant::now();
         Ok(())
     }
 

@@ -14,9 +14,7 @@ use kerminal_application::{
 use tokio_util::sync::CancellationToken;
 
 use super::{ActiveConnection, CONNECT_TIMEOUT, supports_fast_input};
-use crate::connections::rdp_embedded::{
-    diagnostics::map_connector_error, events::EventHub, framebuffer::TileFramebuffer,
-};
+use crate::connections::rdp_embedded::{diagnostics::map_connector_error, events::EventHub};
 
 impl ActiveConnection {
     /// 按上游 activation 序列协商新尺寸，期间保留旧帧并继续输出 BGRA 瓦片。
@@ -55,7 +53,9 @@ impl ActiveConnection {
         else {
             return Err(AppError::capability_not_supported("RDP server redirection"));
         };
-        let framebuffer = TileFramebuffer::new(desktop_size.width, desktop_size.height)?;
+        // 先验证并分配有尺寸上限的帧缓冲，不能让远端尺寸先触发无上限解码图像分配。
+        self.presentation
+            .reactivate(desktop_size.width, desktop_size.height)?;
         let image = DecodedImage::new(PixelFormat::BgrA32, desktop_size.width, desktop_size.height);
         if !self.stage.reactivate(
             self.activation.io_channel_id(),
@@ -69,12 +69,8 @@ impl ActiveConnection {
         }
         self.stage.set_window_support_level(window_support_level);
         self.image = image;
-        self.framebuffer = framebuffer;
-        self.first_frame = false;
         self.reconnecting = true;
         self.fast_input = supports_fast_input(input_flags);
-        self.metadata.resolution = (desktop_size.width, desktop_size.height);
-        events.publish(RdpSessionEvent::MetadataUpdated(self.metadata.clone()))?;
         Ok(())
     }
 }

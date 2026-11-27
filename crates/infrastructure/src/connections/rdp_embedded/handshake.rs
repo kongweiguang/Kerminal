@@ -23,6 +23,8 @@ use super::{
     cliprdr::TextClipboardBackend,
     config::connector_config,
     diagnostics::map_connector_error,
+    dvc_channel::DvcChannel,
+    egfx::{DecoderInitialization, GraphicsChannel},
     events::EventHub,
     network::RdpNetworkClient,
     rdpdr_worker::DriveChannels,
@@ -41,6 +43,7 @@ pub(super) async fn connect(
     target: RdpSessionTarget,
     events: &EventHub,
     channels: Option<DriveChannels>,
+    decoder_init: &mut DecoderInitialization,
 ) -> AppResult<Connected> {
     let mut metadata = RdpSessionMetadata {
         resolution: (target.initial_width, target.initial_height),
@@ -74,10 +77,16 @@ pub(super) async fn connect(
     if let Credentials::UsernamePassword { password, .. } = &mut reactivation_config.credentials {
         password.zeroize();
     }
-    let display = DrdynvcClient::new().with_dynamic_channel(display_control_client());
+    decoder_init.start();
+    let decoder = decoder_init.finish().await;
+    let display = DrdynvcClient::new()
+        .with_dynamic_channel(display_control_client())
+        .with_dynamic_channel_factory(ironrdp_egfx::CHANNEL_NAME, move || {
+            GraphicsChannel::new(decoder.clone())
+        });
     let clipboard = CliprdrClient::new(Box::new(TextClipboardBackend::default()));
     let mut connector = ClientConnector::new(config, local_address)
-        .with_static_channel(display)
+        .with_static_channel(DvcChannel::new(display))
         .with_static_channel(clipboard);
     if let Some(channels) = channels {
         let rdpdr = ironrdp_rdpdr::Rdpdr::new(Box::new(channels.backend), "Kerminal".to_owned())

@@ -30,6 +30,7 @@ ironrdp-pdu.workspace = true
 ironrdp-connector.workspace = true
 ironrdp-session.workspace = true
 ironrdp-graphics.workspace = true
+ironrdp-egfx.workspace = true
 ironrdp-input.workspace = true
 ironrdp-svc.workspace = true
 ironrdp-dvc.workspace = true
@@ -105,6 +106,7 @@ libc.workspace = true
 zbus = { version = "=5.19.0", default-features = false, features = ["async-io", "blocking-api"] }
 
 [target.'cfg(windows)'.dependencies]
+ironrdp-egfx-native.workspace = true
 # 更新检查和下载继承 Windows 系统代理，避免浏览器可访问而更新器直连超时。
 reqwest = { workspace = true, features = ["system-proxy"] }
 windows.workspace = true

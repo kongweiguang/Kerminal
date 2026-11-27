@@ -65,6 +65,8 @@ ironrdp-pdu = "=0.11.0"
 ironrdp-connector = "=0.12.0"
 ironrdp-session = "=0.13.0"
 ironrdp-graphics = "=0.11.0"
+ironrdp-egfx = { version = "=0.5.0", default-features = false }
+ironrdp-egfx-native = "=0.2.0"
 ironrdp-input = "=0.9.0"
 ironrdp-svc = "=0.10.0"
 ironrdp-dvc = "=0.10.0"
@@ -129,6 +131,12 @@ uuid = { version = "=1.23.3", features = ["v4", "serde"] }
 windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Memory", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 windows = { version = "=0.62.2", features = ["Win32_System_Threading"] }
 zeroize = { version = "1", features = ["derive"] }
+
+[profile.dev.package.ironrdp-egfx]
+opt-level = 2
+
+[profile.dev.package.ironrdp-egfx-native]
+opt-level = 2
 
 [profile.dev.package.ironrdp-graphics]
 opt-level = 2

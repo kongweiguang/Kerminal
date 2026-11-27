@@ -43,11 +43,15 @@ pub mod cliprdr_raw;
 pub mod cliprdr_raw_frames;
 mod config;
 mod diagnostics;
+mod dvc_channel;
+mod dvc_guard;
+mod egfx;
 mod events;
 pub mod framebuffer;
 mod handshake;
 pub mod input;
 mod network;
+mod presentation;
 pub mod rdpdr;
 pub mod rdpdr_path;
 #[cfg(any(target_os = "linux", target_os = "macos"))]

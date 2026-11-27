@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use ironrdp_graphics::image_processing::PixelFormat;
-use ironrdp_pdu::geometry::InclusiveRectangle;
+use ironrdp_pdu::geometry::{ExclusiveRectangle, InclusiveRectangle};
 use ironrdp_session::image::DecodedImage;
 use kerminal_application::{AppError, AppResult, connections::rdp_session::RdpDirtyTile};
 
@@ -121,6 +121,45 @@ impl TileFramebuffer {
         }
         for row in rect.top / TILE_SIZE..=bottom / TILE_SIZE {
             for col in rect.left / TILE_SIZE..=right / TILE_SIZE {
+                self.dirty[usize::from(row) * usize::from(self.cols) + usize::from(col)] = true;
+            }
+        }
+        Ok(())
+    }
+
+    /// EGFX 输出是紧凑 RGBA 矩形而非整屏；保留源行距并裁切画布边界后直接转成 BGRA。
+    pub fn update_rgba_region(&mut self, source: &[u8], rect: ExclusiveRectangle) -> AppResult<()> {
+        if rect.left >= rect.right || rect.top >= rect.bottom {
+            return Err(AppError::invalid("RDP 图形输出区域无效"));
+        }
+        let source_stride = usize::from(rect.right - rect.left) * 4;
+        let height = usize::from(rect.bottom - rect.top);
+        if source.len() != source_stride * height {
+            return Err(AppError::invalid("RDP 图形输出字节长度无效"));
+        }
+        let right = rect.right.min(self.width);
+        let bottom = rect.bottom.min(self.height);
+        if rect.left >= right || rect.top >= bottom {
+            return Ok(());
+        }
+        let destination_stride = usize::from(self.width) * 4;
+        let bytes = usize::from(right - rect.left) * 4;
+        for y in rect.top..bottom {
+            let from_start = usize::from(y - rect.top) * source_stride;
+            let to_start = usize::from(y) * destination_stride + usize::from(rect.left) * 4;
+            let from = &source[from_start..from_start + bytes];
+            let to = &mut self.pixels[to_start..to_start + bytes];
+            for (src, dst) in from
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(to.as_chunks_mut::<4>().0.iter_mut())
+            {
+                dst.copy_from_slice(&[src[2], src[1], src[0], src[3]]);
+            }
+        }
+        for row in rect.top / TILE_SIZE..=(bottom - 1) / TILE_SIZE {
+            for col in rect.left / TILE_SIZE..=(right - 1) / TILE_SIZE {
                 self.dirty[usize::from(row) * usize::from(self.cols) + usize::from(col)] = true;
             }
         }

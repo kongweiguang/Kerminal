@@ -25,7 +25,7 @@ const EVENT_CAPACITY: usize = 128;
 enum Notification {
     Event(RdpSessionEvent),
     Resized { epoch: u64, event: RdpSessionEvent },
-    Tiles { epoch: u64 },
+    Tiles { epoch: u64, generation: u64 },
     ClipboardImage { generation: u64 },
 }
 
@@ -86,34 +86,8 @@ impl EventHub {
                 state.phase = event.clone();
                 Notification::Event(event)
             }
-            RdpSessionEvent::FrameResized {
-                width,
-                height,
-                tile_size,
-            } => {
-                state.epoch = state
-                    .epoch
-                    .checked_add(1)
-                    .ok_or_else(|| AppError::conflict("RDP 画面代次耗尽"))?;
-                state.resolution = Some((*width, *height, *tile_size));
-                state.tiles.clear();
-                Notification::Resized {
-                    epoch: state.epoch,
-                    event,
-                }
-            }
-            RdpSessionEvent::TilesUpdated { generation, tiles } => {
-                if *generation <= state.generation {
-                    return Err(AppError::conflict("RDP 瓦片代次无效"));
-                }
-                state.generation = *generation;
-                for tile in tiles {
-                    state
-                        .tiles
-                        .insert((tile.col, tile.row), (*generation, tile.clone()));
-                }
-                Notification::Tiles { epoch: state.epoch }
-            }
+            RdpSessionEvent::FrameResized { .. } => apply_resize(&mut state, event)?,
+            RdpSessionEvent::TilesUpdated { .. } => apply_tiles(&mut state, event)?,
             RdpSessionEvent::CursorUpdated(cursor) => {
                 state.cursor = Some(cursor.clone());
                 Notification::Event(event)
@@ -143,6 +117,45 @@ impl EventHub {
             }
         };
         // 没有观察者时广播失败不是协议故障；快照仍可被后续订阅读取。
+        let _ = self.sender.send(notification);
+        Ok(())
+    }
+
+    /// 尺寸和完整帧在同一锁域替换，订阅者不能在重置与首帧之间读到空快照。
+    pub(super) fn publish_frame(
+        &self,
+        resize: Option<(u16, u16, u16)>,
+        generation: u64,
+        tiles: Vec<RdpDirtyTile>,
+    ) -> AppResult<()> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| AppError::infrastructure("RDP 事件状态不可用"))?;
+        if state.closed.is_some() {
+            return Err(AppError::conflict("RDP 会话已关闭"));
+        }
+        if generation <= state.generation {
+            return Err(AppError::conflict("RDP 瓦片代次无效"));
+        }
+        if resize.is_some() && state.epoch == u64::MAX {
+            return Err(AppError::conflict("RDP 画面代次耗尽"));
+        }
+        if let Some((width, height, tile_size)) = resize {
+            let notification = apply_resize(
+                &mut state,
+                RdpSessionEvent::FrameResized {
+                    width,
+                    height,
+                    tile_size,
+                },
+            )?;
+            let _ = self.sender.send(notification);
+        }
+        let notification = apply_tiles(
+            &mut state,
+            RdpSessionEvent::TilesUpdated { generation, tiles },
+        )?;
         let _ = self.sender.send(notification);
         Ok(())
     }
@@ -189,6 +202,46 @@ impl EventHub {
             ended: false,
         }))
     }
+}
+
+/// 尺寸通知和快照共用同一代次，避免旧尺寸通知绑定到新瓦片。
+fn apply_resize(state: &mut EventState, event: RdpSessionEvent) -> AppResult<Notification> {
+    let RdpSessionEvent::FrameResized {
+        width,
+        height,
+        tile_size,
+    } = &event
+    else {
+        return Err(AppError::invalid("RDP 尺寸事件无效"));
+    };
+    state.epoch = state
+        .epoch
+        .checked_add(1)
+        .ok_or_else(|| AppError::conflict("RDP 画面代次耗尽"))?;
+    state.resolution = Some((*width, *height, *tile_size));
+    state.tiles.clear();
+    Ok(Notification::Resized {
+        epoch: state.epoch,
+        event,
+    })
+}
+
+/// 瓦片代次必须单调，慢订阅者只获取各位置的最新完整像素。
+fn apply_tiles(state: &mut EventState, event: RdpSessionEvent) -> AppResult<Notification> {
+    let RdpSessionEvent::TilesUpdated { generation, tiles } = event else {
+        return Err(AppError::invalid("RDP 瓦片事件无效"));
+    };
+    if generation <= state.generation {
+        return Err(AppError::conflict("RDP 瓦片代次无效"));
+    }
+    state.generation = generation;
+    for tile in tiles {
+        state.tiles.insert((tile.col, tile.row), (generation, tile));
+    }
+    Ok(Notification::Tiles {
+        epoch: state.epoch,
+        generation,
+    })
 }
 
 struct EventStream {
@@ -249,7 +302,7 @@ impl RdpSessionEventStream for EventStream {
                         }
                         event
                     }
-                    Notification::Tiles { epoch } => {
+                    Notification::Tiles { epoch, generation } => {
                         let state = self
                             .hub
                             .state
@@ -258,7 +311,10 @@ impl RdpSessionEventStream for EventStream {
                         if state.epoch != epoch {
                             return Err(AppError::conflict("RDP 画面尺寸已变化，请重新订阅"));
                         }
-                        if state.generation <= self.seen_generation {
+                        // 较新的帧可能排在剪贴板或状态事件之后，不能借旧通知提前交付。
+                        if state.generation != generation
+                            || state.generation <= self.seen_generation
+                        {
                             continue;
                         }
                         let mut tiles: Vec<_> = state

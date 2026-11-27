@@ -9,7 +9,7 @@ use kerminal_application::{AppError, AppResult};
 use super::ActiveConnection;
 use crate::connections::rdp_embedded::{
     cliprdr::TextClipboardBackend, cliprdr_download::DOWNLOAD_CHUNK_BYTES,
-    cliprdr_raw_frames::RawFrameDecision, worker_clipboard::clipboard,
+    cliprdr_raw_frames::RawFrameDecision, dvc_guard::DvcDecision, worker_clipboard::clipboard,
 };
 use crate::platform::rdp_clipboard::image::MAX_IMAGE_BYTES;
 
@@ -38,6 +38,16 @@ impl ActiveConnection {
             // 断连等非数据 PDU 仍交由 ActiveStage 识别。
             return Ok(FrameDisposition::Direct);
         };
+        if Some(indication.channel_id) == self.dvc_id {
+            return Ok(match self.dvc_guard.inspect(indication.user_data, frame)? {
+                DvcDecision::Direct => FrameDisposition::Direct,
+                DvcDecision::Pending => FrameDisposition::Pending,
+                DvcDecision::Buffered(frames) => FrameDisposition::Buffered {
+                    frames,
+                    rejected: false,
+                },
+            });
+        }
         if Some(indication.channel_id) == self.clipboard_id {
             let expected = clipboard(&mut self.stage)?
                 .downcast_backend_mut::<TextClipboardBackend>()
