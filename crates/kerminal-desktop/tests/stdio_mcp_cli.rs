@@ -298,6 +298,49 @@ fn stdio_binary_runs_end_to_end_terminal_lifecycle_and_exits_cleanly() {
         "privateKey"
     );
 
+    // 同一既有主机从 password 切换为 privateKey 再切换为 agent，不得报认证模式不匹配。
+    let switched_to_key = client.call_tool(
+        "kerminal.host.upsert_with_credential",
+        json!({
+            "id": host_id,
+            "name": "stdio-lab-renamed",
+            "host": "127.0.0.1",
+            "port": 2222,
+            "username": "tester",
+            "authType": "privateKey",
+            "privateKey": "-----BEGIN OPENSSH PRIVATE KEY-----\nSWITCH\n-----END OPENSSH PRIVATE KEY-----\n"
+        }),
+    );
+    assert_eq!(
+        switched_to_key["isError"],
+        Value::Bool(false),
+        "switching password host to privateKey failed: {switched_to_key}"
+    );
+    assert_eq!(
+        switched_to_key["structuredContent"]["data"]["authType"],
+        "privateKey"
+    );
+    let switched_to_agent = client.call_tool(
+        "kerminal.host.upsert_with_credential",
+        json!({
+            "id": host_id,
+            "name": "stdio-lab-renamed",
+            "host": "127.0.0.1",
+            "port": 2222,
+            "username": "tester",
+            "authType": "agent"
+        }),
+    );
+    assert_eq!(
+        switched_to_agent["isError"],
+        Value::Bool(false),
+        "switching privateKey host to agent failed: {switched_to_agent}"
+    );
+    assert_eq!(
+        switched_to_agent["structuredContent"]["data"]["authType"],
+        "agent"
+    );
+
     let host_list = client.call_tool("host.list", json!({ "query": "stdio" }));
     assert_eq!(host_list["isError"], Value::Bool(false));
     assert_eq!(host_list["structuredContent"]["data"]["count"], 2);

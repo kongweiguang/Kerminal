@@ -240,6 +240,14 @@ async fn upsert_host(
             .as_ref()
             .map_or_else(Vec::new, |host| host.tags.clone()),
     };
+    // 仅在保持同一认证模式时沿用既有 authentication 引用；切换模式时清空旧变体，
+    // 让 save_host_with_credentials 写入新凭据并按原子清理语义回收不再引用的旧密钥。
+    let authentication = existing
+        .as_ref()
+        .filter(|host| {
+            protocol != RemoteProtocol::Rdp && host.authentication_mode == authentication_mode
+        })
+        .and_then(|host| host.authentication.clone());
     let draft = HostDraft {
         id: host_id,
         group_id,
@@ -251,9 +259,7 @@ async fn upsert_host(
             port,
             username: args.username.trim().to_owned(),
         },
-        authentication: existing
-            .as_ref()
-            .and_then(|host| host.authentication.clone()),
+        authentication,
         authentication_mode,
         rdp_password: existing.as_ref().and_then(|host| host.rdp_password.clone()),
         route: existing
