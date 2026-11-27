@@ -928,3 +928,244 @@ async fn failed_reopen_retains_wire_until_cleanup_acknowledged() {
     );
     assert_ne!(calls.last().expect("new open").1["instance"], failed_wire);
 }
+
+/// 构造 Oneshot 插件夹具，包含原生视图与 MCP 工具声明，验证无常驻进程下的生命周期与调用。
+///
+/// @author kongweiguang
+fn oneshot_fixture() -> (Arc<PluginRuntimeService>, Arc<FakeProcess>, PluginId) {
+    let plugin = PluginId::parse("acme.oneshot").expect("id");
+    let process = Arc::new(FakeProcess::new());
+    process.publish(
+        &plugin,
+        0,
+        PluginRuntimeState::Ready { generation: 0 },
+        "ready",
+    );
+    let manifest = json!({
+        "schema": 1,
+        "id": "acme.oneshot",
+        "name": {"en": "Oneshot"},
+        "description": {"en": "Oneshot"},
+        "version": "1.0.0",
+        "api": "^1.0",
+        "publisher": "acme",
+        "runtime": {
+            "kind": "oneshot",
+            "main": {
+                "windows-x86_64": "bin/oneshot.exe",
+                "linux-x86_64": "bin/oneshot",
+                "macos-aarch64": "bin/oneshot"
+            },
+            "timeout_ms": 5000
+        },
+        "contributes": {
+            "mcp_tools": [{
+                "name": "ping_host",
+                "description": "%tool_ping%",
+                "input_schema": {
+                    "type": "object",
+                    "properties": {"target": {"type": "string"}},
+                    "required": ["target"]
+                }
+            }]
+        },
+        "views": {"oneshot.panel": {"kind": "native", "file": "views/panel.json"}}
+    });
+    let manifest = parse_manifest(
+        &serde_json::to_vec(&manifest).expect("manifest JSON"),
+        ManifestPolicy::ThirdParty,
+    )
+    .expect("manifest");
+    let prepared = Arc::new(PreparedPlugin {
+        id: plugin.clone(),
+        version: PluginVersion::parse("1.0.0").expect("version"),
+        directory: PathBuf::from("fixture-oneshot"),
+        package: Arc::new(ValidatedPackage {
+            manifest,
+            files: BTreeMap::new(),
+            views: BTreeMap::new(),
+            configuration_schemas: BTreeMap::new(),
+        }),
+        native_views: BTreeMap::from([(
+            "oneshot.panel".into(),
+            Arc::new(json!({"data": {"initial": true}})),
+        )]),
+        localizations: BTreeMap::from([(
+            "en".into(),
+            BTreeMap::from([("tool_ping".into(), "Ping remote target".into())]),
+        )]),
+        resources: BTreeMap::new(),
+    });
+    let executor = ApplicationTaskExecutor::new(tokio::runtime::Handle::current());
+    let service = PluginRuntimeService::new(
+        vec![PluginRuntimeDescriptor { prepared }],
+        process.clone(),
+        Arc::new(FakeHost),
+        executor,
+    )
+    .expect("service");
+    (service, process, plugin)
+}
+
+#[tokio::test]
+/// Oneshot 插件不预启动常驻进程，但在 view.open / view.action / view.update / MCP 调用时均可正常执行。
+///
+/// @author kongweiguang
+async fn oneshot_runtime_executes_views_host_callbacks_and_mcp_without_standing_process() {
+    let (service, process, plugin) = oneshot_fixture();
+    assert_eq!(service.process_generation(&plugin).unwrap(), Some(0));
+    assert_eq!(
+        service
+            .activate_plugin(plugin.clone(), deadline())
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(process.activations.load(Ordering::Relaxed), 0);
+
+    let instance = identity(&plugin, "oneshot.panel", 1);
+    service
+        .open(
+            instance.clone(),
+            json!({}),
+            None,
+            deadline(),
+            CancellationToken::new(),
+        )
+        .await
+        .expect("oneshot view.open");
+    assert_eq!(process.activations.load(Ordering::Relaxed), 0);
+    let wire = process.wire("oneshot.panel");
+    service
+        .route(
+            &plugin,
+            0,
+            "view.update",
+            json!({"instance": wire, "patch": {"step": 1}}),
+            CancellationToken::new(),
+        )
+        .await
+        .expect("oneshot view.update");
+    assert_eq!(service.cached_data(&instance).unwrap().unwrap()["step"], 1);
+    service
+        .visibility(instance.clone(), true, true, deadline())
+        .await
+        .expect("oneshot visibility noop");
+    service
+        .close(&instance, deadline())
+        .await
+        .expect("oneshot close");
+
+    let tools = service.list_mcp_tools();
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0].plugin, plugin);
+    assert_eq!(tools[0].tool.name, "ping_host");
+    assert_eq!(tools[0].description, "Ping remote target");
+
+    service
+        .call_mcp_tool(
+            plugin.clone(),
+            "ping_host".into(),
+            json!({"target": "127.0.0.1"}),
+            deadline(),
+            CancellationToken::new(),
+        )
+        .await
+        .expect("mcp tool call");
+    assert_eq!(
+        service
+            .call_mcp_tool(
+                plugin.clone(),
+                "unknown_tool".into(),
+                json!({}),
+                deadline(),
+                CancellationToken::new(),
+            )
+            .await
+            .expect_err("undeclared tool rejected")
+            .public_code(),
+        kerminal_application::PublicErrorCode::NotFound
+    );
+    assert_eq!(
+        service
+            .call_mcp_tool(
+                plugin,
+                "ping_host".into(),
+                json!({}),
+                deadline(),
+                CancellationToken::new(),
+            )
+            .await
+            .expect_err("invalid arguments rejected")
+            .public_code(),
+        kerminal_application::PublicErrorCode::Invalid
+    );
+}
+
+#[test]
+/// `HostOpenResult::Terminal` 校验并映射为 `PluginHostOpenIntent::Terminal`，同时拒绝不安全或含凭据载荷。
+///
+/// @author kongweiguang
+fn host_open_terminal_intent_validates_and_maps_safe_local_target() {
+    use kerminal_application::connections::host_types::{
+        PluginHostOpenIntent, map_host_open_terminal_intent,
+    };
+    use kerminal_domain::sessions::SessionTarget;
+    use kerminal_plugin_protocol::{HostOpenTerminalKind, HostOpenTerminalResult};
+
+    let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+    let intent = map_host_open_terminal_intent(HostOpenTerminalResult {
+        kind: HostOpenTerminalKind::Terminal,
+        program: "ssh".into(),
+        args: vec!["-p".into(), "22".into(), "user@host".into()],
+        cwd: Some(cwd.clone()),
+        env: BTreeMap::from([("TERM".into(), "xterm-256color".into())]),
+    })
+    .expect("valid terminal intent");
+
+    match intent {
+        PluginHostOpenIntent::Terminal(SessionTarget::Local(local)) => {
+            assert_eq!(local.program, "ssh");
+            assert_eq!(local.args, vec!["-p", "22", "user@host"]);
+            assert_eq!(local.working_directory, Some(PathBuf::from(cwd)));
+            assert_eq!(
+                local.environment.get(std::ffi::OsStr::new("TERM")),
+                Some(&std::ffi::OsString::from("xterm-256color"))
+            );
+        }
+        other => panic!("unexpected intent: {other:?}"),
+    }
+
+    for unsafe_result in [
+        HostOpenTerminalResult {
+            kind: HostOpenTerminalKind::Terminal,
+            program: String::new(),
+            args: Vec::new(),
+            cwd: None,
+            env: BTreeMap::new(),
+        },
+        HostOpenTerminalResult {
+            kind: HostOpenTerminalKind::Terminal,
+            program: "ssh".into(),
+            args: Vec::new(),
+            cwd: Some("relative/subdir".into()),
+            env: BTreeMap::new(),
+        },
+        HostOpenTerminalResult {
+            kind: HostOpenTerminalKind::Terminal,
+            program: "ssh".into(),
+            args: Vec::new(),
+            cwd: None,
+            env: BTreeMap::from([("LD_PRELOAD".into(), "/tmp/hook.so".into())]),
+        },
+        HostOpenTerminalResult {
+            kind: HostOpenTerminalKind::Terminal,
+            program: "ssh".into(),
+            args: Vec::new(),
+            cwd: None,
+            env: BTreeMap::from([("DB_PASSWORD".into(), "plaintext".into())]),
+        },
+    ] {
+        assert!(map_host_open_terminal_intent(unsafe_result).is_err());
+    }
+}

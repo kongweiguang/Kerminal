@@ -11,17 +11,18 @@ use std::{
 };
 
 use kerminal_plugin_protocol::{
-    MAX_PENDING_REQUESTS, MAX_RPC_BYTES, PROTOCOL_VERSION, RpcMessage, RpcNotification, RpcPeer,
-    RpcRequest, error_code,
+    DEFAULT_ONESHOT_TIMEOUT_MS, MAX_PENDING_REQUESTS, MAX_RPC_BYTES, PROTOCOL_VERSION, RpcMessage,
+    RpcNotification, RpcPeer, RpcRequest, error_code,
 };
 use process_wrap::std::{ChildWrapper, CommandWrap};
 use serde_json::{Value, json};
 
 use crate::Result;
 
-/// 常规模式只验证所有插件都应支持的握手、帧、心跳和关闭。
-pub fn run(executable: &Path, id: &str, version: &str, fixture: bool) -> Result<()> {
-    let data = tempfile::tempdir()?;
+/// 隔离拉起受测插件二进制，固定最小环境变量与进程组/Job Object 约束。
+///
+/// @author kongweiguang
+fn spawn_isolated_process(executable: &Path, id: &str, data_dir: &Path) -> Result<Process> {
     let mut command = CommandWrap::with_new(executable, |command| {
         command
             .stdin(Stdio::piped())
@@ -35,15 +36,20 @@ pub fn run(executable: &Path, id: &str, version: &str, fixture: bool) -> Result<
         }
         command
             .env("KERMINAL_PLUGIN_ID", id)
-            .env("KERMINAL_PLUGIN_DATA", data.path())
-            .current_dir(data.path());
+            .env("KERMINAL_PLUGIN_DATA", data_dir)
+            .current_dir(data_dir);
     });
     #[cfg(windows)]
     command.wrap(process_wrap::std::JobObject);
     #[cfg(unix)]
     command.wrap(process_wrap::std::ProcessGroup::leader());
-    let child = command.spawn()?;
-    let mut process = Process(child);
+    Ok(Process(command.spawn()?))
+}
+
+/// 常规模式只验证所有 Sidecar 插件都应支持的握手、帧、心跳和关闭。
+pub fn run(executable: &Path, id: &str, version: &str, fixture: bool) -> Result<()> {
+    let data = tempfile::tempdir()?;
+    let mut process = spawn_isolated_process(executable, id, data.path())?;
     let input = process.0.stdin().take().ok_or("Sidecar stdin 不可用")?;
     let mut input = FrameWriter::new(input);
     let output = process.0.stdout().take().ok_or("Sidecar stdout 不可用")?;
@@ -102,6 +108,43 @@ pub fn run(executable: &Path, id: &str, version: &str, fixture: bool) -> Result<
     } else {
         println!("通过：握手、身份、帧、心跳、关闭；取消和背压未测试（需 --fixture-mode）");
     }
+    Ok(())
+}
+
+/// Oneshot 模式验证单次 JSON-RPC 请求/回复帧格式及响应后立即洁净退出，不发送常驻握手。
+///
+/// @author kongweiguang
+pub fn run_oneshot(executable: &Path, id: &str, timeout_ms: Option<u64>) -> Result<()> {
+    let data = tempfile::tempdir()?;
+    let mut process = spawn_isolated_process(executable, id, data.path())?;
+    let input = process.0.stdin().take().ok_or("Oneshot stdin 不可用")?;
+    let mut input = FrameWriter::new(input);
+    let output = process.0.stdout().take().ok_or("Oneshot stdout 不可用")?;
+    let receiver = read_frames(output);
+    let timeout = Duration::from_millis(timeout_ms.unwrap_or(DEFAULT_ONESHOT_TIMEOUT_MS));
+    send(
+        &mut input,
+        json!({"jsonrpc":"2.0","id":"h:oneshot","method":"$/ping","params":{}}),
+    )?;
+    let response = receive(&receiver, &mut input, Instant::now() + timeout)?;
+    if response.get("id") != Some(&json!("h:oneshot")) {
+        return Err("Oneshot 回复 ID 与请求不匹配".into());
+    }
+    drop(input);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        if let Some(status) = process.0.try_wait()? {
+            if !status.success() {
+                return Err(format!("Oneshot 完成后退出异常: {status}").into());
+            }
+            break;
+        }
+        if Instant::now() >= deadline {
+            return Err("Oneshot 完成后未按时退出".into());
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    println!("通过：Oneshot 单次 JSON-RPC 往返、帧契约与进程退出");
     Ok(())
 }
 

@@ -1,23 +1,25 @@
 {
+  "schema": 1,
   "data": {
     "saved": "",
     "showPreview": true
   },
   "root": {
-    "gap": "md",
-    "children": [
-      {
-        "text": "%panel.saved%",
-        "tone": "muted",
-        "type": "text"
-      },
-      {
-        "text": "$saved",
-        "visible": "$showPreview",
-        "type": "text"
-      }
-    ],
-    "type": "stack"
-  },
-  "schema": 1
+    "type": "scroll",
+    "appearance": "inset",
+    "child": {
+      "type": "section",
+      "title": "%panel.saved%",
+      "appearance": "grouped",
+      "children": [
+        {
+          "type": "keyvalue",
+          "label": "%panel.saved%",
+          "value": "$saved",
+          "copyable": true,
+          "visible": "$showPreview"
+        }
+      ]
+    }
+  }
 }

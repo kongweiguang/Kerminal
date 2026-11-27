@@ -21,7 +21,10 @@ use kerminal_application::{
 };
 use kerminal_infrastructure::{
     configuration::ConfigurationStore,
-    plugins::{process::PluginProcessSpec, supervisor::ProcessSupervisor},
+    plugins::{
+        process::{OneshotProcessSpec, PluginProcessSpec},
+        supervisor::ProcessSupervisor,
+    },
     vault::VaultStore,
 };
 use kerminal_plugin_protocol::{Activation, PluginRuntime as RuntimeKind};
@@ -43,6 +46,7 @@ pub struct DesktopPlugins {
     pub settings: PluginSettingsService,
     pub ui: Arc<PluginUiBridge>,
     pub events: Arc<PluginEventSubscriptions>,
+    pub api: Arc<PluginHostApiService>,
     pub startup: Arc<StartupPlugins>,
     pub host_types: Arc<HostConfigurationCatalog>,
     pub vault: Arc<VaultStore>,
@@ -53,8 +57,12 @@ pub struct DesktopPlugins {
 }
 
 impl DesktopPlugins {
-    /// 基础设施已经使用同一配置根；冻结清单是权限、路径和版本的唯一来源。
-    pub fn new(
+    /// 在冻结组合阶段允许调用方通过构建器注入完整宿主端口（会话、SSH、SFTP、端口转发、浏览器等）。
+    /// 自动挂载受控进程端口与共享执行器，并启动插件崩溃/停止时的会话级联清理监听。
+    ///
+    /// @author kongweiguang
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_with<F>(
         startup: Arc<StartupPlugins>,
         configuration: ConfigurationStore,
         vault: Arc<VaultStore>,
@@ -62,12 +70,19 @@ impl DesktopPlugins {
         executor: ApplicationTaskExecutor,
         locale: String,
         theme: String,
-    ) -> AppResult<Self> {
+        configure_api: F,
+    ) -> AppResult<Self>
+    where
+        F: FnOnce(PluginHostApiService) -> PluginHostApiService,
+    {
         let root = configuration.root().to_path_buf();
         let host_types = configuration.host_types().clone();
-        let specs = process_specs(&startup, &root, &locale, &theme)?;
-        let process: Arc<dyn PluginProcessPort> =
-            Arc::new(ProcessSupervisor::new(specs, executor.clone())?);
+        let (sidecar_specs, oneshot_specs) = process_specs(&startup, &root, &locale, &theme)?;
+        let process: Arc<dyn PluginProcessPort> = Arc::new(ProcessSupervisor::new_with_oneshot(
+            sidecar_specs,
+            oneshot_specs,
+            executor.clone(),
+        )?);
         let settings = PluginSettingsService::new(
             Arc::new(configuration.clone()),
             Arc::new(configuration),
@@ -75,13 +90,17 @@ impl DesktopPlugins {
         );
         let ui = PluginUiBridge::new()?;
         let events = Arc::new(PluginEventSubscriptions::new(process.clone()));
-        let api = Arc::new(PluginHostApiService::new(
+        let api = PluginHostApiService::new(
             startup.enabled.clone(),
             settings.clone(),
             Arc::new(hosts),
             ui.clone(),
             events.clone(),
-        )?);
+        )?
+        .with_process_port(process.clone())
+        .with_executor(executor.clone());
+        let api = Arc::new(configure_api(api));
+        api.start_process_cleanup_monitor();
         let runtime = PluginRuntimeService::new(
             startup
                 .enabled
@@ -90,7 +109,7 @@ impl DesktopPlugins {
                 .map(PluginRuntimeDescriptor::from_prepared)
                 .collect(),
             process.clone(),
-            api,
+            api.clone(),
             executor.clone(),
         )?;
         for plugin in &startup.enabled {
@@ -167,6 +186,7 @@ impl DesktopPlugins {
             settings,
             ui,
             events,
+            api,
             startup,
             host_types,
             vault,
@@ -196,7 +216,9 @@ impl DesktopPlugins {
         }
     }
 
-    /// 与桌面共享绝对截止时间；任务或进程未回收时保留 owner 以便退出重试。
+    /// 与桌面共享绝对截止时间；任务、进程或插件后台会话未回收时保留 owner 以便退出重试。
+    ///
+    /// @author kongweiguang
     pub async fn shutdown_until(&mut self, deadline: Instant) -> AppResult<()> {
         self.cancellation.cancel();
         let mut first_error = None;
@@ -206,8 +228,15 @@ impl DesktopPlugins {
                 Err(error) => first_error = Some(error),
             }
         }
-        // 监听器失败也必须向进程监督器传递同一截止时间，不能跳过进程树回收。
+        // 监听器失败也必须向进程监督器与插件后台会话传递同一截止时间，不能跳过资源回收。
         if let Err(error) = self.process.shutdown_until(deadline).await {
+            first_error.get_or_insert(error);
+        }
+        if let Err(error) = self
+            .api
+            .cleanup_all_plugin_sessions_until(deadline.into())
+            .await
+        {
             first_error.get_or_insert(error);
         }
         if let Some(task) = self.settings_task.as_mut() {
@@ -235,37 +264,56 @@ impl DesktopPlugins {
     }
 }
 
-/// 只解析锁定版本内的入口，Sidecar 不会意外回退到 PATH 或另一平台程序。
+/// 只解析锁定版本内的入口，Sidecar 与 Oneshot 均不会意外回退到 PATH 或另一平台程序。
+///
+/// @author kongweiguang
 fn process_specs(
     startup: &StartupPlugins,
     root: &Path,
     locale: &str,
     theme: &str,
-) -> AppResult<Vec<PluginProcessSpec>> {
+) -> AppResult<(Vec<PluginProcessSpec>, Vec<OneshotProcessSpec>)> {
     let platform = current_platform()?;
-    let mut specs = Vec::new();
+    let mut sidecar_specs = Vec::new();
+    let mut oneshot_specs = Vec::new();
     for plugin in &startup.enabled {
-        let (executable, arguments) = match &plugin.package.manifest.runtime {
-            RuntimeKind::None { .. } => continue,
-            RuntimeKind::Sidecar { main, .. } => (
-                plugin.directory.join(
-                    main.get(&platform)
-                        .ok_or_else(|| AppError::unsupported("插件没有当前平台程序"))?,
-                ),
-                Vec::new(),
-            ),
+        let build_spec = |main: &std::collections::BTreeMap<
+            kerminal_plugin_protocol::Platform,
+            String,
+        >|
+         -> AppResult<PluginProcessSpec> {
+            let executable = plugin.directory.join(
+                main.get(&platform)
+                    .ok_or_else(|| AppError::unsupported("插件没有当前平台程序"))?,
+            );
+            Ok(PluginProcessSpec {
+                id: plugin.id.clone(),
+                version: plugin.version.clone(),
+                executable,
+                arguments: Vec::new(),
+                data_directory: root.join("plugins/data").join(plugin.id.as_str()),
+                log_directory: root.join("plugins/logs"),
+                locale: locale.into(),
+                theme: theme.into(),
+                host_api: HOST_API.into(),
+            })
         };
-        specs.push(PluginProcessSpec {
-            id: plugin.id.clone(),
-            version: plugin.version.clone(),
-            executable,
-            arguments,
-            data_directory: root.join("plugins/data").join(plugin.id.as_str()),
-            log_directory: root.join("plugins/logs"),
-            locale: locale.into(),
-            theme: theme.into(),
-            host_api: HOST_API.into(),
-        });
+        match &plugin.package.manifest.runtime {
+            RuntimeKind::None { .. } => continue,
+            RuntimeKind::Sidecar { main, .. } => {
+                sidecar_specs.push(build_spec(main)?);
+            }
+            RuntimeKind::Oneshot {
+                main, timeout_ms, ..
+            } => {
+                oneshot_specs.push(OneshotProcessSpec {
+                    process: build_spec(main)?,
+                    timeout: Some(Duration::from_millis(
+                        timeout_ms.unwrap_or(kerminal_plugin_protocol::DEFAULT_ONESHOT_TIMEOUT_MS),
+                    )),
+                });
+            }
+        }
     }
-    Ok(specs)
+    Ok((sidecar_specs, oneshot_specs))
 }

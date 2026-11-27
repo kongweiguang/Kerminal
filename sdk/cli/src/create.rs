@@ -9,11 +9,46 @@ use crate::Result;
 
 const RELEASE: &str = include_str!("../../templates/release.yml");
 
-/// 先由协议验证身份，再在同一父目录暂存；默认生成纯原生视图与 Rust Sidecar，无后端时只生成声明式视图与本地化资源。
+/// 新建插件选择的运行态后端形态。
+///
+/// @author kongweiguang
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CreateBackend {
+    None,
+    Sidecar,
+    Oneshot,
+}
+
+/// 保持既有三态之前的旧签名兼容，委托给支持 Oneshot 的统一入口。
+///
+/// @author kongweiguang
 pub fn create(
     id: &str,
     template: &str,
     no_backend: bool,
+    output: &Path,
+    policy: ManifestPolicy,
+) -> Result<()> {
+    create_with_backend(
+        id,
+        template,
+        if no_backend {
+            CreateBackend::None
+        } else {
+            CreateBackend::Sidecar
+        },
+        output,
+        policy,
+    )
+}
+
+/// 先由协议验证身份，再在同一父目录暂存；默认生成纯原生视图与 Rust Sidecar，可选 Oneshot 或无后端。
+///
+/// @author kongweiguang
+pub fn create_with_backend(
+    id: &str,
+    template: &str,
+    backend: CreateBackend,
     output: &Path,
     policy: ManifestPolicy,
 ) -> Result<()> {
@@ -23,10 +58,14 @@ pub fn create(
         .ok_or("插件 ID 必须是 publisher.name")?;
     let (manifest, mut files): (&str, Vec<(&str, &str)>) = match template {
         "native" => (
-            if no_backend {
-                include_str!("../../templates/native/manifest.json")
-            } else {
-                include_str!("../../templates/native/manifest.sidecar.json")
+            match backend {
+                CreateBackend::None => include_str!("../../templates/native/manifest.json"),
+                CreateBackend::Sidecar => {
+                    include_str!("../../templates/native/manifest.sidecar.json")
+                }
+                CreateBackend::Oneshot => {
+                    include_str!("../../templates/native/manifest.oneshot.json")
+                }
             },
             vec![
                 (
@@ -53,15 +92,28 @@ pub fn create(
         }
         _ => return Err("模板只支持 native".into()),
     };
-    if !no_backend {
-        files.push((
-            "src/main.rs",
-            include_str!("../../templates/native/main.rs"),
-        ));
-        files.push((
-            "Cargo.toml",
-            include_str!("../../templates/native/Cargo.toml.in"),
-        ));
+    match backend {
+        CreateBackend::None => {}
+        CreateBackend::Sidecar => {
+            files.push((
+                "src/main.rs",
+                include_str!("../../templates/native/main.rs"),
+            ));
+            files.push((
+                "Cargo.toml",
+                include_str!("../../templates/native/Cargo.toml.in"),
+            ));
+        }
+        CreateBackend::Oneshot => {
+            files.push((
+                "src/main.rs",
+                include_str!("../../templates/native/oneshot_main.rs"),
+            ));
+            files.push((
+                "Cargo.toml",
+                include_str!("../../templates/native/Cargo.oneshot.toml.in"),
+            ));
+        }
     }
     let declaration = manifest
         .replace("__PLUGIN_ID__", id)

@@ -45,6 +45,15 @@ pub struct PluginProcessSpec {
     pub host_api: String,
 }
 
+/// Oneshot 插件启动配置；沿用不可变进程规格并附加可选单次执行超时上限。
+///
+/// @author kongweiguang
+#[derive(Clone, Debug)]
+pub struct OneshotProcessSpec {
+    pub process: PluginProcessSpec,
+    pub timeout: Option<Duration>,
+}
+
 /// 持有子进程与整个进程树，直到 wait 明确完成才允许释放。
 pub(crate) struct PluginProcess {
     pub(crate) child: ManagedTokioChild,
@@ -144,6 +153,10 @@ impl PluginProcess {
         }
         command
             .env("KERMINAL_PLUGIN_ID", spec.id.as_str())
+            .env("KERMINAL_PLUGIN_VERSION", spec.version.to_string())
+            .env("KERMINAL_HOST_API", &spec.host_api)
+            .env("KERMINAL_LOCALE", &spec.locale)
+            .env("KERMINAL_THEME", &spec.theme)
             .env("KERMINAL_PLUGIN_DATA", &spec.data_directory);
         let mut child = ProcessTreeGuard::spawn_tokio(
             command,
@@ -241,6 +254,24 @@ impl PluginProcess {
         }
         self.finish_log(deadline).await?;
         self.rpc.close_until(deadline).await
+    }
+
+    /// Oneshot 请求结束后先等待短暂自然退出窗口，超时则强杀进程树并彻底 wait，确保不留僵尸进程。
+    ///
+    /// @author kongweiguang
+    pub(crate) async fn finish_oneshot(
+        &mut self,
+        grace_deadline: Instant,
+        reap_deadline: Instant,
+    ) -> AppResult<()> {
+        self.rpc.close();
+        if !self.child_reaped {
+            let grace = grace_deadline.min(Instant::now() + Duration::from_millis(200));
+            if let Ok(Ok(_)) = timeout_at(TokioInstant::from_std(grace), self.child.wait()).await {
+                self.child_reaped = true;
+            }
+        }
+        self.force_stop(reap_deadline).await
     }
 
     /// stderr 写入错误不能冒充日志已保存，调用者在超时后仍持有句柄。

@@ -320,3 +320,15 @@ pub trait PluginRuntime: Send + Sync + 'static {
     /// 接收状态、补丁和最终关闭通知；Lagged 后重读缓存恢复。
     fn subscribe(&self) -> broadcast::Receiver<PluginRuntimeEvent>;
 }
+
+/// 受控外部浏览器打开端口；仅允许经过校验的 `https://` URL，供宿主 API 与无窗口场景复用。
+///
+/// 之所以在应用层独立抽象此端口，是因为 `shell.openExternal` 不再假设一定存在 GPUI 窗口上下文，
+/// Oneshot 与后台 MCP 插件调用同样可通过受控基础设施适配器安全打开外部链接。
+///
+/// @author kongweiguang
+#[async_trait]
+pub trait ExternalBrowserPort: Send + Sync + 'static {
+    /// 打开经过校验的 `https://` URL；返回成功仅表示系统启动器已接受请求。
+    async fn open_external(&self, url: &str, cancellation: CancellationToken) -> AppResult<()>;
+}

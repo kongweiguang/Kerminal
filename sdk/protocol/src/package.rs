@@ -34,11 +34,13 @@ pub struct ValidatedPackage {
 }
 
 impl ValidatedPackage {
-    /// 平台包只需包含当前平台的 Sidecar，但必须由安装器核对目标平台。
+    /// 平台包只需包含当前平台的 Sidecar 或 Oneshot，但必须由安装器核对目标平台。
     pub fn validate_for_platform(&self, platform: Platform) -> Result<(), ProtocolError> {
         match &self.manifest.runtime {
             PluginRuntime::None { .. } if platform == Platform::Any => Ok(()),
-            PluginRuntime::Sidecar { main, .. } if platform != Platform::Any => {
+            PluginRuntime::Sidecar { main, .. } | PluginRuntime::Oneshot { main, .. }
+                if platform != Platform::Any =>
+            {
                 let path = main
                     .get(&platform)
                     .ok_or_else(|| invalid("runtime.main", "未声明目标平台"))?;
@@ -104,9 +106,9 @@ pub fn validate_package(
     }
     match &manifest.runtime {
         PluginRuntime::None { .. } => {}
-        PluginRuntime::Sidecar { main, .. } => {
+        PluginRuntime::Sidecar { main, .. } | PluginRuntime::Oneshot { main, .. } => {
             if !main.values().any(|path| files.contains_key(path)) {
-                return Err(invalid("runtime.main", "包内没有任何已声明的 Sidecar"));
+                return Err(invalid("runtime.main", "包内没有任何已声明的可执行入口"));
             }
         }
     }
@@ -132,6 +134,9 @@ pub fn validate_package(
     }
     for command in &manifest.contributes.commands {
         collect_l10n(&command.title, &mut l10n_keys);
+    }
+    for mcp_tool in &manifest.contributes.mcp_tools {
+        collect_l10n(&mcp_tool.description, &mut l10n_keys);
     }
     if let Some(settings) = &manifest.contributes.settings {
         schema_paths.insert(settings.schema.clone());

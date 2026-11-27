@@ -1,13 +1,14 @@
 {
+  "schema": 1,
   "root": {
+    "type": "section",
     "title": "%settings.title%",
+    "appearance": "grouped",
     "children": [
       {
-        "schema": "schemas/settings.json",
-        "type": "form"
+        "type": "form",
+        "schema": "schemas/settings.json"
       }
-    ],
-    "type": "section"
-  },
-  "schema": 1
+    ]
+  }
 }

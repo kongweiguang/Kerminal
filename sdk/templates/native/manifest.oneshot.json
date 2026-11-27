@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "id": "__PLUGIN_ID__",
+  "name": {"en": "Example plugin"},
+  "description": {"en": "A native Kerminal plugin with a Rust Oneshot runner"},
+  "version": "0.1.0",
+  "api": "^1.0",
+  "publisher": "__PUBLISHER__",
+  "runtime": {
+    "kind": "oneshot",
+    "main": {
+      "windows-x86_64": "bin/oneshot.exe",
+      "linux-x86_64": "bin/oneshot",
+      "macos-x86_64": "bin/oneshot",
+      "macos-aarch64": "bin/oneshot"
+    },
+    "timeout_ms": 30000
+  },
+  "contributes": {
+    "tools": [{"id": "panel", "title": "%panel.title%", "view": "panel", "scope": "tab"}],
+    "mcp_tools": [
+      {
+        "name": "ping",
+        "description": "Return a greeting from the oneshot plugin",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "message": {"type": "string"}
+          },
+          "additionalProperties": false
+        }
+      }
+    ]
+  },
+  "views": {"panel": {"kind": "native", "file": "views/panel.json"}},
+  "l10n": "l10n"
+}

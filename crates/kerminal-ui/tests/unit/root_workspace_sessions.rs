@@ -10,7 +10,7 @@ use std::{
 
 use gpui_kit::SharedString;
 use kerminal_application::{
-    PublicErrorCode,
+    AppError, AppResult, PublicErrorCode,
     plugins::{
         HostTypeDescriptor, HostTypeId, PluginDescriptor, PluginId, PluginRegistry,
         PluginRegistryBuilder, ToolDescriptor, ToolId,
@@ -2075,4 +2075,351 @@ fn gated_workspace_plugins(disabled: &[&str]) -> PluginRegistry {
         ));
     }
     builder.freeze().expect("valid gated registry")
+}
+
+/// 插件终端打开意图构造的工作区 pane 必须只保存 `WorkspaceTargetRef::PluginHost`，
+/// 且清空 `env`/`shell`/`args`/`cwd`/`remote_command` 以防运行态凭据或环境变量落盘。
+///
+/// @author kongweiguang
+#[test]
+fn plugin_host_terminal_pane_persists_only_plugin_host_target_without_secrets() {
+    let host_id = HostId::parse("plugin-host-term").expect("valid plugin host id");
+    let target = SessionTarget::Local(LocalSessionTarget {
+        program: OsString::from("/usr/bin/custom-cli"),
+        args: vec![OsString::from("--token-env"), OsString::from("API_KEY")],
+        working_directory: Some(PathBuf::from("/tmp/work")),
+        environment: BTreeMap::from([(
+            OsString::from("API_KEY"),
+            OsString::from("super-secret-value"),
+        )]),
+    });
+
+    let pane = crate::root::plugin_hosts::plugin_host_terminal_pane(
+        host_id.clone(),
+        &target,
+        "Plugin CLI",
+    );
+    assert_eq!(pane.mode, WorkspacePaneMode::Local);
+    assert_eq!(
+        pane.target,
+        Some(WorkspaceTargetRef::PluginHost {
+            host_id: host_id.clone(),
+        })
+    );
+    assert_eq!(pane.machine_id, host_id.as_str());
+    assert!(pane.env.is_none());
+    assert!(pane.shell.is_none());
+    assert!(pane.args.is_none());
+    assert!(pane.cwd.is_none());
+    assert!(pane.current_cwd.is_none());
+    assert!(pane.remote_command.is_none());
+    assert!(pane.remote_host_id.is_none());
+
+    let (_, snapshot) = workspace_snapshot_from_pane(pane);
+    WorkspaceController::from_missing()
+        .expect("missing workspace baseline")
+        .synchronize_snapshot(snapshot)
+        .expect("plugin host pane must pass workspace persistence validation");
+}
+
+struct TestEmptyProfiles;
+impl kerminal_application::preferences::DefaultLocalShellProvider for TestEmptyProfiles {
+    fn resolve_default(&self) -> AppResult<LocalSessionTarget> {
+        Err(AppError::unsupported("test profiles has no default shell"))
+    }
+}
+#[async_trait::async_trait]
+impl kerminal_application::preferences::ProfileRepository for TestEmptyProfiles {
+    async fn list_profiles(&self) -> AppResult<Vec<kerminal_domain::preferences::TerminalProfile>> {
+        Ok(Vec::new())
+    }
+    async fn list_versioned_profiles(
+        &self,
+    ) -> AppResult<Vec<kerminal_application::preferences::VersionedProfile>> {
+        Ok(Vec::new())
+    }
+    async fn get_profile(
+        &self,
+        _id: &str,
+    ) -> AppResult<Option<kerminal_application::preferences::VersionedProfile>> {
+        Ok(None)
+    }
+    async fn save_profile(
+        &self,
+        _draft: kerminal_application::preferences::ProfileDraft,
+        _expected_revision: Option<kerminal_domain::preferences::ConfigRevision>,
+    ) -> AppResult<kerminal_application::preferences::VersionedProfile> {
+        Err(AppError::unsupported(
+            "test profiles repository is readonly",
+        ))
+    }
+    async fn delete_profile(
+        &self,
+        _id: &str,
+        _expected_revision: kerminal_domain::preferences::ConfigRevision,
+    ) -> AppResult<bool> {
+        Err(AppError::unsupported(
+            "test profiles repository is readonly",
+        ))
+    }
+    async fn set_default_profile(
+        &self,
+        _id: &str,
+        _expected_revisions: Vec<kerminal_application::preferences::ProfileRevision>,
+    ) -> AppResult<kerminal_application::preferences::VersionedProfile> {
+        Err(AppError::unsupported(
+            "test profiles repository is readonly",
+        ))
+    }
+}
+
+struct TestPluginHostDirectory {
+    plugin_host: kerminal_application::connections::host_types::PluginHost,
+}
+
+#[async_trait::async_trait]
+impl kerminal_application::connections::management::HostManagementRepository
+    for TestPluginHostDirectory
+{
+    async fn ensure_host_writable(&self) -> AppResult<()> {
+        Err(AppError::unsupported("test directory is readonly"))
+    }
+    async fn list_hosts(
+        &self,
+    ) -> AppResult<Vec<kerminal_application::connections::management::ManagedHost>> {
+        Ok(Vec::new())
+    }
+    async fn load_host(
+        &self,
+        _host_id: &HostId,
+    ) -> AppResult<Option<kerminal_application::connections::management::ManagedHost>> {
+        Ok(None)
+    }
+    async fn list_plugin_hosts(
+        &self,
+    ) -> AppResult<Vec<kerminal_application::connections::host_types::PluginHost>> {
+        Ok(vec![self.plugin_host.clone()])
+    }
+    async fn load_plugin_host(
+        &self,
+        host_id: &HostId,
+    ) -> AppResult<Option<kerminal_application::connections::host_types::PluginHost>> {
+        Ok((&self.plugin_host.id == host_id).then(|| self.plugin_host.clone()))
+    }
+    async fn save_host(
+        &self,
+        _host_id: HostId,
+        _draft: kerminal_application::connections::management::HostDraft,
+        _expected_revision: Option<kerminal_domain::preferences::ConfigRevision>,
+    ) -> AppResult<kerminal_application::connections::management::ManagedHost> {
+        Err(AppError::unsupported("test directory is readonly"))
+    }
+    async fn delete_host(
+        &self,
+        _host_id: &HostId,
+        _expected_revision: &kerminal_domain::preferences::ConfigRevision,
+    ) -> AppResult<kerminal_application::connections::management::ManagedHost> {
+        Err(AppError::unsupported("test directory is readonly"))
+    }
+    async fn load_groups(
+        &self,
+    ) -> AppResult<kerminal_application::connections::management::HostGroupSnapshot> {
+        Ok(
+            kerminal_application::connections::management::HostGroupSnapshot {
+                groups: Vec::new(),
+                revision: None,
+            },
+        )
+    }
+    async fn save_group(
+        &self,
+        _draft: kerminal_application::connections::management::HostGroupDraft,
+        _expected_revision: Option<kerminal_domain::preferences::ConfigRevision>,
+    ) -> AppResult<kerminal_application::connections::management::HostGroupSnapshot> {
+        Err(AppError::unsupported("test directory is readonly"))
+    }
+    async fn delete_group_and_reassign(
+        &self,
+        _group_id: String,
+        _destination_group_id: Option<String>,
+        _expected_group_revision: kerminal_domain::preferences::ConfigRevision,
+        _expected_hosts: Vec<kerminal_application::connections::management::HostDocumentRevision>,
+    ) -> AppResult<kerminal_application::connections::management::HostGroupDeletionReceipt> {
+        Err(AppError::unsupported("test directory is readonly"))
+    }
+}
+
+struct IdentityHostCodec;
+impl kerminal_application::connections::host_types::HostConfigurationCodec for IdentityHostCodec {
+    fn decode(&self, _version: u32, configuration: &toml::Value) -> AppResult<toml::Value> {
+        Ok(configuration.clone())
+    }
+    fn encode(&self, _version: u32, configuration: &toml::Value) -> AppResult<toml::Value> {
+        Ok(configuration.clone())
+    }
+}
+
+struct TestPluginHostOpenProvider {
+    intent: kerminal_application::connections::host_types::PluginHostOpenIntent,
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl kerminal_application::connections::host_types::HostTypeProvider
+    for TestPluginHostOpenProvider
+{
+    async fn test(
+        &self,
+        _host: &kerminal_application::connections::host_types::PluginHost,
+        _cancel: CancellationToken,
+    ) -> AppResult<()> {
+        Ok(())
+    }
+    async fn open(
+        &self,
+        _host: &kerminal_application::connections::host_types::PluginHost,
+        _cancel: CancellationToken,
+    ) -> AppResult<kerminal_application::connections::host_types::PluginHostOpenIntent> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(self.intent.clone())
+    }
+    async fn open_builtin(
+        &self,
+        _host: &kerminal_application::connections::host_types::BuiltinHost,
+        _cancel: CancellationToken,
+    ) -> AppResult<kerminal_application::connections::host_types::PluginHostOpenIntent> {
+        Err(AppError::unsupported("not a builtin host"))
+    }
+}
+
+/// 冷启动恢复 `WorkspaceTargetRef::PluginHost` 时重新调用 `PluginHostService::open`，
+/// 返回终端意图时直接建立会话；缺失服务或非终端意图必须显式失败而不伪造目标。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn plugin_host_workspace_restore_reinvokes_host_open_and_rejects_invalid_outcomes() {
+    use kerminal_application::connections::host_types::{
+        HostConfigurationCatalog, HostConfigurationType, PluginHost, PluginHostOpenIntent,
+        PluginHostService,
+    };
+    use kerminal_application::connections::management::HostManagementService;
+    use kerminal_application::preferences::ProfileService;
+    use kerminal_domain::preferences::ConfigRevision;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let host_id = HostId::parse("plugin-host-restore").expect("valid host id");
+    let resolved_target = SessionTarget::Local(LocalSessionTarget {
+        program: OsString::from("/usr/bin/ssh-wrapper"),
+        args: vec![OsString::from("prod")],
+        working_directory: None,
+        environment: BTreeMap::from([(OsString::from("EPHEMERAL_KEY"), OsString::from("fresh"))]),
+    });
+    let pane = crate::root::plugin_hosts::plugin_host_terminal_pane(
+        host_id.clone(),
+        &resolved_target,
+        "Plugin Host",
+    );
+    let profiles = ProfileService::new(Arc::new(TestEmptyProfiles), Arc::new(TestEmptyProfiles));
+
+    let missing_err = super::resolve_workspace_open_target(
+        &profiles,
+        None,
+        None,
+        &PluginRegistry::default(),
+        &pane,
+        &CancellationToken::new(),
+    )
+    .await
+    .err()
+    .expect("missing plugin host service must fail");
+    assert_eq!(missing_err.0, WorkspaceRestoreFailure::MissingTarget);
+
+    let plugin_host = PluginHost {
+        id: host_id.clone(),
+        provider_id: "acme.plugin".into(),
+        type_id: "acme.plugin/custom".into(),
+        name: "Plugin Host".into(),
+        group_id: None,
+        sort_order: 0,
+        configuration_version: 1,
+        configuration: Some(toml::Value::Table(toml::map::Map::new())),
+        runtime_available: true,
+        revision: ConfigRevision::from_sha256("rev-plugin-1".into()),
+    };
+    let hosts = HostManagementService::new(Arc::new(TestPluginHostDirectory {
+        plugin_host: plugin_host.clone(),
+    }));
+
+    let terminal_provider = Arc::new(TestPluginHostOpenProvider {
+        intent: PluginHostOpenIntent::Terminal(resolved_target.clone()),
+        calls: AtomicUsize::new(0),
+    });
+    let catalog = Arc::new(
+        HostConfigurationCatalog::new([HostConfigurationType::new(
+            "acme.plugin",
+            "acme.plugin/custom",
+            Arc::new(IdentityHostCodec),
+        )
+        .unwrap()
+        .with_provider(terminal_provider.clone())])
+        .unwrap(),
+    );
+    let service = PluginHostService::new(hosts.clone(), catalog);
+    let (open_kind, runtime_target) = super::resolve_workspace_open_target(
+        &profiles,
+        None,
+        Some(&service),
+        &PluginRegistry::default(),
+        &pane,
+        &CancellationToken::new(),
+    )
+    .await
+    .expect("plugin host terminal intent should restore");
+    assert_eq!(terminal_provider.calls.load(Ordering::SeqCst), 1);
+    assert!(matches!(
+        open_kind,
+        WorkspaceTerminalOpenKind::Direct(target) if target == resolved_target
+    ));
+    assert_eq!(runtime_target, resolved_target);
+
+    // 若插件返回非终端意图（如 Content），工作区终端恢复必须明确拒绝
+    let content_provider = Arc::new(TestPluginHostOpenProvider {
+        intent: PluginHostOpenIntent::Content {
+            provider_id: "acme.plugin".into(),
+            content_type_id: "acme.panel".into(),
+            title: "Panel".into(),
+            state_version: 1,
+            state: serde_json::json!({}),
+        },
+        calls: AtomicUsize::new(0),
+    });
+    let content_catalog = Arc::new(
+        HostConfigurationCatalog::new([HostConfigurationType::new(
+            "acme.plugin",
+            "acme.plugin/custom",
+            Arc::new(IdentityHostCodec),
+        )
+        .unwrap()
+        .with_provider(content_provider)])
+        .unwrap(),
+    );
+    let content_service = PluginHostService::new(hosts, content_catalog);
+    let non_terminal_err = super::resolve_workspace_open_target(
+        &profiles,
+        None,
+        Some(&content_service),
+        &PluginRegistry::default(),
+        &pane,
+        &CancellationToken::new(),
+    )
+    .await
+    .err()
+    .expect("non-terminal plugin host intent cannot restore as terminal");
+    assert_eq!(
+        non_terminal_err.0,
+        WorkspaceRestoreFailure::UnavailableTarget(WorkspaceTargetUnavailableReason::UnknownKind)
+    );
 }

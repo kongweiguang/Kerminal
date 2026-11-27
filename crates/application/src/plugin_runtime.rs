@@ -13,9 +13,9 @@ use std::{
 use async_trait::async_trait;
 use kerminal_domain::plugins::{PluginId, PluginRuntimeState};
 use kerminal_plugin_protocol::{
-    MAX_STATE_BYTES, MAX_VIEW_BYTES, MAX_VIEW_PATCH_BYTES, MAX_VIEW_STATE_BYTES,
-    PluginRuntime as RuntimeKind, ViewActionResult, ViewFetchResult, ViewOpenResult, error_code,
-    host_method_supported,
+    MAX_STATE_BYTES, MAX_VIEW_BYTES, MAX_VIEW_PATCH_BYTES, MAX_VIEW_STATE_BYTES, McpCallParams,
+    McpToolContribution, PLUGIN_METHOD_MCP_CALL, PluginRuntime as RuntimeKind, ViewActionResult,
+    ViewFetchResult, ViewOpenResult, error_code, host_method_supported,
 };
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
@@ -38,6 +38,16 @@ use crate::{
 #[derive(Clone)]
 pub struct PluginRuntimeDescriptor {
     pub prepared: Arc<PreparedPlugin>,
+}
+
+/// 已启用插件声明的 MCP 工具条目，供 MCP 桥接层暴露外部工具目录。
+///
+/// @author kongweiguang
+#[derive(Clone, Debug, PartialEq)]
+pub struct PluginMcpToolDeclaration {
+    pub plugin: PluginId,
+    pub tool: McpToolContribution,
+    pub description: String,
 }
 
 impl PluginRuntimeDescriptor {
@@ -113,12 +123,14 @@ impl PluginRuntimeService {
         Ok(service)
     }
 
-    /// 当前就绪代次来自监督器；纯声明插件约定零代次，不创建空进程。
+    /// 当前就绪代次来自监督器；纯声明插件与 Oneshot 插件约定零代次，不创建常驻进程。
+    ///
+    /// @author kongweiguang
     pub fn process_generation(&self, plugin: &PluginId) -> AppResult<Option<u64>> {
         if !self.shared.plugins.contains_key(plugin) {
             return Err(AppError::not_found("插件"));
         }
-        if declarative(&self.shared, plugin) {
+        if declarative(&self.shared, plugin) || oneshot(&self.shared, plugin) {
             return Ok(Some(0));
         }
         Ok(match self.shared.process.state(plugin)? {
@@ -217,7 +229,7 @@ impl PluginRuntimeService {
         if Instant::now() >= deadline {
             return Err(AppError::timeout("插件启动"));
         }
-        if declarative(&self.shared, &plugin) {
+        if declarative(&self.shared, &plugin) || oneshot(&self.shared, &plugin) {
             return Ok(0);
         }
         let shared = Arc::clone(&self.shared);
@@ -259,7 +271,90 @@ impl PluginRuntimeService {
             }))
     }
 
+    /// 列出已启用非声明式插件的 MCP 工具声明；屏蔽内部运行形态与进程代次细节。
+    ///
+    /// @author kongweiguang
+    pub fn list_mcp_tools(&self) -> Vec<PluginMcpToolDeclaration> {
+        self.list_mcp_tools_for_locale("en")
+    }
+
+    /// 按指定语言解析本地化描述并列出已启用插件的 MCP 工具声明。
+    ///
+    /// @author kongweiguang
+    pub fn list_mcp_tools_for_locale(&self, locale: &str) -> Vec<PluginMcpToolDeclaration> {
+        let mut tools = Vec::new();
+        for descriptor in self.shared.plugins.values() {
+            let prepared = &descriptor.prepared;
+            if matches!(prepared.package.manifest.runtime, RuntimeKind::None { .. }) {
+                continue;
+            }
+            for tool in &prepared.package.manifest.contributes.mcp_tools {
+                let description = resolve_l10n_text(prepared, locale, &tool.description);
+                tools.push(PluginMcpToolDeclaration {
+                    plugin: prepared.id.clone(),
+                    tool: tool.clone(),
+                    description,
+                });
+            }
+        }
+        tools
+    }
+
+    /// 调用已启用插件声明的 MCP 工具；统一覆盖 Sidecar 与 Oneshot，并在拉起进程前校验参数 schema。
+    ///
+    /// @author kongweiguang
+    pub async fn call_mcp_tool(
+        &self,
+        plugin: PluginId,
+        tool: String,
+        arguments: Value,
+        deadline: Instant,
+        cancellation: CancellationToken,
+    ) -> AppResult<Value> {
+        if cancellation.is_cancelled() {
+            return Err(AppError::cancelled("插件 MCP 工具调用已取消"));
+        }
+        if Instant::now() >= deadline {
+            return Err(AppError::timeout("插件 MCP 工具调用"));
+        }
+        let descriptor = self
+            .shared
+            .plugins
+            .get(&plugin)
+            .ok_or_else(|| AppError::not_found("插件"))?;
+        if matches!(
+            descriptor.prepared.package.manifest.runtime,
+            RuntimeKind::None { .. }
+        ) {
+            return Err(AppError::unsupported("声明式插件没有运行进程"));
+        }
+        let declaration = descriptor
+            .prepared
+            .package
+            .manifest
+            .contributes
+            .mcp_tools
+            .iter()
+            .find(|entry| entry.name == tool)
+            .ok_or_else(|| AppError::not_found("插件 MCP 工具"))?;
+        declaration
+            .validate_arguments(&arguments)
+            .map_err(|_| AppError::invalid("插件 MCP 工具参数不符合 schema"))?;
+        let params = serde_json::to_value(McpCallParams { tool, arguments })
+            .map_err(|_| AppError::invalid("插件 MCP 工具参数"))?;
+        self.call_plugin(
+            plugin,
+            PLUGIN_METHOD_MCP_CALL.to_owned(),
+            params,
+            deadline,
+            cancellation,
+        )
+        .await
+    }
+
     /// 非视图操作同样通过共享执行器和指定插件代次，不自动重放写操作。
+    ///
+    /// @author kongweiguang
     pub async fn call_plugin(
         &self,
         plugin: PluginId,
@@ -268,7 +363,10 @@ impl PluginRuntimeService {
         deadline: Instant,
         cancellation: CancellationToken,
     ) -> AppResult<Value> {
-        if !matches!(method.as_str(), "command.run" | "host.test" | "host.open") {
+        if !matches!(
+            method.as_str(),
+            "command.run" | "host.test" | "host.open" | PLUGIN_METHOD_MCP_CALL
+        ) {
             return Err(AppError::invalid("插件调用方法"));
         }
         if !self.shared.plugins.contains_key(&plugin) {
@@ -285,7 +383,11 @@ impl PluginRuntimeService {
             .executor
             .run_cancellable(cancellation, move |token| async move {
                 ensure_listener(&shared);
-                let generation = shared.process.activate(&plugin, deadline).await?;
+                let generation = if oneshot(&shared, &plugin) {
+                    0
+                } else {
+                    shared.process.activate(&plugin, deadline).await?
+                };
                 shared
                     .process
                     .call(&plugin, generation, &method, params, deadline, token)
@@ -294,7 +396,9 @@ impl PluginRuntimeService {
             .await
     }
 
-    /// 明确通知进程视图的可见性，隐藏不会销毁实例或其草稿。
+    /// 明确通知进程视图的可见性，隐藏不会销毁实例或其草稿；纯声明与 Oneshot 插件无常驻进程可通知。
+    ///
+    /// @author kongweiguang
     pub async fn visibility(
         &self,
         identity: PluginViewIdentity,
@@ -307,7 +411,7 @@ impl PluginRuntimeService {
             .executor
             .run(move |_| async move {
                 let (generation, wire) = binding(&shared, &identity)?;
-                if declarative(&shared, &identity.plugin) {
+                if declarative(&shared, &identity.plugin) || oneshot(&shared, &identity.plugin) {
                     return Ok(());
                 }
                 shared
@@ -406,7 +510,11 @@ impl PluginRuntime for PluginRuntimeService {
                         instance.process_generation = Some(0);
                         return Ok(json!({}));
                     }
-                    let generation = shared.process.activate(&identity.plugin, deadline).await?;
+                    let generation = if oneshot(&shared, &identity.plugin) {
+                        0
+                    } else {
+                        shared.process.activate(&identity.plugin, deadline).await?
+                    };
                     {
                         let mut instances = shared
                             .instances
@@ -631,8 +739,8 @@ impl PluginRuntime for PluginRuntimeService {
                                     return Err(error);
                                 }
                             }
-                            if timed_out || process_gone {
-                                // 崩溃事件可能先清除绑定，也可能尚未投递；两种顺序都回收同一实例。
+                            if timed_out || process_gone || oneshot(&shared, &identity.plugin) {
+                                // 崩溃事件或 Oneshot 无常驻进程均须清理宿主实例，避免关闭泄漏。
                                 let saved = match finish_view_close(&shared, &identity, generation, &wire, None) {
                                     Ok(saved) => Some(saved),
                                     Err(_) => finish_disconnected_view_close(&shared, &identity)?,
@@ -687,7 +795,9 @@ impl PluginHostRouter for PluginRuntimeService {
             .plugins
             .get(plugin)
             .ok_or_else(|| host_error(error_code::STALE, "stale"))?;
-        if !(declarative(&self.shared, plugin) && generation == 0) {
+        if !((declarative(&self.shared, plugin) || oneshot(&self.shared, plugin))
+            && generation == 0)
+        {
             match self.shared.process.state(plugin) {
                 Ok(PluginRuntimeState::Ready {
                     generation: current,
@@ -745,18 +855,14 @@ impl PluginHostRouter for PluginRuntimeService {
             }
         }
         if method == "shell.openExternal" {
-            let url = object
-                .get("url")
-                .and_then(Value::as_str)
-                .and_then(|value| url::Url::parse(value).ok());
-            if !url.is_some_and(|url| {
-                url.scheme() == "https"
-                    && url.host_str().is_some()
-                    && url.username().is_empty()
-                    && url.password().is_none()
-            }) {
-                return Err(host_error(error_code::INVALID_PARAMS, "https URL required"));
-            }
+            let Some(raw_url) = object.get("url").and_then(Value::as_str) else {
+                return Err(host_error(
+                    error_code::INVALID_PARAMS,
+                    "external URL invalid",
+                ));
+            };
+            crate::plugin_host_api::validate_external_browser_url(raw_url, None)
+                .map_err(|_| host_error(error_code::INVALID_PARAMS, "external URL invalid"))?;
         }
         if cancellation.is_cancelled() {
             return Err(host_error(error_code::CANCELLED, "cancelled"));
@@ -785,7 +891,7 @@ fn route_view_update(
     if !shared.plugins.contains_key(plugin) {
         return Err(host_error(error_code::STALE, "stale"));
     }
-    if !(declarative(shared, plugin) && generation == 0)
+    if !((declarative(shared, plugin) || oneshot(shared, plugin)) && generation == 0)
         && !matches!(shared.process.state(plugin), Ok(PluginRuntimeState::Ready { generation: current }) if current == generation)
     {
         return Err(host_error(error_code::STALE, "stale"));
@@ -861,6 +967,44 @@ fn declarative(shared: &Shared, plugin: &PluginId) -> bool {
     })
 }
 
+/// Oneshot 插件按单次请求拉起并回收受控进程，不保留常驻进程代次。
+///
+/// @author kongweiguang
+fn oneshot(shared: &Shared, plugin: &PluginId) -> bool {
+    shared.plugins.get(plugin).is_some_and(|descriptor| {
+        matches!(
+            descriptor.prepared.package.manifest.runtime,
+            RuntimeKind::Oneshot { .. }
+        )
+    })
+}
+
+/// 解析 `%key%` 本地化文案，缺失目标语言时回退英文或保留字面原文。
+///
+/// @author kongweiguang
+fn resolve_l10n_text(prepared: &PreparedPlugin, locale: &str, text: &str) -> String {
+    match text
+        .strip_prefix('%')
+        .and_then(|value| value.strip_suffix('%'))
+    {
+        Some(key) if !key.is_empty() => prepared
+            .localizations
+            .get(locale)
+            .and_then(|messages| messages.get(key))
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| {
+                prepared
+                    .localizations
+                    .get("en")
+                    .and_then(|messages| messages.get(key))
+                    .filter(|value| !value.trim().is_empty())
+            })
+            .cloned()
+            .unwrap_or_else(|| text.to_owned()),
+        _ => text.to_owned(),
+    }
+}
+
 /// 在共享应用执行器登记状态监听；服务本身不会建立新的 Tokio runtime。
 fn ensure_listener(shared: &Arc<Shared>) {
     if shared.listening.swap(true, Ordering::AcqRel) {
@@ -912,9 +1056,12 @@ fn mark_crashed(shared: &Shared, plugin: &PluginId, generation: u64) {
     }
 }
 
-/// 监听落后时读取监督器现状，发现代次变化后重开仍存活的实例。
+/// 监听落后时读取监督器现状，发现代次变化后重开仍存活的实例（跳过纯声明与 Oneshot 插件）。
 fn reconcile(shared: &Arc<Shared>) {
     for plugin in shared.plugins.keys() {
+        if declarative(shared, plugin) || oneshot(shared, plugin) {
+            continue;
+        }
         if let Ok(state) = shared.process.state(plugin) {
             match state {
                 PluginRuntimeState::Ready { generation } => {

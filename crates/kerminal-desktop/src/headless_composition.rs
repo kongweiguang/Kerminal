@@ -5,7 +5,7 @@
 //!
 //! @author kongweiguang
 
-use std::{error::Error, fmt, sync::Arc};
+use std::{error::Error, fmt, future::Future, path::Path, pin::Pin, sync::Arc, time::Duration};
 
 use kerminal_application::{
     AppError, AppResult, SessionService,
@@ -23,14 +23,20 @@ use kerminal_application::{
         management::{HostManagementRepository, HostManagementService},
     },
     executor::ApplicationTaskExecutor,
+    external_contributions::PreparedPlugin,
     files::{FileAccessProvider, FileBookmarkRepository, FileService},
     operations::{
         OperationsCommandExecutor, OperationsService, PortForwardRuntime, ServerInfoCollector,
     },
-    plugins::PluginRegistry,
+    plugin_host_api::{PluginEventSubscriptions, PluginHostApiService, PluginUiPort},
+    plugin_ports::{PluginHostError, PluginProcessPort, PluginViewIdentity},
+    plugin_runtime::{PluginRuntimeDescriptor, PluginRuntimeService},
+    plugin_settings::PluginSettingsService,
+    plugins::{HOST_API_VERSION, PluginRegistry},
     preferences::{
         ConfigurationRepository, ConfigurationValidationService, PreferencesService,
-        ProfileRepository, ProfileService, settings::SftpPerformanceSettings,
+        ProfileRepository, ProfileService,
+        settings::{SftpPerformanceSettings, ThemeMode},
     },
     sessions::{SessionTransportFactory, logging::SessionOutputRecorder},
     transfers::{
@@ -38,7 +44,7 @@ use kerminal_application::{
         TransferQueueOptions, TransferService,
     },
 };
-use kerminal_domain::preferences::ConfigurationMode;
+use kerminal_domain::{plugins::PluginId, preferences::ConfigurationMode};
 use kerminal_infrastructure::{
     command_history::SqliteCommandHistoryRepository,
     commands::{FileCommandCatalogRepository, StaticSpecSuggestionProvider},
@@ -59,6 +65,11 @@ use kerminal_infrastructure::{
     platform::{
         default_shell::SystemDefaultLocalShellProvider, local_shells::SystemLocalShellDiscovery,
     },
+    plugins::{
+        browser::SystemExternalBrowserAdapter,
+        process::{OneshotProcessSpec, PluginProcessSpec},
+        supervisor::ProcessSupervisor,
+    },
     session_logs::SessionLogStore,
     sessions::{
         CompositeSessionTransportFactory, SessionManager, SessionRuntimeConfig, SessionTargetKind,
@@ -67,13 +78,20 @@ use kerminal_infrastructure::{
     vault::VaultStore,
 };
 use kerminal_mcp::{McpServices, McpTransportMode};
+use kerminal_plugin_protocol::{
+    DEFAULT_ONESHOT_TIMEOUT_MS, Platform, PluginRuntime as RuntimeKind, error_code,
+};
+use serde_json::Value;
 use tokio::{runtime::Handle, time::Instant};
+use tokio_util::sync::CancellationToken;
 
-/// 无窗口 MCP 进程的服务组合根；进程内保持唯一执行器、会话注册表与连接池，并在退出时按同一截止时间回收。
+/// 无窗口 MCP 进程的服务组合根；进程内保持唯一执行器、会话注册表、连接池与无头插件运行时，并在退出时按同一截止时间回收。
 ///
 /// @author kongweiguang
 pub struct HeadlessCoreComposition {
     task_executor: ApplicationTaskExecutor,
+    plugin_process: Arc<dyn PluginProcessPort>,
+    plugin_host_api: Arc<PluginHostApiService>,
     sessions: Arc<SessionManager>,
     remote_connection_backend: Arc<RusshRemoteConnectionService>,
     operations: Arc<OperationsService>,
@@ -85,16 +103,18 @@ pub struct HeadlessCoreComposition {
 }
 
 impl HeadlessCoreComposition {
-    /// 复用迁移门禁通过后的唯一存储协调器与只读冻结目录，构造与桌面同语义的后台服务集合。
+    /// 在无 GPUI / 无窗口上下文下装配完整核心服务与外部插件运行时（支持 Oneshot 与无界面 Sidecar）。
     ///
-    /// 无头进程不执行本地主机挂起恢复写操作、不启动桌面配置 watcher，也不读写桌面传输恢复文件，
-    /// 以减少对同根运行中桌面实例的锁竞争并保证跨进程资源边界清晰。
+    /// 所有进程规格、宿主持久化能力与 `HeadlessPluginUiPort` 均从同一 `StorageCoordinator` 与冻结
+    /// `enabled_plugins` 派生；依赖桌面弹窗的 `ui.*` 请求会立即返回受控不可用错误而不挂起。
     ///
     /// @author kongweiguang
-    pub async fn build(
+    pub async fn build_with_plugins(
         runtime: Handle,
         plugins: Arc<PluginRegistry>,
         host_types: Arc<HostConfigurationCatalog>,
+        enabled_plugins: Vec<Arc<PreparedPlugin>>,
+        locale: String,
         storage: StorageCoordinator,
     ) -> AppResult<Self> {
         crate::plugin_catalogs::validate_host_catalog(&plugins, &host_types)?;
@@ -153,7 +173,7 @@ impl HeadlessCoreComposition {
         )))
         .with_local_environment_resolver(vault_credential_resolver);
 
-        let (sftp_settings, auto_reconnect_enabled) =
+        let (sftp_settings, auto_reconnect_enabled, theme_name) =
             initial_headless_settings(&preferences, writable).await?;
         let sftp_transfer_policy = SftpTransferPolicyStore::new(sftp_settings)?;
 
@@ -283,8 +303,63 @@ impl HeadlessCoreComposition {
             Some(Arc::new(host_management.clone())),
         )?;
 
-        let configuration_validation = ConfigurationValidationService::new(Arc::new(configuration));
         let task_executor = ApplicationTaskExecutor::new(runtime);
+        let raw_plugin_root = configuration.root().to_path_buf();
+        let plugin_root = if raw_plugin_root.is_absolute() {
+            raw_plugin_root
+        } else {
+            std::env::current_dir()
+                .map_err(|source| {
+                    AppError::infrastructure_with_source(
+                        "无法读取当前工作目录以解析插件配置根",
+                        source,
+                    )
+                })?
+                .join(raw_plugin_root)
+        };
+        let (sidecar_specs, oneshot_specs) =
+            build_headless_process_specs(&enabled_plugins, &plugin_root, &locale, theme_name)?;
+        let plugin_process: Arc<dyn PluginProcessPort> =
+            Arc::new(ProcessSupervisor::new_with_oneshot(
+                sidecar_specs,
+                oneshot_specs,
+                task_executor.clone(),
+            )?);
+        let plugin_settings = PluginSettingsService::new(
+            Arc::new(configuration.clone()),
+            Arc::new(configuration.clone()),
+            vault.clone(),
+        );
+        let plugin_events = Arc::new(PluginEventSubscriptions::new(plugin_process.clone()));
+        let plugin_host_api = Arc::new(
+            PluginHostApiService::new(
+                enabled_plugins.clone(),
+                plugin_settings,
+                Arc::new(host_management.clone()),
+                Arc::new(HeadlessPluginUiPort),
+                plugin_events,
+            )?
+            .with_sessions(session_service.clone())
+            .with_profiles(profiles.clone())
+            .with_remote_connections(remote_connections.clone())
+            .with_files(files.clone())
+            .with_port_forwards(operations.port_forwards.clone())
+            .with_external_browser(Arc::new(SystemExternalBrowserAdapter::new()))
+            .with_process_port(plugin_process.clone())
+            .with_executor(task_executor.clone()),
+        );
+        plugin_host_api.start_process_cleanup_monitor();
+        let plugin_runtime = PluginRuntimeService::new(
+            enabled_plugins
+                .into_iter()
+                .map(PluginRuntimeDescriptor::from_prepared)
+                .collect(),
+            plugin_process.clone(),
+            plugin_host_api.clone(),
+            task_executor.clone(),
+        )?;
+
+        let configuration_validation = ConfigurationValidationService::new(Arc::new(configuration));
         let mcp_services = McpServices::new(session_service)
             .with_transport_mode(McpTransportMode::HeadlessStdio)
             .with_task_executor(task_executor.clone())
@@ -296,13 +371,17 @@ impl HeadlessCoreComposition {
             .with_profiles(profiles)
             .with_configuration_validation(configuration_validation)
             .with_preferences(preferences)
-            .with_plugins(plugins);
+            .with_plugins(plugins)
+            .with_plugin_runtime(plugin_runtime)
+            .with_plugin_locale(locale);
         mcp_services.validate_headless().map_err(|source| {
             AppError::infrastructure_with_source("无头 MCP 服务装配不完整", source)
         })?;
 
         Ok(Self {
             task_executor,
+            plugin_process,
+            plugin_host_api,
             sessions,
             remote_connection_backend,
             operations,
@@ -320,12 +399,28 @@ impl HeadlessCoreComposition {
         self.mcp_services.clone()
     }
 
-    /// 先关闭任务与运维接收入口，再用同一绝对截止时间并行回收转发、传输、SSH、PTY 与会话日志。
+    /// 先停止无头插件运行时并关闭任务与运维接收入口，再用同一绝对截止时间并行回收转发、传输、SSH、PTY 与会话日志。
     /// 任意子系统失败或超时均保留原始原因并继续回收其余资源，不静默伪造退出成功。
     ///
     /// @author kongweiguang
     pub async fn shutdown_until(&mut self, deadline: Instant) -> AppResult<()> {
         let mut failures = Vec::new();
+        // 插件子进程及在途 Oneshot 依赖共享任务执行器清理回调，必须先于 task_executor.begin_shutdown() 停止。
+        record_shutdown_result(
+            &mut failures,
+            "plugins",
+            self.plugin_process
+                .shutdown_until(deadline.into_std())
+                .await,
+        );
+        record_shutdown_result(
+            &mut failures,
+            "plugin_sessions",
+            self.plugin_host_api
+                .cleanup_all_plugin_sessions_until(deadline.into())
+                .await
+                .map(|_| ()),
+        );
         record_shutdown_result(
             &mut failures,
             "task_executor",
@@ -363,18 +458,119 @@ impl HeadlessCoreComposition {
     }
 }
 
+/// 无窗口宿主界面端口：对需要弹窗或剪切板交互的 `ui.*` / `clipboard.*` / `terminal.paste`
+/// 请求立即返回受控 `METHOD_NOT_FOUND`（或在已取消时返回 `CANCELLED`），绝不阻塞或挂起插件。
+///
+/// @author kongweiguang
+#[derive(Clone, Copy, Debug, Default)]
+struct HeadlessPluginUiPort;
+
+impl PluginUiPort for HeadlessPluginUiPort {
+    /// 无头 stdio 运行时没有 GPUI 窗口上下文，显式拒绝窗口交互能力以便插件按协议降级。
+    ///
+    /// @author kongweiguang
+    fn invoke<'life0, 'life1, 'life2, 'life3, 'async_trait>(
+        &'life0 self,
+        _plugin: &'life1 PluginId,
+        _instance: Option<&'life2 PluginViewIdentity>,
+        _method: &'life3 str,
+        _params: Value,
+        cancellation: CancellationToken,
+    ) -> Pin<Box<dyn Future<Output = Result<Value, PluginHostError>> + Send + 'async_trait>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+        'life3: 'async_trait,
+        Self: 'async_trait,
+    {
+        Box::pin(async move {
+            if cancellation.is_cancelled() {
+                return Err(PluginHostError {
+                    code: error_code::CANCELLED,
+                    message: "cancelled".into(),
+                });
+            }
+            Err(PluginHostError {
+                code: error_code::METHOD_NOT_FOUND,
+                message: "UI capability is unavailable in headless mode".into(),
+            })
+        })
+    }
+}
+
+/// 从已验证并启用的外部插件快照构造无头进程监督规格，分别覆盖 Sidecar 与 Oneshot 运行形态。
+///
+/// 当无启用插件时跳过平台探测；声明式 `RuntimeKind::None` 不生成进程规格。
+///
+/// @author kongweiguang
+fn build_headless_process_specs(
+    enabled_plugins: &[Arc<PreparedPlugin>],
+    root: &Path,
+    locale: &str,
+    theme: &str,
+) -> AppResult<(Vec<PluginProcessSpec>, Vec<OneshotProcessSpec>)> {
+    if enabled_plugins.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let platform =
+        Platform::current().ok_or_else(|| AppError::unsupported("当前平台不支持外部插件"))?;
+    let mut sidecar_specs = Vec::new();
+    let mut oneshot_specs = Vec::new();
+    for plugin in enabled_plugins {
+        let base_spec =
+            |main: &std::collections::BTreeMap<Platform, String>| -> AppResult<PluginProcessSpec> {
+                let relative = main
+                    .get(&platform)
+                    .ok_or_else(|| AppError::unsupported("插件没有当前平台程序"))?;
+                Ok(PluginProcessSpec {
+                    id: plugin.id.clone(),
+                    version: plugin.version.clone(),
+                    executable: plugin.directory.join(relative),
+                    arguments: Vec::new(),
+                    data_directory: root.join("plugins/data").join(plugin.id.as_str()),
+                    log_directory: root.join("plugins/logs"),
+                    locale: locale.to_owned(),
+                    theme: theme.to_owned(),
+                    host_api: HOST_API_VERSION.to_owned(),
+                })
+            };
+        match &plugin.package.manifest.runtime {
+            RuntimeKind::None { .. } => continue,
+            RuntimeKind::Sidecar { main, .. } => {
+                sidecar_specs.push(base_spec(main)?);
+            }
+            RuntimeKind::Oneshot {
+                main, timeout_ms, ..
+            } => {
+                let process = base_spec(main)?;
+                let timeout = Some(Duration::from_millis(
+                    timeout_ms.unwrap_or(DEFAULT_ONESHOT_TIMEOUT_MS),
+                ));
+                oneshot_specs.push(OneshotProcessSpec { process, timeout });
+            }
+        }
+    }
+    Ok((sidecar_specs, oneshot_specs))
+}
+
 /// 一次读取与后台执行相关的设置快照；只读恢复模式下保守关闭自动重连并使用默认 SFTP 预算。
 ///
 /// @author kongweiguang
 async fn initial_headless_settings(
     preferences: &PreferencesService,
     writable: bool,
-) -> AppResult<(SftpPerformanceSettings, bool)> {
+) -> AppResult<(SftpPerformanceSettings, bool, &'static str)> {
     if !writable {
-        return Ok((SftpPerformanceSettings::default(), false));
+        return Ok((SftpPerformanceSettings::default(), false, "dark"));
     }
     let settings = preferences.load_settings().await?.settings;
-    Ok((settings.sftp, settings.terminal.auto_reconnect))
+    let theme = match settings.theme_mode {
+        ThemeMode::Dark => "dark",
+        ThemeMode::Light => "light",
+        ThemeMode::System => "system",
+    };
+    Ok((settings.sftp, settings.terminal.auto_reconnect, theme))
 }
 
 /// 统一记录固定资源名的脱敏退出诊断，避免把路径或底层错误正文写入日志。
@@ -410,3 +606,7 @@ impl Error for HeadlessShutdownFailures {
         self.0.first().map(|error| error as &(dyn Error + 'static))
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/support/headless_composition_unit.rs"]
+mod tests;

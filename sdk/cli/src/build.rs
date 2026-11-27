@@ -65,11 +65,15 @@ pub fn build(
         Err(error) => return Err(error.into()),
     }
     match &manifest.runtime {
-        PluginRuntime::Sidecar { main, .. } => {
+        PluginRuntime::Sidecar { main, .. } | PluginRuntime::Oneshot { main, .. } => {
+            let is_oneshot = manifest.runtime.is_oneshot();
+            let runtime_label = if is_oneshot { "Oneshot" } else { "Sidecar" };
             let platform = selected
                 .or_else(Platform::current)
-                .ok_or("必须指定支持的 Sidecar 平台")?;
-            let output_name = main.get(&platform).ok_or("Sidecar 未声明目标平台")?;
+                .ok_or_else(|| format!("必须指定支持的 {runtime_label} 平台"))?;
+            let output_name = main
+                .get(&platform)
+                .ok_or_else(|| format!("{runtime_label} 未声明目标平台"))?;
             validate_package_path(output_name)?;
             if project.join("Cargo.toml").is_file() {
                 let target = rust_target(platform)?;
@@ -82,20 +86,16 @@ pub fn build(
                     .args(["build", "--release", "--target", target])
                     .status()?;
                 if !status.success() {
-                    return Err("Sidecar 构建失败".into());
+                    return Err(format!("{runtime_label} 构建失败").into());
                 }
-                let executable_name =
-                    if matches!(platform, Platform::WindowsX86_64 | Platform::WindowsAarch64) {
-                        "kerminal-plugin-sidecar.exe"
-                    } else {
-                        "kerminal-plugin-sidecar"
-                    };
-                let artifact = target_dir
-                    .join(target)
-                    .join("release")
-                    .join(executable_name);
+                let release_dir = target_dir.join(target).join("release");
+                let artifact = resolve_runtime_artifact(&release_dir, platform, is_oneshot);
                 let destination = staged.join(output_name);
-                fs::create_dir_all(destination.parent().ok_or("Sidecar 输出缺少父目录")?)?;
+                fs::create_dir_all(
+                    destination
+                        .parent()
+                        .ok_or_else(|| format!("{runtime_label} 输出缺少父目录"))?,
+                )?;
                 fs::copy(artifact, destination)?;
             }
         }
@@ -103,10 +103,10 @@ pub fn build(
     }
     let package = validate_package(&staged, policy)?;
     let platform = match package.manifest.runtime {
-        PluginRuntime::Sidecar { .. } => selected
+        PluginRuntime::Sidecar { .. } | PluginRuntime::Oneshot { .. } => selected
             .or_else(Platform::current)
-            .ok_or("未知 Sidecar 目标平台")?,
-        _ => selected.unwrap_or(Platform::Any),
+            .ok_or("未知原生插件目标平台")?,
+        PluginRuntime::None { .. } => selected.unwrap_or(Platform::Any),
     };
     package.validate_for_platform(platform)?;
     ensure_owner(&owner)?;
@@ -219,6 +219,25 @@ fn is_link(metadata: &fs::Metadata) -> bool {
 fn ordinary_directory(path: &Path) -> Result<bool> {
     let metadata = fs::symlink_metadata(path)?;
     Ok(metadata.is_dir() && !is_link(&metadata))
+}
+
+/// 定位 Rust 产物路径：Oneshot 优先查找 `kerminal-plugin-oneshot`，并兼容沿用 `kerminal-plugin-sidecar` 二进制名。
+///
+/// @author kongweiguang
+fn resolve_runtime_artifact(release_dir: &Path, platform: Platform, is_oneshot: bool) -> PathBuf {
+    let suffix = if matches!(platform, Platform::WindowsX86_64 | Platform::WindowsAarch64) {
+        ".exe"
+    } else {
+        ""
+    };
+    let sidecar_path = release_dir.join(format!("kerminal-plugin-sidecar{suffix}"));
+    if is_oneshot {
+        let oneshot_path = release_dir.join(format!("kerminal-plugin-oneshot{suffix}"));
+        if oneshot_path.is_file() {
+            return oneshot_path;
+        }
+    }
+    sidecar_path
 }
 
 /// 发布矩阵的四个目标使用明确映射，其他平台不能错误复用相邻架构。

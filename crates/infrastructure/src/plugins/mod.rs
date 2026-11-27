@@ -2,6 +2,7 @@
 //! @author kongweiguang
 
 pub mod boot;
+pub mod browser;
 pub mod catalog;
 pub mod installer;
 pub mod layout;

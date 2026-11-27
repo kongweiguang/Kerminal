@@ -2339,7 +2339,9 @@ fn initial_restore_status(
     status
 }
 
-/// Local target 和历史 pane 缺少显式目标可由 Root 判定并回报，但不假定默认 host。
+/// Local 和插件主机目标均需由 Root 完成真实恢复；缺失或不可用目标不能伪装成待启动会话。
+///
+/// @author kongweiguang
 fn restore_status_for_target(target: Option<&WorkspaceTargetRef>) -> WorkspaceRestoreStatus {
     match target {
         Some(WorkspaceTargetRef::Unavailable { reason, .. }) => {
@@ -2349,7 +2351,8 @@ fn restore_status_for_target(target: Option<&WorkspaceTargetRef>) -> WorkspaceRe
         | Some(WorkspaceTargetRef::Ssh { .. })
         | Some(WorkspaceTargetRef::Telnet { .. })
         | Some(WorkspaceTargetRef::Serial { .. })
-        | Some(WorkspaceTargetRef::DockerContainer { .. }) => WorkspaceRestoreStatus::Pending,
+        | Some(WorkspaceTargetRef::DockerContainer { .. })
+        | Some(WorkspaceTargetRef::PluginHost { .. }) => WorkspaceRestoreStatus::Pending,
         None => WorkspaceRestoreStatus::Failed(WorkspaceRestoreFailure::MissingTarget),
     }
 }

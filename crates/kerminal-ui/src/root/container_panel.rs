@@ -177,6 +177,7 @@ fn workspace_file_host_context(tab: &WorkspaceSessionTab) -> Option<ContainerPan
         WorkspaceTargetRef::Local { .. }
         | WorkspaceTargetRef::Telnet { .. }
         | WorkspaceTargetRef::Serial { .. }
+        | WorkspaceTargetRef::PluginHost { .. }
         | WorkspaceTargetRef::Unavailable { .. } => return None,
     };
     Some(ContainerPanelContext::WorkspaceHost {

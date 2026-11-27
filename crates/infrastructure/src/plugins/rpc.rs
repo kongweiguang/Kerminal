@@ -180,7 +180,7 @@ impl RpcConnection {
     }
 
     /// 调用者的绝对截止时间是硬上限；进度只能延长方法默认等待且最多 300 秒。
-    async fn request_inner(
+    pub(crate) async fn request_inner(
         &self,
         method: &str,
         params: Value,

@@ -21,19 +21,29 @@ use kerminal_application::{
 use kerminal_domain::plugins::{PluginId, PluginRuntimeState};
 use serde_json::{Value, json};
 use tokio::{
-    sync::{broadcast, mpsc, oneshot},
+    sync::{OwnedSemaphorePermit, Semaphore, broadcast, mpsc, oneshot},
     time::{Instant as TokioInstant, sleep_until, timeout_at},
 };
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use super::{
-    process::{FailedProcess, PluginProcess, PluginProcessSpec, StartFailure},
+    process::{FailedProcess, OneshotProcessSpec, PluginProcess, PluginProcessSpec, StartFailure},
     rpc::{RouterSlot, RpcConnection},
 };
+
+/// 单个 Oneshot 插件最多允许同时运行的受控子进程数量。
+pub const ONESHOT_PER_PLUGIN_CONCURRENCY: usize = 4;
+/// 全局所有 Oneshot 插件共享的最大并发子进程总配额。
+pub const ONESHOT_GLOBAL_CONCURRENCY: usize = 16;
 
 /// 全部窗口共享同一个监督器，插件只能从冻结的启动配置中查找。
 pub struct ProcessSupervisor {
     slots: BTreeMap<PluginId, Arc<Slot>>,
+    oneshot_slots: BTreeMap<PluginId, Arc<OneshotSlot>>,
+    oneshot_global_limit: Arc<Semaphore>,
+    oneshot_tasks: TaskTracker,
+    oneshot_shutdown: CancellationToken,
+    oneshot_shutdown_deadline: Arc<Mutex<Option<Instant>>>,
     router: RouterSlot,
     events: broadcast::Sender<PluginProcessMessage>,
     executor: ApplicationTaskExecutor,
@@ -45,6 +55,12 @@ struct Slot {
     state: Mutex<PluginRuntimeState>,
     connection: Mutex<Option<(u64, RpcConnection)>>,
     sender: Mutex<Option<mpsc::Sender<Control>>>,
+}
+
+struct OneshotSlot {
+    spec: PluginProcessSpec,
+    timeout: Option<Duration>,
+    semaphore: Arc<Semaphore>,
 }
 
 enum Control {
@@ -87,9 +103,20 @@ impl ProcessSupervisor {
         specs: Vec<PluginProcessSpec>,
         executor: ApplicationTaskExecutor,
     ) -> AppResult<Self> {
+        Self::new_with_oneshot(specs, Vec::new(), executor)
+    }
+
+    /// 同时冻结 Sidecar 与 Oneshot 启动规格，确保两种运行形态共享同一宿主路由和关闭截止时间。
+    ///
+    /// @author kongweiguang
+    pub fn new_with_oneshot(
+        sidecar_specs: Vec<PluginProcessSpec>,
+        oneshot_specs: Vec<OneshotProcessSpec>,
+        executor: ApplicationTaskExecutor,
+    ) -> AppResult<Self> {
         let (events, _) = broadcast::channel(256);
         let mut slots = BTreeMap::new();
-        for spec in specs {
+        for spec in sidecar_specs {
             spec.validate()?;
             let id = spec.id.clone();
             let slot = Slot {
@@ -102,17 +129,51 @@ impl ProcessSupervisor {
                 return Err(AppError::conflict("插件进程配置重复"));
             }
         }
-        Ok(Self {
+        let supervisor = Self {
             slots,
+            oneshot_slots: BTreeMap::new(),
+            oneshot_global_limit: Arc::new(Semaphore::new(ONESHOT_GLOBAL_CONCURRENCY)),
+            oneshot_tasks: TaskTracker::new(),
+            oneshot_shutdown: CancellationToken::new(),
+            oneshot_shutdown_deadline: Arc::new(Mutex::new(None)),
             router: Arc::new(Mutex::new(None)),
             events,
             executor,
             stopping: AtomicBool::new(false),
-        })
+        };
+        supervisor.with_oneshot_specs(oneshot_specs)
+    }
+
+    /// 补充登记 Oneshot 插件规格，保持既有 `new()` 签名兼容同时拒绝与 Sidecar 重复注册。
+    ///
+    /// @author kongweiguang
+    pub fn with_oneshot_specs(mut self, specs: Vec<OneshotProcessSpec>) -> AppResult<Self> {
+        for spec in specs {
+            spec.process.validate()?;
+            let id = spec.process.id.clone();
+            if self.slots.contains_key(&id) || self.oneshot_slots.contains_key(&id) {
+                return Err(AppError::conflict("插件进程配置重复"));
+            }
+            self.oneshot_slots.insert(
+                id,
+                Arc::new(OneshotSlot {
+                    spec: spec.process,
+                    timeout: spec.timeout,
+                    semaphore: Arc::new(Semaphore::new(ONESHOT_PER_PLUGIN_CONCURRENCY)),
+                }),
+            );
+        }
+        Ok(self)
     }
 
     /// 显式重试才清空失败状态；普通调用不会自动反复启动失败插件。
     pub async fn retry(&self, plugin: &PluginId, deadline: Instant) -> AppResult<u64> {
+        if self.oneshot_slots.contains_key(plugin) {
+            if self.stopping.load(Ordering::Acquire) {
+                return Err(AppError::cancelled("插件服务正在关闭"));
+            }
+            return Ok(0);
+        }
         self.activate_inner(plugin, deadline, true).await
     }
 
@@ -122,6 +183,141 @@ impl ProcessSupervisor {
             .get(plugin)
             .cloned()
             .ok_or_else(|| AppError::not_found("插件进程"))
+    }
+
+    /// 区分 Sidecar 常驻槽位与 Oneshot 按次执行槽位。
+    ///
+    /// @author kongweiguang
+    fn oneshot_slot(&self, plugin: &PluginId) -> Option<Arc<OneshotSlot>> {
+        self.oneshot_slots.get(plugin).cloned()
+    }
+
+    /// 执行单次 Oneshot 插件调用：受每插件并发 4、全局并发 16 信号量与截止/取消保护，
+    /// 在往返期间支持双向 JSON-RPC Host API，结束后按截止时间彻底回收子进程树。
+    ///
+    /// @author kongweiguang
+    async fn run_oneshot(
+        &self,
+        slot: Arc<OneshotSlot>,
+        generation: u64,
+        method: &str,
+        params: Value,
+        deadline: Instant,
+        cancellation: CancellationToken,
+        observer: Option<PluginResponseObserver>,
+    ) -> AppResult<Value> {
+        if generation != 0 {
+            return Err(stale());
+        }
+        if self.stopping.load(Ordering::Acquire) || self.oneshot_shutdown.is_cancelled() {
+            return Err(AppError::cancelled("插件服务正在关闭"));
+        }
+        if cancellation.is_cancelled() {
+            return Err(AppError::cancelled("插件请求已取消"));
+        }
+        let effective_deadline = slot
+            .timeout
+            .map_or(deadline, |timeout| deadline.min(Instant::now() + timeout));
+        if Instant::now() >= effective_deadline {
+            return Err(AppError::timeout("插件请求"));
+        }
+        let plugin_permit = acquire_oneshot_permit(
+            &slot.semaphore,
+            effective_deadline,
+            &cancellation,
+            &self.oneshot_shutdown,
+        )
+        .await?;
+        let global_permit = acquire_oneshot_permit(
+            &self.oneshot_global_limit,
+            effective_deadline,
+            &cancellation,
+            &self.oneshot_shutdown,
+        )
+        .await?;
+        if self.stopping.load(Ordering::Acquire) || self.oneshot_shutdown.is_cancelled() {
+            return Err(AppError::cancelled("插件服务正在关闭"));
+        }
+        if cancellation.is_cancelled() {
+            return Err(AppError::cancelled("插件请求已取消"));
+        }
+        if Instant::now() >= effective_deadline {
+            return Err(AppError::timeout("插件请求"));
+        }
+        let (mut reply_tx, reply_rx) = oneshot::channel();
+        let method = method.to_owned();
+        let router = Arc::clone(&self.router);
+        let shutdown_cancel = self.oneshot_shutdown.clone();
+        let shutdown_deadline_slot = Arc::clone(&self.oneshot_shutdown_deadline);
+        let caller_cancel = cancellation.clone();
+        self.oneshot_tasks.spawn(async move {
+            let _plugin_permit = plugin_permit;
+            let _global_permit = global_permit;
+            let mut process = match PluginProcess::spawn(&slot.spec, 0, router).await {
+                Ok(process) => process,
+                Err(mut failure) => {
+                    if let Some(mut owner) = failure.owner.take() {
+                        let reap_deadline = shutdown_reap_deadline(
+                            &shutdown_deadline_slot,
+                            Instant::now() + Duration::from_secs(2),
+                        );
+                        let _ = owner.force_stop(reap_deadline).await;
+                    }
+                    let _ = reply_tx.send(Err(failure.error));
+                    return;
+                }
+            };
+            let exec_cancel = CancellationToken::new();
+            let outcome = {
+                let rpc_future = process.rpc.request_inner(
+                    &method,
+                    params,
+                    effective_deadline,
+                    exec_cancel.clone(),
+                    observer,
+                );
+                tokio::pin!(rpc_future);
+                tokio::select! {
+                    biased;
+                    _ = caller_cancel.cancelled() => {
+                        exec_cancel.cancel();
+                        Err(AppError::cancelled("插件请求已取消"))
+                    }
+                    _ = shutdown_cancel.cancelled() => {
+                        exec_cancel.cancel();
+                        Err(AppError::cancelled("插件服务正在关闭"))
+                    }
+                    _ = reply_tx.closed() => {
+                        exec_cancel.cancel();
+                        Err(AppError::cancelled("插件调用方已取消"))
+                    }
+                    _ = sleep_until(TokioInstant::from_std(effective_deadline)) => {
+                        exec_cancel.cancel();
+                        Err(AppError::timeout("插件请求"))
+                    }
+                    result = &mut rpc_future => result,
+                }
+            };
+            let grace_deadline = if outcome.is_ok() {
+                effective_deadline
+            } else {
+                Instant::now()
+            };
+            let default_reap = if shutdown_cancel.is_cancelled() {
+                Instant::now() + Duration::from_secs(2)
+            } else {
+                effective_deadline.max(Instant::now() + Duration::from_secs(2))
+            };
+            let reap_deadline = shutdown_reap_deadline(&shutdown_deadline_slot, default_reap);
+            let _ = process.finish_oneshot(grace_deadline, reap_deadline).await;
+            let _ = reply_tx.send(outcome);
+        });
+        tokio::select! {
+            biased;
+            _ = cancellation.cancelled() => Err(AppError::cancelled("插件请求已取消")),
+            _ = self.oneshot_shutdown.cancelled() => Err(AppError::cancelled("插件服务正在关闭")),
+            result = reply_rx => result.map_err(|_| AppError::infrastructure("Oneshot 插件执行异常中止"))?,
+        }
     }
 
     /// 首次激活在共享执行器上登记常驻 actor，禁止在关闭后重新创建。
@@ -298,8 +494,15 @@ impl PluginProcessPort for ProcessSupervisor {
         Ok(())
     }
 
-    /// 同步快照只报告真实进程状态，不从启用设置推断就绪。
+    /// 同步快照只报告真实进程状态，不从启用设置推断就绪；Oneshot 在运行期间始终视为零代次就绪。
     fn state(&self, plugin: &PluginId) -> AppResult<PluginRuntimeState> {
+        if self.oneshot_slots.contains_key(plugin) {
+            return Ok(if self.stopping.load(Ordering::Acquire) {
+                PluginRuntimeState::Idle
+            } else {
+                PluginRuntimeState::Ready { generation: 0 }
+            });
+        }
         let slot = self.slot(plugin)?;
         let state = slot
             .state
@@ -309,18 +512,36 @@ impl PluginProcessPort for ProcessSupervisor {
         Ok(state)
     }
 
-    /// 相同插件的并发激活会在同一 actor 中合并成同一个进程。
+    /// 相同插件的并发激活会在同一 actor 中合并成同一个进程；Oneshot 不预启常驻进程。
     async fn activate(&self, plugin: &PluginId, deadline: Instant) -> AppResult<u64> {
+        if self.oneshot_slots.contains_key(plugin) {
+            if self.stopping.load(Ordering::Acquire) {
+                return Err(AppError::cancelled("插件服务正在关闭"));
+            }
+            return Ok(0);
+        }
         self.activate_inner(plugin, deadline, false).await
     }
 
     /// 显式重试清除失败状态，普通激活保持失败，防止意外无限重启。
     async fn retry(&self, plugin: &PluginId, deadline: Instant) -> AppResult<u64> {
+        if self.oneshot_slots.contains_key(plugin) {
+            if self.stopping.load(Ordering::Acquire) {
+                return Err(AppError::cancelled("插件服务正在关闭"));
+            }
+            return Ok(0);
+        }
         self.activate_inner(plugin, deadline, true).await
     }
 
-    /// 开发重载先由原 actor 回收旧进程，再沿用该 actor 分配递增代次。
+    /// 开发重载先由原 actor 回收旧进程，再沿用该 actor 分配递增代次；Oneshot 无需重启常驻进程。
     async fn restart(&self, plugin: &PluginId, deadline: Instant) -> AppResult<u64> {
+        if self.oneshot_slots.contains_key(plugin) {
+            if self.stopping.load(Ordering::Acquire) {
+                return Err(AppError::cancelled("插件服务正在关闭"));
+            }
+            return Ok(0);
+        }
         let slot = self.slot(plugin)?;
         let sender = self.sender(&slot)?;
         let (reply, response) = oneshot::channel();
@@ -338,7 +559,7 @@ impl PluginProcessPort for ProcessSupervisor {
         self.activate_inner(plugin, deadline, true).await
     }
 
-    /// 由连接执行请求配额、取消、超时和旧代次隔离。
+    /// 由连接执行请求配额、取消、超时和旧代次隔离；Oneshot 走按次受控进程通道。
     async fn call(
         &self,
         plugin: &PluginId,
@@ -350,6 +571,19 @@ impl PluginProcessPort for ProcessSupervisor {
     ) -> AppResult<Value> {
         if self.stopping.load(Ordering::Acquire) {
             return Err(AppError::cancelled("插件服务正在关闭"));
+        }
+        if let Some(slot) = self.oneshot_slot(plugin) {
+            return self
+                .run_oneshot(
+                    slot,
+                    generation,
+                    method,
+                    params,
+                    deadline,
+                    cancellation,
+                    None,
+                )
+                .await;
         }
         self.connection(plugin, generation)?
             .request(method, params, deadline, cancellation)
@@ -370,12 +604,25 @@ impl PluginProcessPort for ProcessSupervisor {
         if self.stopping.load(Ordering::Acquire) {
             return Err(AppError::cancelled("插件服务正在关闭"));
         }
+        if let Some(slot) = self.oneshot_slot(plugin) {
+            return self
+                .run_oneshot(
+                    slot,
+                    generation,
+                    method,
+                    params,
+                    deadline,
+                    cancellation,
+                    Some(observer),
+                )
+                .await;
+        }
         self.connection(plugin, generation)?
             .request_observed(method, params, deadline, cancellation, observer)
             .await
     }
 
-    /// 旧进程的通知不能在重启后落到新的连接。
+    /// 旧进程的通知不能在重启后落到新的连接；Oneshot 无常驻连接接收异步通知。
     async fn notify(
         &self,
         plugin: &PluginId,
@@ -387,6 +634,9 @@ impl PluginProcessPort for ProcessSupervisor {
         if self.stopping.load(Ordering::Acquire) {
             return Err(AppError::cancelled("插件服务正在关闭"));
         }
+        if self.oneshot_slots.contains_key(plugin) {
+            return Err(AppError::unsupported("Oneshot 插件不支持异步通知"));
+        }
         self.connection(plugin, generation)?
             .notify(method, params, deadline)
             .await
@@ -397,9 +647,14 @@ impl PluginProcessPort for ProcessSupervisor {
         self.events.subscribe()
     }
 
-    /// 所有进程先并发收到同一个绝对截止时间，再等待各自的回收回执。
+    /// 所有 Sidecar 与在途 Oneshot 进程并发收到同一个绝对截止时间并等待回收。
     async fn shutdown_until(&self, deadline: Instant) -> AppResult<()> {
         self.stopping.store(true, Ordering::Release);
+        if let Ok(mut guard) = self.oneshot_shutdown_deadline.lock() {
+            *guard = Some(deadline);
+        }
+        self.oneshot_shutdown.cancel();
+        self.oneshot_tasks.close();
         let mut pending = Vec::new();
         for slot in self.slots.values() {
             let sender = slot
@@ -435,8 +690,57 @@ impl PluginProcessPort for ProcessSupervisor {
                 failure.get_or_insert(error);
             }
         }
+        if timeout_at(TokioInstant::from_std(deadline), self.oneshot_tasks.wait())
+            .await
+            .is_err()
+        {
+            failure.get_or_insert_with(|| AppError::timeout("回收 Oneshot 插件进程"));
+        }
         failure.map_or(Ok(()), Err)
     }
+}
+
+/// 等锁同样受请求取消、服务关闭与绝对截止时间保护，防止超额 Oneshot 请求无界堆积。
+///
+/// @author kongweiguang
+async fn acquire_oneshot_permit(
+    semaphore: &Arc<Semaphore>,
+    deadline: Instant,
+    caller_cancel: &CancellationToken,
+    shutdown: &CancellationToken,
+) -> AppResult<OwnedSemaphorePermit> {
+    if caller_cancel.is_cancelled() {
+        return Err(AppError::cancelled("插件请求已取消"));
+    }
+    if shutdown.is_cancelled() {
+        return Err(AppError::cancelled("插件服务正在关闭"));
+    }
+    if Instant::now() >= deadline {
+        return Err(AppError::timeout("插件请求"));
+    }
+    tokio::select! {
+        biased;
+        _ = caller_cancel.cancelled() => Err(AppError::cancelled("插件请求已取消")),
+        _ = shutdown.cancelled() => Err(AppError::cancelled("插件服务正在关闭")),
+        _ = sleep_until(TokioInstant::from_std(deadline)) => Err(AppError::timeout("插件请求")),
+        permit = Arc::clone(semaphore).acquire_owned() => {
+            permit.map_err(|_| AppError::cancelled("Oneshot 并发信号量已关闭"))
+        }
+    }
+}
+
+/// 若全局关闭已触发且设置了共享截止时间，回收阶段不得超过该全局关闭截止时间。
+///
+/// @author kongweiguang
+fn shutdown_reap_deadline(
+    shutdown_deadline_slot: &Arc<Mutex<Option<Instant>>>,
+    fallback: Instant,
+) -> Instant {
+    shutdown_deadline_slot
+        .lock()
+        .ok()
+        .and_then(|guard| *guard)
+        .map_or(fallback, |shutdown| fallback.min(shutdown))
 }
 
 /// 单 actor 独占进程所有权，崩溃、重启和关闭不会并发操作同一 child。

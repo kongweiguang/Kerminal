@@ -29,7 +29,10 @@ use tokio::{
     time::Instant,
 };
 
-use super::{join_session_dependent_shutdowns, shutdown_mcp_before_agent_shutdown};
+use super::{
+    join_session_dependent_shutdowns, shutdown_mcp_before_agent_shutdown,
+    shutdown_mcp_then_plugins_then_core,
+};
 
 struct TestSessionControl {
     session_close_signal: Arc<Notify>,
@@ -237,4 +240,107 @@ async fn agent_shutdown_begins_only_after_mcp_shutdown_completes() {
     release_sender.send(()).expect("release MCP shutdown");
     assert!(shutdown.await.expect("shutdown phase should join").is_ok());
     assert!(agent_shutdown_started.load(std::sync::atomic::Ordering::Acquire));
+}
+
+/// 严格按「1. MCP -> 2. Plugins -> 3. Core Services」三段顺序串行推进关闭。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn ordered_shutdown_runs_mcp_then_plugins_then_core() {
+    let trace = Arc::new(Mutex::new(Vec::new()));
+    let trace_mcp = Arc::clone(&trace);
+    let trace_plugins = Arc::clone(&trace);
+    let trace_core = Arc::clone(&trace);
+
+    let result = shutdown_mcp_then_plugins_then_core(
+        async move {
+            trace_mcp.lock().unwrap().push("mcp:start");
+            tokio::task::yield_now().await;
+            trace_mcp.lock().unwrap().push("mcp:end");
+            Ok(())
+        },
+        async move {
+            trace_plugins.lock().unwrap().push("plugins:start");
+            tokio::task::yield_now().await;
+            trace_plugins.lock().unwrap().push("plugins:end");
+            Ok(())
+        },
+        async move {
+            trace_core.lock().unwrap().push("core:start");
+            tokio::task::yield_now().await;
+            trace_core.lock().unwrap().push("core:end");
+            Vec::new()
+        },
+    )
+    .await;
+
+    assert!(result.is_ok());
+    assert_eq!(
+        *trace.lock().unwrap(),
+        vec![
+            "mcp:start",
+            "mcp:end",
+            "plugins:start",
+            "plugins:end",
+            "core:start",
+            "core:end",
+        ]
+    );
+}
+
+/// 第 1 阶段 MCP 关闭未完成时提前返回，禁止在在途请求结束前停止插件或核心服务。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn ordered_shutdown_stops_at_mcp_failure_without_stopping_plugins_or_core() {
+    let trace = Arc::new(Mutex::new(Vec::new()));
+    let trace_plugins = Arc::clone(&trace);
+    let trace_core = Arc::clone(&trace);
+
+    let result = shutdown_mcp_then_plugins_then_core(
+        async { Err(AppError::timeout("MCP drain timeout")) },
+        async move {
+            trace_plugins.lock().unwrap().push("plugins");
+            Ok(())
+        },
+        async move {
+            trace_core.lock().unwrap().push("core");
+            Vec::new()
+        },
+    )
+    .await;
+
+    assert!(result.is_err());
+    assert!(
+        trace.lock().unwrap().is_empty(),
+        "MCP 未完成退出前不应提前关闭插件或核心服务"
+    );
+}
+
+/// 第 2 阶段插件关闭失败或超时时必须保留错误并继续回收核心服务，严禁假装退出成功。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn ordered_shutdown_continues_core_cleanup_when_plugin_shutdown_fails() {
+    let core_ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let core_flag = Arc::clone(&core_ran);
+
+    let result = shutdown_mcp_then_plugins_then_core(
+        async { Ok(()) },
+        async { Err(AppError::timeout("plugin sidecar stop timeout")) },
+        async move {
+            core_flag.store(true, std::sync::atomic::Ordering::Release);
+            Vec::new()
+        },
+    )
+    .await;
+
+    assert!(
+        result.is_err(),
+        "插件退出失败必须向上传递错误，不能伪造成功"
+    );
+    assert!(
+        core_ran.load(std::sync::atomic::Ordering::Acquire),
+        "插件超时后仍应继续关闭核心服务，防止 PTY/SSH 句柄泄漏"
+    );
 }

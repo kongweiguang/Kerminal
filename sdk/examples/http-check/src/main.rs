@@ -11,6 +11,7 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
+        mpsc,
     },
     thread::{self, JoinHandle},
     time::Duration,
@@ -42,6 +43,8 @@ struct ResultState {
 
 struct Shared {
     output: Mutex<io::Stdout>,
+    pending: Mutex<HashMap<String, mpsc::Sender<Result<Value, RpcError>>>>,
+    next: AtomicU64,
     locale: Mutex<String>,
     instances: Mutex<HashMap<String, ResultState>>,
     active: Mutex<HashSet<String>>,
@@ -56,6 +59,42 @@ struct Ctx {
 }
 
 impl Ctx {
+    /// 双向调用宿主 API 并轮询取消标志，确保外部链接或视图补丁不会越过已取消动作。
+    ///
+    /// @author kongweiguang
+    fn call(&self, method: &str, params: Value) -> RpcResult {
+        let id = format!("p:{}", self.shared.next.fetch_add(1, Ordering::Relaxed));
+        let (sender, receiver) = mpsc::channel();
+        self.shared
+            .pending
+            .lock()
+            .map_err(|_| internal("pending lock unavailable"))?
+            .insert(id.clone(), sender);
+        emit(
+            &self.shared,
+            &json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}),
+        )?;
+        loop {
+            if self.cancelled() {
+                if let Ok(mut pending) = self.shared.pending.lock() {
+                    pending.remove(&id);
+                }
+                let _ = emit(
+                    &self.shared,
+                    &json!({"jsonrpc":"2.0","method":"$/cancel","params":{"id":id}}),
+                );
+                return Err((-32002, "cancelled".into()));
+            }
+            match receiver.recv_timeout(Duration::from_millis(50)) {
+                Ok(result) => return result,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(internal("connection closed"));
+                }
+            }
+        }
+    }
+
     /// 取消只作用于当前请求；网络调用有 10 秒上限，最迟在该上限后释放线程。
     fn cancelled(&self) -> bool {
         !self.request.is_empty()
@@ -88,6 +127,8 @@ fn main() {
 fn run() -> Result<(), String> {
     let shared = Arc::new(Shared {
         output: Mutex::new(io::stdout()),
+        pending: Mutex::new(HashMap::new()),
+        next: AtomicU64::new(1),
         locale: Mutex::new("en".into()),
         instances: Mutex::new(HashMap::new()),
         active: Mutex::new(HashSet::new()),
@@ -126,7 +167,7 @@ fn run() -> Result<(), String> {
             continue;
         }
         let Some(method) = frame.get("method").and_then(Value::as_str) else {
-            // 本示例不向宿主发起请求；迟到的回执没有等待者，忽略即可。
+            handle_response(&shared, &frame);
             continue;
         };
         let method = method.to_owned();
@@ -240,8 +281,31 @@ fn dispatch(ctx: &Ctx, method: &str, params: Value) -> RpcResult {
         "view.action" => action(ctx, &params),
         "view.snapshot" => snapshot(ctx, &params, false),
         "view.close" => snapshot(ctx, &params, true),
+        "mcp.call" => mcp_call(ctx, &params),
         _ => Err((-32601, "method not found".into())),
     }
+}
+
+/// 响应宿主桥接的 `mcp.call`，按清单 `contributes.mcp_tools` 探测允许列表内的目标地址。
+///
+/// @author kongweiguang
+fn mcp_call(ctx: &Ctx, params: &Value) -> RpcResult {
+    let tool = string_param(params, "tool")?;
+    if tool != "check_endpoint" {
+        return Err((-32601, "unknown mcp tool".into()));
+    }
+    let arguments = params.get("arguments").cloned().unwrap_or(Value::Null);
+    let url = endpoint(ctx, &arguments).map_err(|message| (-32602, message))?;
+    let state = probe(ctx, &url);
+    Ok(json!({
+        "content": [{"type": "text", "text": format!("{} ({})", state.message, state.url)}],
+        "structured_content": {
+            "url": state.url,
+            "ok": state.ok,
+            "message": state.message
+        },
+        "is_error": !state.ok
+    }))
 }
 
 /// 测试连接只接受明确允许的地址，网络失败不伪装成成功。
@@ -294,7 +358,7 @@ fn open_view(ctx: &Ctx, params: &Value) -> RpcResult {
     Ok(json!({"data":state_json(&state)}))
 }
 
-/// 重查使用该实例自己的地址；检查期间重新打开或再次重查会让本次结果失效。
+/// 处理视图动作：`refresh` 重新探测实例地址，`open_external` 通过安全外链 API 在系统浏览器打开。
 fn action(ctx: &Ctx, params: &Value) -> RpcResult {
     let instance = string_param(params, "instance")?;
     let current = {
@@ -308,27 +372,45 @@ fn action(ctx: &Ctx, params: &Value) -> RpcResult {
             .cloned()
             .ok_or_else(|| (-32004, "stale instance".into()))?
     };
-    if params.get("action").and_then(Value::as_str) != Some("refresh") {
-        return Err((-32601, "stale or unknown action".into()));
+    let action_name = params
+        .get("action")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    match action_name {
+        "open_external" => {
+            if !allowed(&current.url) {
+                let message = text(ctx, "invalid");
+                let _ = ctx.call(
+                    "view.update",
+                    json!({"instance": instance, "patch": {"actionError": message, "hasError": true}}),
+                );
+                return Err((-32100, message));
+            }
+            ctx.call("shell.openExternal", json!({"url": current.url}))?;
+            Ok(json!({"patch": {"actionError": "", "hasError": false}}))
+        }
+        "refresh" => {
+            let mut result = probe(ctx, &current.url);
+            if ctx.cancelled() {
+                return Err((-32002, "cancelled".into()));
+            }
+            result.generation = ctx.shared.next_generation.fetch_add(1, Ordering::Relaxed);
+            let mut instances = ctx
+                .shared
+                .instances
+                .lock()
+                .map_err(|_| internal("instances lock unavailable"))?;
+            let session = instances
+                .get_mut(&instance)
+                .ok_or_else(|| (-32004, "stale instance".into()))?;
+            if session.generation != current.generation {
+                return Err((-32004, "stale instance".into()));
+            }
+            *session = result.clone();
+            Ok(json!({"patch": state_json(&result)}))
+        }
+        _ => Err((-32601, "stale or unknown action".into())),
     }
-    let mut result = probe(ctx, &current.url);
-    if ctx.cancelled() {
-        return Err((-32002, "cancelled".into()));
-    }
-    result.generation = ctx.shared.next_generation.fetch_add(1, Ordering::Relaxed);
-    let mut instances = ctx
-        .shared
-        .instances
-        .lock()
-        .map_err(|_| internal("instances lock unavailable"))?;
-    let session = instances
-        .get_mut(&instance)
-        .ok_or_else(|| (-32004, "stale instance".into()))?;
-    if session.generation != current.generation {
-        return Err((-32004, "stale instance".into()));
-    }
-    *session = result.clone();
-    Ok(json!({"patch":state_json(&result)}))
 }
 
 /// 状态快照携带当前结果；关闭时先取快照再释放实例，迟到网络回执不能重新写入。
@@ -397,7 +479,13 @@ fn probe(ctx: &Ctx, url: &str) -> ResultState {
 }
 
 fn state_json(state: &ResultState) -> Value {
-    json!({"url":state.url,"message":state.message,"ok":state.ok})
+    json!({
+        "url": state.url,
+        "message": state.message,
+        "ok": state.ok,
+        "actionError": "",
+        "hasError": false
+    })
 }
 
 /// 文案在运行时依据握手语言选择，非中文语言统一回退英文。
@@ -462,6 +550,35 @@ fn emit_error(shared: &Shared, id: &str, code: i32, message: &str) -> Result<(),
         shared,
         &json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}}),
     )
+}
+
+/// 宿主回执只结算对应等待中的反向 RPC 请求。
+///
+/// @author kongweiguang
+fn handle_response(shared: &Shared, frame: &Value) {
+    let Some(id) = frame.get("id").and_then(Value::as_str) else {
+        return;
+    };
+    let Some(sender) = shared
+        .pending
+        .lock()
+        .ok()
+        .and_then(|mut pending| pending.remove(id))
+    else {
+        return;
+    };
+    let result = match frame.get("error") {
+        Some(error) => Err((
+            error.get("code").and_then(Value::as_i64).unwrap_or(-32100) as i32,
+            error
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("host error")
+                .into(),
+        )),
+        None => Ok(frame.get("result").cloned().unwrap_or(Value::Null)),
+    };
+    let _ = sender.send(result);
 }
 
 /// 关闭与 EOF 都先取消全部请求，再等待线程回收，避免进程提前退出留下在途动作。

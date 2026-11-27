@@ -72,6 +72,13 @@
           },
           "type": "array"
         },
+        "mcp_tools": {
+          "items": {
+            "$ref": "#/$defs/McpToolContribution"
+          },
+          "maxItems": 64,
+          "type": "array"
+        },
         "settings": {
           "anyOf": [
             {
@@ -158,6 +165,46 @@
         "id",
         "title",
         "schema"
+      ],
+      "type": "object"
+    },
+    "McpToolContribution": {
+      "additionalProperties": false,
+      "description": "插件通过清单暴露给外部 MCP 桥接的工具声明；局部名称在插件内唯一，输入须符合 JSON Schema。\n\n@author kongweiguang",
+      "patternProperties": {
+        "^x-[\\s\\S]+": {}
+      },
+      "properties": {
+        "description": {
+          "maxLength": 1024,
+          "minLength": 1,
+          "not": {
+            "pattern": "[\\u0000-\\u001F\\u007F-\\u009F]"
+          },
+          "pattern": "[^\\u0009-\\u000D\\u0020\\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]",
+          "type": "string"
+        },
+        "input_schema": {
+          "additionalProperties": true,
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        "name": {
+          "maxLength": 63,
+          "minLength": 1,
+          "not": {
+            "pattern": "[^A-Za-z0-9._-]"
+          },
+          "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "input_schema"
       ],
       "type": "object"
     },
@@ -355,6 +402,198 @@
                 }
               },
               "type": "object"
+            }
+          },
+          "required": [
+            "kind",
+            "main"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "patternProperties": {
+            "^x-[\\s\\S]+": {}
+          },
+          "properties": {
+            "kind": {
+              "const": "oneshot",
+              "type": "string"
+            },
+            "main": {
+              "additionalProperties": false,
+              "minProperties": 1,
+              "properties": {
+                "linux-aarch64": {
+                  "allOf": [
+                    {
+                      "not": {
+                        "pattern": "(^/|/$|//)"
+                      }
+                    },
+                    {
+                      "not": {
+                        "pattern": "[\\\\:<>\"|?*\\u0000-\\u001F\\u007F-\\u009F]"
+                      }
+                    },
+                    {
+                      "not": {
+                        "pattern": "(^|/)(?:\\.{1,2}|[^/]*[. ])(?:/|$)"
+                      }
+                    },
+                    {
+                      "not": {
+                        "pattern": "(^|/)(?:[Cc][Oo][Nn]|[Pp][Rr][Nn]|[Aa][Uu][Xx]|[Nn][Uu][Ll]|[Cc][Oo][Nn][Ii][Nn]\\$|[Cc][Oo][Nn][Oo][Uu][Tt]\\$|[Cc][Oo][Mm][1-9¹²³]|[Ll][Pp][Tt][1-9¹²³])(?:\\.[^/]*)?(?:/|$)"
+                      }
+                    }
+                  ],
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "linux-x86_64": {
+                  "allOf": [
+                    {
+                      "not": {
+                        "pattern": "(^/|/$|//)"
+                      }
+                    },
+                    {
+                      "not": {
+                        "pattern": "[\\\\:<>\"|?*\\u0000-\\u001F\\u007F-\\u009F]"
+                      }
+                    },
+                    {
+                      "not": {
+                        "pattern": "(^|/)(?:\\.{1,2}|[^/]*[. ])(?:/|$)"
+                      }
+                    },
+                    {
+                      "not": {
+                        "pattern": "(^|/)(?:[Cc][Oo][Nn]|[Pp][Rr][Nn]|[Aa][Uu][Xx]|[Nn][Uu][Ll]|[Cc][Oo][Nn][Ii][Nn]\\$|[Cc][Oo][Nn][Oo][Uu][Tt]\\$|[Cc][Oo][Mm][1-9¹²³]|[Ll][Pp][Tt][1-9¹²³])(?:\\.[^/]*)?(?:/|$)"
+                      }
+                    }
+                  ],
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "macos-aarch64": {
+                  "allOf": [
+                    {
+                      "not": {
+                        "pattern": "(^/|/$|//)"
+                      }
+                    },
+                    {
+                      "not": {
+                        "pattern": "[\\\\:<>\"|?*\\u0000-\\u001F\\u007F-\\u009F]"
+                      }
+                    },
+                    {
+                      "not": {
+                        "pattern": "(^|/)(?:\\.{1,2}|[^/]*[. ])(?:/|$)"
+                      }
+                    },
+                    {
+                      "not": {
+                        "pattern": "(^|/)(?:[Cc][Oo][Nn]|[Pp][Rr][Nn]|[Aa][Uu][Xx]|[Nn][Uu][Ll]|[Cc][Oo][Nn][Ii][Nn]\\$|[Cc][Oo][Nn][Oo][Uu][Tt]\\$|[Cc][Oo][Mm][1-9¹²³]|[Ll][Pp][Tt][1-9¹²³])(?:\\.[^/]*)?(?:/|$)"
+                      }
+                    }
+                  ],
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "macos-x86_64": {
+                  "allOf": [
+                    {
+                      "not": {
+                        "pattern": "(^/|/$|//)"
+                      }
+                    },
+                    {
+                      "not": {
+                        "pattern": "[\\\\:<>\"|?*\\u0000-\\u001F\\u007F-\\u009F]"
+                      }
+                    },
+                    {
+                      "not": {
+                        "pattern": "(^|/)(?:\\.{1,2}|[^/]*[. ])(?:/|$)"
+                      }
+                    },
+                    {
+                      "not": {
+                        "pattern": "(^|/)(?:[Cc][Oo][Nn]|[Pp][Rr][Nn]|[Aa][Uu][Xx]|[Nn][Uu][Ll]|[Cc][Oo][Nn][Ii][Nn]\\$|[Cc][Oo][Nn][Oo][Uu][Tt]\\$|[Cc][Oo][Mm][1-9¹²³]|[Ll][Pp][Tt][1-9¹²³])(?:\\.[^/]*)?(?:/|$)"
+                      }
+                    }
+                  ],
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "windows-aarch64": {
+                  "allOf": [
+                    {
+                      "not": {
+                        "pattern": "(^/|/$|//)"
+                      }
+                    },
+                    {
+                      "not": {
+                        "pattern": "[\\\\:<>\"|?*\\u0000-\\u001F\\u007F-\\u009F]"
+                      }
+                    },
+                    {
+                      "not": {
+                        "pattern": "(^|/)(?:\\.{1,2}|[^/]*[. ])(?:/|$)"
+                      }
+                    },
+                    {
+                      "not": {
+                        "pattern": "(^|/)(?:[Cc][Oo][Nn]|[Pp][Rr][Nn]|[Aa][Uu][Xx]|[Nn][Uu][Ll]|[Cc][Oo][Nn][Ii][Nn]\\$|[Cc][Oo][Nn][Oo][Uu][Tt]\\$|[Cc][Oo][Mm][1-9¹²³]|[Ll][Pp][Tt][1-9¹²³])(?:\\.[^/]*)?(?:/|$)"
+                      }
+                    }
+                  ],
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "windows-x86_64": {
+                  "allOf": [
+                    {
+                      "not": {
+                        "pattern": "(^/|/$|//)"
+                      }
+                    },
+                    {
+                      "not": {
+                        "pattern": "[\\\\:<>\"|?*\\u0000-\\u001F\\u007F-\\u009F]"
+                      }
+                    },
+                    {
+                      "not": {
+                        "pattern": "(^|/)(?:\\.{1,2}|[^/]*[. ])(?:/|$)"
+                      }
+                    },
+                    {
+                      "not": {
+                        "pattern": "(^|/)(?:[Cc][Oo][Nn]|[Pp][Rr][Nn]|[Aa][Uu][Xx]|[Nn][Uu][Ll]|[Cc][Oo][Nn][Ii][Nn]\\$|[Cc][Oo][Nn][Oo][Uu][Tt]\\$|[Cc][Oo][Mm][1-9¹²³]|[Ll][Pp][Tt][1-9¹²³])(?:\\.[^/]*)?(?:/|$)"
+                      }
+                    }
+                  ],
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "timeout_ms": {
+              "anyOf": [
+                {
+                  "maximum": 300000,
+                  "minimum": 100,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [

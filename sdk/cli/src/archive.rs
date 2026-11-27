@@ -136,7 +136,7 @@ fn register_path(paths: &mut BTreeMap<String, String>, path: &str) -> Result<()>
     Ok(())
 }
 
-/// 只打包已校验清单中的文件，且平台包排除其他平台的 Sidecar。
+/// 只打包已校验清单中的文件，且平台包排除其他平台的 Sidecar 或 Oneshot 可执行文件。
 pub fn package(
     root: &Path,
     output_dir: &Path,
@@ -157,13 +157,13 @@ pub fn package(
     {
         let gzip = GzEncoder::new(staged.as_file_mut(), Compression::default());
         let mut archive = tar::Builder::new(gzip);
-        let sidecars = match &validated.manifest.runtime {
-            PluginRuntime::Sidecar { main, .. } => Some(main),
-            _ => None,
+        let binaries = match &validated.manifest.runtime {
+            PluginRuntime::Sidecar { main, .. } | PluginRuntime::Oneshot { main, .. } => Some(main),
+            PluginRuntime::None { .. } => None,
         };
-        let selected = sidecars.and_then(|main| main.get(&platform));
+        let selected = binaries.and_then(|main| main.get(&platform));
         for (name, recorded) in &validated.files {
-            if sidecars.is_some_and(|main| {
+            if binaries.is_some_and(|main| {
                 main.values().any(|path| path == name) && selected != Some(name)
             }) {
                 continue;

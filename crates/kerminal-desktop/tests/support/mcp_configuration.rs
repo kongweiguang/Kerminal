@@ -118,6 +118,7 @@ fn controller(
             app.hosts.clone().unwrap(),
             CredentialService::new(vault),
         )
+        .with_files(app.files.clone().unwrap())
         .with_transfers(composition.transfers.clone())
         .with_operations(composition.operations.as_ref().clone())
         .with_commands(composition.commands.as_ref().clone())

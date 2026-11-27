@@ -15,6 +15,16 @@ pub const MANIFEST_FILE_NAME: &str = "kerminal-plugin.json";
 /// 内置 Lucide 图标名沿用稳定的 kebab-case 文本，长度上限只用于拒绝明显的
 /// 路径或任意长字符串，不试图枚举当前宿主版本的全部图标。
 pub const MAX_BUILTIN_ICON_NAME_LEN: usize = 64;
+/// Oneshot 插件单次执行超时下限（毫秒），避免零值或极小值导致无法完成进程启动。
+pub const MIN_ONESHOT_TIMEOUT_MS: u64 = 100;
+/// Oneshot 插件单次执行超时上限（毫秒），与双向 RPC 最长等待上限保持一致。
+pub const MAX_ONESHOT_TIMEOUT_MS: u64 = 300_000;
+/// Oneshot 插件未显式声明超时时使用的默认超时（毫秒）。
+pub const DEFAULT_ONESHOT_TIMEOUT_MS: u64 = 30_000;
+/// 单个插件最多声明的 MCP 工具数量，防止工具目录无界膨胀。
+pub const MAX_MCP_TOOLS_PER_PLUGIN: usize = 64;
+/// 单个 MCP 工具 `input_schema` 序列化体积上限。
+pub const MAX_MCP_TOOL_SCHEMA_BYTES: usize = 64 * 1024;
 
 /// 图标声明只有两种来源：包内已验证的 SVG 资源，或宿主内置图标目录。
 ///
@@ -149,12 +159,46 @@ pub enum PluginRuntime {
         #[serde(flatten)]
         extensions: BTreeMap<String, Value>,
     },
+    Oneshot {
+        main: BTreeMap<Platform, String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeout_ms: Option<u64>,
+        #[serde(flatten)]
+        extensions: BTreeMap<String, Value>,
+    },
 }
 
 impl PluginRuntime {
     /// Sidecar 的完全访问由执行形态隐含，仅用于界面展示而非授权判断。
     pub fn is_sidecar(&self) -> bool {
         matches!(self, Self::Sidecar { .. })
+    }
+
+    /// Oneshot 为按请求拉起的一次性受控进程，不维护常驻进程状态。
+    ///
+    /// @author kongweiguang
+    pub fn is_oneshot(&self) -> bool {
+        matches!(self, Self::Oneshot { .. })
+    }
+
+    /// 返回包含可执行入口的平台映射；纯声明插件没有二进制入口。
+    ///
+    /// @author kongweiguang
+    pub fn main(&self) -> Option<&BTreeMap<Platform, String>> {
+        match self {
+            Self::None { .. } => None,
+            Self::Sidecar { main, .. } | Self::Oneshot { main, .. } => Some(main),
+        }
+    }
+
+    /// 返回 Oneshot 运行形态声明的单次超时毫秒数；非 Oneshot 或未声明时返回 `None`。
+    ///
+    /// @author kongweiguang
+    pub fn oneshot_timeout_ms(&self) -> Option<u64> {
+        match self {
+            Self::Oneshot { timeout_ms, .. } => *timeout_ms,
+            _ => None,
+        }
     }
 }
 
@@ -180,6 +224,8 @@ pub struct Contributions {
     pub host_types: Vec<HostTypeContribution>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub commands: Vec<CommandContribution>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp_tools: Vec<McpToolContribution>,
     #[serde(flatten)]
     pub extensions: BTreeMap<String, Value>,
 }
@@ -241,6 +287,57 @@ pub struct CommandContribution {
     pub keybinding: Option<String>,
     #[serde(flatten)]
     pub extensions: BTreeMap<String, Value>,
+}
+
+/// 插件通过清单暴露给外部 MCP 桥接的工具声明；局部名称在插件内唯一，输入须符合 JSON Schema。
+///
+/// @author kongweiguang
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct McpToolContribution {
+    pub name: String,
+    pub description: String,
+    pub input_schema: Value,
+    #[serde(flatten)]
+    pub extensions: BTreeMap<String, Value>,
+}
+
+impl McpToolContribution {
+    /// 在插件进程被拉起前，按冻结清单中的 `input_schema` 校验外部 MCP 调用参数。
+    ///
+    /// @author kongweiguang
+    pub fn validate_arguments(&self, arguments: &Value) -> Result<(), ProtocolError> {
+        let schema = parse_mcp_tool_schema(&self.input_schema)?;
+        schema.validate(arguments)
+    }
+}
+
+/// 校验 MCP 工具的 `input_schema`：必须是顶层 `type = "object"` 的本地自包含 JSON Schema，
+/// 禁止外部 `$ref` 与超限体积，并立即编译以保证调用期校验可用。
+///
+/// @author kongweiguang
+fn parse_mcp_tool_schema(value: &Value) -> Result<crate::ConfigurationSchema, ProtocolError> {
+    if value.get("type").and_then(Value::as_str) != Some("object") {
+        return Err(invalid(
+            "contributes.mcp_tools.input_schema",
+            "MCP 工具 input_schema 必须声明 type 为 object",
+        ));
+    }
+    let bytes = serde_json::to_vec(value).map_err(|source| ProtocolError::Json {
+        location: "contributes.mcp_tools.input_schema".into(),
+        source,
+    })?;
+    if bytes.len() > MAX_MCP_TOOL_SCHEMA_BYTES {
+        return Err(invalid(
+            "contributes.mcp_tools.input_schema",
+            "MCP 工具 input_schema 超过大小上限",
+        ));
+    }
+    crate::ConfigurationSchema::parse(&bytes).map_err(|error| match error {
+        ProtocolError::Invalid { reason, .. } => {
+            invalid("contributes.mcp_tools.input_schema", reason)
+        }
+        other => other,
+    })
 }
 
 /// 宿主、安装器和开发工具共享此入口，不能各自放宽同一清单的规则。
@@ -370,6 +467,24 @@ impl PluginManifest {
                     validate_package_path(path)?;
                 }
             }
+            PluginRuntime::Oneshot {
+                main,
+                timeout_ms,
+                extensions,
+            } => {
+                validate_extensions(extensions, "runtime")?;
+                if main.is_empty() || main.contains_key(&Platform::Any) {
+                    return Err(invalid("runtime.main", "Oneshot 必须声明具体平台"));
+                }
+                for path in main.values() {
+                    validate_package_path(path)?;
+                }
+                if timeout_ms.is_some_and(|ms| {
+                    !(MIN_ONESHOT_TIMEOUT_MS..=MAX_ONESHOT_TIMEOUT_MS).contains(&ms)
+                }) {
+                    return Err(invalid("runtime.timeout_ms", "Oneshot 超时超出允许范围"));
+                }
+            }
         }
         self.validate_contributions()
     }
@@ -378,6 +493,9 @@ impl PluginManifest {
     fn validate_contributions(&self) -> Result<(), ProtocolError> {
         let contributions = &self.contributes;
         validate_extensions(&contributions.extensions, "contributes")?;
+        if contributions.mcp_tools.len() > MAX_MCP_TOOLS_PER_PLUGIN {
+            return Err(invalid("contributes.mcp_tools", "MCP 工具数量超过上限"));
+        }
         let mut ids = BTreeSet::new();
         for tool in &contributions.tools {
             validate_contribution(&tool.id, &tool.title, &tool.extensions, &mut ids)?;
@@ -416,6 +534,21 @@ impl PluginManifest {
             {
                 return Err(invalid("contributes.commands", "快捷键无效"));
             }
+        }
+        let mut mcp_tool_names = BTreeSet::new();
+        for mcp_tool in &contributions.mcp_tools {
+            validate_extensions(&mcp_tool.extensions, "contributes.mcp_tools")?;
+            if mcp_tool.name.len() > 63
+                || !valid_local_id(&mcp_tool.name)
+                || !valid_text(&mcp_tool.description, 1024)
+                || !mcp_tool_names.insert(mcp_tool.name.as_str())
+            {
+                return Err(invalid(
+                    "contributes.mcp_tools",
+                    "MCP 工具名称重复、格式无效或描述无效",
+                ));
+            }
+            parse_mcp_tool_schema(&mcp_tool.input_schema)?;
         }
         for (id, view) in &self.views {
             if !valid_local_id(id) {

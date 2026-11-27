@@ -22,11 +22,18 @@ use std::{
     io::{self, Write},
     path::PathBuf,
     process::ExitCode,
+    sync::Arc,
     time::Duration,
 };
 
-use kerminal_application::{AppError, AppResult};
-use kerminal_infrastructure::storage::StorageCoordinator;
+use kerminal_application::{
+    AppError, AppResult, external_contributions::PreparedPlugin, plugins::HOST_API_VERSION,
+};
+use kerminal_infrastructure::{
+    plugins::{boot::ProtocolBootValidator, store::PluginStore},
+    storage::StorageCoordinator,
+};
+use kerminal_plugin_protocol::Platform;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
@@ -158,8 +165,7 @@ fn run_stdio_server(explicit_root: Option<PathBuf>) -> AppResult<()> {
 
     let storage = StorageCoordinator::new(&root);
     let locale = sys_locale::get_locale().unwrap_or_else(|| "en".to_owned());
-    let (plugins, host_types) =
-        plugin_catalogs::readonly_runtime_catalogs(storage.clone(), &locale)?;
+    let ((plugins, host_types), enabled_plugins) = load_headless_plugins(storage.clone(), &locale)?;
 
     let runtime = ApplicationRuntime::new().map_err(|source| {
         AppError::infrastructure_with_source("无法创建 Kerminal 应用 runtime", source)
@@ -168,8 +174,15 @@ fn run_stdio_server(explicit_root: Option<PathBuf>) -> AppResult<()> {
     tracing::info!(event = "HEADLESS_MCP_START");
 
     let run_result = runtime.block_on(async move {
-        let mut composition =
-            HeadlessCoreComposition::build(handle, plugins, host_types, storage).await?;
+        let mut composition = HeadlessCoreComposition::build_with_plugins(
+            handle,
+            plugins,
+            host_types,
+            enabled_plugins,
+            locale,
+            storage,
+        )
+        .await?;
         let shutdown = CancellationToken::new();
         let signal_task = spawn_shutdown_signal_listener(shutdown.clone());
 
@@ -210,6 +223,44 @@ fn run_stdio_server(explicit_root: Option<PathBuf>) -> AppResult<()> {
 
     runtime.shutdown();
     run_result
+}
+
+/// 只读加载当前存储根下的插件注册表、主机配置目录与已启用外部插件清单。
+///
+/// 复用 `PluginStore::read_static_catalog` 与 `plugin_catalogs::catalogs_for_plugins`，绝不写入
+/// 桌面启动事务或安全模式标记，并向无头组合根提供已启用插件列表以暴露 `contributes.mcp_tools`。
+///
+/// @author kongweiguang
+fn load_headless_plugins(
+    storage: StorageCoordinator,
+    locale: &str,
+) -> AppResult<(
+    crate::plugin_catalogs::PluginCatalogs,
+    Vec<Arc<PreparedPlugin>>,
+)> {
+    let store = PluginStore::new(storage)
+        .map_err(|source| AppError::infrastructure_with_source("读取插件存储失败", source))?;
+    let platform =
+        Platform::current().ok_or_else(|| AppError::unsupported("当前平台不支持独立插件"))?;
+    let snapshot = store
+        .read_static_catalog(&ProtocolBootValidator {
+            host_api: HOST_API_VERSION.into(),
+            platform,
+        })
+        .map_err(|source| AppError::infrastructure_with_source("读取插件只读快照失败", source))?;
+    let all_plugins = snapshot
+        .plugins
+        .iter()
+        .map(|plugin| Arc::new(plugin.manifest.clone()))
+        .collect::<Vec<_>>();
+    let enabled_plugins = snapshot
+        .plugins
+        .iter()
+        .filter(|plugin| plugin.enabled)
+        .map(|plugin| Arc::new(plugin.manifest.clone()))
+        .collect::<Vec<_>>();
+    let catalogs = plugin_catalogs::catalogs_for_plugins(&all_plugins, &enabled_plugins, locale)?;
+    Ok((catalogs, enabled_plugins))
 }
 
 /// 监听中断与终止信号并转发为统一取消令牌，确保客户端终止进程时能有序释放 PTY 与 SSH 资源。

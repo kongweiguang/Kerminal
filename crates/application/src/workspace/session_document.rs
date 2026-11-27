@@ -56,7 +56,8 @@ pub enum WorkspaceTabGroupColor {
     Unsupported(String),
 }
 
-/// 三种冻结 v3 目标形状；Unavailable 保留原 JSON 并阻止 Root 猜测替代目标。
+/// 冻结 v3 目标形状；Unavailable 保留原 JSON 并阻止 Root 猜测替代目标。
+/// `PluginHost` 仅持久化 `host_id`，冷启动恢复时必须重新调用插件 `host.open`，绝不落盘任何凭据或环境变量。
 #[derive(Clone, Debug, PartialEq)]
 pub enum WorkspaceTargetRef {
     Local {
@@ -78,6 +79,9 @@ pub enum WorkspaceTargetRef {
         container_name: Option<String>,
         user: Option<String>,
         workdir: Option<String>,
+    },
+    PluginHost {
+        host_id: HostId,
     },
     Unavailable {
         raw: Value,
@@ -402,6 +406,13 @@ impl WorkspaceSessionSnapshot {
         let mut file_source_ids = BTreeSet::new();
         let mut file_item_ids = BTreeSet::new();
         for tab in &self.terminal_tabs {
+            match tab {
+                WorkspaceSessionTab::FileWorkspace { target, .. }
+                | WorkspaceSessionTab::WorkspaceFile { target, .. } => {
+                    validate_target(target)?;
+                }
+                _ => {}
+            }
             if let WorkspaceSessionTab::FileWorkspace { id, state, .. } = tab {
                 state.validate()?;
                 for item in &state.items {
@@ -451,6 +462,19 @@ impl WorkspaceSessionSnapshot {
                 .and_then(WorkspaceSessionTab::terminal_layout);
             if !active_layout.is_some_and(|layout| layout.contains_pane(focused_pane_id)) {
                 return Err(WorkspaceSessionInvalidReason::InvalidSchema);
+            }
+        }
+        for pane in &self.terminal_panes {
+            if let Some(target) = &pane.target {
+                validate_target(target)?;
+                if matches!(target, WorkspaceTargetRef::PluginHost { .. })
+                    && (pane.env.is_some()
+                        || pane.shell.is_some()
+                        || pane.args.is_some()
+                        || pane.remote_command.is_some())
+                {
+                    return Err(WorkspaceSessionInvalidReason::InvalidSchema);
+                }
             }
         }
         Ok(())
@@ -1038,10 +1062,46 @@ fn decode_target(value: &Value) -> Result<WorkspaceTargetRef, WorkspaceSessionIn
                 workdir: optional_string(object.get("workdir"))?,
             })
         }
+        "pluginHost" => {
+            if plugin_host_target_has_forbidden_fields(object) {
+                return Err(WorkspaceSessionInvalidReason::InvalidSchema);
+            }
+            let Some(raw_host) = object.get("hostId").and_then(Value::as_str) else {
+                return Ok(invalid_host());
+            };
+            let Ok(host_id) = HostId::parse(raw_host) else {
+                return Ok(invalid_host());
+            };
+            Ok(WorkspaceTargetRef::PluginHost { host_id })
+        }
         _ => Ok(unavailable_target(
             value,
             WorkspaceTargetUnavailableReason::UnknownKind,
         )),
+    }
+}
+
+/// 校验插件托管目标仅允许包含 `kind` 与 `hostId`，禁止夹带环境或运行参数等敏感字段。
+/// @author kongweiguang
+fn plugin_host_target_has_forbidden_fields(object: &Map<String, Value>) -> bool {
+    object.keys().any(|key| key != "kind" && key != "hostId")
+}
+
+/// 校验已解码的工作区目标引用是否满足持久化和冷启动恢复约束。
+/// @author kongweiguang
+fn validate_target(target: &WorkspaceTargetRef) -> Result<(), WorkspaceSessionInvalidReason> {
+    match target {
+        WorkspaceTargetRef::PluginHost { host_id } => {
+            HostId::parse(host_id.as_str())
+                .map_err(|_| WorkspaceSessionInvalidReason::InvalidSchema)?;
+            Ok(())
+        }
+        WorkspaceTargetRef::Local { .. }
+        | WorkspaceTargetRef::Ssh { .. }
+        | WorkspaceTargetRef::Telnet { .. }
+        | WorkspaceTargetRef::Serial { .. }
+        | WorkspaceTargetRef::DockerContainer { .. }
+        | WorkspaceTargetRef::Unavailable { .. } => Ok(()),
     }
 }
 
@@ -1855,6 +1915,12 @@ fn merge_target(existing: Option<&Value>, target: &WorkspaceTargetRef) -> Value 
             set_optional_string(object, "containerName", container_name.as_deref());
             set_optional_string(object, "user", user.as_deref());
             set_optional_string(object, "workdir", workdir.as_deref());
+        }
+        WorkspaceTargetRef::PluginHost { host_id } => {
+            return json!({
+                "kind": "pluginHost",
+                "hostId": host_id.as_str(),
+            });
         }
         WorkspaceTargetRef::Unavailable { raw, .. } => return raw.clone(),
     }

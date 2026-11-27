@@ -127,6 +127,19 @@ impl McpRuntimeController {
         controller
     }
 
+    /// 在外部插件装配完成后向共享服务槽位注入 `PluginRuntimeService` 与当前界面语言区域。
+    ///
+    /// 桌面 HTTP MCP 控制器先于外部插件装配构造；写入共享槽位可让新建及已有请求上下文立即可见。
+    ///
+    /// @author kongweiguang
+    pub fn set_plugin_runtime(
+        &self,
+        plugin_runtime: Arc<kerminal_application::plugin_runtime::PluginRuntimeService>,
+        locale: impl Into<String>,
+    ) {
+        self.services.set_plugin_runtime(plugin_runtime, locale);
+    }
+
     /// 配置读取不持锁跨越异步操作，避免通知和退出阻塞在网络或磁盘 I/O 上。
     fn current_config(&self) -> McpServerConfig {
         *self

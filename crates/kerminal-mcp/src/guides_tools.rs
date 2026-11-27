@@ -103,22 +103,24 @@ fn help(services: &McpServices, mut arguments: Map<String, Value>) -> CallToolRe
 /// 回到 overview，避免用空壳步骤冒充请求的能力仍存在。
 ///
 /// @author kongweiguang
-fn intent_has_primary_tool(intent: &str, available: &[&str]) -> bool {
-    let has = |predicate: fn(&str) -> bool| available.iter().copied().any(predicate);
+fn intent_has_primary_tool(intent: &str, available: &[String]) -> bool {
+    let has = |predicate: fn(&str) -> bool| available.iter().map(String::as_str).any(predicate);
+    let contains = |target: &str| available.iter().any(|id| id == target);
     match intent {
         "terminal" => has(|id| id.starts_with("terminal.")),
-        "session-terminal" => available.contains(&"kerminal.agent.target_context"),
-        "ssh-command" | "tmux" | "container" | "server-info" => available.contains(&"ssh.command"),
+        "session-terminal" => contains("kerminal.agent.target_context"),
+        "ssh-command" | "tmux" | "container" | "server-info" => contains("ssh.command"),
         "sftp" => has(|id| id == "sftp.list" || id.starts_with("sftp.transfer.")),
         "port-forward" => has(|id| id.starts_with("port_forward.")),
-        "history" => available.contains(&"history.search"),
+        "history" => contains("history.search"),
         "credentials" => available.iter().any(|id| {
             matches!(
-                *id,
+                id.as_str(),
                 "kerminal.host.upsert_with_credential" | "kerminal.vault.encrypt_secret"
             )
         }),
-        "config" => available.contains(&"kerminal.config.validate"),
+        "config" => contains("kerminal.config.validate"),
+        "plugin" => has(|id| id.starts_with(crate::plugin_tools::PLUGIN_TOOL_PREFIX)),
         _ => true,
     }
 }
@@ -206,6 +208,11 @@ fn capabilities(services: &McpServices, arguments: Map<String, Value>) -> CallTo
             })
         })
         .collect::<Vec<_>>();
+    let plugin_tool_ids = catalog
+        .iter()
+        .filter(|tool| tool["family"] == "plugin")
+        .filter_map(|tool| tool["toolId"].as_str())
+        .collect::<Vec<_>>();
     let mut recommended_first_calls =
         vec!["host.list", "kerminal.help", "kerminal.runtime_snapshot"];
     if catalog
@@ -254,6 +261,18 @@ fn capabilities(services: &McpServices, arguments: Map<String, Value>) -> CallTo
                 }
             },
             "runtimeToolFamilies": families,
+            "externalPluginTools": {
+                "family": "plugin",
+                "namingPattern": "plugin.<pluginId>.<toolName>",
+                "toolCount": plugin_tool_ids.len(),
+                "toolIds": plugin_tool_ids,
+                "discoveryTopic": "tools",
+                "operationIntent": "plugin",
+                "rules": [
+                    "外部插件工具由已启用插件的 contributes.mcp_tools 动态注册，仅启用插件声明的工具可调用。",
+                    "无头 stdio 模式支持 Oneshot 与无界面 Sidecar 工具；依赖桌面弹窗的 ui.* 宿主回调会显式返回不可用错误而不阻塞。"
+                ]
+            },
             "helpTopics": ["overview", "app", "config", "tools", "operation"],
             "fileFirstConfiguration": {
                 "editableFiles": editable_files(),
@@ -331,8 +350,14 @@ fn app_guide(services: &McpServices, arguments: Map<String, Value>) -> CallToolR
             "toolFamilies": ["config"]
         }),
     ];
-    let tool_ids = tool_catalog_entries(services)
+    let catalog = tool_catalog_entries(services);
+    let tool_ids = catalog
         .iter()
+        .filter_map(|tool| tool["toolId"].as_str().map(ToOwned::to_owned))
+        .collect::<Vec<_>>();
+    let plugin_tool_ids = catalog
+        .iter()
+        .filter(|tool| tool["family"] == "plugin")
         .filter_map(|tool| tool["toolId"].as_str().map(ToOwned::to_owned))
         .collect::<Vec<_>>();
     let payload = json!({
@@ -352,6 +377,12 @@ fn app_guide(services: &McpServices, arguments: Map<String, Value>) -> CallToolR
             "targetBinding": "首选目标失效时显式报告，不回退到另一个目标。",
             "configuration": "settings/profile/host/snippet/workflow 使用文件编辑与 validator，不通过 MCP CRUD。",
             "secrets": "不读取 vault 文件；普通配置仅保存凭据引用。"
+        },
+        "externalPlugins": {
+            "family": "plugin",
+            "namingPattern": "plugin.<pluginId>.<toolName>",
+            "exposedToolIds": plugin_tool_ids,
+            "headlessBoundary": "kerminal-mcp stdio 与桌面 HTTP MCP 共用同一套插件启用门禁与参数 schema 校验；无头模式下弹窗类 ui.* 请求显式受控失败。"
         },
         "containerPanel": {
             "uiToolId": "containers",
@@ -393,6 +424,7 @@ fn config_guide(arguments: Map<String, Value>) -> CallToolResult {
             "validator": "kerminal.config.validate",
             "secretBoundary": "Do not read or edit vault files. Store credentials through authorized encrypted-vault application tools; ordinary host configuration stores secret_ref only.",
             "mcpCrudBoundary": "Configuration is file-first. Edit supported files directly and validate; settings/profile/host/snippet/workflow CRUD tools are intentionally absent.",
+            "externalPluginBoundary": "外部插件启停状态保存在 plugins/state.toml 并由插件宿主管理；MCP 不提供插件启停、安装或清单编辑工具，仅暴露已启用插件声明的 plugin.<id>.<tool>。",
             "deliberatelyAbsentToolFamilies": ABSENT_TOOL_FAMILIES,
             "nextActions": [
                 "Read the guide before editing file-backed configuration.",
@@ -557,13 +589,13 @@ fn operation_guide(services: &McpServices, arguments: Map<String, Value>) -> Cal
         format!("Unsupported intent `{requested_intent}` was normalized to `{requested}`.")
     });
     let catalog = tool_catalog_entries(services);
-    let calls = intent_calls(requested);
+    let calls = intent_calls(requested, &catalog);
     let mut available = calls
         .iter()
         .filter(|id| catalog.iter().any(|tool| tool["toolId"] == **id))
-        .copied()
+        .cloned()
         .collect::<Vec<_>>();
-    // 仅当当前 endpoint 未暴露对应主工具（如全局 endpoint 缺少会话专用工具）时回落到 overview。
+    // 仅当当前 endpoint 未暴露对应主工具（如全局 endpoint 缺少会话专用工具或无已启用外部插件工具）时回落到 overview。
     let mut intent = requested;
     let endpoint_scope_excludes_primary =
         requested == "session-terminal" && services.agent_scope.is_none();
@@ -573,32 +605,39 @@ fn operation_guide(services: &McpServices, arguments: Map<String, Value>) -> Cal
             format!(
                 "Intent `{requested_intent}` is unavailable on the global endpoint because kerminal.agent.target_context is only exposed to Agent session endpoints."
             )
+        } else if requested == "plugin" {
+            format!(
+                "Intent `{requested_intent}` is unavailable on the current endpoint because no enabled external plugin exposes contributes.mcp_tools."
+            )
         } else {
             format!("Intent `{requested_intent}` is unavailable on the current endpoint.")
         });
-        available = intent_calls(intent)
+        available = intent_calls(intent, &catalog)
             .iter()
             .filter(|id| catalog.iter().any(|tool| tool["toolId"] == **id))
-            .copied()
+            .cloned()
             .collect();
     }
-    let resolve_agent_route = available.contains(&"ssh.command")
+    let resolve_agent_route = available.iter().any(|id| id == "ssh.command")
         && catalog
             .iter()
             .any(|tool| tool["toolId"] == "kerminal.agent.target_context");
     if resolve_agent_route {
-        available.insert(0, "kerminal.agent.target_context");
+        available.insert(0, "kerminal.agent.target_context".to_owned());
     }
-    let calls = intent_calls(intent);
+    let calls = intent_calls(intent, &catalog);
     let missing = calls
         .iter()
         .filter(|id| !available.contains(id))
-        .copied()
+        .cloned()
         .collect::<Vec<_>>();
     let workflow = workflow_steps(intent, &available, &catalog);
     let refs = catalog
         .iter()
-        .filter(|tool| available.contains(&tool["toolId"].as_str().unwrap_or_default()))
+        .filter(|tool| {
+            let id = tool["toolId"].as_str().unwrap_or_default();
+            available.iter().any(|item| item == id)
+        })
         .cloned()
         .collect::<Vec<_>>();
     let server_operations = if resolve_agent_route {
@@ -716,6 +755,11 @@ async fn runtime_snapshot(
         None
     };
     let families = tool_catalog_entries(services);
+    let external_plugin_tools = families
+        .iter()
+        .filter(|tool| tool["family"] == "plugin")
+        .filter_map(|tool| tool["toolId"].as_str())
+        .collect::<Vec<_>>();
     let data = json!({
         "schemaVersion":1,
         "runtime":{
@@ -723,11 +767,13 @@ async fn runtime_snapshot(
             "hostCount":host_count,
             "terminalSessionCount":terminal_sessions.len(),
             "agentSessionCount":agent_sessions.len(),
-            "portForwardCount":forwards.len()
+            "portForwardCount":forwards.len(),
+            "externalPluginToolCount":external_plugin_tools.len()
         },
         "terminalSessions":terminal_summaries,
         "agentSessions":agent_sessions,
         "portForwards":forwards,
+        "externalPluginTools":external_plugin_tools,
         "toolFamilies":families.iter()
             .filter_map(|tool| tool["family"].as_str())
             .collect::<BTreeSet<_>>(),
@@ -810,6 +856,8 @@ fn is_sensitive_field(name: &str) -> bool {
 }
 
 /// 匹配仍受支持的帮助族别名，且始终按当前 catalog 顺序返回结果。
+///
+/// @author kongweiguang
 fn family_matches(requested: &str, family: &str) -> bool {
     let requested = requested.trim().to_ascii_lowercase().replace('_', "-");
     match requested.as_str() {
@@ -819,6 +867,9 @@ fn family_matches(requested: &str, family: &str) -> bool {
         "ssh-command" => family == "ssh",
         "port" | "port-forwarding" => family == "port-forward",
         "credential" | "vault" | "secret" => family == "credentials",
+        "plugin" | "plugins" | "external-plugin" | "external-plugins" | "plugin-tools" => {
+            family == "plugin"
+        }
         _ => requested == family,
     }
 }
@@ -838,32 +889,39 @@ fn matching_absent_families(filter: &str) -> Vec<&'static str> {
 }
 
 /// 归一化已支持的 intent；不支持的值回落到 overview 并在响应中保留原值和 note。
+///
+/// @author kongweiguang
 fn normalize_intent(intent: &str) -> &'static str {
     match intent {
-        "terminal" | "session-terminal" | "ssh-command" | "sftp" | "tmux" | "container"
-        | "port-forward" | "server-info" | "history" | "config" | "credentials" | "diagnostics" => {
-            match intent {
-                "terminal" => "terminal",
-                "session-terminal" => "session-terminal",
-                "ssh-command" => "ssh-command",
-                "sftp" => "sftp",
-                "tmux" => "tmux",
-                "container" => "container",
-                "port-forward" => "port-forward",
-                "server-info" => "server-info",
-                "history" => "history",
-                "config" => "config",
-                "credentials" => "credentials",
-                _ => "diagnostics",
-            }
-        }
+        "terminal" => "terminal",
+        "session-terminal" => "session-terminal",
+        "ssh-command" => "ssh-command",
+        "sftp" => "sftp",
+        "tmux" => "tmux",
+        "container" => "container",
+        "port-forward" => "port-forward",
+        "server-info" => "server-info",
+        "history" => "history",
+        "config" => "config",
+        "credentials" => "credentials",
+        "diagnostics" => "diagnostics",
+        "plugin" | "plugins" | "external-plugin" | "external-plugins" => "plugin",
         _ => "overview",
     }
 }
 
-/// 按 intent 提供一组真实 catalog ids；响应会再按当前 catalog 过滤，避免过期引用。
-fn intent_calls(intent: &str) -> Vec<&'static str> {
-    match intent {
+/// 按 intent 提供一组真实 catalog ids；外部插件工具按当前启用目录动态聚合。
+///
+/// @author kongweiguang
+fn intent_calls(intent: &str, catalog: &[Value]) -> Vec<String> {
+    if intent == "plugin" {
+        return catalog
+            .iter()
+            .filter(|tool| tool["family"] == "plugin")
+            .filter_map(|tool| tool["toolId"].as_str().map(ToOwned::to_owned))
+            .collect();
+    }
+    let static_ids: Vec<&'static str> = match intent {
         "terminal" => vec![
             "terminal.create",
             "terminal.snapshot",
@@ -896,11 +954,12 @@ fn intent_calls(intent: &str) -> Vec<&'static str> {
         ],
         "diagnostics" => vec!["kerminal.runtime_snapshot"],
         _ => vec!["kerminal.help", "kerminal.runtime_snapshot"],
-    }
+    };
+    static_ids.into_iter().map(ToOwned::to_owned).collect()
 }
 
 /// 为工具序列生成简洁工作步骤，并在缺少真实可用工具时不伪称成功路径存在。
-fn workflow_steps(intent: &str, tool_ids: &[&str], catalog: &[Value]) -> Vec<Value> {
+fn workflow_steps(intent: &str, tool_ids: &[String], catalog: &[Value]) -> Vec<Value> {
     tool_ids.iter().enumerate().map(|(index, tool_id)| json!({
         "id":format!("step-{}", index + 1),
         "toolId":tool_id,
@@ -914,6 +973,9 @@ fn workflow_steps(intent: &str, tool_ids: &[&str], catalog: &[Value]) -> Vec<Val
 ///
 /// @author kongweiguang
 fn step_description(intent: &str, tool_id: &str) -> &'static str {
+    if tool_id.starts_with(crate::plugin_tools::PLUGIN_TOOL_PREFIX) {
+        return "调用已启用外部插件声明的 `plugin.<id>.<tool>` 工具，确保参数满足其 inputSchema 并检查返回状态。";
+    }
     match tool_id {
         "host.list" => "只读列出已保存的主机与分组，获取精确 hostId（不包含密钥）。",
         "sftp.list" => "只读列出一层远端 SFTP 目录内容，确认路径后再传输。",
@@ -962,10 +1024,13 @@ fn required_arguments(tool_id: &str, catalog: &[Value]) -> Vec<String> {
 }
 
 /// 生成各类应用领域可读类别名，保留 catalog 的原始 category 字段。
+///
+/// @author kongweiguang
 fn category_label(category: &str) -> &'static str {
     match category {
         "diagnostics" => "诊断与发现",
         "history" => "命令历史",
+        "plugin" => "外部插件工具",
         "portForward" => "端口转发",
         "sftp" => "文件传输",
         "ssh" => "SSH 命令",

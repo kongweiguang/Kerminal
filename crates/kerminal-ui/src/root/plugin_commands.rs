@@ -389,7 +389,8 @@ fn target_host_id(target: &WorkspaceTargetRef) -> Option<String> {
         WorkspaceTargetRef::Ssh { host_id }
         | WorkspaceTargetRef::Telnet { host_id }
         | WorkspaceTargetRef::Serial { host_id }
-        | WorkspaceTargetRef::DockerContainer { host_id, .. } => Some(host_id.as_str().to_owned()),
+        | WorkspaceTargetRef::DockerContainer { host_id, .. }
+        | WorkspaceTargetRef::PluginHost { host_id } => Some(host_id.as_str().to_owned()),
         WorkspaceTargetRef::Local { .. } | WorkspaceTargetRef::Unavailable { .. } => None,
     }
 }

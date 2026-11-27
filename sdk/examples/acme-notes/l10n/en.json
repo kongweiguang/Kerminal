@@ -9,5 +9,6 @@
   "editor.copy": "Copy note",
   "settings.title": "Notes settings",
   "settings.preview": "Show note preview",
-  "command.check": "Notes: Check example.com"
+  "command.check": "Notes: Check example.com",
+  "mcp.read.description": "Read the currently saved workspace note"
 }

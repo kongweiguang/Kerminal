@@ -51,7 +51,7 @@ jobs:
           if os.environ['GITHUB_REF_NAME'] != 'v' + version:
               raise SystemExit('tag 必须严格等于清单版本前加 v')
           runtime = manifest.get('runtime', {}).get('kind')
-          if runtime == 'sidecar':
+          if runtime in ('sidecar', 'oneshot'):
               include = [
                   {'platform': 'windows-x86_64', 'runner': 'windows-latest', 'target': 'x86_64-pc-windows-msvc'},
                   {'platform': 'linux-x86_64', 'runner': 'ubuntu-22.04', 'target': 'x86_64-unknown-linux-gnu'},
@@ -61,7 +61,7 @@ jobs:
           elif runtime == 'none':
               include = [{'platform': 'any', 'runner': 'ubuntu-22.04', 'target': ''}]
           else:
-              raise SystemExit('未知 runtime.kind；支持 sidecar 和 none')
+              raise SystemExit('未知 runtime.kind；支持 sidecar、oneshot 和 none')
           repository = os.environ['SDK_REPOSITORY']
           revision = os.environ['SDK_REF']
           if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repository):
@@ -127,7 +127,7 @@ jobs:
           & kerminal-plugin check .kerminal/build --platform $env:PLUGIN_PLATFORM @policy
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $manifest = Get-Content -LiteralPath 'kerminal-plugin.json' -Raw | ConvertFrom-Json
-          if ($manifest.runtime.kind -eq 'sidecar') {
+          if ($manifest.runtime.kind -in @('sidecar', 'oneshot')) {
             # 每个平台执行其真实二进制；常规一致性检查不声称验证 fixture 专用的取消和背压探针。
             $main = $manifest.runtime.main.($env:PLUGIN_PLATFORM)
             $executable = Join-Path (Join-Path $PWD '.kerminal/build') $main
@@ -242,7 +242,7 @@ jobs:
               manifest = json.load(source)
           platform = manifest['runtime']['kind']
           targets = (['windows-x86_64', 'linux-x86_64', 'macos-x86_64', 'macos-aarch64']
-                     if platform == 'sidecar' else ['any'])
+                     if platform in ('sidecar', 'oneshot') else ['any'])
           expected = {f"{manifest['id']}-{manifest['version']}-{target}.kplugin" for target in targets}
           actual = {path.name for path in Path('dist').glob('*.kplugin') if path.is_file()}
           if actual != expected:

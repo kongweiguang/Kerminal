@@ -403,7 +403,25 @@ fn rpc_envelopes_handshake_and_permission_mapping() {
         )
         .is_err()
     );
-    assert!(host_method_supported("ui.pickFile").is_ok());
+    for supported in [
+        "ui.pickFile",
+        "workspace.context",
+        "terminal.create",
+        "terminal.write",
+        "terminal.snapshot",
+        "terminal.resize",
+        "terminal.close",
+        "ssh.exec",
+        "sftp.list",
+        "sftp.read",
+        "sftp.write",
+        "port_forward.list",
+        "port_forward.start",
+        "port_forward.stop",
+        "shell.openExternal",
+    ] {
+        assert!(host_method_supported(supported).is_ok(), "{supported}");
+    }
     assert!(host_method_supported("unexpected.method").is_err());
     let request = InitializeParams {
         protocol: 1,
@@ -1270,5 +1288,167 @@ fn collection_rpc_and_inline_sources_are_mutually_exclusive() {
             assert_eq!(runtime_valid, *expected, "runtime: {view}");
             assert_eq!(validator.is_valid(&view), *expected, "schema: {view}");
         }
+    }
+}
+
+#[test]
+/// Oneshot 运行形态与 Sidecar 共享平台二进制校验与防软链检查，并额外约束可选超时范围。
+///
+/// @author kongweiguang
+fn oneshot_runtime_validates_platforms_timeout_and_package_files() {
+    let schema = schema::manifest_json_schema();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    let mut manifest = valid_manifest();
+    manifest["runtime"] = json!({
+        "kind": "oneshot",
+        "main": {
+            "windows-x86_64": "bin/tool.exe",
+            "linux-x86_64": "bin/tool"
+        },
+        "timeout_ms": 5000
+    });
+    let parsed = parse(&manifest).expect("valid oneshot manifest");
+    assert!(parsed.runtime.is_oneshot());
+    assert_eq!(parsed.runtime.oneshot_timeout_ms(), Some(5000));
+    assert!(validator.is_valid(&manifest));
+
+    for bad_timeout in [json!(0), json!(99), json!(300_001)] {
+        let mut invalid = manifest.clone();
+        invalid["runtime"]["timeout_ms"] = bad_timeout;
+        assert!(parse(&invalid).is_err());
+        assert!(!validator.is_valid(&invalid));
+    }
+
+    let mut any_platform = manifest.clone();
+    any_platform["runtime"]["main"] = json!({"any": "bin/tool"});
+    assert!(parse(&any_platform).is_err());
+    assert!(!validator.is_valid(&any_platform));
+
+    let temp = tempfile::tempdir().unwrap();
+    write_file(
+        temp.path(),
+        MANIFEST_FILE_NAME,
+        &serde_json::to_vec(&manifest).unwrap(),
+    );
+    assert!(validate_package(temp.path(), ManifestPolicy::ThirdParty).is_err());
+    write_file(temp.path(), "bin/tool.exe", b"exe");
+    let pkg = validate_package(temp.path(), ManifestPolicy::ThirdParty).expect("oneshot package");
+    assert!(pkg.validate_for_platform(Platform::WindowsX86_64).is_ok());
+    assert!(pkg.validate_for_platform(Platform::LinuxX86_64).is_err());
+}
+
+#[test]
+/// `contributes.mcp_tools` 校验数量上限、名称规则、schema 安全性，并与 `mcp.call` 契约一致。
+///
+/// @author kongweiguang
+fn mcp_tools_contribution_and_rpc_contract_are_enforced() {
+    let manifest_schema = schema::manifest_json_schema();
+    let manifest_validator = jsonschema::validator_for(&manifest_schema).unwrap();
+    let mut manifest = valid_manifest();
+    manifest["contributes"] = json!({
+        "mcp_tools": [{
+            "name": "http_probe",
+            "description": "Probe an HTTP endpoint",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string"}
+                },
+                "required": ["url"]
+            }
+        }]
+    });
+    let parsed = parse(&manifest).expect("valid mcp_tools");
+    assert!(manifest_validator.is_valid(&manifest));
+    let tool = &parsed.contributes.mcp_tools[0];
+    assert!(
+        tool.validate_arguments(&json!({"url": "https://example.com"}))
+            .is_ok()
+    );
+    assert!(tool.validate_arguments(&json!({})).is_err());
+
+    // 重复名称拒绝。
+    let mut dup = manifest.clone();
+    let entry = dup["contributes"]["mcp_tools"][0].clone();
+    dup["contributes"]["mcp_tools"]
+        .as_array_mut()
+        .unwrap()
+        .push(entry);
+    assert!(parse(&dup).is_err());
+
+    // 数量上限拒绝。
+    let mut too_many = manifest.clone();
+    let list = (0..=MAX_MCP_TOOLS_PER_PLUGIN)
+        .map(|i| {
+            json!({
+                "name": format!("tool_{i}"),
+                "description": "Tool",
+                "input_schema": {"type": "object"}
+            })
+        })
+        .collect::<Vec<_>>();
+    too_many["contributes"]["mcp_tools"] = Value::Array(list);
+    assert!(parse(&too_many).is_err());
+    assert!(!manifest_validator.is_valid(&too_many));
+
+    // 外部 $ref 与非 object schema 拒绝。
+    for bad_schema in [
+        json!({"type": "string"}),
+        json!({"type": "object", "$ref": "https://example.com/schema.json"}),
+    ] {
+        let mut bad = manifest.clone();
+        bad["contributes"]["mcp_tools"][0]["input_schema"] = bad_schema;
+        assert!(parse(&bad).is_err());
+    }
+
+    assert_eq!(PLUGIN_METHOD_MCP_CALL, "mcp.call");
+    let rpc_schema = schema::rpc_json_schema();
+    let rpc_validator = jsonschema::validator_for(&rpc_schema).unwrap();
+    assert!(rpc_validator.is_valid(&json!({
+        "jsonrpc": "2.0",
+        "id": "h:1",
+        "method": PLUGIN_METHOD_MCP_CALL,
+        "params": {"tool": "http_probe", "arguments": {"url": "https://example.com"}}
+    })));
+}
+
+#[test]
+/// `HostOpenResult` 同时向后兼容既有 `tab` 载荷并严格校验新增的 `terminal` 载荷。
+///
+/// @author kongweiguang
+fn host_open_result_supports_tab_and_validates_terminal_payload() {
+    let tab: HostOpenResult =
+        serde_json::from_value(json!({"tab": "result", "state": {"ok": true}})).expect("tab");
+    assert!(matches!(tab, HostOpenResult::Tab(_)));
+
+    let valid_terminal = json!({
+        "kind": "terminal",
+        "program": "ssh",
+        "args": ["-p", "2222", "ops@example.com"],
+        "cwd": "/var/tmp/work",
+        "env": {"TERM": "xterm-256color"}
+    });
+    let parsed: HostOpenResult =
+        serde_json::from_value(valid_terminal).expect("valid terminal result");
+    match parsed {
+        HostOpenResult::Terminal(terminal) => terminal.validate().expect("valid terminal"),
+        _ => panic!("expected terminal variant"),
+    }
+
+    for invalid_payload in [
+        json!({"kind": "terminal", "program": "  "}),
+        json!({"kind": "terminal", "program": "ssh", "cwd": "relative/dir"}),
+        json!({"kind": "terminal", "program": "ssh", "cwd": "/tmp/../etc"}),
+        json!({"kind": "terminal", "program": "ssh", "env": {"LD_PRELOAD": "/tmp/evil.so"}}),
+        json!({"kind": "terminal", "program": "ssh", "env": {"API_KEY": "secret-value"}}),
+        json!({"kind": "terminal", "program": "ssh", "env": {"DATA": "-----BEGIN PRIVATE KEY-----"}}),
+        json!({"kind": "terminal", "program": "ssh", "args": ["--key", "-----BEGIN RSA PRIVATE KEY-----"]}),
+    ] {
+        let parsed: HostOpenResult =
+            serde_json::from_value(invalid_payload).expect("deserializes as terminal");
+        let HostOpenResult::Terminal(terminal) = parsed else {
+            panic!("expected terminal");
+        };
+        assert!(terminal.validate().is_err());
     }
 }

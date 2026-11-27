@@ -484,6 +484,13 @@ fn workspace_target_summary(target: &WorkspaceTargetRef) -> ContextTargetSummary
             Some(safe_display_text(container_id)),
             Some(format!("container:{}", container_id)),
         ),
+        WorkspaceTargetRef::PluginHost { host_id } => target_summary(
+            ContextConnectionKind::Terminal,
+            "插件主机",
+            Some(host_id.clone()),
+            None,
+            Some(format!("plugin-host:{}", host_id.as_str())),
+        ),
         WorkspaceTargetRef::Unavailable { .. } => target_summary(
             ContextConnectionKind::Unsupported,
             "目标不可用",

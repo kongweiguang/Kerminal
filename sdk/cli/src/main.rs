@@ -8,6 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use kerminal_plugin_cli::create::CreateBackend;
 use kerminal_plugin_cli::{
     Result, archive, asset_url, build, conformance, create, dev, parse_platform, platform_name,
 };
@@ -37,12 +38,12 @@ fn execute() -> Result<()> {
     }
     if matches!(command, "help" | "--help" | "-h") {
         println!(
-            "kerminal-plugin create <id> [--template native] [--no-backend] [--out DIR] [--official]\n\
+            "kerminal-plugin create <id> [--template native] [--no-backend | --oneshot] [--out DIR] [--official]\n\
 kerminal-plugin build [--project DIR] [--platform PLATFORM] [--official]\n\
 kerminal-plugin check [DIR|FILE.kplugin] [--platform PLATFORM] [--official]\n\
 kerminal-plugin package [--dir DIR] [--out DIR] [--platform PLATFORM] [--official]\n\
 kerminal-plugin dev [--project DIR] [--kerminal EXE] [--official]\n\
-kerminal-plugin conformance <exe> [--id ID --version VERSION] [--fixture-mode]\n\
+kerminal-plugin conformance <exe> [--id ID --version VERSION] [--fixture-mode] [--oneshot]\n\
 kerminal-plugin asset-url < request.json\n\
 kerminal-plugin --licenses"
         );
@@ -60,6 +61,7 @@ kerminal-plugin --licenses"
         "create" => &[
             ("--template", true),
             ("--no-backend", false),
+            ("--oneshot", false),
             ("--out", true),
             ("--official", false),
         ],
@@ -84,6 +86,7 @@ kerminal-plugin --licenses"
             ("--id", true),
             ("--version", true),
             ("--fixture-mode", false),
+            ("--oneshot", false),
         ],
         _ => return Err("未知命令，请运行 --help".into()),
     };
@@ -122,16 +125,22 @@ kerminal-plugin --licenses"
             if positionals.len() != 1 {
                 return Err("create 需要一个插件 ID".into());
             }
+            let no_backend = options.contains_key("--no-backend");
+            let oneshot = options.contains_key("--oneshot");
+            if no_backend && oneshot {
+                return Err("--no-backend 与 --oneshot 不能同时使用".into());
+            }
+            let backend = if no_backend {
+                CreateBackend::None
+            } else if oneshot {
+                CreateBackend::Oneshot
+            } else {
+                CreateBackend::Sidecar
+            };
             let id = positionals[0].to_str().ok_or("插件 ID 必须是 UTF-8")?;
             let template = option_text(&options, "--template")?.unwrap_or("native");
             let output = option_path(&options, "--out").unwrap_or_else(|| PathBuf::from(id));
-            create::create(
-                id,
-                template,
-                options.contains_key("--no-backend"),
-                &output,
-                policy,
-            )?;
+            create::create_with_backend(id, template, backend, &output, policy)?;
             println!("已创建 {}", output.display());
         }
         "build" => {
@@ -183,10 +192,10 @@ kerminal-plugin --licenses"
                 .unwrap_or_else(|| PathBuf::from(".kerminal/packages"));
             let manifest = validate_package(&dir, policy)?.manifest;
             let platform = platform.unwrap_or(match manifest.runtime {
-                PluginRuntime::Sidecar { .. } => {
-                    Platform::current().ok_or("当前平台不支持 Sidecar")?
+                PluginRuntime::Sidecar { .. } | PluginRuntime::Oneshot { .. } => {
+                    Platform::current().ok_or("当前平台不支持原生二进制插件")?
                 }
-                _ => Platform::Any,
+                PluginRuntime::None { .. } => Platform::Any,
             });
             println!(
                 "{}",
@@ -206,23 +215,41 @@ kerminal-plugin --licenses"
             let id = option_text(&options, "--id")?;
             let version = option_text(&options, "--version")?;
             let manifest;
-            let (id, version) = match (id, version) {
-                (Some(id), Some(version)) => (id, version),
+            let (id, version, detected_runtime) = match (id, version) {
+                (Some(id), Some(version)) => (id, version, None),
                 (None, None) => {
                     manifest = parse_manifest(
                         &fs::read("kerminal-plugin.json")?,
                         ManifestPolicy::Official,
                     )?;
-                    (manifest.id.as_str(), manifest.version.as_str())
+                    (
+                        manifest.id.as_str(),
+                        manifest.version.as_str(),
+                        Some(&manifest.runtime),
+                    )
                 }
                 _ => return Err("--id 与 --version 必须同时提供".into()),
             };
-            conformance::run(
-                Path::new(&positionals[0]).canonicalize()?.as_path(),
-                id,
-                version,
-                options.contains_key("--fixture-mode"),
-            )?;
+            let is_oneshot = options.contains_key("--oneshot")
+                || matches!(detected_runtime, Some(PluginRuntime::Oneshot { .. }));
+            let executable = Path::new(&positionals[0]).canonicalize()?;
+            if is_oneshot {
+                if options.contains_key("--fixture-mode") {
+                    return Err(
+                        "Oneshot 插件不支持 --fixture-mode（无常驻 $/ping 与 conformance.block 生命周期）"
+                            .into(),
+                    );
+                }
+                let timeout_ms = detected_runtime.and_then(PluginRuntime::oneshot_timeout_ms);
+                conformance::run_oneshot(executable.as_path(), id, timeout_ms)?;
+            } else {
+                conformance::run(
+                    executable.as_path(),
+                    id,
+                    version,
+                    options.contains_key("--fixture-mode"),
+                )?;
+            }
         }
         _ => unreachable!(),
     }

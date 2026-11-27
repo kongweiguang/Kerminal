@@ -55,6 +55,7 @@ impl RootView {
             WorkspaceTargetRef::Serial { .. } => Some(RemoteProtocol::Serial),
             WorkspaceTargetRef::Local { .. }
             | WorkspaceTargetRef::DockerContainer { .. }
+            | WorkspaceTargetRef::PluginHost { .. }
             | WorkspaceTargetRef::Unavailable { .. } => None,
         };
         if let Some(protocol) = requested_protocol
@@ -125,6 +126,9 @@ impl RootView {
                     ));
                     cx.notify();
                 }
+            }
+            WorkspaceTargetRef::PluginHost { host_id } => {
+                self.open_plugin_host(host_id.clone(), window, cx);
             }
             WorkspaceTargetRef::DockerContainer { .. } | WorkspaceTargetRef::Unavailable { .. } => {
                 self.status = Some(crate::locale::text(

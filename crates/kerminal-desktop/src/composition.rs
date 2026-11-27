@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use std::{error::Error, fmt, future::Future, path::Path, sync::Arc, time::Duration};
+use std::{error::Error, fmt, future::Future, path::Path, pin::Pin, sync::Arc, time::Duration};
 
 use kerminal_application::{
     AppError, AppResult, SessionService,
@@ -227,6 +227,7 @@ pub struct DesktopComposition {
     remote_suggestion_policy: RemoteSuggestionPolicy,
     sftp_transfer_policy: SftpTransferPolicyStore,
     update_service: UpdateService,
+    mcp_controller: Arc<McpRuntimeController>,
     mcp_runtime: Arc<dyn McpRuntimeControl>,
 }
 
@@ -731,14 +732,14 @@ impl DesktopComposition {
             // MCP 目录与请求门禁必须和桌面 UI 使用同一个冻结实例；未注入会让
             // McpServices 认定运行门禁不可用，并在重配置冲突测试中拒绝执行。
             .with_plugins(plugins.clone());
-        let mcp_runtime: Arc<dyn McpRuntimeControl> =
-            Arc::new(McpRuntimeController::with_preferences(
-                runtime.clone(),
-                mcp_services,
-                preferences.clone(),
-                vault.clone() as Arc<dyn McpTokenStore>,
-                notifications.as_ref().clone(),
-            ));
+        let mcp_controller = Arc::new(McpRuntimeController::with_preferences(
+            runtime.clone(),
+            mcp_services,
+            preferences.clone(),
+            vault.clone() as Arc<dyn McpTokenStore>,
+            notifications.as_ref().clone(),
+        ));
+        let mcp_runtime: Arc<dyn McpRuntimeControl> = mcp_controller.clone();
         agent_manager.set_mcp_runtime(Arc::downgrade(&mcp_runtime))?;
         let external_protocol =
             ExternalProtocolService::new(Arc::new(SystemExternalProtocolAdapter));
@@ -850,6 +851,7 @@ impl DesktopComposition {
             remote_suggestion_policy,
             sftp_transfer_policy,
             update_service,
+            mcp_controller,
             mcp_runtime,
         };
 
@@ -900,7 +902,28 @@ impl DesktopComposition {
             &settings.plugin_catalog_url,
         )?);
         let platform = crate::plugins::startup::current_platform()?;
-        let plugins = crate::plugins::assembly::DesktopPlugins::new(
+        let session_service: Arc<dyn SessionService> = self.sessions.clone();
+        let profiles = self.app_services.profiles.clone();
+        let remote_connections: Arc<dyn RemoteConnectionService> =
+            self.remote_connection_backend.clone();
+        let files = self.app_services.files.clone();
+        let port_forwards = self.operations.port_forwards.clone();
+        let mcp_runtime = self.mcp_runtime.clone();
+        let mcp_listen_port = mcp_runtime
+            .snapshot()
+            .endpoint
+            .as_deref()
+            .and_then(kerminal_application::plugin_host_api::parse_endpoint_port);
+        let external_browser = Arc::new(
+            kerminal_infrastructure::plugins::browser::SystemExternalBrowserAdapter::new()
+                .with_blocked_mcp_port(mcp_listen_port)
+                .with_mcp_runtime(mcp_runtime.clone()),
+        );
+        let workspace_context = Arc::new(DesktopWorkspaceContextAdapter {
+            workspace_sessions: self.app_services.workspace_sessions.clone(),
+            sessions: session_service.clone(),
+        });
+        let plugins = crate::plugins::assembly::DesktopPlugins::new_with(
             startup.clone(),
             self.configuration.clone(),
             self._vault.clone(),
@@ -908,6 +931,20 @@ impl DesktopComposition {
             self.task_executor.clone(),
             locale.clone(),
             theme.into(),
+            move |mut api| {
+                api = api
+                    .with_workspace_context(workspace_context)
+                    .with_sessions(session_service)
+                    .with_profiles(profiles)
+                    .with_remote_connections(remote_connections)
+                    .with_port_forwards(port_forwards)
+                    .with_external_browser(external_browser)
+                    .with_mcp_runtime(mcp_runtime);
+                if let Some(files) = files {
+                    api = api.with_files(files);
+                }
+                api
+            },
         )?;
         let installer = Arc::new(PackageInstaller::new(
             startup.store.clone(),
@@ -934,6 +971,8 @@ impl DesktopComposition {
         self.app_services.external_plugin_settings = Some(plugins.settings.clone());
         self.app_services.external_plugins = startup.enabled.clone();
         self.app_services.plugin_events = Some(plugins.events.clone());
+        self.mcp_controller
+            .set_plugin_runtime(plugins.runtime.clone(), locale.clone());
         self.external_plugins = Some(plugins);
         let plugins = self
             .external_plugins
@@ -974,122 +1013,134 @@ impl DesktopComposition {
         }
     }
 
-    /// 先停 MCP 并清除 Agent endpoint，再用同一 deadline 等待后台用例和终端回收。
-    /// 桌面退出只由 SessionManager 批量关闭终端，避免 Agent 与全局终端收尾争抢同一会话。
-    /// 内置和外部 RDP 与依赖它们的任务并发收尾；超时仍保留 owner 供同一退出流程重试。
+    /// 按「1. MCP -> 2. Plugins -> 3. Core Services」顺序使用同一绝对 `deadline` 优雅关闭全部桌面服务。
+    ///
+    /// - 第 1 阶段先停止 MCP listener 与在途请求并随后关闭 Agent intake，确保不再有新外部插件调用进入；
+    /// - 第 2 阶段再停止外部插件运行时（Sidecar 与在途 Oneshot 进程及插件后台任务），保证其仍可使用共享执行器清理；
+    /// - 第 3 阶段最后回收 Core Services（执行器、会话、SSH、传输、RDP 与日志），任何子系统超时或失败均如实返回。
     ///
     /// @author kongweiguang
     pub async fn shutdown_until(&mut self, deadline: Instant) -> AppResult<()> {
-        // 插件 actor 依赖共享执行器；先给其同一截止时间关闭，再关闭 executor intake。
-        if let Some(plugins) = self.external_plugins.as_mut()
-            && let Err(error) = plugins.shutdown_until(deadline.into_std()).await
-        {
-            log_shutdown_failure("plugins", &error);
-            return Err(error);
-        }
-        self.settings_refresh_cancellation.cancel();
-        self.mcp_runtime.begin_shutdown();
-        if let Some(notification_bridge) = self.notification_bridge.as_ref() {
-            notification_bridge.begin_shutdown();
-        }
-        let mut failures = Vec::new();
+        let mcp_runtime = &self.mcp_runtime;
+        let agent_manager = &self.agent_manager;
+        let external_plugins = &mut self.external_plugins;
+        let settings_refresh_cancellation = &self.settings_refresh_cancellation;
+        let notification_bridge = &mut self.notification_bridge;
+        let task_executor = &self.task_executor;
+        let operations = &self.operations;
+        let transfers = &self.transfers;
+        let watcher = &mut self.watcher;
+        let settings_refresh_task = &mut self.settings_refresh_task;
+        let remote_command_suggestions = &self.remote_command_suggestions;
+        let git_sync_repository = &self.git_sync_repository;
+        let remote_connection_backend = &self.remote_connection_backend;
+        let connection_probe_backend = &self.connection_probe_backend;
+        let sessions = &self.sessions;
+        let rdp_platform = &self.rdp_platform;
+        let rdp_embedded_factory = &self.rdp_embedded_factory;
+        let session_logs = &self.session_logs;
+
+        shutdown_mcp_then_plugins_then_core(
+            async move {
+                mcp_runtime.begin_shutdown();
+                shutdown_mcp_before_agent_shutdown(mcp_runtime.shutdown_until(deadline), || {
+                    agent_manager.begin_shutdown()
+                })
+                .await
+            },
+            async move {
+                match external_plugins.as_mut() {
+                    Some(plugins) => plugins.shutdown_until(deadline.into_std()).await,
+                    None => Ok(()),
+                }
+            },
+            async move {
+                settings_refresh_cancellation.cancel();
+                if let Some(bridge) = notification_bridge.as_ref() {
+                    bridge.begin_shutdown();
+                }
+                let mut core_failures = Vec::new();
+                record_shutdown_result(
+                    &mut core_failures,
+                    "task_executor",
+                    task_executor.begin_shutdown(),
+                );
+                operations.begin_shutdown(deadline);
+
+                let (
+                    agent_result,
+                    operations_result,
+                    notification_result,
+                    transfer_result,
+                    watcher_result,
+                    suggestion_result,
+                    git_sync_result,
+                    ssh_result,
+                    connection_probe_result,
+                    (task_executor_result, session_result, rdp_result, embedded_rdp_result),
+                ) = tokio::join!(
+                    agent_manager.wait_for_shutdown_operations_until(deadline),
+                    operations.shutdown_until(deadline),
+                    stop_notification_bridge(notification_bridge, deadline),
+                    transfers.shutdown_until(deadline),
+                    stop_configuration_watcher(watcher, settings_refresh_task, deadline),
+                    remote_command_suggestions.shutdown_until(deadline),
+                    git_sync_repository.shutdown_until(deadline),
+                    remote_connection_backend.shutdown_until(deadline),
+                    connection_probe_backend.shutdown_until(deadline),
+                    join_session_dependent_shutdowns(
+                        task_executor.shutdown_until(deadline),
+                        sessions.close_all_until(deadline),
+                        shutdown_rdp(rdp_platform, deadline),
+                        async {
+                            rdp_embedded_factory
+                                .shutdown_until(deadline)
+                                .await
+                                .map(|_| ())
+                        },
+                    ),
+                );
+                for (resource, result) in [
+                    ("agent", agent_result),
+                    ("operations", operations_result),
+                    ("notifications", notification_result),
+                    ("transfer", transfer_result),
+                    ("configuration_watcher", watcher_result),
+                    ("command_suggestions", suggestion_result),
+                    ("git_sync", git_sync_result),
+                    ("ssh", ssh_result),
+                    ("connection_probe", connection_probe_result),
+                    ("task_executor", task_executor_result),
+                    ("terminal_sessions", session_result),
+                    ("rdp", rdp_result),
+                    ("embedded_rdp", embedded_rdp_result),
+                    (
+                        "session_logs",
+                        session_logs.shutdown_until(deadline.into_std()).await,
+                    ),
+                ] {
+                    record_shutdown_result(&mut core_failures, resource, result);
+                }
+                core_failures
+            },
+        )
+        .await?;
+
+        // 只在 MCP、插件与所有核心服务都已干净退出后才清除暂存密码，失败时保留仍需重试的 owner。
+        let mut final_failures = Vec::new();
         record_shutdown_result(
-            &mut failures,
-            "task_executor",
-            self.task_executor.begin_shutdown(),
+            &mut final_failures,
+            "temporary_targets",
+            self.external_launch
+                .clear_temporary_targets_on_shutdown()
+                .await,
         );
-        self.operations.begin_shutdown(deadline);
-
-        // Agent endpoint clear 使用 Agent operation gate，必须在 Agent intake 关闭前完成。
-        let (mcp_result, connection_probe_result) = tokio::join!(
-            shutdown_mcp_before_agent_shutdown(self.mcp_runtime.shutdown_until(deadline), || {
-                self.agent_manager.begin_shutdown()
-            }),
-            self.connection_probe_backend.shutdown_until(deadline),
-        );
-        record_shutdown_result(&mut failures, "connection_probe", connection_probe_result);
-        if mcp_result.is_err() {
-            record_shutdown_result(&mut failures, "mcp", mcp_result);
-            return Err(AppError::infrastructure_with_source(
-                "MCP 运行时尚未完成退出，保留 Agent endpoint 清理能力以供重试",
-                ShutdownFailures(failures),
-            ));
-        }
-
-        let (
-            agent_result,
-            operations_result,
-            notification_result,
-            transfer_result,
-            watcher_result,
-            suggestion_result,
-            git_sync_result,
-            ssh_result,
-            (task_executor_result, session_result, rdp_result, embedded_rdp_result),
-        ) = tokio::join!(
-            self.agent_manager
-                .wait_for_shutdown_operations_until(deadline),
-            self.operations.shutdown_until(deadline),
-            stop_notification_bridge(&mut self.notification_bridge, deadline),
-            self.transfers.shutdown_until(deadline),
-            stop_configuration_watcher(
-                &mut self.watcher,
-                &mut self.settings_refresh_task,
-                deadline,
-            ),
-            self.remote_command_suggestions.shutdown_until(deadline),
-            self.git_sync_repository.shutdown_until(deadline),
-            self.remote_connection_backend.shutdown_until(deadline),
-            join_session_dependent_shutdowns(
-                self.task_executor.shutdown_until(deadline),
-                self.sessions.close_all_until(deadline),
-                shutdown_rdp(&self.rdp_platform, deadline),
-                async {
-                    self.rdp_embedded_factory
-                        .shutdown_until(deadline)
-                        .await
-                        .map(|_| ())
-                },
-            ),
-        );
-        for (resource, result) in [
-            ("agent", agent_result),
-            ("operations", operations_result),
-            ("notifications", notification_result),
-            ("transfer", transfer_result),
-            ("configuration_watcher", watcher_result),
-            ("command_suggestions", suggestion_result),
-            ("git_sync", git_sync_result),
-            ("ssh", ssh_result),
-            ("task_executor", task_executor_result),
-            ("terminal_sessions", session_result),
-            ("rdp", rdp_result),
-            ("embedded_rdp", embedded_rdp_result),
-            (
-                "session_logs",
-                self.session_logs.shutdown_until(deadline.into_std()).await,
-            ),
-        ] {
-            record_shutdown_result(&mut failures, resource, result);
-        }
-
-        // 只在所有外部目标消费者都已退出后清除暂存密码，失败时保留仍需重试的 owner。
-        if failures.is_empty() {
-            record_shutdown_result(
-                &mut failures,
-                "temporary_targets",
-                self.external_launch
-                    .clear_temporary_targets_on_shutdown()
-                    .await,
-            );
-        }
-
-        if failures.is_empty() {
+        if final_failures.is_empty() {
             Ok(())
         } else {
             Err(AppError::infrastructure_with_source(
                 "桌面退出时有资源未能完成收尾",
-                ShutdownFailures(failures),
+                ShutdownFailures(final_failures),
             ))
         }
     }
@@ -1588,6 +1639,42 @@ where
     Ok(())
 }
 
+/// 严格按「1. MCP -> 2. Plugins -> 3. Core Services」三段顺序推进优雅关闭，共享同一绝对截止时间。
+///
+/// 第 1 阶段 MCP 失败或超时时提前返回，保留 Agent endpoint 清理与重试能力，禁止在 MCP 未排空前关闭插件；
+/// 第 2 阶段插件失败或超时时记录真实错误并继续关闭第 3 阶段核心服务，避免核心 PTY/SSH 句柄泄漏，且不伪造成功。
+///
+/// @author kongweiguang
+async fn shutdown_mcp_then_plugins_then_core<M, P, C>(
+    mcp_phase: M,
+    plugins_phase: P,
+    core_phase: C,
+) -> AppResult<()>
+where
+    M: Future<Output = AppResult<()>>,
+    P: Future<Output = AppResult<()>>,
+    C: Future<Output = Vec<AppError>>,
+{
+    let mut failures = Vec::new();
+    if let Err(mcp_error) = mcp_phase.await {
+        record_shutdown_result(&mut failures, "mcp", Err(mcp_error));
+        return Err(AppError::infrastructure_with_source(
+            "MCP 运行时尚未完成退出，保留 Agent endpoint 清理能力以供重试",
+            ShutdownFailures(failures),
+        ));
+    }
+    record_shutdown_result(&mut failures, "plugins", plugins_phase.await);
+    failures.extend(core_phase.await);
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(AppError::infrastructure_with_source(
+            "桌面退出时有资源未能完成收尾",
+            ShutdownFailures(failures),
+        ))
+    }
+}
+
 /// 收尾失败时保留原始错误，同时留下可用于定位的固定资源名。
 fn record_shutdown_result(
     failures: &mut Vec<AppError>,
@@ -1657,6 +1744,175 @@ impl Error for StartupCleanupFailure {
     /// 保留启动原始错误作为首要 cause；cleanup cause 仍随本聚合对象保存。
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         Some(&self.startup)
+    }
+}
+
+/// 聚合桌面持久工作区文档与共享会话计数，为插件 `workspace.context` 提供脱敏只读摘要。
+///
+/// @author kongweiguang
+struct DesktopWorkspaceContextAdapter {
+    workspace_sessions: Option<WorkspaceSessionService>,
+    sessions: Arc<dyn SessionService>,
+}
+
+impl kerminal_application::plugin_host_api::PluginWorkspaceContextPort
+    for DesktopWorkspaceContextAdapter
+{
+    /// 按需读取当前工作区与活跃会话计数；严格排除凭据、环境变量或命令行正文。
+    ///
+    /// @author kongweiguang
+    fn snapshot<'life0, 'life1, 'life2, 'async_trait>(
+        &'life0 self,
+        _plugin: &'life1 kerminal_domain::plugins::PluginId,
+        _instance: Option<&'life2 kerminal_application::plugin_ports::PluginViewIdentity>,
+        cancellation: CancellationToken,
+    ) -> Pin<
+        Box<
+            dyn Future<
+                    Output = AppResult<
+                        kerminal_application::plugin_host_api::PluginWorkspaceContextSummary,
+                    >,
+                > + Send
+                + 'async_trait,
+        >,
+    >
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+        Self: 'async_trait,
+    {
+        Box::pin(async move {
+            if cancellation.is_cancelled() {
+                return Err(AppError::cancelled("上下文读取已取消"));
+            }
+            let session_count = self
+                .sessions
+                .list(kerminal_application::sessions::SessionFilter {
+                    owner: None,
+                    target: None,
+                })
+                .await
+                .map(|sessions| sessions.len())
+                .unwrap_or(0);
+            let mut summary =
+                kerminal_application::plugin_host_api::PluginWorkspaceContextSummary {
+                    summary: Some(format!("sessions={session_count}")),
+                    ..Default::default()
+                };
+            let Some(workspace_sessions) = self.workspace_sessions.as_ref() else {
+                return Ok(summary);
+            };
+            let kerminal_application::workspace::WorkspaceSessionLoad::Loaded { document, .. } =
+                workspace_sessions.load(cancellation.clone()).await?
+            else {
+                return Ok(summary);
+            };
+            let Ok(snapshot) = document.workspace_snapshot() else {
+                return Ok(summary);
+            };
+            let active_tab = snapshot
+                .active_tab_id
+                .as_ref()
+                .and_then(|tab_id| snapshot.terminal_tabs.iter().find(|tab| tab.id() == tab_id));
+            let focused_pane = snapshot
+                .focused_pane_id
+                .as_ref()
+                .and_then(|pane_id| {
+                    snapshot
+                        .terminal_panes
+                        .iter()
+                        .find(|pane| &pane.id == pane_id)
+                })
+                .or_else(|| {
+                    active_tab
+                        .and_then(|tab| tab.terminal_layout())
+                        .and_then(|layout| layout.pane_ids().into_iter().next())
+                        .and_then(|pane_id| {
+                            snapshot
+                                .terminal_panes
+                                .iter()
+                                .find(|pane| pane.id == pane_id)
+                        })
+                });
+            let target_host_id = |target: &kerminal_application::workspace::WorkspaceTargetRef| {
+                match target {
+                    kerminal_application::workspace::WorkspaceTargetRef::Ssh { host_id }
+                    | kerminal_application::workspace::WorkspaceTargetRef::Telnet { host_id }
+                    | kerminal_application::workspace::WorkspaceTargetRef::Serial { host_id }
+                    | kerminal_application::workspace::WorkspaceTargetRef::DockerContainer {
+                        host_id,
+                        ..
+                    }
+                    | kerminal_application::workspace::WorkspaceTargetRef::PluginHost { host_id } => {
+                        Some(host_id.as_str().to_owned())
+                    }
+                    kerminal_application::workspace::WorkspaceTargetRef::Local { .. }
+                    | kerminal_application::workspace::WorkspaceTargetRef::Unavailable { .. } => {
+                        None
+                    }
+                }
+            };
+            let active_host_id = focused_pane
+                .and_then(|pane| {
+                    pane.remote_host_id
+                        .as_ref()
+                        .map(|host_id| host_id.as_str().to_owned())
+                        .or_else(|| pane.target.as_ref().and_then(target_host_id))
+                })
+                .or_else(|| {
+                    active_tab.and_then(|tab| match tab {
+                        kerminal_application::workspace::WorkspaceSessionTab::FileWorkspace {
+                            target,
+                            ..
+                        }
+                        | kerminal_application::workspace::WorkspaceSessionTab::WorkspaceFile {
+                            target,
+                            ..
+                        } => target_host_id(target),
+                        kerminal_application::workspace::WorkspaceSessionTab::SftpTransfer {
+                            left_host_id,
+                            right_host_id,
+                            ..
+                        } => left_host_id
+                            .as_ref()
+                            .or(right_host_id.as_ref())
+                            .map(|host_id| host_id.as_str().to_owned()),
+                        _ => None,
+                    })
+                });
+            let selected_directory = focused_pane
+                .and_then(|pane| pane.current_cwd.clone().or_else(|| pane.cwd.clone()))
+                .or_else(|| {
+                    active_tab.and_then(|tab| match tab {
+                        kerminal_application::workspace::WorkspaceSessionTab::FileWorkspace {
+                            state,
+                            ..
+                        } => state.active_path().map(str::to_owned),
+                        kerminal_application::workspace::WorkspaceSessionTab::WorkspaceFile {
+                            path,
+                            ..
+                        } => Some(path.clone()),
+                        _ => None,
+                    })
+                });
+            summary.active_tab_id = snapshot
+                .active_tab_id
+                .as_ref()
+                .map(|id| id.as_str().to_owned());
+            summary.active_tab_title = active_tab.map(|tab| tab.title().to_owned());
+            summary.bound_target_id = focused_pane
+                .map(|pane| pane.machine_id.clone())
+                .or_else(|| snapshot.selected_machine_id.clone())
+                .or_else(|| active_host_id.clone());
+            summary.active_host_id = active_host_id;
+            summary.selected_directory = selected_directory;
+            summary.summary = Some(format!(
+                "tabs={}, sessions={session_count}",
+                snapshot.terminal_tabs.len()
+            ));
+            Ok(summary)
+        })
     }
 }
 

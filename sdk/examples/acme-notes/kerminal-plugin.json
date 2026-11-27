@@ -22,7 +22,18 @@
     "tools": [{"id": "notes-panel", "title": "%panel.title%", "view": "notes.panel", "scope": "tab"}],
     "tabs": [{"id": "notes-editor", "title": "%editor.title%", "view": "notes.editor", "state_version": 1}],
     "settings": {"schema": "schemas/settings.json", "view": "notes.settings"},
-    "commands": [{"id": "check-service", "title": "%command.check%", "keybinding": "ctrl+alt+n"}]
+    "commands": [{"id": "check-service", "title": "%command.check%", "keybinding": "ctrl+alt+n"}],
+    "mcp_tools": [
+      {
+        "name": "read_note",
+        "description": "%mcp.read.description%",
+        "input_schema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        }
+      }
+    ]
   },
   "views": {
     "notes.panel": {"kind": "native", "file": "views/panel.json"},

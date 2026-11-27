@@ -46,8 +46,12 @@ where
     let services = services.with_transport_mode(McpTransportMode::HeadlessStdio);
 
     let service_lifetimes = TaskTracker::new();
-    let handler = KerminalMcpHandler::new(services, service_lifetimes.token());
     let service_cancellation = shutdown.child_token();
+    let handler = KerminalMcpHandler::new(
+        services,
+        service_cancellation.clone(),
+        service_lifetimes.token(),
+    );
     let running = match handler
         .serve_with_ct(transport, service_cancellation.clone())
         .await

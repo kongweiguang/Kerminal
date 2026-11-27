@@ -50,7 +50,9 @@ impl DesktopViewRuntime {
     }
 }
 
-/// 静态插件以零代次表示无进程；其它状态不能被视为已准备好。
+/// 静态插件与 Oneshot 插件以零代次表示无常驻进程；Sidecar 未就绪不能被视为已准备好。
+///
+/// @author kongweiguang
 fn generation(
     process: &dyn PluginProcessPort,
     runtime: &dyn PluginRuntime,
@@ -59,6 +61,7 @@ fn generation(
     if matches!(
         runtime.prepared_plugin(plugin)?.package.manifest.runtime,
         kerminal_plugin_protocol::PluginRuntime::None { .. }
+            | kerminal_plugin_protocol::PluginRuntime::Oneshot { .. }
     ) {
         return Ok(0);
     }

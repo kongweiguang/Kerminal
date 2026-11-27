@@ -1,6 +1,8 @@
 //! Kerminal Plugin RPC v1 的双向消息形状与宿主方法支持列表。
 //! @author kongweiguang
 
+use std::collections::BTreeMap;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -13,6 +15,16 @@ pub const MAX_PENDING_REQUESTS: usize = 64;
 pub const MAX_STATE_BYTES: usize = 1024 * 1024;
 pub const MAX_VIEW_STATE_BYTES: usize = 256 * 1024;
 pub const MAX_VIEW_PATCH_BYTES: usize = 1024 * 1024;
+/// 宿主调用插件 MCP 工具的标准 JSON-RPC 方法名。
+pub const PLUGIN_METHOD_MCP_CALL: &str = "mcp.call";
+/// `HostOpenResult::Terminal` 结构化校验上限，防止无界参数与环境变量注入。
+pub const MAX_TERMINAL_OPEN_ARGS: usize = 128;
+pub const MAX_TERMINAL_OPEN_ARG_BYTES: usize = 8192;
+pub const MAX_TERMINAL_OPEN_PROGRAM_BYTES: usize = 1024;
+pub const MAX_TERMINAL_OPEN_CWD_BYTES: usize = 4096;
+pub const MAX_TERMINAL_OPEN_ENV_ENTRIES: usize = 64;
+pub const MAX_TERMINAL_OPEN_ENV_KEY_BYTES: usize = 256;
+pub const MAX_TERMINAL_OPEN_ENV_VALUE_BYTES: usize = 8192;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
@@ -384,11 +396,211 @@ pub struct HostTestResult {
     pub message: Option<String>,
 }
 
+/// 终端打开载荷的固定类型标记，用于在联合反序列化中与传统内容标签结果严格区分。
+///
+/// @author kongweiguang
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum HostOpenTerminalKind {
+    Terminal,
+}
+
+/// 插件 `host.open` 打开原生内容标签时的结果。
+///
+/// @author kongweiguang
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct HostOpenResult {
+pub struct HostOpenTabResult {
     pub tab: String,
     pub state: Value,
+}
+
+/// 插件 `host.open` 请求宿主拉起受控本地终端的结果；禁止携带任何明文凭据。
+///
+/// @author kongweiguang
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HostOpenTerminalResult {
+    pub kind: HostOpenTerminalKind,
+    pub program: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub env: BTreeMap<String, String>,
+}
+
+impl HostOpenTerminalResult {
+    /// 结构化校验终端启动载荷：限制长度与控制字符、要求绝对工作目录、禁止注入类环境变量及明文凭据。
+    ///
+    /// @author kongweiguang
+    pub fn validate(&self) -> Result<(), ProtocolError> {
+        if self.program.trim().is_empty()
+            || self.program.len() > MAX_TERMINAL_OPEN_PROGRAM_BYTES
+            || self.program.chars().any(char::is_control)
+        {
+            return Err(invalid("host_open.program", "终端程序名无效"));
+        }
+        if self.args.len() > MAX_TERMINAL_OPEN_ARGS {
+            return Err(invalid("host_open.args", "终端启动参数数量超限"));
+        }
+        for arg in &self.args {
+            if arg.len() > MAX_TERMINAL_OPEN_ARG_BYTES
+                || arg.chars().any(char::is_control)
+                || contains_inline_secret_material(arg)
+            {
+                return Err(invalid("host_open.args", "终端启动参数无效或包含敏感材料"));
+            }
+        }
+        if let Some(cwd) = &self.cwd {
+            if cwd.trim().is_empty()
+                || cwd.len() > MAX_TERMINAL_OPEN_CWD_BYTES
+                || cwd.chars().any(char::is_control)
+                || cwd.split(['/', '\\']).any(|segment| segment == "..")
+                || !is_absolute_cwd(cwd)
+            {
+                return Err(invalid("host_open.cwd", "终端工作目录必须是安全绝对路径"));
+            }
+        }
+        if self.env.len() > MAX_TERMINAL_OPEN_ENV_ENTRIES {
+            return Err(invalid("host_open.env", "终端环境变量数量超限"));
+        }
+        for (key, value) in &self.env {
+            if key.is_empty()
+                || key.len() > MAX_TERMINAL_OPEN_ENV_KEY_BYTES
+                || !key
+                    .bytes()
+                    .all(|byte| byte.is_ascii_graphic() && byte != b'=')
+                || is_forbidden_terminal_env_key(key)
+            {
+                return Err(invalid("host_open.env", "终端环境变量名无效或受限"));
+            }
+            if value.len() > MAX_TERMINAL_OPEN_ENV_VALUE_BYTES
+                || value.chars().any(char::is_control)
+                || contains_inline_secret_material(value)
+            {
+                return Err(invalid("host_open.env", "终端环境变量值无效或包含敏感材料"));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// 协议层跨平台判断绝对工作目录（支持 POSIX `/` 路径、Windows 盘符路径与 UNC 路径）。
+///
+/// @author kongweiguang
+fn is_absolute_cwd(path: &str) -> bool {
+    if path.starts_with('/') {
+        return true;
+    }
+    let bytes = path.as_bytes();
+    if bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/')
+    {
+        return true;
+    }
+    path.starts_with("\\\\") && path.len() > 2
+}
+
+/// 阻止通过注入类环境变量劫持动态库/解释器，或通过环境变量夹带明文凭据。
+///
+/// @author kongweiguang
+fn is_forbidden_terminal_env_key(key: &str) -> bool {
+    let upper = key.to_ascii_uppercase().replace('-', "_");
+    if matches!(
+        upper.as_str(),
+        "LD_PRELOAD"
+            | "LD_AUDIT"
+            | "LD_LIBRARY_PATH"
+            | "DYLD_INSERT_LIBRARIES"
+            | "DYLD_LIBRARY_PATH"
+            | "DYLD_FRAMEWORK_PATH"
+            | "BASH_ENV"
+            | "ENV"
+            | "ZDOTDIR"
+            | "IFS"
+            | "NODE_OPTIONS"
+            | "PYTHONSTARTUP"
+            | "PERL5OPT"
+            | "RUBYOPT"
+            | "RUSTC_WRAPPER"
+            | "PASSWORD"
+            | "PASSWD"
+            | "SECRET"
+            | "CREDENTIAL_SECRET"
+            | "INLINE_PRIVATE_KEY"
+            | "KEY_PASSPHRASE"
+            | "PRIVATE_KEY"
+            | "API_KEY"
+            | "ACCESS_TOKEN"
+            | "REFRESH_TOKEN"
+            | "BEARER_TOKEN"
+            | "AUTH_TOKEN"
+            | "AWS_SECRET_ACCESS_KEY"
+    ) {
+        return true;
+    }
+    [
+        "_PASSWORD",
+        "_PASSWD",
+        "_SECRET",
+        "_PRIVATE_KEY",
+        "_PASSPHRASE",
+        "_API_KEY",
+        "_ACCESS_TOKEN",
+        "_REFRESH_TOKEN",
+        "_BEARER_TOKEN",
+    ]
+    .iter()
+    .any(|suffix| upper.ends_with(suffix))
+}
+
+/// 拦截明显的内联私钥块，防止插件把私钥或凭据文本夹带进终端打开意图。
+///
+/// @author kongweiguang
+fn contains_inline_secret_material(text: &str) -> bool {
+    let upper = text.to_ascii_uppercase();
+    upper.contains("-----BEGIN ") && upper.contains("PRIVATE KEY-----")
+}
+
+/// `host.open` 的协议返回结果：内容标签或受控本地终端启动意图。
+///
+/// 使用 `untagged` 保持对既有 `{"tab": ..., "state": ...}` 返回格式的向后兼容，
+/// 同时通过 `kind = "terminal"` + `deny_unknown_fields` 隔离终端打开载荷。
+///
+/// @author kongweiguang
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum HostOpenResult {
+    Tab(HostOpenTabResult),
+    Terminal(HostOpenTerminalResult),
+}
+
+/// 宿主通过 `mcp.call` 调用插件声明的 MCP 工具。
+///
+/// @author kongweiguang
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct McpCallParams {
+    pub tool: String,
+    pub arguments: Value,
+}
+
+/// 插件响应 `mcp.call` 的标准结果载荷。
+///
+/// @author kongweiguang
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct McpCallResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub structured_content: Option<Value>,
+    #[serde(default)]
+    pub is_error: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -420,7 +632,12 @@ pub fn host_method_supported(method: &str) -> Result<(), ProtocolError> {
         "view.update" | "settings.get" | "state.get" | "state.set" | "log" | "$/progress"
         | "ui.notify" | "ui.confirm" | "ui.prompt" | "ui.pickFile" | "secrets.get"
         | "secrets.set" | "secrets.delete" | "clipboard.read" | "clipboard.write"
-        | "shell.openExternal" | "hosts.list" | "terminal.paste" | "events.subscribe" => Ok(()),
+        | "shell.openExternal" | "hosts.list" | "workspace.context" | "terminal.create"
+        | "terminal.write" | "terminal.snapshot" | "terminal.resize" | "terminal.close"
+        | "terminal.paste" | "ssh.exec" | "sftp.list" | "sftp.read" | "sftp.write"
+        | "port_forward.list" | "port_forward.start" | "port_forward.stop" | "events.subscribe" => {
+            Ok(())
+        }
         _ => Err(invalid("rpc.method", "未知的宿主方法")),
     }
 }

@@ -1206,6 +1206,9 @@ fn target_option_key(target: &WorkspaceTargetRef) -> String {
             runtime,
             ..
         } => format!("container:{runtime:?}:{}:{container_id}", host_id.as_str()),
+        WorkspaceTargetRef::PluginHost { host_id } => {
+            format!("plugin-host:{}", host_id.as_str())
+        }
         WorkspaceTargetRef::Unavailable { raw, .. } => format!("unavailable:{raw}"),
     }
 }

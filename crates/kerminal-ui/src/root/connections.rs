@@ -2598,6 +2598,7 @@ fn persisted_remote_host(target: &Option<WorkspaceTargetRef>) -> Option<(HostId,
         WorkspaceTargetRef::Serial { host_id } => Some((host_id.clone(), RemoteProtocol::Serial)),
         WorkspaceTargetRef::Local { .. }
         | WorkspaceTargetRef::DockerContainer { .. }
+        | WorkspaceTargetRef::PluginHost { .. }
         | WorkspaceTargetRef::Unavailable { .. } => None,
     }
 }

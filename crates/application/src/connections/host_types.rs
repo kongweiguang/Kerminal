@@ -556,7 +556,7 @@ impl HostTypeProvider for ExternalHostProvider {
         }
     }
 
-    /// 插件只能打开自己声明的标签，并由宿主冻结其标题和状态版本。
+    /// 插件只能打开自己声明的标签，或返回经过结构化校验与防凭据检查的受控本地终端。
     async fn open(
         &self,
         host: &PluginHost,
@@ -565,29 +565,107 @@ impl HostTypeProvider for ExternalHostProvider {
         let value = self.call(host, "host.open", cancel).await?;
         let result: kerminal_plugin_protocol::HostOpenResult =
             serde_json::from_value(value).map_err(|_| AppError::invalid("插件主机打开结果无效"))?;
-        let tab = self
-            .plugin
-            .package
-            .manifest
-            .contributes
-            .tabs
-            .iter()
-            .find(|tab| tab.id == result.tab)
-            .ok_or_else(|| AppError::invalid("插件主机返回未声明的标签"))?;
-        let size = serde_json::to_vec(&result.state)
-            .map_err(|_| AppError::invalid("插件标签状态无效"))?
-            .len();
-        if size > kerminal_plugin_protocol::MAX_VIEW_STATE_BYTES {
-            return Err(AppError::invalid("插件标签状态超过上限"));
+        match result {
+            kerminal_plugin_protocol::HostOpenResult::Tab(tab_result) => {
+                let tab = self
+                    .plugin
+                    .package
+                    .manifest
+                    .contributes
+                    .tabs
+                    .iter()
+                    .find(|tab| tab.id == tab_result.tab)
+                    .ok_or_else(|| AppError::invalid("插件主机返回未声明的标签"))?;
+                let size = serde_json::to_vec(&tab_result.state)
+                    .map_err(|_| AppError::invalid("插件标签状态无效"))?
+                    .len();
+                if size > kerminal_plugin_protocol::MAX_VIEW_STATE_BYTES {
+                    return Err(AppError::invalid("插件标签状态超过上限"));
+                }
+                Ok(PluginHostOpenIntent::Content {
+                    provider_id: self.plugin.id.as_str().to_owned(),
+                    content_type_id: format!("{}/{}", self.plugin.id.as_str(), tab.id),
+                    title: self.tab_title(&tab.title)?,
+                    state_version: tab.state_version,
+                    state: tab_result.state,
+                })
+            }
+            kerminal_plugin_protocol::HostOpenResult::Terminal(terminal) => {
+                map_host_open_terminal_intent(terminal)
+            }
         }
-        Ok(PluginHostOpenIntent::Content {
-            provider_id: self.plugin.id.as_str().to_owned(),
-            content_type_id: format!("{}/{}", self.plugin.id.as_str(), tab.id),
-            title: self.tab_title(&tab.title)?,
-            state_version: tab.state_version,
-            state: result.state,
-        })
     }
+}
+
+/// 校验并将协议层 `HostOpenTerminalResult` 映射为 `PluginHostOpenIntent::Terminal`。
+///
+/// 在协议校验的基础上进一步绑定当前宿主的绝对路径语义与 `LocalSessionTarget` 字段边界，
+/// 绝不允许从插件打开结果夹带非本地目标或明文凭据。
+///
+/// @author kongweiguang
+pub fn map_host_open_terminal_intent(
+    terminal: kerminal_plugin_protocol::HostOpenTerminalResult,
+) -> AppResult<PluginHostOpenIntent> {
+    terminal
+        .validate()
+        .map_err(|_| AppError::invalid("插件主机终端打开结果无效"))?;
+    let working_directory = match terminal.cwd {
+        Some(cwd) => {
+            let path = std::path::PathBuf::from(&cwd);
+            if !path.is_absolute() {
+                return Err(AppError::invalid(
+                    "插件主机终端工作目录必须是当前平台绝对路径",
+                ));
+            }
+            Some(path)
+        }
+        None => None,
+    };
+    let environment = terminal
+        .env
+        .into_iter()
+        .map(|(key, value)| {
+            (
+                std::ffi::OsString::from(key),
+                std::ffi::OsString::from(value),
+            )
+        })
+        .collect();
+    let target = SessionTarget::Local(kerminal_domain::sessions::LocalSessionTarget {
+        program: std::ffi::OsString::from(terminal.program),
+        args: terminal
+            .args
+            .into_iter()
+            .map(std::ffi::OsString::from)
+            .collect(),
+        working_directory,
+        environment,
+    });
+    validate_terminal_open_target(&target)?;
+    Ok(PluginHostOpenIntent::Terminal(target))
+}
+
+/// 在 `PluginHostService::open` 边界复核终端意图：只接受非空 `LocalSessionTarget`，拒绝其它传输类型。
+///
+/// @author kongweiguang
+fn validate_terminal_open_target(target: &SessionTarget) -> AppResult<()> {
+    let SessionTarget::Local(local) = target else {
+        return Err(AppError::invalid("插件主机终端意图只允许本地受控命令目标"));
+    };
+    let Some(program) = local.program.to_str() else {
+        return Err(AppError::invalid("插件主机终端程序名必须是有效 UTF-8"));
+    };
+    if program.trim().is_empty() || program.chars().any(char::is_control) {
+        return Err(AppError::invalid("插件主机终端程序名无效"));
+    }
+    if local
+        .working_directory
+        .as_ref()
+        .is_some_and(|dir| !dir.is_absolute())
+    {
+        return Err(AppError::invalid("插件主机终端工作目录必须是绝对路径"));
+    }
+    Ok(())
 }
 
 /// 一个稳定类型只由一个提供方拥有，避免提供方缺失时被其他实现接管。
@@ -1080,6 +1158,9 @@ impl PluginHostService {
             }
             (_, PluginHostOpenIntent::Rdp { host_id }) if host_id != host.id() => {
                 return Err(AppError::invalid("主机返回的 RDP 身份无效"));
+            }
+            (ResolvedHost::Plugin(_), PluginHostOpenIntent::Terminal(target)) => {
+                validate_terminal_open_target(target)?;
             }
             _ => {}
         }

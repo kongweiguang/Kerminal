@@ -9,5 +9,6 @@
   "editor.copy": "复制笔记",
   "settings.title": "笔记设置",
   "settings.preview": "显示笔记预览",
-  "command.check": "笔记：检查 example.com"
+  "command.check": "笔记：检查 example.com",
+  "mcp.read.description": "读取当前已保存的工作区笔记"
 }

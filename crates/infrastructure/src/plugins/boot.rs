@@ -105,7 +105,7 @@ impl ProtocolBootValidator {
         }
         let platform = match &package.manifest.runtime {
             PluginRuntime::None { .. } => Platform::Any,
-            PluginRuntime::Sidecar { .. } => self.platform,
+            PluginRuntime::Sidecar { .. } | PluginRuntime::Oneshot { .. } => self.platform,
         };
         package
             .validate_for_platform(platform)

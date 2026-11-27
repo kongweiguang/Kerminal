@@ -466,3 +466,144 @@ fn dev_reloads_changed_source_in_an_isolated_root() {
     let isolated_root = fs::read_to_string(ready).unwrap();
     assert!(!Path::new(&isolated_root).exists());
 }
+
+#[test]
+/// Oneshot 模板生成单次执行清单与入口，验证构建、校验、平台打包与 conformance 往返。
+fn oneshot_template_builds_checks_packages_and_passes_conformance() {
+    let directory = tempfile::tempdir().unwrap();
+    assert!(
+        !cli(
+            directory.path(),
+            &["create", "acme.conflict", "--no-backend", "--oneshot"]
+        )
+        .status
+        .success()
+    );
+    let created = cli(directory.path(), &["create", "acme.oneshot", "--oneshot"]);
+    assert!(
+        created.status.success(),
+        "{}",
+        String::from_utf8_lossy(&created.stderr)
+    );
+    let project = directory.path().join("acme.oneshot");
+    assert!(project.join("src/main.rs").is_file());
+    assert!(project.join("Cargo.toml").is_file());
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(project.join("kerminal-plugin.json")).unwrap()).unwrap();
+    assert_eq!(manifest["runtime"]["kind"], "oneshot");
+    assert_eq!(manifest["runtime"]["timeout_ms"], 30_000);
+    assert_eq!(manifest["contributes"]["mcp_tools"][0]["name"], "ping");
+
+    let built = Command::new(env!("CARGO_BIN_EXE_kerminal-plugin"))
+        .current_dir(&project)
+        .arg("build")
+        .env("CARGO_NET_OFFLINE", "true")
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let executable = project.join(".kerminal/build/bin").join(if cfg!(windows) {
+        "oneshot.exe"
+    } else {
+        "oneshot"
+    });
+    assert!(executable.is_file());
+    assert!(cli(&project, &["check"]).status.success());
+    assert!(cli(&project, &["package"]).status.success());
+    let current_platform = kerminal_plugin_cli::platform_name(
+        Platform::current().expect("current platform supported"),
+    )
+    .unwrap();
+    let package = project.join(format!(
+        ".kerminal/packages/acme.oneshot-0.1.0-{current_platform}.kplugin"
+    ));
+    assert!(package.is_file());
+    assert!(
+        cli(&project, &["check", package.to_str().unwrap()])
+            .status
+            .success()
+    );
+    assert!(conformance::run_oneshot(&executable, "acme.oneshot", Some(30_000)).is_ok());
+    assert!(
+        cli(&project, &["conformance", executable.to_str().unwrap()])
+            .status
+            .success()
+    );
+    assert!(
+        !cli(
+            &project,
+            &[
+                "conformance",
+                executable.to_str().unwrap(),
+                "--oneshot",
+                "--fixture-mode"
+            ]
+        )
+        .status
+        .success()
+    );
+}
+
+#[test]
+/// Oneshot 平台资产同样只携带目标平台二进制，并保留可选 `timeout_ms` 契约校验。
+fn oneshot_package_contains_only_target_executable() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("input");
+    fs::create_dir_all(root.join("bin")).unwrap();
+    fs::write(
+        root.join("kerminal-plugin.json"),
+        serde_json::to_vec(&json!({
+            "schema": 1,
+            "id": "acme.oneshot",
+            "name": {"en": "Oneshot Plugin"},
+            "description": {"en": "Oneshot Test"},
+            "version": "1.0.0",
+            "api": "^1.0",
+            "publisher": "acme",
+            "runtime": {
+                "kind": "oneshot",
+                "main": {
+                    "windows-x86_64": "bin/win-oneshot.exe",
+                    "linux-x86_64": "bin/linux-oneshot"
+                },
+                "timeout_ms": 5000
+            },
+            "contributes": {},
+            "views": {}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    fs::write(root.join("bin/win-oneshot.exe"), b"windows").unwrap();
+    fs::write(root.join("bin/linux-oneshot"), b"linux").unwrap();
+    let output = directory.path().join("out");
+    let path = archive::package(
+        &root,
+        &output,
+        Platform::WindowsX86_64,
+        ManifestPolicy::ThirdParty,
+    )
+    .unwrap();
+    let unpacked = archive::unpack(&path).unwrap();
+    assert!(unpacked.path().join("bin/win-oneshot.exe").is_file());
+    assert!(!unpacked.path().join("bin/linux-oneshot").exists());
+    assert!(
+        archive::check(
+            &path,
+            Some(Platform::WindowsX86_64),
+            ManifestPolicy::ThirdParty
+        )
+        .is_ok()
+    );
+    assert!(
+        archive::check(
+            &path,
+            Some(Platform::LinuxX86_64),
+            ManifestPolicy::ThirdParty
+        )
+        .is_err()
+    );
+}

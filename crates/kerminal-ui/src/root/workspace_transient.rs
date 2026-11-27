@@ -224,13 +224,16 @@ fn host_id_is_external(host_id: &kerminal_domain::identity::HostId) -> bool {
     host_id.as_str().starts_with("external:")
 }
 
-/// 统一判断所有 typed 远端目标中的 host identity，包括可能持有远端宿主的容器文件。
+/// 统一判断所有 typed 远端目标中的 host identity，包括可能持有远端宿主的容器文件与插件主机引用。
+///
+/// @author kongweiguang
 fn target_is_external(target: &WorkspaceTargetRef) -> bool {
     match target {
         WorkspaceTargetRef::Ssh { host_id }
         | WorkspaceTargetRef::Telnet { host_id }
         | WorkspaceTargetRef::Serial { host_id }
-        | WorkspaceTargetRef::DockerContainer { host_id, .. } => host_id_is_external(host_id),
+        | WorkspaceTargetRef::DockerContainer { host_id, .. }
+        | WorkspaceTargetRef::PluginHost { host_id } => host_id_is_external(host_id),
         WorkspaceTargetRef::Local { .. } | WorkspaceTargetRef::Unavailable { .. } => false,
     }
 }

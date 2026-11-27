@@ -181,14 +181,16 @@ fn plugin_digest(
         digest.update(path.as_bytes());
         digest.update(bytes.as_ref());
     }
-    let PluginRuntime::Sidecar { main, .. } = &prepared.package.manifest.runtime else {
-        return Err(io::Error::other("主机表单验收只支持 Sidecar 插件").into());
+    let (PluginRuntime::Sidecar { main, .. } | PluginRuntime::Oneshot { main, .. }) =
+        &prepared.package.manifest.runtime
+    else {
+        return Err(io::Error::other("主机表单验收只支持进程型插件").into());
     };
     let platform =
-        Platform::current().ok_or_else(|| io::Error::other("当前平台无法核对 Sidecar 入口"))?;
+        Platform::current().ok_or_else(|| io::Error::other("当前平台无法核对插件可执行入口"))?;
     let main = main
         .get(&platform)
-        .ok_or_else(|| io::Error::other("主机表单验收插件未声明当前平台 Sidecar"))?;
+        .ok_or_else(|| io::Error::other("主机表单验收插件未声明当前平台可执行入口"))?;
     digest.update(fs::read(prepared.directory.join(main))?);
     Ok(format!("{:x}", digest.finalize()))
 }

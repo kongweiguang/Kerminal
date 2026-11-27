@@ -2,7 +2,10 @@
 //!
 //! @author kongweiguang
 
-use std::{future::Future, sync::Arc};
+use std::{
+    future::Future,
+    sync::{Arc, RwLock as StdRwLock},
+};
 
 use kerminal_application::{
     AppError, AppResult,
@@ -14,6 +17,7 @@ use kerminal_application::{
     executor::ApplicationTaskExecutor,
     files::FileService,
     operations::OperationsService,
+    plugin_runtime::PluginRuntimeService,
     plugins::PluginRegistry,
     preferences::{ConfigurationValidationService, PreferencesService, ProfileService},
     sessions::SessionService,
@@ -21,6 +25,15 @@ use kerminal_application::{
 };
 use kerminal_domain::identity::AgentSessionId;
 use tokio_util::sync::CancellationToken;
+
+/// 动态挂载的外部插件运行时与语言环境，供 `McpServices` 在桌面异步装配或无头构造后复用同一共享槽位。
+///
+/// @author kongweiguang
+#[derive(Clone, Default)]
+pub(crate) struct PluginRuntimeSlot {
+    pub(crate) runtime: Option<Arc<PluginRuntimeService>>,
+    pub(crate) locale: Option<String>,
+}
 
 /// 标识 MCP 当前运行传输模式，供发现与快照工具如实报告能力，避免无头模式误报桌面 Agent 缺失。
 ///
@@ -60,6 +73,8 @@ pub struct McpServices {
     pub(crate) configuration_validation: Option<ConfigurationValidationService>,
     /// MCP 目录和请求门禁必须复用组合根冻结的同一份插件启用视图。
     pub(crate) plugins: Option<Arc<PluginRegistry>>,
+    /// 外部插件运行服务可通过共享槽位在桌面异步装配后注入，保证既有 MCP 控制器与请求句柄立即可见。
+    pub(crate) plugin_runtime: Arc<StdRwLock<PluginRuntimeSlot>>,
     pub(crate) task_executor: Option<ApplicationTaskExecutor>,
     pub(crate) agent_scope: Option<AgentSessionId>,
     /// Agent 终端命令路由在每次请求时读取已提交设置，保持与设置页即时一致。
@@ -83,6 +98,7 @@ impl McpServices {
             profiles: None,
             configuration_validation: None,
             plugins: None,
+            plugin_runtime: Arc::new(StdRwLock::new(PluginRuntimeSlot::default())),
             task_executor: None,
             agent_scope: None,
             preferences: None,
@@ -183,6 +199,52 @@ impl McpServices {
     pub fn with_plugins(mut self, plugins: Arc<PluginRegistry>) -> Self {
         self.plugins = Some(plugins);
         self
+    }
+
+    /// 注入外部插件运行时，使 MCP 能动态列举并调用已启用插件的 `contributes.mcp_tools`。
+    ///
+    /// 使用共享写锁槽位写入，保证构造阶段先克隆给 `McpRuntimeController` 的服务副本也能同步感知。
+    ///
+    /// @author kongweiguang
+    pub fn with_plugin_runtime(self, runtime: Arc<PluginRuntimeService>) -> Self {
+        if let Ok(mut slot) = self.plugin_runtime.write() {
+            slot.runtime = Some(runtime);
+        }
+        self
+    }
+
+    /// 指定外部插件工具描述本地化所使用的语言区域标识（默认 `"en"`）。
+    ///
+    /// @author kongweiguang
+    pub fn with_plugin_locale(self, locale: impl Into<String>) -> Self {
+        if let Ok(mut slot) = self.plugin_runtime.write() {
+            slot.locale = Some(locale.into());
+        }
+        self
+    }
+
+    /// 在运行时装配完成后更新外部插件运行时与语言区域，供桌面组合根延迟安装外部插件后注入。
+    ///
+    /// @author kongweiguang
+    pub fn set_plugin_runtime(
+        &self,
+        runtime: Arc<PluginRuntimeService>,
+        locale: impl Into<String>,
+    ) {
+        if let Ok(mut slot) = self.plugin_runtime.write() {
+            slot.runtime = Some(runtime);
+            slot.locale = Some(locale.into());
+        }
+    }
+
+    /// 读取当前生效的外部插件运行时与语言区域快照，锁中毒时显式降级为未就绪，避免 panic。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn plugin_runtime(&self) -> Option<(Arc<PluginRuntimeService>, String)> {
+        let slot = self.plugin_runtime.read().ok()?;
+        let runtime = slot.runtime.clone()?;
+        let locale = slot.locale.clone().unwrap_or_else(|| "en".to_owned());
+        Some((runtime, locale))
     }
 
     /// 为受管 Agent 的 session-scoped endpoint 建立不可变调用上下文。
@@ -342,10 +404,16 @@ impl McpServices {
         }
     }
 
-    /// 在应用 tracker 内执行请求，并在取消时通知 handler 后等待其协作清理完成。
+    /// 在应用 tracker 内执行请求，并在请求取消、MCP 服务关闭或应用关闭时通知 handler 并等待其协作清理完成。
+    ///
+    /// RMCP `StreamableHttpService` 不会把外层取消令牌传递给内部会话的 `context.ct`，
+    /// 因此需显式联动 `server_cancellation`，确保 `McpServerHandle::shutdown` 能立即唤醒在途工具调用。
+    ///
+    /// @author kongweiguang
     pub(crate) async fn run_request<T, Build, Fut>(
         &self,
         request_cancellation: CancellationToken,
+        server_cancellation: CancellationToken,
         build: Build,
     ) -> AppResult<T>
     where
@@ -358,13 +426,24 @@ impl McpServices {
                 let request_cancellation = request_cancellation.clone();
                 executor
                     .run(move |shutdown_cancellation| async move {
-                        run_cancellable_request(request_cancellation, shutdown_cancellation, build)
-                            .await
+                        run_cancellable_request(
+                            request_cancellation,
+                            server_cancellation,
+                            shutdown_cancellation,
+                            build,
+                        )
+                        .await
                     })
                     .await
             }
             None => {
-                run_cancellable_request(request_cancellation, CancellationToken::new(), build).await
+                run_cancellable_request(
+                    request_cancellation,
+                    server_cancellation,
+                    CancellationToken::new(),
+                    build,
+                )
+                .await
             }
         }
     }
@@ -396,9 +475,12 @@ impl std::fmt::Display for McpServicesValidationError {
 
 impl std::error::Error for McpServicesValidationError {}
 
-/// 将请求取消和应用关闭合并到 handler child token，并等待 handler 完成自身资源清理。
+/// 将请求取消、MCP 服务关闭和应用关闭合并到 handler child token，并等待 handler 完成自身资源清理。
+///
+/// @author kongweiguang
 async fn run_cancellable_request<T, Build, Fut>(
     request_cancellation: CancellationToken,
+    server_cancellation: CancellationToken,
     shutdown_cancellation: CancellationToken,
     build: Build,
 ) -> AppResult<T>
@@ -412,6 +494,10 @@ where
         biased;
         result = operation.as_mut() => result,
         _ = request_cancellation.cancelled() => {
+            handler_cancellation.cancel();
+            operation.as_mut().await
+        }
+        _ = server_cancellation.cancelled() => {
             handler_cancellation.cancel();
             operation.as_mut().await
         }

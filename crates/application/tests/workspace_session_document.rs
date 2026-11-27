@@ -485,3 +485,123 @@ fn malformed_known_pinned_container_is_rejected() {
         WorkspaceSessionInvalidReason::InvalidSchema
     );
 }
+
+/// 插件托管主机目标往返序列化仅写出 `kind` 与 `hostId`，禁止持久化环境变量或运行参数。
+/// @author kongweiguang
+#[test]
+fn plugin_host_target_round_trips_with_host_id_only_and_never_persists_secrets() {
+    let mut source = valid_document();
+    source["terminalPanes"] = json!([{
+        "id": "pane-plugin",
+        "title": "Plugin Host",
+        "machineId": "plugin-host-1",
+        "mode": "ssh",
+        "target": {
+            "kind": "pluginHost",
+            "hostId": "plugin-host-1"
+        },
+        "prompt": "",
+        "status": "offline"
+    }]);
+    source["terminalTabs"] = json!([{
+        "id": "tab-plugin",
+        "title": "Plugin Host",
+        "machineId": "plugin-host-1",
+        "layout": { "type": "pane", "paneId": "pane-plugin" }
+    }]);
+
+    let mut document = WorkspaceSessionDocument::try_from_value(source).unwrap();
+    let snapshot = document.workspace_snapshot().unwrap();
+    assert_eq!(
+        snapshot.terminal_panes[0].target,
+        Some(
+            kerminal_application::workspace::WorkspaceTargetRef::PluginHost {
+                host_id: HostId::parse("plugin-host-1").unwrap(),
+            }
+        )
+    );
+
+    document.update_known_fields(&snapshot).unwrap();
+    let encoded_pane = &document.as_value()["terminalPanes"][0];
+    assert_eq!(
+        encoded_pane["target"],
+        json!({
+            "kind": "pluginHost",
+            "hostId": "plugin-host-1"
+        })
+    );
+    assert!(encoded_pane.get("env").is_none());
+    assert!(encoded_pane.get("shell").is_none());
+    assert!(encoded_pane.get("args").is_none());
+    assert!(encoded_pane.get("remoteCommand").is_none());
+}
+
+/// 插件托管主机若携带 `env`/`shell`/`args`/`secret` 等额外字段或快照内夹带运行参数，必须被严格拒绝。
+/// @author kongweiguang
+#[test]
+fn plugin_host_target_rejects_extra_secret_or_runtime_fields() {
+    for extra_field in [
+        ("env", json!({"API_KEY": "secret"})),
+        ("shell", json!("/bin/sh")),
+        ("secret", json!("raw")),
+    ] {
+        let mut source = valid_document();
+        let mut target = json!({
+            "kind": "pluginHost",
+            "hostId": "plugin-host-1"
+        });
+        target
+            .as_object_mut()
+            .unwrap()
+            .insert(extra_field.0.to_owned(), extra_field.1);
+        source["terminalPanes"] = json!([{
+            "id": "pane-plugin",
+            "title": "Plugin Host",
+            "machineId": "plugin-host-1",
+            "mode": "local",
+            "target": target,
+            "prompt": "",
+            "status": "offline"
+        }]);
+        source["terminalTabs"] = json!([{
+            "id": "tab-plugin",
+            "title": "Plugin Host",
+            "machineId": "plugin-host-1",
+            "layout": { "type": "pane", "paneId": "pane-plugin" }
+        }]);
+        assert_eq!(
+            WorkspaceSessionDocument::try_from_value(source).unwrap_err(),
+            WorkspaceSessionInvalidReason::InvalidSchema
+        );
+    }
+
+    let mut document = WorkspaceSessionDocument::try_from_value(json!({
+        "version": 3,
+        "sidebarMachines": [],
+        "terminalPanes": [{
+            "id": "pane-plugin",
+            "title": "Plugin Host",
+            "machineId": "plugin-host-1",
+            "mode": "local",
+            "target": { "kind": "pluginHost", "hostId": "plugin-host-1" },
+            "prompt": "",
+            "status": "offline"
+        }],
+        "terminalTabs": [{
+            "id": "tab-plugin",
+            "title": "Plugin Host",
+            "machineId": "plugin-host-1",
+            "layout": { "type": "pane", "paneId": "pane-plugin" }
+        }]
+    }))
+    .unwrap();
+    let mut snapshot = document.workspace_snapshot().unwrap();
+    snapshot.terminal_panes[0].env = Some(std::collections::BTreeMap::from([(
+        "SECRET_TOKEN".to_owned(),
+        "plaintext".to_owned(),
+    )]));
+    assert_eq!(
+        document.update_known_fields(&snapshot).unwrap_err(),
+        WorkspaceSessionInvalidReason::InvalidSchema
+    );
+}

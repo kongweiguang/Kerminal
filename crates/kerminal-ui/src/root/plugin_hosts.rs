@@ -214,11 +214,7 @@ impl RootView {
                             Ok(())
                         }
                         PluginHostOpenIntent::Terminal(target) => {
-                            root.create_terminal_for_target(
-                                TerminalTargetRequest::ExplicitHost { host_id, target },
-                                window,
-                                cx,
-                            );
+                            root.create_plugin_host_terminal_tab(host_id, target, window, cx);
                             Ok(())
                         }
                         PluginHostOpenIntent::Content {
@@ -274,5 +270,171 @@ impl RootView {
             });
         })
         .detach();
+    }
+
+    /// 打开插件主机终端意图，创建真实终端标签并只持久化 `WorkspaceTargetRef::PluginHost`。
+    /// 绝不把插件返回的环境变量、命令或明文参数写入 `workspace-session.json`，冷启动统一重走 `host.open`。
+    ///
+    /// @author kongweiguang
+    fn create_plugin_host_terminal_tab(
+        &mut self,
+        host_id: HostId,
+        target: kerminal_domain::sessions::SessionTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.host_shutdown_requested
+            || self.pending_quit_intent.is_some()
+            || self.quit_ready_intent.is_some()
+        {
+            return;
+        }
+        if self.workspace_load_pending {
+            self.status = Some("正在读取工作区，请稍后再创建终端。".into());
+            cx.notify();
+            return;
+        }
+        if self.is_creating_session {
+            self.status = Some(crate::locale::text(
+                "正在创建终端，请稍后重试。",
+                "A terminal is being created. Try again when it finishes.",
+            ));
+            cx.notify();
+            return;
+        }
+        self.is_creating_session = true;
+        self.pending_terminal_creation_owner = None;
+        self.status = Some("正在连接终端…".into());
+
+        let recovery_reserved_height = recovery_banner_height(&self.configuration_recovery);
+        let size =
+            terminal_size_for_window(window, recovery_reserved_height, &self.terminal_metrics);
+        let tab_title = self
+            .host_navigation
+            .as_ref()
+            .and_then(|navigation| navigation.read(cx).display_name_for(&host_id))
+            .map(|name| name.to_string())
+            .unwrap_or_else(|| host_id.as_str().to_owned());
+        let pane = plugin_host_terminal_pane(host_id, &target, &tab_title);
+        let reservation =
+            match self.reserve_new_workspace_terminal_tab(pane, tab_title, size, false, cx) {
+                Ok(reservation) => reservation,
+                Err(error) => {
+                    self.finish_unreserved_terminal_creation();
+                    self.status = Some(error);
+                    cx.notify();
+                    return;
+                }
+            };
+        let pane_id = reservation.pane_id.clone();
+        self.set_center_panel(CenterPanel::Terminal, window, cx);
+        self.remember_new_workspace_pane_focus_intent(
+            reservation.tab_id.clone(),
+            pane_id.clone(),
+            reservation.generation,
+            window,
+            cx,
+        );
+        if self
+            .workspace_runtime
+            .set_pending_size(&pane_id, size)
+            .is_err()
+        {
+            self.cancel_workspace_restore(&pane_id);
+            let _ = self.workspace_runtime.remove_empty_pane(&pane_id);
+            self.workspace_runtime
+                .remove_tab_layout(&reservation.tab_id);
+            self.finish_unreserved_terminal_creation();
+            self.status = Some("无法为终端 pane 保留窗口尺寸。".into());
+            self.refresh_workspace_views(cx);
+            cx.notify();
+            return;
+        }
+        let _ = self
+            .workspace_runtime
+            .set_restore_target(&pane_id, target.clone());
+
+        #[cfg(feature = "acceptance-metrics")]
+        if matches!(target, kerminal_domain::sessions::SessionTarget::Local(_)) {
+            self.pending_fresh_terminal_probes
+                .insert(pane_id.clone(), reservation.generation);
+        }
+
+        self.set_pending_terminal_creation_owner(
+            reservation.tab_id.clone(),
+            pane_id.clone(),
+            reservation.generation,
+        );
+        if let Err(error) = self.open_workspace_terminal_pane(
+            terminal_open::WorkspaceTerminalOpenRequest {
+                tab_id: reservation.tab_id.clone(),
+                pane_id: pane_id.clone(),
+                kind: WorkspaceTerminalOpenKind::Direct(target),
+                size,
+                lease: None,
+                transient: reservation.transient,
+                generation: reservation.generation,
+                cancellation: reservation.cancellation.clone(),
+            },
+            cx,
+        ) {
+            if !self.rollback_unpublished_terminal_creation(
+                &reservation.tab_id,
+                &pane_id,
+                reservation.generation,
+            ) {
+                reservation.cancellation.cancel();
+                self.finish_pending_terminal_creation(
+                    &reservation.tab_id,
+                    &pane_id,
+                    reservation.generation,
+                );
+            }
+            self.status = Some(error);
+            self.refresh_workspace_views(cx);
+            cx.notify();
+        }
+    }
+}
+
+/// 构造插件托管终端对应的工作区持久 pane，只保存 `WorkspaceTargetRef::PluginHost { host_id }`，
+/// 刻意清空 `shell`/`args`/`cwd`/`env`/`remote_command` 防止任何插件运行态秘密落盘。
+///
+/// @author kongweiguang
+pub(super) fn plugin_host_terminal_pane(
+    host_id: HostId,
+    target: &kerminal_domain::sessions::SessionTarget,
+    title: &str,
+) -> WorkspaceSessionPane {
+    let mode = match target {
+        kerminal_domain::sessions::SessionTarget::Local(_) => WorkspacePaneMode::Local,
+        kerminal_domain::sessions::SessionTarget::Ssh(_) => WorkspacePaneMode::Ssh,
+        kerminal_domain::sessions::SessionTarget::Telnet(_) => WorkspacePaneMode::Telnet,
+        kerminal_domain::sessions::SessionTarget::Serial(_) => WorkspacePaneMode::Serial,
+        kerminal_domain::sessions::SessionTarget::Container(_) => WorkspacePaneMode::Container,
+    };
+    WorkspaceSessionPane {
+        id: PaneId::new(),
+        title: title.to_owned(),
+        machine_id: host_id.as_str().to_owned(),
+        mode,
+        target: Some(WorkspaceTargetRef::PluginHost { host_id }),
+        remote_host_id: None,
+        container_id: None,
+        profile_id: None,
+        shell: None,
+        args: None,
+        cwd: None,
+        current_cwd: None,
+        env: None,
+        remote_command: None,
+        tmux_binding: None,
+        prompt: String::new(),
+        status: WorkspaceMachineStatus::Offline,
+        latency_ms: None,
+        local_machine_scope: Some(
+            kerminal_application::workspace::WorkspaceLocalMachineScope::Workspace,
+        ),
+        output_history: None,
     }
 }

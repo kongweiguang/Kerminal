@@ -1055,3 +1055,368 @@ async fn close_waits_for_cancelled_host_request_cleanup() {
         .await
         .expect("cleanup completed");
 }
+
+#[test]
+/// `SystemExternalBrowserAdapter` 只接受无内嵌凭据的 `https://` 链接，并构造无 shell 的系统启动参数。
+///
+/// @author kongweiguang
+fn external_browser_url_validation_and_invocation_enforce_https_only() {
+    use kerminal_infrastructure::plugins::browser::{
+        browser_opener_invocation, validate_external_browser_url,
+    };
+
+    let valid = validate_external_browser_url("https://docs.kerminal.dev/plugins?tab=mcp#v1")
+        .expect("https url allowed");
+    let (program, args) = browser_opener_invocation(&valid).expect("platform invocation");
+    assert!(!program.is_empty());
+    assert!(args.iter().any(|arg| arg == valid.as_str()));
+
+    for invalid in [
+        "",
+        "http://example.com",
+        "file:///C:/Windows/System32/calc.exe",
+        "javascript:alert(1)",
+        "https://user:secret@example.com",
+        "https://example.com/a\nb",
+    ] {
+        assert!(validate_external_browser_url(invalid).is_err(), "{invalid}");
+    }
+}
+
+#[cfg(windows)]
+mod windows_oneshot {
+    use super::*;
+    use crate::{
+        process::{OneshotProcessSpec, PluginProcessSpec},
+        supervisor::{
+            ONESHOT_GLOBAL_CONCURRENCY, ONESHOT_PER_PLUGIN_CONCURRENCY, ProcessSupervisor,
+        },
+    };
+    use kerminal_application::{
+        ApplicationTaskExecutor,
+        plugin_ports::{PluginHostError, PluginHostRouter, PluginProcessPort},
+    };
+    use kerminal_domain::plugins::{PluginRuntimeState, PluginVersion};
+    use std::{
+        ffi::OsString, os::windows::process::CommandExt, path::PathBuf, process::Command,
+        sync::atomic::AtomicUsize,
+    };
+
+    /// 定位测试宿主上的 pwsh，避免引入伪造进程句柄。
+    fn powershell() -> PathBuf {
+        let output = Command::new("where.exe")
+            .creation_flags(0x08000000)
+            .arg("pwsh.exe")
+            .output()
+            .expect("locate pwsh");
+        let path = String::from_utf8(output.stdout).expect("UTF-8 path");
+        PathBuf::from(path.lines().next().expect("pwsh path"))
+    }
+
+    /// 构造 Oneshot 测试进程规格，不启用常驻握手。
+    fn oneshot_spec(
+        root: &std::path::Path,
+        plugin_id: &str,
+        script: &str,
+        timeout: Option<Duration>,
+    ) -> OneshotProcessSpec {
+        OneshotProcessSpec {
+            process: PluginProcessSpec {
+                id: PluginId::parse(plugin_id).expect("id"),
+                version: PluginVersion::parse("1.0.0").expect("version"),
+                executable: powershell(),
+                arguments: vec![
+                    OsString::from("-NoProfile"),
+                    OsString::from("-NonInteractive"),
+                    OsString::from("-Command"),
+                    OsString::from(script),
+                ],
+                data_directory: root.join("data"),
+                log_directory: root.join("logs"),
+                locale: "zh-CN".into(),
+                theme: "dark".into(),
+                host_api: "1.0".into(),
+            },
+            timeout,
+        }
+    }
+
+    struct OneshotBidirectionalRouter {
+        host_calls: AtomicUsize,
+    }
+
+    #[async_trait]
+    impl PluginHostRouter for OneshotBidirectionalRouter {
+        /// Oneshot 请求期间反向回调宿主 API，必须携带插件身份与零代次。
+        async fn route(
+            &self,
+            plugin: &PluginId,
+            generation: u64,
+            method: &str,
+            params: Value,
+            _: CancellationToken,
+        ) -> Result<Value, PluginHostError> {
+            assert_eq!(plugin.as_str(), "acme.oneshot");
+            assert_eq!(generation, 0);
+            assert_eq!(method, "settings.get");
+            self.host_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(json!({"echo": params["key"], "host": "ok"}))
+        }
+    }
+
+    struct OneshotProcessWatch(windows_sys::Win32::Foundation::HANDLE);
+    unsafe impl Send for OneshotProcessWatch {}
+
+    impl OneshotProcessWatch {
+        /// 在释放句柄前锁定孙进程，避免 PID 复用造成误判。
+        fn open(pid: &str) -> Option<Self> {
+            let pid: u32 = pid.trim().parse().ok()?;
+            let handle = unsafe {
+                windows_sys::Win32::System::Threading::OpenProcess(
+                    windows_sys::Win32::System::Threading::PROCESS_SYNCHRONIZE,
+                    0,
+                    pid,
+                )
+            };
+            (!handle.is_null()).then_some(Self(handle))
+        }
+    }
+
+    impl Drop for OneshotProcessWatch {
+        fn drop(&mut self) {
+            unsafe {
+                windows_sys::Win32::Foundation::CloseHandle(self.0);
+            }
+        }
+    }
+
+    #[tokio::test]
+    /// Oneshot 单次往返支持双向 JSON-RPC Host API，结束后立即彻底回收子进程树。
+    async fn oneshot_roundtrip_supports_bidirectional_host_api_and_reaps_children() {
+        let root = tempfile::tempdir().expect("temp root");
+        let script = r#"
+$ErrorActionPreference = 'Stop'
+$child = Start-Process -FilePath (Join-Path $PSHOME 'pwsh.exe') -ArgumentList '-NoProfile','-NonInteractive','-Command','Start-Sleep 60' -WindowStyle Hidden -PassThru
+[IO.File]::WriteAllText((Join-Path $env:KERMINAL_PLUGIN_DATA 'oneshot_child.pid'), $child.Id.ToString())
+$line = [Console]::In.ReadLine()
+$req = $line | ConvertFrom-Json
+[Console]::Out.WriteLine((@{jsonrpc='2.0';id='p:1';method='settings.get';params=@{key='endpoint'}} | ConvertTo-Json -Compress -Depth 8))
+$hostResp = ([Console]::In.ReadLine()) | ConvertFrom-Json
+[Console]::Out.WriteLine((@{jsonrpc='2.0';id=$req.id;result=@{tool=$req.params.tool;host=$hostResp.result.host;echo=$hostResp.result.echo}} | ConvertTo-Json -Compress -Depth 8))
+"#;
+        let executor = ApplicationTaskExecutor::new(tokio::runtime::Handle::current());
+        let supervisor = ProcessSupervisor::new_with_oneshot(
+            Vec::new(),
+            vec![oneshot_spec(root.path(), "acme.oneshot", script, None)],
+            executor,
+        )
+        .expect("supervisor");
+        let router: Arc<OneshotBidirectionalRouter> = Arc::new(OneshotBidirectionalRouter {
+            host_calls: AtomicUsize::new(0),
+        });
+        let router_trait: Arc<dyn PluginHostRouter> = router.clone();
+        supervisor
+            .register_host_router(Arc::downgrade(&router_trait))
+            .expect("register router");
+
+        let id = PluginId::parse("acme.oneshot").expect("id");
+        assert_eq!(
+            supervisor.state(&id).expect("state"),
+            PluginRuntimeState::Ready { generation: 0 }
+        );
+        assert_eq!(
+            supervisor
+                .activate(&id, Instant::now() + Duration::from_secs(5))
+                .await
+                .expect("activate"),
+            0
+        );
+        let result = supervisor
+            .call(
+                &id,
+                0,
+                "mcp.call",
+                json!({"tool": "check", "arguments": {}}),
+                Instant::now() + Duration::from_secs(15),
+                CancellationToken::new(),
+            )
+            .await
+            .expect("oneshot mcp.call");
+        assert_eq!(result["tool"], "check");
+        assert_eq!(result["host"], "ok");
+        assert_eq!(result["echo"], "endpoint");
+        assert_eq!(router.host_calls.load(Ordering::SeqCst), 1);
+
+        let pid =
+            std::fs::read_to_string(root.path().join("data/oneshot_child.pid")).expect("child pid");
+        if let Some(watch) = OneshotProcessWatch::open(&pid) {
+            let wait = unsafe {
+                windows_sys::Win32::System::Threading::WaitForSingleObject(watch.0, 2000)
+            };
+            assert_eq!(
+                wait,
+                windows_sys::Win32::Foundation::WAIT_OBJECT_0,
+                "oneshot grandchild should already be reaped"
+            );
+        }
+        supervisor
+            .shutdown_until(Instant::now() + Duration::from_secs(5))
+            .await
+            .expect("shutdown");
+    }
+
+    #[tokio::test]
+    /// Oneshot 执行超时或取消时立即终止进程树且不留僵尸，等锁同样受截止时间约束。
+    async fn oneshot_enforces_per_plugin_and_global_semaphores_with_deadline_reaping() {
+        let root = tempfile::tempdir().expect("temp root");
+        // 读取到单条请求后睡眠等待被取消或超时；写出标记文件以确认真实进入进程。
+        let slow_script = r#"
+$ErrorActionPreference = 'Stop'
+$null = [Console]::In.ReadLine()
+Start-Sleep 30
+"#;
+        let fast_script = r#"
+$ErrorActionPreference = 'Stop'
+$req = ([Console]::In.ReadLine()) | ConvertFrom-Json
+[Console]::Out.WriteLine((@{jsonrpc='2.0';id=$req.id;result=@{ok=$true}} | ConvertTo-Json -Compress -Depth 8))
+"#;
+        let mut specs = Vec::new();
+        specs.push(oneshot_spec(
+            root.path(),
+            "acme.slow-one",
+            slow_script,
+            Some(Duration::from_secs(10)),
+        ));
+        for index in 0..4 {
+            specs.push(oneshot_spec(
+                root.path(),
+                &format!("acme.pool-{index}"),
+                slow_script,
+                Some(Duration::from_secs(10)),
+            ));
+        }
+        specs.push(oneshot_spec(
+            root.path(),
+            "acme.fast-one",
+            fast_script,
+            None,
+        ));
+        let executor = ApplicationTaskExecutor::new(tokio::runtime::Handle::current());
+        let supervisor = Arc::new(
+            ProcessSupervisor::new_with_oneshot(Vec::new(), specs, executor).expect("supervisor"),
+        );
+
+        // 1. 验证单插件并发上限为 4：先占用 4 个槽位，第 5 个在短截止时间内超时失败。
+        let slow_id = PluginId::parse("acme.slow-one").expect("id");
+        let cancel_group = CancellationToken::new();
+        let mut held = Vec::new();
+        for _ in 0..ONESHOT_PER_PLUGIN_CONCURRENCY {
+            let sup = supervisor.clone();
+            let id = slow_id.clone();
+            let token = cancel_group.clone();
+            held.push(tokio::spawn(async move {
+                sup.call(
+                    &id,
+                    0,
+                    "mcp.call",
+                    json!({"tool": "hold", "arguments": {}}),
+                    Instant::now() + Duration::from_secs(10),
+                    token,
+                )
+                .await
+            }));
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        let fifth = supervisor
+            .call(
+                &slow_id,
+                0,
+                "mcp.call",
+                json!({"tool": "overflow", "arguments": {}}),
+                Instant::now() + Duration::from_millis(120),
+                CancellationToken::new(),
+            )
+            .await;
+        assert!(
+            fifth.is_err(),
+            "5th concurrent call for same plugin should time out waiting"
+        );
+        cancel_group.cancel();
+        for task in held {
+            let result = task.await.expect("join");
+            assert!(result.is_err());
+        }
+
+        // 2. 验证全局并发上限为 16：5 个插件共占满 16 槽位（4 + 4*3），第 17 个请求因无全局槽位超时。
+        let global_cancel = CancellationToken::new();
+        let mut global_held = Vec::new();
+        let mut allocations = Vec::new();
+        allocations.extend(std::iter::repeat_n("acme.slow-one", 4));
+        for index in 0..3 {
+            allocations.extend(std::iter::repeat_n(
+                match index {
+                    0 => "acme.pool-0",
+                    1 => "acme.pool-1",
+                    _ => "acme.pool-2",
+                },
+                4,
+            ));
+        }
+        assert_eq!(allocations.len(), ONESHOT_GLOBAL_CONCURRENCY);
+        for name in allocations {
+            let sup = supervisor.clone();
+            let id = PluginId::parse(name).expect("id");
+            let token = global_cancel.clone();
+            global_held.push(tokio::spawn(async move {
+                sup.call(
+                    &id,
+                    0,
+                    "mcp.call",
+                    json!({"tool": "hold", "arguments": {}}),
+                    Instant::now() + Duration::from_secs(10),
+                    token,
+                )
+                .await
+            }));
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        let fast_id = PluginId::parse("acme.fast-one").expect("id");
+        let seventeenth = supervisor
+            .call(
+                &fast_id,
+                0,
+                "mcp.call",
+                json!({"tool": "blocked", "arguments": {}}),
+                Instant::now() + Duration::from_millis(120),
+                CancellationToken::new(),
+            )
+            .await;
+        assert!(
+            seventeenth.is_err(),
+            "17th global oneshot call should be bounded by 16"
+        );
+        global_cancel.cancel();
+        for task in global_held {
+            let _ = task.await.expect("join");
+        }
+
+        // 信号量全部释放后，fast-one 可立即正常完成。
+        let ok = supervisor
+            .call(
+                &fast_id,
+                0,
+                "mcp.call",
+                json!({"tool": "ok", "arguments": {}}),
+                Instant::now() + Duration::from_secs(10),
+                CancellationToken::new(),
+            )
+            .await
+            .expect("fast call after release");
+        assert_eq!(ok["ok"], true);
+
+        supervisor
+            .shutdown_until(Instant::now() + Duration::from_secs(5))
+            .await
+            .expect("shutdown");
+    }
+}

@@ -20,7 +20,24 @@
   },
   "contributes": {
     "host_types": [{"id": "http-endpoint", "title": "%host.title%", "schema": "schemas/host.json"}],
-    "tabs": [{"id": "http-result", "title": "%result.title%", "view": "http.result", "state_version": 1}]
+    "tabs": [{"id": "http-result", "title": "%result.title%", "view": "http.result", "state_version": 1}],
+    "mcp_tools": [
+      {
+        "name": "check_endpoint",
+        "description": "%mcp.check.description%",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "url": {
+              "type": "string",
+              "description": "Allowed https://example.com URL to probe"
+            }
+          },
+          "required": ["url"],
+          "additionalProperties": false
+        }
+      }
+    ]
   },
   "views": {"http.result": {"kind": "native", "file": "views/result.json"}},
   "l10n": "l10n"

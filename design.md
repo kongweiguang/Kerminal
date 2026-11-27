@@ -106,7 +106,7 @@
 | 主机 / 连接表单 | 主机配置、协议与凭据引用 | 测试连接、保存、取消、复制 | 显式保存；字段对齐；凭据仅经 vault 引用读写；失败与未知结果保留输入 |
 | 运维工具 | 会话、容器、端口、tmux、服务器监控 | 刷新、启停、附着、重试 | 目标随活动 Tab/Pane 解析；已有快照时不挂空反馈行防抖动；目标失效明确不可用 |
 | Agent | 启动器、目标绑定与历史会话 | 新建进入、历史显式继续、改名、删除、归档 | 入口“进入”始终新建，旧会话由两行紧凑历史列表显式继续；列表固定三条视口与常驻滚动 gutter，数量/筛选变化不移动上方入口；普通切 Tab 不重绑目标 |
-| 扩展 / 插件市场 | 插件目录、安装状态与详情 | 搜索、筛选、安装/更新/卸载、启停、查看详情 | 设置页内主从分栏（窄窗自动单栏）；页头承载搜索、全局操作与固定活动槽，详情采用紧凑页头 + 分体菜单 + Tab；图标未到达前使用固定占位防行高抖动 |
+| 扩展 / 插件市场 | 插件目录、安装状态、唯一内置提供方 `"kerminal"` 与外部插件详情 | 搜索、筛选、安装/更新/卸载、外部插件启停、查看详情 | 设置页内主从分栏（窄窗自动单栏）；页头承载搜索、全局操作与固定活动槽，详情采用紧凑页头 + 分体菜单 + Tab；图标未到达前使用固定占位防行高抖动；插件界面全部采用纯 GPUI 原生视图（无 WebView） |
 
 ### 2.3 宽窄窗口策略
 
@@ -115,6 +115,15 @@
 3. 低频动作进菜单，但关键动作不能只能靠悬停发现。
 4. 只让真正溢出的区域滚动；禁止用整窗滚动掩盖布局问题。
 5. 紧凑投影与窗口夹紧只作用于当前视口，绝不覆写用户保存的布局偏好。
+
+### 2.4 外部插件原生视图与交互契约
+
+外部插件界面全部由 Kerminal 的纯 GPUI 原生视图渲染器绘制（已移除内嵌 WebView 与 `x-kerminal-*` 非结构化扩展），复用同一套 `ThemeTokens`、`UiMetrics` 与共享交互表面：
+
+- **唯一内置提供方与外置运行态**：内置能力统一归属不可停用的单一提供方 `"kerminal"`；外置插件仅支持 `None`、`Sidecar`（常驻进程）与 `Oneshot`（按请求拉起、往返后即回收进程树）三种运行态，清单/资源/二进制打包由纯 Rust `kerminal-plugin` CLI 完成，启动状态由 `plugins/state.toml`（`schema = 3`）与 5 步幂等收敛维护。
+- **类型化原生视图节点**：容器与组件使用强类型字段表达外观与交互（`scroll.appearance = "inset"`、`scroll.action_error`、`section.appearance = "grouped"`、`row`/`toolbar.appearance = "header" | "stretch-first" | "between"`、`text`/`badge`/`notice` 的 `title | label | caption | centered-caption | value | mono`、`list.appearance = "flat-copy-list"` 与选中/复制/行动作绑定、`input`/`select` 的 `on_change` 与 `select_options`、`button.requires_text`、`qrcode` 及键值对节点 `keyvalue` 的 `copyable` / `monospace` / `tone`）。
+- **主机打开与扩展 Host API**：`host.open` 可返回插件原生标签或经过结构化校验与防凭据检查的受控本地 `Terminal` 打开意图；扩展 Host API 覆盖 `workspace.context`、插件归属的 `terminal.{create,write,snapshot,resize,close}`、`ssh.exec`、`sftp.{list,read,write}`、`port_forward.{list,start,stop}` 与 `shell.openExternal`（放行安全 `https://` 与 loopback/RFC1918 内网 `http://`，拒绝 `169.254.0.0/16`、`0.0.0.0`/`::`、内嵌凭据及宿主 MCP HTTP 监听端口，支持桌面与无窗口/Oneshot 场景）。
+- **外部 MCP 工具桥接**：插件可通过 `contributes.mcp_tools` 声明工具并由宿主在 `plugin.<id>.<tool>` 命名空间下经 `mcp.call` 暴露给桌面 HTTP 与无窗口 stdio MCP 入口（先校验 `input_schema`，再路由到 Sidecar 或 Oneshot）。
 
 ---
 

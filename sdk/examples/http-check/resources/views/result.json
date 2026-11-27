@@ -1,40 +1,64 @@
 {
+  "schema": 1,
   "data": {
     "url": "",
     "message": "",
-    "busy": false
+    "busy": false,
+    "actionError": "",
+    "hasError": false
   },
   "root": {
-    "gap": "md",
-    "children": [
-      {
-        "title": "%result.address%",
-        "children": [
-          {
-            "text": "$url",
-            "type": "text"
-          }
-        ],
-        "type": "section"
-      },
-      {
-        "title": "%result.status%",
-        "children": [
-          {
-            "text": "$message",
-            "type": "text"
-          }
-        ],
-        "type": "section"
-      },
-      {
-        "label": "%result.refresh%",
-        "action": "refresh",
-        "busy": "$busy",
-        "type": "button"
-      }
-    ],
-    "type": "stack"
-  },
-  "schema": 1
+    "type": "scroll",
+    "appearance": "inset",
+    "action_error": "$actionError",
+    "child": {
+      "type": "stack",
+      "gap": "md",
+      "children": [
+        {
+          "type": "section",
+          "title": "%result.title%",
+          "appearance": "grouped",
+          "gap": "sm",
+          "children": [
+            {
+              "type": "keyvalue",
+              "label": "%result.address%",
+              "value": "$url",
+              "copyable": true,
+              "monospace": true
+            },
+            {
+              "type": "keyvalue",
+              "label": "%result.status%",
+              "value": "$message"
+            }
+          ]
+        },
+        {
+          "type": "notice",
+          "text": "$actionError",
+          "tone": "danger",
+          "visible": "$hasError"
+        },
+        {
+          "type": "toolbar",
+          "gap": "sm",
+          "children": [
+            {
+              "type": "button",
+              "label": "%result.refresh%",
+              "action": "refresh",
+              "busy": "$busy"
+            },
+            {
+              "type": "button",
+              "label": "%result.openExternal%",
+              "action": "open_external"
+            }
+          ]
+        }
+      ]
+    }
+  }
 }

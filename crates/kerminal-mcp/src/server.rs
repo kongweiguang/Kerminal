@@ -138,11 +138,13 @@ impl McpServer {
         let sessions = Arc::new(LocalSessionManager::default());
         let agent_service = services.agents.clone();
         let factory_services = services.clone();
+        let factory_cancellation = cancellation.child_token();
         let factory_lifetimes = service_lifetimes.clone();
         let service = StreamableHttpService::new(
             move || {
                 Ok(KerminalMcpHandler::new(
                     factory_services.clone(),
+                    factory_cancellation.clone(),
                     factory_lifetimes.token(),
                 ))
             },

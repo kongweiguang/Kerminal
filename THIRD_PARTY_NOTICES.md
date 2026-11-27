@@ -2,11 +2,11 @@
 
 # 第三方来源与许可证说明
 
-审计范围：GPUI 重建 worktree 的源码、资源、静态命令元数据和锁定依赖；核对日期：2026-10-17。
+审计范围：GPUI 工作区的产品 crate、插件 SDK/CLI（`sdk/protocol`、`sdk/rust`、`sdk/cli`）、资源、静态命令元数据和锁定依赖；历史基线核对日期：2026-10-17（插件架构收敛后已移除内嵌 WebView 引擎及 JS/esbuild 打包依赖）。
 
 ## 本项目许可证
 
-本工作区的项目代码采用 GNU GPL-3.0-or-later，许可证正文见根目录 [LICENSE](LICENSE)。这是 Kerminal 自身代码的许可证，不代表下文 API 依赖的代码被复制进源码。
+本工作区的项目代码（包括核心产品 crate、`xtask` 与 `sdk/{protocol,rust,cli}`）采用 GNU GPL-3.0-or-later，许可证正文见根目录 [LICENSE](LICENSE)。这是 Kerminal 自身代码的许可证，不代表下文 API 依赖的代码被复制进源码。随主程序同目录分发的 `kerminal-plugin` CLI 为纯 Rust 工具（附带声明见 [NOTICE.txt](sdk/cli/licenses/NOTICE.txt)），不随包分发任何外部 JavaScript 运行时、`esbuild` 二进制或第三方 WebView 引擎（如 `wry`、`webview2-com`、`webkit2gtk`）。
 
 ## 源码与静态数据复用审计
 
@@ -71,8 +71,8 @@
 cargo about generate licenses/third-party-dependencies.hbs > licenses/THIRD_PARTY_DEPENDENCIES.html
 ```
 
-报告覆盖 Windows x64、macOS x64/arm64、Linux x64 目标，包含传递依赖与构建依赖，并排除仅用于测试的开发依赖。配置只接受已列入审查的 SPDX 许可证标识；不能解析、未列入允许集或需要例外的依赖必须使生成失败，待检查该锁定版本的原始许可证后再明确处理，禁止为使构建通过而静默放宽。`Unlicense` 是为已核实的 `ksni 0.3.6` 依赖单独纳入；GPL-3.0-or-later 仍只对本工作区自有 crate 按包名接受。
+报告覆盖 Windows x64、macOS x64/arm64、Linux x64 目标，包含传递依赖与构建依赖，并排除仅用于测试的开发依赖。配置只接受已列入审查的 SPDX 许可证标识；不能解析、未列入允许集或需要例外的依赖必须使生成失败，待检查该锁定版本的原始许可证后再明确处理，禁止为使构建通过而静默放宽。`Unlicense` 是为已核实的 `ksni 0.3.6` 依赖单独纳入；GPL-3.0-or-later 仍只对本工作区自有 crate（8 个产品/构建 crate 及 `kerminal-plugin-protocol`、`kerminal-plugin-sdk`、`kerminal-plugin-cli`）按包名接受。
 
-每份候选安装包都必须携带根目录本说明、生成的 `licenses/THIRD_PARTY_DEPENDENCIES.html`，以及依赖包单独提供且未由 crate 元数据报告覆盖的补充许可文件（当前包括 `licenses/GPUI_KIT_LUCIDE_LICENSE.txt`）。当前 worktree 已在私有工具目录安装 `cargo-about 0.9.2` 与 `cargo-packager 0.11.8`，并以 `generate licenses/third-party-dependencies.hbs --config about.toml --workspace --locked --fail` 实际生成报告、验证必需 HTML 标记后原子写回。
+每份候选安装包都必须携带根目录本说明、生成的 `licenses/THIRD_PARTY_DEPENDENCIES.html`，以及依赖包单独提供且未由 crate 元数据报告覆盖的补充许可文件（当前包括 `licenses/GPUI_KIT_LUCIDE_LICENSE.txt`；Linux 发行包另随附 `licenses/NOTO-CJK-SIL-OFL-1.1.txt`）。当前 worktree 已在私有工具目录安装 `cargo-about 0.9.2` 与 `cargo-packager 0.11.8`，并以 `generate licenses/third-party-dependencies.hbs --config about.toml --workspace --locked --fail` 实际生成报告、验证必需 HTML 标记后原子写回。
 
-补充 terminal 的直接 `vte 0.15.0`、UI 的直接 `image 0.25.10` 及 `linkify 0.11.0` 后，当前 lock SHA-256 为 `9df1e3d18c99f90b83ae879932e024d3b47f497362714e00c0fb0ca20950c266`，未更新已有依赖版本。对应报告已重生成，包含 `linkify 0.11.0`；报告为 1,231,346 bytes，SHA-256 为 `4c31d1c82f4b5fbcfe1c92bedd0a3199463536ccddaac0c63cb9628d2194eb1c`。证据为 `target/diagnostics/cargo-about-linkify-20261017T021014Z.evidence.txt` 及同 stem 的 `.generate.stdout.log` / `.generate.stderr.log`。依赖图改变后须重新生成；安装包随附路径仍待候选打包验证。本文件不是已生成报告的替代品。
+历史快照（2026-10-17）补充 terminal 的直接 `vte 0.15.0`、UI 的直接 `image 0.25.10` 及 `linkify 0.11.0` 后，当时 lock SHA-256 为 `9df1e3d18c99f90b83ae879932e024d3b47f497362714e00c0fb0ca20950c266`；对应报告当时为 1,231,346 bytes，SHA-256 为 `4c31d1c82f4b5fbcfe1c92bedd0a3199463536ccddaac0c63cb9628d2194eb1c`，证据为 `target/diagnostics/cargo-about-linkify-20261017T021014Z.evidence.txt` 及同 stem 的 `.generate.stdout.log` / `.generate.stderr.log`。此后依赖图随插件架构收敛（移除 WebView 等相关依赖并升级协议/应用依赖）已发生变化，发布候选打包前须重新运行 `cargo about generate` 更新 `licenses/THIRD_PARTY_DEPENDENCIES.html`；安装包随附路径仍待候选打包验证。本文件不是已生成报告的替代品。

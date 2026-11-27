@@ -4,11 +4,16 @@
 use serde_json::{Value, json};
 
 use crate::{
-    CancelParams, CommandContext, CommandRunParams, EventParams, HostOpenResult,
-    HostOperationParams, HostTestResult, InitializeParams, InitializeResult, NativeView,
-    PluginIdentity, PluginManifest, ProgressParams, RpcMessage, ViewActionParams, ViewActionResult,
-    ViewFetchParams, ViewFetchResult, ViewInstanceParams, ViewOpenParams, ViewOpenResult,
-    ViewStateResult, ViewUpdateParams, ViewVisibilityParams,
+    CancelParams, CommandContext, CommandRunParams, EventParams, HostOpenResult, HostOpenTabResult,
+    HostOpenTerminalResult, HostOperationParams, HostTestResult, InitializeParams,
+    InitializeResult, MAX_MCP_TOOLS_PER_PLUGIN, MAX_ONESHOT_TIMEOUT_MS,
+    MAX_TERMINAL_OPEN_ARG_BYTES, MAX_TERMINAL_OPEN_ARGS, MAX_TERMINAL_OPEN_CWD_BYTES,
+    MAX_TERMINAL_OPEN_ENV_ENTRIES, MAX_TERMINAL_OPEN_ENV_KEY_BYTES,
+    MAX_TERMINAL_OPEN_ENV_VALUE_BYTES, MAX_TERMINAL_OPEN_PROGRAM_BYTES, MIN_ONESHOT_TIMEOUT_MS,
+    McpCallParams, McpCallResult, NativeView, PluginIdentity, PluginManifest, ProgressParams,
+    RpcMessage, ViewActionParams, ViewActionResult, ViewFetchParams, ViewFetchResult,
+    ViewInstanceParams, ViewOpenParams, ViewOpenResult, ViewStateResult, ViewUpdateParams,
+    ViewVisibilityParams,
 };
 
 #[derive(schemars::JsonSchema)]
@@ -32,6 +37,10 @@ struct RpcTypeCatalog {
     host_operation: HostOperationParams,
     host_test_result: HostTestResult,
     host_open_result: HostOpenResult,
+    host_open_tab_result: HostOpenTabResult,
+    host_open_terminal_result: HostOpenTerminalResult,
+    mcp_call: McpCallParams,
+    mcp_call_result: McpCallResult,
     event: EventParams,
     cancel: CancelParams,
     progress: ProgressParams,
@@ -110,6 +119,46 @@ pub fn rpc_json_schema() -> Value {
                     {"required":["result"], "not":{"required":["error"]}, "properties":{"id":{"type":"string"}}},
                     {"required":["error"], "not":{"required":["result"]}}
                 ]),
+            );
+        }
+        if let Some(terminal) = definitions.get_mut("HostOpenTerminalResult") {
+            set_property_schema(
+                terminal,
+                "program",
+                text_schema(MAX_TERMINAL_OPEN_PROGRAM_BYTES),
+            );
+            set_property_schema(
+                terminal,
+                "args",
+                json!({
+                    "type": "array",
+                    "maxItems": MAX_TERMINAL_OPEN_ARGS,
+                    "items": text_schema(MAX_TERMINAL_OPEN_ARG_BYTES),
+                }),
+            );
+            set_property_schema(
+                terminal,
+                "cwd",
+                nullable(text_schema(MAX_TERMINAL_OPEN_CWD_BYTES)),
+            );
+            set_property_schema(
+                terminal,
+                "env",
+                json!({
+                    "type": "object",
+                    "maxProperties": MAX_TERMINAL_OPEN_ENV_ENTRIES,
+                    "propertyNames": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": MAX_TERMINAL_OPEN_ENV_KEY_BYTES,
+                        "pattern": r"^[^\u0000-\u0020\u007F=]+$"
+                    },
+                    "additionalProperties": {
+                        "type": "string",
+                        "maxLength": MAX_TERMINAL_OPEN_ENV_VALUE_BYTES,
+                        "not": {"pattern": r"[\u0000-\u001F\u007F-\u009F]"}
+                    }
+                }),
             );
         }
     }
@@ -287,15 +336,31 @@ fn constrain_manifest_schema(schema: &mut Value) {
     if let Some(settings) = definitions.get_mut("SettingsContribution") {
         set_property_schema(settings, "schema", package_path_schema());
     }
+    if let Some(contributions) = definitions.get_mut("Contributions")
+        && let Some(mcp_tools) = contributions.pointer_mut("/properties/mcp_tools")
+    {
+        mcp_tools["maxItems"] = json!(MAX_MCP_TOOLS_PER_PLUGIN);
+    }
+    if let Some(mcp_tool) = definitions.get_mut("McpToolContribution") {
+        set_property_schema(mcp_tool, "name", local_id_schema(63));
+        set_property_schema(mcp_tool, "description", text_schema(1024));
+        set_property_schema(
+            mcp_tool,
+            "input_schema",
+            json!({"type":"object", "required":["type"], "additionalProperties": true}),
+        );
+    }
     if let Some(variants) = definitions
         .get_mut("PluginRuntime")
         .and_then(|value| value.get_mut("oneOf"))
         .and_then(Value::as_array_mut)
     {
         for variant in variants {
-            if let Some("sidecar") = variant
+            let kind = variant
                 .pointer("/properties/kind/const")
                 .and_then(Value::as_str)
+                .map(str::to_owned);
+            if matches!(kind.as_deref(), Some("sidecar" | "oneshot"))
                 && let Some(main) = variant.pointer_mut("/properties/main")
             {
                 main["minProperties"] = json!(1);
@@ -305,6 +370,17 @@ fn constrain_manifest_schema(schema: &mut Value) {
                         *path = package_path_schema();
                     }
                 }
+            }
+            if kind.as_deref() == Some("oneshot") {
+                set_property_schema(
+                    variant,
+                    "timeout_ms",
+                    nullable(json!({
+                        "type": "integer",
+                        "minimum": MIN_ONESHOT_TIMEOUT_MS,
+                        "maximum": MAX_ONESHOT_TIMEOUT_MS
+                    })),
+                );
             }
         }
     }

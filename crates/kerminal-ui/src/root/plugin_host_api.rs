@@ -299,18 +299,15 @@ impl RootView {
                     Ok(json!({}))
                 }
                 "shell.openExternal" => {
-                    let url = command
+                    let raw_url = command
                         .params
                         .get("url")
                         .and_then(Value::as_str)
-                        .and_then(|text| url::Url::parse(text).ok())
-                        .filter(|url| {
-                            url.scheme() == "https"
-                                && url.host_str().is_some()
-                                && url.username().is_empty()
-                                && url.password().is_none()
-                        })
                         .ok_or_else(|| host_error(error_code::INVALID_PARAMS))?;
+                    let url = kerminal_application::plugin_host_api::validate_external_browser_url(
+                        raw_url, None,
+                    )
+                    .map_err(|_| host_error(error_code::INVALID_PARAMS))?;
                     cx.open_url(url.as_str());
                     Ok(json!({}))
                 }

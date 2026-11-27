@@ -51,7 +51,19 @@
       "type": "object"
     },
     "HostOpenResult": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/HostOpenTabResult"
+        },
+        {
+          "$ref": "#/$defs/HostOpenTerminalResult"
+        }
+      ],
+      "description": "`host.open` 的协议返回结果：内容标签或受控本地终端启动意图。\n\n使用 `untagged` 保持对既有 `{\"tab\": ..., \"state\": ...}` 返回格式的向后兼容，\n同时通过 `kind = \"terminal\"` + `deny_unknown_fields` 隔离终端打开载荷。\n\n@author kongweiguang"
+    },
+    "HostOpenTabResult": {
       "additionalProperties": false,
+      "description": "插件 `host.open` 打开原生内容标签时的结果。\n\n@author kongweiguang",
       "properties": {
         "state": true,
         "tab": {
@@ -61,6 +73,82 @@
       "required": [
         "tab",
         "state"
+      ],
+      "type": "object"
+    },
+    "HostOpenTerminalKind": {
+      "description": "终端打开载荷的固定类型标记，用于在联合反序列化中与传统内容标签结果严格区分。\n\n@author kongweiguang",
+      "enum": [
+        "terminal"
+      ],
+      "type": "string"
+    },
+    "HostOpenTerminalResult": {
+      "additionalProperties": false,
+      "description": "插件 `host.open` 请求宿主拉起受控本地终端的结果；禁止携带任何明文凭据。\n\n@author kongweiguang",
+      "properties": {
+        "args": {
+          "items": {
+            "maxLength": 8192,
+            "minLength": 1,
+            "not": {
+              "pattern": "[\\u0000-\\u001F\\u007F-\\u009F]"
+            },
+            "pattern": "[^\\u0009-\\u000D\\u0020\\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]",
+            "type": "string"
+          },
+          "maxItems": 128,
+          "type": "array"
+        },
+        "cwd": {
+          "anyOf": [
+            {
+              "maxLength": 4096,
+              "minLength": 1,
+              "not": {
+                "pattern": "[\\u0000-\\u001F\\u007F-\\u009F]"
+              },
+              "pattern": "[^\\u0009-\\u000D\\u0020\\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "env": {
+          "additionalProperties": {
+            "maxLength": 8192,
+            "not": {
+              "pattern": "[\\u0000-\\u001F\\u007F-\\u009F]"
+            },
+            "type": "string"
+          },
+          "maxProperties": 64,
+          "propertyNames": {
+            "maxLength": 256,
+            "minLength": 1,
+            "pattern": "^[^\\u0000-\\u0020\\u007F=]+$",
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "kind": {
+          "$ref": "#/$defs/HostOpenTerminalKind"
+        },
+        "program": {
+          "maxLength": 1024,
+          "minLength": 1,
+          "not": {
+            "pattern": "[\\u0000-\\u001F\\u007F-\\u009F]"
+          },
+          "pattern": "[^\\u0009-\\u000D\\u0020\\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "program"
       ],
       "type": "object"
     },
@@ -154,6 +242,34 @@
         "protocol",
         "plugin"
       ],
+      "type": "object"
+    },
+    "McpCallParams": {
+      "additionalProperties": false,
+      "description": "宿主通过 `mcp.call` 调用插件声明的 MCP 工具。\n\n@author kongweiguang",
+      "properties": {
+        "arguments": true,
+        "tool": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tool",
+        "arguments"
+      ],
+      "type": "object"
+    },
+    "McpCallResult": {
+      "additionalProperties": false,
+      "description": "插件响应 `mcp.call` 的标准结果载荷。\n\n@author kongweiguang",
+      "properties": {
+        "content": true,
+        "is_error": {
+          "default": false,
+          "type": "boolean"
+        },
+        "structured_content": true
+      },
       "type": "object"
     },
     "PluginIdentity": {

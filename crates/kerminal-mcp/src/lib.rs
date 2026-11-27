@@ -10,6 +10,7 @@ mod files_tools;
 mod guides_tools;
 mod history_tools;
 mod host_tools;
+mod plugin_tools;
 mod port_forward_tools;
 mod protocol;
 mod runtime_control;

@@ -5159,6 +5159,7 @@ dependencies = [
  "base64 0.22.1",
  "kerminal-application",
  "kerminal-domain",
+ "kerminal-plugin-protocol",
  "rmcp",
  "serde",
  "serde_json",

@@ -5,36 +5,62 @@ use std::{
     collections::BTreeMap,
     future::Future,
     path::PathBuf,
-    sync::{Arc, Mutex, Weak},
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
 use async_trait::async_trait;
 use kerminal_application::{
-    AppError, AppResult, ApplicationTaskExecutor, connections,
+    AppError, AppResult, ApplicationTaskExecutor, PublicErrorCode,
+    connections::{self, ConnectionIntent},
+    files::{FileAccessProvider, FileBookmarkRepository, FileService},
+    mcp_runtime::{McpRuntimeControl, McpRuntimeSnapshot, McpRuntimeState},
+    operations::{PortForwardRuntime, PortForwardRuntimeHandle, PortForwardService},
     plugin_host_api::{
         PluginEventSubscriptions, PluginHostApiService, PluginHostSummary, PluginHostsPort,
-        PluginUiPort,
+        PluginUiPort, PluginWorkspaceContextPort, PluginWorkspaceContextSummary,
+        host_api_method_supported, validate_external_browser_url,
     },
     plugin_ports::{
-        PluginHostApi, PluginHostError, PluginHostRouter, PluginProcessMessage, PluginProcessPort,
-        PluginRuntime, PluginViewIdentity, PreparedPlugin,
+        ExternalBrowserPort, PluginHostApi, PluginHostError, PluginHostRouter,
+        PluginProcessMessage, PluginProcessPort, PluginRuntime, PluginViewIdentity, PreparedPlugin,
     },
     plugin_runtime::{PluginRuntimeDescriptor, PluginRuntimeService},
     plugin_settings::{
         PluginSecretRepository, PluginSettingsRepository, PluginSettingsService,
         PluginStateRepository, StoredPluginSettings,
     },
+    preferences::settings::McpBindMode,
+    sessions::{
+        CreateSessionRequest, PlainTextSnapshot, PlainTextSnapshotRequest, RenderSnapshot,
+        RenderSnapshotRequest, ScrollRequest, SessionChange, SessionChangeKind, SessionDeadline,
+        SessionFilter, SessionRuntimeMetadata, SessionService, SessionSubscription,
+        ShellCommandOutcome, ShellCommandRequest, TerminalInputEvent, TerminalPalette,
+        TerminalSearchRequest, TerminalSearchResult, TerminalSelection, UiCommandLineRequest,
+        UiSessionBinding,
+    },
 };
 use kerminal_domain::{
+    connections::{ConnectionCapabilities, RemoteProtocol, RemoteShellDialect},
+    files::{
+        BookmarkTarget, DeleteTargetKind, DirectoryListing, FileBookmark, FileEndpoint, FileEntry,
+        FileEntryKind, FilePreview, FileRevision, LineEnding, RemotePath, TextDocument,
+        WriteTextRequest, WriteTextResult, WriteTextStrategy,
+    },
+    identity::{HostId, PaneId, SessionId, TabId},
+    operations::ForwardEndpoint,
     plugins::{PluginId, PluginRuntimeState, PluginVersion},
     preferences::ConfigRevision,
+    sessions::{SessionInfo, SessionLifecycle, SessionOwner, SessionTarget, TerminalSize},
 };
 use kerminal_plugin_protocol::{
     ConfigurationSchema, ManifestPolicy, ValidatedPackage, error_code, parse_manifest,
 };
 use serde_json::{Value, json};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
@@ -1122,4 +1148,1306 @@ async fn cancelling_blocked_process_event_stops_later_subscribers() {
         vec![f.first.clone()]
     );
     assert!(f.process.sent.lock().unwrap().is_empty());
+}
+
+/// 构造 Oneshot 插件测试包，验证生命周期代次为 0 与永久订阅拒绝策略。
+///
+/// @author kongweiguang
+fn prepared_oneshot(id: &str) -> Arc<PreparedPlugin> {
+    let manifest = json!({
+        "schema": 1, "id": id, "name": {"en":"Oneshot"}, "description": {"en":"Oneshot"},
+        "version": "1.0.0", "api": "^1.0", "publisher": "acme",
+        "runtime": {
+            "kind": "oneshot",
+            "main": {
+                "windows-x86_64": "bin/oneshot.exe",
+                "linux-x86_64": "bin/oneshot",
+                "macos-x86_64": "bin/oneshot"
+            },
+            "timeout_ms": 5000
+        },
+        "contributes": {}
+    });
+    let manifest = parse_manifest(
+        &serde_json::to_vec(&manifest).unwrap(),
+        ManifestPolicy::ThirdParty,
+    )
+    .unwrap();
+    Arc::new(PreparedPlugin {
+        id: PluginId::parse(id).unwrap(),
+        version: PluginVersion::parse("1.0.0").unwrap(),
+        directory: PathBuf::from("fixture"),
+        package: Arc::new(ValidatedPackage {
+            manifest,
+            files: BTreeMap::new(),
+            views: BTreeMap::new(),
+            configuration_schemas: BTreeMap::new(),
+        }),
+        native_views: BTreeMap::new(),
+        localizations: BTreeMap::new(),
+        resources: BTreeMap::new(),
+    })
+}
+
+struct StubWorkspaceContextPort {
+    summary: PluginWorkspaceContextSummary,
+}
+
+#[async_trait]
+impl PluginWorkspaceContextPort for StubWorkspaceContextPort {
+    /// 返回只读工作区上下文，若令牌已取消立即返回 Cancelled。
+    ///
+    /// @author kongweiguang
+    async fn snapshot(
+        &self,
+        _plugin: &PluginId,
+        _instance: Option<&PluginViewIdentity>,
+        cancellation: CancellationToken,
+    ) -> AppResult<PluginWorkspaceContextSummary> {
+        if cancellation.is_cancelled() {
+            return Err(AppError::cancelled("上下文读取已取消"));
+        }
+        Ok(self.summary.clone())
+    }
+}
+
+#[derive(Default)]
+struct RecordingExternalBrowser {
+    opened: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl ExternalBrowserPort for RecordingExternalBrowser {
+    /// 记录经过策略放行后送入系统浏览器的 URL。
+    ///
+    /// @author kongweiguang
+    async fn open_external(&self, url: &str, cancellation: CancellationToken) -> AppResult<()> {
+        if cancellation.is_cancelled() {
+            return Err(AppError::cancelled("外部链接打开已取消"));
+        }
+        self.opened.lock().unwrap().push(url.to_owned());
+        Ok(())
+    }
+}
+
+struct StaticMcpRuntime {
+    endpoint: Option<String>,
+}
+
+#[async_trait]
+impl McpRuntimeControl for StaticMcpRuntime {
+    /// 只返回静态 endpoint 快照，用于验证宿主 MCP 监听端口拦截。
+    ///
+    /// @author kongweiguang
+    fn snapshot(&self) -> McpRuntimeSnapshot {
+        McpRuntimeSnapshot {
+            state: McpRuntimeState::Running,
+            bind_mode: McpBindMode::Loopback,
+            endpoint: self.endpoint.clone(),
+            client_json: None,
+            endpoint_sync_pending: false,
+            unavailable_reason: None,
+            failure_reason: None,
+        }
+    }
+    /// 测试桩不启动监听。
+    async fn start(&self, _: CancellationToken) -> AppResult<McpRuntimeSnapshot> {
+        Ok(self.snapshot())
+    }
+    /// 测试桩不停止监听。
+    async fn stop_until(
+        &self,
+        _: kerminal_application::mcp_runtime::Instant,
+    ) -> AppResult<McpRuntimeSnapshot> {
+        Ok(self.snapshot())
+    }
+    /// 测试桩不手动启动监听。
+    async fn start_manually(&self, _: CancellationToken) -> AppResult<McpRuntimeSnapshot> {
+        Ok(self.snapshot())
+    }
+    /// 测试桩不手动停止监听。
+    async fn stop_manually_until(
+        &self,
+        _: kerminal_application::mcp_runtime::Instant,
+    ) -> AppResult<McpRuntimeSnapshot> {
+        Ok(self.snapshot())
+    }
+    /// 测试桩无收尾状态。
+    fn begin_shutdown(&self) {}
+    /// 测试桩立即完成退出。
+    async fn shutdown_until(&self, _: kerminal_application::mcp_runtime::Instant) -> AppResult<()> {
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct MemoryPluginSessions {
+    sessions: Mutex<BTreeMap<SessionId, SessionInfo>>,
+    writes: Mutex<Vec<(SessionId, Vec<u8>)>>,
+    resizes: Mutex<Vec<(SessionId, TerminalSize)>>,
+    closed: Mutex<Vec<SessionId>>,
+    watches: Mutex<BTreeMap<SessionId, watch::Sender<SessionChange>>>,
+}
+
+impl MemoryPluginSessions {
+    /// 预先登记一个非插件所属会话，用于校验跨 owner 隔离和级联清理边界。
+    ///
+    /// @author kongweiguang
+    fn insert_existing(&self, info: SessionInfo) {
+        self.sessions
+            .lock()
+            .unwrap()
+            .insert(info.session_id.clone(), info);
+    }
+
+    /// 推送会话生命周期变更，驱动 `session.lifecycle` 转发任务。
+    ///
+    /// @author kongweiguang
+    fn emit_lifecycle(&self, session_id: &SessionId, lifecycle: SessionLifecycle, revision: u64) {
+        if let Some(info) = self.sessions.lock().unwrap().get_mut(session_id) {
+            info.lifecycle = lifecycle;
+        }
+        if let Some(sender) = self.watches.lock().unwrap().get(session_id) {
+            let _ = sender.send(SessionChange {
+                revision,
+                kind: SessionChangeKind::Lifecycle,
+            });
+        }
+    }
+}
+
+#[async_trait]
+impl SessionService for MemoryPluginSessions {
+    /// 与 `create_cancellable` 共用内存会话登记逻辑。
+    ///
+    /// @author kongweiguang
+    async fn create(&self, request: CreateSessionRequest) -> AppResult<SessionInfo> {
+        self.create_cancellable(request, CancellationToken::new())
+            .await
+    }
+
+    /// 登记内存会话并保留 `SessionChange` 监视发送端。
+    ///
+    /// @author kongweiguang
+    async fn create_cancellable(
+        &self,
+        request: CreateSessionRequest,
+        cancellation: CancellationToken,
+    ) -> AppResult<SessionInfo> {
+        if cancellation.is_cancelled() {
+            return Err(AppError::cancelled("终端创建已取消"));
+        }
+        let session_id = SessionId::new();
+        let info = SessionInfo {
+            session_id: session_id.clone(),
+            target: request.target,
+            owner: request.owner,
+            size: request.size,
+            lifecycle: SessionLifecycle::Running,
+            exit_status: None,
+        };
+        let (tx, _) = watch::channel(SessionChange {
+            revision: 1,
+            kind: SessionChangeKind::Lifecycle,
+        });
+        self.sessions
+            .lock()
+            .unwrap()
+            .insert(session_id.clone(), info.clone());
+        self.watches.lock().unwrap().insert(session_id, tx);
+        Ok(info)
+    }
+
+    /// 按筛选器过滤内存会话，复现真实服务列表语义。
+    ///
+    /// @author kongweiguang
+    async fn list(&self, filter: SessionFilter) -> AppResult<Vec<SessionInfo>> {
+        let sessions = self.sessions.lock().unwrap();
+        Ok(sessions
+            .values()
+            .filter(|info| {
+                filter
+                    .owner
+                    .as_ref()
+                    .is_none_or(|owner| &info.owner == owner)
+            })
+            .cloned()
+            .collect())
+    }
+
+    /// 测试桩不查询进程元数据。
+    async fn runtime_metadata(&self, _: SessionId) -> AppResult<SessionRuntimeMetadata> {
+        Err(AppError::unsupported("测试会话服务不支持 runtime_metadata"))
+    }
+
+    /// 记录写入字节以供断言。
+    ///
+    /// @author kongweiguang
+    async fn write(&self, session_id: SessionId, bytes: Vec<u8>) -> AppResult<()> {
+        self.writes.lock().unwrap().push((session_id, bytes));
+        Ok(())
+    }
+
+    /// 测试桩不发送原始输入事件。
+    async fn write_input(&self, _: SessionId, _: TerminalInputEvent) -> AppResult<()> {
+        Err(AppError::unsupported("测试会话服务不支持 write_input"))
+    }
+
+    /// 测试桩不执行 UI 命令行提交。
+    async fn submit_ui_command_line(
+        &self,
+        _: UiCommandLineRequest,
+    ) -> AppResult<kerminal_application::sessions::TerminalCommandContext> {
+        Err(AppError::unsupported(
+            "测试会话服务不支持 submit_ui_command_line",
+        ))
+    }
+
+    /// 记录终端窗口尺寸调整。
+    ///
+    /// @author kongweiguang
+    async fn resize(&self, session_id: SessionId, size: TerminalSize) -> AppResult<()> {
+        self.resizes
+            .lock()
+            .unwrap()
+            .push((session_id.clone(), size));
+        if let Some(info) = self.sessions.lock().unwrap().get_mut(&session_id) {
+            info.size = size;
+        }
+        Ok(())
+    }
+
+    /// 测试桩不生成 GPU 渲染快照。
+    async fn render_snapshot(
+        &self,
+        _: SessionId,
+        _: RenderSnapshotRequest,
+    ) -> AppResult<RenderSnapshot> {
+        Err(AppError::unsupported("测试会话服务不支持 render_snapshot"))
+    }
+
+    /// 测试桩不修改调色板。
+    async fn set_palette(&self, _: SessionId, _: TerminalPalette) -> AppResult<()> {
+        Ok(())
+    }
+
+    /// 测试桩不调整回滚上限。
+    async fn set_scrollback_limit(&self, _: SessionId, lines: usize) -> AppResult<usize> {
+        Ok(lines)
+    }
+
+    /// 返回固定纯文本快照供 `terminal.snapshot` 校验。
+    ///
+    /// @author kongweiguang
+    async fn plaintext_snapshot(
+        &self,
+        session_id: SessionId,
+        _request: PlainTextSnapshotRequest,
+    ) -> AppResult<PlainTextSnapshot> {
+        Ok(PlainTextSnapshot {
+            session_id,
+            text: "ready\n".to_owned(),
+            first_line: 0,
+            line_count: 1,
+            total_scrollback_lines: 0,
+            truncated: false,
+        })
+    }
+
+    /// 测试桩不滚动视口。
+    async fn scroll(&self, _: SessionId, _: ScrollRequest) -> AppResult<()> {
+        Ok(())
+    }
+
+    /// 测试桩不滚动 UI 绑定视口。
+    async fn scroll_ui(&self, _: UiSessionBinding, _: ScrollRequest) -> AppResult<()> {
+        Ok(())
+    }
+
+    /// 测试桩不修改选区。
+    async fn set_selection(&self, _: SessionId, _: Option<TerminalSelection>) -> AppResult<()> {
+        Ok(())
+    }
+
+    /// 测试桩无选区文本。
+    async fn selected_text(&self, _: SessionId) -> AppResult<Option<String>> {
+        Ok(None)
+    }
+
+    /// 测试桩不支持全文检索。
+    async fn search(
+        &self,
+        _: SessionId,
+        _: TerminalSearchRequest,
+    ) -> AppResult<TerminalSearchResult> {
+        Err(AppError::unsupported("测试会话服务不支持 search"))
+    }
+
+    /// 测试桩不支持重连。
+    async fn reconnect_cancellable(
+        &self,
+        _: SessionId,
+        _: CancellationToken,
+    ) -> AppResult<SessionInfo> {
+        Err(AppError::unsupported("测试会话服务不支持重连"))
+    }
+
+    /// 立即标记关闭并记录已关闭 ID。
+    ///
+    /// @author kongweiguang
+    async fn close(&self, session_id: SessionId) -> AppResult<()> {
+        self.close_until(
+            session_id,
+            tokio::time::Instant::now() + Duration::from_secs(1),
+        )
+        .await
+    }
+
+    /// 标记关闭、通知监视器并记录关闭 ID。
+    ///
+    /// @author kongweiguang
+    async fn close_until(
+        &self,
+        session_id: SessionId,
+        _deadline: SessionDeadline,
+    ) -> AppResult<()> {
+        self.closed.lock().unwrap().push(session_id.clone());
+        if let Some(info) = self.sessions.lock().unwrap().get_mut(&session_id) {
+            info.lifecycle = SessionLifecycle::Closed;
+        }
+        if let Some(sender) = self.watches.lock().unwrap().get(&session_id) {
+            let _ = sender.send(SessionChange {
+                revision: 99,
+                kind: SessionChangeKind::Closed,
+            });
+        }
+        Ok(())
+    }
+
+    /// 关闭内存登记的全部会话。
+    ///
+    /// @author kongweiguang
+    async fn close_all(&self) -> AppResult<()> {
+        let ids: Vec<_> = self.sessions.lock().unwrap().keys().cloned().collect();
+        for id in ids {
+            let _ = self.close(id).await;
+        }
+        Ok(())
+    }
+
+    /// 返回绑定到同一 `SessionId` 的 `SessionSubscription`。
+    ///
+    /// @author kongweiguang
+    async fn subscribe(&self, session_id: SessionId) -> AppResult<SessionSubscription> {
+        let watches = self.watches.lock().unwrap();
+        let sender = watches
+            .get(&session_id)
+            .ok_or_else(|| AppError::not_found("会话不存在"))?;
+        Ok(SessionSubscription::from_receiver(sender.subscribe()))
+    }
+
+    /// 测试桩不执行托管 shell 命令。
+    async fn execute_shell_command(
+        &self,
+        _: ShellCommandRequest,
+        _: CancellationToken,
+    ) -> AppResult<ShellCommandOutcome> {
+        Err(AppError::unsupported(
+            "测试会话服务不支持 execute_shell_command",
+        ))
+    }
+}
+
+struct StubCommandInput;
+#[async_trait]
+impl connections::RemoteCommandInput for StubCommandInput {
+    /// 丢弃测试 stdin。
+    async fn write_stdin(&self, _: Vec<u8>) -> AppResult<()> {
+        Ok(())
+    }
+    /// 幂等关闭测试 stdin。
+    async fn close_stdin(&self) -> AppResult<()> {
+        Ok(())
+    }
+}
+
+struct StubCommandStream {
+    events: std::collections::VecDeque<connections::CommandEvent>,
+    closed: Arc<AtomicBool>,
+    stall: bool,
+}
+
+#[async_trait]
+impl connections::RemoteCommandStream for StubCommandStream {
+    /// 依次吐出测试命令事件；`stall` 模式持续 pending 以检验取消和超时回收。
+    ///
+    /// @author kongweiguang
+    async fn next_event(&mut self) -> AppResult<Option<connections::CommandEvent>> {
+        if let Some(event) = self.events.pop_front() {
+            return Ok(Some(event));
+        }
+        if self.stall {
+            std::future::pending::<()>().await;
+        }
+        Ok(None)
+    }
+
+    /// 返回测试 stdin 句柄。
+    fn input_handle(&self) -> connections::CommandInputHandle {
+        connections::CommandInputHandle::new(Arc::new(StubCommandInput))
+    }
+
+    /// 记录独立 exec channel 已被显式关闭。
+    ///
+    /// @author kongweiguang
+    async fn close_until(&mut self, _: tokio::time::Instant) -> AppResult<()> {
+        self.closed.store(true, Ordering::Release);
+        Ok(())
+    }
+}
+
+struct StubRemoteHandle {
+    host_id: HostId,
+    stall_exec: bool,
+    executed_scripts: Arc<Mutex<Vec<String>>>,
+    stream_closed: Arc<AtomicBool>,
+    lease_closed: Arc<AtomicBool>,
+}
+
+#[async_trait]
+impl connections::RemoteConnectionHandle for StubRemoteHandle {
+    fn host_id(&self) -> &HostId {
+        &self.host_id
+    }
+    fn capabilities(&self) -> ConnectionCapabilities {
+        ConnectionCapabilities::for_protocol(RemoteProtocol::Ssh)
+    }
+    fn shell_dialect(&self) -> RemoteShellDialect {
+        RemoteShellDialect::Posix
+    }
+    async fn open_terminal(
+        &self,
+        _: connections::TerminalOpenRequest,
+        _: CancellationToken,
+    ) -> AppResult<kerminal_application::sessions::SessionTransport> {
+        Err(AppError::unsupported("ssh.exec 测试不打开交互终端"))
+    }
+    async fn exec_stream(
+        &self,
+        request: connections::ExecRequest,
+        _: CancellationToken,
+    ) -> AppResult<connections::CommandStreamHandle> {
+        self.executed_scripts
+            .lock()
+            .unwrap()
+            .push(format!("exec:{} {:?}", request.program, request.args));
+        Ok(connections::CommandStreamHandle::new(Box::new(
+            StubCommandStream {
+                events: std::collections::VecDeque::from([
+                    connections::CommandEvent::Stdout(b"program-ok\n".to_vec()),
+                    connections::CommandEvent::Exited {
+                        code: Some(0),
+                        signal: None,
+                    },
+                ]),
+                closed: self.stream_closed.clone(),
+                stall: self.stall_exec,
+            },
+        )))
+    }
+    async fn exec_shell(
+        &self,
+        request: connections::ShellScriptRequest,
+        _: CancellationToken,
+    ) -> AppResult<connections::CommandStreamHandle> {
+        self.executed_scripts.lock().unwrap().push(request.script);
+        let events = if self.stall_exec {
+            std::collections::VecDeque::new()
+        } else {
+            std::collections::VecDeque::from([
+                connections::CommandEvent::Stdout(b"hello-stdout\n".to_vec()),
+                connections::CommandEvent::Stderr(b"warn-stderr\n".to_vec()),
+                connections::CommandEvent::Exited {
+                    code: Some(0),
+                    signal: None,
+                },
+            ])
+        };
+        Ok(connections::CommandStreamHandle::new(Box::new(
+            StubCommandStream {
+                events,
+                closed: self.stream_closed.clone(),
+                stall: self.stall_exec,
+            },
+        )))
+    }
+    async fn open_sftp(
+        &self,
+        _: connections::OpenSftpRequest,
+        _: CancellationToken,
+    ) -> AppResult<connections::SftpChannelHandle> {
+        Err(AppError::unsupported("ssh.exec 测试不打开 SFTP 通道"))
+    }
+    async fn open_tunnel(
+        &self,
+        _: connections::TunnelRequest,
+        _: CancellationToken,
+    ) -> AppResult<connections::TunnelChannelHandle> {
+        Err(AppError::unsupported("ssh.exec 测试不打开隧道"))
+    }
+    async fn request_remote_forward(
+        &self,
+        _: connections::RemoteForwardRequest,
+        _: CancellationToken,
+    ) -> AppResult<connections::RemoteForwardHandle> {
+        Err(AppError::unsupported("ssh.exec 测试不请求远端转发"))
+    }
+    async fn close_until(&self, _: tokio::time::Instant, _: &str) -> AppResult<()> {
+        self.lease_closed.store(true, Ordering::Release);
+        Ok(())
+    }
+}
+
+struct StubRemoteConnections {
+    stall_exec: bool,
+    executed_scripts: Arc<Mutex<Vec<String>>>,
+    stream_closed: Arc<AtomicBool>,
+    lease_closed: Arc<AtomicBool>,
+}
+
+#[async_trait]
+impl connections::RemoteConnectionService for StubRemoteConnections {
+    /// 只签发具备 `ConnectionIntent::Exec` 的独立测试租约。
+    ///
+    /// @author kongweiguang
+    async fn connect(
+        &self,
+        host_id: HostId,
+        intent: ConnectionIntent,
+        cancel: CancellationToken,
+    ) -> AppResult<connections::RemoteConnectionLease> {
+        if cancel.is_cancelled() {
+            return Err(AppError::cancelled("SSH 连接已取消"));
+        }
+        if intent != ConnectionIntent::Exec {
+            return Err(AppError::unsupported("测试只支持 Exec 意图"));
+        }
+        Ok(connections::RemoteConnectionLease::new(Arc::new(
+            StubRemoteHandle {
+                host_id,
+                stall_exec: self.stall_exec,
+                executed_scripts: self.executed_scripts.clone(),
+                stream_closed: self.stream_closed.clone(),
+                lease_closed: self.lease_closed.clone(),
+            },
+        )))
+    }
+}
+
+struct StubRemoteFiles {
+    content: Mutex<String>,
+    version: Mutex<u64>,
+}
+
+impl StubRemoteFiles {
+    /// 构造默认初始文本与版本的内存 SFTP 桩。
+    ///
+    /// @author kongweiguang
+    fn new(initial: &str) -> Self {
+        Self {
+            content: Mutex::new(initial.to_owned()),
+            version: Mutex::new(1),
+        }
+    }
+}
+
+#[async_trait]
+impl FileAccessProvider for StubRemoteFiles {
+    fn supports(&self, endpoint: &FileEndpoint) -> bool {
+        matches!(endpoint, FileEndpoint::Remote { .. })
+    }
+    async fn list_directory(
+        &self,
+        cancellation: CancellationToken,
+        endpoint: FileEndpoint,
+    ) -> AppResult<DirectoryListing> {
+        if cancellation.is_cancelled() {
+            return Err(AppError::cancelled("SFTP 列表已取消"));
+        }
+        let FileEndpoint::Remote { host_id, path } = endpoint.clone() else {
+            return Err(AppError::unsupported("仅支持远端 SFTP"));
+        };
+        let entry_path = RemotePath::parse(&format!(
+            "{}/notes.txt",
+            path.as_str().trim_end_matches('/')
+        ))
+        .map_err(|_| AppError::invalid("无效远端路径"))?;
+        Ok(DirectoryListing {
+            directory: endpoint,
+            entries: vec![FileEntry {
+                endpoint: FileEndpoint::Remote {
+                    host_id,
+                    path: entry_path,
+                },
+                name: "notes.txt".into(),
+                kind: FileEntryKind::File,
+                size: Some(12),
+                modified: Some("1700000000".into()),
+                permissions: Some(0o644),
+                is_hidden: false,
+                raw: None,
+            }],
+        })
+    }
+    async fn preview_file(
+        &self,
+        _: CancellationToken,
+        _: FileEndpoint,
+        _: usize,
+    ) -> AppResult<FilePreview> {
+        Err(AppError::unsupported("测试不使用 preview_file"))
+    }
+    async fn read_text_file(
+        &self,
+        cancellation: CancellationToken,
+        endpoint: FileEndpoint,
+        max_bytes: usize,
+    ) -> AppResult<TextDocument> {
+        if cancellation.is_cancelled() {
+            return Err(AppError::cancelled("SFTP 读取已取消"));
+        }
+        let content = self.content.lock().unwrap().clone();
+        let truncated = content.len() > max_bytes;
+        let visible = if truncated {
+            content.chars().take(max_bytes).collect()
+        } else {
+            content.clone()
+        };
+        let version = *self.version.lock().unwrap();
+        Ok(TextDocument {
+            endpoint,
+            content: visible,
+            line_ending: LineEnding::Lf,
+            revision: FileRevision {
+                size: content.len() as u64,
+                modified: Some(format!("v{version}")),
+                permissions: Some(0o644),
+                content_digest: Some(format!("{version:064x}")),
+            },
+            readonly: false,
+            truncated,
+        })
+    }
+    async fn write_text_file(
+        &self,
+        cancellation: CancellationToken,
+        request: WriteTextRequest,
+    ) -> AppResult<WriteTextResult> {
+        if cancellation.is_cancelled() {
+            return Err(AppError::cancelled("SFTP 写入已取消"));
+        }
+        let mut content = self.content.lock().unwrap();
+        let mut version = self.version.lock().unwrap();
+        let current_rev = FileRevision {
+            size: content.len() as u64,
+            modified: Some(format!("v{}", *version)),
+            permissions: Some(0o644),
+            content_digest: Some(format!("{:064x}", *version)),
+        };
+        if let WriteTextStrategy::CompareRevision(expected) = &request.strategy
+            && expected != &current_rev
+        {
+            return Err(AppError::conflict("远端文件修订冲突"));
+        }
+        *content = request.content;
+        *version += 1;
+        Ok(WriteTextResult {
+            bytes_written: content.len() as u64,
+            revision: FileRevision {
+                size: content.len() as u64,
+                modified: Some(format!("v{}", *version)),
+                permissions: Some(0o644),
+                content_digest: Some(format!("{:064x}", *version)),
+            },
+        })
+    }
+    async fn create_directory(&self, _: CancellationToken, _: FileEndpoint) -> AppResult<()> {
+        Err(AppError::unsupported("测试不使用 create_directory"))
+    }
+    async fn rename(
+        &self,
+        _: CancellationToken,
+        _: FileEndpoint,
+        _: FileEndpoint,
+    ) -> AppResult<()> {
+        Err(AppError::unsupported("测试不使用 rename"))
+    }
+    async fn chmod(&self, _: CancellationToken, _: FileEndpoint, _: u32) -> AppResult<()> {
+        Err(AppError::unsupported("测试不使用 chmod"))
+    }
+    async fn delete(
+        &self,
+        _: CancellationToken,
+        _: FileEndpoint,
+        _: DeleteTargetKind,
+    ) -> AppResult<()> {
+        Err(AppError::unsupported("测试不使用 delete"))
+    }
+}
+
+struct EmptyBookmarks;
+#[async_trait]
+impl FileBookmarkRepository for EmptyBookmarks {
+    async fn list(&self, _: CancellationToken, _: BookmarkTarget) -> AppResult<Vec<FileBookmark>> {
+        Ok(Vec::new())
+    }
+    async fn set(
+        &self,
+        _: CancellationToken,
+        _: FileBookmark,
+        _: bool,
+    ) -> AppResult<Vec<FileBookmark>> {
+        Ok(Vec::new())
+    }
+}
+
+struct StubForwardHandle {
+    bind: ForwardEndpoint,
+    closed: Arc<AtomicBool>,
+    tx: watch::Sender<Option<PublicErrorCode>>,
+}
+
+#[async_trait]
+impl PortForwardRuntimeHandle for StubForwardHandle {
+    fn actual_bind(&self) -> ForwardEndpoint {
+        self.bind.clone()
+    }
+    fn subscribe_failure(&self) -> watch::Receiver<Option<PublicErrorCode>> {
+        self.tx.subscribe()
+    }
+    async fn close_until(&self, _: tokio::time::Instant) -> AppResult<()> {
+        self.closed.store(true, Ordering::Release);
+        Ok(())
+    }
+}
+
+struct StubForwardRuntime {
+    closed: Arc<AtomicBool>,
+}
+
+#[async_trait]
+impl PortForwardRuntime for StubForwardRuntime {
+    /// 启动确定性绑定端口的转发句柄，并在 stop 时设置 `closed` 标记。
+    ///
+    /// @author kongweiguang
+    async fn start(
+        &self,
+        _id: String,
+        config: kerminal_domain::operations::PortForwardConfig,
+        cancel: CancellationToken,
+    ) -> AppResult<Arc<dyn PortForwardRuntimeHandle>> {
+        if cancel.is_cancelled() {
+            return Err(AppError::cancelled("端口转发已取消"));
+        }
+        let (tx, _) = watch::channel(None);
+        Ok(Arc::new(StubForwardHandle {
+            bind: config.bind,
+            closed: self.closed.clone(),
+            tx,
+        }))
+    }
+}
+
+#[tokio::test]
+/// `workspace.context` 仅暴露受控工作区只读标识与目录摘要，且响应取消信号。
+///
+/// @author kongweiguang
+async fn workspace_context_returns_readonly_summary_and_honors_cancellation() {
+    let f = fixture();
+    let api = f
+        .api
+        .with_workspace_context(Arc::new(StubWorkspaceContextPort {
+            summary: PluginWorkspaceContextSummary {
+                active_tab_id: Some("tab-1".into()),
+                active_tab_title: Some("prod-web".into()),
+                bound_target_id: Some("host-1".into()),
+                active_host_id: Some("host-1".into()),
+                selected_directory: Some("/var/log".into()),
+                summary: Some("Connected host-1".into()),
+            },
+        }));
+
+    assert!(host_api_method_supported("workspace.context"));
+    let result = invoke(&api, &f.first, None, "workspace.context", json!({}))
+        .await
+        .unwrap();
+    assert_eq!(result["activeTabId"], "tab-1");
+    assert_eq!(result["boundTargetId"], "host-1");
+    assert_eq!(result["selectedDirectory"], "/var/log");
+    assert!(!result.to_string().contains("secret"));
+
+    let cancelled = CancellationToken::new();
+    cancelled.cancel();
+    let error = api
+        .invoke(&f.first, 1, None, "workspace.context", json!({}), cancelled)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, error_code::CANCELLED);
+}
+
+#[tokio::test]
+/// `terminal.*` 创建 `SessionOwner::Service` 会话并隔离他方插件访问；崩溃或停止时自动级联回收且发送 `session.lifecycle`。
+///
+/// @author kongweiguang
+async fn terminal_lifecycle_service_owner_isolation_and_cascade_cleanup() {
+    let f = fixture();
+    let sessions = Arc::new(MemoryPluginSessions::default());
+    let ui_session_id = SessionId::new();
+    sessions.insert_existing(SessionInfo {
+        session_id: ui_session_id.clone(),
+        target: SessionTarget::Local(kerminal_domain::sessions::LocalSessionTarget {
+            program: "bash".into(),
+            args: Vec::new(),
+            working_directory: None,
+            environment: BTreeMap::new(),
+        }),
+        owner: SessionOwner::Ui {
+            tab_id: TabId::new(),
+            pane_id: PaneId::new(),
+        },
+        size: TerminalSize::new(80, 24, 0, 0).unwrap(),
+        lifecycle: SessionLifecycle::Running,
+        exit_status: None,
+    });
+
+    let api = f
+        .api
+        .with_sessions(sessions.clone())
+        .with_process_port(f.process.clone());
+
+    invoke(
+        &api,
+        &f.first,
+        None,
+        "events.subscribe",
+        json!({ "names": ["session.lifecycle"] }),
+    )
+    .await
+    .unwrap();
+
+    let created = invoke(
+        &api,
+        &f.first,
+        None,
+        "terminal.create",
+        json!({ "target": "local", "shell": "/bin/sh", "cols": 100, "rows": 30 }),
+    )
+    .await
+    .unwrap();
+    let session_id = created["sessionId"].as_str().unwrap().to_owned();
+    assert_eq!(created["owner"], format!("plugin:{}", f.first.as_str()));
+    assert_eq!(created["cols"], 100);
+    assert_eq!(created["rows"], 30);
+
+    let parsed_id = SessionId::parse(&session_id).unwrap();
+    let stored = sessions
+        .sessions
+        .lock()
+        .unwrap()
+        .get(&parsed_id)
+        .cloned()
+        .unwrap();
+    assert_eq!(
+        stored.owner,
+        SessionOwner::Service {
+            name: format!("plugin:{}", f.first.as_str()),
+        }
+    );
+
+    // 另一插件不得写入、读取、缩放或关闭归属第一插件的后台会话
+    for (method, params) in [
+        (
+            "terminal.write",
+            json!({ "sessionId": session_id, "data": "ls\n" }),
+        ),
+        ("terminal.snapshot", json!({ "sessionId": session_id })),
+        (
+            "terminal.resize",
+            json!({ "sessionId": session_id, "cols": 90, "rows": 25 }),
+        ),
+        ("terminal.close", json!({ "sessionId": session_id })),
+    ] {
+        let error = invoke(&api, &f.second, None, method, params)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, error_code::PERMISSION_DENIED);
+    }
+
+    let wrote = invoke(
+        &api,
+        &f.first,
+        None,
+        "terminal.write",
+        json!({ "sessionId": session_id, "data": "echo ok\n" }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(wrote["acknowledgedBytes"], 8);
+
+    let snapshot = invoke(
+        &api,
+        &f.first,
+        None,
+        "terminal.snapshot",
+        json!({ "sessionId": session_id }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(snapshot["text"], "ready\n");
+
+    invoke(
+        &api,
+        &f.first,
+        None,
+        "terminal.resize",
+        json!({ "sessionId": session_id, "cols": 120, "rows": 40 }),
+    )
+    .await
+    .unwrap();
+
+    // 触发插件崩溃/停止事件，验证仅级联关闭归属该插件的会话，不误伤 UI 会话
+    let closed_count = api
+        .handle_process_state_event(
+            &f.first,
+            "crashed",
+            tokio::time::Instant::now() + Duration::from_secs(2),
+        )
+        .await
+        .unwrap();
+    assert_eq!(closed_count, 1);
+    let closed_ids = sessions.closed.lock().unwrap().clone();
+    assert!(closed_ids.contains(&parsed_id));
+    assert!(!closed_ids.contains(&ui_session_id));
+
+    // 让生命周期 watcher 消费闭合事件并验证插件收到了脱敏后的 session.lifecycle 通知
+    sessions.emit_lifecycle(&parsed_id, SessionLifecycle::Exited, 5);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let sent = f.process.sent.lock().unwrap();
+    assert!(sent.iter().any(|(plugin, _, method, payload)| {
+        plugin == &f.first
+            && method == "event"
+            && payload["name"] == "session.lifecycle"
+            && payload["payload"]["sessionId"] == session_id
+            && payload["payload"]["ownerKind"] == "service"
+    }));
+}
+
+#[tokio::test]
+/// `PluginRuntime::Oneshot` 插件请求永久订阅 `events.subscribe` 时必须立即返回不支持错误，且调用代次固定为 0。
+///
+/// @author kongweiguang
+async fn oneshot_plugin_rejects_persistent_event_subscription() {
+    let f = fixture();
+    let oneshot_id = PluginId::parse("acme.oneshot").unwrap();
+    let settings = PluginSettingsService::new(f.store.clone(), f.store.clone(), f.store.clone());
+    let process = Arc::new(Process::new(&[oneshot_id.clone()]));
+    let events = Arc::new(PluginEventSubscriptions::new(process.clone()));
+    let api = PluginHostApiService::new(
+        vec![prepared_oneshot(oneshot_id.as_str())],
+        settings,
+        Arc::new(Hosts),
+        f.ui.clone(),
+        events,
+    )
+    .unwrap()
+    .with_process_port(process);
+
+    let err = api
+        .invoke(
+            &oneshot_id,
+            0,
+            None,
+            "events.subscribe",
+            json!({ "names": ["session.lifecycle"] }),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, error_code::METHOD_NOT_FOUND);
+
+    let stale_err = api
+        .invoke(
+            &oneshot_id,
+            1,
+            None,
+            "hosts.list",
+            json!({}),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(stale_err.code, error_code::STALE);
+}
+
+#[tokio::test]
+/// `ssh.exec` 正常执行、取消与超时均在截止时间内回收独立 stream 与 SSH lease，不泄露凭据。
+///
+/// @author kongweiguang
+async fn ssh_exec_covers_success_cancellation_timeout_and_cleanup() {
+    let f = fixture();
+    let executed = Arc::new(Mutex::new(Vec::new()));
+    let stream_closed = Arc::new(AtomicBool::new(false));
+    let lease_closed = Arc::new(AtomicBool::new(false));
+    let api = f
+        .api
+        .with_remote_connections(Arc::new(StubRemoteConnections {
+            stall_exec: false,
+            executed_scripts: executed.clone(),
+            stream_closed: stream_closed.clone(),
+            lease_closed: lease_closed.clone(),
+        }));
+
+    let result = invoke(
+        &api,
+        &f.first,
+        None,
+        "ssh.exec",
+        json!({ "hostId": "prod-1", "command": "uname -a", "cwd": "/opt/app" }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result["exitCode"], 0);
+    assert_eq!(result["success"], true);
+    assert_eq!(result["stdout"], "hello-stdout\n");
+    assert_eq!(result["stderr"], "warn-stderr\n");
+    assert!(stream_closed.load(Ordering::Acquire));
+    assert!(lease_closed.load(Ordering::Acquire));
+    assert_eq!(
+        executed.lock().unwrap().as_slice(),
+        &["cd -- '/opt/app' && uname -a\n"]
+    );
+
+    let stall_stream_closed = Arc::new(AtomicBool::new(false));
+    let stall_lease_closed = Arc::new(AtomicBool::new(false));
+    let f2 = fixture();
+    let stall_api = f2
+        .api
+        .with_remote_connections(Arc::new(StubRemoteConnections {
+            stall_exec: true,
+            executed_scripts: Arc::new(Mutex::new(Vec::new())),
+            stream_closed: stall_stream_closed.clone(),
+            lease_closed: stall_lease_closed.clone(),
+        }));
+
+    let timeout_err = invoke(
+        &stall_api,
+        &f2.first,
+        None,
+        "ssh.exec",
+        json!({ "hostId": "prod-1", "command": "sleep 10", "timeoutMs": 120 }),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(timeout_err.code, error_code::TIMEOUT);
+    assert!(stall_stream_closed.load(Ordering::Acquire));
+    assert!(stall_lease_closed.load(Ordering::Acquire));
+
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+    let cancel_err = stall_api
+        .invoke(
+            &f2.first,
+            1,
+            None,
+            "ssh.exec",
+            json!({ "hostId": "prod-1", "command": "echo nope" }),
+            cancel,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(cancel_err.code, error_code::CANCELLED);
+}
+
+#[tokio::test]
+/// `sftp.*` 与 `port_forward.*` 复用应用服务端口并保留乐观并发冲突与资源停止回收契约。
+///
+/// @author kongweiguang
+async fn sftp_and_port_forward_delegate_to_application_services() {
+    let f = fixture();
+    let files = FileService::new(
+        vec![Arc::new(StubRemoteFiles::new("initial text\n"))],
+        Arc::new(EmptyBookmarks),
+    )
+    .unwrap();
+    let forward_closed = Arc::new(AtomicBool::new(false));
+    let port_forwards = PortForwardService::new(Arc::new(StubForwardRuntime {
+        closed: forward_closed.clone(),
+    }));
+    let api = f.api.with_files(files).with_port_forwards(port_forwards);
+
+    let listed = invoke(
+        &api,
+        &f.first,
+        None,
+        "sftp.list",
+        json!({ "hostId": "prod-1", "path": "/etc" }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(listed["count"], 1);
+    assert_eq!(listed["entries"][0]["name"], "notes.txt");
+
+    let doc = invoke(
+        &api,
+        &f.first,
+        None,
+        "sftp.read",
+        json!({ "hostId": "prod-1", "path": "/etc/notes.txt" }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(doc["content"], "initial text\n");
+    let rev = doc["revision"].clone();
+
+    let wrote = invoke(
+        &api,
+        &f.first,
+        None,
+        "sftp.write",
+        json!({
+            "hostId": "prod-1",
+            "path": "/etc/notes.txt",
+            "content": "updated\n",
+            "expectedRevision": rev
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(wrote["bytesWritten"], 8);
+
+    // 使用过期修订写入必须触发冲突拒绝
+    let stale_err = invoke(
+        &api,
+        &f.first,
+        None,
+        "sftp.write",
+        json!({
+            "hostId": "prod-1",
+            "path": "/etc/notes.txt",
+            "content": "stale\n",
+            "expectedRevision": rev
+        }),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(stale_err.code, error_code::STALE);
+
+    let started = invoke(
+        &api,
+        &f.first,
+        None,
+        "port_forward.start",
+        json!({
+            "hostId": "prod-1",
+            "kind": "local",
+            "sourcePort": 18080,
+            "targetHost": "127.0.0.1",
+            "targetPort": 80,
+            "name": "web-tunnel"
+        }),
+    )
+    .await
+    .unwrap();
+    let forward_id = started["id"].as_str().unwrap().to_owned();
+    assert_eq!(started["state"], "active");
+
+    let list = invoke(&api, &f.first, None, "port_forward.list", json!({}))
+        .await
+        .unwrap();
+    assert_eq!(list["items"].as_array().unwrap().len(), 1);
+
+    let stopped = invoke(
+        &api,
+        &f.first,
+        None,
+        "port_forward.stop",
+        json!({ "forwardId": forward_id }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(stopped["closed"], true);
+    assert!(forward_closed.load(Ordering::Acquire));
+}
+
+#[tokio::test]
+/// `shell.openExternal` 安全策略仅放行 `https://` 与本地/RFC1918 `http://`，并拒绝云元数据、通配地址、宿主 MCP 端口、userinfo 与危险协议。
+///
+/// @author kongweiguang
+async fn shell_open_external_enforces_url_security_policy() {
+    let f = fixture();
+    let browser = Arc::new(RecordingExternalBrowser::default());
+    let api = f
+        .api
+        .with_external_browser(browser.clone())
+        .with_mcp_runtime(Arc::new(StaticMcpRuntime {
+            endpoint: Some("http://127.0.0.1:43123/mcp".into()),
+        }));
+
+    for allowed in [
+        "https://docs.example.com/guide",
+        "http://127.0.0.1:8080/health",
+        "http://localhost:3000/dashboard",
+        "http://[::1]:9000/status",
+        "http://10.20.30.40:8080/",
+        "http://172.16.5.10/",
+        "http://192.168.1.50:8443/",
+    ] {
+        let reply = invoke(
+            &api,
+            &f.first,
+            None,
+            "shell.openExternal",
+            json!({ "url": allowed }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(reply, json!({}));
+    }
+    assert_eq!(browser.opened.lock().unwrap().len(), 7);
+
+    for blocked in [
+        "http://169.254.169.254/latest/meta-data",
+        "https://169.254.1.2/status",
+        "http://0.0.0.0:8080/",
+        "https://0.0.0.0/",
+        "http://[::]:8080/",
+        "http://127.0.0.1:43123/mcp",
+        "http://localhost:43123/mcp",
+        "http://example.com/public",
+        "https://user:pass@example.com/",
+        "https://@example.com/",
+        "https://example.com/bad\nline",
+        "file:///etc/passwd",
+        "javascript:alert(1)",
+        "cmd:calc.exe",
+    ] {
+        assert!(
+            validate_external_browser_url(blocked, Some(43123)).is_err(),
+            "expected blocked URL: {blocked}"
+        );
+        let err = invoke(
+            &api,
+            &f.first,
+            None,
+            "shell.openExternal",
+            json!({ "url": blocked }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            err.code,
+            error_code::INVALID_PARAMS,
+            "blocked URL: {blocked}"
+        );
+    }
 }

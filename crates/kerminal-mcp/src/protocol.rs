@@ -22,7 +22,7 @@ use kerminal_domain::identity::AgentSessionId;
 
 use crate::{
     McpServices, agent_tools, config_tools, credentials_tools, files_tools, guides_tools,
-    history_tools, host_tools, port_forward_tools, ssh_tools, terminal_tools,
+    history_tools, host_tools, plugin_tools, port_forward_tools, ssh_tools, terminal_tools,
 };
 
 const TOOL_PAGE_SIZE: usize = 50;
@@ -69,8 +69,12 @@ fn frozen_catalog() -> &'static CatalogFixture {
 }
 
 /// 目录与调用门禁共用选择规则，避免隐藏工具仍可通过猜测名称执行。
+///
+/// 动态拼接已启用外部插件声明的 `plugin.<id>.<tool>` 工具，使新启用/装配插件立即可发现。
+///
+/// @author kongweiguang
 fn tool_definitions(services: &McpServices) -> Vec<Tool> {
-    frozen_catalog()
+    let mut tools: Vec<Tool> = frozen_catalog()
         .tools
         .iter()
         .filter(|definition| tool_in_catalog(definition, services))
@@ -90,12 +94,16 @@ fn tool_definitions(services: &McpServices) -> Vec<Tool> {
                 Some(definition.annotations.open_world_hint),
             ))
         })
-        .collect()
+        .collect();
+    tools.extend(plugin_tools::plugin_tool_definitions(services));
+    tools
 }
 
 /// 帮助仅描述当前 endpoint 可调用的工具，元数据与 tools/list 复用同一选择规则。
+///
+/// @author kongweiguang
 pub(crate) fn tool_catalog_entries(services: &McpServices) -> Vec<Value> {
-    frozen_catalog()
+    let mut entries: Vec<Value> = frozen_catalog()
         .tools
         .iter()
         .filter(|definition| tool_in_catalog(definition, services))
@@ -116,11 +124,16 @@ pub(crate) fn tool_catalog_entries(services: &McpServices) -> Vec<Value> {
                 }
             })
         })
-        .collect()
+        .collect();
+    entries.extend(plugin_tools::plugin_catalog_entries(services));
+    entries
 }
 
 /// 以公开前缀归并工具族，令 help 和 guide 对外呈现同一套可发现名称。
 pub(crate) fn tool_family(tool_id: &str) -> &'static str {
+    if tool_id.starts_with(plugin_tools::PLUGIN_TOOL_PREFIX) {
+        return "plugin";
+    }
     match tool_id {
         "kerminal.help" | "kerminal.runtime_snapshot" => "discovery",
         "host.list" => "hosts",
@@ -143,14 +156,22 @@ pub(crate) fn tool_family(tool_id: &str) -> &'static str {
 #[derive(Clone)]
 pub(crate) struct KerminalMcpHandler {
     services: McpServices,
+    server_cancellation: CancellationToken,
     _service_lifetime: TaskTrackerToken,
 }
 
 impl KerminalMcpHandler {
-    /// 为 RMCP session worker 绑定跟踪令牌，使桌面关停可以等到服务对象实际释放。
-    pub(crate) fn new(services: McpServices, service_lifetime: TaskTrackerToken) -> Self {
+    /// 为 RMCP session worker 绑定跟踪令牌与服务关闭信号，使桌面停服能立即取消在途请求并等待释放。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn new(
+        services: McpServices,
+        server_cancellation: CancellationToken,
+        service_lifetime: TaskTrackerToken,
+    ) -> Self {
         Self {
             services,
+            server_cancellation,
             _service_lifetime: service_lifetime,
         }
     }
@@ -174,17 +195,24 @@ impl ServerHandler for KerminalMcpHandler {
     ) -> Result<CallToolResult, ErrorData> {
         let tool_id = request.name.to_string();
         let services = self.scoped_services(&context);
-        // 核心工具随内置提供方固有启用；仅当工具不在当前 endpoint 目录内时返回协议级未知错误。
-        if !is_known_catalog_tool(&tool_id, &services) {
+        // 核心工具随内置提供方固有启用，外部插件工具按当前已启用清单动态暴露；
+        // 不在当前 endpoint 目录内时返回协议级未知错误。
+        if !is_known_catalog_tool(&tool_id, &services)
+            && !plugin_tools::is_known_plugin_tool(&tool_id, &services)
+        {
             return Err(unknown_tool(&tool_id));
         }
         let arguments = request.arguments.unwrap_or_default();
         let request_cancellation = context.ct.clone();
         let request_services = services.clone();
         let output = services
-            .run_request(request_cancellation, move |cancellation| async move {
-                Ok(dispatch_tool(&tool_id, &request_services, arguments, cancellation).await)
-            })
+            .run_request(
+                request_cancellation,
+                self.server_cancellation.clone(),
+                move |cancellation| async move {
+                    Ok(dispatch_tool(&tool_id, &request_services, arguments, cancellation).await)
+                },
+            )
             .await
             .unwrap_or_else(terminal_tools::failure);
         Ok(output)
@@ -274,6 +302,9 @@ async fn dispatch_tool(
         }
         "history.search" => {
             history_tools::dispatch(tool_id, services, arguments, cancellation).await
+        }
+        id if id.starts_with(plugin_tools::PLUGIN_TOOL_PREFIX) => {
+            plugin_tools::dispatch(id, services, arguments, cancellation).await
         }
         _ => terminal_tools::failure(kerminal_application::AppError::unsupported(
             "MCP tool handler is not connected",

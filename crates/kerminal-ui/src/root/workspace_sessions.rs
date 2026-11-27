@@ -7,7 +7,10 @@ use std::{collections::BTreeMap, ffi::OsString, path::PathBuf};
 use gpui_kit::{AppContext as _, Context, SharedString};
 use kerminal_application::{
     AppError, AppResult, PublicErrorCode,
-    connections::management::HostManagementService,
+    connections::{
+        host_types::{PluginHostOpenIntent, PluginHostService},
+        management::HostManagementService,
+    },
     plugins::PluginRegistry,
     preferences::ProfileService,
     workspace::{
@@ -401,6 +404,7 @@ impl RootView {
         cx.spawn(async move |this, cx| {
             let profiles = services.profiles.clone();
             let hosts = services.hosts.clone();
+            let plugin_hosts = services.plugin_hosts.clone();
             let pane_for_task = pane.clone();
             let resolved = executor
                 .run(move |application_cancellation| async move {
@@ -408,6 +412,7 @@ impl RootView {
                         resolve_cancellation.run_until_cancelled(resolve_workspace_open_target(
                             &profiles,
                             hosts.as_ref(),
+                            plugin_hosts.as_ref(),
                             &plugins,
                             &pane_for_task,
                             &resolve_cancellation,
@@ -1149,9 +1154,13 @@ pub(super) fn workspace_restore_failure_for_code(code: PublicErrorCode) -> Works
 }
 
 /// 将冻结的 pane target 映射到唯一的终端打开策略，并保留运行态实际连接目标。
+/// 插件托管主机通过 `plugin_hosts` 重新调用 `host.open`，不从持久文档还原凭证。
+///
+/// @author kongweiguang
 async fn resolve_workspace_open_target(
     profiles: &ProfileService,
     hosts: Option<&HostManagementService>,
+    plugin_hosts: Option<&PluginHostService>,
     plugins: &PluginRegistry,
     pane: &WorkspaceSessionPane,
     cancel: &CancellationToken,
@@ -1214,7 +1223,7 @@ async fn resolve_workspace_open_target(
         ));
     }
 
-    let target = resolve_workspace_target(profiles, hosts, pane, cancel).await?;
+    let target = resolve_workspace_target(profiles, hosts, plugin_hosts, pane, cancel).await?;
     if let Some(binding) = pane.tmux_binding.as_ref() {
         // 只有 tmux 工具启用才重开 attach；本地目标不触发 SSH 门禁，远端仍由上面的
         // resolve_workspace_target 负责。禁用时保留原标签和状态供重新启用后重试。
@@ -1429,10 +1438,13 @@ fn ensure_workspace_protocol_enabled(
 }
 
 /// 显式 local 引用解析独立本地主机；只有无引用目标可使用默认 Profile，避免模板修改改变已保存主机。
-/// 缺失 host 时保留可恢复失败，不能悄悄切换其它默认目标。
+/// 缺失 host 时保留可恢复失败，不能悄悄切换其它默认目标；插件托管目标统一重走 `host.open`。
+///
+/// @author kongweiguang
 async fn resolve_workspace_target(
     profiles: &ProfileService,
     hosts: Option<&HostManagementService>,
+    plugin_hosts: Option<&PluginHostService>,
     pane: &WorkspaceSessionPane,
     cancel: &CancellationToken,
 ) -> Result<SessionTarget, (WorkspaceRestoreFailure, AppError)> {
@@ -1548,11 +1560,49 @@ async fn resolve_workspace_target(
             })?;
             Ok(SessionTarget::Serial(serial))
         }
+        WorkspaceTargetRef::PluginHost { host_id } => {
+            resolve_workspace_plugin_host_target(plugin_hosts, host_id, cancel).await
+        }
         WorkspaceTargetRef::DockerContainer { .. } => Err((
             WorkspaceRestoreFailure::UnavailableTarget(
                 WorkspaceTargetUnavailableReason::UnknownKind,
             ),
             AppError::unsupported("容器终端必须通过容器 exec 用例恢复"),
+        )),
+    }
+}
+
+/// 冷启动恢复插件托管主机时，重新调用 `PluginHostService::open` 获取运行意图，
+/// 不在磁盘快照中读取或缓存凭据，同时按标准恢复失败映射处理取消与禁用状态。
+///
+/// @author kongweiguang
+async fn resolve_workspace_plugin_host_target(
+    plugin_hosts: Option<&PluginHostService>,
+    host_id: &kerminal_domain::identity::HostId,
+    cancel: &CancellationToken,
+) -> Result<SessionTarget, (WorkspaceRestoreFailure, AppError)> {
+    let Some(plugin_hosts) = plugin_hosts else {
+        return Err((
+            WorkspaceRestoreFailure::MissingTarget,
+            AppError::unsupported("插件主机提供方不可用"),
+        ));
+    };
+    let intent = plugin_hosts
+        .open(host_id, cancel.clone())
+        .await
+        .map_err(|error| {
+            (
+                workspace_restore_failure_for_code(error.public_code()),
+                error,
+            )
+        })?;
+    match intent {
+        PluginHostOpenIntent::Terminal(target) => Ok(target),
+        _ => Err((
+            WorkspaceRestoreFailure::UnavailableTarget(
+                WorkspaceTargetUnavailableReason::UnknownKind,
+            ),
+            AppError::unsupported("该插件主机打开方式不能恢复为终端"),
         )),
     }
 }

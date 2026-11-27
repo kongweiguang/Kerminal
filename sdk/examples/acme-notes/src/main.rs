@@ -6,7 +6,6 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    env,
     io::{self, BufRead, Read, Write},
     process,
     sync::{
@@ -291,6 +290,7 @@ fn dispatch(ctx: &Ctx, method: &str, params: Value) -> RpcResult {
         "view.snapshot" => snapshot(ctx, &params, false),
         "view.close" => snapshot(ctx, &params, true),
         "command.run" => command(ctx),
+        "mcp.call" => mcp_call(ctx, &params),
         _ => Err((-32601, "method not found".into())),
     }
 }
@@ -461,6 +461,24 @@ fn command(ctx: &Ctx) -> RpcResult {
     Ok(json!({}))
 }
 
+/// 响应宿主桥接的 `mcp.call`，按清单 `contributes.mcp_tools` 返回已保存的工作区笔记。
+///
+/// @author kongweiguang
+fn mcp_call(ctx: &Ctx, params: &Value) -> RpcResult {
+    let tool = string_param(params, "tool")?;
+    if tool != "read_note" {
+        return Err((-32601, "unknown mcp tool".into()));
+    }
+    let saved = ctx.call("state.get", json!({}))?;
+    let saved = saved.get("state").cloned().unwrap_or(saved);
+    let saved_text = note_text(saved.get("text").and_then(Value::as_str));
+    Ok(json!({
+        "content": [{"type": "text", "text": saved_text}],
+        "structured_content": {"text": saved_text},
+        "is_error": false
+    }))
+}
+
 /// 网络失败与重定向都按不可达处理，和原脚本的 `redirect: "error"` 语义一致。
 fn check_service(ctx: &Ctx) -> String {
     let client = match Client::builder()
@@ -539,10 +557,7 @@ fn emit(shared: &Shared, frame: &Value) -> Result<(), RpcError> {
 }
 
 fn emit_result(shared: &Shared, id: &str, result: Value) -> Result<(), RpcError> {
-    emit(
-        shared,
-        &json!({"jsonrpc":"2.0","id":id,"result":result}),
-    )
+    emit(shared, &json!({"jsonrpc":"2.0","id":id,"result":result}))
 }
 
 fn emit_error(shared: &Shared, id: &str, code: i32, message: &str) -> Result<(), RpcError> {
@@ -567,10 +582,7 @@ fn handle_response(shared: &Shared, frame: &Value) {
     };
     let result = match frame.get("error") {
         Some(error) => Err((
-            error
-                .get("code")
-                .and_then(Value::as_i64)
-                .unwrap_or(-32100) as i32,
+            error.get("code").and_then(Value::as_i64).unwrap_or(-32100) as i32,
             error
                 .get("message")
                 .and_then(Value::as_str)

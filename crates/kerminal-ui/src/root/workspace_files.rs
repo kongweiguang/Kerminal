@@ -1379,7 +1379,9 @@ fn workspace_file_endpoint_parts(
                     .map_err(|_| WorkspaceFileRestoreIssue::InvalidPath)?,
             })
         }
-        WorkspaceTargetRef::Telnet { .. } | WorkspaceTargetRef::Serial { .. } => {
+        WorkspaceTargetRef::Telnet { .. }
+        | WorkspaceTargetRef::Serial { .. }
+        | WorkspaceTargetRef::PluginHost { .. } => {
             Err(WorkspaceFileRestoreIssue::UnsupportedTarget)
         }
         WorkspaceTargetRef::Unavailable { reason, .. } => {

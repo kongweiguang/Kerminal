@@ -1,25 +1,105 @@
-//! 插件已授权调用的宿主应用适配；窗口能力与事件发布分别由组合根注入。
+//! 插件已授权调用的宿主应用适配；窗口能力、终端、远程运维与事件发布均由此统一门禁协调。
 //! @author kongweiguang
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Instant,
+};
 
 use async_trait::async_trait;
-use kerminal_domain::{connections::RemoteProtocol, plugins::PluginId};
-use kerminal_plugin_protocol::{ConfigurationSchema, error_code};
+use kerminal_domain::{
+    connections::RemoteProtocol,
+    plugins::{PluginId, PluginRuntimeState},
+    sessions::SessionInfo,
+};
+use kerminal_plugin_protocol::{ConfigurationSchema, PluginRuntime as RuntimeKind, error_code};
 use serde_json::{Value, json};
+use tokio::sync::broadcast;
+use tokio::time::Instant as TokioInstant;
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
 use crate::{
     AppError, AppResult, PublicErrorCode,
-    connections::management::HostManagementService,
-    plugin_ports::{PluginHostApi, PluginHostError, PluginViewIdentity, PreparedPlugin},
+    connections::{RemoteConnectionService, management::HostManagementService},
+    executor::ApplicationTaskExecutor,
+    files::FileService,
+    mcp_runtime::McpRuntimeControl,
+    operations::PortForwardService,
+    plugin_ports::{
+        ExternalBrowserPort, PluginHostApi, PluginHostError, PluginProcessPort, PluginViewIdentity,
+        PreparedPlugin,
+    },
     plugin_settings::PluginSettingsService,
+    preferences::ProfileService,
+    sessions::{DEFAULT_SESSION_CLOSE_BUDGET, SessionService},
 };
 
 #[path = "plugin_host_api/events.rs"]
 mod events;
+#[path = "plugin_host_api/external_url.rs"]
+mod external_url;
+#[path = "plugin_host_api/remote.rs"]
+mod remote;
+#[path = "plugin_host_api/sessions.rs"]
+mod sessions;
+#[path = "plugin_host_api/workspace_context.rs"]
+mod workspace_context;
+
 pub use events::PluginEventSubscriptions;
+pub use external_url::{
+    MAX_EXTERNAL_URL_BYTES, parse_endpoint_port, validate_external_browser_url,
+};
+pub use sessions::{
+    cleanup_all_plugin_sessions_until, cleanup_plugin_sessions_until, plugin_id_from_service_owner,
+    plugin_service_owner, session_lifecycle_payload, spawn_session_lifecycle_watcher,
+};
+pub use workspace_context::{PluginWorkspaceContextPort, PluginWorkspaceContextSummary};
+
+/// 宿主 API 支持的完整方法白名单；与 `PluginHostApiService::invoke` 路由严格一一对应。
+pub const SUPPORTED_HOST_METHODS: &[&str] = &[
+    "settings.get",
+    "state.get",
+    "state.set",
+    "secrets.get",
+    "secrets.set",
+    "secrets.delete",
+    "hosts.list",
+    "workspace.context",
+    "terminal.create",
+    "terminal.write",
+    "terminal.snapshot",
+    "terminal.resize",
+    "terminal.close",
+    "terminal.paste",
+    "ssh.exec",
+    "sftp.list",
+    "sftp.read",
+    "sftp.write",
+    "port_forward.list",
+    "port_forward.start",
+    "port_forward.stop",
+    "events.subscribe",
+    "log",
+    "ui.notify",
+    "ui.confirm",
+    "ui.prompt",
+    "ui.pickFile",
+    "clipboard.read",
+    "clipboard.write",
+    "shell.openExternal",
+];
+
+/// 判断宿主 API 方法名是否在已实现并受控放行的白名单内。
+///
+/// @author kongweiguang
+pub fn host_api_method_supported(method: &str) -> bool {
+    SUPPORTED_HOST_METHODS.contains(&method)
+}
 
 /// 窗口操作必须使用已解析的实例身份，不能从原始参数或当前活动 Tab 推断目标。
 #[async_trait]
@@ -95,13 +175,37 @@ impl PluginHostsPort for HostManagementService {
     }
 }
 
-/// 启动时冻结插件及设置 schema；所有持久化操作复用既有服务的命名空间与事务边界。
+/// 启动时冻结插件及设置 schema；所有持久化与运行态能力均复用既有应用服务的命名空间与事务边界。
 pub struct PluginHostApiService {
     schemas: BTreeMap<PluginId, Option<ConfigurationSchema>>,
+    runtimes: BTreeMap<PluginId, RuntimeKind>,
+    oneshot_plugins: BTreeSet<PluginId>,
     settings: PluginSettingsService,
     hosts: Arc<dyn PluginHostsPort>,
     ui: Arc<dyn PluginUiPort>,
     events: Arc<PluginEventSubscriptions>,
+    workspace_context: Option<Arc<dyn PluginWorkspaceContextPort>>,
+    sessions: Option<Arc<dyn SessionService>>,
+    profiles: Option<ProfileService>,
+    remote_connections: Option<Arc<dyn RemoteConnectionService>>,
+    files: Option<FileService>,
+    port_forwards: Option<PortForwardService>,
+    external_browser: Option<Arc<dyn ExternalBrowserPort>>,
+    mcp_listen_port: Option<u16>,
+    mcp_runtime: Option<Arc<dyn McpRuntimeControl>>,
+    process: Option<Arc<dyn PluginProcessPort>>,
+    executor: Option<ApplicationTaskExecutor>,
+    lifecycle_cancel: CancellationToken,
+    monitor_started: Arc<AtomicBool>,
+}
+
+impl Drop for PluginHostApiService {
+    /// 宿主 API 服务销毁时通知所有生命周期监听任务停止，防止后台订阅悬空。
+    ///
+    /// @author kongweiguang
+    fn drop(&mut self) {
+        self.lifecycle_cancel.cancel();
+    }
 }
 
 impl PluginHostApiService {
@@ -114,6 +218,8 @@ impl PluginHostApiService {
         events: Arc<PluginEventSubscriptions>,
     ) -> AppResult<Self> {
         let mut schemas = BTreeMap::new();
+        let mut runtimes = BTreeMap::new();
+        let mut oneshot_plugins = BTreeSet::new();
         for plugin in plugins {
             let manifest = &plugin.package.manifest;
             if manifest.id != plugin.id.as_str() || manifest.version != plugin.version.to_string() {
@@ -135,20 +241,335 @@ impl PluginHostApiService {
             if schemas.insert(plugin.id.clone(), schema).is_some() {
                 return Err(AppError::conflict("插件启动快照重复"));
             }
+            if manifest.runtime.is_oneshot() {
+                oneshot_plugins.insert(plugin.id.clone());
+            }
+            runtimes.insert(plugin.id.clone(), manifest.runtime.clone());
         }
         Ok(Self {
             schemas,
+            runtimes,
+            oneshot_plugins,
             settings,
             hosts,
             ui,
             events,
+            workspace_context: None,
+            sessions: None,
+            profiles: None,
+            remote_connections: None,
+            files: None,
+            port_forwards: None,
+            external_browser: None,
+            mcp_listen_port: None,
+            mcp_runtime: None,
+            process: None,
+            executor: None,
+            lifecycle_cancel: CancellationToken::new(),
+            monitor_started: Arc::new(AtomicBool::new(false)),
         })
+    }
+
+    /// 注入受控工作区只读上下文端口，供 `workspace.context` 返回安全摘要。
+    ///
+    /// @author kongweiguang
+    pub fn with_workspace_context(
+        mut self,
+        workspace_context: Arc<dyn PluginWorkspaceContextPort>,
+    ) -> Self {
+        self.workspace_context = Some(workspace_context);
+        self
+    }
+
+    /// 注入唯一 `SessionService` 端口，用于插件后台终端能力及 `SessionOwner::Service` 级联回收。
+    ///
+    /// @author kongweiguang
+    pub fn with_sessions(mut self, sessions: Arc<dyn SessionService>) -> Self {
+        self.sessions = Some(sessions);
+        self
+    }
+
+    /// 注入本地默认 shell 配置服务，使 `terminal.create` 缺省本地目标时沿用受管 Profile。
+    ///
+    /// @author kongweiguang
+    pub fn with_profiles(mut self, profiles: ProfileService) -> Self {
+        self.profiles = Some(profiles);
+        self
+    }
+
+    /// 注入 SSH 连接服务，供 `ssh.exec` 在独立 exec channel 上执行受控单条命令。
+    ///
+    /// @author kongweiguang
+    pub fn with_remote_connections(
+        mut self,
+        remote_connections: Arc<dyn RemoteConnectionService>,
+    ) -> Self {
+        self.remote_connections = Some(remote_connections);
+        self
+    }
+
+    /// 注入应用层文件系统服务，供 `sftp.list` / `sftp.read` / `sftp.write` 复用同一 SFTP 适配与并发策略。
+    ///
+    /// @author kongweiguang
+    pub fn with_files(mut self, files: FileService) -> Self {
+        self.files = Some(files);
+        self
+    }
+
+    /// 注入端口转发应用服务，供 `port_forward.list` / `port_forward.start` / `port_forward.stop` 复用。
+    ///
+    /// @author kongweiguang
+    pub fn with_port_forwards(mut self, port_forwards: PortForwardService) -> Self {
+        self.port_forwards = Some(port_forwards);
+        self
+    }
+
+    /// 注入系统外部浏览器打开端口，使 `shell.openExternal` 不再假设存在窗口上下文。
+    ///
+    /// @author kongweiguang
+    pub fn with_external_browser(mut self, external_browser: Arc<dyn ExternalBrowserPort>) -> Self {
+        self.external_browser = Some(external_browser);
+        self
+    }
+
+    /// 注入静态 MCP HTTP 监听端口，用于 `shell.openExternal` 拦截指向宿主 MCP 端点的链接。
+    ///
+    /// @author kongweiguang
+    pub fn with_mcp_listen_port(mut self, port: u16) -> Self {
+        self.mcp_listen_port = Some(port);
+        self
+    }
+
+    /// 注入运行时 MCP 控制器，用于动态比对当前已绑定的 MCP HTTP 监听端口。
+    ///
+    /// @author kongweiguang
+    pub fn with_mcp_runtime(mut self, mcp_runtime: Arc<dyn McpRuntimeControl>) -> Self {
+        self.mcp_runtime = Some(mcp_runtime);
+        self
+    }
+
+    /// 注入受监督进程端口以核对运行代次并订阅进程崩溃/停止事件做会话级联清理。
+    ///
+    /// @author kongweiguang
+    pub fn with_process_port(mut self, process: Arc<dyn PluginProcessPort>) -> Self {
+        self.process = Some(process);
+        self
+    }
+
+    /// 注入共享应用任务执行器，供进程级联清理监听任务接入宿主退出收尾生命周期。
+    ///
+    /// @author kongweiguang
+    pub fn with_executor(mut self, executor: ApplicationTaskExecutor) -> Self {
+        self.executor = Some(executor);
+        self
+    }
+
+    /// 返回当前支持的宿主 API 方法白名单，供协议或运行路由检查。
+    ///
+    /// @author kongweiguang
+    pub fn supported_methods() -> &'static [&'static str] {
+        SUPPORTED_HOST_METHODS
+    }
+
+    /// 启动进程状态监听后台任务，在插件崩溃、停止或卸载时自动级联关闭其 `SessionOwner::Service` 会话。
+    ///
+    /// 该入口幂等；必须已同时注入 `sessions`、`process` 与 `executor` 才会登记监听，避免无执行器时脱管任务。
+    ///
+    /// @author kongweiguang
+    pub fn start_process_cleanup_monitor(&self) {
+        let (Some(sessions), Some(process), Some(executor)) = (
+            self.sessions.clone(),
+            self.process.clone(),
+            self.executor.clone(),
+        ) else {
+            return;
+        };
+        if self.monitor_started.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let mut receiver = process.subscribe();
+        let cancel = self.lifecycle_cancel.clone();
+        let runtimes = self.runtimes.clone();
+        let monitor_started = Arc::clone(&self.monitor_started);
+        tokio::spawn(async move {
+            let _ = executor
+                .run(move |shutdown| async move {
+                    loop {
+                        tokio::select! {
+                            biased;
+                            _ = cancel.cancelled() => break,
+                            _ = shutdown.cancelled() => break,
+                            message = receiver.recv() => match message {
+                                Ok(message) if message.method == "$/process-state" => {
+                                    let state = message
+                                        .params
+                                        .get("state")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("");
+                                    if matches!(state, "crashed" | "failed" | "stopping" | "idle") {
+                                        let deadline = TokioInstant::now() + DEFAULT_SESSION_CLOSE_BUDGET;
+                                        if let Err(error) = cleanup_plugin_sessions_until(
+                                            sessions.as_ref(),
+                                            &message.plugin,
+                                            deadline,
+                                        )
+                                        .await
+                                        {
+                                            tracing::warn!(
+                                                event = "PLUGIN_SESSION_CASCADE_CLEANUP_FAILED",
+                                                plugin = %message.plugin,
+                                                code = error.public_code().as_str(),
+                                            );
+                                        }
+                                    }
+                                }
+                                Ok(_) => {}
+                                Err(broadcast::error::RecvError::Lagged(_)) => {
+                                    let deadline = TokioInstant::now() + DEFAULT_SESSION_CLOSE_BUDGET;
+                                    for (plugin, runtime) in &runtimes {
+                                        if !matches!(runtime, RuntimeKind::Sidecar { .. }) {
+                                            continue;
+                                        }
+                                        let inactive = !matches!(
+                                            process.state(plugin),
+                                            Ok(PluginRuntimeState::Ready { .. } | PluginRuntimeState::Starting)
+                                        );
+                                        if inactive {
+                                            let _ = cleanup_plugin_sessions_until(
+                                                sessions.as_ref(),
+                                                plugin,
+                                                deadline,
+                                            )
+                                            .await;
+                                        }
+                                    }
+                                }
+                                Err(broadcast::error::RecvError::Closed) => break,
+                            }
+                        }
+                    }
+                    Ok(())
+                })
+                .await;
+            monitor_started.store(false, Ordering::Release);
+        });
+    }
+
+    /// 显式处理插件进程状态变更或卸载通知，在给定绝对截止时间内级联清理其名下后台会话。
+    ///
+    /// @author kongweiguang
+    pub async fn handle_process_state_event(
+        &self,
+        plugin: &PluginId,
+        state: &str,
+        deadline: TokioInstant,
+    ) -> AppResult<usize> {
+        if !matches!(
+            state,
+            "crashed" | "failed" | "stopping" | "idle" | "unloaded"
+        ) {
+            return Ok(0);
+        }
+        self.cleanup_plugin_sessions_until(plugin, deadline).await
+    }
+
+    /// 级联关闭指定插件名下全部 `SessionOwner::Service` 会话（用于插件停止、崩溃或卸载）。
+    ///
+    /// @author kongweiguang
+    pub async fn cleanup_plugin_sessions_until(
+        &self,
+        plugin: &PluginId,
+        deadline: TokioInstant,
+    ) -> AppResult<usize> {
+        let Some(sessions) = self.sessions.as_ref() else {
+            return Ok(0);
+        };
+        cleanup_plugin_sessions_until(sessions.as_ref(), plugin, deadline).await
+    }
+
+    /// 级联关闭宿主内全部插件名下 `SessionOwner::Service` 会话（用于桌面/插件系统退出收尾）。
+    ///
+    /// @author kongweiguang
+    pub async fn cleanup_all_plugin_sessions_until(
+        &self,
+        deadline: TokioInstant,
+    ) -> AppResult<usize> {
+        self.lifecycle_cancel.cancel();
+        let Some(sessions) = self.sessions.as_ref() else {
+            return Ok(0);
+        };
+        cleanup_all_plugin_sessions_until(sessions.as_ref(), deadline).await
+    }
+
+    /// 向已订阅 `"session.lifecycle"` 的插件广播脱敏会话生命周期变更。
+    ///
+    /// @author kongweiguang
+    pub async fn publish_session_lifecycle(
+        &self,
+        session: &SessionInfo,
+        deadline: Instant,
+        cancellation: CancellationToken,
+    ) -> AppResult<usize> {
+        self.events
+            .publish_cancellable(
+                "session.lifecycle",
+                session_lifecycle_payload(session),
+                deadline,
+                cancellation,
+            )
+            .await
+    }
+
+    /// 读取当前生效的宿主 MCP HTTP 监听端口，优先采用动态运行时绑定端口，缺省回退静态端口，供 `shell.openExternal` 安全策略对比拦截。
+    ///
+    /// @author kongweiguang
+    fn blocked_mcp_port(&self) -> Option<u16> {
+        self.mcp_runtime
+            .as_ref()
+            .and_then(|runtime| {
+                runtime
+                    .snapshot()
+                    .endpoint
+                    .as_deref()
+                    .and_then(parse_endpoint_port)
+            })
+            .or(self.mcp_listen_port)
+    }
+
+    /// 核对调用插件的当前运行代次与身份绑定，防止已停止或重启前代次的迟到请求越权执行。
+    ///
+    /// @author kongweiguang
+    fn verify_caller_generation(
+        &self,
+        plugin: &PluginId,
+        generation: u64,
+    ) -> Result<(), PluginHostError> {
+        let Some(process) = self.process.as_ref() else {
+            return Ok(());
+        };
+        match self.runtimes.get(plugin) {
+            Some(RuntimeKind::None { .. } | RuntimeKind::Oneshot { .. }) => {
+                if generation == 0 {
+                    Ok(())
+                } else {
+                    Err(host_error(error_code::STALE))
+                }
+            }
+            Some(RuntimeKind::Sidecar { .. }) => {
+                if process.state(plugin).ok() == Some(PluginRuntimeState::Ready { generation }) {
+                    Ok(())
+                } else {
+                    Err(host_error(error_code::STALE))
+                }
+            }
+            None => Err(host_error(error_code::STALE)),
+        }
     }
 }
 
 #[async_trait]
 impl PluginHostApi for PluginHostApiService {
-    /// 权限和进程代次由运行路由验证；此处独立核对插件、实例、参数和取消状态。
+    /// 权限和进程代次由运行路由验证；此处独立核对插件、代次、实例、参数和取消状态。
     async fn invoke(
         &self,
         plugin: &PluginId,
@@ -165,8 +586,12 @@ impl PluginHostApi for PluginHostApiService {
             .schemas
             .get(plugin)
             .ok_or_else(|| host_error(error_code::STALE))?;
+        self.verify_caller_generation(plugin, generation)?;
         if instance.is_some_and(|identity| &identity.plugin != plugin) {
             return Err(host_error(error_code::STALE));
+        }
+        if !host_api_method_supported(method) {
+            return Err(host_error(error_code::METHOD_NOT_FOUND));
         }
         let object = params
             .as_object_mut()
@@ -237,7 +662,94 @@ impl PluginHostApi for PluginHostApiService {
                     "id": host.id, "name": host.name, "kind": host.kind, "group_id": host.group_id
                 })).collect::<Vec<_>>() }))
             }
+            "workspace.context" => {
+                let context_port = self
+                    .workspace_context
+                    .as_ref()
+                    .ok_or_else(|| host_error(error_code::INTERNAL_ERROR))?;
+                let summary = context_port
+                    .snapshot(plugin, instance, cancellation)
+                    .await
+                    .map_err(map_app_error)?;
+                serde_json::to_value(summary).map_err(|_| host_error(error_code::INTERNAL_ERROR))
+            }
+            "terminal.create" => {
+                sessions::handle_terminal_create(
+                    plugin,
+                    self.sessions.as_ref(),
+                    self.profiles.as_ref(),
+                    &self.events,
+                    &self.lifecycle_cancel,
+                    object,
+                    cancellation,
+                )
+                .await
+            }
+            "terminal.write" => {
+                sessions::handle_terminal_write(
+                    plugin,
+                    self.sessions.as_ref(),
+                    object,
+                    cancellation,
+                )
+                .await
+            }
+            "terminal.snapshot" => {
+                sessions::handle_terminal_snapshot(
+                    plugin,
+                    self.sessions.as_ref(),
+                    object,
+                    cancellation,
+                )
+                .await
+            }
+            "terminal.resize" => {
+                sessions::handle_terminal_resize(
+                    plugin,
+                    self.sessions.as_ref(),
+                    object,
+                    cancellation,
+                )
+                .await
+            }
+            "terminal.close" => {
+                sessions::handle_terminal_close(
+                    plugin,
+                    self.sessions.as_ref(),
+                    object,
+                    cancellation,
+                )
+                .await
+            }
+            "ssh.exec" => {
+                remote::handle_ssh_exec(self.remote_connections.as_ref(), object, cancellation)
+                    .await
+            }
+            "sftp.list" => {
+                remote::handle_sftp_list(self.files.as_ref(), object, cancellation).await
+            }
+            "sftp.read" => {
+                remote::handle_sftp_read(self.files.as_ref(), object, cancellation).await
+            }
+            "sftp.write" => {
+                remote::handle_sftp_write(self.files.as_ref(), object, cancellation).await
+            }
+            "port_forward.list" => {
+                remote::handle_port_forward_list(self.port_forwards.as_ref(), object, cancellation)
+                    .await
+            }
+            "port_forward.start" => {
+                remote::handle_port_forward_start(self.port_forwards.as_ref(), object, cancellation)
+                    .await
+            }
+            "port_forward.stop" => {
+                remote::handle_port_forward_stop(self.port_forwards.as_ref(), object, cancellation)
+                    .await
+            }
             "events.subscribe" => {
+                if self.oneshot_plugins.contains(plugin) {
+                    return Err(host_error(error_code::METHOD_NOT_FOUND));
+                }
                 let names = object
                     .get("names")
                     .and_then(Value::as_array)
@@ -267,29 +779,35 @@ impl PluginHostApi for PluginHostApiService {
                 tracing::info!(plugin = %plugin.as_str(), level, message_bytes = message.len(), "插件日志正文已隐藏");
                 Ok(json!({}))
             }
+            "shell.openExternal" => {
+                let raw_url = object
+                    .get("url")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| host_error(error_code::INVALID_PARAMS))?;
+                let parsed = validate_external_browser_url(raw_url, self.blocked_mcp_port())
+                    .map_err(|_| host_error(error_code::INVALID_PARAMS))?;
+                if let Some(browser) = self.external_browser.as_ref() {
+                    browser
+                        .open_external(parsed.as_str(), cancellation)
+                        .await
+                        .map_err(map_app_error)?;
+                    Ok(json!({}))
+                } else {
+                    object.remove("instance");
+                    self.ui
+                        .invoke(plugin, instance, method, params, cancellation)
+                        .await
+                        .map_err(sanitize_host_error)
+                }
+            }
             "ui.notify" | "ui.confirm" | "ui.prompt" | "ui.pickFile" | "clipboard.read"
-            | "clipboard.write" | "shell.openExternal" | "terminal.paste" => {
+            | "clipboard.write" | "terminal.paste" => {
                 if matches!(
                     method,
                     "ui.confirm" | "ui.prompt" | "ui.pickFile" | "terminal.paste"
                 ) && instance.is_none()
                 {
                     return Err(host_error(error_code::INVALID_PARAMS));
-                }
-                if method == "shell.openExternal" {
-                    let valid = object
-                        .get("url")
-                        .and_then(Value::as_str)
-                        .and_then(|text| url::Url::parse(text).ok())
-                        .is_some_and(|url| {
-                            url.scheme() == "https"
-                                && url.host_str().is_some()
-                                && url.username().is_empty()
-                                && url.password().is_none()
-                        });
-                    if !valid {
-                        return Err(host_error(error_code::INVALID_PARAMS));
-                    }
                 }
                 object.remove("instance");
                 self.ui
@@ -321,9 +839,16 @@ fn ensure_active(cancellation: &CancellationToken) -> AppResult<()> {
 }
 
 /// 宿主内部错误只映射稳定分类，绝不跨协议回显路径、秘密或底层错误源。
+///
+/// @author kongweiguang
 fn map_app_error(error: AppError) -> PluginHostError {
     let code = match error.public_code() {
         PublicErrorCode::Invalid => error_code::INVALID_PARAMS,
+        PublicErrorCode::Unsupported => error_code::METHOD_NOT_FOUND,
+        PublicErrorCode::Conflict => error_code::STALE,
+        PublicErrorCode::CapabilityNotSupported | PublicErrorCode::AuthenticationFailed => {
+            error_code::PERMISSION_DENIED
+        }
         PublicErrorCode::Cancelled => error_code::CANCELLED,
         PublicErrorCode::Timeout => error_code::TIMEOUT,
         _ => error_code::INTERNAL_ERROR,

@@ -272,7 +272,9 @@ fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-/// 冻结资源与实际 Sidecar 一起绑定，源码变化不能让重启验收跨过不同插件候选。
+/// 冻结资源与实际可执行入口一起绑定，源码变化不能让重启验收跨过不同插件候选。
+///
+/// @author kongweiguang
 fn frozen_digest(prepared: &PreparedPlugin) -> Result<String, Box<dyn Error>> {
     let mut digest = Sha256::new();
     digest.update(serde_json::to_vec(&prepared.package.manifest)?);
@@ -282,12 +284,12 @@ fn frozen_digest(prepared: &PreparedPlugin) -> Result<String, Box<dyn Error>> {
         digest.update(bytes.as_ref());
     }
     match &prepared.package.manifest.runtime {
-        PluginRuntime::Sidecar { main, .. } => {
+        PluginRuntime::Sidecar { main, .. } | PluginRuntime::Oneshot { main, .. } => {
             let platform = Platform::current()
-                .ok_or_else(|| io::Error::other("当前平台无法核对 Sidecar 入口"))?;
+                .ok_or_else(|| io::Error::other("当前平台无法核对插件可执行入口"))?;
             let main = main
                 .get(&platform)
-                .ok_or_else(|| io::Error::other("验收插件未声明当前平台 Sidecar"))?;
+                .ok_or_else(|| io::Error::other("验收插件未声明当前平台可执行入口"))?;
             digest.update(fs::read(prepared.directory.join(main))?);
         }
         // 无进程插件没有可执行入口，摘要只绑定冻结清单和资源，不能伪造进程字节。
