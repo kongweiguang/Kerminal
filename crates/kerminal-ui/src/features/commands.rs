@@ -717,6 +717,40 @@ enum HistoryReloadStatusPolicy {
 }
 
 impl CommandsView {
+    /// 窗口交接只能释放只读缓存；草稿、确认和结果未收敛的写入继续由原面板持有。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn window_transfer_blocked(&self, cx: &mut Context<Self>) -> bool {
+        self.snippet_draft_is_dirty(cx)
+            || self.workflow_draft_is_dirty(cx)
+            || !self.command_input.read(cx).value().is_empty()
+            || self.snippet_editor_open
+            || self.snippet_saving
+            || self.workflow_saving
+            || self.workflow_loading
+            || self.workflow_deleting
+            || self.workflow_running
+            || self.workflow_unknown_review.is_some()
+            || self.pending_snippet_transition.is_some()
+            || self.pending_workflow_transition.is_some()
+            || self.pending_snippet_run.is_some()
+            || self.pending_builtin_copy.is_some()
+            || self.snippet_import_review.is_some()
+            || self.snippet_transfer_busy
+            || self.snippet_validation_running
+            || self.snippet_directory_request_pending
+            || self.snippet_usage_clear_running
+            || !self.snippet_favorite_pending.is_empty()
+            || self.snippet_copy_cancellation.is_some()
+            || self.snippet_terminal_fill.cancellation.is_some()
+            || self.snippet_terminal_fill.unknown_target.is_some()
+            || self.pending_snippet_command_request.is_some()
+            || self.pending_broadcast.is_some()
+            || self.broadcast_control.is_some()
+            || self.send_operation.active.is_some()
+            || self.configuration_conflict.is_some()
+    }
+
     /// 稳定输入和选择实体与历史读取槽由视图持有；重绘不重建草稿或在途查询。
     ///
     /// @author kongweiguang

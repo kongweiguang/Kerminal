@@ -213,6 +213,7 @@ pub(super) fn tab_action_menu(
             can_move_group_tab_later,
             exists,
             tab_kind,
+            secondary_window,
         ) = {
             let tabs = view.read(app);
             let selected_tab = tabs.projection.iter().find(|tab| tab.id == tab_for_rename);
@@ -245,6 +246,7 @@ pub(super) fn tab_action_menu(
                 group_tab_position.is_some_and(|position| position + 1 < group_tab_ids.len()),
                 exists,
                 tab_kind,
+                tabs.secondary_window,
             )
         };
         if !exists {
@@ -266,6 +268,18 @@ pub(super) fn tab_action_menu(
                         });
                     }),
             );
+        }
+        if tab_kind == Some(WorkspaceTabKind::Terminal) {
+            let label = if secondary_window {
+                crate::locale::text("移回主窗口", "Move to main window")
+            } else {
+                crate::locale::text("拆出到新窗口", "Move to new window")
+            };
+            menu = menu.item(event_item(
+                view.clone(),
+                label,
+                WorkspaceTabEvent::TransferWindow(tab_for_rename.clone()),
+            ));
         }
         if let Some(tab_kind) = tab_kind {
             for event in workspace_file_context_action_events(&tab_kind, &tab_for_rename) {

@@ -180,6 +180,19 @@ pub(super) struct OperationsInputs {
 }
 
 impl OperationsInputs {
+    /// 已输入的命令或切换类型保留的转发草稿属于窗口；纯搜索条件可随只读缓存重建。
+    ///
+    /// @author kongweiguang
+    pub(super) fn window_transfer_blocked(&self, cx: &gpui_kit::App) -> bool {
+        self.forward_form_open
+            || self.forward_drafts != ForwardFormDrafts::main_defaults()
+            || !self.tmux_name.read(cx).value().is_empty()
+            || !self.tmux_working_directory.read(cx).value().is_empty()
+            || !self.tmux_rename.read(cx).value().is_empty()
+            || !self.exec_program.read(cx).value().is_empty()
+            || !self.exec_arguments.read(cx).text().to_string().is_empty()
+    }
+
     /// 只替换既有控件的 placeholder；Entity 与订阅不变，草稿和焦点继续由原输入状态持有。
     ///
     /// @author kongweiguang

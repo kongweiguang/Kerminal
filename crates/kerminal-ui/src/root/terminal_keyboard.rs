@@ -336,6 +336,7 @@ pub(super) fn terminal_action_can_target_workspace(
         || !matches!(
             action,
             KeybindingAction::TerminalCloseTab
+                | KeybindingAction::TerminalDetachTabToNewWindow
                 | KeybindingAction::TerminalDuplicateTab
                 | KeybindingAction::TerminalClosePane
                 | KeybindingAction::TerminalSplitHorizontal

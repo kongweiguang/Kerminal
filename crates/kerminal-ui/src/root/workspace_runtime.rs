@@ -4,7 +4,10 @@
 //!
 //! @author kongweiguang
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use gpui_kit::SharedString;
 use kerminal_application::platform::external_launch::ExternalTargetLease;
@@ -118,6 +121,13 @@ pub(super) struct OrphanCleanupSession {
     pub cleanup_in_flight: bool,
 }
 
+/// 完整运行态按值持有租约、快照门禁和 pane 阶段；转移期间不会产生关闭回执。
+pub(super) struct DetachedRuntimeTab {
+    pub(super) tab_id: TabId,
+    pub(super) layout: TerminalLayoutNode,
+    pub(super) panes: Vec<(PaneId, RuntimeTerminalPane)>,
+}
+
 /// terminal pane 映射表；外部 Tab 生命周期成功后再插入或移除资源。
 pub(super) struct WorkspaceRuntime {
     panes: HashMap<PaneId, RuntimeTerminalPane>,
@@ -127,6 +137,125 @@ pub(super) struct WorkspaceRuntime {
 }
 
 impl WorkspaceRuntime {
+    /// 只摘取完整且未处于关闭中的标签；逐 pane 校验结束后才变更映射，不调用会话关闭。
+    ///
+    /// @author kongweiguang
+    pub fn detach_terminal_tab(
+        &mut self,
+        tab_id: &TabId,
+    ) -> Result<DetachedRuntimeTab, WorkspaceRuntimeError> {
+        let layout = self
+            .layouts_by_tab
+            .get(tab_id)
+            .cloned()
+            .ok_or(WorkspaceRuntimeError::InvalidSnapshot)?;
+        let pane_ids = layout.pane_ids();
+        if pane_ids.is_empty()
+            || self
+                .panes
+                .iter()
+                .any(|(id, pane)| &pane.tab_id == tab_id && !pane_ids.contains(id))
+        {
+            return Err(WorkspaceRuntimeError::InvalidSnapshot);
+        }
+        for pane_id in &pane_ids {
+            let pane = self
+                .panes
+                .get(pane_id)
+                .ok_or(WorkspaceRuntimeError::PaneMissing)?;
+            if &pane.tab_id != tab_id
+                || matches!(
+                    pane.phase,
+                    RuntimePanePhase::Closing | RuntimePanePhase::CloseFailed
+                )
+            {
+                return Err(WorkspaceRuntimeError::PaneNotReady);
+            }
+            if let Some(session_id) = &pane.session_id
+                && (self.pane_by_session.get(session_id) != Some(pane_id)
+                    || pane.target.is_none()
+                    || self.orphan_cleanup.contains_key(session_id))
+            {
+                return Err(WorkspaceRuntimeError::SessionMismatch);
+            }
+        }
+        let mut panes = Vec::with_capacity(pane_ids.len());
+        for pane_id in pane_ids {
+            let Some(pane) = self.panes.remove(&pane_id) else {
+                for (id, pane) in panes {
+                    self.panes.insert(id, pane);
+                }
+                return Err(WorkspaceRuntimeError::PaneMissing);
+            };
+            panes.push((pane_id, pane));
+        }
+        for (_, pane) in &panes {
+            if let Some(session_id) = &pane.session_id {
+                self.pane_by_session.remove(session_id);
+            }
+        }
+        self.layouts_by_tab.remove(tab_id);
+        Ok(DetachedRuntimeTab {
+            tab_id: tab_id.clone(),
+            layout,
+            panes,
+        })
+    }
+
+    /// 在改变控制器前预检所有运行态身份，确保目标拒绝时源载荷仍然完整。
+    ///
+    /// @author kongweiguang
+    pub fn can_insert_detached_terminal_tab(&self, detached: &DetachedRuntimeTab) -> bool {
+        let pane_ids = detached.layout.pane_ids();
+        let mut sessions = HashSet::new();
+        let mut seen_panes = HashSet::new();
+        !(detached.layout.validate().is_err()
+            || self.layouts_by_tab.contains_key(&detached.tab_id)
+            || pane_ids.len() != detached.panes.len()
+            || detached.panes.iter().any(|(id, pane)| {
+                !pane_ids.contains(id)
+                    || !seen_panes.insert(id.clone())
+                    || &pane.persisted.id != id
+                    || pane.tab_id != detached.tab_id
+                    || matches!(
+                        pane.phase,
+                        RuntimePanePhase::Closing | RuntimePanePhase::CloseFailed
+                    )
+                    || (pane.session_id.is_some() && pane.target.is_none())
+                    || self.panes.contains_key(id)
+                    || pane.session_id.as_ref().is_some_and(|session_id| {
+                        !sessions.insert(session_id.clone())
+                            || self.pane_by_session.contains_key(session_id)
+                            || self.orphan_cleanup.contains_key(session_id)
+                    })
+            }))
+    }
+
+    /// 先验证目标中的全部身份，再按值接管 pane；推进原门禁代次以拒绝旧窗口迟到快照。
+    /// 失败时将完整载荷装箱返回，既保留回滚所有权，也避免在成功路径放大错误值。
+    ///
+    /// @author kongweiguang
+    pub fn insert_detached_terminal_tab(
+        &mut self,
+        mut detached: DetachedRuntimeTab,
+    ) -> Result<(), (WorkspaceRuntimeError, Box<DetachedRuntimeTab>)> {
+        if !self.can_insert_detached_terminal_tab(&detached) {
+            return Err((WorkspaceRuntimeError::InvalidSnapshot, Box::new(detached)));
+        }
+        self.layouts_by_tab.insert(detached.tab_id, detached.layout);
+        for (pane_id, mut pane) in detached.panes.drain(..) {
+            pane.snapshot_gate.invalidate();
+            pane.snapshot_in_flight = None;
+            pane.snapshot_dirty = true;
+            if let Some(session_id) = &pane.session_id {
+                self.pane_by_session
+                    .insert(session_id.clone(), pane_id.clone());
+            }
+            self.panes.insert(pane_id, pane);
+        }
+        Ok(())
+    }
+
     /// 从已校验的 v3 快照恢复 terminal pane 意图，SFTP/文件 tab 留给各自 feature owner。
     pub fn from_snapshot(
         snapshot: &WorkspaceSessionSnapshot,

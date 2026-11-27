@@ -14,6 +14,60 @@ pub(super) struct RetainedAgentPanel {
 }
 
 impl RootView {
+    /// 精确查找当前或后台保活的面板，避免将其他标签的 Agent 绑定误当成当前目标。
+    ///
+    /// @author kongweiguang
+    fn agent_panel_for_window_transfer(
+        &self,
+        tab_id: &kerminal_domain::identity::TabId,
+    ) -> Option<&Entity<AgentsPanel>> {
+        if self.agent_panel_tab_id.as_ref() == Some(tab_id) {
+            self.agents_panel.as_ref()
+        } else {
+            self.retained_agent_panels
+                .get(&Some(tab_id.clone()))
+                .map(|retained| &retained.panel)
+        }
+    }
+
+    /// 移动标签不能丢失原窗口当前持有的 Agent 终端、操作或草稿。
+    ///
+    /// @author kongweiguang
+    pub(super) fn window_transfer_agent_blocked(
+        &self,
+        tab_id: &kerminal_domain::identity::TabId,
+        cx: &gpui_kit::App,
+    ) -> bool {
+        self.agent_panel_for_window_transfer(tab_id)
+            .is_some_and(|panel| panel.read(cx).window_transfer_blocked())
+    }
+
+    /// 活动 Agent 的标签将在窗口关闭后消失，需先结束会话并处理未确认草稿。
+    ///
+    /// @author kongweiguang
+    pub(super) fn window_close_agent_blocked(
+        &self,
+        tab_id: &kerminal_domain::identity::TabId,
+        cx: &gpui_kit::App,
+    ) -> bool {
+        self.agent_panel_for_window_transfer(tab_id)
+            .is_some_and(|panel| panel.read(cx).window_close_tab_blocked())
+    }
+
+    /// 没有标签时也可能保留 Agent 标题或待确认操作，窗口关闭前须检查当前及后台面板。
+    ///
+    /// @author kongweiguang
+    pub(super) fn window_close_unscoped_agent_blocked(&self, cx: &gpui_kit::App) -> bool {
+        let panel = if self.agent_panel_tab_id.is_none() {
+            self.agents_panel.as_ref()
+        } else {
+            self.retained_agent_panels
+                .get(&None)
+                .map(|retained| &retained.panel)
+        };
+        panel.is_some_and(|panel| panel.read(cx).window_close_unscoped_blocked())
+    }
+
     /// 后台标签的异步回执只更新原面板，不得更换当前 CLI 或夺取当前窗口焦点。
     ///
     /// @author kongweiguang

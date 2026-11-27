@@ -845,6 +845,28 @@ fn batch_enqueue_message(
 }
 
 impl FilesPane {
+    /// 目录只读缓存可重建，但文件写入、待确认冲突和未提交名称必须留在原窗口。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn window_transfer_blocked(&self) -> bool {
+        self.transfer_submission_busy
+            || self.transfer_submission.is_some()
+            || self.pending_transfer_conflict.is_some()
+            || self.delete_confirmation.is_some()
+            || self.delete_action_busy
+            || self.name_action.is_some()
+            || self.name_action_busy
+            || self.permission_dialog_target.is_some()
+            || self.permissions.busy
+            || self.queue.has_pending_recovery_dismissal()
+            || self.queue.has_pending_retry()
+            || self
+                .host_picker
+                .target_pending
+                .iter()
+                .any(|pending| *pending)
+    }
+
     /// 组合根传入的 Local endpoint 是浏览起点，左右本机栏都从该目录开始而不依赖进程启动目录。
     /// 写操作的导航身份独立于读取代次，普通刷新不能使在途结果失去反馈。
     ///

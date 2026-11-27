@@ -49,6 +49,8 @@ pub enum KeybindingAction {
     TerminalPaste,
     /// 新建终端 Tab。
     TerminalNewTab,
+    /// 将当前终端标签转移到另一个窗口。
+    TerminalDetachTabToNewWindow,
     /// 关闭当前终端 Tab。
     TerminalCloseTab,
     /// 关闭当前终端 Pane。
@@ -135,6 +137,8 @@ pub enum KeybindingAction {
     ToolSnippets,
     /// 打开日志工具。
     ToolLogs,
+    /// 新建独立运行态窗口。
+    WorkspaceNewWindow,
     /// 按当前工作区状态查找标签、文件、主机和命令。
     WorkspaceQuickOpen,
     /// 打开可搜索的内置动作面板。
@@ -145,13 +149,14 @@ pub enum KeybindingAction {
 
 impl KeybindingAction {
     /// 返回由 Root 实际分发的完整 action 集，供命令面板复用而不维护第二份动作目录。
-    pub const ALL: [Self; 52] = [
+    pub const ALL: [Self; 54] = [
         Self::SettingsOpen,
         Self::SettingsKeybindings,
         Self::TerminalFocus,
         Self::TerminalSearch,
         Self::TerminalPaste,
         Self::TerminalNewTab,
+        Self::TerminalDetachTabToNewWindow,
         Self::TerminalCloseTab,
         Self::TerminalClosePane,
         Self::TerminalSplitHorizontal,
@@ -195,6 +200,7 @@ impl KeybindingAction {
         Self::ToolPorts,
         Self::ToolSnippets,
         Self::ToolLogs,
+        Self::WorkspaceNewWindow,
         Self::WorkspaceQuickOpen,
         Self::WorkspaceCommandPalette,
         Self::ApplicationQuit,
@@ -212,6 +218,7 @@ impl KeybindingAction {
             "terminal.search" => Some(Self::TerminalSearch),
             "terminal.paste" => Some(Self::TerminalPaste),
             "terminal.newTab" => Some(Self::TerminalNewTab),
+            "terminal.detachTabToNewWindow" => Some(Self::TerminalDetachTabToNewWindow),
             "terminal.closeTab" => Some(Self::TerminalCloseTab),
             "terminal.closePane" => Some(Self::TerminalClosePane),
             "terminal.splitHorizontal" => Some(Self::TerminalSplitHorizontal),
@@ -255,6 +262,7 @@ impl KeybindingAction {
             "tool.ports" => Some(Self::ToolPorts),
             "tool.snippets" => Some(Self::ToolSnippets),
             "tool.logs" => Some(Self::ToolLogs),
+            "workspace.newWindow" => Some(Self::WorkspaceNewWindow),
             "workspace.quickOpen" => Some(Self::WorkspaceQuickOpen),
             "workspace.commandPalette" => Some(Self::WorkspaceCommandPalette),
             _ => None,
@@ -273,6 +281,7 @@ impl KeybindingAction {
             Self::TerminalSearch => "terminal.search",
             Self::TerminalPaste => "terminal.paste",
             Self::TerminalNewTab => "terminal.newTab",
+            Self::TerminalDetachTabToNewWindow => "terminal.detachTabToNewWindow",
             Self::TerminalCloseTab => "terminal.closeTab",
             Self::TerminalClosePane => "terminal.closePane",
             Self::TerminalSplitHorizontal => "terminal.splitHorizontal",
@@ -316,6 +325,7 @@ impl KeybindingAction {
             Self::ToolPorts => "tool.ports",
             Self::ToolSnippets => "tool.snippets",
             Self::ToolLogs => "tool.logs",
+            Self::WorkspaceNewWindow => "workspace.newWindow",
             Self::WorkspaceQuickOpen => "workspace.quickOpen",
             Self::WorkspaceCommandPalette => "workspace.commandPalette",
         }

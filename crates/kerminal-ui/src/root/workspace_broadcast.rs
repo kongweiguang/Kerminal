@@ -230,6 +230,35 @@ impl PendingSyncValidation {
 }
 
 impl RootView {
+    /// 群发草稿和未确认回执只归原 Tab；同步输入或在途发送不能跨窗口隐式停止。
+    ///
+    /// @author kongweiguang
+    pub(super) fn window_transfer_broadcast_blocked(&self, tab_id: &TabId) -> bool {
+        self.workspace_broadcast
+            .tabs
+            .get(tab_id)
+            .is_some_and(|state| {
+                !state.draft.is_empty()
+                    || state.sync_enabled
+                    || state.command_request_id.is_some()
+                    || state
+                        .last_result
+                        .as_ref()
+                        .and_then(WorkspaceBroadcastResult::summary)
+                        .is_some()
+            })
+            || self
+                .workspace_broadcast
+                .sync_validation
+                .as_ref()
+                .is_some_and(|pending| &pending.tab_id == tab_id)
+            || self
+                .workspace_broadcast
+                .active_command
+                .as_ref()
+                .is_some_and(|active| &active.tab_id == tab_id)
+    }
+
     /// 在实际 GPUI Window 中创建输入实体，避免后台构造 InputState 导致焦点和 IME 状态无效。
     ///
     /// @author kongweiguang

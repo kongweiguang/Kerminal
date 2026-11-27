@@ -138,6 +138,19 @@ pub(super) struct WorkspaceTerminalOpenRequest {
     pub(super) cancellation: CancellationToken,
 }
 
+/// 订阅、会话身份与取消令牌必须一起交接，避免事件被路由到另一个 pane。
+///
+/// @author kongweiguang
+pub(super) struct WorkspaceTerminalWatchRequest {
+    pub(super) tab_id: TabId,
+    pub(super) pane_id: PaneId,
+    pub(super) session_id: SessionId,
+    pub(super) subscription: SessionSubscription,
+    pub(super) cancellation: CancellationToken,
+    #[cfg(feature = "acceptance-metrics")]
+    pub(super) fresh_terminal_probe_pending: Arc<AtomicBool>,
+}
+
 /// 未发布本机容器 exec 初始化失败时的 owner 交接输入；借用请求身份避免复制异步 session 内容。
 struct PendingLocalContainerCleanup<'a> {
     tab_id: &'a TabId,
@@ -556,8 +569,6 @@ impl RootView {
         let services = self.services.clone();
         let executor = services.executor.clone();
         let sessions = services.sessions.clone();
-        let lifecycle_executor = services.executor.clone();
-        let lifecycle_sessions = services.sessions.clone();
         let operations = services.operations.clone();
         let host_key_target = match &kind {
             WorkspaceTerminalOpenKind::Direct(SessionTarget::Ssh(target)) => Some(target.clone()),
@@ -1345,18 +1356,52 @@ impl RootView {
                 return;
             }
 
-            let Some(mut updates) = subscription else {
+            let Some(updates) = subscription else {
                 return;
             };
-            let Some(watch_session_id) = this
-                .update(cx, |root, _| {
-                    root.workspace_runtime.session_for_pane(&pane_id).cloned()
-                })
-                .ok()
-                .flatten()
-            else {
-                return;
-            };
+            let _ = this.update(cx, |root, cx| {
+                let Some(session_id) = root.workspace_runtime.session_for_pane(&pane_id).cloned() else {
+                    return;
+                };
+                root.watch_workspace_terminal_session(
+                    WorkspaceTerminalWatchRequest {
+                        tab_id,
+                        pane_id,
+                        session_id,
+                        subscription: updates,
+                        cancellation,
+                        #[cfg(feature = "acceptance-metrics")]
+                        fresh_terminal_probe_pending,
+                    },
+                    cx,
+                );
+            });
+        })
+        .detach();
+        Ok(())
+    }
+
+    /// 终端订阅集中到同一入口，确保关闭、重连、容器及快照事件沿用现有处理。
+    /// 调用方先登记对应取消令牌；非新建会话的调用不得启用验收探针。
+    ///
+    /// @author kongweiguang
+    pub(super) fn watch_workspace_terminal_session(
+        &mut self,
+        request: WorkspaceTerminalWatchRequest,
+        cx: &mut Context<Self>,
+    ) {
+        let WorkspaceTerminalWatchRequest {
+            tab_id,
+            pane_id,
+            session_id: watch_session_id,
+            subscription: mut updates,
+            cancellation,
+            #[cfg(feature = "acceptance-metrics")]
+            fresh_terminal_probe_pending,
+        } = request;
+        let lifecycle_sessions = self.services.sessions.clone();
+        let lifecycle_executor = self.services.executor.clone();
+        cx.spawn(async move |this, cx| {
             #[cfg(feature = "acceptance-metrics")]
             let mut watch_session_generation = this
                 .update(cx, |root, _| {
@@ -1394,8 +1439,10 @@ impl RootView {
                             Some(change.revision),
                         );
                 }
-                if matches!(change.kind, SessionChangeKind::Lifecycle | SessionChangeKind::Closed)
-                {
+                if matches!(
+                    change.kind,
+                    SessionChangeKind::Lifecycle | SessionChangeKind::Closed
+                ) {
                     if change.kind == SessionChangeKind::Closed {
                         let pane_owner_request = this
                             .update(cx, |root, _| {
@@ -1411,10 +1458,8 @@ impl RootView {
                                 let request_generation = next_lifecycle_context_request_generation(
                                     &mut root.pane_input_binding_request_generation,
                                 );
-                                root.pane_input_binding_requests.insert(
-                                    watch_session_id.clone(),
-                                    (request_generation, owner),
-                                );
+                                root.pane_input_binding_requests
+                                    .insert(watch_session_id.clone(), (request_generation, owner));
                                 Some(())
                             })
                             .ok()
@@ -1446,10 +1491,9 @@ impl RootView {
                             {
                                 return;
                             }
-                            let _ = root.workspace_runtime.invalidate_session_snapshot(
-                                &pane_id,
-                                &watch_session_id,
-                            );
+                            let _ = root
+                                .workspace_runtime
+                                .invalidate_session_snapshot(&pane_id, &watch_session_id);
                             root.request_terminal_input_context_reconcile(
                                 tab_id.clone(),
                                 pane_id.clone(),
@@ -1514,13 +1558,20 @@ impl RootView {
                         }
                     }
                 }
-                if matches!(change.kind, SessionChangeKind::Output | SessionChangeKind::Lifecycle) {
+                if matches!(
+                    change.kind,
+                    SessionChangeKind::Output | SessionChangeKind::Lifecycle
+                ) {
                     let source = this
                         .update(cx, |root, _| {
                             let visible = root.center_panel == super::CenterPanel::Terminal
-                                && root.workspace_controller.as_ref().is_some_and(|controller| {
-                                    controller.snapshot().active_tab_id.as_ref() == Some(&tab_id)
-                                })
+                                && root
+                                    .workspace_controller
+                                    .as_ref()
+                                    .is_some_and(|controller| {
+                                        controller.snapshot().active_tab_id.as_ref()
+                                            == Some(&tab_id)
+                                    })
                                 && super::preferences::interaction_policy(root)
                                     .is_some_and(|policy| policy.command_block_rail_visible(true));
                             (visible
@@ -1557,22 +1608,22 @@ impl RootView {
                 }
                 if change.kind == SessionChangeKind::Output {
                     let _ = this.update(cx, |root, cx| {
-                        root.request_keyword_trigger_snapshot(tab_id.clone(), pane_id.clone(), watch_session_id.clone(), cx);
+                        root.request_keyword_trigger_snapshot(
+                            tab_id.clone(),
+                            pane_id.clone(),
+                            watch_session_id.clone(),
+                            cx,
+                        );
                     });
                 }
                 if change.kind != SessionChangeKind::Lifecycle {
                     let _ = this.update(cx, |root, cx| {
-                        root.request_workspace_pane_snapshot(
-                            tab_id.clone(),
-                            pane_id.clone(),
-                            cx,
-                        );
+                        root.request_workspace_pane_snapshot(tab_id.clone(), pane_id.clone(), cx);
                     });
                 }
             }
         })
         .detach();
-        Ok(())
     }
 
     /// 更新只读投影且先安装组拓扑再安装标签，避免同批组变化撤销新 active 标签的测量请求。
@@ -2089,7 +2140,9 @@ impl RootView {
     }
 
     /// 以唯一 CAS 保存口回报退出门控；保存期间新同步的快照在旧回执后仍为 Dirty 时再排一次 CAS。
-    /// 插件实例提取失败保留可恢复状态，不以旧的持久快照代替用户草稿。
+    /// 插件实例提取失败保留可恢复状态；副窗口仅检查内存事务，不依赖或写入持久化服务。
+    ///
+    /// @author kongweiguang
     pub(super) fn persist_workspace_snapshot_with_completion(
         &mut self,
         completion: impl FnOnce(&mut RootView, WorkspaceSnapshotSaveCompletion, &mut Context<RootView>)
@@ -2101,6 +2154,31 @@ impl RootView {
             self.workspace_persistence_error = Some(message.clone());
             cx.notify();
             completion(self, WorkspaceSnapshotSaveCompletion::Failed(message), cx);
+            return;
+        }
+        if matches!(self.window_role, super::WindowRole::Secondary { .. }) {
+            let Some(controller) = self.workspace_controller.as_ref() else {
+                let message = crate::locale::text(
+                    "工作区状态尚未完成初始化。",
+                    "Workspace state has not been initialized.",
+                );
+                self.workspace_persistence_error = Some(message.clone());
+                completion(self, WorkspaceSnapshotSaveCompletion::Failed(message), cx);
+                return;
+            };
+            let busy = controller.has_unsaved_or_pending_work();
+            if !busy {
+                self.workspace_persistence_error = None;
+            }
+            completion(
+                self,
+                if busy {
+                    WorkspaceSnapshotSaveCompletion::Busy
+                } else {
+                    WorkspaceSnapshotSaveCompletion::NoChanges
+                },
+                cx,
+            );
             return;
         }
         let Some(workspace_service) = self.services.workspace_sessions.clone() else {

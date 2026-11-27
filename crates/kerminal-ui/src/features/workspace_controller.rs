@@ -186,6 +186,23 @@ pub struct WorkspaceController {
     pending_resource: Option<PendingResourceChange>,
     close_batch: Option<PendingTabCloseBatch>,
     restore_status: BTreeMap<WorkspaceRestoreItemId, WorkspaceRestoreStatus>,
+    /// 副窗口只维护运行态快照；即使误走持久化入口也不能生成磁盘写入请求。
+    memory_only: bool,
+    /// 标签所有权尚在桌面交接期间，阻止磁盘保存和其它结构操作。
+    transfer_pending: bool,
+}
+
+/// 标签及其全部 pane 元数据作为一个事务单元保存；源位置与选择仅用于失败回滚。
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct DetachedWorkspaceTab {
+    pub(crate) tab: WorkspaceSessionTab,
+    pub(crate) panes: Vec<WorkspaceSessionPane>,
+    group: Option<WorkspaceTabGroup>,
+    index: usize,
+    active_tab_id: Option<TabId>,
+    focused_pane_id: Option<PaneId>,
+    selected_machine_id: Option<String>,
+    restore_status: BTreeMap<WorkspaceRestoreItemId, WorkspaceRestoreStatus>,
 }
 
 /// 资源副作用完成前暂存候选；失败保留操作本身供显式重试或放弃。
@@ -223,6 +240,8 @@ impl WorkspaceController {
     }
 
     /// 两种 load 状态共享初始化路径，确保 snapshot 与 CAS 基线来自同一已验证文档。
+    ///
+    /// @author kongweiguang
     fn from_baseline(
         document: WorkspaceSessionDocument,
         base_revision: WorkspaceSessionExpectedRevision,
@@ -241,7 +260,211 @@ impl WorkspaceController {
             pending_resource: None,
             close_batch: None,
             restore_status,
+            memory_only: false,
+            transfer_pending: false,
         })
+    }
+
+    /// 副窗口使用独立空基线，并在控制器内部阻止任何 CAS 请求，避免调用方遗漏持久化门禁。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn from_memory() -> AppResult<Self> {
+        let mut controller = Self::from_missing()?;
+        controller.memory_only = true;
+        Ok(controller)
+    }
+
+    /// 先核对完整布局和所有 pane，再一次性摘取；在途资源操作或保存回执不能与转移交错。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn detach_terminal_tab(
+        &mut self,
+        tab_id: &TabId,
+    ) -> AppResult<DetachedWorkspaceTab> {
+        self.ensure_transfer_available(false, false)?;
+        let index = self
+            .snapshot
+            .terminal_tabs
+            .iter()
+            .position(|tab| tab.id() == tab_id)
+            .ok_or_else(|| AppError::not_found("工作区标签不存在"))?;
+        let tab = self.snapshot.terminal_tabs[index].clone();
+        let layout = tab
+            .terminal_layout()
+            .ok_or_else(|| AppError::invalid("只能转移终端标签"))?;
+        let pane_ids = layout.pane_ids();
+        let panes = pane_ids
+            .iter()
+            .map(|id| {
+                self.snapshot
+                    .terminal_panes
+                    .iter()
+                    .find(|pane| &pane.id == id)
+                    .cloned()
+                    .ok_or_else(|| AppError::invalid("终端布局缺少分屏元数据"))
+            })
+            .collect::<AppResult<Vec<_>>>()?;
+        let group = tab
+            .tab_group_id()
+            .and_then(|id| self.snapshot.tab_groups.get(id))
+            .cloned();
+        let restore_status = pane_ids
+            .iter()
+            .filter_map(|id| {
+                let key = WorkspaceRestoreItemId::Pane(id.clone());
+                self.restore_status
+                    .get(&key)
+                    .copied()
+                    .map(|status| (key, status))
+            })
+            .collect();
+        let detached = DetachedWorkspaceTab {
+            tab,
+            panes,
+            group,
+            index,
+            active_tab_id: self.snapshot.active_tab_id.clone(),
+            focused_pane_id: self.snapshot.focused_pane_id.clone(),
+            selected_machine_id: self.snapshot.selected_machine_id.clone(),
+            restore_status,
+        };
+        let mut candidate = self.snapshot.clone();
+        remove_tab_from_snapshot(&mut candidate, index);
+        candidate
+            .validate()
+            .map_err(|_| AppError::invalid("转移后的工作区快照无效"))?;
+        self.snapshot = candidate;
+        self.reconcile_restore_status_after_runtime_sync();
+        self.transfer_pending = true;
+        self.mark_changed();
+        Ok(detached)
+    }
+
+    /// 目标先验证完整候选再提交；回滚保留源顺序和选择，新窗口则激活移交的标签。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn insert_detached_terminal_tab(
+        &mut self,
+        detached: &DetachedWorkspaceTab,
+        rollback: bool,
+    ) -> AppResult<()> {
+        self.ensure_transfer_available(rollback, !rollback)?;
+        let tab_id = detached.tab.id();
+        let layout = detached
+            .tab
+            .terminal_layout()
+            .ok_or_else(|| AppError::invalid("只能转移终端标签"))?;
+        let pane_ids = layout.pane_ids();
+        if pane_ids.len() != detached.panes.len()
+            || pane_ids
+                .iter()
+                .any(|id| !detached.panes.iter().any(|pane| &pane.id == id))
+            || self
+                .snapshot
+                .terminal_tabs
+                .iter()
+                .any(|tab| tab.id() == tab_id)
+            || detached.panes.iter().any(|pane| {
+                self.snapshot
+                    .terminal_panes
+                    .iter()
+                    .any(|current| current.id == pane.id)
+            })
+        {
+            return Err(AppError::conflict("终端标签或分屏身份已被占用"));
+        }
+        let mut candidate = self.snapshot.clone();
+        if let Some(group_id) = detached.tab.tab_group_id() {
+            let group = detached
+                .group
+                .as_ref()
+                .ok_or_else(|| AppError::invalid("标签组元数据缺失"))?;
+            if candidate
+                .tab_groups
+                .get(group_id)
+                .is_some_and(|current| current != group)
+            {
+                return Err(AppError::conflict("目标窗口中存在不同的同名标签组"));
+            }
+            candidate
+                .tab_groups
+                .entry(group_id.clone())
+                .or_insert_with(|| group.clone());
+        }
+        let index = if rollback {
+            detached.index.min(candidate.terminal_tabs.len())
+        } else {
+            candidate.terminal_tabs.len()
+        };
+        candidate.terminal_tabs.insert(index, detached.tab.clone());
+        candidate
+            .terminal_panes
+            .extend(detached.panes.iter().cloned());
+        if rollback {
+            candidate.active_tab_id = detached.active_tab_id.clone();
+            candidate.focused_pane_id = detached.focused_pane_id.clone();
+            candidate.selected_machine_id = detached.selected_machine_id.clone();
+        } else {
+            candidate.active_tab_id = Some(tab_id.clone());
+            candidate.focused_pane_id = detached
+                .focused_pane_id
+                .as_ref()
+                .filter(|id| pane_ids.contains(id))
+                .cloned()
+                .or_else(|| pane_ids.first().cloned());
+            candidate.selected_machine_id = candidate.focused_pane_id.as_ref().and_then(|id| {
+                detached
+                    .panes
+                    .iter()
+                    .find(|pane| &pane.id == id)
+                    .map(|pane| pane.machine_id.clone())
+            });
+        }
+        candidate
+            .validate()
+            .map_err(|_| AppError::invalid("转移后的工作区快照无效"))?;
+        self.snapshot = candidate;
+        self.reconcile_restore_status_after_runtime_sync();
+        self.restore_status.extend(detached.restore_status.clone());
+        if rollback {
+            self.transfer_pending = false;
+        }
+        self.mark_changed();
+        Ok(())
+    }
+
+    /// 接收方确认后才开放源窗口保存；无匹配事务时不能误解除其它门禁。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn finish_terminal_tab_transfer(&mut self) -> bool {
+        if !self.transfer_pending {
+            return false;
+        }
+        self.transfer_pending = false;
+        true
+    }
+
+    /// 源窗口必须等待 CAS 结束；目标可在保存期间接收完整候选，旧回执只确认原快照。
+    ///
+    /// @author kongweiguang
+    fn ensure_transfer_available(&self, rollback: bool, receiving: bool) -> AppResult<()> {
+        if self.transfer_pending != rollback {
+            return Err(AppError::conflict("工作区窗口转移事务状态不匹配"));
+        }
+        if self.pending_resource.is_some()
+            || matches!(
+                &self.save_state,
+                WorkspacePersistenceState::Conflict { .. }
+                    | WorkspacePersistenceState::OutcomeUnknown { .. }
+                    | WorkspacePersistenceState::ReadbackConfirmedUncommitted { .. }
+            )
+        {
+            return Err(AppError::conflict("工作区有未完成的资源或保存操作"));
+        }
+        if self.close_batch.is_some() || (self.in_flight_save.is_some() && !receiving) {
+            return Err(AppError::conflict("请等待工作区关闭或保存完成后再转移标签"));
+        }
+        Ok(())
     }
 
     /// 返回只读 typed 快照供 Root 建立每个 pane 的独立运行时资源。
@@ -393,6 +616,7 @@ impl WorkspaceController {
     /// dirty、异步资源操作及未知提交都阻止普通退出快路清空工作区。
     pub fn has_unsaved_or_pending_work(&self) -> bool {
         self.snapshot != self.clean_working_snapshot
+            || self.transfer_pending
             || self.pending_resource.is_some()
             || self.close_batch.is_some()
             || self.in_flight_save.is_some()
@@ -513,6 +737,9 @@ impl WorkspaceController {
         let effect = match event {
             // 文件标签的剪贴板、导航与编辑器读回属于 Root 的 UI 能力，不写入快照 reducer。
             WorkspaceTabEvent::FileAction { .. } => Ok(WorkspaceControllerEffect::Unchanged),
+            WorkspaceTabEvent::TransferWindow(_) => {
+                Err(AppError::unsupported("窗口转移必须由工作区根层完成"))
+            }
             WorkspaceTabEvent::Activate(tab_id) => self.activate_tab(&tab_id),
             WorkspaceTabEvent::Close(tab_id) => self.begin_close_tab(&tab_id),
             WorkspaceTabEvent::CloseBatch(intent) => self.begin_close_batch(intent),
@@ -861,10 +1088,22 @@ impl WorkspaceController {
     ///
     /// UI 的完整快照始终保留在 controller 中；只有 candidate 和 CAS desired 使用投影。
     /// 若投影已等于持久化基线，则无需磁盘 I/O，并把当前完整 UI 状态记为已清洁。
+    /// 内存控制器始终拒绝生成写入请求，避免副窗口持久化覆盖主工作区。
+    ///
+    /// @author kongweiguang
     pub fn begin_save_projected(
         &mut self,
         projected_snapshot: WorkspaceSessionSnapshot,
     ) -> AppResult<Option<WorkspaceSaveRequest>> {
+        if self.transfer_pending {
+            return Ok(None);
+        }
+        if self.memory_only {
+            projected_snapshot
+                .validate()
+                .map_err(|_| AppError::invalid("内存工作区快照无法通过验证"))?;
+            return Ok(None);
+        }
         if self.pending_resource.is_some() || self.in_flight_save.is_some() {
             return Ok(None);
         }
@@ -2144,8 +2383,16 @@ impl WorkspaceController {
     }
 
     /// 每次已提交的本地 reducer 变更增加 generation，并解除上一次确定失败的保存状态。
+    /// 内存工作区不产生未保存状态，但仍递增代次供窗口内部拒绝过期回执。
+    ///
+    /// @author kongweiguang
     fn mark_changed(&mut self) {
         self.generation = self.generation.wrapping_add(1);
+        if self.memory_only {
+            self.clean_working_snapshot = self.snapshot.clone();
+            self.save_state = WorkspacePersistenceState::Clean;
+            return;
+        }
         self.save_state = if self.in_flight_save.is_some()
             || matches!(
                 &self.save_state,
@@ -2229,6 +2476,9 @@ impl WorkspaceController {
     /// 资源变更只允许一个 in-flight 候选；内部文档关闭也须在释放缓冲前复用此门禁，避免描述仍保留却丢失正文。
     /// @author kongweiguang
     pub(crate) fn ensure_no_pending_resource(&self) -> AppResult<()> {
+        if self.transfer_pending {
+            return Err(AppError::conflict("请等待窗口转移完成"));
+        }
         if self.pending_resource.is_some() {
             return Err(AppError::conflict("请先完成或取消当前工作区资源操作"));
         }

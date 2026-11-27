@@ -916,6 +916,38 @@ pub struct OperationsView {
 }
 
 impl OperationsView {
+    /// 尚未收敛的运维动作及可编辑表单不能随只读面板缓存一起丢弃。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn window_transfer_blocked(&self, cx: &gpui_kit::App) -> bool {
+        self.busy
+            || self.mutation_cancellation.is_some()
+            || self.compose_pending_down.is_some()
+            || self.compose_pending_context.is_some()
+            || self.confirmed_compose_down.is_some()
+            || self.container_delete_confirmation.is_some()
+            || self
+                .container_mutations
+                .blocks_scope(&self.host_target, self.runtime)
+            || !self.deferred_container_feedback.is_empty()
+            || !self.deferred_tmux_feedback.is_empty()
+            || self.deferred_tmux_feedback_losses != 0
+            || self.tmux_detach_pending.is_some()
+            || self.tmux_pending_kill.is_some()
+            || self.tmux_rename_target.is_some()
+            || self.tmux_create_form_open
+            || self.forward_save_pending.is_some()
+            || self.forward_pending_delete.is_some()
+            || self
+                .inputs
+                .as_ref()
+                .is_some_and(|inputs| inputs.window_transfer_blocked(cx))
+            || self
+                .proxy_panel
+                .as_ref()
+                .is_some_and(|panel| panel.read(cx).window_transfer_blocked())
+    }
+
     /// 只注入组合根创建的用例和任务执行器；输入实体延迟到真实窗口出现后初始化。
     ///
     /// @author kongweiguang

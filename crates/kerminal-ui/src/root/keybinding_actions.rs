@@ -60,6 +60,17 @@ impl RootView {
             KeybindingAction::ApplicationQuit => {
                 self.request_quit(QuitIntent::Exit, cx);
             }
+            KeybindingAction::WorkspaceNewWindow => {
+                if self.window_coordinator.is_some() && !self.host_shutdown_requested {
+                    cx.emit(super::RootViewEvent::OpenNewWindow);
+                } else {
+                    self.set_action_status(
+                        "当前无法新建窗口。",
+                        "A new window is currently unavailable.",
+                        cx,
+                    );
+                }
+            }
             KeybindingAction::WorkspaceQuickOpen => {
                 self.open_quick_open(
                     crate::features::quick_open::QuickOpenMode::QuickOpen,
@@ -154,6 +165,25 @@ impl RootView {
                     cx,
                 );
             }
+            KeybindingAction::TerminalDetachTabToNewWindow => {
+                if self.focused_agent_terminal {
+                    self.set_action_status(
+                        "Agent 终端不能拆分所属工作区标签。",
+                        "An Agent terminal cannot move the workspace tab.",
+                        cx,
+                    );
+                    return true;
+                }
+                let Some(tab_id) = self.active_terminal_tab_id() else {
+                    self.set_action_status(
+                        "当前没有可移动的终端标签。",
+                        "There is no terminal tab to move.",
+                        cx,
+                    );
+                    return true;
+                };
+                self.request_window_transfer(tab_id, cx);
+            }
             KeybindingAction::TerminalCloseTab => {
                 if self.shared_sftp_workbench_is_selected() {
                     let tab_id = self.sftp_workbench_tab_id.clone();
@@ -221,8 +251,12 @@ impl RootView {
             KeybindingAction::TerminalNextTab => {
                 self.activate_adjacent_workspace_tab(false, window, cx);
             }
-            KeybindingAction::TerminalJumpPreviousPrompt | KeybindingAction::TerminalJumpNextPrompt => {
-                self.jump_to_adjacent_prompt(action == KeybindingAction::TerminalJumpPreviousPrompt, cx);
+            KeybindingAction::TerminalJumpPreviousPrompt
+            | KeybindingAction::TerminalJumpNextPrompt => {
+                self.jump_to_adjacent_prompt(
+                    action == KeybindingAction::TerminalJumpPreviousPrompt,
+                    cx,
+                );
             }
             KeybindingAction::TerminalDuplicateTab => {
                 self.duplicate_current_terminal(window, cx);

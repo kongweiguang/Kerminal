@@ -275,6 +275,16 @@ pub struct ProxyApplicationPanel {
 impl EventEmitter<ProxyPanelEvent> for ProxyApplicationPanel {}
 
 impl ProxyApplicationPanel {
+    /// 正在提交或尚未核对的代理结果绑定原窗口；普通已确认的只读快照可以重建。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn window_transfer_blocked(&self) -> bool {
+        self.pending.is_some()
+            || self.future_uncertain
+            || self.recovery_forward_id.is_some()
+            || self.review_script.is_some()
+    }
+
     /// Profile 脚本只对可信 shell 方言开放；Unknown 不能被静默当作 POSIX。
     ///
     /// @author kongweiguang

@@ -2157,6 +2157,15 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<RootView>,
     ) -> bool {
+        if self.window_transfer_preparing.is_some() || self.pending_window_transfer.is_some() {
+            self.status = Some("正在转移终端标签，请稍候。".into());
+            cx.notify();
+            return false;
+        }
+        if let WorkspaceTabEvent::TransferWindow(tab_id) = event {
+            self.request_window_transfer(tab_id.clone(), cx);
+            return false;
+        }
         if self.defer_transfer_close_until_clear(event, window, cx) {
             return false;
         }
@@ -2213,6 +2222,7 @@ impl RootView {
                 }
                 WorkspaceTabEvent::Close(_) => {
                     self.close_shared_sftp_workbench(window, cx);
+                    self.maybe_close_empty_secondary(cx);
                     return false;
                 }
                 WorkspaceTabEvent::CloseBatch(_) => {}
@@ -2872,6 +2882,7 @@ impl RootView {
                         self.replay_failed_split_close_after_success(pane_id, &operation_id, cx);
                     }
                     self.advance_workspace_tab_close_batch(cx);
+                    self.maybe_close_empty_secondary(cx);
                 }
                 Some(Err(error)) => self.status = Some(error.public_message().to_owned().into()),
                 None => {}
@@ -3261,6 +3272,7 @@ impl RootView {
                             );
                         }
                         root.advance_workspace_tab_close_batch(cx);
+                        root.maybe_close_empty_secondary(cx);
                     }
                     Some(Err(error)) => {
                         root.status = Some(error.public_message().to_owned().into());
@@ -4541,6 +4553,7 @@ impl RootView {
                 self.refresh_workspace_views(cx);
                 self.persist_workspace_snapshot(cx);
                 self.advance_workspace_tab_close_batch(cx);
+                self.maybe_close_empty_secondary(cx);
                 if was_active {
                     let window_handle = self.window_handle;
                     cx.spawn(async move |this, cx| {

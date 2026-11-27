@@ -333,7 +333,71 @@ pub struct AgentsPanel {
 
 impl EventEmitter<AgentPanelEvent> for AgentsPanel {}
 
+/// 运行中或恢复结果未确认的 Agent 仍依赖窗口交互；已退出的只读历史可以安全释放。
+///
+/// @author kongweiguang
+fn agent_view_prevents_window_close(view: &AgentSessionView) -> bool {
+    view.resume_recovery.is_some()
+        || view.terminal.as_ref().is_some_and(|terminal| {
+            matches!(
+                terminal.lifecycle,
+                kerminal_domain::sessions::SessionLifecycle::Starting
+                    | kerminal_domain::sessions::SessionLifecycle::Running
+                    | kerminal_domain::sessions::SessionLifecycle::Closing
+            )
+        })
+}
+
 impl AgentsPanel {
+    /// 全局 Agent 会话由共享服务持有，关闭单个窗口时只需保护该面板的未确认操作和草稿。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn window_close_blocked(&self) -> bool {
+        self.busy
+            || self.launcher_selection_busy
+            || self.rename_target.is_some()
+            || self.archive_confirmation_owner.is_some()
+            || self.active_creation_focus_generation.is_some()
+            || self.pending_send.is_some()
+            || self.pending_send_preview.is_some()
+    }
+
+    /// 未关联标签的面板只保护它实际选中的活动 Agent，不阻止其他窗口独立关闭。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn window_close_unscoped_blocked(&self) -> bool {
+        self.window_close_blocked()
+            || self.selected_agent.as_ref().is_some_and(|selected| {
+                self.loading
+                    || !self.sessions_verified
+                    || self
+                        .sessions
+                        .iter()
+                        .find(|view| &view.session.agent_session_id == selected)
+                        .is_none_or(agent_view_prevents_window_close)
+            })
+    }
+
+    /// 标签级 Agent 的归属会随窗口中的标签消失；列表未核实或存在活动会话时不能关闭。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn window_close_tab_blocked(&self) -> bool {
+        self.window_close_unscoped_blocked()
+            || self.loading
+            || !self.sessions_verified
+            || self.sessions.iter().any(|view| {
+                view.session.scope.as_ref() == Some(&self.scope)
+                    && agent_view_prevents_window_close(view)
+            })
+    }
+
+    /// Agent 视图的运行任务、编辑草稿和未核实会话绑定旧窗口，不能作为普通只读缓存销毁。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn window_transfer_blocked(&self) -> bool {
+        self.window_close_tab_blocked() || self.selected_agent.is_some()
+    }
+
     /// 接收根窗口已装配的 Agent 用例与任务执行器，构造时不自动创建 CLI 或写入目标绑定。
     pub fn new(
         agents: Arc<dyn AgentService>,

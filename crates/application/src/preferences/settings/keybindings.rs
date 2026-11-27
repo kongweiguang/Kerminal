@@ -72,6 +72,22 @@ pub(super) fn default_keybindings() -> Vec<KeybindingPreference> {
             KeybindingScope::Terminal,
         ),
         (
+            "workspace.newWindow",
+            "新建窗口",
+            "Ctrl+Shift+N",
+            "Ctrl+Shift+N",
+            "Cmd+Shift+N",
+            KeybindingScope::Global,
+        ),
+        (
+            "terminal.detachTabToNewWindow",
+            "移动终端标签到其他窗口",
+            "Ctrl+Alt+Shift+D",
+            "Ctrl+Alt+Shift+D",
+            "Cmd+Option+Shift+D",
+            KeybindingScope::Workspace,
+        ),
+        (
             "terminal.newTab",
             "新建本地终端",
             "Ctrl+Shift+T",

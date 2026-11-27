@@ -91,6 +91,8 @@ pub enum WorkspaceTabEvent {
         action: WorkspaceFileTabAction,
     },
     Activate(TabId),
+    /// 固定右键时的终端标签身份，窗口角色由 Root 决定目标。
+    TransferWindow(TabId),
     Close(TabId),
     CloseBatch(WorkspaceCloseBatchIntent),
     Reorder {
@@ -281,6 +283,7 @@ pub(crate) fn workspace_tab_event_targets(event: &WorkspaceTabEvent, tab_id: &Ta
     match event {
         WorkspaceTabEvent::FileAction { tab_id: target, .. }
         | WorkspaceTabEvent::Activate(target)
+        | WorkspaceTabEvent::TransferWindow(target)
         | WorkspaceTabEvent::Close(target)
         | WorkspaceTabEvent::Reorder { tab_id: target, .. }
         | WorkspaceTabEvent::MoveWithinGroup { tab_id: target, .. }
@@ -420,6 +423,8 @@ pub struct WorkspaceTabs {
     name_edit_target: Option<WorkspaceNameEditTarget>,
     name_edit_generation: u64,
     confirm_terminal_close: bool,
+    /// 菜单只消费窗口角色，不自行推断活动工作区的所有权。
+    secondary_window: bool,
     close_confirmation_open: bool,
     close_confirmation_generation: u64,
     close_confirmation_focus_hook: Option<WorkspaceTabCloseConfirmationFocusHook>,
@@ -802,6 +807,7 @@ impl WorkspaceTabs {
             name_edit_target: None,
             name_edit_generation: 0,
             confirm_terminal_close: true,
+            secondary_window: false,
             close_confirmation_open: false,
             close_confirmation_generation: 0,
             close_confirmation_focus_hook: None,
@@ -816,6 +822,13 @@ impl WorkspaceTabs {
             tab_reveal_generation: 0,
             pending_tab_reveal: None,
         }
+    }
+
+    /// 角色由 Root 在创建时注入，保证右键动作只描述本窗口的实际目标。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn set_secondary_window(&mut self, secondary: bool) {
+        self.secondary_window = secondary;
     }
 
     /// 标签投影来自 controller；真实拓扑变化先使旧测量失效，只有 active ID 改变才请求一次 reveal。

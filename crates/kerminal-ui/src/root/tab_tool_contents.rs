@@ -176,6 +176,76 @@ impl RetainedTabToolContents {
 }
 
 impl RootView {
+    /// 按精确 Tab 检查当前及保活工具，避免把隐藏的草稿和未确认操作当作只读缓存。
+    ///
+    /// @author kongweiguang
+    pub(super) fn window_transfer_tool_blocker(
+        &self,
+        tab_id: &kerminal_domain::identity::TabId,
+        cx: &mut Context<Self>,
+    ) -> Option<&'static str> {
+        self.window_tool_blocker(Some(tab_id), cx)
+    }
+
+    /// 同一查询也覆盖创建首个标签前保留的面板，防止关闭窗口时丢失无标签草稿。
+    ///
+    /// @author kongweiguang
+    pub(super) fn window_tool_blocker(
+        &self,
+        tab_id: Option<&kerminal_domain::identity::TabId>,
+        cx: &mut Context<Self>,
+    ) -> Option<&'static str> {
+        let current = self.tab_tool_contents_tab_id.as_ref() == tab_id;
+        let retained = self.retained_tab_tool_contents.get(&tab_id.cloned());
+        let commands = if current {
+            self.commands_view.clone()
+        } else {
+            retained.and_then(|contents| contents.commands_view.clone())
+        };
+        let files = if current {
+            self.sftp_panel.clone()
+        } else {
+            retained.and_then(|contents| contents.sftp_panel.clone())
+        };
+        let operations = if current {
+            self.tool_rail_operations_views
+                .values()
+                .cloned()
+                .collect::<Vec<_>>()
+        } else {
+            retained
+                .map(|contents| contents.operations_views.values().cloned().collect())
+                .unwrap_or_default()
+        };
+        let proxies = if current {
+            self.tool_rail_proxy_panels
+                .values()
+                .cloned()
+                .collect::<Vec<_>>()
+        } else {
+            retained
+                .map(|contents| contents.proxy_panels.values().cloned().collect())
+                .unwrap_or_default()
+        };
+        if commands.is_some_and(|view| view.update(cx, |view, cx| view.window_transfer_blocked(cx)))
+        {
+            return Some("请先保存或处理此标签的片段、工作流和命令草稿。");
+        }
+        if files.is_some_and(|pane| pane.read(cx).window_transfer_blocked()) {
+            return Some("请先完成此标签的文件操作或处理文件草稿。");
+        }
+        if operations
+            .iter()
+            .any(|view| view.read(cx).window_transfer_blocked(cx))
+            || proxies
+                .iter()
+                .any(|panel| panel.read(cx).window_transfer_blocked())
+        {
+            return Some("请先完成此标签的运维操作或处理转发草稿。");
+        }
+        None
+    }
+
     /// Controller 先提交活动标签，视图随后换挂；过渡期间拒绝向旧实体投影新目标。
     ///
     /// @author kongweiguang

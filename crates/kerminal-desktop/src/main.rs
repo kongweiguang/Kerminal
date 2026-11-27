@@ -52,11 +52,14 @@ mod settings_acceptance;
 mod update_configuration;
 
 use std::{
+    cell::RefCell,
+    collections::{BTreeMap, VecDeque},
     error::Error,
     future::Future,
     io,
     panic::{AssertUnwindSafe, catch_unwind},
     path::Path,
+    rc::Rc,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -77,7 +80,8 @@ use kerminal_application::{
 };
 use kerminal_infrastructure::platform::window_state::WindowStateStore;
 use kerminal_ui::{
-    AppServices, RootView, RootViewEvent,
+    AppServices, DetachedTabTransfer, QuitIntent, RootView, RootViewEvent, WindowCoordinator,
+    WindowRole,
     window_state::{WindowStateBinding, restored_window_bounds},
 };
 use sha2::{Digest, Sha256};
@@ -759,6 +763,419 @@ fn first_run_window_bounds(cx: &App) -> Option<WindowBounds> {
     )))
 }
 
+/// GPUI 线程持有窗口实体与本轮退出意图；共享服务的真实关闭仍由原宿主协调器负责。
+struct DesktopWindows {
+    coordinator: Rc<RefCell<WindowCoordinator>>,
+    primary: Option<(gpui_kit::WeakEntity<RootView>, gpui_kit::AnyWindowHandle)>,
+    secondary: BTreeMap<u64, (gpui_kit::WeakEntity<RootView>, gpui_kit::AnyWindowHandle)>,
+    pending_quit: Option<DesktopWindowQuit>,
+}
+
+/// 每轮全局退出冻结窗口顺序与用户意图，取消后不能由迟到回执复活。
+struct DesktopWindowQuit {
+    round_id: u64,
+    intent: QuitIntent,
+    remaining: VecDeque<u64>,
+}
+
+/// 在原窗口上下文更新 Root，避免从另一个窗口重入焦点和弹层状态。
+///
+/// @author kongweiguang
+fn update_window_root(
+    root: &gpui_kit::Entity<RootView>,
+    handle: gpui_kit::AnyWindowHandle,
+    app: &mut App,
+    update: impl FnOnce(&mut RootView, &mut gpui_kit::Window, &mut gpui_kit::Context<RootView>) -> bool,
+) -> bool {
+    handle
+        .update(app, |_, window, app| {
+            root.update(app, |root, cx| update(root, window, cx))
+        })
+        .unwrap_or(false)
+}
+
+/// 副窗口不安装 window_state 绑定，尺寸由平台决定且不会覆盖主窗口位置。
+///
+/// @author kongweiguang
+fn secondary_window_options(app: &mut App) -> WindowOptions {
+    WindowOptions {
+        window_background: WindowBackgroundAppearance::Transparent,
+        window_bounds: first_run_window_bounds(app),
+        titlebar: Some(TitlebarOptions {
+            title: Some("Kerminal".into()),
+            ..TitleBar::title_bar_options()
+        }),
+        #[cfg(target_os = "linux")]
+        window_decorations: Some(WindowDecorations::Client),
+        ..TitleBar::window_options()
+    }
+}
+
+/// 窗口创建失败或目标拒绝时立即归还原载荷，保证真实会话始终有窗口 owner。
+///
+/// @author kongweiguang
+fn open_secondary_window(
+    windows: Rc<RefCell<DesktopWindows>>,
+    services: AppServices,
+    source: gpui_kit::Entity<RootView>,
+    source_handle: gpui_kit::AnyWindowHandle,
+    transfer: Option<DetachedTabTransfer>,
+    app: &mut App,
+) {
+    let coordinator = windows.borrow().coordinator.clone();
+    let reserved = coordinator.borrow_mut().reserve_secondary();
+    let Some(window_id) = reserved else {
+        if let Some(transfer) = &transfer {
+            let restored = update_window_root(&source, source_handle, app, |root, window, cx| {
+                root.rollback_window_transfer(transfer, window, cx)
+            });
+            if !restored {
+                source.update(app, |root, cx| {
+                    root.report_host_status("窗口转移未完成，请保留当前窗口并检查终端状态。", cx)
+                });
+            }
+        } else {
+            source.update(app, |root, cx| {
+                root.report_host_status("当前正在退出，无法新建窗口。", cx)
+            });
+        }
+        return;
+    };
+    let options = secondary_window_options(app);
+    let initial_theme = windows
+        .borrow()
+        .primary
+        .as_ref()
+        .and_then(|(root, _)| root.upgrade())
+        .map(|root| root.read(app).window_theme_mode());
+    let factory_windows = windows.clone();
+    let factory_services = services.clone();
+    let result = gpui_kit::open_window(options, app, move |window, app| {
+        window.set_background_appearance(WindowBackgroundAppearance::Transparent);
+        let root = app.new(|cx| {
+            RootView::new_for_window(
+                factory_services.clone(),
+                WindowRole::Secondary { window_id },
+                initial_theme,
+                window,
+                cx,
+            )
+        });
+        root.update(app, |root, _| {
+            root.set_window_coordinator(factory_windows.borrow().coordinator.clone())
+        });
+        let handle = window.window_handle();
+        let event_windows = factory_windows.clone();
+        let event_services = factory_services.clone();
+        app.subscribe(&root, move |root, event, app| {
+            route_secondary_window_event(
+                event_windows.clone(),
+                event_services.clone(),
+                root.clone(),
+                handle,
+                event.clone(),
+                app,
+            );
+        })
+        .detach();
+        app.observe(&root, |root, app| {
+            if root.read(app).host_lifecycle() == kerminal_ui::RootHostLifecycle::StopFailed {
+                root.update(app, |root, cx| root.cancel_failed_secondary_close(cx));
+            }
+        })
+        .detach();
+        root
+    });
+    let (handle, root) = match result {
+        Ok(opened) => opened,
+        Err(error) => {
+            coordinator.borrow_mut().remove_secondary(window_id);
+            tracing::warn!(%error, "could not open secondary window");
+            if let Some(transfer) = &transfer {
+                let restored =
+                    update_window_root(&source, source_handle, app, |root, window, cx| {
+                        root.rollback_window_transfer(transfer, window, cx)
+                    });
+                if !restored {
+                    source.update(app, |root, cx| {
+                        root.report_host_status(
+                            "窗口创建失败，终端恢复尚未完成，请保留当前窗口。",
+                            cx,
+                        )
+                    });
+                }
+            } else {
+                source.update(app, |root, cx| {
+                    root.report_host_status("新窗口创建失败，请重试。", cx)
+                });
+            }
+            return;
+        }
+    };
+    windows
+        .borrow_mut()
+        .secondary
+        .insert(window_id, (root.downgrade(), handle));
+    if let Some(transfer) = transfer {
+        let accepted = update_window_root(&root, handle, app, |root, window, cx| {
+            root.accept_window_transfer(&transfer, window, cx)
+        });
+        if accepted {
+            let finalized = update_window_root(&source, source_handle, app, |root, window, cx| {
+                root.finish_window_transfer(&transfer, window, cx)
+            });
+            if !finalized {
+                source.update(app, |root, cx| {
+                    root.report_host_status(
+                        "终端已移至新窗口，源窗口的转移状态未能完成，请重试。",
+                        cx,
+                    )
+                });
+            }
+        } else {
+            if !close_secondary_window(&windows, window_id, app) {
+                root.update(app, |root, cx| {
+                    root.report_host_status("新窗口未能关闭，请手动关闭该窗口。", cx)
+                });
+            }
+            let restored = update_window_root(&source, source_handle, app, |root, window, cx| {
+                root.rollback_window_transfer(&transfer, window, cx)
+            });
+            if !restored {
+                tracing::error!(event = "WINDOW_TRANSFER_ROLLBACK_FAILED");
+                source.update(app, |root, cx| {
+                    root.report_host_status("终端恢复尚未完成，请保留当前窗口。", cx)
+                });
+            }
+        }
+    }
+}
+
+/// 将副窗口事件路由到明确主窗口，不能借用当前活动窗口或停止全局服务。
+///
+/// @author kongweiguang
+fn route_secondary_window_event(
+    windows: Rc<RefCell<DesktopWindows>>,
+    services: AppServices,
+    source: gpui_kit::Entity<RootView>,
+    source_handle: gpui_kit::AnyWindowHandle,
+    event: RootViewEvent,
+    app: &mut App,
+) {
+    match event {
+        RootViewEvent::OpenNewWindow => {
+            open_secondary_window(windows, services, source, source_handle, None, app)
+        }
+        RootViewEvent::MergeTabToPrimaryWindow(transfer) => {
+            let primary = windows.borrow().primary.clone();
+            let accepted = primary.as_ref().is_some_and(|(root, handle)| {
+                root.upgrade().is_some_and(|root| {
+                    update_window_root(&root, *handle, app, |root, window, cx| {
+                        root.accept_window_transfer(&transfer, window, cx)
+                    })
+                })
+            });
+            if accepted {
+                let finalized =
+                    update_window_root(&source, source_handle, app, |root, window, cx| {
+                        root.finish_window_transfer(&transfer, window, cx)
+                    });
+                if !finalized {
+                    source.update(app, |root, cx| {
+                        root.report_host_status(
+                            "终端已移回主窗口，源窗口的转移状态未能完成，请重试。",
+                            cx,
+                        )
+                    });
+                }
+            } else {
+                let restored =
+                    update_window_root(&source, source_handle, app, |root, window, cx| {
+                        root.rollback_window_transfer(&transfer, window, cx)
+                    });
+                if !restored {
+                    tracing::error!(event = "WINDOW_TRANSFER_ROLLBACK_FAILED");
+                    source.update(app, |root, cx| {
+                        root.report_host_status("终端恢复尚未完成，请保留当前窗口。", cx)
+                    });
+                }
+            }
+        }
+        RootViewEvent::QuitReady { deadline, .. } => {
+            source.update(app, |root, cx| {
+                root.begin_secondary_session_shutdown(deadline, cx)
+            });
+        }
+        RootViewEvent::SecondaryWindowCloseReady { window_id } => {
+            if !close_secondary_window(&windows, window_id, app) {
+                source.update(app, |root, cx| {
+                    root.report_quit_failure(QuitIntent::Exit, "窗口未能关闭，请重试。", cx)
+                });
+            }
+        }
+        RootViewEvent::SecondaryWindowCloseReadyForRound {
+            window_id,
+            round_id,
+        } => {
+            let accepted = {
+                let state = windows.borrow();
+                let mut coordinator = state.coordinator.borrow_mut();
+                coordinator.secondary_close_ready(round_id, window_id)
+            };
+            if accepted {
+                if close_secondary_window(&windows, window_id, app) {
+                    drive_global_window_close(windows, app);
+                } else {
+                    source.update(app, |root, cx| {
+                        root.report_quit_failure(QuitIntent::Exit, "窗口未能关闭，请重试。", cx)
+                    });
+                    cancel_global_window_close(&windows, round_id, app);
+                }
+            }
+        }
+        RootViewEvent::SecondaryWindowCloseCancelledForRound {
+            window_id: _,
+            round_id,
+        } => {
+            cancel_global_window_close(&windows, round_id, app);
+        }
+        RootViewEvent::CoordinateGlobalQuit { intent, update_id } => {
+            let primary = windows.borrow().primary.clone();
+            let accepted = primary
+                .and_then(|(root, _)| root.upgrade())
+                .is_some_and(|root| {
+                    root.update(app, |root, cx| {
+                        root.request_coordinated_quit(intent, update_id, cx)
+                    })
+                });
+            source.update(app, |root, cx| {
+                root.finish_forwarded_quit(update_id, accepted, cx)
+            });
+        }
+        RootViewEvent::SecondaryWindowCloseCancelled { .. } => {}
+        _ => tracing::warn!(event = "SECONDARY_UNEXPECTED_WINDOW_EVENT"),
+    }
+}
+
+/// 仅在副窗口报告全部会话关闭后销毁原生窗口，并撤销协调器中的精确身份。
+///
+/// @author kongweiguang
+fn close_secondary_window(
+    windows: &Rc<RefCell<DesktopWindows>>,
+    window_id: u64,
+    app: &mut App,
+) -> bool {
+    let entry = windows.borrow().secondary.get(&window_id).cloned();
+    let Some((_, handle)) = entry else {
+        return false;
+    };
+    if handle
+        .update(app, |_, window, _| window.remove_window())
+        .is_err()
+    {
+        return false;
+    }
+    let coordinator = {
+        let mut state = windows.borrow_mut();
+        state.secondary.remove(&window_id);
+        state.coordinator.clone()
+    };
+    coordinator.borrow_mut().remove_secondary(window_id);
+    true
+}
+
+/// 取消只撤销匹配轮次，不让迟到确认影响后续退出。
+///
+/// @author kongweiguang
+fn cancel_global_window_close(windows: &Rc<RefCell<DesktopWindows>>, round_id: u64, app: &mut App) {
+    let (primary, intent) = {
+        let mut state = windows.borrow_mut();
+        if !state
+            .pending_quit
+            .as_ref()
+            .is_some_and(|pending| pending.round_id == round_id)
+        {
+            return;
+        }
+        let Some(pending) = state.pending_quit.take() else {
+            return;
+        };
+        state.coordinator.borrow_mut().cancel_global_close(round_id);
+        (state.primary.clone(), pending.intent)
+    };
+    if let Some(root) = primary.and_then(|(root, _)| root.upgrade()) {
+        root.update(app, |root, cx| root.cancel_coordinated_quit(&intent, cx));
+    }
+}
+
+/// 逐个等待副窗口选择和关闭回执；全部完成后主窗口才进入原来的退出/更新流程。
+///
+/// @author kongweiguang
+fn drive_global_window_close(windows: Rc<RefCell<DesktopWindows>>, app: &mut App) {
+    let next = {
+        let mut state = windows.borrow_mut();
+        let Some(pending) = state.pending_quit.as_mut() else {
+            return;
+        };
+        let round_id = pending.round_id;
+        let next = pending.remaining.pop_front();
+        (round_id, next)
+    };
+    if let Some(window_id) = next.1 {
+        let target = windows.borrow().secondary.get(&window_id).cloned();
+        let Some((root, handle)) =
+            target.and_then(|(root, handle)| root.upgrade().map(|root| (root, handle)))
+        else {
+            cancel_global_window_close(&windows, next.0, app);
+            return;
+        };
+        let accepted = update_window_root(&root, handle, app, |root, window, cx| {
+            root.request_secondary_window_close(Some(next.0), window, cx);
+            true
+        });
+        if !accepted {
+            cancel_global_window_close(&windows, next.0, app);
+        }
+        return;
+    }
+    let completion = {
+        let mut state = windows.borrow_mut();
+        if !state.coordinator.borrow().global_close_ready(next.0) {
+            return;
+        }
+        let pending = state.pending_quit.take();
+        state.coordinator.borrow_mut().cancel_global_close(next.0);
+        pending.zip(state.primary.clone())
+    };
+    if let Some((pending, (root, _))) = completion
+        && let Some(root) = root.upgrade()
+    {
+        root.update(app, |root, cx| {
+            root.request_quit(pending.intent, cx);
+        });
+    }
+}
+
+/// 在主窗口开始任何不可逆收尾前冻结副窗口，用户取消会终止整轮退出。
+///
+/// @author kongweiguang
+fn begin_global_window_close(
+    windows: Rc<RefCell<DesktopWindows>>,
+    intent: QuitIntent,
+    app: &mut App,
+) {
+    let coordinator = windows.borrow().coordinator.clone();
+    let Some((round_id, ids)) = coordinator.borrow_mut().begin_global_close() else {
+        return;
+    };
+    windows.borrow_mut().pending_quit = Some(DesktopWindowQuit {
+        round_id,
+        intent,
+        remaining: ids.into(),
+    });
+    drive_global_window_close(windows, app);
+}
+
 /// macOS Dock reopen 复用已创建的窗口；GPUI 初始窗口在启动回调中同步创建，重开回调只恢复已持有句柄。
 /// Linux 在首窗前注册匹配平台 Han fallback 的简中字体，再注册 Kit 图标，避免首帧缺字或缺图。
 /// 宿主回执消费先于 app.update 单独记录，区分前台 future 未恢复与原生退出尚未入队。
@@ -827,6 +1244,12 @@ fn run_native_ui(
             .unwrap_or_else(|| "Kerminal".to_owned());
         #[cfg(not(feature = "acceptance-metrics"))]
         let window_title = "Kerminal";
+        let desktop_windows = Rc::new(RefCell::new(DesktopWindows {
+            coordinator: Rc::new(RefCell::new(WindowCoordinator::default())),
+            primary: None,
+            secondary: BTreeMap::new(),
+            pending_quit: None,
+        }));
         let window_options = WindowOptions {
             window_background: WindowBackgroundAppearance::Transparent,
             window_bounds: restored_window_bounds(&window_state_load, cx)
@@ -842,6 +1265,8 @@ fn run_native_ui(
         if let Err(error) = gpui_kit::open_window(window_options, cx, |window, cx| {
             window.set_background_appearance(WindowBackgroundAppearance::Transparent);
             let root = cx.new(|cx| RootView::new(services.clone(), window, cx));
+            root.update(cx, |root, _| root.set_window_coordinator(desktop_windows.borrow().coordinator.clone()));
+            desktop_windows.borrow_mut().primary = Some((root.downgrade(), window.window_handle()));
             // 性能驱动只在显式报告环境变量下运行，复用正式实例与共享执行器。
             #[cfg(all(feature = "acceptance-metrics", feature = "right-rail-acceptance"))]
             if let Err(error) = plugin_performance_acceptance::install(
@@ -976,9 +1401,31 @@ fn run_native_ui(
                 cx,
             );
             let completion_signal = host_sender.clone();
+            let routing_windows = desktop_windows.clone();
+            let routing_services = services.clone();
+            let primary_handle = window.window_handle();
             let completion_subscription = cx.subscribe(&root, move |root_entity, event, app| {
                 let event = event.clone();
-                let (command, deadline) = host_command_from_root_event(&event);
+                match &event {
+                    RootViewEvent::OpenNewWindow => {
+                        open_secondary_window(routing_windows.clone(), routing_services.clone(), root_entity.clone(), primary_handle, None, app);
+                        return;
+                    }
+                    RootViewEvent::DetachTabToNewWindow(transfer) => {
+                        open_secondary_window(routing_windows.clone(), routing_services.clone(), root_entity.clone(), primary_handle, Some(transfer.clone()), app);
+                        return;
+                    }
+                    RootViewEvent::CoordinateGlobalQuit { intent, .. } => {
+                        begin_global_window_close(routing_windows.clone(), intent.clone(), app);
+                        return;
+                    }
+                    RootViewEvent::QuitReady { .. } | RootViewEvent::InstallReady { .. } | RootViewEvent::RetryInstallReady { .. } => {}
+                    _ => {
+                        tracing::warn!(event = "PRIMARY_UNEXPECTED_WINDOW_EVENT");
+                        return;
+                    }
+                }
+                let Some((command, deadline)) = try_host_command_from_root_event(&event) else { return; };
                 let should_flush_window_state =
                     !matches!(&event, RootViewEvent::RetryInstallReady { .. });
                 let root_entity = root_entity.clone();
@@ -1096,11 +1543,12 @@ fn set_diagnostic_process_identity() {
 /// 退出、安装与扩展重启均沿用 Root 关闭插件时的绝对截止时间，不再分配第二轮预算。
 ///
 /// @author kongweiguang
-fn host_command_from_root_event(event: &RootViewEvent) -> (HostCommand, TokioInstant) {
+fn try_host_command_from_root_event(event: &RootViewEvent) -> Option<(HostCommand, TokioInstant)> {
     let deadline = TokioInstant::from_std(match event {
         RootViewEvent::QuitReady { deadline, .. }
         | RootViewEvent::InstallReady { deadline, .. }
         | RootViewEvent::RetryInstallReady { deadline, .. } => *deadline,
+        _ => return None,
     });
     let command = match event {
         RootViewEvent::QuitReady {
@@ -1127,8 +1575,17 @@ fn host_command_from_root_event(event: &RootViewEvent) -> (HostCommand, TokioIns
             deadline,
             retry: true,
         },
+        _ => return None,
     };
-    (command, deadline)
+    Some((command, deadline))
+}
+
+/// 旧宿主契约测试只构造收尾事件，测试适配保留原返回形状而生产路径显式拒绝其他事件。
+///
+/// @author kongweiguang
+#[cfg(test)]
+fn host_command_from_root_event(event: &RootViewEvent) -> (HostCommand, TokioInstant) {
+    try_host_command_from_root_event(event).expect("test fixture must be a host event")
 }
 
 /// 将 Tokio timer 与窗口持久化等待放进共享 runtime，GPUI 只接收无 runtime 要求的 oneshot 回执。
@@ -1304,6 +1761,7 @@ fn apply_host_response(
                 | RootViewEvent::RetryInstallReady {
                     update_id, version, ..
                 } => root.report_update_quiesce_failure(update_id, &version, message, cx),
+                _ => tracing::error!(event = "UNEXPECTED_HOST_RESPONSE_EVENT"),
             });
         }
     }

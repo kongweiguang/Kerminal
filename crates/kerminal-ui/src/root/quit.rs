@@ -44,6 +44,34 @@ pub enum QuitIntent {
 /// 根窗口仅在全部用户草稿与文件编辑器门禁完成后向桌面组合根报告。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RootViewEvent {
+    /// 窗口创建只由桌面宿主执行，避免 Root 持有平台工厂。
+    OpenNewWindow,
+    /// 载荷由源窗口保留到目标确认，失败时可回滚原始会话。
+    DetachTabToNewWindow(super::DetachedTabTransfer),
+    /// 副窗口移回时仍由宿主确认主窗口接收。
+    MergeTabToPrimaryWindow(super::DetachedTabTransfer),
+    /// 副窗口完成自己的脏状态和资源门禁后才允许宿主销毁窗口。
+    SecondaryWindowCloseReady {
+        window_id: u64,
+    },
+    /// 用户取消会撤销本轮全局退出，而不是等待一个不会到达的关闭回执。
+    SecondaryWindowCloseCancelled {
+        window_id: u64,
+    },
+    /// 全局退出回执带轮次，取消后旧窗口回执不能放行新一轮退出。
+    SecondaryWindowCloseReadyForRound {
+        window_id: u64,
+        round_id: u64,
+    },
+    SecondaryWindowCloseCancelledForRound {
+        window_id: u64,
+        round_id: u64,
+    },
+    /// 主窗口在自身不可逆收尾之前请求宿主协调副窗口。
+    CoordinateGlobalQuit {
+        intent: QuitIntent,
+        update_id: Option<DownloadedUpdateId>,
+    },
     QuitReady {
         intent: QuitIntent,
         deadline: Instant,
@@ -238,8 +266,91 @@ impl RootView {
         self.cancel_pending_update_install(cx);
         self.pending_quit_intent = None;
         self.status = Some(reason.into());
+        self.cancel_secondary_close(cx);
         cx.notify();
         true
+    }
+
+    /// 从准确的更新意图提取已验证句柄，跨窗口协调不能只传版本字符串。
+    ///
+    /// @author kongweiguang
+    fn coordinated_update_id(&self, intent: &QuitIntent) -> Option<DownloadedUpdateId> {
+        match intent {
+            QuitIntent::RestartForUpdate { version } => self
+                .pending_update_install
+                .as_ref()
+                .filter(|request| &request.version == version)
+                .map(|request| request.update_id),
+            QuitIntent::Exit | QuitIntent::RestartForExtensions => None,
+        }
+    }
+
+    /// 副窗口发起的更新携带同一已验证句柄，主窗口才能在所有关闭门禁完成后交给宿主。
+    ///
+    /// @author kongweiguang
+    pub fn request_coordinated_quit(
+        &mut self,
+        intent: QuitIntent,
+        update_id: Option<DownloadedUpdateId>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if let QuitIntent::RestartForUpdate { version } = &intent {
+            let Some(update_id) = update_id else {
+                self.report_host_status("更新请求缺少已验证的安装包，请重新发起。", cx);
+                return false;
+            };
+            if self.pending_update_install.as_ref().is_some_and(|request| {
+                request.update_id != update_id || request.version != *version
+            }) || self.update_install_guard.pending().is_some()
+            {
+                self.report_host_status("已有其他更新请求，请先完成或取消。", cx);
+                return false;
+            }
+            self.pending_update_install = Some(UpdateInstallRequest {
+                update_id,
+                version: version.clone(),
+            });
+            self.delegated_update_install = true;
+        }
+        let accepted = self.request_quit(intent, cx);
+        if !accepted && self.pending_quit_intent.is_none() && !self.host_shutdown_requested {
+            self.cancel_pending_update_install(cx);
+        }
+        accepted
+    }
+
+    /// 源副窗口将更新请求交给主窗口后释放自己的面板门禁；取消不会删除已下载的安装包。
+    ///
+    /// @author kongweiguang
+    pub fn finish_forwarded_quit(
+        &mut self,
+        update_id: Option<DownloadedUpdateId>,
+        accepted: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if update_id.is_some_and(|id| {
+            self.pending_update_install
+                .as_ref()
+                .is_some_and(|request| request.update_id == id)
+        }) {
+            self.cancel_pending_update_install(cx);
+        }
+        let message = if accepted {
+            "退出请求已交由主窗口协调。"
+        } else {
+            "主窗口无法接收退出请求，请重试。"
+        };
+        self.report_host_status(message, cx);
+    }
+
+    /// 副窗口取消会撤回主窗口尚未派发的更新句柄，避免下载面板停在等待确认状态。
+    ///
+    /// @author kongweiguang
+    pub fn cancel_coordinated_quit(&mut self, intent: &QuitIntent, cx: &mut Context<Self>) {
+        if matches!(intent, QuitIntent::RestartForUpdate { .. }) {
+            self.cancel_pending_update_install(cx);
+        }
+        self.report_host_status("已取消退出，副窗口仍在使用。", cx);
     }
 
     /// 布局真正在途时保留退出意图等收据；主机写入或草稿须先处理，不能以关闭窗口丢弃结果核对所有权。
@@ -247,6 +358,11 @@ impl RootView {
     ///
     /// @author kongweiguang
     pub fn request_quit(&mut self, intent: QuitIntent, cx: &mut Context<Self>) -> bool {
+        if self.window_transfer_preparing.is_some() || self.pending_window_transfer.is_some() {
+            self.status = Some("正在转移终端标签，请稍候再退出。".into());
+            cx.notify();
+            return false;
+        }
         if self.custom_agent_manager.is_some() {
             self.request_close_custom_agent_manager(cx);
             self.status = Some(
@@ -266,6 +382,23 @@ impl RootView {
         }
         if self.quit_ready_emitted || self.pending_quit_intent.is_some() {
             return false;
+        }
+        if matches!(self.window_role, super::WindowRole::Secondary { .. })
+            && self.secondary_close.is_none()
+        {
+            let update_id = self.coordinated_update_id(&intent);
+            cx.emit(RootViewEvent::CoordinateGlobalQuit { intent, update_id });
+            return true;
+        }
+        if self.window_role == super::WindowRole::Primary
+            && self
+                .window_coordinator
+                .as_ref()
+                .is_some_and(|coordinator| coordinator.borrow().has_secondaries())
+        {
+            let update_id = self.coordinated_update_id(&intent);
+            cx.emit(RootViewEvent::CoordinateGlobalQuit { intent, update_id });
+            return true;
         }
         if self.host_lifecycle != RootHostLifecycle::Running {
             if can_retry_exit(self.host_lifecycle) && intent == QuitIntent::Exit {
@@ -499,6 +632,7 @@ impl RootView {
                 }
                 match self.update_install_guard.begin(*update_id, version.clone()) {
                     GuardRequestResult::Started | GuardRequestResult::AlreadyPending => {
+                        self.delegated_update_install = false;
                         self.pending_update_install = self.update_install_guard.pending().cloned();
                         if !self.request_quit(intent, cx) && self.pending_quit_intent.is_none() {
                             self.cancel_pending_update_install(cx);
@@ -578,6 +712,7 @@ impl RootView {
         if self.host_shutdown_requested {
             return;
         }
+        self.delegated_update_install = false;
         let Some(request) = self.pending_update_install.take() else {
             return;
         };
@@ -809,6 +944,7 @@ impl RootView {
                 }
                 self.quit_preparation_failure = Some(message.clone());
                 self.status = Some(message);
+                self.cancel_secondary_close(cx);
                 cx.notify();
             }
         }
@@ -960,6 +1096,7 @@ impl RootView {
             self.cancel_pending_update_install(cx);
             self.pending_quit_intent = None;
             self.quit_preparation_failure = None;
+            self.cancel_secondary_close(cx);
             return;
         }
         let _ = self.continue_quit_after_preferences(cx);
@@ -973,6 +1110,10 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if matches!(self.window_role, super::WindowRole::Secondary { .. }) {
+            self.request_secondary_window_close(None, window, cx);
+            return;
+        }
         let policy = window_close_policy(
             self.host_shutdown_requested,
             self.tray_owner_installed,
@@ -1145,10 +1286,20 @@ impl RootView {
                             {
                                 return;
                             }
-                            if root.update_install_guard.pending().is_some() {
-                                root.retry_host_shutdown(cx);
-                                return;
-                            }
+                            root.retry_host_shutdown(cx);
+                            return;
+                        }
+                        if root.delegated_update_install
+                            && root.host_lifecycle == RootHostLifecycle::StoppedUpdateFailed
+                        {
+                            root.host_lifecycle = RootHostLifecycle::Stopping;
+                            cx.emit(RootViewEvent::RetryInstallReady {
+                                update_id: request.update_id,
+                                version: request.version.clone(),
+                                deadline: Instant::now() + HOST_SHUTDOWN_BUDGET,
+                            });
+                            cx.notify();
+                            return;
                         }
                         root.updates_panel
                             .update(cx, |panel, cx| panel.retry_host_install(cx));

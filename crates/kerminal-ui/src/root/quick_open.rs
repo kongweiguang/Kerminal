@@ -259,6 +259,7 @@ impl RootView {
                     } else if matches!(
                         action,
                         crate::keybindings::KeybindingAction::TerminalJumpPreviousPrompt
+                            | crate::keybindings::KeybindingAction::TerminalDetachTabToNewWindow
                             | crate::keybindings::KeybindingAction::TerminalJumpNextPrompt
                             | crate::keybindings::KeybindingAction::TerminalDuplicateTab
                             | crate::keybindings::KeybindingAction::TerminalCopyLastCommandOutput

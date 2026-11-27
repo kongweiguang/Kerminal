@@ -47,7 +47,8 @@ pub use root::{AcceptanceImeEvent, SuggestionsAcceptanceState};
 #[cfg(feature = "right-rail-acceptance")]
 pub use root::{AgentAcceptanceSetup, ComposeAcceptanceOpenRequest};
 pub use root::{
-    AppServices, McpStdioLaunchInfo, QuitIntent, RootHostLifecycle, RootView, RootViewEvent,
+    AppServices, DetachedPaneRuntime, DetachedTabTransfer, McpStdioLaunchInfo, QuitIntent,
+    RootHostLifecycle, RootView, RootViewEvent, WindowCoordinator, WindowRole,
 };
 pub use root::{PluginUiBridge, PluginUiRegistration};
 

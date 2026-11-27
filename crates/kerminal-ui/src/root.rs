@@ -51,6 +51,9 @@ mod suggestions_acceptance;
 #[cfg(test)]
 #[path = "../tests/unit/root_terminal_palette_wp3b.rs"]
 mod terminal_palette_wp3b_tests;
+#[cfg(test)]
+#[path = "../tests/unit/window_coordination.rs"]
+mod window_coordination_tests;
 #[cfg(feature = "right-rail-acceptance")]
 mod workbench_acceptance;
 #[cfg(feature = "right-rail-acceptance")]
@@ -109,6 +112,7 @@ mod tool_rail_customizer;
 pub(crate) mod transfer_workspace_acceptance;
 mod update_host_recovery;
 mod updates;
+mod window_coordination;
 #[cfg(target_os = "windows")]
 mod windows_title_bar;
 mod workbench;
@@ -135,6 +139,9 @@ pub use self::right_rail_acceptance_agent::AgentAcceptanceSetup;
 #[cfg(feature = "right-rail-acceptance")]
 pub use self::right_rail_acceptance_compose::ComposeAcceptanceOpenRequest;
 pub use self::services::{AppServices, McpStdioLaunchInfo};
+pub use self::window_coordination::{
+    DetachedPaneRuntime, DetachedTabTransfer, WindowCoordinator, WindowRole,
+};
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
@@ -687,6 +694,15 @@ pub(super) enum WorkspaceTerminalOpenKind {
 pub struct RootView {
     /// 异步 session ACK 需要回到 Root 所属窗口，以便安装带窗口上下文的 follow-up UI。
     window_handle: AnyWindowHandle,
+    /// 角色决定会话持久化和关闭范围；所有窗口仍复用同一组应用服务。
+    window_role: WindowRole,
+    /// 桌面宿主注入的窗口集合只用于协调关闭，不持有应用运行时。
+    window_coordinator: Option<std::rc::Rc<std::cell::RefCell<WindowCoordinator>>>,
+    /// 预订订阅和实际转移期间保留源身份及唯一载荷，禁止重入同一窗口事务。
+    window_transfer_preparing: Option<TabId>,
+    pending_window_transfer: Option<DetachedTabTransfer>,
+    /// 本窗口独立关闭时保留选择与全局退出轮次，不关闭共享运行时。
+    secondary_close: Option<window_coordination::SecondaryCloseState>,
     /// 全屏只属于原 RDP 标签与该窗口的生命周期。
     rdp_fullscreen: Option<rdp_fullscreen::RdpFullscreenState>,
     rdp_fullscreen_generation: u64,
@@ -1058,6 +1074,8 @@ pub struct RootView {
     failed_quit_intent: Option<QuitIntent>,
     update_install_guard: UpdateInstallGuard,
     pending_update_install: Option<UpdateInstallRequest>,
+    /// 副窗口转交的安装句柄没有主窗口面板状态，失败重试需要直接使用原句柄。
+    delegated_update_install: bool,
     terminal_color_scheme: TerminalColorScheme,
     cursor_blink_enabled: bool,
     cursor_blink_phase_visible: bool,
@@ -3458,6 +3476,49 @@ impl RootView {
     ///
     /// @author kongweiguang
     pub fn new(services: AppServices, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::new_for_window(services, WindowRole::Primary, None, window, cx)
+    }
+
+    /// 副窗口跳过磁盘工作区载入，并为窗口级状态创建独立内存控制器。
+    ///
+    /// @author kongweiguang
+    pub fn new_for_window(
+        services: AppServices,
+        window_role: WindowRole,
+        initial_theme: Option<ThemeMode>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        // 外部插件实例和 UI 桥接只归属主窗口；副窗口仍共享会话、设置和其他应用服务。
+        let mut services = services;
+        if matches!(window_role, WindowRole::Secondary { .. }) {
+            let mut external_content_ids = HashSet::new();
+            let mut external_tool_ids = HashSet::new();
+            for plugin in &services.external_plugins {
+                let prefix = plugin.id.as_str();
+                for tab in &plugin.package.manifest.contributes.tabs {
+                    external_content_ids.insert(format!("{prefix}/{}", tab.id));
+                }
+                for tool in &plugin.package.manifest.contributes.tools {
+                    external_tool_ids.insert(format!("{prefix}/{}", tool.id));
+                }
+            }
+            services
+                .content_factories
+                .retain(|factory| !external_content_ids.contains(factory.content_id()));
+            services
+                .tool_factories
+                .retain(|factory| !external_tool_ids.contains(factory.tool_id()));
+            services.plugin_ui = None;
+            services.external_plugin_runtime = None;
+            services.external_plugin_views = None;
+            services.external_plugin_settings = None;
+            services.external_plugins.clear();
+            services.plugin_events = None;
+            services.extensions = None;
+            services.plugin_hosts = None;
+            services.host_form_factories = Arc::default();
+        }
         let mut content_host = crate::plugins::content::ContentHost::default();
         let mut plugin_tools = crate::plugins::tools::PluginTools::default();
         let mut content_registration_error = None;
@@ -3501,7 +3562,7 @@ impl RootView {
                     .get_or_insert_with(|| error.public_message().to_owned().into());
             }
         }
-        let initial_theme_mode = ThemeMode::Dark;
+        let initial_theme_mode = initial_theme.unwrap_or(ThemeMode::Dark);
         apply_theme_mode(initial_theme_mode, initial_appearance, cx);
         let appearance_subscription = cx.observe_window_appearance(window, |view, window, cx| {
             view.window_appearance = window.appearance();
@@ -3964,6 +4025,7 @@ impl RootView {
         let workspace_tabs_view = cx.new(|_| WorkspaceTabs::new(Vec::new()));
         let workspace_tabs_root = cx.weak_entity();
         workspace_tabs_view.update(cx, |tabs, cx| {
+            tabs.set_secondary_window(matches!(window_role, WindowRole::Secondary { .. }));
             tabs.set_host_navigation(host_navigation.clone(), cx);
             let root = workspace_tabs_root.clone();
             tabs.set_close_confirmation_focus_hook(
@@ -4058,6 +4120,7 @@ impl RootView {
                         root.cancel_pending_update_install(cx);
                         root.pending_quit_intent = None;
                         root.quit_preparation_failure = None;
+                        root.cancel_secondary_close(cx);
                         let projection = editor.read(cx).workspace_projection();
                         root.push_editor_workspace_projection(projection, window, cx);
                     }
@@ -4144,7 +4207,10 @@ impl RootView {
             false
         });
         let initial_color_scheme = TerminalColorScheme::Kerminal;
-        let initial_workspace_sessions = services.workspace_sessions.clone();
+        let initial_workspace_sessions = match window_role {
+            WindowRole::Primary => services.workspace_sessions.clone(),
+            WindowRole::Secondary { .. } => None,
+        };
         let workspace_load_pending = initial_workspace_sessions.is_some();
         let workspace_executor = services.executor.clone();
         cx.spawn(async move |this, cx| {
@@ -4174,13 +4240,28 @@ impl RootView {
         })
         .detach();
         let workspace_broadcast = Self::init_workspace_broadcast(window, cx);
+        let (initial_controller, memory_error) = match window_role {
+            WindowRole::Primary => (None, None),
+            WindowRole::Secondary { .. } => match WorkspaceController::from_memory() {
+                Ok(controller) => (Some(controller), None),
+                Err(error) => (
+                    None,
+                    Some(SharedString::from(error.public_message().to_owned())),
+                ),
+            },
+        };
         let mut root = Self {
             window_handle: window.window_handle(),
+            window_role,
+            window_coordinator: None,
+            window_transfer_preparing: None,
+            pending_window_transfer: None,
+            secondary_close: None,
             services,
             tray_owner_installed: false,
             is_creating_session: false,
             pending_terminal_creation_owner: None,
-            status: content_registration_error,
+            status: memory_error.or(content_registration_error),
             status_toast_revision: 0,
             status_toast_observed: None,
             configuration_recovery,
@@ -4336,7 +4417,7 @@ impl RootView {
             rdp_fullscreen: None,
             rdp_fullscreen_generation: 0,
             rdp_detached: std::collections::HashMap::new(),
-            workspace_controller: None,
+            workspace_controller: initial_controller,
             workspace_runtime: WorkspaceRuntime::default(),
             workspace_files: workspace_files::WorkspaceFileRuntime::default(),
             editor_navigation_sync_pending: false,
@@ -4433,6 +4514,7 @@ impl RootView {
             failed_quit_intent: None,
             update_install_guard: UpdateInstallGuard::default(),
             pending_update_install: None,
+            delegated_update_install: false,
             terminal_color_scheme: initial_color_scheme,
             cursor_blink_enabled: TerminalSettings::default().cursor_blink,
             cursor_blink_phase_visible: true,
@@ -4455,13 +4537,42 @@ impl RootView {
         root.observe_application_executor(cx);
         root.start_cursor_blink_clock(window, cx);
         root.start_host_signal_listener(window, cx);
-        if let Some(bridge) = root.services.plugin_ui.clone() {
+        if window_role == WindowRole::Primary
+            && let Some(bridge) = root.services.plugin_ui.clone()
+        {
             match root.install_plugin_ui(&bridge, window, cx) {
                 Ok(task) => root.plugin_ui_task = Some(task),
                 Err(error) => root.status = Some(error.public_message().into()),
             }
         }
+        if matches!(window_role, WindowRole::Secondary { .. }) {
+            root.refresh_workspace_views(cx);
+        }
         root
+    }
+
+    /// 窗口身份供桌面关闭路由读取，避免从持久化服务是否存在推测窗口角色。
+    ///
+    /// @author kongweiguang
+    pub fn window_role(&self) -> WindowRole {
+        self.window_role
+    }
+
+    /// 新窗口沿用主窗口当前主题策略，避免初始化时把全局主题暂时改成默认值。
+    ///
+    /// @author kongweiguang
+    pub fn window_theme_mode(&self) -> ThemeMode {
+        self.theme_mode
+    }
+
+    /// 注入同一窗口协调器；状态只由 GPUI 线程访问，不引入第二个运行时。
+    ///
+    /// @author kongweiguang
+    pub fn set_window_coordinator(
+        &mut self,
+        coordinator: std::rc::Rc<std::cell::RefCell<WindowCoordinator>>,
+    ) {
+        self.window_coordinator = Some(coordinator);
     }
 
     /// 订阅共享 executor 的关闭快照；它只撤下工作台，不启动或代替 host 的清理事务。

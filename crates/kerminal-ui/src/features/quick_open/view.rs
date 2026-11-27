@@ -501,7 +501,9 @@ pub(super) fn local_search_entries(
             let label = action_label(action);
             let terminal_action_without_target = matches!(
                 action,
-                KeybindingAction::TerminalSearch | KeybindingAction::TerminalPaste
+                KeybindingAction::TerminalSearch
+                    | KeybindingAction::TerminalPaste
+                    | KeybindingAction::TerminalDetachTabToNewWindow
             ) && context.terminal_binding.is_none();
             let detail = if terminal_action_without_target {
                 text("需要打开中的终端", "Requires an open terminal")
@@ -560,6 +562,10 @@ fn action_label(action: KeybindingAction) -> String {
         KeybindingAction::TerminalSearch => ("搜索终端", "Search terminal"),
         KeybindingAction::TerminalPaste => ("粘贴到终端", "Paste into terminal"),
         KeybindingAction::TerminalNewTab => ("新建终端标签", "New terminal tab"),
+        KeybindingAction::TerminalDetachTabToNewWindow => (
+            "移动终端标签到其他窗口",
+            "Move terminal tab to another window",
+        ),
         KeybindingAction::TerminalCloseTab => ("关闭终端标签", "Close terminal tab"),
         KeybindingAction::TerminalClosePane => ("关闭终端分屏", "Close terminal pane"),
         KeybindingAction::TerminalSplitHorizontal => ("左右分屏", "Split horizontally"),
@@ -572,7 +578,9 @@ fn action_label(action: KeybindingAction) -> String {
         KeybindingAction::ToolPorts => ("打开端口转发", "Open port forwards"),
         KeybindingAction::ToolSnippets => ("打开命令片段", "Open command snippets"),
         KeybindingAction::ToolLogs => ("打开命令历史", "Open command history"),
-        KeybindingAction::TerminalJumpPreviousPrompt => ("跳到上一个提示符", "Jump to previous prompt"),
+        KeybindingAction::TerminalJumpPreviousPrompt => {
+            ("跳到上一个提示符", "Jump to previous prompt")
+        }
         KeybindingAction::TerminalJumpNextPrompt => ("跳到下一个提示符", "Jump to next prompt"),
         KeybindingAction::TerminalDuplicateTab => ("复制当前终端标签", "Duplicate terminal tab"),
         KeybindingAction::TerminalCopyLastCommandOutput => {
@@ -611,6 +619,7 @@ fn action_label(action: KeybindingAction) -> String {
         KeybindingAction::TerminalSelectTab9 => ("选择第 9 个标签", "Select tab 9"),
         KeybindingAction::ToolTmux => ("打开 tmux", "Open tmux"),
         KeybindingAction::ToolContainers => ("打开容器", "Open containers"),
+        KeybindingAction::WorkspaceNewWindow => ("新建窗口", "New window"),
         KeybindingAction::WorkspaceQuickOpen => ("快速打开", "Quick Open"),
         KeybindingAction::WorkspaceCommandPalette => ("命令面板", "Command Palette"),
     };
@@ -630,6 +639,7 @@ fn action_category(action: KeybindingAction) -> String {
         | KeybindingAction::TerminalSearch
         | KeybindingAction::TerminalPaste
         | KeybindingAction::TerminalNewTab
+        | KeybindingAction::TerminalDetachTabToNewWindow
         | KeybindingAction::TerminalCloseTab
         | KeybindingAction::TerminalClosePane
         | KeybindingAction::TerminalSplitHorizontal
@@ -662,7 +672,8 @@ fn action_category(action: KeybindingAction) -> String {
         | KeybindingAction::ToolLogs
         | KeybindingAction::ToolTmux
         | KeybindingAction::ToolContainers => ("工具", "Tools"),
-        KeybindingAction::WorkspaceQuickOpen
+        KeybindingAction::WorkspaceNewWindow
+        | KeybindingAction::WorkspaceQuickOpen
         | KeybindingAction::WorkspaceCommandPalette
         | KeybindingAction::TerminalPreviousTab
         | KeybindingAction::TerminalNextTab
