@@ -173,6 +173,8 @@ fn mount(
     (runtime, view, visual, calls)
 }
 
+#[path = "rdp_clipboard.rs"]
+mod clipboard;
 #[path = "rdp_display_polish.rs"]
 mod display_polish;
 #[path = "rdp_pointer_polish.rs"]

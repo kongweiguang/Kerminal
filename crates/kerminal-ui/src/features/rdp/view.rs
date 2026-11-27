@@ -12,8 +12,8 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, Bounds, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
-    Pixels, Render, RenderImage, Subscription, Window, div, prelude::*,
+    AnyElement, AnyWindowHandle, Bounds, Context, Entity, EventEmitter, FocusHandle, Pixels,
+    Render, RenderImage, Subscription, Window, div, prelude::*,
 };
 use kerminal_application::{
     AppError, AppResult, ApplicationTaskExecutor, PublicErrorCode,
@@ -22,6 +22,7 @@ use kerminal_application::{
         rdp_session::{
             RdpCloseReason, RdpDirtyTile, RdpInputCommand, RdpSessionEvent, RdpSessionHandle,
             RdpSessionMetadata, RdpSessionOpenRequest, RdpSessionPhase, RdpSessionService,
+            RdpSystemClipboardPort,
         },
     },
 };
@@ -29,6 +30,8 @@ use kerminal_domain::identity::HostId;
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
+#[path = "clipboard.rs"]
+mod clipboard;
 #[path = "lifecycle.rs"]
 mod lifecycle;
 #[path = "pending.rs"]
@@ -125,7 +128,8 @@ pub struct RdpSessionView {
     cancellation: CancellationToken,
     opening_generation: u64,
     closing: Arc<AtomicBool>,
-    last_clipboard: Option<String>,
+    pub(super) system_clipboard: Option<Arc<dyn RdpSystemClipboardPort>>,
+    clipboard: clipboard::ClipboardState,
 }
 
 impl RdpSessionView {
@@ -243,7 +247,8 @@ impl RdpSessionView {
             cancellation: CancellationToken::new(),
             opening_generation: 0,
             closing: Arc::new(AtomicBool::new(false)),
-            last_clipboard: None,
+            system_clipboard: None,
+            clipboard: clipboard::ClipboardState::default(),
         }
     }
 
@@ -331,6 +336,17 @@ impl RdpSessionView {
                     None
                 };
                 if phase != RdpSessionPhase::Connected {
+                    if self.phase != RdpViewPhase::Session(phase)
+                        && (self.phase == RdpViewPhase::Session(RdpSessionPhase::Connected)
+                            || matches!(
+                                phase,
+                                RdpSessionPhase::Reconnecting
+                                    | RdpSessionPhase::Disconnected
+                                    | RdpSessionPhase::Failed
+                            ))
+                    {
+                        self.reset_clipboard();
+                    }
                     let _ = self.pointer_throttle.reset();
                     self.last_pointer = None;
                 }
@@ -390,11 +406,17 @@ impl RdpSessionView {
                 self.metadata = metadata;
             }
             RdpSessionEvent::ClipboardTextReceived(text) => {
-                self.last_clipboard = Some(text.clone());
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                self.receive_clipboard(clipboard::RemoteClipboard::Text(text), cx);
+            }
+            RdpSessionEvent::ClipboardImageReceived(png) => {
+                self.receive_clipboard(clipboard::RemoteClipboard::Image(png), cx);
+            }
+            RdpSessionEvent::ClipboardFilesReceived { count, paths } => {
+                self.receive_clipboard(clipboard::RemoteClipboard::Files { count, paths }, cx);
             }
             RdpSessionEvent::Closed { reason, message } => {
                 // 终态事件证明 actor 已结束；不再向失效队列发送释放或重复关闭。
+                self.reset_clipboard();
                 self.session = None;
                 self.pending_open = None;
                 let release_error = self.release_capture().err();
@@ -411,8 +433,6 @@ impl RdpSessionView {
                     .or_else(|| release_error.map(|error| error.public_message().to_owned()));
             }
             RdpSessionEvent::CursorUpdated(_) => {}
-            RdpSessionEvent::ClipboardImageReceived(_)
-            | RdpSessionEvent::ClipboardFilesReceived { .. } => {}
         }
         if before.is_some_and(|before| before != self.snapshot()) {
             cx.emit(RdpContextChanged);
@@ -479,6 +499,7 @@ impl RdpSessionView {
 
     /// 失焦前先交付最新指针位置，释放远端按键后使旧定时器失效；队列失败必须返回。
     pub(super) fn release_capture(&mut self) -> AppResult<()> {
+        self.cancel_clipboard_read();
         self.capturing = false;
         self.skip_text = None;
         self.ime_marked = false;
@@ -526,28 +547,12 @@ impl RdpSessionView {
         first_error.map_or(Ok(()), Err)
     }
 
-    /// 只在文字发生变化时发送本机剪贴板，避免远端回写形成回环。
-    pub(super) fn sync_clipboard(&mut self, cx: &mut Context<Self>) {
-        if !self.is_connected() {
-            return;
-        }
-        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text())
-            && self.last_clipboard.as_ref() != Some(&text)
-            && let Some(session) = &self.session
-        {
-            match session.try_send_input(RdpInputCommand::SetClipboardText(text.clone())) {
-                Ok(()) => self.last_clipboard = Some(text),
-                Err(error) => {
-                    self.detail = Some(error.public_message().to_owned());
-                    cx.notify();
-                }
-            }
-        }
-    }
-
     /// 输入队列满或关闭时展示真实错误并退出捕获，不能静默丢弃释放事件。
     pub(super) fn send_input(&mut self, command: RdpInputCommand, cx: &mut Context<Self>) {
         if !self.is_connected() {
+            return;
+        }
+        if self.queue_paste_input(&command, cx) {
             return;
         }
         if let Some(session) = &self.session

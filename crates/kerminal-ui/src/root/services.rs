@@ -13,8 +13,10 @@ use kerminal_application::{
     configuration_sync::ConfigurationSyncService,
     connections::{
         RdpLaunchService, RdpLaunchStatusService, RemoteConnectionService, SerialPortService,
-        credentials::VaultKeyManagementService, management::HostManagementService,
-        probe::ConnectionProbeService, rdp_session::RdpSessionService,
+        credentials::VaultKeyManagementService,
+        management::HostManagementService,
+        probe::ConnectionProbeService,
+        rdp_session::{RdpSessionService, RdpSystemClipboardPort},
     },
     executor::ApplicationTaskExecutor,
     files::{
@@ -125,6 +127,8 @@ pub struct AppServices {
     pub rdp_launcher: Option<Arc<RdpLaunchService>>,
     /// 内置会话由组合根提供，缺失时界面不得回退到外部客户端。
     pub rdp_sessions: Option<Arc<RdpSessionService>>,
+    /// 系统剪贴板通过异步端口共享，缺失时 RDP 仍可使用 GPUI 文本剪贴板。
+    pub rdp_clipboard: Option<Arc<dyn RdpSystemClipboardPort>>,
     /// RDP 请求状态复用同一 launcher 发布源，避免面板自行创建第二个状态 hub。
     pub rdp_launch_status: Option<Arc<dyn RdpLaunchStatusService>>,
     /// 运维 use case 在面板内按已选 HostId 显式作用于目标。
@@ -229,6 +233,7 @@ impl AppServices {
             serial_ports: None,
             rdp_launcher: None,
             rdp_sessions: None,
+            rdp_clipboard: None,
             rdp_launch_status: None,
             operations: None,
             agents: None,
@@ -429,6 +434,12 @@ impl AppServices {
     /// @author kongweiguang
     pub fn with_rdp_sessions(mut self, service: Arc<RdpSessionService>) -> Self {
         self.rdp_sessions = Some(service);
+        self
+    }
+
+    /// 组合根提供平台适配器，界面不自行创建剪贴板线程或运行时。
+    pub fn with_rdp_clipboard(mut self, service: Arc<dyn RdpSystemClipboardPort>) -> Self {
+        self.rdp_clipboard = Some(service);
         self
     }
 

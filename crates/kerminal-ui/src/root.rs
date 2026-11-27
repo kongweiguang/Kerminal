@@ -3382,7 +3382,8 @@ impl RootView {
                 sessions.clone(),
                 services.hosts.clone(),
                 services.executor.clone(),
-            );
+            )
+            .with_rdp_clipboard(services.rdp_clipboard.clone());
             if let Err(error) = content_host.register(Arc::new(factory)) {
                 content_registration_error
                     .get_or_insert_with(|| error.public_message().to_owned().into());

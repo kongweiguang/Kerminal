@@ -7,7 +7,10 @@ use std::{sync::Arc, time::Instant};
 use gpui_kit::{AnyView, App, AppContext as _, Entity, Window};
 use kerminal_application::{
     AppError, AppResult, ApplicationTaskExecutor,
-    connections::{management::HostManagementService, rdp_session::RdpSessionService},
+    connections::{
+        management::HostManagementService,
+        rdp_session::{RdpSessionService, RdpSystemClipboardPort},
+    },
 };
 use kerminal_domain::identity::HostId;
 use serde::{Deserialize, Serialize};
@@ -52,6 +55,7 @@ pub struct RdpContentFactory {
     sessions: Arc<RdpSessionService>,
     hosts: Option<HostManagementService>,
     executor: ApplicationTaskExecutor,
+    system_clipboard: Option<Arc<dyn RdpSystemClipboardPort>>,
 }
 
 impl RdpContentFactory {
@@ -65,7 +69,17 @@ impl RdpContentFactory {
             sessions,
             hosts,
             executor,
+            system_clipboard: None,
         }
+    }
+
+    /// 可选端口保留无原生剪贴板的测试宿主，同时在装配时共享平台能力。
+    pub fn with_rdp_clipboard(
+        mut self,
+        clipboard: Option<Arc<dyn RdpSystemClipboardPort>>,
+    ) -> Self {
+        self.system_clipboard = clipboard;
+        self
     }
 
     /// 宿主身份只用于通知状态变化，直接工厂调用无需伪造身份。
@@ -87,7 +101,7 @@ impl RdpContentFactory {
         let saved: RdpSavedState = serde_json::from_value(state.value.clone())
             .map_err(|_| AppError::invalid("RDP 会话状态无效"))?;
         let view = cx.new(|cx| {
-            RdpSessionView::new(
+            let mut view = RdpSessionView::new(
                 saved,
                 identity,
                 self.sessions.clone(),
@@ -95,7 +109,9 @@ impl RdpContentFactory {
                 self.executor.clone(),
                 window,
                 cx,
-            )
+            );
+            view.system_clipboard = self.system_clipboard.clone();
+            view
         });
         Ok(Box::new(RdpContentInstance { view }))
     }

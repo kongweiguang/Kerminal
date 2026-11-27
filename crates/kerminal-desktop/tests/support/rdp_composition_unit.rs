@@ -147,6 +147,7 @@ async fn builtin_service_uses_saved_hosts_and_shuts_down_its_session() {
     let services = composition.app_services();
     assert!(services.plugins.is_enabled("kerminal.rdp"));
     assert!(services.plugins.content_type_enabled("rdpSession"));
+    assert!(services.rdp_clipboard.is_some(), "RDP clipboard injected");
     let sessions = services
         .rdp_sessions
         .as_ref()

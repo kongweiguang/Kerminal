@@ -93,6 +93,7 @@ use kerminal_infrastructure::{
         default_shell::SystemDefaultLocalShellProvider,
         external_launch::SystemExternalProtocolAdapter, file_clipboard::SystemFileClipboard,
         local_shells::SystemLocalShellDiscovery, notification::NotifyRustAdapter,
+        rdp_clipboard::SystemRdpClipboard,
     },
     plugins::{catalog::CatalogClient, installer::PackageInstaller},
     session_logs::SessionLogStore,
@@ -786,6 +787,7 @@ impl DesktopComposition {
         .with_external_launch(external_launch.clone())
         .with_update_service(Some(update_service.clone()))
         .with_rdp_sessions(rdp_sessions)
+        .with_rdp_clipboard(Arc::new(SystemRdpClipboard))
         .with_rdp_launch_status(rdp_platform.status_service())
         .with_operations(operations.clone())
         .with_agents(agent_service.clone())

@@ -186,7 +186,7 @@ impl RdpSessionView {
             shared_folder_names: Vec::new(),
             clipboard_ready: false,
         };
-        self.last_clipboard = None;
+        self.reset_clipboard();
         self.phase = RdpViewPhase::Session(RdpSessionPhase::ConnectingTcp);
         self.detail = None;
         cx.emit(RdpContextChanged);
@@ -307,6 +307,7 @@ impl RdpSessionView {
                         if !cancellation.is_cancelled() {
                             let _ = this.update(cx, |view, cx| {
                                 if view.opening_generation == generation && !view.is_closing() {
+                                    view.reset_clipboard();
                                     view.phase = RdpViewPhase::Session(RdpSessionPhase::Failed);
                                     view.metadata.clipboard_ready = false;
                                     view.detail = Some(error.public_message().to_owned());
@@ -404,6 +405,7 @@ impl RdpSessionView {
             // 输入队列已失效也必须继续关闭会话，避免失焦错误永久阻止资源回收。
             self.detail = Some(error.public_message().to_owned());
         }
+        self.reset_clipboard();
         self.opening_generation = self.opening_generation.wrapping_add(1);
         self.cancellation.cancel();
         self.retire_all();

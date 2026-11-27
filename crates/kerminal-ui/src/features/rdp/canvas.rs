@@ -2,13 +2,11 @@
 //!
 //! @author kongweiguang
 
-use std::ops::Range;
-
 use gpui_kit::{
-    AnyElement, Bounds, Context, Corners, ElementInputHandler, EntityInputHandler, IntoElement,
+    AnyElement, Bounds, Context, Corners, ElementInputHandler, ExternalPaths, IntoElement,
     KeyDownEvent, KeyUpEvent, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, NavigationDirection, Pixels, Point, ScrollDelta, ScrollWheelEvent,
-    UTF16Selection, Window, canvas, component::ActiveTheme as _, div, point, prelude::*, px, size,
+    MouseUpEvent, NavigationDirection, Pixels, Point, ScrollDelta, ScrollWheelEvent, canvas,
+    component::ActiveTheme as _, div, point, prelude::*, px, size,
 };
 use kerminal_application::connections::rdp_session::{
     RdpInputCommand, RdpMouseButton, RdpScancodeKind,
@@ -23,6 +21,11 @@ use super::{
     pointer::{flush_pointer, move_pointer},
     view::RdpSessionView,
 };
+
+#[path = "canvas_input.rs"]
+mod canvas_input;
+#[path = "drag.rs"]
+mod drag;
 
 /// 所有输入经同一个映射边界发送，保证扩展扫描码与鼠标侧键不会丢失。
 pub(super) fn command(input: RdpEncodedInput) -> RdpInputCommand {
@@ -203,6 +206,7 @@ pub(super) fn render(view: &mut RdpSessionView, cx: &mut Context<RdpSessionView>
     )
     .absolute()
     .inset_0();
+    let accent = cx.theme().ring;
     let mut area = div()
         .id("rdp-canvas")
         .relative()
@@ -211,6 +215,12 @@ pub(super) fn render(view: &mut RdpSessionView, cx: &mut Context<RdpSessionView>
         .bg(cx.theme().muted)
         .overflow_hidden()
         .track_focus(&view.focus)
+        .when(connected, |area| {
+            area.border_2()
+                .border_color(cx.theme().muted)
+                .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(accent))
+                .on_drop::<ExternalPaths>(cx.listener(drag::drop_files))
+        })
         .when(view.capturing, |area| {
             area.key_context("KerminalRdpCaptured")
         })
@@ -297,9 +307,10 @@ pub(super) fn render(view: &mut RdpSessionView, cx: &mut Context<RdpSessionView>
                 return;
             }
             if event.keystroke.modifiers.control
-                && matches!(event.keystroke.key.as_str(), "c" | "v")
+                && event.keystroke.key == "v"
+                && !event.prefer_character_input
             {
-                view.sync_clipboard(cx);
+                view.sync_clipboard_for_paste(cx);
             }
             view.skip_text = None;
             if !event.prefer_character_input
@@ -421,92 +432,26 @@ pub(super) fn render(view: &mut RdpSessionView, cx: &mut Context<RdpSessionView>
                 cx.listener(|view, event: &MouseUpEvent, _, cx| release_mouse(view, event, cx)),
             );
     }
+    if let Some(notice) = view.clipboard_message() {
+        area = area.child(
+            div()
+                .absolute()
+                .bottom_2()
+                .right_2()
+                .max_w_full()
+                .px_3()
+                .py_2()
+                .rounded_md()
+                .border_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().popover)
+                .text_color(cx.theme().foreground)
+                .text_sm()
+                .child(notice),
+        );
+    }
     if let Some(overlay) = super::toolbar::overlay(view, cx) {
         area = area.child(overlay);
     }
     area.into_any_element()
-}
-
-impl EntityInputHandler for RdpSessionView {
-    /// 远端桌面不暴露可查询的本地文本缓冲，避免把敏感桌面内容伪装为编辑器文本。
-    fn text_for_range(
-        &mut self,
-        _: Range<usize>,
-        _: &mut Option<Range<usize>>,
-        _: &mut Window,
-        _: &mut Context<Self>,
-    ) -> Option<String> {
-        None
-    }
-    /// 平台 IME 需要一个稳定的空选择作为候选窗口锚点。
-    fn selected_text_range(
-        &mut self,
-        _: bool,
-        _: &mut Window,
-        _: &mut Context<Self>,
-    ) -> Option<UTF16Selection> {
-        Some(UTF16Selection {
-            range: 0..0,
-            reversed: false,
-        })
-    }
-    /// 只标记本地预编辑状态，不把未提交文字发送到远端。
-    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
-        self.ime_marked.then_some(0..0)
-    }
-    /// 取消预编辑只清空本地状态，不生成远端按键。
-    fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {
-        self.ime_marked = false;
-    }
-    /// 仅已提交的文本进入远端 Unicode 输入流。
-    fn replace_text_in_range(
-        &mut self,
-        _: Option<Range<usize>>,
-        text: &str,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let composed = std::mem::take(&mut self.ime_marked);
-        let duplicate = self.skip_text.take().is_some_and(|(previous, at)| {
-            !composed
-                && at.elapsed() <= std::time::Duration::from_millis(150)
-                && previous.as_str() == text
-        });
-        if self.is_connected() && !duplicate {
-            for encoded in RdpKeyboardEncoder::encode_ime_text(text) {
-                self.send_input(command(encoded), cx);
-            }
-        }
-    }
-    /// 组合中的文字留在平台 IME，避免远端收到每次候选更新。
-    fn replace_and_mark_text_in_range(
-        &mut self,
-        _: Option<Range<usize>>,
-        _: &str,
-        _: Option<Range<usize>>,
-        _: &mut Window,
-        _: &mut Context<Self>,
-    ) {
-        self.skip_text = None;
-        self.ime_marked = true;
-    }
-    /// 远端光标位置不可从本地文字推导，使用画布作为候选窗口锚点。
-    fn bounds_for_range(
-        &mut self,
-        _: Range<usize>,
-        bounds: Bounds<Pixels>,
-        _: &mut Window,
-        _: &mut Context<Self>,
-    ) -> Option<Bounds<Pixels>> {
-        Some(bounds)
-    }
-    /// 远端内容没有本地文字索引，不能根据鼠标猜测。
-    fn character_index_for_point(
-        &mut self,
-        _: Point<Pixels>,
-        _: &mut Window,
-        _: &mut Context<Self>,
-    ) -> Option<usize> {
-        None
-    }
 }
