@@ -13,7 +13,7 @@ use kerminal_application::{
     agents::{AgentService, AgentSessionView},
     connections::management::HostManagementService,
     platform::{DesktopNotificationEvent, DesktopNotificationService, WindowVisibility},
-    sessions::{SessionFilter, SessionService},
+    sessions::{SessionFilter, SessionService, TerminalHostSignal},
     transfers::{TransferQueueSubscription, TransferService},
 };
 use kerminal_domain::{
@@ -39,7 +39,7 @@ pub(crate) struct NotificationBridge {
 }
 
 impl NotificationBridge {
-    /// 先订阅再启动快照读取，避免 composition 返回前启动的传输落在事件订阅空窗。
+    /// 在读取初始快照前订阅传输和终端信号，避免启动期间遗漏新事件。
     ///
     /// @author kongweiguang
     pub(crate) async fn start(
@@ -51,6 +51,7 @@ impl NotificationBridge {
         notifications: Arc<DesktopNotificationService>,
     ) -> Self {
         let subscription = transfers.subscribe();
+        let host_signals = sessions.subscribe_host_signals();
         let initial_agent_sessions = match sessions.list(SessionFilter::default()).await {
             Ok(sessions) => Some(sessions),
             Err(error) => {
@@ -72,6 +73,7 @@ impl NotificationBridge {
                 notifications,
             },
             subscription,
+            host_signals,
             initial_agent_sessions,
             worker_cancellation,
         ));
@@ -119,12 +121,13 @@ struct NotificationBridgeServices {
     notifications: Arc<DesktopNotificationService>,
 }
 
-/// 消费广播唤醒并从队列权威快照重建终态，不依赖可能合并或丢失的事件载荷。
+/// 消费有界终端信号，并从传输权威快照重建终态；取消和关闭共用同一 worker。
 ///
 /// @author kongweiguang
 async fn run_notification_bridge(
     services: NotificationBridgeServices,
     mut subscription: TransferQueueSubscription,
+    mut host_signals: tokio::sync::broadcast::Receiver<TerminalHostSignal>,
     initial_agent_sessions: Option<Vec<SessionInfo>>,
     cancellation: CancellationToken,
 ) {
@@ -156,9 +159,13 @@ async fn run_notification_bridge(
     // interval 的首个 tick 立即触发；消费它后再按固定周期扫描，启动快照已先作为历史基线。
     agent_scan.tick().await;
     let mut transfer_subscription_open = true;
+    let mut host_subscription_open = true;
     loop {
+        // 每轮先确认关闭，普通事件使用公平选择，防止持续传输唤醒饿死终端宿主信号。
+        if cancellation.is_cancelled() {
+            return;
+        }
         tokio::select! {
-            biased;
             _ = cancellation.cancelled() => return,
             _ = agent_scan.tick() => {
                 let snapshot = tokio::select! {
@@ -198,7 +205,69 @@ async fn run_notification_bridge(
                     &cancellation,
                 ).await;
             }
+            signal = host_signals.recv(), if host_subscription_open => {
+                match signal {
+                    Ok(signal) => deliver_terminal_notification(&notifications, signal, &cancellation).await,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(count)) => {
+                        tracing::warn!(event = "TERMINAL_HOST_SIGNALS_LAGGED", skipped = count);
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => host_subscription_open = false,
+                }
+            }
         }
+    }
+}
+
+/// 将终端请求投影为已有通知服务事件；剪贴板信号留给遵守设置的 UI 消费者。
+///
+/// @author kongweiguang
+async fn deliver_terminal_notification(
+    notifications: &DesktopNotificationService,
+    signal: TerminalHostSignal,
+    cancellation: &CancellationToken,
+) {
+    let event = match signal {
+        TerminalHostSignal::DesktopNotification {
+            session_id,
+            title,
+            body,
+        } => DesktopNotificationEvent::TerminalNotification {
+            session_id,
+            title,
+            body,
+        },
+        TerminalHostSignal::CommandCompleted {
+            session_id,
+            exit_code,
+            duration_ms,
+        } => DesktopNotificationEvent::TerminalCommandCompleted {
+            session_id,
+            exit_code,
+            duration_ms,
+        },
+        TerminalHostSignal::Bell { session_id, .. } => {
+            DesktopNotificationEvent::TerminalBell { session_id }
+        }
+        TerminalHostSignal::ClipboardWrite { .. } => return,
+    };
+    let visibility = match notifications.window_visibility() {
+        Ok(visibility) => visibility,
+        Err(error) => {
+            tracing::warn!(
+                event = "WINDOW_VISIBILITY_UNAVAILABLE",
+                code = error.public_code().as_str()
+            );
+            return;
+        }
+    };
+    if cancellation.is_cancelled() {
+        return;
+    }
+    if let Err(error) = notifications.notify(event, visibility).await {
+        tracing::warn!(
+            event = "TERMINAL_NOTIFICATION_FAILED",
+            code = error.public_code().as_str()
+        );
     }
 }
 
@@ -713,6 +782,122 @@ fn notification_for(
         | TransferStatus::Skipped
         | TransferStatus::Unchanged
         | TransferStatus::Cancelled => None,
+    }
+}
+
+#[cfg(test)]
+mod terminal_bridge_tests {
+    use super::*;
+    use async_trait::async_trait;
+    use kerminal_application::{
+        platform::{NotificationPayload, NotificationPort},
+        preferences::settings::{DesktopNotificationSettings, TerminalBellMode, TerminalSettings},
+    };
+    use std::sync::Mutex;
+    use tokio::sync::Notify;
+
+    #[derive(Default)]
+    struct RecordingPort(Mutex<Vec<NotificationPayload>>);
+
+    #[async_trait]
+    impl NotificationPort for RecordingPort {
+        /// 记录通知服务真正发送的内容，避免测试依赖操作系统通知。
+        ///
+        /// @author kongweiguang
+        async fn send(&self, payload: NotificationPayload) -> AppResult<()> {
+            self.0
+                .lock()
+                .map_err(|_| AppError::infrastructure("测试通知锁不可用"))?
+                .push(payload);
+            Ok(())
+        }
+    }
+
+    /// 桥只转发终端通知，剪贴板留给其他订阅者，并始终使用当前窗口状态。
+    ///
+    /// @author kongweiguang
+    #[tokio::test]
+    async fn forwards_background_terminal_events_without_writing_clipboard() {
+        let port = Arc::new(RecordingPort::default());
+        let service = DesktopNotificationService::new(
+            port.clone(),
+            DesktopNotificationSettings {
+                enabled: true,
+                throttle_ms: 0,
+                ..DesktopNotificationSettings::default()
+            },
+        );
+        let terminal = TerminalSettings {
+            bell_mode: TerminalBellMode::Notification,
+            ..TerminalSettings::default()
+        };
+        service
+            .update_terminal_settings(&terminal)
+            .expect("settings");
+        let cancel = CancellationToken::new();
+        let id = SessionId::new();
+        deliver_terminal_notification(
+            &service,
+            TerminalHostSignal::DesktopNotification {
+                session_id: id.clone(),
+                title: None,
+                body: "后台消息".to_owned(),
+            },
+            &cancel,
+        )
+        .await;
+        assert!(port.0.lock().expect("port").is_empty());
+        service
+            .set_window_visibility(WindowVisibility::Hidden)
+            .expect("visibility");
+        deliver_terminal_notification(
+            &service,
+            TerminalHostSignal::ClipboardWrite {
+                session_id: id.clone(),
+                text: "clipboard".to_owned(),
+            },
+            &cancel,
+        )
+        .await;
+        deliver_terminal_notification(
+            &service,
+            TerminalHostSignal::Bell {
+                session_id: id,
+                count: 2,
+            },
+            &cancel,
+        )
+        .await;
+        assert_eq!(port.0.lock().expect("port").len(), 1);
+    }
+
+    /// 系统通知迟迟不返回时保留 worker owner，超时后仍可用新的绝对 deadline 等待回收。
+    ///
+    /// @author kongweiguang
+    #[tokio::test]
+    async fn shutdown_timeout_keeps_worker_for_retry() {
+        let release = Arc::new(Notify::new());
+        let worker = tokio::spawn({
+            let release = release.clone();
+            async move { release.notified().await }
+        });
+        let mut bridge = NotificationBridge {
+            cancellation: CancellationToken::new(),
+            worker: Some(worker),
+        };
+        assert!(
+            bridge
+                .shutdown_until(Instant::now() + Duration::from_millis(20))
+                .await
+                .is_err()
+        );
+        assert!(bridge.worker.is_some());
+        release.notify_one();
+        bridge
+            .shutdown_until(Instant::now() + Duration::from_secs(1))
+            .await
+            .expect("join retry");
+        assert!(bridge.worker.is_none());
     }
 }
 

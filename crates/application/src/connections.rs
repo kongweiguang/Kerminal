@@ -12,6 +12,7 @@ pub mod rdp_session;
 
 use std::{
     collections::BTreeMap,
+    path::{Path, PathBuf},
     pin::Pin,
     sync::Arc,
     task::{Context, Poll},
@@ -90,13 +91,131 @@ impl std::fmt::Debug for HostKeyIdentity {
     }
 }
 
-/// known_hosts 的当前状态；保留它是因为记录逻辑仍要区分已保存、未知和变化，
-/// 但状态只影响后台 upsert，不再参与连接准入或 UI 确认。
+/// known_hosts 的状态由连接策略决定：自动信任会记录变化，严格模式只接受 Known。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum HostKeyStatus {
     Unknown,
     Changed { previous_fingerprint_sha256: String },
     Known,
+}
+
+/// 严格模式下待用户核对的公钥；完整公钥仅用于确认后的写入，Debug 不展开正文。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UnknownHostKey {
+    pub endpoint: HostEndpoint,
+    pub identity: HostKeyIdentity,
+}
+
+impl std::fmt::Display for UnknownHostKey {
+    /// 将握手身份与固定安全提示一起呈现，调用方仍须通过独立渠道核对指纹。
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "SSH 主机 {}:{} 的 {} 公钥指纹 {} 未受信任；请独立核对后确认",
+            self.endpoint.host,
+            self.endpoint.port,
+            self.identity.algorithm,
+            self.identity.fingerprint_sha256
+        )
+    }
+}
+
+impl std::error::Error for UnknownHostKey {}
+
+/// 变化的密钥不能进入首次信任流程，必须先核查服务端身份。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ChangedHostKey {
+    pub endpoint: HostEndpoint,
+    pub identity: HostKeyIdentity,
+    pub previous_fingerprint_sha256: String,
+}
+
+impl std::fmt::Display for ChangedHostKey {
+    /// 仅展示公钥摘要与地址，不展示密钥正文或认证材料。
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "SSH 主机 {}:{} 的 {} 公钥指纹 {} 已变化，连接已拒绝；请核查服务端身份",
+            self.endpoint.host,
+            self.endpoint.port,
+            self.identity.algorithm,
+            self.identity.fingerprint_sha256
+        )
+    }
+}
+
+impl std::error::Error for ChangedHostKey {}
+
+/// 导入只保存密钥路径，绝不包含私钥正文或凭据。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SshConfigImportJump {
+    pub endpoint: HostEndpoint,
+    pub identity_file: Option<PathBuf>,
+}
+
+/// 预览后的独立 SSH 主机配置；跳板顺序与 OpenSSH 的连接顺序一致。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SshConfigImportEntry {
+    pub name: String,
+    pub endpoint: HostEndpoint,
+    pub identity_file: Option<PathBuf>,
+    pub jump_hosts: Vec<SshConfigImportJump>,
+    pub forward_agent: bool,
+}
+
+/// 冲突保留完整候选，便于调用方展示并决定是否跳过。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SshConfigImportConflict {
+    pub entry: SshConfigImportEntry,
+    pub reason: String,
+}
+
+/// 无法可靠转换的来源项必须明确说明，不能伪装成已导入。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SshConfigImportSkipped {
+    pub name: String,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SshConfigImportPreview {
+    pub candidates: Vec<SshConfigImportEntry>,
+    pub conflicts: Vec<SshConfigImportConflict>,
+    pub skipped: Vec<SshConfigImportSkipped>,
+}
+
+/// 保存结果保留原始类型化错误，结果未知时调用方必须先回读。
+#[derive(Clone, Debug)]
+pub struct SshConfigImportFailure {
+    pub name: String,
+    /// 发起写入前分配的身份，供结果未知时按原身份回读。
+    pub host_id: Option<HostId>,
+    pub error: AppError,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SshConfigImportReport {
+    pub imported: Vec<management::ManagedHost>,
+    pub skipped: Vec<SshConfigImportSkipped>,
+    pub failed: Vec<SshConfigImportFailure>,
+}
+
+/// 文件解析与主机事务由基础设施实现，调用方只传用户明确选择的条目。
+#[async_trait]
+pub trait SshConfigImportService: Send + Sync {
+    /// 不修改来源文件或读取私钥；None 表示系统用户的默认配置路径。
+    async fn preview(
+        &self,
+        path: Option<&Path>,
+        existing_hosts: &[management::ManagedHost],
+    ) -> AppResult<SshConfigImportPreview>;
+    /// 逐项提交；结果未知时停止后续写入并保留回读所需的错误。
+    async fn import(
+        &self,
+        entries: Vec<SshConfigImportEntry>,
+        hosts: &management::HostManagementService,
+        group_id: Option<String>,
+    ) -> AppResult<SshConfigImportReport>;
 }
 
 /// 凭据解析器只向 SSH adapter 交付短生命周期的运行态凭据。
@@ -133,14 +252,32 @@ pub trait CredentialResolver: Send + Sync {
 /// known_hosts 访问通过端口注入，使桌面复用应用存储、测试使用隔离状态。
 #[async_trait]
 pub trait KnownHostsRepository: Send + Sync {
-    /// 读取当前指纹状态，供连接层决定是否需要后台记录；状态不阻断握手。
+    /// 读取当前指纹状态；连接层按自动信任或严格策略决定是否准入。
     async fn inspect(
         &self,
         endpoint: &HostEndpoint,
         identity: &HostKeyIdentity,
     ) -> AppResult<HostKeyStatus>;
-    /// 连接层只把观察到的 key 尽力记录；未知追加、变化替换，失败只降级为 warning。
+    /// 严格策略可要求仓储额外检查撤销记录；默认实现沿用现有分类端口。
+    async fn inspect_strict(
+        &self,
+        endpoint: &HostEndpoint,
+        identity: &HostKeyIdentity,
+    ) -> AppResult<HostKeyStatus> {
+        self.inspect(endpoint, identity).await
+    }
+    /// 自动信任模式可对变化的密钥执行 upsert；严格模式不得自动调用。
     async fn record(&self, endpoint: &HostEndpoint, identity: &HostKeyIdentity) -> AppResult<()>;
+    /// 显式确认只允许新增未知密钥或重放同一密钥；实现须原子拒绝并发出现的不同密钥。
+    async fn record_unknown(
+        &self,
+        _endpoint: &HostEndpoint,
+        _identity: &HostKeyIdentity,
+    ) -> AppResult<()> {
+        Err(AppError::unsupported(
+            "此 known_hosts 仓储不支持安全的首次信任写入",
+        ))
+    }
 }
 
 /// 桌面平台的 RDP 启动 adapter；密码只能短暂交给平台凭据/DPAPI 实现，不得写进 argv。

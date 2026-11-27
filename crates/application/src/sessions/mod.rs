@@ -110,6 +110,31 @@ pub struct SessionFilter {
     pub target: Option<SessionTarget>,
 }
 
+/// 终端解析出的宿主信号使用有界广播分发，消费者自行处理滞后和配置策略。
+///
+/// @author kongweiguang
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum TerminalHostSignal {
+    ClipboardWrite {
+        session_id: SessionId,
+        text: String,
+    },
+    Bell {
+        session_id: SessionId,
+        count: usize,
+    },
+    DesktopNotification {
+        session_id: SessionId,
+        title: Option<String>,
+        body: String,
+    },
+    CommandCompleted {
+        session_id: SessionId,
+        exit_code: Option<i32>,
+        duration_ms: u64,
+    },
+}
+
 /// 终端输出、生命周期或几何变化；watch 只保留最新状态，不堆积无界 UI 通知。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SessionChange {
@@ -490,6 +515,44 @@ pub enum ShellCommandUnknownReason {
 /// @author kongweiguang
 #[async_trait]
 pub trait SessionService: Send + Sync {
+    /// 旧 adapter 默认返回已关闭的有界流；真实 runtime 覆盖并广播宿主信号。
+    ///
+    /// @author kongweiguang
+    fn subscribe_host_signals(&self) -> tokio::sync::broadcast::Receiver<TerminalHostSignal> {
+        let (sender, receiver) = tokio::sync::broadcast::channel(1);
+        drop(sender);
+        receiver
+    }
+
+    /// 清理共享引擎的屏幕与历史；未实现的 adapter 明确返回不支持。
+    ///
+    /// @author kongweiguang
+    async fn clear_scrollback(&self, _session_id: SessionId) -> AppResult<()> {
+        Err(AppError::unsupported("当前会话服务不支持清理终端历史"))
+    }
+
+    /// 在同一引擎中查找并跳转 prompt，避免调用方使用过期的网格坐标。
+    ///
+    /// @author kongweiguang
+    async fn jump_prompt(
+        &self,
+        _session_id: SessionId,
+        _previous: bool,
+    ) -> AppResult<Option<usize>> {
+        Err(AppError::unsupported("当前会话服务不支持终端提示符跳转"))
+    }
+
+    /// 读取最近完整命令的有界转录；旧 adapter 不伪造空输出。
+    ///
+    /// @author kongweiguang
+    async fn last_command_output(
+        &self,
+        _session_id: SessionId,
+        _max_bytes: usize,
+    ) -> AppResult<Option<String>> {
+        Err(AppError::unsupported("当前会话服务不支持命令输出转录"))
+    }
+
     /// 通过注入的 transport factory 为 Local、SSH 或其它已配置目标建立唯一 runtime 会话。
     ///
     /// @author kongweiguang

@@ -46,7 +46,10 @@ use kerminal_application::{
     preferences::{
         ConfigurationRepository, ConfigurationValidationService, PreferencesService,
         ProfileRepository, ProfileService,
-        settings::{DesktopNotificationSettings, ExternalLaunchSettings, SftpPerformanceSettings},
+        settings::{
+            DesktopNotificationSettings, ExternalLaunchSettings, SftpPerformanceSettings,
+            TerminalSettings,
+        },
     },
     sessions::{
         SessionTransportFactory,
@@ -448,6 +451,7 @@ impl DesktopComposition {
         let (
             external_launch_settings,
             notification_settings,
+            terminal_notification_settings,
             remote_suggestion_policy,
             sftp_settings,
             auto_reconnect_enabled,
@@ -459,10 +463,11 @@ impl DesktopComposition {
             external_launch_settings,
         );
         let notification_port: Arc<dyn NotificationPort> = Arc::new(NotifyRustAdapter);
-        let notifications = Arc::new(DesktopNotificationService::new(
+        let notifications = Arc::new(build_notification_service(
             notification_port,
             notification_settings,
-        ));
+            terminal_notification_settings.as_ref(),
+        )?);
 
         let rdp_cache_root = dirs::cache_dir().ok_or_else(|| {
             AppError::unsupported("无法确定用户级缓存目录，RDP 临时文件服务不可用")
@@ -1150,15 +1155,18 @@ fn create_serial_port_service() -> Arc<SerialPortService> {
     Arc::new(SerialPortService::new(repository))
 }
 
-/// 一次读取已验证的设置快照；远端建议策略只映射配置仓储是否可用。
+/// 一次读取已验证设置；只读恢复态不向通知服务提供终端策略。
 ///
 /// 用户来源偏好按 application 请求筛选，恢复态仍由 application、composition 和 provider 关闭远端 I/O。
+///
+/// @author kongweiguang
 async fn initial_runtime_settings(
     preferences: &PreferencesService,
     writable: bool,
 ) -> AppResult<(
     ExternalLaunchSettings,
     DesktopNotificationSettings,
+    Option<TerminalSettings>,
     RemoteSuggestionPolicy,
     SftpPerformanceSettings,
     bool,
@@ -1167,6 +1175,7 @@ async fn initial_runtime_settings(
         return Ok((
             disabled_external_launch_settings(),
             disabled_notification_settings(),
+            None,
             disabled_remote_suggestion_policy(),
             SftpPerformanceSettings::default(),
             false,
@@ -1179,10 +1188,26 @@ async fn initial_runtime_settings(
     Ok((
         settings.external_launch,
         settings.desktop_notifications,
+        Some(settings.terminal),
         remote_suggestion_policy,
         sftp_settings,
         auto_reconnect_enabled,
     ))
+}
+
+/// 启动时在桥接订阅前注入已验证的终端策略，避免首批事件使用缺省策略。
+///
+/// @author kongweiguang
+fn build_notification_service(
+    port: Arc<dyn NotificationPort>,
+    settings: DesktopNotificationSettings,
+    terminal: Option<&TerminalSettings>,
+) -> AppResult<DesktopNotificationService> {
+    let notifications = DesktopNotificationService::new(port, settings);
+    if let Some(terminal) = terminal {
+        notifications.update_terminal_settings(terminal)?;
+    }
+    Ok(notifications)
 }
 
 /// 使恢复态或损坏设置不能意外继续接收第三方启动参数。
@@ -1255,6 +1280,7 @@ async fn refresh_runtime_settings_on_changes(
                     update_notification_settings_safely(
                         &notifications,
                         disabled_notification_settings(),
+                        None,
                     );
                     update_remote_suggestion_policy_safely(
                         &remote_suggestion_policy,
@@ -1293,6 +1319,7 @@ async fn refresh_runtime_settings_on_changes(
                     update_notification_settings_safely(
                         &notifications,
                         disabled_notification_settings(),
+                        None,
                     );
                     update_remote_suggestion_policy_safely(
                         &remote_suggestion_policy,
@@ -1305,7 +1332,9 @@ async fn refresh_runtime_settings_on_changes(
     }
 }
 
-/// 外部文件变化后只加载一次完整快照，错误时所有 settings 驱动的动态策略都失败关闭。
+/// 外部变更只应用当前可读的有效快照；读取失败或恢复态不继续沿用终端通知策略。
+///
+/// @author kongweiguang
 async fn reload_runtime_settings(
     preferences: &PreferencesService,
     sessions: &dyn SessionService,
@@ -1316,19 +1345,39 @@ async fn reload_runtime_settings(
 ) {
     match preferences.load_settings().await {
         Ok(snapshot) => {
-            update_auto_reconnect_safely(sessions, snapshot.settings.terminal.auto_reconnect).await;
-            update_external_launch_safely(external_launch, snapshot.settings.external_launch);
+            let writable = preferences.recovery_state().mode == ConfigurationMode::ReadWrite;
+            update_auto_reconnect_safely(
+                sessions,
+                writable && snapshot.settings.terminal.auto_reconnect,
+            )
+            .await;
+            // 异步应用期间可能已进入恢复态；旧快照不得重新启用通知或外部入口。
+            let writable =
+                writable && preferences.recovery_state().mode == ConfigurationMode::ReadWrite;
+            update_external_launch_safely(
+                external_launch,
+                if writable {
+                    snapshot.settings.external_launch
+                } else {
+                    disabled_external_launch_settings()
+                },
+            );
             update_notification_settings_safely(
                 notifications,
-                snapshot.settings.desktop_notifications,
+                if writable {
+                    snapshot.settings.desktop_notifications
+                } else {
+                    disabled_notification_settings()
+                },
+                writable.then_some(&snapshot.settings.terminal),
             );
             update_remote_suggestion_policy_safely(
                 remote_suggestion_policy,
-                RemoteSuggestionPolicy::new(
-                    preferences.recovery_state().mode == ConfigurationMode::ReadWrite,
-                ),
+                RemoteSuggestionPolicy::new(writable),
             );
-            update_sftp_transfer_policy_safely(sftp_transfer_policy, snapshot.settings.sftp);
+            if writable {
+                update_sftp_transfer_policy_safely(sftp_transfer_policy, snapshot.settings.sftp);
+            }
         }
         Err(error) => {
             update_auto_reconnect_safely(sessions, false).await;
@@ -1341,7 +1390,11 @@ async fn reload_runtime_settings(
                 code = error.public_code().as_str()
             );
             update_external_launch_safely(external_launch, disabled_external_launch_settings());
-            update_notification_settings_safely(notifications, disabled_notification_settings());
+            update_notification_settings_safely(
+                notifications,
+                disabled_notification_settings(),
+                None,
+            );
             update_remote_suggestion_policy_safely(
                 remote_suggestion_policy,
                 disabled_remote_suggestion_policy(),
@@ -1381,11 +1434,27 @@ fn update_remote_suggestion_policy_safely(
     policy.set_runtime_available(updated.runtime_available());
 }
 
-/// 将有效通知策略应用到同一个服务实例；同步锁错误通过诊断显式保留。
+/// 同一设置快照更新全局与终端策略；终端策略无法更新时保守关闭全局通知。
+///
+/// @author kongweiguang
 fn update_notification_settings_safely(
     notifications: &DesktopNotificationService,
     settings: DesktopNotificationSettings,
+    terminal: Option<&TerminalSettings>,
 ) {
+    let terminal_result = match terminal {
+        Some(terminal) => notifications.update_terminal_settings(terminal),
+        None => notifications.clear_terminal_settings(),
+    };
+    let settings = if let Err(error) = terminal_result {
+        tracing::error!(
+            event = "TERMINAL_NOTIFICATION_SETTINGS_UPDATE_FAILED",
+            code = error.public_code().as_str()
+        );
+        disabled_notification_settings()
+    } else {
+        settings
+    };
     if let Err(error) = notifications.update_settings(settings) {
         tracing::error!(
             event = "DESKTOP_NOTIFICATION_SETTINGS_UPDATE_FAILED",
@@ -1585,6 +1654,10 @@ impl Error for StartupCleanupFailure {
         Some(&self.startup)
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/support/terminal_notification_settings.rs"]
+mod terminal_notification_settings_tests;
 
 #[cfg(test)]
 #[path = "../tests/support/composition_shutdown_unit.rs"]

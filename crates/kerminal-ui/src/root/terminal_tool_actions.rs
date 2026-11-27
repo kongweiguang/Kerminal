@@ -535,6 +535,8 @@ fn run_log_action(
                                 session_id: request_session_id.clone(),
                                 shell,
                                 cwd,
+                                format: Default::default(),
+                                initial_size: None,
                             },
                         )
                         .await

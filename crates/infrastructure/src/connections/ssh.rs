@@ -19,19 +19,19 @@ use async_trait::async_trait;
 use kerminal_application::{
     AppError, AppResult,
     connections::{
-        AsyncDuplex, CommandEvent, CommandStreamHandle, ConnectionIntent, CredentialResolver,
-        HostConnectionRepository, HostKeyIdentity, HostKeyStatus, KnownHostsRepository,
-        OpenSftpRequest, RemoteConnectionHandle, RemoteConnectionLease, RemoteConnectionService,
-        RemoteForwardHandle, RemoteForwardListener, RemoteShellDialect, RemoteShellKind,
-        ResolvedCredential, SftpChannelHandle, ShellScriptRequest, TerminalOpenRequest,
-        TunnelChannelHandle, TunnelRequest,
+        AsyncDuplex, ChangedHostKey, CommandEvent, CommandStreamHandle, ConnectionIntent,
+        CredentialResolver, HostConnectionRepository, HostKeyIdentity, HostKeyStatus,
+        KnownHostsRepository, OpenSftpRequest, RemoteConnectionHandle, RemoteConnectionLease,
+        RemoteConnectionService, RemoteForwardHandle, RemoteForwardListener, RemoteShellDialect,
+        RemoteShellKind, ResolvedCredential, SftpChannelHandle, ShellScriptRequest,
+        TerminalOpenRequest, TunnelChannelHandle, TunnelRequest, UnknownHostKey,
     },
     sessions::SessionTransport,
 };
 use kerminal_domain::{
     connections::{
         ConnectionCapabilities, HostConnectionProfile, HostEndpoint, RemoteProtocol,
-        SshAuthentication,
+        SshAuthentication, SshHostKeyPolicy,
         credentials::{CredentialMaterial, CredentialReference},
     },
     identity::HostId,
@@ -58,6 +58,7 @@ use super::{
     terminal::make_ssh_terminal_transport,
 };
 
+mod agent_forward;
 mod command_stream;
 #[path = "ssh_cleanup.rs"]
 mod ssh_cleanup;
@@ -155,7 +156,13 @@ impl RemoteConnectionService for RusshRemoteConnectionService {
         require_ssh_protocol(&profile)?;
         validate_profile(&profile)?;
         let reservation = self.pending_cleanup.reserve()?;
-        let forward_router = Arc::new(ForwardRouter::default());
+        let forward_router = Arc::new(ForwardRouter {
+            host_key_policy: profile.host_key_policy,
+            agent: profile
+                .forward_agent
+                .then(|| agent_forward::AgentForward::new(true)),
+            ..Default::default()
+        });
         let sessions = connect_route(
             &profile,
             &self.dependencies,
@@ -450,6 +457,8 @@ struct RusshPeerSession {
     /// disconnect 已入队后跨 close 重试保留，避免再次发送或误判稍后到达的完成 sentinel。
     disconnect_requested: AtomicBool,
     transport_cancel: CancellationToken,
+    /// 握手成功后安装目标 peer 的 Agent owner，确保清理和 session 使用相同 deadline。
+    agent: StdMutex<Option<Arc<agent_forward::AgentForward>>>,
 }
 
 /// 只标识本应用主动取消 socket 的完成原因，不能把同类 OS 网络错误归为成功关闭。
@@ -573,15 +582,52 @@ impl RemoteConnectionHandle for RusshPeer {
         self.shell_kind
     }
 
-    /// 建立独立 PTY channel；terminal pump 持有 peer Arc，关闭单个 PTY 不会断开父连接。
+    /// 建立独立 PTY；只有显式启用时先确认 Agent 转发，terminal pump 仍持有 peer Arc。
     async fn open_terminal(
         &self,
         request: TerminalOpenRequest,
         cancel: CancellationToken,
     ) -> AppResult<SessionTransport> {
         self.ensure_open()?;
-        let channel = self.open_session_channel(&cancel).await?;
-        make_ssh_terminal_transport(
+        let mut channel = self.open_session_channel(&cancel).await?;
+        let agent = self
+            .target
+            .agent
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone();
+        let grant = if let Some(agent) = agent {
+            let sent = tokio::select! {
+                _ = self.shutdown.cancelled() => Err(AppError::cancelled("SSH lease is closing")),
+                _ = cancel.cancelled() => Err(AppError::cancelled("SSH Agent 转发请求已取消")),
+                result = tokio::time::timeout(self.operation_timeout, channel.agent_forward(true)) => match result {
+                    Ok(Ok(())) => Ok(()),
+                    Ok(Err(error)) => Err(russh_error("SSH Agent 转发请求发送失败", error)),
+                    Err(_) => Err(AppError::timeout("SSH Agent 转发请求")),
+                },
+            };
+            if let Err(error) = sent {
+                close_channel_best_effort(&mut channel).await;
+                return Err(error);
+            }
+            await_agent_forward_reply(
+                &mut channel,
+                &cancel,
+                &self.shutdown,
+                self.operation_timeout,
+            )
+            .await?;
+            match agent.arm() {
+                Some(grant) => Some(grant),
+                None => {
+                    close_channel_best_effort(&mut channel).await;
+                    return Err(AppError::cancelled("SSH Agent 转发正在关闭"));
+                }
+            }
+        } else {
+            None
+        };
+        let result = make_ssh_terminal_transport(
             channel,
             request,
             self.shell_dialect,
@@ -590,7 +636,13 @@ impl RemoteConnectionHandle for RusshPeer {
             Arc::new(self.clone_for_channel()),
             cancel,
         )
-        .await
+        .await;
+        if result.is_ok()
+            && let Some(grant) = grant
+        {
+            grant.commit();
+        }
+        result
     }
 
     /// 建立独立 exec channel，并通过有界事件队列分发 stdout、stderr 和真实退出状态。
@@ -839,6 +891,14 @@ impl RusshPeer {
     fn cancel_session_transports(&self) {
         for session in &self.sessions {
             session.transport_cancel.cancel();
+            if let Some(agent) = session
+                .agent
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .as_ref()
+            {
+                agent.cancel();
+            }
         }
     }
 
@@ -963,6 +1023,8 @@ enum RemoteForwardRequestFailure {
 #[derive(Default)]
 struct ForwardRouter {
     state: StdMutex<ForwardRouterState>,
+    host_key_policy: SshHostKeyPolicy,
+    agent: Option<Arc<agent_forward::AgentForward>>,
 }
 
 /// retired 只接受非零 u16 端口，每个 peer 最多 65535 项；未知取消结果不能因容量策略被提前遗忘。
@@ -1166,7 +1228,7 @@ fn effective_remote_forward_port(requested_port: u16, returned_port: u32) -> App
         .map_err(|_| AppError::infrastructure("SSH server returned an invalid remote-forward port"))
 }
 
-/// Russh handler 自动信任主机密钥并尽力记录 known_hosts，同时接收远端端口转发的入站 channel。
+/// Russh handler 按连接策略判断主机密钥，并管理服务端发起的转发通道。
 struct RusshHandler {
     endpoint: HostEndpoint,
     known_hosts: Arc<dyn KnownHostsRepository>,
@@ -1177,11 +1239,9 @@ struct RusshHandler {
 impl client::Handler for RusshHandler {
     type Error = russh::Error;
 
-    /// 默认信任所有主机密钥：观察到 Unknown/Changed 时尽力写入 known_hosts，随后一律放行。
+    /// 自动模式保持原有尽力记录；严格模式对未知、变化和存储错误均拒绝握手。
     ///
-    /// 主机密钥已不再承担连接准入职责，known_hosts 只用于迁移和排障；因此读取或写入失败
-    /// 都降级为 warning，不能阻断握手或认证。只有公钥无法序列化这类内部不变量错误，
-    /// 因为无法形成可持久化的 key 身份，才继续拒绝握手。
+    /// @author kongweiguang
     async fn check_server_key(
         &mut self,
         key: &russh::keys::ssh_key::PublicKey,
@@ -1207,6 +1267,41 @@ impl client::Handler for RusshHandler {
             fingerprint_sha256: fingerprint,
             public_key_openssh,
         };
+        if self.forward_router.host_key_policy == SshHostKeyPolicy::Strict {
+            let error = match self
+                .known_hosts
+                .inspect_strict(&self.endpoint, &identity)
+                .await
+            {
+                Ok(HostKeyStatus::Known) => return Ok(true),
+                Ok(HostKeyStatus::Unknown) => AppError::infrastructure_with_source(
+                    "SSH 主机密钥未知，请核对指纹后确认信任",
+                    UnknownHostKey {
+                        endpoint: self.endpoint.clone(),
+                        identity,
+                    },
+                ),
+                Ok(HostKeyStatus::Changed {
+                    previous_fingerprint_sha256,
+                }) => AppError::infrastructure_with_source(
+                    "SSH 主机密钥已变化，连接已拒绝，请核查服务端身份",
+                    ChangedHostKey {
+                        endpoint: self.endpoint.clone(),
+                        identity,
+                        previous_fingerprint_sha256,
+                    },
+                ),
+                Err(error) => AppError::infrastructure_with_source(
+                    "SSH known_hosts 读取失败，严格校验已拒绝连接",
+                    error,
+                ),
+            };
+            *self
+                .decision_error
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner()) = Some(error);
+            return Ok(false);
+        }
         match self.known_hosts.inspect(&self.endpoint, &identity).await {
             Ok(status) => {
                 if status != HostKeyStatus::Known {
@@ -1230,6 +1325,24 @@ impl client::Handler for RusshHandler {
                 Ok(true)
             }
         }
+    }
+
+    /// 入站 Agent channel 还须通过本 peer 的显式配置和 PTY 准入，绝不转发到其它跳板。
+    ///
+    /// @author kongweiguang
+    async fn server_channel_open_agent_forward(
+        &mut self,
+        channel: russh::Channel<Msg>,
+        reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        if let Some(agent) = &self.forward_router.agent {
+            agent.accept(channel, reply);
+        } else {
+            // russh 的 reply 在 Drop 时发送 AdministrativelyProhibited；避免在会话回调里等待自身队列。
+            drop(reply);
+        }
+        Ok(())
     }
 
     /// 接收精确路由或动态回执窗口的 channel；退休端口、非法端口与满队列均显式拒绝。
@@ -1266,7 +1379,16 @@ impl client::Handler for RusshHandler {
     }
 }
 
-/// 每个 route hop 记录 endpoint 和认证材料；主机密钥已由 handler 自动信任，无需 peer 编号。
+impl Drop for RusshHandler {
+    /// 远端异常断线也取消 Agent I/O；显式关闭另由 session owner 等待任务回收。
+    fn drop(&mut self) {
+        if let Some(agent) = &self.forward_router.agent {
+            agent.cancel();
+        }
+    }
+}
+
+/// 每个 route hop 记录 endpoint 和认证材料。
 #[derive(Clone)]
 struct PeerSpec {
     endpoint: HostEndpoint,
@@ -1282,7 +1404,7 @@ struct PeerConnectionContext {
     reservation: Arc<RusshCleanupReservation>,
 }
 
-/// 按 proxy → jump hosts → target 顺序建立完整认证链。
+/// 按 proxy → jump hosts → target 顺序建立完整认证链；跳板单独应用密钥策略且不能代理本机 Agent。
 ///
 /// @author kongweiguang
 async fn connect_route(
@@ -1333,7 +1455,14 @@ async fn connect_route(
             spec,
             stream,
             PeerConnectionContext {
-                forward_router: Arc::clone(&forward_router),
+                forward_router: if index + 1 == peer_count {
+                    Arc::clone(&forward_router)
+                } else {
+                    Arc::new(ForwardRouter {
+                        host_key_policy: profile.host_key_policy,
+                        ..Default::default()
+                    })
+                },
                 pending_cleanup: Arc::clone(&pending_cleanup),
                 reservation: Arc::clone(&reservation),
             },
@@ -1428,7 +1557,7 @@ async fn connect_route(
     Ok(sessions.into_sessions())
 }
 
-/// 完成一个 SSH peer 的加密 handshake；主机密钥由 handler 自动信任，凭据认证在调用方按 route 层次追加。
+/// 完成一个 SSH peer 的加密 handshake；密钥策略由 handler 执行，认证在路由层追加。
 /// 将同一 handshake 的清理资源打包，避免丢失任何回收 owner。
 ///
 /// @author kongweiguang
@@ -1449,6 +1578,7 @@ async fn connect_peer(
     let stream: Box<dyn AsyncDuplex> =
         Box::new(CancellablePeerStream::new(stream, transport_cancel.clone()));
     let decision_error = Arc::new(StdMutex::new(None));
+    let agent = forward_router.agent.clone();
     let handler = RusshHandler {
         endpoint: spec.endpoint.clone(),
         known_hosts: Arc::clone(&dependencies.known_hosts),
@@ -1501,10 +1631,14 @@ async fn connect_peer(
             return Err(error);
         }
     };
+    *session
+        .agent
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner()) = agent;
     Ok(session)
 }
 
-/// 统一创建 handle owner，使 handshake 取消和底层 transport 取消也能显式回收 russh task。
+/// 统一创建 handle owner；目标 Agent owner 在握手交接成功后安装，取消握手不会产生转发任务。
 fn make_peer_session(
     handle: Handle<RusshHandler>,
     endpoint: &HostEndpoint,
@@ -1516,6 +1650,7 @@ fn make_peer_session(
         disconnected: AtomicBool::new(false),
         disconnect_requested: AtomicBool::new(false),
         transport_cancel,
+        agent: StdMutex::new(None),
     })
 }
 
@@ -1851,7 +1986,7 @@ async fn disconnect_sessions(
     }
 }
 
-/// 先请求 SSH disconnect 并 join；已被 owner 取消的 socket 只重试 join，不向失效队列重发。
+/// 先取消并等待 Agent 转发，再请求 SSH disconnect 并 join；已取消的 socket 只重试 join。
 /// 只有截止时间前仍未 join 的 Handle 才继续持有 transport；连接结束后的错误只作诊断。
 ///
 /// @author kongweiguang
@@ -1861,6 +1996,14 @@ async fn disconnect_one_session_until(
     graceful_deadline: tokio::time::Instant,
     hard_deadline: tokio::time::Instant,
 ) -> AppResult<()> {
+    let agent = session
+        .agent
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .clone();
+    if let Some(agent) = agent {
+        agent.close_until(hard_deadline).await?;
+    }
     if session.disconnected.load(Ordering::Acquire) {
         return Ok(());
     }
@@ -2035,6 +2178,52 @@ mod remote_forward_tests;
 /// 尽力关闭单个失败通道并设置固定上界，清理路径不能吞掉外层请求的错误。
 async fn close_channel_best_effort(channel: &mut russh::Channel<Msg>) {
     let _ = tokio::time::timeout(CLOSE_OPERATION_TIMEOUT, channel.close()).await;
+}
+
+/// 等待 Agent 请求的明确回执，不能把该回执误认成后续 PTY 请求的结果。
+///
+/// @author kongweiguang
+async fn await_agent_forward_reply(
+    channel: &mut russh::Channel<Msg>,
+    cancel: &CancellationToken,
+    shutdown: &CancellationToken,
+    timeout: Duration,
+) -> AppResult<()> {
+    let deadline = tokio::time::Instant::now() + timeout;
+    let result = loop {
+        let message = tokio::select! {
+            _ = cancel.cancelled() => break Err(AppError::cancelled("SSH Agent 转发请求已取消")),
+            _ = shutdown.cancelled() => break Err(AppError::cancelled("SSH lease is closing")),
+            message = tokio::time::timeout_at(deadline, channel.wait()) => match message {
+                Ok(message) => message,
+                Err(_) => break Err(AppError::timeout("SSH Agent 转发确认")),
+            },
+        };
+        match message {
+            Some(ChannelMsg::Success) => break Ok(()),
+            Some(ChannelMsg::Failure) => {
+                break Err(AppError::unsupported("远端拒绝 SSH Agent 转发"));
+            }
+            Some(
+                ChannelMsg::Data { .. }
+                | ChannelMsg::ExtendedData { .. }
+                | ChannelMsg::ExitStatus { .. }
+                | ChannelMsg::ExitSignal { .. }
+                | ChannelMsg::Eof
+                | ChannelMsg::Close,
+            )
+            | None => {
+                break Err(AppError::infrastructure(
+                    "SSH Agent 转发确认前通道已输出或关闭",
+                ));
+            }
+            Some(_) => {}
+        }
+    };
+    if result.is_err() {
+        close_channel_best_effort(channel).await;
+    }
+    result
 }
 
 /// 在 request session channel 上等待服务器 Success/Failure，避免把未受理的 exec 当作成功启动。

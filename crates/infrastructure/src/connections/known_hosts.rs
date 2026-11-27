@@ -64,13 +64,51 @@ impl KnownHostsRepository for KnownHostsStore {
         })?
     }
 
-    /// 幂等 upsert 观察到的公钥：已知直接成功，未知追加，同算法变化时原子替换该端点的旧记录。
-    ///
-    /// 连接层已默认接受主机密钥，known_hosts 只承担后台记录职责；调用方把读取或写入
-    /// 失败降级为 warning，不会阻断握手或认证。
-    /// 已知判定必须先于 writable 判断：只读数据根中已保存的主机仍应允许连接，
-    /// 否则恢复态或受限运行环境会因无法写入而误拒已受信主机。
+    /// 严格模式检查撤销标记后再分类；自动信任路径继续保留原有兼容语义。
+    async fn inspect_strict(
+        &self,
+        endpoint: &HostEndpoint,
+        identity: &HostKeyIdentity,
+    ) -> AppResult<HostKeyStatus> {
+        let endpoint = endpoint.clone();
+        let identity = identity.clone();
+        let storage = self.storage.clone();
+        tokio::task::spawn_blocking(move || {
+            let _storage_lock = storage.lock().map_err(storage_lock_error)?;
+            let path = storage.root().join(KNOWN_HOSTS_FILE);
+            let existing = read_known_hosts(&path)?;
+            reject_revoked_key(&existing, &identity)?;
+            classify_key(&endpoint, &identity, &path)
+        })
+        .await
+        .map_err(|error| {
+            AppError::infrastructure_with_source("SSH known_hosts 严格读取任务失败", error)
+        })?
+    }
+
+    /// 自动信任仍沿用允许轮换的原有 upsert 行为。
     async fn record(&self, endpoint: &HostEndpoint, identity: &HostKeyIdentity) -> AppResult<()> {
+        self.record_with_policy(endpoint, identity, false).await
+    }
+
+    /// 首次信任与分类在同一存储锁下完成，避免确认期间覆盖另一密钥。
+    async fn record_unknown(
+        &self,
+        endpoint: &HostEndpoint,
+        identity: &HostKeyIdentity,
+    ) -> AppResult<()> {
+        self.record_with_policy(endpoint, identity, true).await
+    }
+}
+
+impl KnownHostsStore {
+    /// 复用原子文件写入；显式首次信任遇到已变化的同算法密钥时必须保留原记录。
+    async fn record_with_policy(
+        &self,
+        endpoint: &HostEndpoint,
+        identity: &HostKeyIdentity,
+        unknown_only: bool,
+    ) -> AppResult<()> {
         let endpoint = endpoint.clone();
         let identity = identity.clone();
         let storage = self.storage.clone();
@@ -79,11 +117,19 @@ impl KnownHostsRepository for KnownHostsStore {
             let _storage_lock = storage.lock().map_err(storage_lock_error)?;
             let path = storage.root().join(KNOWN_HOSTS_FILE);
             let existing = read_known_hosts(&path)?;
+            if unknown_only {
+                reject_revoked_key(&existing, &identity)?;
+            }
             match classify_key(&endpoint, &identity, &path)? {
                 HostKeyStatus::Known => Ok(()),
                 HostKeyStatus::Changed {
                     previous_fingerprint_sha256,
                 } => {
+                    if unknown_only {
+                        return Err(AppError::conflict(
+                            "SSH 主机密钥在确认期间发生变化，请重新核查",
+                        ));
+                    }
                     if !writable {
                         return Err(AppError::unsupported(
                             "SSH host key rotation storage is read-only",
@@ -148,6 +194,37 @@ impl KnownHostsRepository for KnownHostsStore {
     }
 }
 
+/// 撤销标记中的同一公钥在严格模式下一律拒绝；哈希主机名无法可靠逆推时保守适用。
+fn reject_revoked_key(existing: &[u8], identity: &HostKeyIdentity) -> AppResult<()> {
+    let text = std::str::from_utf8(existing).map_err(|error| {
+        AppError::infrastructure_with_source("SSH known_hosts encoding is invalid", error)
+    })?;
+    let observed = parse_identity(identity)?;
+    for line in text.lines() {
+        let mut fields = line.split_whitespace();
+        if fields.next() != Some("@revoked") {
+            continue;
+        }
+        let _host_pattern = fields
+            .next()
+            .ok_or_else(|| AppError::invalid("SSH known_hosts 撤销记录无效"))?;
+        let algorithm = fields
+            .next()
+            .ok_or_else(|| AppError::invalid("SSH known_hosts 撤销记录无效"))?;
+        let public = fields
+            .next()
+            .ok_or_else(|| AppError::invalid("SSH known_hosts 撤销记录无效"))?;
+        let revoked =
+            PublicKey::from_openssh(&format!("{algorithm} {public}")).map_err(|error| {
+                AppError::infrastructure_with_source("SSH known_hosts 撤销记录无效", error)
+            })?;
+        if revoked.key_data() == observed.key_data() {
+            return Err(AppError::conflict("SSH 主机公钥已撤销，严格校验拒绝连接"));
+        }
+    }
+    Ok(())
+}
+
 /// 校验 OpenSSH 公钥文本与独立算法/指纹字段一致，避免上层拼造信任记录。
 fn parse_identity(identity: &HostKeyIdentity) -> AppResult<PublicKey> {
     let key = PublicKey::from_openssh(&identity.public_key_openssh)
@@ -164,7 +241,7 @@ fn parse_identity(identity: &HostKeyIdentity) -> AppResult<PublicKey> {
 ///
 /// 不同算法（如同时保存的 rsa 与 ed25519）是 OpenSSH 的正常多密钥布局，
 /// 不能把另一算法的 key 误当成“变化”，否则自动记录会删掉仍有效的旧算法记录。
-/// @revoked 行只表示历史撤销事实，不再参与连接判定或阻止重新记录。
+/// 自动信任沿用历史行为：@revoked 行不参与普通分类；严格模式另行检查撤销记录。
 fn classify_key(
     endpoint: &HostEndpoint,
     identity: &HostKeyIdentity,

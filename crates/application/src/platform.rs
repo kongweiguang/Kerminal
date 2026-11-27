@@ -10,14 +10,22 @@ use std::{
 };
 
 use async_trait::async_trait;
+use kerminal_domain::identity::SessionId;
 use uuid::Uuid;
 
-use crate::{AppError, AppResult};
+use crate::{
+    AppError, AppResult,
+    preferences::settings::{TerminalBellMode, TerminalSettings},
+};
 
 pub(crate) mod command_line;
 pub mod external_launch;
 pub mod window_state;
 pub use external_launch::ExternalActivation;
+
+#[cfg(test)]
+#[path = "sessions/terminal_notification_tests.rs"]
+mod terminal_notification_tests;
 
 /// 系统托盘菜单保留旧版显示、隐藏和退出三种明确动作。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -60,9 +68,22 @@ pub enum WindowVisibility {
     Minimized,
 }
 
-/// 旧版已有的通知类型以结构化事件承载，避免调用者拼接易泄露本机路径的自由文本。
+/// 系统通知以结构化事件承载；终端传入的自由文本在系统发送前统一脱敏和截断。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DesktopNotificationEvent {
+    TerminalNotification {
+        session_id: SessionId,
+        title: Option<String>,
+        body: String,
+    },
+    TerminalCommandCompleted {
+        session_id: SessionId,
+        exit_code: Option<i32>,
+        duration_ms: u64,
+    },
+    TerminalBell {
+        session_id: SessionId,
+    },
     SftpBatchCompleted {
         host_label: Option<String>,
         total_count: u32,
@@ -95,9 +116,16 @@ pub enum DesktopNotificationEvent {
 }
 
 impl DesktopNotificationEvent {
-    /// 对应旧通知族建立稳定节流键；外部可变标签只参与内存键，不进入日志或系统通知标题。
+    /// 对应旧通知族建立稳定节流键；终端不同事件共享同一会话键。
+    ///
+    /// @author kongweiguang
     fn key(&self) -> String {
         match self {
+            Self::TerminalNotification { session_id, .. }
+            | Self::TerminalCommandCompleted { session_id, .. }
+            | Self::TerminalBell { session_id } => {
+                event_key("terminal.session", session_id.as_str())
+            }
             Self::SftpBatchCompleted { host_label, .. } => event_key(
                 "sftp.batch.completed",
                 host_label.as_deref().unwrap_or("unknown"),
@@ -119,7 +147,9 @@ impl DesktopNotificationEvent {
         }
     }
 
-    /// 错误事件默认高优先级，成功事件默认普通；调用方可为明确业务场景覆盖默认值。
+    /// 错误事件默认高优先级，成功事件默认普通；终端事件遵循普通重要性过滤。
+    ///
+    /// @author kongweiguang
     fn importance(&self) -> NotificationImportance {
         let override_value = match self {
             Self::SftpBatchCompleted { importance, .. }
@@ -127,6 +157,9 @@ impl DesktopNotificationEvent {
             | Self::AgentFinished { importance, .. }
             | Self::UpdateAvailable { importance, .. }
             | Self::McpServerFailed { importance, .. } => *importance,
+            Self::TerminalNotification { .. }
+            | Self::TerminalCommandCompleted { .. }
+            | Self::TerminalBell { .. } => None,
         };
         override_value.unwrap_or(match self {
             Self::SftpTransferFailed { .. } | Self::McpServerFailed { .. } => {
@@ -134,13 +167,38 @@ impl DesktopNotificationEvent {
             }
             Self::SftpBatchCompleted { .. }
             | Self::AgentFinished { .. }
-            | Self::UpdateAvailable { .. } => NotificationImportance::Normal,
+            | Self::UpdateAvailable { .. }
+            | Self::TerminalNotification { .. }
+            | Self::TerminalCommandCompleted { .. }
+            | Self::TerminalBell { .. } => NotificationImportance::Normal,
         })
     }
 
-    /// 生成只包含任务摘要的文案，凭据字段、命令行和本机路径不会进入通知内容。
+    /// 生成任务摘要并对终端传来的不可信标题与正文执行相同脱敏。
+    ///
+    /// @author kongweiguang
     fn payload(&self) -> NotificationPayload {
         let (title, body) = match self {
+            Self::TerminalNotification { title, body, .. } => (
+                title
+                    .clone()
+                    .filter(|value| !value.trim().is_empty())
+                    .unwrap_or_else(|| "终端通知".to_owned()),
+                body.clone(),
+            ),
+            Self::TerminalCommandCompleted {
+                exit_code,
+                duration_ms,
+                ..
+            } => (
+                "终端命令完成".to_owned(),
+                format!(
+                    "{}，耗时 {:.1} 秒。",
+                    exit_code.map_or_else(|| "已结束".to_owned(), |code| format!("退出码 {code}")),
+                    *duration_ms as f64 / 1000.0
+                ),
+            ),
+            Self::TerminalBell { .. } => ("终端响铃".to_owned(), "终端请求注意。".to_owned()),
             Self::SftpBatchCompleted {
                 host_label,
                 total_count,
@@ -223,6 +281,18 @@ impl DesktopNotificationEvent {
         }
     }
 
+    /// 终端事件共享后台限制与以 session 为单位的冷却，不使用调用方控制的正文做键。
+    ///
+    /// @author kongweiguang
+    fn is_terminal(&self) -> bool {
+        matches!(
+            self,
+            Self::TerminalNotification { .. }
+                | Self::TerminalCommandCompleted { .. }
+                | Self::TerminalBell { .. }
+        )
+    }
+
     /// 普通前台通知按实际耗时抑制；失败等高优先级事件不受这个阈值影响。
     fn duration(&self) -> Duration {
         match self {
@@ -299,17 +369,30 @@ pub enum NotificationDisposition {
     Throttled,
 }
 
+/// 只投影终端通知需要的字段；0 秒明确关闭后台命令提醒。
+///
+/// @author kongweiguang
+#[derive(Clone, Copy)]
+struct TerminalNotificationPolicy {
+    bell_mode: TerminalBellMode,
+    background_command_notify_seconds: u32,
+}
+
 /// 应用层通知策略负责设置、前台抑制、节流和脱敏，基础设施只发送最终 payload。
 #[derive(Clone)]
 pub struct DesktopNotificationService {
     port: Arc<dyn NotificationPort>,
     settings: Arc<RwLock<DesktopNotificationSettings>>,
+    terminal_policy: Arc<RwLock<Option<TerminalNotificationPolicy>>>,
     visibility: Arc<RwLock<WindowVisibility>>,
     last_sent_at: Arc<Mutex<HashMap<String, (Instant, Uuid)>>>,
+    terminal_last_sent_at: Arc<Mutex<HashMap<String, (Instant, Uuid)>>>,
 }
 
 impl DesktopNotificationService {
-    /// 要求 composition 注入已读取的用户偏好，避免默认策略覆盖现存配置。
+    /// 要求 composition 注入已读取的用户偏好，避免默认策略覆盖现存配置；终端策略另行注入。
+    ///
+    /// @author kongweiguang
     pub fn new(
         port: Arc<dyn NotificationPort>,
         settings: crate::preferences::settings::DesktopNotificationSettings,
@@ -317,9 +400,11 @@ impl DesktopNotificationService {
         Self {
             port,
             settings: Arc::new(RwLock::new(settings.into())),
+            terminal_policy: Arc::new(RwLock::new(None)),
             // 未收到真实窗口状态前按前台处理，确保 background_only 不会误报后台通知。
             visibility: Arc::new(RwLock::new(WindowVisibility::Foreground)),
             last_sent_at: Arc::new(Mutex::new(HashMap::new())),
+            terminal_last_sent_at: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -352,6 +437,32 @@ impl DesktopNotificationService {
         Ok(())
     }
 
+    /// 接收经过校验的终端设置快照；缺失快照时命令与响铃通知保持关闭。
+    ///
+    /// @author kongweiguang
+    pub fn update_terminal_settings(&self, settings: &TerminalSettings) -> AppResult<()> {
+        *self
+            .terminal_policy
+            .write()
+            .map_err(|_| AppError::infrastructure("终端通知策略不可用"))? =
+            Some(TerminalNotificationPolicy {
+                bell_mode: settings.bell_mode,
+                background_command_notify_seconds: settings.background_command_notify_seconds,
+            });
+        Ok(())
+    }
+
+    /// 配置进入恢复状态或读取失败时撤销旧策略，防止继续使用过期终端偏好。
+    ///
+    /// @author kongweiguang
+    pub fn clear_terminal_settings(&self) -> AppResult<()> {
+        *self
+            .terminal_policy
+            .write()
+            .map_err(|_| AppError::infrastructure("终端通知策略不可用"))? = None;
+        Ok(())
+    }
+
     /// 发送前短暂锁定去重预留；异步系统调用期间不持锁，失败只撤销本请求的 UUID 预留。
     ///
     /// @author kongweiguang
@@ -367,6 +478,34 @@ impl DesktopNotificationService {
         if !settings.enabled {
             return Ok(NotificationDisposition::Disabled);
         }
+        if event.is_terminal() {
+            if visibility == WindowVisibility::Foreground {
+                return Ok(NotificationDisposition::BackgroundOnly);
+            }
+            let policy = *self
+                .terminal_policy
+                .read()
+                .map_err(|_| AppError::infrastructure("终端通知策略不可用"))?;
+            match &event {
+                DesktopNotificationEvent::TerminalCommandCompleted { duration_ms, .. } => {
+                    if !policy.is_some_and(|policy| {
+                        policy.background_command_notify_seconds > 0
+                            && *duration_ms
+                                >= u64::from(policy.background_command_notify_seconds) * 1000
+                    }) {
+                        return Ok(NotificationDisposition::Disabled);
+                    }
+                }
+                DesktopNotificationEvent::TerminalBell { .. }
+                    if !policy.is_some_and(|policy| {
+                        policy.bell_mode == TerminalBellMode::Notification
+                    }) =>
+                {
+                    return Ok(NotificationDisposition::Disabled);
+                }
+                _ => {}
+            }
+        }
 
         let importance = event.importance();
         if settings.important_only && importance != NotificationImportance::High {
@@ -379,7 +518,14 @@ impl DesktopNotificationService {
             .min_duration
             .max(Duration::from_secs(1))
             .min(Duration::from_secs(120));
-        let throttle = settings.throttle.min(Duration::from_secs(600));
+        let throttle = if event.is_terminal() {
+            settings
+                .throttle
+                .min(Duration::from_secs(600))
+                .max(Duration::from_secs(3))
+        } else {
+            settings.throttle.min(Duration::from_secs(600))
+        };
         if visibility == WindowVisibility::Foreground
             && importance != NotificationImportance::High
             && event.duration() < min_duration
@@ -391,8 +537,12 @@ impl DesktopNotificationService {
         let now = Instant::now();
         let reservation_id = Uuid::new_v4();
         {
-            let mut last_sent_at = self
-                .last_sent_at
+            let reservations = if event.is_terminal() {
+                &self.terminal_last_sent_at
+            } else {
+                &self.last_sent_at
+            };
+            let mut last_sent_at = reservations
                 .lock()
                 .map_err(|_| AppError::infrastructure("通知节流状态不可用"))?;
             last_sent_at.retain(|_, (sent_at, _)| {
@@ -405,18 +555,30 @@ impl DesktopNotificationService {
                 return Ok(NotificationDisposition::Throttled);
             }
             if last_sent_at.len() >= 256
-                && let Some(oldest_key) = last_sent_at
+                && !last_sent_at.contains_key(&key)
+                && let Some((oldest_key, oldest_time)) = last_sent_at
                     .iter()
                     .min_by_key(|(_, reservation)| reservation.0)
-                    .map(|(key, _)| key.clone())
+                    .map(|(key, reservation)| (key.clone(), reservation.0))
             {
+                // 满载时宁可丢弃新通知，也不能淘汰仍在三秒保护期内的会话。
+                if event.is_terminal()
+                    && now.saturating_duration_since(oldest_time) < Duration::from_secs(3)
+                {
+                    return Ok(NotificationDisposition::Throttled);
+                }
                 last_sent_at.remove(&oldest_key);
             }
             last_sent_at.insert(key.clone(), (now, reservation_id));
         }
 
         if let Err(error) = self.port.send(event.payload()).await {
-            if let Ok(mut last_sent_at) = self.last_sent_at.lock()
+            let reservations = if event.is_terminal() {
+                &self.terminal_last_sent_at
+            } else {
+                &self.last_sent_at
+            };
+            if let Ok(mut last_sent_at) = reservations.lock()
                 && last_sent_at
                     .get(&key)
                     .is_some_and(|(_, current_id)| *current_id == reservation_id)

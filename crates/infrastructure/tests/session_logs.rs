@@ -14,12 +14,15 @@ use std::{
 use kerminal_application::{
     AppError,
     sessions::logging::{
-        OutputRecordResult, SessionLogFailureReason, SessionLogService, SessionLogStartRequest,
-        SessionLogState, SessionOutputRecorder,
+        OutputRecordResult, SessionLogFailureReason, SessionLogFormat, SessionLogService,
+        SessionLogStartRequest, SessionLogState, SessionOutputRecorder,
     },
 };
-use kerminal_domain::identity::SessionId;
-use kerminal_infrastructure::{session_logs::SessionLogStore, storage::StorageCoordinator};
+use kerminal_domain::{identity::SessionId, sessions::TerminalSize};
+use kerminal_infrastructure::{
+    session_logs::{SessionLogStore, read_asciicast},
+    storage::StorageCoordinator,
+};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -81,12 +84,14 @@ async fn wait_for_log_state(
     }
 }
 
-/// 构造仅含人工 shell 元数据的日志启动请求。
+/// 构造仅含人工 shell 元数据的日志启动请求，并保持旧调用的纯文本默认行为。
 fn start_request(session_id: SessionId) -> SessionLogStartRequest {
     SessionLogStartRequest {
         session_id,
         shell: "powershell.exe".to_owned(),
         cwd: Some("C:\\fixture\\workspace".to_owned()),
+        format: Default::default(),
+        initial_size: None,
     }
 }
 
@@ -500,7 +505,7 @@ fn log_directory_and_files_are_owner_only() {
     );
 }
 
-/// 验证失败日志状态的序列化只增加明确的截断诊断字段。
+/// 验证失败日志状态的序列化只增加明确的截断诊断字段，并保持纯文本默认值。
 #[test]
 fn failed_state_serializes_reason_in_camel_case() {
     let state = SessionLogState {
@@ -508,10 +513,271 @@ fn failed_state_serializes_reason_in_camel_case() {
         path: Some("synthetic-log-path".to_owned()),
         started_at: Some("1700000000".to_owned()),
         bytes_written: 42,
+        format: Default::default(),
         truncated: true,
         first_missing_sequence: Some(9),
         failure_reason: Some(SessionLogFailureReason::RedactionSafetyLimit),
     };
     let value: Value = serde_json::to_value(state).expect("serialize failure state");
     assert_eq!(value["failureReason"], "redactionSafetyLimit");
+}
+
+/// 验证 v2 文件使用真实尺寸与入队时间，并在跨块、完整行和关闭尾部统一脱敏。
+#[tokio::test]
+async fn asciicast_records_sanitized_output_with_monotonic_capture_times() {
+    let root = TestRoot::new();
+    let (service, store) = test_service(&root);
+    let session_id = SessionId::parse("session-cast-output").expect("parse session id");
+    let mut request = start_request(session_id.clone());
+    request.format = SessionLogFormat::AsciicastV2;
+    request.initial_size = Some(TerminalSize::new(132, 43, 0, 0).expect("valid size"));
+    request.shell = "TOKEN=private-shell".to_owned();
+    let before_start = Instant::now();
+    let started = service
+        .start(CancellationToken::new(), request)
+        .await
+        .expect("start cast recording");
+    assert_eq!(started.format, SessionLogFormat::AsciicastV2);
+    assert_eq!(
+        serde_json::to_value(&started).expect("serialize cast state")["format"],
+        "asciicastV2"
+    );
+    let path = PathBuf::from(started.path.clone().expect("cast path"));
+    assert_eq!(
+        path.extension().and_then(|value| value.to_str()),
+        Some("cast")
+    );
+
+    let first = "\u{1b}[32m中文 TOKEN=split-secret\n".as_bytes();
+    assert_eq!(
+        store.try_record_output(&session_id, 10, &first[..7]),
+        OutputRecordResult::Queued
+    );
+    assert_eq!(
+        store.try_record_output(&session_id, 11, &first[7..]),
+        OutputRecordResult::Queued
+    );
+    wait_for_log_state(&service, &session_id, |state| {
+        state.bytes_written > started.bytes_written
+    })
+    .await;
+    assert_eq!(
+        store.try_record_output(&session_id, 12, b"Bearer abcdefghijklmnopqrstuvwxyz\n"),
+        OutputRecordResult::Queued
+    );
+    assert_eq!(
+        store.try_record_output(&session_id, 13, b"password=tail-secret"),
+        OutputRecordResult::Queued
+    );
+    let after_last_output = before_start.elapsed();
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    let stopped = service
+        .stop(CancellationToken::new(), session_id)
+        .await
+        .expect("flush cast output");
+    assert_eq!(stopped.format, SessionLogFormat::AsciicastV2);
+    assert!(!stopped.truncated);
+    let raw = fs::read_to_string(&path).expect("read cast file");
+    assert_eq!(stopped.bytes_written, raw.len() as u64);
+    for secret in [
+        "private-shell",
+        "split-secret",
+        "abcdefghijklmnopqrstuvwxyz",
+        "tail-secret",
+    ] {
+        assert!(!raw.contains(secret), "cast must not contain {secret}");
+    }
+    let lines: Vec<Value> = raw
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("each cast line is JSON"))
+        .collect();
+    assert_eq!(lines[0]["version"], 2);
+    assert_eq!(lines[0]["width"], 132);
+    assert_eq!(lines[0]["height"], 43);
+    assert_eq!(
+        lines[0]["timestamp"].as_i64(),
+        started
+            .started_at
+            .as_deref()
+            .and_then(|value| value.parse().ok())
+    );
+    assert!(lines[1..].iter().all(|line| line[1] == "o"));
+    let recording = read_asciicast(&path, raw.len(), 10).expect("read recorded cast");
+    assert!(!recording.truncated);
+    assert_eq!(recording.events.len(), 3);
+    assert!(
+        recording.events[0]
+            .text
+            .contains("\u{1b}[32m中文 TOKEN=[已脱敏]")
+    );
+    assert!(recording.events[1].text.contains("Bearer [已脱敏]"));
+    assert!(recording.events[2].text.contains("password=[已脱敏]"));
+    assert!(
+        recording
+            .events
+            .windows(2)
+            .all(|pair| { pair[0].elapsed_seconds <= pair[1].elapsed_seconds })
+    );
+    assert!(
+        recording.events[2].elapsed_seconds <= after_last_output.as_secs_f64(),
+        "tail timestamp must describe output arrival, not the later stop"
+    );
+}
+
+/// 缺省尺寸与旧状态反序列化必须稳定，空录制也应是合法完整的 v2 文件。
+#[tokio::test]
+async fn asciicast_defaults_and_legacy_state_are_compatible() {
+    let root = TestRoot::new();
+    let (service, _store) = test_service(&root);
+    let session_id = SessionId::parse("session-cast-default").expect("parse session id");
+    let mut request = start_request(session_id.clone());
+    request.format = SessionLogFormat::AsciicastV2;
+    let started = service
+        .start(CancellationToken::new(), request)
+        .await
+        .expect("start cast recording");
+    let stopped = service
+        .stop(CancellationToken::new(), session_id)
+        .await
+        .expect("stop empty cast recording");
+    assert_eq!(started.path, stopped.path);
+    let path = PathBuf::from(stopped.path.expect("cast path"));
+    let size = fs::metadata(&path).expect("cast metadata").len() as usize;
+    let recording = read_asciicast(&path, size, 0).expect("read empty cast");
+    assert_eq!((recording.header.width, recording.header.height), (80, 24));
+    assert!(recording.header.timestamp.is_some());
+    assert!(recording.events.is_empty());
+    assert!(!recording.truncated);
+
+    let legacy = serde_json::json!({
+        "active": false, "path": null, "startedAt": null, "bytesWritten": 0
+    });
+    let state: SessionLogState = serde_json::from_value(legacy.clone()).expect("read old state");
+    assert_eq!(state.format, SessionLogFormat::PlainText);
+    assert_eq!(
+        serde_json::to_value(state).expect("write old state"),
+        legacy
+    );
+}
+
+/// 字节预算包含头部和换行，恰好到达文件末尾或帧上限时不能误报截断。
+#[test]
+fn asciicast_reader_obeys_exact_byte_and_output_event_limits() {
+    let root = TestRoot::new();
+    let path = root.path().join("limits.cast");
+    let header = "{\"version\":2,\"width\":80,\"height\":24}\n";
+    let first = "[0.1,\"o\",\"中文\\n\"]\n";
+    let second = "[1.2,\"o\",\"tail\"]";
+    let content = format!("{header}{first}{second}");
+    fs::write(&path, content.as_bytes()).expect("write cast fixture");
+
+    for limit in [0, header.len() - 1] {
+        assert!(matches!(
+            read_asciicast(&path, limit, 10),
+            Err(AppError::Invalid { .. })
+        ));
+    }
+    for limit in [header.len(), header.len() + 2] {
+        let recording = read_asciicast(&path, limit, 10).expect("bounded read");
+        assert!(recording.truncated);
+        assert!(recording.events.is_empty());
+    }
+    let one = read_asciicast(&path, header.len() + first.len(), 10).expect("read one frame");
+    assert!(one.truncated);
+    assert_eq!(one.events.len(), 1);
+    assert_eq!(one.events[0].text, "中文\n");
+    let all = read_asciicast(&path, content.len(), 2).expect("read exact limits");
+    assert!(!all.truncated);
+    assert_eq!(all.events.len(), 2);
+    let event_limited = read_asciicast(&path, content.len(), 1).expect("limit events");
+    assert!(event_limited.truncated);
+    assert_eq!(event_limited.events.len(), 1);
+    let no_events = read_asciicast(&path, content.len(), 0).expect("zero event limit");
+    assert!(no_events.truncated);
+    assert!(no_events.events.is_empty());
+}
+
+/// 读取标准非输出帧时只返回输出正文，允许帧类型混合及时间相等。
+#[test]
+fn asciicast_reader_ignores_non_output_events() {
+    let root = TestRoot::new();
+    let path = root.path().join("mixed.cast");
+    let content = concat!(
+        "{\"version\":2,\"width\":80,\"height\":24,\"title\":\"fixture\"}\n",
+        "[0.1,\"i\",\"private input\"]\n",
+        "[0.1,\"r\",\"100x30\"]\n",
+        "[0.2,\"o\",\"hello\"]\n"
+    );
+    fs::write(&path, content).expect("write mixed cast");
+    let recording = read_asciicast(&path, content.len(), 1).expect("read mixed cast");
+    assert_eq!(recording.header.title.as_deref(), Some("fixture"));
+    assert_eq!(recording.events.len(), 1);
+    assert_eq!(recording.events[0].text, "hello");
+    assert!(!recording.truncated);
+}
+
+/// 损坏 JSON、非法尺寸与倒退时间返回稳定参数错误，绝不把损坏内容当完整录制。
+#[test]
+fn asciicast_reader_rejects_corrupt_headers_and_events() {
+    let root = TestRoot::new();
+    let path = root.path().join("invalid.cast");
+    for content in [
+        "",
+        "{invalid}\n",
+        "{\"version\":1,\"width\":80,\"height\":24}\n",
+        "{\"version\":2,\"width\":0,\"height\":24}\n",
+        "{\"version\":2,\"width\":80,\"height\":0}\n",
+        "{\"version\":2,\"width\":80,\"height\":24}\n[broken]\n",
+        "{\"version\":2,\"width\":80,\"height\":24}\n[-1,\"o\",\"x\"]\n",
+        "{\"version\":2,\"width\":80,\"height\":24}\n[2,\"o\",\"x\"]\n[1,\"o\",\"y\"]\n",
+        "{\"version\":2,\"width\":80,\"height\":24}\n[1,\"o\"]\n",
+    ] {
+        fs::write(&path, content).expect("write invalid cast fixture");
+        assert!(
+            matches!(
+                read_asciicast(&path, content.len() + 1, 10),
+                Err(AppError::Invalid { .. })
+            ),
+            "fixture should be rejected: {content}"
+        );
+    }
+}
+
+/// 录制安全缓冲超限后必须保留可解析头部，并通过原有状态报告首个未写入序号。
+#[tokio::test]
+async fn asciicast_redaction_limit_fails_closed() {
+    let root = TestRoot::new();
+    let (service, store) = test_service(&root);
+    let session_id = SessionId::parse("session-cast-limit").expect("parse session id");
+    let mut request = start_request(session_id.clone());
+    request.format = SessionLogFormat::AsciicastV2;
+    let started = service
+        .start(CancellationToken::new(), request)
+        .await
+        .expect("start cast recording");
+    assert_eq!(
+        store.try_record_output(&session_id, 40, &vec![b'a'; 40 * 1024]),
+        OutputRecordResult::Queued
+    );
+    assert_eq!(
+        store.try_record_output(&session_id, 41, &vec![b'b'; 30 * 1024]),
+        OutputRecordResult::Queued
+    );
+    let failed = wait_for_log_state(&service, &session_id, |state| state.truncated).await;
+    assert_eq!(failed.first_missing_sequence, Some(40));
+    assert_eq!(
+        failed.failure_reason,
+        Some(SessionLogFailureReason::RedactionSafetyLimit)
+    );
+    assert!(
+        service
+            .stop(CancellationToken::new(), session_id)
+            .await
+            .is_err()
+    );
+    let path = PathBuf::from(started.path.expect("cast path"));
+    let raw = fs::read(&path).expect("read failed cast");
+    let recording = read_asciicast(&path, raw.len(), 10).expect("read retained header");
+    assert!(recording.events.is_empty());
+    assert!(!String::from_utf8_lossy(&raw).contains("aaaaaaaa"));
 }

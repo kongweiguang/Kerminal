@@ -99,6 +99,7 @@ fn state(
         path: path.map(str::to_owned),
         started_at: Some("2026-01-01T00:00:00Z".to_owned()),
         bytes_written,
+        format: Default::default(),
         truncated,
         first_missing_sequence: None,
         failure_reason,

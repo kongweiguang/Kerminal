@@ -3,9 +3,15 @@
 //! @author kongweiguang
 
 use gpui_kit::{Context, Window, WindowBackgroundAppearance};
-use kerminal_application::preferences::{
-    InterfaceDensity, InterfaceLanguage, SettingsSnapshot, TerminalColorScheme, ThemeMode,
+use kerminal_application::{
+    AppResult,
+    platform::DesktopNotificationService,
+    preferences::{
+        InterfaceDensity, InterfaceLanguage, SettingsSnapshot, TerminalColorScheme, ThemeMode,
+        settings::DesktopNotificationSettings,
+    },
 };
+use kerminal_domain::preferences::ConfigurationMode;
 
 use super::RootView;
 use crate::{
@@ -140,6 +146,27 @@ pub(super) fn refresh_profile_directory(root: &mut RootView, cx: &mut Context<Ro
     }
 }
 
+/// 设置预览和保存回声共用当前恢复门禁；无效策略时关闭通知，避免恢复态重新启用旧值。
+///
+/// @author kongweiguang
+fn apply_notification_settings(
+    notifications: &DesktopNotificationService,
+    snapshot: &SettingsSnapshot,
+    mode: ConfigurationMode,
+) -> AppResult<()> {
+    let terminal_result = match mode {
+        ConfigurationMode::ReadWrite => notifications.update_terminal_settings(&snapshot.terminal),
+        ConfigurationMode::ReadOnlyRecovery => notifications.clear_terminal_settings(),
+    };
+    let desktop_settings = if mode == ConfigurationMode::ReadWrite && terminal_result.is_ok() {
+        snapshot.desktop_notifications
+    } else {
+        DesktopNotificationSettings::default()
+    };
+    let desktop_result = notifications.update_settings(desktop_settings);
+    terminal_result.and(desktop_result)
+}
+
 /// 同一快照统一驱动主题、密度和运行态；保存回声不重复提交终端操作，呈现状态不持有事务。
 ///
 /// @author kongweiguang
@@ -171,7 +198,11 @@ pub(super) fn apply_snapshot(
         root.terminal_scrollback = runtime.terminal_scrollback;
         root.cursor_blink_enabled = runtime.cursor_blink_enabled;
         if let Some(notifications) = &root.services.notifications
-            && let Err(error) = notifications.update_settings(snapshot.desktop_notifications)
+            && let Err(error) = apply_notification_settings(
+                notifications,
+                &snapshot,
+                root.services.preferences.recovery_state().mode,
+            )
         {
             root.status = Some(error.public_message().into());
         }

@@ -33,7 +33,7 @@ use super::{
 const NONCE: &str = "0123456789abcdef0123456789abcdef";
 
 /// 只提供交付路径所需的最小 transport 控制；批次内容本身不触发 close。
-struct NoopControl;
+pub(super) struct NoopControl;
 
 #[async_trait]
 impl SessionTransportControl for NoopControl {
@@ -73,7 +73,7 @@ async fn poll_once<F: Future>(mut future: Pin<&mut F>) -> Poll<F::Output> {
 /// 构造只保留交付路径所需字段的会话；engine 从 revision 0 开始，便于观察批次发布次数。
 ///
 /// @author kongweiguang
-async fn test_session() -> (
+pub(super) async fn test_session() -> (
     Arc<ManagedSession>,
     watch::Receiver<SessionChange>,
     TerminalSize,
@@ -128,6 +128,7 @@ async fn test_session() -> (
         control: RwLock::new(Arc::new(NoopControl)),
         cancellation: Mutex::new(CancellationToken::new()),
         changes,
+        host_signals: super::HostSignalPublisher::new(broadcast::channel(256).0),
         input_gate: Mutex::new(()),
         zmodem: Mutex::default(),
         shell_integration: Mutex::new(Default::default()),

@@ -57,6 +57,7 @@ fn blocked_recording(recording_id: u64) -> (Arc<Recording>, mpsc::Sender<()>) {
     (
         Arc::new(Recording {
             recording_id,
+            clock: None,
             control: Mutex::new(RecordingControl {
                 state,
                 next_sequence: Some(8),
@@ -72,6 +73,7 @@ fn blocked_recording(recording_id: u64) -> (Arc<Recording>, mpsc::Sender<()>) {
 fn synthetic_recording(recording_id: u64, state: SessionLogState) -> Arc<Recording> {
     Arc::new(Recording {
         recording_id,
+        clock: None,
         control: Mutex::new(RecordingControl {
             state,
             next_sequence: None,
@@ -88,6 +90,7 @@ fn terminal_state(path: String) -> SessionLogState {
         path: Some(path),
         started_at: Some("2026-10-16T00:00:00Z".to_owned()),
         bytes_written: 64,
+        format: Default::default(),
         truncated: false,
         first_missing_sequence: None,
         failure_reason: None,

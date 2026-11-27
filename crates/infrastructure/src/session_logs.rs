@@ -5,7 +5,7 @@
 use std::{
     collections::{HashMap, VecDeque},
     fs::{self, File, OpenOptions},
-    io::{self, Write},
+    io::{self, BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -20,7 +20,8 @@ use async_trait::async_trait;
 use kerminal_application::{
     AppError, AppResult,
     sessions::logging::{
-        OutputRecordResult, SessionLogFailureReason, SessionLogRepository, SessionLogStartRequest,
+        AsciicastEvent, AsciicastHeader, AsciicastRecording, OutputRecordResult,
+        SessionLogFailureReason, SessionLogFormat, SessionLogRepository, SessionLogStartRequest,
         SessionLogState, SessionOutputRecorder, redact_terminal_text,
     },
 };
@@ -44,6 +45,7 @@ const LOG_RELATIVE_PATH: &str = "logs/sessions";
 enum WriterMessage {
     Output {
         sequence: u64,
+        elapsed: Duration,
         bytes: Zeroizing<Vec<u8>>,
     },
 }
@@ -58,6 +60,7 @@ struct RecordingControl {
 /// 每条录制占用一个 bounded queue 和 writer thread，避免磁盘延迟阻塞 PTY reader。
 struct Recording {
     recording_id: u64,
+    clock: Option<Instant>,
     control: Mutex<RecordingControl>,
     worker: Mutex<Option<JoinHandle<()>>>,
 }
@@ -167,7 +170,7 @@ impl SessionLogStore {
         })
     }
 
-    /// 在阻塞池内创建 header 后才发布 recorder，避免调用方误以为日志已启动。
+    /// 先创建并持久化对应格式的头部，再发布 recorder，保证回执始终指向可读的文件。
     fn start_sync(
         &self,
         cancellation: CancellationToken,
@@ -204,14 +207,11 @@ impl SessionLogStore {
 
         let recording_id = self.reserve_recording_id()?;
         let started_at = unix_timestamp();
-        let path = create_log_file(
-            &self.inner.log_root,
-            &request.session_id,
-            &request.shell,
-            request.cwd.as_deref(),
-            &started_at,
-        )
-        .map_err(|source| AppError::infrastructure_with_source("创建终端日志文件失败", source))?;
+        let clock = (request.format == SessionLogFormat::AsciicastV2).then(Instant::now);
+        let path =
+            create_log_file(&self.inner.log_root, &request, &started_at).map_err(|source| {
+                AppError::infrastructure_with_source("创建终端日志文件失败", source)
+            })?;
         if cancellation.is_cancelled() {
             let _ = fs::remove_file(&path);
             return Err(AppError::cancelled("启动终端日志已取消"));
@@ -241,12 +241,14 @@ impl SessionLogStore {
             path: Some(path.to_string_lossy().into_owned()),
             started_at: Some(started_at),
             bytes_written,
+            format: request.format,
             truncated: false,
             first_missing_sequence: None,
             failure_reason: None,
         };
         let recording = Arc::new(Recording {
             recording_id,
+            clock,
             control: Mutex::new(RecordingControl {
                 state: initial_state.clone(),
                 next_sequence: None,
@@ -265,9 +267,10 @@ impl SessionLogStore {
             .lock()
             .map_err(|_| AppError::infrastructure("终端日志状态锁不可用"))?;
         let writer_recording = Arc::clone(&recording);
+        let format = request.format;
         let worker = thread::Builder::new()
             .name("kerminal-session-log".to_owned())
-            .spawn(move || run_writer(file, receiver, writer_recording))
+            .spawn(move || run_writer(file, receiver, writer_recording, format))
             .map_err(|source| {
                 let _ = fs::remove_file(&path);
                 AppError::infrastructure_with_source("启动终端日志 writer 失败", source)
@@ -282,7 +285,7 @@ impl SessionLogStore {
         Ok(initial_state)
     }
 
-    /// 在一次不可阻塞的队列操作内检查序号、提交字节或明确标记本次录制截断。
+    /// 在有界队列内保持输出顺序，并在入队时取单调时间以排除 writer 调度延迟。
     fn record_output(
         &self,
         session_id: &SessionId,
@@ -348,6 +351,9 @@ impl SessionLogStore {
         };
         let message = WriterMessage::Output {
             sequence,
+            elapsed: recording
+                .clock
+                .map_or(Duration::ZERO, |clock| clock.elapsed()),
             bytes: Zeroizing::new(bytes.to_vec()),
         };
         let Some(sender) = control.sender.as_ref().cloned() else {
@@ -686,12 +692,24 @@ fn fail_recording(
     control.sender.take();
 }
 
-/// writer 消费有序队列；输出只能在完整行或安全 tail 边界经脱敏后写入。
-fn run_writer(file: File, receiver: Receiver<WriterMessage>, recording: Arc<Recording>) {
+/// writer 只在完整行或关闭尾部脱敏后写入，帧时间沿用产生该边界的最后一块输出。
+fn run_writer(
+    file: File,
+    receiver: Receiver<WriterMessage>,
+    recording: Arc<Recording>,
+    format: SessionLogFormat,
+) {
     let mut pending = Zeroizing::new(Vec::new());
     let mut pending_sequences = VecDeque::<(u64, usize)>::new();
     let mut write_failed = false;
-    while let Ok(WriterMessage::Output { sequence, bytes }) = receiver.recv() {
+    let mut last_elapsed = Duration::ZERO;
+    while let Ok(WriterMessage::Output {
+        sequence,
+        elapsed,
+        bytes,
+    }) = receiver.recv()
+    {
+        last_elapsed = elapsed;
         if !bytes.is_empty() {
             pending_sequences.push_back((sequence, bytes.len()));
             pending.extend_from_slice(bytes.as_slice());
@@ -718,6 +736,8 @@ fn run_writer(file: File, receiver: Receiver<WriterMessage>, recording: Arc<Reco
             &mut pending,
             &mut pending_sequences,
             flush_end,
+            format,
+            elapsed,
         ) {
             mark_writer_failure(
                 &recording,
@@ -741,6 +761,8 @@ fn run_writer(file: File, receiver: Receiver<WriterMessage>, recording: Arc<Reco
             &mut pending,
             &mut pending_sequences,
             length,
+            format,
+            last_elapsed,
         )
         .is_err()
         {
@@ -767,13 +789,15 @@ fn run_writer(file: File, receiver: Receiver<WriterMessage>, recording: Arc<Reco
     }
 }
 
-/// 写脱敏后的单段输出，并只在完整写入后推进 bytesWritten 与源序号游标。
+/// 先共享凭据脱敏，再按格式写入完整片段；只有成功后才推进文件字节与源序号。
 fn write_redacted_prefix(
     file: &File,
     recording: &Recording,
     pending: &mut Zeroizing<Vec<u8>>,
     pending_sequences: &mut VecDeque<(u64, usize)>,
     flush_end: usize,
+    format: SessionLogFormat,
+    elapsed: Duration,
 ) -> Result<(), u64> {
     let failure_sequence = pending_sequences
         .front()
@@ -784,8 +808,20 @@ fn write_redacted_prefix(
     // 延迟到完整输出边界再解码，使跨 reader chunk 的 UTF-8 字节合并后再解析。
     let data = Zeroizing::new(String::from_utf8_lossy(&raw).into_owned());
     let (redacted, _) = redact_terminal_text(&data);
+    let encoded = match format {
+        SessionLogFormat::PlainText => None,
+        SessionLogFormat::AsciicastV2 => {
+            let mut frame = serde_json::to_vec(&(elapsed.as_secs_f64(), "o", redacted.as_str()))
+                .map_err(|_| failure_sequence)?;
+            frame.push(b'\n');
+            Some(Zeroizing::new(frame))
+        }
+    };
+    let bytes = encoded
+        .as_deref()
+        .map_or(redacted.as_bytes(), Vec::as_slice);
     let mut writer = file;
-    if writer.write_all(redacted.as_bytes()).is_err() {
+    if writer.write_all(bytes).is_err() {
         return Err(failure_sequence);
     }
     consume_source_prefix(pending_sequences, flush_end);
@@ -793,7 +829,7 @@ fn write_redacted_prefix(
         control.state.bytes_written = control
             .state
             .bytes_written
-            .saturating_add(redacted.len() as u64);
+            .saturating_add(bytes.len() as u64);
     }
     Ok(())
 }
@@ -827,22 +863,48 @@ fn mark_writer_failure(
     }
 }
 
-/// 创建兼容 legacy 命名与头部的日志文件，并在写 header 前收紧文件权限。
+/// 复用私有目录和原有命名碰撞处理，头部必须在文件发布前按所选格式完整落盘。
 fn create_log_file(
     log_root: &Path,
-    session_id: &SessionId,
-    shell: &str,
-    cwd: Option<&str>,
+    request: &SessionLogStartRequest,
     started_at: &str,
 ) -> io::Result<PathBuf> {
-    let suffix = safe_session_suffix(session_id.as_str());
+    let suffix = safe_session_suffix(request.session_id.as_str());
+    let (extension, header) = match request.format {
+        SessionLogFormat::PlainText => {
+            let safe_shell = safe_header_value(&request.shell);
+            let safe_cwd = safe_header_value(request.cwd.as_deref().unwrap_or("-"));
+            let header = format!(
+                "Kerminal session log\nsession_id: {}\nshell: {}\ncwd: {}\nstarted_at: {}\n\n",
+                request.session_id.as_str(),
+                safe_shell,
+                safe_cwd,
+                started_at
+            );
+            let (header, _) = redact_terminal_text(&header);
+            ("log", Zeroizing::new(header.as_bytes().to_vec()))
+        }
+        SessionLogFormat::AsciicastV2 => {
+            let size = request.initial_size.unwrap_or_default();
+            let header = AsciicastHeader {
+                version: 2,
+                width: size.columns(),
+                height: size.rows(),
+                timestamp: Some(started_at.parse::<i64>().map_err(io::Error::other)?),
+                title: None,
+            };
+            let mut header = serde_json::to_vec(&header).map_err(io::Error::other)?;
+            header.push(b'\n');
+            ("cast", Zeroizing::new(header))
+        }
+    };
     for collision in 0..100_u32 {
         let timestamp = if collision == 0 {
             started_at.to_owned()
         } else {
             format!("{started_at}-{collision}")
         };
-        let path = log_root.join(format!("session-{timestamp}-{suffix}.log"));
+        let path = log_root.join(format!("session-{timestamp}-{suffix}.{extension}"));
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
@@ -859,20 +921,7 @@ fn create_log_file(
             let _ = fs::remove_file(&path);
             return Err(error);
         }
-        let safe_shell = safe_header_value(shell);
-        let safe_cwd = safe_header_value(cwd.unwrap_or("-"));
-        let header = format!(
-            "Kerminal session log\nsession_id: {}\nshell: {}\ncwd: {}\nstarted_at: {}\n\n",
-            session_id.as_str(),
-            safe_shell,
-            safe_cwd,
-            started_at
-        );
-        let (header, _) = redact_terminal_text(&header);
-        if let Err(error) = file
-            .write_all(header.as_bytes())
-            .and_then(|()| file.sync_all())
-        {
+        if let Err(error) = file.write_all(&header).and_then(|()| file.sync_all()) {
             drop(file);
             let _ = fs::remove_file(&path);
             return Err(error);
@@ -910,6 +959,96 @@ fn ensure_directory_tree(root: &Path, destination: &Path) -> io::Result<()> {
         set_private_directory_permissions(&current)?;
     }
     Ok(())
+}
+
+/// 以调用方给定的总字节和输出帧上限读取 v2，绝不把半截 JSON 当作完整帧。
+///
+/// 头部本身无法放入字节预算时返回参数错误，因为此时无法构造合法的回放结果。
+/// 读取器按文件原样返回输出；只有本 store 的写入路径保证使用共享凭据脱敏规则。
+pub fn read_asciicast(
+    path: &Path,
+    max_bytes: usize,
+    max_events: usize,
+) -> AppResult<AsciicastRecording> {
+    let file = File::open(path)
+        .map_err(|source| AppError::infrastructure_with_source("打开终端录制文件失败", source))?;
+    let byte_limit = u64::try_from(max_bytes).unwrap_or(u64::MAX);
+    let mut reader = BufReader::new(file.take(byte_limit));
+    let mut line = Vec::new();
+    let mut consumed = reader
+        .read_until(b'\n', &mut line)
+        .map_err(|source| AppError::infrastructure_with_source("读取终端录制文件失败", source))?;
+    if consumed == 0
+        || (line.last() != Some(&b'\n')
+            && consumed == max_bytes
+            && recording_has_more_bytes(&reader, consumed)?)
+    {
+        return Err(AppError::invalid("终端录制头部缺失或超过读取上限"));
+    }
+    let header: AsciicastHeader =
+        serde_json::from_slice(&line).map_err(|_| AppError::invalid("终端录制头部 JSON 无效"))?;
+    if header.version != 2 || header.width == 0 || header.height == 0 {
+        return Err(AppError::invalid("终端录制版本或尺寸无效"));
+    }
+
+    let mut events = Vec::new();
+    let mut last_elapsed = 0.0_f64;
+    let mut truncated = false;
+    loop {
+        if consumed == max_bytes {
+            truncated = recording_has_more_bytes(&reader, consumed)?;
+            break;
+        }
+        line.clear();
+        let count = reader.read_until(b'\n', &mut line).map_err(|source| {
+            AppError::infrastructure_with_source("读取终端录制文件失败", source)
+        })?;
+        if count == 0 {
+            break;
+        }
+        consumed += count;
+        if line.last() != Some(&b'\n')
+            && consumed == max_bytes
+            && recording_has_more_bytes(&reader, consumed)?
+        {
+            truncated = true;
+            break;
+        }
+        let (elapsed, kind, text): (f64, String, String) = serde_json::from_slice(&line)
+            .map_err(|_| AppError::invalid("终端录制事件 JSON 无效"))?;
+        if !elapsed.is_finite() || elapsed < last_elapsed {
+            return Err(AppError::invalid("终端录制事件时间无效"));
+        }
+        last_elapsed = elapsed;
+        if kind == "o" {
+            if events.len() == max_events {
+                truncated = true;
+                break;
+            }
+            events.push(AsciicastEvent {
+                elapsed_seconds: elapsed,
+                text,
+            });
+        }
+    }
+    Ok(AsciicastRecording {
+        header,
+        events,
+        truncated,
+    })
+}
+
+/// 只查询已打开文件的长度，判断字节预算是否真的截断了内容而不额外读取正文。
+fn recording_has_more_bytes(
+    reader: &BufReader<io::Take<File>>,
+    consumed: usize,
+) -> AppResult<bool> {
+    reader
+        .get_ref()
+        .get_ref()
+        .metadata()
+        .map(|metadata| metadata.len() > u64::try_from(consumed).unwrap_or(u64::MAX))
+        .map_err(|source| AppError::infrastructure_with_source("读取终端录制文件状态失败", source))
 }
 
 /// Unix 日志目录只允许当前用户访问；Windows 继续沿用应用数据根的当前用户 ACL。

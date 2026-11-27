@@ -8,7 +8,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_domain::identity::SessionId;
+use kerminal_domain::{identity::SessionId, sessions::TerminalSize};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
@@ -68,12 +68,50 @@ fn api_key_regex() -> &'static Regex {
     })
 }
 
+/// 录制格式默认沿用纯文本，避免已有调用方无意改变文件与状态契约。
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SessionLogFormat {
+    #[default]
+    PlainText,
+    AsciicastV2,
+}
+
 /// 创建日志时使用会话自身稳定元数据，不把旧 scrollback 当成新输出回放。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SessionLogStartRequest {
     pub session_id: SessionId,
     pub shell: String,
     pub cwd: Option<String>,
+    pub format: SessionLogFormat,
+    pub initial_size: Option<TerminalSize>,
+}
+
+/// 回放只暴露 v2 标准头部所需的元数据，避免依赖写入侧内部状态。
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct AsciicastHeader {
+    pub version: u8,
+    pub width: u16,
+    pub height: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timestamp: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+}
+
+/// 输出帧保留相对时间和文本，供只读回放使用。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AsciicastEvent {
+    pub elapsed_seconds: f64,
+    pub text: String,
+}
+
+/// 有界读取的结果显式标识截断，调用方不能将部分回放误认为完整录制。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AsciicastRecording {
+    pub header: AsciicastHeader,
+    pub events: Vec<AsciicastEvent>,
+    pub truncated: bool,
 }
 
 /// 对齐 legacy terminal.log 状态字段，并显式暴露写入失败造成的截断。
@@ -84,6 +122,8 @@ pub struct SessionLogState {
     pub path: Option<String>,
     pub started_at: Option<String>,
     pub bytes_written: u64,
+    #[serde(default, skip_serializing_if = "is_plain_text")]
+    pub format: SessionLogFormat,
     #[serde(default, skip_serializing_if = "is_false")]
     pub truncated: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -176,11 +216,17 @@ impl SessionLogState {
             path: None,
             started_at: None,
             bytes_written: 0,
+            format: SessionLogFormat::PlainText,
             truncated: false,
             first_missing_sequence: None,
             failure_reason: None,
         }
     }
+}
+
+/// 默认格式省略于旧状态 JSON，新录制格式则显式告知调用方。
+fn is_plain_text(format: &SessionLogFormat) -> bool {
+    *format == SessionLogFormat::PlainText
 }
 
 /// false 值保持旧 MCP 状态对象的四字段形状，只在实际发生截断时公开诊断扩展字段。

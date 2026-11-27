@@ -23,12 +23,12 @@ use kerminal_application::sessions::{
     SessionService, SessionSubscription, SessionTransport, SessionTransportControl,
     SessionTransportFactory, SessionTransportOpenError, ShellCommandOutcome, ShellCommandRequest,
     ShellCommandUnknownReason, TerminalCommandAvailability, TerminalCommandContext,
-    TerminalCommandContextVersion, TerminalCommandUnavailableReason, TerminalResizeCapability,
-    TerminalWriteAdmission, TerminalWriteReceipt, UiCommandLineRequest, UiInputProjection,
-    UiSessionBinding, UiSnippetCommandLineRequest, UiTerminalCommandSubmissionReceipt,
-    UiTerminalCommandSubmissionRequest, UiTerminalInputRequest, UiTerminalSearchRequest,
-    UiTerminalSearchResult, UiTerminalSearchViewport, ZmodemDecision, ZmodemStatus,
-    classify_command_block_text, io_transport_error, is_plain_command_enter,
+    TerminalCommandContextVersion, TerminalCommandUnavailableReason, TerminalHostSignal,
+    TerminalResizeCapability, TerminalWriteAdmission, TerminalWriteReceipt, UiCommandLineRequest,
+    UiInputProjection, UiSessionBinding, UiSnippetCommandLineRequest,
+    UiTerminalCommandSubmissionReceipt, UiTerminalCommandSubmissionRequest, UiTerminalInputRequest,
+    UiTerminalSearchRequest, UiTerminalSearchResult, UiTerminalSearchViewport, ZmodemDecision,
+    ZmodemStatus, classify_command_block_text, io_transport_error, is_plain_command_enter,
 };
 use kerminal_domain::connections::RemoteShellDialect;
 use kerminal_domain::identity::SessionId;
@@ -69,6 +69,8 @@ mod auto_reconnect;
 mod conpty_output_coalescer;
 #[path = "sessions/editing_runtime.rs"]
 mod editing_runtime;
+#[path = "sessions/host_signals.rs"]
+mod host_signals;
 #[path = "sessions/zmodem_protocol.rs"]
 mod zmodem_protocol;
 #[path = "sessions/zmodem_runtime.rs"]
@@ -76,8 +78,10 @@ mod zmodem_runtime;
 
 use auto_reconnect::{AutoReconnectContext, AutoReconnectDecision, AutoReconnectPolicy};
 use conpty_output_coalescer::{ReaderEvent, SessionOutputReader};
+use host_signals::HostSignalPublisher;
 
 const SHELL_EVENT_CAPACITY: usize = 64;
+const HOST_SIGNAL_CAPACITY: usize = 256;
 const COMMAND_INTERRUPT_NONE: u8 = 0;
 const COMMAND_INTERRUPT_USER_INPUT: u8 = 1;
 const COMMAND_INTERRUPT_DISCONNECT: u8 = 2;
@@ -201,6 +205,7 @@ pub struct SessionManager {
     create_tasks: TaskTracker,
     auto_reconnect_enabled: Arc<AtomicBool>,
     auto_reconnect_policy: AutoReconnectPolicy,
+    host_signals: broadcast::Sender<TerminalHostSignal>,
 }
 
 /// live、creating、pending-cleanup 与已发布 ID 墓碑必须在同一短临界区内维护。
@@ -291,6 +296,7 @@ impl SessionManager {
         config: SessionRuntimeConfig,
     ) -> Self {
         let maximum_sessions = config.maximum_sessions;
+        let (host_signals, _) = broadcast::channel(HOST_SIGNAL_CAPACITY);
         Self {
             factory,
             runtime,
@@ -310,6 +316,7 @@ impl SessionManager {
             create_tasks: TaskTracker::new(),
             auto_reconnect_enabled: Arc::new(AtomicBool::new(false)),
             auto_reconnect_policy: AutoReconnectPolicy::default(),
+            host_signals,
         }
     }
 
@@ -1001,6 +1008,7 @@ impl SessionManager {
             control: RwLock::new(Arc::clone(&transport.control)),
             cancellation: Mutex::new(cancellation.clone()),
             changes,
+            host_signals: HostSignalPublisher::new(self.host_signals.clone()),
             input_gate: Mutex::new(()),
             zmodem: Mutex::default(),
             shell_integration: Mutex::new(ShellIntegrationState::default()),
@@ -1571,6 +1579,15 @@ impl SessionManager {
         let output_recorder = self.output_recorder.clone();
         let manager = self.clone();
         self.runtime.spawn(async move {
+            let bell_stop = CancellationToken::new();
+            // reader 被异常中止时也要取消子任务，不能留下脱离会话的响铃 owner。
+            let _bell_stop_guard = bell_stop.clone().drop_guard();
+            let bell_worker = tokio::spawn({
+                let publisher = session.host_signals.clone();
+                let session_id = session.session_id.clone();
+                let cancellation = bell_stop.clone();
+                async move { publisher.run_bells(session_id, cancellation).await }
+            });
             let mut buffer = vec![0_u8; maximum_chunk];
             // 门控只读当前代 EditingRuntime；重连替换后旧 reader 的克隆会因代次不符自动失效。
             let bash_probe = editing_runtime::BashProbeGate::new(
@@ -1733,6 +1750,10 @@ impl SessionManager {
                         }
                     }
                 }
+            }
+            bell_stop.cancel();
+            if let Err(error) = bell_worker.await {
+                tracing::warn!(%error, "terminal bell worker failed");
             }
         })
     }
@@ -2580,7 +2601,15 @@ async fn deliver_visible_segment(
     let before = diagnostic.map(|_| (state.engine.size(), state.engine.revision()));
     let output = state.engine.process_output(bytes);
     let after = diagnostic.map(|_| (state.engine.size(), state.engine.revision()));
-    apply_terminal_output_events(session, &output.events).await;
+    session
+        .host_signals
+        .publish_output(&session.session_id, output.host_events, output.bell_count);
+    apply_terminal_output_events(
+        session,
+        &output.events,
+        state.info.lifecycle == SessionLifecycle::Running,
+    )
+    .await;
     if let Some(((context, before), after)) = diagnostic.zip(before).zip(after) {
         log_resize_reader_diagnostic(context, 20, before.0, before.1);
         log_resize_reader_diagnostic(context, 21, after.0, after.1);
@@ -2594,6 +2623,62 @@ async fn deliver_visible_segment(
 
 #[async_trait]
 impl SessionService for SessionManager {
+    /// 订阅同一 manager 的固定容量广播；慢消费者可观察 Lagged 后继续接收。
+    ///
+    /// @author kongweiguang
+    fn subscribe_host_signals(&self) -> broadcast::Receiver<TerminalHostSignal> {
+        self.host_signals.subscribe()
+    }
+
+    /// 清除引擎历史和未完成命令计时，并立即唤醒快照消费者。
+    ///
+    /// @author kongweiguang
+    async fn clear_scrollback(&self, session_id: SessionId) -> AppResult<()> {
+        let session = self.session(&session_id).await?;
+        let mut state = session.state.lock().await;
+        state.engine.clear_history();
+        session.shell_integration.lock().await.host_command_started = None;
+        session.changes.send_replace(SessionChange {
+            revision: state.engine.revision(),
+            kind: SessionChangeKind::Output,
+        });
+        Ok(())
+    }
+
+    /// 查找和滚动在同一引擎锁内完成，避免输出改变历史后跳到错误位置。
+    ///
+    /// @author kongweiguang
+    async fn jump_prompt(&self, session_id: SessionId, previous: bool) -> AppResult<Option<usize>> {
+        let session = self.session(&session_id).await?;
+        let mut state = session.state.lock().await;
+        let offset = if previous {
+            state.engine.previous_prompt_scroll_offset()
+        } else {
+            state.engine.next_prompt_scroll_offset()
+        };
+        if let Some(offset) = offset {
+            state.engine.scroll_to_offset(offset);
+            session.changes.send_replace(SessionChange {
+                revision: state.engine.revision(),
+                kind: SessionChangeKind::Output,
+            });
+        }
+        Ok(offset)
+    }
+
+    /// 复用引擎已完成转录及 UTF-8 字节边界，不暴露活动命令的不完整输出。
+    ///
+    /// @author kongweiguang
+    async fn last_command_output(
+        &self,
+        session_id: SessionId,
+        max_bytes: usize,
+    ) -> AppResult<Option<String>> {
+        let session = self.session(&session_id).await?;
+        let state = session.state.lock().await;
+        Ok(state.engine.last_command_output(max_bytes))
+    }
+
     /// 通过已注入的多协议 factory 建立唯一终端会话。
     ///
     /// @author kongweiguang
@@ -4670,6 +4755,7 @@ struct ManagedSession {
     control: RwLock<Arc<dyn SessionTransportControl>>,
     cancellation: Mutex<CancellationToken>,
     changes: watch::Sender<SessionChange>,
+    host_signals: HostSignalPublisher,
     input_gate: Mutex<()>,
     zmodem: Mutex<zmodem_runtime::Slot>,
     shell_integration: Mutex<ShellIntegrationState>,
@@ -4722,6 +4808,7 @@ struct ShellIntegrationState {
     active_command_block: Option<CommandBlockId>,
     pending_command_submission: Option<PendingCommandBlockSubmission>,
     active_command: Option<ActiveShellCommand>,
+    host_command_started: Option<Instant>,
 }
 
 /// 将应用块映射到当前 TerminalEngine 的不透明转录 ID；不向业务 DTO 暴露 engine 句柄。
@@ -4801,6 +4888,7 @@ impl ShellIntegrationState {
     /// @author kongweiguang
     fn end_command_tracking(&mut self, reason: CommandBlockUnknownReason) -> bool {
         self.pending_command_submission = None;
+        self.host_command_started = None;
         self.mark_active_command_unknown(reason)
     }
 
@@ -4972,7 +5060,11 @@ impl Drop for CancelShellCommandOnDrop {
 /// 同一 A 后重复 B 只是 Readline 重绘，须在取消输入和发布事件前忽略；真实新 A 仍推进 epoch。
 ///
 /// @author kongweiguang
-async fn apply_terminal_output_events(session: &ManagedSession, events: &[TerminalOutputEvent]) {
+async fn apply_terminal_output_events(
+    session: &ManagedSession,
+    events: &[TerminalOutputEvent],
+    running: bool,
+) {
     let mut shell = session.shell_integration.lock().await;
     for event in events {
         let (marker, capture_id) = match event {
@@ -5020,6 +5112,7 @@ async fn apply_terminal_output_events(session: &ManagedSession, events: &[Termin
         }
         let command_id = match marker {
             ShellIntegrationMarker::PromptStart => {
+                shell.host_command_started = None;
                 shell.mark_active_command_unknown(CommandBlockUnknownReason::Superseded);
                 if shell
                     .pending_command_submission
@@ -5053,6 +5146,7 @@ async fn apply_terminal_output_events(session: &ManagedSession, events: &[Termin
                 None
             }
             ShellIntegrationMarker::CommandStart => {
+                shell.host_command_started = running.then(Instant::now);
                 let submission_block_id = shell.begin_command_block();
                 if let (Some(block_id), Some(capture_id)) = (shell.active_command_block, capture_id)
                     && block_id.session_generation == shell.session_generation
@@ -5080,6 +5174,21 @@ async fn apply_terminal_output_events(session: &ManagedSession, events: &[Termin
                 })
             }
             ShellIntegrationMarker::CommandFinished { exit_code } => {
+                if let Some(started) = shell.host_command_started.take().filter(|_| running) {
+                    let duration_ms = u64::try_from(
+                        Instant::now()
+                            .saturating_duration_since(started)
+                            .as_millis(),
+                    )
+                    .unwrap_or(u64::MAX);
+                    session
+                        .host_signals
+                        .send(TerminalHostSignal::CommandCompleted {
+                            session_id: session.session_id.clone(),
+                            exit_code,
+                            duration_ms,
+                        });
+                }
                 shell.finish_command_block(exit_code);
                 if keep_command_write && let Some(input) = shell.pending_input_write.as_mut() {
                     input.command_finished = true;
@@ -6712,6 +6821,7 @@ async fn publish_native_child_exit(
                 return None;
             }
             changed = true;
+            session.shell_integration.lock().await.host_command_started = None;
         }
         SessionLifecycle::Exited | SessionLifecycle::Failed => {}
         SessionLifecycle::Starting | SessionLifecycle::Closing | SessionLifecycle::Closed => {
@@ -7003,6 +7113,10 @@ mod conpty_output_coalescer_tests;
 #[cfg(test)]
 #[path = "../tests/unit/managed_shell_encoding.rs"]
 mod managed_shell_encoding_tests;
+
+#[cfg(test)]
+#[path = "sessions/host_signal_tests.rs"]
+mod host_signal_tests;
 
 #[cfg(test)]
 #[path = "../tests/unit/session_reader_batch.rs"]

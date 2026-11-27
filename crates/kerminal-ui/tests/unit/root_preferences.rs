@@ -11,13 +11,124 @@ use kerminal_application::preferences::{
 use crate::{
     root::preferences::{
         InterfaceDensityMetrics, RuntimePreferences, app_palette_only_update,
-        background_settings_from_snapshot, interaction_policy_from_snapshot,
-        interface_density_metrics_from_snapshot, workbench_layout_only_update,
+        apply_notification_settings, background_settings_from_snapshot,
+        interaction_policy_from_snapshot, interface_density_metrics_from_snapshot,
+        workbench_layout_only_update,
     },
     terminal_background::TerminalBackgroundSettings,
     terminal_interaction::TerminalInteractionPolicy,
     theme::BackgroundMaterialSettings,
 };
+
+/// 通知端口只记录发送成功，让设置投影测试不触发原生系统通知。
+struct TestNotificationPort;
+
+#[async_trait::async_trait]
+impl kerminal_application::platform::NotificationPort for TestNotificationPort {
+    /// 验证策略时无需系统通知，返回确定的受理结果即可观察真实过滤路径。
+    ///
+    /// @author kongweiguang
+    async fn send(
+        &self,
+        _payload: kerminal_application::platform::NotificationPayload,
+    ) -> kerminal_application::AppResult<()> {
+        Ok(())
+    }
+}
+
+/// 设置快照中的阈值和响铃模式立即生效；进入只读恢复必须清除旧策略并关闭通知。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn terminal_notification_settings_apply_and_fail_closed_in_recovery() {
+    use kerminal_application::{
+        platform::{
+            DesktopNotificationEvent, DesktopNotificationService, NotificationDisposition,
+            WindowVisibility,
+        },
+        preferences::settings::TerminalBellMode,
+    };
+    use kerminal_domain::{identity::SessionId, preferences::ConfigurationMode};
+    use std::sync::Arc;
+
+    let mut snapshot = SettingsSnapshot::default();
+    snapshot.desktop_notifications.enabled = true;
+    snapshot.desktop_notifications.throttle_ms = 0;
+    snapshot.terminal.bell_mode = TerminalBellMode::Notification;
+    snapshot.terminal.background_command_notify_seconds = 5;
+    let service = DesktopNotificationService::new(
+        Arc::new(TestNotificationPort),
+        snapshot.desktop_notifications,
+    );
+    apply_notification_settings(&service, &snapshot, ConfigurationMode::ReadWrite)
+        .expect("apply settings");
+    let command = |duration_ms| DesktopNotificationEvent::TerminalCommandCompleted {
+        session_id: SessionId::new(),
+        exit_code: Some(0),
+        duration_ms,
+    };
+    let bell = || DesktopNotificationEvent::TerminalBell {
+        session_id: SessionId::new(),
+    };
+    assert_eq!(
+        service
+            .notify(command(4_999), WindowVisibility::Hidden)
+            .await
+            .expect("short"),
+        NotificationDisposition::Disabled
+    );
+    assert_eq!(
+        service
+            .notify(command(5_000), WindowVisibility::Hidden)
+            .await
+            .expect("threshold"),
+        NotificationDisposition::Submitted
+    );
+    assert_eq!(
+        service
+            .notify(bell(), WindowVisibility::Hidden)
+            .await
+            .expect("bell"),
+        NotificationDisposition::Submitted
+    );
+    snapshot.terminal.bell_mode = TerminalBellMode::Visual;
+    snapshot.terminal.background_command_notify_seconds = 0;
+    apply_notification_settings(&service, &snapshot, ConfigurationMode::ReadWrite)
+        .expect("updated settings");
+    assert_eq!(
+        service
+            .notify(bell(), WindowVisibility::Hidden)
+            .await
+            .expect("visual"),
+        NotificationDisposition::Disabled
+    );
+    assert_eq!(
+        service
+            .notify(command(100_000), WindowVisibility::Hidden)
+            .await
+            .expect("disabled"),
+        NotificationDisposition::Disabled
+    );
+    snapshot.terminal.bell_mode = TerminalBellMode::Notification;
+    apply_notification_settings(&service, &snapshot, ConfigurationMode::ReadOnlyRecovery)
+        .expect("recovery");
+    assert_eq!(
+        service
+            .notify(bell(), WindowVisibility::Hidden)
+            .await
+            .expect("recovery bell"),
+        NotificationDisposition::Disabled
+    );
+    apply_notification_settings(&service, &snapshot, ConfigurationMode::ReadWrite)
+        .expect("restored");
+    assert_eq!(
+        service
+            .notify(bell(), WindowVisibility::Hidden)
+            .await
+            .expect("restored bell"),
+        NotificationDisposition::Submitted
+    );
+}
 
 /// 折叠和拖动共用布局保存，快照回传不能重新配置终端或把右栏当成新目标。
 ///
