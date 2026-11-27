@@ -4,9 +4,7 @@
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
 use async_trait::async_trait;
-use kerminal_domain::plugins::{
-    PendingPluginChange, PluginId, PluginInstallStatus, PluginStoreState, PluginVersion,
-};
+use kerminal_domain::plugins::{PluginId, PluginInstallStatus, PluginStoreState, PluginVersion};
 use kerminal_plugin_protocol::Platform;
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
@@ -188,24 +186,52 @@ pub enum ExtensionIcon {
     Svg(Arc<[u8]>),
 }
 
-/// 不同操作只表达用户意图，状态迁移由存储端核对当前权威快照。
+/// 不同操作只表达用户意图，状态迁移由存储端核对当前权威快照或 `.pending/` 标记。
+///
+/// @author kongweiguang
 #[derive(Clone, Debug)]
 pub enum ExtensionChange {
     Enable(PluginId),
     Disable(PluginId),
-    /// 单版本目录已没有可回退版本；变体只为 UI 编译兼容保留，服务层固定拒绝。
-    Rollback(PluginId),
     Uninstall(PluginId),
-    /// 目录缺失的登记项只移除记录，不触碰 `data/` 与磁盘材料；有无 pending 由存储端核对。
+    /// 目录缺失的登记项只移除记录，不触碰 `data/` 与磁盘材料。
     RemoveMissingRecord(PluginId),
-    /// 取消必须绑定用户已看过的失败意图，避免旧页面撤销更新后的另一笔操作。
-    CancelFailedChange {
-        expected_revision: u64,
-        pending: PendingPluginChange,
-    },
 }
 
-/// 手动放入插件的只读观察结果；确认时用指纹与 revision 绑定用户实际看到的目录内容。
+/// 扩展页与验收入口消费的已安装插件只读投影，由 `plugins/*/`、`dev_links` 与 `state.toml` 联合推导。
+///
+/// @author kongweiguang
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InstalledPluginView {
+    pub version: Option<PluginVersion>,
+    pub enabled: bool,
+    pub dev_link: bool,
+    pub status: PluginInstallStatus,
+}
+
+/// 磁盘 `.pending/` 目录中等待下次启动收敛的操作投影。
+///
+/// @author kongweiguang
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PendingPluginOperation {
+    Install { version: Option<PluginVersion> },
+    Update { version: Option<PluginVersion> },
+    Remove,
+}
+
+/// 扩展页与验收入口的权威只读快照：同时提供 v3 `state.toml`、已安装插件与 `.pending/` 变更。
+///
+/// @author kongweiguang
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ExtensionsOverview {
+    pub state: PluginStoreState,
+    pub installed: BTreeMap<PluginId, InstalledPluginView>,
+    pub pending: BTreeMap<PluginId, PendingPluginOperation>,
+}
+
+/// 手动放入插件的只读观察结果；确认时用指纹绑定用户实际看到的目录内容。
+///
+/// @author kongweiguang
 #[derive(Clone, Debug)]
 pub struct DropInInspection {
     pub id: PluginId,
@@ -217,11 +243,8 @@ pub struct DropInInspection {
     /// 检查时目录的内容摘要；目录缺失或无法安全读取时为空，界面不能据此确认。
     pub fingerprint: Option<String>,
     pub enabled: bool,
-    pub confirmed: bool,
     /// 如实报告磁盘证据，不把损坏、缺失或旧运行时伪造成已就绪。
     pub status: PluginInstallStatus,
-    /// 本次观察对应的状态修订，确认时用于拒绝过期页面。
-    pub revision: u64,
 }
 
 /// 预检结果绑定待确认的文件摘要；权限字段仅用于界面展示，安装时不再校验授权。
@@ -236,10 +259,11 @@ pub struct LocalPackageInspection {
     pub sha256: String,
 }
 
-/// 实际提交的修订供界面回读；运行态需重启后才应用 pending。
+/// 实际提交后的操作回执；安装/更新/卸载/启停均需重启后生效。
+///
+/// @author kongweiguang
 #[derive(Clone, Debug)]
 pub struct ExtensionReceipt {
-    pub revision: u64,
     pub restart_required: bool,
     /// 状态已提交但危险残留未删除；调用方仍须回读状态并明确展示清理问题。
     pub cleanup_warning: Option<AppError>,
@@ -291,6 +315,10 @@ pub trait CatalogSource: Send + Sync + 'static {
 pub trait PluginPackageStore: Send + Sync + 'static {
     /// 读取唯一权威状态，损坏或未知提交不能伪装为空状态。
     async fn state(&self) -> AppResult<PluginStoreState>;
+    /// 读取权威 v3 状态与磁盘已安装/待重启投影，供扩展页与验收入口消费。
+    ///
+    /// @author kongweiguang
+    async fn overview(&self) -> AppResult<ExtensionsOverview>;
     /// 自行从受信目录重新解析选择，不能采纳界面给出的 URL 或摘要。
     async fn install_catalog(
         &self,
@@ -319,12 +347,13 @@ pub trait PluginPackageStore: Send + Sync + 'static {
         &self,
         cancellation: CancellationToken,
     ) -> AppResult<Vec<DropInInspection>>;
-    /// 确认必须绑定检查时的指纹与修订；成功后只排队启用，运行态在重启后生效。
+    /// 确认必须绑定检查时的指纹；成功后更新 `state.enabled`，运行态在重启后生效。
+    ///
+    /// @author kongweiguang
     async fn confirm_drop_in(
         &self,
         id: PluginId,
         expected_fingerprint: String,
-        expected_revision: u64,
     ) -> AppResult<ExtensionReceipt>;
     /// 数据删除是独立的显式操作，仓储核对插件生命周期与路径安全。
     async fn delete_data(&self, id: PluginId) -> AppResult<()>;
@@ -486,6 +515,13 @@ impl ExtensionsService {
         self.packages.state().await
     }
 
+    /// 读取由 `state.toml`、`plugins/*/`、`dev_links` 与 `.pending/` 联合投影的扩展总览。
+    ///
+    /// @author kongweiguang
+    pub async fn overview(&self) -> AppResult<ExtensionsOverview> {
+        self.packages.overview().await
+    }
+
     /// 目录资产只通过稳定身份选择，防止页面把界面显示的内容替换成另一份目录。
     ///
     /// 目录不再验签，因此身份里绑定来源地址和原始字节摘要；安装器据此拒绝
@@ -529,20 +565,14 @@ impl ExtensionsService {
             .await
     }
 
-    /// 生命周期操作只排队；取消失败意图只撤销该次排队，不热替换运行中的贡献。
-    ///
-    /// 回退变体只为界面编译保留：单版本目录没有旧版本可切回，固定返回类型化错误，
-    /// 且不把任何排队意图写入存储。
+    /// 生命周期操作只写待重启状态或 `.pending/` 标记，不热替换运行中的贡献。
     ///
     /// @author kongweiguang
     pub async fn change(&self, change: ExtensionChange) -> AppResult<ExtensionReceipt> {
-        if matches!(&change, ExtensionChange::Rollback(_)) {
-            return Err(AppError::invalid("插件回退已移除"));
-        }
         self.packages.change(change).await
     }
 
-    /// 手动放入插件默认未确认；这里只转发只读观察，是否可确认由目录证据决定。
+    /// 手动放入插件默认停用；这里只转发只读观察，是否可确认由目录证据决定。
     pub async fn inspect_drop_ins(
         &self,
         cancellation: CancellationToken,
@@ -550,15 +580,16 @@ impl ExtensionsService {
         self.packages.inspect_drop_ins(cancellation).await
     }
 
-    /// 指纹与修订都来自用户看过的检查结果；存储端在锁内重算后再提交启用。
+    /// 指纹来自用户看过的检查结果；存储端在锁内重算后再提交启用。
+    ///
+    /// @author kongweiguang
     pub async fn confirm_drop_in(
         &self,
         id: PluginId,
         expected_fingerprint: String,
-        expected_revision: u64,
     ) -> AppResult<ExtensionReceipt> {
         self.packages
-            .confirm_drop_in(id, expected_fingerprint, expected_revision)
+            .confirm_drop_in(id, expected_fingerprint)
             .await
     }
 

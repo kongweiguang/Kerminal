@@ -1,11 +1,7 @@
 //! 外部插件的稳定身份与持久状态，不依赖进程或文件系统。
 //! @author kongweiguang
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fmt,
-    str::FromStr,
-};
+use std::{collections::BTreeMap, fmt, path::PathBuf, str::FromStr};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
@@ -66,7 +62,8 @@ impl PluginId {
                 | "lpt9"
                 | "conin$"
                 | "conout$"
-        ) || value == "state.json"
+        ) || value == "state.toml"
+            || value == "state.json"
             || (value.starts_with("state-recovery-") && value.ends_with(".json"));
         if reserved {
             return Err(InvalidPluginIdentity);
@@ -267,82 +264,6 @@ pub enum PluginUnsupportedReason {
     ScriptRemoved,
 }
 
-/// 单版本目录：活动版本就是 `plugins/<id>/`，`previous` 仅为 UI 编译兼容保留，
-/// schema 2 的写入与校验都要求它为 None，回退能力已移除。
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct InstalledPlugin {
-    pub active: PluginVersion,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub previous: Option<PluginVersion>,
-    pub enabled: bool,
-    pub source: PluginSource,
-    pub installed_at: String,
-    /// 每次启动都复验该摘要；只有目录已缺失的 `Missing` 记录允许缺省。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fingerprint: Option<PluginFingerprint>,
-    #[serde(default)]
-    pub status: PluginInstallStatus,
-    /// drop-in 默认未确认；启用动作会把它推进为 true，官方与本地安装始终为 true。
-    #[serde(default)]
-    pub confirmed: bool,
-}
-
-/// 待处理操作只描述下一次启动的意图，运行中的快照不会被修改。
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
-pub enum PendingPluginChange {
-    Install {
-        id: PluginId,
-        to: PluginVersion,
-        /// 固定暂存路径会丢失同 ID 多次残留证据，因此只持久化 UUID，
-        /// 真实位置由布局模块按 `plugins/.staging/<id>/<uuid>` 推导。
-        staged: String,
-        #[serde(default)]
-        fingerprint: Option<PluginFingerprint>,
-        source: PluginSource,
-        installed_at: String,
-    },
-    Update {
-        id: PluginId,
-        to: PluginVersion,
-        staged: String,
-        #[serde(default)]
-        fingerprint: Option<PluginFingerprint>,
-    },
-    Enable {
-        id: PluginId,
-    },
-    Disable {
-        id: PluginId,
-    },
-    /// 数据删除仍走独立的设置服务；operation_id 只定位本次备份事务。
-    Uninstall {
-        id: PluginId,
-        #[serde(default)]
-        operation_id: String,
-    },
-    /// UI 兼容外形：服务端拒绝并返回类型化错误，P4 删除界面入口后再移除变体。
-    Rollback {
-        id: PluginId,
-        to: PluginVersion,
-    },
-}
-
-impl PendingPluginChange {
-    /// 提取操作所属身份，使顺序应用与错误定位都不依赖字符串解析。
-    pub fn plugin_id(&self) -> &PluginId {
-        match self {
-            Self::Install { id, .. }
-            | Self::Update { id, .. }
-            | Self::Enable { id }
-            | Self::Disable { id }
-            | Self::Uninstall { id, .. }
-            | Self::Rollback { id, .. } => id,
-        }
-    }
-}
-
 /// 启动窗口只记录已冻结到首帧之前的崩溃，避免普通退出触发安全模式。
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -362,38 +283,40 @@ pub struct PluginBootMarker {
     pub consecutive_early_crashes: u8,
 }
 
-/// 唯一权威文件的内存投影；未知 schema 必须由存储层拒绝而非覆盖。
+/// 插件状态文件 `state.toml` 当前格式版本（v3）。
+///
+/// @author kongweiguang
+pub const PLUGIN_STORE_SCHEMA: u32 = 3;
+
+/// 唯一权威状态文件 `state.toml` 的内存投影；未知 schema 必须由存储层拒绝而非覆盖。
+///
+/// v3 仅保留启用开关、开发链接与市场来源，移除 `builtins`/`pending`/`failures`/
+/// `pending_failures` 等冗余过渡状态，磁盘变更由 `.pending/` 与 5 步启动收敛完成。
+/// 标量与数组字段置于表字段之前，确保 TOML 序列化始终符合表顺序约束。
+///
+/// @author kongweiguang
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PluginStoreState {
     pub schema: u32,
-    pub revision: u64,
-    pub plugins: BTreeMap<PluginId, InstalledPlugin>,
-    /// 只记录被用户改过的内置插件启停；缺省表示启用，P3 才消费该表。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub marketplace_sources: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub builtins: BTreeMap<PluginId, bool>,
-    pub pending: Vec<PendingPluginChange>,
-    pub failures: BTreeMap<PluginId, String>,
-    /// 只有启动应用 pending 失败产生的 failure 才属于可撤销意图；包读取失败不能被
-    /// 后续排队的新 pending 借用，因此用独立集合持久化绑定，旧状态缺省为空。
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub pending_failures: BTreeSet<PluginId>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub boot: Option<PluginBootMarker>,
+    pub enabled: BTreeMap<PluginId, bool>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub dev_links: BTreeMap<PluginId, PathBuf>,
 }
 
 impl Default for PluginStoreState {
-    /// 缺失状态从空版本开始；损坏文件由存储层单独报告，不能套用此默认值。
+    /// 缺失状态从空 v3 版本开始；损坏文件由存储层单独报告，不能套用此默认值。
+    ///
+    /// @author kongweiguang
     fn default() -> Self {
         Self {
-            schema: 2,
-            revision: 0,
-            plugins: BTreeMap::new(),
-            builtins: BTreeMap::new(),
-            pending: Vec::new(),
-            failures: BTreeMap::new(),
-            pending_failures: BTreeSet::new(),
-            boot: None,
+            schema: PLUGIN_STORE_SCHEMA,
+            marketplace_sources: Vec::new(),
+            enabled: BTreeMap::new(),
+            dev_links: BTreeMap::new(),
         }
     }
 }

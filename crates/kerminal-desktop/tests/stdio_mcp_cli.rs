@@ -468,13 +468,13 @@ fn stdio_binary_runs_end_to_end_terminal_lifecycle_and_exits_cleanly() {
     );
 }
 
-/// 持久化禁用 `kerminal.ssh` 后，`kerminal-mcp` 只读遵守该开关且不改写插件状态文件。
+/// 初始化 `plugins/state.toml` 后，再次以无头 `kerminal-mcp` 启动应只读加载状态且绝不改写磁盘字节。
 ///
 /// @author kongweiguang
 #[test]
-fn stdio_binary_respects_persisted_builtin_plugin_disable_without_writing_state() {
+fn stdio_binary_respects_persisted_plugin_state_without_writing_state() {
     let root = TempDir::new().expect("create isolated root");
-    // 先启动一次初始化全新目录格式 marker，再持久化禁用 kerminal.ssh。
+    // 先启动一次初始化全新目录格式，再写入显式 v3 state.toml。
     {
         let mut bootstrap = StdioMcpProcess::spawn(root.path());
         bootstrap.initialize();
@@ -484,13 +484,13 @@ fn stdio_binary_respects_persisted_builtin_plugin_disable_without_writing_state(
     let store = PluginStore::new(StorageCoordinator::new(root.path())).expect("open plugin store");
     let before = store.load().expect("load initial plugin state");
     let mut next = before.state.clone();
-    next.builtins
-        .insert(PluginId::parse("kerminal.ssh").expect("ssh unit id"), false);
+    next.enabled
+        .insert(PluginId::parse("acme.demo").expect("demo id"), false);
     store
         .compare_and_swap(&before, next)
-        .expect("persist disabled kerminal.ssh");
+        .expect("persist v3 plugin state");
 
-    let state_path = root.path().join("plugins").join("state.json");
+    let state_path = root.path().join("plugins").join("state.toml");
     let state_bytes_before = fs::read(&state_path).expect("read persisted plugin state bytes");
 
     let mut client = StdioMcpProcess::spawn(root.path());
@@ -500,14 +500,7 @@ fn stdio_binary_respects_persisted_builtin_plugin_disable_without_writing_state(
     let tools = tools_response["result"]["tools"]
         .as_array()
         .expect("tools array");
-    assert!(!tools.iter().any(|tool| tool["name"] == "ssh.command"));
-
-    let denied = client.call_tool(
-        "ssh.command",
-        json!({ "hostId": "missing", "command": "echo hi" }),
-    );
-    assert_eq!(denied["isError"], Value::Bool(true));
-    assert_eq!(denied["structuredContent"]["errorKind"], "plugin_disabled");
+    assert!(tools.iter().any(|tool| tool["name"] == "ssh.command"));
 
     assert!(client.close_and_wait().success());
     let state_bytes_after = fs::read(&state_path).expect("re-read persisted plugin state bytes");

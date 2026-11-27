@@ -3,7 +3,8 @@
 
 use std::io;
 
-use kerminal_domain::plugins::PluginStoreState;
+use kerminal_application::extensions::{ExtensionsOverview, PendingPluginOperation};
+use kerminal_domain::plugins::{PluginId, PluginStoreState, PluginVersion};
 use serde_json::json;
 
 use super::{
@@ -12,30 +13,21 @@ use super::{
     validate_source_urls,
 };
 
-/// 用完整待安装条目构造权威状态，使排序、重复和额外项都由真实领域类型判定。
-fn state_with_pending(ids: &[&str]) -> PluginStoreState {
-    let pending = ids
-        .iter()
-        .enumerate()
-        .map(|(index, id)| {
-            json!({
-                "op": "install",
-                "id": id,
-                "to": "1.0.0",
-                "staged": format!("staged-{index}"),
-                "source": "local",
-                "installed_at": "2026-01-01T00:00:00Z",
-            })
-        })
-        .collect::<Vec<_>>();
-    serde_json::from_value(json!({
-        "schema": 1,
-        "revision": 0,
-        "plugins": {},
-        "pending": pending,
-        "failures": {},
-    }))
-    .expect("合成状态必须匹配当前持久化格式")
+/// 用完整待安装概览构造权威状态，使缺失和额外项都由真实应用层概览结构判定。
+fn state_with_pending(ids: &[&str]) -> ExtensionsOverview {
+    let mut overview = ExtensionsOverview {
+        state: PluginStoreState::default(),
+        ..ExtensionsOverview::default()
+    };
+    for id in ids {
+        overview.pending.insert(
+            PluginId::parse(id).expect("合成插件身份必须有效"),
+            PendingPluginOperation::Install {
+                version: Some(PluginVersion::parse("1.0.0").expect("合成版本")),
+            },
+        );
+    }
+    overview
 }
 
 /// 只有两个预期安装且各出现一次时才返回排序后的权威身份，供报告与启动器复核。
@@ -57,7 +49,6 @@ fn pending_install_requires_exact_identity_set() {
             "extra",
             vec!["acme.market-two", "acme.file-search", "acme.extra"],
         ),
-        ("duplicate", vec!["acme.market-two", "acme.market-two"]),
         ("empty", vec![]),
     ] {
         assert!(

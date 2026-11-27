@@ -4,10 +4,9 @@
 use super::render::{ExtensionRow, ListEntry, RowGroup, detail_version_line};
 use super::{
     CatalogPlugin, Confirmation, DropInState, EmptyStateKind, ExtensionsPage, Operation,
-    RetryOperation, SelectedEntry, StoredActionsPolicy, cancelable_failed_change,
-    drop_in_confirmable, drop_in_confirmation_operation, drop_in_state, empty_state_kind,
-    finish_initial_load, pending_only_failure, row_entry_indices, selection, stored_actions_policy,
-    unconfirmed_drop_in,
+    RetryOperation, SelectedEntry, StoredActionsPolicy, drop_in_confirmable,
+    drop_in_confirmation_operation, drop_in_state, empty_state_kind, finish_initial_load,
+    row_entry_indices, selection, stored_actions_policy,
 };
 use async_trait::async_trait;
 use gpui_kit::{
@@ -20,14 +19,12 @@ use kerminal_application::{
     extensions::{
         CatalogIdentity, CatalogSelection, CatalogSnapshot, CatalogSource,
         DEFAULT_PLUGIN_CATALOG_URL, DropInInspection, ExtensionChange, ExtensionIcon,
-        ExtensionReceipt, ExtensionsService, InstallProgress, LocalPackageInspection,
-        PluginCatalog, PluginPackageStore,
+        ExtensionReceipt, ExtensionsOverview, ExtensionsService, InstallProgress,
+        InstalledPluginView, LocalPackageInspection, PendingPluginOperation, PluginCatalog,
+        PluginPackageStore,
     },
 };
-use kerminal_domain::plugins::{
-    InstalledPlugin, PendingPluginChange, PluginFingerprint, PluginId, PluginInstallStatus,
-    PluginSource, PluginStoreState, PluginUnsupportedReason, PluginVersion,
-};
+use kerminal_domain::plugins::{PluginId, PluginInstallStatus, PluginStoreState, PluginVersion};
 use kerminal_plugin_protocol::Platform;
 use serde_json::json;
 use std::{
@@ -99,95 +96,17 @@ fn missing_compatible_asset_disables_install() {
     assert!(selection(&entry, "1.0.0", Some(&test_identity())).is_none());
 }
 
-/// pending-only 失败仍须保留失败撤销分支；一旦已有 installed 条目则交给 installed 详情。
-#[test]
-fn pending_only_failure_keeps_cancel_path() {
-    let state: PluginStoreState = serde_json::from_value(json!({
-        "schema": 1,
-        "revision": 3,
-        "plugins": {},
-        "pending": [{
-            "op": "install",
-            "id": "acme.file-search",
-            "to": "1.0.0",
-            "staged": "packages/acme.file-search/1.0.0",
-            "source": "local",
-            "installed_at": "2026-11-10"
-        }],
-        "failures": {"acme.file-search": "安装失败"}
-    }))
-    .unwrap();
-    let id = PluginId::parse("acme.file-search").unwrap();
-    assert_eq!(pending_only_failure(&state, &id), Some("安装失败"));
-
-    let installed: PluginStoreState = serde_json::from_value(json!({
-        "schema": 1,
-        "revision": 4,
-        "plugins": {
-            "acme.file-search": {
-                "active": "1.0.0",
-                "previous": null,
-                "enabled": true,
-                "source": "local",
-                "installed_at": "2026-11-10"
-            }
-        },
-        "pending": [],
-        "failures": {"acme.file-search": "安装失败"}
-    }))
-    .unwrap();
-    assert_eq!(pending_only_failure(&installed, &id), None);
-}
-
-/// 撤销入口取决于失败是否绑定当前 pending：包读取失败的旧记录仍显示原因，但不能撤销。
-#[test]
-fn cancel_requires_failure_bound_to_pending() {
-    let pending = json!({
-        "op": "install",
-        "id": "acme.file-search",
-        "to": "1.0.0",
-        "staged": "packages/acme.file-search/1.0.0",
-        "source": "local",
-        "installed_at": "2026-11-10"
-    });
-    let id = PluginId::parse("acme.file-search").unwrap();
-    let bound: PluginStoreState = serde_json::from_value(json!({
-        "schema": 1,
-        "revision": 5,
-        "plugins": {},
-        "pending": [pending.clone()],
-        "failures": {"acme.file-search": "安装失败"},
-        "pending_failures": ["acme.file-search"]
-    }))
-    .unwrap();
-    assert!(cancelable_failed_change(&bound, &id).is_some());
-    assert_eq!(pending_only_failure(&bound, &id), Some("安装失败"));
-
-    let unbound: PluginStoreState = serde_json::from_value(json!({
-        "schema": 1,
-        "revision": 6,
-        "plugins": {},
-        "pending": [pending],
-        "failures": {"acme.file-search": "安装失败"}
-    }))
-    .unwrap();
-    assert!(cancelable_failed_change(&unbound, &id).is_none());
-    // 失败原因仍可展示，只是不提供撤销，避免把旧失败错绑到新排队的操作。
-    assert_eq!(pending_only_failure(&unbound, &id), Some("安装失败"));
-}
-
 /// 固定指纹只用于观察与确认的绑定，不代表真实目录内容。
 fn fingerprint() -> String {
     format!("v1:{}", "a".repeat(64))
 }
 
-/// 构造一次只读观察，覆盖确认门禁依赖的状态、指纹与修订。
+/// 构造一次只读观察，覆盖确认门禁依赖的状态与指纹。
 fn drop_in_inspection(
     id: &str,
     status: PluginInstallStatus,
     fingerprint: Option<String>,
-    revision: u64,
-    confirmed: bool,
+    enabled: bool,
 ) -> DropInInspection {
     DropInInspection {
         id: PluginId::parse(id).unwrap(),
@@ -195,26 +114,29 @@ fn drop_in_inspection(
         name: Default::default(),
         permissions: vec!["ui.notify".to_owned()],
         fingerprint,
-        enabled: confirmed,
-        confirmed,
+        enabled,
         status,
-        revision,
     }
 }
 
-/// 已安装记录直接构造领域结构；Ready 记录必须带指纹，其他状态按磁盘证据缺省。
-fn installed_record(source: PluginSource, status: PluginInstallStatus) -> InstalledPlugin {
-    InstalledPlugin {
-        active: PluginVersion::parse("1.0.0").unwrap(),
-        previous: None,
-        enabled: false,
-        source,
-        installed_at: "2026-11-11".to_owned(),
-        fingerprint: (status == PluginInstallStatus::Ready)
-            .then(|| PluginFingerprint::parse(fingerprint()).unwrap()),
+/// 构造应用层已安装插件只读视图，供列表与操作策略测试共用。
+fn installed_view(
+    enabled: bool,
+    dev_link: bool,
+    status: PluginInstallStatus,
+) -> InstalledPluginView {
+    InstalledPluginView {
+        version: (status != PluginInstallStatus::Missing)
+            .then(|| PluginVersion::parse("1.0.0").unwrap()),
+        enabled,
+        dev_link,
         status,
-        confirmed: source != PluginSource::DropIn,
     }
+}
+
+/// 构造应用层已安装且版本为 `1.0.0` 的只读视图。
+fn installed_record(status: PluginInstallStatus) -> InstalledPluginView {
+    installed_view(false, false, status)
 }
 
 /// 统一列表顺序固定为已安装→待重启→可安装，同一身份只出现一次。
@@ -225,19 +147,17 @@ fn unified_list_orders_groups_and_dedupes_identities(app: &mut TestAppContext) {
     let installed = PluginId::parse("acme.installed").unwrap();
     let pending = PluginId::parse("acme.pending").unwrap();
     let market = PluginId::parse("acme.market").unwrap();
-    let mut state = PluginStoreState::default();
-    state.plugins.insert(
+    let mut overview = ExtensionsOverview::default();
+    overview.installed.insert(
         installed.clone(),
-        installed_record(PluginSource::Official, PluginInstallStatus::Ready),
+        installed_record(PluginInstallStatus::Ready),
     );
-    state.pending.push(PendingPluginChange::Install {
-        id: pending.clone(),
-        to: PluginVersion::parse("1.0.0").unwrap(),
-        staged: "staged".into(),
-        fingerprint: None,
-        source: PluginSource::Local,
-        installed_at: "2026-01-01".into(),
-    });
+    overview.pending.insert(
+        pending.clone(),
+        PendingPluginOperation::Install {
+            version: Some(PluginVersion::parse("1.0.0").unwrap()),
+        },
+    );
     let snapshot = catalog_snapshot(vec![
         catalog_plugin(installed.as_str()),
         catalog_plugin(pending.as_str()),
@@ -245,12 +165,12 @@ fn unified_list_orders_groups_and_dedupes_identities(app: &mut TestAppContext) {
     ]);
     let (_, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(state.clone(), Vec::new())),
+        Arc::new(FakeStore::new(overview.clone(), Vec::new())),
         Arc::new(FakeCatalog::default()),
     );
     visual.update(|_, app| {
         page.update(app, |page, _| {
-            page.state = Some(state.clone());
+            page.overview = Some(overview.clone());
             page.catalog = Some(snapshot.clone());
             page.active = true;
         });
@@ -299,42 +219,28 @@ fn unified_list_orders_groups_and_dedupes_identities(app: &mut TestAppContext) {
 #[test]
 fn drop_in_actions_require_ready_observation() {
     let id = "acme.notes";
-    let ready = drop_in_inspection(
-        id,
-        PluginInstallStatus::Ready,
-        Some(fingerprint()),
-        7,
-        false,
-    );
+    let ready = drop_in_inspection(id, PluginInstallStatus::Ready, Some(fingerprint()), false);
     assert!(drop_in_confirmable(&ready));
     let expected_fingerprint = fingerprint();
     match drop_in_confirmation_operation(&ready).expect("就绪观察应能构造确认") {
         Operation::ConfirmDropIn {
             id: target,
             fingerprint: frozen,
-            revision,
         } => {
             assert_eq!(target.as_str(), id);
             assert_eq!(frozen, expected_fingerprint);
-            assert_eq!(revision, 7);
         }
         _ => panic!("确认动作必须是确认 drop-in"),
     }
 
-    let missing = drop_in_inspection(id, PluginInstallStatus::Missing, None, 7, false);
-    let corrupt = drop_in_inspection(
-        id,
-        PluginInstallStatus::Corrupt,
-        Some(fingerprint()),
-        7,
-        false,
-    );
+    let missing = drop_in_inspection(id, PluginInstallStatus::Missing, None, false);
+    let corrupt = drop_in_inspection(id, PluginInstallStatus::Corrupt, Some(fingerprint()), false);
     assert!(!drop_in_confirmable(&missing));
     assert!(!drop_in_confirmable(&corrupt));
     assert!(drop_in_confirmation_operation(&missing).is_none());
     assert!(drop_in_confirmation_operation(&corrupt).is_none());
 
-    let unconfirmed = installed_record(PluginSource::DropIn, PluginInstallStatus::Ready);
+    let unconfirmed = installed_record(PluginInstallStatus::Ready);
     assert_eq!(
         drop_in_state(&unconfirmed, Some(&ready)),
         DropInState::PendingConfirmation
@@ -475,13 +381,13 @@ enum FakeInstallOutcome {
 
 /// 手动投放的只读状态与确认回执都保存在内存，测试可观察每次调用参数与读回次数。
 struct FakeStore {
-    state: Arc<Mutex<PluginStoreState>>,
+    overview: Arc<Mutex<ExtensionsOverview>>,
     /// 已安装插件图标；未注入的身份返回 None，由页面回退 Puzzle。
     icons: Arc<Mutex<std::collections::BTreeMap<PluginId, ExtensionIcon>>>,
     inspections: Arc<Mutex<Vec<DropInInspection>>>,
     state_reads: Arc<AtomicUsize>,
     inspect_reads: Arc<AtomicUsize>,
-    confirm_calls: Arc<Mutex<Vec<(PluginId, String, u64)>>>,
+    confirm_calls: Arc<Mutex<Vec<(PluginId, String)>>>,
     conflict_confirmation: Arc<AtomicBool>,
     /// 状态读取失败独立注入；市场目录仍应可浏览。
     fail_state: Arc<AtomicBool>,
@@ -503,9 +409,9 @@ struct FakeStore {
 
 impl FakeStore {
     /// 每份夹具独立持有状态与计数器，避免并行测试共享可变证据。
-    fn new(state: PluginStoreState, inspections: Vec<DropInInspection>) -> Self {
+    fn new(overview: ExtensionsOverview, inspections: Vec<DropInInspection>) -> Self {
         Self {
-            state: Arc::new(Mutex::new(state)),
+            overview: Arc::new(Mutex::new(overview)),
             icons: Arc::new(Mutex::new(std::collections::BTreeMap::new())),
             inspections: Arc::new(Mutex::new(inspections)),
             state_reads: Arc::new(AtomicUsize::new(0)),
@@ -529,6 +435,11 @@ impl FakeStore {
 impl PluginPackageStore for FakeStore {
     /// 每次读取都计数，用于证明冲突后确实重新回读了权威状态。
     async fn state(&self) -> AppResult<PluginStoreState> {
+        Ok(self.overview().await?.state)
+    }
+
+    /// 每次读取都计数，用于证明冲突后确实重新回读了权威概览。
+    async fn overview(&self) -> AppResult<ExtensionsOverview> {
         self.state_reads.fetch_add(1, Ordering::SeqCst);
         let gate = self.state_gate.lock().unwrap().take();
         if let Some(gate) = gate {
@@ -537,7 +448,7 @@ impl PluginPackageStore for FakeStore {
         if self.fail_state.load(Ordering::SeqCst) {
             return Err(AppError::infrastructure("测试状态仓储不可读"));
         }
-        Ok(self.state.lock().unwrap().clone())
+        Ok(self.overview.lock().unwrap().clone())
     }
 
     /// 目录安装按脚本顺序返回终态；成功时同步推进记录与 pending，让批量路径的
@@ -563,33 +474,30 @@ impl PluginPackageStore for FakeStore {
             FakeInstallOutcome::Unknown => Err(AppError::outcome_unknown("测试安装结果未知")),
             FakeInstallOutcome::Cancelled => Err(AppError::cancelled("测试安装已取消")),
             FakeInstallOutcome::Success | FakeInstallOutcome::SuccessWithCleanupWarning => {
-                let mut state = self.state.lock().unwrap();
-                let mut record = state
-                    .plugins
-                    .get(&selection.id)
-                    .cloned()
-                    .unwrap_or_else(|| {
-                        installed_record(PluginSource::Official, PluginInstallStatus::Ready)
-                    });
-                record.active = selection.version.clone();
-                record.status = PluginInstallStatus::Ready;
-                record.fingerprint = Some(PluginFingerprint::parse(fingerprint()).unwrap());
-                state.plugins.insert(selection.id.clone(), record);
-                state.pending.push(PendingPluginChange::Update {
-                    id: selection.id.clone(),
-                    to: selection.version.clone(),
-                    staged: format!("staged-{}", selection.id.as_str()),
-                    fingerprint: None,
-                });
-                state.revision += 1;
-                let revision = state.revision;
-                drop(state);
+                let mut overview = self.overview.lock().unwrap();
+                let view = overview
+                    .installed
+                    .entry(selection.id.clone())
+                    .or_insert_with(|| installed_record(PluginInstallStatus::Ready));
+                view.version = Some(selection.version.clone());
+                view.status = PluginInstallStatus::Ready;
+                overview
+                    .state
+                    .enabled
+                    .entry(selection.id.clone())
+                    .or_insert(true);
+                overview.pending.insert(
+                    selection.id.clone(),
+                    PendingPluginOperation::Update {
+                        version: Some(selection.version.clone()),
+                    },
+                );
+                drop(overview);
                 // 每项提交后让下一次回读失败，覆盖“已提交但回读失败”的停止边界。
                 if self.fail_state_after_change.swap(false, Ordering::SeqCst) {
                     self.fail_state.store(true, Ordering::SeqCst);
                 }
                 Ok(ExtensionReceipt {
-                    revision,
                     restart_required: true,
                     cleanup_warning: (outcome == FakeInstallOutcome::SuccessWithCleanupWarning)
                         .then(|| AppError::infrastructure("测试残留未清理")),
@@ -636,27 +544,34 @@ impl PluginPackageStore for FakeStore {
         if self.change_outcome_unknown.load(Ordering::SeqCst) {
             return Err(AppError::outcome_unknown("测试未知提交"));
         }
-        let (id, enabled) = match change {
-            ExtensionChange::Enable(id) => (id, true),
-            ExtensionChange::Disable(id) => (id, false),
-            _ => return Err(AppError::invalid("测试不支持该变更")),
-        };
-        let mut state = self.state.lock().unwrap();
-        if let Some(record) = state.plugins.get_mut(&id) {
-            record.enabled = enabled;
+        let mut overview = self.overview.lock().unwrap();
+        match change {
+            ExtensionChange::Enable(id) => {
+                if let Some(view) = overview.installed.get_mut(&id) {
+                    view.enabled = true;
+                }
+                overview.state.enabled.insert(id, true);
+            }
+            ExtensionChange::Disable(id) => {
+                if let Some(view) = overview.installed.get_mut(&id) {
+                    view.enabled = false;
+                }
+                overview.state.enabled.insert(id, false);
+            }
+            ExtensionChange::Uninstall(id) => {
+                overview.pending.insert(id, PendingPluginOperation::Remove);
+            }
+            ExtensionChange::RemoveMissingRecord(id) => {
+                overview.installed.remove(&id);
+                overview.state.enabled.remove(&id);
+                overview.state.dev_links.remove(&id);
+            }
         }
-        state.pending.push(if enabled {
-            PendingPluginChange::Enable { id }
-        } else {
-            PendingPluginChange::Disable { id }
-        });
-        state.revision += 1;
-        // 模拟“提交成功、随后回读失败”：下一次 state() 返回错误，页面必须停写并回读。
+        // 模拟“提交成功、随后回读失败”：下一次 overview() 返回错误，页面必须停写并回读。
         if self.fail_state_after_change.swap(false, Ordering::SeqCst) {
             self.fail_state.store(true, Ordering::SeqCst);
         }
         Ok(ExtensionReceipt {
-            revision: state.revision,
             restart_required: true,
             cleanup_warning: None,
         })
@@ -675,32 +590,22 @@ impl PluginPackageStore for FakeStore {
         &self,
         id: PluginId,
         expected_fingerprint: String,
-        expected_revision: u64,
     ) -> AppResult<ExtensionReceipt> {
-        self.confirm_calls.lock().unwrap().push((
-            id.clone(),
-            expected_fingerprint,
-            expected_revision,
-        ));
+        self.confirm_calls
+            .lock()
+            .unwrap()
+            .push((id.clone(), expected_fingerprint));
         if self.conflict_confirmation.load(Ordering::SeqCst) {
             return Err(AppError::conflict("插件状态已更改"));
         }
-        let mut state = self.state.lock().unwrap();
-        if state.revision != expected_revision {
-            return Err(AppError::conflict("插件状态已更改"));
-        }
-        let record = state
-            .plugins
+        let mut overview = self.overview.lock().unwrap();
+        let view = overview
+            .installed
             .get_mut(&id)
             .ok_or_else(|| AppError::not_found("测试插件不存在"))?;
-        record.confirmed = true;
-        record.enabled = true;
-        state
-            .pending
-            .push(PendingPluginChange::Enable { id: id.clone() });
-        state.revision += 1;
-        let revision = state.revision;
-        drop(state);
+        view.enabled = true;
+        overview.state.enabled.insert(id.clone(), true);
+        drop(overview);
         if let Some(inspection) = self
             .inspections
             .lock()
@@ -708,12 +613,9 @@ impl PluginPackageStore for FakeStore {
             .iter_mut()
             .find(|inspection| inspection.id == id)
         {
-            inspection.confirmed = true;
             inspection.enabled = true;
-            inspection.revision = revision;
         }
         Ok(ExtensionReceipt {
-            revision,
             restart_required: true,
             cleanup_warning: None,
         })
@@ -935,25 +837,22 @@ fn selecting_drop_in_skips_readme(app: &mut TestAppContext) {
         "acme.notes",
         PluginInstallStatus::Ready,
         Some(fingerprint()),
-        3,
         false,
     );
-    let mut state = PluginStoreState {
-        revision: 3,
-        ..Default::default()
-    };
-    state.plugins.insert(
+    let mut overview = ExtensionsOverview::default();
+    overview.installed.insert(
         drop_in.id.clone(),
-        installed_record(PluginSource::DropIn, PluginInstallStatus::Ready),
+        installed_record(PluginInstallStatus::Ready),
     );
-    let store = Arc::new(FakeStore::new(state.clone(), vec![drop_in.clone()]));
+    let store = Arc::new(FakeStore::new(overview.clone(), vec![drop_in.clone()]));
     let catalog = Arc::new(FakeCatalog::default());
     let calls = catalog.readme_calls.clone();
     let (runtime, page, visual) = page_fixture(app, store, catalog);
 
     visual.update(|_, app| {
         page.update(app, |page, cx| {
-            page.state = Some(state.clone());
+            page.overview = Some(overview.clone());
+            page.drop_ins = vec![drop_in.clone()];
             page.catalog = Some(empty_catalog_snapshot());
             page.select(SelectedEntry::Plugin(drop_in.id.clone()), cx);
         });
@@ -980,25 +879,21 @@ fn unconfirmed_drop_in_record_wins_over_same_id_catalog_entry(app: &mut TestAppC
         "acme.notes",
         PluginInstallStatus::Ready,
         Some(fingerprint()),
-        3,
         false,
     );
-    let mut state = PluginStoreState {
-        revision: 3,
-        ..Default::default()
-    };
-    state.plugins.insert(
+    let mut overview = ExtensionsOverview::default();
+    overview.installed.insert(
         drop_in.id.clone(),
-        installed_record(PluginSource::DropIn, PluginInstallStatus::Ready),
+        installed_record(PluginInstallStatus::Ready),
     );
-    let store = Arc::new(FakeStore::new(state.clone(), vec![drop_in.clone()]));
+    let store = Arc::new(FakeStore::new(overview.clone(), vec![drop_in.clone()]));
     let catalog = Arc::new(FakeCatalog::default());
     let readme_calls = catalog.readme_calls.clone();
     let snapshot = catalog_snapshot(vec![catalog_plugin("acme.notes")]);
     let (runtime, page, visual) = page_fixture(app, store, catalog);
     visual.update(|_, app| {
         page.update(app, |page, _| {
-            page.state = Some(state.clone());
+            page.overview = Some(overview.clone());
             page.drop_ins = vec![drop_in.clone()];
             page.catalog = Some(snapshot.clone());
             page.active = true;
@@ -1008,9 +903,8 @@ fn unconfirmed_drop_in_record_wins_over_same_id_catalog_entry(app: &mut TestAppC
         let rows = page.read(app).visible_rows(&snapshot.catalog.plugins, "");
         assert_eq!(rows.len(), 1, "目录行与记录行不能同时出现");
         assert_eq!(rows[0].element_key, drop_in.id.as_str());
-        assert!(unconfirmed_drop_in(Some(&state), &drop_in.id).is_some());
         assert_eq!(
-            stored_actions_policy(&state.plugins[&drop_in.id], Some(&drop_in)),
+            stored_actions_policy(&overview.installed[&drop_in.id], Some(&drop_in)),
             StoredActionsPolicy::ConfirmDropIn
         );
     });
@@ -1032,24 +926,22 @@ fn unconfirmed_drop_in_record_wins_over_same_id_catalog_entry(app: &mut TestAppC
 #[gpui_kit::test]
 fn confirmed_drop_in_with_same_id_catalog_entry_requests_readme(app: &mut TestAppContext) {
     let id = PluginId::parse("acme.notes").unwrap();
-    let mut record = installed_record(PluginSource::DropIn, PluginInstallStatus::Ready);
-    record.confirmed = true;
-    let mut state = PluginStoreState {
-        revision: 3,
-        ..Default::default()
-    };
-    state.plugins.insert(id.clone(), record);
+    let mut overview = ExtensionsOverview::default();
+    overview.installed.insert(
+        id.clone(),
+        installed_view(true, false, PluginInstallStatus::Ready),
+    );
     let catalog = Arc::new(FakeCatalog::default());
     let readme_calls = catalog.readme_calls.clone();
     let snapshot = catalog_snapshot(vec![catalog_plugin(id.as_str())]);
     let (runtime, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(state.clone(), Vec::new())),
+        Arc::new(FakeStore::new(overview.clone(), Vec::new())),
         catalog,
     );
     visual.update(|_, app| {
         page.update(app, |page, _| {
-            page.state = Some(state.clone());
+            page.overview = Some(overview.clone());
             page.catalog = Some(snapshot.clone());
             page.active = true;
         });
@@ -1084,18 +976,14 @@ fn drop_in_reload_release_on_deactivate_allows_immediate_activate(app: &mut Test
         "acme.notes",
         PluginInstallStatus::Ready,
         Some(fingerprint()),
-        3,
         false,
     );
-    let mut state = PluginStoreState {
-        revision: 3,
-        ..Default::default()
-    };
-    state.plugins.insert(
+    let mut overview = ExtensionsOverview::default();
+    overview.installed.insert(
         drop_in.id.clone(),
-        installed_record(PluginSource::DropIn, PluginInstallStatus::Ready),
+        installed_record(PluginInstallStatus::Ready),
     );
-    let store = Arc::new(FakeStore::new(state.clone(), vec![drop_in.clone()]));
+    let store = Arc::new(FakeStore::new(overview.clone(), vec![drop_in.clone()]));
     let state_reads = store.state_reads.clone();
     let catalog = Arc::new(FakeCatalog::default());
     let snapshot = empty_catalog_snapshot();
@@ -1103,7 +991,7 @@ fn drop_in_reload_release_on_deactivate_allows_immediate_activate(app: &mut Test
     let (runtime, page, visual) = page_fixture(app, store, catalog);
     visual.update(|_, app| {
         page.update(app, |page, cx| {
-            page.state = Some(state.clone());
+            page.overview = Some(overview.clone());
             page.drop_ins = vec![drop_in.clone()];
             page.catalog = Some(snapshot.clone());
             page.active = true;
@@ -1119,7 +1007,7 @@ fn drop_in_reload_release_on_deactivate_allows_immediate_activate(app: &mut Test
         let page = page.read(app);
         assert!(!page.busy, "读取收尾后页面不能卡在 busy");
         assert!(state_reads.load(Ordering::SeqCst) >= 2);
-        assert!(page.state.is_some());
+        assert!(page.overview.is_some());
     });
 }
 
@@ -1127,16 +1015,12 @@ fn drop_in_reload_release_on_deactivate_allows_immediate_activate(app: &mut Test
 #[gpui_kit::test]
 fn refresh_reloads_drop_in_observation_for_confirmation(app: &mut TestAppContext) {
     let id = PluginId::parse("acme.notes").unwrap();
-    let missing = drop_in_inspection("acme.notes", PluginInstallStatus::Missing, None, 3, false);
-    let mut state = PluginStoreState {
-        revision: 3,
-        ..Default::default()
-    };
-    state.plugins.insert(
-        id.clone(),
-        installed_record(PluginSource::DropIn, PluginInstallStatus::Ready),
-    );
-    let store = Arc::new(FakeStore::new(state.clone(), vec![missing.clone()]));
+    let missing = drop_in_inspection("acme.notes", PluginInstallStatus::Missing, None, false);
+    let mut overview = ExtensionsOverview::default();
+    overview
+        .installed
+        .insert(id.clone(), installed_record(PluginInstallStatus::Ready));
+    let store = Arc::new(FakeStore::new(overview.clone(), vec![missing.clone()]));
     let inspections = store.inspections.clone();
     let confirm_calls = store.confirm_calls.clone();
     let catalog = Arc::new(FakeCatalog::default());
@@ -1145,13 +1029,13 @@ fn refresh_reloads_drop_in_observation_for_confirmation(app: &mut TestAppContext
     let (runtime, page, visual) = page_fixture(app, store, catalog);
     visual.update(|_, app| {
         page.update(app, |page, _| {
-            page.state = Some(state.clone());
+            page.overview = Some(overview.clone());
             page.drop_ins = vec![missing];
             page.catalog = Some(snapshot.clone());
             page.active = true;
         });
         assert_eq!(
-            stored_actions_policy(&state.plugins[&id], page.read(app).drop_ins.first()),
+            stored_actions_policy(&overview.installed[&id], page.read(app).drop_ins.first()),
             StoredActionsPolicy::Unavailable
         );
         // 模拟用户修好磁盘文件；工具栏刷新应取得新的指纹，旧观察不能继续阻塞确认。
@@ -1159,7 +1043,6 @@ fn refresh_reloads_drop_in_observation_for_confirmation(app: &mut TestAppContext
             "acme.notes",
             PluginInstallStatus::Ready,
             Some(fingerprint()),
-            3,
             false,
         )];
         page.update(app, |page, cx| page.refresh(cx));
@@ -1170,7 +1053,7 @@ fn refresh_reloads_drop_in_observation_for_confirmation(app: &mut TestAppContext
         let inspection = page.drop_ins.first().expect("刷新后观察存在");
         assert!(drop_in_confirmable(inspection));
         assert_eq!(
-            stored_actions_policy(&state.plugins[&id], Some(inspection)),
+            stored_actions_policy(&overview.installed[&id], Some(inspection)),
             StoredActionsPolicy::ConfirmDropIn
         );
         drop_in_confirmation_operation(inspection).expect("修好文件后应能确认")
@@ -1181,29 +1064,25 @@ fn refresh_reloads_drop_in_observation_for_confirmation(app: &mut TestAppContext
     pump(&runtime, visual);
     assert_eq!(
         confirm_calls.lock().unwrap().as_slice(),
-        &[(id.clone(), fingerprint(), 3)]
+        &[(id.clone(), fingerprint())]
     );
 }
 
-/// 确认失败于修订冲突时不重试旧值，而是提示并重新读取状态与观察。
+/// 确认失败于冲突时不重试旧值，而是提示并重新读取状态与观察。
 #[gpui_kit::test]
 fn stale_drop_in_confirmation_prompts_and_reloads_without_retry(app: &mut TestAppContext) {
     let drop_in = drop_in_inspection(
         "acme.notes",
         PluginInstallStatus::Ready,
         Some(fingerprint()),
-        3,
         false,
     );
-    let mut state = PluginStoreState {
-        revision: 3,
-        ..Default::default()
-    };
-    state.plugins.insert(
+    let mut overview = ExtensionsOverview::default();
+    overview.installed.insert(
         drop_in.id.clone(),
-        installed_record(PluginSource::DropIn, PluginInstallStatus::Ready),
+        installed_record(PluginInstallStatus::Ready),
     );
-    let store = Arc::new(FakeStore::new(state.clone(), vec![drop_in.clone()]));
+    let store = Arc::new(FakeStore::new(overview.clone(), vec![drop_in.clone()]));
     store.conflict_confirmation.store(true, Ordering::SeqCst);
     let state_reads = store.state_reads.clone();
     let inspect_reads = store.inspect_reads.clone();
@@ -1211,7 +1090,7 @@ fn stale_drop_in_confirmation_prompts_and_reloads_without_retry(app: &mut TestAp
     let operation = drop_in_confirmation_operation(&drop_in).expect("就绪观察应能确认");
     visual.update(|_, app| {
         page.update(app, |page, cx| {
-            page.state = Some(state.clone());
+            page.overview = Some(overview.clone());
             page.drop_ins = vec![drop_in.clone()];
             page.run_operation(operation.clone(), cx);
         });
@@ -1242,12 +1121,11 @@ fn stale_drop_in_confirmation_prompts_and_reloads_without_retry(app: &mut TestAp
 #[gpui_kit::test]
 fn catalog_failure_does_not_block_installed_state(app: &mut TestAppContext) {
     let id = PluginId::parse("acme.notes").unwrap();
-    let mut state = PluginStoreState::default();
-    state.plugins.insert(
-        id.clone(),
-        installed_record(PluginSource::Official, PluginInstallStatus::Ready),
-    );
-    let store = Arc::new(FakeStore::new(state, Vec::new()));
+    let mut overview = ExtensionsOverview::default();
+    overview
+        .installed
+        .insert(id.clone(), installed_record(PluginInstallStatus::Ready));
+    let store = Arc::new(FakeStore::new(overview, Vec::new()));
     let catalog = Arc::new(FakeCatalog::default());
     catalog.fail_cached.store(true, Ordering::SeqCst);
     let (runtime, page, visual) = page_fixture(app, store, catalog);
@@ -1257,7 +1135,7 @@ fn catalog_failure_does_not_block_installed_state(app: &mut TestAppContext) {
     pump(&runtime, visual);
     visual.update(|_, app| {
         let page = page.read(app);
-        assert!(page.state.is_some(), "状态读取不能被目录失败阻断");
+        assert!(page.overview.is_some(), "状态读取不能被目录失败阻断");
         assert!(page.catalog_error.is_some(), "目录失败必须单独记录");
         assert!(page.state_error.is_none());
         assert!(!page.busy);
@@ -1275,13 +1153,11 @@ fn catalog_failure_does_not_block_installed_state(app: &mut TestAppContext) {
 #[gpui_kit::test]
 fn state_failure_does_not_block_catalog_browsing(app: &mut TestAppContext) {
     let id = PluginId::parse("acme.notes").unwrap();
-    let store = Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new()));
+    let store = Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new()));
     store.fail_state.store(true, Ordering::SeqCst);
     let catalog = Arc::new(FakeCatalog::default());
     let snapshot = catalog_snapshot(vec![catalog_plugin(id.as_str())]);
     *catalog.cached_snapshot.lock().unwrap() = Some(snapshot.clone());
-    // 缓存时间戳为 0 会触发进入时的按需刷新；让刷新也返回同一份已验证快照，
-    // 才能证明目录路径本身健康，catalog_error 为空不是被状态失败掩盖。
     *catalog.refresh_snapshot.lock().unwrap() = Some(snapshot.clone());
     let (runtime, page, visual) = page_fixture(app, store, catalog);
     visual.update(|_, app| {
@@ -1309,7 +1185,7 @@ fn state_failure_does_not_block_catalog_browsing(app: &mut TestAppContext) {
 #[gpui_kit::test]
 fn catalog_result_lands_before_state_finishes(app: &mut TestAppContext) {
     let id = PluginId::parse("acme.notes").unwrap();
-    let store = Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new()));
+    let store = Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new()));
     let (gate_tx, gate_rx) = oneshot::channel();
     *store.state_gate.lock().unwrap() = Some(gate_rx);
     let catalog = Arc::new(FakeCatalog::default());
@@ -1323,7 +1199,7 @@ fn catalog_result_lands_before_state_finishes(app: &mut TestAppContext) {
     visual.update(|_, app| {
         let page = page.read(app);
         assert!(page.catalog.is_some(), "目录结果必须先独立落地");
-        assert!(page.state.is_none(), "状态读取仍被冻结");
+        assert!(page.overview.is_none(), "状态读取仍被冻结");
         assert!(page.busy, "任一侧未完成时页面仍应保持忙态");
         assert!(
             page.visible_rows(&snapshot.catalog.plugins, "")
@@ -1336,7 +1212,7 @@ fn catalog_result_lands_before_state_finishes(app: &mut TestAppContext) {
     pump(&runtime, visual);
     visual.update(|_, app| {
         let page = page.read(app);
-        assert!(page.state.is_some(), "放行后状态结果落地");
+        assert!(page.overview.is_some(), "放行后状态结果落地");
         assert!(!page.busy, "两侧都结束后释放忙态");
     });
 }
@@ -1344,7 +1220,7 @@ fn catalog_result_lands_before_state_finishes(app: &mut TestAppContext) {
 /// 离开分类会推进代次并取消读取；迟到的目录回执不能写回已离开的页面。
 #[gpui_kit::test]
 fn leaving_section_discards_late_catalog_result(app: &mut TestAppContext) {
-    let store = Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new()));
+    let store = Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new()));
     let catalog = Arc::new(FakeCatalog::default());
     let (gate_tx, gate_rx) = oneshot::channel();
     *catalog.cached_gate.lock().unwrap() = Some(gate_rx);
@@ -1364,31 +1240,27 @@ fn leaving_section_discards_late_catalog_result(app: &mut TestAppContext) {
     });
 }
 
-/// 确认成功携带观察时的指纹与修订，并回读状态撤下确认入口。
+/// 确认成功携带观察时的指纹，并回读状态撤下确认入口。
 #[gpui_kit::test]
 fn confirming_drop_in_uses_frozen_observation(app: &mut TestAppContext) {
     let drop_in = drop_in_inspection(
         "acme.notes",
         PluginInstallStatus::Ready,
         Some(fingerprint()),
-        3,
         false,
     );
-    let mut state = PluginStoreState {
-        revision: 3,
-        ..Default::default()
-    };
-    state.plugins.insert(
+    let mut overview = ExtensionsOverview::default();
+    overview.installed.insert(
         drop_in.id.clone(),
-        installed_record(PluginSource::DropIn, PluginInstallStatus::Ready),
+        installed_record(PluginInstallStatus::Ready),
     );
-    let store = Arc::new(FakeStore::new(state.clone(), vec![drop_in.clone()]));
+    let store = Arc::new(FakeStore::new(overview.clone(), vec![drop_in.clone()]));
     let confirm_calls = store.confirm_calls.clone();
     let (runtime, page, visual) = page_fixture(app, store, Arc::new(FakeCatalog::default()));
     let operation = drop_in_confirmation_operation(&drop_in).expect("就绪观察应能确认");
     visual.update(|_, app| {
         page.update(app, |page, cx| {
-            page.state = Some(state.clone());
+            page.overview = Some(overview.clone());
             page.drop_ins = vec![drop_in.clone()];
             page.run_operation(operation.clone(), cx);
         });
@@ -1396,21 +1268,21 @@ fn confirming_drop_in_uses_frozen_observation(app: &mut TestAppContext) {
     pump(&runtime, visual);
     assert_eq!(
         confirm_calls.lock().unwrap().as_slice(),
-        &[(drop_in.id.clone(), fingerprint(), 3)]
+        &[(drop_in.id.clone(), fingerprint())]
     );
     visual.update(|_, app| {
         let page = page.read(app);
         assert!(page.status.is_none(), "确认成功不应留下错误提示");
         assert!(page.retry_operation.is_none());
         assert!(
-            page.state.as_ref().unwrap().plugins[&drop_in.id].confirmed,
+            page.overview.as_ref().unwrap().installed[&drop_in.id].enabled,
             "确认成功后权威状态必须回读"
         );
         assert!(
             page.drop_ins
                 .iter()
                 .find(|inspection| inspection.id == drop_in.id)
-                .is_some_and(|inspection| inspection.confirmed),
+                .is_some_and(|inspection| inspection.enabled),
             "观察也要刷新，详情不能继续显示确认入口"
         );
     });
@@ -1455,12 +1327,12 @@ fn empty_state_distinguishes_failure_filter_and_real_empty() {
 fn header_status_marks_unknown_state(app: &mut TestAppContext) {
     let (_, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new())),
+        Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new())),
         Arc::new(FakeCatalog::default()),
     );
     visual.update(|_, app| {
         page.update(app, |page, _| {
-            page.state = Some(PluginStoreState::default());
+            page.overview = Some(ExtensionsOverview::default());
             page.state_error = Some("状态不可读".to_owned());
         });
         assert_eq!(
@@ -1480,15 +1352,10 @@ fn header_status_marks_unknown_state(app: &mut TestAppContext) {
 fn pending_first_install_status_is_single_submission_fact() {
     let plugin = catalog_plugin("acme.market-two");
     let available = selection(&plugin, "1.0.0", Some(&test_identity())).expect("可安装版本");
-    let install = PendingPluginChange::Install {
-        id: plugin.id.clone(),
-        to: PluginVersion::parse("1.0.0").unwrap(),
-        staged: "staged-install".into(),
-        fingerprint: None,
-        source: PluginSource::Official,
-        installed_at: "2026-01-01T00:00:00Z".into(),
+    let install = PendingPluginOperation::Install {
+        version: Some(PluginVersion::parse("1.0.0").unwrap()),
     };
-    let first = detail_version_line(Some(&available), None, Some(&install), false);
+    let first = detail_version_line(Some(&available), None, Some(&install));
     assert!(
         first.contains("安装已提交") || first.contains("Installation submitted"),
         "{first}"
@@ -1506,15 +1373,12 @@ fn pending_first_install_status_is_single_submission_fact() {
         "首次安装待重启不再重复版本: {first}"
     );
 
-    let mut installed = installed_record(PluginSource::Official, PluginInstallStatus::Ready);
-    installed.active = PluginVersion::parse("0.9.0").unwrap();
-    let update = PendingPluginChange::Update {
-        id: plugin.id.clone(),
-        to: PluginVersion::parse("1.1.0").unwrap(),
-        staged: "staged-update".into(),
-        fingerprint: None,
+    let mut installed = installed_record(PluginInstallStatus::Ready);
+    installed.version = Some(PluginVersion::parse("0.9.0").unwrap());
+    let update = PendingPluginOperation::Update {
+        version: Some(PluginVersion::parse("1.1.0").unwrap()),
     };
-    let update = detail_version_line(Some(&available), Some(&installed), Some(&update), false);
+    let update = detail_version_line(Some(&available), Some(&installed), Some(&update));
     assert!(update.contains("0.9.0"), "{update}");
     assert!(update.contains("1.1.0"), "{update}");
     assert!(
@@ -1527,21 +1391,18 @@ fn pending_first_install_status_is_single_submission_fact() {
     );
 }
 
-/// 待重启文案跟随真实变更类型；同版本启停/卸载不能被投影成“更新至”。
+/// 待重启文案跟随真实变更类型；卸载不能被投影成“更新至”。
 #[test]
 fn pending_version_line_distinguishes_change_kind() {
     let plugin = catalog_plugin("acme.market-two");
     let available = selection(&plugin, "1.0.0", Some(&test_identity())).expect("可安装版本");
-    let mut installed = installed_record(PluginSource::Official, PluginInstallStatus::Ready);
-    installed.active = PluginVersion::parse("0.9.0").unwrap();
+    let mut installed = installed_record(PluginInstallStatus::Ready);
+    installed.version = Some(PluginVersion::parse("0.9.0").unwrap());
 
-    let update = PendingPluginChange::Update {
-        id: plugin.id.clone(),
-        to: PluginVersion::parse("1.1.0").unwrap(),
-        staged: "staged-update".into(),
-        fingerprint: None,
+    let update = PendingPluginOperation::Update {
+        version: Some(PluginVersion::parse("1.1.0").unwrap()),
     };
-    let update_line = detail_version_line(Some(&available), Some(&installed), Some(&update), false);
+    let update_line = detail_version_line(Some(&available), Some(&installed), Some(&update));
     assert!(
         update_line.contains("当前 v0.9.0") || update_line.contains("Current v0.9.0"),
         "{update_line}"
@@ -1556,185 +1417,23 @@ fn pending_version_line_distinguishes_change_kind() {
         "{update_line}"
     );
 
-    installed.active = PluginVersion::parse("1.0.0").unwrap();
-    for change in [
-        PendingPluginChange::Disable {
-            id: plugin.id.clone(),
-        },
-        PendingPluginChange::Enable {
-            id: plugin.id.clone(),
-        },
-        PendingPluginChange::Uninstall {
-            id: plugin.id.clone(),
-            operation_id: String::new(),
-        },
-    ] {
-        let line = detail_version_line(Some(&available), Some(&installed), Some(&change), false);
-        assert!(
-            line.contains("变更已提交") || line.contains("Change submitted"),
-            "{line}"
-        );
-        assert!(
-            !line.contains("更新至") && !line.contains("Update to"),
-            "{line}"
-        );
-        assert!(
-            !line.contains("安装已提交") && !line.contains("Installation submitted"),
-            "{line}"
-        );
-    }
-}
-
-/// 启动应用 pending 失败时版本行必须陈述失败；只有 pending_failures 绑定才成立，
-/// 遗留无绑定 failure 不能误配后来排队的新变更。
-#[test]
-fn pending_version_line_prefers_bound_failure_and_ignores_legacy_failure() {
-    let plugin = catalog_plugin("acme.market-two");
-    let available = selection(&plugin, "1.0.0", Some(&test_identity())).expect("可安装版本");
-    let mut installed = installed_record(PluginSource::Official, PluginInstallStatus::Ready);
-    installed.active = PluginVersion::parse("0.9.0").unwrap();
-    let update = PendingPluginChange::Update {
-        id: plugin.id.clone(),
-        to: PluginVersion::parse("1.1.0").unwrap(),
-        staged: "staged-update".into(),
-        fingerprint: None,
-    };
-
-    let mut state = PluginStoreState::default();
-    state.plugins.insert(plugin.id.clone(), installed.clone());
-    state.pending.push(update.clone());
-    state
-        .failures
-        .insert(plugin.id.clone(), "插件启动失败".into());
-
-    // 只有 failures 没有 pending_failures 时属于遗留失败，不能借用给新 pending。
-    assert!(cancelable_failed_change(&state, &plugin.id).is_none());
-    let normal = detail_version_line(
+    installed.version = Some(PluginVersion::parse("1.0.0").unwrap());
+    let line = detail_version_line(
         Some(&available),
         Some(&installed),
-        Some(&update),
-        cancelable_failed_change(&state, &plugin.id).is_some(),
+        Some(&PendingPluginOperation::Remove),
     );
     assert!(
-        normal.contains("更新至 v1.1.0") || normal.contains("Update to v1.1.0"),
-        "{normal}"
+        line.contains("变更已提交") || line.contains("Change submitted"),
+        "{line}"
     );
     assert!(
-        !normal.contains("变更失败") && !normal.contains("Change failed"),
-        "{normal}"
-    );
-
-    // 绑定后版本行优先陈述失败与当前版本，不能再声称已提交待生效。
-    state.pending_failures.insert(plugin.id.clone());
-    assert!(cancelable_failed_change(&state, &plugin.id).is_some());
-    let failed = detail_version_line(
-        Some(&available),
-        Some(&installed),
-        Some(&update),
-        cancelable_failed_change(&state, &plugin.id).is_some(),
+        !line.contains("更新至") && !line.contains("Update to"),
+        "{line}"
     );
     assert!(
-        failed.contains("当前 v0.9.0") || failed.contains("Current v0.9.0"),
-        "{failed}"
-    );
-    assert!(
-        failed.contains("变更失败") || failed.contains("Change failed"),
-        "{failed}"
-    );
-    assert!(
-        !failed.contains("已提交") && !failed.contains("submitted"),
-        "{failed}"
-    );
-    assert!(
-        !failed.contains("重启后生效") && !failed.contains("Restart required"),
-        "{failed}"
-    );
-
-    for change in [
-        PendingPluginChange::Disable {
-            id: plugin.id.clone(),
-        },
-        PendingPluginChange::Uninstall {
-            id: plugin.id.clone(),
-            operation_id: String::new(),
-        },
-    ] {
-        let line = detail_version_line(Some(&available), Some(&installed), Some(&change), true);
-        assert!(
-            line.contains("变更失败") || line.contains("Change failed"),
-            "{line}"
-        );
-        assert!(
-            !line.contains("更新至") && !line.contains("Update to"),
-            "{line}"
-        );
-        assert!(
-            !line.contains("已提交") && !line.contains("submitted"),
-            "{line}"
-        );
-    }
-}
-
-/// 详情版本行必须使用真实 pending 失败绑定；无绑定 failure 不能切换失败投影。
-#[gpui_kit::test]
-fn detail_version_line_uses_bound_failure_projection(app: &mut TestAppContext) {
-    let id = PluginId::parse("acme.failure").unwrap();
-    let snapshot = catalog_snapshot(vec![catalog_plugin(id.as_str())]);
-    let mut installed = installed_record(PluginSource::Official, PluginInstallStatus::Ready);
-    installed.active = PluginVersion::parse("0.9.0").unwrap();
-    let mut state = PluginStoreState::default();
-    state.plugins.insert(id.clone(), installed);
-    state.pending.push(PendingPluginChange::Update {
-        id: id.clone(),
-        to: PluginVersion::parse("1.1.0").unwrap(),
-        staged: "staged-update".into(),
-        fingerprint: None,
-    });
-    state.failures.insert(id.clone(), "插件启动失败".into());
-    let (runtime, page, visual) = page_fixture(
-        app,
-        Arc::new(FakeStore::new(state.clone(), Vec::new())),
-        Arc::new(FakeCatalog::default()),
-    );
-    visual.update(|_, app| {
-        page.update(app, |page, _| {
-            page.catalog = Some(snapshot.clone());
-            page.state = Some(state.clone());
-            page.active = true;
-        });
-        page.update(app, |page, cx| {
-            page.select(SelectedEntry::Plugin(id.clone()), cx)
-        });
-    });
-    pump(&runtime, visual);
-    assert!(
-        visual.debug_bounds("extension-detail-version").is_some(),
-        "无绑定 failure 应保持正常版本行"
-    );
-    assert!(
-        visual
-            .debug_bounds("extension-detail-version-failed")
-            .is_none(),
-        "遗留 failure 不能误报为当前 pending 失败"
-    );
-
-    visual.update(|_, app| {
-        page.update(app, |page, _| {
-            if let Some(state) = page.state.as_mut() {
-                state.pending_failures.insert(id.clone());
-            }
-        });
-    });
-    pump(&runtime, visual);
-    assert!(
-        visual
-            .debug_bounds("extension-detail-version-failed")
-            .is_some(),
-        "绑定失败后版本行应切换为失败投影"
-    );
-    assert!(
-        visual.debug_bounds("extension-detail-version").is_none(),
-        "失败投影不能同时保留正常版本行"
+        !line.contains("安装已提交") && !line.contains("Installation submitted"),
+        "{line}"
     );
 }
 
@@ -1744,13 +1443,13 @@ fn detail_install_action_is_compact_and_left_aligned(app: &mut TestAppContext) {
     let snapshot = catalog_snapshot(vec![catalog_plugin(id.as_str())]);
     let (runtime, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new())),
+        Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new())),
         Arc::new(FakeCatalog::default()),
     );
     visual.update(|_, app| {
         page.update(app, |page, _| {
             page.catalog = Some(snapshot.clone());
-            page.state = Some(PluginStoreState::default());
+            page.overview = Some(ExtensionsOverview::default());
             page.active = true;
         });
         page.update(app, |page, cx| {
@@ -1792,13 +1491,13 @@ fn detail_install_action_is_compact_and_left_aligned(app: &mut TestAppContext) {
 fn header_more_menu_lists_source_and_file_at_all_widths(app: &mut TestAppContext) {
     let (runtime, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new())),
+        Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new())),
         Arc::new(FakeCatalog::default()),
     );
     visual.update(|_, app| {
         page.update(app, |page, _| {
             page.catalog = Some(empty_catalog_snapshot());
-            page.state = Some(PluginStoreState::default());
+            page.overview = Some(ExtensionsOverview::default());
             page.active = true;
         });
     });
@@ -1840,13 +1539,13 @@ fn header_more_menu_lists_source_and_file_at_all_widths(app: &mut TestAppContext
 fn catalog_source_menu_entry_opens_editor_at_all_widths(app: &mut TestAppContext) {
     let (runtime, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new())),
+        Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new())),
         Arc::new(FakeCatalog::default()),
     );
     visual.update(|_, app| {
         page.update(app, |page, _| {
             page.catalog = Some(empty_catalog_snapshot());
-            page.state = Some(PluginStoreState::default());
+            page.overview = Some(ExtensionsOverview::default());
             page.active = true;
         });
     });
@@ -1881,13 +1580,13 @@ fn catalog_source_menu_entry_opens_editor_at_all_widths(app: &mut TestAppContext
 fn state_error_recovery_lives_in_header_instead_of_toolbar(app: &mut TestAppContext) {
     let (runtime, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new())),
+        Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new())),
         Arc::new(FakeCatalog::default()),
     );
     visual.update(|_, app| {
         page.update(app, |page, _| {
             page.catalog = Some(empty_catalog_snapshot());
-            page.state = Some(PluginStoreState::default());
+            page.overview = Some(ExtensionsOverview::default());
             page.state_error = Some("状态不可读".to_owned());
             page.active = true;
         });
@@ -1921,13 +1620,13 @@ fn state_error_recovery_lives_in_header_instead_of_toolbar(app: &mut TestAppCont
 fn catalog_source_editor_prefills_and_focuses_input(app: &mut TestAppContext) {
     let (runtime, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new())),
+        Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new())),
         Arc::new(FakeCatalog::default()),
     );
     visual.update(|_, app| {
         page.update(app, |page, _| {
             page.catalog = Some(empty_catalog_snapshot());
-            page.state = Some(PluginStoreState::default());
+            page.overview = Some(ExtensionsOverview::default());
             page.active = true;
         });
     });
@@ -1974,7 +1673,7 @@ fn catalog_source_save_success_switches_source_and_refreshes(app: &mut TestAppCo
     let catalog = Arc::new(FakeCatalog::default());
     let (runtime, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new())),
+        Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new())),
         catalog.clone(),
     );
     let old = "https://old.example.com/catalog.json";
@@ -1982,7 +1681,7 @@ fn catalog_source_save_success_switches_source_and_refreshes(app: &mut TestAppCo
     visual.update(|_, app| {
         page.update(app, |page, _| {
             page.catalog = Some(empty_catalog_snapshot());
-            page.state = Some(PluginStoreState::default());
+            page.overview = Some(ExtensionsOverview::default());
             page.active = true;
             page.service.set_source_url(old).expect("旧来源可设置");
         });
@@ -2031,7 +1730,7 @@ fn catalog_source_save_failure_keeps_source_and_input(app: &mut TestAppContext) 
     let catalog = Arc::new(FakeCatalog::default());
     let (runtime, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new())),
+        Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new())),
         catalog.clone(),
     );
     let old = "https://old.example.com/catalog.json";
@@ -2039,7 +1738,7 @@ fn catalog_source_save_failure_keeps_source_and_input(app: &mut TestAppContext) 
     visual.update(|_, app| {
         page.update(app, |page, _| {
             page.catalog = Some(empty_catalog_snapshot());
-            page.state = Some(PluginStoreState::default());
+            page.overview = Some(ExtensionsOverview::default());
             page.active = true;
             page.service.set_source_url(old).expect("旧来源可设置");
         });
@@ -2088,7 +1787,7 @@ fn catalog_source_reopen_keeps_background_failure_without_reusing_pending(
     let catalog = Arc::new(FakeCatalog::default());
     let (runtime, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new())),
+        Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new())),
         catalog,
     );
     let old = "https://old.example.com/catalog.json";
@@ -2096,7 +1795,7 @@ fn catalog_source_reopen_keeps_background_failure_without_reusing_pending(
     visual.update(|_, app| {
         page.update(app, |page, _| {
             page.catalog = Some(empty_catalog_snapshot());
-            page.state = Some(PluginStoreState::default());
+            page.overview = Some(ExtensionsOverview::default());
             page.active = true;
             page.service.set_source_url(old).expect("旧来源可设置");
         });
@@ -2152,13 +1851,13 @@ fn catalog_source_restore_default_applies_official_source(app: &mut TestAppConte
     let catalog = Arc::new(FakeCatalog::default());
     let (runtime, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new())),
+        Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new())),
         catalog.clone(),
     );
     visual.update(|_, app| {
         page.update(app, |page, _| {
             page.catalog = Some(empty_catalog_snapshot());
-            page.state = Some(PluginStoreState::default());
+            page.overview = Some(ExtensionsOverview::default());
             page.active = true;
             page.service
                 .set_source_url("https://mirror.example.com/catalog.json")
@@ -2196,7 +1895,7 @@ fn catalog_source_restore_default_applies_official_source(app: &mut TestAppConte
 fn catalog_source_editor_respects_gates_and_close_cancels_open(app: &mut TestAppContext) {
     let (runtime, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new())),
+        Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new())),
         Arc::new(FakeCatalog::default()),
     );
     visual.update(|window, app| {
@@ -2228,13 +1927,13 @@ fn narrow_back_to_list_stays_content_sized(app: &mut TestAppContext) {
     let snapshot = catalog_snapshot(vec![catalog_plugin(id.as_str())]);
     let (runtime, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new())),
+        Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new())),
         Arc::new(FakeCatalog::default()),
     );
     visual.update(|_, app| {
         page.update(app, |page, _| {
             page.catalog = Some(snapshot.clone());
-            page.state = Some(PluginStoreState::default());
+            page.overview = Some(ExtensionsOverview::default());
             page.active = true;
         });
         page.update(app, |page, cx| {
@@ -2293,11 +1992,10 @@ fn list_entries_keep_header_and_row_indices_aligned() {
 #[gpui_kit::test]
 fn installed_rows_prefer_catalog_metadata(app: &mut TestAppContext) {
     let id = PluginId::parse("acme.notes").unwrap();
-    let mut state = PluginStoreState::default();
-    state.plugins.insert(
-        id.clone(),
-        installed_record(PluginSource::Official, PluginInstallStatus::Ready),
-    );
+    let mut overview = ExtensionsOverview::default();
+    overview
+        .installed
+        .insert(id.clone(), installed_record(PluginInstallStatus::Ready));
     let mut plugin = catalog_plugin(id.as_str());
     plugin.name.insert("en".to_owned(), "Notes".to_owned());
     plugin
@@ -2306,12 +2004,12 @@ fn installed_rows_prefer_catalog_metadata(app: &mut TestAppContext) {
     let snapshot = catalog_snapshot(vec![plugin]);
     let (_, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(state.clone(), Vec::new())),
+        Arc::new(FakeStore::new(overview.clone(), Vec::new())),
         Arc::new(FakeCatalog::default()),
     );
     visual.update(|_, app| {
         page.update(app, |page, _| {
-            page.state = Some(state.clone());
+            page.overview = Some(overview.clone());
             page.catalog = Some(snapshot.clone());
         });
         let rows = page.read(app).visible_rows(&snapshot.catalog.plugins, "");
@@ -2341,13 +2039,13 @@ fn narrow_arrow_selection_keeps_list_visible(app: &mut TestAppContext) {
     ]);
     let (_, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new())),
+        Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new())),
         Arc::new(FakeCatalog::default()),
     );
     visual.update(|_, app| {
         page.update(app, |page, _| {
             page.catalog = Some(snapshot.clone());
-            page.state = Some(PluginStoreState::default());
+            page.overview = Some(ExtensionsOverview::default());
             page.active = true;
             page.content_width.set(Some(px(100.)));
         });
@@ -2370,13 +2068,13 @@ fn narrow_arrow_selection_keeps_list_visible(app: &mut TestAppContext) {
 /// 权威状态未知时中央写门禁必须拒绝旧帧到达的写操作，而不只依赖按钮 disabled。
 #[gpui_kit::test]
 fn write_gate_blocks_operations_when_state_unknown(app: &mut TestAppContext) {
-    let store = Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new()));
+    let store = Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new()));
     let change_calls = store.change_calls.clone();
     let (_, page, visual) = page_fixture(app, store, Arc::new(FakeCatalog::default()));
     let sftp = PluginId::parse("kerminal.sftp").unwrap();
     visual.update(|_, app| {
         page.update(app, |page, cx| {
-            page.state = Some(PluginStoreState::default());
+            page.overview = Some(ExtensionsOverview::default());
             page.state_error = Some("状态不可读".to_owned());
             page.active = true;
             page.run_operation(Operation::Change(ExtensionChange::Enable(sftp.clone())), cx);
@@ -2390,7 +2088,7 @@ fn write_gate_blocks_operations_when_state_unknown(app: &mut TestAppContext) {
 
     visual.update(|_, app| {
         page.update(app, |page, cx| {
-            page.state = None;
+            page.overview = None;
             page.state_error = None;
             page.run_operation(Operation::Change(ExtensionChange::Enable(sftp.clone())), cx);
         });
@@ -2401,7 +2099,7 @@ fn write_gate_blocks_operations_when_state_unknown(app: &mut TestAppContext) {
 /// 已提交但回读失败时所有写入口停用；安全回读成功后才恢复。
 #[gpui_kit::test]
 fn committed_readback_failure_blocks_writes_until_refresh(app: &mut TestAppContext) {
-    let store = Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new()));
+    let store = Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new()));
     store.fail_state_after_change.store(true, Ordering::SeqCst);
     let change_calls = store.change_calls.clone();
     let fail_state = store.fail_state.clone();
@@ -2409,7 +2107,7 @@ fn committed_readback_failure_blocks_writes_until_refresh(app: &mut TestAppConte
     let sftp = PluginId::parse("kerminal.sftp").unwrap();
     visual.update(|_, app| {
         page.update(app, |page, cx| {
-            page.state = Some(PluginStoreState::default());
+            page.overview = Some(ExtensionsOverview::default());
             page.active = true;
             page.run_operation(Operation::Change(ExtensionChange::Enable(sftp.clone())), cx);
         });
@@ -2450,7 +2148,7 @@ fn committed_readback_failure_blocks_writes_until_refresh(app: &mut TestAppConte
     visual.update(|_, app| {
         let page = page.read(app);
         assert!(page.state_error.is_none());
-        assert!(page.state.is_some());
+        assert!(page.overview.is_some());
     });
 }
 
@@ -2459,7 +2157,7 @@ fn committed_readback_failure_blocks_writes_until_refresh(app: &mut TestAppConte
 fn activate_preserves_cleanup_warning_and_retry(app: &mut TestAppContext) {
     let (runtime, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new())),
+        Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new())),
         Arc::new(FakeCatalog::default()),
     );
     let id = PluginId::parse("acme.notes").unwrap();
@@ -2493,7 +2191,7 @@ fn activate_preserves_cleanup_warning_and_retry(app: &mut TestAppContext) {
 /// 未知提交不能盲目重试；安全回读成功后清除停写门禁，但保留提示。
 #[gpui_kit::test]
 fn outcome_unknown_reads_back_and_clears_retry(app: &mut TestAppContext) {
-    let store = Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new()));
+    let store = Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new()));
     store.change_outcome_unknown.store(true, Ordering::SeqCst);
     let change_calls = store.change_calls.clone();
     let state_reads = store.state_reads.clone();
@@ -2501,7 +2199,7 @@ fn outcome_unknown_reads_back_and_clears_retry(app: &mut TestAppContext) {
     let sftp = PluginId::parse("kerminal.sftp").unwrap();
     visual.update(|_, app| {
         page.update(app, |page, cx| {
-            page.state = Some(PluginStoreState::default());
+            page.overview = Some(ExtensionsOverview::default());
             page.active = true;
             page.run_operation(Operation::Change(ExtensionChange::Enable(sftp.clone())), cx);
         });
@@ -2525,8 +2223,6 @@ fn outcome_unknown_reads_back_and_clears_retry(app: &mut TestAppContext) {
                 cx,
             );
         });
-        // 写入口同步置忙就证明门禁已恢复；真正的存储调用在共享执行器上异步发生，
-        // 必须推进运行时后再断言调用次数，否则会把“尚未调度”误判成“被拒绝”。
         assert!(page.read(app).busy, "回读成功后写入口应恢复");
     });
     pump(&runtime, visual);
@@ -2540,7 +2236,7 @@ fn outcome_unknown_reads_back_and_clears_retry(app: &mut TestAppContext) {
 /// 市场网络刷新只占 refreshing，不占用写忙态；本地已安装管理可在刷新期间继续。
 #[gpui_kit::test]
 fn catalog_refresh_does_not_hold_write_busy(app: &mut TestAppContext) {
-    let store = Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new()));
+    let store = Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new()));
     let (state_tx, state_rx) = oneshot::channel();
     *store.state_gate.lock().unwrap() = Some(state_rx);
     let catalog = Arc::new(FakeCatalog::default());
@@ -2553,7 +2249,7 @@ fn catalog_refresh_does_not_hold_write_busy(app: &mut TestAppContext) {
     let sftp = PluginId::parse("kerminal.sftp").unwrap();
     visual.update(|_, app| {
         page.update(app, |page, _| {
-            page.state = Some(PluginStoreState::default());
+            page.overview = Some(ExtensionsOverview::default());
             page.catalog = Some(snapshot.clone());
             page.active = true;
         });
@@ -2584,12 +2280,12 @@ fn catalog_refresh_does_not_hold_write_busy(app: &mut TestAppContext) {
         let page = page.read(app);
         assert!(!page.busy);
         assert!(!page.writing);
-        assert!(page.state.as_ref().is_some_and(|state| {
-            state
-                .pending
-                .iter()
-                .any(|change| change.plugin_id() == &sftp)
-        }));
+        assert_eq!(
+            page.overview
+                .as_ref()
+                .and_then(|overview| overview.state.enabled.get(&sftp)),
+            Some(&true)
+        );
         assert_eq!(refresh_calls.load(Ordering::SeqCst), 1);
     });
 }
@@ -2599,24 +2295,23 @@ fn catalog_refresh_does_not_hold_write_busy(app: &mut TestAppContext) {
 #[gpui_kit::test]
 fn catalog_refresh_failure_retries_from_same_button_without_moving_list(app: &mut TestAppContext) {
     let id = PluginId::parse("acme.notes").unwrap();
-    let mut state = PluginStoreState::default();
-    state.plugins.insert(
-        id.clone(),
-        installed_record(PluginSource::Official, PluginInstallStatus::Ready),
-    );
+    let mut overview = ExtensionsOverview::default();
+    overview
+        .installed
+        .insert(id.clone(), installed_record(PluginInstallStatus::Ready));
     let catalog = Arc::new(FakeCatalog::default());
     let snapshot = catalog_snapshot(vec![catalog_plugin(id.as_str())]);
     *catalog.cached_snapshot.lock().unwrap() = Some(snapshot.clone());
     let refresh_calls = catalog.refresh_calls.clone();
     let (runtime, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(state.clone(), Vec::new())),
+        Arc::new(FakeStore::new(overview.clone(), Vec::new())),
         catalog.clone(),
     );
     visual.update(|_, app| {
         page.update(app, |page, cx| {
             page.catalog = Some(snapshot.clone());
-            page.state = Some(state.clone());
+            page.overview = Some(overview.clone());
             page.active = true;
             page.select_entry(SelectedEntry::Plugin(id.clone()), false, false, cx);
         });
@@ -2708,11 +2403,10 @@ fn catalog_refresh_failure_retries_from_same_button_without_moving_list(app: &mu
 #[gpui_kit::test]
 fn catalog_stale_fallback_keeps_state_and_retries_from_same_button(app: &mut TestAppContext) {
     let id = PluginId::parse("acme.notes").unwrap();
-    let mut state = PluginStoreState::default();
-    state.plugins.insert(
-        id.clone(),
-        installed_record(PluginSource::Official, PluginInstallStatus::Ready),
-    );
+    let mut overview = ExtensionsOverview::default();
+    overview
+        .installed
+        .insert(id.clone(), installed_record(PluginInstallStatus::Ready));
     let catalog = Arc::new(FakeCatalog::default());
     let fresh = {
         let mut snapshot = catalog_snapshot(vec![catalog_plugin(id.as_str())]);
@@ -2728,7 +2422,7 @@ fn catalog_stale_fallback_keeps_state_and_retries_from_same_button(app: &mut Tes
     let refresh_calls = catalog.refresh_calls.clone();
     let (runtime, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(state.clone(), Vec::new())),
+        Arc::new(FakeStore::new(overview.clone(), Vec::new())),
         catalog.clone(),
     );
     let retry = RetryOperation {
@@ -2738,7 +2432,7 @@ fn catalog_stale_fallback_keeps_state_and_retries_from_same_button(app: &mut Tes
     visual.update(|_, app| {
         page.update(app, |page, cx| {
             page.catalog = Some(fresh.clone());
-            page.state = Some(state.clone());
+            page.overview = Some(overview.clone());
             page.active = true;
             page.select_entry(SelectedEntry::Plugin(id.clone()), false, false, cx);
             page.retry_operation = Some(retry);
@@ -2855,11 +2549,10 @@ fn catalog_stale_fallback_keeps_state_and_retries_from_same_button(app: &mut Tes
 #[gpui_kit::test]
 fn catalog_stale_fallback_adopts_cache_when_page_has_no_catalog(app: &mut TestAppContext) {
     let id = PluginId::parse("acme.notes").unwrap();
-    let mut state = PluginStoreState::default();
-    state.plugins.insert(
-        id.clone(),
-        installed_record(PluginSource::Official, PluginInstallStatus::Ready),
-    );
+    let mut overview = ExtensionsOverview::default();
+    overview
+        .installed
+        .insert(id.clone(), installed_record(PluginInstallStatus::Ready));
     let catalog = Arc::new(FakeCatalog::default());
     let mut stale = catalog_snapshot(vec![catalog_plugin(id.as_str())]);
     stale.stale = true;
@@ -2867,7 +2560,7 @@ fn catalog_stale_fallback_adopts_cache_when_page_has_no_catalog(app: &mut TestAp
     *catalog.refresh_snapshot.lock().unwrap() = Some(stale.clone());
     let (runtime, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(state.clone(), Vec::new())),
+        Arc::new(FakeStore::new(overview.clone(), Vec::new())),
         catalog,
     );
     let retry = RetryOperation {
@@ -2877,7 +2570,7 @@ fn catalog_stale_fallback_adopts_cache_when_page_has_no_catalog(app: &mut TestAp
     visual.update(|_, app| {
         page.update(app, |page, cx| {
             page.catalog = None;
-            page.state = Some(state.clone());
+            page.overview = Some(overview.clone());
             page.active = true;
             page.select_entry(SelectedEntry::Plugin(id.clone()), false, false, cx);
             page.retry_operation = Some(retry);
@@ -2922,14 +2615,14 @@ fn catalog_stale_fallback_adopts_cache_when_page_has_no_catalog(app: &mut TestAp
 fn catalog_empty_state_has_no_second_retry_entry(app: &mut TestAppContext) {
     let (runtime, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new())),
+        Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new())),
         Arc::new(FakeCatalog::default()),
     );
     visual.update(|_, app| {
         page.update(app, |page, _| {
             page.catalog = None;
             page.catalog_error = Some("目录不可用".to_owned());
-            page.state = Some(PluginStoreState::default());
+            page.overview = Some(ExtensionsOverview::default());
             page.state_error = None;
             page.active = true;
         });
@@ -2950,7 +2643,7 @@ fn catalog_empty_state_has_no_second_retry_entry(app: &mut TestAppContext) {
 fn catalog_error_is_not_repeated_in_status_popover(app: &mut TestAppContext) {
     let (_, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new())),
+        Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new())),
         Arc::new(FakeCatalog::default()),
     );
     visual.update(|_, app| {
@@ -2976,7 +2669,7 @@ fn catalog_error_is_not_repeated_in_status_popover(app: &mut TestAppContext) {
 /// 初始缓存读取没有取消参数，界面不能显示实际无效的取消按钮；网络刷新阶段才可取消。
 #[gpui_kit::test]
 fn initial_catalog_load_does_not_offer_fake_cancel(app: &mut TestAppContext) {
-    let store = Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new()));
+    let store = Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new()));
     let catalog = Arc::new(FakeCatalog::default());
     let snapshot = empty_catalog_snapshot();
     *catalog.cached_snapshot.lock().unwrap() = Some(snapshot.clone());
@@ -3014,7 +2707,7 @@ fn initial_catalog_load_does_not_offer_fake_cancel(app: &mut TestAppContext) {
 /// 离开分类后旧预检结果即使返回 Ok 也不能打开确认或释放新一轮读取的 busy。
 #[gpui_kit::test]
 fn late_preflight_after_reactivate_is_discarded(app: &mut TestAppContext) {
-    let store = Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new()));
+    let store = Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new()));
     let (inspect_tx, inspect_rx) = oneshot::channel();
     *store.inspect_gate.lock().unwrap() = Some(inspect_rx);
     let inspect_calls = store.inspect_calls.clone();
@@ -3028,7 +2721,7 @@ fn late_preflight_after_reactivate_is_discarded(app: &mut TestAppContext) {
     let (runtime, page, visual) = page_fixture(app, store, catalog);
     visual.update(|_, app| {
         page.update(app, |page, _| {
-            page.state = Some(PluginStoreState::default());
+            page.overview = Some(ExtensionsOverview::default());
             page.catalog = Some(snapshot.clone());
             page.active = true;
         });
@@ -3073,7 +2766,7 @@ fn late_preflight_after_reactivate_is_discarded(app: &mut TestAppContext) {
 fn writing_busy_survives_initial_load_and_deactivate(app: &mut TestAppContext) {
     let (_, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new())),
+        Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new())),
         Arc::new(FakeCatalog::default()),
     );
     visual.update(|_, app| {
@@ -3121,13 +2814,13 @@ fn narrow_detail_focus_handles_escape_without_closing_settings(app: &mut TestApp
     ]);
     let (runtime, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new())),
+        Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new())),
         Arc::new(FakeCatalog::default()),
     );
     visual.update(|window, app| {
         page.update(app, |page, _| {
             page.catalog = Some(snapshot.clone());
-            page.state = Some(PluginStoreState::default());
+            page.overview = Some(ExtensionsOverview::default());
             page.active = true;
         });
         page.update(app, |page, cx| {
@@ -3192,13 +2885,13 @@ fn readme_loads_only_when_detail_visible_and_dedupes(app: &mut TestAppContext) {
     let calls = catalog.readme_calls.clone();
     let (runtime, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new())),
+        Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new())),
         catalog,
     );
     visual.update(|_, app| {
         page.update(app, |page, _| {
             page.catalog = Some(snapshot.clone());
-            page.state = Some(PluginStoreState::default());
+            page.overview = Some(ExtensionsOverview::default());
             page.active = true;
             page.content_width.set(Some(px(100.)));
         });
@@ -3244,13 +2937,13 @@ fn readme_switch_discards_previous_request(app: &mut TestAppContext) {
     let calls = catalog.readme_calls.clone();
     let (runtime, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new())),
+        Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new())),
         catalog,
     );
     visual.update(|_, app| {
         page.update(app, |page, _| {
             page.catalog = Some(snapshot.clone());
-            page.state = Some(PluginStoreState::default());
+            page.overview = Some(ExtensionsOverview::default());
             page.active = true;
         });
         page.update(app, |page, cx| {
@@ -3284,22 +2977,21 @@ fn readme_switch_discards_previous_request(app: &mut TestAppContext) {
 #[gpui_kit::test]
 fn update_action_and_batch_share_eligibility(app: &mut TestAppContext) {
     let id = PluginId::parse("acme.notes").unwrap();
-    let mut state = PluginStoreState::default();
-    state.plugins.insert(
-        id.clone(),
-        installed_record(PluginSource::Official, PluginInstallStatus::Ready),
-    );
+    let mut overview = ExtensionsOverview::default();
+    overview
+        .installed
+        .insert(id.clone(), installed_record(PluginInstallStatus::Ready));
     let mut plugin = catalog_plugin(id.as_str());
     plugin.versions[0].version = PluginVersion::parse("2.0.0").unwrap();
     let snapshot = catalog_snapshot(vec![plugin]);
     let (_, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(state.clone(), Vec::new())),
+        Arc::new(FakeStore::new(overview.clone(), Vec::new())),
         Arc::new(FakeCatalog::default()),
     );
     visual.update(|_, app| {
         page.update(app, |page, _| {
-            page.state = Some(state.clone());
+            page.overview = Some(overview.clone());
             page.catalog = Some(snapshot.clone());
         });
         let rows = page.read(app).visible_rows(&snapshot.catalog.plugins, "");
@@ -3322,45 +3014,35 @@ fn update_action_and_batch_share_eligibility(app: &mut TestAppContext) {
     });
 }
 
-/// 批量范围只含真实可更新的已安装记录：pending、未确认投放、不支持与已是最新
-/// 都不进入；搜索、分类与折叠不改变范围，状态未知时整体禁用。
+/// 批量范围只含真实可更新的已安装记录：pending、不支持与已是最新都不进入；
+/// 搜索、分类与折叠不改变范围，状态未知时整体禁用。
 #[gpui_kit::test]
 fn batch_scope_excludes_pending_unsupported_and_unknown_state(app: &mut TestAppContext) {
     let updatable = PluginId::parse("acme.updatable").unwrap();
     let up_to_date = PluginId::parse("acme.current").unwrap();
     let pending = PluginId::parse("acme.pending").unwrap();
     let unsupported = PluginId::parse("acme.unsupported").unwrap();
-    let dropin = PluginId::parse("acme.dropin").unwrap();
-    let mut state = PluginStoreState::default();
-    state.plugins.insert(
+    let mut overview = ExtensionsOverview::default();
+    overview.installed.insert(
         updatable.clone(),
-        installed_record(PluginSource::Official, PluginInstallStatus::Ready),
+        installed_record(PluginInstallStatus::Ready),
     );
-    let mut current = installed_record(PluginSource::Official, PluginInstallStatus::Ready);
-    current.active = PluginVersion::parse("2.0.0").unwrap();
-    state.plugins.insert(up_to_date.clone(), current);
-    state.plugins.insert(
+    let mut current = installed_record(PluginInstallStatus::Ready);
+    current.version = Some(PluginVersion::parse("2.0.0").unwrap());
+    overview.installed.insert(up_to_date.clone(), current);
+    overview.installed.insert(
         unsupported.clone(),
-        installed_record(
-            PluginSource::Local,
-            PluginInstallStatus::Unsupported {
-                reason: PluginUnsupportedReason::ScriptRemoved,
-            },
-        ),
+        installed_record(PluginInstallStatus::Unsupported {
+            reason: kerminal_domain::plugins::PluginUnsupportedReason::ScriptRemoved,
+        }),
     );
-    state.plugins.insert(
-        dropin.clone(),
-        installed_record(PluginSource::DropIn, PluginInstallStatus::Ready),
+    overview.pending.insert(
+        pending.clone(),
+        PendingPluginOperation::Install {
+            version: Some(PluginVersion::parse("2.0.0").unwrap()),
+        },
     );
-    state.pending.push(PendingPluginChange::Install {
-        id: pending.clone(),
-        to: PluginVersion::parse("2.0.0").unwrap(),
-        staged: "staged".into(),
-        fingerprint: None,
-        source: PluginSource::Local,
-        installed_at: "2026-01-01".into(),
-    });
-    let plugins: Vec<CatalogPlugin> = [&updatable, &up_to_date, &pending, &unsupported, &dropin]
+    let plugins: Vec<CatalogPlugin> = [&updatable, &up_to_date, &pending, &unsupported]
         .into_iter()
         .map(|id| {
             let mut plugin = catalog_plugin(id.as_str());
@@ -3371,12 +3053,12 @@ fn batch_scope_excludes_pending_unsupported_and_unknown_state(app: &mut TestAppC
     let snapshot = catalog_snapshot(plugins);
     let (_, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(state.clone(), Vec::new())),
+        Arc::new(FakeStore::new(overview.clone(), Vec::new())),
         Arc::new(FakeCatalog::default()),
     );
     visual.update(|window, app| {
         page.update(app, |page, _| {
-            page.state = Some(state.clone());
+            page.overview = Some(overview.clone());
             page.catalog = Some(snapshot.clone());
             page.active = true;
         });
@@ -3427,20 +3109,19 @@ fn batch_scope_excludes_pending_unsupported_and_unknown_state(app: &mut TestAppC
 #[gpui_kit::test]
 fn batch_failure_reports_partial_and_allows_replan(app: &mut TestAppContext) {
     let id = PluginId::parse("acme.notes").unwrap();
-    let mut state = PluginStoreState::default();
-    state.plugins.insert(
-        id.clone(),
-        installed_record(PluginSource::Official, PluginInstallStatus::Ready),
-    );
+    let mut overview = ExtensionsOverview::default();
+    overview
+        .installed
+        .insert(id.clone(), installed_record(PluginInstallStatus::Ready));
     let mut plugin = catalog_plugin(id.as_str());
     plugin.versions[0].version = PluginVersion::parse("2.0.0").unwrap();
     let snapshot = catalog_snapshot(vec![plugin]);
-    let store = Arc::new(FakeStore::new(state.clone(), Vec::new()));
+    let store = Arc::new(FakeStore::new(overview.clone(), Vec::new()));
     let state_reads = store.state_reads.clone();
     let (runtime, page, visual) = page_fixture(app, store, Arc::new(FakeCatalog::default()));
     visual.update(|_, app| {
         page.update(app, |page, _| {
-            page.state = Some(state.clone());
+            page.overview = Some(overview.clone());
             page.catalog = Some(snapshot.clone());
             page.active = true;
         });
@@ -3471,20 +3152,19 @@ fn batch_failure_reports_partial_and_allows_replan(app: &mut TestAppContext) {
 }
 
 /// 两项已安装记录与更高目录版本：批量测试只关心串行顺序与终态，不复制目录契约。
-fn batch_state_and_snapshot(ids: &[&str]) -> (PluginStoreState, CatalogSnapshot) {
-    let mut state = PluginStoreState::default();
+fn batch_state_and_snapshot(ids: &[&str]) -> (ExtensionsOverview, CatalogSnapshot) {
+    let mut overview = ExtensionsOverview::default();
     let mut plugins = Vec::new();
     for id in ids {
         let id = PluginId::parse(*id).unwrap();
-        state.plugins.insert(
-            id.clone(),
-            installed_record(PluginSource::Official, PluginInstallStatus::Ready),
-        );
+        overview
+            .installed
+            .insert(id.clone(), installed_record(PluginInstallStatus::Ready));
         let mut plugin = catalog_plugin(id.as_str());
         plugin.versions[0].version = PluginVersion::parse("2.0.0").unwrap();
         plugins.push(plugin);
     }
-    (state, catalog_snapshot(plugins))
+    (overview, catalog_snapshot(plugins))
 }
 
 /// 通过真实确认入口启动批量，保证测试覆盖冻结计划与串行执行，而不是直接调用内部循环。
@@ -3504,8 +3184,8 @@ fn start_batch(page: &Entity<ExtensionsPage>, app: &mut gpui_kit::App) {
 fn batch_stops_after_failure_and_keeps_committed_pending(app: &mut TestAppContext) {
     let first = PluginId::parse("acme.aa").unwrap();
     let second = PluginId::parse("acme.bb").unwrap();
-    let (state, snapshot) = batch_state_and_snapshot(&["acme.aa", "acme.bb"]);
-    let store = Arc::new(FakeStore::new(state.clone(), Vec::new()));
+    let (overview, snapshot) = batch_state_and_snapshot(&["acme.aa", "acme.bb"]);
+    let store = Arc::new(FakeStore::new(overview.clone(), Vec::new()));
     store
         .install_outcomes
         .lock()
@@ -3516,7 +3196,7 @@ fn batch_stops_after_failure_and_keeps_committed_pending(app: &mut TestAppContex
         page_fixture(app, store.clone(), Arc::new(FakeCatalog::default()));
     visual.update(|_, app| {
         page.update(app, |page, _| {
-            page.state = Some(state.clone());
+            page.overview = Some(overview.clone());
             page.catalog = Some(snapshot.clone());
             page.active = true;
         });
@@ -3546,11 +3226,11 @@ fn batch_stops_after_failure_and_keeps_committed_pending(app: &mut TestAppContex
             vec![first.clone(), second],
             "失败项之后的扩展不能启动安装"
         );
-        let pending = store.state.lock().unwrap().pending.clone();
+        let pending = store.overview.lock().unwrap().pending.clone();
         assert_eq!(pending.len(), 1, "只有已提交项保留 pending");
         assert!(matches!(
-            &pending[0],
-            PendingPluginChange::Update { id, .. } if id == &first
+            pending.get(&first),
+            Some(PendingPluginOperation::Update { .. })
         ));
     });
 }
@@ -3559,8 +3239,8 @@ fn batch_stops_after_failure_and_keeps_committed_pending(app: &mut TestAppContex
 #[gpui_kit::test]
 fn batch_stops_after_unknown_and_requires_readback(app: &mut TestAppContext) {
     let first = PluginId::parse("acme.aa").unwrap();
-    let (state, snapshot) = batch_state_and_snapshot(&["acme.aa", "acme.bb"]);
-    let store = Arc::new(FakeStore::new(state.clone(), Vec::new()));
+    let (overview, snapshot) = batch_state_and_snapshot(&["acme.aa", "acme.bb"]);
+    let store = Arc::new(FakeStore::new(overview.clone(), Vec::new()));
     store
         .install_outcomes
         .lock()
@@ -3572,7 +3252,7 @@ fn batch_stops_after_unknown_and_requires_readback(app: &mut TestAppContext) {
         page_fixture(app, store.clone(), Arc::new(FakeCatalog::default()));
     visual.update(|_, app| {
         page.update(app, |page, _| {
-            page.state = Some(state.clone());
+            page.overview = Some(overview.clone());
             page.catalog = Some(snapshot.clone());
             page.active = true;
         });
@@ -3594,11 +3274,11 @@ fn batch_stops_after_unknown_and_requires_readback(app: &mut TestAppContext) {
             state_reads.load(Ordering::SeqCst) >= 2,
             "未知结果必须回读权威状态"
         );
-        let pending = store.state.lock().unwrap().pending.clone();
+        let pending = store.overview.lock().unwrap().pending.clone();
         assert_eq!(pending.len(), 1);
         assert!(matches!(
-            &pending[0],
-            PendingPluginChange::Update { id, .. } if id == &first
+            pending.get(&first),
+            Some(PendingPluginOperation::Update { .. })
         ));
     });
 }
@@ -3606,8 +3286,8 @@ fn batch_stops_after_unknown_and_requires_readback(app: &mut TestAppContext) {
 /// 两项之间取消：已提交项保留 pending，未开始项不提交，并保留重新规划入口。
 #[gpui_kit::test]
 fn batch_cancel_between_items_keeps_committed_pending(app: &mut TestAppContext) {
-    let (state, snapshot) = batch_state_and_snapshot(&["acme.aa", "acme.bb"]);
-    let store = Arc::new(FakeStore::new(state.clone(), Vec::new()));
+    let (overview, snapshot) = batch_state_and_snapshot(&["acme.aa", "acme.bb"]);
+    let store = Arc::new(FakeStore::new(overview.clone(), Vec::new()));
     store
         .install_outcomes
         .lock()
@@ -3622,7 +3302,7 @@ fn batch_cancel_between_items_keeps_committed_pending(app: &mut TestAppContext) 
         page_fixture(app, store.clone(), Arc::new(FakeCatalog::default()));
     visual.update(|_, app| {
         page.update(app, |page, _| {
-            page.state = Some(state.clone());
+            page.overview = Some(overview.clone());
             page.catalog = Some(snapshot.clone());
             page.active = true;
         });
@@ -3658,7 +3338,7 @@ fn batch_cancel_between_items_keeps_committed_pending(app: &mut TestAppContext) 
             "取消后不能启动第二项"
         );
         assert_eq!(
-            store.state.lock().unwrap().pending.len(),
+            store.overview.lock().unwrap().pending.len(),
             1,
             "已提交项必须保留 pending，未开始项不能提交"
         );
@@ -3668,8 +3348,8 @@ fn batch_cancel_between_items_keeps_committed_pending(app: &mut TestAppContext) 
 /// 当前项安装被取消：没有已提交项，剩余项不启动，仍允许重新规划。
 #[gpui_kit::test]
 fn batch_cancel_during_item_reports_uncommitted(app: &mut TestAppContext) {
-    let (state, snapshot) = batch_state_and_snapshot(&["acme.aa", "acme.bb"]);
-    let store = Arc::new(FakeStore::new(state.clone(), Vec::new()));
+    let (overview, snapshot) = batch_state_and_snapshot(&["acme.aa", "acme.bb"]);
+    let store = Arc::new(FakeStore::new(overview.clone(), Vec::new()));
     store
         .install_outcomes
         .lock()
@@ -3680,7 +3360,7 @@ fn batch_cancel_during_item_reports_uncommitted(app: &mut TestAppContext) {
         page_fixture(app, store.clone(), Arc::new(FakeCatalog::default()));
     visual.update(|_, app| {
         page.update(app, |page, _| {
-            page.state = Some(state.clone());
+            page.overview = Some(overview.clone());
             page.catalog = Some(snapshot.clone());
             page.active = true;
         });
@@ -3704,7 +3384,7 @@ fn batch_cancel_during_item_reports_uncommitted(app: &mut TestAppContext) {
             "当前项取消后不能启动后续项"
         );
         assert!(
-            store.state.lock().unwrap().pending.is_empty(),
+            store.overview.lock().unwrap().pending.is_empty(),
             "取消项不能留下 pending"
         );
     });
@@ -3713,8 +3393,8 @@ fn batch_cancel_during_item_reports_uncommitted(app: &mut TestAppContext) {
 /// 提交成功但权威回读失败：停止写入、报告已提交事实，并禁止直接重试。
 #[gpui_kit::test]
 fn batch_committed_but_readback_failure_blocks_retry(app: &mut TestAppContext) {
-    let (state, snapshot) = batch_state_and_snapshot(&["acme.aa"]);
-    let store = Arc::new(FakeStore::new(state.clone(), Vec::new()));
+    let (overview, snapshot) = batch_state_and_snapshot(&["acme.aa"]);
+    let store = Arc::new(FakeStore::new(overview.clone(), Vec::new()));
     store
         .install_outcomes
         .lock()
@@ -3725,7 +3405,7 @@ fn batch_committed_but_readback_failure_blocks_retry(app: &mut TestAppContext) {
         page_fixture(app, store.clone(), Arc::new(FakeCatalog::default()));
     visual.update(|_, app| {
         page.update(app, |page, _| {
-            page.state = Some(state.clone());
+            page.overview = Some(overview.clone());
             page.catalog = Some(snapshot.clone());
             page.active = true;
         });
@@ -3749,7 +3429,7 @@ fn batch_committed_but_readback_failure_blocks_retry(app: &mut TestAppContext) {
             page.status
         );
         assert_eq!(
-            store.state.lock().unwrap().pending.len(),
+            store.overview.lock().unwrap().pending.len(),
             1,
             "已提交项仍保留 pending"
         );
@@ -3759,8 +3439,8 @@ fn batch_committed_but_readback_failure_blocks_retry(app: &mut TestAppContext) {
 /// 清理残留是磁盘事实：即使批量成功也必须出现在终态反馈里。
 #[gpui_kit::test]
 fn batch_surfaces_cleanup_warnings(app: &mut TestAppContext) {
-    let (state, snapshot) = batch_state_and_snapshot(&["acme.aa"]);
-    let store = Arc::new(FakeStore::new(state.clone(), Vec::new()));
+    let (overview, snapshot) = batch_state_and_snapshot(&["acme.aa"]);
+    let store = Arc::new(FakeStore::new(overview.clone(), Vec::new()));
     store
         .install_outcomes
         .lock()
@@ -3769,7 +3449,7 @@ fn batch_surfaces_cleanup_warnings(app: &mut TestAppContext) {
     let (runtime, page, visual) = page_fixture(app, store, Arc::new(FakeCatalog::default()));
     visual.update(|_, app| {
         page.update(app, |page, _| {
-            page.state = Some(state.clone());
+            page.overview = Some(overview.clone());
             page.catalog = Some(snapshot.clone());
             page.active = true;
         });
@@ -3802,12 +3482,12 @@ fn empty_batch_feedback_clears_stale_owner_but_keeps_retry(app: &mut TestAppCont
     let id = PluginId::parse("acme.aa").unwrap();
     let (_, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new())),
+        Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new())),
         Arc::new(FakeCatalog::default()),
     );
     visual.update(|_, app| {
         page.update(app, |page, _| {
-            page.state = Some(PluginStoreState::default());
+            page.overview = Some(ExtensionsOverview::default());
             page.catalog = Some(empty_catalog_snapshot());
             page.active = true;
             // 模拟上一项失败留下的归属与恢复入口；空批量既没有候选也没有
@@ -3838,90 +3518,28 @@ fn empty_batch_feedback_clears_stale_owner_but_keeps_retry(app: &mut TestAppCont
     });
 }
 
-/// 更新资格只给市场来源：本地包与已确认投放即使目录版本更高也不能走目录安装。
+/// 批量范围排除不支持记录，详情也不得显示必然失败的更新入口。
 #[gpui_kit::test]
-fn update_eligibility_requires_market_source(app: &mut TestAppContext) {
-    let official = PluginId::parse("acme.official").unwrap();
-    let local = PluginId::parse("acme.local").unwrap();
-    let dropin = PluginId::parse("acme.dropin").unwrap();
-    let mut state = PluginStoreState::default();
-    state.plugins.insert(
-        official.clone(),
-        installed_record(PluginSource::Official, PluginInstallStatus::Ready),
-    );
-    state.plugins.insert(
-        local.clone(),
-        installed_record(PluginSource::Local, PluginInstallStatus::Ready),
-    );
-    let mut confirmed_drop_in = installed_record(PluginSource::DropIn, PluginInstallStatus::Ready);
-    confirmed_drop_in.confirmed = true;
-    state.plugins.insert(dropin.clone(), confirmed_drop_in);
-    let plugins = [&official, &local, &dropin]
-        .into_iter()
-        .map(|id| {
-            let mut plugin = catalog_plugin(id.as_str());
-            plugin.versions[0].version = PluginVersion::parse("2.0.0").unwrap();
-            plugin
-        })
-        .collect();
-    let snapshot = catalog_snapshot(plugins);
-    let (_, page, visual) = page_fixture(
-        app,
-        Arc::new(FakeStore::new(state.clone(), Vec::new())),
-        Arc::new(FakeCatalog::default()),
-    );
-    visual.update(|_, app| {
-        page.update(app, |page, _| {
-            page.state = Some(state.clone());
-            page.catalog = Some(snapshot.clone());
-            page.active = true;
-        });
-        assert_eq!(
-            page.read(app)
-                .update_candidates()
-                .iter()
-                .map(|item| item.id.clone())
-                .collect::<Vec<_>>(),
-            vec![official.clone()],
-            "批量范围只能包含市场来源"
-        );
-        assert!(page.read(app).update_selection(&official).is_some());
-        assert!(page.read(app).update_selection(&local).is_none());
-        assert!(page.read(app).update_selection(&dropin).is_none());
-        let rows = page.read(app).visible_rows(&snapshot.catalog.plugins, "");
-        for row in rows {
-            let id = row.selection.id();
-            let has_action = row.action.is_some();
-            assert_eq!(
-                has_action,
-                id == &official,
-                "行内更新入口必须与批量资格一致: {}",
-                id.as_str()
-            );
-        }
-    });
-}
-
-/// 详情与批量共用资格：非市场来源不显示必然失败的更新按钮，而是说明原因。
-#[gpui_kit::test]
-fn detail_blocks_update_for_non_market_source(app: &mut TestAppContext) {
-    let id = PluginId::parse("acme.local").unwrap();
-    let mut state = PluginStoreState::default();
-    state.plugins.insert(
+fn detail_blocks_update_for_unsupported_package(app: &mut TestAppContext) {
+    let id = PluginId::parse("acme.unsupported").unwrap();
+    let mut overview = ExtensionsOverview::default();
+    overview.installed.insert(
         id.clone(),
-        installed_record(PluginSource::Local, PluginInstallStatus::Ready),
+        installed_record(PluginInstallStatus::Unsupported {
+            reason: kerminal_domain::plugins::PluginUnsupportedReason::ScriptRemoved,
+        }),
     );
     let mut plugin = catalog_plugin(id.as_str());
     plugin.versions[0].version = PluginVersion::parse("2.0.0").unwrap();
     let snapshot = catalog_snapshot(vec![plugin]);
     let (runtime, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(state.clone(), Vec::new())),
+        Arc::new(FakeStore::new(overview.clone(), Vec::new())),
         Arc::new(FakeCatalog::default()),
     );
     visual.update(|_, app| {
         page.update(app, |page, _| {
-            page.state = Some(state.clone());
+            page.overview = Some(overview.clone());
             page.catalog = Some(snapshot.clone());
             page.active = true;
         });
@@ -3932,7 +3550,7 @@ fn detail_blocks_update_for_non_market_source(app: &mut TestAppContext) {
     pump(&runtime, visual);
     assert!(
         visual.debug_bounds("extension-install").is_none(),
-        "非市场来源不能显示必然失败的更新按钮"
+        "不支持的包不能显示必然失败的更新按钮"
     );
     assert!(
         visual.debug_bounds("extension-update-blocked").is_some(),
@@ -3945,13 +3563,13 @@ fn detail_blocks_update_for_non_market_source(app: &mut TestAppContext) {
 fn tab_reaches_list_from_search(app: &mut TestAppContext) {
     let (_, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new())),
+        Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new())),
         Arc::new(FakeCatalog::default()),
     );
     visual.update(|window, app| {
         page.update(app, |page, _| {
             page.catalog = Some(empty_catalog_snapshot());
-            page.state = Some(PluginStoreState::default());
+            page.overview = Some(ExtensionsOverview::default());
             page.active = true;
         });
         let search = page.read(app).search.clone();
@@ -3976,13 +3594,13 @@ fn row_action_button_enter_executes_its_action(app: &mut TestAppContext) {
     let snapshot = catalog_snapshot(vec![catalog_plugin(id.as_str())]);
     let (runtime, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new())),
+        Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new())),
         Arc::new(FakeCatalog::default()),
     );
     visual.update(|window, app| {
         page.update(app, |page, _| {
             page.catalog = Some(snapshot.clone());
-            page.state = Some(PluginStoreState::default());
+            page.overview = Some(ExtensionsOverview::default());
             page.active = true;
         });
         let search = page.read(app).search.clone();
@@ -4026,13 +3644,13 @@ fn row_action_click_does_not_open_detail(app: &mut TestAppContext) {
     let snapshot = catalog_snapshot(vec![catalog_plugin(id.as_str())]);
     let (runtime, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new())),
+        Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new())),
         Arc::new(FakeCatalog::default()),
     );
     visual.update(|_, app| {
         page.update(app, |page, _| {
             page.catalog = Some(snapshot.clone());
-            page.state = Some(PluginStoreState::default());
+            page.overview = Some(ExtensionsOverview::default());
             page.active = true;
         });
         // 模拟宽窗键盘选择：高亮第一条但保留列表视图。
@@ -4066,23 +3684,22 @@ fn row_action_click_does_not_open_detail(app: &mut TestAppContext) {
 #[gpui_kit::test]
 fn narrow_toolbar_keeps_search_and_update_all_reachable(app: &mut TestAppContext) {
     let id = PluginId::parse("acme.notes").unwrap();
-    let mut state = PluginStoreState::default();
-    state.plugins.insert(
-        id.clone(),
-        installed_record(PluginSource::Official, PluginInstallStatus::Ready),
-    );
+    let mut overview = ExtensionsOverview::default();
+    overview
+        .installed
+        .insert(id.clone(), installed_record(PluginInstallStatus::Ready));
     let mut plugin = catalog_plugin(id.as_str());
     plugin.versions[0].version = PluginVersion::parse("2.0.0").unwrap();
     let snapshot = catalog_snapshot(vec![plugin]);
     let (runtime, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(state.clone(), Vec::new())),
+        Arc::new(FakeStore::new(overview.clone(), Vec::new())),
         Arc::new(FakeCatalog::default()),
     );
     visual.update(|_, app| {
         page.update(app, |page, _| {
             page.catalog = Some(snapshot.clone());
-            page.state = Some(state.clone());
+            page.overview = Some(overview.clone());
             page.active = true;
         });
     });
@@ -4103,7 +3720,7 @@ fn narrow_toolbar_keeps_search_and_update_all_reachable(app: &mut TestAppContext
 fn extension_list_scrollbar_stays_at_viewport_edge(app: &mut TestAppContext) {
     let (runtime, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new())),
+        Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new())),
         Arc::new(FakeCatalog::default()),
     );
     let snapshot = catalog_snapshot(
@@ -4114,7 +3731,7 @@ fn extension_list_scrollbar_stays_at_viewport_edge(app: &mut TestAppContext) {
     visual.update(|_, app| {
         page.update(app, |page, cx| {
             page.catalog = Some(snapshot);
-            page.state = Some(PluginStoreState::default());
+            page.overview = Some(ExtensionsOverview::default());
             cx.notify();
         });
     });
@@ -4151,19 +3768,17 @@ fn group_headers_share_left_spine(app: &mut TestAppContext) {
     let installed = PluginId::parse("acme.installed").unwrap();
     let pending = PluginId::parse("acme.pending").unwrap();
     let market = PluginId::parse("acme.market").unwrap();
-    let mut state = PluginStoreState::default();
-    state.plugins.insert(
+    let mut overview = ExtensionsOverview::default();
+    overview.installed.insert(
         installed.clone(),
-        installed_record(PluginSource::Official, PluginInstallStatus::Ready),
+        installed_record(PluginInstallStatus::Ready),
     );
-    state.pending.push(PendingPluginChange::Install {
-        id: pending.clone(),
-        to: PluginVersion::parse("1.0.0").unwrap(),
-        staged: "staged".into(),
-        fingerprint: None,
-        source: PluginSource::Local,
-        installed_at: "2026-01-01".into(),
-    });
+    overview.pending.insert(
+        pending.clone(),
+        PendingPluginOperation::Install {
+            version: Some(PluginVersion::parse("1.0.0").unwrap()),
+        },
+    );
     let snapshot = catalog_snapshot(vec![
         catalog_plugin(installed.as_str()),
         catalog_plugin(pending.as_str()),
@@ -4171,12 +3786,12 @@ fn group_headers_share_left_spine(app: &mut TestAppContext) {
     ]);
     let (runtime, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(state.clone(), Vec::new())),
+        Arc::new(FakeStore::new(overview.clone(), Vec::new())),
         Arc::new(FakeCatalog::default()),
     );
     visual.update(|_, app| {
         page.update(app, |page, _| {
-            page.state = Some(state.clone());
+            page.overview = Some(overview.clone());
             page.catalog = Some(snapshot.clone());
             page.active = true;
         });
@@ -4253,19 +3868,18 @@ fn extension_rows_render_fixed_icon_slot(app: &mut TestAppContext) {
     let good = PluginId::parse("acme.good").unwrap();
     let bad = PluginId::parse("acme.bad").unwrap();
     let market = PluginId::parse("acme.market").unwrap();
-    let mut state = PluginStoreState::default();
+    let mut overview = ExtensionsOverview::default();
     for id in [&good, &bad] {
-        state.plugins.insert(
-            id.clone(),
-            installed_record(PluginSource::Official, PluginInstallStatus::Ready),
-        );
+        overview
+            .installed
+            .insert(id.clone(), installed_record(PluginInstallStatus::Ready));
     }
     let snapshot = catalog_snapshot(vec![
         catalog_plugin(good.as_str()),
         catalog_plugin(bad.as_str()),
         catalog_plugin(market.as_str()),
     ]);
-    let store = Arc::new(FakeStore::new(state.clone(), Vec::new()));
+    let store = Arc::new(FakeStore::new(overview.clone(), Vec::new()));
     store
         .icons
         .lock()
@@ -4279,7 +3893,7 @@ fn extension_rows_render_fixed_icon_slot(app: &mut TestAppContext) {
     let (runtime, page, visual) = page_fixture(app, store, Arc::new(FakeCatalog::default()));
     visual.update(|_, app| {
         page.update(app, |page, _| {
-            page.state = Some(state.clone());
+            page.overview = Some(overview.clone());
             page.catalog = Some(snapshot.clone());
             page.active = true;
         });
@@ -4306,13 +3920,13 @@ fn extension_rows_render_fixed_icon_slot(app: &mut TestAppContext) {
 fn escape_in_visible_list_bubbles_to_parent(app: &mut TestAppContext) {
     let (runtime, page, escapes, visual) = probe_fixture(
         app,
-        Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new())),
+        Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new())),
         Arc::new(FakeCatalog::default()),
     );
     visual.update(|window, app| {
         page.update(app, |page, _| {
             page.catalog = Some(empty_catalog_snapshot());
-            page.state = Some(PluginStoreState::default());
+            page.overview = Some(ExtensionsOverview::default());
             page.active = true;
         });
         let list_focus = page.read(app).list_focus.clone();
@@ -4338,13 +3952,13 @@ fn enter_ignores_selection_hidden_by_filter(app: &mut TestAppContext) {
     ]);
     let (_, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new())),
+        Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new())),
         Arc::new(FakeCatalog::default()),
     );
     visual.update(|window, app| {
         page.update(app, |page, _| {
             page.catalog = Some(snapshot.clone());
-            page.state = Some(PluginStoreState::default());
+            page.overview = Some(ExtensionsOverview::default());
             page.active = true;
         });
         page.update(app, |page, cx| {
@@ -4376,17 +3990,15 @@ fn hidden_highlight_reads_readme_when_detail_becomes_visible(app: &mut TestAppCo
     let calls = catalog.readme_calls.clone();
     let (runtime, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new())),
+        Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new())),
         catalog,
     );
-    // 先以窄内容宽度进入首帧，避免夹具默认 900px 的上一帧测量把详情误判为可见，
-    // 让本用例只验证“窄窗高亮不读、变宽后补读”这一条路径。
     visual.simulate_resize(size(px(400.), px(600.)));
     visual.update(|_, app| {
         page.update(app, |page, _| {
             page.content_width.set(Some(px(100.)));
             page.catalog = Some(snapshot.clone());
-            page.state = Some(PluginStoreState::default());
+            page.overview = Some(ExtensionsOverview::default());
             page.active = true;
         });
         page.update(app, |page, cx| {
@@ -4402,8 +4014,6 @@ fn hidden_highlight_reads_readme_when_detail_becomes_visible(app: &mut TestAppCo
         );
     });
     visual.simulate_resize(size(px(900.), px(600.)));
-    // 变宽后首帧仍按上一帧窄宽度渲染，测量回写并再绘一帧后才会补读；
-    // 多推进几轮 GPUI/Tokio，断言只依赖最终可观察结果。
     for _ in 0..8 {
         pump(&runtime, visual);
         if calls.load(Ordering::SeqCst) >= 1 {
@@ -4427,13 +4037,13 @@ fn deactivate_cancels_readme_and_reentry_reads_again(app: &mut TestAppContext) {
     let tokens = catalog.readme_tokens.clone();
     let (runtime, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new())),
+        Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new())),
         catalog,
     );
     visual.update(|_, app| {
         page.update(app, |page, _| {
             page.catalog = Some(snapshot.clone());
-            page.state = Some(PluginStoreState::default());
+            page.overview = Some(ExtensionsOverview::default());
             page.active = true;
         });
         page.update(app, |page, cx| {
@@ -4441,8 +4051,6 @@ fn deactivate_cancels_readme_and_reentry_reads_again(app: &mut TestAppContext) {
         });
     });
     pump(&runtime, visual);
-    // 必须在同一个窗口更新闭包内断言离开分类的同步效果：测试模式下每次更新结束
-    // 都会自动重绘脏窗口，render 会把 active 置真并按需补读，晚一步就看不到复位。
     let token = visual.update(|_, app| {
         let page_token = page
             .read(app)
@@ -4466,15 +4074,12 @@ fn deactivate_cancels_readme_and_reentry_reads_again(app: &mut TestAppContext) {
         assert!(!page.active);
         service_token
     });
-    // 执行器在下一个任务轮次才把调用方取消转发给业务子令牌；只推进 Tokio 队列，
-    // 不额外触发窗口更新。
     for _ in 0..10 {
         runtime.block_on(async {
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         });
     }
     assert!(token.is_cancelled(), "取消必须传播到业务请求");
-    // 重绘会重新激活页面并按需补读；pump 推进异步回执。
     pump(&runtime, visual);
     visual.update(|_, _| {
         assert!(calls.load(Ordering::SeqCst) >= 2, "重入后应重新读取 README");
@@ -4490,13 +4095,13 @@ fn focus_hands_over_when_layout_swaps_mounted_surface(app: &mut TestAppContext) 
     let snapshot = catalog_snapshot(vec![catalog_plugin(first.as_str())]);
     let (runtime, page, visual) = page_fixture(
         app,
-        Arc::new(FakeStore::new(PluginStoreState::default(), Vec::new())),
+        Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new())),
         Arc::new(FakeCatalog::default()),
     );
     visual.update(|window, app| {
         page.update(app, |page, _| {
             page.catalog = Some(snapshot.clone());
-            page.state = Some(PluginStoreState::default());
+            page.overview = Some(ExtensionsOverview::default());
             page.active = true;
         });
         page.update(app, |page, cx| {
@@ -4506,7 +4111,6 @@ fn focus_hands_over_when_layout_swaps_mounted_surface(app: &mut TestAppContext) 
         window.focus(&list_focus, app);
     });
     pump(&runtime, visual);
-    // 宽窗列表持焦，缩窄后列表卸载、详情可见，焦点应交给详情。
     visual.simulate_resize(size(px(400.), px(600.)));
     pump(&runtime, visual);
     visual.update(|window, app| {
@@ -4516,7 +4120,6 @@ fn focus_hands_over_when_layout_swaps_mounted_surface(app: &mut TestAppContext) 
         );
         assert!(!page.read(app).list_focus.is_focused(window));
     });
-    // 返回列表使详情卸载，焦点应回到列表。
     visual.update(|_, app| {
         page.update(app, |page, _| page.back_to_list = true);
     });

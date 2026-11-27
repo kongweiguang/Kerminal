@@ -510,6 +510,10 @@ impl PluginPackageStore for SourceOnlyStore {
         Ok(PluginStoreState::default())
     }
 
+    async fn overview(&self) -> AppResult<kerminal_application::extensions::ExtensionsOverview> {
+        Ok(kerminal_application::extensions::ExtensionsOverview::default())
+    }
+
     async fn install_catalog(
         &self,
         _selection: CatalogSelection,
@@ -552,7 +556,6 @@ impl PluginPackageStore for SourceOnlyStore {
         &self,
         _id: PluginId,
         _expected_fingerprint: String,
-        _expected_revision: u64,
     ) -> AppResult<ExtensionReceipt> {
         Err(AppError::unsupported("来源测试不确认 drop-in"))
     }

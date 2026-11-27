@@ -289,7 +289,7 @@ impl PluginManifest {
         }
         // 身份在宿主侧直接用作 `plugins/<id>` 目录名，与 domain PluginId::parse 共用同一套
         // 保留名规则：Windows 把设备名视为保留 stem 且只看第一个点前的段（所以 `acme.con`
-        // 仍合法），`state.json` 与 `state-recovery-*.json` 是宿主状态文件的固定命名；
+        // 仍合法），`state.toml`、`state.json` 与 `state-recovery-*.json` 是宿主状态文件的固定命名；
         // SDK 若不在此拒绝，市场会构建出宿主无法反序列化的条目。
         let first_segment = self.id.split('.').next().unwrap_or(&self.id);
         let reserved = matches!(
@@ -318,7 +318,8 @@ impl PluginManifest {
                 | "lpt9"
                 | "conin$"
                 | "conout$"
-        ) || self.id == "state.json"
+        ) || self.id == "state.toml"
+            || self.id == "state.json"
             || (self.id.starts_with("state-recovery-") && self.id.ends_with(".json"));
         if reserved {
             return Err(invalid(

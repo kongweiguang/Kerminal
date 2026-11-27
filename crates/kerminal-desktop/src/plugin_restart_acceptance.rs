@@ -10,10 +10,11 @@ use std::{
 use gpui_kit::{AnyWindowHandle, App, AsyncApp, ElementId, Entity, Role, Window};
 use kerminal_application::{
     AppError, AppResult, ApplicationTaskExecutor,
-    extensions::{ExtensionsService, install_progress_channel},
+    extensions::{
+        ExtensionsOverview, ExtensionsService, PendingPluginOperation, install_progress_channel,
+    },
     preferences::ThemeMode,
 };
-use kerminal_domain::plugins::{PendingPluginChange, PluginStoreState};
 use kerminal_ui::{AppServices, QuitIntent, RootView};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -33,11 +34,11 @@ const COUNT_BUTTON: &str = "external-button-root.2.3";
 
 /// 启动阶段的插件目录/设置读取可能与权威状态锁重叠；短暂等待后仍通过正式服务回读，
 /// 不绕过锁、不直接读文件，也不把持久错误伪装成成功。
-async fn extension_state(service: &ExtensionsService) -> AppResult<PluginStoreState> {
+async fn extension_overview(service: &ExtensionsService) -> AppResult<ExtensionsOverview> {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        match service.state().await {
-            Ok(state) => return Ok(state),
+        match service.overview().await {
+            Ok(overview) => return Ok(overview),
             Err(error) if Instant::now() < deadline => {
                 tokio::time::sleep(Duration::from_millis(50)).await;
                 let _ = error;
@@ -45,6 +46,37 @@ async fn extension_state(service: &ExtensionsService) -> AppResult<PluginStoreSt
             Err(error) => return Err(error),
         }
     }
+}
+
+/// 将 `ExtensionsOverview` 序列化为验收报告所需的摘要 JSON。
+///
+/// @author kongweiguang
+fn overview_report(overview: &ExtensionsOverview) -> Value {
+    let installed = overview
+        .installed
+        .iter()
+        .map(|(id, item)| {
+            (
+                id.as_str().to_owned(),
+                json!({
+                    "version": item.version.as_ref().map(ToString::to_string),
+                    "enabled": item.enabled,
+                    "devLink": item.dev_link,
+                    "status": format!("{:?}", item.status),
+                }),
+            )
+        })
+        .collect::<serde_json::Map<String, Value>>();
+    let pending = overview
+        .pending
+        .iter()
+        .map(|(id, op)| (id.as_str().to_owned(), json!(format!("{op:?}"))))
+        .collect::<serde_json::Map<String, Value>>();
+    json!({
+        "state": overview.state,
+        "installed": installed,
+        "pending": pending,
+    })
 }
 
 #[derive(Clone)]
@@ -168,13 +200,13 @@ async fn exercise(
         let frozen = startup.enabled.iter().find(|plugin| plugin.id.as_str() == "acme.notes")
             .map(|plugin| plugin.package.manifest.version.as_str());
         if frozen != version { return Err(AppError::conflict("启动冻结版本与阶段不符")); }
-        let state = extension_state(&startup_service).await?;
-        if let Some(version) = version { validate_state(&state, version, None)?; }
-        else { validate_bootstrap(&state, false)?; }
+        let overview = extension_overview(&startup_service).await?;
+        if let Some(version) = version { validate_state(&overview, version, None)?; }
+        else { validate_bootstrap(&overview, false)?; }
         let executable = std::env::current_exe().map_err(io_error)?;
         let hash = format!("{:x}", Sha256::digest(tokio::fs::read(&executable).await.map_err(io_error)?));
         let report = json!({"schemaVersion":1,"phase":phase,"processId":std::process::id(),"candidateSha256":hash,
-            "executable":executable,"frozenVersion":version,"state":state,"nativeIsolation":native_startup,"argv":std::env::args_os().map(|arg|arg.to_string_lossy().into_owned()).collect::<Vec<_>>()});
+            "executable":executable,"frozenVersion":version,"state":overview_report(&overview),"nativeIsolation":native_startup,"argv":std::env::args_os().map(|arg|arg.to_string_lossy().into_owned()).collect::<Vec<_>>()});
         write_json(setup.output.join(format!("startup-{phase}.json")), report.clone()).await?;
         let deadline = tokio::time::Instant::now() + WAIT;
         loop {
@@ -275,13 +307,17 @@ async fn exercise(
             }
             // 第三代只核对升级后的运行态并退出；主线单版本目录已固定拒绝回退，
             // 验收不能再制造人工回退事务，否则会把已移除的旧契约当成成功路径。
-            let state = service.state().await?;
+            let overview = service.overview().await?;
             if let Some(version) = version {
-                validate_state(&state, version, if phase < 2 { Some(phase) } else { None })?;
+                validate_state(
+                    &overview,
+                    version,
+                    if phase < 2 { Some(phase) } else { None },
+                )?;
             } else {
-                validate_bootstrap(&state, true)?;
+                validate_bootstrap(&overview, true)?;
             }
-            Ok(state)
+            Ok(overview_report(&overview))
         })
         .await
         .map_err(|error| stage_error(error, "阶段安装与状态回读"))?;
@@ -627,29 +663,35 @@ async fn wait_capability_snapshot(
     }
 }
 
-/// 权威状态与当前运行版本分开校验，排队成功必须同时满足活动版本未热替换及确切pending目标。
+/// 权威状态与当前运行版本分开校验，排队成功必须同时满足活动版本未热替换及确切 pending 目标。
 /// 主线单版本目录不再接受回退排队，pending 只允许本代产生的 Update；出现其他形状即拒绝。
 fn validate_state(
-    state: &PluginStoreState,
+    overview: &ExtensionsOverview,
     version: &str,
     pending_phase: Option<u8>,
 ) -> AppResult<()> {
-    let plugin = state
-        .plugins
-        .iter()
-        .find(|(id, _)| id.as_str() == "acme.notes")
-        .map(|(_, plugin)| plugin)
+    let notes_id = kerminal_domain::plugins::PluginId::parse("acme.notes")
+        .map_err(|_| AppError::invalid("验收插件 ID 无效"))?;
+    let plugin = overview
+        .installed
+        .get(&notes_id)
         .ok_or_else(|| AppError::conflict("权威状态缺少笔记插件"))?;
-    if plugin.active.to_string() != version || !plugin.enabled || !state.failures.is_empty() {
-        return Err(AppError::conflict(
-            "权威活动版本、启用状态或启动失败记录不符",
-        ));
+    if plugin.version.as_ref().map(ToString::to_string).as_deref() != Some(version)
+        || !plugin.enabled
+        || plugin.status != kerminal_domain::plugins::PluginInstallStatus::Ready
+    {
+        return Err(AppError::conflict("权威活动版本、启用状态或磁盘状态不符"));
     }
     let valid_pending = match pending_phase {
         Some(1) => {
-            matches!(state.pending.as_slice(), [PendingPluginChange::Update {id,to,..}] if id.as_str()=="acme.notes" && to.to_string()=="1.1.0")
+            overview.pending.len() == 1
+                && matches!(
+                    overview.pending.get(&notes_id),
+                    Some(PendingPluginOperation::Update { version: Some(to) })
+                        if to.to_string() == "1.1.0"
+                )
         }
-        None => state.pending.is_empty(),
+        None => overview.pending.is_empty(),
         _ => false,
     };
     if !valid_pending {
@@ -658,14 +700,21 @@ fn validate_state(
     Ok(())
 }
 
-/// 初始代从普通迁移创建的空根开始，首次安装也必须回读正式installer产生的确切pending。
-fn validate_bootstrap(state: &PluginStoreState, pending: bool) -> AppResult<()> {
+/// 初始代从普通迁移创建的空根开始，首次安装也必须回读正式 installer 产生的确切 pending。
+fn validate_bootstrap(overview: &ExtensionsOverview, pending: bool) -> AppResult<()> {
+    let notes_id = kerminal_domain::plugins::PluginId::parse("acme.notes")
+        .map_err(|_| AppError::invalid("验收插件 ID 无效"))?;
     let pending_valid = if pending {
-        matches!(state.pending.as_slice(), [PendingPluginChange::Install {id,to,..}] if id.as_str()=="acme.notes" && to.to_string()=="1.0.0")
+        overview.pending.len() == 1
+            && matches!(
+                overview.pending.get(&notes_id),
+                Some(PendingPluginOperation::Install { version: Some(to) })
+                    if to.to_string() == "1.0.0"
+            )
     } else {
-        state.pending.is_empty()
+        overview.pending.is_empty()
     };
-    if !state.plugins.is_empty() || !state.failures.is_empty() || !pending_valid {
+    if !overview.installed.is_empty() || !pending_valid {
         return Err(AppError::conflict("空根初始安装状态与阶段不符"));
     }
     Ok(())

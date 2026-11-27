@@ -92,6 +92,7 @@ fn reserved_device_names_are_rejected_identically_on_both_sides() {
 /// 宿主状态文件命名会与 `plugins/<id>` 目录内容冲突，两侧都必须拒绝。
 fn host_state_file_names_are_rejected_identically_on_both_sides() {
     for id in [
+        "state.toml",
         "state.json",
         "state-recovery-1.json",
         "state-recovery-abort.json",

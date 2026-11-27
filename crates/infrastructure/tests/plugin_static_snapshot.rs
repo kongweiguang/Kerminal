@@ -1,10 +1,7 @@
 //! 离线插件快照不得触发启动状态或待生效操作。
 //! @author kongweiguang
 
-use kerminal_domain::plugins::{
-    InstalledPlugin, PendingPluginChange, PluginId, PluginInstallStatus, PluginSource,
-    PluginVersion,
-};
+use kerminal_domain::plugins::{PluginId, PluginSource, PluginVersion};
 use kerminal_infrastructure::{
     plugins::{
         boot::{BootPackageError, BootPackageValidator},
@@ -32,37 +29,38 @@ impl BootPackageValidator for Validator {
     }
 }
 
-/// 离线读取保留禁用插件声明和待处理操作，并且不触碰状态文件。
+fn write_minimal_package(root: &Path, id: &PluginId, version: &PluginVersion) {
+    let package = layout::package_directory(root, id);
+    fs::create_dir_all(&package).unwrap();
+    fs::write(package.join("manifest"), b"fixture").unwrap();
+    fs::write(
+        package.join("kerminal-plugin.json"),
+        serde_json::json!({
+            "schema": 1,
+            "id": id.as_str(),
+            "version": version.to_string(),
+            "runtime": {"kind": "none"}
+        })
+        .to_string(),
+    )
+    .unwrap();
+}
+
+/// 离线读取保留禁用插件声明，并且不触碰 `state.toml` 或创建锁文件。
 #[test]
 fn snapshot_is_read_only_and_includes_disabled_packages() {
     let temp = tempfile::tempdir().unwrap();
     let store = PluginStore::new(StorageCoordinator::new(temp.path())).unwrap();
     let id = PluginId::parse("acme.example").unwrap();
     let version = PluginVersion::parse("1.0.0").unwrap();
-    let package = layout::package_directory(temp.path(), &id);
-    fs::create_dir_all(&package).unwrap();
-    fs::write(package.join("manifest"), b"fixture").unwrap();
-    let fingerprint = layout::fingerprint_tree(&package).unwrap();
+    write_minimal_package(temp.path(), &id, &version);
+
     let before = store.load().unwrap();
     let mut state = before.state.clone();
-    state.plugins.insert(
-        id.clone(),
-        InstalledPlugin {
-            active: version.clone(),
-            previous: None,
-            enabled: false,
-            source: PluginSource::Local,
-            installed_at: "2026-11-09T00:00:00Z".into(),
-            fingerprint: Some(fingerprint),
-            status: PluginInstallStatus::Ready,
-            confirmed: true,
-        },
-    );
-    state
-        .pending
-        .push(PendingPluginChange::Enable { id: id.clone() });
+    state.enabled.insert(id.clone(), false);
     store.compare_and_swap(&before, state).unwrap();
-    let path = temp.path().join("plugins/state.json");
+
+    let path = temp.path().join("plugins/state.toml");
     let bytes = fs::read(&path).unwrap();
     let (plugins, rejected) = store.read_static_plugins(&Validator).unwrap();
     assert!(rejected.is_empty());
@@ -95,8 +93,11 @@ impl BootPackageValidator for ConcurrentValidator {
         _: PluginSource,
     ) -> Result<(), BootPackageError> {
         let current = self.0.load().map_err(|_| BootPackageError::Unavailable)?;
+        let mut next = current.state.clone();
+        next.enabled
+            .insert(PluginId::parse("acme.other").unwrap(), true);
         self.0
-            .compare_and_swap(&current, current.state.clone())
+            .compare_and_swap(&current, next)
             .map_err(|_| BootPackageError::Unavailable)?;
         Ok(())
     }
@@ -109,29 +110,13 @@ fn changed_state_rejects_inconsistent_snapshot() {
     let store = PluginStore::new(StorageCoordinator::new(temp.path())).unwrap();
     let id = PluginId::parse("acme.example").unwrap();
     let version = PluginVersion::parse("1.0.0").unwrap();
-    fs::create_dir_all(temp.path().join("plugins/acme.example")).unwrap();
-    fs::write(
-        temp.path().join("plugins/acme.example/manifest"),
-        b"fixture",
-    )
-    .unwrap();
-    let fingerprint = layout::fingerprint_tree(&temp.path().join("plugins/acme.example")).unwrap();
+    write_minimal_package(temp.path(), &id, &version);
+
     let before = store.load().unwrap();
     let mut state = before.state.clone();
-    state.plugins.insert(
-        id,
-        InstalledPlugin {
-            active: version,
-            previous: None,
-            enabled: true,
-            source: PluginSource::Local,
-            installed_at: "2026-11-09T00:00:00Z".into(),
-            fingerprint: Some(fingerprint),
-            status: PluginInstallStatus::Ready,
-            confirmed: true,
-        },
-    );
+    state.enabled.insert(id, true);
     store.compare_and_swap(&before, state).unwrap();
+
     let other = PluginStore::new(StorageCoordinator::new(temp.path())).unwrap();
     assert!(matches!(
         store.read_static_plugins(&ConcurrentValidator(other)),

@@ -7,9 +7,8 @@
 
 use super::{
     Confirmation, DetailTab, DropInState, EmptyStateKind, ExtensionsEvent, ExtensionsPage,
-    Operation, SelectedEntry, StoredActionsPolicy, cancelable_failed_change,
-    drop_in_confirmation_operation, drop_in_state, empty_state_kind, label, pending_only_failure,
-    selection, stored_actions_policy, unconfirmed_drop_in,
+    Operation, SelectedEntry, StoredActionsPolicy, drop_in_confirmation_operation, drop_in_state,
+    empty_state_kind, label, selection, stored_actions_policy,
 };
 use crate::theme::ThemeTokens;
 use gpui_kit::{
@@ -35,9 +34,7 @@ use kerminal_application::extensions::{
     CatalogPlugin, CatalogSelection, ExtensionChange, ExtensionIcon, ExternalPluginStartupMode,
     InstallProgress,
 };
-use kerminal_domain::plugins::{
-    PendingPluginChange, PluginId, PluginInstallStatus, PluginSource, PluginStoreState,
-};
+use kerminal_domain::plugins::{PluginId, PluginInstallStatus};
 use std::collections::BTreeSet;
 
 use crate::plugins::tools::ToolIcon;
@@ -185,7 +182,10 @@ impl ExtensionsPage {
         theme: ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let pending_count = self.state.as_ref().map_or(0, |state| state.pending.len());
+        let pending_count = self
+            .overview
+            .as_ref()
+            .map_or(0, |overview| overview.pending.len());
         let mode = self.service.startup_mode();
         let can_restart_normally = mode == ExternalPluginStartupMode::AutomaticSafeMode;
         // 目录失败不再新增错误条或独立感叹号：同一刷新按钮保持固定尺寸，
@@ -242,7 +242,7 @@ impl ExtensionsPage {
                 .on_click(cx.listener(|page, _, _, cx| page.refresh(cx)))
         };
         // 菜单项复用同一禁用门禁，不因入口收进菜单绕过状态未知或忙碌时的写入限制。
-        let file_disabled = self.busy || self.state.is_none() || self.state_error.is_some();
+        let file_disabled = self.busy || self.overview.is_none() || self.state_error.is_some();
         // 来源切换只依赖目录与写入互斥，不要求已读到权威安装状态：安装状态未知时
         // 用户仍应能修正来源，否则错误来源会把页面永久卡在不可用状态。
         let source_disabled = self.busy
@@ -389,7 +389,7 @@ impl ExtensionsPage {
                 "已安装状态未确认",
                 "Installed state unconfirmed",
             ))
-        } else if self.state.is_none() {
+        } else if self.overview.is_none() {
             Some(crate::locale::text(
                 "正在读取已安装状态…",
                 "Reading the installed state…",
@@ -499,9 +499,9 @@ impl ExtensionsPage {
             || self.busy
             || self.offline
             || self.state_error.is_some()
-            || self.state.is_none()
+            || self.overview.is_none()
             || self.catalog.is_none();
-        let batch_tooltip = if self.state.is_none() || self.state_error.is_some() {
+        let batch_tooltip = if self.overview.is_none() || self.state_error.is_some() {
             crate::locale::text(
                 "已安装状态未确认，刷新状态后才能更新",
                 "The installed state is unconfirmed; refresh it before updating",
@@ -847,7 +847,7 @@ impl ExtensionsPage {
             self.filter.category.as_deref(),
             self.catalog.is_some(),
             self.catalog_error.is_some(),
-            self.state.is_some(),
+            self.overview.is_some(),
             self.state_error.is_some(),
         );
         let mut empty = div()
@@ -1007,23 +1007,15 @@ impl ExtensionsPage {
 
         if let Some(plugin) = self.selected_plugin().cloned() {
             let current = self
-                .state
+                .overview
                 .as_ref()
-                .and_then(|state| state.plugins.get(&plugin.id))
+                .and_then(|overview| overview.installed.get(&plugin.id))
                 .cloned();
-            let pending_kind = self.state.as_ref().and_then(|state| {
-                state
-                    .pending
-                    .iter()
-                    .find(|change| change.plugin_id() == &plugin.id)
-            });
-            let pending_change = pending_kind.is_some();
-            // 只有启动应用当前 pending 失败留下的绑定才算失败；遗留无绑定 failure
-            // 不能借用给后来排队的新变更，否则详情会把正常提交误报成失败。
-            let pending_failed = self
-                .state
+            let pending_kind = self
+                .overview
                 .as_ref()
-                .is_some_and(|state| cancelable_failed_change(state, &plugin.id).is_some());
+                .and_then(|overview| overview.pending.get(&plugin.id));
+            let pending_change = pending_kind.is_some();
             let available = selection(
                 &plugin,
                 &self.host_api,
@@ -1144,21 +1136,19 @@ impl ExtensionsPage {
                     ),
                 );
             } else if let Some(installed) = current.as_ref()
-                && available.as_ref().is_some_and(|available| {
-                    available.version.as_semver() > installed.active.as_semver()
-                })
+                && installed
+                    .version
+                    .as_ref()
+                    .zip(available.as_ref())
+                    .is_some_and(|(current_version, available)| {
+                        available.version.as_semver() > current_version.as_semver()
+                    })
+                && matches!(installed.status, PluginInstallStatus::Unsupported { .. })
             {
-                if matches!(installed.status, PluginInstallStatus::Unsupported { .. }) {
-                    update_blocked_note = Some(crate::locale::text(
-                        "当前版本不受支持；卸载后重新安装市场版本。",
-                        "The current version is unsupported; uninstall it, then install the marketplace version.",
-                    ));
-                } else if installed.source != PluginSource::Official && self.state_error.is_none() {
-                    update_blocked_note = Some(crate::locale::text(
-                        "该扩展不是从市场安装的；如需市场版本，请先卸载后重新安装。",
-                        "This extension was not installed from the marketplace; uninstall it before installing the marketplace version.",
-                    ));
-                }
+                update_blocked_note = Some(crate::locale::text(
+                    "当前版本不受支持；卸载后重新安装市场版本。",
+                    "The current version is unsupported; uninstall it, then install the marketplace version.",
+                ));
             }
             if let Some(installed) = current.clone() {
                 action_row = action_row.child(self.installed_manage_button(
@@ -1171,29 +1161,20 @@ impl ExtensionsPage {
                     cx,
                 ));
             }
-            let version_color = if pending_failed {
-                theme.error
-            } else if pending_change {
+            let version_color = if pending_change {
                 theme.warning
             } else {
                 theme.muted
             };
             action_row = action_row.child(
                 div()
-                    .debug_selector(move || {
-                        if pending_failed {
-                            "extension-detail-version-failed".into()
-                        } else {
-                            "extension-detail-version".into()
-                        }
-                    })
+                    .debug_selector(|| "extension-detail-version".into())
                     .text_size(theme.text_xs)
                     .text_color(version_color)
                     .child(detail_version_line(
                         available.as_ref(),
                         current.as_ref(),
                         pending_kind,
-                        pending_failed,
                     )),
             );
 
@@ -1308,19 +1289,21 @@ impl ExtensionsPage {
             }
         } else if let Some((id, installed)) = self.selected.as_ref().and_then(|entry| {
             let SelectedEntry::Plugin(id) = entry;
-            self.state
+            self.overview
                 .as_ref()?
-                .plugins
+                .installed
                 .get(id)
                 .map(|entry| (id.clone(), entry.clone()))
         }) {
             let pending_change = self
-                .state
+                .overview
                 .as_ref()
-                .is_some_and(|state| state.pending.iter().any(|change| change.plugin_id() == &id));
+                .is_some_and(|overview| overview.pending.contains_key(&id));
             let enabled = installed.enabled;
             let inspection = self.drop_ins.iter().find(|inspection| inspection.id == id);
-            let is_drop_in = installed.source == PluginSource::DropIn;
+            let is_drop_in = !installed.dev_link
+                && (inspection.is_some()
+                    || (!enabled && installed.status == PluginInstallStatus::Ready));
             let drop_state = is_drop_in.then(|| drop_in_state(&installed, inspection));
             let policy = stored_actions_policy(&installed, inspection);
             let display_name = inspection
@@ -1329,7 +1312,9 @@ impl ExtensionsPage {
                     || id.as_str().to_owned(),
                     |inspection| label(&inspection.name, id.as_str()).to_owned(),
                 );
-            let source_text = if is_drop_in {
+            let source_text = if installed.dev_link {
+                crate::locale::text("开发链接", "Dev link")
+            } else if is_drop_in {
                 crate::locale::text("手动放入", "Manually added")
             } else {
                 crate::locale::text("本地安装", "Local installation")
@@ -1460,7 +1445,12 @@ impl ExtensionsPage {
                 div()
                     .text_size(theme.text_xs)
                     .text_color(theme.muted)
-                    .child(format!("v{}", installed.active)),
+                    .child(
+                        installed
+                            .version
+                            .as_ref()
+                            .map_or_else(|| "-".to_owned(), |version| format!("v{version}")),
+                    ),
             );
 
             fixed = fixed
@@ -1562,29 +1552,17 @@ impl ExtensionsPage {
             }
         } else if let Some(id) = self.selected.as_ref().and_then(|entry| {
             let SelectedEntry::Plugin(id) = entry;
-            self.state
+            self.overview
                 .as_ref()
-                .is_some_and(|state| {
-                    !state.plugins.contains_key(id)
-                        && state.pending.iter().any(|change| change.plugin_id() == id)
+                .is_some_and(|overview| {
+                    !overview.installed.contains_key(id) && overview.pending.contains_key(id)
                 })
                 .then_some(id.clone())
         }) {
-            let failed = self
-                .state
-                .as_ref()
-                .is_some_and(|state| pending_only_failure(state, &id).is_some());
-            let status_text = if failed {
-                crate::locale::text(
-                    "安装失败，可在下方撤销失败的变更。",
-                    "The installation failed. Cancel the failed change below.",
-                )
-            } else {
-                crate::locale::text(
-                    "安装已提交 · 重启后生效",
-                    "Installation submitted · Restart required",
-                )
-            };
+            let status_text = crate::locale::text(
+                "安装已提交 · 重启后生效",
+                "Installation submitted · Restart required",
+            );
             fixed = fixed
                 .pb_5()
                 .border_b_1()
@@ -1606,7 +1584,7 @@ impl ExtensionsPage {
                     Some(
                         div()
                             .text_size(theme.text_xs)
-                            .text_color(if failed { theme.error } else { theme.warning })
+                            .text_color(theme.warning)
                             .child(status_text)
                             .into_any_element(),
                     ),
@@ -1763,91 +1741,44 @@ impl ExtensionsPage {
     fn feedback_block(
         &self,
         entry: &SelectedEntry,
-        include_plugin_state: bool,
+        _include_plugin_state: bool,
         theme: ThemeTokens,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let id = entry.id();
-        let state = self.state.as_ref();
-        let failure = include_plugin_state
-            .then(|| state.and_then(|state| state.failures.get(id)).cloned())
-            .flatten();
-        let pending = include_plugin_state
-            .then(|| {
-                state
-                    .and_then(|state| cancelable_failed_change(state, id))
-                    .cloned()
-            })
-            .flatten();
-        let revision = state.map_or(0, |state| state.revision);
         let action_status = self
             .feedback_entry
             .as_ref()
             .filter(|feedback| *feedback == entry)
-            .and_then(|_| self.status.clone());
-        if failure.is_none() && action_status.is_none() && pending.is_none() {
-            return None;
-        }
+            .and_then(|_| self.status.clone())?;
         let mut block = div().w_full().flex().flex_col().gap_2();
-        if let Some(failure) = failure {
+        let tone = if self.status_is_warning {
+            theme.warning
+        } else {
+            theme.error
+        };
+        block = block.child(
+            div()
+                .text_size(theme.text_sm)
+                .text_color(tone)
+                .child(action_status),
+        );
+        // 状态未知时重试会被中央门禁拒绝；恢复入口统一收敛到页头的
+        // “刷新状态”，这里不再展示一条必然失败的按钮。
+        if self.state_error.is_none()
+            && let Some(retry) = self.retry_operation.clone()
+        {
             block = block.child(
-                div()
-                    .text_size(theme.text_sm)
-                    .text_color(theme.error)
-                    .child(failure),
-            );
-        }
-        if let Some(status) = action_status {
-            let tone = if self.status_is_warning {
-                theme.warning
-            } else {
-                theme.error
-            };
-            block = block.child(
-                div()
-                    .text_size(theme.text_sm)
-                    .text_color(tone)
-                    .child(status),
-            );
-            // 状态未知时重试会被中央门禁拒绝；恢复入口统一收敛到页头的
-            // “刷新状态”，这里不再展示一条必然失败的按钮。
-            if self.state_error.is_none()
-                && let Some(retry) = self.retry_operation.clone()
-            {
-                block = block.child(
-                    Button::new("extension-retry-operation")
-                        .compact()
-                        .ghost()
-                        .label(crate::locale::text("重试操作", "Retry operation"))
-                        .disabled(self.busy)
-                        .on_click(cx.listener(move |page, _, _, cx| {
-                            page.run_operation_with_feedback(
-                                retry.operation.clone(),
-                                retry.feedback.clone(),
-                                cx,
-                            );
-                        })),
-                );
-            }
-        }
-        if let Some(pending) = pending {
-            block = block.child(
-                Button::new("extension-cancel-failed")
+                Button::new("extension-retry-operation")
                     .compact()
                     .ghost()
-                    .label(crate::locale::text(
-                        "撤销失败的变更",
-                        "Cancel failed change",
-                    ))
-                    .disabled(self.busy || self.state_error.is_some())
+                    .label(crate::locale::text("重试操作", "Retry operation"))
+                    .disabled(self.busy)
                     .on_click(cx.listener(move |page, _, _, cx| {
-                        page.run_operation(
-                            Operation::Change(ExtensionChange::CancelFailedChange {
-                                expected_revision: revision,
-                                pending: pending.clone(),
-                            }),
+                        page.run_operation_with_feedback(
+                            retry.operation.clone(),
+                            retry.feedback.clone(),
                             cx,
-                        )
+                        );
                     })),
             );
         }
@@ -2119,29 +2050,32 @@ impl ExtensionsPage {
                     |plugin| label(&plugin.name, selection.id.as_str()).to_owned(),
                 );
                 let current = self
-                    .state
+                    .overview
                     .as_ref()
-                    .and_then(|state| state.plugins.get(&selection.id));
-                let updating = current.is_some_and(|installed| {
-                    selection.version.as_semver() > installed.active.as_semver()
-                });
-                let subtitle = current.filter(|_| updating).map_or_else(
-                    || {
-                        SharedString::from(format!(
-                            "{} · v{}",
-                            selection.id.as_str(),
-                            selection.version
-                        ))
-                    },
-                    |installed| {
-                        SharedString::from(format!(
-                            "{} · v{} → v{}",
-                            selection.id.as_str(),
-                            installed.active,
-                            selection.version
-                        ))
-                    },
-                );
+                    .and_then(|overview| overview.installed.get(&selection.id));
+                let updating = current
+                    .and_then(|installed| installed.version.as_ref())
+                    .is_some_and(|version| selection.version.as_semver() > version.as_semver());
+                let subtitle = current
+                    .filter(|_| updating)
+                    .and_then(|installed| installed.version.as_ref())
+                    .map_or_else(
+                        || {
+                            SharedString::from(format!(
+                                "{} · v{}",
+                                selection.id.as_str(),
+                                selection.version
+                            ))
+                        },
+                        |version| {
+                            SharedString::from(format!(
+                                "{} · v{} → v{}",
+                                selection.id.as_str(),
+                                version,
+                                selection.version
+                            ))
+                        },
+                    );
                 let full_access = plugin
                     .and_then(|plugin| {
                         plugin
@@ -2308,26 +2242,24 @@ impl ExtensionsPage {
     ///
     /// @author kongweiguang
     pub(super) fn list_entries(&self, plugins: &[CatalogPlugin], query: &str) -> Vec<ListEntry> {
-        let state = self.state.as_ref();
+        let overview = self.overview.as_ref();
         let mut entries = Vec::new();
         let mut installed = Vec::new();
         let mut pending = Vec::new();
         let mut market = Vec::new();
-        if let Some(state) = state {
-            for (id, record) in &state.plugins {
-                if let Some(row) = self.installed_row(id, record, state, query) {
+        if let Some(overview) = overview {
+            for (id, record) in &overview.installed {
+                if let Some(row) = self.installed_row(id, record, overview, query) {
                     installed.push(row);
                 }
             }
             // 本地包首次安装尚未重启时没有 installed 条目，仍需展示排队事实；
             // 这类身份不计入已安装组，只在待重启组出现。
-            for change in &state.pending {
-                let id = change.plugin_id();
-                if state.plugins.contains_key(id) || !query_matches(query, &[id.as_str()]) {
+            for id in overview.pending.keys() {
+                if overview.installed.contains_key(id) || !query_matches(query, &[id.as_str()]) {
                     continue;
                 }
                 pending.push(pending_only_row(
-                    state,
                     id,
                     self.row_selected(&SelectedEntry::Plugin(id.clone())),
                 ));
@@ -2336,7 +2268,7 @@ impl ExtensionsPage {
         push_group(&mut entries, RowGroup::External, installed);
         push_group(&mut entries, RowGroup::Pending, pending);
         for plugin in plugins {
-            if let Some(row) = self.market_row(plugin, state, query) {
+            if let Some(row) = self.market_row(plugin, overview, query) {
                 market.push(row);
             }
         }
@@ -2351,11 +2283,11 @@ impl ExtensionsPage {
     fn installed_row(
         &self,
         id: &PluginId,
-        record: &kerminal_domain::plugins::InstalledPlugin,
-        state: &kerminal_domain::plugins::PluginStoreState,
+        record: &kerminal_application::extensions::InstalledPluginView,
+        overview: &kerminal_application::extensions::ExtensionsOverview,
         query: &str,
     ) -> Option<ExtensionRow> {
-        let pending_change = state.pending.iter().any(|change| change.plugin_id() == id);
+        let pending_change = overview.pending.contains_key(id);
         let inspection = self.drop_ins.iter().find(|inspection| &inspection.id == id);
         // 已安装行优先使用可信目录元数据：市场插件即使没有 drop-in 观察，
         // 也不应退化成纯 ID 或错误显示“目录不可用”。
@@ -2366,8 +2298,7 @@ impl ExtensionsPage {
                 .iter()
                 .find(|plugin| &plugin.id == id)
         });
-        let drop_state =
-            (record.source == PluginSource::DropIn).then(|| drop_in_state(record, inspection));
+        let drop_state = inspection.map(|inspection| drop_in_state(record, Some(inspection)));
         let name = inspection
             .filter(|inspection| !inspection.name.is_empty())
             .map(|inspection| label(&inspection.name, id.as_str()).to_owned())
@@ -2382,8 +2313,7 @@ impl ExtensionsPage {
             return None;
         }
         let installing = self.active_install.as_ref() == Some(id);
-        let broken = state.failures.contains_key(id);
-        let (status, tone) = installed_row_status(drop_state, pending_change, broken, record);
+        let (status, tone) = installed_row_status(drop_state, pending_change, record);
         let mut row = ExtensionRow {
             element_key: id.as_str().to_owned(),
             selection: SelectedEntry::Plugin(id.clone()),
@@ -2414,18 +2344,22 @@ impl ExtensionsPage {
     fn market_row(
         &self,
         plugin: &CatalogPlugin,
-        state: Option<&kerminal_domain::plugins::PluginStoreState>,
+        overview: Option<&kerminal_application::extensions::ExtensionsOverview>,
         query: &str,
     ) -> Option<ExtensionRow> {
         let id = &plugin.id;
-        if state.is_some_and(|state| state.plugins.contains_key(id)) {
+        if overview.is_some_and(|overview| overview.installed.contains_key(id)) {
             return None;
         }
-        if state.is_some_and(|state| state.pending.iter().any(|change| change.plugin_id() == id)) {
+        if overview.is_some_and(|overview| overview.pending.contains_key(id)) {
             return None;
         }
         // 未确认投放的目录行会绕开确认门禁；列表只保留带确认入口的记录行。
-        if unconfirmed_drop_in(state, id).is_some() {
+        if self
+            .drop_ins
+            .iter()
+            .any(|inspection| &inspection.id == id && !inspection.enabled)
+        {
             return None;
         }
         let name = label(&plugin.name, id.as_str());
@@ -2446,7 +2380,6 @@ impl ExtensionsPage {
             &self.host_api,
             self.catalog.as_ref().map(|snapshot| &snapshot.identity),
         );
-        let broken = state.is_some_and(|state| state.failures.contains_key(id));
         let installing = self.active_install.as_ref() == Some(id);
         let mut row = ExtensionRow {
             element_key: id.as_str().to_owned(),
@@ -2463,8 +2396,6 @@ impl ExtensionsPage {
         };
         if installing {
             // 行内进度已覆盖第二行，不再叠加状态文字。
-        } else if broken {
-            row.status = Some((crate::locale::text("损坏", "Broken"), RowTone::Error));
         } else if let Some(available) = available {
             row.action = Some(ExtensionRowAction {
                 label: crate::locale::text("安装", "Install"),
@@ -2589,9 +2520,8 @@ fn push_group(entries: &mut Vec<ListEntry>, group: RowGroup, rows: Vec<Extension
     entries.extend(rows.into_iter().map(|row| ListEntry::Row(Box::new(row))));
 }
 
-/// 待重启首次安装没有 installed 记录，单独成行并保留失败可撤销提示。
-fn pending_only_row(state: &PluginStoreState, id: &PluginId, selected: bool) -> ExtensionRow {
-    let failed = pending_only_failure(state, id).is_some();
+/// 待重启首次安装没有 installed 记录，单独成行展示已提交状态。
+fn pending_only_row(id: &PluginId, selected: bool) -> ExtensionRow {
     ExtensionRow {
         element_key: id.as_str().to_owned(),
         selection: SelectedEntry::Plugin(id.clone()),
@@ -2599,30 +2529,14 @@ fn pending_only_row(state: &PluginStoreState, id: &PluginId, selected: bool) -> 
         icon: ToolIcon::builtin(IconName::Puzzle),
         name: id.as_str().to_owned(),
         description: crate::locale::text(
-            if failed {
-                "安装失败，可在详情中撤销失败的变更"
-            } else {
-                "安装已提交 · 重启后生效"
-            },
-            if failed {
-                "Installation failed; cancel the failed change in the details"
-            } else {
-                "Installation submitted; restart required"
-            },
+            "安装已提交 · 重启后生效",
+            "Installation submitted; restart required",
         )
         .to_string(),
         progress: None,
         status: Some((
-            if failed {
-                crate::locale::text("损坏", "Broken")
-            } else {
-                crate::locale::text("重启生效", "Restart required")
-            },
-            if failed {
-                RowTone::Error
-            } else {
-                RowTone::Warning
-            },
+            crate::locale::text("重启生效", "Restart required"),
+            RowTone::Warning,
         )),
         action: None,
         installing: false,
@@ -2931,14 +2845,13 @@ fn query_matches(query: &str, values: &[&str]) -> bool {
             .any(|value| value.to_lowercase().contains(query))
 }
 
-/// 已安装记录的行状态；磁盘缺失与损坏优先于陈旧的 pending 标记。
+/// 已安装记录的行状态；磁盘缺失与损坏优先于待重启标记。
 ///
 /// @author kongweiguang
 fn installed_row_status(
     drop_state: Option<DropInState>,
     pending_change: bool,
-    broken: bool,
-    installed: &kerminal_domain::plugins::InstalledPlugin,
+    installed: &kerminal_application::extensions::InstalledPluginView,
 ) -> (SharedString, RowTone) {
     match drop_state {
         Some(state @ (DropInState::Missing | DropInState::Corrupt | DropInState::Unsupported)) => {
@@ -2958,20 +2871,11 @@ fn installed_row_status(
             crate::locale::text("重启生效", "Restart required"),
             RowTone::Warning,
         ),
-        Some(DropInState::Ready) => (
-            if installed.enabled {
-                crate::locale::text("已启用", "Enabled")
-            } else {
-                crate::locale::text("已禁用", "Disabled")
-            },
-            RowTone::Muted,
-        ),
-        None if broken => (crate::locale::text("损坏", "Broken"), RowTone::Error),
-        None if pending_change => (
+        Some(DropInState::Ready) | None if pending_change => (
             crate::locale::text("重启生效", "Restart required"),
             RowTone::Warning,
         ),
-        None => (
+        Some(DropInState::Ready) | None => (
             if installed.enabled {
                 crate::locale::text("已启用", "Enabled")
             } else {
@@ -2988,7 +2892,7 @@ fn installed_row_status(
 /// “目录不可用”，不能把市场插件误标成来源不明。
 pub(super) fn installed_description(
     drop_state: Option<DropInState>,
-    installed: &kerminal_domain::plugins::InstalledPlugin,
+    installed: &kerminal_application::extensions::InstalledPluginView,
     catalog_description: Option<&str>,
 ) -> String {
     match drop_state {
@@ -2997,8 +2901,8 @@ pub(super) fn installed_description(
             "Manually added; awaiting confirmation",
         )
         .to_string(),
-        Some(_) if installed.source == PluginSource::DropIn => {
-            crate::locale::text("手动放入的扩展", "Manually added extension").to_string()
+        _ if installed.dev_link => {
+            crate::locale::text("开发链接扩展", "Dev-linked extension").to_string()
         }
         _ => catalog_description
             .filter(|value| !value.is_empty())
@@ -3193,7 +3097,7 @@ fn detail_permissions_view(
 /// @author kongweiguang
 fn detail_info_view(
     plugin: &CatalogPlugin,
-    current: Option<&kerminal_domain::plugins::InstalledPlugin>,
+    current: Option<&kerminal_application::extensions::InstalledPluginView>,
     available_version: Option<&kerminal_application::extensions::CatalogVersion>,
     theme: ThemeTokens,
     cx: &Context<ExtensionsPage>,
@@ -3216,12 +3120,14 @@ fn detail_info_view(
     }
     rows.push((
         crate::locale::text("已安装版本", "Installed version"),
-        current.map_or_else(
-            || crate::locale::text("未安装", "Not installed"),
-            |installed| SharedString::from(format!("v{}", installed.active)),
-        ),
-        current.is_some(),
-        if current.is_some() {
+        current
+            .and_then(|installed| installed.version.as_ref())
+            .map_or_else(
+                || crate::locale::text("未安装", "Not installed"),
+                |version| SharedString::from(format!("v{version}")),
+            ),
+        current.is_some_and(|installed| installed.version.is_some()),
+        if current.is_some_and(|installed| installed.version.is_some()) {
             theme.foreground
         } else {
             theme.muted
@@ -3267,10 +3173,10 @@ fn detail_info_view(
         ));
     }
     if let Some(installed) = current {
-        let source = match installed.source {
-            PluginSource::Official => crate::locale::text("官方市场", "Official marketplace"),
-            PluginSource::Local => crate::locale::text("本地安装包", "Local package"),
-            PluginSource::DropIn => crate::locale::text("手动放入", "Manually added"),
+        let source = if installed.dev_link {
+            crate::locale::text("开发链接", "Dev link")
+        } else {
+            crate::locale::text("本地/目录包", "Local / Catalog package")
         };
         rows.push((
             crate::locale::text("安装来源", "Source"),
@@ -3378,91 +3284,70 @@ fn category_label(category: &str) -> SharedString {
 }
 
 /// 详情版本行先说明当前与可用版本，再补充重启状态，避免用户把待重启误当成已生效。
-/// 待重启文案必须跟随真实变更类型：只有 Install/Update 才能声称安装或更新，
-/// 启停、卸载与回退统一用“变更已提交”，否则同版本操作会被误报成升级。
-/// 启动应用 pending 失败时优先陈述失败与当前版本，不能再声称已提交待生效。
+/// 待重启文案必须跟随真实变更类型：Install 提示安装已提交，Update 提示更新版本，
+/// Remove 提示卸载/变更已提交。
+///
+/// @author kongweiguang
 pub(super) fn detail_version_line(
     available: Option<&CatalogSelection>,
-    current: Option<&kerminal_domain::plugins::InstalledPlugin>,
-    pending: Option<&PendingPluginChange>,
-    failed: bool,
+    current: Option<&kerminal_application::extensions::InstalledPluginView>,
+    pending: Option<&kerminal_application::extensions::PendingPluginOperation>,
 ) -> String {
-    if failed {
-        return match current {
-            Some(current) => crate::locale::text(
-                format!("当前 v{} · 变更失败，未生效", current.active),
-                format!("Current v{} · Change failed, not applied", current.active),
-            )
-            .to_string(),
-            None => {
-                crate::locale::text("变更失败，未生效", "Change failed, not applied").to_string()
-            }
-        };
-    }
+    use kerminal_application::extensions::PendingPluginOperation;
     if let Some(change) = pending {
         return match change {
-            PendingPluginChange::Install { .. } => crate::locale::text(
+            PendingPluginOperation::Install { .. } => crate::locale::text(
                 "安装已提交 · 重启后生效",
                 "Installation submitted · Restart required",
             )
             .to_string(),
-            PendingPluginChange::Update { to, .. } => match current {
-                Some(current) => crate::locale::text(
-                    format!(
-                        "当前 v{} · 更新至 v{} 已提交 · 重启后生效",
-                        current.active, to
-                    ),
-                    format!(
-                        "Current v{} · Update to v{} submitted · Restart required",
-                        current.active, to
-                    ),
-                )
-                .to_string(),
-                // 没有已安装记录时无法证明这是升级，退回通用变更事实。
-                None => crate::locale::text(
-                    "变更已提交 · 重启后生效",
-                    "Change submitted · Restart required",
-                )
-                .to_string(),
-            },
-            PendingPluginChange::Enable { .. }
-            | PendingPluginChange::Disable { .. }
-            | PendingPluginChange::Uninstall { .. }
-            | PendingPluginChange::Rollback { .. } => match current {
-                Some(current) => crate::locale::text(
-                    format!("当前 v{} · 变更已提交 · 重启后生效", current.active),
-                    format!(
-                        "Current v{} · Change submitted · Restart required",
-                        current.active
-                    ),
-                )
-                .to_string(),
-                None => crate::locale::text(
-                    "变更已提交 · 重启后生效",
-                    "Change submitted · Restart required",
-                )
-                .to_string(),
-            },
+            PendingPluginOperation::Update { version } => {
+                match (current.and_then(|item| item.version.as_ref()), version) {
+                    (Some(current_ver), Some(to)) => crate::locale::text(
+                        format!("当前 v{current_ver} · 更新至 v{to} 已提交 · 重启后生效"),
+                        format!(
+                            "Current v{current_ver} · Update to v{to} submitted · Restart required"
+                        ),
+                    )
+                    .to_string(),
+                    _ => crate::locale::text(
+                        "更新已提交 · 重启后生效",
+                        "Update submitted · Restart required",
+                    )
+                    .to_string(),
+                }
+            }
+            PendingPluginOperation::Remove => {
+                match current.and_then(|item| item.version.as_ref()) {
+                    Some(current_ver) => crate::locale::text(
+                        format!("当前 v{current_ver} · 变更已提交 · 重启后生效"),
+                        format!("Current v{current_ver} · Change submitted · Restart required"),
+                    )
+                    .to_string(),
+                    None => crate::locale::text(
+                        "变更已提交 · 重启后生效",
+                        "Change submitted · Restart required",
+                    )
+                    .to_string(),
+                }
+            }
         };
     }
-    match (current, available) {
-        (Some(current), Some(available)) => {
-            if available.version.as_semver() > current.active.as_semver() {
-                format!("v{} → v{}", current.active, available.version)
-            } else if available.version == current.active {
-                format!("v{}", current.active)
+    match (current.and_then(|item| item.version.as_ref()), available) {
+        (Some(current_ver), Some(available)) => {
+            if available.version.as_semver() > current_ver.as_semver() {
+                format!("v{current_ver} → v{}", available.version)
+            } else if &available.version == current_ver {
+                format!("v{current_ver}")
             } else {
                 crate::locale::text(
-                    format!("当前 v{} · 目录 v{}", current.active, available.version),
-                    format!(
-                        "Current v{} · Catalog v{}",
-                        current.active, available.version
-                    ),
+                    format!("当前 v{current_ver} · 目录 v{}", available.version),
+                    format!("Current v{current_ver} · Catalog v{}", available.version),
                 )
                 .to_string()
             }
         }
-        (Some(current), None) => format!("v{}", current.active),
+        (Some(current_ver), None) => format!("v{current_ver}"),
         (None, Some(available)) => format!("v{}", available.version),
         (None, None) => {
             crate::locale::text("不支持当前平台", "Not supported on this platform").to_string()

@@ -1,24 +1,24 @@
-//! 安装器只发布已校验的不可变版本，并通过状态仓储排队生效。
+//! 安装器只发布已校验的不可变版本到 `.pending/`，并通过 `state.toml` 维护启用开关。
+//!
 //! @author kongweiguang
 
 mod archive;
 mod download;
-mod recovery;
 
 use async_trait::async_trait;
 use kerminal_application::{
     AppError, AppResult,
     extensions::{
         CatalogSelection, DEFAULT_PLUGIN_CATALOG_URL, DropInInspection, ExtensionChange,
-        ExtensionIcon, ExtensionReceipt, InstallProgress, LocalPackageInspection,
-        PluginPackageStore,
+        ExtensionIcon, ExtensionReceipt, ExtensionsOverview, InstallProgress, InstalledPluginView,
+        LocalPackageInspection, PendingPluginOperation, PluginPackageStore,
     },
     plugin_settings::PluginSettingsService,
     plugins::is_reserved_plugin_id,
 };
 use kerminal_domain::plugins::{
-    InstalledPlugin, PendingPluginChange, PluginFingerprint, PluginId, PluginInstallStatus,
-    PluginSource, PluginStoreState, PluginUnsupportedReason, PluginVersion,
+    PluginFingerprint, PluginId, PluginInstallStatus, PluginSource, PluginUnsupportedReason,
+    PluginVersion,
 };
 use kerminal_plugin_protocol::{IconReference, ManifestPolicy, Platform, classify_icon_reference};
 use sha2::{Digest, Sha256};
@@ -28,16 +28,19 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
     sync::Arc,
-    time::SystemTime,
 };
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    boot::{BootPackageValidator, ProtocolBootValidator},
+    boot::{
+        BootPackageError, BootPackageValidator, ProtocolBootValidator, is_reserved_plugin_entry,
+        probe_manifest,
+    },
     catalog::CatalogClient,
     layout::{self, LayoutError},
-    store::{PluginStore, PluginStoreError, PluginStoreSnapshot},
+    store::{PluginStore, PluginStoreError},
 };
+use crate::storage::{AtomicCommitError, CommitMode, commit_staged_file};
 
 /// 所有入口共用目录信任、状态仓储和设置删除服务。
 #[derive(Clone)]
@@ -68,10 +71,6 @@ impl PackageInstaller {
     }
 
     /// 在同一可信快照中选择精确版本与平台；不能接受调用方拼接的 URL。
-    ///
-    /// 先按确认时冻结的目录身份重读同一来源缓存，再解析条目与资产：目录在确认期间
-    /// 刷新到另一份原文或来源已切换时返回冲突，避免按 id/version/platform 在最新
-    /// 目录里静默换包。身份比较发生在下载与暂存之前，失败不会留下任何安装材料。
     async fn selected_asset(
         &self,
         selection: &CatalogSelection,
@@ -100,20 +99,17 @@ impl PackageInstaller {
         Ok((asset.clone(), version.api.clone()))
     }
 
-    /// 开始前检查剩余空间；未知挂载或整数溢出都不伪装成空间充足。
-    /// 解包先落在 `.staging/_incoming/<uuid>`，此时插件身份尚未解析，不能按 ID 分槽。
+    /// 开始前检查剩余空间；解包先落在 `.staging/<uuid>`，启动第 1 步会回收崩溃残留。
+    ///
+    /// @author kongweiguang
     fn stage(&self, bytes: u64) -> AppResult<Stage> {
         let root = self.store.root();
-        let incoming = layout::ensure_directory(
+        let staging_root = layout::ensure_directory(
             root,
-            &[
-                layout::PLUGINS_DIRECTORY,
-                layout::STAGING_DIRECTORY,
-                layout::INCOMING_DIRECTORY,
-            ],
+            &[layout::PLUGINS_DIRECTORY, layout::STAGING_DIRECTORY],
         )
         .map_err(layout_app_error)?;
-        let canonical = fs::canonicalize(&incoming)
+        let canonical = fs::canonicalize(&staging_root)
             .map_err(|e| AppError::infrastructure_with_source("解析插件暂存路径失败", e))?;
         let disks = sysinfo::Disks::new_with_refreshed_list();
         let disk = disks
@@ -129,7 +125,7 @@ impl PackageInstaller {
             return Err(AppError::invalid("插件安装空间不足"));
         }
         let operation_id = uuid::Uuid::new_v4().to_string();
-        let directory = incoming.join(&operation_id);
+        let directory = staging_root.join(&operation_id);
         fs::create_dir(&directory)
             .map_err(|e| AppError::infrastructure_with_source("创建插件暂存失败", e))?;
         layout::verify_directory(&directory).map_err(layout_app_error)?;
@@ -139,12 +135,12 @@ impl PackageInstaller {
         })
     }
 
-    /// 完整校验后才排队；暂存目录按插件 ID 与操作 UUID 固化，启动时再由 boot 换位。
+    /// 完整校验后将解压目录原子移入 `.pending/<id>`，并在 `state.toml` 中保留/默认开启启用标志。
     ///
-    /// `verified` 是本次安装的唯一信任锚（市场取签名目录资产、本地取预检确认值），
-    /// 与实际解压的压缩流在同一次打开内核对；摘要验证失败时状态受理根本不会开始，
-    /// 消除“先按路径验 SHA、再按路径解压”期间替换包的窗口。解压失败时目的目录
-    /// 可能已写入部分成员，整体随暂存目录由调用方清理，状态与发布槽不受影响。
+    /// 启动第 3 步会自动完成旧版本入 `.trash/` 与新版本原子替换，因此这里不再维护复杂 journal；
+    /// 若 `state.toml` CAS 失败且确定未提交，立即回收 `.pending/<id>` 避免残留无效变更。
+    ///
+    /// @author kongweiguang
     fn prepare_and_commit(
         &self,
         stage: &Stage,
@@ -158,21 +154,11 @@ impl PackageInstaller {
         let extracted = stage.directory.join("package");
         fs::create_dir(&extracted)
             .map_err(|e| AppError::infrastructure_with_source("创建插件解压目录失败", e))?;
-        // 测试注入点：模拟“验证后、解压前”窗口内的暂存包替换；run 在生产构建
-        // 内部直接跳过，只对登记了本安装器配置根的动作生效，其他 fixture 的
-        // 并行安装不受影响。
         test_hooks::before_unpack::run(self.store.root(), &stage.archive());
         archive::unpack_verified(&stage.archive(), &extracted, cancellation, verified)?;
         if cancellation.is_cancelled() {
             return Err(AppError::cancelled("插件安装已取消"));
         }
-        // 官方发布者命名空间只对官方目录开放。自定义目录仍按市场来源记录，
-        // 但清单校验降为第三方，避免自定义源自报 publisher=kerminal 冒充官方；
-        // 保留 ID 策略在下面独立执行，不因来源切换而放宽。
-        //
-        // 目录安装一定带 selection，用身份里的实际来源判定；只有本地/测试等没有
-        // 目录选择的路径才退回 PluginSource。这样自定义目录无法借 source=Official
-        // 通过官方命名空间校验，同时保留“官方包也必须在移动前拒绝内置 ID”的门禁。
         let official = match expected {
             Some((selection, _)) => selection.identity.source_url == DEFAULT_PLUGIN_CATALOG_URL,
             None => source == PluginSource::Official,
@@ -186,8 +172,6 @@ impl PackageInstaller {
             .map_err(|e| AppError::infrastructure_with_source("插件包校验失败", e))?;
         let id = PluginId::parse(&package.manifest.id)
             .map_err(|_| AppError::invalid("插件包身份无效"))?;
-        // 在移动暂存目录之前拒绝身份冲突：外部包不能覆盖内置单元，
-        // 也不能留下无人引用的 staging 让后续启动把它误当恢复材料。
         if is_reserved_plugin_id(id.as_str()) {
             return Err(AppError::invalid("插件身份与内置单元冲突"));
         }
@@ -208,191 +192,136 @@ impl PackageInstaller {
         validator
             .validate(&extracted, &id, &version, source)
             .map_err(|_| AppError::invalid("插件包与当前宿主不兼容"))?;
-        let fingerprint = layout::fingerprint_tree(&extracted).map_err(layout_app_error)?;
+
+        let root = self.store.root();
         let expected_state = self.store.load().map_err(store_error)?;
-        let mut next = expected_state.state.clone();
-        if next.pending.iter().any(|item| item.plugin_id() == &id) {
+        if has_pending_operation(root, &id).map_err(layout_app_error)? {
             return Err(AppError::conflict("插件已有待处理操作"));
         }
-        let change = match next.plugins.get(&id) {
-            Some(existing) if existing.source != source => {
-                return Err(AppError::conflict("插件安装来源不匹配"));
-            }
-            // 目录缺失的记录没有可用内容；同版本重装是修复缺失包，不是重复安装。
-            Some(existing)
-                if existing.active == version
-                    && existing.status != PluginInstallStatus::Missing =>
-            {
-                return Err(AppError::conflict("插件版本已经安装"));
-            }
-            Some(_) => PendingPluginChange::Update {
-                id: id.clone(),
-                to: version.clone(),
-                staged: stage.operation_id.clone(),
-                fingerprint: Some(fingerprint.clone()),
-            },
-            None => PendingPluginChange::Install {
-                id: id.clone(),
-                to: version.clone(),
-                staged: stage.operation_id.clone(),
-                fingerprint: Some(fingerprint.clone()),
-                source,
-                installed_at: chrono::DateTime::<chrono::Utc>::from(SystemTime::now()).to_rfc3339(),
-            },
-        };
-        // 身份确定后才移动到按 ID 分组的槽；UUID 保留同 ID 多次安装的残留证据。
-        let slot = layout::staging_directory(self.store.root(), &id, &stage.operation_id)
-            .map_err(layout_app_error)?;
+        // 已激活目录同版本且包有效时拒绝重复安装；损坏包允许重装覆盖。
+        let active_dir = layout::package_directory(root, &id);
+        if layout::exists(&active_dir).map_err(layout_app_error)?
+            && let Some(probed) = probe_manifest(&active_dir)
+            && probed.version == version.to_string()
+            && validator
+                .validated_package(&active_dir, &id, &version, source)
+                .is_ok()
+        {
+            return Err(AppError::conflict("插件版本已经安装"));
+        }
+
+        let mut next = expected_state.state.clone();
+        next.enabled.entry(id.clone()).or_insert(true);
+
         layout::ensure_directory(
-            self.store.root(),
-            &[
-                layout::PLUGINS_DIRECTORY,
-                layout::STAGING_DIRECTORY,
-                id.storage_segment(),
-            ],
+            root,
+            &[layout::PLUGINS_DIRECTORY, layout::PENDING_DIRECTORY],
         )
         .map_err(layout_app_error)?;
+        let pending_slot = layout::pending_package_directory(root, &id);
         #[cfg_attr(not(test), allow(unused_mut))]
-        let mut move_result = layout::move_directory(&extracted, &slot, &stage.operation_id);
-        // 测试注入点：模拟“改名成功、目录同步失败”的真实 CommitUnknown 形态；
-        // run 在生产构建内部直接跳过，只对登记了本安装器配置根的动作生效。
+        let mut move_result =
+            layout::move_directory(&extracted, &pending_slot, &stage.operation_id);
         test_hooks::after_move::run(self.store.root(), &mut move_result);
         match move_result {
-            // 改名成功后的目录同步未知意味着业务移动已经发生：槽位材料在磁盘
-            // 上可见，把持久性未知伪装成“未移动”失败会让用户重试安装并与已
-            // 存在的槽位冲突。这里按“已移动”继续受理状态，pending 与指纹就是
-            // 崩溃后的恢复证据；若落盘确实丢失，下次启动恢复会以缺目录/恢复
-            // 材料的形态如实暴露，而不是在这里伪称已回收或已失败。
             Err(LayoutError::OutcomeUnknown { .. }) => {}
             result => result.map_err(layout_app_error)?,
         }
-        next.pending.push(change);
         if cancellation.is_cancelled() {
-            // 取消只发生在状态受理之前；回收本次独占的暂存槽。
-            reclaim_staging_slot(&slot);
+            let _ = layout::remove_tree_verified(&pending_slot);
             return Err(AppError::cancelled("插件安装已取消"));
         }
         progress.send_replace(InstallProgress::Publishing);
-        let committed = self
-            .store
-            .compare_and_swap(&expected_state, next)
-            .map_err(|error| {
-                // 状态未受理时清掉本次槽，避免产生无引用的暂存材料；结果未知
-                // 或清理失败但状态已提交时槽可能仍被 pending 引用，必须保留。
-                if !matches!(
-                    error,
-                    PluginStoreError::OutcomeUnknown { .. }
-                        | PluginStoreError::LayoutOutcomeUnknown { .. }
-                        | PluginStoreError::RecoveryCleanupFailed {
-                            state_committed: true,
-                            ..
-                        }
-                ) {
-                    reclaim_staging_slot(&slot);
-                }
-                store_error(error)
-            })?;
+        if let Err(error) = self.store.compare_and_swap(&expected_state, next) {
+            if !matches!(
+                error,
+                PluginStoreError::OutcomeUnknown { .. }
+                    | PluginStoreError::RecoveryCleanupFailed {
+                        state_committed: true,
+                        ..
+                    }
+            ) {
+                let _ = layout::remove_tree_verified(&pending_slot);
+            }
+            return Err(store_error(error));
+        }
         Ok(ExtensionReceipt {
-            revision: committed.state.revision,
             restart_required: true,
             cleanup_warning: None,
         })
     }
 
-    /// 确认动作同时绑定界面看到的指纹与修订；锁内重算一次，目录在确认前后
-    /// 被替换时只返回冲突，绝不把已改变的内容标成已确认。
+    /// 确认手动放入的插件目录：锁内重算指纹并完成协议校验后在 `state.toml` 开启启用标志。
+    ///
+    /// @author kongweiguang
     fn confirm_drop_in_sync(
         &self,
         id: &PluginId,
         expected_fingerprint: &str,
-        expected_revision: u64,
     ) -> AppResult<ExtensionReceipt> {
-        // 确认入口只服务于外部 drop-in；保留身份不是可确认的外部插件。
         if is_reserved_plugin_id(id.as_str()) {
             return Err(AppError::invalid("插件身份与内置单元冲突"));
         }
+        let root = self.store.root();
         let expected = self.store.load().map_err(store_error)?;
-        if expected.state.revision != expected_revision {
-            return Err(AppError::conflict("插件状态已更改"));
-        }
-        let installed = expected
-            .state
-            .plugins
-            .get(id)
-            .ok_or_else(|| AppError::not_found("插件未发现"))?;
-        if installed.source != PluginSource::DropIn {
-            return Err(AppError::not_found("插件不是手动放入的插件"));
-        }
-        if installed.confirmed {
-            return Err(AppError::conflict("插件已确认启用"));
-        }
-        if expected
-            .state
-            .pending
-            .iter()
-            .any(|item| item.plugin_id() == id)
-        {
+        if has_pending_operation(root, id).map_err(layout_app_error)? {
             return Err(AppError::conflict("插件已有待处理操作"));
         }
-        // 指纹在检查时由界面展示；格式不对或内容变化都说明确认已过期。
+        if expected.state.enabled.get(id) == Some(&true) {
+            return Err(AppError::conflict("插件已确认启用"));
+        }
+        let directory = layout::package_directory(root, id);
+        if !layout::exists(&directory).map_err(layout_app_error)? {
+            return Err(AppError::not_found("插件未发现"));
+        }
         let requested = PluginFingerprint::parse(expected_fingerprint.to_owned())
             .map_err(|_| AppError::conflict("插件目录内容与检查结果不一致"))?;
-        let directory = layout::package_directory(self.store.root(), id);
         let actual = layout::fingerprint_tree(&directory)
             .map_err(|_| AppError::conflict("插件目录内容与检查结果不一致"))?;
         if actual != requested {
             return Err(AppError::conflict("插件目录内容与检查结果不一致"));
         }
-        // 完整协议校验会核对目录名、清单身份、API 与平台；失败同样视为内容不一致。
+        let probed = probe_manifest(&directory)
+            .ok_or_else(|| AppError::conflict("插件目录内容与检查结果不一致"))?;
+        let version = PluginVersion::parse(&probed.version)
+            .map_err(|_| AppError::conflict("插件目录内容与检查结果不一致"))?;
         ProtocolBootValidator {
             host_api: self.host_api.clone(),
             platform: self.platform,
         }
-        .validate(&directory, id, &installed.active, PluginSource::DropIn)
+        .validate(&directory, id, &version, PluginSource::DropIn)
         .map_err(|_| AppError::conflict("插件目录内容与检查结果不一致"))?;
+
         let mut next = expected.state.clone();
-        let target = next
-            .plugins
-            .get_mut(id)
-            .ok_or_else(|| AppError::not_found("插件未发现"))?;
-        target.confirmed = true;
-        target.enabled = true;
-        target.fingerprint = Some(actual.clone());
-        // drop-in 首次启用同样走 pending，运行中的贡献快照在重启后才更新。
-        next.pending
-            .push(PendingPluginChange::Enable { id: id.clone() });
+        next.enabled.insert(id.clone(), true);
         let directory_for_publish = directory;
-        let expected_for_publish = expected;
-        let snapshot = self
-            .store
-            .publish_and_compare(
-                &expected_for_publish,
-                next,
-                move || match layout::fingerprint_tree(&directory_for_publish) {
+        self.store
+            .publish_and_compare(&expected, next, move || {
+                match layout::fingerprint_tree(&directory_for_publish) {
                     Ok(current) if current == requested => Ok(()),
                     Ok(_) => Err(PluginStoreError::Conflict),
                     Err(LayoutError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
                         Err(PluginStoreError::Conflict)
                     }
                     Err(error) => Err(PluginStoreError::Layout(error)),
-                },
-            )
+                }
+            })
             .map_err(store_error)?;
         Ok(ExtensionReceipt {
-            revision: snapshot.state.revision,
             restart_required: true,
             cleanup_warning: None,
         })
     }
 }
 
-/// 暂存目录以 UUID 命名，解析身份后移动到按 ID 分组的槽；启动恢复可识别遗留材料。
+/// 暂存目录以 UUID 命名，安装提交后即被清理；崩溃残留由启动第 1 步统一清理。
 struct Stage {
     directory: PathBuf,
     operation_id: String,
 }
+
 impl Stage {
-    /// 显式清理失败必须反馈给调用方；崩溃时保留的目录由下次启动检查。
+    /// 显式清理失败必须反馈给调用方；崩溃时保留的目录由下次启动第 1 步清理。
     fn cleanup(&self) -> AppResult<()> {
         layout::remove_tree_verified(&self.directory).map_err(|error| match error {
             LayoutError::Io(error) => {
@@ -401,56 +330,69 @@ impl Stage {
             error => AppError::outcome_unknown_with_source("插件暂存清理失败", error),
         })
     }
+
     /// 宿主固定归档名，不采纳插件路径。
     fn archive(&self) -> PathBuf {
         self.directory.join("pkg.kplugin")
     }
 }
+
 impl Drop for Stage {
-    /// 临时目录只包含新建的普通文件；清理失败由下次启动恢复处理。
+    /// 临时目录只包含新建的普通文件；清理失败由下次启动第 1 步回收。
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.directory);
     }
 }
 
-/// 测试注入点：安装流测试借它在受控交错点模拟替换或同步失败，替代不可靠的睡眠时序。
+/// 判断 `.pending/<id>` 或 `.pending/<id>.remove` 是否已存在，防止同插件并发排队。
 ///
-/// 模块始终参与编译，让生产调用点保持普通语句而不依赖 cfg 属性；`run` 在非测试
-/// 构建里由 `cfg!(test)` 常量分支直接跳过，真实安装不会执行任何注入动作。生产
-/// 构建只调用 `run`，登记表与 set/clear 属于测试专用 API，用 allow(dead_code)
-/// 抑制未使用告警，不改变产物行为。
+/// @author kongweiguang
+fn has_pending_operation(root: &Path, id: &PluginId) -> Result<bool, LayoutError> {
+    let pkg = layout::pending_package_directory(root, id);
+    let remove = layout::pending_remove_marker(root, id);
+    Ok(layout::exists(&pkg)? || layout::exists(&remove)?)
+}
+
+/// 解析某个已安装目录的运行目录路径，优先使用绝对且受控的有效 `dev_links` 路径。
 ///
-/// 登记表按数据根键控，每个用例使用独立 tempdir 根登记后即可并行运行；
-/// 锁的职责只限登记表的读取与更新，动作必须在锁外执行，否则动作一旦 panic
-/// 会毒化互斥量，其他用例（包括守卫 Drop 里的清理）全部跟着失败，整个测试
-/// 进程被一起拖垮。
+/// @author kongweiguang
+fn resolve_plugin_directory(
+    root: &Path,
+    state: &kerminal_domain::plugins::PluginStoreState,
+    id: &PluginId,
+) -> Option<(PathBuf, bool)> {
+    if let Some(dev_path) = state.dev_links.get(id)
+        && dev_path.is_absolute()
+    {
+        return Some((dev_path.clone(), true));
+    }
+    let dir = layout::package_directory(root, id);
+    if layout::exists(&dir).unwrap_or(false) {
+        Some((dir, false))
+    } else {
+        None
+    }
+}
+
+/// 测试注入点：安装流测试借它在受控交错点模拟替换或同步失败。
 #[cfg_attr(not(test), allow(dead_code))]
 mod test_hooks {
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex, PoisonError};
 
-    /// 锁中毒时取回内部数据继续工作：测试动作的 panic 不应把后续用例的
-    /// 登记与清理也变成失败，尤其不能让 RAII 守卫 Drop 二次 panic。
     fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         mutex.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// 登记表而非单一槽位：每个用例使用独立 tempdir 作为配置根，按根登记
-    /// 后不同用例可以并行登记、互不命中；否则一个全局动作会误改其他用例
-    /// 正在安装的暂存归档，产生与摘要绑定无关的假失败。
     type Registry<T> = Mutex<Vec<(PathBuf, T)>>;
-    /// 解压前动作与移动后动作的共享句柄；单独命名避免 clippy 把登记表类型判为过复杂。
     type BeforeUnpackAction = Arc<dyn Fn(&Path) + Send + Sync>;
     type AfterMoveAction = Arc<dyn Fn(&mut Result<(), super::LayoutError>) + Send + Sync>;
     static BEFORE_UNPACK: Registry<BeforeUnpackAction> = Mutex::new(Vec::new());
     static AFTER_MOVE: Registry<AfterMoveAction> = Mutex::new(Vec::new());
 
-    /// 通用登记/查找/移除逻辑；查找按根等值匹配，前缀相近的 tempdir 不串扰。
     mod registry {
         use super::{Path, Registry, lock};
 
-        /// 以配置根登记动作；同一根重复登记会覆盖旧动作，避免残留动作在
-        /// 断言之间继续触发。调用方负责在用例结束时移除同一根。
         pub(in crate::plugins::installer) fn set<T>(
             registry: &Registry<T>,
             root: &Path,
@@ -461,13 +403,11 @@ mod test_hooks {
             actions.push((root.to_path_buf(), action));
         }
 
-        /// 只移除指定根的动作；用例失败路径也必须调用，避免动作泄漏。
         pub(in crate::plugins::installer) fn clear<T>(registry: &Registry<T>, root: &Path) {
             let mut actions = lock(registry);
             actions.retain(|(existing, _)| existing != root);
         }
 
-        /// 取出登记在本根下的动作副本；锁在返回前释放，调用方在锁外执行。
         pub(in crate::plugins::installer) fn lookup<T: Clone>(
             registry: &Registry<T>,
             root: &Path,
@@ -480,12 +420,10 @@ mod test_hooks {
         }
     }
 
-    /// 解压前动作注入：模拟“验证完成、解压未开始”窗口内的暂存包替换。
     pub(in crate::plugins::installer) mod before_unpack {
         use super::registry;
         use super::{Arc, BEFORE_UNPACK, Path};
 
-        /// 以配置根登记解压前动作；同一根重复登记会覆盖旧动作。
         pub(in crate::plugins::installer) fn set(
             root: &Path,
             action: Box<dyn Fn(&Path) + Send + Sync>,
@@ -493,18 +431,10 @@ mod test_hooks {
             registry::set(&BEFORE_UNPACK, root, Arc::new(action));
         }
 
-        /// 安装器在解压前同步调用：只执行登记在本次安装器配置根下的动作。
-        ///
-        /// 动作先在锁内克隆再释放锁执行：动作 panic 只会影响当前安装流程
-        /// （测试里由调用方断言），不会毒化登记表锁，也不会阻断其他线程的
-        /// 登记、命中或守卫清理。
         pub(in crate::plugins::installer) fn run(root: &Path, archive_path: &Path) {
-            // 非测试构建直接跳过：用运行时常量分支替代 cfg 属性，让安装器调用点
-            // 保持普通语句，同时保证生产安装绝不会被测试动作改写。
             if !cfg!(test) {
                 return;
             }
-            // 归档必须位于该根之下才执行；按分量比较，`/tmp/a` 不会误匹配 `/tmp/ab`。
             let action = (archive_path.starts_with(root))
                 .then(|| registry::lookup(&BEFORE_UNPACK, root))
                 .flatten();
@@ -513,33 +443,26 @@ mod test_hooks {
             }
         }
 
-        /// 只移除指定根的动作；用例失败路径也必须调用，避免动作泄漏。
         pub(in crate::plugins::installer) fn clear(root: &Path) {
             registry::clear(&BEFORE_UNPACK, root);
         }
     }
 
-    /// 移动后结果注入：模拟“目录改名成功、持久化同步失败”的 CommitUnknown
-    /// 形态，用于验证安装器把它折叠成“已移动、继续受理”的可恢复语义。
     pub(in crate::plugins::installer) mod after_move {
         use super::registry;
         use super::{AFTER_MOVE, Arc, Path};
         use crate::plugins::layout::LayoutError;
 
-        /// 移动后动作的入参类型；命名后避免 clippy 把注入签名判为过复杂。
         type AfterMoveHook = Box<dyn Fn(&mut Result<(), LayoutError>) + Send + Sync>;
 
-        /// 以配置根登记移动后动作；同一根重复登记会覆盖旧动作。
         pub(in crate::plugins::installer) fn set(root: &Path, action: AfterMoveHook) {
             registry::set(&AFTER_MOVE, root, Arc::from(action));
         }
 
-        /// 安装器在 `move_directory` 返回后同步调用；动作在锁外改写结果。
         pub(in crate::plugins::installer) fn run(
             root: &Path,
             result: &mut Result<(), LayoutError>,
         ) {
-            // 与解压前注入同一契约：生产构建不读取登记表，也不改写移动结果。
             if !cfg!(test) {
                 return;
             }
@@ -549,14 +472,13 @@ mod test_hooks {
             }
         }
 
-        /// 只移除指定根的动作；用例失败路径也必须调用，避免动作泄漏。
         pub(in crate::plugins::installer) fn clear(root: &Path) {
             registry::clear(&AFTER_MOVE, root);
         }
     }
 }
 
-/// Windows 暂存路径含规范化的扩展前缀，挂载点也须规范化；按分量比较避免目录名前缀误匹配。
+/// Windows 暂存路径含规范化的扩展前缀，挂载点也须规范化。
 fn path_on_mount(path: &Path, mount: &Path) -> bool {
     #[cfg(windows)]
     {
@@ -570,15 +492,7 @@ fn path_on_mount(path: &Path, mount: &Path) -> bool {
 
 /// Windows junction 和符号链接均不能进入发布路径。
 fn safe_metadata(metadata: &fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        !metadata.file_type().is_symlink() && metadata.file_attributes() & 0x400 == 0
-    }
-    #[cfg(not(windows))]
-    {
-        !metadata.file_type().is_symlink()
-    }
+    layout::safe_metadata(metadata)
 }
 
 /// 复制离线包并受取消控制；用户源文件从不被修改。
@@ -627,16 +541,9 @@ fn copy_local(source: &Path, target: &Path, cancellation: &CancellationToken) ->
         .map_err(|e| AppError::infrastructure_with_source("同步插件暂存失败", e))
 }
 
-/// 本地入口的包大小上限；与 copy_local、inspect_file 入口检查保持同一常量，
-/// 摘要观测不得低于或高于入口门禁另立标准。
 const MAX_LOCAL_PACKAGE_BYTES: u64 = 512 * 1024 * 1024;
 
-/// 固定缓冲区计算文件摘要，已有版本再大也不会要求同等大小的内存。
-///
-/// 返回的字节数与摘要来自同一次顺序读取，是该观测点唯一的事实来源；调用方必须
-/// 把两者一起用作流验证期望与展示值，不得再从另一个可变观察（如重新按名取
-/// metadata）混搭第二个 size。复制源并发增长时读取只在 EOF 收口，单遍计数上限
-/// 与本地包入口一致，声明大小再大也不会把这一步变成无界操作。
+/// 固定缓冲区计算文件摘要，返回同一次顺序读取的字节数与十六进制摘要。
 fn file_digest(path: &Path, cancellation: &CancellationToken) -> AppResult<(u64, String)> {
     let mut file = File::open(path)
         .map_err(|e| AppError::infrastructure_with_source("读取插件暂存失败", e))?;
@@ -664,34 +571,6 @@ fn file_digest(path: &Path, cancellation: &CancellationToken) -> AppResult<(u64,
     Ok((count, format!("{:x}", hasher.finalize())))
 }
 
-/// 回收本次安装独占的暂存槽，并在父目录因此变空时一并移除空壳。
-///
-/// 槽位路径由 `staging_directory` 从插件 ID 与本次 UUID 派生，材料只可能属于
-/// 本次操作，因此递归删除槽位本身是安全的。父目录 `.staging/<id>` 可能同时
-/// 被其他安装（不同 UUID）使用，所以只允许用非递归 `remove_dir` 收尾：Windows
-/// 与 POSIX 语义都保证它只删除空目录，目录非空或并发竞争时原样失败，绝不
-/// 会删掉他人材料。清理失败保持静默：这里没有可回传的业务错误通道，残留
-/// 的空壳目录由启动恢复统一判定，不阻塞主失败原因。
-/// @author kongweiguang
-fn reclaim_staging_slot(slot: &Path) {
-    let _ = layout::remove_tree_verified(slot);
-    let Some(parent) = slot.parent() else {
-        return;
-    };
-    // 只对确认是真实目录的父路径尝试收尾；symlink 或 reparse 目录一律不动。
-    let Ok(metadata) = fs::symlink_metadata(parent) else {
-        return;
-    };
-    if !metadata.is_dir() || !safe_metadata(&metadata) {
-        return;
-    }
-    // read_dir 只探测首项，不递归、不跟随任何子项；非空即放弃。
-    let empty = fs::read_dir(parent).is_ok_and(|mut entries| entries.next().is_none());
-    if empty {
-        let _ = fs::remove_dir(parent);
-    }
-}
-
 /// 保留冲突和未知提交类别，其余底层错误留在诊断链中。
 fn store_error(error: PluginStoreError) -> AppError {
     match error {
@@ -700,9 +579,7 @@ fn store_error(error: PluginStoreError) -> AppError {
         | PluginStoreError::RecoveryRequired { .. }
         | PluginStoreError::RecoveryPreparationUnknown { .. }
         | PluginStoreError::RecoveryCleanupFailed { .. }
-        | PluginStoreError::RecoveryResolutionUnknown { .. }
-        | PluginStoreError::LayoutRecoveryRequired { .. }
-        | PluginStoreError::LayoutOutcomeUnknown { .. }) => {
+        | PluginStoreError::RecoveryResolutionUnknown { .. }) => {
             AppError::outcome_unknown_with_source("插件状态需读回恢复", error)
         }
         PluginStoreError::Layout(error) => {
@@ -715,7 +592,7 @@ fn store_error(error: PluginStoreError) -> AppError {
 /// 布局错误在安装入口统一成带恢复含义的公共错误，不暴露本机路径。
 fn layout_app_error(error: LayoutError) -> AppError {
     match error {
-        LayoutError::OutcomeUnknown { .. } | LayoutError::RecoveryRequired { .. } => {
+        LayoutError::OutcomeUnknown { .. } => {
             AppError::outcome_unknown_with_source("插件目录变更结果未知", error)
         }
         LayoutError::Conflict(message) => AppError::conflict(message),
@@ -725,9 +602,6 @@ fn layout_app_error(error: LayoutError) -> AppError {
 }
 
 /// 受限清单探测只取展示与身份字段，不解析视图、不执行插件，也不写回状态。
-///
-/// drop-in 还没有经过安装确认，检查阶段只能读取这份最小快照；完整协议校验
-/// 留到确认时执行，避免检查动作把尚未信任的目录升级成可信内容。
 struct DropInManifestProbe {
     id: String,
     version: String,
@@ -736,8 +610,7 @@ struct DropInManifestProbe {
     permissions: Vec<String>,
 }
 
-/// 清单读取先检查元数据再以 no-follow 打开，并在句柄上复核类型与大小，
-/// 防止检查与读取之间被替换成链接或更大的文件。
+/// 清单读取先检查元数据再以 no-follow 打开，并在句柄上复核类型与大小。
 fn probe_drop_in_manifest(directory: &Path) -> Option<DropInManifestProbe> {
     let path = directory.join(kerminal_plugin_protocol::MANIFEST_FILE_NAME);
     let metadata = fs::symlink_metadata(&path).ok()?;
@@ -798,53 +671,58 @@ fn probe_drop_in_manifest(directory: &Path) -> Option<DropInManifestProbe> {
     })
 }
 
-/// 只读观察一个 drop-in 记录：磁盘缺失、损坏或内容与持久指纹不一致都如实标记。
+/// 只读观察单个未启用目录：磁盘缺失、损坏或旧运行时均如实报告，不写回状态。
 ///
-/// 这里不能写回状态，否则一次界面刷新就会把用户尚未确认的目录当成已检查通过；
-/// 确认动作会在存储锁内重新计算指纹并执行完整协议校验。
-fn inspect_drop_in(
-    root: &Path,
+/// @author kongweiguang
+fn inspect_drop_in_directory(
+    directory: &Path,
     id: &PluginId,
-    installed: &InstalledPlugin,
-    revision: u64,
-) -> DropInInspection {
-    let directory = layout::package_directory(root, id);
-    let (status, fingerprint, probe) = match fs::symlink_metadata(&directory) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            (PluginInstallStatus::Missing, None, None)
+    enabled: bool,
+) -> Option<DropInInspection> {
+    let metadata = match fs::symlink_metadata(directory) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(_) => {
+            return Some(DropInInspection {
+                id: id.clone(),
+                version: PluginVersion::parse("0.0.0").expect("valid zero semver"),
+                name: BTreeMap::new(),
+                permissions: Vec::new(),
+                fingerprint: None,
+                enabled,
+                status: PluginInstallStatus::Corrupt,
+            });
         }
-        Ok(metadata) if !metadata.is_dir() || !safe_metadata(&metadata) => {
-            (PluginInstallStatus::Corrupt, None, None)
-        }
-        Ok(_) => match layout::fingerprint_tree(&directory) {
-            Ok(actual) => {
-                let unchanged = installed.fingerprint.as_ref() == Some(&actual);
-                let probe = probe_drop_in_manifest(&directory);
-                // 记录指纹是启动时确认过的内容；目录被替换后即使清单可读也不能算就绪。
-                let status = if !unchanged
-                    || probe.is_none()
-                    || probe.as_ref().is_some_and(|probe| {
-                        probe.id != id.as_str() || probe.version != installed.active.to_string()
-                    }) {
-                    PluginInstallStatus::Corrupt
-                } else if matches!(installed.status, PluginInstallStatus::Unsupported { .. })
-                    || probe
-                        .as_ref()
-                        .is_some_and(|probe| probe.runtime_kind == "script")
-                {
-                    PluginInstallStatus::Unsupported {
-                        reason: PluginUnsupportedReason::ScriptRemoved,
-                    }
-                } else {
-                    PluginInstallStatus::Ready
-                };
-                (status, Some(actual), probe)
-            }
-            Err(_) => (PluginInstallStatus::Corrupt, None, None),
-        },
-        Err(_) => (PluginInstallStatus::Corrupt, None, None),
     };
-    // 只有可读且未被篡改的目录才展示清单文本；损坏内容的名称/权限不进入界面。
+    if !metadata.is_dir() || !safe_metadata(&metadata) {
+        return Some(DropInInspection {
+            id: id.clone(),
+            version: PluginVersion::parse("0.0.0").expect("valid zero semver"),
+            name: BTreeMap::new(),
+            permissions: Vec::new(),
+            fingerprint: None,
+            enabled,
+            status: PluginInstallStatus::Corrupt,
+        });
+    }
+    let fingerprint = layout::fingerprint_tree(directory).ok();
+    let probe = probe_drop_in_manifest(directory);
+    let version = probe
+        .as_ref()
+        .and_then(|probe| PluginVersion::parse(&probe.version).ok())
+        .unwrap_or_else(|| PluginVersion::parse("0.0.0").expect("valid zero semver"));
+    let status = match (&fingerprint, &probe) {
+        (Some(_), Some(probe)) if probe.id == id.as_str() => {
+            if probe.runtime_kind == "script" {
+                PluginInstallStatus::Unsupported {
+                    reason: PluginUnsupportedReason::ScriptRemoved,
+                }
+            } else {
+                PluginInstallStatus::Ready
+            }
+        }
+        _ => PluginInstallStatus::Corrupt,
+    };
     let (name, mut permissions, sidecar) = match (&status, probe) {
         (PluginInstallStatus::Ready | PluginInstallStatus::Unsupported { .. }, Some(probe)) => (
             probe.name,
@@ -854,54 +732,97 @@ fn inspect_drop_in(
         _ => (BTreeMap::new(), Vec::new(), false),
     };
     if sidecar && !permissions.iter().any(|value| value == "full-access") {
-        // 与本地预检保持一致：Sidecar 的完全访问是运行形态隐含的展示项。
         permissions.push("full-access".into());
     }
-    DropInInspection {
+    Some(DropInInspection {
         id: id.clone(),
-        version: installed.active.clone(),
+        version,
         name,
         permissions,
         fingerprint: fingerprint.map(|value| value.as_str().to_owned()),
-        enabled: installed.enabled,
-        confirmed: installed.confirmed,
+        enabled,
         status,
-        revision,
+    })
+}
+
+/// 检查目录上的单个已安装插件（含版本号解析与包校验），供总览投影与移除校验共用。
+///
+/// @author kongweiguang
+fn inspect_installed_entry(
+    directory: &Path,
+    id: &PluginId,
+    validator: &ProtocolBootValidator,
+) -> (Option<PluginVersion>, PluginInstallStatus) {
+    let metadata = match fs::symlink_metadata(directory) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return (None, PluginInstallStatus::Missing);
+        }
+        Err(_) => return (None, PluginInstallStatus::Corrupt),
+    };
+    if !metadata.is_dir() || !safe_metadata(&metadata) {
+        return (None, PluginInstallStatus::Corrupt);
+    }
+    let Some(probed) = probe_manifest(directory) else {
+        return (None, PluginInstallStatus::Corrupt);
+    };
+    let version = PluginVersion::parse(&probed.version).ok();
+    if probed.runtime_kind == "script" {
+        return (
+            version,
+            PluginInstallStatus::Unsupported {
+                reason: PluginUnsupportedReason::ScriptRemoved,
+            },
+        );
+    }
+    let Some(parsed_version) = version.clone() else {
+        return (None, PluginInstallStatus::Corrupt);
+    };
+    if probed.id != id.as_str() {
+        return (Some(parsed_version), PluginInstallStatus::Corrupt);
+    }
+    match validator.validated_package(directory, id, &parsed_version, PluginSource::Local) {
+        Ok(_) => (Some(parsed_version), PluginInstallStatus::Ready),
+        Err(BootPackageError::Unsupported) => (
+            Some(parsed_version),
+            PluginInstallStatus::Unsupported {
+                reason: PluginUnsupportedReason::ScriptRemoved,
+            },
+        ),
+        Err(BootPackageError::Missing) => (Some(parsed_version), PluginInstallStatus::Missing),
+        Err(_) => (Some(parsed_version), PluginInstallStatus::Corrupt),
     }
 }
 
 /// 缺失记录移除只在锁内确认目录仍不存在后执行；记录删除不触碰私有数据。
+///
+/// @author kongweiguang
 fn remove_missing_record(
     store: &PluginStore,
-    expected: &PluginStoreSnapshot,
+    expected: &crate::plugins::store::PluginStoreSnapshot,
     id: &PluginId,
 ) -> AppResult<ExtensionReceipt> {
-    let installed = expected
-        .state
-        .plugins
-        .get(id)
-        .ok_or_else(|| AppError::conflict("插件记录不存在或不可移除"))?;
-    if installed.status != PluginInstallStatus::Missing {
-        return Err(AppError::conflict("插件记录不是目录缺失状态"));
+    if !expected.state.enabled.contains_key(id) && !expected.state.dev_links.contains_key(id) {
+        return Err(AppError::conflict("插件记录不存在或不可移除"));
     }
-    if expected
-        .state
-        .pending
-        .iter()
-        .any(|item| item.plugin_id() == id)
-    {
+    if has_pending_operation(store.root(), id).map_err(layout_app_error)? {
         return Err(AppError::conflict("插件已有待处理操作"));
     }
     let directory = layout::package_directory(store.root(), id);
+    let dev_link = expected.state.dev_links.get(id).cloned();
+    if layout::exists(&directory).map_err(layout_app_error)?
+        || dev_link
+            .as_ref()
+            .is_some_and(|path| layout::exists(path).unwrap_or(true))
+    {
+        return Err(AppError::conflict("插件记录不是目录缺失状态"));
+    }
     let mut next = expected.state.clone();
-    next.plugins.remove(id);
-    // 记录移除后失败文案与可撤销绑定不再有归属；这里没有 pending，清理是安全的。
-    next.failures.remove(id);
-    next.pending_failures.remove(id);
+    next.enabled.remove(id);
+    next.dev_links.remove(id);
     let directory_for_publish = directory;
-    let snapshot = store
+    store
         .publish_and_compare(expected, next, move || {
-            // 目录可能在读取状态后又被创建；锁内再确认一次，避免删掉仍可加载的记录。
             match layout::exists(&directory_for_publish) {
                 Ok(false) => Ok(()),
                 Ok(true) => Err(PluginStoreError::Conflict),
@@ -910,16 +831,46 @@ fn remove_missing_record(
         })
         .map_err(store_error)?;
     Ok(ExtensionReceipt {
-        revision: snapshot.state.revision,
-        // 缺失记录没有被加载，移除后无需重启即可从列表消失。
         restart_required: false,
         cleanup_warning: None,
     })
 }
 
+/// 在 `plugins/.pending/<id>.remove` 原子写入待卸载标记。
+///
+/// @author kongweiguang
+fn write_remove_marker(root: &Path, id: &PluginId) -> AppResult<()> {
+    let pending_dir = layout::ensure_directory(
+        root,
+        &[layout::PLUGINS_DIRECTORY, layout::PENDING_DIRECTORY],
+    )
+    .map_err(layout_app_error)?;
+    let target = layout::pending_remove_marker(root, id);
+    let mut temporary = tempfile::NamedTempFile::new_in(&pending_dir)
+        .map_err(|e| AppError::infrastructure_with_source("创建卸载标记失败", e))?;
+    temporary
+        .write_all(id.as_str().as_bytes())
+        .map_err(|e| AppError::infrastructure_with_source("写入卸载标记失败", e))?;
+    temporary
+        .as_file()
+        .sync_all()
+        .map_err(|e| AppError::infrastructure_with_source("同步卸载标记失败", e))?;
+    let temporary = temporary.into_temp_path();
+    commit_staged_file(&temporary, &target, CommitMode::CreateNew).map_err(|error| match error {
+        AtomicCommitError::NotCommitted(source) => {
+            AppError::infrastructure_with_source("提交卸载标记失败", source)
+        }
+        AtomicCommitError::CommitUnknown(source) => {
+            AppError::outcome_unknown_with_source("卸载标记结果未知", source)
+        }
+    })
+}
+
 #[async_trait]
 impl PluginPackageStore for PackageInstaller {
-    /// 每次依据当前安装记录重验包，避免更新或损坏后显示过期图标。
+    /// 每次依据当前磁盘目录重验包，避免更新或损坏后显示过期图标。
+    ///
+    /// @author kongweiguang
     async fn icon(
         &self,
         id: &PluginId,
@@ -931,20 +882,27 @@ impl PluginPackageStore for PackageInstaller {
             if cancellation.is_cancelled() {
                 return Err(AppError::cancelled("插件图标读取已取消"));
             }
-            let snapshot = installer.store.load().map_err(store_error)?;
-            let Some(installed) = snapshot.state.plugins.get(&id) else {
-                return Ok(None);
-            };
             if is_reserved_plugin_id(id.as_str()) {
                 return Ok(None);
             }
-            let directory = layout::package_directory(installer.store.root(), &id);
+            let snapshot = installer.store.load().map_err(store_error)?;
+            let Some((directory, _)) =
+                resolve_plugin_directory(installer.store.root(), &snapshot.state, &id)
+            else {
+                return Ok(None);
+            };
+            let Some(probed) = probe_manifest(&directory) else {
+                return Ok(None);
+            };
+            let Ok(version) = PluginVersion::parse(&probed.version) else {
+                return Ok(None);
+            };
             let validator = ProtocolBootValidator {
                 host_api: installer.host_api,
                 platform: installer.platform,
             };
             let package =
-                validator.validated_package(&directory, &id, &installed.active, installed.source);
+                validator.validated_package(&directory, &id, &version, PluginSource::Local);
             if cancellation.is_cancelled() {
                 return Err(AppError::cancelled("插件图标读取已取消"));
             }
@@ -988,7 +946,7 @@ impl PluginPackageStore for PackageInstaller {
     }
 
     /// 应用读取通过共享仓储执行，不创建第二份状态文件。
-    async fn state(&self) -> AppResult<PluginStoreState> {
+    async fn state(&self) -> AppResult<kerminal_domain::plugins::PluginStoreState> {
         let store = self.store.clone();
         tokio::task::spawn_blocking(move || {
             store
@@ -1000,7 +958,125 @@ impl PluginPackageStore for PackageInstaller {
         .map_err(|e| AppError::infrastructure_with_source("读取插件状态任务失败", e))?
     }
 
-    /// 只枚举已登记的手动放入插件；目录状态按当前磁盘证据计算，不写回状态。
+    /// 投影当前权威 `state.toml`、磁盘已安装目录、`dev_links` 与 `.pending/` 操作。
+    ///
+    /// @author kongweiguang
+    async fn overview(&self) -> AppResult<ExtensionsOverview> {
+        let installer = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let snapshot = installer.store.load().map_err(store_error)?;
+            let root = installer.store.root();
+            let validator = ProtocolBootValidator {
+                host_api: installer.host_api.clone(),
+                platform: installer.platform,
+            };
+
+            let mut disk_dirs = BTreeMap::new();
+            let plugins_dir = layout::plugin_root(root);
+            if let Ok(entries) = fs::read_dir(&plugins_dir) {
+                for entry in entries.flatten() {
+                    let name = entry.file_name();
+                    let Some(name) = name.to_str() else {
+                        continue;
+                    };
+                    if is_reserved_plugin_entry(name) {
+                        continue;
+                    }
+                    let Ok(id) = PluginId::parse(name) else {
+                        continue;
+                    };
+                    if is_reserved_plugin_id(id.as_str()) {
+                        continue;
+                    }
+                    disk_dirs.insert(id, (entry.path(), false));
+                }
+            }
+            for (id, path) in &snapshot.state.dev_links {
+                if path.is_absolute() && !is_reserved_plugin_id(id.as_str()) {
+                    disk_dirs.insert(id.clone(), (path.clone(), true));
+                }
+            }
+
+            let mut installed = BTreeMap::new();
+            for (id, (directory, dev_link)) in &disk_dirs {
+                let (version, status) = inspect_installed_entry(directory, id, &validator);
+                let enabled = snapshot.state.enabled.get(id).copied().unwrap_or(false);
+                installed.insert(
+                    id.clone(),
+                    InstalledPluginView {
+                        version,
+                        enabled,
+                        dev_link: *dev_link,
+                        status,
+                    },
+                );
+            }
+
+            let mut pending = BTreeMap::new();
+            let pending_dir = layout::pending_root(root);
+            if let Ok(entries) = fs::read_dir(&pending_dir) {
+                for entry in entries.flatten() {
+                    let file_name = entry.file_name();
+                    let Some(name) = file_name.to_str() else {
+                        continue;
+                    };
+                    if let Some(stem) = name.strip_suffix(layout::REMOVE_SUFFIX) {
+                        if let Ok(id) = PluginId::parse(stem)
+                            && !is_reserved_plugin_id(id.as_str())
+                        {
+                            pending.insert(id, PendingPluginOperation::Remove);
+                        }
+                        continue;
+                    }
+                    if let Ok(id) = PluginId::parse(name)
+                        && !is_reserved_plugin_id(id.as_str())
+                    {
+                        let version = probe_manifest(&entry.path())
+                            .and_then(|probed| PluginVersion::parse(&probed.version).ok());
+                        let op = if installed.contains_key(&id) {
+                            PendingPluginOperation::Update { version }
+                        } else {
+                            PendingPluginOperation::Install { version }
+                        };
+                        pending.insert(id, op);
+                    }
+                }
+            }
+
+            // 仅当 `state.enabled` 有记录但磁盘无目录且无待安装 `.pending/<id>` 时，才报缺失。
+            for (id, enabled) in &snapshot.state.enabled {
+                if !is_reserved_plugin_id(id.as_str())
+                    && !installed.contains_key(id)
+                    && !matches!(
+                        pending.get(id),
+                        Some(PendingPluginOperation::Install { .. })
+                    )
+                {
+                    installed.insert(
+                        id.clone(),
+                        InstalledPluginView {
+                            version: None,
+                            enabled: *enabled,
+                            dev_link: snapshot.state.dev_links.contains_key(id),
+                            status: PluginInstallStatus::Missing,
+                        },
+                    );
+                }
+            }
+
+            Ok(ExtensionsOverview {
+                state: snapshot.state,
+                installed,
+                pending,
+            })
+        })
+        .await
+        .map_err(|e| AppError::infrastructure_with_source("读取插件总览任务失败", e))?
+    }
+
+    /// 枚举尚未启用的手动放入插件；目录状态按当前磁盘证据计算，不写回状态。
+    ///
+    /// @author kongweiguang
     async fn inspect_drop_ins(
         &self,
         cancellation: CancellationToken,
@@ -1008,36 +1084,65 @@ impl PluginPackageStore for PackageInstaller {
         let store = self.store.clone();
         tokio::task::spawn_blocking(move || {
             let snapshot = store.load().map_err(store_error)?;
-            let revision = snapshot.state.revision;
-            let mut inspections = Vec::new();
-            for (id, installed) in &snapshot.state.plugins {
-                if installed.source != PluginSource::DropIn {
-                    continue;
+            let plugins_dir = layout::plugin_root(store.root());
+            let entries = match fs::read_dir(&plugins_dir) {
+                Ok(entries) => entries,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    return Ok(Vec::new());
                 }
+                Err(error) => {
+                    return Err(AppError::infrastructure_with_source(
+                        "读取插件目录失败",
+                        error,
+                    ));
+                }
+            };
+            let mut inspections = Vec::new();
+            for entry in entries {
                 if cancellation.is_cancelled() {
                     return Err(AppError::cancelled("手动放入插件检查已取消"));
                 }
-                inspections.push(inspect_drop_in(store.root(), id, installed, revision));
+                let entry = entry
+                    .map_err(|e| AppError::infrastructure_with_source("读取插件目录失败", e))?;
+                let name = entry.file_name();
+                let Some(name) = name.to_str() else {
+                    continue;
+                };
+                if is_reserved_plugin_entry(name) {
+                    continue;
+                }
+                let Ok(id) = PluginId::parse(name) else {
+                    continue;
+                };
+                if is_reserved_plugin_id(id.as_str()) || snapshot.state.dev_links.contains_key(&id)
+                {
+                    continue;
+                }
+                let enabled = snapshot.state.enabled.get(&id).copied().unwrap_or(false);
+                if enabled {
+                    continue;
+                }
+                if let Some(inspection) = inspect_drop_in_directory(&entry.path(), &id, enabled) {
+                    inspections.push(inspection);
+                }
             }
+            inspections.sort_by(|left, right| left.id.cmp(&right.id));
             Ok(inspections)
         })
         .await
         .map_err(|e| AppError::infrastructure_with_source("手动放入插件检查任务失败", e))?
     }
 
-    /// 确认只排队启用；所有校验和 CAS 在工作线程内完成，避免占用界面线程。
+    /// 确认只写启用开关；所有校验和 CAS 在工作线程内完成，避免占用界面线程。
     async fn confirm_drop_in(
         &self,
         id: PluginId,
         expected_fingerprint: String,
-        expected_revision: u64,
     ) -> AppResult<ExtensionReceipt> {
         let this = self.clone();
-        tokio::task::spawn_blocking(move || {
-            this.confirm_drop_in_sync(&id, &expected_fingerprint, expected_revision)
-        })
-        .await
-        .map_err(|e| AppError::outcome_unknown_with_source("插件确认任务异常，请读回状态", e))?
+        tokio::task::spawn_blocking(move || this.confirm_drop_in_sync(&id, &expected_fingerprint))
+            .await
+            .map_err(|e| AppError::outcome_unknown_with_source("插件确认任务异常，请读回状态", e))?
     }
 
     /// 安装始终重新解析当前目录并核对选中身份，避免确认后目录内容漂移。
@@ -1053,52 +1158,32 @@ impl PluginPackageStore for PackageInstaller {
         let stage = tokio::task::spawn_blocking(move || this.stage(size))
             .await
             .map_err(|e| AppError::infrastructure_with_source("创建插件暂存任务失败", e))??;
-        if let Err(error) = download::download(
-            &asset,
-            &stage.archive(),
-            // 目录不再维护主机白名单；下载器保留该参数只为兼容旧调用形状，
-            // 实际地址边界由共享 URL 契约与传输层逐跳复核。
-            false,
-            &progress,
-            &cancellation,
-        )
-        .await
+        if let Err(error) =
+            download::download(&asset, &stage.archive(), false, &progress, &cancellation).await
         {
-            // 下载已失败且未触碰状态，暂存里只有未知完整度的中间材料：清理尽力
-            // 执行，失败时材料原样保留给 Stage::drop 与下次启动的 _incoming
-            // 回收，不以清理错误掩盖下载主因，也不伪称材料已确认清除。
             let _ = tokio::task::spawn_blocking(move || stage.cleanup()).await;
             return Err(error);
         }
         let this = self.clone();
         tokio::task::spawn_blocking(move || {
-            let result = {
-                // 期望值来自签名目录的选定资产，绑定实际解压的压缩流；先验后解的
-                // 两段式已移除，暂存文件在验证与解压之间不存在可替换窗口。
-                let verified = archive::ArchiveExpectation {
-                    size: asset.size,
-                    sha256: asset.sha256.clone(),
-                };
-                this.prepare_and_commit(
-                    &stage,
-                    PluginSource::Official,
-                    Some((&selection, &api)),
-                    &verified,
-                    &progress,
-                    &cancellation,
-                )
+            let verified = archive::ArchiveExpectation {
+                size: asset.size,
+                sha256: asset.sha256.clone(),
             };
-            // 状态已提交时安装必然生效：清理失败不能把成功回执吞成错误（会被
-            // 当成未安装而重试），只能以 cleanup_warning 附在回执上如实上报；
-            // 材料去留由下次启动的 _incoming/staging 回收判定。
+            let result = this.prepare_and_commit(
+                &stage,
+                PluginSource::Official,
+                Some((&selection, &api)),
+                &verified,
+                &progress,
+                &cancellation,
+            );
             match result {
                 Ok(receipt) => Ok(ExtensionReceipt {
                     cleanup_warning: stage.cleanup().err(),
                     ..receipt
                 }),
                 Err(error) => {
-                    // 安装未受理时主因优先；清理失败只可能留下临时材料，原样
-                    // 交给启动回收，不用 outcome-unknown 掩盖真实失败类别。
                     let _ = stage.cleanup();
                     Err(error)
                 }
@@ -1128,25 +1213,14 @@ impl PluginPackageStore for PackageInstaller {
             let stage = this.stage(metadata.len())?;
             let result = (|| {
                 copy_local(&path, &stage.archive(), &cancellation)?;
-                // 摘要与字节数来自同一次顺序读取，是本次预检唯一的事实来源；
-                // 展示的 size/摘要与流验证期望共用这一对值，复制源并发增长
-                // 只在入口与 copy_local 的门禁处拒绝，不在观测点静默混搭。
                 let (observed_size, digest_hex) = file_digest(&stage.archive(), &cancellation)?;
                 let extracted = stage.directory.join("package");
                 fs::create_dir(&extracted)
                     .map_err(|e| AppError::infrastructure_with_source("创建插件解压目录失败", e))?;
-                // 预检摘要先于展示值固定，解压在这一次打开内用同一摘要核对实际
-                // 压缩流；被替换的暂存文件在这里失败，预检信息与展示内容由此
-                // 不能分离。摘要在 stage 内部文件上重算一次不算双重校验：它把
-                // 复制进来的内容固化为期望值，而 unpack_verified 的比对对象是
-                // 实际解压流。
                 let verified = archive::ArchiveExpectation {
                     size: observed_size,
                     sha256: digest_hex.clone(),
                 };
-                // 测试注入点：模拟“摘要计算后、解压前”窗口内的暂存包替换，
-                // 验证展示摘要与实际解压流不可分离；run 在生产构建内部跳过，
-                // 只对本安装器配置根生效。
                 test_hooks::before_unpack::run(this.store.root(), &stage.archive());
                 archive::unpack_verified(&stage.archive(), &extracted, &cancellation, &verified)?;
                 let package = kerminal_plugin_protocol::validate_package(
@@ -1156,7 +1230,6 @@ impl PluginPackageStore for PackageInstaller {
                 .map_err(|e| AppError::infrastructure_with_source("插件包校验失败", e))?;
                 let id = PluginId::parse(&package.manifest.id)
                     .map_err(|_| AppError::invalid("插件包身份无效"))?;
-                // 预检只返回待安装信息，不能在确认阶段才暴露保留身份。
                 if is_reserved_plugin_id(id.as_str()) {
                     return Err(AppError::invalid("插件身份与内置单元冲突"));
                 }
@@ -1168,7 +1241,6 @@ impl PluginPackageStore for PackageInstaller {
                 }
                 .validate(&extracted, &id, &version, PluginSource::Local)
                 .map_err(|_| AppError::invalid("插件包与当前宿主不兼容"))?;
-                // 权限只作为界面展示：声明原样保留，Sidecar 的完全访问由运行形态隐含。
                 let mut permissions = package.manifest.permissions.clone();
                 if package.manifest.runtime.is_sidecar()
                     && !permissions.iter().any(|value| value == "full-access")
@@ -1184,9 +1256,6 @@ impl PluginPackageStore for PackageInstaller {
                     sha256: digest_hex,
                 })
             })();
-            // 预检不触碰状态：清理失败时临时材料原样交给 Stage::drop 与启动
-            // 回收；主因优先上抛，不用清理错误把真实失败类别改写成 outcome
-            // unknown，也不吞掉已成功算出的预检结果。
             match result {
                 Ok(inspection) => Ok(inspection),
                 Err(error) => {
@@ -1214,8 +1283,6 @@ impl PluginPackageStore for PackageInstaller {
             let stage = this.stage(metadata.len())?;
             let result = (|| {
                 copy_local(&path, &stage.archive(), &cancellation)?;
-                // 期望值取自用户已确认的预检结果，绑定实际解压的压缩流；复制后
-                // 的暂存文件若被替换，解压端摘要比对失败，状态不会受理。
                 let verified = archive::ArchiveExpectation {
                     size: inspected.size,
                     sha256: inspected.sha256.clone(),
@@ -1229,8 +1296,6 @@ impl PluginPackageStore for PackageInstaller {
                     &cancellation,
                 )
             })();
-            // 与市场安装同一收尾契约：提交成功后清理失败以 cleanup_warning
-            // 附在回执上，安装结果不被改写；未受理时主因优先，材料交启动回收。
             match result {
                 Ok(receipt) => Ok(ExtensionReceipt {
                     cleanup_warning: stage.cleanup().err(),
@@ -1246,93 +1311,89 @@ impl PluginPackageStore for PackageInstaller {
         .map_err(|e| AppError::outcome_unknown_with_source("插件安装任务异常，请读回状态", e))?
     }
 
-    /// 普通操作只排队；失败撤销走同一 CAS 门禁，不能借恢复入口绕过未知提交围栏。
+    /// 启停直接通过 CAS 写入 `state.toml`（重启生效）；卸载通过原子创建 `.pending/<id>.remove` 排队。
+    ///
+    /// @author kongweiguang
     async fn change(&self, change: ExtensionChange) -> AppResult<ExtensionReceipt> {
-        let store = self.store.clone();
+        let this = self.clone();
         tokio::task::spawn_blocking(move || {
-            let expected = store.load().map_err(store_error)?;
-            let change = match change {
-                ExtensionChange::CancelFailedChange {
-                    expected_revision,
-                    pending,
-                } => {
-                    return recovery::cancel_failed_change(
-                        &store,
-                        &expected,
-                        expected_revision,
-                        &pending,
-                    );
-                }
-                // 缺失记录移除只看当前权威状态；目录是否存在在锁内再次确认。
-                ExtensionChange::RemoveMissingRecord(id) => {
-                    // 内置身份没有外部安装记录语义，直接拒绝可避免进入目录检查。
-                    if is_reserved_plugin_id(id.as_str()) {
-                        return Err(AppError::invalid("插件身份与内置单元冲突"));
-                    }
-                    return remove_missing_record(&store, &expected, &id);
-                }
-                change => change,
-            };
-            let mut next = expected.state.clone();
-            if matches!(&change, ExtensionChange::Rollback(_)) {
-                // 单版本布局没有可回退的上一版本；保留枚举只为界面编译兼容。
-                return Err(AppError::invalid("插件回退功能已移除，请重新安装旧版本"));
-            }
+            let expected = this.store.load().map_err(store_error)?;
             let id = match &change {
                 ExtensionChange::Enable(id)
                 | ExtensionChange::Disable(id)
-                | ExtensionChange::Uninstall(id) => id,
-                ExtensionChange::Rollback(_) => {
-                    return Err(AppError::invalid("插件回退功能已移除，请重新安装旧版本"));
-                }
-                ExtensionChange::CancelFailedChange { .. } => {
-                    return Err(AppError::invalid("失败变更取消入口无效"));
-                }
-                ExtensionChange::RemoveMissingRecord(_) => {
-                    return Err(AppError::invalid("缺失记录移除入口无效"));
-                }
+                | ExtensionChange::Uninstall(id)
+                | ExtensionChange::RemoveMissingRecord(id) => id,
             };
-            if next.pending.iter().any(|item| item.plugin_id() == id) {
-                return Err(AppError::conflict("插件已有待处理操作"));
-            }
             if is_reserved_plugin_id(id.as_str()) {
                 return Err(AppError::invalid("保留插件身份不可操作"));
             }
-            let installed = next
-                .plugins
-                .get(id)
-                .ok_or_else(|| AppError::not_found("插件未安装"))?;
-            if matches!(&change, ExtensionChange::Enable(_))
-                && installed.source == PluginSource::DropIn
-                && !installed.confirmed
-            {
-                // 普通 Enable 不核对目录指纹；未确认的 drop-in 只能走 confirm_drop_in，
-                // 否则旧界面可以直接把手工放入的内容提升成受信任插件。
-                return Err(AppError::conflict("手动放入的插件需要先确认启用"));
+            if let ExtensionChange::RemoveMissingRecord(id) = change {
+                return remove_missing_record(&this.store, &expected, &id);
             }
-            let pending = match change {
-                ExtensionChange::Enable(id) if !installed.enabled => {
-                    PendingPluginChange::Enable { id }
+
+            let root = this.store.root();
+            if has_pending_operation(root, id).map_err(layout_app_error)? {
+                return Err(AppError::conflict("插件已有待处理操作"));
+            }
+
+            let resolved_dir = resolve_plugin_directory(root, &expected.state, id);
+            match change {
+                ExtensionChange::Enable(id) => {
+                    let (directory, _) =
+                        resolved_dir.ok_or_else(|| AppError::not_found("插件未安装"))?;
+                    if expected.state.enabled.get(&id) == Some(&true) {
+                        return Err(AppError::conflict("插件已处于目标状态"));
+                    }
+                    let probed = probe_manifest(&directory)
+                        .ok_or_else(|| AppError::invalid("插件清单损坏"))?;
+                    let version = PluginVersion::parse(&probed.version)
+                        .map_err(|_| AppError::invalid("插件版本无效"))?;
+                    ProtocolBootValidator {
+                        host_api: this.host_api.clone(),
+                        platform: this.platform,
+                    }
+                    .validate(&directory, &id, &version, PluginSource::Local)
+                    .map_err(|_| AppError::invalid("插件包与当前宿主不兼容"))?;
+
+                    let mut next = expected.state.clone();
+                    next.enabled.insert(id, true);
+                    this.store
+                        .compare_and_swap(&expected, next)
+                        .map_err(store_error)?;
+                    Ok(ExtensionReceipt {
+                        restart_required: true,
+                        cleanup_warning: None,
+                    })
                 }
-                ExtensionChange::Disable(id) if installed.enabled => {
-                    PendingPluginChange::Disable { id }
+                ExtensionChange::Disable(id) => {
+                    if resolved_dir.is_none() && !expected.state.enabled.contains_key(&id) {
+                        return Err(AppError::not_found("插件未安装"));
+                    }
+                    if expected.state.enabled.get(&id) == Some(&false) {
+                        return Err(AppError::conflict("插件已处于目标状态"));
+                    }
+                    let mut next = expected.state.clone();
+                    next.enabled.insert(id, false);
+                    this.store
+                        .compare_and_swap(&expected, next)
+                        .map_err(store_error)?;
+                    Ok(ExtensionReceipt {
+                        restart_required: true,
+                        cleanup_warning: None,
+                    })
                 }
-                ExtensionChange::Uninstall(id) => PendingPluginChange::Uninstall {
-                    id,
-                    // UUID 让卸载备份在崩溃后仍能被 journal 唯一定位。
-                    operation_id: uuid::Uuid::new_v4().to_string(),
-                },
-                _ => return Err(AppError::conflict("插件已处于目标状态")),
-            };
-            next.pending.push(pending);
-            let snapshot = store
-                .compare_and_swap(&expected, next)
-                .map_err(store_error)?;
-            Ok(ExtensionReceipt {
-                revision: snapshot.state.revision,
-                restart_required: true,
-                cleanup_warning: None,
-            })
+                ExtensionChange::Uninstall(id) => {
+                    if resolved_dir.is_none() && !expected.state.enabled.contains_key(&id) {
+                        return Err(AppError::not_found("插件未安装"));
+                    }
+                    write_remove_marker(root, &id)?;
+                    Ok(ExtensionReceipt {
+                        restart_required: true,
+                        cleanup_warning: None,
+                    })
+                }
+                ExtensionChange::RemoveMissingRecord(_) => unreachable!(),
+            }
         })
         .await
         .map_err(|e| AppError::outcome_unknown_with_source("插件状态任务异常，请读回状态", e))?

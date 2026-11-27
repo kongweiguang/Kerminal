@@ -8,10 +8,7 @@ use kerminal_application::{
     AppError, AppResult,
     connections::host_types::{ExternalHostCodec, HostConfigurationCatalog, HostConfigurationType},
     external_contributions::{ExternalDeclarations, PreparedPlugin, register_external_plugins},
-    plugins::{
-        HOST_API_VERSION, HostTypeDescriptor, HostTypeId, PluginDescriptor,
-        PluginId as RegistryPluginId, PluginRegistry, PluginRegistryBuilder, is_reserved_plugin_id,
-    },
+    plugins::{HOST_API_VERSION, PluginRegistry, PluginRegistryBuilder},
 };
 use kerminal_infrastructure::{
     configuration::host_configuration_catalog,
@@ -122,88 +119,21 @@ pub(crate) fn catalogs_for_plugins_inner(
     Ok((registry, hosts))
 }
 
-/// 迁移前只读冻结目录：schema 2 走静态快照，schema 1 只读 active 包与 host schema。
+/// 迁移前只读冻结目录：当前布局走静态只读快照，未知/损坏布局退回内置目录让预检报告阻断。
 ///
-/// 桌面启动顺序要求迁移服务先拿到主机 codec；旧布局不能让普通启动先写插件状态，
-/// 因此这里只读取、不应用 pending、不移动目录，未知布局退回内置目录让预检报告阻断。
+/// 阶段 2 已移除 schema 1 布局迁移；只读静态快照可直接兼容解析 `schema = 2/3` 状态，
+/// 不写盘也不改变用户目录。
+///
+/// @author kongweiguang
 pub(crate) fn migration_catalogs(root: &Path) -> AppResult<PluginCatalogs> {
     let absolute = absolute_root(root)?;
     let inspection = plugin_layout::inspect(&absolute)?;
-    // 迁移 journal 存在时旧状态可能已移入 backup 或 schema 2 尚未写出；journal 保存了
-    // 完整声明与来源，必须优先提供旧 host codec，否则恢复末段会因无法解析旧主机再次失败。
-    // 读取失败保持原错误，不能退回内置目录掩盖证据。
-    if inspection.migration_pending {
-        return legacy_catalogs(&absolute);
-    }
     match inspection.class {
         plugin_layout::PluginLayoutClass::Fresh => builtin_catalogs(),
         plugin_layout::PluginLayoutClass::Current => offline_catalogs(&absolute),
-        plugin_layout::PluginLayoutClass::Schema1Legacy
-        | plugin_layout::PluginLayoutClass::Schema1Empty => legacy_catalogs(&absolute),
         // 预检本身会返回固定 blocker；先用内置 codec 让 CLI 能把阻断结果完整输出。
-        plugin_layout::PluginLayoutClass::Residue | plugin_layout::PluginLayoutClass::Recovery => {
-            builtin_catalogs()
-        }
+        plugin_layout::PluginLayoutClass::Recovery => builtin_catalogs(),
     }
-}
-
-/// 旧包只贡献迁移所需的主机 codec；不注册工具、视图或运行能力，避免在迁移前执行插件声明。
-fn legacy_catalogs(root: &Path) -> AppResult<PluginCatalogs> {
-    let Some(declarations) = plugin_layout::legacy_declarations(root)? else {
-        return builtin_catalogs();
-    };
-    let mut builder = PluginRegistryBuilder::new();
-    builder
-        .register_builtins()
-        .map_err(|source| AppError::infrastructure_with_source("注册内置插件贡献失败", source))?;
-    let mut types = Vec::new();
-    for declaration in declarations {
-        // 保留身份只能由内置单元拥有：旧数据把 `kerminal.*` 当作普通插件声明时，
-        // 再注册 provider/host codec 会与内置声明重复并使冻结失败。内置 codec 已覆盖
-        // 这些协议，因此只跳过外部注册，旧目录与原始声明保持不动以便迁移审计。
-        if is_reserved_plugin_id(declaration.id.as_str()) {
-            tracing::warn!(
-                event = "LEGACY_PLUGIN_RESERVED_ID_SKIPPED",
-                plugin = declaration.id.as_str(),
-            );
-            continue;
-        }
-        let provider = RegistryPluginId::new(declaration.id.as_str()).map_err(|source| {
-            AppError::infrastructure_with_source("旧插件提供方身份无效", source)
-        })?;
-        builder.register_provider(PluginDescriptor::new(
-            provider.clone(),
-            declaration.name.clone(),
-            declaration.enabled,
-        ));
-        for host in &declaration.host_types {
-            let host_type = HostTypeId::new(&host.configuration_type).map_err(|source| {
-                AppError::infrastructure_with_source("旧插件主机身份无效", source)
-            })?;
-            builder.register_host_type(HostTypeDescriptor::new(
-                host_type,
-                provider.clone(),
-                host.configuration_type.clone(),
-                host.title.clone(),
-                None,
-            ));
-            types.push(HostConfigurationType::new(
-                declaration.id.as_str(),
-                host.configuration_type.clone(),
-                Arc::new(ExternalHostCodec::new(
-                    host.schema.clone(),
-                    declaration.id.as_str(),
-                )?),
-            )?);
-        }
-    }
-    let registry =
-        Arc::new(builder.freeze().map_err(|source| {
-            AppError::infrastructure_with_source("冻结旧插件目录失败", source)
-        })?);
-    let hosts = host_configuration_catalog(types)?;
-    validate_host_catalog(&registry, &hosts)?;
-    Ok((registry, hosts))
 }
 
 /// 相对根按调用进程当前目录解释；只做路径解析，不创建目录或锁。

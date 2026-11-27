@@ -7,7 +7,7 @@ use crate::plugins::layout::LayoutError;
 use kerminal_application::{
     PublicErrorCode, extensions::CatalogIdentity, extensions::CatalogSource,
 };
-use kerminal_domain::plugins::PluginBootPhase;
+use kerminal_domain::plugins::{PluginBootPhase, PluginStoreState};
 use std::{
     collections::BTreeMap,
     sync::{
@@ -136,7 +136,7 @@ async fn catalog_lifecycle() {
             )
             .await
             .unwrap();
-        assert_eq!(store.load().unwrap().state.pending.len(), 1);
+        assert!(layout::pending_package_directory(root.path(), &id).is_dir());
         let boot = store.begin_startup(&validator, false).unwrap();
         assert_eq!(boot.plugins.len(), 1);
         assert_eq!(
@@ -150,16 +150,11 @@ async fn catalog_lifecycle() {
             .mark_boot_phase(&boot.boot_id, PluginBootPhase::FirstFrame)
             .unwrap();
     }
-    // 单版本布局不再提供上一版本回退；入口必须明确拒绝而不是静默排队。
-    let error = installer
-        .change(ExtensionChange::Rollback(id.clone()))
-        .await
-        .unwrap_err();
-    assert_eq!(error.public_code(), PublicErrorCode::Invalid);
-    assert!(store.load().unwrap().state.pending.is_empty());
+    let overview = installer.overview().await.unwrap();
+    assert!(overview.pending.is_empty());
     assert_eq!(
-        store.load().unwrap().state.plugins[&id].active,
-        PluginVersion::parse("1.1.0").unwrap()
+        overview.installed[&id].version,
+        Some(PluginVersion::parse("1.1.0").unwrap())
     );
     installer
         .change(ExtensionChange::Uninstall(id))
@@ -302,26 +297,13 @@ fn bare_installer() -> (tempfile::TempDir, PluginStore, PackageInstaller) {
     (root, store, installer)
 }
 
-/// 目录缺失的同版本重装是修复缺失包，应排队 Update 而不是误报已安装。
+/// 目录缺失且仅有残留开关记录时允许重装，入队 `.pending/<id>`。
 #[tokio::test]
-async fn missing_record_same_version_reinstall_creates_update_pending() {
+async fn missing_record_same_version_reinstall_creates_pending() {
     let (root, store, installer) = bare_installer();
     let id = PluginId::parse("acme.notes").unwrap();
     update_drop_in_state(&store, |state| {
-        state.plugins.insert(
-            id.clone(),
-            InstalledPlugin {
-                active: PluginVersion::parse("1.0.0").unwrap(),
-                previous: None,
-                enabled: false,
-                source: PluginSource::Local,
-                installed_at: "2026-01-01T00:00:00Z".into(),
-                // 缺失记录没有目录可摘要，允许指纹缺省。
-                fingerprint: None,
-                status: PluginInstallStatus::Missing,
-                confirmed: true,
-            },
-        );
+        state.enabled.insert(id.clone(), false);
     });
     let path = root.path().join("local.kplugin");
     std::fs::write(&path, package("1.0.0")).unwrap();
@@ -335,60 +317,47 @@ async fn missing_record_same_version_reinstall_creates_update_pending() {
         .await
         .unwrap();
     assert!(receipt.restart_required);
-    let state = store.load().unwrap().state;
+    let overview = installer.overview().await.unwrap();
     assert!(matches!(
-        state.pending.as_slice(),
-        [PendingPluginChange::Update { id: pending_id, to, fingerprint: Some(_), .. }]
-            if pending_id == &id && to == &PluginVersion::parse("1.0.0").unwrap()
+        overview.pending.get(&id),
+        Some(PendingPluginOperation::Install { version: Some(to) })
+            if to == &PluginVersion::parse("1.0.0").unwrap()
     ));
 }
 
-/// 目录仍在的同版本安装仍必须拒绝，避免把重复安装写成无意义的 Update。
+/// 目录仍在且版本相同的有效包安装必须拒绝，避免重复排队无意义安装。
 #[tokio::test]
 async fn installed_same_version_is_still_rejected() {
-    let (root, store, installer) = bare_installer();
-    let id = PluginId::parse("acme.notes").unwrap();
-    update_drop_in_state(&store, |state| {
-        state.plugins.insert(
-            id.clone(),
-            InstalledPlugin {
-                active: PluginVersion::parse("1.0.0").unwrap(),
-                previous: None,
-                enabled: true,
-                source: PluginSource::Local,
-                installed_at: "2026-01-01T00:00:00Z".into(),
-                fingerprint: Some(
-                    PluginFingerprint::parse(format!("v1:{}", "0".repeat(64))).unwrap(),
-                ),
-                status: PluginInstallStatus::Ready,
-                confirmed: true,
-            },
-        );
-    });
-    let path = root.path().join("local.kplugin");
+    let fixture = drop_in_fixture("1.0.0");
+    fixture
+        .store
+        .begin_startup(&fixture.validator, false)
+        .unwrap();
+    let path = fixture.root.path().join("local.kplugin");
     std::fs::write(&path, package("1.0.0")).unwrap();
-    let inspection = installer
+    let inspection = fixture
+        .installer
         .inspect_file(path.clone(), CancellationToken::new())
         .await
         .unwrap();
     let (progress, _) = watch::channel(InstallProgress::Preparing);
-    let error = installer
+    let error = fixture
+        .installer
         .install_file(path, inspection, progress, CancellationToken::new())
         .await
         .unwrap_err();
     assert_eq!(error.public_code(), PublicErrorCode::Conflict);
-    assert!(store.load().unwrap().state.pending.is_empty());
+    assert!(!layout::pending_package_directory(fixture.root.path(), &fixture.id).exists());
 }
 
-/// 检查只报告观察结果；确认必须同时绑定界面看到的指纹与 revision。
+/// 检查只报告观察结果；确认必须绑定界面看到的目录指纹。
 #[tokio::test]
-async fn drop_in_inspection_and_confirmation_bind_fingerprint_and_revision() {
+async fn drop_in_inspection_and_confirmation_bind_fingerprint() {
     let fixture = drop_in_fixture("1.0.0");
-    let boot = fixture
+    fixture
         .store
         .begin_startup(&fixture.validator, false)
         .unwrap();
-    assert!(boot.store.state.pending.is_empty());
     let inspections = fixture
         .installer
         .inspect_drop_ins(CancellationToken::new())
@@ -400,71 +369,46 @@ async fn drop_in_inspection_and_confirmation_bind_fingerprint_and_revision() {
     assert_eq!(item.version, PluginVersion::parse("1.0.0").unwrap());
     assert_eq!(item.name.get("zh-CN").map(String::as_str), Some("便签"));
     assert_eq!(item.permissions, vec!["network:example.com".to_string()]);
-    assert!(!item.enabled && !item.confirmed);
+    assert!(!item.enabled);
     assert_eq!(item.status, PluginInstallStatus::Ready);
     let fingerprint = item.fingerprint.clone().expect("可读目录应有指纹");
     assert!(fingerprint.starts_with("v1:"));
-    let revision = item.revision;
-    assert_eq!(revision, boot.store.state.revision);
 
     // 与展示值不一致的指纹说明确认已过期，不能只凭 id 启用。
     let stale = format!("v1:{}", "0".repeat(64));
     let error = fixture
         .installer
-        .confirm_drop_in(fixture.id.clone(), stale, revision)
+        .confirm_drop_in(fixture.id.clone(), stale)
         .await
         .unwrap_err();
     assert_eq!(error.public_code(), PublicErrorCode::Conflict);
-    assert!(fixture.store.load().unwrap().state.pending.is_empty());
-
-    // revision 变化同样代表页面快照过期。
-    let bumped = fixture
-        .store
-        .begin_startup(&fixture.validator, false)
-        .unwrap();
-    let error = fixture
-        .installer
-        .confirm_drop_in(fixture.id.clone(), fingerprint.clone(), revision)
-        .await
-        .unwrap_err();
-    assert_eq!(error.public_code(), PublicErrorCode::Conflict);
-    assert!(fixture.store.load().unwrap().state.pending.is_empty());
+    assert_eq!(
+        fixture.store.load().unwrap().state.enabled.get(&fixture.id),
+        Some(&false)
+    );
 
     let receipt = fixture
         .installer
-        .confirm_drop_in(
-            fixture.id.clone(),
-            fingerprint.clone(),
-            bumped.store.state.revision,
-        )
+        .confirm_drop_in(fixture.id.clone(), fingerprint.clone())
         .await
         .unwrap();
     assert!(receipt.restart_required);
     let state = fixture.store.load().unwrap().state;
-    let installed = &state.plugins[&fixture.id];
-    assert!(installed.enabled && installed.confirmed);
-    assert_eq!(
-        installed.fingerprint.as_ref().map(|value| value.as_str()),
-        Some(fingerprint.as_str())
-    );
-    assert!(
-        matches!(state.pending.as_slice(), [PendingPluginChange::Enable { id }] if id == &fixture.id)
-    );
+    assert_eq!(state.enabled.get(&fixture.id), Some(&true));
 
-    // 已确认后重复确认必须固定冲突，且不能追加第二条 pending。
+    // 已确认后重复确认必须固定冲突。
     let error = fixture
         .installer
-        .confirm_drop_in(fixture.id.clone(), fingerprint.clone(), receipt.revision)
+        .confirm_drop_in(fixture.id.clone(), fingerprint.clone())
         .await
         .unwrap_err();
     assert_eq!(error.public_code(), PublicErrorCode::Conflict);
-    assert_eq!(fixture.store.load().unwrap().state.pending.len(), 1);
 
     // 未知 id 不能伪造确认。
     let unknown = PluginId::parse("acme.unknown").unwrap();
     let error = fixture
         .installer
-        .confirm_drop_in(unknown, fingerprint, receipt.revision)
+        .confirm_drop_in(unknown, fingerprint)
         .await
         .unwrap_err();
     assert_eq!(error.public_code(), PublicErrorCode::NotFound);
@@ -492,51 +436,12 @@ async fn drop_in_confirmation_rejects_changed_directory() {
     .unwrap();
     let error = fixture
         .installer
-        .confirm_drop_in(fixture.id.clone(), fingerprint, item.revision)
+        .confirm_drop_in(fixture.id.clone(), fingerprint)
         .await
         .unwrap_err();
     assert_eq!(error.public_code(), PublicErrorCode::Conflict);
     let state = fixture.store.load().unwrap().state;
-    let installed = &state.plugins[&fixture.id];
-    assert!(!installed.enabled && !installed.confirmed);
-    assert!(state.pending.is_empty());
-}
-
-/// 普通 Enable 不能绕过指纹确认；启动时也不得替 drop-in 自动补 confirmed。
-#[tokio::test]
-async fn unconfirmed_drop_in_requires_confirmation_before_enable() {
-    let fixture = drop_in_fixture("1.0.0");
-    fixture
-        .store
-        .begin_startup(&fixture.validator, false)
-        .unwrap();
-    let before = fixture.store.load().unwrap().state;
-    let error = fixture
-        .installer
-        .change(ExtensionChange::Enable(fixture.id.clone()))
-        .await
-        .unwrap_err();
-    assert_eq!(error.public_code(), PublicErrorCode::Conflict);
-    assert_eq!(fixture.store.load().unwrap().state, before);
-
-    // 即便旧 pending 混入状态，启动应用也必须记录失败而不是产生非法已启用记录。
-    update_drop_in_state(&fixture.store, |state| {
-        state.pending.push(PendingPluginChange::Enable {
-            id: fixture.id.clone(),
-        });
-    });
-    let boot = fixture
-        .store
-        .begin_startup(&fixture.validator, false)
-        .unwrap();
-    let installed = &boot.store.state.plugins[&fixture.id];
-    assert!(!installed.enabled && !installed.confirmed);
-    assert!(boot.rejected.contains_key(&fixture.id));
-    assert!(
-        boot.store.state.pending.iter().any(|item| {
-            matches!(item, PendingPluginChange::Enable { id } if id == &fixture.id)
-        })
-    );
+    assert_eq!(state.enabled.get(&fixture.id), Some(&false));
 }
 
 /// 确认后重启可加载；已确认的 drop-in 再次禁用后仍能正常启用。
@@ -555,7 +460,7 @@ async fn confirmed_drop_in_enables_after_restart_and_can_toggle() {
         .remove(0);
     fixture
         .installer
-        .confirm_drop_in(fixture.id.clone(), item.fingerprint.unwrap(), item.revision)
+        .confirm_drop_in(fixture.id.clone(), item.fingerprint.unwrap())
         .await
         .unwrap();
     let boot = fixture
@@ -577,8 +482,7 @@ async fn confirmed_drop_in_enables_after_restart_and_can_toggle() {
         .begin_startup(&fixture.validator, false)
         .unwrap();
     assert!(boot.enabled_plugins().all(|plugin| plugin.id != fixture.id));
-    let installed = &boot.store.state.plugins[&fixture.id];
-    assert!(!installed.enabled && installed.confirmed);
+    assert_eq!(boot.store.state.enabled.get(&fixture.id), Some(&false));
 
     fixture
         .installer
@@ -609,10 +513,7 @@ async fn missing_record_removal_requires_missing_directory_without_pending() {
     std::fs::create_dir_all(data.parent().unwrap()).unwrap();
     std::fs::write(&data, b"keep").unwrap();
 
-    // 目录仍存在时，即使记录被标记缺失也不能删记录。
-    update_drop_in_state(&fixture.store, |state| {
-        state.plugins.get_mut(&id).unwrap().status = PluginInstallStatus::Missing;
-    });
+    // 目录仍存在时，不能借 RemoveMissingRecord 移除记录。
     let error = fixture
         .installer
         .change(ExtensionChange::RemoveMissingRecord(id.clone()))
@@ -620,13 +521,11 @@ async fn missing_record_removal_requires_missing_directory_without_pending() {
         .unwrap_err();
     assert_eq!(error.public_code(), PublicErrorCode::Conflict);
 
-    // 目录已缺失但仍有排队意图时同样拒绝。
+    // 目录已缺失但仍有排队卸载标记时同样拒绝。
     std::fs::remove_dir_all(&directory).unwrap();
-    update_drop_in_state(&fixture.store, |state| {
-        state
-            .pending
-            .push(PendingPluginChange::Enable { id: id.clone() });
-    });
+    let remove_marker = layout::pending_remove_marker(fixture.root.path(), &id);
+    std::fs::create_dir_all(remove_marker.parent().unwrap()).unwrap();
+    std::fs::write(&remove_marker, b"acme.notes").unwrap();
     let error = fixture
         .installer
         .change(ExtensionChange::RemoveMissingRecord(id.clone()))
@@ -639,26 +538,12 @@ async fn missing_record_removal_requires_missing_directory_without_pending() {
             .load()
             .unwrap()
             .state
-            .plugins
+            .enabled
             .contains_key(&id)
     );
 
-    // 记录不是 Missing 状态时不能借移除入口改写其它状态。
-    update_drop_in_state(&fixture.store, |state| {
-        state.pending.clear();
-        state.plugins.get_mut(&id).unwrap().status = PluginInstallStatus::Ready;
-    });
-    let error = fixture
-        .installer
-        .change(ExtensionChange::RemoveMissingRecord(id.clone()))
-        .await
-        .unwrap_err();
-    assert_eq!(error.public_code(), PublicErrorCode::Conflict);
-
-    // 条件满足才 CAS 删除记录，`data/<id>` 保持原样。
-    update_drop_in_state(&fixture.store, |state| {
-        state.plugins.get_mut(&id).unwrap().status = PluginInstallStatus::Missing;
-    });
+    // 清理排队标记且目录确认缺失时，CAS 删除记录，`data/<id>` 保持原样。
+    std::fs::remove_file(&remove_marker).unwrap();
     let receipt = fixture
         .installer
         .change(ExtensionChange::RemoveMissingRecord(id.clone()))
@@ -666,23 +551,8 @@ async fn missing_record_removal_requires_missing_directory_without_pending() {
         .unwrap();
     assert!(!receipt.restart_required);
     let state = fixture.store.load().unwrap().state;
-    assert!(!state.plugins.contains_key(&id));
-    assert!(!state.failures.contains_key(&id));
+    assert!(!state.enabled.contains_key(&id));
     assert_eq!(std::fs::read(&data).unwrap(), b"keep");
-}
-
-/// 回退入口已移除；拒绝时不写 pending，revision 也保持不变。
-#[tokio::test]
-async fn rollback_is_rejected_without_writing_pending() {
-    let fixture = drop_in_fixture("1.0.0");
-    let before = fixture.store.load().unwrap().state;
-    let error = fixture
-        .installer
-        .change(ExtensionChange::Rollback(fixture.id.clone()))
-        .await
-        .unwrap_err();
-    assert_eq!(error.public_code(), PublicErrorCode::Invalid);
-    assert_eq!(fixture.store.load().unwrap().state, before);
 }
 
 /// 权限确认绑定真实包摘要，确认后替换同一路径也不能安装另一份内容。
@@ -725,7 +595,11 @@ async fn local_inspection_rejects_replaced_package() {
             .await
             .is_err()
     );
-    assert!(store.load().unwrap().state.pending.is_empty());
+    assert!(
+        !layout::pending_package_directory(root.path(), &PluginId::parse("acme.notes").unwrap())
+            .exists()
+    );
+    assert!(store.load().unwrap().state.enabled.is_empty());
 }
 
 /// 市场与本地安装统一使用的前置夹具：隔离数据根、安装器与进度通道。
@@ -1103,14 +977,24 @@ fn unpack_hook_isolates_concurrent_registrations_per_root() {
 /// _incoming 无遗留、按 ID 分组的槽不存在。
 fn assert_no_state_or_staging_left(fixture: &FlowFixture) {
     let state = fixture.store.load().unwrap().state;
-    assert!(state.pending.is_empty());
-    assert!(state.plugins.is_empty());
-    let staging = fixture.root.path().join("plugins/.staging");
-    assert!(!staging.join("acme.notes").exists());
-    assert!(!staging.join("acme.other").exists());
-    let incoming = staging.join("_incoming");
-    if incoming.exists() {
-        assert_eq!(std::fs::read_dir(incoming).unwrap().count(), 0);
+    assert!(state.enabled.is_empty());
+    assert!(
+        !layout::pending_package_directory(
+            fixture.root.path(),
+            &PluginId::parse("acme.notes").unwrap()
+        )
+        .exists()
+    );
+    assert!(
+        !layout::pending_package_directory(
+            fixture.root.path(),
+            &PluginId::parse("acme.other").unwrap()
+        )
+        .exists()
+    );
+    let staging = layout::staging_root(fixture.root.path());
+    if staging.exists() {
+        assert_eq!(std::fs::read_dir(staging).unwrap().count(), 0);
     }
 }
 
@@ -1413,24 +1297,17 @@ async fn local_install_succeeds_with_verified_expectation_binding() {
     drop(_hook);
     assert!(receipt.restart_required);
     assert!(receipt.cleanup_warning.is_none());
-    let state = fixture.store.load().unwrap().state;
+    let overview = fixture.installer.overview().await.unwrap();
+    let id = PluginId::parse("acme.notes").unwrap();
     assert!(matches!(
-        state.pending.as_slice(),
-        [PendingPluginChange::Install { id, to, fingerprint: Some(_), .. }]
-            if id == &PluginId::parse("acme.notes").unwrap()
-                && to == &PluginVersion::parse("1.0.0").unwrap()
+        overview.pending.get(&id),
+        Some(PendingPluginOperation::Install { version: Some(to) })
+            if to == &PluginVersion::parse("1.0.0").unwrap()
     ));
-    // 成功安装按设计保留被 pending 引用的暂存槽；_incoming 的临时材料清空。
-    assert!(
-        fixture
-            .root
-            .path()
-            .join("plugins/.staging/acme.notes")
-            .exists()
-    );
-    let incoming = fixture.root.path().join("plugins/.staging/_incoming");
-    if incoming.exists() {
-        assert_eq!(std::fs::read_dir(incoming).unwrap().count(), 0);
+    assert!(layout::pending_package_directory(fixture.root.path(), &id).is_dir());
+    let staging = layout::staging_root(fixture.root.path());
+    if staging.exists() {
+        assert_eq!(std::fs::read_dir(staging).unwrap().count(), 0);
     }
 }
 
@@ -1490,7 +1367,7 @@ async fn install_file_rejects_source_grown_after_inspection() {
 /// 第三方预检先被官方命名空间规则拒绝；身份门禁仍是提交阶段的第二道防线。
 #[tokio::test]
 async fn inspect_file_rejects_builtin_namespace_package() {
-    let (root, store, installer) = bare_installer();
+    let (root, _store, installer) = bare_installer();
     let path = root.path().join("reserved.kplugin");
     std::fs::write(&path, package_with_id("kerminal.core", "1.0.0")).unwrap();
     let error = installer
@@ -1498,11 +1375,14 @@ async fn inspect_file_rejects_builtin_namespace_package() {
         .await
         .unwrap_err();
     assert_eq!(error.public_code(), PublicErrorCode::Infrastructure);
-    assert_eq!(store.load().unwrap().state.pending.len(), 0);
+    assert!(
+        !layout::pending_package_directory(root.path(), &PluginId::parse("kerminal.core").unwrap())
+            .exists()
+    );
 }
 
 /// 即使绕过预检伪造检查结果，提交阶段仍须在暂存移动前拒绝，
-/// 并清理本次独占的 incoming 目录，不留下可被下次启动误认的残留。
+/// 并清理本次独占的暂存目录，不留下可被下次启动误认的残留。
 #[tokio::test]
 async fn install_file_rejects_forged_builtin_namespace_before_commit() {
     let (root, store, installer) = bare_installer();
@@ -1524,12 +1404,12 @@ async fn install_file_rejects_forged_builtin_namespace_before_commit() {
         .await
         .unwrap_err();
     assert_eq!(error.public_code(), PublicErrorCode::Infrastructure);
-    assert!(store.load().unwrap().state.pending.is_empty());
+    assert!(store.load().unwrap().state.enabled.is_empty());
     assert!(!root.path().join("plugins/kerminal.core").exists());
-    assert!(!root.path().join("plugins/.staging/kerminal.core").exists());
-    let incoming = root.path().join("plugins/.staging/_incoming");
-    if incoming.exists() {
-        assert_eq!(std::fs::read_dir(incoming).unwrap().count(), 0);
+    assert!(!layout::pending_package_directory(root.path(), &id).exists());
+    let staging = layout::staging_root(root.path());
+    if staging.exists() {
+        assert_eq!(std::fs::read_dir(staging).unwrap().count(), 0);
     }
 }
 
@@ -1542,7 +1422,6 @@ async fn confirm_drop_in_rejects_reserved_identity() {
         .confirm_drop_in(
             PluginId::parse("kerminal.core").unwrap(),
             "bad-fingerprint".into(),
-            0,
         )
         .await
         .unwrap_err();
@@ -1577,15 +1456,12 @@ async fn reserved_identity_changes_are_rejected_and_unknown_is_not_found() {
 }
 
 /// 提交阶段在解包和完整校验之后仍有独立身份门禁：即使官方目录包能通过
-/// 命名空间规则，内置保留身份也不允许被安装成外部插件，且不会产生暂存槽。
+/// 命名空间规则，内置保留身份也不允许被安装成外部插件，且不会产生 `.pending/` 槽。
 #[test]
 fn prepare_rejects_reserved_identity_before_staging_move() {
     let (root, store, installer) = bare_installer();
     let operation_id = uuid::Uuid::new_v4().to_string();
-    let directory = root
-        .path()
-        .join("plugins/.staging/_incoming")
-        .join(&operation_id);
+    let directory = layout::staging_root(root.path()).join(&operation_id);
     std::fs::create_dir_all(&directory).unwrap();
     std::fs::write(
         directory.join("pkg.kplugin"),
@@ -1597,16 +1473,11 @@ fn prepare_rejects_reserved_identity_before_staging_move() {
         operation_id,
     };
     let (progress, _) = watch::channel(InstallProgress::Preparing);
-    // 期望值直接取自落盘归档本身：该用例验证的是身份门禁，摘要期望只需与
-    // 实际解压流一致即可通过流验证、进入后续校验。
     let (size, digest_hex) = file_digest(&stage.archive(), &CancellationToken::new()).unwrap();
     let verified = archive::ArchiveExpectation {
         size,
         sha256: digest_hex,
     };
-    // 目录安装按选中身份里的实际来源决定是否走官方命名空间校验；自定义目录也用
-    // `Official` 记录来源，只看枚举会让自定义源自报 `kerminal` 通过清单校验。
-    // 这里显式提供官方来源身份，让包通过命名空间校验并真正走到保留 ID 门禁。
     let selection = CatalogSelection {
         id: PluginId::parse("kerminal.core").unwrap(),
         version: PluginVersion::parse("1.0.0").unwrap(),
@@ -1626,26 +1497,22 @@ fn prepare_rejects_reserved_identity_before_staging_move() {
         .unwrap_err();
     assert_eq!(error.public_code(), PublicErrorCode::Invalid);
     assert_eq!(error.to_string(), "插件身份与内置单元冲突");
-    assert!(store.load().unwrap().state.pending.is_empty());
+    assert!(store.load().unwrap().state.enabled.is_empty());
     assert!(!root.path().join("plugins/kerminal.core").exists());
-    assert!(!root.path().join("plugins/.staging/kerminal.core").exists());
+    assert!(
+        !layout::pending_package_directory(root.path(), &PluginId::parse("kerminal.core").unwrap())
+            .exists()
+    );
     assert!(directory.join("package").exists());
     stage.cleanup().unwrap();
 }
 
 /// 自定义目录即使沿用市场来源，也不能借官方命名空间通过清单校验并安装。
-///
-/// 目录地址是发布者信任边界的唯一依据：只把 `PluginSource::Official` 当作官方
-/// 会让任意自定义目录自报 `publisher=kerminal` 后获得官方校验；这里直接驱动提交
-/// 阶段，确认自定义来源仍按第三方策略拒绝，且不产生 pending 或发布槽。
 #[test]
 fn custom_source_cannot_install_official_namespace_package() {
     let (root, store, installer) = bare_installer();
     let operation_id = uuid::Uuid::new_v4().to_string();
-    let directory = root
-        .path()
-        .join("plugins/.staging/_incoming")
-        .join(&operation_id);
+    let directory = layout::staging_root(root.path()).join(&operation_id);
     std::fs::create_dir_all(&directory).unwrap();
     std::fs::write(
         directory.join("pkg.kplugin"),
@@ -1653,7 +1520,7 @@ fn custom_source_cannot_install_official_namespace_package() {
     )
     .unwrap();
     let stage = Stage {
-        directory: directory.clone(),
+        directory,
         operation_id,
     };
     let (progress, _) = watch::channel(InstallProgress::Preparing);
@@ -1680,105 +1547,17 @@ fn custom_source_cannot_install_official_namespace_package() {
         )
         .unwrap_err();
     assert_eq!(error.to_string(), "插件包校验失败");
-    assert!(store.load().unwrap().state.pending.is_empty());
+    assert!(store.load().unwrap().state.enabled.is_empty());
     assert!(!root.path().join("plugins/kerminal.core").exists());
-    assert!(!root.path().join("plugins/.staging/kerminal.core").exists());
+    assert!(
+        !layout::pending_package_directory(root.path(), &PluginId::parse("kerminal.core").unwrap())
+            .exists()
+    );
     stage.cleanup().unwrap();
 }
 
-/// 保留身份记录上的旧卸载 pending 必须被启动清理：否则失败绑定会拒绝撤销，
-/// 也会让后续每次启动重复失败。
-#[tokio::test]
-async fn reserved_record_failed_uninstall_clears_pending() {
-    let (_root, store, _installer) = bare_installer();
-    let id = PluginId::parse("kerminal.ssh").unwrap();
-    update_drop_in_state(&store, |state| {
-        state.plugins.insert(
-            id.clone(),
-            InstalledPlugin {
-                active: PluginVersion::parse("1.0.0").unwrap(),
-                previous: None,
-                enabled: false,
-                source: PluginSource::Local,
-                installed_at: "2026-01-01T00:00:00Z".into(),
-                // 迁移可合法产出缺失目录且无摘要的保留身份记录。
-                fingerprint: None,
-                status: PluginInstallStatus::Missing,
-                confirmed: true,
-            },
-        );
-        state.failures.insert(id.clone(), "旧失败".into());
-        state.pending.push(PendingPluginChange::Uninstall {
-            id: id.clone(),
-            operation_id: uuid::Uuid::new_v4().to_string(),
-        });
-    });
-
-    let validator = ProtocolBootValidator {
-        host_api: "1.0.0".into(),
-        platform: Platform::current().unwrap(),
-    };
-    let boot = store.begin_startup(&validator, false).unwrap();
-    assert_eq!(boot.rejected[&id], BootPackageError::Unsupported);
-    assert!(boot.store.state.pending.is_empty());
-    assert!(boot.store.state.pending_failures.is_empty());
-    assert_eq!(boot.store.state.failures[&id], "插件运行时已不再支持");
-    let stored = &boot.store.state.plugins[&id];
-    assert_eq!(
-        stored.status,
-        PluginInstallStatus::Unsupported {
-            reason: PluginUnsupportedReason::ScriptRemoved
-        }
-    );
-}
-
-/// 已知 CAS 失败（同版本重复安装）在暂存槽移走后发生：槽与因此变空的
-/// `.staging/<id>` 父目录都必须回收；父目录里并发安装的同 ID 其他 UUID 槽
-/// 不能被波及，非空时父目录原样保留。
-#[test]
-fn reclaim_staging_slot_removes_only_verified_empty_parent() {
-    let (root, _store, _installer) = bare_installer();
-    let id = PluginId::parse("acme.notes").unwrap();
-    let staging = root
-        .path()
-        .join("plugins")
-        .join(".staging")
-        .join(id.storage_segment());
-
-    // 空父目录：槽删除后父目录一并消失。
-    let slot = staging.join("11111111-1111-1111-1111-111111111111");
-    std::fs::create_dir_all(&slot).unwrap();
-    reclaim_staging_slot(&slot);
-    assert!(!slot.exists());
-    assert!(!staging.exists(), "变空的 .staging/<id> 应一并回收");
-
-    // 父目录里有并发安装的兄弟槽：只回收本次槽，父目录与兄弟槽原样保留。
-    let sibling = staging.join("22222222-2222-2222-2222-222222222222");
-    std::fs::create_dir_all(&sibling).unwrap();
-    let slot = staging.join("33333333-3333-3333-3333-333333333333");
-    std::fs::create_dir_all(&slot).unwrap();
-    reclaim_staging_slot(&slot);
-    assert!(!slot.exists());
-    assert!(staging.exists(), "非空父目录不得被删除");
-    assert!(sibling.exists(), "并发安装的兄弟槽不得被波及");
-
-    // 父目录里有未知文件：证明探测只认“空目录”，不递归也不误删他人材料。
-    let slot = staging.join("44444444-4444-4444-4444-444444444444");
-    std::fs::create_dir_all(&slot).unwrap();
-    std::fs::write(staging.join("unknown-material"), b"keep").unwrap();
-    reclaim_staging_slot(&slot);
-    assert!(!slot.exists());
-    assert!(staging.exists(), "含未知材料的父目录不得被删除");
-    assert_eq!(
-        std::fs::read(staging.join("unknown-material")).unwrap(),
-        b"keep",
-        "未知材料必须原样保留"
-    );
-}
-
 /// 移动后目录同步报 OutcomeUnknown（真实 CommitUnknown 形态：改名已发生）：
-/// 安装器必须按“已移动”继续受理状态，安装成功入队并保留槽位；不得把持久性
-/// 未知伪称成未移动失败，也不能留下无 pending 引用的孤儿槽。
+/// 安装器必须按“已移动”继续受理状态，安装成功入队并保留 `.pending/<id>`。
 #[tokio::test]
 async fn install_succeeds_when_directory_sync_outcome_is_unknown() {
     let fixture = flow_fixture();
@@ -1799,29 +1578,19 @@ async fn install_succeeds_when_directory_sync_outcome_is_unknown() {
     drop(_hook);
     assert!(receipt.restart_required);
     assert!(receipt.cleanup_warning.is_none());
-    let state = fixture.store.load().unwrap().state;
-    let staged = match state.pending.as_slice() {
-        [PendingPluginChange::Install { id, to, staged, .. }]
-            if id == &PluginId::parse("acme.notes").unwrap()
-                && to == &PluginVersion::parse("1.0.0").unwrap() =>
-        {
-            staged.clone()
-        }
-        other => panic!("应排队一次 Install pending，实际 {other:?}"),
-    };
-    // pending 引用本操作 UUID 的槽：材料必须保留，等待启动恢复裁决。
-    let slot = fixture
-        .root
-        .path()
-        .join("plugins/.staging/acme.notes")
-        .join(staged);
-    assert!(slot.exists(), "OutcomeUnknown 后槽位材料必须保留作恢复证据");
+    let id = PluginId::parse("acme.notes").unwrap();
+    let overview = fixture.installer.overview().await.unwrap();
+    assert!(matches!(
+        overview.pending.get(&id),
+        Some(PendingPluginOperation::Install { version: Some(to) })
+            if to == &PluginVersion::parse("1.0.0").unwrap()
+    ));
+    assert!(layout::pending_package_directory(fixture.root.path(), &id).is_dir());
 }
 
-/// 改名成功后取消（同步在移动返回后触发）：安装失败，但槽位已真实存在于
-/// 磁盘上，取消路径仍应回收本次独占的槽与空父目录，不留孤儿材料。
+/// 改名成功后取消（同步在移动返回后触发）：安装失败，取消路径回收 `.pending/<id>` 与暂存目录。
 #[tokio::test]
-async fn cancel_after_move_reclaims_slot_and_empty_parent() {
+async fn cancel_after_move_reclaims_pending_and_staging() {
     let fixture = flow_fixture();
     let path = fixture.root.path().join("local.kplugin");
     std::fs::write(&path, package("1.0.0")).unwrap();
@@ -1831,8 +1600,6 @@ async fn cancel_after_move_reclaims_slot_and_empty_parent() {
         .await
         .unwrap();
     let cancellation = CancellationToken::new();
-    // after_move 动作在移动返回后立即取消：此时槽位已真实落盘，取消分支
-    // 必须面对“已移动”的事实回收材料，而不是把槽留给下次启动误认。
     let root = fixture.store.root().to_path_buf();
     let cancel = cancellation.clone();
     let guard = {
@@ -1855,18 +1622,11 @@ async fn cancel_after_move_reclaims_slot_and_empty_parent() {
         .unwrap_err();
     drop(guard);
     assert_eq!(error.public_code(), PublicErrorCode::Cancelled);
-    assert!(fixture.store.load().unwrap().state.pending.is_empty());
-    // 槽与空壳父目录都被回收；_incoming 的临时材料清空。
-    assert!(
-        !fixture
-            .root
-            .path()
-            .join("plugins/.staging/acme.notes")
-            .exists()
-    );
-    let incoming = fixture.root.path().join("plugins/.staging/_incoming");
-    if incoming.exists() {
-        assert_eq!(std::fs::read_dir(incoming).unwrap().count(), 0);
+    let id = PluginId::parse("acme.notes").unwrap();
+    assert!(!layout::pending_package_directory(fixture.root.path(), &id).exists());
+    let staging = layout::staging_root(fixture.root.path());
+    if staging.exists() {
+        assert_eq!(std::fs::read_dir(staging).unwrap().count(), 0);
     }
 }
 

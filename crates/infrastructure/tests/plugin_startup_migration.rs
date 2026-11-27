@@ -27,7 +27,7 @@ fn first_plugin_boot_does_not_block_fresh_root_migration() {
             kerminal_domain::plugins::PluginBootPhase::RegistryFrozen,
         )
         .expect("冻结目录");
-    let state_path = root.path().join("plugins/state.json");
+    let state_path = root.path().join("plugins/state.toml");
     let before = std::fs::read(&state_path).expect("插件状态原文");
     let migration = FileDataMigrationRepository::new(root.path());
     assert_ne!(
@@ -46,18 +46,25 @@ fn first_plugin_boot_does_not_block_fresh_root_migration() {
     assert!(store.begin_startup(&validator, false).is_ok());
 }
 
-/// 伪造、未来格式或不合法状态不能仅凭路径被识别为可自动迁移的用户数据根。
+/// 伪造、旧 schema 1 或未来 schema >= 4 状态不能仅凭路径被识别为可自动迁移的用户数据根。
 #[test]
 fn unrecognized_plugin_state_does_not_identify_a_managed_root() {
-    for bytes in [
-        b"{}".as_slice(),
-        br#"{"schema":1,"revision":0,"plugins":{},"pending":[],"failures":{},"boot":{"id":"invalid","phase":"starting","consecutive_early_crashes":0}}"#,
-        // 未来格式也不能被认领；最小合法 schema 2 引导状态在上一用例中单独验证。
-        br#"{"schema":3,"revision":0,"plugins":{},"pending":[],"failures":{}}"#,
+    for (relative, bytes) in [
+        ("plugins/state.json", b"{}".as_slice()),
+        (
+            "plugins/state.json",
+            br#"{"schema":1,"revision":0,"plugins":{},"pending":[],"failures":{}}"#.as_slice(),
+        ),
+        (
+            "plugins/state.json",
+            br#"{"schema":4,"marketplace_sources":[],"enabled":{},"dev_links":{}}"#.as_slice(),
+        ),
+        ("plugins/state.toml", b"schema = 1\n".as_slice()),
+        ("plugins/state.toml", b"schema = 4\n".as_slice()),
     ] {
         let root = tempfile::tempdir().expect("隔离数据根");
         std::fs::create_dir(root.path().join("plugins")).expect("插件目录");
-        let path = root.path().join("plugins/state.json");
+        let path = root.path().join(relative);
         std::fs::write(&path, bytes).expect("不可信状态");
         let migration = FileDataMigrationRepository::new(root.path());
         assert_eq!(

@@ -1,4 +1,4 @@
-//! 验证未知提交的持久记录、保守读回和显式处理门禁。
+//! 验证未知提交的持久记录、保守读回和显式处理门禁（v3 TOML 状态）。
 //! @author kongweiguang
 
 use super::*;
@@ -8,15 +8,31 @@ fn recovery_store(root: &Path) -> PluginStore {
     PluginStore::new(StorageCoordinator::new(root)).unwrap()
 }
 
+/// 构造带唯一启用标记的 v3 候选状态，避免与空状态或基线混淆。
+fn candidate_state(tag: &str) -> PluginStoreState {
+    let mut state = PluginStoreState::default();
+    state
+        .enabled
+        .insert(PluginId::parse(format!("acme.{tag}")).unwrap(), true);
+    state
+}
+
+/// 将 v3 状态序列化为 `state.toml` 字节。
+fn toml_bytes(state: &PluginStoreState) -> Vec<u8> {
+    toml::to_string_pretty(state).unwrap().into_bytes()
+}
+
 /// 在原子提交前后注入同一种未知结果，确保判断依赖读回而非错误本身。
 fn inject_unknown(store: &PluginStore, apply: bool) -> (PathBuf, PluginStoreState) {
     let current = store.load().unwrap();
     let mut candidate = current.state.clone();
-    candidate.revision += 1;
+    candidate
+        .enabled
+        .insert(PluginId::parse("acme.candidate").unwrap(), true);
     let directory = store.root().join("plugins");
     fs::create_dir_all(&directory).unwrap();
-    let staged = directory.join("test-state-staged.json");
-    fs::write(&staged, serde_json::to_vec_pretty(&candidate).unwrap()).unwrap();
+    let staged = directory.join("test-state-staged.toml");
+    fs::write(&staged, toml_bytes(&candidate)).unwrap();
     let mode = if current.fingerprint.is_some() {
         CommitMode::ReplaceExisting
     } else {
@@ -78,14 +94,12 @@ fn applied_unknown_survives_restart_and_blocks_writes_and_cleanup() {
     let accepted = reopened.resolve_recovery(&inspection).unwrap();
     assert_eq!(accepted.state, candidate);
     assert!(reopened.list_recoveries().unwrap().is_empty());
-    assert_eq!(
-        reopened
-            .compare_and_swap(&accepted, accepted.state.clone())
-            .unwrap()
-            .state
-            .revision,
-        candidate.revision + 1
-    );
+
+    let mut next = accepted.state.clone();
+    let after_id = PluginId::parse("acme.after").unwrap();
+    next.enabled.insert(after_id.clone(), true);
+    let committed = reopened.compare_and_swap(&accepted, next).unwrap();
+    assert_eq!(committed.state.enabled.get(&after_id), Some(&true));
 }
 
 #[test]
@@ -95,7 +109,7 @@ fn unchanged_baseline_is_not_applied_and_resolution_never_replays() {
     let store = recovery_store(root.path());
     let initial = store.load().unwrap();
     let baseline = store
-        .compare_and_swap(&initial, initial.state.clone())
+        .compare_and_swap(&initial, candidate_state("baseline"))
         .unwrap();
     let (path, candidate) = inject_unknown(&store, false);
     drop(store);
@@ -135,8 +149,8 @@ fn absent_known_baseline_differs_from_legacy_unknown() {
         PluginRecoveryDisposition::Indeterminate
     );
     fs::write(
-        root.path().join("plugins/state.json"),
-        serde_json::to_vec_pretty(&candidate).unwrap(),
+        root.path().join("plugins/state.toml"),
+        toml_bytes(&candidate),
     )
     .unwrap();
     let inspection = store.inspect_recovery(&legacy).unwrap();
@@ -150,9 +164,11 @@ fn diverged_authoritative_state_is_preserved() {
     let store = recovery_store(root.path());
     let (path, candidate) = inject_unknown(&store, false);
     let mut changed = candidate.clone();
-    changed.revision += 1;
-    let state_path = root.path().join("plugins/state.json");
-    fs::write(&state_path, serde_json::to_vec_pretty(&changed).unwrap()).unwrap();
+    changed
+        .enabled
+        .insert(PluginId::parse("acme.diverged").unwrap(), false);
+    let state_path = root.path().join("plugins/state.toml");
+    fs::write(&state_path, toml_bytes(&changed)).unwrap();
     let inspection = store.inspect_recovery(&path).unwrap();
     assert_eq!(
         inspection.disposition(),
@@ -170,10 +186,12 @@ fn changed_authoritative_state_rejects_stale_inspection() {
     let store = recovery_store(root.path());
     let (path, mut candidate) = inject_unknown(&store, false);
     let inspection = store.inspect_recovery(&path).unwrap();
-    candidate.revision += 1;
+    candidate
+        .enabled
+        .insert(PluginId::parse("acme.changed").unwrap(), true);
     fs::write(
-        root.path().join("plugins/state.json"),
-        serde_json::to_vec_pretty(&candidate).unwrap(),
+        root.path().join("plugins/state.toml"),
+        toml_bytes(&candidate),
     )
     .unwrap();
     assert!(matches!(
@@ -190,7 +208,9 @@ fn changed_recovery_record_rejects_stale_inspection() {
     let store = recovery_store(root.path());
     let (path, mut candidate) = inject_unknown(&store, false);
     let inspection = store.inspect_recovery(&path).unwrap();
-    candidate.revision += 1;
+    candidate
+        .enabled
+        .insert(PluginId::parse("acme.updated").unwrap(), true);
     fs::write(&path, serde_json::to_vec_pretty(&candidate).unwrap()).unwrap();
     assert!(matches!(
         store.resolve_recovery(&inspection),
@@ -240,11 +260,7 @@ fn malformed_or_future_recovery_envelopes_remain_blocking() {
     let store = recovery_store(root.path());
     let directory = root.path().join("plugins");
     fs::create_dir_all(&directory).unwrap();
-    let candidate = PluginStoreState {
-        revision: 1,
-        ..PluginStoreState::default()
-    };
-    let candidate = serde_json::to_string(&candidate).unwrap();
+    let candidate = serde_json::to_string(&candidate_state("malformed")).unwrap();
     let cases = [
         format!(r#"{{"recovery_schema":2,"base_fingerprint":null,"candidate":{candidate}}}"#),
         format!(r#"{{"recovery_schema":1,"candidate":{candidate}}}"#),
@@ -278,14 +294,14 @@ fn corrupt_authoritative_state_preserves_recovery_record() {
     let root = tempfile::tempdir().unwrap();
     let store = recovery_store(root.path());
     let (path, _) = inject_unknown(&store, false);
-    let state_path = root.path().join("plugins/state.json");
-    fs::write(&state_path, b"{broken").unwrap();
+    let state_path = root.path().join("plugins/state.toml");
+    fs::write(&state_path, b"not valid toml [").unwrap();
     assert!(matches!(
         store.inspect_recovery(&path),
         Err(PluginStoreError::InvalidState)
     ));
     assert!(path.exists());
-    assert_eq!(fs::read(state_path).unwrap(), b"{broken");
+    assert_eq!(fs::read(state_path).unwrap(), b"not valid toml [");
 }
 
 #[test]
@@ -321,12 +337,9 @@ fn known_outcomes_clear_recovery_records() {
     let store = recovery_store(root.path());
     let directory = root.path().join("plugins");
     fs::create_dir_all(&directory).unwrap();
-    let staged = directory.join("test-state-staged.json");
-    let candidate = PluginStoreState {
-        revision: 1,
-        ..PluginStoreState::default()
-    };
-    fs::write(&staged, serde_json::to_vec_pretty(&candidate).unwrap()).unwrap();
+    let staged = directory.join("test-state-staged.toml");
+    let candidate = candidate_state("known");
+    fs::write(&staged, toml_bytes(&candidate)).unwrap();
     let result = commit_with_recovery(
         &directory,
         &staged,
@@ -355,10 +368,7 @@ fn unknown_recovery_publication_does_not_commit_state() {
     let store = recovery_store(root.path());
     let directory = root.path().join("plugins");
     fs::create_dir_all(&directory).unwrap();
-    let candidate = PluginStoreState {
-        revision: 1,
-        ..PluginStoreState::default()
-    };
+    let candidate = candidate_state("unknown-pub");
     let result = prepare_recovery(&directory, None, &candidate, |source, target, mode| {
         commit_staged_file(source, target, mode)?;
         Err(AtomicCommitError::CommitUnknown(io::Error::other(
@@ -368,7 +378,7 @@ fn unknown_recovery_publication_does_not_commit_state() {
     let Err(PluginStoreError::RecoveryPreparationUnknown { recovery_path }) = result else {
         panic!("expected unknown preparation");
     };
-    assert!(!directory.join("state.json").exists());
+    assert!(!directory.join("state.toml").exists());
     assert_eq!(
         store.list_recoveries().unwrap(),
         vec![recovery_path.clone()]
@@ -389,16 +399,9 @@ fn failed_recovery_cleanup_reports_committed_state() {
     let store = recovery_store(root.path());
     let directory = root.path().join("plugins");
     fs::create_dir_all(&directory).unwrap();
-    let candidate = PluginStoreState {
-        revision: 1,
-        ..PluginStoreState::default()
-    };
+    let candidate = candidate_state("cleanup-fail");
     let path = prepare_recovery(&directory, None, &candidate, commit_staged_file).unwrap();
-    fs::write(
-        directory.join("state.json"),
-        serde_json::to_vec_pretty(&candidate).unwrap(),
-    )
-    .unwrap();
+    fs::write(directory.join("state.toml"), toml_bytes(&candidate)).unwrap();
     let result = finish_recovery_cleanup(Ok(()), path.clone(), |_| {
         Err(AtomicCommitError::NotCommitted(io::Error::other(
             "injected",
@@ -431,10 +434,7 @@ fn unknown_recovery_cleanup_reports_both_outcomes() {
     let store = recovery_store(root.path());
     let directory = root.path().join("plugins");
     fs::create_dir_all(&directory).unwrap();
-    let candidate = PluginStoreState {
-        revision: 1,
-        ..PluginStoreState::default()
-    };
+    let candidate = candidate_state("unknown-cleanup");
     let path = prepare_recovery(&directory, None, &candidate, commit_staged_file).unwrap();
     let result =
         finish_recovery_cleanup(Err(io::Error::other("state failed")), path.clone(), |p| {

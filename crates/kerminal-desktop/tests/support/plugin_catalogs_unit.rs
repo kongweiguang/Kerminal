@@ -1,150 +1,93 @@
-//! 迁移恢复期只读目录必须继续提供旧外置主机 codec，避免数据迁移末段重新失败。
+//! 迁移与只读目录测试：验证 v3 状态与破坏/不支持材质拦截的纯只读行为。
 //!
 //! @author kongweiguang
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-/// 夹具来自仓库根；复制到隔离根后仍保持 journal 的相对路径与摘要一致。
-fn fixture_root(name: &str) -> (tempfile::TempDir, PathBuf) {
-    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/fixtures/plugins-layout-v1")
-        .join(name);
-    let temp = tempfile::tempdir().expect("隔离配置根");
-    let root = temp.path().join("root");
-    copy_tree(&source, &root);
-    (temp, root)
-}
+/// 只读迁移目录在任何有效、损坏或不支持的配置根下都绝不写入磁盘、不建锁；
+/// 当存在不支持/损坏的插件材料时退回内置目录，并同步保证数据迁移预检报告 `Blocked`。
+///
+/// @author kongweiguang
+#[test]
+fn migration_catalogs_never_write_to_the_root() {
+    use kerminal_application::data_migration::{DataMigrationReadiness, DataMigrationRepository};
+    use kerminal_infrastructure::data_migration::FileDataMigrationRepository;
 
-fn copy_tree(source: &Path, target: &Path) {
-    std::fs::create_dir_all(target).expect("创建夹具目标");
-    for entry in std::fs::read_dir(source).expect("读取夹具目录") {
-        let entry = entry.expect("夹具目录项");
-        let destination = target.join(entry.file_name());
-        let metadata = entry.metadata().expect("夹具元数据");
-        if metadata.is_dir() {
-            copy_tree(&entry.path(), &destination);
-        } else {
-            std::fs::copy(entry.path(), &destination).expect("复制夹具文件");
+    for case in [
+        "fresh",
+        "v3-empty",
+        "v2-legacy",
+        "v1-unsupported",
+        "corrupt",
+        "schema-99",
+    ] {
+        let temp = tempfile::tempdir().expect("隔离配置根");
+        let root = temp.path().join("root");
+        std::fs::create_dir_all(root.join("plugins")).expect("创建插件目录");
+        match case {
+            "fresh" => {}
+            "v3-empty" => {
+                std::fs::write(
+                    root.join("plugins/state.toml"),
+                    "schema = 3\nmarketplace_sources = []\n\n[enabled]\n\n[dev_links]\n",
+                )
+                .expect("写入 v3 状态");
+            }
+            "v2-legacy" => {
+                std::fs::write(
+                    root.join("plugins/state.toml"),
+                    "schema = 2\nmarketplace_sources = []\n\n[enabled]\n\n[dev_links]\n",
+                )
+                .expect("写入 v2 状态");
+            }
+            "v1-unsupported" => {
+                std::fs::write(root.join("plugins/state.json"), r#"{"schema":1}"#)
+                    .expect("写入不支持的 v1 状态");
+            }
+            "corrupt" => {
+                std::fs::write(root.join("plugins/state.toml"), "not valid toml [")
+                    .expect("写入损坏状态");
+            }
+            "schema-99" => {
+                std::fs::write(root.join("plugins/state.toml"), "schema = 99")
+                    .expect("写入未来 schema 状态");
+            }
+            _ => unreachable!(),
+        }
+        let before = snapshot(&root);
+        let catalogs = crate::plugin_catalogs::migration_catalogs(&root)
+            .unwrap_or_else(|err| panic!("{case} 迁移目录加载不应失败: {err:?}"));
+        assert_eq!(snapshot(&root), before, "{case} 被写入");
+        assert!(!root.join(".storage.lock").exists(), "{case} 创建了锁");
+
+        match case {
+            "fresh" | "v3-empty" | "v2-legacy" => {}
+            "v1-unsupported" | "corrupt" | "schema-99" => {
+                assert!(
+                    catalogs
+                        .0
+                        .providers()
+                        .iter()
+                        .all(|provider| provider.source.is_builtin()),
+                    "{case} 退回内置目录时不应包含外部插件"
+                );
+                let inspection = FileDataMigrationRepository::new(&root)
+                    .inspect()
+                    .expect("只读预检");
+                assert_eq!(
+                    inspection.readiness,
+                    DataMigrationReadiness::Blocked,
+                    "{case} 预检必须报告 Blocked"
+                );
+            }
+            _ => unreachable!(),
         }
     }
 }
 
-/// Prepared、OldMoved、NewInstalled 都可能因旧 state 已移走或未写 schema 2 而暂停；
-/// 三种时刻都必须从 journal/backup 恢复旧主机声明，不能退回内置目录。
-#[test]
-fn recovered_migration_keeps_legacy_host_codecs() {
-    for fixture in [
-        "recovery-prepared",
-        "recovery-old-moved",
-        "recovery-new-installed",
-        "recovery-committed",
-        "normal",
-    ] {
-        let (_temp, root) = fixture_root(fixture);
-        let (_, hosts) = crate::plugin_catalogs::migration_catalogs(&root)
-            .unwrap_or_else(|error| panic!("{fixture}: {error:?}"));
-        assert!(
-            hosts.get("acme.notes", "acme.notes/example").is_some(),
-            "{fixture} 缺少旧外置主机 codec"
-        );
-    }
-}
-
-/// 旧数据可能把 `kerminal.*` 保留身份写成普通插件；迁移目录必须跳过外部注册，
-/// 同时保留内置声明。否则主机 codec 重复会让冻结失败，旧主机也无法在恢复期读取。
-#[test]
-fn legacy_reserved_plugin_identity_is_not_registered_as_external() {
-    let temp = tempfile::tempdir().expect("隔离旧插件根");
-    let root = temp.path();
-    let plugins = root.join("plugins");
-    let package = plugins.join("packages/kerminal.ssh/1.0.0");
-    std::fs::create_dir_all(package.join("schemas")).expect("创建旧包目录");
-    std::fs::write(
-        plugins.join("state.json"),
-        r#"{
-  "schema": 1,
-  "revision": 3,
-  "plugins": {
-    "kerminal.ssh": {
-      "active": "1.0.0",
-      "enabled": true,
-      "source": "local",
-      "installed_at": "2026-01-02T03:04:05Z"
-    }
-  },
-  "pending": [],
-  "failures": {},
-  "pending_failures": [],
-  "boot": null
-}"#,
-    )
-    .expect("写入旧状态");
-    std::fs::write(
-        package.join("kerminal-plugin.json"),
-        r#"{
-  "schema": 1,
-  "id": "kerminal.ssh",
-  "name": { "en": "Legacy SSH" },
-  "description": { "en": "Legacy SSH package" },
-  "version": "1.0.0",
-  "api": "^1.0",
-  "publisher": "kerminal",
-  "runtime": { "kind": "none" },
-  "permissions": [],
-  "contributes": {
-    "host_types": [
-      { "id": "example", "title": "Example SSH", "schema": "schemas/host.json" }
-    ]
-  },
-  "views": {}
-}"#,
-    )
-    .expect("写入旧清单");
-    std::fs::write(
-        package.join("schemas/host.json"),
-        r#"{
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "type": "object",
-  "properties": { "address": { "type": "string", "title": "Address" } },
-  "additionalProperties": false
-}"#,
-    )
-    .expect("写入旧主机 schema");
-
-    let (registry, hosts) = crate::plugin_catalogs::legacy_catalogs(root)
-        .expect("保留身份旧材料应被跳过而不是让冻结失败");
-    // 唯一内置提供方为 `kerminal`，旧材料不能替换或重复其身份。
-    assert!(registry.is_enabled("kerminal"));
-    assert!(
-        registry
-            .provider("kerminal")
-            .is_some_and(|provider| provider.source.is_builtin())
-    );
-    assert!(registry.provider("kerminal.ssh").is_none());
-    assert_eq!(
-        registry
-            .host_type("host.ssh")
-            .map(|host| host.provider.as_str()),
-        Some("kerminal")
-    );
-    assert!(hosts.get("kerminal", "ssh").is_some());
-    // 跳过的外部 codec 不应进入目录；内置 codec 已覆盖同一协议。
-    assert!(hosts.get("kerminal.ssh", "kerminal.ssh/example").is_none());
-}
-
-/// 迁移前目录必须纯只读：不建锁、不写状态、不改旧包或备份材料。
-#[test]
-fn migration_catalogs_never_write_to_the_root() {
-    for fixture in ["normal", "recovery-prepared", "recovery-old-moved"] {
-        let (_temp, root) = fixture_root(fixture);
-        let before = snapshot(&root);
-        let _ = crate::plugin_catalogs::migration_catalogs(&root)
-            .unwrap_or_else(|error| panic!("{fixture}: {error:?}"));
-        assert_eq!(snapshot(&root), before, "{fixture} 被写入");
-        assert!(!root.join(".storage.lock").exists(), "{fixture} 创建了锁");
-    }
-}
-
+/// 递归采集测试目录相对路径与字节内容快照，验证只读入口不改写磁盘。
+///
+/// @author kongweiguang
 fn snapshot(root: &Path) -> Vec<(String, Vec<u8>)> {
     fn walk(root: &Path, current: &Path, entries: &mut Vec<(String, Vec<u8>)>) {
         for entry in std::fs::read_dir(current).expect("读取快照目录") {
@@ -169,22 +112,32 @@ fn snapshot(root: &Path) -> Vec<(String, Vec<u8>)> {
     entries
 }
 
-/// journal 仍在但备份包无法读取时必须原样报错；不能退回内置目录把证据缺口藏起来。
+/// 损坏或未来 `schema` 的 `state.toml` 在 `migration_catalogs` 中退回纯内置目录（便于上层输出报告），
+/// 同时 `FileDataMigrationRepository::inspect` 必须判定为 `Blocked` 且不改写磁盘。
+///
+/// @author kongweiguang
 #[test]
-fn broken_backup_manifest_is_reported_instead_of_falling_back() {
-    let (_temp, root) = fixture_root("recovery-old-moved");
-    let operation = std::fs::read_dir(root.join("plugins/.migration"))
-        .expect("迁移目录")
-        .next()
-        .expect("操作目录")
-        .expect("操作项")
-        .path();
-    std::fs::write(
-        operation.join("before/packages/acme.notes/1.0.0/kerminal-plugin.json"),
-        b"not json",
-    )
-    .expect("破坏备份清单");
-    assert!(crate::plugin_catalogs::migration_catalogs(&root).is_err());
+fn broken_state_is_reported_instead_of_falling_back() {
+    use kerminal_application::data_migration::{DataMigrationReadiness, DataMigrationRepository};
+    use kerminal_infrastructure::data_migration::FileDataMigrationRepository;
+
+    let temp = tempfile::tempdir().expect("隔离配置根");
+    let root = temp.path();
+    std::fs::create_dir_all(root.join("plugins")).expect("创建插件目录");
+    std::fs::write(root.join("plugins/state.toml"), "schema = 99").expect("写入未来 schema");
+    let catalogs = crate::plugin_catalogs::migration_catalogs(root).expect("退回内置目录");
+    assert!(
+        catalogs
+            .0
+            .providers()
+            .iter()
+            .all(|provider| provider.source.is_builtin()),
+        "未来 schema 退回内置目录时绝不能加载外部插件"
+    );
+    let inspection = FileDataMigrationRepository::new(root)
+        .inspect()
+        .expect("预检只读");
+    assert_eq!(inspection.readiness, DataMigrationReadiness::Blocked);
 }
 
 /// 新能力插件（api `>=1.1.0 <2.0.0`）必须按权威宿主契约被目录装配接受。

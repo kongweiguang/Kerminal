@@ -105,10 +105,10 @@ migration_contract = 4
     // 权威状态必须在关闭组合根前读取；pending 集合的严格核对也在同一阶段完成。
     let pending = match &services.extensions {
         Some(service) => runtime
-            .block_on(service.state())
+            .block_on(service.overview())
             .map_err(|error| -> Box<dyn Error> { error.into() })
-            .and_then(|state| {
-                validate_pending_install(&state, &EXPECTED_PENDING)
+            .and_then(|overview| {
+                validate_pending_install(&overview, &EXPECTED_PENDING)
                     .map_err(|error| -> Box<dyn Error> { error.into() })
             }),
         None => Err(io::Error::other("缺少正式扩展服务").into()),
@@ -167,15 +167,15 @@ migration_contract = 4
     Ok(())
 }
 
-/// 缺失、重复或额外的 pending 都不能通过；只返回排序后的权威身份，避免数量相等掩盖替换。
+/// 缺失或额外的 pending 都不能通过；只返回排序后的权威身份，避免数量相等掩盖替换。
 fn validate_pending_install(
-    state: &PluginStoreState,
+    overview: &kerminal_application::extensions::ExtensionsOverview,
     expected: &[&str],
 ) -> Result<Vec<String>, io::Error> {
-    let mut actual = state
+    let mut actual = overview
         .pending
-        .iter()
-        .map(|change| change.plugin_id().as_str().to_owned())
+        .keys()
+        .map(|id| id.as_str().to_owned())
         .collect::<Vec<_>>();
     actual.sort_unstable();
     let mut expected = expected

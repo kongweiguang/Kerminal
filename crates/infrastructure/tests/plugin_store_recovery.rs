@@ -48,7 +48,10 @@ fn recovery_blocks_boot_start_and_phase_updates() {
     let store = PluginStore::new(storage::StorageCoordinator::new(root.path())).unwrap();
     let boot = store.begin_startup(&NoPackages, false).unwrap();
     let mut candidate = boot.store.state.clone();
-    candidate.revision += 1;
+    candidate.enabled.insert(
+        kerminal_domain::plugins::PluginId::parse("acme.demo").unwrap(),
+        true,
+    );
     let path = root.path().join("plugins/state-recovery-legacy.json");
     std::fs::write(path, serde_json::to_vec_pretty(&candidate).unwrap()).unwrap();
     assert!(matches!(

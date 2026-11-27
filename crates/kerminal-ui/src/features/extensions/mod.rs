@@ -20,13 +20,11 @@ use kerminal_application::{
     extensions::{
         CatalogIdentity, CatalogPlugin, CatalogSelection, CatalogSnapshot,
         DEFAULT_PLUGIN_CATALOG_URL, DropInInspection, ExtensionChange, ExtensionIcon,
-        ExtensionsService, InstallProgress, LocalPackageInspection,
+        ExtensionsOverview, ExtensionsService, InstallProgress, InstalledPluginView,
+        LocalPackageInspection,
     },
 };
-use kerminal_domain::plugins::{
-    InstalledPlugin, PendingPluginChange, PluginId, PluginInstallStatus, PluginSource,
-    PluginStoreState, PluginVersion,
-};
+use kerminal_domain::plugins::{PluginId, PluginInstallStatus, PluginVersion};
 use kerminal_plugin_protocol::Platform;
 use std::{
     cell::Cell,
@@ -217,8 +215,8 @@ pub struct ExtensionsPage {
     catalog_error: Option<String>,
     /// 已安装状态读取失败独立保存：市场仍可浏览，但涉及写入的动作必须禁用并说明原因。
     state_error: Option<String>,
-    state: Option<PluginStoreState>,
-    /// 手动投放记录的只读观察；确认按钮必须使用这里的指纹与修订。
+    overview: Option<ExtensionsOverview>,
+    /// 手动投放记录的只读观察；确认按钮必须使用这里的指纹。
     drop_ins: Vec<DropInInspection>,
     /// 已安装外部插件的图标结果；`None` 表示已确认没有可渲染图标，统一回退 Puzzle。
     ///
@@ -357,7 +355,7 @@ impl ExtensionsPage {
             offline: false,
             catalog_error: None,
             state_error: None,
-            state: None,
+            overview: None,
             drop_ins: Vec::new(),
             installed_icons: BTreeMap::new(),
             installed_icon_versions: BTreeMap::new(),
@@ -522,7 +520,7 @@ impl ExtensionsPage {
             let result = state_executor
                 .run_cancellable(state_token, move |token| async move {
                     let _ = token;
-                    state_service.state().await
+                    state_service.overview().await
                 })
                 .await;
             let _ = this.update(cx, |page, cx| {
@@ -531,8 +529,8 @@ impl ExtensionsPage {
                 }
                 page.state_cancel = None;
                 match result {
-                    Ok(state) => {
-                        page.state = Some(state);
+                    Ok(overview) => {
+                        page.overview = Some(overview);
                         page.state_error = None;
                         page.prune_selection(cx);
                     }
@@ -759,7 +757,7 @@ impl ExtensionsPage {
     fn choose_file(&mut self, cx: &mut Context<Self>) {
         // 文件安装最终会写权威状态；状态未知时连选择入口都不应继续，避免用户
         // 走完预检才在安装阶段被静默拒绝。
-        if self.busy || self.state.is_none() || self.state_error.is_some() {
+        if self.busy || self.overview.is_none() || self.state_error.is_some() {
             return;
         }
         self.retry_operation = None;
@@ -805,7 +803,7 @@ impl ExtensionsPage {
 
     /// 确认页展示真实清单及摘要；选中的文件在安装时仍由服务按预检摘要复核。
     fn inspect_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if self.busy || self.state.is_none() || self.state_error.is_some() {
+        if self.busy || self.overview.is_none() || self.state_error.is_some() {
             return;
         }
         // 预检会推进页面代次；旧 drop-in 观察不能跨这次操作继续落地。
@@ -1043,13 +1041,18 @@ impl ExtensionsPage {
             return;
         }
         let installed: Vec<(PluginId, PluginVersion)> = self
-            .state
+            .overview
             .as_ref()
-            .map(|state| {
-                state
-                    .plugins
+            .map(|overview| {
+                overview
+                    .installed
                     .iter()
-                    .map(|(id, record)| (id.clone(), record.active.clone()))
+                    .filter_map(|(id, record)| {
+                        record
+                            .version
+                            .as_ref()
+                            .map(|version| (id.clone(), version.clone()))
+                    })
                     .collect()
             })
             .unwrap_or_default();
@@ -1253,7 +1256,7 @@ impl ExtensionsPage {
         feedback: Option<SelectedEntry>,
         cx: &mut Context<Self>,
     ) {
-        if self.busy || self.state_error.is_some() || self.state.is_none() {
+        if self.busy || self.state_error.is_some() || self.overview.is_none() {
             return;
         }
         // 批量更新复用同一写入门禁，但执行语义是串行多步与部分完成回执，
@@ -1325,7 +1328,7 @@ impl ExtensionsPage {
                         Operation::Install(selection) => service.install(selection, progress_tx, token).await.map(|receipt| receipt.cleanup_warning),
                         Operation::File(path, inspected) => service.install_file(path, inspected, true, progress_tx, token).await.map(|receipt| receipt.cleanup_warning),
                         Operation::Change(change) => service.change(change).await.map(|receipt| receipt.cleanup_warning),
-                        Operation::ConfirmDropIn { id, fingerprint, revision } => service.confirm_drop_in(id, fingerprint, revision).await.map(|receipt| receipt.cleanup_warning),
+                        Operation::ConfirmDropIn { id, fingerprint } => service.confirm_drop_in(id, fingerprint).await.map(|receipt| receipt.cleanup_warning),
                         Operation::Delete(id) => service.delete_data(id, true).await.map(|()| None),
                         // 批量计划在入口处已分流；旧帧或内部调用若绕过入口，明确拒绝，
                         // 不能伪造一次单次写入回执。
@@ -1335,7 +1338,7 @@ impl ExtensionsPage {
                     };
                     Ok(match write {
                         Err(error) => Err((error, false, None)),
-                        Ok(warning) => service.state().await.map(|state| (state, warning.clone())).map_err(|error| (error, true, warning)),
+                        Ok(warning) => service.overview().await.map(|overview| (overview, warning.clone())).map_err(|error| (error, true, warning)),
                     })
                 })
                 .await;
@@ -1350,8 +1353,8 @@ impl ExtensionsPage {
                 page.active_install = None;
                 let confirm_drop_in = matches!(&retry_candidate, Operation::ConfirmDropIn { .. });
                 match result {
-                    Ok(Ok((state, warning))) => {
-                        page.state = Some(state);
+                    Ok(Ok((overview, warning))) => {
+                        page.overview = Some(overview);
                         page.state_error = None;
                         page.status_is_warning = warning.is_some();
                         page.status = warning.map(|error| error.public_message().to_owned());
@@ -1425,7 +1428,7 @@ impl ExtensionsPage {
                                     page.reload_drop_in_state(cx);
                                 }
                             } else {
-                                if !matches!(retry_candidate, Operation::Delete(_) | Operation::File(_, _) | Operation::Change(ExtensionChange::CancelFailedChange { .. }) | Operation::ConfirmDropIn { .. }) {
+                                if !matches!(retry_candidate, Operation::Delete(_) | Operation::File(_, _) | Operation::ConfirmDropIn { .. }) {
                                     page.retry_operation = Some(RetryOperation {
                                         operation: retry_candidate,
                                         feedback: retry_feedback,
@@ -1471,17 +1474,15 @@ impl ExtensionsPage {
         if self.state_error.is_some() {
             return None;
         }
-        let state = self.state.as_ref()?;
-        let installed = state.plugins.get(id)?;
-        if state.pending.iter().any(|change| change.plugin_id() == id) {
+        let overview = self.overview.as_ref()?;
+        let installed = overview.installed.get(id)?;
+        if overview.pending.contains_key(id) {
             return None;
         }
         if matches!(installed.status, PluginInstallStatus::Unsupported { .. }) {
             return None;
         }
-        if installed.source != PluginSource::Official {
-            return None;
-        }
+        let installed_version = installed.version.as_ref()?;
         let snapshot = self.catalog.as_ref()?;
         let plugin = snapshot
             .catalog
@@ -1489,7 +1490,7 @@ impl ExtensionsPage {
             .iter()
             .find(|plugin| &plugin.id == id)?;
         let available = selection(plugin, &self.host_api, Some(&snapshot.identity))?;
-        (available.version.as_semver() > installed.active.as_semver()).then_some(available)
+        (available.version.as_semver() > installed_version.as_semver()).then_some(available)
     }
 
     /// 批量范围来自全部已安装记录，不受搜索、分类或内置组折叠影响。
@@ -1499,16 +1500,17 @@ impl ExtensionsPage {
     ///
     /// @author kongweiguang
     fn update_candidates(&self) -> Vec<UpdateCandidate> {
-        let Some(state) = self.state.as_ref() else {
+        let Some(overview) = self.overview.as_ref() else {
             return Vec::new();
         };
         let Some(snapshot) = self.catalog.as_ref() else {
             return Vec::new();
         };
-        state
-            .plugins
+        overview
+            .installed
             .iter()
             .filter_map(|(id, installed)| {
+                let installed_version = installed.version.as_ref()?;
                 let available = self.update_selection(id)?;
                 let plugin = snapshot
                     .catalog
@@ -1523,7 +1525,7 @@ impl ExtensionsPage {
                 Some(UpdateCandidate {
                     id: id.clone(),
                     name: label(&plugin.name, id.as_str()).to_owned(),
-                    from: installed.active.to_string(),
+                    from: installed_version.to_string(),
                     selection: available,
                     full_access,
                 })
@@ -1539,7 +1541,7 @@ impl ExtensionsPage {
     ///
     /// @author kongweiguang
     fn open_batch_update(&mut self, cx: &mut Context<Self>) {
-        if self.busy || self.offline || self.state_error.is_some() || self.state.is_none() {
+        if self.busy || self.offline || self.state_error.is_some() || self.overview.is_none() {
             return;
         }
         let items = self.update_candidates();
@@ -1669,16 +1671,16 @@ impl ExtensionsPage {
                         // 未知状态启动下一项，也不能把失败项当成未提交。
                         let read_service = service.clone();
                         let state_result = executor
-                            .run(move |_| async move { read_service.state().await })
+                            .run(move |_| async move { read_service.overview().await })
                             .await;
                         match state_result {
-                            Ok(state) => {
+                            Ok(overview) => {
                                 let applied = this
                                     .update(cx, |page, cx| {
                                         if page.generation != generation || !page.busy {
                                             return false;
                                         }
-                                        page.state = Some(state);
+                                        page.overview = Some(overview);
                                         page.state_error = None;
                                         cx.notify();
                                         true
@@ -1726,7 +1728,7 @@ impl ExtensionsPage {
             // 成功路径的逐项回读已证明权威状态，这里统一收尾并尝试恢复。
             let state_service = service.clone();
             let state_result = executor
-                .run(move |_| async move { state_service.state().await })
+                .run(move |_| async move { state_service.overview().await })
                 .await;
             let _ = this.update(cx, |page, cx| {
                 if page.generation != generation {
@@ -1739,8 +1741,8 @@ impl ExtensionsPage {
                 page.batch = None;
                 page.active_install = None;
                 let state_ok = match state_result {
-                    Ok(state) => {
-                        page.state = Some(state);
+                    Ok(overview) => {
+                        page.overview = Some(overview);
                         page.state_error = None;
                         true
                     }
@@ -1908,15 +1910,15 @@ impl ExtensionsPage {
         let state_pending = pending.clone();
         cx.spawn(async move |this, cx| {
             let state_result = state_executor
-                .run(move |_| async move { state_service.state().await })
+                .run(move |_| async move { state_service.overview().await })
                 .await;
             let _ = this.update(cx, |page, cx| {
                 if page.state_generation != state_generation {
                     return;
                 }
                 match state_result {
-                    Ok(state) => {
-                        page.state = Some(state);
+                    Ok(overview) => {
+                        page.overview = Some(overview);
                         page.state_error = None;
                     }
                     Err(error) if error.public_code() == PublicErrorCode::Cancelled => {}
@@ -2001,8 +2003,11 @@ impl ExtensionsPage {
                 .catalog
                 .as_ref()
                 .map_or(0, |value| value.catalog.plugins.len()),
-            installed: installed_total(self.state.as_ref()),
-            pending: self.state.as_ref().map_or(0, |value| value.pending.len()),
+            installed: installed_total(self.overview.as_ref()),
+            pending: self
+                .overview
+                .as_ref()
+                .map_or(0, |value| value.pending.len()),
             offline: self.offline,
             busy: self.busy,
             selected: self
@@ -2062,9 +2067,9 @@ impl ExtensionsPage {
                 }
             }),
             pending_restart: self
-                .state
+                .overview
                 .as_ref()
-                .is_some_and(|state| !state.pending.is_empty()),
+                .is_some_and(|overview| !overview.pending.is_empty()),
             content_width: self.content_width.get().map(|width| width.as_f32()),
             back_to_list: self.back_to_list,
             groups,
@@ -2587,9 +2592,8 @@ impl ExtensionsPage {
                 .iter()
                 .any(|plugin| &plugin.id == id)
         });
-        let in_store = self.state.as_ref().is_some_and(|state| {
-            state.plugins.contains_key(id)
-                || state.pending.iter().any(|change| change.plugin_id() == id)
+        let in_store = self.overview.as_ref().is_some_and(|overview| {
+            overview.installed.contains_key(id) || overview.pending.contains_key(id)
         });
         let valid = match entry {
             SelectedEntry::Plugin(_) => in_catalog || in_store,
@@ -2637,7 +2641,7 @@ impl ExtensionsPage {
         // 内置详情和未确认投放记录都有自己的详情分支；只有普通 Plugin 选择才允许目录条目优先。
         let SelectedEntry::Plugin(id) = self.selected.as_ref()?;
         // 未确认的手动投放即使与目录同 id，也必须先展示确认入口；目录行同步隐藏，避免两个入口竞争。
-        if unconfirmed_drop_in(self.state.as_ref(), id).is_some() {
+        if unconfirmed_drop_in(self.overview.as_ref(), id).is_some() {
             return None;
         }
         self.catalog.as_ref().and_then(|catalog| {
@@ -2931,11 +2935,10 @@ enum Operation {
     BatchUpdate(BatchUpdatePlan),
     File(PathBuf, LocalPackageInspection),
     Change(ExtensionChange),
-    /// 确认使用观察时冻结的指纹与修订；任一变化都视为冲突而不是重试。
+    /// 确认使用观察时冻结的指纹；目录内容变化则视为冲突而不是重试。
     ConfirmDropIn {
         id: PluginId,
         fingerprint: String,
-        revision: u64,
     },
     Delete(PluginId),
 }
@@ -2960,39 +2963,11 @@ fn operation_entry(operation: &Operation) -> Option<SelectedEntry> {
             ExtensionChange::Enable(id)
             | ExtensionChange::Disable(id)
             | ExtensionChange::Uninstall(id)
-            | ExtensionChange::RemoveMissingRecord(id)
-            | ExtensionChange::Rollback(id) => Some(SelectedEntry::Plugin(id.clone())),
-            ExtensionChange::CancelFailedChange { pending, .. } => {
-                Some(SelectedEntry::Plugin(pending.plugin_id().clone()))
-            }
+            | ExtensionChange::RemoveMissingRecord(id) => Some(SelectedEntry::Plugin(id.clone())),
         },
         Operation::ConfirmDropIn { id, .. } => Some(SelectedEntry::Plugin(id.clone())),
         Operation::Delete(id) => Some(SelectedEntry::Plugin(id.clone())),
     }
-}
-
-/// pending-only 条目仍属于可撤销失败分支；已安装条目由 installed 详情接管。
-/// 列表状态与详情撤销入口共用此判定，避免失败提示和撤销按钮各走一套条件。
-fn pending_only_failure<'a>(state: &'a PluginStoreState, id: &PluginId) -> Option<&'a str> {
-    if state.plugins.contains_key(id) {
-        return None;
-    }
-    if !state.pending.iter().any(|change| change.plugin_id() == id) {
-        return None;
-    }
-    state.failures.get(id).map(String::as_str)
-}
-
-/// 撤销入口只在启动应用 pending 失败留下的绑定上成立：包读取失败没有绑定，
-/// 即使后来排了新操作也不能借用它，避免页面把旧失败错绑到用户刚发起的变更。
-fn cancelable_failed_change<'a>(
-    state: &'a PluginStoreState,
-    id: &PluginId,
-) -> Option<&'a PendingPluginChange> {
-    if !state.pending_failures.contains(id) {
-        return None;
-    }
-    state.pending.iter().find(|change| change.plugin_id() == id)
 }
 
 /// 已安装版本和目录版本只按语义版本比较，不使用字符串排序。
@@ -3067,13 +3042,11 @@ fn label<'a>(map: &'a std::collections::BTreeMap<String, String>, fallback: &'a 
 /// 统一列表的页头不再展示总计，生产渲染没有读者；只保留验收快照使用，
 /// 避免默认构建把辅助函数报成 dead_code。
 #[cfg(feature = "right-rail-acceptance")]
-fn installed_total(state: Option<&PluginStoreState>) -> usize {
-    state.map_or(0, |state| state.plugins.len())
+fn installed_total(overview: Option<&ExtensionsOverview>) -> usize {
+    overview.map_or(0, |overview| overview.installed.len())
 }
 
 /// drop-in 行与详情共用的语义状态；与本地化文案分离，便于测试和复用。
-///
-/// 身份冲突已在安装与扫描入口过滤，状态表不再单独区分保留身份。
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -3086,29 +3059,32 @@ enum DropInState {
 }
 
 /// 未确认的手动投放即使同 id 出现在市场目录，也必须由记录行提供确认入口。
+///
+/// @author kongweiguang
 fn unconfirmed_drop_in<'a>(
-    state: Option<&'a PluginStoreState>,
+    overview: Option<&'a ExtensionsOverview>,
     id: &PluginId,
-) -> Option<&'a InstalledPlugin> {
-    state?
-        .plugins
-        .get(id)
-        .filter(|installed| installed.source == PluginSource::DropIn && !installed.confirmed)
+) -> Option<&'a InstalledPluginView> {
+    overview?.installed.get(id).filter(|installed| {
+        !installed.enabled && !installed.dev_link && installed.status == PluginInstallStatus::Ready
+    })
 }
 
-/// 记录状态来自启动复验，观察结果补充当前磁盘证据；两者都不可信时才回退到记录。
+/// 记录状态来自磁盘与总览投影，观察结果补充当前磁盘证据。
 ///
 /// @author kongweiguang
 fn drop_in_state(
-    installed: &InstalledPlugin,
+    installed: &InstalledPluginView,
     inspection: Option<&DropInInspection>,
 ) -> DropInState {
     let status = inspection.map_or(installed.status, |value| value.status);
     match status {
-        PluginInstallStatus::Ready
-            if installed.source == PluginSource::DropIn && !installed.confirmed =>
-        {
-            DropInState::PendingConfirmation
+        PluginInstallStatus::Ready if !installed.enabled && !installed.dev_link => {
+            if inspection.is_some_and(drop_in_confirmable) {
+                DropInState::PendingConfirmation
+            } else {
+                DropInState::Ready
+            }
         }
         PluginInstallStatus::Ready => DropInState::Ready,
         PluginInstallStatus::Missing => DropInState::Missing,
@@ -3117,14 +3093,16 @@ fn drop_in_state(
     }
 }
 
-/// 只有就绪、具备指纹且尚未确认的观察结果能进入确认流程；损坏内容不能伪装成可确认。
+/// 只有就绪、具备指纹且尚未启用的观察结果能进入确认流程；损坏内容不能伪装成可确认。
+///
+/// @author kongweiguang
 fn drop_in_confirmable(inspection: &DropInInspection) -> bool {
-    !inspection.confirmed
+    !inspection.enabled
         && inspection.status == PluginInstallStatus::Ready
         && inspection.fingerprint.is_some()
 }
 
-/// 详情动作策略集中判定：未确认 drop-in 只暴露确认，其余沿用现有管理入口或不可用卸载入口。
+/// 详情动作策略集中判定：未确认 drop-in 暴露确认入口，其余沿用现有管理入口或不可用卸载入口。
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -3134,36 +3112,26 @@ enum StoredActionsPolicy {
     Manage,
 }
 
-/// 依据安装来源与磁盘状态判定详情可执行动作；未确认 drop-in 不得绕过确认直接启用。
+/// 依据磁盘状态与启用标志判定详情可执行动作；损坏/缺失/不支持状态仍保留卸载入口。
 ///
 /// @author kongweiguang
 fn stored_actions_policy(
-    installed: &InstalledPlugin,
+    installed: &InstalledPluginView,
     inspection: Option<&DropInInspection>,
 ) -> StoredActionsPolicy {
-    if installed.source != PluginSource::DropIn {
-        return StoredActionsPolicy::Manage;
-    }
     let state = drop_in_state(installed, inspection);
-    if !installed.confirmed {
-        // 未确认的普通启用会绕过确认门禁；这里只允许绑定当前观察的确认动作。
-        return if state == DropInState::PendingConfirmation
-            && inspection.is_some_and(drop_in_confirmable)
-        {
-            StoredActionsPolicy::ConfirmDropIn
-        } else {
+    match state {
+        DropInState::PendingConfirmation => StoredActionsPolicy::ConfirmDropIn,
+        DropInState::Ready => StoredActionsPolicy::Manage,
+        DropInState::Missing | DropInState::Corrupt | DropInState::Unsupported => {
             StoredActionsPolicy::Unavailable
-        };
-    }
-    if state == DropInState::Ready {
-        StoredActionsPolicy::Manage
-    } else {
-        // 已确认但目录缺失/损坏时仍保留卸载入口，但不能再次启用。
-        StoredActionsPolicy::Unavailable
+        }
     }
 }
 
-/// 确认操作冻结观察时的指纹与修订；两者缺一都不能构造可执行意图。
+/// 确认操作冻结观察时的指纹；缺少指纹不能构造可执行意图。
+///
+/// @author kongweiguang
 fn drop_in_confirmation_operation(inspection: &DropInInspection) -> Option<Operation> {
     if !drop_in_confirmable(inspection) {
         return None;
@@ -3174,7 +3142,6 @@ fn drop_in_confirmation_operation(inspection: &DropInInspection) -> Option<Opera
         .map(|fingerprint| Operation::ConfirmDropIn {
             id: inspection.id.clone(),
             fingerprint,
-            revision: inspection.revision,
         })
 }
 

@@ -1,4 +1,4 @@
-//! 验证保留身份与外部插件记录的启动边界。
+//! 验证保留身份与外部插件记录的启动边界（v3 模型）。
 //! @author kongweiguang
 
 use std::{
@@ -7,10 +7,7 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use kerminal_domain::plugins::{
-    InstalledPlugin, PendingPluginChange, PluginId, PluginInstallStatus, PluginSource,
-    PluginUnsupportedReason, PluginVersion,
-};
+use kerminal_domain::plugins::{PluginId, PluginSource, PluginVersion};
 use kerminal_infrastructure::{
     plugins::{
         boot::{BootPackageError, BootPackageValidator},
@@ -19,7 +16,6 @@ use kerminal_infrastructure::{
     },
     storage::StorageCoordinator,
 };
-use uuid::Uuid;
 
 struct FixtureValidator;
 
@@ -72,10 +68,9 @@ fn version(value: &str) -> PluginVersion {
     PluginVersion::parse(value).unwrap()
 }
 
-/// 单目录夹具：`plugins/<id>/` 直接就是活动版本。
-fn package(root: &Path, id: &PluginId, version: &PluginVersion) {
-    let directory = layout::package_directory(root, id);
-    fs::create_dir_all(&directory).unwrap();
+/// 单目录夹具：在目标目录写入最小可用包。
+fn write_package_at(directory: &Path, id: &PluginId, version: &PluginVersion) {
+    fs::create_dir_all(directory).unwrap();
     fs::write(directory.join("manifest"), format!("{id}@{version}")).unwrap();
     fs::write(
         directory.join("kerminal-plugin.json"),
@@ -90,206 +85,81 @@ fn package(root: &Path, id: &PluginId, version: &PluginVersion) {
     .unwrap();
 }
 
-fn installed(root: &Path, id: &PluginId, version: PluginVersion) -> InstalledPlugin {
-    package(root, id, &version);
-    InstalledPlugin {
-        active: version,
-        previous: None,
-        enabled: true,
-        source: PluginSource::Local,
-        installed_at: "2026-11-11T00:00:00Z".into(),
-        fingerprint: Some(layout::fingerprint_tree(&layout::package_directory(root, id)).unwrap()),
-        status: PluginInstallStatus::Ready,
-        confirmed: true,
-    }
+/// 单目录夹具：`plugins/<id>/` 直接就是活动版本。
+fn package(root: &Path, id: &PluginId, version: &PluginVersion) {
+    write_package_at(&layout::package_directory(root, id), id, version);
 }
 
-fn push_pending(store: &PluginStore, change: PendingPluginChange) {
-    let current = store.load().unwrap();
-    let mut next = current.state.clone();
-    next.pending.push(change);
-    store.compare_and_swap(&current, next).unwrap();
-}
-
-/// schema1 迁移可合法产出“缺失目录且无摘要”的保留身份记录；首次启动
-/// 必须能写入 Unsupported 状态，而不是让整份 next 状态被校验拒绝。
+/// 占用保留身份的 `.pending/<id>` 在启动收敛第 3 步会被直接拒绝清理，
+/// 不得落入 `plugins/<id>` 或污染正常插件启动。
 #[test]
-fn missing_reserved_record_without_fingerprint_starts_unsupported() {
-    let temp = tempfile::tempdir().unwrap();
-    let store = store(temp.path());
-    let reserved = PluginId::parse("kerminal.core").unwrap();
-    let current = store.load().unwrap();
-    let mut next = current.state.clone();
-    next.plugins.insert(
-        reserved.clone(),
-        InstalledPlugin {
-            active: version("1.0.0"),
-            previous: None,
-            enabled: false,
-            source: PluginSource::Local,
-            installed_at: "2026-11-11T00:00:00Z".into(),
-            fingerprint: None,
-            status: PluginInstallStatus::Missing,
-            confirmed: true,
-        },
-    );
-    store.compare_and_swap(&current, next).unwrap();
-
-    let boot = store.begin_startup(&FixtureValidator, false).unwrap();
-    assert_eq!(boot.rejected[&reserved], BootPackageError::Unsupported);
-    let stored = &boot.store.state.plugins[&reserved];
-    assert_eq!(
-        stored.status,
-        PluginInstallStatus::Unsupported {
-            reason: PluginUnsupportedReason::ScriptRemoved
-        }
-    );
-    assert!(stored.fingerprint.is_none());
-    assert!(boot.store.state.pending.is_empty());
-    assert!(!boot.store.state.failures.contains_key(&reserved));
-}
-
-/// 占用保留身份的安装、更新、卸载都不会移动目录或创建外部记录，
-/// 失败只绑定当前 pending，其他插件仍能正常启动。
-#[test]
-fn reserved_install_pending_fails_without_touching_directories() {
+fn reserved_pending_package_is_rejected_without_activating() {
     let temp = tempfile::tempdir().unwrap();
     let store = store(temp.path());
     let reserved = PluginId::parse("kerminal.ssh").unwrap();
     let normal = PluginId::parse("acme.notes").unwrap();
-    let normal_version = version("1.0.0");
-    let normal_record = installed(temp.path(), &normal, normal_version.clone());
+    package(temp.path(), &normal, &version("1.0.0"));
 
-    let operation_id = Uuid::new_v4().to_string();
-    let staged = layout::staging_directory(temp.path(), &reserved, &operation_id).unwrap();
-    fs::create_dir_all(&staged).unwrap();
-    fs::write(staged.join("manifest"), format!("{reserved}@2.0.0")).unwrap();
-    let fingerprint = layout::fingerprint_tree(&staged).unwrap();
+    let pending_reserved = layout::pending_package_directory(temp.path(), &reserved);
+    write_package_at(&pending_reserved, &reserved, &version("2.0.0"));
 
     let current = store.load().unwrap();
     let mut next = current.state.clone();
-    next.plugins.insert(normal.clone(), normal_record);
-    next.pending.push(PendingPluginChange::Install {
-        id: reserved.clone(),
-        to: version("2.0.0"),
-        staged: operation_id.clone(),
-        fingerprint: Some(fingerprint),
-        source: PluginSource::Local,
-        installed_at: "2026-11-11T00:00:00Z".into(),
-    });
+    next.enabled.insert(normal.clone(), true);
     store.compare_and_swap(&current, next).unwrap();
 
     let boot = store.begin_startup(&FixtureValidator, false).unwrap();
     assert_eq!(boot.rejected[&reserved], BootPackageError::Unsupported);
-    assert_eq!(boot.store.state.failures[&reserved], "插件运行时已不再支持");
-    assert!(boot.store.state.pending.iter().any(|change| {
-        matches!(change, PendingPluginChange::Install { id, .. } if id == &reserved)
-    }));
-    assert!(!boot.store.state.plugins.contains_key(&reserved));
+    assert!(!boot.store.state.enabled.contains_key(&reserved));
     assert!(!layout::package_directory(temp.path(), &reserved).exists());
-    assert!(staged.exists());
+    assert!(!pending_reserved.exists());
     assert_eq!(boot.plugins.len(), 1);
     assert_eq!(boot.plugins[0].id, normal);
 }
 
-/// Update pending 同样不能把保留身份当成已有外部记录来换位；
-/// 失败保留 pending 与暂存目录，供用户撤销，不创建新的插件记录。
+/// 占用保留身份的 `.pending/<id>.remove` 在第 4 步同样拒绝删除保留目录，但会清理 marker 与记录。
 #[test]
-fn reserved_update_pending_fails_without_creating_record() {
-    let temp = tempfile::tempdir().unwrap();
-    let store = store(temp.path());
-    let reserved = PluginId::parse("kerminal.tmux").unwrap();
-    let operation_id = Uuid::new_v4().to_string();
-    let staged = layout::staging_directory(temp.path(), &reserved, &operation_id).unwrap();
-    fs::create_dir_all(&staged).unwrap();
-    fs::write(staged.join("manifest"), format!("{reserved}@2.0.0")).unwrap();
-    let fingerprint = layout::fingerprint_tree(&staged).unwrap();
-    push_pending(
-        &store,
-        PendingPluginChange::Update {
-            id: reserved.clone(),
-            to: version("2.0.0"),
-            staged: operation_id,
-            fingerprint: Some(fingerprint),
-        },
-    );
-
-    let boot = store.begin_startup(&FixtureValidator, false).unwrap();
-    assert_eq!(boot.rejected[&reserved], BootPackageError::Unsupported);
-    assert_eq!(boot.store.state.failures[&reserved], "插件运行时已不再支持");
-    assert!(!boot.store.state.plugins.contains_key(&reserved));
-    assert!(!layout::package_directory(temp.path(), &reserved).exists());
-    assert!(staged.exists());
-    assert!(boot.store.state.pending.iter().any(|change| {
-        matches!(change, PendingPluginChange::Update { id, .. } if id == &reserved)
-    }));
-}
-
-/// 旧 pending 中的保留身份卸载不能进入目录换位，也不能删除外部记录；
-/// 记录随后只转为不可支持状态，仍保留卸载/撤销入口。
-#[test]
-fn reserved_uninstall_pending_preserves_external_record_and_directory() {
+fn reserved_pending_remove_is_rejected_and_marker_cleaned() {
     let temp = tempfile::tempdir().unwrap();
     let store = store(temp.path());
     let reserved = PluginId::parse("kerminal.core").unwrap();
-    let record = installed(temp.path(), &reserved, version("1.0.0"));
     let directory = layout::package_directory(temp.path(), &reserved);
-    let current = store.load().unwrap();
-    let mut next = current.state.clone();
-    next.plugins.insert(reserved.clone(), record);
-    let operation_id = Uuid::new_v4().to_string();
-    next.pending.push(PendingPluginChange::Uninstall {
-        id: reserved.clone(),
-        operation_id: operation_id.clone(),
-    });
-    store.compare_and_swap(&current, next).unwrap();
+    write_package_at(&directory, &reserved, &version("1.0.0"));
+
+    let marker = layout::pending_remove_marker(temp.path(), &reserved);
+    fs::create_dir_all(marker.parent().unwrap()).unwrap();
+    fs::write(&marker, b"").unwrap();
 
     let boot = store.begin_startup(&FixtureValidator, false).unwrap();
     assert_eq!(boot.rejected[&reserved], BootPackageError::Unsupported);
-    assert!(boot.store.state.plugins.contains_key(&reserved));
+    assert!(!boot.store.state.enabled.contains_key(&reserved));
     assert!(directory.exists());
-    assert!(
-        !layout::backup_directory(temp.path(), &reserved, &operation_id)
-            .unwrap()
-            .exists()
-    );
-    assert!(boot.store.state.pending.is_empty());
-    assert_eq!(boot.store.state.failures[&reserved], "插件运行时已不再支持");
+    assert!(!marker.exists());
 }
 
-/// 外部记录一旦占用保留身份就不能读取目录，也不能进入启动快照；
-/// 记录与目录保留用于卸载，且不能阻止其他插件加载。
+/// 磁盘出现保留身份目录名时，第 5 步直接拒绝激活且从 `enabled` / `dev_links` 中剔除，
+/// 目录保留原样，避免影响其他插件加载。
 #[test]
-fn reserved_external_record_is_unsupported_and_preserved() {
+fn reserved_external_directory_is_rejected_and_not_activated() {
     let temp = tempfile::tempdir().unwrap();
     let store = store(temp.path());
     let reserved = PluginId::parse("kerminal.core").unwrap();
     let normal = PluginId::parse("acme.notes").unwrap();
-    let normal_record = installed(temp.path(), &normal, version("1.0.0"));
-    let reserved_record = installed(temp.path(), &reserved, version("1.0.0"));
+    package(temp.path(), &normal, &version("1.0.0"));
+    package(temp.path(), &reserved, &version("1.0.0"));
     let reserved_directory = layout::package_directory(temp.path(), &reserved);
 
     let current = store.load().unwrap();
     let mut next = current.state.clone();
-    next.plugins.insert(normal.clone(), normal_record);
-    next.plugins.insert(reserved.clone(), reserved_record);
-    next.failures
-        .insert(reserved.clone(), "旧失败记录".to_owned());
+    next.enabled.insert(normal.clone(), true);
+    next.enabled.insert(reserved.clone(), true);
     store.compare_and_swap(&current, next).unwrap();
 
     let boot = store.begin_startup(&FixtureValidator, false).unwrap();
     assert_eq!(boot.rejected[&reserved], BootPackageError::Unsupported);
     assert!(boot.plugins.iter().all(|plugin| plugin.id != reserved));
     assert!(boot.plugins.iter().any(|plugin| plugin.id == normal));
-    let stored = &boot.store.state.plugins[&reserved];
-    assert_eq!(
-        stored.status,
-        PluginInstallStatus::Unsupported {
-            reason: PluginUnsupportedReason::ScriptRemoved
-        }
-    );
-    assert!(!stored.enabled);
-    assert!(!boot.store.state.failures.contains_key(&reserved));
+    assert!(!boot.store.state.enabled.contains_key(&reserved));
     assert!(reserved_directory.exists());
 }
 
@@ -304,10 +174,8 @@ fn static_snapshot_rejects_reserved_identity_without_reading_package() {
     package(temp.path(), &normal, &version("1.0.0"));
     let current = store.load().unwrap();
     let mut next = current.state.clone();
-    for id in [&reserved, &normal] {
-        next.plugins
-            .insert(id.clone(), installed(temp.path(), id, version("1.0.0")));
-    }
+    next.enabled.insert(reserved.clone(), true);
+    next.enabled.insert(normal.clone(), true);
     store.compare_and_swap(&current, next).unwrap();
 
     let validator = CountingValidator(AtomicUsize::new(0));
@@ -318,74 +186,33 @@ fn static_snapshot_rejects_reserved_identity_without_reading_package() {
     assert_eq!(validator.0.load(Ordering::SeqCst), 1);
 }
 
-/// 保留身份目录名、以及仍引用保留身份的 pending，都不能被认领成 drop-in；
-/// 目录保留原样，避免启动扫描把保留身份改写成外部插件。
+/// 保留身份目录名不能被自动激活；所有保留目录被记录到 `rejected` 且原目录保留不动。
 #[test]
 fn discover_skips_reserved_drop_in_directories() {
     let temp = tempfile::tempdir().unwrap();
     let store = store(temp.path());
-    for name in ["kerminal.core", "kerminal", "kerminal.ssh"] {
-        let directory = temp.path().join("plugins").join(name);
-        fs::create_dir_all(&directory).unwrap();
-        fs::write(directory.join("manifest"), b"external").unwrap();
-        fs::write(
-            directory.join("kerminal-plugin.json"),
-            serde_json::json!({
-                "schema": 1,
-                "id": name,
-                "version": "1.0.0",
-                "runtime": {"kind": "none"}
-            })
-            .to_string(),
-        )
-        .unwrap();
+    for name in ["kerminal.core", "kerminal.logs", "kerminal.ssh"] {
+        let id = PluginId::parse(name).unwrap();
+        write_package_at(
+            &temp.path().join("plugins").join(name),
+            &id,
+            &version("1.0.0"),
+        );
     }
 
     let boot = store.begin_startup(&FixtureValidator, false).unwrap();
-    assert!(boot.store.state.plugins.is_empty());
-    assert!(boot.rejected.is_empty());
-    assert!(boot.store.state.failures.is_empty());
+    assert!(boot.store.state.enabled.is_empty());
     assert!(boot.plugins.is_empty());
-    for name in ["kerminal.core", "kerminal", "kerminal.ssh"] {
+    for name in ["kerminal.core", "kerminal.logs", "kerminal.ssh"] {
+        let id = PluginId::parse(name).unwrap();
+        assert_eq!(boot.rejected[&id], BootPackageError::Unsupported);
         assert!(temp.path().join("plugins").join(name).exists());
     }
 }
 
-/// pending 引用的保留身份目录不能被发现逻辑重复认领成 DropIn 记录。
+/// 损坏的 drop-in 目录在第 5 步被拒绝加载，且随后删除该目录后，`state.toml` 中自动清理其记录。
 #[test]
-fn pending_reserved_install_does_not_create_record() {
-    let temp = tempfile::tempdir().unwrap();
-    let store = store(temp.path());
-    let reserved = PluginId::parse("kerminal.logs").unwrap();
-    let operation_id = Uuid::new_v4().to_string();
-    let staged = layout::staging_directory(temp.path(), &reserved, &operation_id).unwrap();
-    fs::create_dir_all(&staged).unwrap();
-    fs::write(staged.join("manifest"), b"external").unwrap();
-    let fingerprint = layout::fingerprint_tree(&staged).unwrap();
-
-    push_pending(
-        &store,
-        PendingPluginChange::Install {
-            id: reserved.clone(),
-            to: version("1.0.0"),
-            staged: operation_id,
-            fingerprint: Some(fingerprint),
-            source: PluginSource::Local,
-            installed_at: "2026-11-11T00:00:00Z".into(),
-        },
-    );
-    let boot = store.begin_startup(&FixtureValidator, false).unwrap();
-    assert!(!boot.store.state.plugins.contains_key(&reserved));
-    assert_eq!(boot.rejected[&reserved], BootPackageError::Unsupported);
-    assert!(boot.store.state.pending.iter().any(|change| {
-        matches!(change, PendingPluginChange::Install { id, .. } if id == &reserved)
-    }));
-}
-
-/// 发现阶段为坏目录写下失败但不产生记录；用户删除目录后，这条没有归属的
-/// 文案必须在下一次启动复验时清理，不能永久占着插件 id。
-#[test]
-fn orphaned_drop_in_failure_is_cleared_after_directory_removal() {
+fn broken_drop_in_record_is_cleaned_after_directory_removal() {
     let temp = tempfile::tempdir().unwrap();
     let store = store(temp.path());
     let broken = PluginId::parse("acme.broken").unwrap();
@@ -393,18 +220,16 @@ fn orphaned_drop_in_failure_is_cleared_after_directory_removal() {
     fs::create_dir_all(&directory).unwrap();
 
     let first = store.begin_startup(&FixtureValidator, false).unwrap();
-    assert!(!first.store.state.plugins.contains_key(&broken));
-    assert_eq!(first.store.state.failures[&broken], "插件清单损坏");
+    assert_eq!(first.store.state.enabled.get(&broken), Some(&false));
     assert_eq!(first.rejected[&broken], BootPackageError::Corrupt);
 
     fs::remove_dir_all(&directory).unwrap();
     let second = store.begin_startup(&FixtureValidator, false).unwrap();
-    assert!(!second.store.state.failures.contains_key(&broken));
-    assert!(!second.store.state.plugins.contains_key(&broken));
+    assert!(!second.store.state.enabled.contains_key(&broken));
     assert!(!second.rejected.contains_key(&broken));
 }
 
-/// 无头只读快照绝不写入桌面启动标记或改写状态文件。
+/// 无头只读快照绝不写入桌面启动标记或改写 `state.toml` 状态文件。
 ///
 /// @author kongweiguang
 #[test]
@@ -412,14 +237,14 @@ fn read_static_catalog_remains_strictly_read_only() {
     let temp = tempfile::tempdir().unwrap();
     let store = store(temp.path());
     let normal = PluginId::parse("acme.notes").unwrap();
-    let record = installed(temp.path(), &normal, version("1.0.0"));
+    package(temp.path(), &normal, &version("1.0.0"));
 
     let loaded = store.load().unwrap();
     let mut next = loaded.state.clone();
-    next.plugins.insert(normal.clone(), record);
+    next.enabled.insert(normal.clone(), true);
     store.compare_and_swap(&loaded, next).unwrap();
 
-    let state_path = temp.path().join("plugins/state.json");
+    let state_path = temp.path().join("plugins/state.toml");
     let raw_before = fs::read(&state_path).unwrap();
 
     let snapshot = store.read_static_catalog(&FixtureValidator).unwrap();
@@ -430,4 +255,5 @@ fn read_static_catalog_remains_strictly_read_only() {
         raw_before,
         "read_static_catalog must remain strictly read-only"
     );
+    assert!(!temp.path().join("plugins/.boot.toml").exists());
 }

@@ -10,11 +10,11 @@ use std::{
 
 use async_trait::async_trait;
 use kerminal_application::{
-    AppError, AppResult, PublicErrorCode,
+    AppError, AppResult,
     extensions::{
         CatalogSelection, CatalogSnapshot, CatalogSource, DEFAULT_PLUGIN_CATALOG_URL,
-        DropInInspection, ExtensionChange, ExtensionIcon, ExtensionReceipt, ExtensionsService,
-        InstallProgress, LocalPackageInspection, PluginPackageStore,
+        DropInInspection, ExtensionChange, ExtensionIcon, ExtensionReceipt, ExtensionsOverview,
+        ExtensionsService, InstallProgress, LocalPackageInspection, PluginPackageStore,
     },
 };
 use kerminal_domain::plugins::{PluginId, PluginInstallStatus, PluginStoreState, PluginVersion};
@@ -62,13 +62,13 @@ impl CatalogSource for UnavailableCatalog {
     }
 }
 
-/// 记录服务层实际转发的意图；回退拒绝测试要求它保持为空。
+/// 记录服务层实际转发的意图。
 #[derive(Default)]
 struct FakePackages {
     inspections: Vec<DropInInspection>,
     changes: Mutex<Vec<ExtensionChange>>,
-    confirmations: Mutex<Vec<(PluginId, String, u64)>>,
-    revision: Mutex<u64>,
+    confirmations: Mutex<Vec<(PluginId, String)>>,
+    deleted: Mutex<Vec<PluginId>>,
 }
 
 #[async_trait]
@@ -84,6 +84,10 @@ impl PluginPackageStore for FakePackages {
 
     async fn state(&self) -> AppResult<PluginStoreState> {
         Ok(PluginStoreState::default())
+    }
+
+    async fn overview(&self) -> AppResult<ExtensionsOverview> {
+        Ok(ExtensionsOverview::default())
     }
 
     async fn install_catalog(
@@ -116,7 +120,6 @@ impl PluginPackageStore for FakePackages {
     async fn change(&self, change: ExtensionChange) -> AppResult<ExtensionReceipt> {
         self.changes.lock().unwrap().push(change);
         Ok(ExtensionReceipt {
-            revision: *self.revision.lock().unwrap(),
             restart_required: true,
             cleanup_warning: None,
         })
@@ -133,20 +136,19 @@ impl PluginPackageStore for FakePackages {
         &self,
         id: PluginId,
         expected_fingerprint: String,
-        expected_revision: u64,
     ) -> AppResult<ExtensionReceipt> {
         self.confirmations
             .lock()
             .unwrap()
-            .push((id, expected_fingerprint, expected_revision));
+            .push((id, expected_fingerprint));
         Ok(ExtensionReceipt {
-            revision: expected_revision.saturating_add(1),
             restart_required: true,
             cleanup_warning: None,
         })
     }
 
-    async fn delete_data(&self, _id: PluginId) -> AppResult<()> {
+    async fn delete_data(&self, id: PluginId) -> AppResult<()> {
+        self.deleted.lock().unwrap().push(id);
         Ok(())
     }
 }
@@ -162,7 +164,7 @@ fn fingerprint() -> String {
 }
 
 /// 观察结果覆盖已发现但未确认的常规项；具体目录规则由基础设施测试覆盖。
-fn inspection(id: &str, revision: u64) -> DropInInspection {
+fn inspection(id: &str) -> DropInInspection {
     DropInInspection {
         id: PluginId::parse(id).unwrap(),
         version: PluginVersion::parse("1.0.0").unwrap(),
@@ -170,32 +172,15 @@ fn inspection(id: &str, revision: u64) -> DropInInspection {
         permissions: vec!["network:example.com".into()],
         fingerprint: Some(fingerprint()),
         enabled: false,
-        confirmed: false,
         status: PluginInstallStatus::Ready,
-        revision,
     }
 }
 
-/// 回退入口只保留编译外形；服务层固定拒绝，不能把排队意图传给存储。
-#[tokio::test]
-async fn rollback_is_rejected_without_touching_store() {
-    let packages = Arc::new(FakePackages::default());
-    let service = service(&packages);
-    let id = PluginId::parse("acme.notes").unwrap();
-    let error = service
-        .change(ExtensionChange::Rollback(id))
-        .await
-        .unwrap_err();
-    assert_eq!(error.public_code(), PublicErrorCode::Invalid);
-    assert_eq!(error.public_message(), "插件回退已移除");
-    assert!(packages.changes.lock().unwrap().is_empty());
-}
-
-/// 检查与确认必须原样转发指纹和修订，存储端才能在锁内复核同一份快照。
+/// 检查与确认必须原样转发指纹，存储端才能在锁内复核同一份目录内容。
 #[tokio::test]
 async fn drop_in_inspection_and_confirmation_are_delegated() {
     let packages = Arc::new(FakePackages {
-        inspections: vec![inspection("acme.notes", 4)],
+        inspections: vec![inspection("acme.notes")],
         ..Default::default()
     });
     let service = service(&packages);
@@ -205,38 +190,33 @@ async fn drop_in_inspection_and_confirmation_are_delegated() {
         .await
         .unwrap();
     assert_eq!(inspections.len(), 1);
-    assert_eq!(inspections[0].revision, 4);
     assert_eq!(
         inspections[0].fingerprint.as_deref(),
         Some(fingerprint().as_str())
     );
 
     let receipt = service
-        .confirm_drop_in(id.clone(), fingerprint(), 4)
+        .confirm_drop_in(id.clone(), fingerprint())
         .await
         .unwrap();
     assert!(receipt.restart_required);
-    assert_eq!(receipt.revision, 5);
     assert_eq!(
         packages.confirmations.lock().unwrap().as_slice(),
-        &[(id, fingerprint(), 4)]
+        &[(id, fingerprint())]
     );
 }
 
 /// 删除缺失记录是普通 CAS 意图，服务层不额外确认，也不触碰数据目录。
 #[tokio::test]
 async fn missing_record_removal_is_forwarded() {
-    let packages = Arc::new(FakePackages {
-        revision: Mutex::new(9),
-        ..Default::default()
-    });
+    let packages = Arc::new(FakePackages::default());
     let service = service(&packages);
     let id = PluginId::parse("acme.notes").unwrap();
     let receipt = service
         .change(ExtensionChange::RemoveMissingRecord(id.clone()))
         .await
         .unwrap();
-    assert_eq!(receipt.revision, 9);
+    assert!(receipt.restart_required);
     let changes = packages.changes.lock().unwrap();
     assert!(
         matches!(changes.as_slice(), [ExtensionChange::RemoveMissingRecord(changed)] if changed == &id)
@@ -255,4 +235,15 @@ async fn non_builtin_disable_is_still_forwarded() {
         .unwrap();
     let changes = packages.changes.lock().unwrap();
     assert!(matches!(changes.as_slice(), [ExtensionChange::Disable(changed)] if changed == &id));
+}
+
+/// 数据删除未确认时拒绝，确认后必须原样转发给存储端口。
+#[tokio::test]
+async fn delete_data_requires_confirmation_and_delegates() {
+    let packages = Arc::new(FakePackages::default());
+    let service = service(&packages);
+    let id = PluginId::parse("acme.notes").unwrap();
+    assert!(service.delete_data(id.clone(), false).await.is_err());
+    service.delete_data(id.clone(), true).await.unwrap();
+    assert_eq!(packages.deleted.lock().unwrap().as_slice(), &[id]);
 }
