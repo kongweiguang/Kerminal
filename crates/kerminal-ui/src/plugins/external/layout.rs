@@ -13,8 +13,8 @@ use super::{
     state::{BindingPath, PageTicket},
 };
 use gpui_kit::{
-    AnyElement, AppContext as _, Bounds, Context, IntoElement, PathPromptOptions, Pixels, Styled,
-    Window,
+    AnyElement, AppContext as _, Bounds, Context, IntoElement, KeyDownEvent, PathPromptOptions,
+    Pixels, Role, Styled, Window,
     assets::IconName,
     base::{Disableable as _, StyledExt as _},
     black, canvas,
@@ -24,12 +24,13 @@ use gpui_kit::{
         checkbox::Checkbox as KitCheckbox,
         clipboard::Clipboard as KitClipboard,
         group_box::{GroupBox, GroupBoxVariants as _},
-        input::{Editor, Input, Textarea},
+        input::{Editor, Input, InputContentType, Textarea},
         menu::{DropdownMenu as _, PopupMenuItem},
         progress::Progress as KitProgress,
         resizable::{ResizableState, h_resizable, resizable_panel},
         select::Select,
         switch::Switch as KitSwitch,
+        tab::{Tab, TabBar},
         tooltip::Tooltip,
     },
     container_query, div, fill, point,
@@ -279,8 +280,29 @@ impl NativeRenderer {
         }
     }
 
+    /// 判断节点当前是否应参与渲染；除了显式 `visible` 绑定外，未配置 `visible`
+    /// 且文本解析为空的 `Notice` 也跳过渲染，避免留下空占位横幅或额外间距。
+    ///
+    /// @author kongweiguang
+    fn is_node_visible(&self, node: &NativeNode) -> bool {
+        if !self.projection.is_visible(node) {
+            return false;
+        }
+        if let NativeNodeKind::Notice { text, .. } = &node.kind
+            && node.visible.is_none()
+            && self.projection.text(text).trim().is_empty()
+        {
+            return false;
+        }
+        true
+    }
+
     /// 节点位置沿用冻结树的索引，使条件隐藏不会改变其余控件的身份或草稿。
     /// 布局只采用宿主主题与已知样式，插件文本不解释为 HTML；隐藏节点不参与可见项布局次序。
+    ///
+    /// 各大分支拆入独立辅助函数，既控制单函数职责规模，也避免调试模式下递归渲染节点时栈帧过深。
+    ///
+    /// @author kongweiguang
     pub(super) fn render_node(
         &mut self,
         node: &NativeNode,
@@ -288,203 +310,29 @@ impl NativeRenderer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if !self.projection.is_visible(node) {
+        if !self.is_node_visible(node) {
             return div().into_any_element();
         }
         use NativeNodeKind::*;
         match &node.kind {
-            Split { children, .. } => {
-                let mut group = h_resizable(format!("external-split-{path}"));
-                if let Some(state) = self.split_states.get(&path) {
-                    group = group.with_state(state);
-                }
-                for (index, child) in children.iter().enumerate() {
-                    let content = self.render_node(child, format!("{path}.{index}"), window, cx);
-                    group = group
-                        .child(resizable_panel().child(div().size_full().min_w_0().child(content)));
-                }
-                group.into_any_element()
-            }
+            Split { children, .. } => self.render_split_node(children, &path, window, cx),
             Stack { children, .. }
             | Section { children, .. }
             | Row { children, .. }
             | Toolbar { children, .. } => {
-                let horizontal = matches!(&node.kind, Row { .. } | Toolbar { .. });
-                let header = horizontal && has_appearance(node, Appearance::Header);
-                let stretch_first = matches!(&node.kind, Row { .. })
-                    && has_appearance(node, Appearance::StretchFirst);
-                let between =
-                    matches!(&node.kind, Row { .. }) && has_appearance(node, Appearance::Between);
-                let gap = match &node.kind {
-                    Stack { gap, .. }
-                    | Section { gap, .. }
-                    | Row { gap, .. }
-                    | Toolbar { gap, .. } => *gap,
-                    _ => None,
-                };
-                let mut box_ = div()
-                    .flex()
-                    .when(!horizontal, |d| d.flex_col())
-                    .when(horizontal, |d| d.items_center())
-                    .when(between, |d| d.justify_between())
-                    .when(header, |d| d.flex_wrap())
-                    .min_w_0()
-                    .w_full();
-                box_ = match gap.unwrap_or(Gap::Md) {
-                    Gap::Sm => box_.gap_1(),
-                    Gap::Md => box_.gap_2(),
-                    Gap::Lg => box_.gap_4(),
-                };
-                let section_title = match &node.kind {
-                    Section { title, .. } => Some(self.projection.text(title)),
-                    _ => None,
-                };
-                // 分组外观由节点自身声明决定，不以“是否声明了标题”为条件：
-                // 无标题的分组也要渲染卡片，否则插件无法只靠间距分组而不占用标题槽。
-                let grouped = matches!(&node.kind, Section { .. })
-                    && has_appearance(node, Appearance::Grouped);
-                if let Some(title) = section_title.as_ref().filter(|_| !grouped) {
-                    box_ = box_.child(div().font_medium().child(title.clone()));
-                }
-                let mut visible_index = 0;
-                for (index, child) in children.iter().enumerate() {
-                    if !self.projection.is_visible(child) {
-                        continue;
-                    }
-                    let content = self.render_node(child, format!("{path}.{index}"), window, cx);
-                    box_ = if stretch_first && visible_index == 0 {
-                        box_.child(div().flex_1().min_w_0().child(content))
-                    } else if stretch_first {
-                        box_.child(div().flex_shrink_0().child(content))
-                    } else if header && index == 0 {
-                        // 标题优先占用剩余空间；狭窄面板把动作换行，避免裁掉标题或按钮。
-                        box_.child(div().flex_1().min_w(rems(7.)).max_w_full().child(content))
-                    } else {
-                        box_.child(content)
-                    };
-                    visible_index += 1;
-                }
-                if grouped {
-                    match section_title {
-                        Some(title) if !title.trim().is_empty() => GroupBox::new()
-                            .id(format!("external-group-{path}"))
-                            .fill()
-                            .title(div().text_sm().font_medium().child(title))
-                            .child(box_)
-                            .into_any_element(),
-                        // 标题为空或缺失时不再输出 GroupBox 的空标题槽，
-                        // 只保留圆角卡片本体，让内部控件自己承担全部留白。
-                        _ => {
-                            let theme =
-                                crate::theme::ThemeTokens::current(window, cx).for_workbench();
-                            div()
-                                .w_full()
-                                .p_4()
-                                .rounded(theme.radius_panel)
-                                .bg(cx.theme().group_box)
-                                .border_1()
-                                .border_color(cx.theme().border)
-                                .child(box_)
-                                .into_any_element()
-                        }
-                    }
-                } else {
-                    box_.into_any_element()
-                }
+                self.render_container_node(node, children, &path, window, cx)
             }
-            Scroll { child, .. } => {
-                let content = self.render_node(child, format!("{path}.0"), window, cx);
-                div()
-                    .id(format!("external-scroll-{path}"))
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(if has_appearance(node, Appearance::Inset) {
-                        // 滚动条贴面板边缘；内容限宽，避免右栏放大后表单和按钮相距过远。
-                        div()
-                            .flex()
-                            .justify_center()
-                            .px_4()
-                            .py_4()
-                            .child(div().w_full().min_w_0().max_w(rems(36.)).child(content))
-                            .into_any_element()
-                    } else {
-                        content
-                    })
-                    .into_any_element()
-            }
-            Tabs { tabs, .. } => {
-                let selected = self
-                    .active_tabs
-                    .get(&path)
-                    .cloned()
-                    .or_else(|| tabs.first().map(|tab| tab.id.clone()))
-                    .unwrap_or_default();
-                let mut header = div().flex().gap_1();
-                for tab in tabs {
-                    let tab_id = tab.id.clone();
-                    let path_for_click = path.clone();
-                    header = header.child(
-                        KitButton::new(format!("external-tab-{path}-{}", tab.id))
-                            .label(self.projection.text(&tab.title))
-                            .when(tab.id == selected, |b| b.primary())
-                            .on_click(cx.listener(move |renderer, _, _, cx| {
-                                renderer
-                                    .active_tabs
-                                    .insert(path_for_click.clone(), tab_id.clone());
-                                cx.notify();
-                            })),
-                    );
-                }
-                let mut content = div().flex().flex_col().gap_2().child(header);
-                if let Some((index, tab)) =
-                    tabs.iter().enumerate().find(|(_, tab)| tab.id == selected)
-                {
-                    content = content.child(self.render_node(
-                        &tab.content,
-                        format!("{path}.{index}"),
-                        window,
-                        cx,
-                    ));
-                }
-                content.into_any_element()
-            }
-            Text { text, tone, .. } | Badge { text, tone, .. } | Notice { text, tone, .. } => {
-                let color = match tone.unwrap_or(Tone::Default) {
-                    Tone::Default => cx.theme().foreground,
-                    Tone::Muted => cx.theme().muted_foreground,
-                    Tone::Success => cx.theme().success,
-                    Tone::Warning => cx.theme().warning,
-                    Tone::Danger => cx.theme().danger,
-                };
-                div()
-                    .min_w_0()
-                    .text_color(color)
-                    .when(has_appearance(node, Appearance::Title), |d| {
-                        d.text_xl().font_semibold()
-                    })
-                    .when(has_appearance(node, Appearance::Label), |d| {
-                        d.text_sm()
-                            .font_semibold()
-                            .text_color(cx.theme().foreground)
-                    })
-                    .when(has_appearance(node, Appearance::Caption), |d| d.text_sm())
-                    .when(has_appearance(node, Appearance::CenteredCaption), |d| {
-                        d.w_full().text_sm().text_center()
-                    })
-                    .when(has_appearance(node, Appearance::Value), |d| {
-                        d.text_sm()
-                            .text_color(cx.theme().foreground)
-                            .whitespace_normal()
-                    })
-                    .when(has_appearance(node, Appearance::Mono), |d| {
-                        d.font_family(cx.theme().mono_font_family.clone())
-                            .text_sm()
-                            .font_medium()
-                    })
+            Scroll { child, .. } => self.render_scroll_node(node, child, &path, window, cx),
+            Tabs { tabs, .. } => self.render_tabs_node(tabs, &path, window, cx),
+            Text { text, tone, .. } => {
+                let theme = crate::theme::ThemeTokens::current(window, cx).for_workbench();
+                let color = tone_foreground(tone.unwrap_or(Tone::Default), theme);
+                apply_text_appearance(div().min_w_0().text_color(color), node, cx)
                     .child(self.projection.text(text))
                     .into_any_element()
             }
+            Badge { text, tone, .. } => self.render_badge_node(node, text, *tone, window, cx),
+            Notice { text, tone, .. } => self.render_notice_node(node, text, *tone, window, cx),
             KeyValue {
                 label,
                 value,
@@ -536,135 +384,9 @@ impl NativeRenderer {
                         ))
                         .into_any_element()
                 }),
-            Progress { value, max, .. } => {
-                let value = match value {
-                    Value::String(value) if value.starts_with('$') => {
-                        self.field_value(value).and_then(Value::as_f64)
-                    }
-                    _ => value.as_f64(),
-                }
-                .unwrap_or(0.0);
-                let max = max.unwrap_or(1.0).max(f64::EPSILON);
-                let percent = (value / max).clamp(0.0, 1.0) * 100.0;
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .w_full()
-                    .child(
-                        KitProgress::new(format!("external-progress-{path}"))
-                            .value(percent as f32)
-                            .accessibility_label(crate::locale::text("进度", "Progress"))
-                            .flex_1(),
-                    )
-                    .child(format!("{percent:.0}%"))
-                    .into_any_element()
-            }
+            Progress { value, max, .. } => self.render_progress_node(&path, value, *max),
             Qrcode { matrix, label, .. } => {
-                let label_text = label.as_deref().map(|label| self.projection.text(label));
-                let accessibility = label_text
-                    .clone()
-                    .unwrap_or_else(|| crate::locale::text("二维码", "QR code").to_string());
-                let matrix = self
-                    .field_value(matrix)
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                if validate_qr_matrix(matrix).is_err() {
-                    return div()
-                        .text_color(cx.theme().danger)
-                        .child(crate::locale::text(
-                            "二维码数据无效",
-                            "Invalid QR code data",
-                        ))
-                        .into_any_element();
-                }
-                // 底板边长按「含静区模块数 × 约 5px」求，再夹到侧栏可用宽度；这只是布局上限。
-                // 实际模块尺寸在绘制时按设备像素向下取整并居中，剩余留白属于额外静区，
-                // 不会削弱扫码对比，因此这里不为了填满而放大到非整数设备像素。
-                let total = matrix.lines().count() + QR_QUIET_ZONE * 2;
-                let plate = (total as f32 * 5.0).clamp(145.0, 280.0);
-                let matrix = matrix.to_owned();
-                let mut card = div()
-                    .flex()
-                    .flex_col()
-                    .w_full()
-                    .py_2()
-                    .items_center()
-                    .gap_2()
-                    .id(format!("external-qrcode-{path}"))
-                    .role(gpui_kit::Role::Image)
-                    .aria_label(accessibility)
-                    .child(
-                        // 外层 1px 细边框与内边距独立于二维码画布，避免在浅色卡片上白底边缘
-                        // 融进背景，同时不挤占内部 `plate` 的任何绘制像素，确保 `qr_layout` 判定不变。
-                        {
-                            let theme =
-                                crate::theme::ThemeTokens::current(window, cx).for_workbench();
-                            div()
-                                .max_w_full()
-                                .p(px(1.0))
-                                .rounded(theme.control_radius)
-                                .border_1()
-                                .border_color(theme.border)
-                                .bg(white())
-                                .overflow_hidden()
-                                .child(
-                                    // 底板只负责占位与正方形比例；白底由 canvas 自己铺满整个区域（含静区），
-                                    // 这样画不出二维码时不会留下一个看起来像空码的白色方块。
-                                    // 用确定边长作为基准，而不是百分比宽度：百分比在自动宽度的父级里会解析
-                                    // 成 auto，随后子元素 100% 高度也变 0，二维码会静默消失。确定宽度在弹性
-                                    // 布局里仍可被收缩，max_w_full 再按父级宽度夹紧，正方形比例让高度跟随。
-                                    // 不画边框：1px 边框会占掉内容盒，恰好够宽的二维码会被误判为画不下。
-                                    div()
-                                        .w(px(plate))
-                                        .max_w_full()
-                                        .aspect_square()
-                                        .overflow_hidden()
-                                        .child(
-                                            // 布局完成后才知道真实可用宽度：画不下时给出可见失败状态，
-                                            // 而不是让模块被舍入成 0 后静默画出空白码或截断图案。
-                                            // 容器查询只提供尺寸，这里用零原点构造边界仅做可行性判断；
-                                            // 真正的原点在绘制回调里由 GPUI 给出，并再次校验。
-                                            container_query(move |area, window, cx| {
-                                                let probe =
-                                                    Bounds::new(point(px(0.0), px(0.0)), area);
-                                                let scale = window.scale_factor();
-                                                if qr_layout(&matrix, probe, scale).is_none() {
-                                                    return div()
-                                                        .size_full()
-                                                        .p_2()
-                                                        .text_sm()
-                                                        .text_color(cx.theme().danger)
-                                                        .child(crate::locale::text(
-                                                            "空间不足，无法显示二维码",
-                                                            "Not enough space to show the QR code",
-                                                        ))
-                                                        .into_any_element();
-                                                }
-                                                // 白底由 paint_qr 自己铺满整幅画布（含静区），这里不再叠样式背景：
-                                                // 万一绘制阶段再次判定不可用，宁可什么都不画，也不留下像空码的白方块。
-                                                canvas(
-                                                    |_, _, _| (),
-                                                    move |bounds, _, window, _| {
-                                                        paint_qr(&matrix, bounds, window)
-                                                    },
-                                                )
-                                                .size_full()
-                                                .into_any_element()
-                                            }),
-                                        ),
-                                )
-                        },
-                    );
-                if let Some(label) = label_text {
-                    card = card.child(
-                        div()
-                            .text_sm()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(label),
-                    );
-                }
-                card.into_any_element()
+                self.render_qrcode_node(&path, matrix, label.as_deref(), window, cx)
             }
             Empty {
                 title,
@@ -691,36 +413,16 @@ impl NativeRenderer {
             | Select { bind, label, .. }
             | Path { bind, label, .. }
             | Secret { bind, label, .. } => {
-                self.render_field(&path, bind, label.as_deref(), node, cx)
+                self.render_field(&path, bind, label.as_deref(), node, window, cx)
             }
-            Switch { bind, label, .. } | Checkbox { bind, label, .. } => {
-                let checked = self
-                    .field_value(bind)
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                let label = label
-                    .as_deref()
-                    .map(|s| self.projection.text(s))
-                    .unwrap_or_default();
-                let bind = bind.clone();
-                if matches!(&node.kind, Switch { .. }) {
-                    KitSwitch::new(format!("external-{path}"))
-                        .label(label)
-                        .checked(checked)
-                        .on_change(cx.listener(move |renderer, checked: &bool, _, cx| {
-                            renderer.edit_field(&bind, Value::Bool(*checked), cx)
-                        }))
-                        .into_any_element()
-                } else {
-                    KitCheckbox::new(format!("external-{path}"))
-                        .label(label)
-                        .checked(checked)
-                        .on_change(cx.listener(move |renderer, checked: &bool, _, cx| {
-                            renderer.edit_field(&bind, Value::Bool(*checked), cx)
-                        }))
-                        .into_any_element()
-                }
-            }
+            Switch { bind, label, .. } | Checkbox { bind, label, .. } => self.render_toggle_node(
+                &path,
+                bind,
+                label.as_deref(),
+                matches!(&node.kind, Switch { .. }),
+                window,
+                cx,
+            ),
             Button {
                 action,
                 label,
@@ -729,106 +431,18 @@ impl NativeRenderer {
                 busy,
                 requires_text,
                 ..
-            } => {
-                let key = node.id.clone().unwrap_or(path.clone());
-                let action = action.clone();
-                // 可编辑草稿即时更新入口；Sidecar 仍负责实际目录和地址校验。
-                let missing_text = requires_text
-                    .as_deref()
-                    .and_then(|binding| binding.strip_prefix('$'))
-                    .is_some_and(|binding| {
-                        self.is_stale_runtime_binding(binding)
-                            || self
-                                .field_value(binding)
-                                .and_then(Value::as_str)
-                                .is_none_or(str::is_empty)
-                    });
-                let busy = busy
-                    .as_deref()
-                    .and_then(|path| self.field_value(path))
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false)
-                    || self.projection.state().is_action_busy(&key);
-                let resolved_icon = icon
-                    .as_deref()
-                    .and_then(|name| resolve_icon(&self.prepared, name));
-                let label = label.as_deref().map(|label| self.projection.text(label));
-                let fallback = if resolved_icon.is_none() && label.is_none() {
-                    Some(icon.as_deref().unwrap_or(&action).to_owned())
-                } else {
-                    None
-                };
-                let accessibility = label
-                    .clone()
-                    .or(fallback.clone())
-                    .unwrap_or_else(|| action.clone());
-                let button = KitButton::new(format!("external-button-{path}"))
-                    .accessibility_label(accessibility)
-                    .when_some(label.or(fallback), |button, label| button.label(label))
-                    .when_some(resolved_icon, |button, icon| button.icon(icon))
-                    .loading(busy)
-                    .disabled(
-                        busy || missing_text
-                            || !self.field_errors.is_empty()
-                            || self.secret_write_pending()
-                            || !matches!(self.status, OpenStatus::Ready),
-                    )
-                    .on_click(cx.listener(move |renderer, _, _, cx| {
-                        renderer.action(key.clone(), action.clone(), None, cx)
-                    }));
-                match variant.unwrap_or(ButtonVariant::Secondary) {
-                    ButtonVariant::Primary => button.primary(),
-                    ButtonVariant::Secondary => button.secondary(),
-                    ButtonVariant::Ghost => button.ghost(),
-                    ButtonVariant::Danger => button.danger(),
-                }
-                .into_any_element()
-            }
-            Menu { items, .. } => {
-                let entries = items
-                    .iter()
-                    .enumerate()
-                    .map(|(index, item)| {
-                        (
-                            format!("{path}.{index}"),
-                            self.projection.text(&item.label),
-                            item.action.clone(),
-                            item.danger.unwrap_or(false),
-                        )
-                    })
-                    .collect::<Vec<_>>();
-                let renderer = cx.entity().clone();
-                let theme = crate::theme::ThemeTokens::current(window, cx).for_workbench();
-                KitButton::new(format!("external-menu-{path}"))
-                    .label(crate::locale::text("更多", "More"))
-                    .icon(gpui_kit::assets::IconName::Ellipsis)
-                    .ghost()
-                    .disabled(
-                        !matches!(self.status, OpenStatus::Ready)
-                            || !self.field_errors.is_empty()
-                            || self.secret_write_pending(),
-                    )
-                    .dropdown_menu(move |menu, _, _| {
-                        let mut menu = crate::ui_popup::dropdown_menu(menu, theme);
-                        for (key, label, action, danger) in &entries {
-                            let renderer = renderer.clone();
-                            let key = key.clone();
-                            let action = action.clone();
-                            let mut entry =
-                                PopupMenuItem::new(label.clone()).on_click(move |_, _, app| {
-                                    renderer.update(app, |renderer, cx| {
-                                        renderer.action(key.clone(), action.clone(), None, cx)
-                                    });
-                                });
-                            if *danger {
-                                entry = entry.danger();
-                            }
-                            menu = menu.item(entry);
-                        }
-                        menu
-                    })
-                    .into_any_element()
-            }
+            } => self.render_button_node(
+                node,
+                &path,
+                action,
+                label.as_deref(),
+                icon.as_deref(),
+                *variant,
+                busy.as_deref(),
+                requires_text.as_deref(),
+                cx,
+            ),
+            Menu { items, .. } => self.render_menu_node(&path, items, window, cx),
             List {
                 key,
                 title,
@@ -865,27 +479,666 @@ impl NativeRenderer {
                 })
                 .unwrap_or_else(|| div().into_any_element()),
             Form { schema, bind, .. } => {
-                if let Some((expected, form)) = &self.embedded_form
-                    && schema == expected
-                    && bind.is_none()
-                {
-                    return div().child(form.clone()).into_any_element();
-                }
-                match self.forms.get(&path) {
-                    Some(Ok(form)) => {
-                        let root = form.root.clone();
-                        self.render_node(&root, format!("{path}.form"), window, cx)
-                    }
-                    Some(Err(error)) => div()
-                        .text_color(cx.theme().danger)
-                        .child(error.clone())
-                        .into_any_element(),
-                    None => div()
-                        .text_color(cx.theme().danger)
-                        .child(crate::locale::text("表单不可用", "Form unavailable"))
-                        .into_any_element(),
+                self.render_form_node(&path, schema, bind.as_deref(), window, cx)
+            }
+        }
+    }
+
+    /// 渲染分栏容器子节点，保持既有比例状态句柄。
+    ///
+    /// @author kongweiguang
+    #[inline(never)]
+    fn render_split_node(
+        &mut self,
+        children: &[NativeNode],
+        path: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut group = h_resizable(format!("external-split-{path}"));
+        if let Some(state) = self.split_states.get(path) {
+            group = group.with_state(state);
+        }
+        for (index, child) in children.iter().enumerate() {
+            let content = self.render_node(child, format!("{path}.{index}"), window, cx);
+            group =
+                group.child(resizable_panel().child(div().size_full().min_w_0().child(content)));
+        }
+        group.into_any_element()
+    }
+
+    /// 渲染栈、分组、行或工具栏布局容器，隔离单个布局臂的栈帧。
+    ///
+    /// @author kongweiguang
+    #[inline(never)]
+    fn render_container_node(
+        &mut self,
+        node: &NativeNode,
+        children: &[NativeNode],
+        path: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use NativeNodeKind::*;
+        let horizontal = matches!(&node.kind, Row { .. } | Toolbar { .. });
+        let header = horizontal && has_appearance(node, Appearance::Header);
+        let stretch_first =
+            matches!(&node.kind, Row { .. }) && has_appearance(node, Appearance::StretchFirst);
+        let between = matches!(&node.kind, Row { .. }) && has_appearance(node, Appearance::Between);
+        let gap = match &node.kind {
+            Stack { gap, .. } | Section { gap, .. } | Row { gap, .. } | Toolbar { gap, .. } => *gap,
+            _ => None,
+        };
+        let mut box_ = div()
+            .flex()
+            .when(!horizontal, |d| d.flex_col())
+            .when(horizontal, |d| d.items_center())
+            .when(between, |d| d.justify_between())
+            .when(header, |d| d.flex_wrap())
+            .min_w_0()
+            .w_full();
+        box_ = match gap.unwrap_or(Gap::Md) {
+            Gap::Sm => box_.gap_1(),
+            Gap::Md => box_.gap_2(),
+            Gap::Lg => box_.gap_4(),
+        };
+        let section_title = match &node.kind {
+            Section { title, .. } => Some(self.projection.text(title)),
+            _ => None,
+        };
+        // 分组外观由节点自身声明决定，不以“是否声明了标题”为条件：
+        // 无标题的分组也要渲染卡片，否则插件无法只靠间距分组而不占用标题槽。
+        let grouped =
+            matches!(&node.kind, Section { .. }) && has_appearance(node, Appearance::Grouped);
+        if let Some(title) = section_title.as_ref().filter(|_| !grouped) {
+            box_ = box_.child(div().font_medium().child(title.clone()));
+        }
+        let mut visible_index = 0;
+        for (index, child) in children.iter().enumerate() {
+            if !self.is_node_visible(child) {
+                continue;
+            }
+            let content = self.render_node(child, format!("{path}.{index}"), window, cx);
+            box_ = if stretch_first && visible_index == 0 {
+                box_.child(div().flex_1().min_w_0().child(content))
+            } else if stretch_first {
+                box_.child(div().flex_shrink_0().child(content))
+            } else if header && index == 0 {
+                // 标题优先占用剩余空间；狭窄面板把动作换行，避免裁掉标题或按钮。
+                box_.child(div().flex_1().min_w(rems(7.)).max_w_full().child(content))
+            } else {
+                box_.child(content)
+            };
+            visible_index += 1;
+        }
+        if grouped {
+            match section_title {
+                Some(title) if !title.trim().is_empty() => GroupBox::new()
+                    .id(format!("external-group-{path}"))
+                    .fill()
+                    .title(div().text_sm().font_medium().child(title))
+                    .child(box_)
+                    .into_any_element(),
+                // 标题为空或缺失时不再输出 GroupBox 的空标题槽，
+                // 只保留圆角卡片本体，让内部控件自己承担全部留白。
+                _ => {
+                    let theme = crate::theme::ThemeTokens::current(window, cx).for_workbench();
+                    div()
+                        .w_full()
+                        .p_4()
+                        .rounded(theme.radius_panel)
+                        .bg(cx.theme().group_box)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .child(box_)
+                        .into_any_element()
                 }
             }
+        } else {
+            box_.into_any_element()
+        }
+    }
+
+    /// 渲染可滚动视口容器。
+    ///
+    /// @author kongweiguang
+    #[inline(never)]
+    fn render_scroll_node(
+        &mut self,
+        node: &NativeNode,
+        child: &NativeNode,
+        path: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let content = self.render_node(child, format!("{path}.0"), window, cx);
+        div()
+            .id(format!("external-scroll-{path}"))
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .child(if has_appearance(node, Appearance::Inset) {
+                // 滚动条贴面板边缘；内容限宽，避免右栏放大后表单和按钮相距过远。
+                div()
+                    .flex()
+                    .justify_center()
+                    .px_4()
+                    .py_4()
+                    .child(div().w_full().min_w_0().max_w(rems(36.)).child(content))
+                    .into_any_element()
+            } else {
+                content
+            })
+            .into_any_element()
+    }
+
+    /// 渲染页签栏与当前激活页签内容。
+    ///
+    /// @author kongweiguang
+    #[inline(never)]
+    fn render_tabs_node(
+        &mut self,
+        tabs: &[kerminal_plugin_protocol::native::TabPane],
+        path: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = crate::theme::ThemeTokens::current(window, cx).for_workbench();
+        let selected = self
+            .active_tabs
+            .get(path)
+            .cloned()
+            .or_else(|| tabs.first().map(|tab| tab.id.clone()))
+            .unwrap_or_default();
+        let selected_index = tabs.iter().position(|tab| tab.id == selected).unwrap_or(0);
+        let tab_ids: Vec<String> = tabs.iter().map(|tab| tab.id.clone()).collect();
+        let path_for_click = path.to_owned();
+        let renderer_entity = cx.entity().clone();
+        let mut bar = TabBar::new(format!("external-tabs-{path}"))
+            .underline()
+            .small()
+            .selected_index(selected_index)
+            .on_click(move |index, _, app| {
+                if let Some(tab_id) = tab_ids.get(*index).cloned() {
+                    renderer_entity.update(app, |renderer, cx| {
+                        renderer.active_tabs.insert(path_for_click.clone(), tab_id);
+                        cx.notify();
+                    });
+                }
+            });
+        for tab in tabs {
+            let label = self.projection.text(&tab.title);
+            bar = bar.child(Tab::new().aria_label(label.clone()).label(label));
+        }
+        let mut content = div().flex().flex_col().gap(theme.metrics.gap).child(
+            div()
+                .w_full()
+                .border_b_1()
+                .border_color(theme.border)
+                .child(bar),
+        );
+        if let Some((index, tab)) = tabs.iter().enumerate().find(|(_, tab)| tab.id == selected) {
+            content = content.child(self.render_node(
+                &tab.content,
+                format!("{path}.{index}"),
+                window,
+                cx,
+            ));
+        }
+        content.into_any_element()
+    }
+
+    /// 渲染语义状态徽章。
+    ///
+    /// @author kongweiguang
+    #[inline(never)]
+    fn render_badge_node(
+        &self,
+        node: &NativeNode,
+        text: &str,
+        tone: Option<Tone>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = crate::theme::ThemeTokens::current(window, cx).for_workbench();
+        let (fg, bg, border, _) = tone_surface(tone.unwrap_or(Tone::Default), theme);
+        apply_text_appearance(
+            div()
+                .self_start()
+                .flex_shrink_0()
+                .max_w_full()
+                .flex()
+                .items_center()
+                .px_2()
+                .py(px(2.))
+                .rounded_full()
+                .border_1()
+                .border_color(border)
+                .bg(bg)
+                .text_size(theme.text_xs)
+                .font_medium()
+                .text_color(fg),
+            node,
+            cx,
+        )
+        .child(self.projection.text(text))
+        .into_any_element()
+    }
+
+    /// 渲染语义提示条。
+    ///
+    /// @author kongweiguang
+    #[inline(never)]
+    fn render_notice_node(
+        &self,
+        node: &NativeNode,
+        text: &str,
+        tone: Option<Tone>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = crate::theme::ThemeTokens::current(window, cx).for_workbench();
+        let (fg, bg, border, icon) = tone_surface(tone.unwrap_or(Tone::Default), theme);
+        let resolved = self.projection.text(text);
+        div()
+            .w_full()
+            .min_w_0()
+            .px(theme.metrics.panel_padding)
+            .py(theme.metrics.gap)
+            .rounded(theme.control_radius)
+            .border_1()
+            .border_color(border)
+            .bg(bg)
+            .flex()
+            .items_start()
+            .gap(theme.metrics.gap)
+            .child(
+                Icon::new(icon)
+                    .small()
+                    .text_color(fg)
+                    .mt(px(2.))
+                    .flex_shrink_0(),
+            )
+            .child(
+                apply_text_appearance(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .text_size(theme.text_sm)
+                        .text_color(fg)
+                        .whitespace_normal(),
+                    node,
+                    cx,
+                )
+                .child(resolved),
+            )
+            .into_any_element()
+    }
+
+    /// 渲染进度条节点。
+    ///
+    /// @author kongweiguang
+    #[inline(never)]
+    fn render_progress_node(&self, path: &str, value: &Value, max: Option<f64>) -> AnyElement {
+        let value = match value {
+            Value::String(value) if value.starts_with('$') => {
+                self.field_value(value).and_then(Value::as_f64)
+            }
+            _ => value.as_f64(),
+        }
+        .unwrap_or(0.0);
+        let max = max.unwrap_or(1.0).max(f64::EPSILON);
+        let percent = (value / max).clamp(0.0, 1.0) * 100.0;
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .w_full()
+            .child(
+                KitProgress::new(format!("external-progress-{path}"))
+                    .value(percent as f32)
+                    .accessibility_label(crate::locale::text("进度", "Progress"))
+                    .flex_1(),
+            )
+            .child(format!("{percent:.0}%"))
+            .into_any_element()
+    }
+
+    /// 渲染整数缩放二维码节点及空间不足回退提示。
+    ///
+    /// @author kongweiguang
+    #[inline(never)]
+    fn render_qrcode_node(
+        &self,
+        path: &str,
+        matrix: &str,
+        label: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = crate::theme::ThemeTokens::current(window, cx).for_workbench();
+        let label_text = label.map(|label| self.projection.text(label));
+        let accessibility = label_text
+            .clone()
+            .unwrap_or_else(|| crate::locale::text("二维码", "QR code").to_string());
+        let matrix = self
+            .field_value(matrix)
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if validate_qr_matrix(matrix).is_err() {
+            return div()
+                .text_size(theme.text_sm)
+                .text_color(theme.error)
+                .child(crate::locale::text(
+                    "二维码数据无效",
+                    "Invalid QR code data",
+                ))
+                .into_any_element();
+        }
+        // 底板边长按「含静区模块数 × 约 5px」求，再夹到侧栏可用宽度；这只是布局上限。
+        // 实际模块尺寸在绘制时按设备像素向下取整并居中，剩余留白属于额外静区，
+        // 不会削弱扫码对比，因此这里不为了填满而放大到非整数设备像素。
+        let total = matrix.lines().count() + QR_QUIET_ZONE * 2;
+        let plate = (total as f32 * 5.0).clamp(145.0, 280.0);
+        let matrix = matrix.to_owned();
+        let mut card = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .py_2()
+            .items_center()
+            .gap_2()
+            .id(format!("external-qrcode-{path}"))
+            .role(gpui_kit::Role::Image)
+            .aria_label(accessibility)
+            .child(
+                // 外层 1px 细边框与内边距独立于二维码画布，避免在浅色卡片上白底边缘
+                // 融进背景，同时不挤占内部 `plate` 的任何绘制像素，确保 `qr_layout` 判定不变。
+                // 不在容器外层预铺白底：仅由 `paint_qr` 对实际 QR 模块区上白底，
+                // 空间不足显示错误文本时不会残留空洞白方块。
+                div()
+                    .max_w_full()
+                    .p(px(1.0))
+                    .rounded(theme.control_radius)
+                    .border_1()
+                    .border_color(theme.border)
+                    .overflow_hidden()
+                    .child(
+                        // 底板只负责占位与正方形比例；白底由 canvas 仅在校验通过的
+                        // QR 区域内绘制，画不出二维码时不会留下一个看起来像空码的白色方块。
+                        // 用确定边长作为基准，而不是百分比宽度：百分比在自动宽度的父级里会解析
+                        // 成 auto，随后子元素 100% 高度也变 0，二维码会静默消失。确定宽度在弹性
+                        // 布局里仍可被收缩，max_w_full 再按父级宽度夹紧，正方形比例让高度跟随。
+                        // 不画边框：1px 边框会占掉内容盒，恰好够宽的二维码会被误判为画不下。
+                        div()
+                            .w(px(plate))
+                            .max_w_full()
+                            .aspect_square()
+                            .overflow_hidden()
+                            .child(
+                                // 布局完成后才知道真实可用宽度：画不下时给出可见失败状态，
+                                // 而不是让模块被舍入成 0 后静默画出空白码或截断图案。
+                                // 容器查询只提供尺寸，这里用零原点构造边界仅做可行性判断；
+                                // 真正的原点在绘制回调里由 GPUI 给出，并再次校验。
+                                container_query(move |area, window, cx| {
+                                    let theme = crate::theme::ThemeTokens::current(window, cx)
+                                        .for_workbench();
+                                    let probe = Bounds::new(point(px(0.0), px(0.0)), area);
+                                    let scale = window.scale_factor();
+                                    if qr_layout(&matrix, probe, scale).is_none() {
+                                        return div()
+                                            .size_full()
+                                            .p(theme.metrics.gap)
+                                            .bg(theme.error.opacity(0.08))
+                                            .flex()
+                                            .flex_col()
+                                            .items_center()
+                                            .justify_center()
+                                            .gap(theme.metrics.gap / 2.)
+                                            .text_size(theme.text_sm)
+                                            .text_color(theme.error)
+                                            .text_center()
+                                            .child(
+                                                Icon::new(IconName::CircleAlert)
+                                                    .small()
+                                                    .text_color(theme.error),
+                                            )
+                                            .child(crate::locale::text(
+                                                "空间不足，无法显示二维码",
+                                                "Not enough space to show the QR code",
+                                            ))
+                                            .into_any_element();
+                                    }
+                                    // 白底由 paint_qr 自己仅铺满含静区的实际二维码区域，
+                                    // 不铺满额外空白也不依赖样式背景，避免空洞白块。
+                                    canvas(
+                                        |_, _, _| (),
+                                        move |bounds, _, window, _| {
+                                            paint_qr(&matrix, bounds, window)
+                                        },
+                                    )
+                                    .size_full()
+                                    .into_any_element()
+                                }),
+                            ),
+                    ),
+            );
+        if let Some(label) = label_text {
+            card = card.child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(label),
+            );
+        }
+        card.into_any_element()
+    }
+
+    /// 渲染开关或复选框节点及远端变更提示。
+    ///
+    /// @author kongweiguang
+    #[inline(never)]
+    fn render_toggle_node(
+        &mut self,
+        path: &str,
+        bind: &str,
+        label: Option<&str>,
+        is_switch: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = crate::theme::ThemeTokens::current(window, cx).for_workbench();
+        let checked = self
+            .field_value(bind)
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let label = label.map(|s| self.projection.text(s)).unwrap_or_default();
+        let bind_for_change = bind.to_owned();
+        let control = if is_switch {
+            KitSwitch::new(format!("external-{path}"))
+                .label(label)
+                .checked(checked)
+                .on_change(cx.listener(move |renderer, checked: &bool, _, cx| {
+                    renderer.edit_field(&bind_for_change, Value::Bool(*checked), cx)
+                }))
+                .into_any_element()
+        } else {
+            KitCheckbox::new(format!("external-{path}"))
+                .label(label)
+                .checked(checked)
+                .on_change(cx.listener(move |renderer, checked: &bool, _, cx| {
+                    renderer.edit_field(&bind_for_change, Value::Bool(*checked), cx)
+                }))
+                .into_any_element()
+        };
+        if let Some(notice) = self.render_new_value_notice(path, bind, theme, cx) {
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .w_full()
+                .child(control)
+                .child(notice)
+                .into_any_element()
+        } else {
+            control
+        }
+    }
+
+    /// 渲染触发动作按钮及禁用/加载状态。
+    ///
+    /// @author kongweiguang
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn render_button_node(
+        &self,
+        node: &NativeNode,
+        path: &str,
+        action: &str,
+        label: Option<&str>,
+        icon: Option<&str>,
+        variant: Option<ButtonVariant>,
+        busy: Option<&str>,
+        requires_text: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let key = node.id.clone().unwrap_or_else(|| path.to_owned());
+        let action_owned = action.to_owned();
+        // 可编辑草稿即时更新入口；Sidecar 仍负责实际目录和地址校验。
+        let missing_text = requires_text
+            .and_then(|binding| binding.strip_prefix('$'))
+            .is_some_and(|binding| {
+                self.is_stale_runtime_binding(binding)
+                    || self
+                        .field_value(binding)
+                        .and_then(Value::as_str)
+                        .is_none_or(str::is_empty)
+            });
+        let busy = busy
+            .and_then(|path| self.field_value(path))
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+            || self.projection.state().is_action_busy(&key);
+        let resolved_icon = icon.and_then(|name| resolve_icon(&self.prepared, name));
+        let label = label.map(|label| self.projection.text(label));
+        let fallback = if resolved_icon.is_none() && label.is_none() {
+            Some(icon.unwrap_or(action).to_owned())
+        } else {
+            None
+        };
+        let accessibility = label
+            .clone()
+            .or(fallback.clone())
+            .unwrap_or_else(|| action.to_owned());
+        let button = KitButton::new(format!("external-button-{path}"))
+            .accessibility_label(accessibility)
+            .when_some(label.or(fallback), |button, label| button.label(label))
+            .when_some(resolved_icon, |button, icon| button.icon(icon))
+            .loading(busy)
+            .disabled(
+                busy || missing_text
+                    || !self.field_errors.is_empty()
+                    || self.secret_write_pending()
+                    || !matches!(self.status, OpenStatus::Ready),
+            )
+            .on_click(cx.listener(move |renderer, _, _, cx| {
+                renderer.action(key.clone(), action_owned.clone(), None, cx)
+            }));
+        match variant.unwrap_or(ButtonVariant::Secondary) {
+            ButtonVariant::Primary => button.primary(),
+            ButtonVariant::Secondary => button.secondary(),
+            ButtonVariant::Ghost => button.ghost(),
+            ButtonVariant::Danger => button.danger(),
+        }
+        .into_any_element()
+    }
+
+    /// 渲染下拉菜单动作按钮。
+    ///
+    /// @author kongweiguang
+    #[inline(never)]
+    fn render_menu_node(
+        &self,
+        path: &str,
+        items: &[kerminal_plugin_protocol::native::MenuItem],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let entries = items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| {
+                (
+                    format!("{path}.{index}"),
+                    self.projection.text(&item.label),
+                    item.action.clone(),
+                    item.danger.unwrap_or(false),
+                )
+            })
+            .collect::<Vec<_>>();
+        let renderer = cx.entity().clone();
+        let theme = crate::theme::ThemeTokens::current(window, cx).for_workbench();
+        KitButton::new(format!("external-menu-{path}"))
+            .label(crate::locale::text("更多", "More"))
+            .icon(gpui_kit::assets::IconName::Ellipsis)
+            .ghost()
+            .disabled(
+                !matches!(self.status, OpenStatus::Ready)
+                    || !self.field_errors.is_empty()
+                    || self.secret_write_pending(),
+            )
+            .dropdown_menu(move |menu, _, _| {
+                let mut menu = crate::ui_popup::dropdown_menu(menu, theme);
+                for (key, label, action, danger) in &entries {
+                    let renderer = renderer.clone();
+                    let key = key.clone();
+                    let action = action.clone();
+                    let mut entry = PopupMenuItem::new(label.clone()).on_click(move |_, _, app| {
+                        renderer.update(app, |renderer, cx| {
+                            renderer.action(key.clone(), action.clone(), None, cx)
+                        });
+                    });
+                    if *danger {
+                        entry = entry.danger();
+                    }
+                    menu = menu.item(entry);
+                }
+                menu
+            })
+            .into_any_element()
+    }
+
+    /// 渲染内嵌或声明式表单节点。
+    ///
+    /// @author kongweiguang
+    #[inline(never)]
+    fn render_form_node(
+        &mut self,
+        path: &str,
+        schema: &str,
+        bind: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if let Some((expected, form)) = &self.embedded_form
+            && schema == expected
+            && bind.is_none()
+        {
+            return div().child(form.clone()).into_any_element();
+        }
+        match self.forms.get(path) {
+            Some(Ok(form)) => {
+                let root = form.root.clone();
+                self.render_node(&root, format!("{path}.form"), window, cx)
+            }
+            Some(Err(error)) => div()
+                .text_color(cx.theme().danger)
+                .child(error.clone())
+                .into_any_element(),
+            None => div()
+                .text_color(cx.theme().danger)
+                .child(crate::locale::text("表单不可用", "Form unavailable"))
+                .into_any_element(),
         }
     }
 
@@ -947,11 +1200,13 @@ impl NativeRenderer {
             let copy_label =
                 crate::locale::text(format!("复制 {label_text}"), format!("Copy {label_text}"));
             trailing = trailing.child(
-                KitClipboard::new(format!("external-kv-copy-{path}"))
-                    .value(value_text)
-                    .xsmall()
-                    .accessibility_label(copy_label.clone())
-                    .tooltip(copy_label),
+                div().flex_shrink_0().child(
+                    KitClipboard::new(format!("external-kv-copy-{path}"))
+                        .value(value_text)
+                        .xsmall()
+                        .accessibility_label(copy_label.clone())
+                        .tooltip(copy_label),
+                ),
             );
         }
         div()
@@ -965,9 +1220,16 @@ impl NativeRenderer {
             .py_1()
             .child(
                 div()
+                    .id(format!("external-kv-label-{path}"))
                     .flex_shrink_0()
+                    .max_w(rems(8.5))
+                    .truncate()
                     .text_size(theme.text_sm)
                     .text_color(theme.field_label)
+                    .when(!label_text.is_empty(), |d| {
+                        let tip = label_text.clone();
+                        d.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                    })
                     .child(label_text),
             )
             .child(trailing)
@@ -1069,6 +1331,7 @@ impl NativeRenderer {
             let is_selected = selected.as_deref() == Some(item_key.as_str());
             let is_copied = copied.as_deref() == Some(item_key.as_str());
 
+            let tooltip_text = hint_text.unwrap_or_else(|| title_text.clone());
             let mut item_surface = div()
                 .id(format!("external-flat-row-{path}-{index}"))
                 .flex_1()
@@ -1084,8 +1347,10 @@ impl NativeRenderer {
                 .when(!is_selected, |d| {
                     d.hover(|style| style.bg(theme.surface_hover()))
                 })
-                .when_some(hint_text, |d, hint| {
-                    d.tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
+                .when(!tooltip_text.is_empty(), |d| {
+                    d.tooltip(move |window, cx| {
+                        Tooltip::new(tooltip_text.clone()).build(window, cx)
+                    })
                 })
                 .child(
                     div()
@@ -1098,18 +1363,52 @@ impl NativeRenderer {
                         .child(title_text.clone()),
                 );
 
-            if let Some(action) = on_activate.filter(|_| !disabled) {
-                let activate_key = format!("{node_key}.select.{index}");
-                let activate_action = action.to_owned();
-                let activate_item = item_key.clone();
-                item_surface = item_surface.on_click(cx.listener(move |renderer, _, _, cx| {
-                    renderer.action(
-                        activate_key.clone(),
-                        activate_action.clone(),
-                        Some(activate_item.clone()),
-                        cx,
-                    );
-                }));
+            if let Some(action) = on_activate {
+                let accessible = if is_selected {
+                    crate::locale::text(
+                        format!("{title_text}，已选择"),
+                        format!("{title_text}, selected"),
+                    )
+                } else {
+                    title_text.clone().into()
+                };
+                item_surface = item_surface
+                    .role(Role::Button)
+                    .aria_label(accessible)
+                    .aria_keyshortcuts("Enter Space");
+                if !disabled {
+                    let activate_key = format!("{node_key}.select.{index}");
+                    let activate_action = action.to_owned();
+                    let activate_item = item_key.clone();
+                    let key_for_key_down = activate_key.clone();
+                    let action_for_key_down = activate_action.clone();
+                    let item_for_key_down = activate_item.clone();
+                    item_surface = item_surface
+                        .tab_index(0)
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |renderer, _, _, cx| {
+                            renderer.action(
+                                activate_key.clone(),
+                                activate_action.clone(),
+                                Some(activate_item.clone()),
+                                cx,
+                            );
+                        }))
+                        .on_key_down(cx.listener(move |renderer, event: &KeyDownEvent, _, cx| {
+                            if matches!(
+                                event.keystroke.key.to_ascii_lowercase().as_str(),
+                                "enter" | "space" | " "
+                            ) {
+                                renderer.action(
+                                    key_for_key_down.clone(),
+                                    action_for_key_down.clone(),
+                                    Some(item_for_key_down.clone()),
+                                    cx,
+                                );
+                                cx.stop_propagation();
+                            }
+                        }));
+                }
             }
 
             if let Some(action) = row_action.clone() {
@@ -1156,13 +1455,20 @@ impl NativeRenderer {
                 .gap_2()
                 .when(is_subsequent_group, |d| d.pt_1());
             if has_groups {
+                let group_tip = visible_group.clone();
                 line = line.child(
                     div()
-                        .w(rems(2.75))
+                        .id(format!("external-flat-group-{path}-{index}"))
+                        .w(rems(4.5))
                         .flex_shrink_0()
                         .text_xs()
                         .text_color(theme.muted)
                         .truncate()
+                        .when(!group_tip.is_empty(), |d| {
+                            d.tooltip(move |window, cx| {
+                                Tooltip::new(group_tip.clone()).build(window, cx)
+                            })
+                        })
                         .child(visible_group),
                 );
             }
@@ -1172,15 +1478,72 @@ impl NativeRenderer {
         list.into_any_element()
     }
 
+    /// 当后台补丁更新了与本地草稿冲突的字段时，在字段旁提供「采纳远端」与「忽略」操作，消除死状态提示。
+    ///
+    /// @author kongweiguang
+    fn render_new_value_notice(
+        &self,
+        node_path: &str,
+        bind: &str,
+        theme: crate::theme::ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let parsed = BindingPath::parse(bind).ok()?;
+        if !self.projection.state().has_new_value(&parsed) {
+            return None;
+        }
+        let accept_bind = bind.to_owned();
+        let dismiss_bind = bind.to_owned();
+        Some(
+            div()
+                .w_full()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(theme.metrics.gap / 2.)
+                .child(
+                    div()
+                        .text_size(theme.text_xs)
+                        .text_color(theme.warning)
+                        .child(crate::locale::text("有新值", "New value available")),
+                )
+                .child(
+                    KitButton::new(format!("external-accept-remote-{node_path}"))
+                        .xsmall()
+                        .ghost()
+                        .label(crate::locale::text("采纳远端", "Use remote"))
+                        .on_click(cx.listener(move |renderer, _, window, cx| {
+                            renderer.accept_remote_field(&accept_bind, window, cx);
+                        })),
+                )
+                .child(
+                    KitButton::new(format!("external-dismiss-new-{node_path}"))
+                        .xsmall()
+                        .ghost()
+                        .label(crate::locale::text("忽略", "Dismiss"))
+                        .on_click(cx.listener(move |renderer, _, _, cx| {
+                            renderer.dismiss_new_value_field(&dismiss_bind, cx);
+                        })),
+                )
+                .into_any_element(),
+        )
+    }
+
     /// 视觉标签与输入的可访问名称共用文案；路径选择按钮不与长路径争抢宽度。
+    ///
+    /// 秘密输入与设置/宿主表单统一启用遮罩切换与密码语义，空值禁用保存并在成功后提供简明反馈。
+    ///
+    /// @author kongweiguang
     fn render_field(
         &self,
         path: &str,
         bind: &str,
         label: Option<&str>,
         node: &NativeNode,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let theme = crate::theme::ThemeTokens::current(window, cx).for_workbench();
         let mut field = div().flex().flex_col().gap_1().w_full();
         let label = label.map(|text| self.projection.text(text));
         if let Some(label) = &label {
@@ -1198,18 +1561,23 @@ impl NativeRenderer {
                         Input::new(state)
                             .flex_1()
                             .min_w_0()
+                            .when(*secret, |input| {
+                                input.mask_toggle().content_type(InputContentType::Password)
+                            })
                             .when_some(label.clone(), |input, label| input.aria_label(label)),
                     );
                     if *secret {
                         let pending = secret_write
                             .as_ref()
                             .is_some_and(|write| write.is_pending());
+                        let empty = state.read(cx).value().is_empty();
+                        let ready = matches!(self.status, OpenStatus::Ready);
                         let path = path.to_owned();
                         row = row.child(
                             KitButton::new(format!("external-secret-{path}"))
                                 .label(crate::locale::text("保存", "Save"))
                                 .loading(pending)
-                                .disabled(pending)
+                                .disabled(pending || empty || !ready)
                                 .on_click(cx.listener(move |renderer, _, _, cx| {
                                     renderer.save_secret(&path, cx)
                                 })),
@@ -1227,7 +1595,24 @@ impl NativeRenderer {
                                 })),
                         );
                     }
-                    field.child(row)
+                    let mut field = field.child(row);
+                    if *secret && secret_write.as_ref().is_some_and(|write| write.is_saved()) {
+                        field = field.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .text_size(theme.text_xs)
+                                .text_color(theme.settings_saved_foreground())
+                                .child(
+                                    Icon::new(IconName::Check)
+                                        .xsmall()
+                                        .text_color(theme.settings_saved_foreground()),
+                                )
+                                .child(crate::locale::text("已保存", "Saved")),
+                        );
+                    }
+                    field
                 }
                 FieldControl::Textarea { state, .. } => field.child(Textarea::new(state).w_full()),
                 FieldControl::Select { state, .. } => {
@@ -1265,15 +1650,8 @@ impl NativeRenderer {
                 ));
             }
         }
-        if let Ok(path) = BindingPath::parse(bind)
-            && self.projection.state().has_new_value(&path)
-        {
-            field = field.child(
-                div()
-                    .text_sm()
-                    .text_color(cx.theme().warning)
-                    .child(crate::locale::text("有新值", "New value available")),
-            );
+        if let Some(notice) = self.render_new_value_notice(path, bind, theme, cx) {
+            field = field.child(notice);
         }
         if let Some(error) = self.field_errors.get(bind) {
             field = field.child(
@@ -1369,6 +1747,94 @@ impl NativeRenderer {
             }
         }
     }
+}
+
+/// 将语义色调映射到主题前景色；保持单一定义源供 Text/Badge/Notice 共用。
+///
+/// @author kongweiguang
+fn tone_foreground(tone: Tone, theme: crate::theme::ThemeTokens) -> gpui_kit::Hsla {
+    match tone {
+        Tone::Default => theme.foreground,
+        Tone::Muted => theme.muted,
+        Tone::Success => theme.success,
+        Tone::Warning => theme.warning,
+        Tone::Danger => theme.error,
+    }
+}
+
+/// 将语义色调映射到前景色、低透明底色、边框与语义图标。
+///
+/// @author kongweiguang
+fn tone_surface(
+    tone: Tone,
+    theme: crate::theme::ThemeTokens,
+) -> (
+    gpui_kit::Hsla,
+    gpui_kit::Hsla,
+    gpui_kit::Hsla,
+    gpui_kit::assets::IconName,
+) {
+    match tone {
+        Tone::Default => (
+            theme.foreground,
+            theme.secondary,
+            theme.border,
+            IconName::Info,
+        ),
+        Tone::Muted => (
+            theme.muted,
+            theme.muted_surface(),
+            theme.border,
+            IconName::Info,
+        ),
+        Tone::Success => (
+            theme.success,
+            theme.success.opacity(0.10),
+            theme.success.opacity(0.28),
+            IconName::CircleCheck,
+        ),
+        Tone::Warning => (
+            theme.warning,
+            theme.warning.opacity(0.10),
+            theme.warning.opacity(0.28),
+            IconName::TriangleAlert,
+        ),
+        Tone::Danger => (
+            theme.error,
+            theme.error.opacity(0.10),
+            theme.error.opacity(0.28),
+            IconName::CircleAlert,
+        ),
+    }
+}
+
+/// 统一应用节点声明的排版外观（Title/Label/Caption/Value/Mono），不覆盖节点已声明的 `tone` 前景色。
+///
+/// @author kongweiguang
+fn apply_text_appearance<E: Styled + gpui_kit::prelude::FluentBuilder>(
+    element: E,
+    node: &NativeNode,
+    cx: &gpui_kit::App,
+) -> E {
+    element
+        .when(has_appearance(node, Appearance::Title), |d| {
+            d.text_xl().font_semibold()
+        })
+        .when(has_appearance(node, Appearance::Label), |d| {
+            d.text_sm().font_semibold()
+        })
+        .when(has_appearance(node, Appearance::Caption), |d| d.text_sm())
+        .when(has_appearance(node, Appearance::CenteredCaption), |d| {
+            d.w_full().text_sm().text_center()
+        })
+        .when(has_appearance(node, Appearance::Value), |d| {
+            d.text_sm().whitespace_normal()
+        })
+        .when(has_appearance(node, Appearance::Mono), |d| {
+            d.font_family(cx.theme().mono_font_family.clone())
+                .text_sm()
+                .font_medium()
+        })
 }
 
 /// 只识别节点类型化字段声明的宿主演示外观，不再解析非结构化扩展字典。
@@ -1587,12 +2053,18 @@ fn aligned_origin(origin: f32, slack: f32) -> Option<f32> {
 
 /// 只绘制已验证的 0/1 方阵：浅底深模块保证扫码对比，模块来自插件编码而非宿主依赖。
 /// 函数内重新校验而非信任渲染分支，避免绕过 `qr_layout` 后把任意文本当作图形解释。
+/// 白底仅铺满含静区的实际二维码矩形，不在空间不足或多余边距处留下空洞白方块。
 /// @author kongweiguang
 fn paint_qr(matrix: &str, area: Bounds<Pixels>, window: &mut Window) {
     let Some(layout) = qr_layout(matrix, area, window.scale_factor()) else {
         return;
     };
-    window.paint_quad(fill(area, white()));
+    let side = px(layout.total_modules() as f32 * layout.module_px());
+    let qr_bounds = Bounds::new(
+        point(px(layout.origin_x), px(layout.origin_y)),
+        size(side, side),
+    );
+    window.paint_quad(fill(qr_bounds, white()));
     // 连续深色模块合并为一次绘制，减少四边形数量；几何由 QrLayout 统一给出，绘制与
     // 回归测试共享同一坐标来源，避免遍历范围与静区偏移再次脱节。
     let module = px(layout.module_px());

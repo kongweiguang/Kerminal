@@ -1092,6 +1092,9 @@ impl RootView {
 
 /// 把恢复回执记入真实运行态与 controller，和是否显示普通错误解耦，停止期间也不能跳过资源账目。
 ///
+/// 恢复失败在标记 `RestoreFailed` 后同步将最终 `visible_message` 写入对应 pane 运行态 `status`，
+/// 避免多 pane 并发恢复失败时每个 pane 只展示泛化失败文案。
+///
 /// @author kongweiguang
 fn record_workspace_restore_failure(
     runtime: &mut WorkspaceRuntime,
@@ -1114,7 +1117,7 @@ fn record_workspace_restore_failure(
             )
         ));
     }
-    if runtime.mark_restore_failed(pane_id).is_err() {
+    let restore_marked = if runtime.mark_restore_failed(pane_id).is_err() {
         visible_message = SharedString::from(format!(
             "{} {}",
             visible_message,
@@ -1123,7 +1126,10 @@ fn record_workspace_restore_failure(
                 "The pane changed state before the restore failure could be recorded.",
             )
         ));
-    }
+        false
+    } else {
+        true
+    };
     if let Some(controller) = controller.as_deref_mut()
         && let Some(tab_id) = runtime.pane(pane_id).map(|pane| pane.tab_id.clone())
     {
@@ -1137,6 +1143,9 @@ fn record_workspace_restore_failure(
     {
         visible_message =
             SharedString::from(format!("{} {}", visible_message, error.public_message()));
+    }
+    if restore_marked {
+        let _ = runtime.set_status(pane_id, Some(visible_message.clone()));
     }
     visible_message
 }

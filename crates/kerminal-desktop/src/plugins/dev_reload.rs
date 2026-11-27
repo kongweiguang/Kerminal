@@ -266,6 +266,10 @@ pub(super) fn validate_frozen_contract(
 }
 
 /// 回执只含代次及受控错误；CLI/验收能区分已请求与已完成，不泄漏本机路径。
+///
+/// 写入前确保 `plugins/` 目录存在，与 `sdk/cli` 写入 `plugins/dev-reload.json` 及迁移白名单保持同一路径契约。
+///
+/// @author kongweiguang
 async fn write_receipt(
     path: &Path,
     generation: Option<u64>,
@@ -280,6 +284,11 @@ async fn write_receipt(
     let bytes = serde_json::to_vec(&value).map_err(|source| {
         AppError::infrastructure_with_source("编码开发插件重载回执失败", source)
     })?;
+    if let Some(parent) = path.parent() {
+        tokio::fs::create_dir_all(parent).await.map_err(|source| {
+            AppError::infrastructure_with_source("创建开发插件重载目录失败", source)
+        })?;
+    }
     tokio::fs::write(path, bytes)
         .await
         .map_err(|source| AppError::infrastructure_with_source("保存开发插件重载回执失败", source))

@@ -2150,7 +2150,7 @@ async fn oneshot_plugin_rejects_persistent_event_subscription() {
     let f = fixture();
     let oneshot_id = PluginId::parse("acme.oneshot").unwrap();
     let settings = PluginSettingsService::new(f.store.clone(), f.store.clone(), f.store.clone());
-    let process = Arc::new(Process::new(&[oneshot_id.clone()]));
+    let process = Arc::new(Process::new(std::slice::from_ref(&oneshot_id)));
     let events = Arc::new(PluginEventSubscriptions::new(process.clone()));
     let api = PluginHostApiService::new(
         vec![prepared_oneshot(oneshot_id.as_str())],
@@ -2450,4 +2450,220 @@ async fn shell_open_external_enforces_url_security_policy() {
             "blocked URL: {blocked}"
         );
     }
+}
+
+#[tokio::test]
+/// `port_forward.*` 严格隔离插件与 UI 转发所有权：禁止跨插件/跨 UI 停用，崩溃清理与宿主退出仅级联回收各自名下转发。
+///
+/// @author kongweiguang
+async fn port_forward_ownership_prevents_cross_plugin_stop_and_cascades_cleanup() {
+    let f = fixture();
+    let shared_closed = Arc::new(AtomicBool::new(false));
+    let port_forwards = PortForwardService::new(Arc::new(StubForwardRuntime {
+        closed: shared_closed,
+    }));
+
+    // 模拟 UI 直接启动的一条端口转发，插件无权停用且插件级联回收不得误停它
+    let ui_forward = port_forwards
+        .start(
+            kerminal_domain::operations::PortForwardConfig {
+                host_id: HostId::parse("prod-1").unwrap(),
+                name: "ui-tunnel".into(),
+                kind: kerminal_domain::operations::ForwardKind::Local,
+                bind: ForwardEndpoint::new("127.0.0.1", 18100).unwrap(),
+                destination: Some(ForwardEndpoint::new("127.0.0.1", 80).unwrap()),
+                proxy_protocol: None,
+                remote_access_scope: None,
+                proxy_apply_scope: kerminal_domain::operations::ProxyApplyScope::None,
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+    let api = f.api.with_port_forwards(port_forwards.clone());
+    let first_started = invoke(
+        &api,
+        &f.first,
+        None,
+        "port_forward.start",
+        json!({
+            "hostId": "prod-1",
+            "kind": "local",
+            "sourcePort": 18101,
+            "targetHost": "127.0.0.1",
+            "targetPort": 8080,
+            "name": "first-tunnel"
+        }),
+    )
+    .await
+    .unwrap();
+    let first_id = first_started["id"].as_str().unwrap().to_owned();
+
+    let second_started = invoke(
+        &api,
+        &f.second,
+        None,
+        "port_forward.start",
+        json!({
+            "hostId": "prod-1",
+            "kind": "local",
+            "sourcePort": 18102,
+            "targetHost": "127.0.0.1",
+            "targetPort": 8081,
+            "name": "second-tunnel"
+        }),
+    )
+    .await
+    .unwrap();
+    let second_id = second_started["id"].as_str().unwrap().to_owned();
+
+    // 跨插件或对 UI 转发调用 port_forward.stop 一律返回 PERMISSION_DENIED
+    let cross_plugin_err = invoke(
+        &api,
+        &f.second,
+        None,
+        "port_forward.stop",
+        json!({ "forwardId": first_id }),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(cross_plugin_err.code, error_code::PERMISSION_DENIED);
+
+    let cross_ui_err = invoke(
+        &api,
+        &f.first,
+        None,
+        "port_forward.stop",
+        json!({ "forwardId": ui_forward.forward.id }),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(cross_ui_err.code, error_code::PERMISSION_DENIED);
+    assert_eq!(port_forwards.list().await.len(), 3);
+
+    // 仅清理 first 插件名下转发，second 与 UI 转发必须继续保持活跃
+    let cleaned_first = api
+        .handle_process_state_event(
+            &f.first,
+            "crashed",
+            tokio::time::Instant::now() + Duration::from_secs(2),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cleaned_first, 1);
+    let remaining_ids: Vec<_> = port_forwards
+        .list()
+        .await
+        .into_iter()
+        .map(|item| item.forward.id)
+        .collect();
+    assert!(!remaining_ids.contains(&first_id));
+    assert!(remaining_ids.contains(&second_id));
+    assert!(remaining_ids.contains(&ui_forward.forward.id));
+
+    // 全部插件级联清理仅关闭 second，仍不得误停 UI 转发
+    let cleaned_all = api
+        .cleanup_all_plugin_sessions_until(tokio::time::Instant::now() + Duration::from_secs(2))
+        .await
+        .unwrap();
+    assert_eq!(cleaned_all, 1);
+    let final_ids: Vec<_> = port_forwards
+        .list()
+        .await
+        .into_iter()
+        .map(|item| item.forward.id)
+        .collect();
+    assert_eq!(final_ids, vec![ui_forward.forward.id.clone()]);
+
+    port_forwards.stop(&ui_forward.forward.id).await.unwrap();
+}
+
+struct StalledActivateProcess {
+    entered: Arc<tokio::sync::Notify>,
+    events: broadcast::Sender<PluginProcessMessage>,
+}
+
+#[async_trait]
+impl PluginProcessPort for StalledActivateProcess {
+    fn register_host_router(&self, _: Weak<dyn PluginHostRouter>) -> AppResult<()> {
+        Ok(())
+    }
+    fn state(&self, _: &PluginId) -> AppResult<PluginRuntimeState> {
+        Ok(PluginRuntimeState::Starting)
+    }
+    async fn activate(&self, _: &PluginId, _: Instant) -> AppResult<u64> {
+        self.entered.notify_waiters();
+        std::future::pending::<AppResult<u64>>().await
+    }
+    async fn call(
+        &self,
+        _: &PluginId,
+        _: u64,
+        _: &str,
+        _: Value,
+        _: Instant,
+        _: CancellationToken,
+    ) -> AppResult<Value> {
+        Err(AppError::unsupported("握手未完成不应进入 call"))
+    }
+    async fn notify(&self, _: &PluginId, _: u64, _: &str, _: Value, _: Instant) -> AppResult<()> {
+        Ok(())
+    }
+    fn subscribe(&self) -> broadcast::Receiver<PluginProcessMessage> {
+        self.events.subscribe()
+    }
+    async fn shutdown_until(&self, _: Instant) -> AppResult<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+/// `PluginRuntimeService::call_plugin` 在 Sidecar 激活握手阻塞期间也必须立即响应 `cancellation`。
+///
+/// @author kongweiguang
+async fn call_plugin_cancels_immediately_during_sidecar_handshake() {
+    let f = fixture();
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let (events, _) = broadcast::channel(8);
+    let process = Arc::new(StalledActivateProcess {
+        entered: entered.clone(),
+        events,
+    });
+    let executor = ApplicationTaskExecutor::new(tokio::runtime::Handle::current());
+    let runtime = PluginRuntimeService::new(
+        vec![PluginRuntimeDescriptor::from_prepared(prepared(
+            f.first.as_str(),
+        ))],
+        process,
+        Arc::new(f.api),
+        executor,
+    )
+    .unwrap();
+
+    let cancel = CancellationToken::new();
+    let call_cancel = cancel.clone();
+    let plugin = f.first.clone();
+    let task = tokio::spawn(async move {
+        runtime
+            .call_plugin(
+                plugin,
+                "host.test".into(),
+                json!({}),
+                Instant::now() + Duration::from_secs(10),
+                call_cancel,
+            )
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(2), entered.notified())
+        .await
+        .expect("应已进入 Sidecar activate 握手");
+    cancel.cancel();
+
+    let error = tokio::time::timeout(Duration::from_secs(1), task)
+        .await
+        .expect("取消后必须立即退出握手等待")
+        .expect("join")
+        .unwrap_err();
+    assert_eq!(error.public_code(), PublicErrorCode::Cancelled);
 }

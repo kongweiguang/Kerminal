@@ -173,11 +173,12 @@ fn runtime_select_choices(value: Option<&Value>) -> Vec<NativeChoice> {
         .collect()
 }
 
-/// 窗口线程只保留写入和编辑标志，不为比较回执再次保存秘密明文。
+/// 窗口线程只保留写入、编辑与保存回执标志，不为比较回执再次保存秘密明文。
 #[derive(Default)]
 pub(super) struct SecretWriteState {
     pending: Cell<bool>,
     changed: Cell<bool>,
+    saved: Cell<bool>,
 }
 
 impl SecretWriteState {
@@ -187,14 +188,16 @@ impl SecretWriteState {
             return false;
         }
         self.changed.set(false);
+        self.saved.set(false);
         true
     }
 
-    /// 写入期间的任何编辑都必须保留，即使随后又改回原值。
+    /// 写入期间或保存之后发生的任何编辑都必须保留，并清除上次“已保存”提示。
     fn edited(&self) {
         if self.pending.get() {
             self.changed.set(true);
         }
+        self.saved.set(false);
     }
 
     /// 回执结束门禁，并告知调用方是否仍可安全清空输入。
@@ -203,9 +206,23 @@ impl SecretWriteState {
         !self.changed.get()
     }
 
+    /// 在未发生后续编辑的情况下记录秘密已写入 Vault，向用户展示简明保存反馈。
+    ///
+    /// @author kongweiguang
+    fn mark_saved(&self) {
+        self.saved.set(true);
+    }
+
     /// 关闭和动作需要等待 Vault 回执，避免使用未确认的引用。
     pub(super) fn is_pending(&self) -> bool {
         self.pending.get()
+    }
+
+    /// 刚完成保存且尚未再次编辑时返回 `true`。
+    ///
+    /// @author kongweiguang
+    pub(super) fn is_saved(&self) -> bool {
+        self.saved.get()
     }
 }
 
@@ -660,6 +677,7 @@ impl NativeRenderer {
                         if let Some(write) = &secret_events {
                             write.edited();
                         }
+                        cx.notify();
                     }
                     InputEvent::Change if !secret => {
                         let text = input.read(cx).value().to_string();
@@ -762,6 +780,36 @@ impl NativeRenderer {
             }
         }
         cx.notify();
+    }
+
+    /// 显式采纳服务端最新值并同步对应控件与集合，同时清除本地校验错误。
+    ///
+    /// @author kongweiguang
+    pub(super) fn accept_remote_field(
+        &mut self,
+        bind: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Ok(path) = BindingPath::parse(bind)
+            && self.projection.state_mut().accept_remote(&path).is_ok()
+        {
+            self.field_errors.remove(bind);
+            self.sync_controls(window, cx);
+            self.sync_collections(cx);
+            self.notify_content_state_changed(cx);
+            cx.notify();
+        }
+    }
+
+    /// 忽略新值冲突提示，保留当前本地草稿等待后续提交或手动覆盖。
+    ///
+    /// @author kongweiguang
+    pub(super) fn dismiss_new_value_field(&mut self, bind: &str, cx: &mut Context<Self>) {
+        if let Ok(path) = BindingPath::parse(bind) {
+            self.projection.state_mut().acknowledge_new_value(&path);
+            cx.notify();
+        }
     }
 
     /// 只同步非秘密且当前没有无效输入的字段，避免后台补丁覆盖用户输入。
@@ -939,6 +987,7 @@ impl NativeRenderer {
                     Ok((bind, reference)) => {
                         if unchanged {
                             state.update(cx, |input, cx| input.set_value("", window, cx));
+                            write.mark_saved();
                         }
                         renderer.edit_field(&bind, Value::String(reference), cx);
                     }

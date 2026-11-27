@@ -120,8 +120,14 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyView, App, AppContext as _, Context, Entity, IntoElement, Render, Subscription, Window,
-    component::button::{Button, ButtonVariants as _},
+    AnyElement, AnyView, App, AppContext as _, Context, Entity, IntoElement, Render, Subscription,
+    Window,
+    assets::IconName,
+    component::{
+        Icon, Sizable as _,
+        button::{Button, ButtonVariants as _},
+        spinner::Spinner,
+    },
     div,
     prelude::*,
 };
@@ -196,6 +202,9 @@ pub struct NativeRenderer {
         BTreeMap<String, Entity<gpui_kit::component::resizable::ResizableState>>,
     pub(super) cancellation: CancellationToken,
     pub(super) operation_cancellation: CancellationToken,
+    watch_active: bool,
+    watch_generation: u64,
+    watch_cancellation: CancellationToken,
     reload_sequence: u64,
     pending_reload: Option<Arc<PreparedPlugin>>,
     reopened_generation: Option<u64>,
@@ -297,6 +306,8 @@ impl NativeRenderer {
         }
         let saved_state = config.saved_state;
         let entity = cx.new(|cx| {
+            let cancellation = CancellationToken::new();
+            let watch_cancellation = cancellation.child_token();
             let mut renderer = Self {
                 projection,
                 prepared: config.prepared,
@@ -315,8 +326,11 @@ impl NativeRenderer {
                 embedded_form: config.embedded_form,
                 active_tabs: BTreeMap::new(),
                 split_states: BTreeMap::new(),
-                cancellation: CancellationToken::new(),
+                cancellation,
                 operation_cancellation: CancellationToken::new(),
+                watch_active: false,
+                watch_generation: 0,
+                watch_cancellation,
                 reload_sequence: 1,
                 pending_reload: None,
                 reopened_generation: None,
@@ -441,7 +455,10 @@ impl NativeRenderer {
             return;
         }
         let Some(attempt) = self.open_attempt.checked_add(1) else {
-            self.status = OpenStatus::Failed("视图重试次数已耗尽".into());
+            self.status = OpenStatus::Failed(
+                crate::locale::text("视图重试次数已耗尽", "Plugin view retry limit exceeded")
+                    .to_string(),
+            );
             cx.notify();
             return;
         };
@@ -483,8 +500,34 @@ impl NativeRenderer {
         .detach();
     }
 
+    /// 断线或事件流退出后重新建立运行时订阅，避免 `retry()` 仅恢复快照却永久丢失后续事件。
+    ///
+    /// @author kongweiguang
+    fn ensure_watch(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.watch_active {
+            return true;
+        }
+        match self.runtime.subscribe(&self.identity) {
+            Ok(subscription) => {
+                self.watch(subscription, cx);
+                true
+            }
+            Err(error) => {
+                self.status = OpenStatus::Failed(error.public_message().to_owned());
+                cx.notify();
+                false
+            }
+        }
+    }
+
     /// 已登记的实例只能从应用层快照恢复；重新发送 open 会与现有实例冲突。
+    /// 若此前事件流中断，必须先重建 `watch()` 订阅再恢复快照，防止假恢复丢失后续事件。
+    ///
+    /// @author kongweiguang
     fn retry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.ensure_watch(cx) {
+            return;
+        }
         if self.pending_reload.is_some() {
             self.finish_development_reload(window, cx);
             if self.pending_reload.is_some() || self.process_generation.is_some() {
@@ -530,7 +573,13 @@ impl NativeRenderer {
             return;
         }
         let Some(attempt) = self.reopen_attempt.checked_add(1) else {
-            self.status = OpenStatus::Failed("插件视图重试代次已耗尽".into());
+            self.status = OpenStatus::Failed(
+                crate::locale::text(
+                    "插件视图重试代次已耗尽",
+                    "Plugin view retry generation exhausted",
+                )
+                .to_string(),
+            );
             cx.notify();
             return;
         };
@@ -592,7 +641,13 @@ impl NativeRenderer {
                 self.send_visibility(cx);
                 self.flush_collections(cx);
             } else {
-                self.status = OpenStatus::Failed("插件视图数据无法恢复，请重试".into());
+                self.status = OpenStatus::Failed(
+                    crate::locale::text(
+                        "插件视图数据无法恢复，请重试",
+                        "Plugin view data could not be recovered; please retry",
+                    )
+                    .to_string(),
+                );
             }
         }
         cx.notify();
@@ -632,7 +687,13 @@ impl NativeRenderer {
         // 适配器读取快照时同步推进订阅修订游标，较旧缓冲补丁不再重放。
         self.pending_updates.clear();
         if !self.resync() {
-            self.status = OpenStatus::Failed("插件视图数据无法恢复，请重试".into());
+            self.status = OpenStatus::Failed(
+                crate::locale::text(
+                    "插件视图数据无法恢复，请重试",
+                    "Plugin view data could not be recovered; please retry",
+                )
+                .to_string(),
+            );
         } else {
             self.status = OpenStatus::Ready;
             self.send_visibility(cx);
@@ -669,7 +730,13 @@ impl NativeRenderer {
             return;
         };
         if self.secret_write_pending() || !self.field_errors.is_empty() || self.fields.values().any(|field| matches!(field, FieldControl::Input { state, secret: true, .. } if !state.read(cx).value().is_empty())) {
-            self.status = OpenStatus::Failed("请先处理未保存的秘密或无效输入，再重试加载".into());
+            self.status = OpenStatus::Failed(
+                crate::locale::text(
+                    "请先处理未保存的秘密或无效输入，再重试加载",
+                    "Resolve unsaved secrets or invalid inputs before reloading",
+                )
+                .to_string(),
+            );
             cx.notify();
             return;
         }
@@ -706,7 +773,13 @@ impl NativeRenderer {
                 self.send_visibility(cx);
                 self.flush_collections(cx);
             } else {
-                self.status = OpenStatus::Failed("插件视图数据无法恢复，请重试".into());
+                self.status = OpenStatus::Failed(
+                    crate::locale::text(
+                        "插件视图数据无法恢复，请重试",
+                        "Plugin view data could not be recovered; please retry",
+                    )
+                    .to_string(),
+                );
             }
         } else {
             self.status = OpenStatus::Recovering;
@@ -715,8 +788,18 @@ impl NativeRenderer {
     }
 
     /// 收到的事件始终校验完整实例身份；溢出和通道关闭不会被解释成正常状态。
+    ///
+    /// 每次启动新订阅前会取消上一条订阅令牌并推进 `watch_generation`，退出时标记
+    /// `watch_active = false`，确保 `retry()` 能识别断线并重新订阅。
+    ///
+    /// @author kongweiguang
     fn watch(&mut self, mut subscription: Box<dyn RuntimeSubscription>, cx: &mut Context<Self>) {
-        let cancellation = self.cancellation.child_token();
+        self.watch_cancellation.cancel();
+        self.watch_cancellation = self.cancellation.child_token();
+        self.watch_generation = self.watch_generation.wrapping_add(1);
+        self.watch_active = true;
+        let generation = self.watch_generation;
+        let cancellation = self.watch_cancellation.clone();
         cx.spawn(async move |this, cx| {
             loop {
                 let event = subscription.recv(cancellation.clone()).await;
@@ -732,8 +815,17 @@ impl NativeRenderer {
                     Ok(None) if cancellation.is_cancelled() => break,
                     Ok(None) | Err(_) => {
                         let _ = this.update(cx, |renderer, cx| {
-                            renderer.status = OpenStatus::Failed("插件视图事件连接已中断".into());
-                            cx.notify();
+                            if renderer.watch_generation == generation {
+                                renderer.watch_active = false;
+                                renderer.status = OpenStatus::Failed(
+                                    crate::locale::text(
+                                        "插件视图事件连接已中断",
+                                        "Plugin view event connection interrupted",
+                                    )
+                                    .to_string(),
+                                );
+                                cx.notify();
+                            }
                         });
                         break;
                     }
@@ -756,7 +848,13 @@ impl NativeRenderer {
                         self.needs_resync = true;
                     }
                     if self.needs_resync && !self.resync() {
-                        self.status = OpenStatus::Failed("插件视图更新不完整".into());
+                        self.status = OpenStatus::Failed(
+                            crate::locale::text(
+                                "插件视图更新不完整",
+                                "Plugin view update was incomplete",
+                            )
+                            .to_string(),
+                        );
                     } else if matches!(self.status, OpenStatus::Recovering) {
                         self.status = OpenStatus::Ready;
                         self.send_visibility(cx);
@@ -802,17 +900,32 @@ impl NativeRenderer {
                                 .advance_generation(next)
                                 .is_err()
                             {
-                                self.status = OpenStatus::Failed("插件视图恢复代次失效".into());
+                                self.status = OpenStatus::Failed(
+                                    crate::locale::text(
+                                        "插件视图恢复代次失效",
+                                        "Plugin view recovery generation invalid",
+                                    )
+                                    .to_string(),
+                                );
                             }
                         } else {
-                            self.status = OpenStatus::Failed("插件视图恢复代次已耗尽".into());
+                            self.status = OpenStatus::Failed(
+                                crate::locale::text(
+                                    "插件视图恢复代次已耗尽",
+                                    "Plugin view recovery generation exhausted",
+                                )
+                                .to_string(),
+                            );
                         }
                     }
                     // 进程就绪不代表对应视图已重新打开，必须等待实例级恢复回执。
                     PluginRuntimeState::Ready { .. }
                         if matches!(self.status, OpenStatus::Recovering) => {}
                     PluginRuntimeState::Failed => {
-                        self.status = OpenStatus::Failed("插件进程不可用".into())
+                        self.status = OpenStatus::Failed(
+                            crate::locale::text("插件进程不可用", "Plugin process unavailable")
+                                .to_string(),
+                        )
                     }
                     _ => {}
                 }
@@ -833,7 +946,13 @@ impl NativeRenderer {
                     .advance_generation(self.reload_sequence)
                     .is_err()
                 {
-                    self.status = OpenStatus::Failed("插件视图重载代次失效".into());
+                    self.status = OpenStatus::Failed(
+                        crate::locale::text(
+                            "插件视图重载代次失效",
+                            "Plugin view reload generation invalid",
+                        )
+                        .to_string(),
+                    );
                 } else {
                     self.finish_development_reload(window, cx);
                 }
@@ -876,7 +995,13 @@ impl NativeRenderer {
                     self.sync_controls(window, cx);
                     self.sync_collections(cx);
                 } else {
-                    self.status = OpenStatus::Failed("插件视图事件丢失，无法恢复数据".into());
+                    self.status = OpenStatus::Failed(
+                        crate::locale::text(
+                            "插件视图事件丢失，无法恢复数据",
+                            "Plugin view events were lost and data could not be recovered",
+                        )
+                        .to_string(),
+                    );
                 }
             }
             _ => {}
@@ -1085,13 +1210,67 @@ fn matches_inline_action_error(inline: Option<&Value>, error: &AppError) -> bool
 impl Drop for NativeRenderer {
     /// 实体结束时协作取消订阅和请求；显式关闭回执仍由宿主生命周期负责。
     fn drop(&mut self) {
+        self.watch_cancellation.cancel();
         self.cancellation.cancel();
         self.operation_cancellation.cancel();
     }
 }
 
+impl NativeRenderer {
+    /// 统一渲染语义化错误横幅，复用主题色板、边框与间距，按需附带重试或关闭动作。
+    ///
+    /// @author kongweiguang
+    fn render_error_banner(
+        id: &'static str,
+        message: String,
+        action: AnyElement,
+        theme: crate::theme::ThemeTokens,
+    ) -> AnyElement {
+        div()
+            .id(id)
+            .w_full()
+            .px(theme.metrics.panel_padding)
+            .py(theme.metrics.gap)
+            .rounded(theme.control_radius)
+            .border_1()
+            .border_color(theme.error.opacity(0.3))
+            .bg(theme.error.opacity(0.08))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(theme.metrics.gap)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(theme.metrics.gap)
+                    .min_w_0()
+                    .flex_1()
+                    .child(
+                        Icon::new(IconName::CircleAlert)
+                            .small()
+                            .text_color(theme.error)
+                            .flex_shrink_0(),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .text_size(theme.text_sm)
+                            .text_color(theme.error)
+                            .whitespace_normal()
+                            .child(message),
+                    ),
+            )
+            .child(action)
+            .into_any_element()
+    }
+}
+
 impl Render for NativeRenderer {
-    /// 局部错误和重试固定在视图内；原有控件继续保留草稿和布局。
+    /// 局部错误、加载指示和重试固定在视图内；原有控件继续保留草稿和布局。
+    ///
+    /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let locale = gpui_kit::component::locale().to_string();
         if self.locale != locale {
@@ -1099,27 +1278,73 @@ impl Render for NativeRenderer {
             self.projection.set_locale(locale);
             self.refresh_locale(window, cx);
         }
+        let theme = crate::theme::ThemeTokens::current(window, cx).for_workbench();
         let root = self.projection.view().root.clone();
         let content = self.render_node(&root, "root".to_owned(), window, cx);
-        let mut container = div().size_full().flex().flex_col().gap_2();
+        let mut container = div().size_full().flex().flex_col().gap(theme.metrics.gap);
         if let OpenStatus::Failed(message) = &self.status {
             let retry = Button::new("external-view-retry")
-                .label("重试")
+                .small()
+                .label(crate::locale::text("重试", "Retry"))
                 .ghost()
-                .on_click(cx.listener(|renderer, _, window, cx| renderer.retry(window, cx)));
-            container = container.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(message.clone())
-                    .child(retry),
-            );
+                .flex_shrink_0()
+                .on_click(cx.listener(|renderer, _, window, cx| renderer.retry(window, cx)))
+                .into_any_element();
+            container = container.child(Self::render_error_banner(
+                "external-view-failed-banner",
+                message.clone(),
+                retry,
+                theme,
+            ));
         }
         if let Some(error) = &self.error {
-            container = container.child(div().child(error.clone()));
+            let dismiss = crate::ui_button::icon_button(
+                "external-view-error-dismiss",
+                IconName::Close,
+                crate::locale::text("关闭错误提示", "Dismiss error"),
+            )
+            .tooltip(crate::locale::text("关闭", "Dismiss"))
+            .on_click(cx.listener(|renderer, _, _, cx| {
+                renderer.error = None;
+                cx.notify();
+            }))
+            .into_any_element();
+            container = container.child(Self::render_error_banner(
+                "external-view-error-banner",
+                error.clone(),
+                dismiss,
+                theme,
+            ));
         }
-        container.child(content)
+        let mut body = div().relative().flex_1().min_h_0().w_full().child(content);
+        if matches!(self.status, OpenStatus::Opening | OpenStatus::Recovering) {
+            let status_label = match self.status {
+                OpenStatus::Opening => crate::locale::text("正在启动…", "Starting…"),
+                OpenStatus::Recovering => crate::locale::text("正在恢复…", "Recovering…"),
+                _ => unreachable!(),
+            };
+            body = body.child(
+                div()
+                    .id("external-view-loading")
+                    .absolute()
+                    .bottom(theme.metrics.gap)
+                    .right(theme.metrics.panel_padding)
+                    .px(theme.metrics.panel_padding)
+                    .py(theme.metrics.gap / 2.)
+                    .rounded(theme.control_radius)
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.floating_surface)
+                    .flex()
+                    .items_center()
+                    .gap(theme.metrics.gap / 2.)
+                    .text_size(theme.text_sm)
+                    .text_color(theme.muted)
+                    .child(Spinner::new().small().color(theme.muted))
+                    .child(status_label),
+            );
+        }
+        container.child(body)
     }
 }
 

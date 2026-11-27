@@ -12,8 +12,10 @@ use crate::{
 use gpui_kit::{
     AnyView, App, AppContext as _, Context, Entity, IntoElement, Render, SharedString,
     Subscription, Window,
+    assets::IconName,
+    base::StyledExt as _,
     component::{
-        ActiveTheme as _, Disableable as _,
+        Disableable as _, Icon, Sizable as _,
         button::{Button, ButtonVariants as _},
         input::{Input, InputContentType, InputEvent, InputState},
         searchable_list::SearchableListItem,
@@ -108,7 +110,7 @@ fn secret_edit(
 }
 
 /// 先保留有符号范围，再接受 JSON 数字支持的较大无符号整数，避免浮点精度损失。
-fn parse_integer(text: &str) -> Option<Value> {
+pub(super) fn parse_integer(text: &str) -> Option<Value> {
     text.parse::<i64>()
         .map(Number::from)
         .or_else(|_| text.parse::<u64>().map(Number::from))
@@ -249,7 +251,7 @@ pub(super) fn set_field(value: &mut Value, segments: &[String], new_value: Value
 }
 
 /// 翻译只解析完整占位符，不把设置字段值当作翻译键。
-fn localized(prepared: &PreparedPlugin, text: &str) -> String {
+pub(super) fn localized(prepared: &PreparedPlugin, text: &str) -> String {
     let Some(key) = text
         .strip_prefix('%')
         .and_then(|text| text.strip_suffix('%'))
@@ -288,10 +290,12 @@ struct SettingsForm {
     controls: BTreeMap<String, Control>,
     subscriptions: Vec<Subscription>,
     snapshot: Option<PluginSettingsSnapshot>,
+    baseline_draft: Value,
     draft: Value,
     errors: BTreeMap<String, String>,
     loaded_secrets: BTreeMap<String, Zeroizing<String>>,
     cancellation: CancellationToken,
+    standalone: bool,
     busy: bool,
     dirty: bool,
     require_readback: Option<SettingsReadbackReason>,
@@ -300,13 +304,19 @@ struct SettingsForm {
 }
 
 impl SettingsForm {
-    /// 加载前不展示伪造默认快照；完成后才创建控件并允许用户保存。
+    /// 加载前先按 schema 建立禁用态输入控件，避免快照到达时才插入控件造成页面跳动；
+    /// 完成读取后再就地同步值并解除禁用。
+    ///
+    /// @author kongweiguang
+    #[allow(clippy::too_many_arguments)]
     fn new(
         prepared: Arc<PreparedPlugin>,
         schema: ConfigurationSchema,
         fields: Vec<FieldSpec>,
         service: PluginSettingsService,
         executor: ApplicationTaskExecutor,
+        standalone: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut form = Self {
@@ -318,18 +328,181 @@ impl SettingsForm {
             controls: BTreeMap::new(),
             subscriptions: Vec::new(),
             snapshot: None,
+            baseline_draft: json!({}),
             draft: json!({}),
             errors: BTreeMap::new(),
             loaded_secrets: BTreeMap::new(),
             cancellation: CancellationToken::new(),
+            standalone,
             busy: false,
             dirty: false,
             require_readback: None,
             locale: gpui_kit::component::locale().to_string(),
             error: None,
         };
+        form.init_controls(window, cx);
         form.load(cx);
         form
+    }
+
+    /// 一次性创建输入与下拉控件实体并绑定事件；保存或刷新后仅同步值而不重建实体，
+    /// 从而保留用户光标位置、聚焦状态与撤销历史。
+    ///
+    /// @author kongweiguang
+    fn init_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.controls.is_empty() {
+            return;
+        }
+        for field in self.fields.clone() {
+            match &field.kind {
+                FieldKind::Boolean => {}
+                FieldKind::Choice(values) => {
+                    let choices = values
+                        .iter()
+                        .enumerate()
+                        .map(|(index, value)| Choice {
+                            index: index.to_string(),
+                            label: match value {
+                                Value::String(text) => localized(&self.prepared, text),
+                                _ => value.to_string(),
+                            }
+                            .into(),
+                        })
+                        .collect::<Vec<_>>();
+                    let state = cx.new(|cx| SelectState::new(choices, None, window, cx));
+                    let values = values.clone();
+                    let spec = field.clone();
+                    self.subscriptions.push(cx.subscribe(
+                        &state,
+                        move |form, _, event: &SelectEvent<Vec<Choice>>, cx| {
+                            if let SelectEvent::Confirm(Some(index)) = event
+                                && let Some(value) = index
+                                    .parse::<usize>()
+                                    .ok()
+                                    .and_then(|index| values.get(index))
+                            {
+                                form.edit(&spec, value.clone(), cx);
+                            }
+                        },
+                    ));
+                    self.controls
+                        .insert(field.pointer.clone(), Control::Choice(state));
+                }
+                _ => {
+                    let secret = matches!(field.kind, FieldKind::Secret);
+                    let state = cx.new(|cx| InputState::new(window, cx));
+                    if secret {
+                        state.update(cx, |input, cx| input.set_masked(true, window, cx));
+                    }
+                    let spec = field.clone();
+                    self.subscriptions.push(cx.subscribe(
+                        &state,
+                        move |form, input, event: &InputEvent, cx| {
+                            if !matches!(event, InputEvent::Change) {
+                                return;
+                            }
+                            if secret {
+                                form.recompute_dirty(cx);
+                                cx.notify();
+                                return;
+                            }
+                            let text = input.read(cx).value().to_string();
+                            let value = match spec.kind {
+                                FieldKind::Number { integer: true } => parse_integer(&text),
+                                FieldKind::Number { integer: false } => text
+                                    .parse::<f64>()
+                                    .ok()
+                                    .and_then(Number::from_f64)
+                                    .map(Value::Number),
+                                _ => Some(Value::String(text)),
+                            };
+                            if let Some(value) = value {
+                                form.errors.remove(&spec.pointer);
+                                form.edit(&spec, value, cx);
+                            } else {
+                                form.errors.insert(
+                                    spec.pointer.clone(),
+                                    crate::locale::text("请输入有效数字", "Enter a valid number")
+                                        .to_string(),
+                                );
+                                cx.notify();
+                            }
+                        },
+                    ));
+                    self.controls
+                        .insert(field.pointer.clone(), Control::Text(state));
+                }
+            }
+        }
+    }
+
+    /// 就地同步既有控件显示值与选中项，不销毁输入实体，保留输入焦点与撤销栈。
+    ///
+    /// @author kongweiguang
+    fn sync_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for field in &self.fields {
+            match (&field.kind, self.controls.get(&field.pointer)) {
+                (FieldKind::Choice(values), Some(Control::Choice(state))) => {
+                    let expected = values
+                        .iter()
+                        .position(|value| self.draft.pointer(&field.pointer) == Some(value))
+                        .map(|index| index.to_string());
+                    if state.read(cx).selected_value() != expected.as_ref() {
+                        state.update(cx, |state, cx| match expected {
+                            Some(index) => state.set_selected_value(&index, window, cx),
+                            None => state.set_selected_index(None, window, cx),
+                        });
+                    }
+                }
+                (FieldKind::Secret, Some(Control::Text(input))) => {
+                    let value = self
+                        .loaded_secrets
+                        .get(&field.pointer)
+                        .map(|saved| saved.as_str().to_owned())
+                        .unwrap_or_default();
+                    if input.read(cx).value().as_ref() != value {
+                        input.update(cx, |input, cx| input.set_value(value, window, cx));
+                    }
+                }
+                (_, Some(Control::Text(input))) => {
+                    let value = self
+                        .draft
+                        .pointer(&field.pointer)
+                        .map(super_value)
+                        .unwrap_or_default();
+                    if input.read(cx).value().as_ref() != value {
+                        input.update(cx, |input, cx| input.set_value(value, window, cx));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// 按当前草稿与已保存秘密基线重算脏态，确保秘密清空或回退后正确归零。
+    ///
+    /// @author kongweiguang
+    fn recompute_dirty(&mut self, cx: &App) {
+        if self.snapshot.is_none() {
+            self.dirty = false;
+            return;
+        }
+        let draft_dirty = self.draft != self.baseline_draft;
+        let secret_dirty = self.fields.iter().any(|field| {
+            if !matches!(field.kind, FieldKind::Secret) {
+                return false;
+            }
+            let saved = self
+                .loaded_secrets
+                .get(&field.pointer)
+                .map(|value| value.as_str())
+                .unwrap_or_default();
+            matches!(
+                self.controls.get(&field.pointer),
+                Some(Control::Text(input)) if input.read(cx).value().as_ref() != saved
+            )
+        });
+        self.dirty = draft_dirty || secret_dirty;
     }
 
     /// 读取使用共享执行器；未知提交和冲突之后必须由用户显式要求读回。
@@ -364,7 +537,8 @@ impl SettingsForm {
         .detach();
     }
 
-    /// 读取确认后才替换草稿与控件；schema 默认值与已保存秘密均作为展示基线回显，不误判为脏态。
+    /// 读取确认后才替换草稿与基线；schema 默认值与已保存秘密均作为展示基线回显，
+    /// 就地同步既有控件而不销毁输入实体，保留焦点与撤销历史。
     /// @author kongweiguang
     fn apply_snapshot(
         &mut self,
@@ -385,125 +559,16 @@ impl SettingsForm {
                 return;
             }
         }
+        self.baseline_draft = draft.clone();
         self.draft = draft;
         self.snapshot = Some(snapshot);
-        self.controls.clear();
-        self.subscriptions.clear();
         self.errors.clear();
         self.loaded_secrets = secrets;
         self.require_readback = None;
         self.dirty = false;
         self.error = None;
-        for field in self.fields.clone() {
-            match &field.kind {
-                FieldKind::Boolean => {}
-                FieldKind::Choice(values) => {
-                    let choices = values
-                        .iter()
-                        .enumerate()
-                        .map(|(index, value)| Choice {
-                            index: index.to_string(),
-                            label: match value {
-                                Value::String(text) => localized(&self.prepared, text),
-                                _ => value.to_string(),
-                            }
-                            .into(),
-                        })
-                        .collect::<Vec<_>>();
-                    let state = cx.new(|cx| SelectState::new(choices, None, window, cx));
-                    if let Some(index) = values
-                        .iter()
-                        .position(|value| self.draft.pointer(&field.pointer) == Some(value))
-                    {
-                        state.update(cx, |state, cx| {
-                            state.set_selected_value(&index.to_string(), window, cx)
-                        });
-                    }
-                    let values = values.clone();
-                    let spec = field.clone();
-                    self.subscriptions.push(cx.subscribe(
-                        &state,
-                        move |form, _, event: &SelectEvent<Vec<Choice>>, cx| {
-                            if let SelectEvent::Confirm(Some(index)) = event
-                                && let Some(value) = index
-                                    .parse::<usize>()
-                                    .ok()
-                                    .and_then(|index| values.get(index))
-                            {
-                                form.edit(&spec, value.clone(), cx);
-                            }
-                        },
-                    ));
-                    self.controls
-                        .insert(field.pointer.clone(), Control::Choice(state));
-                }
-                _ => {
-                    let secret = matches!(field.kind, FieldKind::Secret);
-                    let value = if secret {
-                        self.loaded_secrets
-                            .get(&field.pointer)
-                            .map(|saved| saved.as_str().to_owned())
-                            .unwrap_or_default()
-                    } else {
-                        self.draft
-                            .pointer(&field.pointer)
-                            .map(super_value)
-                            .unwrap_or_default()
-                    };
-                    let state = cx.new(|cx| InputState::new(window, cx));
-                    state.update(cx, |input, cx| {
-                        input.set_value(value, window, cx);
-                        if secret {
-                            input.set_masked(true, window, cx);
-                        }
-                    });
-                    let spec = field.clone();
-                    self.subscriptions.push(cx.subscribe(
-                        &state,
-                        move |form, input, event: &InputEvent, cx| {
-                            if !matches!(event, InputEvent::Change) {
-                                return;
-                            }
-                            if secret {
-                                let saved = form
-                                    .loaded_secrets
-                                    .get(&spec.pointer)
-                                    .map(|value| value.as_str())
-                                    .unwrap_or_default();
-                                if input.read(cx).value().as_ref() != saved {
-                                    form.dirty = true;
-                                }
-                                cx.notify();
-                                return;
-                            }
-                            let text = input.read(cx).value().to_string();
-                            let value = match spec.kind {
-                                FieldKind::Number { integer: true } => parse_integer(&text),
-                                FieldKind::Number { integer: false } => text
-                                    .parse::<f64>()
-                                    .ok()
-                                    .and_then(Number::from_f64)
-                                    .map(Value::Number),
-                                _ => Some(Value::String(text)),
-                            };
-                            if let Some(value) = value {
-                                form.errors.remove(&spec.pointer);
-                                form.edit(&spec, value, cx);
-                            } else {
-                                form.errors.insert(
-                                    spec.pointer.clone(),
-                                    crate::locale::text("请输入有效数字", "Enter a valid number")
-                                        .to_string(),
-                                );
-                                cx.notify();
-                            }
-                        },
-                    ));
-                    self.controls
-                        .insert(field.pointer.clone(), Control::Text(state));
-                }
-            }
-        }
+        self.init_controls(window, cx);
+        self.sync_controls(window, cx);
         cx.notify();
     }
 
@@ -537,12 +602,12 @@ impl SettingsForm {
         }
     }
 
-    /// 普通编辑只修改内存草稿，最终合法性仍交由完整 JSON Schema 验证。
+    /// 普通编辑只修改内存草稿并重算脏态，最终合法性仍交由完整 JSON Schema 验证。
     fn edit(&mut self, field: &FieldSpec, value: Value, cx: &mut Context<Self>) {
         match set_field(&mut self.draft, &field.segments, value) {
             Ok(()) => {
                 self.errors.remove(&field.pointer);
-                self.dirty = true;
+                self.recompute_dirty(cx);
             }
             Err(error) => {
                 self.errors
@@ -630,26 +695,32 @@ impl Drop for SettingsForm {
 }
 
 impl Render for SettingsForm {
-    /// 表单内容稳定保留，保存期间冻结控件并显示可恢复的局部错误。
+    /// 表单内容稳定保留，保存期间冻结控件并显示可恢复的局部错误；独立表单自带纵向滚动，
+    /// 防止在宿主 `.overflow_hidden()` 容器中超出视口时底部按钮被裁切。
+    ///
+    /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let locale = gpui_kit::component::locale().to_string();
         if locale != self.locale {
             self.locale = locale;
             self.refresh_translations(window, cx);
         }
+        let theme = crate::theme::ThemeTokens::current(window, cx).for_workbench();
         let disabled = self.busy || self.require_readback.is_some() || self.snapshot.is_none();
-        let mut body = div().flex().flex_col().gap_3().w_full();
+        let mut body = div().flex().flex_col().gap(theme.metrics.gap).w_full();
         for field in &self.fields {
-            let mut row = div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(localized(&self.prepared, &field.label));
+            let mut row = div().flex().flex_col().gap_1().child(
+                div()
+                    .text_size(theme.text_sm)
+                    .font_medium()
+                    .text_color(theme.foreground)
+                    .child(localized(&self.prepared, &field.label)),
+            );
             if let Some(description) = &field.description {
                 row = row.child(
                     div()
-                        .text_sm()
-                        .text_color(cx.theme().muted_foreground)
+                        .text_size(theme.text_xs)
+                        .text_color(theme.muted)
                         .child(localized(&self.prepared, description)),
                 );
             }
@@ -696,8 +767,8 @@ impl Render for SettingsForm {
             if let Some(error) = self.errors.get(&field.pointer) {
                 row = row.child(
                     div()
-                        .text_sm()
-                        .text_color(cx.theme().danger)
+                        .text_size(theme.text_xs)
+                        .text_color(theme.error)
                         .child(error.clone()),
                 );
             }
@@ -706,12 +777,34 @@ impl Render for SettingsForm {
         if let Some(error) = &self.error {
             body = body.child(
                 div()
-                    .text_sm()
-                    .text_color(cx.theme().danger)
-                    .child(error.clone()),
+                    .w_full()
+                    .px(theme.metrics.panel_padding)
+                    .py(theme.metrics.gap)
+                    .rounded(theme.control_radius)
+                    .border_1()
+                    .border_color(theme.error.opacity(0.3))
+                    .bg(theme.error.opacity(0.08))
+                    .flex()
+                    .items_center()
+                    .gap(theme.metrics.gap)
+                    .child(
+                        Icon::new(IconName::CircleAlert)
+                            .small()
+                            .text_color(theme.error)
+                            .flex_shrink_0(),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .text_size(theme.text_sm)
+                            .text_color(theme.error)
+                            .whitespace_normal()
+                            .child(error.clone()),
+                    ),
             );
         }
-        let mut actions = div().flex().gap_2().child(
+        let mut actions = div().flex().gap(theme.metrics.gap).child(
             Button::new("plugin-settings-save")
                 .primary()
                 .label(crate::locale::text("保存", "Save"))
@@ -727,7 +820,18 @@ impl Render for SettingsForm {
                     .on_click(cx.listener(|form, _, _, cx| form.load(cx))),
             );
         }
-        body.child(actions)
+        let body = body.child(actions);
+        if self.standalone {
+            div()
+                .id("plugin-settings-form-scroll")
+                .size_full()
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(body)
+                .into_any_element()
+        } else {
+            body.into_any_element()
+        }
     }
 }
 
@@ -851,6 +955,7 @@ impl ExternalSettingsPage {
         let schema = settings_schema(&prepared.package, &contribution.schema)?;
         let mut fields = Vec::new();
         collect_fields(&schema.document, &mut Vec::new(), &mut fields)?;
+        let standalone = contribution.view.is_none();
         let form = cx.new(|cx| {
             SettingsForm::new(
                 prepared.clone(),
@@ -858,6 +963,8 @@ impl ExternalSettingsPage {
                 fields,
                 service,
                 services.executor.clone(),
+                standalone,
+                window,
                 cx,
             )
         });
@@ -965,7 +1072,7 @@ impl Render for ExternalSettingsPage {
             .as_ref()
             .map(|view| view.clone().into())
             .unwrap_or_else(|| self.form.clone().into());
-        div().size_full().child(content)
+        div().size_full().min_w_0().min_h_0().child(content)
     }
 }
 

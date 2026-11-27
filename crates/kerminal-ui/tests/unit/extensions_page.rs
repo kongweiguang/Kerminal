@@ -4,9 +4,9 @@
 use super::state::{ExtensionRow, ListEntry, RowGroup, detail_version_line};
 use super::{
     CatalogPlugin, Confirmation, DropInState, EmptyStateKind, ExtensionsPage, Operation,
-    RetryOperation, SelectedEntry, StoredActionsPolicy, drop_in_confirmable,
+    RetryOperation, SelectedEntry, StoredActionsPolicy, WriteStage, drop_in_confirmable,
     drop_in_confirmation_operation, drop_in_state, empty_state_kind, finish_initial_load,
-    row_entry_indices, selection, stored_actions_policy,
+    is_registered_plugin, row_entry_indices, selection, stored_actions_policy, unconfirmed_drop_in,
 };
 use async_trait::async_trait;
 use gpui_kit::{
@@ -405,6 +405,10 @@ struct FakeStore {
     install_outcomes: Arc<Mutex<VecDeque<FakeInstallOutcome>>>,
     /// 记录每次目录安装的身份，证明失败或取消后不再启动后续项。
     install_calls: Arc<Mutex<Vec<PluginId>>>,
+    /// 记录每次显式删除扩展数据的身份，用于验证孤儿数据清理闭环。
+    delete_calls: Arc<Mutex<Vec<PluginId>>>,
+    /// 一次性闸门让测试观察写操作在途 (`self.writing == true`) 期间的忙态渲染。
+    change_gate: Arc<Mutex<Option<tokio::sync::oneshot::Receiver<()>>>>,
 }
 
 impl FakeStore {
@@ -427,6 +431,8 @@ impl FakeStore {
             change_outcome_unknown: Arc::new(AtomicBool::new(false)),
             install_outcomes: Arc::new(Mutex::new(VecDeque::new())),
             install_calls: Arc::new(Mutex::new(Vec::new())),
+            delete_calls: Arc::new(Mutex::new(Vec::new())),
+            change_gate: Arc::new(Mutex::new(None)),
         }
     }
 }
@@ -541,6 +547,10 @@ impl PluginPackageStore for FakeStore {
     /// @author kongweiguang
     async fn change(&self, change: ExtensionChange) -> AppResult<ExtensionReceipt> {
         self.change_calls.fetch_add(1, Ordering::SeqCst);
+        let gate = self.change_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            let _ = gate.await;
+        }
         if self.change_outcome_unknown.load(Ordering::SeqCst) {
             return Err(AppError::outcome_unknown("测试未知提交"));
         }
@@ -621,8 +631,10 @@ impl PluginPackageStore for FakeStore {
         })
     }
 
-    async fn delete_data(&self, _id: PluginId) -> AppResult<()> {
-        Err(AppError::invalid("测试不删除数据"))
+    async fn delete_data(&self, id: PluginId) -> AppResult<()> {
+        self.delete_calls.lock().unwrap().push(id.clone());
+        self.overview.lock().unwrap().orphan_data.remove(&id);
+        Ok(())
     }
 
     /// 已安装图标只按测试注入的内容返回；未注入即“没有可用图标”，
@@ -708,7 +720,10 @@ fn page_fixture(
         .expect("测试运行时");
     let executor = ApplicationTaskExecutor::new(runtime.handle().clone());
     let service = Arc::new(ExtensionsService::new(catalog, store));
-    app.update(crate::init);
+    app.update(|cx| {
+        crate::init(cx);
+        cx.set_reduce_motion(true);
+    });
     let slot = Rc::new(RefCell::new(None));
     let mounted = slot.clone();
     let (_, visual) = app.add_window_view(move |window, cx| {
@@ -812,7 +827,10 @@ fn probe_fixture(
         .expect("测试运行时");
     let executor = ApplicationTaskExecutor::new(runtime.handle().clone());
     let service = Arc::new(ExtensionsService::new(catalog, store));
-    app.update(crate::init);
+    app.update(|cx| {
+        crate::init(cx);
+        cx.set_reduce_motion(true);
+    });
     let slot = Rc::new(RefCell::new(None));
     let mounted = slot.clone();
     let escapes = Rc::new(Cell::new(0));
@@ -1293,31 +1311,35 @@ fn confirming_drop_in_uses_frozen_observation(app: &mut TestAppContext) {
 #[test]
 fn empty_state_distinguishes_failure_filter_and_real_empty() {
     assert_eq!(
-        empty_state_kind("", None, true, true, true, true),
+        empty_state_kind("", None, true, true, false, true, true),
         EmptyStateKind::StateUnknown
     );
     assert_eq!(
-        empty_state_kind("", None, true, false, false, false),
+        empty_state_kind("", None, true, false, false, false, false),
         EmptyStateKind::StateReading
     );
     assert_eq!(
-        empty_state_kind("x", None, true, true, true, false),
+        empty_state_kind("x", None, true, true, false, true, false),
         EmptyStateKind::SearchNoMatch
     );
     assert_eq!(
-        empty_state_kind("", None, false, true, true, false),
-        EmptyStateKind::CatalogUnavailable
-    );
-    assert_eq!(
-        empty_state_kind("", None, false, false, true, false),
+        empty_state_kind("", None, false, true, true, true, false),
         EmptyStateKind::CatalogReading
     );
     assert_eq!(
-        empty_state_kind("", Some("dev"), true, false, true, false),
+        empty_state_kind("", None, false, true, false, true, false),
+        EmptyStateKind::CatalogUnavailable
+    );
+    assert_eq!(
+        empty_state_kind("", None, false, false, false, true, false),
+        EmptyStateKind::CatalogReading
+    );
+    assert_eq!(
+        empty_state_kind("", Some("dev"), true, false, false, true, false),
         EmptyStateKind::CategoryEmpty("dev".to_owned())
     );
     assert_eq!(
-        empty_state_kind("", None, true, false, true, false),
+        empty_state_kind("", None, true, false, false, true, false),
         EmptyStateKind::Empty
     );
 }
@@ -2609,19 +2631,24 @@ fn catalog_stale_fallback_adopts_cache_when_page_has_no_catalog(app: &mut TestAp
     });
 }
 
-/// 目录失败且整页没有任何其他组可渲染时只保留空态说明；重试仍只走页头
-/// 固定尺寸的刷新键，空态不再生成第二个目录重试入口。
+/// 目录失败且整页没有任何其他组可渲染时展示错误摘要，并在空态提供刷新与商店来源恢复入口；
+/// 正在刷新时优先切到加载中态，不再卡死在旧的暂不可用文案。
 #[gpui_kit::test]
-fn catalog_empty_state_has_no_second_retry_entry(app: &mut TestAppContext) {
+fn catalog_unavailable_empty_state_shows_error_and_recovery_actions(app: &mut TestAppContext) {
+    let catalog = Arc::new(FakeCatalog::default());
+    let snapshot = catalog_snapshot(vec![catalog_plugin("acme.recovered")]);
+    *catalog.refresh_snapshot.lock().unwrap() = Some(snapshot);
+    let (gate_tx, gate_rx) = oneshot::channel();
+    *catalog.refresh_gate.lock().unwrap() = Some(gate_rx);
     let (runtime, page, visual) = page_fixture(
         app,
         Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new())),
-        Arc::new(FakeCatalog::default()),
+        catalog,
     );
     visual.update(|_, app| {
         page.update(app, |page, _| {
             page.catalog = None;
-            page.catalog_error = Some("目录不可用".to_owned());
+            page.catalog_error = Some("目录服务超时".to_owned());
             page.overview = Some(ExtensionsOverview::default());
             page.state_error = None;
             page.active = true;
@@ -2629,13 +2656,33 @@ fn catalog_empty_state_has_no_second_retry_entry(app: &mut TestAppContext) {
     });
     pump(&runtime, visual);
     assert!(
-        visual.debug_bounds("extensions-refresh").is_some(),
-        "页头刷新键必须是唯一目录重试入口"
+        visual
+            .debug_bounds("extensions-empty-catalog-error")
+            .is_some(),
+        "目录不可用空态必须展示具体的 catalog_error 摘要"
     );
+    let refresh_btn = visual
+        .debug_bounds("extensions-empty-refresh")
+        .expect("空态必须提供刷新目录按钮");
     assert!(
-        visual.debug_bounds("extensions-market-retry").is_none(),
-        "空态不能出现第二个目录重试入口"
+        visual.debug_bounds("extensions-empty-source").is_some(),
+        "空态必须提供商店来源恢复按钮"
     );
+    visual.simulate_click(refresh_btn.center(), Modifiers::default());
+    pump(&runtime, visual);
+    assert!(
+        visual
+            .debug_bounds("extensions-empty-catalog-reading")
+            .is_some(),
+        "正在刷新目录时必须优先展示加载中态"
+    );
+    let _ = gate_tx.send(());
+    pump(&runtime, visual);
+    visual.update(|_, app| {
+        let page = page.read(app);
+        assert!(page.catalog.is_some());
+        assert!(page.catalog_error.is_none());
+    });
 }
 
 /// 目录错误已有固定刷新按钮，不能重复混进状态弹层的原因列表。
@@ -4131,6 +4178,555 @@ fn focus_hands_over_when_layout_swaps_mounted_surface(app: &mut TestAppContext) 
         );
         assert!(!page.read(app).detail_focus.is_focused(window));
     });
+}
+
+/// 商店来源弹层按 Enter 触发保存而不提前关闭或锁死；保存失败后可正常取消并再次打开，
+/// 保存成功后由 `apply_catalog_source` 关闭并刷新目录。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn catalog_source_enter_submits_without_locking_and_closes_on_apply(app: &mut TestAppContext) {
+    let catalog = Arc::new(FakeCatalog::default());
+    let (runtime, page, visual) = page_fixture(
+        app,
+        Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new())),
+        catalog.clone(),
+    );
+    let new_url = "https://mirror.example.com/catalog.json";
+    visual.update(|_, app| {
+        page.update(app, |page, _| {
+            page.catalog = Some(empty_catalog_snapshot());
+            page.overview = Some(ExtensionsOverview::default());
+            page.active = true;
+        });
+    });
+    pump(&runtime, visual);
+    visual.update(|window, app| {
+        page.update(app, |page, cx| page.open_source_editor(window, cx));
+    });
+    pump(&runtime, visual);
+    visual.update(|window, app| {
+        page.update(app, |page, cx| {
+            page.source_input
+                .update(cx, |input, cx| input.set_value(new_url, window, cx));
+        });
+    });
+    press_enter(visual);
+    pump(&runtime, visual);
+    visual.update(|_, app| {
+        let page = page.read(app);
+        assert!(page.source_saving, "按 Enter 必须触发来源保存");
+        assert!(page.source_dialog_open, "保存完成前弹层应保持打开");
+        assert_eq!(page.source_pending.as_deref(), Some(new_url));
+    });
+
+    // 保存失败后仍可按 Escape 正常关闭，再次打开绝不锁死。
+    visual.update(|_, app| {
+        page.update(app, |page, cx| {
+            page.fail_catalog_source_save("保存失败".to_owned(), cx);
+        });
+    });
+    pump(&runtime, visual);
+    visual.simulate_keystrokes("escape");
+    pump(&runtime, visual);
+    visual.update(|window, app| {
+        assert!(
+            !page.read(app).source_dialog_open,
+            "Escape 关闭后必须重置 source_dialog_open"
+        );
+        page.update(app, |page, cx| page.open_source_editor(window, cx));
+    });
+    pump(&runtime, visual);
+    visual.update(|window, app| {
+        assert!(
+            page.read(app).source_dialog_open,
+            "关闭后必须能重新打开来源弹层"
+        );
+        page.update(app, |page, cx| {
+            page.source_input
+                .update(cx, |input, cx| input.set_value(new_url, window, cx));
+        });
+    });
+    press_enter(visual);
+    pump(&runtime, visual);
+    visual.update(|_, app| {
+        page.update(app, |page, cx| page.apply_catalog_source(new_url, cx));
+    });
+    pump(&runtime, visual);
+    visual.update(|_, app| {
+        let page = page.read(app);
+        assert!(!page.source_dialog_open, "保存成功后弹层必须关闭");
+        assert_eq!(page.current_source_url(), new_url);
+    });
+}
+
+/// 在 `state.enabled` 中已登记为 `false` 的市场与本地插件保持正常“已禁用”状态，
+/// 不得误判为未确认 drop-in，市场插件仍展示 README/三页签/仓库/更新入口与“启用”按钮。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn registered_disabled_extension_is_not_treated_as_drop_in(app: &mut TestAppContext) {
+    let market_id = PluginId::parse("acme.market-disabled").unwrap();
+    let local_id = PluginId::parse("acme.local-disabled").unwrap();
+    let mut overview = ExtensionsOverview::default();
+    overview.installed.insert(
+        market_id.clone(),
+        installed_view(false, false, PluginInstallStatus::Ready),
+    );
+    overview.state.enabled.insert(market_id.clone(), false);
+    overview.installed.insert(
+        local_id.clone(),
+        installed_view(false, false, PluginInstallStatus::Ready),
+    );
+    overview.state.enabled.insert(local_id.clone(), false);
+
+    let snapshot = catalog_snapshot(vec![catalog_plugin(market_id.as_str())]);
+    let catalog = Arc::new(FakeCatalog::default());
+    let readme_calls = catalog.readme_calls.clone();
+    let (runtime, page, visual) = page_fixture(
+        app,
+        Arc::new(FakeStore::new(overview.clone(), Vec::new())),
+        catalog,
+    );
+    visual.update(|_, app| {
+        page.update(app, |page, cx| {
+            page.overview = Some(overview.clone());
+            page.catalog = Some(snapshot.clone());
+            page.active = true;
+            page.select(SelectedEntry::Plugin(market_id.clone()), cx);
+        });
+        let page_ref = page.read(app);
+        assert!(is_registered_plugin(Some(&overview), &market_id));
+        assert!(unconfirmed_drop_in(Some(&overview), &market_id).is_none());
+        assert!(unconfirmed_drop_in(Some(&overview), &local_id).is_none());
+        assert!(
+            page_ref.selected_plugin().is_some(),
+            "已登记但停用的市场插件必须由目录条目接管详情"
+        );
+        let rows = page_ref.visible_rows(&snapshot.catalog.plugins, "");
+        let disabled_label = crate::locale::text("已禁用", "Disabled");
+        assert!(
+            rows.iter().all(|row| {
+                row.status
+                    .as_ref()
+                    .is_some_and(|(label, _)| label == &disabled_label)
+            }),
+            "已登记停用扩展列表状态必须显示已禁用而非待确认"
+        );
+    });
+    pump(&runtime, visual);
+    assert_eq!(
+        readme_calls.load(Ordering::SeqCst),
+        1,
+        "已登记停用的市场插件必须正常读取 README"
+    );
+    visual.update(|window, _| {
+        let labels: Vec<String> = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .filter(|node| node.visible())
+            .filter_map(|node| node.label().map(ToString::to_string))
+            .collect();
+        let enable = crate::locale::text("启用", "Enable");
+        let confirm_drop_in = crate::locale::text("确认并启用", "Confirm and enable");
+        assert!(
+            labels.iter().any(|label| label == enable.as_ref()),
+            "已登记停用市场扩展必须显示启用按钮: {labels:?}"
+        );
+        assert!(
+            !labels.iter().any(|label| label == confirm_drop_in.as_ref()),
+            "不得误显示确认并启用按钮: {labels:?}"
+        );
+    });
+
+    // 纯本地已登记但停用插件也不得误判为“手动放入/确认并启用”。
+    visual.update(|_, app| {
+        page.update(app, |page, cx| {
+            page.select(SelectedEntry::Plugin(local_id.clone()), cx);
+        });
+    });
+    pump(&runtime, visual);
+    visual.update(|window, _| {
+        let labels: Vec<String> = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .filter(|node| node.visible())
+            .filter_map(|node| node.label().map(ToString::to_string))
+            .collect();
+        let enable = crate::locale::text("启用", "Enable");
+        let confirm_drop_in = crate::locale::text("确认并启用", "Confirm and enable");
+        assert!(
+            labels.iter().any(|label| label == enable.as_ref()),
+            "已登记停用本地扩展必须显示启用按钮: {labels:?}"
+        );
+        assert!(
+            !labels.iter().any(|label| label == confirm_drop_in.as_ref()),
+            "不得误显示确认并启用按钮: {labels:?}"
+        );
+    });
+}
+
+/// 孤儿数据在独立分组与市场目录详情均暴露“清理残留扩展数据…”并完成 `Confirmation::DeleteData` 闭环；
+/// 仍已安装/待卸载的扩展则受生命周期保护禁用删除。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn orphan_data_cleanup_flow_and_installed_delete_protection(app: &mut TestAppContext) {
+    let orphan_local = PluginId::parse("acme.orphan-local").unwrap();
+    let orphan_market = PluginId::parse("acme.orphan-market").unwrap();
+    let installed_id = PluginId::parse("acme.installed").unwrap();
+
+    let mut overview = ExtensionsOverview::default();
+    overview.orphan_data.insert(orphan_local.clone());
+    overview.orphan_data.insert(orphan_market.clone());
+    overview.installed.insert(
+        installed_id.clone(),
+        installed_view(true, false, PluginInstallStatus::Ready),
+    );
+    overview.state.enabled.insert(installed_id.clone(), true);
+
+    let snapshot = catalog_snapshot(vec![catalog_plugin(orphan_market.as_str())]);
+    let store = Arc::new(FakeStore::new(overview.clone(), Vec::new()));
+    let delete_calls = store.delete_calls.clone();
+    let (runtime, page, visual) = page_fixture(app, store, Arc::new(FakeCatalog::default()));
+    visual.update(|_, app| {
+        page.update(app, |page, cx| {
+            page.overview = Some(overview.clone());
+            page.catalog = Some(snapshot.clone());
+            page.active = true;
+            page.select(SelectedEntry::Plugin(orphan_market.clone()), cx);
+        });
+        let entries = page.read(app).list_entries(&snapshot.catalog.plugins, "");
+        let orphan_rows = rows_in_group(&entries, RowGroup::OrphanData);
+        assert_eq!(orphan_rows.len(), 1);
+        assert_eq!(orphan_rows[0].element_key, orphan_local.as_str());
+    });
+    pump(&runtime, visual);
+    assert!(
+        visual.debug_bounds("extension-clean-orphan-data").is_some(),
+        "从目录条目打开孤儿数据扩展详情也必须暴露清理残留扩展数据入口"
+    );
+
+    // 选中不在市场目录中的孤儿数据条目，点击清理按钮并确认完成清理。
+    visual.update(|_, app| {
+        page.update(app, |page, cx| {
+            page.select(SelectedEntry::Plugin(orphan_local.clone()), cx);
+        });
+    });
+    pump(&runtime, visual);
+    let clean_btn = visual
+        .debug_bounds("extension-clean-orphan-data")
+        .expect("孤儿数据详情必须暴露清理按钮");
+    visual.simulate_click(clean_btn.center(), Modifiers::default());
+    pump(&runtime, visual);
+    visual.update(|_, app| {
+        assert!(matches!(
+            &page.read(app).confirmation,
+            Some(Confirmation::DeleteData(id)) if id == &orphan_local
+        ));
+    });
+    let confirm_center = visual
+        .update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|node| {
+                    node.visible()
+                        && node.role() == Some(Role::Button)
+                        && node
+                            .label()
+                            .is_some_and(|l| l == "删除数据" || l == "Delete data")
+                })
+                .map(|node| node.bounds().center())
+        })
+        .expect("确认删除数据按钮应可见");
+    visual.simulate_click(confirm_center, Modifiers::default());
+    pump(&runtime, visual);
+    assert_eq!(
+        delete_calls.lock().unwrap().as_slice(),
+        &[orphan_local.clone()]
+    );
+    visual.update(|_, app| {
+        let page = page.read(app);
+        assert!(
+            !page
+                .overview
+                .as_ref()
+                .unwrap()
+                .orphan_data
+                .contains(&orphan_local),
+            "清理后回读应从 orphan_data 移除"
+        );
+    });
+
+    // 对仍已安装扩展的保护判定：必须禁止删除并给出清晰原因。
+    let (disabled, reason) =
+        super::detail_sections::delete_data_protection(false, false, true, false);
+    assert!(disabled);
+    assert!(reason.is_some());
+    let (disabled_pending, reason_pending) =
+        super::detail_sections::delete_data_protection(false, false, true, true);
+    assert!(disabled_pending);
+    assert!(reason_pending.is_some());
+}
+
+/// 分类空态提供“清除筛选”按钮，点击后一键复位分类与搜索条件。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn category_empty_state_clears_filter_and_search(app: &mut TestAppContext) {
+    let snapshot = catalog_snapshot(vec![catalog_plugin("acme.one")]);
+    let (runtime, page, visual) = page_fixture(
+        app,
+        Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new())),
+        Arc::new(FakeCatalog::default()),
+    );
+    visual.update(|_, app| {
+        page.update(app, |page, _| {
+            page.catalog = Some(snapshot.clone());
+            page.overview = Some(ExtensionsOverview::default());
+            page.filter.category = Some("missing-category".to_owned());
+            page.active = true;
+        });
+    });
+    pump(&runtime, visual);
+    let clear_btn = visual
+        .debug_bounds("extensions-clear-category")
+        .expect("分类空态必须显示清除筛选按钮");
+    visual.simulate_click(clear_btn.center(), Modifiers::default());
+    pump(&runtime, visual);
+    visual.update(|_, app| {
+        let page = page.read(app);
+        assert!(page.filter.category.is_none(), "点击清除筛选必须复位分类");
+        assert!(
+            !page.visible_rows(&snapshot.catalog.plugins, "").is_empty(),
+            "复位后目录条目应重新可见"
+        );
+    });
+}
+
+/// 页头在不同加载/错误/提示状态下高度保持恒定，不挤动下方工具栏与列表；
+/// 无重试动作的状态气泡提供“关闭”按钮并在点击后清除 `self.status` 且关闭气泡。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn header_height_stays_constant_and_status_dismiss_clears_status(app: &mut TestAppContext) {
+    let (runtime, page, visual) = page_fixture(
+        app,
+        Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new())),
+        Arc::new(FakeCatalog::default()),
+    );
+    visual.simulate_resize(size(px(400.), px(600.)));
+    visual.update(|_, app| {
+        page.update(app, |page, _| {
+            page.overview = None;
+            page.catalog = Some(empty_catalog_snapshot());
+            page.active = true;
+        });
+    });
+    pump(&runtime, visual);
+    let toolbar_loading = visual
+        .debug_bounds("extensions-search")
+        .expect("加载中工具栏搜索可见");
+
+    visual.update(|_, app| {
+        page.update(app, |page, _| {
+            page.overview = Some(ExtensionsOverview::default());
+        });
+    });
+    pump(&runtime, visual);
+    let toolbar_ready = visual
+        .debug_bounds("extensions-search")
+        .expect("加载后工具栏搜索可见");
+    assert_eq!(
+        toolbar_loading.origin.y, toolbar_ready.origin.y,
+        "overview 加载前后页头不得挤动工具栏位置"
+    );
+
+    visual.update(|_, app| {
+        page.update(app, |page, _| {
+            page.status = Some("已更新 1 个扩展 · 重启后生效".to_owned());
+            page.status_is_warning = true;
+        });
+    });
+    pump(&runtime, visual);
+    let toolbar_status = visual
+        .debug_bounds("extensions-search")
+        .expect("状态提示出现后工具栏搜索可见");
+    assert_eq!(
+        toolbar_ready.origin.y, toolbar_status.origin.y,
+        "状态提示出现时页头不得挤动工具栏位置"
+    );
+
+    let status_btn = visual
+        .debug_bounds("extensions-status")
+        .expect("状态提示触发器可见");
+    visual.simulate_click(status_btn.center(), Modifiers::default());
+    pump(&runtime, visual);
+    let dismiss_btn = visual
+        .debug_bounds("extensions-status-dismiss")
+        .expect("无重试提示的气泡必须提供关闭按钮");
+    visual.simulate_click(dismiss_btn.center(), Modifiers::default());
+    pump(&runtime, visual);
+    visual.update(|_, app| {
+        assert!(page.read(app).status.is_none(), "关闭后必须清除 status");
+    });
+    assert!(
+        visual.debug_bounds("extensions-status").is_none(),
+        "清除后页头状态触发器应消失"
+    );
+    assert!(
+        visual.debug_bounds("extensions-status-dismiss").is_none(),
+        "点击关闭后气泡必须关闭"
+    );
+}
+
+/// 已经完成读取并匹配当前选中插件的 README 缓存在 `deactivate` 后保留，切回扩展页不闪断也不重复拉取。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn deactivate_preserves_cached_readme_until_selection_changes(app: &mut TestAppContext) {
+    let first = PluginId::parse("acme.aa").unwrap();
+    let snapshot = catalog_snapshot(vec![catalog_plugin(first.as_str())]);
+    let catalog = Arc::new(FakeCatalog::default());
+    let calls = catalog.readme_calls.clone();
+    let (runtime, page, visual) = page_fixture(
+        app,
+        Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new())),
+        catalog,
+    );
+    visual.update(|_, app| {
+        page.update(app, |page, cx| {
+            page.catalog = Some(snapshot.clone());
+            page.overview = Some(ExtensionsOverview::default());
+            page.active = true;
+            page.select(SelectedEntry::Plugin(first.clone()), cx);
+        });
+    });
+    pump(&runtime, visual);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    visual.update(|_, app| {
+        page.update(app, |page, cx| page.deactivate(cx));
+        let page_ref = page.read(app);
+        assert!(
+            page_ref.readme.is_some(),
+            "已加载的匹配 README 缓存不能在 deactivate 时丢失"
+        );
+        assert!(page_ref.readme_attempted, "已缓存 README 应保持去重标记");
+    });
+    visual.update(|_, app| {
+        page.update(app, |page, cx| {
+            page.active = true;
+            cx.notify();
+        });
+    });
+    pump(&runtime, visual);
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "切回扩展页不得重复拉取已缓存的 README"
+    );
+}
+
+/// `self.writing` 期间在详情头部展示写阶段忙态指示器，操作完成回读后清零。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn writing_state_exposes_stage_indicator_and_clears_on_finish(app: &mut TestAppContext) {
+    let id = PluginId::parse("acme.notes").unwrap();
+    let mut overview = ExtensionsOverview::default();
+    overview.installed.insert(
+        id.clone(),
+        installed_view(true, false, PluginInstallStatus::Ready),
+    );
+    overview.state.enabled.insert(id.clone(), true);
+    let snapshot = catalog_snapshot(vec![catalog_plugin(id.as_str())]);
+    let store = Arc::new(FakeStore::new(overview.clone(), Vec::new()));
+    let (gate_tx, gate_rx) = oneshot::channel();
+    *store.change_gate.lock().unwrap() = Some(gate_rx);
+    let (runtime, page, visual) = page_fixture(app, store, Arc::new(FakeCatalog::default()));
+    visual.update(|_, app| {
+        page.update(app, |page, cx| {
+            page.overview = Some(overview.clone());
+            page.catalog = Some(snapshot.clone());
+            page.active = true;
+            page.select(SelectedEntry::Plugin(id.clone()), cx);
+            page.run_operation(Operation::Change(ExtensionChange::Disable(id.clone())), cx);
+        });
+    });
+    pump(&runtime, visual);
+    visual.update(|_, app| {
+        let page = page.read(app);
+        assert!(page.writing);
+        assert_eq!(
+            page.active_write.as_ref().map(|w| w.stage),
+            Some(WriteStage::Disabling)
+        );
+    });
+    assert!(
+        visual.debug_bounds("extension-writing-indicator").is_some(),
+        "写操作在途期间详情头部必须展示阶段忙态指示"
+    );
+    let _ = gate_tx.send(());
+    pump(&runtime, visual);
+    visual.update(|_, app| {
+        let page = page.read(app);
+        assert!(!page.writing);
+        assert!(page.active_write.is_none());
+    });
+    assert!(
+        visual.debug_bounds("extension-writing-indicator").is_none(),
+        "写操作完成后忙态指示必须消失"
+    );
+}
+
+/// 空或无效 `repository` 地址不渲染无用的“仓库”按钮；宽窗方向键选中与点击一样置 `back_to_list = false`。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn empty_or_invalid_repository_omits_button_and_wide_arrow_unifies_back_to_list(
+    app: &mut TestAppContext,
+) {
+    let mut first = catalog_plugin("acme.norepo");
+    first.repository = String::new();
+    let mut second = catalog_plugin("acme.badrepo");
+    second.repository = "javascript:alert(1)".to_owned();
+    let snapshot = catalog_snapshot(vec![first.clone(), second.clone()]);
+    let (runtime, page, visual) = page_fixture(
+        app,
+        Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new())),
+        Arc::new(FakeCatalog::default()),
+    );
+    visual.update(|_, app| {
+        page.update(app, |page, cx| {
+            page.catalog = Some(snapshot.clone());
+            page.overview = Some(ExtensionsOverview::default());
+            page.active = true;
+            page.select(SelectedEntry::Plugin(first.id.clone()), cx);
+        });
+    });
+    pump(&runtime, visual);
+    assert!(
+        visual.debug_bounds("extension-repository").is_none(),
+        "空 repository 地址不能渲染无用仓库按钮"
+    );
+    visual.update(|_, app| {
+        page.update(app, |page, cx| {
+            page.move_selection(1, true, cx);
+        });
+        let page = page.read(app);
+        assert_eq!(
+            page.selected,
+            Some(SelectedEntry::Plugin(second.id.clone()))
+        );
+        assert!(
+            !page.back_to_list,
+            "宽窗方向键选中应与点击统一保持 back_to_list = false"
+        );
+    });
+    pump(&runtime, visual);
+    assert!(
+        visual.debug_bounds("extension-repository").is_none(),
+        "无效 repository 地址不能渲染无用仓库按钮"
+    );
 }
 
 /// 测试与验收读取当前生效来源；运行态只能经设置保存回执切换，不暴露可变入口。

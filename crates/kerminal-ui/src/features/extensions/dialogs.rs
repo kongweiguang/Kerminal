@@ -21,7 +21,7 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    px,
+    px, rems,
 };
 
 /// 窗口级确认在打开前冻结决策所需文案与权限，Kit 重建弹层时不重新读取页面状态。
@@ -142,19 +142,27 @@ impl ExtensionsPage {
         let cancel_owner = owner.clone();
         let dismiss_owner = owner.clone();
         let confirm_owner = owner.clone();
+        let close_owner = owner.clone();
         let ok_operation = model.action.clone();
         let confirm_operation = model.action.clone();
         let danger = model.danger;
         window.open_dialog(cx, move |dialog, window, app| {
             let theme = ThemeTokens::current(window, app).for_settings();
-            let base_width = if model.items.is_empty() { 440. } else { 520. };
-            let dialog_width = px(base_width).min(
-                (window.viewport_size().width - theme.metrics.dialog_padding * 2.).max(px(280.)),
+            let rem = window.rem_size();
+            let base_width = if model.items.is_empty() {
+                rems(27.5)
+            } else {
+                rems(32.5)
+            };
+            let dialog_width = base_width.to_pixels(rem).min(
+                (window.viewport_size().width - theme.metrics.dialog_padding * 2.)
+                    .max(rems(17.5).to_pixels(rem)),
             );
             let ok_owner = ok_owner.clone();
             let cancel_owner = cancel_owner.clone();
             let dismiss_owner = dismiss_owner.clone();
             let confirm_owner = confirm_owner.clone();
+            let close_owner = close_owner.clone();
             let ok_operation = ok_operation.clone();
             let confirm_operation = confirm_operation.clone();
             dialog
@@ -309,6 +317,15 @@ impl ExtensionsPage {
                         page.update(app, |page, cx| page.clear_confirmation(cx));
                     }
                     true
+                })
+                .on_close(move |_, _, app| {
+                    if let Some(page) = close_owner.upgrade() {
+                        page.update(app, |page, cx| {
+                            if page.dialog_open && page.confirmation.is_some() {
+                                page.clear_confirmation(cx);
+                            }
+                        });
+                    }
                 })
         });
     }

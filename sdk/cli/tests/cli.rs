@@ -113,6 +113,57 @@ fn cli_licenses_prints_notice_without_esbuild() {
     assert!(!text.to_ascii_lowercase().contains("esbuild"));
 }
 
+/// 递归复制本地 SDK 目录并跳过构建产物，供隔离构建测试验证真实 `.kerminal-sdk/` 解析。
+fn copy_directory_without_target(source: &Path, destination: &Path) {
+    fs::create_dir_all(destination).unwrap();
+    for entry in fs::read_dir(source).unwrap() {
+        let entry = entry.unwrap();
+        let file_name = entry.file_name();
+        if file_name == "target" || file_name == ".kerminal" {
+            continue;
+        }
+        let from = entry.path();
+        let to = destination.join(&file_name);
+        if entry.file_type().unwrap().is_dir() {
+            copy_directory_without_target(&from, &to);
+        } else {
+            fs::copy(&from, &to).unwrap();
+        }
+    }
+}
+
+/// 在测试插件目录内准备含根 `Cargo.toml` 与 `sdk/{protocol,rust}` 的局部 `.kerminal-sdk/`，
+/// 验证模板 `Cargo.toml` 无需修改路径即可让 Cargo 向上以 `.kerminal-sdk/Cargo.toml` 作为 SDK 工作区根。
+fn stage_local_kerminal_sdk(project: &Path) {
+    let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root_manifest = fs::read_to_string(workspace_root.join("Cargo.toml")).unwrap();
+    let package_section = root_manifest
+        .split_once("[workspace.package]")
+        .expect("root Cargo.toml must contain [workspace.package]")
+        .1;
+    let end = ["\n[profile.", "\n[patch."]
+        .into_iter()
+        .filter_map(|marker| package_section.find(marker))
+        .min()
+        .unwrap_or(package_section.len());
+    let filtered_body = package_section[..end]
+        .lines()
+        .filter(|line| !line.contains("path = \"crates/"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let sdk_root = project.join(".kerminal-sdk");
+    fs::create_dir_all(sdk_root.join("sdk")).unwrap();
+    let sdk_manifest = format!(
+        "[workspace]\nresolver = \"3\"\nmembers = [\"sdk/protocol\", \"sdk/rust\"]\n\n[workspace.package]{filtered_body}\n"
+    );
+    fs::write(sdk_root.join("Cargo.toml"), sdk_manifest).unwrap();
+    copy_directory_without_target(
+        &workspace_root.join("sdk/protocol"),
+        &sdk_root.join("sdk/protocol"),
+    );
+    copy_directory_without_target(&workspace_root.join("sdk/rust"), &sdk_root.join("sdk/rust"));
+}
+
 #[test]
 /// 默认模板生成 Rust Sidecar，验证模板确实使用 SDK、清单版本和独立 target。
 fn sidecar_template_builds_with_manifest_identity() {
@@ -128,18 +179,12 @@ fn sidecar_template_builds_with_manifest_identity() {
         serde_json::from_slice(&fs::read(project.join("kerminal-plugin.json")).unwrap()).unwrap();
     assert_eq!(manifest["runtime"]["kind"], "sidecar");
     let cargo_path = project.join("Cargo.toml");
-    let checkout = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../rust")
-        .to_string_lossy()
-        .replace('\\', "/");
     let cargo = fs::read_to_string(&cargo_path).unwrap();
     assert!(cargo.contains("kerminal-plugin-sdk"));
-    // 测试不访问网络创建第二个 checkout；路径替换只把模板依赖指向当前测试的同版源码。
-    fs::write(
-        &cargo_path,
-        cargo.replace(".kerminal-sdk/sdk/rust", &checkout),
-    )
-    .unwrap();
+    assert!(cargo.contains(".kerminal-sdk/sdk/rust"));
+    assert!(cargo.contains("exclude = [\".kerminal-sdk\"]"));
+    // 测试不访问网络创建远程克隆，在项目内构造含 Cargo.toml 与 sdk/ 的真实 .kerminal-sdk 布局。
+    stage_local_kerminal_sdk(&project);
     let manifest_path = project.join("kerminal-plugin.json");
     let mut manifest: serde_json::Value =
         serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
@@ -488,6 +533,8 @@ fn oneshot_template_builds_checks_packages_and_passes_conformance() {
     let project = directory.path().join("acme.oneshot");
     assert!(project.join("src/main.rs").is_file());
     assert!(project.join("Cargo.toml").is_file());
+    let cargo = fs::read_to_string(project.join("Cargo.toml")).unwrap();
+    assert!(cargo.contains("exclude = [\".kerminal-sdk\"]"));
     let manifest: serde_json::Value =
         serde_json::from_slice(&fs::read(project.join("kerminal-plugin.json")).unwrap()).unwrap();
     assert_eq!(manifest["runtime"]["kind"], "oneshot");

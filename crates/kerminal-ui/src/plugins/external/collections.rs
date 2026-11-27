@@ -14,9 +14,10 @@ use gpui_kit::{
     assets::IconName,
     base::{StyledExt as _, v_virtual_list},
     component::{
-        ActiveTheme as _,
+        ActiveTheme as _, Icon, Sizable as _,
         button::ButtonVariants as _,
         menu::{ContextMenuExt as _, PopupMenuItem},
+        spinner::Spinner,
     },
     div,
     prelude::*,
@@ -514,6 +515,20 @@ impl NativeCollection {
             .into_any_element()
     }
 
+    /// 仅当非 RPC 集合为空，或 RPC 集合已经至少确认过一页且当前无错误时才展示空态；
+    /// 首帧 `view.fetch` 等待与首次分页失败均抑制 `"没有项目"` 占位，避免闪烁或误报。
+    ///
+    /// @author kongweiguang
+    fn should_show_empty_state(&self, count: usize) -> bool {
+        if count > 0 {
+            return false;
+        }
+        if collection_source(&self.config.node) == Some(CollectionSource::Rpc) {
+            return !self.pages.is_empty() && self.error.is_none();
+        }
+        true
+    }
+
     /// 翻译模板按 `%key%` 查找当前集合冻结的语言映射，其他文本保持原样。
     fn localized(&self, text: &str) -> String {
         text.strip_prefix('%')
@@ -631,7 +646,7 @@ impl Render for NativeCollection {
         let source_rpc = collection_source(&node) == Some(CollectionSource::Rpc);
         let bootstrap = self.bootstrap_pending && source_rpc;
         self.bootstrap_pending = false;
-        let theme_background = cx.theme().background;
+        let theme = crate::theme::ThemeTokens::current(window, cx).for_workbench();
         let theme_foreground = cx.theme().foreground;
         let theme_muted = cx.theme().muted_foreground;
         let mut body = div()
@@ -641,7 +656,6 @@ impl Render for NativeCollection {
             .min_h_0()
             .flex()
             .flex_col()
-            .bg(theme_background)
             .text_color(theme_foreground);
 
         if let Some(title) = title {
@@ -680,7 +694,10 @@ impl Render for NativeCollection {
                                 this.cursor_pointer()
                                     .role(gpui_kit::Role::Button)
                                     .tab_index(0)
-                                    .aria_label(format!("按 {title} 排序"))
+                                    .aria_label(crate::locale::text(
+                                        format!("按 {title} 排序"),
+                                        format!("Sort by {title}"),
+                                    ))
                                     .aria_keyshortcuts("Enter Space")
                                     .on_click(move |_, _, cx| {
                                         header_entity.update(cx, |collection, cx| {
@@ -703,8 +720,25 @@ impl Render for NativeCollection {
             );
         }
 
-        if count == 0 && !bootstrap {
+        if self.should_show_empty_state(count) {
             body = body.child(self.empty_state(empty.as_ref(), cx));
+        } else if count == 0 && source_rpc && self.pages.is_empty() {
+            if self.error.is_none() {
+                body = body.child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .px(theme.metrics.panel_padding)
+                        .py(theme.metrics.gap)
+                        .flex()
+                        .items_center()
+                        .gap(theme.metrics.gap)
+                        .text_size(theme.text_sm)
+                        .text_color(theme.muted)
+                        .child(Spinner::new().small().color(theme.muted))
+                        .child(crate::locale::text("正在加载…", "Loading…")),
+                );
+            }
         } else {
             let callback_node = node.clone();
             let callback_query = query.clone();
@@ -746,17 +780,45 @@ impl Render for NativeCollection {
             let query = self.last_query.clone();
             body = body.child(
                 div()
-                    .px_3()
-                    .py_2()
+                    .w_full()
+                    .px(theme.metrics.panel_padding)
+                    .py(theme.metrics.gap)
+                    .rounded(theme.control_radius)
+                    .border_1()
+                    .border_color(theme.error.opacity(0.3))
+                    .bg(theme.error.opacity(0.08))
                     .flex()
                     .items_center()
-                    .gap_3()
-                    .text_sm()
-                    .text_color(cx.theme().danger)
-                    .child(error)
+                    .justify_between()
+                    .gap(theme.metrics.gap)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(theme.metrics.gap)
+                            .min_w_0()
+                            .flex_1()
+                            .child(
+                                Icon::new(IconName::CircleAlert)
+                                    .small()
+                                    .text_color(theme.error)
+                                    .flex_shrink_0(),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .text_size(theme.text_sm)
+                                    .text_color(theme.error)
+                                    .whitespace_normal()
+                                    .child(error),
+                            ),
+                    )
                     .child(
                         gpui_kit::component::button::Button::new("native-collection-retry")
+                            .small()
                             .ghost()
+                            .flex_shrink_0()
                             .label(crate::locale::text("重试", "Retry"))
                             .on_click(move |_, window, app| {
                                 retry_entity.update(app, |collection, cx| {
@@ -878,7 +940,11 @@ fn render_row(
         .role(gpui_kit::Role::Button)
         .tab_index(0)
         .aria_label(if selected {
-            format!("{}，已选择", accessible_label)
+            crate::locale::text(
+                format!("{accessible_label}，已选择"),
+                format!("{accessible_label}, selected"),
+            )
+            .to_string()
         } else {
             accessible_label
         })
@@ -887,9 +953,9 @@ fn render_row(
         .items_center()
         .gap_3()
         .px_3()
-        .when(selected, |this| this.bg(cx.theme().secondary))
+        .when(selected, |this| this.bg(cx.theme().list_active))
         .when(!selected, |this| {
-            this.hover(|style| style.bg(cx.theme().muted))
+            this.hover(|style| style.bg(cx.theme().list_hover))
         })
         .on_click(move |event, _, cx| {
             entity.update(cx, |collection, cx| {

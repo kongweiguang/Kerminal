@@ -20,6 +20,30 @@ fn secret_write_preserves_edits_and_rejects_overlapping_writes() {
     assert!(!state.is_pending());
 }
 
+/// 秘密保存成功后标记“已保存”反馈，再次编辑或发起新一轮写入时立即清除。
+///
+/// @author kongweiguang
+#[test]
+fn secret_write_tracks_saved_feedback_until_reedit() {
+    let state = SecretWriteState::default();
+    assert!(!state.is_saved());
+    assert!(state.begin());
+    assert!(state.finish());
+    state.mark_saved();
+    assert!(state.is_saved());
+
+    state.edited();
+    assert!(!state.is_saved());
+
+    assert!(state.begin());
+    assert!(state.finish());
+    state.mark_saved();
+    assert!(state.is_saved());
+    assert!(state.begin());
+    assert!(!state.is_saved());
+    assert!(state.finish());
+}
+
 /// 运行时下拉绑定只接受带 `$` 的合法只读绑定；缺少前缀、空路径或非法段都回退普通输入。
 /// @author kongweiguang
 #[test]

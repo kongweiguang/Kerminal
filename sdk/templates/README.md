@@ -10,7 +10,7 @@
 - 加 `--no-backend` 生成纯声明式无后端插件（`runtime.kind = "none"`）；
 - 旧模板名 `webview` 和 `sidecar-rust` 已移除，CLI 会报错并提示改用 `--template native` 搭配可选 `--oneshot` / `--no-backend`。
 
-Rust Sidecar 使用正式 `kerminal-plugin-sdk`。首次构建前，将 Kerminal SDK 仓库检出到本项目的 `.kerminal-sdk/`，并切换到作者确认的完整提交 SHA；该目录必须包含 `sdk/rust/Cargo.toml`。例如使用 `git clone --no-checkout <SDK仓库地址> .kerminal-sdk` 和 `git -C .kerminal-sdk checkout --detach <完整40位提交SHA>`。CLI 与 SDK 应来自同一提交，不能使用会漂移的默认分支代替固定版本。发布工作流会用 `KERMINAL_SDK_REF` 自动准备同一路径。Oneshot 模板直接通过标准输入输出处理单次 JSON-RPC 2.0 往返，不依赖常驻 `initialize` 握手。
+Rust Sidecar 使用正式 `kerminal-plugin-sdk`。首次构建前，将 Kerminal SDK 仓库完整工作树检出到本项目的 `.kerminal-sdk/`，并切换到作者确认的完整提交 SHA；该目录必须同时包含根目录 `Cargo.toml`、工作区成员目录及 `sdk/rust/Cargo.toml`（不要仅使用稀疏检出只拉取 `sdk/`，因为 `sdk/rust` 与 `sdk/protocol` 通过 `*.workspace = true` 继承 `.kerminal-sdk/Cargo.toml` 的工作区配置）。例如使用 `git clone --no-checkout <SDK仓库地址> .kerminal-sdk` 和 `git -C .kerminal-sdk checkout --detach <完整40位提交SHA>`（不配置稀疏检出规则时，`checkout` 会完整检出仓库工作树）。模板生成的 `Cargo.toml` 已声明 `[workspace] exclude = [".kerminal-sdk"]`，避免插件工作区与 `.kerminal-sdk/` 冲突。CLI 与 SDK 应来自同一提交，不能使用会漂移的默认分支代替固定版本。发布工作流会用 `KERMINAL_SDK_REF` 自动准备同一路径。Oneshot 模板直接通过标准输入输出处理单次 JSON-RPC 2.0 往返，不依赖常驻 `initialize` 握手。
 
 ```powershell
 kerminal-plugin build

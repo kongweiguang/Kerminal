@@ -453,15 +453,14 @@ impl HostOpenTerminalResult {
                 return Err(invalid("host_open.args", "终端启动参数无效或包含敏感材料"));
             }
         }
-        if let Some(cwd) = &self.cwd {
-            if cwd.trim().is_empty()
+        if let Some(cwd) = &self.cwd
+            && (cwd.trim().is_empty()
                 || cwd.len() > MAX_TERMINAL_OPEN_CWD_BYTES
                 || cwd.chars().any(char::is_control)
                 || cwd.split(['/', '\\']).any(|segment| segment == "..")
-                || !is_absolute_cwd(cwd)
-            {
-                return Err(invalid("host_open.cwd", "终端工作目录必须是安全绝对路径"));
-            }
+                || !is_absolute_cwd(cwd))
+        {
+            return Err(invalid("host_open.cwd", "终端工作目录必须是安全绝对路径"));
         }
         if self.env.len() > MAX_TERMINAL_OPEN_ENV_ENTRIES {
             return Err(invalid("host_open.env", "终端环境变量数量超限"));

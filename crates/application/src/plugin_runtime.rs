@@ -354,6 +354,8 @@ impl PluginRuntimeService {
 
     /// 非视图操作同样通过共享执行器和指定插件代次，不自动重放写操作。
     ///
+    /// Sidecar 激活握手期间同样受 `cancellation` 立即打断约束，避免等待已取消请求超时。
+    ///
     /// @author kongweiguang
     pub async fn call_plugin(
         &self,
@@ -386,7 +388,13 @@ impl PluginRuntimeService {
                 let generation = if oneshot(&shared, &plugin) {
                     0
                 } else {
-                    shared.process.activate(&plugin, deadline).await?
+                    tokio::select! {
+                        biased;
+                        _ = token.cancelled() => {
+                            return Err(AppError::cancelled("插件调用已取消"));
+                        }
+                        result = shared.process.activate(&plugin, deadline) => result?,
+                    }
                 };
                 shared
                     .process

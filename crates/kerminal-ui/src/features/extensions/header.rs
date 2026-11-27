@@ -23,7 +23,7 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    px,
+    rems,
 };
 use kerminal_application::extensions::ExternalPluginStartupMode;
 use std::collections::BTreeSet;
@@ -75,7 +75,12 @@ impl ExtensionsPage {
                         cx.notify();
                     }))
             } else {
-                button.disabled(true)
+                button
+                    .accessibility_label(crate::locale::text(
+                        "正在读取市场目录",
+                        "Loading marketplace catalog",
+                    ))
+                    .disabled(true)
             }
         } else {
             crate::ui_button::icon_button(
@@ -167,9 +172,6 @@ impl ExtensionsPage {
                     )
                     .when_some(self.render_startup_mode(mode, theme), |title, status| {
                         title.child(status)
-                    })
-                    .when_some(self.render_header_status(theme, cx), |title, status| {
-                        title.child(status)
                     }),
             )
             .child(
@@ -178,6 +180,10 @@ impl ExtensionsPage {
                     .flex_wrap()
                     .items_center()
                     .gap(theme.metrics.gap)
+                    .when_some(
+                        self.render_header_status_slot(theme, cx),
+                        |actions, slot| actions.child(slot),
+                    )
                     .when(pending_count > 0 || can_restart_normally, |actions| {
                         let label = if can_restart_normally {
                             crate::locale::text("正常重启", "Restart normally")
@@ -264,11 +270,10 @@ impl ExtensionsPage {
         theme: ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let scale = theme.text_body.as_f32() / 14.;
         let search_input = div()
             .debug_selector(|| "extensions-search".into())
             .flex_1()
-            .min_w(px(180. * scale))
+            .min_w(rems(11.25))
             .child(gpui_kit::Styled::h(
                 Input::new(&self.search)
                     .prefix(IconName::Search)
@@ -303,6 +308,7 @@ impl ExtensionsPage {
             Button::new("extensions-category")
                 .compact()
                 .ghost()
+                .h(theme.metrics.control_height)
                 .icon(IconName::ListFilter)
                 .label(category_button_label)
                 .dropdown_caret(true)
@@ -379,6 +385,7 @@ impl ExtensionsPage {
                     Button::new("extensions-update-all")
                         .compact()
                         .ghost()
+                        .h(theme.metrics.control_height)
                         .label(crate::locale::text("全部更新", "Update all"))
                         .disabled(batch_disabled)
                         .tooltip(batch_tooltip)
@@ -416,11 +423,11 @@ impl ExtensionsPage {
         )
     }
 
-    /// 页头副标题只承载当前不可忽略的状态：普通状态用文字说明，带恢复动作的状态
-    /// 改成文字按钮并打开“原因 + 恢复”弹层。
+    /// 页头右侧固定尺寸状态槽位：加载 `overview` 时展示同尺寸 Spinner，存在可恢复或需关注状态时
+    /// 展示固定尺寸图标按钮并打开原因与恢复/关闭气泡；不再插入额外副标题整行导致页面跳动。
     ///
     /// @author kongweiguang
-    fn render_header_status(
+    fn render_header_status_slot(
         &self,
         theme: ThemeTokens,
         cx: &mut Context<Self>,
@@ -428,13 +435,19 @@ impl ExtensionsPage {
         if self.has_recoverable_status() {
             return Some(self.status_popover(self.status_trigger_label(), theme, cx));
         }
-        self.header_status().map(|status| {
-            div()
-                .text_size(theme.text_xs)
-                .text_color(theme.muted)
-                .child(status)
-                .into_any_element()
-        })
+        if self.overview.is_none() {
+            return Some(
+                div()
+                    .w(theme.metrics.control_height)
+                    .h(theme.metrics.control_height)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(Spinner::new().small().color(theme.muted))
+                    .into_any_element(),
+            );
+        }
+        None
     }
 
     /// 状态、drop-in 和操作失败没有其他可见恢复载体，必须在页头保留可点击入口。
@@ -493,7 +506,7 @@ impl ExtensionsPage {
         messages
     }
 
-    /// 页头状态弹层：按需展开详细原因与恢复操作，尺寸随当前 `rem` 同步缩放。
+    /// 页头状态弹层：触发器使用固定尺寸图标槽位，气泡内按情况提供重试/刷新与关闭清除按钮。
     ///
     /// @author kongweiguang
     fn status_popover(
@@ -502,11 +515,15 @@ impl ExtensionsPage {
         theme: ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let scale = theme.text_body.as_f32() / 14.;
         let messages = self.status_messages();
         let warning =
             self.status_is_warning && self.state_error.is_none() && self.drop_in_error.is_none();
         let tone = if warning { theme.warning } else { theme.error };
+        let icon = if warning {
+            IconName::TriangleAlert
+        } else {
+            IconName::CircleAlert
+        };
         let updated = self.catalog.as_ref().and_then(|snapshot| {
             chrono::DateTime::from_timestamp(snapshot.fetched_at as i64, 0).map(|time| {
                 time.with_timezone(&chrono::Local)
@@ -520,6 +537,11 @@ impl ExtensionsPage {
             .then(|| self.retry_operation.clone())
             .flatten();
         let retry_batch = self.retry_batch && self.state_error.is_none() && !self.offline;
+        let has_retry = retry_operation.is_some()
+            || retry_batch
+            || self.state_error.is_some()
+            || self.drop_in_error.is_some();
+        let show_dismiss = self.status.is_some() || !has_retry;
         let busy = self.busy;
         let retry_label = if retry_operation.is_some() {
             crate::locale::text("重试操作", "Retry operation")
@@ -532,26 +554,20 @@ impl ExtensionsPage {
         Popover::new("extensions-status-popover")
             .auto_flip()
             .trigger(
-                Button::new("extensions-status")
-                    .debug_selector(|| "extensions-status".into())
+                crate::ui_button::icon_button("extensions-status", icon, label.clone())
                     .compact()
-                    .ghost()
-                    .label(label)
-                    .text_size(theme.text_xs)
+                    .w(theme.metrics.control_height)
+                    .h(theme.metrics.control_height)
                     .text_color(tone)
-                    .accessibility_label(crate::locale::text(
-                        "查看扩展状态与恢复操作",
-                        "View extension status and recovery actions",
-                    ))
-                    .tooltip(crate::locale::text(
-                        "查看错误原因与恢复操作",
-                        "View the cause and recovery actions",
-                    )),
+                    .debug_selector(|| "extensions-status".into())
+                    .tooltip(label),
             )
-            .content(move |_, _, _| {
+            .content(move |_, _, popover_cx| {
+                let popover_for_dismiss = popover_cx.entity().downgrade();
+                let popover_for_retry = popover_cx.entity().downgrade();
                 let mut content = div()
-                    .w(px(320. * scale))
-                    .max_h(px(280. * scale))
+                    .w(rems(20.))
+                    .max_h(rems(17.5))
                     .overflow_y_scrollbar()
                     .p(theme.metrics.panel_padding)
                     .flex()
@@ -585,34 +601,69 @@ impl ExtensionsPage {
                             )),
                     );
                 }
-                let page = page.clone();
+                let page_for_dismiss = page.clone();
+                let page_for_retry = page.clone();
                 let retry_operation = retry_operation.clone();
                 let retry_label = retry_label.clone();
                 content.child(
-                    div().flex().justify_end().gap(theme.metrics.gap).child(
-                        Button::new("extensions-status-retry")
-                            .compact()
-                            .ghost()
-                            .disabled(busy)
-                            .debug_selector(|| "extensions-status-retry".into())
-                            .accessibility_label(retry_label.clone())
-                            .label(retry_label)
-                            .on_click(move |_, _, app| {
-                                page.update(app, |page, cx| {
-                                    if let Some(retry) = retry_operation.clone() {
-                                        page.run_operation_with_feedback(
-                                            retry.operation,
-                                            retry.feedback,
-                                            cx,
-                                        );
-                                    } else if retry_batch {
-                                        page.open_batch_update(cx);
-                                    } else {
-                                        page.activate(cx);
-                                    }
-                                });
-                            }),
-                    ),
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .justify_end()
+                        .gap(theme.metrics.gap)
+                        .when(show_dismiss, |actions| {
+                            let popover = popover_for_dismiss.clone();
+                            let page = page_for_dismiss.clone();
+                            actions.child(
+                                Button::new("extensions-status-dismiss")
+                                    .compact()
+                                    .ghost()
+                                    .debug_selector(|| "extensions-status-dismiss".into())
+                                    .accessibility_label(crate::locale::text("关闭", "Dismiss"))
+                                    .label(crate::locale::text("关闭", "Dismiss"))
+                                    .on_click(move |_, window, app| {
+                                        page.update(app, |page, cx| page.clear_status(cx));
+                                        if let Some(popover) = popover.upgrade() {
+                                            popover
+                                                .update(app, |state, cx| state.dismiss(window, cx));
+                                        }
+                                    }),
+                            )
+                        })
+                        .when(has_retry, |actions| {
+                            let popover = popover_for_retry.clone();
+                            let page = page_for_retry.clone();
+                            let retry_operation = retry_operation.clone();
+                            let retry_label = retry_label.clone();
+                            actions.child(
+                                Button::new("extensions-status-retry")
+                                    .compact()
+                                    .ghost()
+                                    .disabled(busy)
+                                    .debug_selector(|| "extensions-status-retry".into())
+                                    .accessibility_label(retry_label.clone())
+                                    .label(retry_label)
+                                    .on_click(move |_, window, app| {
+                                        page.update(app, |page, cx| {
+                                            if let Some(retry) = retry_operation.clone() {
+                                                page.run_operation_with_feedback(
+                                                    retry.operation,
+                                                    retry.feedback,
+                                                    cx,
+                                                );
+                                            } else if retry_batch {
+                                                page.open_batch_update(cx);
+                                            } else {
+                                                page.activate(cx);
+                                            }
+                                        });
+                                        if let Some(popover) = popover.upgrade() {
+                                            popover
+                                                .update(app, |state, cx| state.dismiss(window, cx));
+                                        }
+                                    }),
+                            )
+                        }),
                 )
             })
             .into_any_element()

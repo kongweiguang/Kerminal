@@ -6,7 +6,8 @@
 //! @author kongweiguang
 
 use super::state::{
-    BatchFailure, BatchProgress, BatchUpdatePlan, Confirmation, UpdateCandidate, label, selection,
+    ActiveWrite, BatchFailure, BatchProgress, BatchUpdatePlan, Confirmation, UpdateCandidate,
+    WriteStage, label, selection,
 };
 use super::{ExtensionsEvent, ExtensionsPage};
 use gpui_kit::Context;
@@ -132,6 +133,10 @@ impl ExtensionsPage {
             id: plan.items[0].id.clone(),
         });
         self.active_install = Some(plan.items[0].id.clone());
+        self.active_write = Some(ActiveWrite {
+            id: plan.items[0].id.clone(),
+            stage: WriteStage::BatchUpdating,
+        });
         let service = self.service.clone();
         let executor = self.executor.clone();
         let (progress_tx, mut progress_rx) =
@@ -174,6 +179,10 @@ impl ExtensionsPage {
                             id: item.id.clone(),
                         });
                         page.active_install = Some(item.id.clone());
+                        page.active_write = Some(ActiveWrite {
+                            id: item.id.clone(),
+                            stage: WriteStage::BatchUpdating,
+                        });
                         page.progress = Some(InstallProgress::Preparing);
                         cx.notify();
                         true
@@ -259,6 +268,7 @@ impl ExtensionsPage {
                 }
                 page.busy = false;
                 page.writing = false;
+                page.active_write = None;
                 page.cancel = None;
                 page.progress = None;
                 page.batch = None;

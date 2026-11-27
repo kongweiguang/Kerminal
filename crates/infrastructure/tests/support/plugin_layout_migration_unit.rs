@@ -191,3 +191,30 @@ fn recovery_blocker_classification_is_reported() {
             .any(|blocker| matches!(blocker, DataMigrationBlocker::PluginLayoutResidualMaterial))
     );
 }
+
+/// 桌面开发重载信号与回执文件位于白名单内，不应触发未知材料阻断；若被替换为目录或链接则仍须阻断。
+///
+/// @author kongweiguang
+#[test]
+fn dev_reload_control_files_are_whitelisted_for_migration_inspection() {
+    let temp = tempfile::tempdir().expect("隔离数据根");
+    let root = temp.path();
+    let plugins = root.join(PLUGINS_DIRECTORY);
+    fs::create_dir_all(&plugins).expect("插件目录");
+    fs::write(
+        plugins.join("state.toml"),
+        "schema = 3\nmarketplace_sources = []\n\n[enabled]\n\n[dev_links]\n",
+    )
+    .expect("写入 state.toml");
+    fs::write(plugins.join("dev-reload.json"), br#"{"generation":1}"#).expect("写入重载信号");
+    fs::write(
+        plugins.join("dev-reload-result.json"),
+        br#"{"generation":1,"status":"reloaded"}"#,
+    )
+    .expect("写入重载回执");
+
+    let inspection = inspect(root).expect("预检成功");
+    assert!(inspection.blockers.is_empty());
+    assert_eq!(inspection.readiness(), PluginLayoutReadiness::Current);
+    assert!(migrate_locked(root).is_ok());
+}

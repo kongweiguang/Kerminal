@@ -17,7 +17,7 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    px,
+    px, rems,
 };
 use kerminal_application::extensions::DEFAULT_PLUGIN_CATALOG_URL;
 
@@ -66,7 +66,7 @@ impl ExtensionsPage {
         cx.notify();
     }
 
-    /// 使用窗口级 Kit Dialog 编辑目录地址；焦点、Escape 与关闭后的焦点恢复由 Kit 负责。
+    /// 使用窗口级 Kit Dialog 编辑目录地址；焦点、Escape 与 Enter 提交及状态重置均由页面闭环维护。
     ///
     /// @author kongweiguang
     fn present_source_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -79,11 +79,15 @@ impl ExtensionsPage {
         let cancel_owner = owner.clone();
         let save_owner = owner.clone();
         let restore_owner = owner.clone();
+        let ok_owner = owner.clone();
         let esc_owner = owner.clone();
+        let close_owner = owner.clone();
         window.open_dialog(cx, move |dialog, window, app| {
             let theme = ThemeTokens::current(window, app).for_settings();
-            let dialog_width = px(520.).min(
-                (window.viewport_size().width - theme.metrics.dialog_padding * 2.).max(px(280.)),
+            let rem = window.rem_size();
+            let dialog_width = rems(30.).to_pixels(rem).min(
+                (window.viewport_size().width - theme.metrics.dialog_padding * 2.)
+                    .max(rems(17.5).to_pixels(rem)),
             );
             let (saving, error, current) = owner
                 .upgrade()
@@ -99,7 +103,9 @@ impl ExtensionsPage {
             let cancel_owner = cancel_owner.clone();
             let save_owner = save_owner.clone();
             let restore_owner = restore_owner.clone();
+            let ok_owner = ok_owner.clone();
             let esc_owner = esc_owner.clone();
+            let close_owner = close_owner.clone();
             let input = input.clone();
             dialog
                 .centered()
@@ -116,6 +122,8 @@ impl ExtensionsPage {
                 )
                 .child(
                     div()
+                        .w_full()
+                        .min_w(px(0.))
                         .flex()
                         .flex_col()
                         .gap(theme.metrics.gap * 1.5)
@@ -139,6 +147,9 @@ impl ExtensionsPage {
                         )
                         .child(
                             div()
+                                .w_full()
+                                .min_w(px(0.))
+                                .truncate()
                                 .text_size(theme.text_xs)
                                 .text_color(theme.muted)
                                 .child(crate::locale::text(
@@ -219,6 +230,13 @@ impl ExtensionsPage {
                                 ),
                         ),
                 )
+                .on_ok(move |_, _, app| {
+                    if let Some(page) = ok_owner.upgrade() {
+                        page.update(app, |page, cx| page.request_source_save(cx));
+                    }
+                    // Enter 触发保存；保持弹层开启，等待设置回执成功后再关闭或展示错误。
+                    false
+                })
                 .on_cancel(move |_, _, app| {
                     let saving = esc_owner
                         .upgrade()
@@ -230,6 +248,11 @@ impl ExtensionsPage {
                         page.update(app, |page, cx| page.clear_source_dialog(cx));
                     }
                     true
+                })
+                .on_close(move |_, _, app| {
+                    if let Some(page) = close_owner.upgrade() {
+                        page.update(app, |page, cx| page.clear_source_dialog(cx));
+                    }
                 })
         });
         let focus = self.source_input.read(cx).focus_handle(cx);
@@ -346,6 +369,7 @@ impl ExtensionsPage {
         }
         self.readme_generation = self.readme_generation.wrapping_add(1);
         self.readme = None;
+        self.readme_plugin = None;
         self.readme_error = None;
         self.readme_attempted = false;
         self.selected = None;

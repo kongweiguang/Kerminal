@@ -727,6 +727,11 @@ fn shutdown_cancelled_restore_records_resource_accounting_and_retains_target() {
     let pane = runtime.pane(&pane_id).expect("owner entry is retained");
     assert_eq!(pane.phase, RuntimePanePhase::RestoreFailed);
     assert_eq!(pane.target.as_ref(), Some(&target));
+    assert_eq!(
+        pane.status.as_ref(),
+        Some(&message),
+        "恢复失败的具体错误文案必须写入对应 pane 运行态 status"
+    );
     assert!(
         pane.session_id.is_none(),
         "resolve receipt must not create a PTY"
@@ -762,6 +767,13 @@ fn shutdown_restore_failure_keeps_its_actual_failure_class() {
         "固定真实失败".into(),
     );
     assert_eq!(message.as_ref(), "固定真实失败");
+    let pane = runtime.pane(&pane_id).expect("owner entry is retained");
+    assert_eq!(pane.phase, RuntimePanePhase::RestoreFailed);
+    assert_eq!(
+        pane.status.as_ref(),
+        Some(&message),
+        "真实失败的错误文案必须同步写入对应 pane 运行态 status"
+    );
     assert_eq!(
         controller.restore_status(&WorkspaceRestoreItemId::Pane(pane_id)),
         Some(WorkspaceRestoreStatus::Failed(

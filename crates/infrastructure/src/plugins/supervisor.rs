@@ -44,6 +44,7 @@ pub struct ProcessSupervisor {
     oneshot_tasks: TaskTracker,
     oneshot_shutdown: CancellationToken,
     oneshot_shutdown_deadline: Arc<Mutex<Option<Instant>>>,
+    oneshot_cleanup_failure: Arc<Mutex<Option<AppError>>>,
     router: RouterSlot,
     events: broadcast::Sender<PluginProcessMessage>,
     executor: ApplicationTaskExecutor,
@@ -61,6 +62,19 @@ struct OneshotSlot {
     spec: PluginProcessSpec,
     timeout: Option<Duration>,
     semaphore: Arc<Semaphore>,
+}
+
+/// 单次 Oneshot 插件执行参数封装，避免内部调度入口参数膨胀。
+///
+/// @author kongweiguang
+struct OneshotRunRequest<'a> {
+    slot: Arc<OneshotSlot>,
+    generation: u64,
+    method: &'a str,
+    params: Value,
+    deadline: Instant,
+    cancellation: CancellationToken,
+    observer: Option<PluginResponseObserver>,
 }
 
 enum Control {
@@ -136,6 +150,7 @@ impl ProcessSupervisor {
             oneshot_tasks: TaskTracker::new(),
             oneshot_shutdown: CancellationToken::new(),
             oneshot_shutdown_deadline: Arc::new(Mutex::new(None)),
+            oneshot_cleanup_failure: Arc::new(Mutex::new(None)),
             router: Arc::new(Mutex::new(None)),
             events,
             executor,
@@ -193,19 +208,19 @@ impl ProcessSupervisor {
     }
 
     /// 执行单次 Oneshot 插件调用：受每插件并发 4、全局并发 16 信号量与截止/取消保护，
-    /// 在往返期间支持双向 JSON-RPC Host API，结束后按截止时间彻底回收子进程树。
+    /// 在往返期间支持双向 JSON-RPC Host API，结束后按截止时间彻底回收子进程树并回传清理错误。
     ///
     /// @author kongweiguang
-    async fn run_oneshot(
-        &self,
-        slot: Arc<OneshotSlot>,
-        generation: u64,
-        method: &str,
-        params: Value,
-        deadline: Instant,
-        cancellation: CancellationToken,
-        observer: Option<PluginResponseObserver>,
-    ) -> AppResult<Value> {
+    async fn run_oneshot(&self, request: OneshotRunRequest<'_>) -> AppResult<Value> {
+        let OneshotRunRequest {
+            slot,
+            generation,
+            method,
+            params,
+            deadline,
+            cancellation,
+            observer,
+        } = request;
         if generation != 0 {
             return Err(stale());
         }
@@ -249,6 +264,7 @@ impl ProcessSupervisor {
         let router = Arc::clone(&self.router);
         let shutdown_cancel = self.oneshot_shutdown.clone();
         let shutdown_deadline_slot = Arc::clone(&self.oneshot_shutdown_deadline);
+        let cleanup_failure_slot = Arc::clone(&self.oneshot_cleanup_failure);
         let caller_cancel = cancellation.clone();
         self.oneshot_tasks.spawn(async move {
             let _plugin_permit = plugin_permit;
@@ -261,7 +277,14 @@ impl ProcessSupervisor {
                             &shutdown_deadline_slot,
                             Instant::now() + Duration::from_secs(2),
                         );
-                        let _ = owner.force_stop(reap_deadline).await;
+                        if let Err(error) = owner.force_stop(reap_deadline).await {
+                            tracing::warn!(
+                                event = "PLUGIN_ONESHOT_SPAWN_REAP_FAILED",
+                                plugin = %slot.spec.id,
+                                code = error.public_code().as_str(),
+                            );
+                            record_oneshot_cleanup_failure(&cleanup_failure_slot, error);
+                        }
                     }
                     let _ = reply_tx.send(Err(failure.error));
                     return;
@@ -309,7 +332,14 @@ impl ProcessSupervisor {
                 effective_deadline.max(Instant::now() + Duration::from_secs(2))
             };
             let reap_deadline = shutdown_reap_deadline(&shutdown_deadline_slot, default_reap);
-            let _ = process.finish_oneshot(grace_deadline, reap_deadline).await;
+            if let Err(error) = process.finish_oneshot(grace_deadline, reap_deadline).await {
+                tracing::warn!(
+                    event = "PLUGIN_ONESHOT_REAP_FAILED",
+                    plugin = %slot.spec.id,
+                    code = error.public_code().as_str(),
+                );
+                record_oneshot_cleanup_failure(&cleanup_failure_slot, error);
+            }
             let _ = reply_tx.send(outcome);
         });
         tokio::select! {
@@ -574,15 +604,15 @@ impl PluginProcessPort for ProcessSupervisor {
         }
         if let Some(slot) = self.oneshot_slot(plugin) {
             return self
-                .run_oneshot(
+                .run_oneshot(OneshotRunRequest {
                     slot,
                     generation,
                     method,
                     params,
                     deadline,
                     cancellation,
-                    None,
-                )
+                    observer: None,
+                })
                 .await;
         }
         self.connection(plugin, generation)?
@@ -606,15 +636,15 @@ impl PluginProcessPort for ProcessSupervisor {
         }
         if let Some(slot) = self.oneshot_slot(plugin) {
             return self
-                .run_oneshot(
+                .run_oneshot(OneshotRunRequest {
                     slot,
                     generation,
                     method,
                     params,
                     deadline,
                     cancellation,
-                    Some(observer),
-                )
+                    observer: Some(observer),
+                })
                 .await;
         }
         self.connection(plugin, generation)?
@@ -696,6 +726,11 @@ impl PluginProcessPort for ProcessSupervisor {
         {
             failure.get_or_insert_with(|| AppError::timeout("回收 Oneshot 插件进程"));
         }
+        if let Ok(guard) = self.oneshot_cleanup_failure.lock()
+            && let Some(error) = guard.as_ref()
+        {
+            failure.get_or_insert_with(|| error.clone());
+        }
         failure.map_or(Ok(()), Err)
     }
 }
@@ -726,6 +761,15 @@ async fn acquire_oneshot_permit(
         permit = Arc::clone(semaphore).acquire_owned() => {
             permit.map_err(|_| AppError::cancelled("Oneshot 并发信号量已关闭"))
         }
+    }
+}
+
+/// 记录 Oneshot 子进程清理过程中的首个失败，供停服阶段如实上报而不伪装成功。
+///
+/// @author kongweiguang
+fn record_oneshot_cleanup_failure(slot: &Arc<Mutex<Option<AppError>>>, error: AppError) {
+    if let Ok(mut guard) = slot.lock() {
+        guard.get_or_insert(error);
     }
 }
 

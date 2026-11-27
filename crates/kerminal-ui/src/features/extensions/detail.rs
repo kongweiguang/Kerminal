@@ -7,14 +7,15 @@
 
 use super::ExtensionsPage;
 use super::detail_sections::{
-    detail_header, detail_info_view, detail_meta_table, detail_permissions_view, external_link,
-    manage_dropdown_menu, pending_restart_text, render_empty_detail, state_error_note,
+    delete_data_protection, detail_header, detail_info_view, detail_meta_table,
+    detail_permissions_view, external_link, manage_dropdown_menu, pending_restart_text,
+    render_empty_detail, state_error_note, write_status_indicator,
 };
 use super::list::extension_scroll_viewport;
 use super::state::{
-    Confirmation, DetailTab, Operation, RowTone, SelectedEntry, StoredActionsPolicy,
-    drop_in_confirmation_operation, drop_in_state, drop_in_status_label, label, progress_label,
-    selection, stored_actions_policy,
+    Confirmation, DetailTab, Operation, RowTone, SelectedEntry, StoredActionsPolicy, WriteStage,
+    drop_in_confirmation_operation, drop_in_state, drop_in_status_label, is_registered_plugin,
+    label, progress_label, selection, stored_actions_policy,
 };
 use crate::plugins::tools::ToolIcon;
 use crate::theme::ThemeTokens;
@@ -27,9 +28,13 @@ use gpui_kit::{
         button::{Button, ButtonVariants as _, DropdownButton},
         tab::{Tab, TabBar},
     },
-    div, px, relative,
+    div,
+    prelude::FluentBuilder as _,
+    px, relative,
 };
-use kerminal_application::extensions::{CatalogPlugin, ExtensionChange, InstalledPluginView};
+use kerminal_application::extensions::{
+    CatalogPlugin, ExtensionChange, InstalledPluginView, PendingPluginOperation,
+};
 use kerminal_domain::plugins::{PluginId, PluginInstallStatus};
 
 impl ExtensionsPage {
@@ -49,8 +54,9 @@ impl ExtensionsPage {
             .h_full()
             .flex()
             .flex_col()
-            .border_l_1()
-            .border_color(theme.border)
+            .when(!narrow, |detail| {
+                detail.border_l_1().border_color(theme.border)
+            })
             .track_focus(&self.detail_focus)
             .on_key_down(cx.listener(Self::handle_detail_key));
         if narrow {
@@ -126,6 +132,15 @@ impl ExtensionsPage {
         }) {
             return self.render_pending_detail(detail, fixed, scroll, id, theme, cx);
         }
+        if let Some(id) = self.selected.as_ref().and_then(|entry| {
+            let SelectedEntry::Plugin(id) = entry;
+            self.overview
+                .as_ref()
+                .is_some_and(|overview| overview.orphan_data.contains(id))
+                .then_some(id.clone())
+        }) {
+            return self.render_orphan_data_detail(detail, fixed, scroll, id, theme, cx);
+        }
 
         render_empty_detail(detail, theme)
     }
@@ -184,17 +199,19 @@ impl ExtensionsPage {
                     .child(plugin.publisher.clone()),
             );
         }
-        meta_row = meta_row.child(
-            div()
-                .debug_selector(|| "extension-repository".into())
-                .child(external_link(
-                    "extension-repository",
-                    crate::locale::text("仓库", "Repository"),
-                    plugin.repository.clone(),
-                    theme,
-                    cx,
-                )),
-        );
+        if crate::plugins::external::view::allowed_external_url(&plugin.repository).is_some() {
+            meta_row = meta_row.child(
+                div()
+                    .debug_selector(|| "extension-repository".into())
+                    .child(external_link(
+                        "extension-repository",
+                        crate::locale::text("仓库", "Repository"),
+                        plugin.repository.clone(),
+                        theme,
+                        cx,
+                    )),
+            );
+        }
         if let Some(url) = available_version.and_then(|version| version.changelog_url.clone()) {
             meta_row = meta_row.child(div().debug_selector(|| "extension-changelog".into()).child(
                 external_link(
@@ -292,6 +309,45 @@ impl ExtensionsPage {
                 cx,
             ));
         }
+        let has_orphan_data = current.is_none()
+            && !pending_change
+            && self
+                .overview
+                .as_ref()
+                .is_some_and(|overview| overview.orphan_data.contains(&plugin.id));
+        if has_orphan_data {
+            let clean_id = plugin.id.clone();
+            let deleting = self.writing
+                && self.active_write.as_ref().is_some_and(|active| {
+                    active.id == plugin.id && active.stage == WriteStage::DeletingData
+                });
+            action_row = action_row.child(
+                div()
+                    .debug_selector(|| "extension-clean-orphan-data".into())
+                    .child(
+                        Button::new("extension-clean-orphan-data")
+                            .outline()
+                            .small()
+                            .label(if deleting {
+                                WriteStage::DeletingData.label()
+                            } else {
+                                crate::locale::text("清理残留扩展数据…", "Clean up leftover data…")
+                            })
+                            .disabled(self.busy || self.state_error.is_some())
+                            .on_click(cx.listener(move |page, _, _, cx| {
+                                page.open_confirmation(
+                                    Confirmation::DeleteData(clean_id.clone()),
+                                    cx,
+                                );
+                            })),
+                    ),
+            );
+        }
+        if let Some(indicator) =
+            write_status_indicator(self.active_write.as_ref(), &plugin.id, self.writing, theme)
+        {
+            action_row = action_row.child(indicator);
+        }
         let version_color = if pending_change {
             theme.warning
         } else {
@@ -316,6 +372,17 @@ impl ExtensionsPage {
             Some(action_row.into_any_element()),
             theme,
         ));
+        if has_orphan_data {
+            fixed = fixed.child(
+                div()
+                    .text_size(theme.text_xs)
+                    .text_color(theme.muted)
+                    .child(crate::locale::text(
+                        "该扩展已卸载，但本地仍保留设置、数据目录或加密凭据。",
+                        "This extension is uninstalled, but settings, data directory, or encrypted credentials remain locally.",
+                    )),
+            );
+        }
         if let Some(note) = update_blocked_note {
             fixed = fixed.child(
                 div()
@@ -443,9 +510,19 @@ impl ExtensionsPage {
             .overview
             .as_ref()
             .is_some_and(|overview| overview.pending.contains_key(&id));
+        let pending_remove = self.overview.as_ref().is_some_and(|overview| {
+            matches!(
+                overview.pending.get(&id),
+                Some(PendingPluginOperation::Remove)
+            )
+        });
         let enabled = installed.enabled;
-        let inspection = self.drop_ins.iter().find(|inspection| inspection.id == id);
-        let is_drop_in = !installed.dev_link
+        let registered = is_registered_plugin(self.overview.as_ref(), &id);
+        let inspection = (!registered)
+            .then(|| self.drop_ins.iter().find(|inspection| inspection.id == id))
+            .flatten();
+        let is_drop_in = !registered
+            && !installed.dev_link
             && (inspection.is_some()
                 || (!enabled && installed.status == PluginInstallStatus::Ready));
         let drop_state = is_drop_in.then(|| drop_in_state(&installed, inspection));
@@ -484,17 +561,27 @@ impl ExtensionsPage {
         {
             let uninstall_id = id.clone();
             let delete_id = id.clone();
+            let menu_disabled = self.busy || self.state_error.is_some();
             let uninstall_disabled = self.busy || pending_change || self.state_error.is_some();
-            let delete_disabled = self.busy || self.state_error.is_some();
+            let (delete_disabled, delete_reason) =
+                delete_data_protection(self.busy, self.state_error.is_some(), true, pending_remove);
+            let confirming = self.writing
+                && self.active_write.as_ref().is_some_and(|active| {
+                    active.id == id && active.stage == WriteStage::ConfirmingDropIn
+                });
             let page_entity = cx.entity();
             action_row = action_row.child(
                 DropdownButton::new("extension-confirm-drop-in-menu")
                     .small()
                     .primary()
-                    .disabled(delete_disabled)
+                    .disabled(menu_disabled)
                     .button(
                         Button::new("extension-confirm-drop-in")
-                            .label(crate::locale::text("确认并启用", "Confirm and enable"))
+                            .label(if confirming {
+                                WriteStage::ConfirmingDropIn.label()
+                            } else {
+                                crate::locale::text("确认并启用", "Confirm and enable")
+                            })
                             .disabled(
                                 self.busy
                                     || pending_change
@@ -515,6 +602,7 @@ impl ExtensionsPage {
                             Some((uninstall_id.clone(), uninstall_disabled)),
                             delete_id.clone(),
                             delete_disabled,
+                            delete_reason.clone(),
                             theme,
                         )
                     }),
@@ -522,16 +610,26 @@ impl ExtensionsPage {
         } else {
             let target = id.clone();
             let delete_target = id.clone();
-            let delete_disabled = self.busy || self.state_error.is_some();
+            let menu_disabled = self.busy || self.state_error.is_some();
+            let (delete_disabled, delete_reason) =
+                delete_data_protection(self.busy, self.state_error.is_some(), true, pending_remove);
+            let uninstalling = self.writing
+                && self.active_write.as_ref().is_some_and(|active| {
+                    active.id == id && active.stage == WriteStage::Uninstalling
+                });
             let page_entity = cx.entity();
             action_row = action_row.child(
                 DropdownButton::new("extension-uninstall-local-menu")
                     .small()
                     .outline()
-                    .disabled(delete_disabled)
+                    .disabled(menu_disabled)
                     .button(
                         Button::new("extension-uninstall-local")
-                            .label(crate::locale::text("卸载", "Uninstall"))
+                            .label(if uninstalling {
+                                WriteStage::Uninstalling.label()
+                            } else {
+                                crate::locale::text("卸载", "Uninstall")
+                            })
                             .disabled(self.busy || pending_change || self.state_error.is_some())
                             .on_click(cx.listener(move |page, _, _, cx| {
                                 page.run_operation(
@@ -547,10 +645,16 @@ impl ExtensionsPage {
                             None,
                             delete_target.clone(),
                             delete_disabled,
+                            delete_reason.clone(),
                             theme,
                         )
                     }),
             );
+        }
+        if let Some(indicator) =
+            write_status_indicator(self.active_write.as_ref(), &id, self.writing, theme)
+        {
+            action_row = action_row.child(indicator);
         }
         action_row = action_row.child(
             div()
@@ -721,6 +825,111 @@ impl ExtensionsPage {
                 .child(crate::locale::text(
                     "重启应用后，该扩展才会出现在已安装列表。",
                     "The extension appears in the installed list after restarting.",
+                )),
+        );
+        detail
+            .child(fixed)
+            .child(extension_scroll_viewport(scroll, &self.detail_scroll))
+            .into_any_element()
+    }
+
+    /// 已彻底卸载生效但仍残留数据目录的条目详情：暴露显式数据清理确认入口。
+    ///
+    /// @author kongweiguang
+    fn render_orphan_data_detail(
+        &self,
+        detail: gpui_kit::Stateful<Div>,
+        mut fixed: Div,
+        mut scroll: gpui_kit::Stateful<Div>,
+        id: PluginId,
+        theme: ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let display_name = self
+            .catalog
+            .as_ref()
+            .and_then(|snapshot| {
+                snapshot
+                    .catalog
+                    .plugins
+                    .iter()
+                    .find(|plugin| plugin.id == id)
+            })
+            .map(|plugin| label(&plugin.name, id.as_str()).to_owned())
+            .unwrap_or_else(|| id.as_str().to_owned());
+        let deleting = self.writing
+            && self
+                .active_write
+                .as_ref()
+                .is_some_and(|active| active.id == id && active.stage == WriteStage::DeletingData);
+        let clean_id = id.clone();
+        let mut action_row = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(theme.metrics.gap * 1.5)
+            .child(
+                div()
+                    .debug_selector(|| "extension-clean-orphan-data".into())
+                    .child(
+                        Button::new("extension-clean-orphan-data")
+                            .danger()
+                            .small()
+                            .label(if deleting {
+                                WriteStage::DeletingData.label()
+                            } else {
+                                crate::locale::text("清理残留扩展数据…", "Clean up leftover data…")
+                            })
+                            .disabled(self.busy || self.state_error.is_some())
+                            .on_click(cx.listener(move |page, _, _, cx| {
+                                page.open_confirmation(
+                                    Confirmation::DeleteData(clean_id.clone()),
+                                    cx,
+                                );
+                            })),
+                    ),
+            );
+        if let Some(indicator) =
+            write_status_indicator(self.active_write.as_ref(), &id, self.writing, theme)
+        {
+            action_row = action_row.child(indicator);
+        }
+
+        fixed = fixed
+            .pb(theme.metrics.section_gap)
+            .border_b_1()
+            .border_color(theme.border)
+            .child(detail_header(
+                ToolIcon::builtin(IconName::Puzzle),
+                display_name,
+                Some(
+                    div()
+                        .text_size(theme.text_xs)
+                        .text_color(theme.muted)
+                        .child(format!(
+                            "{} · {}",
+                            crate::locale::text("残留数据", "Leftover data"),
+                            id.as_str()
+                        ))
+                        .into_any_element(),
+                ),
+                Some(action_row.into_any_element()),
+                theme,
+            ));
+        if let Some(error) = &self.state_error {
+            fixed = fixed.child(state_error_note(error, theme));
+        }
+        if let Some(feedback) = self.feedback_block(&SelectedEntry::Plugin(id), theme, cx) {
+            fixed = fixed.child(feedback);
+        }
+        scroll = scroll.child(
+            div()
+                .text_size(theme.text_sm)
+                .line_height(relative(1.6))
+                .text_color(theme.muted)
+                .child(crate::locale::text(
+                    "该扩展已卸载生效，但本地仍保留配置、数据目录或加密密钥（Vault）数据。清理后将永久移除且不可撤销。",
+                    "This extension has been uninstalled, but local settings, data directory, or encrypted Vault secrets remain. Cleaning up permanently removes them and cannot be undone.",
                 )),
         );
         detail

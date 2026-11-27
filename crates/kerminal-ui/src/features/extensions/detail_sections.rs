@@ -4,7 +4,9 @@
 //! @author kongweiguang
 
 use super::ExtensionsPage;
-use super::state::{Confirmation, Operation, SelectedEntry, permission_description};
+use super::state::{
+    ActiveWrite, Confirmation, Operation, SelectedEntry, WriteStage, permission_description,
+};
 use crate::plugins::tools::ToolIcon;
 use crate::theme::ThemeTokens;
 use gpui_kit::{
@@ -15,18 +17,19 @@ use gpui_kit::{
         ActiveTheme as _, Disableable as _, Icon, Sizable as _,
         button::{Button, ButtonVariants as _, DropdownButton},
         menu::{PopupMenu, PopupMenuItem},
+        spinner::Spinner,
     },
     div,
     prelude::FluentBuilder as _,
     px, relative,
 };
 use kerminal_application::extensions::{
-    CatalogPlugin, CatalogVersion, ExtensionChange, InstalledPluginView,
+    CatalogPlugin, CatalogVersion, ExtensionChange, InstalledPluginView, PendingPluginOperation,
 };
 use kerminal_domain::plugins::PluginId;
 
 impl ExtensionsPage {
-    /// 已安装扩展的统一管理分段按钮：左侧执行启用/禁用，右侧下拉菜单收纳卸载与清除数据。
+    /// 已安装扩展的统一管理分段按钮：左侧执行启用/禁用，右侧下拉菜单收纳卸载与受保护的数据清理项。
     ///
     /// @author kongweiguang
     #[allow(clippy::too_many_arguments)]
@@ -42,26 +45,40 @@ impl ExtensionsPage {
     ) -> DropdownButton {
         let toggle_target = id.clone();
         let uninstall_target = id.clone();
-        let delete_target = id;
+        let delete_target = id.clone();
+        let menu_disabled = self.busy || self.state_error.is_some();
         let toggle_disabled = self.busy || pending_change || self.state_error.is_some();
         let uninstall_disabled = self.busy || pending_change || self.state_error.is_some();
-        let delete_disabled = self.busy || self.state_error.is_some();
+        let pending_remove = self.overview.as_ref().is_some_and(|overview| {
+            matches!(
+                overview.pending.get(&id),
+                Some(PendingPluginOperation::Remove)
+            )
+        });
+        let (delete_disabled, delete_reason) =
+            delete_data_protection(self.busy, self.state_error.is_some(), true, pending_remove);
+        let toggle_label = match self.active_write.as_ref() {
+            Some(active)
+                if active.id == id
+                    && matches!(active.stage, WriteStage::Enabling | WriteStage::Disabling) =>
+            {
+                active.stage.label()
+            }
+            _ if enabled => crate::locale::text("禁用", "Disable"),
+            _ => crate::locale::text("启用", "Enable"),
+        };
         let page_entity = cx.entity();
         DropdownButton::new(button_id)
             .small()
             .outline()
-            .disabled(delete_disabled)
+            .disabled(menu_disabled)
             .menu_accessibility_label(crate::locale::text(
                 "更多管理操作",
                 "More extension actions",
             ))
             .button(
                 Button::new(toggle_id)
-                    .label(if enabled {
-                        crate::locale::text("禁用", "Disable")
-                    } else {
-                        crate::locale::text("启用", "Enable")
-                    })
+                    .label(toggle_label)
                     .disabled(toggle_disabled)
                     .on_click(cx.listener(move |page, _, _, cx| {
                         page.run_operation(
@@ -81,6 +98,7 @@ impl ExtensionsPage {
                     Some((uninstall_target.clone(), uninstall_disabled)),
                     delete_target.clone(),
                     delete_disabled,
+                    delete_reason.clone(),
                     theme,
                 )
             })
@@ -189,7 +207,91 @@ impl ExtensionsPage {
     }
 }
 
-/// 统一构建管理分体菜单中的“卸载”与危险动作“删除扩展数据…”，消除多处重复菜单定义。
+/// 判定“删除扩展数据…”是否受生命周期保护以及禁用原因，防止对仍启用或未卸载生效的插件误清数据。
+///
+/// @author kongweiguang
+pub(super) fn delete_data_protection(
+    busy: bool,
+    state_error: bool,
+    installed_or_pending: bool,
+    pending_remove: bool,
+) -> (bool, Option<SharedString>) {
+    if state_error {
+        (
+            true,
+            Some(crate::locale::text(
+                "已安装状态未确认，刷新状态后再操作",
+                "Installed state unconfirmed; refresh state first",
+            )),
+        )
+    } else if busy {
+        (
+            true,
+            Some(crate::locale::text(
+                "正在处理扩展操作",
+                "Another extension operation is in progress",
+            )),
+        )
+    } else if pending_remove {
+        (
+            true,
+            Some(crate::locale::text(
+                "重启完成卸载后可清理残留数据",
+                "Restart to finish uninstall before deleting data",
+            )),
+        )
+    } else if installed_or_pending {
+        (
+            true,
+            Some(crate::locale::text(
+                "请先卸载扩展并重启生效后再清理数据",
+                "Uninstall and restart before deleting data",
+            )),
+        )
+    } else {
+        (false, None)
+    }
+}
+
+/// 在途写操作忙态指示器：安装进度已有专门行内表达，其他写阶段在详情头部展示紧凑微调与阶段文案。
+///
+/// @author kongweiguang
+pub(super) fn write_status_indicator(
+    active_write: Option<&ActiveWrite>,
+    target_id: &PluginId,
+    writing: bool,
+    theme: ThemeTokens,
+) -> Option<AnyElement> {
+    if !writing {
+        return None;
+    }
+    let active = active_write?;
+    let label = if &active.id == target_id {
+        if matches!(
+            active.stage,
+            WriteStage::InstallingCatalog | WriteStage::InstallingFile | WriteStage::BatchUpdating
+        ) {
+            return None;
+        }
+        active.stage.label()
+    } else {
+        crate::locale::text("其他写操作进行中…", "Another write operation in progress…")
+    };
+    Some(
+        div()
+            .debug_selector(|| "extension-writing-indicator".into())
+            .flex()
+            .items_center()
+            .gap(theme.metrics.gap / 2.)
+            .text_size(theme.text_xs)
+            .text_color(theme.muted)
+            .child(Spinner::new().small().color(theme.muted))
+            .child(label)
+            .into_any_element(),
+    )
+}
+
+/// 统一构建管理分体菜单中的“卸载”与受生命周期保护的“删除扩展数据…”，消除多处重复菜单定义。
 ///
 /// @author kongweiguang
 pub(super) fn manage_dropdown_menu(
@@ -198,6 +300,7 @@ pub(super) fn manage_dropdown_menu(
     uninstall: Option<(PluginId, bool)>,
     delete_id: PluginId,
     delete_disabled: bool,
+    delete_reason: Option<SharedString>,
     theme: ThemeTokens,
 ) -> PopupMenu {
     let mut menu = crate::ui_popup::dropdown_menu(menu, theme);
@@ -219,7 +322,7 @@ pub(super) fn manage_dropdown_menu(
             )
             .item(PopupMenuItem::separator());
     }
-    menu.item(
+    let mut menu = menu.item(
         PopupMenuItem::new(crate::locale::text(
             "删除扩展数据…",
             "Delete extension data…",
@@ -232,7 +335,11 @@ pub(super) fn manage_dropdown_menu(
                 page.open_confirmation(Confirmation::DeleteData(target), cx)
             });
         }),
-    )
+    );
+    if delete_disabled && let Some(reason) = delete_reason {
+        menu = menu.item(PopupMenuItem::label(reason));
+    }
+    menu
 }
 
 /// 未选择扩展时的安静空态，图标槽尺寸跟随当前 `rem` 缩放。

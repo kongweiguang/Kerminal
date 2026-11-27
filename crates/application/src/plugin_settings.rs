@@ -1,14 +1,17 @@
 //! 外部插件设置、状态与秘密的应用端口。
 //! @author kongweiguang
 
-use crate::{AppError, AppResult, PublicErrorCode};
+use crate::{AppError, AppResult, PublicErrorCode, plugin_ports::PluginProcessPort};
 use async_trait::async_trait;
-use kerminal_domain::{plugins::PluginId, preferences::ConfigRevision};
+use kerminal_domain::{
+    plugins::{PluginId, PluginRuntimeState},
+    preferences::ConfigRevision,
+};
 use kerminal_plugin_protocol::ConfigurationSchema;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::Arc,
+    sync::{Arc, Mutex as StdMutex},
 };
 use tokio::sync::{Mutex, MutexGuard, broadcast};
 use tokio_util::sync::CancellationToken;
@@ -179,6 +182,7 @@ pub struct PluginSettingsService {
     secrets: Arc<dyn PluginSecretRepository>,
     operations: Arc<Mutex<()>>,
     changes: broadcast::Sender<PluginSettingsChanged>,
+    process: Arc<StdMutex<Option<Arc<dyn PluginProcessPort>>>>,
 }
 
 impl PluginSettingsService {
@@ -210,7 +214,30 @@ impl PluginSettingsService {
             secrets,
             operations: Arc::new(Mutex::new(())),
             changes,
+            process: Arc::new(StdMutex::new(None)),
         }
+    }
+
+    /// 绑定受监督进程端口，供显式数据删除前检查 Sidecar/Oneshot 是否仍在运行。
+    ///
+    /// 通过共享 `Arc<StdMutex<_>>` 原地绑定，使桌面与无头组合根通过 `PluginHostApiService`
+    /// 注入的同一服务克隆自动继承进程状态视图。
+    ///
+    /// @author kongweiguang
+    pub fn bind_process_port(&self, process: Arc<dyn PluginProcessPort>) {
+        let mut guard = self
+            .process
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard = Some(process);
+    }
+
+    /// 以构建器形式绑定受监督进程端口，便于测试或独立组合根直接注入。
+    ///
+    /// @author kongweiguang
+    pub fn with_process_port(self, process: Arc<dyn PluginProcessPort>) -> Self {
+        self.bind_process_port(process);
+        self
     }
 
     /// 订阅落后时应重新读取快照，不能把事件当作权威存储。
@@ -442,6 +469,11 @@ impl PluginSettingsService {
     }
 
     /// 此操作可能分阶段完成；任一失败都保留剩余材料并要求调用方读回再决定是否继续。
+    ///
+    /// 删除前必须确认对应插件没有活跃 Sidecar/Oneshot 进程，防止 Windows `cwd`
+    /// 句柄锁定导致部分删除，或运行中插件在删除后写回脏 Vault 与配置。
+    ///
+    /// @author kongweiguang
     pub async fn delete_data(
         &self,
         plugin: &PluginId,
@@ -449,6 +481,7 @@ impl PluginSettingsService {
     ) -> AppResult<()> {
         let _guard = self.lock_operation(&cancellation).await?;
         ensure_active(&cancellation)?;
+        self.ensure_plugin_inactive_for_delete(plugin)?;
         let current = self.settings.load(plugin, cancellation.clone()).await?;
         let settings_existed = current.values.is_some();
         if let Err(error) = self
@@ -476,6 +509,35 @@ impl PluginSettingsService {
             .map_err(|error| {
                 AppError::outcome_unknown_with_source("插件数据可能已部分删除，请读回后继续", error)
             })
+    }
+
+    /// 核对目标插件当前不存在活跃 Sidecar/Oneshot 运行态；无进程端口或未注册按非运行态放行。
+    ///
+    /// @author kongweiguang
+    fn ensure_plugin_inactive_for_delete(&self, plugin: &PluginId) -> AppResult<()> {
+        let process = self
+            .process
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let Some(process) = process else {
+            return Ok(());
+        };
+        match process.state(plugin) {
+            Ok(PluginRuntimeState::Idle | PluginRuntimeState::Failed) => Ok(()),
+            Ok(
+                PluginRuntimeState::Starting
+                | PluginRuntimeState::Ready { .. }
+                | PluginRuntimeState::Stopping
+                | PluginRuntimeState::Crashed { .. },
+            ) => Err(AppError::conflict(
+                "插件进程仍在运行，请停用并重启后再删除数据",
+            )),
+            Err(error) if error.public_code() == PublicErrorCode::NotFound => Ok(()),
+            Err(_) => Err(AppError::conflict(
+                "插件进程状态未就绪，请停用并重启后再删除数据",
+            )),
+        }
     }
 
     /// 解密并按同一 schema 校验实际值；脱敏快照用于广播，零化秘密单独交给编辑表单回显。

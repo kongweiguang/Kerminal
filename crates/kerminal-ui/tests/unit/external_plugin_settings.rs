@@ -197,3 +197,339 @@ fn integer_input_preserves_full_json_number_range() {
     assert!(super::parse_integer("18446744073709551616").is_none());
     assert!(super::parse_integer("-9223372036854775809").is_none());
 }
+
+struct InMemorySettingsStore {
+    values: std::sync::Mutex<Option<serde_json::Value>>,
+    revision: std::sync::Mutex<Option<kerminal_domain::preferences::ConfigRevision>>,
+    secrets: std::sync::Mutex<std::collections::BTreeMap<String, zeroize::Zeroizing<String>>>,
+    next_secret: std::sync::atomic::AtomicUsize,
+}
+
+impl Default for InMemorySettingsStore {
+    fn default() -> Self {
+        Self {
+            values: std::sync::Mutex::new(Some(json!({"name": "alpha"}))),
+            revision: std::sync::Mutex::new(Some(
+                kerminal_domain::preferences::ConfigRevision::from_sha256("rev-1".into()),
+            )),
+            secrets: std::sync::Mutex::new(std::collections::BTreeMap::new()),
+            next_secret: std::sync::atomic::AtomicUsize::new(1),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl kerminal_application::plugin_settings::PluginSettingsRepository for InMemorySettingsStore {
+    async fn load(
+        &self,
+        _: &kerminal_domain::plugins::PluginId,
+        _: tokio_util::sync::CancellationToken,
+    ) -> kerminal_application::AppResult<kerminal_application::plugin_settings::StoredPluginSettings>
+    {
+        Ok(
+            kerminal_application::plugin_settings::StoredPluginSettings {
+                values: self.values.lock().unwrap().clone(),
+                revision: self.revision.lock().unwrap().clone(),
+            },
+        )
+    }
+
+    async fn save(
+        &self,
+        _: &kerminal_domain::plugins::PluginId,
+        values: serde_json::Value,
+        expected: Option<kerminal_domain::preferences::ConfigRevision>,
+        _: tokio_util::sync::CancellationToken,
+    ) -> kerminal_application::AppResult<kerminal_domain::preferences::ConfigRevision> {
+        let mut current_rev = self.revision.lock().unwrap();
+        if *current_rev != expected {
+            return Err(kerminal_application::AppError::conflict("conflict"));
+        }
+        *self.values.lock().unwrap() = Some(values);
+        let next = kerminal_domain::preferences::ConfigRevision::from_sha256(format!(
+            "rev-{}",
+            self.next_secret
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        ));
+        *current_rev = Some(next.clone());
+        Ok(next)
+    }
+
+    async fn delete(
+        &self,
+        _: &kerminal_domain::plugins::PluginId,
+        expected: Option<kerminal_domain::preferences::ConfigRevision>,
+        _: tokio_util::sync::CancellationToken,
+    ) -> kerminal_application::AppResult<Option<kerminal_domain::preferences::ConfigRevision>> {
+        let mut current_rev = self.revision.lock().unwrap();
+        if *current_rev != expected {
+            return Err(kerminal_application::AppError::conflict("conflict"));
+        }
+        *self.values.lock().unwrap() = None;
+        *current_rev = None;
+        Ok(None)
+    }
+}
+
+#[async_trait::async_trait]
+impl kerminal_application::plugin_settings::PluginStateRepository for InMemorySettingsStore {
+    async fn get(
+        &self,
+        _: &kerminal_domain::plugins::PluginId,
+        _: tokio_util::sync::CancellationToken,
+    ) -> kerminal_application::AppResult<Option<serde_json::Value>> {
+        Ok(None)
+    }
+
+    async fn set(
+        &self,
+        _: &kerminal_domain::plugins::PluginId,
+        _: serde_json::Value,
+        _: tokio_util::sync::CancellationToken,
+    ) -> kerminal_application::AppResult<()> {
+        Ok(())
+    }
+
+    async fn delete_data(
+        &self,
+        _: &kerminal_domain::plugins::PluginId,
+        _: tokio_util::sync::CancellationToken,
+    ) -> kerminal_application::AppResult<()> {
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl kerminal_application::plugin_settings::PluginSecretRepository for InMemorySettingsStore {
+    async fn create_setting(
+        &self,
+        _: &kerminal_domain::plugins::PluginId,
+        _: &str,
+        secret: zeroize::Zeroizing<String>,
+        _: tokio_util::sync::CancellationToken,
+    ) -> kerminal_application::AppResult<String> {
+        let reference = format!(
+            "vault://setting-{}",
+            self.next_secret
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        );
+        self.secrets
+            .lock()
+            .unwrap()
+            .insert(reference.clone(), secret);
+        Ok(reference)
+    }
+
+    async fn read_setting(
+        &self,
+        _: &kerminal_domain::plugins::PluginId,
+        _: &str,
+        reference: &str,
+        _: tokio_util::sync::CancellationToken,
+    ) -> kerminal_application::AppResult<zeroize::Zeroizing<String>> {
+        self.secrets
+            .lock()
+            .unwrap()
+            .get(reference)
+            .cloned()
+            .ok_or_else(|| kerminal_application::AppError::not_found("secret"))
+    }
+
+    async fn get(
+        &self,
+        _: &kerminal_domain::plugins::PluginId,
+        _: &str,
+        _: tokio_util::sync::CancellationToken,
+    ) -> kerminal_application::AppResult<Option<zeroize::Zeroizing<String>>> {
+        Ok(None)
+    }
+
+    async fn set(
+        &self,
+        _: &kerminal_domain::plugins::PluginId,
+        _: &str,
+        _: zeroize::Zeroizing<String>,
+        _: tokio_util::sync::CancellationToken,
+    ) -> kerminal_application::AppResult<()> {
+        Ok(())
+    }
+
+    async fn delete(
+        &self,
+        _: &kerminal_domain::plugins::PluginId,
+        _: &str,
+        _: tokio_util::sync::CancellationToken,
+    ) -> kerminal_application::AppResult<bool> {
+        Ok(false)
+    }
+
+    async fn delete_all(
+        &self,
+        _: &kerminal_domain::plugins::PluginId,
+        _: tokio_util::sync::CancellationToken,
+    ) -> kerminal_application::AppResult<()> {
+        Ok(())
+    }
+}
+
+/// 独立设置表单必须在初载前预建控件以消除布局跳动；秘密输入清空回基线后必须解除脏态，
+/// 保存成功后必须就地同步既有控件而不销毁实体或丢失输入焦点。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn settings_form_prebuilds_controls_clears_reverted_secret_dirty_and_preserves_focus_on_save(
+    app: &mut gpui_kit::TestAppContext,
+) {
+    use gpui_kit::{AppContext as _, component::input::InputEvent};
+    use kerminal_application::{
+        ApplicationTaskExecutor, plugin_ports::PreparedPlugin,
+        plugin_settings::PluginSettingsService,
+    };
+    use kerminal_domain::plugins::{PluginId, PluginVersion};
+    use kerminal_plugin_protocol::{
+        ConfigurationSchema, ManifestPolicy, ValidatedPackage, parse_manifest,
+    };
+    use std::{cell::RefCell, collections::BTreeMap, path::PathBuf, rc::Rc, sync::Arc};
+
+    let runtime_guard = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let executor = ApplicationTaskExecutor::new(runtime_guard.handle().clone());
+    let manifest_json = json!({
+        "schema": 1, "id": "acme.notes", "name": {"en": "Notes"},
+        "description": {"en": "Notes"}, "version": "1.0.0", "api": "^1.0",
+        "publisher": "acme", "runtime": {"kind": "none"},
+        "contributes": {"settings": {"schema": "schemas/settings.json"}}
+    });
+    let manifest = parse_manifest(
+        &serde_json::to_vec(&manifest_json).unwrap(),
+        ManifestPolicy::ThirdParty,
+    )
+    .unwrap();
+    let schema = ConfigurationSchema::parse(
+        br#"{"type":"object","properties":{"name":{"type":"string"},"token":{"type":"string","x-secret":true}}}"#,
+    )
+    .unwrap();
+    let prepared = Arc::new(PreparedPlugin {
+        id: PluginId::parse("acme.notes").unwrap(),
+        version: PluginVersion::parse("1.0.0").unwrap(),
+        directory: PathBuf::from("fixture"),
+        package: Arc::new(ValidatedPackage {
+            manifest,
+            files: BTreeMap::new(),
+            views: BTreeMap::new(),
+            configuration_schemas: BTreeMap::from([(
+                "schemas/settings.json".into(),
+                schema.clone(),
+            )]),
+        }),
+        native_views: BTreeMap::new(),
+        localizations: BTreeMap::new(),
+        resources: BTreeMap::new(),
+    });
+    let mut fields = Vec::new();
+    collect_fields(&schema.document, &mut Vec::new(), &mut fields).unwrap();
+    let store = Arc::new(InMemorySettingsStore::default());
+    let service = PluginSettingsService::new(store.clone(), store.clone(), store);
+
+    app.update(crate::init);
+    let slot = Rc::new(RefCell::new(None));
+    let mounted = slot.clone();
+    let (_, visual) = app.add_window_view(move |window, cx| {
+        let form = cx.new(|cx| {
+            super::SettingsForm::new(
+                prepared, schema, fields, service, executor, true, window, cx,
+            )
+        });
+        *mounted.borrow_mut() = Some(form.clone());
+        gpui_kit::base::Root::new(form, window, cx)
+    });
+    let form = slot.borrow_mut().take().unwrap();
+    let (name_id, token_id) = visual.update(|_, cx| {
+        let read = form.read(cx);
+        assert!(read.standalone);
+        let name_id = match &read.controls["/name"] {
+            super::Control::Text(input) => input.entity_id(),
+            _ => panic!("expected text control"),
+        };
+        let token_id = match &read.controls["/token"] {
+            super::Control::Text(input) => input.entity_id(),
+            _ => panic!("expected secret control"),
+        };
+        (name_id, token_id)
+    });
+
+    for _ in 0..8 {
+        runtime_guard.block_on(async { tokio::task::yield_now().await });
+        visual.run_until_parked();
+    }
+
+    visual.update(|window, cx| {
+        let read = form.read(cx);
+        assert!(read.snapshot.is_some());
+        assert!(!read.dirty);
+        let super::Control::Text(token_input) = &read.controls["/token"] else {
+            panic!("expected secret control");
+        };
+        let token_input = token_input.clone();
+        token_input.update(cx, |input, cx| {
+            input.set_value("temp-secret", window, cx);
+            cx.emit(InputEvent::Change);
+        });
+    });
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        assert!(form.read(cx).dirty);
+        let super::Control::Text(token_input) = &form.read(cx).controls["/token"] else {
+            panic!("expected secret control");
+        };
+        let token_input = token_input.clone();
+        token_input.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+            cx.emit(InputEvent::Change);
+        });
+    });
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        use gpui_kit::Focusable as _;
+        assert!(
+            !form.read(cx).dirty,
+            "clearing secret input back to empty baseline must clear dirty"
+        );
+        let super::Control::Text(name_input) = &form.read(cx).controls["/name"] else {
+            panic!("expected name control");
+        };
+        let name_input = name_input.clone();
+        let focus = name_input.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        name_input.update(cx, |input, cx| {
+            input.set_value("beta", window, cx);
+            cx.emit(InputEvent::Change);
+        });
+    });
+    visual.run_until_parked();
+    visual.update(|_, cx| {
+        assert!(form.read(cx).dirty);
+        form.update(cx, |form, cx| form.save(cx));
+    });
+    for _ in 0..8 {
+        runtime_guard.block_on(async { tokio::task::yield_now().await });
+        visual.run_until_parked();
+    }
+    visual.update(|window, cx| {
+        use gpui_kit::Focusable as _;
+        let read = form.read(cx);
+        assert!(!read.dirty);
+        let super::Control::Text(name_input) = &read.controls["/name"] else {
+            panic!("expected name control");
+        };
+        let super::Control::Text(token_input) = &read.controls["/token"] else {
+            panic!("expected token control");
+        };
+        assert_eq!(name_input.entity_id(), name_id);
+        assert_eq!(token_input.entity_id(), token_id);
+        assert!(name_input.read(cx).focus_handle(cx).is_focused(window));
+        assert_eq!(name_input.read(cx).value().as_ref(), "beta");
+    });
+}

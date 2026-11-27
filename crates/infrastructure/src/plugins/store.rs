@@ -419,7 +419,10 @@ impl PluginStore {
         commit_staged_file_with_replace_retry(&temporary, &target, mode, bytes, || false).map_err(
             |error| match error {
                 AtomicCommitError::NotCommitted(source) => PluginStoreError::Io(source),
-                AtomicCommitError::CommitUnknown(source) => PluginStoreError::Io(source),
+                AtomicCommitError::CommitUnknown(_) => PluginStoreError::OutcomeUnknown {
+                    recovery_path: target.clone(),
+                    recovery_persisted: false,
+                },
             },
         )?;
         if source == UpgradeSource::JsonV2 {

@@ -417,7 +417,7 @@ impl HeadlessCoreComposition {
             &mut failures,
             "plugin_sessions",
             self.plugin_host_api
-                .cleanup_all_plugin_sessions_until(deadline.into())
+                .cleanup_all_plugin_sessions_until(deadline)
                 .await
                 .map(|_| ()),
         );

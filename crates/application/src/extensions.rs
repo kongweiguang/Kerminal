@@ -1,7 +1,11 @@
 //! 扩展页用例与目录、安装存储之间的边界。
 //! @author kongweiguang
 
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+    sync::Arc,
+};
 
 use async_trait::async_trait;
 use kerminal_domain::plugins::{PluginId, PluginInstallStatus, PluginStoreState, PluginVersion};
@@ -219,7 +223,7 @@ pub enum PendingPluginOperation {
     Remove,
 }
 
-/// 扩展页与验收入口的权威只读快照：同时提供 v3 `state.toml`、已安装插件与 `.pending/` 变更。
+/// 扩展页与验收入口的权威只读快照：同时提供 v3 `state.toml`、已安装插件、`.pending/` 变更与孤儿数据目录。
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -227,6 +231,7 @@ pub struct ExtensionsOverview {
     pub state: PluginStoreState,
     pub installed: BTreeMap<PluginId, InstalledPluginView>,
     pub pending: BTreeMap<PluginId, PendingPluginOperation>,
+    pub orphan_data: BTreeSet<PluginId>,
 }
 
 /// 手动放入插件的只读观察结果；确认时用指纹绑定用户实际看到的目录内容。

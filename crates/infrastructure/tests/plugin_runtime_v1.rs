@@ -1419,4 +1419,115 @@ $req = ([Console]::In.ReadLine()) | ConvertFrom-Json
             .await
             .expect("shutdown");
     }
+
+    #[tokio::test]
+    /// Oneshot 停服超期导致 `finish_oneshot` 未能按截止时间回收任务时，`shutdown_until` 必须如实返回错误而非伪造 `Ok(())`。
+    ///
+    /// @author kongweiguang
+    async fn oneshot_shutdown_reports_finish_oneshot_timeout_failure_instead_of_fake_ok() {
+        struct SlowHostRouter {
+            entered: Arc<tokio::sync::Notify>,
+            release: Arc<tokio::sync::Notify>,
+        }
+
+        #[async_trait]
+        impl PluginHostRouter for SlowHostRouter {
+            /// 阻塞一次在途宿主回调直到测试放行，以确定性触发 `finish_oneshot` 的 `close_until` 超时。
+            async fn route(
+                &self,
+                _plugin: &PluginId,
+                _generation: u64,
+                _method: &str,
+                _params: Value,
+                _: CancellationToken,
+            ) -> Result<Value, PluginHostError> {
+                self.entered.notify_waiters();
+                self.release.notified().await;
+                Ok(json!({"host": "released"}))
+            }
+        }
+
+        let root = tempfile::tempdir().expect("temp root");
+        let script = r#"
+$ErrorActionPreference = 'Stop'
+[IO.File]::WriteAllText((Join-Path $env:KERMINAL_PLUGIN_DATA 'oneshot_self.pid'), $PID.ToString())
+$null = [Console]::In.ReadLine()
+[Console]::Out.WriteLine((@{jsonrpc='2.0';id='p:1';method='settings.get';params=@{key='slow'}} | ConvertTo-Json -Compress -Depth 8))
+$null = [Console]::In.ReadLine()
+"#;
+        let executor = ApplicationTaskExecutor::new(tokio::runtime::Handle::current());
+        let supervisor = Arc::new(
+            ProcessSupervisor::new_with_oneshot(
+                Vec::new(),
+                vec![oneshot_spec(
+                    root.path(),
+                    "acme.slow-reap",
+                    script,
+                    Some(Duration::from_secs(10)),
+                )],
+                executor,
+            )
+            .expect("supervisor"),
+        );
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let router: Arc<SlowHostRouter> = Arc::new(SlowHostRouter {
+            entered: entered.clone(),
+            release: release.clone(),
+        });
+        let router_trait: Arc<dyn PluginHostRouter> = router.clone();
+        supervisor
+            .register_host_router(Arc::downgrade(&router_trait))
+            .expect("register router");
+
+        let id = PluginId::parse("acme.slow-reap").expect("id");
+        let call_supervisor = supervisor.clone();
+        let call_task = tokio::spawn(async move {
+            call_supervisor
+                .call(
+                    &id,
+                    0,
+                    "mcp.call",
+                    json!({"tool": "hold", "arguments": {}}),
+                    Instant::now() + Duration::from_secs(10),
+                    CancellationToken::new(),
+                )
+                .await
+        });
+
+        tokio::time::timeout(Duration::from_secs(10), entered.notified())
+            .await
+            .expect("slow host callback entered");
+        let pid_path = root.path().join("data/oneshot_self.pid");
+        let pid = std::fs::read_to_string(&pid_path).expect("oneshot pid file");
+        let watch = OneshotProcessWatch::open(&pid);
+
+        // 传入已过期的关闭截止时间，迫使 finish_oneshot 的 close_until 与 wait 确定性超期失败
+        let first_shutdown = supervisor
+            .shutdown_until(Instant::now() - Duration::from_millis(10))
+            .await;
+        assert!(
+            first_shutdown.is_err(),
+            "expired shutdown deadline must fail when oneshot task cannot be reaped in time"
+        );
+        let _ = call_task.await;
+
+        // 等子进程被 force_stop 终止并确保 finish_oneshot 已因在途回调阻塞而记录清理超时，再放行回调清空队列
+        if let Some(watch) = watch {
+            let _ = unsafe {
+                windows_sys::Win32::System::Threading::WaitForSingleObject(watch.0, 5000)
+            };
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        release.notify_waiters();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        let second_shutdown = supervisor
+            .shutdown_until(Instant::now() + Duration::from_secs(5))
+            .await;
+        assert!(
+            second_shutdown.is_err(),
+            "recorded finish_oneshot cleanup failure must not be swallowed on subsequent shutdown"
+        );
+    }
 }

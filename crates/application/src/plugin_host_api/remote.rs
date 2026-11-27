@@ -5,8 +5,8 @@
 //! @author kongweiguang
 
 use std::{
-    collections::BTreeMap,
-    sync::Arc,
+    collections::{BTreeMap, BTreeSet},
+    sync::{Arc, Mutex as StdMutex, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -19,6 +19,7 @@ use kerminal_domain::{
         ForwardEndpoint, ForwardKind, PortForwardConfig, ProxyApplyScope, ProxyProtocol,
         RemoteAccessScope,
     },
+    plugins::PluginId,
 };
 use kerminal_plugin_protocol::error_code;
 use serde_json::{Map, Value, json};
@@ -26,7 +27,7 @@ use tokio::time::{Instant as TokioInstant, timeout_at};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    AppError, AppResult,
+    AppError, AppResult, PublicErrorCode,
     connections::{
         CommandEvent, CommandStreamHandle, ConnectionIntent, ExecRequest, RemoteConnectionLease,
         RemoteConnectionService, ShellScriptRequest,
@@ -52,6 +53,78 @@ const MAX_SFTP_LIST_LIMIT: usize = 500;
 const DEFAULT_SFTP_READ_BYTES: usize = 1024 * 1024;
 
 const DEFAULT_PORT_FORWARD_START_TIMEOUT_MS: u64 = 30_000;
+
+/// 追踪各插件启动并持有的端口转发实例集合，防止跨插件/跨 UI 越权停用并在进程退出时级联回收。
+///
+/// @author kongweiguang
+#[derive(Clone, Default)]
+pub(super) struct PluginForwardOwnership {
+    owned: Arc<StdMutex<BTreeMap<PluginId, BTreeSet<String>>>>,
+}
+
+impl PluginForwardOwnership {
+    /// 登记插件名下新建的端口转发实例；若同 ID 曾被他方持有并已重建，则同步转移归属。
+    ///
+    /// @author kongweiguang
+    fn record(&self, plugin: &PluginId, forward_id: &str) {
+        let mut owned = self.owned.lock().unwrap_or_else(PoisonError::into_inner);
+        owned.retain(|owner, ids| {
+            if owner != plugin {
+                ids.remove(forward_id);
+            }
+            !ids.is_empty() || owner == plugin
+        });
+        owned
+            .entry(plugin.clone())
+            .or_default()
+            .insert(forward_id.to_owned());
+    }
+
+    /// 校验指定端口转发是否归属于当前插件。
+    ///
+    /// @author kongweiguang
+    fn owns(&self, plugin: &PluginId, forward_id: &str) -> bool {
+        let owned = self.owned.lock().unwrap_or_else(PoisonError::into_inner);
+        owned
+            .get(plugin)
+            .is_some_and(|ids| ids.contains(forward_id))
+    }
+
+    /// 在端口转发已确认停止或失联后移除归属登记。
+    ///
+    /// @author kongweiguang
+    fn remove(&self, plugin: &PluginId, forward_id: &str) {
+        let mut owned = self.owned.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(ids) = owned.get_mut(plugin) {
+            ids.remove(forward_id);
+            if ids.is_empty() {
+                owned.remove(plugin);
+            }
+        }
+    }
+
+    /// 采集指定插件名下待级联停止的全部端口转发 ID 快照。
+    ///
+    /// @author kongweiguang
+    fn ids_for_plugin(&self, plugin: &PluginId) -> Vec<String> {
+        let owned = self.owned.lock().unwrap_or_else(PoisonError::into_inner);
+        owned
+            .get(plugin)
+            .map(|ids| ids.iter().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    /// 采集宿主内全部插件持有的端口转发 `(plugin, forward_id)` 清单。
+    ///
+    /// @author kongweiguang
+    fn all_entries(&self) -> Vec<(PluginId, String)> {
+        let owned = self.owned.lock().unwrap_or_else(PoisonError::into_inner);
+        owned
+            .iter()
+            .flat_map(|(plugin, ids)| ids.iter().map(move |id| (plugin.clone(), id.clone())))
+            .collect()
+    }
+}
 
 struct StreamCapture {
     bytes: Vec<u8>,
@@ -386,8 +459,12 @@ pub(super) async fn handle_port_forward_list(
 
 /// 启动受控端口转发（支持按已保存 `definitionId` 或结构化配置启动），并在超时/取消时级联回收。
 ///
+/// 启动成功后将 `forward.id` 登记到调用插件名下，供后续 `port_forward.stop` 鉴权与级联关闭使用。
+///
 /// @author kongweiguang
 pub(super) async fn handle_port_forward_start(
+    plugin: &PluginId,
+    owned_forwards: &PluginForwardOwnership,
     port_forwards: Option<&PortForwardService>,
     object: &Map<String, Value>,
     cancellation: CancellationToken,
@@ -422,6 +499,7 @@ pub(super) async fn handle_port_forward_start(
                 }
             }
         };
+        owned_forwards.record(plugin, &snapshot.forward.id);
         return encode_port_forward_snapshot(snapshot);
     }
 
@@ -441,13 +519,16 @@ pub(super) async fn handle_port_forward_start(
             }
         }
     };
+    owned_forwards.record(plugin, &snapshot.forward.id);
     encode_port_forward_snapshot(snapshot)
 }
 
-/// 停止指定 `forwardId` 的端口转发实例；关闭截止时间与回收语义由 `PortForwardService` 统一管理。
+/// 停止指定 `forwardId` 的端口转发实例；严格校验所有权归属于当前插件，防止跨插件或跨 UI 越权停用。
 ///
 /// @author kongweiguang
 pub(super) async fn handle_port_forward_stop(
+    plugin: &PluginId,
+    owned_forwards: &PluginForwardOwnership,
     port_forwards: Option<&PortForwardService>,
     object: &Map<String, Value>,
     cancellation: CancellationToken,
@@ -457,11 +538,93 @@ pub(super) async fn handle_port_forward_stop(
     }
     let service = port_forwards.ok_or_else(|| host_error(error_code::INTERNAL_ERROR))?;
     let forward_id = required_clean_string(object, "forwardId")?;
-    service.stop(&forward_id).await.map_err(map_app_error)?;
-    Ok(json!({
-        "forwardId": forward_id,
-        "closed": true,
-    }))
+    if !owned_forwards.owns(plugin, &forward_id) {
+        return Err(host_error(error_code::PERMISSION_DENIED));
+    }
+    match service.stop(&forward_id).await {
+        Ok(()) => {
+            owned_forwards.remove(plugin, &forward_id);
+            Ok(json!({
+                "forwardId": forward_id,
+                "closed": true,
+            }))
+        }
+        Err(error) => {
+            if error.public_code() == PublicErrorCode::NotFound {
+                owned_forwards.remove(plugin, &forward_id);
+            }
+            Err(map_app_error(error))
+        }
+    }
+}
+
+/// 在绝对截止时间内级联停止指定插件名下全部自有端口转发，不影响 UI 或其他插件的转发实例。
+///
+/// @author kongweiguang
+pub(super) async fn cleanup_plugin_port_forwards_until(
+    port_forwards: Option<&PortForwardService>,
+    owned_forwards: &PluginForwardOwnership,
+    plugin: &PluginId,
+    deadline: TokioInstant,
+) -> AppResult<usize> {
+    let Some(service) = port_forwards else {
+        return Ok(0);
+    };
+    let targets = owned_forwards
+        .ids_for_plugin(plugin)
+        .into_iter()
+        .map(|forward_id| (plugin.clone(), forward_id))
+        .collect();
+    stop_owned_forwards_until(service, owned_forwards, targets, deadline).await
+}
+
+/// 在宿主退出或批量清理时按绝对截止时间停止所有插件持有的端口转发实例。
+///
+/// @author kongweiguang
+pub(super) async fn cleanup_all_plugin_port_forwards_until(
+    port_forwards: Option<&PortForwardService>,
+    owned_forwards: &PluginForwardOwnership,
+    deadline: TokioInstant,
+) -> AppResult<usize> {
+    let Some(service) = port_forwards else {
+        return Ok(0);
+    };
+    let targets = owned_forwards.all_entries();
+    stop_owned_forwards_until(service, owned_forwards, targets, deadline).await
+}
+
+/// 逐一关闭已筛选出的插件端口转发；超时或失败仍保留所有权以便后续重试，并回传首个错误。
+///
+/// @author kongweiguang
+async fn stop_owned_forwards_until(
+    service: &PortForwardService,
+    owned_forwards: &PluginForwardOwnership,
+    targets: Vec<(PluginId, String)>,
+    deadline: TokioInstant,
+) -> AppResult<usize> {
+    let mut closed = 0;
+    let mut first_error = None;
+    for (plugin, forward_id) in targets {
+        match timeout_at(deadline, service.stop(&forward_id)).await {
+            Ok(Ok(())) => {
+                owned_forwards.remove(&plugin, &forward_id);
+                closed += 1;
+            }
+            Ok(Err(error)) if error.public_code() == PublicErrorCode::NotFound => {
+                owned_forwards.remove(&plugin, &forward_id);
+            }
+            Ok(Err(error)) => {
+                first_error.get_or_insert(error);
+            }
+            Err(_) => {
+                first_error.get_or_insert_with(|| AppError::timeout("停止插件端口转发"));
+            }
+        }
+    }
+    match first_error {
+        Some(error) => Err(error),
+        None => Ok(closed),
+    }
 }
 
 /// 消费 SSH exec 输出流直至真实退出事件，防止输出截断或半关闭时阻塞远端通道。

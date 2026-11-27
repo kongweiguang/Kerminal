@@ -7,5 +7,6 @@ edition = "2024"
 [dependencies]
 serde_json = "1"
 
-# 插件仓库独立于作者放置目录中的其他 Cargo 工作区。
+# 插件仓库独立于作者放置目录中的其他 Cargo 工作区，同时排除嵌套检出的 SDK 仓库。
 [workspace]
+exclude = [".kerminal-sdk"]

@@ -350,14 +350,10 @@ async fn installed_same_version_is_still_rejected() {
     assert!(!layout::pending_package_directory(fixture.root.path(), &fixture.id).exists());
 }
 
-/// 检查只报告观察结果；确认必须绑定界面看到的目录指纹。
+/// 检查只报告尚未在 `state.enabled` 登记的观察结果；确认必须绑定界面看到的目录指纹。
 #[tokio::test]
 async fn drop_in_inspection_and_confirmation_bind_fingerprint() {
     let fixture = drop_in_fixture("1.0.0");
-    fixture
-        .store
-        .begin_startup(&fixture.validator, false)
-        .unwrap();
     let inspections = fixture
         .installer
         .inspect_drop_ins(CancellationToken::new())
@@ -382,9 +378,14 @@ async fn drop_in_inspection_and_confirmation_bind_fingerprint() {
         .await
         .unwrap_err();
     assert_eq!(error.public_code(), PublicErrorCode::Conflict);
-    assert_eq!(
-        fixture.store.load().unwrap().state.enabled.get(&fixture.id),
-        Some(&false)
+    assert!(
+        !fixture
+            .store
+            .load()
+            .unwrap()
+            .state
+            .enabled
+            .contains_key(&fixture.id)
     );
 
     let receipt = fixture
@@ -418,10 +419,6 @@ async fn drop_in_inspection_and_confirmation_bind_fingerprint() {
 #[tokio::test]
 async fn drop_in_confirmation_rejects_changed_directory() {
     let fixture = drop_in_fixture("1.0.0");
-    fixture
-        .store
-        .begin_startup(&fixture.validator, false)
-        .unwrap();
     let item = fixture
         .installer
         .inspect_drop_ins(CancellationToken::new())
@@ -441,17 +438,13 @@ async fn drop_in_confirmation_rejects_changed_directory() {
         .unwrap_err();
     assert_eq!(error.public_code(), PublicErrorCode::Conflict);
     let state = fixture.store.load().unwrap().state;
-    assert_eq!(state.enabled.get(&fixture.id), Some(&false));
+    assert!(!state.enabled.contains_key(&fixture.id));
 }
 
-/// 确认后重启可加载；已确认的 drop-in 再次禁用后仍能正常启用。
+/// 确认后重启可加载；已确认并登记在 `state.enabled` 的插件停用后不会再被误判为未确认 drop-in。
 #[tokio::test]
 async fn confirmed_drop_in_enables_after_restart_and_can_toggle() {
     let fixture = drop_in_fixture("1.0.0");
-    fixture
-        .store
-        .begin_startup(&fixture.validator, false)
-        .unwrap();
     let item = fixture
         .installer
         .inspect_drop_ins(CancellationToken::new())
@@ -483,6 +476,15 @@ async fn confirmed_drop_in_enables_after_restart_and_can_toggle() {
         .unwrap();
     assert!(boot.enabled_plugins().all(|plugin| plugin.id != fixture.id));
     assert_eq!(boot.store.state.enabled.get(&fixture.id), Some(&false));
+    assert!(
+        fixture
+            .installer
+            .inspect_drop_ins(CancellationToken::new())
+            .await
+            .unwrap()
+            .is_empty(),
+        "已登记停用的正规插件不得被当成未确认 drop-in"
+    );
 
     fixture
         .installer
@@ -1681,4 +1683,209 @@ fn hook_action_panic_does_not_poison_registry_lock() {
     // 守卫与显式清理后不再命中。
     test_hooks::before_unpack::run(healthy.path(), &staged_archive_path(healthy.path()));
     assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+/// 扫描 `plugins/data/<id>` 时仅把合法、非保留且未在 `installed` 中的目录计入 `orphan_data`，
+/// 同时校验 `dev-reload.json` 控制文件不会被 `overview` 或 `inspect_drop_ins` 误判为插件。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn overview_collects_orphan_data_and_ignores_dev_reload_control_files() {
+    let fixture = drop_in_fixture("1.0.0");
+    fixture
+        .store
+        .begin_startup(&fixture.validator, false)
+        .unwrap();
+
+    // 已安装插件的数据目录不算孤儿；未安装插件的数据目录进入 orphan_data；非法名、文件、保留身份跳过
+    let data_root = fixture.root.path().join("plugins/data");
+    std::fs::create_dir_all(data_root.join("acme.notes")).unwrap();
+    std::fs::write(data_root.join("acme.notes/state.json"), b"{}").unwrap();
+    std::fs::create_dir_all(data_root.join("acme.orphan")).unwrap();
+    std::fs::write(data_root.join("acme.orphan/state.json"), b"{}").unwrap();
+    std::fs::create_dir_all(data_root.join("kerminal.core")).unwrap();
+    std::fs::create_dir_all(data_root.join("not-a-plugin-id")).unwrap();
+    std::fs::write(data_root.join("acme.file"), b"not-a-dir").unwrap();
+
+    // dev-reload 控制文件不得被识别为损坏的插件或 drop-in
+    std::fs::write(fixture.root.path().join("plugins/dev-reload.json"), b"{}").unwrap();
+    std::fs::write(
+        fixture.root.path().join("plugins/dev-reload-result.json"),
+        b"{}",
+    )
+    .unwrap();
+
+    let overview = fixture.installer.overview().await.unwrap();
+    let orphan_id = PluginId::parse("acme.orphan").unwrap();
+    assert_eq!(overview.orphan_data, BTreeSet::from([orphan_id.clone()]));
+    assert!(!overview.installed.contains_key(&orphan_id));
+    assert!(
+        !overview
+            .installed
+            .contains_key(&PluginId::parse("dev-reload.json").unwrap())
+    );
+    assert!(
+        fixture
+            .installer
+            .inspect_drop_ins(CancellationToken::new())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    // 孤儿数据可被显式删除并在下次 overview 中消失
+    fixture.installer.delete_data(orphan_id).await.unwrap();
+    let after = fixture.installer.overview().await.unwrap();
+    assert!(after.orphan_data.is_empty());
+}
+
+struct StubProcessStates {
+    states: Mutex<BTreeMap<PluginId, kerminal_domain::plugins::PluginRuntimeState>>,
+    events:
+        tokio::sync::broadcast::Sender<kerminal_application::plugin_ports::PluginProcessMessage>,
+}
+
+#[async_trait]
+impl PluginProcessPort for StubProcessStates {
+    fn register_host_router(
+        &self,
+        _: std::sync::Weak<dyn kerminal_application::plugin_ports::PluginHostRouter>,
+    ) -> AppResult<()> {
+        Ok(())
+    }
+    fn state(&self, plugin: &PluginId) -> AppResult<kerminal_domain::plugins::PluginRuntimeState> {
+        self.states
+            .lock()
+            .unwrap()
+            .get(plugin)
+            .cloned()
+            .ok_or_else(|| AppError::not_found("进程不存在"))
+    }
+    async fn activate(&self, _: &PluginId, _: std::time::Instant) -> AppResult<u64> {
+        Ok(1)
+    }
+    async fn call(
+        &self,
+        _: &PluginId,
+        _: u64,
+        _: &str,
+        _: serde_json::Value,
+        _: std::time::Instant,
+        _: CancellationToken,
+    ) -> AppResult<serde_json::Value> {
+        Ok(serde_json::json!({}))
+    }
+    async fn notify(
+        &self,
+        _: &PluginId,
+        _: u64,
+        _: &str,
+        _: serde_json::Value,
+        _: std::time::Instant,
+    ) -> AppResult<()> {
+        Ok(())
+    }
+    fn subscribe(
+        &self,
+    ) -> tokio::sync::broadcast::Receiver<kerminal_application::plugin_ports::PluginProcessMessage>
+    {
+        self.events.subscribe()
+    }
+    async fn shutdown_until(&self, _: std::time::Instant) -> AppResult<()> {
+        Ok(())
+    }
+}
+
+/// 仍在 `enabled = true` 或仍有活跃 Sidecar/Oneshot 进程运行中时禁止删除数据，防止 Windows `cwd` 锁或脏写回。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn delete_data_blocks_enabled_or_active_sidecar_and_oneshot_plugins() {
+    use kerminal_domain::plugins::PluginRuntimeState;
+
+    let (root, store, installer) = bare_installer();
+    let sidecar_id = PluginId::parse("acme.sidecar").unwrap();
+    let oneshot_id = PluginId::parse("acme.oneshot").unwrap();
+    let (tx, _) = tokio::sync::broadcast::channel(8);
+    let process = Arc::new(StubProcessStates {
+        states: Mutex::new(BTreeMap::from([
+            (
+                sidecar_id.clone(),
+                PluginRuntimeState::Ready { generation: 1 },
+            ),
+            (
+                oneshot_id.clone(),
+                PluginRuntimeState::Ready { generation: 0 },
+            ),
+        ])),
+        events: tx,
+    });
+    let installer = installer.with_process_port(process.clone());
+
+    for id in [&sidecar_id, &oneshot_id] {
+        let dir = root.path().join("plugins/data").join(id.as_str());
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("keep.txt"), b"important").unwrap();
+    }
+
+    // 1. `state.enabled` 中仍启用时直接拒绝
+    update_drop_in_state(&store, |state| {
+        state.enabled.insert(sidecar_id.clone(), true);
+        state.enabled.insert(oneshot_id.clone(), false);
+    });
+    let enabled_err = installer.delete_data(sidecar_id.clone()).await.unwrap_err();
+    assert_eq!(enabled_err.public_code(), PublicErrorCode::Conflict);
+    assert!(
+        root.path()
+            .join("plugins/data/acme.sidecar/keep.txt")
+            .exists()
+    );
+
+    // 2. 即使已停用等待重启，只要 Sidecar 或 Oneshot 进程仍活跃就必须拒绝
+    update_drop_in_state(&store, |state| {
+        state.enabled.insert(sidecar_id.clone(), false);
+    });
+    let sidecar_err = installer.delete_data(sidecar_id.clone()).await.unwrap_err();
+    assert_eq!(sidecar_err.public_code(), PublicErrorCode::Conflict);
+    let oneshot_err = installer.delete_data(oneshot_id.clone()).await.unwrap_err();
+    assert_eq!(oneshot_err.public_code(), PublicErrorCode::Conflict);
+
+    // 3. 进程完全退出（Idle）后才允许清理数据
+    {
+        let mut states = process.states.lock().unwrap();
+        states.insert(sidecar_id.clone(), PluginRuntimeState::Idle);
+        states.insert(oneshot_id.clone(), PluginRuntimeState::Idle);
+    }
+    installer.delete_data(sidecar_id).await.unwrap();
+    installer.delete_data(oneshot_id).await.unwrap();
+    assert!(!root.path().join("plugins/data/acme.sidecar").exists());
+    assert!(!root.path().join("plugins/data/acme.oneshot").exists());
+}
+
+/// 存在活跃 `dev_links` 的插件不允许排队 `.pending/<id>` 安装或更新，必须提示先解除开发链接。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn install_rejects_plugin_with_active_dev_link() {
+    let (root, store, installer) = bare_installer();
+    let id = PluginId::parse("acme.notes").unwrap();
+    let dev_dir = root.path().join("dev-plugin");
+    std::fs::create_dir_all(&dev_dir).unwrap();
+    update_drop_in_state(&store, |state| {
+        state.dev_links.insert(id.clone(), dev_dir);
+    });
+
+    let pkg_path = root.path().join("local.kplugin");
+    std::fs::write(&pkg_path, package("1.0.0")).unwrap();
+    let inspection = installer
+        .inspect_file(pkg_path.clone(), CancellationToken::new())
+        .await
+        .unwrap();
+    let (progress, _) = watch::channel(InstallProgress::Preparing);
+    let error = installer
+        .install_file(pkg_path, inspection, progress, CancellationToken::new())
+        .await
+        .unwrap_err();
+    assert_eq!(error.public_code(), PublicErrorCode::Conflict);
+    assert!(!layout::pending_package_directory(root.path(), &id).exists());
 }

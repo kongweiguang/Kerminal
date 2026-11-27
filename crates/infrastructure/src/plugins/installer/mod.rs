@@ -13,6 +13,7 @@ use kerminal_application::{
         ExtensionIcon, ExtensionReceipt, ExtensionsOverview, InstallProgress, InstalledPluginView,
         LocalPackageInspection, PendingPluginOperation, PluginPackageStore,
     },
+    plugin_ports::PluginProcessPort,
     plugin_settings::PluginSettingsService,
     plugins::is_reserved_plugin_id,
 };
@@ -23,7 +24,7 @@ use kerminal_domain::plugins::{
 use kerminal_plugin_protocol::{IconReference, ManifestPolicy, Platform, classify_icon_reference};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -68,6 +69,14 @@ impl PackageInstaller {
             host_api,
             platform,
         }
+    }
+
+    /// 绑定受监督进程端口到共享设置服务，供独立测试或组合根在删除数据前检查运行中进程。
+    ///
+    /// @author kongweiguang
+    pub fn with_process_port(self, process: Arc<dyn PluginProcessPort>) -> Self {
+        self.settings.bind_process_port(process);
+        self
     }
 
     /// 在同一可信快照中选择精确版本与平台；不能接受调用方拼接的 URL。
@@ -195,6 +204,11 @@ impl PackageInstaller {
 
         let root = self.store.root();
         let expected_state = self.store.load().map_err(store_error)?;
+        if expected_state.state.dev_links.contains_key(&id) {
+            return Err(AppError::conflict(
+                "插件当前存在开发链接，请先解除开发链接后再安装或更新",
+            ));
+        }
         if has_pending_operation(root, &id).map_err(layout_app_error)? {
             return Err(AppError::conflict("插件已有待处理操作"));
         }
@@ -342,6 +356,13 @@ impl Drop for Stage {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.directory);
     }
+}
+
+/// 识别由桌面开发重载守护写入 `plugins/` 的控制文件，避免被误判为损坏的插件目录或 drop-in。
+///
+/// @author kongweiguang
+fn is_dev_reload_control_file(name: &str) -> bool {
+    matches!(name, "dev-reload.json" | "dev-reload-result.json")
 }
 
 /// 判断 `.pending/<id>` 或 `.pending/<id>.remove` 是否已存在，防止同插件并发排队。
@@ -979,7 +1000,7 @@ impl PluginPackageStore for PackageInstaller {
                     let Some(name) = name.to_str() else {
                         continue;
                     };
-                    if is_reserved_plugin_entry(name) {
+                    if is_reserved_plugin_entry(name) || is_dev_reload_control_file(name) {
                         continue;
                     }
                     let Ok(id) = PluginId::parse(name) else {
@@ -1064,10 +1085,40 @@ impl PluginPackageStore for PackageInstaller {
                 }
             }
 
+            // 扫描 `plugins/data/<id>` 中未在当前已安装列表内的孤儿数据目录，供扩展页展示清理入口。
+            let mut orphan_data = BTreeSet::new();
+            let data_root = layout::plugin_root(root).join(layout::DATA_DIRECTORY);
+            if let Ok(metadata) = fs::symlink_metadata(&data_root)
+                && metadata.is_dir()
+                && layout::safe_metadata(&metadata)
+                && let Ok(entries) = fs::read_dir(&data_root)
+            {
+                for entry in entries.flatten() {
+                    let file_name = entry.file_name();
+                    let Some(name) = file_name.to_str() else {
+                        continue;
+                    };
+                    let Ok(id) = PluginId::parse(name) else {
+                        continue;
+                    };
+                    if is_reserved_plugin_id(id.as_str()) || installed.contains_key(&id) {
+                        continue;
+                    }
+                    let path = entry.path();
+                    let Ok(entry_meta) = fs::symlink_metadata(&path) else {
+                        continue;
+                    };
+                    if entry_meta.is_dir() && layout::safe_metadata(&entry_meta) {
+                        orphan_data.insert(id);
+                    }
+                }
+            }
+
             Ok(ExtensionsOverview {
                 state: snapshot.state,
                 installed,
                 pending,
+                orphan_data,
             })
         })
         .await
@@ -1108,7 +1159,7 @@ impl PluginPackageStore for PackageInstaller {
                 let Some(name) = name.to_str() else {
                     continue;
                 };
-                if is_reserved_plugin_entry(name) {
+                if is_reserved_plugin_entry(name) || is_dev_reload_control_file(name) {
                     continue;
                 }
                 let Ok(id) = PluginId::parse(name) else {
@@ -1118,11 +1169,10 @@ impl PluginPackageStore for PackageInstaller {
                 {
                     continue;
                 }
-                let enabled = snapshot.state.enabled.get(&id).copied().unwrap_or(false);
-                if enabled {
+                if snapshot.state.enabled.contains_key(&id) {
                     continue;
                 }
-                if let Some(inspection) = inspect_drop_in_directory(&entry.path(), &id, enabled) {
+                if let Some(inspection) = inspect_drop_in_directory(&entry.path(), &id, false) {
                     inspections.push(inspection);
                 }
             }
@@ -1399,8 +1449,26 @@ impl PluginPackageStore for PackageInstaller {
         .map_err(|e| AppError::outcome_unknown_with_source("插件状态任务异常，请读回状态", e))?
     }
 
-    /// 设置服务负责设置、数据和 Vault 的分步删除与未知结果报告。
+    /// 删除前禁止插件仍处于 `enabled = true` 或仍有活跃进程，防止 Windows 工作目录句柄锁定或写回脏数据。
+    ///
+    /// @author kongweiguang
     async fn delete_data(&self, id: PluginId) -> AppResult<()> {
+        if is_reserved_plugin_id(id.as_str()) {
+            return Err(AppError::invalid("保留插件身份不可删除数据"));
+        }
+        let store = self.store.clone();
+        let check_id = id.clone();
+        let enabled = tokio::task::spawn_blocking(move || {
+            let snapshot = store.load().map_err(store_error)?;
+            Ok::<_, AppError>(snapshot.state.enabled.get(&check_id) == Some(&true))
+        })
+        .await
+        .map_err(|error| AppError::infrastructure_with_source("读取插件状态任务失败", error))??;
+        if enabled {
+            return Err(AppError::conflict(
+                "插件仍处于启用状态，请先停用并重启后再删除数据",
+            ));
+        }
         self.settings
             .delete_data(&id, CancellationToken::new())
             .await

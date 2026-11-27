@@ -7,15 +7,18 @@
 
 use super::ExtensionsPage;
 use super::state::{
-    Confirmation, ExtensionRow, ExtensionRowAction, ListEntry, RowGroup, RowTone, SelectedEntry,
-    drop_in_state, empty_state_kind, installed_description, installed_row_status, label,
-    pending_only_row, progress_label, push_group, query_matches, row_entry_indices, selection,
+    Confirmation, ExtensionRow, ExtensionRowAction, ExtensionRowActionKind, ListEntry, RowGroup,
+    RowTone, SelectedEntry, drop_in_state, empty_state_kind, installed_description,
+    installed_row_status, is_registered_plugin, label, orphan_data_row, pending_only_row,
+    progress_label, push_group, query_matches, row_entry_indices, selection,
 };
+use crate::plugins::tools::ToolIcon;
 use crate::theme::ThemeTokens;
 use gpui_kit::{
     AnyElement, App, Context, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
     KeyDownEvent, ParentElement as _, ScrollHandle, StatefulInteractiveElement as _, Styled as _,
     Window,
+    assets::IconName,
     component::{
         Disableable as _,
         button::{Button, ButtonVariants as _},
@@ -26,7 +29,8 @@ use gpui_kit::{
     px,
 };
 use kerminal_application::extensions::{CatalogPlugin, ExtensionsOverview, InstalledPluginView};
-use kerminal_domain::plugins::PluginId;
+use kerminal_domain::plugins::{PluginId, PluginInstallStatus};
+use std::collections::BTreeSet;
 
 /// 将滚动条叠层固定在视口边缘，避免 GPUI 把它和内容一起平移。
 /// 保留原滚动容器及句柄，让键盘定位仍使用直接子元素的索引。
@@ -48,7 +52,8 @@ pub(super) fn extension_scroll_viewport(
 
 impl ExtensionsPage {
     /// 统一列表的条目序列：已安装外部记录置顶，待重启只列没有安装记录的身份，
-    /// 最后是未安装目录项。组标题与行同源于这里，渲染和键盘导航不再各算一套索引。
+    /// 随后是未安装目录项，最后是已彻底卸载但仍残留数据目录的孤儿数据条目。
+    /// 组标题与行同源于这里，渲染和键盘导航不再各算一套索引。
     ///
     /// @author kongweiguang
     pub(super) fn list_entries(&self, plugins: &[CatalogPlugin], query: &str) -> Vec<ListEntry> {
@@ -57,6 +62,8 @@ impl ExtensionsPage {
         let mut installed = Vec::new();
         let mut pending = Vec::new();
         let mut market = Vec::new();
+        let mut market_ids = BTreeSet::new();
+        let mut orphan_data = Vec::new();
         if let Some(overview) = overview {
             for (id, record) in &overview.installed {
                 if let Some(row) = self.installed_row(id, record, overview, query) {
@@ -77,15 +84,42 @@ impl ExtensionsPage {
         push_group(&mut entries, RowGroup::Pending, pending);
         for plugin in plugins {
             if let Some(row) = self.market_row(plugin, overview, query) {
+                market_ids.insert(plugin.id.clone());
                 market.push(row);
             }
         }
         push_group(&mut entries, RowGroup::Market, market);
+        if let Some(overview) = overview {
+            for id in &overview.orphan_data {
+                if overview.installed.contains_key(id)
+                    || overview.pending.contains_key(id)
+                    || market_ids.contains(id)
+                {
+                    continue;
+                }
+                let catalog_plugin = plugins.iter().find(|plugin| &plugin.id == id);
+                let name = catalog_plugin
+                    .map(|plugin| label(&plugin.name, id.as_str()).to_owned())
+                    .unwrap_or_else(|| id.as_str().to_owned());
+                if !query_matches(query, &[name.as_str(), id.as_str()]) {
+                    continue;
+                }
+                orphan_data.push(orphan_data_row(
+                    id,
+                    name,
+                    ToolIcon::builtin(IconName::Puzzle),
+                    self.busy || self.state_error.is_some(),
+                    self.row_selected(&SelectedEntry::Plugin(id.clone())),
+                ));
+            }
+        }
+        push_group(&mut entries, RowGroup::OrphanData, orphan_data);
         entries
     }
 
     /// 已安装记录行：优先使用可信目录元数据补充名称与描述，更新动作只在
     /// `update_selection` 判定可更新时出现，与批量范围共用同一条件。
+    /// 已在 `state.enabled` 登记的停用插件不触发 drop-in 观察分支。
     ///
     /// @author kongweiguang
     fn installed_row(
@@ -96,7 +130,10 @@ impl ExtensionsPage {
         query: &str,
     ) -> Option<ExtensionRow> {
         let pending_change = overview.pending.contains_key(id);
-        let inspection = self.drop_ins.iter().find(|inspection| &inspection.id == id);
+        let registered = is_registered_plugin(Some(overview), id);
+        let inspection = (!registered)
+            .then(|| self.drop_ins.iter().find(|inspection| &inspection.id == id))
+            .flatten();
         let catalog_plugin = self.catalog.as_ref().and_then(|snapshot| {
             snapshot
                 .catalog
@@ -104,7 +141,13 @@ impl ExtensionsPage {
                 .iter()
                 .find(|plugin| &plugin.id == id)
         });
-        let drop_state = inspection.map(|inspection| drop_in_state(record, Some(inspection)));
+        let drop_state = if let Some(inspection) = inspection {
+            Some(drop_in_state(record, Some(inspection)))
+        } else if record.status != PluginInstallStatus::Ready {
+            Some(drop_in_state(record, None))
+        } else {
+            None
+        };
         let name = inspection
             .filter(|inspection| !inspection.name.is_empty())
             .map(|inspection| label(&inspection.name, id.as_str()).to_owned())
@@ -136,7 +179,7 @@ impl ExtensionsPage {
         if let Some(available) = self.update_selection(id) {
             row.action = Some(ExtensionRowAction {
                 label: crate::locale::text("更新", "Update"),
-                selection: available,
+                kind: ExtensionRowActionKind::Install(available),
                 disabled: self.busy || self.offline || self.state_error.is_some(),
             });
         }
@@ -159,10 +202,11 @@ impl ExtensionsPage {
         if overview.is_some_and(|overview| overview.pending.contains_key(id)) {
             return None;
         }
-        if self
-            .drop_ins
-            .iter()
-            .any(|inspection| &inspection.id == id && !inspection.enabled)
+        if !is_registered_plugin(overview, id)
+            && self
+                .drop_ins
+                .iter()
+                .any(|inspection| &inspection.id == id && !inspection.enabled)
         {
             return None;
         }
@@ -203,7 +247,7 @@ impl ExtensionsPage {
         } else if let Some(available) = available {
             row.action = Some(ExtensionRowAction {
                 label: crate::locale::text("安装", "Install"),
-                selection: available,
+                kind: ExtensionRowActionKind::Install(available),
                 disabled: self.busy || self.offline || self.state_error.is_some(),
             });
         } else {
@@ -230,15 +274,17 @@ impl ExtensionsPage {
         }
     }
 
-    /// 列表与详情各自滚动；键盘焦点留在列表容器上，行本身不再抢焦点。
+    /// 列表与详情各自滚动；键盘焦点留在列表容器上并绘制清晰焦点边框，行本身不再抢焦点。
     ///
     /// @author kongweiguang
     pub(super) fn render_list(
         &self,
         entries: &[ListEntry],
         theme: ThemeTokens,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let focused = self.list_focus.is_focused(window);
         let mut list = div()
             .id("extensions-list")
             .flex_1()
@@ -247,6 +293,12 @@ impl ExtensionsPage {
             .overflow_y_scroll()
             .track_scroll(&self.list_scroll)
             .track_focus(&self.list_focus)
+            .border_1()
+            .border_color(if focused {
+                theme.accent
+            } else {
+                theme.panel.alpha(0.)
+            })
             .on_key_down(cx.listener(Self::handle_list_key))
             .p(theme.metrics.gap)
             .flex()
@@ -276,7 +328,7 @@ impl ExtensionsPage {
         extension_scroll_viewport(list, &self.list_scroll).into_any_element()
     }
 
-    /// 空态按搜索、分类与两条来源的加载/失败状态区分；失败不铺错误条，也不伪造可安装内容。
+    /// 空态按搜索、分类与两条来源的加载/失败状态区分；不可用和分类空态均提供显式恢复按钮。
     ///
     /// @author kongweiguang
     fn empty_state(&self, theme: ThemeTokens, cx: &mut Context<Self>) -> AnyElement {
@@ -286,6 +338,7 @@ impl ExtensionsPage {
             self.filter.category.as_deref(),
             self.catalog.is_some(),
             self.catalog_error.is_some(),
+            self.refreshing,
             self.overview.is_some(),
             self.state_error.is_some(),
         );
@@ -310,6 +363,7 @@ impl ExtensionsPage {
                         Button::new("extensions-clear-search")
                             .compact()
                             .ghost()
+                            .debug_selector(|| "extensions-clear-search".into())
                             .label(crate::locale::text("清除搜索", "Clear search"))
                             .on_click(cx.listener(|page, _, window, cx| {
                                 page.search.update(cx, |input, cx| {
@@ -319,22 +373,86 @@ impl ExtensionsPage {
                     );
             }
             super::state::EmptyStateKind::CatalogUnavailable => {
-                empty = empty.child(crate::locale::text(
-                    "市场目录暂不可用",
-                    "Marketplace catalog unavailable",
-                ));
+                let source_disabled = self.busy
+                    || self.writing
+                    || self.source_saving
+                    || self.inspecting
+                    || self.batch.is_some();
+                empty = empty
+                    .child(crate::locale::text(
+                        "市场目录暂不可用",
+                        "Marketplace catalog unavailable",
+                    ))
+                    .when_some(self.catalog_error.as_ref(), |box_, error| {
+                        box_.child(
+                            div()
+                                .w_full()
+                                .min_w(px(0.))
+                                .text_size(theme.text_xs)
+                                .text_color(theme.error)
+                                .debug_selector(|| "extensions-empty-catalog-error".into())
+                                .child(error.clone()),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_center()
+                            .gap(theme.metrics.gap)
+                            .child(
+                                Button::new("extensions-empty-refresh")
+                                    .compact()
+                                    .outline()
+                                    .debug_selector(|| "extensions-empty-refresh".into())
+                                    .label(crate::locale::text("刷新目录", "Refresh catalog"))
+                                    .disabled(self.busy || self.refreshing)
+                                    .on_click(cx.listener(|page, _, _, cx| page.refresh(cx))),
+                            )
+                            .child(
+                                Button::new("extensions-empty-source")
+                                    .compact()
+                                    .ghost()
+                                    .debug_selector(|| "extensions-empty-source".into())
+                                    .label(crate::locale::text("商店来源…", "Store source…"))
+                                    .disabled(source_disabled)
+                                    .on_click(cx.listener(|page, _, window, cx| {
+                                        page.open_source_editor(window, cx);
+                                    })),
+                            ),
+                    );
             }
             super::state::EmptyStateKind::CatalogReading => {
-                empty = empty.child(crate::locale::text(
-                    "正在读取市场目录…",
-                    "Reading the marketplace catalog…",
-                ));
+                empty = empty.child(
+                    div()
+                        .debug_selector(|| "extensions-empty-catalog-reading".into())
+                        .child(crate::locale::text(
+                            "正在读取市场目录…",
+                            "Reading the marketplace catalog…",
+                        )),
+                );
             }
             super::state::EmptyStateKind::CategoryEmpty(category) => {
-                empty = empty.child(crate::locale::text(
-                    format!("分类「{category}」暂无扩展"),
-                    format!("No extensions in “{category}”"),
-                ));
+                empty = empty
+                    .child(crate::locale::text(
+                        format!("分类「{category}」暂无扩展"),
+                        format!("No extensions in “{category}”"),
+                    ))
+                    .child(
+                        Button::new("extensions-clear-category")
+                            .compact()
+                            .ghost()
+                            .debug_selector(|| "extensions-clear-category".into())
+                            .label(crate::locale::text("清除筛选", "Clear filter"))
+                            .on_click(cx.listener(|page, _, window, cx| {
+                                page.filter.category = None;
+                                page.search.update(cx, |input, cx| {
+                                    input.set_value(String::new(), window, cx);
+                                });
+                                cx.notify();
+                            })),
+                    );
             }
             super::state::EmptyStateKind::StateUnknown => {
                 empty = empty
@@ -409,7 +527,7 @@ impl ExtensionsPage {
             return;
         };
         let selection = row.selection.clone();
-        self.select_entry(selection, false, detail_visible, cx);
+        self.select_entry(selection, detail_visible, detail_visible, cx);
         self.list_scroll.scroll_to_item(entry_index);
     }
 
@@ -432,7 +550,7 @@ impl ExtensionsPage {
             return;
         };
         let selection = row.selection.clone();
-        self.select_entry(selection, false, detail_visible, cx);
+        self.select_entry(selection, detail_visible, detail_visible, cx);
         self.list_scroll.scroll_to_item(entry_index);
     }
 
@@ -507,6 +625,10 @@ fn group_header(group: RowGroup, count: usize, first: bool, theme: ThemeTokens) 
         RowGroup::Pending => crate::locale::text(
             format!("待重启 {count}"),
             format!("Pending restart {count}"),
+        ),
+        RowGroup::OrphanData => crate::locale::text(
+            format!("残留数据 {count}"),
+            format!("Leftover data {count}"),
         ),
     };
     let kind = group.acceptance_kind();
@@ -597,8 +719,8 @@ fn render_extension_row(
                 .into_any_element(),
         )
     } else if let Some(action) = action {
-        let selection = action.selection;
         let action_label_accessibility = action.label.clone();
+        let kind = action.kind;
         Some(
             Button::new(format!("extension-action-{id_text}"))
                 .compact()
@@ -611,7 +733,15 @@ fn render_extension_row(
                 .disabled(action.disabled)
                 .on_click(cx.listener(move |page, _, _, cx| {
                     cx.stop_propagation();
-                    page.open_confirmation(Confirmation::Install(selection.clone()), cx);
+                    let confirmation = match &kind {
+                        ExtensionRowActionKind::Install(selection) => {
+                            Confirmation::Install(selection.clone())
+                        }
+                        ExtensionRowActionKind::DeleteData(id) => {
+                            Confirmation::DeleteData(id.clone())
+                        }
+                    };
+                    page.open_confirmation(confirmation, cx);
                 }))
                 .into_any_element(),
         )

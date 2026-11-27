@@ -5,10 +5,16 @@
 //!
 //! @author kongweiguang
 
-use super::state::{Confirmation, Operation, RetryOperation, SelectedEntry, operation_entry};
+use super::state::{
+    ActiveWrite, Confirmation, Operation, RetryOperation, SelectedEntry, WriteStage,
+    operation_entry,
+};
 use super::{ExtensionsEvent, ExtensionsPage};
 use gpui_kit::{Context, PathPromptOptions};
-use kerminal_application::{PublicErrorCode, extensions::InstallProgress};
+use kerminal_application::{
+    PublicErrorCode,
+    extensions::{ExtensionChange, InstallProgress},
+};
 use std::{cell::Cell, path::PathBuf, rc::Rc};
 use tokio_util::sync::CancellationToken;
 
@@ -254,6 +260,39 @@ impl ExtensionsPage {
             Operation::File(_, inspection) => Some(inspection.id.clone()),
             _ => None,
         };
+        self.active_write = match &operation {
+            Operation::Install(selection) => Some(ActiveWrite {
+                id: selection.id.clone(),
+                stage: WriteStage::InstallingCatalog,
+            }),
+            Operation::File(_, inspection) => Some(ActiveWrite {
+                id: inspection.id.clone(),
+                stage: WriteStage::InstallingFile,
+            }),
+            Operation::Change(ExtensionChange::Enable(id)) => Some(ActiveWrite {
+                id: id.clone(),
+                stage: WriteStage::Enabling,
+            }),
+            Operation::Change(ExtensionChange::Disable(id)) => Some(ActiveWrite {
+                id: id.clone(),
+                stage: WriteStage::Disabling,
+            }),
+            Operation::Change(
+                ExtensionChange::Uninstall(id) | ExtensionChange::RemoveMissingRecord(id),
+            ) => Some(ActiveWrite {
+                id: id.clone(),
+                stage: WriteStage::Uninstalling,
+            }),
+            Operation::ConfirmDropIn { id, .. } => Some(ActiveWrite {
+                id: id.clone(),
+                stage: WriteStage::ConfirmingDropIn,
+            }),
+            Operation::Delete(id) => Some(ActiveWrite {
+                id: id.clone(),
+                stage: WriteStage::DeletingData,
+            }),
+            Operation::BatchUpdate(_) => None,
+        };
         let feedback_entry = feedback.or_else(|| operation_entry(&operation));
         self.feedback_entry = feedback_entry.clone();
         self.confirmation = None;
@@ -329,6 +368,7 @@ impl ExtensionsPage {
                 }
                 page.busy = false;
                 page.writing = false;
+                page.active_write = None;
                 page.cancel = None;
                 page.progress = None;
                 page.active_install = None;
@@ -428,6 +468,18 @@ impl ExtensionsPage {
             });
         })
         .detach();
+        cx.notify();
+    }
+
+    /// 用户主动关闭页头状态气泡中的完成/警告/不可重试提示，避免消息永久驻留。
+    ///
+    /// @author kongweiguang
+    pub(super) fn clear_status(&mut self, cx: &mut Context<Self>) {
+        self.status = None;
+        self.status_is_warning = false;
+        self.feedback_entry = None;
+        self.retry_operation = None;
+        self.retry_batch = false;
         cx.notify();
     }
 

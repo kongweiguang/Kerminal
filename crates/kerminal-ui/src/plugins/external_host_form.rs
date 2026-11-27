@@ -2,13 +2,22 @@
 //! @author kongweiguang
 
 use super::{
-    external_settings::{FieldKind, FieldSpec, collect_fields, set_field},
+    external_settings::{FieldKind, FieldSpec, collect_fields, parse_integer, set_field},
     host_forms::{HostFormFactory, HostFormInstance, HostFormPrepare, HostFormSeed, HostFormTest},
 };
 use gpui_kit::{
-    AnyView, App, AppContext as _, Context, Entity, IntoElement, Render, SharedString,
-    Subscription, Window,
-    component::input::{Input, InputContentType, InputEvent, InputState},
+    AnyView, App, AppContext as _, Context, Entity, Focusable as _, IntoElement, Render,
+    SharedString, Subscription, Window,
+    assets::IconName,
+    base::StyledExt as _,
+    component::{
+        Disableable as _, Icon, Sizable as _,
+        button::{Button, ButtonVariants as _},
+        input::{Input, InputContentType, InputEvent, InputState},
+        searchable_list::SearchableListItem,
+        select::{Select, SelectState},
+        switch::Switch,
+    },
     div,
     prelude::*,
 };
@@ -64,6 +73,63 @@ fn validate_host_form_schema(schema: &Value) -> AppResult<()> {
     Ok(())
 }
 
+#[derive(Clone)]
+struct HostChoice {
+    index: String,
+    label: SharedString,
+}
+
+impl SearchableListItem for HostChoice {
+    type Value = String;
+
+    /// 选项身份与显示文案分离，切换语言不影响配置写入的原始枚举值。
+    fn value(&self) -> &String {
+        &self.index
+    }
+
+    /// 展示已本地化的枚举文案。
+    fn title(&self) -> SharedString {
+        self.label.clone()
+    }
+}
+
+enum HostControl {
+    Text(Entity<InputState>),
+    Boolean(bool),
+    Choice(Entity<SelectState<Vec<HostChoice>>>),
+}
+
+#[derive(Clone)]
+struct SecretLoadContext {
+    host: PluginHost,
+    secrets: ExternalHostSecretService,
+    executor: ApplicationTaskExecutor,
+}
+
+/// 按给定语言（及英文回退）解析 `%key%` 包内本地化占位符，其余原文直接返回。
+///
+/// @author kongweiguang
+fn resolve_localized(plugin: &PreparedPlugin, text: &str, locale: &str) -> String {
+    let Some(key) = text
+        .strip_prefix('%')
+        .and_then(|text| text.strip_suffix('%'))
+    else {
+        return text.to_owned();
+    };
+    plugin
+        .localizations
+        .get(locale)
+        .and_then(|items| items.get(key))
+        .or_else(|| {
+            plugin
+                .localizations
+                .get("en")
+                .and_then(|items| items.get(key))
+        })
+        .cloned()
+        .unwrap_or_else(|| text.to_owned())
+}
+
 /// 工厂只持有冻结声明与服务，窗口实例独立保存控件和草稿。
 pub struct ExternalHostFormFactory {
     plugin: Arc<PreparedPlugin>,
@@ -71,7 +137,10 @@ pub struct ExternalHostFormFactory {
     local_type: String,
     runtime: Arc<PluginRuntimeService>,
     executor: ApplicationTaskExecutor,
+    raw_title: String,
     title: String,
+    preferred_locale: String,
+    initial_kit_locale: String,
     schema: ConfigurationSchema,
     secrets: ExternalHostSecretService,
 }
@@ -103,24 +172,8 @@ impl ExternalHostFormFactory {
         validate_host_form_schema(&schema.document)?;
         let mut fields = Vec::new();
         collect_fields(&schema.document, &mut Vec::new(), &mut fields)?;
-        let title = host
-            .title
-            .strip_prefix('%')
-            .and_then(|text| text.strip_suffix('%'))
-            .and_then(|key| {
-                plugin
-                    .localizations
-                    .get(locale)
-                    .and_then(|items| items.get(key))
-                    .or_else(|| {
-                        plugin
-                            .localizations
-                            .get("en")
-                            .and_then(|items| items.get(key))
-                    })
-            })
-            .cloned()
-            .unwrap_or_else(|| host.title.clone());
+        let raw_title = host.title.clone();
+        let title = resolve_localized(&plugin, &raw_title, locale);
         let type_id = format!("{}/{}", plugin.id.as_str(), local_type);
         let secrets = ExternalHostSecretService::new(plugin.id.clone(), schema.clone(), vault);
         Ok(Self {
@@ -129,10 +182,25 @@ impl ExternalHostFormFactory {
             local_type: local_type.to_owned(),
             runtime,
             executor,
+            raw_title,
             title,
+            preferred_locale: locale.to_owned(),
+            initial_kit_locale: gpui_kit::component::locale().to_string(),
             schema,
             secrets,
         })
+    }
+
+    /// 优先跟随运行期全局语言变更，未变化时沿用工厂初始化语言。
+    ///
+    /// @author kongweiguang
+    fn active_locale(&self) -> String {
+        let kit_locale = gpui_kit::component::locale();
+        if *kit_locale != self.initial_kit_locale {
+            kit_locale.to_string()
+        } else {
+            self.preferred_locale.clone()
+        }
     }
 }
 
@@ -147,9 +215,16 @@ impl HostFormFactory for ExternalHostFormFactory {
     }
     /// 使用清单本地化名称，避免协议内部标识暴露为标签。
     fn display_name(&self) -> SharedString {
-        self.title.clone().into()
+        let kit_locale = gpui_kit::component::locale();
+        if *kit_locale != self.initial_kit_locale {
+            resolve_localized(&self.plugin, &self.raw_title, &kit_locale).into()
+        } else {
+            self.title.clone().into()
+        }
     }
-    /// 控件持有各窗口自己的输入状态，秘密字段不预填已保存内容。
+    /// 控件持有各窗口自己的输入状态，布尔使用开关、枚举使用下拉，秘密字段不预填已保存内容。
+    ///
+    /// @author kongweiguang
     fn create(
         &self,
         seed: &HostFormSeed,
@@ -184,96 +259,116 @@ impl HostFormFactory for ExternalHostFormFactory {
         let initial_name = original
             .as_ref()
             .map_or_else(String::new, |host| host.name.clone());
-        let mut initial = BTreeMap::new();
+        let active_locale = self.active_locale();
+        let mut initial_texts = BTreeMap::new();
+        let mut initial_values = BTreeMap::new();
         let view = cx.new(|cx| {
             let name = cx.new(|cx| InputState::new(window, cx).default_value(initial_name.clone()));
             let mut controls = BTreeMap::new();
             let mut subscriptions = Vec::new();
             for field in &fields {
-                let value = if matches!(field.kind, FieldKind::Secret) {
-                    String::new()
-                } else {
-                    match values.pointer(&field.pointer) {
-                        Some(Value::String(text)) => text.clone(),
-                        Some(value) => value.to_string(),
-                        None => String::new(),
+                match &field.kind {
+                    FieldKind::Boolean => {
+                        let checked = values
+                            .pointer(&field.pointer)
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
+                        initial_values.insert(field.pointer.clone(), Value::Bool(checked));
+                        controls.insert(field.pointer.clone(), HostControl::Boolean(checked));
                     }
-                };
-                initial.insert(field.pointer.clone(), value.clone());
-                let input = cx.new(|cx| InputState::new(window, cx).default_value(value));
-                if matches!(field.kind, FieldKind::Secret) {
-                    input.update(cx, |input, cx| input.set_masked(true, window, cx));
-                    let pointer = field.pointer.clone();
-                    subscriptions.push(cx.subscribe(
-                        &input,
-                        move |view: &mut HostFormView, input, event: &InputEvent, cx| {
-                            if !matches!(event, InputEvent::Change) {
-                                return;
-                            }
-                            let current = input.read(cx).value();
-                            if view
-                                .loaded_secrets
-                                .get(&pointer)
-                                .is_some_and(|saved| saved.as_str() == current.as_ref())
-                            {
-                                return;
-                            }
-                            view.touched_secrets.insert(pointer.clone());
-                        },
-                    ));
-                }
-                controls.insert(field.pointer.clone(), input);
-            }
-            let cancellation = CancellationToken::new();
-            if let Some(host) = original.as_ref()
-                && fields
-                    .iter()
-                    .any(|field| matches!(field.kind, FieldKind::Secret))
-            {
-                let host_id = host.id.clone();
-                let configuration = host.configuration.clone();
-                let secrets = self.secrets.clone();
-                let executor = self.executor.clone();
-                let token = cancellation.child_token();
-                let window_handle = window.window_handle();
-                cx.spawn(async move |this, cx| {
-                    let result = executor
-                        .run_cancellable(token, move |cancel| async move {
-                            secrets
-                                .load_secrets(&host_id, configuration.as_ref(), cancel)
-                                .await
-                        })
-                        .await;
-                    if let Ok(loaded) = result {
-                        let _ = cx.update_window(window_handle, |_, window, app| {
-                            let _ = this.update(app, |view: &mut HostFormView, cx| {
-                                for (pointer, secret) in loaded {
-                                    if !view.touched_secrets.contains(&pointer)
-                                        && let Some(input) = view.controls.get(&pointer)
-                                    {
-                                        input.update(cx, |input, cx| {
-                                            input.set_value(secret.as_str().to_owned(), window, cx);
-                                        });
+                    FieldKind::Choice(options) => {
+                        let choices = options
+                            .iter()
+                            .enumerate()
+                            .map(|(index, option)| HostChoice {
+                                index: index.to_string(),
+                                label: match option {
+                                    Value::String(text) => {
+                                        resolve_localized(&self.plugin, text, &active_locale)
                                     }
-                                    view.loaded_secrets.insert(pointer, secret);
+                                    _ => option.to_string(),
                                 }
-                                cx.notify();
+                                .into(),
+                            })
+                            .collect::<Vec<_>>();
+                        let state = cx.new(|cx| SelectState::new(choices, None, window, cx));
+                        if let Some(index) = options
+                            .iter()
+                            .position(|option| values.pointer(&field.pointer) == Some(option))
+                        {
+                            state.update(cx, |state, cx| {
+                                state.set_selected_value(&index.to_string(), window, cx)
                             });
-                        });
+                            initial_values.insert(field.pointer.clone(), options[index].clone());
+                        }
+                        controls.insert(field.pointer.clone(), HostControl::Choice(state));
                     }
-                })
-                .detach();
+                    FieldKind::Secret => {
+                        let input = cx.new(|cx| InputState::new(window, cx));
+                        input.update(cx, |input, cx| input.set_masked(true, window, cx));
+                        let pointer = field.pointer.clone();
+                        subscriptions.push(cx.subscribe(
+                            &input,
+                            move |view: &mut HostFormView, input, event: &InputEvent, cx| {
+                                if !matches!(event, InputEvent::Change) {
+                                    return;
+                                }
+                                let current = input.read(cx).value();
+                                if view
+                                    .loaded_secrets
+                                    .get(&pointer)
+                                    .is_some_and(|saved| saved.as_str() == current.as_ref())
+                                {
+                                    return;
+                                }
+                                view.touched_secrets.insert(pointer.clone());
+                            },
+                        ));
+                        controls.insert(field.pointer.clone(), HostControl::Text(input));
+                    }
+                    FieldKind::Text | FieldKind::Number { .. } => {
+                        let value = match values.pointer(&field.pointer) {
+                            Some(Value::String(text)) => text.clone(),
+                            Some(value) => value.to_string(),
+                            None => String::new(),
+                        };
+                        initial_texts.insert(field.pointer.clone(), value.clone());
+                        let input = cx.new(|cx| InputState::new(window, cx).default_value(value));
+                        controls.insert(field.pointer.clone(), HostControl::Text(input));
+                    }
+                }
             }
-            HostFormView {
+            let secret_reload = original
+                .as_ref()
+                .filter(|_| {
+                    fields
+                        .iter()
+                        .any(|field| matches!(field.kind, FieldKind::Secret))
+                })
+                .map(|host| SecretLoadContext {
+                    host: host.clone(),
+                    secrets: self.secrets.clone(),
+                    executor: self.executor.clone(),
+                });
+            let mut form_view = HostFormView {
+                plugin: self.plugin.clone(),
                 name,
                 controls,
                 fields: fields.clone(),
                 loaded_secrets: BTreeMap::new(),
                 touched_secrets: BTreeSet::new(),
+                secret_reload,
+                secret_loading: false,
+                secret_load_error: None,
                 enabled: true,
-                cancellation,
+                locale: active_locale,
+                preferred_locale: self.preferred_locale.clone(),
+                initial_kit_locale: self.initial_kit_locale.clone(),
+                cancellation: CancellationToken::new(),
                 _subscriptions: subscriptions,
-            }
+            };
+            form_view.load_secrets(window, cx);
+            form_view
         });
         Ok(Box::new(ExternalHostForm {
             view,
@@ -285,21 +380,129 @@ impl HostFormFactory for ExternalHostFormFactory {
             default_group: seed.default_group.clone(),
             values,
             initial_name,
-            initial,
+            initial_texts,
+            initial_values,
             secrets: self.secrets.clone(),
         }))
     }
 }
 
 struct HostFormView {
+    plugin: Arc<PreparedPlugin>,
     name: Entity<InputState>,
-    controls: BTreeMap<String, Entity<InputState>>,
+    controls: BTreeMap<String, HostControl>,
     fields: Vec<FieldSpec>,
     loaded_secrets: BTreeMap<String, Zeroizing<String>>,
     touched_secrets: BTreeSet<String>,
+    secret_reload: Option<SecretLoadContext>,
+    secret_loading: bool,
+    secret_load_error: Option<String>,
     enabled: bool,
+    locale: String,
+    preferred_locale: String,
+    initial_kit_locale: String,
     cancellation: CancellationToken,
     _subscriptions: Vec<Subscription>,
+}
+
+impl HostFormView {
+    /// 获取当前有效语言；全局语言变化时立即同步。
+    ///
+    /// @author kongweiguang
+    fn active_locale(&self) -> String {
+        let kit_locale = gpui_kit::component::locale();
+        if *kit_locale != self.initial_kit_locale {
+            kit_locale.to_string()
+        } else {
+            self.preferred_locale.clone()
+        }
+    }
+
+    /// 运行期切换语言时原地刷新枚举下拉文案并保留当前选中项。
+    ///
+    /// @author kongweiguang
+    fn refresh_translations(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for field in &self.fields {
+            let (FieldKind::Choice(options), Some(HostControl::Choice(state))) =
+                (&field.kind, self.controls.get(&field.pointer))
+            else {
+                continue;
+            };
+            let choices = options
+                .iter()
+                .enumerate()
+                .map(|(index, option)| HostChoice {
+                    index: index.to_string(),
+                    label: match option {
+                        Value::String(text) => resolve_localized(&self.plugin, text, &self.locale),
+                        _ => option.to_string(),
+                    }
+                    .into(),
+                })
+                .collect::<Vec<_>>();
+            let selected = state.read(cx).selected_value().cloned();
+            state.update(cx, |state, cx| {
+                state.set_items(choices, window, cx);
+                if let Some(selected) = selected {
+                    state.set_selected_value(&selected, window, cx);
+                }
+            });
+        }
+    }
+
+    /// 异步从宿主 Vault 回显已保存秘密；失败保留可见错误提示并支持用户重试，不再静默吞错。
+    ///
+    /// @author kongweiguang
+    fn load_secrets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ctx) = self.secret_reload.clone() else {
+            return;
+        };
+        if self.secret_loading {
+            return;
+        }
+        self.secret_loading = true;
+        self.secret_load_error = None;
+        let token = self.cancellation.child_token();
+        let window_handle = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            let result = ctx
+                .executor
+                .run_cancellable(token, move |cancel| async move {
+                    ctx.secrets
+                        .load_secrets(&ctx.host.id, ctx.host.configuration.as_ref(), cancel)
+                        .await
+                })
+                .await;
+            let _ = cx.update_window(window_handle, |_, window, app| {
+                let _ = this.update(app, |view: &mut HostFormView, cx| {
+                    view.secret_loading = false;
+                    match result {
+                        Ok(loaded) => {
+                            view.secret_load_error = None;
+                            for (pointer, secret) in loaded {
+                                if !view.touched_secrets.contains(&pointer)
+                                    && let Some(HostControl::Text(input)) =
+                                        view.controls.get(&pointer)
+                                {
+                                    input.update(cx, |input, cx| {
+                                        input.set_value(secret.as_str().to_owned(), window, cx);
+                                    });
+                                }
+                                view.loaded_secrets.insert(pointer, secret);
+                            }
+                        }
+                        Err(error) => {
+                            if !view.cancellation.is_cancelled() {
+                                view.secret_load_error = Some(error.public_message().to_owned());
+                            }
+                        }
+                    }
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
+    }
 }
 
 impl Drop for HostFormView {
@@ -311,27 +514,151 @@ impl Drop for HostFormView {
 }
 
 impl Render for HostFormView {
-    /// 同一实体持续持有输入，异步保存期间禁用而不替换控件；秘密输入带显隐切换且直接回显。
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    /// 同一实体持续持有输入，异步保存期间禁用而不替换控件；
+    /// 统一使用 `ThemeTokens` / `UiMetrics`、包内 `%key%` 本地化与 `Switch`/`Select` 原生控件。
+    ///
+    /// @author kongweiguang
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let active_locale = self.active_locale();
+        if active_locale != self.locale {
+            self.locale = active_locale;
+            self.refresh_translations(window, cx);
+        }
+        let theme = crate::theme::ThemeTokens::current(window, cx).for_workbench();
+        let name_label = crate::locale::text("名称", "Name");
         let mut body = div()
             .flex()
             .flex_col()
-            .gap_3()
+            .gap(theme.metrics.gap)
             .w_full()
-            .child(div().child("名称"))
-            .child(Input::new(&self.name).disabled(!self.enabled).w_full());
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(theme.text_sm)
+                            .font_medium()
+                            .text_color(theme.foreground)
+                            .child(name_label.clone()),
+                    )
+                    .child(
+                        Input::new(&self.name)
+                            .aria_label(name_label)
+                            .disabled(!self.enabled)
+                            .w_full(),
+                    ),
+            );
+        if let Some(error) = self.secret_load_error.clone() {
+            body = body.child(
+                div()
+                    .w_full()
+                    .px(theme.metrics.panel_padding)
+                    .py(theme.metrics.gap)
+                    .rounded(theme.control_radius)
+                    .border_1()
+                    .border_color(theme.error.opacity(0.3))
+                    .bg(theme.error.opacity(0.08))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(theme.metrics.gap)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(theme.metrics.gap)
+                            .min_w_0()
+                            .flex_1()
+                            .child(
+                                Icon::new(IconName::CircleAlert)
+                                    .small()
+                                    .text_color(theme.error)
+                                    .flex_shrink_0(),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .text_size(theme.text_sm)
+                                    .text_color(theme.error)
+                                    .whitespace_normal()
+                                    .child(error),
+                            ),
+                    )
+                    .when(self.secret_reload.is_some(), |banner| {
+                        banner.child(
+                            Button::new("external-host-secret-retry")
+                                .small()
+                                .ghost()
+                                .flex_shrink_0()
+                                .label(crate::locale::text("重试", "Retry"))
+                                .loading(self.secret_loading)
+                                .disabled(!self.enabled || self.secret_loading)
+                                .on_click(cx.listener(|view, _, window, cx| {
+                                    view.load_secrets(window, cx);
+                                })),
+                        )
+                    }),
+            );
+        }
         for field in &self.fields {
-            if let Some(input) = self.controls.get(&field.pointer) {
-                let is_secret = matches!(field.kind, FieldKind::Secret);
-                body = body.child(div().child(field.label.clone())).child(
+            let Some(control) = self.controls.get(&field.pointer) else {
+                continue;
+            };
+            let label = resolve_localized(&self.plugin, &field.label, &self.locale);
+            let mut row = div().flex().flex_col().gap_1().w_full().child(
+                div()
+                    .text_size(theme.text_sm)
+                    .font_medium()
+                    .text_color(theme.foreground)
+                    .child(label.clone()),
+            );
+            if let Some(description) = &field.description {
+                row = row.child(
+                    div()
+                        .text_size(theme.text_xs)
+                        .text_color(theme.muted)
+                        .whitespace_normal()
+                        .child(resolve_localized(&self.plugin, description, &self.locale)),
+                );
+            }
+            let control_el = match control {
+                HostControl::Text(input) => {
+                    let is_secret = matches!(field.kind, FieldKind::Secret);
                     Input::new(input)
+                        .aria_label(label)
                         .when(is_secret, |input| {
                             input.mask_toggle().content_type(InputContentType::Password)
                         })
                         .disabled(!self.enabled)
-                        .w_full(),
-                );
-            }
+                        .w_full()
+                        .into_any_element()
+                }
+                HostControl::Boolean(checked) => {
+                    let pointer = field.pointer.clone();
+                    Switch::new(format!("external-host-switch-{}", field.pointer))
+                        .checked(*checked)
+                        .accessibility_label(label)
+                        .disabled(!self.enabled)
+                        .on_change(cx.listener(move |view, value: &bool, _, cx| {
+                            if let Some(HostControl::Boolean(slot)) =
+                                view.controls.get_mut(&pointer)
+                            {
+                                *slot = *value;
+                                cx.notify();
+                            }
+                        }))
+                        .into_any_element()
+                }
+                HostControl::Choice(state) => Select::new(state)
+                    .accessibility_label(label)
+                    .disabled(!self.enabled)
+                    .w_full()
+                    .into_any_element(),
+            };
+            body = body.child(row.child(control_el));
         }
         body
     }
@@ -368,7 +695,8 @@ struct ExternalHostForm {
     default_group: Option<String>,
     values: Value,
     initial_name: String,
-    initial: BTreeMap<String, String>,
+    initial_texts: BTreeMap<String, String>,
+    initial_values: BTreeMap<String, Value>,
     secrets: ExternalHostSecretService,
 }
 impl HostFormInstance for ExternalHostForm {
@@ -377,6 +705,8 @@ impl HostFormInstance for ExternalHostForm {
         self.view.clone().into()
     }
     /// 非秘密字段转成类型化配置；秘密草稿仅携带旧引用或空占位。
+    ///
+    /// @author kongweiguang
     fn snapshot(&self, cx: &App) -> AppResult<PluginHostDraft> {
         let view = self.view.read(cx);
         let mut values = self.values.clone();
@@ -384,24 +714,36 @@ impl HostFormInstance for ExternalHostForm {
             if matches!(field.kind, FieldKind::Secret) {
                 continue;
             }
-            let text = view
+            let control = view
                 .controls
                 .get(&field.pointer)
-                .ok_or_else(|| AppError::invalid("主机表单字段缺失"))?
-                .read(cx)
-                .value()
-                .to_string();
-            let value = match &field.kind {
-                FieldKind::Number { .. } | FieldKind::Boolean => serde_json::from_str(&text)
-                    .map_err(|_| AppError::invalid("主机字段类型无效"))?,
-                FieldKind::Choice(options) => options
-                    .iter()
-                    .find(|option| {
-                        option.as_str() == Some(text.as_str()) || option.to_string() == text
-                    })
+                .ok_or_else(|| AppError::invalid("主机表单字段缺失"))?;
+            let value = match (&field.kind, control) {
+                (FieldKind::Boolean, HostControl::Boolean(checked)) => Value::Bool(*checked),
+                (FieldKind::Choice(options), HostControl::Choice(state)) => state
+                    .read(cx)
+                    .selected_value()
+                    .and_then(|index| index.parse::<usize>().ok())
+                    .and_then(|index| options.get(index))
                     .cloned()
                     .ok_or_else(|| AppError::invalid("主机选项无效"))?,
-                _ => Value::String(text),
+                (FieldKind::Number { integer: true }, HostControl::Text(input)) => {
+                    let text = input.read(cx).value();
+                    parse_integer(text.trim())
+                        .ok_or_else(|| AppError::invalid("主机字段类型无效"))?
+                }
+                (FieldKind::Number { integer: false }, HostControl::Text(input)) => input
+                    .read(cx)
+                    .value()
+                    .trim()
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|value| value.is_finite())
+                    .and_then(serde_json::Number::from_f64)
+                    .map(Value::Number)
+                    .ok_or_else(|| AppError::invalid("主机字段类型无效"))?,
+                (_, HostControl::Text(input)) => Value::String(input.read(cx).value().to_string()),
+                _ => return Err(AppError::invalid("主机表单控件类型不匹配")),
             };
             set_field(&mut values, &field.segments, value)?;
         }
@@ -431,14 +773,10 @@ impl HostFormInstance for ExternalHostForm {
         for field in &view.fields {
             if matches!(field.kind, FieldKind::Secret) {
                 secret_paths.push(field.pointer.clone());
-                let value = Zeroizing::new(
-                    view.controls
-                        .get(&field.pointer)
-                        .ok_or_else(|| AppError::invalid("主机秘密字段缺失"))?
-                        .read(cx)
-                        .value()
-                        .to_string(),
-                );
+                let Some(HostControl::Text(input)) = view.controls.get(&field.pointer) else {
+                    return Err(AppError::invalid("主机秘密字段缺失"));
+                };
+                let value = Zeroizing::new(input.read(cx).value().to_string());
                 if let Some(edit) = host_secret_edit(value, view.loaded_secrets.get(&field.pointer))
                 {
                     edits.insert(field.pointer.clone(), edit);
@@ -487,14 +825,10 @@ impl HostFormInstance for ExternalHostForm {
                 if let Some(target) = values.pointer_mut(&field.pointer) {
                     *target = Value::Null;
                 }
-                let secret = Zeroizing::new(
-                    view.controls
-                        .get(&field.pointer)
-                        .ok_or_else(|| AppError::invalid("主机秘密字段缺失"))?
-                        .read(cx)
-                        .value()
-                        .to_string(),
-                );
+                let Some(HostControl::Text(input)) = view.controls.get(&field.pointer) else {
+                    return Err(AppError::invalid("主机秘密字段缺失"));
+                };
+                let secret = Zeroizing::new(input.read(cx).value().to_string());
                 if let Some(edit) =
                     host_secret_edit(secret, view.loaded_secrets.get(&field.pointer))
                 {
@@ -544,18 +878,53 @@ impl HostFormInstance for ExternalHostForm {
         }))
     }
     /// 包含未提交秘密输入，切换或关闭时不丢弃草稿；已回显且未改动的秘密不视为脏态。
+    ///
+    /// @author kongweiguang
     fn is_dirty(&self, cx: &App) -> bool {
         let view = self.view.read(cx);
-        view.name.read(cx).value().as_ref() != self.initial_name
-            || view.controls.iter().any(|(path, input)| {
-                let baseline = view
-                    .loaded_secrets
-                    .get(path)
-                    .map(|secret| secret.as_str())
-                    .or_else(|| self.initial.get(path).map(String::as_str))
-                    .unwrap_or("");
-                input.read(cx).value().as_ref() != baseline
-            })
+        if view.name.read(cx).value().as_ref() != self.initial_name {
+            return true;
+        }
+        view.fields.iter().any(|field| {
+            let Some(control) = view.controls.get(&field.pointer) else {
+                return false;
+            };
+            match (&field.kind, control) {
+                (FieldKind::Secret, HostControl::Text(input)) => {
+                    let baseline = view
+                        .loaded_secrets
+                        .get(&field.pointer)
+                        .map(|secret| secret.as_str())
+                        .unwrap_or("");
+                    input.read(cx).value().as_ref() != baseline
+                }
+                (FieldKind::Boolean, HostControl::Boolean(checked)) => {
+                    let baseline = self
+                        .initial_values
+                        .get(&field.pointer)
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    *checked != baseline
+                }
+                (FieldKind::Choice(options), HostControl::Choice(state)) => {
+                    let current = state
+                        .read(cx)
+                        .selected_value()
+                        .and_then(|index| index.parse::<usize>().ok())
+                        .and_then(|index| options.get(index));
+                    current != self.initial_values.get(&field.pointer)
+                }
+                (_, HostControl::Text(input)) => {
+                    let baseline = self
+                        .initial_texts
+                        .get(&field.pointer)
+                        .map(String::as_str)
+                        .unwrap_or("");
+                    input.read(cx).value().as_ref() != baseline
+                }
+                _ => false,
+            }
+        })
     }
     /// 保存期间禁用全部控件，防止异步回执覆盖新编辑。
     fn set_enabled(&mut self, enabled: bool, _: &mut Window, cx: &mut App) {
@@ -565,7 +934,17 @@ impl HostFormInstance for ExternalHostForm {
         });
     }
 
-    /// 验收写入复用真实 InputState；`$name` 表示名称，其余为 schema 指针。
+    /// 显式切换或打开主机表单时聚焦名称输入框，方便直接输入。
+    ///
+    /// @author kongweiguang
+    fn focus(&mut self, window: &mut Window, cx: &mut App) {
+        let focus = self.view.read(cx).name.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+    }
+
+    /// 验收写入复用真实控件；`$name` 表示名称，其余为 schema 指针。
+    ///
+    /// @author kongweiguang
     #[cfg(feature = "right-rail-acceptance")]
     fn acceptance_set_field(
         &mut self,
@@ -574,24 +953,70 @@ impl HostFormInstance for ExternalHostForm {
         window: &mut Window,
         cx: &mut App,
     ) -> AppResult<()> {
-        let target = self.view.read(cx);
-        let input = if path == "$name" {
-            target.name.clone()
-        } else {
-            target
-                .controls
-                .get(path)
-                .cloned()
-                .ok_or_else(|| AppError::not_found("主机表单字段不存在"))?
-        };
-        input.update(cx, |input, cx| {
-            input.set_value(value.to_owned(), window, cx)
-        });
-        self.view.update(cx, |_, cx| cx.notify());
+        if path == "$name" {
+            let name = self.view.read(cx).name.clone();
+            name.update(cx, |input, cx| {
+                input.set_value(value.to_owned(), window, cx)
+            });
+            self.view.update(cx, |_, cx| cx.notify());
+            return Ok(());
+        }
+        let field = self
+            .view
+            .read(cx)
+            .fields
+            .iter()
+            .find(|field| field.pointer == path)
+            .cloned()
+            .ok_or_else(|| AppError::not_found("主机表单字段不存在"))?;
+        match &field.kind {
+            FieldKind::Boolean => {
+                let checked = match value {
+                    "true" => true,
+                    "false" => false,
+                    _ => return Err(AppError::invalid("主机布尔字段值无效")),
+                };
+                self.view.update(cx, |view, cx| {
+                    if let Some(HostControl::Boolean(slot)) = view.controls.get_mut(path) {
+                        *slot = checked;
+                    }
+                    cx.notify();
+                });
+            }
+            FieldKind::Choice(options) => {
+                let index = options
+                    .iter()
+                    .position(|option| {
+                        option.as_str() == Some(value) || option.to_string() == value
+                    })
+                    .ok_or_else(|| AppError::invalid("主机选项无效"))?;
+                let Some(HostControl::Choice(state)) =
+                    self.view.read(cx).controls.get(path).cloned()
+                else {
+                    return Err(AppError::not_found("主机表单字段不存在"));
+                };
+                state.update(cx, |state, cx| {
+                    state.set_selected_value(&index.to_string(), window, cx)
+                });
+                self.view.update(cx, |_, cx| cx.notify());
+            }
+            _ => {
+                let Some(HostControl::Text(input)) = self.view.read(cx).controls.get(path).cloned()
+                else {
+                    return Err(AppError::not_found("主机表单字段不存在"));
+                };
+                input.update(cx, |input, cx| {
+                    input.set_value(value.to_owned(), window, cx)
+                });
+                self.view.update(cx, |_, cx| cx.notify());
+            }
+        }
         Ok(())
     }
 
     /// 验收读取名称、字段类型和当前控件值；秘密字段只报告是否已填写，不回显明文。
+    ///
+    /// @author kongweiguang
     #[cfg(feature = "right-rail-acceptance")]
     fn acceptance_snapshot(&self, cx: &App) -> AppResult<Value> {
         let view = self.view.read(cx);
@@ -599,22 +1024,44 @@ impl HostFormInstance for ExternalHostForm {
             .fields
             .iter()
             .map(|field| {
-                let value = view
-                    .controls
-                    .get(&field.pointer)
-                    .map(|input| input.read(cx).value().to_string());
-                let kind = match field.kind {
-                    FieldKind::Text => "text",
-                    FieldKind::Number { .. } => "number",
-                    FieldKind::Boolean => "boolean",
-                    FieldKind::Choice(_) => "choice",
-                    FieldKind::Secret => "secret",
+                let (kind, filled, value) = match (&field.kind, view.controls.get(&field.pointer)) {
+                    (FieldKind::Boolean, Some(HostControl::Boolean(checked))) => {
+                        ("boolean", true, Value::Bool(*checked))
+                    }
+                    (FieldKind::Choice(options), Some(HostControl::Choice(state))) => {
+                        let selected = state
+                            .read(cx)
+                            .selected_value()
+                            .and_then(|index| index.parse::<usize>().ok())
+                            .and_then(|index| options.get(index))
+                            .cloned();
+                        (
+                            "choice",
+                            selected.is_some(),
+                            selected.unwrap_or(Value::Null),
+                        )
+                    }
+                    (FieldKind::Secret, Some(HostControl::Text(input))) => {
+                        ("secret", !input.read(cx).value().is_empty(), Value::Null)
+                    }
+                    (kind, Some(HostControl::Text(input))) => {
+                        let text = input.read(cx).value().to_string();
+                        let kind = match kind {
+                            FieldKind::Text => "text",
+                            FieldKind::Number { .. } => "number",
+                            FieldKind::Boolean => "boolean",
+                            FieldKind::Choice(_) => "choice",
+                            FieldKind::Secret => "secret",
+                        };
+                        (kind, !text.is_empty(), Value::String(text))
+                    }
+                    _ => ("unknown", false, Value::Null),
                 };
                 json!({
                     "path": field.pointer,
                     "kind": kind,
-                    "filled": value.as_deref().is_some_and(|text| !text.is_empty()),
-                    "value": if matches!(field.kind, FieldKind::Secret) { Value::Null } else { Value::String(value.unwrap_or_default()) },
+                    "filled": filled,
+                    "value": value,
                 })
             })
             .collect::<Vec<_>>();

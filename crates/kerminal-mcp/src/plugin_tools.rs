@@ -45,7 +45,7 @@ pub(crate) fn parse_plugin_tool_name(full_name: &str) -> Option<(PluginId, Strin
     if tool_name.is_empty() {
         return None;
     }
-    let plugin = PluginId::parse(&format!("{publisher}.{plugin_name}")).ok()?;
+    let plugin = PluginId::parse(format!("{publisher}.{plugin_name}")).ok()?;
     Some((plugin, tool_name.to_owned()))
 }
 

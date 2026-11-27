@@ -190,6 +190,7 @@ pub struct PluginHostApiService {
     remote_connections: Option<Arc<dyn RemoteConnectionService>>,
     files: Option<FileService>,
     port_forwards: Option<PortForwardService>,
+    owned_forwards: remote::PluginForwardOwnership,
     external_browser: Option<Arc<dyn ExternalBrowserPort>>,
     mcp_listen_port: Option<u16>,
     mcp_runtime: Option<Arc<dyn McpRuntimeControl>>,
@@ -260,6 +261,7 @@ impl PluginHostApiService {
             remote_connections: None,
             files: None,
             port_forwards: None,
+            owned_forwards: remote::PluginForwardOwnership::default(),
             external_browser: None,
             mcp_listen_port: None,
             mcp_runtime: None,
@@ -350,8 +352,11 @@ impl PluginHostApiService {
 
     /// 注入受监督进程端口以核对运行代次并订阅进程崩溃/停止事件做会话级联清理。
     ///
+    /// 同时把进程端口绑定到共享的 `PluginSettingsService`，使显式删除插件数据时能够拦截仍在运行中的 Sidecar/Oneshot。
+    ///
     /// @author kongweiguang
     pub fn with_process_port(mut self, process: Arc<dyn PluginProcessPort>) -> Self {
+        self.settings.bind_process_port(Arc::clone(&process));
         self.process = Some(process);
         self
     }
@@ -371,22 +376,25 @@ impl PluginHostApiService {
         SUPPORTED_HOST_METHODS
     }
 
-    /// 启动进程状态监听后台任务，在插件崩溃、停止或卸载时自动级联关闭其 `SessionOwner::Service` 会话。
+    /// 启动进程状态监听后台任务，在插件崩溃、停止或卸载时自动级联关闭其 `SessionOwner::Service` 会话与自有端口转发。
     ///
-    /// 该入口幂等；必须已同时注入 `sessions`、`process` 与 `executor` 才会登记监听，避免无执行器时脱管任务。
+    /// 该入口幂等；必须已注入 `process`、`executor` 且至少注入 `sessions` 或 `port_forwards` 之一才会登记监听，
+    /// 并通过 `tokio::select!` 响应取消与关闭信号以防止拖延 `task_executor` 退出。
     ///
     /// @author kongweiguang
     pub fn start_process_cleanup_monitor(&self) {
-        let (Some(sessions), Some(process), Some(executor)) = (
-            self.sessions.clone(),
-            self.process.clone(),
-            self.executor.clone(),
-        ) else {
+        if self.sessions.is_none() && self.port_forwards.is_none() {
+            return;
+        }
+        let (Some(process), Some(executor)) = (self.process.clone(), self.executor.clone()) else {
             return;
         };
         if self.monitor_started.swap(true, Ordering::AcqRel) {
             return;
         }
+        let sessions = self.sessions.clone();
+        let port_forwards = self.port_forwards.clone();
+        let owned_forwards = self.owned_forwards.clone();
         let mut receiver = process.subscribe();
         let cancel = self.lifecycle_cancel.clone();
         let runtimes = self.runtimes.clone();
@@ -408,24 +416,32 @@ impl PluginHostApiService {
                                         .unwrap_or("");
                                     if matches!(state, "crashed" | "failed" | "stopping" | "idle") {
                                         let deadline = TokioInstant::now() + DEFAULT_SESSION_CLOSE_BUDGET;
-                                        if let Err(error) = cleanup_plugin_sessions_until(
-                                            sessions.as_ref(),
-                                            &message.plugin,
-                                            deadline,
-                                        )
-                                        .await
-                                        {
-                                            tracing::warn!(
-                                                event = "PLUGIN_SESSION_CASCADE_CLEANUP_FAILED",
-                                                plugin = %message.plugin,
-                                                code = error.public_code().as_str(),
-                                            );
+                                        tokio::select! {
+                                            biased;
+                                            _ = cancel.cancelled() => break,
+                                            _ = shutdown.cancelled() => break,
+                                            result = cleanup_plugin_resources_until(
+                                                sessions.as_deref(),
+                                                port_forwards.as_ref(),
+                                                &owned_forwards,
+                                                &message.plugin,
+                                                deadline,
+                                            ) => {
+                                                if let Err(error) = result {
+                                                    tracing::warn!(
+                                                        event = "PLUGIN_SESSION_CASCADE_CLEANUP_FAILED",
+                                                        plugin = %message.plugin,
+                                                        code = error.public_code().as_str(),
+                                                    );
+                                                }
+                                            }
                                         }
                                     }
                                 }
                                 Ok(_) => {}
                                 Err(broadcast::error::RecvError::Lagged(_)) => {
                                     let deadline = TokioInstant::now() + DEFAULT_SESSION_CLOSE_BUDGET;
+                                    let mut interrupted = false;
                                     for (plugin, runtime) in &runtimes {
                                         if !matches!(runtime, RuntimeKind::Sidecar { .. }) {
                                             continue;
@@ -435,13 +451,36 @@ impl PluginHostApiService {
                                             Ok(PluginRuntimeState::Ready { .. } | PluginRuntimeState::Starting)
                                         );
                                         if inactive {
-                                            let _ = cleanup_plugin_sessions_until(
-                                                sessions.as_ref(),
-                                                plugin,
-                                                deadline,
-                                            )
-                                            .await;
+                                            tokio::select! {
+                                                biased;
+                                                _ = cancel.cancelled() => {
+                                                    interrupted = true;
+                                                    break;
+                                                }
+                                                _ = shutdown.cancelled() => {
+                                                    interrupted = true;
+                                                    break;
+                                                }
+                                                result = cleanup_plugin_resources_until(
+                                                    sessions.as_deref(),
+                                                    port_forwards.as_ref(),
+                                                    &owned_forwards,
+                                                    plugin,
+                                                    deadline,
+                                                ) => {
+                                                    if let Err(error) = result {
+                                                        tracing::warn!(
+                                                            event = "PLUGIN_SESSION_CASCADE_CLEANUP_FAILED",
+                                                            plugin = %plugin,
+                                                            code = error.public_code().as_str(),
+                                                        );
+                                                    }
+                                                }
+                                            }
                                         }
+                                    }
+                                    if interrupted {
+                                        break;
                                     }
                                 }
                                 Err(broadcast::error::RecvError::Closed) => break,
@@ -455,7 +494,7 @@ impl PluginHostApiService {
         });
     }
 
-    /// 显式处理插件进程状态变更或卸载通知，在给定绝对截止时间内级联清理其名下后台会话。
+    /// 显式处理插件进程状态变更或卸载通知，在给定绝对截止时间内级联清理其名下后台会话与自有端口转发。
     ///
     /// @author kongweiguang
     pub async fn handle_process_state_event(
@@ -473,7 +512,7 @@ impl PluginHostApiService {
         self.cleanup_plugin_sessions_until(plugin, deadline).await
     }
 
-    /// 级联关闭指定插件名下全部 `SessionOwner::Service` 会话（用于插件停止、崩溃或卸载）。
+    /// 级联关闭指定插件名下全部 `SessionOwner::Service` 会话与自有端口转发（用于插件停止、崩溃、开发重载或卸载）。
     ///
     /// @author kongweiguang
     pub async fn cleanup_plugin_sessions_until(
@@ -481,13 +520,17 @@ impl PluginHostApiService {
         plugin: &PluginId,
         deadline: TokioInstant,
     ) -> AppResult<usize> {
-        let Some(sessions) = self.sessions.as_ref() else {
-            return Ok(0);
-        };
-        cleanup_plugin_sessions_until(sessions.as_ref(), plugin, deadline).await
+        cleanup_plugin_resources_until(
+            self.sessions.as_deref(),
+            self.port_forwards.as_ref(),
+            &self.owned_forwards,
+            plugin,
+            deadline,
+        )
+        .await
     }
 
-    /// 级联关闭宿主内全部插件名下 `SessionOwner::Service` 会话（用于桌面/插件系统退出收尾）。
+    /// 级联关闭宿主内全部插件名下 `SessionOwner::Service` 会话与自有端口转发（用于桌面/无头退出收尾）。
     ///
     /// @author kongweiguang
     pub async fn cleanup_all_plugin_sessions_until(
@@ -495,10 +538,13 @@ impl PluginHostApiService {
         deadline: TokioInstant,
     ) -> AppResult<usize> {
         self.lifecycle_cancel.cancel();
-        let Some(sessions) = self.sessions.as_ref() else {
-            return Ok(0);
-        };
-        cleanup_all_plugin_sessions_until(sessions.as_ref(), deadline).await
+        cleanup_all_plugin_resources_until(
+            self.sessions.as_deref(),
+            self.port_forwards.as_ref(),
+            &self.owned_forwards,
+            deadline,
+        )
+        .await
     }
 
     /// 向已订阅 `"session.lifecycle"` 的插件广播脱敏会话生命周期变更。
@@ -739,12 +785,24 @@ impl PluginHostApi for PluginHostApiService {
                     .await
             }
             "port_forward.start" => {
-                remote::handle_port_forward_start(self.port_forwards.as_ref(), object, cancellation)
-                    .await
+                remote::handle_port_forward_start(
+                    plugin,
+                    &self.owned_forwards,
+                    self.port_forwards.as_ref(),
+                    object,
+                    cancellation,
+                )
+                .await
             }
             "port_forward.stop" => {
-                remote::handle_port_forward_stop(self.port_forwards.as_ref(), object, cancellation)
-                    .await
+                remote::handle_port_forward_stop(
+                    plugin,
+                    &self.owned_forwards,
+                    self.port_forwards.as_ref(),
+                    object,
+                    cancellation,
+                )
+                .await
             }
             "events.subscribe" => {
                 if self.oneshot_plugins.contains(plugin) {
@@ -817,6 +875,74 @@ impl PluginHostApi for PluginHostApiService {
             }
             _ => Err(host_error(error_code::METHOD_NOT_FOUND)),
         }
+    }
+}
+
+/// 并发级联回收指定插件持有的后台会话与自有端口转发；两者共享同一截止时间且互不跳过清理。
+///
+/// @author kongweiguang
+async fn cleanup_plugin_resources_until(
+    sessions: Option<&dyn SessionService>,
+    port_forwards: Option<&PortForwardService>,
+    owned_forwards: &remote::PluginForwardOwnership,
+    plugin: &PluginId,
+    deadline: TokioInstant,
+) -> AppResult<usize> {
+    let (sessions_result, forwards_result) = tokio::join!(
+        async {
+            match sessions {
+                Some(sessions) => cleanup_plugin_sessions_until(sessions, plugin, deadline).await,
+                None => Ok(0),
+            }
+        },
+        remote::cleanup_plugin_port_forwards_until(port_forwards, owned_forwards, plugin, deadline),
+    );
+    merge_cleanup_results(sessions_result, forwards_result)
+}
+
+/// 并发级联回收全部插件持有的后台会话与自有端口转发，不影响 UI 或其他宿主组件持有的资源。
+///
+/// @author kongweiguang
+async fn cleanup_all_plugin_resources_until(
+    sessions: Option<&dyn SessionService>,
+    port_forwards: Option<&PortForwardService>,
+    owned_forwards: &remote::PluginForwardOwnership,
+    deadline: TokioInstant,
+) -> AppResult<usize> {
+    let (sessions_result, forwards_result) = tokio::join!(
+        async {
+            match sessions {
+                Some(sessions) => cleanup_all_plugin_sessions_until(sessions, deadline).await,
+                None => Ok(0),
+            }
+        },
+        remote::cleanup_all_plugin_port_forwards_until(port_forwards, owned_forwards, deadline),
+    );
+    merge_cleanup_results(sessions_result, forwards_result)
+}
+
+/// 合并会话与端口转发两条并行清理结果，累加已释放计数并保留首个错误。
+///
+/// @author kongweiguang
+fn merge_cleanup_results(
+    sessions_result: AppResult<usize>,
+    forwards_result: AppResult<usize>,
+) -> AppResult<usize> {
+    let mut closed = 0;
+    let mut first_error = None;
+    match sessions_result {
+        Ok(count) => closed += count,
+        Err(error) => first_error = Some(error),
+    }
+    match forwards_result {
+        Ok(count) => closed += count,
+        Err(error) => {
+            first_error.get_or_insert(error);
+        }
+    }
+    match first_error {
+        Some(error) => Err(error),
+        None => Ok(closed),
     }
 }
 

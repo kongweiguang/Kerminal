@@ -468,3 +468,49 @@ fn collapsed_ancestor_does_not_pin_expanded_descendant_payloads() {
     collection.expanded.insert("ancestor".into());
     assert_eq!(collection.flatten_tree().len(), 11_000);
 }
+
+/// RPC 集合在首屏拉取等待期间或首次分页失败时必须抑制 `"没有项目"` 空态占位，
+/// 直到至少收到一页确认结果（包含总数为 0）且当前无错误才展示空态。
+///
+/// @author kongweiguang
+#[test]
+fn rpc_collection_suppresses_empty_state_during_initial_fetch_and_initial_failure() {
+    let rpc_node = node_from(
+        r#"{"schema":1,"root":{"id":"rows","type":"list","source":"rpc","key":"id","title":"name"}}"#,
+    );
+    let mut rpc = NativeCollection::from_config(NativeCollectionConfig {
+        node_key: "rows".into(),
+        node: rpc_node,
+        data: Value::Null,
+        translations: BTreeMap::new(),
+    });
+    assert!(rpc.bootstrap_pending);
+    assert!(!rpc.should_show_empty_state(0));
+    rpc.bootstrap_pending = false;
+    assert!(!rpc.should_show_empty_state(0));
+    rpc.error = Some("fetch failed".into());
+    assert!(!rpc.should_show_empty_state(0));
+    rpc.error = None;
+    let query = rpc.query();
+    rpc.pages.push((
+        query,
+        super::CachedPage {
+            total: 0,
+            rows: Rc::new(BTreeMap::new()),
+        },
+    ));
+    assert!(rpc.should_show_empty_state(0));
+    assert!(!rpc.should_show_empty_state(1));
+
+    let inline_node = node_from(
+        r#"{"schema":1,"data":{"rows":[]},"root":{"type":"list","items":"$rows","key":"id","title":"name"}}"#,
+    );
+    let inline = NativeCollection::from_config(NativeCollectionConfig {
+        node_key: "inline".into(),
+        node: inline_node,
+        data: json!({"rows": []}),
+        translations: BTreeMap::new(),
+    });
+    assert!(inline.should_show_empty_state(0));
+    assert!(!inline.should_show_empty_state(2));
+}

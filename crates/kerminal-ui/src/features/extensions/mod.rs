@@ -52,13 +52,14 @@ use operations::finish_initial_load;
 #[cfg(feature = "right-rail-acceptance")]
 use state::installed_total;
 use state::{
-    BatchProgress, Confirmation, DetailTab, Filter, ListEntry, RetryOperation, SelectedEntry,
+    ActiveWrite, BatchProgress, Confirmation, DetailTab, Filter, ListEntry, RetryOperation,
+    SelectedEntry,
 };
 #[cfg(test)]
 use state::{
-    DropInState, EmptyStateKind, Operation, StoredActionsPolicy, drop_in_confirmable,
-    drop_in_confirmation_operation, drop_in_state, empty_state_kind, row_entry_indices, selection,
-    stored_actions_policy,
+    DropInState, EmptyStateKind, Operation, StoredActionsPolicy, WriteStage, drop_in_confirmable,
+    drop_in_confirmation_operation, drop_in_state, empty_state_kind, is_registered_plugin,
+    row_entry_indices, selection, stored_actions_policy, unconfirmed_drop_in,
 };
 #[cfg(feature = "right-rail-acceptance")]
 pub use state::{ExtensionGroupSnapshot, ExtensionsAcceptanceSnapshot};
@@ -109,6 +110,7 @@ pub struct ExtensionsPage {
     selected: Option<SelectedEntry>,
     detail_tab: DetailTab,
     readme: Option<String>,
+    readme_plugin: Option<PluginId>,
     readme_error: Option<String>,
     readme_cancel: Option<CancellationToken>,
     readme_generation: u64,
@@ -120,6 +122,7 @@ pub struct ExtensionsPage {
     refreshing: bool,
     initial_catalog_loading: bool,
     writing: bool,
+    active_write: Option<ActiveWrite>,
     cancel: Option<CancellationToken>,
     generation: u64,
     catalog_generation: u64,
@@ -213,6 +216,7 @@ impl ExtensionsPage {
             selected: None,
             detail_tab: DetailTab::Overview,
             readme: None,
+            readme_plugin: None,
             readme_error: None,
             readme_cancel: None,
             readme_generation: 0,
@@ -224,6 +228,7 @@ impl ExtensionsPage {
             refreshing: false,
             initial_catalog_loading: false,
             writing: false,
+            active_write: None,
             cancel: None,
             generation: 0,
             catalog_generation: 0,
@@ -423,11 +428,25 @@ impl ExtensionsPage {
         if let Some(token) = self.state_cancel.take() {
             token.cancel();
         }
-        self.readme_generation = self.readme_generation.wrapping_add(1);
+        let readme_in_flight = self.readme_cancel.is_some();
+        let cached_readme_matches = !readme_in_flight
+            && self.readme_error.is_none()
+            && self.readme_attempted
+            && (self.readme_plugin.is_none()
+                || self.selected.as_ref().map(SelectedEntry::id) == self.readme_plugin.as_ref());
         if let Some(token) = self.readme_cancel.take() {
             token.cancel();
         }
-        self.readme_attempted = false;
+        if !cached_readme_matches {
+            self.readme_generation = self.readme_generation.wrapping_add(1);
+            self.readme_attempted = false;
+            if self.readme.is_some()
+                && self.selected.as_ref().map(SelectedEntry::id) != self.readme_plugin.as_ref()
+            {
+                self.readme = None;
+                self.readme_plugin = None;
+            }
+        }
         self.refreshing = false;
         if !self.writing {
             self.busy = false;
@@ -650,7 +669,7 @@ impl Render for ExtensionsPage {
                         .any(|entry| matches!(entry, ListEntry::Row(row) if row.installing))));
         let header = self.render_header(show_activity, theme, cx);
         let toolbar = self.render_toolbar(&categories, update_count, theme, cx);
-        let list = self.render_list(&entries, theme, cx);
+        let list = self.render_list(&entries, theme, window, cx);
         let detail = self.render_detail(narrow, theme, cx);
         let inner: AnyElement = if narrow {
             div()

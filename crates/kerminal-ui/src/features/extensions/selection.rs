@@ -53,6 +53,7 @@ impl ExtensionsPage {
             }
             self.readme_generation = self.readme_generation.wrapping_add(1);
             self.readme = None;
+            self.readme_plugin = None;
             self.readme_error = None;
             self.readme_attempted = false;
         }
@@ -104,6 +105,7 @@ impl ExtensionsPage {
         self.readme_generation = self.readme_generation.wrapping_add(1);
         let generation = self.readme_generation;
         self.readme = None;
+        self.readme_plugin = Some(id.clone());
         self.readme_error = None;
         self.readme_attempted = true;
         let token = CancellationToken::new();
@@ -130,11 +132,13 @@ impl ExtensionsPage {
                 match result {
                     Ok((_, text)) => {
                         page.readme = text;
+                        page.readme_plugin = Some(selected_id);
                         page.readme_error = None;
                     }
                     Err(error) if error.public_code() == PublicErrorCode::Cancelled => {}
                     Err(error) => {
                         page.readme = None;
+                        page.readme_plugin = None;
                         page.readme_error = Some(error.public_message().to_owned());
                     }
                 }
@@ -374,7 +378,7 @@ impl ExtensionsPage {
         });
     }
 
-    /// 目录替换后按当前目录与安装集合核对选中项，失效则清空。
+    /// 目录替换后按当前目录、安装记录与孤儿数据集合核对选中项，失效则清空。
     ///
     /// @author kongweiguang
     pub(super) fn prune_selection(&mut self, cx: &mut Context<Self>) {
@@ -390,7 +394,9 @@ impl ExtensionsPage {
                 .any(|plugin| &plugin.id == id)
         });
         let in_store = self.overview.as_ref().is_some_and(|overview| {
-            overview.installed.contains_key(id) || overview.pending.contains_key(id)
+            overview.installed.contains_key(id)
+                || overview.pending.contains_key(id)
+                || overview.orphan_data.contains(id)
         });
         if in_catalog || in_store {
             return;
@@ -400,7 +406,9 @@ impl ExtensionsPage {
         }
         self.selected = None;
         self.readme = None;
+        self.readme_plugin = None;
         self.readme_error = None;
+        self.readme_attempted = false;
         self.readme_generation = self.readme_generation.wrapping_add(1);
         cx.notify();
     }

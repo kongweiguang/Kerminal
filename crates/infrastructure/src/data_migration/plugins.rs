@@ -129,7 +129,7 @@ pub fn inspect(root: &Path) -> AppResult<PluginLayoutInspection> {
                 has_legacy_json = true;
                 only_fresh_control_entries = false;
             }
-            layout::BOOT_MARKER_FILE => {
+            layout::BOOT_MARKER_FILE | "dev-reload.json" | "dev-reload-result.json" => {
                 if !entry_meta.is_file() || !layout::safe_metadata(entry_meta) {
                     return Ok(blocked_inspection(
                         DataMigrationBlocker::PluginLayoutUnsupportedMaterial,

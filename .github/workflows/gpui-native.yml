@@ -114,6 +114,7 @@ jobs:
             *) echo "Unsupported plugin platform" >&2; exit 1 ;;
           esac
           cli="target/debug/kerminal-plugin${suffix}"
+          cli_abs="$(pwd)/$cli"
           evidence="target/diagnostics/plugin-examples"
           mkdir -p "$evidence"
           for example in acme-notes http-check; do
@@ -126,6 +127,7 @@ jobs:
             if [[ "$example" != acme-notes ]]; then official=(--official); fi
             "$cli" build --project "$project" --platform "$platform" ${official[@]+"${official[@]}"} 2>&1 | tee "$output/build.log"
             "$cli" check "$project/.kerminal/build" --platform "$platform" ${official[@]+"${official[@]}"} 2>&1 | tee "$output/check.log"
+            (cd "$project" && "$cli_abs" conformance ".kerminal/build/bin/sidecar${suffix}") 2>&1 | tee "$output/conformance.log"
             "$cli" package --dir "$project/.kerminal/build" --out "$output" --platform "$platform" ${official[@]+"${official[@]}"} 2>&1 | tee "$output/package.log"
             packages=("$output"/*.kplugin)
             [[ ${#packages[@]} -eq 1 && -f "${packages[0]}" ]]

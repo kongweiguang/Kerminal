@@ -1493,3 +1493,395 @@ fn keyvalue_and_typed_appearance_nodes_render_through_real_renderer(
         renderer.update(cx, |renderer, _| renderer.cancellation.cancel());
     });
 }
+
+struct ChannelSubscription {
+    rx: tokio::sync::mpsc::UnboundedReceiver<Option<super::RuntimeEvent>>,
+}
+
+impl super::RuntimeSubscription for ChannelSubscription {
+    /// 从可控通道接收事件或断线信号（`None`），供重连回归精确复现事件流中断。
+    ///
+    /// @author kongweiguang
+    fn recv(
+        &mut self,
+        cancellation: tokio_util::sync::CancellationToken,
+    ) -> super::super::runtime::RuntimeEventFuture<'_> {
+        Box::pin(async move {
+            tokio::select! {
+                _ = cancellation.cancelled() => Ok(None),
+                event = self.rx.recv() => Ok(event.flatten()),
+            }
+        })
+    }
+}
+
+struct InteractiveTestRuntime {
+    subscribes: std::sync::atomic::AtomicUsize,
+    sender:
+        std::sync::Mutex<Option<tokio::sync::mpsc::UnboundedSender<Option<super::RuntimeEvent>>>>,
+    cached: std::sync::Mutex<serde_json::Value>,
+}
+
+impl InteractiveTestRuntime {
+    fn new(initial: serde_json::Value) -> Self {
+        Self {
+            subscribes: std::sync::atomic::AtomicUsize::new(0),
+            sender: std::sync::Mutex::new(None),
+            cached: std::sync::Mutex::new(initial),
+        }
+    }
+
+    fn push_event(&self, event: Option<super::RuntimeEvent>) {
+        if let Some(tx) = self.sender.lock().unwrap().as_ref() {
+            let _ = tx.send(event);
+        }
+    }
+}
+
+impl super::AsyncViewRuntime for InteractiveTestRuntime {
+    fn request(
+        &self,
+        request: super::RuntimeRequest,
+    ) -> super::super::runtime::RuntimeFuture<super::RuntimeReply> {
+        let method = request.method;
+        Box::pin(async move {
+            if method == "view.open" || method == "view.visibility" {
+                Ok(super::RuntimeReply {
+                    process_generation: 1,
+                    value: serde_json::json!({}),
+                })
+            } else {
+                Err(kerminal_application::AppError::unsupported(
+                    "unexpected request",
+                ))
+            }
+        })
+    }
+
+    fn notify(&self, _: super::RuntimeRequest) -> super::super::runtime::RuntimeFuture<()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn subscribe(
+        &self,
+        _: &kerminal_application::plugin_ports::PluginViewIdentity,
+    ) -> kerminal_application::AppResult<Box<dyn super::RuntimeSubscription>> {
+        self.subscribes
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        *self.sender.lock().unwrap() = Some(tx);
+        Ok(Box::new(ChannelSubscription { rx }))
+    }
+
+    fn cached_state(
+        &self,
+        _: &kerminal_application::plugin_ports::PluginViewIdentity,
+    ) -> kerminal_application::AppResult<
+        Option<kerminal_application::plugin_ports::PluginViewSavedState>,
+    > {
+        Ok(None)
+    }
+
+    fn cached_data(
+        &self,
+        _: &kerminal_application::plugin_ports::PluginViewIdentity,
+    ) -> kerminal_application::AppResult<Option<serde_json::Value>> {
+        Ok(Some(self.cached.lock().unwrap().clone()))
+    }
+
+    fn store_secret(
+        &self,
+        _: kerminal_application::plugin_ports::PluginViewIdentity,
+        _: String,
+        _: zeroize::Zeroizing<String>,
+        _: std::time::Instant,
+        _: tokio_util::sync::CancellationToken,
+    ) -> super::super::runtime::RuntimeFuture<String> {
+        Box::pin(async { Ok("vault://secret/ref-1".to_owned()) })
+    }
+}
+
+/// 事件流中断进入 `Failed` 后，`retry()` 必须重新调用 `subscribe()` 重建 `watch()` 订阅，
+/// 不能只恢复一次快照就放任后续 `ViewUpdate` 永久丢失。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn retry_recreates_subscription_after_event_stream_disconnect(app: &mut gpui_kit::TestAppContext) {
+    use kerminal_application::{ApplicationTaskExecutor, plugin_ports::PluginViewIdentity};
+    use serde_json::json;
+    use std::{cell::RefCell, rc::Rc, sync::Arc};
+
+    let runtime_guard = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let prepared = pending_open_plugin();
+    let identity = PluginViewIdentity {
+        plugin: prepared.id.clone(),
+        view: "main".into(),
+        instance: "retry-rewatch".into(),
+        generation: 1,
+    };
+    let view = Arc::new(
+        kerminal_plugin_protocol::native::parse_native_view(
+            br#"{"schema":1,"data":{"status":"initial"},"root":{"type":"text","text":"$status"}}"#,
+        )
+        .unwrap(),
+    );
+    let backend = Arc::new(InteractiveTestRuntime::new(json!({"status": "initial"})));
+    let config = super::NativeRendererConfig {
+        prepared,
+        view,
+        identity: identity.clone(),
+        scope: json!({}),
+        saved_state: None,
+        initial_data: None,
+        runtime: backend.clone(),
+        executor: ApplicationTaskExecutor::new(runtime_guard.handle().clone()),
+        locale: "en".into(),
+        content_identity: None,
+        embedded_form: None,
+    };
+    app.update(crate::init);
+    let slot = Rc::new(RefCell::new(None));
+    let mounted = slot.clone();
+    let (_, visual) = app.add_window_view(move |window, cx| {
+        let renderer = super::NativeRenderer::mount(config, window, cx).unwrap();
+        *mounted.borrow_mut() = Some(renderer.clone());
+        gpui_kit::base::Root::new(renderer, window, cx)
+    });
+    let renderer = slot.borrow_mut().take().unwrap();
+    for _ in 0..8 {
+        runtime_guard.block_on(async { tokio::task::yield_now().await });
+        visual.run_until_parked();
+    }
+    visual.update(|_, cx| {
+        let read = renderer.read(cx);
+        assert_eq!(read.status, super::OpenStatus::Ready);
+        assert!(read.watch_active);
+    });
+    assert_eq!(
+        backend.subscribes.load(std::sync::atomic::Ordering::SeqCst),
+        1
+    );
+
+    backend.push_event(None);
+    for _ in 0..8 {
+        runtime_guard.block_on(async { tokio::task::yield_now().await });
+        visual.run_until_parked();
+    }
+    visual.update(|window, cx| {
+        let read = renderer.read(cx);
+        assert!(matches!(read.status, super::OpenStatus::Failed(_)));
+        assert!(!read.watch_active);
+        *backend.cached.lock().unwrap() = json!({"status": "recovered"});
+        renderer.update(cx, |renderer, cx| renderer.retry(window, cx));
+    });
+    assert_eq!(
+        backend.subscribes.load(std::sync::atomic::Ordering::SeqCst),
+        2
+    );
+    visual.update(|_, cx| {
+        let read = renderer.read(cx);
+        assert_eq!(read.status, super::OpenStatus::Ready);
+        assert!(read.watch_active);
+        assert_eq!(read.projection.state().data()["status"], json!("recovered"));
+    });
+
+    backend.push_event(Some(super::RuntimeEvent::ViewUpdate {
+        identity,
+        process_generation: 1,
+        patch: json!({"status": "live-after-retry"}),
+    }));
+    for _ in 0..8 {
+        runtime_guard.block_on(async { tokio::task::yield_now().await });
+        visual.run_until_parked();
+    }
+    visual.update(|_, cx| {
+        assert_eq!(
+            renderer.read(cx).projection.state().data()["status"],
+            json!("live-after-retry")
+        );
+        renderer.update(cx, |renderer, _| renderer.cancellation.cancel());
+    });
+}
+
+/// 冲突提示接入 `accept_remote` / `acknowledge_new_value` 后能正确同步输入和错误，
+/// 秘密保存成功后清空控件、写入引用并记录“已保存”反馈，且 `Tabs`/`Badge`/`Notice`/
+/// `FlatCopyList`/`KeyValue` 节点可完整通过真实渲染器挂载绘制。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn conflict_actions_secret_feedback_and_typed_nodes_render(app: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::component::input::InputEvent;
+    use kerminal_application::{ApplicationTaskExecutor, plugin_ports::PluginViewIdentity};
+    use serde_json::json;
+    use std::{cell::RefCell, rc::Rc, sync::Arc};
+
+    let runtime_guard = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let prepared = pending_open_plugin();
+    let identity = PluginViewIdentity {
+        plugin: prepared.id.clone(),
+        view: "main".into(),
+        instance: "conflict-and-secret".into(),
+        generation: 1,
+    };
+    let view_json = json!({
+        "schema": 1,
+        "data": {
+            "name": "initial",
+            "token": "",
+            "endpoint": "127.0.0.1:9000",
+            "feedback": {"error": ""},
+            "rows": [{"id": "row-1", "title": "10.0.0.1", "group": "Tailscale"}]
+        },
+        "root": {
+            "type": "stack",
+            "children": [
+                {"type": "input", "bind": "name", "label": "Name"},
+                {"type": "secret", "bind": "token", "label": "Token"},
+                {"type": "notice", "text": "$feedback.error", "tone": "danger"},
+                {"type": "notice", "text": "Heads up", "tone": "warning"},
+                {"type": "badge", "text": "Active", "tone": "success"},
+                {"type": "text", "text": "Label", "appearance": "label", "tone": "success"},
+                {"type": "keyvalue", "label": "Endpoint", "value": "$endpoint", "copyable": true, "monospace": true},
+                {"type": "tabs", "tabs": [
+                    {"id": "a", "title": "Endpoints", "content": {
+                        "type": "list",
+                        "items": "$rows",
+                        "key": "id",
+                        "title": "title",
+                        "subtitle": "group",
+                        "appearance": "flat-copy-list",
+                        "on_activate": "select"
+                    }},
+                    {"id": "b", "title": "About", "content": {"type": "text", "text": "Details", "appearance": "value", "tone": "muted"}}
+                ]}
+            ]
+        }
+    });
+    let view = Arc::new(
+        kerminal_plugin_protocol::native::parse_native_view(
+            &serde_json::to_vec(&view_json).unwrap(),
+        )
+        .unwrap(),
+    );
+    let backend = Arc::new(InteractiveTestRuntime::new(view_json["data"].clone()));
+    let config = super::NativeRendererConfig {
+        prepared,
+        view,
+        identity: identity.clone(),
+        scope: json!({}),
+        saved_state: None,
+        initial_data: None,
+        runtime: backend,
+        executor: ApplicationTaskExecutor::new(runtime_guard.handle().clone()),
+        locale: "en".into(),
+        content_identity: None,
+        embedded_form: None,
+    };
+    app.update(crate::init);
+    let slot = Rc::new(RefCell::new(None));
+    let mounted = slot.clone();
+    let (_, visual) = app.add_window_view(move |window, cx| {
+        let renderer = super::NativeRenderer::mount(config, window, cx).unwrap();
+        *mounted.borrow_mut() = Some(renderer.clone());
+        gpui_kit::base::Root::new(renderer, window, cx)
+    });
+    let renderer = slot.borrow_mut().take().unwrap();
+    for _ in 0..8 {
+        runtime_guard.block_on(async { tokio::task::yield_now().await });
+        visual.run_until_parked();
+    }
+
+    let name_path = super::super::state::BindingPath::parse("name").unwrap();
+    visual.update(|window, cx| {
+        renderer.update(cx, |renderer, cx| {
+            renderer.edit_field("name", json!("local-draft"), cx);
+            renderer.sync_controls(window, cx);
+            renderer.event(
+                super::RuntimeEvent::ViewUpdate {
+                    identity: identity.clone(),
+                    process_generation: 1,
+                    patch: json!({"name": "remote-1"}),
+                },
+                window,
+                cx,
+            );
+            assert!(renderer.projection.state().has_new_value(&name_path));
+            renderer.dismiss_new_value_field("name", cx);
+            assert!(!renderer.projection.state().has_new_value(&name_path));
+            assert_eq!(renderer.field_value("name"), Some(&json!("local-draft")));
+
+            renderer.event(
+                super::RuntimeEvent::ViewUpdate {
+                    identity: identity.clone(),
+                    process_generation: 1,
+                    patch: json!({"name": "remote-2"}),
+                },
+                window,
+                cx,
+            );
+            assert!(renderer.projection.state().has_new_value(&name_path));
+            renderer.field_errors.insert("name".into(), "err".into());
+            renderer.accept_remote_field("name", window, cx);
+            assert!(!renderer.projection.state().has_new_value(&name_path));
+            assert!(!renderer.projection.state().is_dirty(&name_path));
+            assert!(!renderer.field_errors.contains_key("name"));
+            if let super::FieldControl::Input { state, .. } = &renderer.fields["root.0"] {
+                assert_eq!(state.read(cx).value().as_ref(), "remote-2");
+            } else {
+                panic!("expected name input");
+            }
+
+            if let super::FieldControl::Input { state, .. } = &renderer.fields["root.1"] {
+                state.update(cx, |input, cx| {
+                    input.set_value("top-secret", window, cx);
+                });
+            } else {
+                panic!("expected secret input");
+            }
+            renderer.save_secret("root.1", cx);
+        });
+    });
+    for _ in 0..8 {
+        runtime_guard.block_on(async { tokio::task::yield_now().await });
+        visual.run_until_parked();
+    }
+    visual.update(|_, cx| {
+        renderer.update(cx, |renderer, cx| {
+            assert_eq!(
+                renderer.field_value("token"),
+                Some(&json!("vault://secret/ref-1"))
+            );
+            if let super::FieldControl::Input {
+                state,
+                secret_write: Some(write),
+                ..
+            } = &renderer.fields["root.1"]
+            {
+                assert_eq!(state.read(cx).value().as_ref(), "");
+                assert!(write.is_saved());
+                state.update(cx, |_, cx| cx.emit(InputEvent::Change));
+            } else {
+                panic!("expected secret input with write state");
+            }
+        });
+    });
+    visual.run_until_parked();
+    visual.update(|_, cx| {
+        renderer.update(cx, |renderer, _cx| {
+            if let super::FieldControl::Input {
+                secret_write: Some(write),
+                ..
+            } = &renderer.fields["root.1"]
+            {
+                assert!(!write.is_saved());
+            }
+            renderer.cancellation.cancel();
+        });
+    });
+}

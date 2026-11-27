@@ -33,7 +33,6 @@ use tokio::runtime::Handle;
 use tokio_util::sync::CancellationToken;
 
 /// 只记录 create/list 的内存会话服务；其余端口显式拒绝，避免测试伪装出未验证能力。
-#[derive(Default)]
 struct FakeSessionService;
 
 #[async_trait]
@@ -277,8 +276,8 @@ async fn tool_names(client: &RunningService<RoleClient, InitializeRequestParams>
 /// @author kongweiguang
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn full_enablement_keeps_catalog_baseline_and_agent_scope() {
-    let services = McpServices::new(Arc::new(FakeSessionService::default()))
-        .with_plugins(default_plugin_registry());
+    let services =
+        McpServices::new(Arc::new(FakeSessionService)).with_plugins(default_plugin_registry());
     let (client, server) = start_client(services).await;
     let names = tool_names(&client).await;
     let expected = [
@@ -329,7 +328,7 @@ async fn full_enablement_keeps_catalog_baseline_and_agent_scope() {
     assert!(unknown.is_err(), "unknown tools stay METHOD_NOT_FOUND");
     stop(client, server).await;
 
-    let scoped = McpServices::new(Arc::new(FakeSessionService::default()))
+    let scoped = McpServices::new(Arc::new(FakeSessionService))
         .with_plugins(default_plugin_registry())
         .for_agent_session(AgentSessionId::new());
     let (client, server) = start_client(scoped).await;

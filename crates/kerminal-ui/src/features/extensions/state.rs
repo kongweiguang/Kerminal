@@ -133,6 +133,52 @@ pub(super) struct BatchProgress {
     pub(super) id: PluginId,
 }
 
+/// 在途写操作的阶段分类；为详情头部与操作按钮提供清晰忙态文案，不暴露在未提交状态外。
+///
+/// @author kongweiguang
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum WriteStage {
+    Enabling,
+    Disabling,
+    Uninstalling,
+    ConfirmingDropIn,
+    DeletingData,
+    InstallingFile,
+    InstallingCatalog,
+    BatchUpdating,
+}
+
+impl WriteStage {
+    /// 将写阶段映射为本地化状态文案，确保按钮和详情头部提示口径一致。
+    ///
+    /// @author kongweiguang
+    pub(super) fn label(self) -> SharedString {
+        match self {
+            Self::Enabling => crate::locale::text("正在启用…", "Enabling…"),
+            Self::Disabling => crate::locale::text("正在禁用…", "Disabling…"),
+            Self::Uninstalling => crate::locale::text("正在提交卸载…", "Submitting uninstall…"),
+            Self::ConfirmingDropIn => {
+                crate::locale::text("正在确认并启用…", "Confirming and enabling…")
+            }
+            Self::DeletingData => crate::locale::text("正在删除数据…", "Deleting data…"),
+            Self::InstallingFile => {
+                crate::locale::text("正在安装本地包…", "Installing local package…")
+            }
+            Self::InstallingCatalog => crate::locale::text("正在安装…", "Installing…"),
+            Self::BatchUpdating => crate::locale::text("正在批量更新…", "Updating extensions…"),
+        }
+    }
+}
+
+/// 记录当前在途写操作归属的扩展与阶段；写入收尾即清零。
+///
+/// @author kongweiguang
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct ActiveWrite {
+    pub(super) id: PluginId,
+    pub(super) stage: WriteStage,
+}
+
 /// 图标队列中的单项请求：已安装插件读取包内图标，市场条目读取目录图标。
 #[derive(Clone)]
 pub(super) enum IconJob {
@@ -225,6 +271,7 @@ pub(super) enum RowGroup {
     Market,
     External,
     Pending,
+    OrphanData,
 }
 
 impl RowGroup {
@@ -234,6 +281,7 @@ impl RowGroup {
             RowGroup::External => "installed",
             RowGroup::Pending => "pending",
             RowGroup::Market => "market",
+            RowGroup::OrphanData => "orphan-data",
         }
     }
 }
@@ -251,11 +299,20 @@ pub(super) enum ListEntry {
     Row(Box<ExtensionRow>),
 }
 
-/// 安装动作绑定已选中的受信目录版本，界面不能在渲染后拼出下载地址。
+/// 行内快捷动作目标：安装/更新目录扩展，或清理已彻底卸载扩展的残留数据。
+///
+/// @author kongweiguang
+#[derive(Clone)]
+pub(super) enum ExtensionRowActionKind {
+    Install(CatalogSelection),
+    DeleteData(PluginId),
+}
+
+/// 安装动作绑定已选中的受信目录版本，清理动作绑定孤儿数据扩展身份，渲染后不重算目标。
 #[derive(Clone)]
 pub(super) struct ExtensionRowAction {
     pub(super) label: SharedString,
-    pub(super) selection: CatalogSelection,
+    pub(super) kind: ExtensionRowActionKind,
     pub(super) disabled: bool,
 }
 
@@ -372,14 +429,26 @@ pub(super) fn installed_total(overview: Option<&ExtensionsOverview>) -> usize {
     overview.map_or(0, |overview| overview.installed.len())
 }
 
-/// 未确认的手动投放即使同 id 出现在市场目录，也必须由记录行提供确认入口。
+/// 已在 `state.enabled` 中登记（无论启用还是停用）的扩展属于受管理记录，不得视为手动 drop-in。
+///
+/// @author kongweiguang
+pub(super) fn is_registered_plugin(overview: Option<&ExtensionsOverview>, id: &PluginId) -> bool {
+    overview.is_some_and(|overview| overview.state.enabled.contains_key(id))
+}
+
+/// 未确认的手动投放即使同 id 出现在市场目录，也必须由记录行提供确认入口；
+/// 已在 `state.enabled` 登记为停用 (`false`) 的市场或本地扩展不能误判为未确认 drop-in。
 ///
 /// @author kongweiguang
 pub(super) fn unconfirmed_drop_in<'a>(
     overview: Option<&'a ExtensionsOverview>,
     id: &PluginId,
 ) -> Option<&'a InstalledPluginView> {
-    overview?.installed.get(id).filter(|installed| {
+    let overview = overview?;
+    if overview.state.enabled.contains_key(id) {
+        return None;
+    }
+    overview.installed.get(id).filter(|installed| {
         !installed.enabled && !installed.dev_link && installed.status == PluginInstallStatus::Ready
     })
 }
@@ -448,7 +517,7 @@ pub(super) fn drop_in_confirmation_operation(inspection: &DropInInspection) -> O
         })
 }
 
-/// 状态失败和读取中优先于搜索/分类文案；目录失败只在确实没有可展示内容时出现。
+/// 状态失败和读取中优先于搜索/分类文案；正在刷新目录时优先显示加载中，避免卡死在旧的暂不可用态。
 ///
 /// @author kongweiguang
 pub(super) fn empty_state_kind(
@@ -456,6 +525,7 @@ pub(super) fn empty_state_kind(
     category: Option<&str>,
     catalog_present: bool,
     catalog_error: bool,
+    catalog_refreshing: bool,
     state_present: bool,
     state_error: bool,
 ) -> EmptyStateKind {
@@ -465,6 +535,8 @@ pub(super) fn empty_state_kind(
         EmptyStateKind::StateReading
     } else if !query.trim().is_empty() {
         EmptyStateKind::SearchNoMatch
+    } else if catalog_refreshing && (!catalog_present || catalog_error) {
+        EmptyStateKind::CatalogReading
     } else if catalog_error {
         EmptyStateKind::CatalogUnavailable
     } else if !catalog_present {
@@ -517,6 +589,39 @@ pub(super) fn pending_only_row(id: &PluginId, selected: bool) -> ExtensionRow {
             RowTone::Warning,
         )),
         action: None,
+        installing: false,
+        cancel_enabled: false,
+        selected,
+    }
+}
+
+/// 已彻底卸载生效但 `plugins/data/<id>` 或加密凭据仍残留的数据目录行；提供显式清理入口。
+///
+/// @author kongweiguang
+pub(super) fn orphan_data_row(
+    id: &PluginId,
+    name: String,
+    icon: ToolIcon,
+    disabled: bool,
+    selected: bool,
+) -> ExtensionRow {
+    ExtensionRow {
+        element_key: id.as_str().to_owned(),
+        selection: SelectedEntry::Plugin(id.clone()),
+        icon,
+        name,
+        description: crate::locale::text(
+            "已卸载，仍保留配置或数据目录",
+            "Uninstalled; settings or data directory remains",
+        )
+        .to_string(),
+        progress: None,
+        status: None,
+        action: Some(ExtensionRowAction {
+            label: crate::locale::text("清理数据…", "Clean up…"),
+            kind: ExtensionRowActionKind::DeleteData(id.clone()),
+            disabled,
+        }),
         installing: false,
         cancel_enabled: false,
         selected,
