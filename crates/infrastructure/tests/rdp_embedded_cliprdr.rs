@@ -109,9 +109,10 @@ fn rdp_cliprdr_suppresses_bidirectional_echo_and_stale_results() {
 #[test]
 fn rdp_cliprdr_limits_fragments_before_reassembly() {
     use ironrdp_pdu::rdp::vc::{ChannelControlFlags, ChannelPduHeader};
+    use kerminal_infrastructure::platform::rdp_clipboard::image::MAX_IMAGE_BYTES;
     let mut guard = ClipboardPduLimit::default();
     let oversized = ChannelPduHeader {
-        length: u32::try_from(MAX_CLIPBOARD_BYTES + 9).expect("length"),
+        length: u32::try_from(MAX_IMAGE_BYTES + 9).expect("length"),
         flags: ChannelControlFlags::FLAG_FIRST,
     };
     assert!(
@@ -124,7 +125,7 @@ fn rdp_cliprdr_limits_fragments_before_reassembly() {
         flags: ChannelControlFlags::FLAG_FIRST | ChannelControlFlags::PACKET_COMPRESSED,
     };
     let mut fragment = ironrdp_core::encode_vec(&first).expect("first header");
-    fragment.extend(vec![0; MAX_CLIPBOARD_BYTES]);
+    fragment.extend(vec![0; MAX_IMAGE_BYTES]);
     guard.inspect(&fragment).expect("first fragment");
     let next = ChannelPduHeader {
         length: 1,

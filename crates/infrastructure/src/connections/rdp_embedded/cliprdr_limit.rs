@@ -6,10 +6,10 @@ use ironrdp_core::{Decode, ReadCursor};
 use ironrdp_pdu::rdp::vc::{ChannelControlFlags, ChannelPduHeader};
 use kerminal_application::{AppError, AppResult};
 
-use super::cliprdr::MAX_CLIPBOARD_BYTES;
+use crate::platform::rdp_clipboard::image::MAX_IMAGE_BYTES;
 
-// CLIPRDR PDU 自身还有 8 字节头；文本内容上限不包括该头。
-const MAX_CHANNEL_MESSAGE: usize = MAX_CLIPBOARD_BYTES + 8;
+// 图片可达 16 MiB；文本仍在解码和写入边界单独限制为 2 MiB。
+const MAX_CHANNEL_MESSAGE: usize = MAX_IMAGE_BYTES + 8;
 // 原生 RDPDR 单次读写限制 1 MiB，额外空间容纳通道与设备头。
 const MAX_DRIVE_MESSAGE: usize = 1024 * 1024 + 64 * 1024;
 

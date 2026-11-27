@@ -122,3 +122,41 @@ async fn rdp_events_resize_race_requires_resubscription() {
         })
     ));
 }
+
+/// 慢订阅者只持有最新图片；后续文本也会使旧图片通知失效。
+#[tokio::test]
+async fn rdp_events_coalesce_clipboard_images_without_retaining_old_data() {
+    let hub = events::EventHub::new();
+    let mut stream = hub.subscribe().expect("subscribe");
+    stream
+        .recv(CancellationToken::new())
+        .await
+        .expect("initial");
+    let old: Arc<[u8]> = Arc::from([1, 2, 3]);
+    let latest: Arc<[u8]> = Arc::from([4, 5, 6]);
+    hub.publish(RdpSessionEvent::ClipboardImageReceived(old.clone()))
+        .expect("old image");
+    hub.publish(RdpSessionEvent::ClipboardImageReceived(latest.clone()))
+        .expect("new image");
+    assert_eq!(
+        Arc::strong_count(&old),
+        1,
+        "old image must not be retained by the queue"
+    );
+    assert!(
+        matches!(stream.recv(CancellationToken::new()).await.expect("image"), Some(RdpSessionEvent::ClipboardImageReceived(data)) if data.as_ref() == latest.as_ref())
+    );
+    let superseded: Arc<[u8]> = Arc::from([7, 8, 9]);
+    hub.publish(RdpSessionEvent::ClipboardImageReceived(superseded.clone()))
+        .expect("image");
+    hub.publish(RdpSessionEvent::ClipboardTextReceived("text".to_owned()))
+        .expect("text");
+    assert_eq!(
+        Arc::strong_count(&superseded),
+        1,
+        "text must release the old image"
+    );
+    assert!(
+        matches!(stream.recv(CancellationToken::new()).await.expect("text"), Some(RdpSessionEvent::ClipboardTextReceived(text)) if text == "text")
+    );
+}

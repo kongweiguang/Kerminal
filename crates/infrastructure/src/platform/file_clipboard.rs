@@ -263,14 +263,14 @@ struct DropFiles {
 }
 
 #[cfg(windows)]
-struct OpenClipboardGuard {
+pub(super) struct OpenClipboardGuard {
     owner: windows_sys::Win32::Foundation::HWND,
 }
 
 #[cfg(windows)]
 impl OpenClipboardGuard {
     /// 使用隐藏的 STATIC 窗口作为 clipboard owner，避免 NULL owner 使 EmptyClipboard 后写入失败。
-    fn open() -> AppResult<Self> {
+    pub(super) fn open() -> AppResult<Self> {
         use windows_sys::Win32::{
             Foundation::HWND,
             System::DataExchange::OpenClipboard,
@@ -364,7 +364,7 @@ fn dropfiles_payload(paths: &[PathBuf]) -> AppResult<Vec<u8>> {
 
 #[cfg(windows)]
 /// 用 GlobalAlloc 分配可转移所有权的 CF_HDROP 内存块，并在 API 失败时释放本地所有权。
-fn write_windows_file_clipboard(paths: &[PathBuf]) -> AppResult<()> {
+pub(super) fn write_windows_file_clipboard(paths: &[PathBuf]) -> AppResult<()> {
     use windows_sys::Win32::{
         Foundation::GlobalFree,
         System::{

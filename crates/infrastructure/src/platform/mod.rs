@@ -10,6 +10,7 @@ pub mod external_launch;
 pub mod file_clipboard;
 pub mod local_shells;
 pub mod notification;
+pub mod rdp_clipboard;
 pub mod tray;
 pub mod updater;
 pub mod window_state;

@@ -96,6 +96,16 @@ async fn rdp_factory_bounded_input_and_shutdown_gate() {
         .open(target(), CancellationToken::new())
         .await
         .expect("open");
+    let oversized =
+        vec![0; kerminal_infrastructure::platform::rdp_clipboard::image::MAX_IMAGE_BYTES + 1];
+    assert!(matches!(
+        handle.try_send_input(RdpInputCommand::SetClipboardImagePng(Arc::from(oversized))),
+        Err(AppError::Invalid { .. })
+    ));
+    assert!(matches!(
+        handle.try_send_input(RdpInputCommand::SetClipboardFiles(Vec::new())),
+        Err(AppError::CapabilityNotSupported { .. })
+    ));
     for _ in 0..256 {
         handle
             .try_send_input(RdpInputCommand::MouseMove { x: 1, y: 2 })

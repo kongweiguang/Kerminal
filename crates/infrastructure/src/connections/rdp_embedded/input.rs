@@ -170,7 +170,11 @@ impl RdpInputTranslator {
                 ));
             }
             RdpInputCommand::SendSpecialCombo(combo) => self.special_combo(combo, &mut events),
-            RdpInputCommand::RequestResize { .. } | RdpInputCommand::SetClipboardText(_) => {
+            RdpInputCommand::RequestResize { .. }
+            | RdpInputCommand::SetClipboardText(_)
+            | RdpInputCommand::SetClipboardImagePng(_)
+            | RdpInputCommand::SetClipboardFiles(_)
+            | RdpInputCommand::DropLocalFiles { .. } => {
                 return Err(AppError::capability_not_supported(
                     "RDP channel command is not an input event",
                 ));

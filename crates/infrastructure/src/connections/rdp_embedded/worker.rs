@@ -247,7 +247,7 @@ async fn run_active(
                     return Err(protocol_failure(error));
                 }
                 let phase = connection.phase();
-                let frames = worker_clipboard::drain(&mut connection.stage, &mut connection.metadata, events, phase).map_err(protocol_failure)?;
+                let frames = worker_clipboard::drain(&mut connection.stage, &mut connection.metadata, events, phase).await.map_err(protocol_failure)?;
                 connection.write_frames(frames).await.map_err(network_failure)?;
                 if let Some(frame) = drive::drain(&mut connection.stage, &mut connection.metadata, events).map_err(protocol_failure)? {
                     connection.write_frame(&frame).await.map_err(network_failure)?;

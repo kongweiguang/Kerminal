@@ -26,6 +26,7 @@ enum Notification {
     Event(RdpSessionEvent),
     Resized { epoch: u64, event: RdpSessionEvent },
     Tiles { epoch: u64 },
+    ClipboardImage { generation: u64 },
 }
 
 /// 最新瓦片只保留一份；订阅者按代次提取增量，落后时可重建完整画面。
@@ -42,6 +43,8 @@ struct EventState {
     tiles: HashMap<(u16, u16), (u64, RdpDirtyTile)>,
     cursor: Option<RdpCursorUpdate>,
     metadata: Option<RdpSessionMetadata>,
+    clipboard_image_generation: u64,
+    clipboard_image: Option<Arc<[u8]>>,
     closed: Option<RdpSessionEvent>,
 }
 
@@ -61,13 +64,15 @@ impl EventHub {
                 tiles: HashMap::new(),
                 cursor: None,
                 metadata: None,
+                clipboard_image_generation: 0,
+                clipboard_image: None,
                 closed: None,
             }),
             sender,
         })
     }
 
-    /// 在发布通知前更新快照；分辨率代次避免旧事件与新瓦片混用。
+    /// 更新快照后发布轻量通知；图片只保留最新一份，避免慢订阅者积压大载荷。
     pub(super) fn publish(&self, event: RdpSessionEvent) -> AppResult<()> {
         let mut state = self
             .state
@@ -121,7 +126,21 @@ impl EventHub {
                 state.closed = Some(event.clone());
                 Notification::Event(event)
             }
-            RdpSessionEvent::ClipboardTextReceived(_) => Notification::Event(event),
+            RdpSessionEvent::ClipboardImageReceived(bytes) => {
+                state.clipboard_image_generation = state
+                    .clipboard_image_generation
+                    .checked_add(1)
+                    .ok_or_else(|| AppError::conflict("RDP 剪贴板图片代次耗尽"))?;
+                state.clipboard_image = Some(bytes.clone());
+                Notification::ClipboardImage {
+                    generation: state.clipboard_image_generation,
+                }
+            }
+            RdpSessionEvent::ClipboardTextReceived(_)
+            | RdpSessionEvent::ClipboardFilesReceived { .. } => {
+                state.clipboard_image = None;
+                Notification::Event(event)
+            }
         };
         // 没有观察者时广播失败不是协议故障；快照仍可被后续订阅读取。
         let _ = self.sender.send(notification);
@@ -182,7 +201,7 @@ struct EventStream {
 
 #[async_trait]
 impl RdpSessionEventStream for EventStream {
-    /// 落后或尺寸代次变化时显式失败，调用方重订阅后取得完整快照。
+    /// 落后或尺寸代次变化时显式失败；图片通知只交付仍然最新的载荷。
     async fn recv(&mut self, cancel: CancellationToken) -> AppResult<Option<RdpSessionEvent>> {
         loop {
             if cancel.is_cancelled() {
@@ -205,6 +224,20 @@ impl RdpSessionEventStream for EventStream {
                 };
                 match notification {
                     Notification::Event(event) => event,
+                    Notification::ClipboardImage { generation } => {
+                        let state = self
+                            .hub
+                            .state
+                            .lock()
+                            .map_err(|_| AppError::infrastructure("RDP 事件状态不可用"))?;
+                        if state.clipboard_image_generation != generation {
+                            continue;
+                        }
+                        let Some(image) = &state.clipboard_image else {
+                            continue;
+                        };
+                        RdpSessionEvent::ClipboardImageReceived(image.clone())
+                    }
                     Notification::Resized { epoch, event } => {
                         let state = self
                             .hub

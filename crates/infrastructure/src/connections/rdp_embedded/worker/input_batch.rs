@@ -94,6 +94,48 @@ pub(super) async fn process(
                     }
                 }
             }
+            RdpInputCommand::SetClipboardImagePng(png) => {
+                send_input(connection, &batch, events, cancellations).await?;
+                if cancelled(cancellations) {
+                    return Ok(());
+                }
+                batch.clear();
+                // 等待阻塞任务回收，关闭超时不会伪装成图片转换已停止。
+                let prepared = tokio::task::spawn_blocking(move || {
+                    crate::connections::rdp_embedded::cliprdr_image::ClipboardImage::from_png(png)
+                })
+                .await
+                .map_err(|error| {
+                    AppError::infrastructure_with_source("RDP 剪贴板图片任务失败", error)
+                })
+                .and_then(|result| result);
+                if cancelled(cancellations) {
+                    return Ok(());
+                }
+                let result = prepared
+                    .and_then(|image| worker_clipboard::set_image(&mut connection.stage, image));
+                match result {
+                    Ok(Some(frame)) => connection
+                        .write_frame(&frame)
+                        .await
+                        .map_err(network_failure)?,
+                    Ok(None) => {}
+                    Err(error) => {
+                        connection.metadata.clipboard_ready = false;
+                        events
+                            .publish(RdpSessionEvent::MetadataUpdated(
+                                connection.metadata.clone(),
+                            ))
+                            .map_err(protocol_failure)?;
+                        events
+                            .publish(RdpSessionEvent::PhaseChanged {
+                                phase: connection.phase(),
+                                detail: Some(error.to_string()),
+                            })
+                            .map_err(protocol_failure)?;
+                    }
+                }
+            }
             command => batch.extend(translator.translate(&command).map_err(protocol_failure)?),
         }
     }

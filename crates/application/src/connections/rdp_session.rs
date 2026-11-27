@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use std::{future::Future, pin::Pin, sync::Arc, time::Instant};
+use std::{future::Future, path::PathBuf, pin::Pin, sync::Arc, time::Instant};
 
 use async_trait::async_trait;
 use kerminal_domain::{
@@ -160,6 +160,11 @@ pub enum RdpSessionEvent {
     },
     CursorUpdated(RdpCursorUpdate),
     ClipboardTextReceived(String),
+    ClipboardImageReceived(Arc<[u8]>),
+    ClipboardFilesReceived {
+        count: usize,
+        paths: Vec<PathBuf>,
+    },
     MetadataUpdated(RdpSessionMetadata),
     Closed {
         reason: RdpCloseReason,
@@ -235,6 +240,34 @@ pub enum RdpInputCommand {
     },
     SendSpecialCombo(RdpSpecialKeyCombo),
     SetClipboardText(String),
+    SetClipboardImagePng(Arc<[u8]>),
+    SetClipboardFiles(Vec<PathBuf>),
+    DropLocalFiles {
+        paths: Vec<PathBuf>,
+        x: u16,
+        y: u16,
+    },
+}
+
+/// 剪贴板载荷只包含跨平台数据，不暴露窗口系统或协议对象。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum RdpClipboardContent {
+    Text(String),
+    ImagePng(Arc<[u8]>),
+    Files(Vec<PathBuf>),
+}
+
+/// 系统剪贴板由基础设施异步访问，避免磁盘或系统 API 阻塞调用方。
+#[async_trait]
+pub trait RdpSystemClipboardPort: Send + Sync {
+    /// 按文件、图片、文本的顺序选择当前可用内容。
+    async fn read(&self) -> AppResult<Option<RdpClipboardContent>>;
+    /// 发布文本，并明确报告系统剪贴板错误。
+    async fn write_text(&self, text: String) -> AppResult<()>;
+    /// 以 PNG 发布图片，具体平台负责提供兼容的原生格式。
+    async fn write_image_png(&self, png_bytes: Arc<[u8]>) -> AppResult<()>;
+    /// 只发布已存在的绝对路径，避免粘贴时依赖当前目录。
+    async fn write_files(&self, paths: Vec<PathBuf>) -> AppResult<()>;
 }
 
 /// 单消费者事件流；观察取消只停止本次等待，不关闭被观察的会话。

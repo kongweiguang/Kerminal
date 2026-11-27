@@ -411,6 +411,8 @@ impl RdpSessionView {
                     .or_else(|| release_error.map(|error| error.public_message().to_owned()));
             }
             RdpSessionEvent::CursorUpdated(_) => {}
+            RdpSessionEvent::ClipboardImageReceived(_)
+            | RdpSessionEvent::ClipboardFilesReceived { .. } => {}
         }
         if before.is_some_and(|before| before != self.snapshot()) {
             cx.emit(RdpContextChanged);

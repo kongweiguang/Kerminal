@@ -31,6 +31,8 @@ use uuid::Uuid;
 
 pub mod channels;
 pub mod cliprdr;
+pub mod cliprdr_files;
+pub mod cliprdr_image;
 pub mod cliprdr_limit;
 mod config;
 mod diagnostics;
@@ -274,8 +276,19 @@ impl RdpSessionHandle for IronRdpSessionHandle {
         if self.managed.cancellation.is_cancelled() {
             return Err(AppError::cancelled("RDP 会话正在关闭"));
         }
-        if let RdpInputCommand::SetClipboardText(text) = &command {
-            cliprdr::validate_text(text)?;
+        match &command {
+            RdpInputCommand::SetClipboardText(text) => cliprdr::validate_text(text)?,
+            RdpInputCommand::SetClipboardImagePng(png)
+                if png.is_empty()
+                    || png.len() > crate::platform::rdp_clipboard::image::MAX_IMAGE_BYTES =>
+            {
+                return Err(AppError::invalid("RDP 剪贴板图片无效或过大"));
+            }
+            // 尚未接入协议时在入队前明确拒绝，避免普通输入翻译器关闭当前会话。
+            RdpInputCommand::SetClipboardFiles(_) | RdpInputCommand::DropLocalFiles { .. } => {
+                return Err(AppError::capability_not_supported("RDP file clipboard"));
+            }
+            _ => {}
         }
         self.managed
             .input

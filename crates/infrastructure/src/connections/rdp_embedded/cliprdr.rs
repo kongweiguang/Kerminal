@@ -1,4 +1,4 @@
-//! IronRDP 文本剪贴板后端：有界消息、UTF-16 校验和双向去重。
+//! IronRDP 文本和图片剪贴板后端：有界消息、格式校验和双向去重。
 //!
 //! @author kongweiguang
 
@@ -7,14 +7,19 @@ use std::collections::VecDeque;
 use ironrdp_cliprdr::{
     backend::CliprdrBackend,
     pdu::{
-        ClipboardFormat, ClipboardFormatId, ClipboardGeneralCapabilityFlags, FileContentsRequest,
-        FileContentsResponse, FormatDataRequest, FormatDataResponse, LockDataId,
-        OwnedFormatDataResponse,
+        ClipboardFormat, ClipboardFormatId, ClipboardFormatName, ClipboardGeneralCapabilityFlags,
+        FileContentsRequest, FileContentsResponse, FormatDataRequest, FormatDataResponse,
+        LockDataId, OwnedFormatDataResponse,
     },
 };
 use ironrdp_core::{IntoOwned, impl_as_any};
 use kerminal_application::{AppError, AppResult};
 use sha2::{Digest, Sha256};
+
+use super::cliprdr_image::ClipboardImage;
+use crate::platform::rdp_clipboard::image::MAX_IMAGE_BYTES;
+
+const PNG_FORMAT: ClipboardFormatId = ClipboardFormatId(0xc0fc);
 
 /// 限制的是带终止符的 UTF-16LE 线数据，也限制传入和传出的 UTF-8 内存。
 pub const MAX_CLIPBOARD_BYTES: usize = 2 * 1024 * 1024;
@@ -24,8 +29,19 @@ const MAX_PENDING_ACTIONS: usize = 64;
 pub enum ClipboardAction {
     Ready,
     Advertise(Vec<ClipboardFormat>),
-    RequestText { generation: u64 },
+    RequestText {
+        generation: u64,
+    },
+    RequestImage {
+        generation: u64,
+        format: ClipboardFormatId,
+    },
     SendText(OwnedFormatDataResponse),
+    DecodeImage {
+        generation: u64,
+        format: ClipboardFormatId,
+        bytes: Vec<u8>,
+    },
     SendFileError(FileContentsResponse<'static>),
     RemoteText(String),
     Failed(&'static str),
@@ -34,12 +50,16 @@ pub enum ClipboardAction {
 /// 每个会话独立保存文本状态；Debug 不能输出可能包含密码的剪贴板内容。
 pub struct TextClipboardBackend {
     local_text: Option<String>,
+    local_image: Option<ClipboardImage>,
+    local_image_hash: Option<[u8; 32]>,
+    remote_image_hash: Option<[u8; 32]>,
+    remote_mixed: bool,
     local_hash: Option<[u8; 32]>,
     remote_hash: Option<[u8; 32]>,
     local_pending: bool,
     rejected: bool,
     generation: u64,
-    pending_requests: VecDeque<u64>,
+    pending_requests: VecDeque<(u64, ClipboardFormatId)>,
     actions: VecDeque<ClipboardAction>,
     overflowed: bool,
 }
@@ -60,6 +80,10 @@ impl Default for TextClipboardBackend {
     fn default() -> Self {
         Self {
             local_text: None,
+            local_image: None,
+            local_image_hash: None,
+            remote_image_hash: None,
+            remote_mixed: false,
             local_hash: None,
             remote_hash: None,
             local_pending: false,
@@ -76,12 +100,18 @@ impl TextClipboardBackend {
     /// 限制两种编码长度并拒绝内嵌 NUL，防止 Windows 对端静默截断。
     pub fn set_local_text(&mut self, text: String) -> AppResult<bool> {
         validate_text(&text)?;
+        if self.local_image.take().is_some() {
+            self.local_hash = None;
+            self.local_image_hash = None;
+            self.remote_image_hash = None;
+        }
         let hash = text_hash(&text);
         let advertise = Some(hash) != self.local_hash && Some(hash) != self.remote_hash;
         if advertise {
             // 旧远端响应不能覆盖用户刚刚复制的新文本。
             self.generation = self.generation.wrapping_add(1);
             self.remote_hash = None;
+            self.remote_image_hash = None;
         }
         self.local_text = Some(text);
         self.local_hash = Some(hash);
@@ -89,9 +119,51 @@ impl TextClipboardBackend {
         Ok(advertise)
     }
 
-    /// 只公布当前持有的 Unicode 文本，不宣称支持文件剪贴板。
+    /// 图片转换在阻塞线程完成；像素摘要抑制 PNG 与 DIB 互转造成的回声。
+    pub fn set_local_image(&mut self, image: ClipboardImage) -> bool {
+        let advertise =
+            Some(image.hash) != self.local_image_hash && Some(image.hash) != self.remote_image_hash;
+        if advertise {
+            self.generation = self.generation.wrapping_add(1);
+            self.remote_image_hash = None;
+        }
+        self.local_text = None;
+        self.local_hash = None;
+        self.remote_hash = None;
+        self.local_image_hash = Some(image.hash);
+        self.local_image = Some(image);
+        self.local_pending = advertise;
+        advertise
+    }
+
+    /// 延迟完成的远端图片不能覆盖后续复制操作，也不能再次投递本端回声。
+    pub fn accept_remote_image(&mut self, generation: u64, image: &ClipboardImage) -> bool {
+        if generation != self.generation {
+            return false;
+        }
+        let duplicate =
+            Some(image.hash) == self.local_image_hash || Some(image.hash) == self.remote_image_hash;
+        self.remote_image_hash = Some(image.hash);
+        if !duplicate {
+            if !self.remote_mixed {
+                self.local_hash = None;
+                self.remote_hash = None;
+                self.local_text = None;
+            }
+            self.local_image_hash = None;
+            self.local_image = None;
+        }
+        !duplicate
+    }
+
+    /// 每次只通告当前持有的内容，避免把上一次复制的格式暴露给远端。
     pub fn local_formats(&self) -> Vec<ClipboardFormat> {
-        if self.local_text.is_some() {
+        if self.local_image.is_some() {
+            vec![
+                ClipboardFormat::new(PNG_FORMAT).with_name(ClipboardFormatName::new_static("PNG")),
+                ClipboardFormat::new(ClipboardFormatId::CF_DIB),
+            ]
+        } else if self.local_text.is_some() {
             vec![ClipboardFormat::new(ClipboardFormatId::CF_UNICODETEXT)]
         } else {
             Vec::new()
@@ -111,7 +183,24 @@ impl TextClipboardBackend {
         if self.pending_requests.len() >= MAX_PENDING_ACTIONS {
             return Err(AppError::conflict("RDP 剪贴板待处理请求过多"));
         }
-        self.pending_requests.push_back(generation);
+        self.pending_requests
+            .push_back((generation, ClipboardFormatId::CF_UNICODETEXT));
+        Ok(true)
+    }
+
+    /// 图片和文本共用有序响应队列，确保远端连续复制时不会错认格式。
+    pub fn mark_image_requested(
+        &mut self,
+        generation: u64,
+        format: ClipboardFormatId,
+    ) -> AppResult<bool> {
+        if generation != self.generation {
+            return Ok(false);
+        }
+        if self.pending_requests.len() >= MAX_PENDING_ACTIONS {
+            return Err(AppError::conflict("RDP 剪贴板待处理请求过多"));
+        }
+        self.pending_requests.push_back((generation, format));
         Ok(true)
     }
 
@@ -141,7 +230,7 @@ impl CliprdrBackend for TextClipboardBackend {
         ""
     }
 
-    /// 只协商基础文本功能，不宣称文件或锁定能力。
+    /// 文本和图片使用基础格式，不宣称文件或锁定能力。
     fn client_capabilities(&self) -> ClipboardGeneralCapabilityFlags {
         ClipboardGeneralCapabilityFlags::empty()
     }
@@ -166,6 +255,7 @@ impl CliprdrBackend for TextClipboardBackend {
         if !ok {
             self.rejected = true;
             self.local_hash = None;
+            self.local_image_hash = None;
             self.enqueue(ClipboardAction::Failed("远端拒绝 RDP 剪贴板格式"));
         } else if self.rejected {
             self.rejected = false;
@@ -173,31 +263,77 @@ impl CliprdrBackend for TextClipboardBackend {
         }
     }
 
-    /// 没有可选能力需要额外启用；文本使用协议基础格式。
+    /// 文本和图片不依赖额外的文件流或锁定能力。
     fn on_process_negotiated_capabilities(
         &mut self,
         _capabilities: ClipboardGeneralCapabilityFlags,
     ) {
     }
 
-    /// 每次远端格式变化推进代次，仅对 Unicode 文本发起拉取。
+    /// 混合格式同时拉取文本和图片，保留旧 UI 的文本行为并按代次丢弃过期响应。
     fn on_remote_copy(&mut self, formats: &[ClipboardFormat]) {
         self.generation = self.generation.wrapping_add(1);
-        if formats
+        if formats.iter().any(|format| {
+            format
+                .name()
+                .is_some_and(|name| name.value() == "FileGroupDescriptorW")
+        }) {
+            self.local_hash = None;
+            self.remote_hash = None;
+            self.local_image_hash = None;
+            self.remote_image_hash = None;
+            self.local_text = None;
+            self.local_image = None;
+            self.enqueue(ClipboardAction::Failed("当前不支持 RDP 文件剪贴板"));
+            return;
+        }
+        let image = formats
             .iter()
-            .any(|format| format.id() == ClipboardFormatId::CF_UNICODETEXT)
-        {
+            .find(|format| {
+                format.id().is_registered()
+                    && format
+                        .name()
+                        .is_some_and(|name| name.value().eq_ignore_ascii_case("PNG"))
+            })
+            .map(ClipboardFormat::id)
+            .or_else(|| {
+                formats
+                    .iter()
+                    .find(|format| format.id() == ClipboardFormatId::CF_DIB)
+                    .map(ClipboardFormat::id)
+            });
+        let text = formats
+            .iter()
+            .any(|format| format.id() == ClipboardFormatId::CF_UNICODETEXT);
+        self.remote_mixed = image.is_some() && text;
+        if text {
             self.enqueue(ClipboardAction::RequestText {
                 generation: self.generation,
             });
-        } else {
+        }
+        if let Some(format) = image {
+            self.enqueue(ClipboardAction::RequestImage {
+                generation: self.generation,
+                format,
+            });
+        }
+        if !text && image.is_none() {
             self.remote_hash = None;
+            self.remote_image_hash = None;
         }
     }
 
-    /// 只响应 Unicode 文本请求；其他格式返回协议失败而非假数据。
+    /// 只响应已通告的文本或图片格式，未知格式返回协议失败。
     fn on_format_data_request(&mut self, request: FormatDataRequest) {
-        let response = if request.format == ClipboardFormatId::CF_UNICODETEXT {
+        let response = if let Some(image) = &self.local_image {
+            if request.format == PNG_FORMAT {
+                Some(FormatDataResponse::new_data(image.png.to_vec()).into_owned())
+            } else if request.format == ClipboardFormatId::CF_DIB {
+                Some(FormatDataResponse::new_data(image.dib.to_vec()).into_owned())
+            } else {
+                None
+            }
+        } else if request.format == ClipboardFormatId::CF_UNICODETEXT {
             self.local_text
                 .as_ref()
                 .map(|text| FormatDataResponse::new_unicode_string(text).into_owned())
@@ -208,9 +344,9 @@ impl CliprdrBackend for TextClipboardBackend {
         self.enqueue(ClipboardAction::SendText(response));
     }
 
-    /// 拒绝过大或损坏的 UTF-16；旧代次和从本地回传的内容不能再次投递。
+    /// 按请求次序识别格式并限制大小，旧代次和文本回声不能再次投递。
     fn on_format_data_response(&mut self, response: FormatDataResponse<'_>) {
-        let Some(generation) = self.pending_requests.pop_front() else {
+        let Some((generation, format)) = self.pending_requests.pop_front() else {
             self.enqueue(ClipboardAction::Failed("RDP 剪贴板收到未请求的响应"));
             return;
         };
@@ -219,6 +355,18 @@ impl CliprdrBackend for TextClipboardBackend {
         }
         if response.is_error() {
             self.enqueue(ClipboardAction::Failed("远端剪贴板读取失败"));
+            return;
+        }
+        if format != ClipboardFormatId::CF_UNICODETEXT {
+            if response.data().is_empty() || response.data().len() > MAX_IMAGE_BYTES {
+                self.enqueue(ClipboardAction::Failed("远端剪贴板图片无效或过大"));
+            } else {
+                self.enqueue(ClipboardAction::DecodeImage {
+                    generation,
+                    format,
+                    bytes: response.data().to_vec(),
+                });
+            }
             return;
         }
         let text = match decode_unicode_text(response.data()) {
@@ -232,6 +380,13 @@ impl CliprdrBackend for TextClipboardBackend {
         let duplicate = Some(hash) == self.local_hash || Some(hash) == self.remote_hash;
         self.remote_hash = Some(hash);
         if !duplicate {
+            if !self.remote_mixed {
+                self.local_image_hash = None;
+                self.remote_image_hash = None;
+                self.local_image = None;
+            }
+            self.local_hash = None;
+            self.local_text = None;
             self.enqueue(ClipboardAction::RemoteText(text));
         }
     }
