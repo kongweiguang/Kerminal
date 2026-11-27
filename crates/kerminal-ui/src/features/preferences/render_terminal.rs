@@ -383,6 +383,33 @@ impl PreferencesPanel {
             theme,
             cx,
         ))
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(theme.metrics.gap)
+                .child(
+                    Button::new("terminal-import-theme")
+                        .debug_selector(|| "terminal-import-theme".into())
+                        .compact()
+                        .outline()
+                        .label(crate::locale::text("导入主题…", "Import theme…"))
+                        .loading(self.theme_import_loading)
+                        .disabled(locked || self.theme_import_loading)
+                        .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
+                            panel.choose_terminal_theme(cx)
+                        })),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(theme.text_xs)
+                        .text_color(theme.error)
+                        .child(self.theme_import_error.clone().unwrap_or_default()),
+                ),
+        )
         .child(custom_scheme_picker(&terminal, locked, theme, cx))
         .child(section_separator(theme))
         .child(font_family_control)
@@ -474,12 +501,7 @@ impl PreferencesPanel {
                         _ => TerminalBellMode::Notification,
                     };
                     panel.edit_settings(|settings| settings.terminal.bell_mode = mode, cx);
-                })))
-            .child(div().text_size(theme.text_xs).text_color(theme.muted)
-                .child(crate::locale::text(
-                    "视觉闪烁和提示音当前尚不可用。",
-                    "Visual flashes and sounds are not yet available.",
-                ))))
+                }))))
         .child(section_separator(theme))
         .child(number_setting_field(
             crate::locale::text("后台命令完成通知阈值", "Background command notification threshold"),
@@ -492,10 +514,7 @@ impl PreferencesPanel {
         .child(policy_switch(
             "terminal-osc52-clipboard",
             crate::locale::text("允许 OSC 52 写入系统剪贴板", "Allow OSC 52 clipboard writes"),
-            Some(crate::locale::text(
-                "当前终端尚不支持通过 OSC 52 写入剪贴板。",
-                "The terminal does not yet support OSC 52 clipboard writes.",
-            )), terminal.osc52_clipboard_write, locked, theme,
+            None, terminal.osc52_clipboard_write, locked, theme,
             cx.listener(|panel, enabled: &bool, _, cx| {
                 panel.edit_settings(|settings| settings.terminal.osc52_clipboard_write = *enabled, cx);
             }),
@@ -504,10 +523,7 @@ impl PreferencesPanel {
         .child(policy_switch(
             "terminal-confirm-multiline-paste",
             crate::locale::text("多行粘贴安全确认", "Confirm multiline paste"),
-            Some(crate::locale::text(
-                "当前终端尚不提供多行粘贴确认。",
-                "The terminal does not yet confirm multiline paste.",
-            )), terminal.confirm_multiline_paste, locked, theme,
+            None, terminal.confirm_multiline_paste, locked, theme,
             cx.listener(|panel, enabled: &bool, _, cx| {
                 panel.edit_settings(|settings| settings.terminal.confirm_multiline_paste = *enabled, cx);
             }),

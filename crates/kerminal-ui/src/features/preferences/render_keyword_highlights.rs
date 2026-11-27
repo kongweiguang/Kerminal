@@ -293,8 +293,8 @@ impl PreferencesPanel {
                                         .child(crate::locale::text("关键词高亮", "Keyword highlights")))
                                     .child(div().text_size(theme.text_xs).text_color(theme.muted)
                                         .child(crate::locale::text(
-                                            "全局匹配普通终端可见文本；靠上的规则优先。通知与徽标动作暂未生效。",
-                                            "Rules match visible text in regular terminals; earlier rules have priority. Notifications and badges are not yet active.",
+                                            "全局匹配普通终端可见文本；靠上的规则优先。",
+                                            "Rules match visible text in regular terminals; earlier rules have priority.",
                                         ))),
                             ),
                     )

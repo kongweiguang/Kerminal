@@ -165,6 +165,9 @@ impl PreferencesPanel {
     pub(super) fn emit_leave_event(&mut self, cx: &mut Context<Self>) {
         // 设置真正离开后再失效扩展页；迟到的文件预检不得在其它分类弹出确认。
         self.extensions.deactivate(cx);
+        self.theme_import_generation = self.theme_import_generation.wrapping_add(1);
+        self.theme_import_loading = false;
+        self.theme_import_error = None;
         self.cancel_shortcut_capture(cx);
         self.discard_pending_keyword_rule();
         cx.emit(PreferencesEvent::CloseRequested);

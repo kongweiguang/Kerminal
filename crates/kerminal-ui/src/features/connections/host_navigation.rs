@@ -418,6 +418,7 @@ impl HostNavigation {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        super::ssh_config_import_dialog::register_navigation(window, cx);
         let search_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(crate::locale::text("搜索", "Search"))
         });
@@ -2243,6 +2244,7 @@ impl Render for HostNavigation {
                 theme,
                 search_focused,
                 metrics,
+                window,
                 cx,
             ));
 
@@ -2439,7 +2441,7 @@ impl Render for HostNavigation {
                     cx.notify();
                 }),
             )
-            .child(content.context_menu(move |menu, _, _| {
+            .child(content.context_menu(move |menu, window, app| {
                 let refresh_entity = entity.clone();
                 let mut menu = menu.item(
                     PopupMenuItem::new(crate::locale::text("刷新主机列表", "Refresh hosts"))
@@ -2486,6 +2488,22 @@ impl Render for HostNavigation {
                                 });
                             }),
                         );
+                    if super::ssh_config_import_dialog::available(window, app) {
+                        menu = menu.item(
+                            PopupMenuItem::new(crate::locale::text(
+                                "导入 SSH Config…",
+                                "Import SSH Config…",
+                            ))
+                            .icon(gpui_kit::assets::IconName::Download)
+                            .on_click(|_, window, app| {
+                                window.defer(app, |window, app| {
+                                    super::ssh_config_import_dialog::open_from_navigation(
+                                        window, app,
+                                    );
+                                });
+                            }),
+                        );
+                    }
                 }
                 menu
             }))
@@ -2890,8 +2908,10 @@ fn render_navigation_header(
     theme: ThemeTokens,
     search_focused: bool,
     metrics: HostNavigationLayoutMetrics,
+    window: &Window,
     cx: &mut Context<HostNavigation>,
 ) -> impl IntoElement {
+    let import_available = super::ssh_config_import_dialog::available(window, cx);
     let group_ids = navigation.visible_group_ids();
     let all_collapsed = all_groups_are_collapsed(&group_ids, navigation.active_collapsed_groups());
     let search = div()
@@ -2959,7 +2979,9 @@ fn render_navigation_header(
             )
         });
     let actions = div()
-        .w(px(metrics.action_width * 3. + 4.))
+        .w(px(metrics.action_width
+            * if import_available { 4. } else { 3. }
+            + 4.))
         .flex_shrink_0()
         .flex()
         .gap(px(2.))
@@ -3009,6 +3031,23 @@ fn render_navigation_header(
                 .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
                     cx.emit(HostNavigationEvent::OpenSftpWorkbenchRequested)
                 })),
+        )
+    } else {
+        actions
+    };
+    let actions = if import_available {
+        actions.child(
+            Button::new("host-navigation-import-ssh-config")
+                .compact()
+                .ghost()
+                .w(px(metrics.action_width))
+                .h(px(metrics.control_height))
+                .icon(gpui_kit::assets::IconName::Download)
+                .accessibility_label(crate::locale::text("导入 SSH Config", "Import SSH Config"))
+                .tooltip(crate::locale::text("导入 SSH Config", "Import SSH Config"))
+                .on_click(|_, window, app| {
+                    super::ssh_config_import_dialog::open_from_navigation(window, app);
+                }),
         )
     } else {
         actions

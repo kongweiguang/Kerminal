@@ -18,6 +18,7 @@ use kerminal_application::{
     connections::{
         RdpClientLifecycle, RdpLaunchId, RdpLaunchReceipt, RdpLaunchRequest, RdpLaunchService,
         RdpLaunchStatus, RdpLaunchStatusService, SerialPortDescriptor, SerialPortService,
+        SshConfigImportService,
         host_types::{PluginHostOpenIntent, PluginHostService},
         management::{
             CredentialCleanupStatus, HostAuthenticationMode, HostCredentialChange,
@@ -1042,6 +1043,11 @@ pub(super) struct ExternalPromptMessage {
 /// 主机目录和分组快照通过 application 读取；UI 状态只含可安全展示的类型数据。
 pub struct ConnectionsPanel {
     pub(super) hosts: HostManagementService,
+    pub(super) ssh_config_import_service: Option<Arc<dyn SshConfigImportService>>,
+    pub(super) ssh_config_import_dialog:
+        Option<Entity<super::ssh_config_import_dialog::SshConfigImportDialog>>,
+    pub(super) ssh_config_import_subscription: Option<gpui_kit::Subscription>,
+    pub(super) ssh_config_import_unknown: bool,
     plugin_hosts: Option<PluginHostService>,
     pub(super) rdp: Option<Arc<RdpLaunchService>>,
     pub(super) executor: ApplicationTaskExecutor,
@@ -1143,6 +1149,7 @@ impl ConnectionsPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        super::ssh_config_import_dialog::register_panel(window, cx);
         let group_name_placeholder = crate::locale::text("新分组名称", "New group name");
         let group_name_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(group_name_placeholder));
@@ -1164,6 +1171,10 @@ impl ConnectionsPanel {
         );
         let mut panel = Self {
             hosts,
+            ssh_config_import_service: None,
+            ssh_config_import_dialog: None,
+            ssh_config_import_subscription: None,
+            ssh_config_import_unknown: false,
             plugin_hosts: None,
             rdp,
             executor,
@@ -1248,6 +1259,38 @@ impl ConnectionsPanel {
         };
         panel.reload(cx);
         panel
+    }
+
+    /// 由桌面组合根注入可选导入服务；缺省保持主机目录可用且不执行导入。
+    /// @author kongweiguang
+    pub fn set_ssh_config_import_service(&mut self, service: Arc<dyn SshConfigImportService>) {
+        self.ssh_config_import_service = Some(service);
+    }
+
+    /// 只根据导入回执推进目录代次，结果未知时冻结后续导入并保留当前目录。
+    /// @author kongweiguang
+    pub(super) fn ssh_config_import_finished(
+        &mut self,
+        imported: Vec<ManagedHost>,
+        unknown: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if !imported.is_empty() {
+            self.host_snapshot_generation
+                .invalidate_after_confirmed_save();
+            for host in imported {
+                upsert_saved_host_row(&mut self.rows, host);
+            }
+        }
+        self.ssh_config_import_unknown |= unknown;
+        self.reload(cx);
+    }
+
+    /// 用户明确按原主机 ID 完成读回后才解除未知写入门禁，后续导入仍需重新扫描并手动提交。
+    /// @author kongweiguang
+    pub(super) fn ssh_config_import_reconciled(&mut self, cx: &mut Context<Self>) {
+        self.ssh_config_import_unknown = false;
+        self.reload(cx);
     }
 
     /// 刷新面板仍持有的编辑输入占位，不重建实体以免语言切换丢失焦点或草稿。

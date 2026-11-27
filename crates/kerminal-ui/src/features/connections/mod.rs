@@ -16,6 +16,7 @@ mod local_hosts;
 mod panel;
 mod plugin_forms;
 mod render;
+pub(crate) mod ssh_config_import_dialog;
 #[cfg(feature = "right-rail-acceptance")]
 mod settings_acceptance;
 

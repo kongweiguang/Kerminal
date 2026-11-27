@@ -625,7 +625,7 @@ impl Render for PreferencesPanel {
     }
 }
 
-/// Windows Segoe UI does not contain CJK glyphs; direct its fallback to the same YaHei UI family WebView resolves first.
+/// Windows Segoe UI does not contain CJK glyphs; direct its fallback to Microsoft YaHei UI / Microsoft YaHei.
 /// The settings subtree owns this fallback so other GPUI surfaces keep their existing platform typography.
 ///
 /// @author kongweiguang

@@ -650,6 +650,143 @@ impl KeywordEditorState {
 }
 
 impl PreferencesPanel {
+    /// 文件选择、后台有界读取与草稿写入共用代次；关闭设置或只读恢复后丢弃迟到结果。
+    /// @author kongweiguang
+    pub(in crate::features::preferences) fn choose_terminal_theme(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings_controls_locked() || self.theme_import_loading {
+            return;
+        }
+        self.theme_import_generation = self.theme_import_generation.wrapping_add(1);
+        let generation = self.theme_import_generation;
+        self.theme_import_loading = true;
+        self.theme_import_error = None;
+        let paths = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(crate::locale::text(
+                "选择终端主题文件",
+                "Choose a terminal theme file",
+            )),
+        });
+        let executor = self.executor.clone();
+        let background = cx.background_executor().clone();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let selection = paths.await;
+            let active = this
+                .update(cx, |panel, _| {
+                    panel.theme_import_generation == generation && panel.theme_import_loading
+                })
+                .unwrap_or(false);
+            if !active {
+                return;
+            }
+            let result = match selection {
+                Ok(Ok(Some(paths))) => match paths.into_iter().next() {
+                    Some(path) => Some(
+                        executor
+                            .run(move |cancel| async move {
+                                if cancel.is_cancelled() {
+                                    return Err(kerminal_application::AppError::cancelled(
+                                        "主题导入已取消",
+                                    ));
+                                }
+                                let result =
+                                    background
+                                        .spawn(async move {
+                                            super::super::theme_import::read_theme(&path)
+                                        })
+                                        .await;
+                                if cancel.is_cancelled() {
+                                    return Err(kerminal_application::AppError::cancelled(
+                                        "主题导入已取消",
+                                    ));
+                                }
+                                result
+                            })
+                            .await,
+                    ),
+                    None => None,
+                },
+                Ok(Ok(None)) => None,
+                Ok(Err(_)) | Err(_) => Some(Err(kerminal_application::AppError::infrastructure(
+                    "系统文件选择器不可用",
+                ))),
+            };
+            let _ = this.update_in(cx, |panel, _, cx| {
+                if panel.theme_import_generation != generation {
+                    return;
+                }
+                panel.theme_import_loading = false;
+                match result {
+                    None => {}
+                    Some(Err(error)) => {
+                        panel.theme_import_error = Some(error.public_message().to_owned())
+                    }
+                    Some(Ok(parsed)) if panel.settings_controls_locked() => {
+                        panel.theme_import_error = Some(
+                            crate::locale::text(
+                                "设置暂不可编辑，请稍后重试。",
+                                "Settings are currently read-only. Try again later.",
+                            )
+                            .to_string(),
+                        );
+                        let _ = parsed;
+                    }
+                    Some(Ok(parsed)) => {
+                        let Some(settings) = panel.settings.as_ref().map(|draft| draft.value())
+                        else {
+                            panel.theme_import_error = Some(
+                                crate::locale::text(
+                                    "设置尚未加载，请重试。",
+                                    "Settings are not loaded. Try again.",
+                                )
+                                .to_string(),
+                            );
+                            cx.notify();
+                            return;
+                        };
+                        if settings.terminal.custom_color_schemes.len() >= 32 {
+                            panel.theme_import_error = Some(
+                                crate::locale::text(
+                                    "自定义主题最多 32 套。",
+                                    "At most 32 custom themes can be saved.",
+                                )
+                                .to_string(),
+                            );
+                        } else {
+                            let id = loop {
+                                let id = uuid::Uuid::new_v4().to_string();
+                                if !settings
+                                    .terminal
+                                    .custom_color_schemes
+                                    .iter()
+                                    .any(|scheme| scheme.id == id)
+                                {
+                                    break id;
+                                }
+                            };
+                            let scheme = parsed.into_scheme(id.clone());
+                            panel.edit_settings(
+                                |settings| {
+                                    settings.terminal.custom_color_schemes.push(scheme);
+                                    settings.terminal.custom_color_scheme_id = Some(id);
+                                },
+                                cx,
+                            );
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// 关闭只丢弃未提交编辑；已发出的 CAS 保留所属会话，以便迟到回执仍能核对。
     ///
     /// @author kongweiguang

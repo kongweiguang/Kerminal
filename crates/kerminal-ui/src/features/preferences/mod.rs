@@ -19,6 +19,7 @@ mod render_settings;
 mod render_sftp;
 mod render_sync;
 mod render_terminal;
+mod theme_import;
 mod validation;
 
 #[cfg(feature = "right-rail-acceptance")]
