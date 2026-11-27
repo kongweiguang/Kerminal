@@ -175,8 +175,26 @@ pub(super) fn plugin_helper_build_arguments(target: &str) -> Result<Vec<&str>, B
     ])
 }
 
+/// 本地 stdio MCP 二进制随主程序同目录分发；打包前按目标重新构建，防止混入旧产物。
+///
+/// @author kongweiguang
+pub(super) fn mcp_helper_build_arguments(target: &str) -> Result<Vec<&str>, Box<dyn Error>> {
+    packaging_config(target)?;
+    Ok(vec![
+        "--locked",
+        "build",
+        "--release",
+        "--package",
+        "kerminal-desktop",
+        "--bin",
+        "kerminal-mcp",
+        "--target",
+        target,
+    ])
+}
+
 /// 在 desktop crate 目录用指定平台配置打包，隔离 workspace 虚拟根的包发现行为。
-/// 先构建当前源码和 target 的迁移及插件 helper，再组装资源，防止打包磁盘旧文件。
+/// 先构建当前源码和 target 的迁移、插件及 stdio MCP helper，再组装资源，防止打包磁盘旧文件。
 /// 许可证报告仍由锁文件生成；本地候选包不读取或传入签名私钥。
 ///
 /// @author kongweiguang
@@ -189,6 +207,8 @@ pub fn package(root: &Path, target: &str) -> Result<(), Box<dyn Error>> {
         .map_err(|error| format!("build migration helper for {target}: {error}"))?;
     cargo(root, &plugin_helper_build_arguments(target)?)
         .map_err(|error| format!("build plugin helpers for {target}: {error}"))?;
+    cargo(root, &mcp_helper_build_arguments(target)?)
+        .map_err(|error| format!("build stdio MCP helper for {target}: {error}"))?;
     let temporary_config = prepare_packager_config(root, target, config)?;
     let target_directory = root.join("crates").join("kerminal-desktop");
     let invocation = Command::new("cargo")
@@ -601,8 +621,11 @@ fn validate_packager_binary(
             .get("path")
             .and_then(toml::Value::as_str)
             .ok_or("packager binary path is missing")?;
-        if !matches!(name, "kerminal" | "kerminal-plugin") || !names.insert(name) {
-            return Err("packager binaries must be the unique desktop and plugin helper".into());
+        if !matches!(name, "kerminal" | "kerminal-plugin" | "kerminal-mcp") || !names.insert(name) {
+            return Err(
+                "packager binaries must be the unique desktop, plugin, and stdio MCP binaries"
+                    .into(),
+            );
         }
         let executable = if target == "x86_64-pc-windows-msvc" {
             release_directory.join(name).with_extension("exe")
@@ -617,9 +640,10 @@ fn validate_packager_binary(
             .into());
         }
     }
-    if names.len() != 2 {
+    if names.len() != 3 {
         return Err(
-            "packager config must include the plugin helper beside the desktop binary".into(),
+            "packager config must include the plugin and stdio MCP helpers beside the desktop binary"
+                .into(),
         );
     }
     Ok(())

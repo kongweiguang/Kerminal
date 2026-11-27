@@ -1128,6 +1128,10 @@ async fn capture_expanded_disclosures(
     let mut checks = Vec::with_capacity(disclosures.len());
     for (index, (page_id, selector, capture_id)) in disclosures.into_iter().enumerate() {
         ensure_page(cx, root, window, page_id, page_id).await?;
+        if page_id == "mcp" {
+            reveal_settings_selector(cx, root, window, "mcp", "mcp-access-mode-http").await?;
+            click_selector(cx, window, "mcp-access-mode-http")?;
+        }
         let before = root_state(cx, root, window)?;
         if before.expanded_disclosures()[index] {
             return Err(io::Error::other(format!(
@@ -2351,7 +2355,7 @@ fn observed_settings_scroll_position(
         .ok_or_else(|| io::Error::other(format!("unknown settings scroll page {page_id:?}")))?;
     let root_id: gpui_pre::ElementId = root_name.into();
     let nested_scroll_roots: &[&str] = match page_id {
-        "mcp" => &["mcp-json-preview"],
+        "mcp" => &["mcp-json-preview", "mcp-stdio-config-preview"],
         "keywords" => &["keyword-rule-list-scroll", "keyword-rule-editor-content"],
         _ => &[],
     };

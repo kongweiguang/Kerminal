@@ -61,7 +61,9 @@ mod external_plugins;
 mod forms;
 #[path = "panel/mcp.rs"]
 mod mcp;
-pub(in crate::features::preferences) use mcp::McpConfigTarget;
+pub(in crate::features::preferences) use mcp::{
+    McpAccessMode, McpConfigTarget, McpStdioClient, render_stdio_client_config,
+};
 #[path = "panel/profile_scan.rs"]
 mod profile_scan;
 #[path = "panel/profiles.rs"]

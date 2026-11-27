@@ -14,6 +14,28 @@ use kerminal_application::{
 };
 
 use super::{PreferencesEvent, PreferencesPanel};
+use crate::McpStdioLaunchInfo;
+
+/// MCP 设置页顶部接入方式切换；默认本地 stdio（无需打开桌面），HTTP 服务保留给可见 Tab 与局域网。
+///
+/// @author kongweiguang
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(in crate::features::preferences) enum McpAccessMode {
+    #[default]
+    Stdio,
+    Http,
+}
+
+/// 本地 stdio 配置模板仅覆盖核心 AI 客户端，避免页面堆积冗余兼容项。
+///
+/// @author kongweiguang
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(in crate::features::preferences) enum McpStdioClient {
+    #[default]
+    Claude,
+    Codex,
+    Pi,
+}
 
 /// 连接配置展示目标；默认局域网，使运行中的局域网 listener 直接展示网卡配置，
 /// 本机监听时渲染强制回到回环目标。
@@ -26,6 +48,12 @@ pub(in crate::features::preferences) enum McpConfigTarget {
 
 /// MCP 草稿只在启动时提交，编辑期间不干扰现有 listener。
 pub(in crate::features::preferences) struct McpSettingsState {
+    pub(in crate::features::preferences) access_mode: McpAccessMode,
+    pub(in crate::features::preferences) stdio_launch: Option<McpStdioLaunchInfo>,
+    pub(in crate::features::preferences) stdio_client: McpStdioClient,
+    pub(in crate::features::preferences) stdio_copied: bool,
+    pub(in crate::features::preferences) stdio_copy_error: Option<String>,
+    pub(in crate::features::preferences) stdio_path_copied: bool,
     pub(in crate::features::preferences) port: Entity<InputState>,
     _port_subscription: Subscription,
     pub(in crate::features::preferences) bind_mode: McpBindMode,
@@ -59,6 +87,12 @@ impl McpSettingsState {
             }
         });
         Self {
+            access_mode: McpAccessMode::Stdio,
+            stdio_launch: None,
+            stdio_client: McpStdioClient::Claude,
+            stdio_copied: false,
+            stdio_copy_error: None,
+            stdio_path_copied: false,
             port,
             _port_subscription: subscription,
             bind_mode: McpBindMode::Loopback,
@@ -187,6 +221,109 @@ impl McpSettingsState {
 }
 
 impl PreferencesPanel {
+    /// 注入组合根推导的本地 stdio MCP 启动路径，不改写其余偏好面板状态。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn with_mcp_stdio_launch(mut self, launch: Option<McpStdioLaunchInfo>) -> Self {
+        self.mcp_settings.stdio_launch = launch;
+        self
+    }
+
+    /// 切换「本地 stdio」与「HTTP 服务」视图；只改变展示模式，不启停 listener 或写配置文件。
+    ///
+    /// @author kongweiguang
+    pub(in crate::features::preferences) fn select_mcp_access_mode(
+        &mut self,
+        mode: McpAccessMode,
+        cx: &mut Context<Self>,
+    ) {
+        if self.mcp_settings.access_mode == mode {
+            return;
+        }
+        self.mcp_settings.access_mode = mode;
+        self.mcp_settings.stdio_copied = false;
+        self.mcp_settings.stdio_copy_error = None;
+        self.mcp_settings.stdio_path_copied = false;
+        self.connectivity.mcp_copied = false;
+        self.connectivity.mcp_copy_error = None;
+        if mode == McpAccessMode::Http && self.connectivity.mcp_connection_expanded {
+            self.refresh_mcp_addresses(cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    /// 切换本地 stdio 客户端配置模板，只更新预览文本并复位上次复制提示。
+    ///
+    /// @author kongweiguang
+    pub(in crate::features::preferences) fn select_mcp_stdio_client(
+        &mut self,
+        client: McpStdioClient,
+        cx: &mut Context<Self>,
+    ) {
+        if self.mcp_settings.stdio_client == client {
+            return;
+        }
+        self.mcp_settings.stdio_client = client;
+        self.mcp_settings.stdio_copied = false;
+        self.mcp_settings.stdio_copy_error = None;
+        cx.notify();
+    }
+
+    /// 复制当前所选客户端的 stdio 配置文本，以系统剪贴板回读一致为准。
+    ///
+    /// @author kongweiguang
+    pub(in crate::features::preferences) fn copy_mcp_stdio_config(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(launch) = self.mcp_settings.stdio_launch.as_ref() else {
+            return;
+        };
+        let payload = render_stdio_client_config(launch, self.mcp_settings.stdio_client);
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(payload.clone()));
+        let matches = cx
+            .read_from_clipboard()
+            .and_then(|clipboard| clipboard.text())
+            .as_deref()
+            == Some(payload.as_str());
+        self.mcp_settings.stdio_copied = matches;
+        self.mcp_settings.stdio_path_copied = false;
+        self.mcp_settings.stdio_copy_error = (!matches).then(|| {
+            crate::locale::text("复制失败，请重试。", "Copy failed. Try again.").to_string()
+        });
+        cx.notify();
+    }
+
+    /// 复制本地 `kerminal-mcp` 可执行文件路径，同样以剪贴板回读为准。
+    ///
+    /// @author kongweiguang
+    pub(in crate::features::preferences) fn copy_mcp_stdio_command(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(command) = self
+            .mcp_settings
+            .stdio_launch
+            .as_ref()
+            .map(|launch| launch.command.clone())
+        else {
+            return;
+        };
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(command.clone()));
+        let matches = cx
+            .read_from_clipboard()
+            .and_then(|clipboard| clipboard.text())
+            .as_deref()
+            == Some(command.as_str());
+        self.mcp_settings.stdio_path_copied = matches;
+        self.mcp_settings.stdio_copied = false;
+        self.mcp_settings.stdio_copy_error = (!matches).then(|| {
+            crate::locale::text("复制失败，请重试。", "Copy failed. Try again.").to_string()
+        });
+        cx.notify();
+    }
+
     /// 手动启停写入未知时先读回偏好，避免未核实就重复尝试；同步重试没有偏好写入。
     pub(super) fn finish_mcp_toggle(
         &mut self,
@@ -571,6 +708,57 @@ impl PreferencesPanel {
         })
         .detach();
     }
+}
+
+/// 按客户端规范生成可直接粘贴的 stdio MCP 配置，路径与环境变量均经标准序列化转义。
+///
+/// Claude 与 Pi 使用 `mcpServers` JSON；Codex 使用 `~/.codex/config.toml` 的 `[mcp_servers.kerminal]`
+/// TOML 表，确保 Windows 路径中的反斜杠、空格与非 ASCII 字符全部合法。
+///
+/// @author kongweiguang
+pub(in crate::features::preferences) fn render_stdio_client_config(
+    launch: &McpStdioLaunchInfo,
+    client: McpStdioClient,
+) -> String {
+    match client {
+        McpStdioClient::Claude | McpStdioClient::Pi => {
+            let mut server = serde_json::Map::new();
+            server.insert(
+                "command".to_owned(),
+                serde_json::Value::String(launch.command.clone()),
+            );
+            if let Some(root) = launch.config_root_override.as_ref() {
+                server.insert(
+                    "env".to_owned(),
+                    serde_json::json!({ "KERMINAL_CONFIG_ROOT": root }),
+                );
+            }
+            let document = serde_json::json!({
+                "mcpServers": {
+                    "kerminal": server,
+                },
+            });
+            serde_json::to_string_pretty(&document).unwrap_or_else(|_| document.to_string())
+        }
+        McpStdioClient::Codex => {
+            let escaped_command = toml_basic_string(&launch.command);
+            let mut output = format!("[mcp_servers.kerminal]\ncommand = {escaped_command}");
+            if let Some(root) = launch.config_root_override.as_ref() {
+                let escaped_root = toml_basic_string(root);
+                output.push_str(&format!(
+                    "\n\n[mcp_servers.kerminal.env]\nKERMINAL_CONFIG_ROOT = {escaped_root}"
+                ));
+            }
+            output
+        }
+    }
+}
+
+/// 将任意 UTF-8 字符串按 TOML 基本字符串规则转义，不手写易漏字符的替换逻辑。
+///
+/// @author kongweiguang
+fn toml_basic_string(value: &str) -> String {
+    serde_json::to_string(value).unwrap_or_else(|_| format!("\"{}\"", value.replace('"', "\\\"")))
 }
 
 /// 判断两份设置是否指向同一个监听目标。

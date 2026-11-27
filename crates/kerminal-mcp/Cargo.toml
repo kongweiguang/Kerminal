@@ -17,7 +17,7 @@ axum.workspace = true
 base64.workspace = true
 kerminal-application.workspace = true
 kerminal-domain.workspace = true
-rmcp = { workspace = true, features = ["server", "transport-streamable-http-server"] }
+rmcp = { workspace = true, features = ["server", "transport-streamable-http-server", "transport-io"] }
 serde.workspace = true
 serde_json.workspace = true
 subtle = "=2.6.1"

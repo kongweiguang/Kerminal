@@ -105,7 +105,7 @@ use kerminal_infrastructure::{
 };
 use kerminal_mcp::{McpRuntimeController, McpServices};
 use kerminal_ui::{
-    AppServices,
+    AppServices, McpStdioLaunchInfo,
     plugins::{
         content::ContentFactory,
         host_forms::{HostFormFactories, HostFormFactory},
@@ -146,6 +146,26 @@ fn configuration_validator_command(executable: &Path, configuration_root: &Path)
         powershell_literal_argument(executable),
         powershell_literal_argument(configuration_root),
     ))
+}
+
+/// 由主程序同目录推导随包分发的 `kerminal-mcp` 绝对路径，仅在显式覆盖根时携带环境变量。
+///
+/// @author kongweiguang
+fn mcp_stdio_launch_info(configuration_root: &Path) -> Option<McpStdioLaunchInfo> {
+    let executable = std::env::current_exe().ok()?;
+    let sibling = executable.parent()?.join(if cfg!(windows) {
+        "kerminal-mcp.exe"
+    } else {
+        "kerminal-mcp"
+    });
+    let command = sibling.to_str()?.to_owned();
+    let config_root_override = std::env::var_os(crate::config_root::CONFIG_ROOT_ENV)
+        .filter(|value| !value.is_empty())
+        .and_then(|_| configuration_root.to_str().map(str::to_owned));
+    Some(McpStdioLaunchInfo {
+        command,
+        config_root_override,
+    })
 }
 
 /// 将静态扩展的窗口工厂集中传入，目录和实际实例仍各自保持独立生命周期。
@@ -753,6 +773,7 @@ impl DesktopComposition {
         .with_notifications(notifications.clone())
         .with_external_protocol(external_protocol)
         .with_mcp_runtime(mcp_runtime.clone())
+        .with_mcp_stdio_launch(mcp_stdio_launch_info(&config_root))
         .with_external_launch(external_launch.clone())
         .with_update_service(Some(update_service.clone()))
         .with_rdp_sessions(rdp_sessions)

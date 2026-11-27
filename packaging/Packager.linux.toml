@@ -37,6 +37,11 @@ main = true
 path = "kerminal-plugin"
 main = false
 
+# 无窗口本地 stdio MCP 入口，与主程序同目录分发。
+[[binaries]]
+path = "kerminal-mcp"
+main = false
+
 # 桌面入口只声明应用自有 scheme；ssh/sftp 仍由应用解析，不改系统通用处理程序。
 [[deep-link-protocols]]
 schemes = ["kerminal"]

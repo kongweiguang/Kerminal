@@ -238,12 +238,95 @@ fn assert_copy_state(visual: &mut VisualTestContext, enabled: bool) {
     }
 }
 
+/// HTTP 回归测试先切换到「HTTP 服务」标签页，与默认「本地 stdio」入口保持独立。
+///
+/// @author kongweiguang
+fn open_http_mcp_settings(visual: &mut VisualTestContext) {
+    click(visual, "preferences-nav-mcp");
+    click(visual, "mcp-access-mode-http");
+}
+
+/// 默认打开「本地 stdio」视图，无需启动 HTTP 服务即可切换 Claude / Codex / Pi 模板并复制配置。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn stdio_tab_is_default_and_copies_claude_codex_pi_configs(app: &mut TestAppContext) {
+    let (_runtime, panel, _, visual) = fixture_with_mcp(app, None);
+    visual.update(|_, app| {
+        panel.update(app, |panel, cx| {
+            panel.mcp_settings.stdio_launch = Some(crate::McpStdioLaunchInfo {
+                command: r"C:\Program Files\Kerminal\kerminal-mcp.exe".to_owned(),
+                config_root_override: Some(r"C:\Temp\kerminal-isolated".to_owned()),
+            });
+            cx.notify();
+        });
+    });
+    super::draw(visual);
+
+    click(visual, "preferences-nav-mcp");
+    assert_eq!(
+        observed_element(visual, "mcp-stdio-command").label(),
+        Some(r"C:\Program Files\Kerminal\kerminal-mcp.exe")
+    );
+
+    // 默认选中 Claude，复制结果应为包含 env.KERMINAL_CONFIG_ROOT 的合法 JSON。
+    click(visual, "mcp-stdio-copy-config");
+    let claude_text = visual
+        .update(|_, app| app.read_from_clipboard().and_then(|item| item.text()))
+        .expect("Claude stdio config copied");
+    let claude_json: serde_json::Value =
+        serde_json::from_str(&claude_text).expect("Claude config must be valid JSON");
+    assert_eq!(
+        claude_json["mcpServers"]["kerminal"]["command"],
+        r"C:\Program Files\Kerminal\kerminal-mcp.exe"
+    );
+    assert_eq!(
+        claude_json["mcpServers"]["kerminal"]["env"]["KERMINAL_CONFIG_ROOT"],
+        r"C:\Temp\kerminal-isolated"
+    );
+    assert_eq!(
+        observed_element(visual, "mcp-stdio-copy-config").label(),
+        Some(crate::locale::text("已复制", "Copied").as_ref())
+    );
+
+    // 切换到 Codex，应生成合法 TOML 并正确转义 Windows 反斜杠。
+    click(visual, "mcp-stdio-client-codex");
+    click(visual, "mcp-stdio-copy-config");
+    let codex_text = visual
+        .update(|_, app| app.read_from_clipboard().and_then(|item| item.text()))
+        .expect("Codex stdio config copied");
+    assert!(codex_text.contains("[mcp_servers.kerminal]"));
+    assert!(codex_text.contains(r#"command = "C:\\Program Files\\Kerminal\\kerminal-mcp.exe""#));
+    assert!(codex_text.contains("[mcp_servers.kerminal.env]"));
+    assert!(codex_text.contains(r#"KERMINAL_CONFIG_ROOT = "C:\\Temp\\kerminal-isolated""#));
+
+    // 切换到 Pi，应生成符合 ~/.pi/agent/mcp.json 的 mcpServers JSON。
+    click(visual, "mcp-stdio-client-pi");
+    click(visual, "mcp-stdio-copy-config");
+    let pi_text = visual
+        .update(|_, app| app.read_from_clipboard().and_then(|item| item.text()))
+        .expect("Pi stdio config copied");
+    let pi_json: serde_json::Value =
+        serde_json::from_str(&pi_text).expect("Pi config must be valid JSON");
+    assert_eq!(
+        pi_json["mcpServers"]["kerminal"]["command"],
+        r"C:\Program Files\Kerminal\kerminal-mcp.exe"
+    );
+
+    // 复制路径按钮单独写入可执行文件绝对路径。
+    click(visual, "mcp-stdio-copy-command");
+    let path_text = visual
+        .update(|_, app| app.read_from_clipboard().and_then(|item| item.text()))
+        .expect("stdio command path copied");
+    assert_eq!(path_text, r"C:\Program Files\Kerminal\kerminal-mcp.exe");
+}
+
 /// 真正点击两次停止再启动，确认超时不会把用户困在显示可点却无效果的按钮上。
 #[gpui_kit::test]
 fn retries_timed_out_stop_and_can_start_again(app: &mut TestAppContext) {
     let control = RuntimeFixture::new(running(), true);
     let (runtime, panel, _, visual) = fixture_with_mcp(app, Some(control.clone()));
-    click(visual, "preferences-nav-mcp");
+    open_http_mcp_settings(visual);
     click(visual, "mcp-connection-info-toggle");
     assert_copy_state(visual, true);
     click(visual, "mcp-settings-toggle");
@@ -290,7 +373,7 @@ fn lan_start_shows_listen_address_and_live_interfaces(app: &mut TestAppContext) 
     let control = RuntimeFixture::new(McpRuntimeSnapshot::stopped(), false);
     let (runtime, panel, repository, visual) = fixture_with_mcp(app, Some(control.clone()));
     *control.repository.lock().unwrap() = Some(repository.clone());
-    click(visual, "preferences-nav-mcp");
+    open_http_mcp_settings(visual);
     click(visual, "mcp-bind-lan");
     click(visual, "mcp-settings-toggle");
     pump_runtime(&runtime, visual);
@@ -358,7 +441,7 @@ fn shared_start_in_progress_disables_toggle(app: &mut TestAppContext) {
     snapshot.state = McpRuntimeState::Starting;
     let control = RuntimeFixture::new(snapshot, false);
     let (runtime, _panel, _, visual) = fixture_with_mcp(app, Some(control.clone()));
-    click(visual, "preferences-nav-mcp");
+    open_http_mcp_settings(visual);
     let toggle = observed_element(visual, "mcp-settings-toggle");
     assert_eq!(
         toggle.label(),
@@ -379,7 +462,7 @@ fn retries_endpoint_sync_before_enabling_copy(app: &mut TestAppContext) {
     let control = RuntimeFixture::new(snapshot, false);
     let (runtime, _panel, repository, visual) = fixture_with_mcp(app, Some(control.clone()));
     *control.repository.lock().unwrap() = Some(repository.clone());
-    click(visual, "preferences-nav-mcp");
+    open_http_mcp_settings(visual);
     click(visual, "mcp-connection-info-toggle");
     assert_eq!(
         observed_element(visual, "mcp-settings-toggle").label(),
@@ -399,7 +482,7 @@ fn retries_endpoint_sync_before_enabling_copy(app: &mut TestAppContext) {
 fn listener_draft_tracks_real_changes_and_validates_before_start(app: &mut TestAppContext) {
     let control = RuntimeFixture::new(McpRuntimeSnapshot::stopped(), false);
     let (runtime, panel, _, visual) = fixture_with_mcp(app, Some(control.clone()));
-    click(visual, "preferences-nav-mcp");
+    open_http_mcp_settings(visual);
     click(visual, "mcp-bind-loopback");
     assert!(!visual.update(|_, app| panel.read(app).mcp_settings.edited));
     click(visual, "mcp-bind-lan");
@@ -449,7 +532,7 @@ fn toggle_saves_latest_draft_only_before_start_and_retries_failed_save(app: &mut
     let control = RuntimeFixture::new(running(), false);
     let (runtime, panel, repository, visual) = fixture_with_mcp(app, Some(control.clone()));
     *control.repository.lock().unwrap() = Some(repository.clone());
-    click(visual, "preferences-nav-mcp");
+    open_http_mcp_settings(visual);
     click(visual, "mcp-settings-port");
     visual.simulate_keystrokes("secondary-a backspace");
     visual.simulate_input("37659");
@@ -502,7 +585,7 @@ fn verify_unknown_readback(app: &mut TestAppContext, saved: bool) {
     } else {
         control.unknown_before_apply.store(true, Ordering::SeqCst);
     }
-    click(visual, "preferences-nav-mcp");
+    open_http_mcp_settings(visual);
     click(visual, "mcp-settings-port");
     visual.simulate_keystrokes("secondary-a backspace");
     visual.simulate_input("37661");
@@ -539,7 +622,7 @@ fn manual_toggle_persists_auto_start_through_real_buttons(app: &mut TestAppConte
     let control = RuntimeFixture::new(McpRuntimeSnapshot::stopped(), false);
     let (runtime, panel, repository, visual) = fixture_with_mcp(app, Some(control.clone()));
     *control.repository.lock().unwrap() = Some(repository.clone());
-    click(visual, "preferences-nav-mcp");
+    open_http_mcp_settings(visual);
     click(visual, "mcp-settings-toggle");
     for _ in 0..3 {
         pump_runtime(&runtime, visual);
@@ -577,7 +660,7 @@ fn manual_toggle_persists_auto_start_through_real_buttons(app: &mut TestAppConte
 fn auto_start_only_readback_keeps_listener_draft_without_conflict(app: &mut TestAppContext) {
     let control = RuntimeFixture::new(McpRuntimeSnapshot::stopped(), false);
     let (_runtime, panel, _repository, visual) = fixture_with_mcp(app, Some(control));
-    click(visual, "preferences-nav-mcp");
+    open_http_mcp_settings(visual);
     click(visual, "mcp-settings-port");
     visual.simulate_keystrokes("secondary-a backspace");
     visual.simulate_input("37659");
@@ -615,7 +698,7 @@ fn failed_manual_start_can_turn_off_auto_start_without_endpoint(app: &mut TestAp
     let (runtime, _panel, repository, visual) = fixture_with_mcp(app, Some(control.clone()));
     *control.repository.lock().unwrap() = Some(repository.clone());
     control.fail_next_manual_start.store(true, Ordering::SeqCst);
-    click(visual, "preferences-nav-mcp");
+    open_http_mcp_settings(visual);
     click(visual, "mcp-settings-toggle");
     for _ in 0..3 {
         pump_runtime(&runtime, visual);

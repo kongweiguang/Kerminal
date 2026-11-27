@@ -39,6 +39,8 @@ pub(super) async fn verify(
     }
     drop(reservation);
     ensure_page(cx, root, window, "mcp", "mcp").await?;
+    reveal_settings_selector(cx, root, window, "mcp", "mcp-access-mode-http").await?;
+    click_selector(cx, window, "mcp-access-mode-http")?;
     reveal_settings_selector(cx, root, window, "mcp", "mcp-settings-toggle").await?;
     let control = services
         .mcp_runtime

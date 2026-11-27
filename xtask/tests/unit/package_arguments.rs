@@ -179,6 +179,28 @@ fn migration_helper_build_uses_selected_locked_release_binary() {
     assert!(command::migration_helper_build_arguments("unsupported-target").is_err());
 }
 
+/// 打包前必须按显式 target 构建锁定的 release stdio MCP 程序，不能遗漏或沿用旧产物。
+///
+/// @author kongweiguang
+#[test]
+fn mcp_helper_build_uses_selected_locked_release_binary() {
+    assert_eq!(
+        command::mcp_helper_build_arguments("x86_64-pc-windows-msvc").unwrap(),
+        vec![
+            "--locked",
+            "build",
+            "--release",
+            "--package",
+            "kerminal-desktop",
+            "--bin",
+            "kerminal-mcp",
+            "--target",
+            "x86_64-pc-windows-msvc",
+        ]
+    );
+    assert!(command::mcp_helper_build_arguments("unsupported-target").is_err());
+}
+
 /// package 需要显式 triple，防止本地宿主机差异悄悄改变目标格式。
 #[test]
 fn package_requires_explicit_target_argument() {
@@ -393,6 +415,11 @@ fn generated_packager_config_resolves_workspace_inputs_and_target_binary() {
     )
     .expect("write built plugin helper fixture");
     fs::write(
+        release_directory.join("kerminal-mcp.exe"),
+        "stdio mcp helper",
+    )
+    .expect("write built stdio mcp helper fixture");
+    fs::write(
         release_directory.join("kerminal-migrate.exe"),
         "migration helper",
     )
@@ -417,6 +444,10 @@ main = true
 
 [[binaries]]
 path = "kerminal-plugin"
+main = false
+
+[[binaries]]
+path = "kerminal-mcp"
 main = false
 
 [[deep-link-protocols]]
@@ -593,6 +624,23 @@ role = "viewer"
         "plugin helper",
     )
     .expect("restore plugin helper fixture");
+    fs::remove_file(release_directory.join("kerminal-mcp.exe"))
+        .expect("remove stdio mcp helper for fail-closed check");
+    let missing_mcp = command::prepare_packager_config_at(
+        root,
+        "x86_64-pc-windows-msvc",
+        "Packager.windows.toml",
+        &release_directory,
+    );
+    assert!(
+        missing_mcp.is_err(),
+        "missing stdio mcp helper must block packaging"
+    );
+    fs::write(
+        release_directory.join("kerminal-mcp.exe"),
+        "stdio mcp helper",
+    )
+    .expect("restore stdio mcp helper fixture");
     fs::remove_file(release_directory.join("kerminal-migrate.exe"))
         .expect("remove helper fixture for fail-closed check");
     let error = match command::prepare_packager_config_at(

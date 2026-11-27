@@ -114,6 +114,11 @@ const SAFE_EVENTS: &[&str] = &[
     "TERMINAL_CPR_DIAGNOSTIC",
     // Opt-in IME callback/route/writer stages; no input text, key values or resource identities.
     "TERMINAL_IME_DIAGNOSTIC",
+    // 无窗口 stdio MCP 生命周期固定阶段码，不含路径、参数或凭据。
+    "HEADLESS_MCP_START",
+    "HEADLESS_MCP_SHUTDOWN_BEGIN",
+    "HEADLESS_MCP_SHUTDOWN_COMPLETE",
+    "HEADLESS_MCP_SHUTDOWN_FAILED",
 ];
 const SAFE_ERROR_CODES: &[&str] = &[
     "invalid",
@@ -188,11 +193,13 @@ const SAFE_NUMERIC_FIELDS: &[&str] = &[
 ];
 
 /// 持有后台日志 worker，直到 desktop 完成宿主清理后显式 flush。
+#[allow(dead_code)] // 桌面文件日志专用，无窗口 kerminal-mcp 仅使用 stderr 脱敏日志。
 #[must_use = "日志 worker guard 必须保留到宿主退出并显式 flush"]
 pub struct DesktopLogGuard {
     worker: WorkerGuard,
 }
 
+#[allow(dead_code)] // 同上，避免无窗口二进制编译共享 logging 模块时触发 dead_code。
 impl DesktopLogGuard {
     /// 在应用 runtime 和会话资源停止后消费 guard，让 appender 排空有界日志队列。
     pub fn flush(self) {
@@ -201,6 +208,7 @@ impl DesktopLogGuard {
 }
 
 /// 初始化进程唯一的文件日志 subscriber；目录或全局 subscriber 初始化失败时拒绝静默启动。
+#[allow(dead_code)] // 桌面进程使用文件日志；无窗口 stdio MCP 改走 stderr 脱敏日志。
 pub fn initialize(config_root: &Path) -> Result<DesktopLogGuard, Box<dyn Error + Send + Sync>> {
     let log_directory = config_root.join(LOG_DIRECTORY);
     fs::create_dir_all(&log_directory)?;
@@ -233,6 +241,25 @@ pub fn initialize(config_root: &Path) -> Result<DesktopLogGuard, Box<dyn Error +
         .try_init()?;
 
     Ok(DesktopLogGuard { worker })
+}
+
+/// 为无窗口 stdio MCP 初始化脱敏 stderr 日志，绝不写入 stdout 且避免多进程竞争滚动日志文件。
+///
+/// @author kongweiguang
+#[allow(dead_code)] // 仅 kerminal-mcp 控制台入口使用，桌面主程序继续写脱敏滚动文件。
+pub fn initialize_stderr() -> Result<(), Box<dyn Error + Send + Sync>> {
+    let filter = std::env::var("KERMINAL_MCP_LOG")
+        .ok()
+        .and_then(|value| EnvFilter::try_new(value).ok())
+        .unwrap_or_else(|| EnvFilter::new("warn"));
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .fmt_fields(RedactedFields)
+        .with_writer(std::io::stderr)
+        .with_ansi(false)
+        .with_target(true)
+        .try_init()?;
+    Ok(())
 }
 
 const SAFE_SHUTDOWN_RESOURCES: &[&str] = &[

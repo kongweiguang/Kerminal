@@ -15,6 +15,7 @@ mod runtime_control;
 mod server;
 mod services;
 mod ssh_tools;
+mod stdio;
 mod terminal_tools;
 
 #[cfg(test)]
@@ -23,4 +24,5 @@ mod agent_scoped_split_targets;
 
 pub use runtime_control::McpRuntimeController;
 pub use server::{McpServer, McpServerConfig, McpServerHandle};
-pub use services::{McpServices, McpServicesValidationError};
+pub use services::{McpServices, McpServicesValidationError, McpTransportMode};
+pub use stdio::{serve_stdio, serve_transport};

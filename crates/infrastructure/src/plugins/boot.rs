@@ -433,6 +433,17 @@ pub struct BootSnapshot<M> {
 /// 离线快照同时返回可用声明和拒绝原因，不伪造启动事务标记。
 pub type StaticPluginSnapshot<M> = (Vec<BootPlugin<M>>, BTreeMap<PluginId, BootPackageError>);
 
+/// 无窗口运行态只读快照：除已生效外部插件外，一并携带持久化的内置单元启停状态，
+/// 避免无头入口在跳过桌面启动事务时越权放行用户已禁用的内置能力。
+///
+/// @author kongweiguang
+#[derive(Clone, Debug)]
+pub struct StaticPluginCatalogSnapshot<M> {
+    pub plugins: Vec<BootPlugin<M>>,
+    pub rejected: BTreeMap<PluginId, BootPackageError>,
+    pub builtins: BTreeMap<PluginId, bool>,
+}
+
 impl<M> BootSnapshot<M> {
     /// 安全模式与禁用状态只影响加载，不抹除已校验的声明和持久身份。
     pub fn enabled_plugins(&self) -> impl Iterator<Item = &BootPlugin<M>> {
@@ -449,6 +460,18 @@ impl PluginStore {
         &self,
         validator: &V,
     ) -> Result<StaticPluginSnapshot<V::Manifest>, PluginStoreError> {
+        let snapshot = self.read_static_catalog(validator)?;
+        Ok((snapshot.plugins, snapshot.rejected))
+    }
+
+    /// 纯只读加载已生效外部包与持久化内置启停表，绝不写入桌面启动阶段或安全模式状态。
+    /// 通过前后两次状态比对确保读取期间未被并发改写，冲突时明确返回错误而不拼接半新视图。
+    ///
+    /// @author kongweiguang
+    pub fn read_static_catalog<V: BootPackageValidator>(
+        &self,
+        validator: &V,
+    ) -> Result<StaticPluginCatalogSnapshot<V::Manifest>, PluginStoreError> {
         let before = self.read_unlocked()?;
         let mut plugins = Vec::new();
         let mut rejected = BTreeMap::new();
@@ -475,7 +498,11 @@ impl PluginStore {
         if self.read_unlocked()?.state != before.state {
             return Err(PluginStoreError::Conflict);
         }
-        Ok((plugins, rejected))
+        Ok(StaticPluginCatalogSnapshot {
+            plugins,
+            rejected,
+            builtins: before.state.builtins,
+        })
     }
 
     /// 目录改名、journal 写回与状态 CAS 在同一把存储锁内完成；启动失败时不留下

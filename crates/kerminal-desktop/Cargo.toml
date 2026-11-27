@@ -17,6 +17,10 @@ path = "src/main.rs"
 name = "kerminal-migrate"
 path = "src/bin/kerminal-migrate.rs"
 
+[[bin]]
+name = "kerminal-mcp"
+path = "src/bin/kerminal-mcp.rs"
+
 [features]
 acceptance = ["kerminal-infrastructure/acceptance"]
 acceptance-metrics = ["kerminal-ui/acceptance-metrics", "dep:windows"]

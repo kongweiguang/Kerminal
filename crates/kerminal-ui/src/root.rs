@@ -121,7 +121,7 @@ pub use self::quit::{QuitIntent, RootHostLifecycle, RootViewEvent};
 pub use self::right_rail_acceptance_agent::AgentAcceptanceSetup;
 #[cfg(feature = "right-rail-acceptance")]
 pub use self::right_rail_acceptance_compose::ComposeAcceptanceOpenRequest;
-pub use self::services::AppServices;
+pub use self::services::{AppServices, McpStdioLaunchInfo};
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
@@ -3476,6 +3476,7 @@ impl RootView {
             let external_plugin_views = services.external_plugin_views.clone();
             // 扩展页随设置弹框创建，服务与兼容 API 仍由组合根冻结后注入。
             let extensions = services.extensions.clone();
+            let mcp_stdio_launch = services.mcp_stdio_launch.clone();
             cx.new(|cx| {
                 let services = PreferencesPanelServices {
                     preferences,
@@ -3490,6 +3491,7 @@ impl RootView {
                     executor,
                 };
                 let panel = PreferencesPanel::new(services, window, cx)
+                    .with_mcp_stdio_launch(mcp_stdio_launch)
                     .with_external_plugin_settings(
                         external_plugins,
                         external_plugin_settings,

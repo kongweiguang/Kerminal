@@ -26,6 +26,11 @@ main = true
 path = "kerminal-plugin"
 main = false
 
+# 无窗口本地 stdio MCP 入口，与主程序同目录分发。
+[[binaries]]
+path = "kerminal-mcp"
+main = false
+
 [nsis]
 # 旧版只安装到当前用户；固定该模式以沿用 HKCU 注册表和本地用户目录。
 installMode = "currentUser"

@@ -931,7 +931,7 @@ fn production_navigation_opens_all_settings_pages(app: &mut TestAppContext) {
         ("preferences-nav-suggestions", "suggestions-enabled"),
         ("preferences-nav-sftp", "preferences-sftp-advanced"),
         ("preferences-nav-external-launch", "external-launch-enabled"),
-        ("preferences-nav-mcp", "mcp-settings-toggle"),
+        ("preferences-nav-mcp", "mcp-access-mode-stdio"),
         ("preferences-nav-sync", "workspace-sync-key-save"),
         ("preferences-nav-desktop", "desktop-notifications-enabled"),
         (

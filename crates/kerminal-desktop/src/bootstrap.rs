@@ -8,9 +8,11 @@ use std::{
 };
 
 use kerminal_application::{
-    AppResult,
+    AppError, AppResult,
     connections::host_types::HostConfigurationCatalog,
-    data_migration::{DataMigrationOutcome, DataMigrationReport, DataMigrationService},
+    data_migration::{
+        DataMigrationOutcome, DataMigrationReadiness, DataMigrationReport, DataMigrationService,
+    },
 };
 use kerminal_infrastructure::data_migration::FileDataMigrationRepository;
 
@@ -41,6 +43,7 @@ pub(crate) fn migration_service(
 /// 仅非正式构建的隔离开发根保留契约 3 的旧测试入口；正式构建和维护工具不得跳过失败的迁移。
 ///
 /// @author kongweiguang
+#[allow(dead_code)] // 由桌面主程序与 kerminal-migrate 调用，无窗口 MCP 使用只读门禁 ensure_headless_ready。
 pub(crate) fn run_after_migration<T>(
     service: &DataMigrationService,
     allow_beta_contract: bool,
@@ -73,6 +76,45 @@ pub(crate) fn run_after_migration<T>(
 
 /// 只为非正式构建保留已知测试数据的契约代次。
 const BETA_CONTRACT: u32 = 3;
+
+/// 无窗口 MCP 启动门禁：已就绪目录直接放行，全新空目录写入当前格式标记以防后续桌面触发
+/// UnknownNonEmptyRoot；旧版待迁移、中断未恢复或损坏目录一律只读拒绝，绝不在后台静默改动旧数据。
+///
+/// @author kongweiguang
+#[allow(dead_code)] // 由无窗口 kerminal-mcp 入口调用，桌面主程序沿用 run_after_migration。
+pub(crate) fn ensure_headless_ready(
+    service: &DataMigrationService,
+    allow_beta_contract: bool,
+) -> AppResult<()> {
+    let inspection = service.inspect()?;
+    if inspection.recovery_pending || !inspection.plugin_layout.is_settled() {
+        return Err(AppError::conflict(
+            "数据目录存在待完成的迁移或恢复事务，请先启动 Kerminal 桌面或运行 kerminal-migrate --apply",
+        ));
+    }
+    match inspection.readiness {
+        DataMigrationReadiness::Current if inspection.blockers.is_empty() => Ok(()),
+        DataMigrationReadiness::Fresh if inspection.blockers.is_empty() => {
+            // 空目录无旧数据需要转换；写入初始格式 marker，避免普通配置初始化后无 marker。
+            service.migrate().map(|_| ())
+        }
+        DataMigrationReadiness::Legacy => Err(AppError::conflict(
+            "检测到旧版数据格式，请先启动 Kerminal 桌面或运行 kerminal-migrate --apply 完成迁移",
+        )),
+        DataMigrationReadiness::Blocked
+            if allow_beta_contract
+                && inspection.migration_contract == Some(BETA_CONTRACT)
+                && inspection.blockers.is_empty() =>
+        {
+            Ok(())
+        }
+        DataMigrationReadiness::Blocked
+        | DataMigrationReadiness::Current
+        | DataMigrationReadiness::Fresh => Err(AppError::conflict(
+            "数据目录当前处于受保护或损坏状态，请先启动 Kerminal 桌面或运行 kerminal-migrate --dry-run 核对",
+        )),
+    }
+}
 
 /// GPUI 默认测试根不读取旧 Tauri 窗口资料，避免旧版仍在运行时共享其状态文件。
 /// 正式根的原有来源限制保留，显式 CLI 根和环境隔离根也不查询该来源。

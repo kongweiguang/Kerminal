@@ -35,6 +35,15 @@ use kerminal_domain::files::FileEndpoint;
 
 use crate::features::commands::CommandsConfigurationActions;
 
+/// 组合根投影的本地 stdio MCP 启动信息，UI 不自行探测可执行文件路径或进程环境变量。
+///
+/// @author kongweiguang
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct McpStdioLaunchInfo {
+    pub command: String,
+    pub config_root_override: Option<String>,
+}
+
 /// 可克隆的界面依赖；桌面组合根持有运行时并统一注入。
 #[derive(Clone)]
 pub struct AppServices {
@@ -122,6 +131,8 @@ pub struct AppServices {
     pub agents: Option<Arc<dyn AgentService>>,
     /// MCP listener 控制器复用桌面 composition 的唯一 owner，不在 UI 创建第二个 runtime。
     pub mcp_runtime: Option<Arc<dyn McpRuntimeControl>>,
+    /// 同目录 `kerminal-mcp` 启动路径与显式根覆盖，供设置页生成本机 stdio 配置。
+    pub mcp_stdio_launch: Option<McpStdioLaunchInfo>,
     /// Git 配置同步缺失时偏好页可明确显示不可用，不伪造同步成功状态。
     pub configuration_sync: Option<ConfigurationSyncService>,
     /// 有正式 feed 与签名适配器的构建才启用更新；缺失时保持 None。
@@ -220,6 +231,7 @@ impl AppServices {
             operations: None,
             agents: None,
             mcp_runtime: None,
+            mcp_stdio_launch: None,
             configuration_sync: None,
             update_service: None,
             configuration_changes: None,
@@ -441,6 +453,14 @@ impl AppServices {
     /// @author kongweiguang
     pub fn with_mcp_runtime(mut self, runtime: Arc<dyn McpRuntimeControl>) -> Self {
         self.mcp_runtime = Some(runtime);
+        self
+    }
+
+    /// 注入组合根推导的本地 stdio MCP 启动信息，避免 UI 直接读取可执行路径或环境变量。
+    ///
+    /// @author kongweiguang
+    pub fn with_mcp_stdio_launch(mut self, launch: Option<McpStdioLaunchInfo>) -> Self {
+        self.mcp_stdio_launch = launch;
         self
     }
 

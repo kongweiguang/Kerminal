@@ -1,0 +1,401 @@
+//! 无窗口核心服务装配与统一退出回收，供 `kerminal-mcp` stdio 入口使用。
+//!
+//! 不依赖 GPUI、窗口、托盘、通知、RDP、更新器或外部插件 WebView；传输恢复仓储显式使用
+//! 进程内内存实现，彻底避免与桌面共享 `recovery.json` 导致跨进程误判活跃任务为崩溃孤儿。
+//!
+//! @author kongweiguang
+
+use std::{error::Error, fmt, sync::Arc};
+
+use kerminal_application::{
+    AppError, AppResult, SessionService,
+    commands::{
+        CommandHistoryRepository, CommandSuggestionFeedbackRepository, CommandSuggestionProvider,
+        CommandsService, CompositeCommandSuggestionProvider, HistoryCommandSuggestionProvider,
+        SnippetPreferenceRepository, SnippetRepository, WorkflowRepository,
+    },
+    configuration_changes::ConfigurationChangeService,
+    connections::{
+        CredentialResolver, HostConnectionRepository, KnownHostsRepository,
+        RemoteConnectionService,
+        credentials::{CredentialService, CredentialVaultRepository},
+        host_types::HostConfigurationCatalog,
+        management::{HostManagementRepository, HostManagementService},
+    },
+    executor::ApplicationTaskExecutor,
+    operations::{
+        OperationsCommandExecutor, OperationsService, PortForwardRuntime, ServerInfoCollector,
+    },
+    plugins::PluginRegistry,
+    preferences::{
+        ConfigurationRepository, ConfigurationValidationService, PreferencesService,
+        ProfileRepository, ProfileService, settings::SftpPerformanceSettings,
+    },
+    sessions::{SessionTransportFactory, logging::SessionOutputRecorder},
+    transfers::{
+        InMemoryTransferRecoveryRepository, SftpTransferPolicyStore, TransferBackend,
+        TransferQueueOptions, TransferService,
+    },
+};
+use kerminal_domain::preferences::ConfigurationMode;
+use kerminal_infrastructure::{
+    command_history::SqliteCommandHistoryRepository,
+    commands::{FileCommandCatalogRepository, StaticSpecSuggestionProvider},
+    configuration::ConfigurationStore,
+    connections::{
+        KnownHostsStore, RusshRemoteConnectionDependencies, RusshRemoteConnectionService,
+        SshSessionTransportFactory,
+        management::{AtomicHostCredentialCleanup, HostConfigurationRepository},
+        serial::{SerialRuntimeConfig, SerialSessionTransportFactory},
+        telnet::{TelnetRuntimeConfig, TelnetSessionTransportFactory},
+    },
+    files::SftpTransferBackend,
+    local_pty::LocalPtySessionTransportFactory,
+    operations::{
+        ContainerSessionTransportFactory, ContainerTransferBackend, PortForwardDefinitionStore,
+        SshPortForwardRuntime, StructuredOperationsCommandExecutor, SystemServerInfoCollector,
+    },
+    platform::{
+        default_shell::SystemDefaultLocalShellProvider, local_shells::SystemLocalShellDiscovery,
+    },
+    session_logs::SessionLogStore,
+    sessions::{
+        CompositeSessionTransportFactory, SessionManager, SessionRuntimeConfig, SessionTargetKind,
+    },
+    storage::StorageCoordinator,
+    vault::VaultStore,
+};
+use kerminal_mcp::{McpServices, McpTransportMode};
+use tokio::{runtime::Handle, time::Instant};
+
+/// 无窗口 MCP 进程的服务组合根；进程内保持唯一执行器、会话注册表与连接池，并在退出时按同一截止时间回收。
+///
+/// @author kongweiguang
+pub struct HeadlessCoreComposition {
+    task_executor: ApplicationTaskExecutor,
+    sessions: Arc<SessionManager>,
+    remote_connection_backend: Arc<RusshRemoteConnectionService>,
+    operations: Arc<OperationsService>,
+    transfers: TransferService,
+    session_logs: SessionLogStore,
+    mcp_services: McpServices,
+    // 保留 Vault 所有权，确保凭据解析与写入生命周期覆盖整个进程运行期。
+    _vault: Arc<VaultStore>,
+}
+
+impl HeadlessCoreComposition {
+    /// 复用迁移门禁通过后的唯一存储协调器与只读冻结目录，构造与桌面同语义的后台服务集合。
+    ///
+    /// 无头进程不执行本地主机挂起恢复写操作、不启动桌面配置 watcher，也不读写桌面传输恢复文件，
+    /// 以减少对同根运行中桌面实例的锁竞争并保证跨进程资源边界清晰。
+    ///
+    /// @author kongweiguang
+    pub async fn build(
+        runtime: Handle,
+        plugins: Arc<PluginRegistry>,
+        host_types: Arc<HostConfigurationCatalog>,
+        storage: StorageCoordinator,
+    ) -> AppResult<Self> {
+        crate::plugin_catalogs::validate_host_catalog(&plugins, &host_types)?;
+        let config_root = storage.root().to_path_buf();
+        let configuration = ConfigurationStore::initialize_with_host_types_and_storage(
+            &config_root,
+            host_types,
+            storage,
+        )
+        .map_err(|source| {
+            AppError::infrastructure_with_source("初始化 Kerminal 配置根失败", source)
+        })?;
+        let storage = configuration.storage_coordinator();
+        let writable = configuration.recovery_state().mode == ConfigurationMode::ReadWrite;
+
+        let configuration_repository: Arc<dyn ConfigurationRepository> =
+            Arc::new(configuration.clone());
+        let preferences = PreferencesService::new(configuration_repository);
+        let profile_repository: Arc<dyn ProfileRepository> = Arc::new(configuration.clone());
+        let profiles = ProfileService::new(
+            profile_repository.clone(),
+            Arc::new(SystemDefaultLocalShellProvider::new()),
+        )
+        .with_shell_discovery(Arc::new(SystemLocalShellDiscovery::new()));
+        let configuration_changes =
+            ConfigurationChangeService::new(Arc::new(configuration.clone()));
+
+        let vault = Arc::new(VaultStore::open(storage.clone()));
+        let vault_credential_resolver: Arc<dyn CredentialResolver> = vault.clone();
+        let saved_host_repository =
+            Arc::new(HostConfigurationRepository::new(configuration.clone()));
+        let saved_hosts: Arc<dyn HostConnectionRepository> = saved_host_repository.clone();
+        let known_hosts: Arc<dyn KnownHostsRepository> =
+            Arc::new(KnownHostsStore::new(storage.clone(), writable));
+        let remote_connection_backend = Arc::new(RusshRemoteConnectionService::new(
+            RusshRemoteConnectionDependencies {
+                hosts: saved_hosts,
+                credentials: vault_credential_resolver.clone(),
+                known_hosts,
+            },
+        ));
+        let remote_connections: Arc<dyn RemoteConnectionService> =
+            remote_connection_backend.clone();
+
+        let credential_vault: Arc<dyn CredentialVaultRepository> = vault.clone();
+        let credential_service = CredentialService::new(credential_vault);
+        let host_management_repository: Arc<dyn HostManagementRepository> =
+            saved_host_repository.clone();
+        let host_management = HostManagementService::with_credentials(
+            host_management_repository,
+            credential_service.clone(),
+        )
+        .with_plugins(plugins.clone())
+        .with_credential_cleanup(Arc::new(AtomicHostCredentialCleanup::new(
+            configuration.clone(),
+        )))
+        .with_local_environment_resolver(vault_credential_resolver);
+
+        let (sftp_settings, auto_reconnect_enabled) =
+            initial_headless_settings(&preferences, writable).await?;
+        let sftp_transfer_policy = SftpTransferPolicyStore::new(sftp_settings)?;
+
+        let session_logs = SessionLogStore::open(storage.clone())?;
+        let session_recorder: Arc<dyn SessionOutputRecorder> = Arc::new(session_logs.clone());
+        let local_transport: Arc<dyn SessionTransportFactory> =
+            Arc::new(LocalPtySessionTransportFactory::new());
+        let ssh_transport: Arc<dyn SessionTransportFactory> = Arc::new(
+            SshSessionTransportFactory::new(remote_connections.clone())
+                .with_host_management(host_management.clone()),
+        );
+        let telnet_transport: Arc<dyn SessionTransportFactory> = Arc::new(
+            TelnetSessionTransportFactory::new(TelnetRuntimeConfig::default())?,
+        );
+        let serial_transport: Arc<dyn SessionTransportFactory> = Arc::new(
+            SerialSessionTransportFactory::new(SerialRuntimeConfig::default())?,
+        );
+        let container_transport: Arc<dyn SessionTransportFactory> = Arc::new(
+            ContainerSessionTransportFactory::new(remote_connections.clone()),
+        );
+        let session_factory = Arc::new(
+            CompositeSessionTransportFactory::new(local_transport)
+                .with_provider(SessionTargetKind::Ssh, ssh_transport)
+                .with_provider(SessionTargetKind::Telnet, telnet_transport)
+                .with_provider(SessionTargetKind::Serial, serial_transport)
+                .with_provider(SessionTargetKind::Container, container_transport),
+        );
+        let sessions = Arc::new(
+            SessionManager::new(
+                session_factory,
+                runtime.clone(),
+                SessionRuntimeConfig::default(),
+            )
+            .with_output_recorder(session_recorder),
+        );
+        let session_service: Arc<dyn SessionService> = sessions.clone();
+        session_service
+            .set_auto_reconnect_enabled(auto_reconnect_enabled)
+            .await?;
+
+        let command_history = Arc::new(SqliteCommandHistoryRepository::open_or_unavailable(
+            storage.clone(),
+        ));
+        let history_repository: Arc<dyn CommandHistoryRepository> = command_history.clone();
+        let suggestion_feedback_repository: Arc<dyn CommandSuggestionFeedbackRepository> =
+            command_history.clone();
+        let snippet_preference_repository: Arc<dyn SnippetPreferenceRepository> =
+            command_history.clone();
+        let command_catalog =
+            Arc::new(FileCommandCatalogRepository::new(storage.clone(), writable));
+        let snippet_repository: Arc<dyn SnippetRepository> = command_catalog.clone();
+        let workflow_repository: Arc<dyn WorkflowRepository> = command_catalog;
+        let history_suggestions: Arc<dyn CommandSuggestionProvider> = Arc::new(
+            HistoryCommandSuggestionProvider::new(
+                history_repository.clone(),
+                snippet_repository.clone(),
+            )
+            .with_plugins(plugins.clone()),
+        );
+        let spec_suggestions: Arc<dyn CommandSuggestionProvider> =
+            Arc::new(StaticSpecSuggestionProvider::new()?);
+        let suggestions: Arc<dyn CommandSuggestionProvider> =
+            Arc::new(CompositeCommandSuggestionProvider::new(vec![
+                history_suggestions,
+                spec_suggestions,
+            ])?);
+        let commands = Arc::new(
+            CommandsService::new(
+                history_repository,
+                snippet_repository,
+                workflow_repository,
+                suggestions,
+                session_service.clone(),
+            )
+            .with_preferences(preferences.clone())
+            .with_configuration_changes(configuration_changes)
+            .with_suggestion_feedback_repository(suggestion_feedback_repository)
+            .with_snippet_preference_repository(snippet_preference_repository),
+        );
+
+        let operations_command_executor: Arc<dyn OperationsCommandExecutor> = Arc::new(
+            StructuredOperationsCommandExecutor::new(remote_connections.clone()),
+        );
+        let server_info_collector: Arc<dyn ServerInfoCollector> =
+            Arc::new(SystemServerInfoCollector::new(
+                operations_command_executor.clone(),
+                remote_connections.clone(),
+            ));
+        let port_forward_runtime: Arc<dyn PortForwardRuntime> =
+            Arc::new(SshPortForwardRuntime::new(remote_connections.clone()));
+        let operations = Arc::new(
+            OperationsService::new(
+                operations_command_executor.clone(),
+                session_service.clone(),
+                remote_connections.clone(),
+                profile_repository,
+                server_info_collector,
+                port_forward_runtime,
+            )
+            .with_local_host_service(host_management.clone())
+            .with_port_forward_definition_repository(Arc::new(PortForwardDefinitionStore::new(
+                storage,
+            )))
+            .with_terminal_proxy(commands.clone()),
+        );
+
+        let transfer_backends: Vec<Arc<dyn TransferBackend>> = vec![
+            Arc::new(SftpTransferBackend::new(remote_connections.clone())),
+            Arc::new(ContainerTransferBackend::new(operations_command_executor)),
+        ];
+        // 无窗口子进程的传输任务随子进程存活，使用内存恢复仓储避免污染桌面共享 recovery.json。
+        let transfers = TransferService::new_with_recovery_repository(
+            transfer_backends,
+            runtime.clone(),
+            TransferQueueOptions::default(),
+            sftp_transfer_policy,
+            Arc::new(InMemoryTransferRecoveryRepository::default()),
+            Some(Arc::new(host_management.clone())),
+        )?;
+
+        let configuration_validation = ConfigurationValidationService::new(Arc::new(configuration));
+        let task_executor = ApplicationTaskExecutor::new(runtime);
+        let mcp_services = McpServices::new(session_service)
+            .with_transport_mode(McpTransportMode::HeadlessStdio)
+            .with_task_executor(task_executor.clone())
+            .with_connections(remote_connections, host_management, credential_service)
+            .with_transfers(transfers.clone())
+            .with_operations(operations.as_ref().clone())
+            .with_commands(commands.as_ref().clone())
+            .with_profiles(profiles)
+            .with_configuration_validation(configuration_validation)
+            .with_preferences(preferences)
+            .with_plugins(plugins);
+        mcp_services.validate_headless().map_err(|source| {
+            AppError::infrastructure_with_source("无头 MCP 服务装配不完整", source)
+        })?;
+
+        Ok(Self {
+            task_executor,
+            sessions,
+            remote_connection_backend,
+            operations,
+            transfers,
+            session_logs,
+            mcp_services,
+            _vault: vault,
+        })
+    }
+
+    /// 返回绑定当前无头运行时的 MCP 服务句柄。
+    ///
+    /// @author kongweiguang
+    pub fn mcp_services(&self) -> McpServices {
+        self.mcp_services.clone()
+    }
+
+    /// 先关闭任务与运维接收入口，再用同一绝对截止时间并行回收转发、传输、SSH、PTY 与会话日志。
+    /// 任意子系统失败或超时均保留原始原因并继续回收其余资源，不静默伪造退出成功。
+    ///
+    /// @author kongweiguang
+    pub async fn shutdown_until(&mut self, deadline: Instant) -> AppResult<()> {
+        let mut failures = Vec::new();
+        record_shutdown_result(
+            &mut failures,
+            "task_executor",
+            self.task_executor.begin_shutdown(),
+        );
+        self.operations.begin_shutdown(deadline);
+
+        let (operations_result, transfer_result, ssh_result, task_executor_result, session_result) = tokio::join!(
+            self.operations.shutdown_until(deadline),
+            self.transfers.shutdown_until(deadline),
+            self.remote_connection_backend.shutdown_until(deadline),
+            self.task_executor.shutdown_until(deadline),
+            self.sessions.close_all_until(deadline),
+        );
+        let session_logs_result = self.session_logs.shutdown_until(deadline.into_std()).await;
+        for (resource, result) in [
+            ("operations", operations_result),
+            ("transfer", transfer_result),
+            ("ssh", ssh_result),
+            ("task_executor", task_executor_result),
+            ("terminal_sessions", session_result),
+            ("session_logs", session_logs_result),
+        ] {
+            record_shutdown_result(&mut failures, resource, result);
+        }
+
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(AppError::infrastructure_with_source(
+                "无窗口 MCP 退出时有后台资源未能完成回收",
+                HeadlessShutdownFailures(failures),
+            ))
+        }
+    }
+}
+
+/// 一次读取与后台执行相关的设置快照；只读恢复模式下保守关闭自动重连并使用默认 SFTP 预算。
+///
+/// @author kongweiguang
+async fn initial_headless_settings(
+    preferences: &PreferencesService,
+    writable: bool,
+) -> AppResult<(SftpPerformanceSettings, bool)> {
+    if !writable {
+        return Ok((SftpPerformanceSettings::default(), false));
+    }
+    let settings = preferences.load_settings().await?.settings;
+    Ok((settings.sftp, settings.terminal.auto_reconnect))
+}
+
+/// 统一记录固定资源名的脱敏退出诊断，避免把路径或底层错误正文写入日志。
+///
+/// @author kongweiguang
+fn record_shutdown_result(
+    failures: &mut Vec<AppError>,
+    resource: &'static str,
+    result: AppResult<()>,
+) {
+    if let Err(error) = result {
+        tracing::warn!(
+            event = "HOST_RESOURCE_STOP_FAILED",
+            shutdown_resource = resource,
+            code = error.public_code().as_str(),
+        );
+        failures.push(error);
+    }
+}
+
+/// 聚合无头收尾失败，对外仅呈现失败计数，完整原因保留在错误链中。
+#[derive(Debug)]
+struct HeadlessShutdownFailures(Vec<AppError>);
+
+impl fmt::Display for HeadlessShutdownFailures {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{} 个后台资源清理步骤失败", self.0.len())
+    }
+}
+
+impl Error for HeadlessShutdownFailures {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        self.0.first().map(|error| error as &(dyn Error + 'static))
+    }
+}

@@ -1,0 +1,351 @@
+//! 无窗口 `kerminal-mcp` 二进制端到端集成测试，全部使用隔离临时目录，不触碰用户真实配置根。
+//!
+//! @author kongweiguang
+
+use std::{
+    fs,
+    io::{BufRead, BufReader, Write},
+    path::Path,
+    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    time::Duration,
+};
+
+use kerminal_domain::plugins::PluginId;
+use kerminal_infrastructure::{plugins::store::PluginStore, storage::StorageCoordinator};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+const PROTOCOL_VERSION: &str = "2025-11-25";
+
+struct StdioMcpProcess {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    stdout: BufReader<ChildStdout>,
+    next_id: u64,
+}
+
+impl StdioMcpProcess {
+    /// 启动真实 `kerminal-mcp` 子进程并强制绑定隔离配置根，确保测试零污染。
+    fn spawn(config_root: &Path) -> Self {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_kerminal-mcp"))
+            .arg("--config-root")
+            .arg(config_root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn kerminal-mcp binary");
+        let stdin = child.stdin.take().expect("piped stdin");
+        let stdout = BufReader::new(child.stdout.take().expect("piped stdout"));
+        Self {
+            child,
+            stdin: Some(stdin),
+            stdout,
+            next_id: 1,
+        }
+    }
+
+    fn send(&mut self, message: &Value) {
+        let stdin = self.stdin.as_mut().expect("stdin still open");
+        let encoded = serde_json::to_string(message).expect("encode JSON-RPC message");
+        writeln!(stdin, "{encoded}").expect("write JSON-RPC line");
+        stdin.flush().expect("flush JSON-RPC line");
+    }
+
+    fn request(&mut self, method: &str, params: Value) -> Value {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.send(&json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": params,
+        }));
+        loop {
+            let mut line = String::new();
+            let bytes = self
+                .stdout
+                .read_line(&mut line)
+                .expect("read JSON-RPC response line");
+            assert!(bytes > 0, "kerminal-mcp closed stdout unexpectedly");
+            let parsed: Value = serde_json::from_str(line.trim()).unwrap_or_else(|error| {
+                panic!("stdout contained non-JSON-RPC data: {error}; raw={line:?}")
+            });
+            if parsed.get("id").and_then(Value::as_u64) == Some(id) {
+                return parsed;
+            }
+        }
+    }
+
+    fn initialize(&mut self) -> Value {
+        let response = self.request(
+            "initialize",
+            json!({
+                "protocolVersion": PROTOCOL_VERSION,
+                "capabilities": {},
+                "clientInfo": { "name": "kerminal-cli-test", "version": "0.1.0" }
+            }),
+        );
+        assert!(
+            response.get("result").is_some(),
+            "initialize returned error: {response}"
+        );
+        self.send(&json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/initialized"
+        }));
+        response
+    }
+
+    fn call_tool(&mut self, name: &str, arguments: Value) -> Value {
+        let response = self.request(
+            "tools/call",
+            json!({
+                "name": name,
+                "arguments": arguments,
+            }),
+        );
+        assert!(
+            response.get("result").is_some(),
+            "tools/call {name} returned JSON-RPC error: {response}"
+        );
+        response["result"].clone()
+    }
+
+    /// 关闭 stdin 触发 EOF，确认子进程在有界时间内正常收尾并返回退出码 0。
+    fn close_and_wait(mut self) -> std::process::ExitStatus {
+        self.stdin.take();
+        let deadline = std::time::Instant::now() + Duration::from_secs(15);
+        loop {
+            if let Some(status) = self.child.try_wait().expect("poll kerminal-mcp exit") {
+                return status;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "kerminal-mcp did not exit within timeout after stdin EOF"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+impl Drop for StdioMcpProcess {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// 验证 `--help`、`--version` 与非法参数的退出码和 stdout 纯净边界。
+///
+/// @author kongweiguang
+#[test]
+fn cli_flags_and_invalid_arguments_keep_stdout_clean() {
+    let help = Command::new(env!("CARGO_BIN_EXE_kerminal-mcp"))
+        .arg("--help")
+        .output()
+        .expect("run --help");
+    assert!(help.status.success());
+    assert!(String::from_utf8_lossy(&help.stdout).contains("kerminal-mcp"));
+
+    let version = Command::new(env!("CARGO_BIN_EXE_kerminal-mcp"))
+        .arg("--version")
+        .output()
+        .expect("run --version");
+    assert!(version.status.success());
+    assert!(
+        String::from_utf8_lossy(&version.stdout)
+            .trim()
+            .starts_with("kerminal-mcp ")
+    );
+
+    let invalid = Command::new(env!("CARGO_BIN_EXE_kerminal-mcp"))
+        .arg("--unknown-flag")
+        .output()
+        .expect("run invalid flag");
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(
+        invalid.stdout.is_empty(),
+        "invalid CLI arguments must never pollute stdout"
+    );
+    assert!(!invalid.stderr.is_empty());
+}
+
+/// 在全新隔离根启动真实 `kerminal-mcp`，完成初始化、目录、快照、配置校验、后台 PTY 生命周期与 EOF 退出。
+///
+/// @author kongweiguang
+#[test]
+fn stdio_binary_runs_end_to_end_terminal_lifecycle_and_exits_cleanly() {
+    let root = TempDir::new().expect("create isolated root");
+    let mut client = StdioMcpProcess::spawn(root.path());
+    client.initialize();
+
+    let tools_response = client.request("tools/list", json!({}));
+    let tools = tools_response["result"]["tools"]
+        .as_array()
+        .expect("tools array");
+    assert_eq!(tools.len(), 20);
+    assert!(
+        !tools
+            .iter()
+            .any(|tool| tool["name"] == "kerminal.agent.target_context")
+    );
+
+    let snapshot = client.call_tool("kerminal.runtime_snapshot", json!({}));
+    assert_eq!(
+        snapshot["structuredContent"]["data"]["runtime"]["transport"],
+        "stdio"
+    );
+    assert_eq!(
+        snapshot["structuredContent"]["data"]["diagnostics"]
+            .as_array()
+            .expect("diagnostics array")
+            .len(),
+        0
+    );
+
+    let validation = client.call_tool("kerminal.config.validate", json!({}));
+    assert_eq!(validation["isError"], Value::Bool(false));
+
+    let created = client.call_tool("terminal.create", json!({ "target": "local" }));
+    assert_eq!(created["isError"], Value::Bool(false));
+    let session_id = created["structuredContent"]["data"]["session"]["id"]
+        .as_str()
+        .expect("created session id")
+        .to_owned();
+
+    let written = client.call_tool(
+        "terminal.write",
+        json!({
+            "sessionId": session_id,
+            "data": "echo KERMINAL_STDIO_OK\r"
+        }),
+    );
+    assert_eq!(written["isError"], Value::Bool(false));
+
+    let snap = client.call_tool("terminal.snapshot", json!({ "sessionId": session_id }));
+    assert_eq!(snap["isError"], Value::Bool(false));
+
+    let closed = client.call_tool("terminal.close", json!({ "sessionId": session_id }));
+    assert_eq!(closed["isError"], Value::Bool(false));
+
+    let status = client.close_and_wait();
+    assert!(status.success(), "kerminal-mcp exited with {status}");
+    assert!(
+        !root.path().join("transfers").join("recovery.json").exists(),
+        "headless stdio process must not write desktop transfer recovery file"
+    );
+}
+
+/// 持久化禁用 `kerminal.ssh` 后，`kerminal-mcp` 只读遵守该开关且不改写插件状态文件。
+///
+/// @author kongweiguang
+#[test]
+fn stdio_binary_respects_persisted_builtin_plugin_disable_without_writing_state() {
+    let root = TempDir::new().expect("create isolated root");
+    // 先启动一次初始化全新目录格式 marker，再持久化禁用 kerminal.ssh。
+    {
+        let mut bootstrap = StdioMcpProcess::spawn(root.path());
+        bootstrap.initialize();
+        assert!(bootstrap.close_and_wait().success());
+    }
+
+    let store = PluginStore::new(StorageCoordinator::new(root.path())).expect("open plugin store");
+    let before = store.load().expect("load initial plugin state");
+    let mut next = before.state.clone();
+    next.builtins
+        .insert(PluginId::parse("kerminal.ssh").expect("ssh unit id"), false);
+    store
+        .compare_and_swap(&before, next)
+        .expect("persist disabled kerminal.ssh");
+
+    let state_path = root.path().join("plugins").join("state.json");
+    let state_bytes_before = fs::read(&state_path).expect("read persisted plugin state bytes");
+
+    let mut client = StdioMcpProcess::spawn(root.path());
+    client.initialize();
+
+    let tools_response = client.request("tools/list", json!({}));
+    let tools = tools_response["result"]["tools"]
+        .as_array()
+        .expect("tools array");
+    assert!(!tools.iter().any(|tool| tool["name"] == "ssh.command"));
+
+    let denied = client.call_tool(
+        "ssh.command",
+        json!({ "hostId": "missing", "command": "echo hi" }),
+    );
+    assert_eq!(denied["isError"], Value::Bool(true));
+    assert_eq!(denied["structuredContent"]["errorKind"], "plugin_disabled");
+
+    assert!(client.close_and_wait().success());
+    let state_bytes_after = fs::read(&state_path).expect("re-read persisted plugin state bytes");
+    assert_eq!(
+        state_bytes_before, state_bytes_after,
+        "headless stdio process must never mutate desktop plugin state or boot phase"
+    );
+}
+
+/// 损坏或未知非空配置根必须只读拒绝，绝不污染 stdout 或覆盖原有文件。
+///
+/// @author kongweiguang
+#[test]
+fn stdio_binary_rejects_corrupt_or_unmigrated_root_without_modifying_files() {
+    let root = TempDir::new().expect("create isolated root");
+    let sentinel = root.path().join("legacy-unknown.txt");
+    fs::write(&sentinel, "do-not-touch").expect("write sentinel file");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_kerminal-mcp"))
+        .arg("--config-root")
+        .arg(root.path())
+        .stdin(Stdio::null())
+        .output()
+        .expect("run kerminal-mcp on unknown non-empty root");
+
+    assert!(!output.status.success());
+    assert!(
+        output.stdout.is_empty(),
+        "rejected startup must not write anything to stdout"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("kerminal-migrate") || stderr.contains("受保护"),
+        "stderr should provide actionable migration guidance: {stderr}"
+    );
+    assert_eq!(
+        fs::read_to_string(&sentinel).expect("sentinel file preserved"),
+        "do-not-touch"
+    );
+}
+
+/// 同一个隔离配置根并发运行两个 `kerminal-mcp` 子进程时，各自会话严格隔离不串台。
+///
+/// @author kongweiguang
+#[test]
+fn concurrent_stdio_processes_isolate_runtime_sessions() {
+    let root = TempDir::new().expect("create isolated root");
+    let mut first = StdioMcpProcess::spawn(root.path());
+    first.initialize();
+    let mut second = StdioMcpProcess::spawn(root.path());
+    second.initialize();
+
+    let created = first.call_tool("terminal.create", json!({ "target": "local" }));
+    assert_eq!(created["isError"], Value::Bool(false));
+    let first_session_id = created["structuredContent"]["data"]["session"]["id"]
+        .as_str()
+        .expect("first session id")
+        .to_owned();
+
+    // 第二个进程不得看到或接管第一个进程创建的活动会话。
+    let cross_snapshot = second.call_tool(
+        "terminal.snapshot",
+        json!({ "sessionId": first_session_id }),
+    );
+    assert_eq!(cross_snapshot["isError"], Value::Bool(true));
+
+    let closed = first.call_tool("terminal.close", json!({ "sessionId": first_session_id }));
+    assert_eq!(closed["isError"], Value::Bool(false));
+
+    assert!(first.close_and_wait().success());
+    assert!(second.close_and_wait().success());
+}

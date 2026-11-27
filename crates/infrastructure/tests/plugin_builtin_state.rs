@@ -534,3 +534,29 @@ fn orphaned_drop_in_failure_is_cleared_after_directory_removal() {
     assert!(!second.store.state.plugins.contains_key(&broken));
     assert!(!second.rejected.contains_key(&broken));
 }
+
+/// 无头只读快照必须返回持久化内置开关，且绝不写入桌面启动标记或改写状态文件。
+///
+/// @author kongweiguang
+#[test]
+fn read_static_catalog_returns_persisted_builtins_without_mutating_boot_state() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = store(temp.path());
+    let ssh = PluginId::parse("kerminal.ssh").unwrap();
+
+    let loaded = store.load().unwrap();
+    let mut next = loaded.state.clone();
+    next.builtins.insert(ssh.clone(), false);
+    store.compare_and_swap(&loaded, next).unwrap();
+
+    let state_path = temp.path().join("plugins/state.json");
+    let raw_before = fs::read(&state_path).unwrap();
+
+    let snapshot = store.read_static_catalog(&FixtureValidator).unwrap();
+    assert_eq!(snapshot.builtins.get(&ssh), Some(&false));
+    assert_eq!(
+        fs::read(&state_path).unwrap(),
+        raw_before,
+        "read_static_catalog must remain strictly read-only"
+    );
+}

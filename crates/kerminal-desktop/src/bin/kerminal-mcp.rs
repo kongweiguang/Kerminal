@@ -1,0 +1,257 @@
+//! Kerminal 无窗口本地 stdio MCP 可执行入口。
+//!
+//! stdout 严格仅承载 MCP JSON-RPC 帧；所有诊断与错误均经脱敏写往 stderr。
+//!
+//! @author kongweiguang
+
+#[path = "../bootstrap.rs"]
+mod bootstrap;
+#[path = "../config_root.rs"]
+mod config_root;
+#[path = "../headless_composition.rs"]
+mod headless_composition;
+#[path = "../logging.rs"]
+mod logging;
+#[path = "../plugin_catalogs.rs"]
+mod plugin_catalogs;
+#[path = "../runtime.rs"]
+mod runtime;
+
+use std::{
+    ffi::OsString,
+    io::{self, Write},
+    path::PathBuf,
+    process::ExitCode,
+    time::Duration,
+};
+
+use kerminal_application::{AppError, AppResult};
+use kerminal_infrastructure::storage::StorageCoordinator;
+use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
+
+use crate::{
+    config_root::ConfigRoot, headless_composition::HeadlessCoreComposition,
+    runtime::ApplicationRuntime,
+};
+
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(12);
+
+#[derive(Debug, Eq, PartialEq)]
+enum CliAction {
+    Serve { config_root: Option<PathBuf> },
+    Help,
+    Version,
+}
+
+/// 无窗口控制台主入口：只解析极简原生参数，运行 stdio MCP 并在退出前有界回收全部资源。
+///
+/// @author kongweiguang
+fn main() -> ExitCode {
+    let action = match parse_arguments(std::env::args_os().skip(1)) {
+        Ok(action) => action,
+        Err(message) => {
+            eprintln!("kerminal-mcp 参数错误：{message}");
+            eprintln!("运行 `kerminal-mcp --help` 查看用法。");
+            return ExitCode::from(2);
+        }
+    };
+
+    match action {
+        CliAction::Help => {
+            let _ = writeln!(io::stdout().lock(), "{}", help_text());
+            ExitCode::SUCCESS
+        }
+        CliAction::Version => {
+            let _ = writeln!(
+                io::stdout().lock(),
+                "kerminal-mcp {}",
+                env!("CARGO_PKG_VERSION")
+            );
+            ExitCode::SUCCESS
+        }
+        CliAction::Serve { config_root } => match run_stdio_server(config_root) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("kerminal-mcp 退出失败：{}", error.public_message());
+                ExitCode::FAILURE
+            }
+        },
+    }
+}
+
+/// 保留原生 OsString 参数以兼容 Windows 中文、空格及非 UTF-8 配置路径，拒绝未知参数防止静默忽略。
+///
+/// @author kongweiguang
+fn parse_arguments(
+    arguments: impl IntoIterator<Item = OsString>,
+) -> Result<CliAction, &'static str> {
+    let mut arguments = arguments.into_iter();
+    let mut config_root = None;
+    while let Some(argument) = arguments.next() {
+        if argument == "--help" || argument == "-h" {
+            if config_root.is_some() || arguments.next().is_some() {
+                return Err("--help 不能与其他参数同时使用");
+            }
+            return Ok(CliAction::Help);
+        }
+        if argument == "--version" || argument == "-V" {
+            if config_root.is_some() || arguments.next().is_some() {
+                return Err("--version 不能与其他参数同时使用");
+            }
+            return Ok(CliAction::Version);
+        }
+        if argument == "--config-root" {
+            if config_root.is_some() {
+                return Err("--config-root 只能指定一次");
+            }
+            let value = arguments.next().ok_or("--config-root 缺少路径参数")?;
+            if value.is_empty()
+                || value == "--help"
+                || value == "-h"
+                || value == "--version"
+                || value == "-V"
+                || value == "--config-root"
+            {
+                return Err("--config-root 缺少有效的路径参数");
+            }
+            config_root = Some(PathBuf::from(value));
+            continue;
+        }
+        return Err("包含不支持的参数");
+    }
+    Ok(CliAction::Serve { config_root })
+}
+
+/// 启动只读迁移门禁、无头核心服务与 stdio 循环，并在退出时按同一截止时间回收全部资源。
+///
+/// @author kongweiguang
+fn run_stdio_server(explicit_root: Option<PathBuf>) -> AppResult<()> {
+    if let Err(error) = logging::initialize_stderr() {
+        eprintln!("kerminal-mcp 无法初始化日志：{error}");
+    }
+
+    let explicit = explicit_root.is_some();
+    let root = match explicit_root {
+        Some(path) => path,
+        None => ConfigRoot::resolve()
+            .map(|root| root.as_path().to_path_buf())
+            .map_err(|error| AppError::invalid("无法解析 Kerminal 数据目录").with_source(error))?,
+    };
+
+    // 迁移屏障必须先于任何普通读写服务和运行态资源装配执行。
+    let legacy = bootstrap::legacy_window_state_path(explicit);
+    let (_, migration_host_types) = plugin_catalogs::migration_catalogs(&root)?;
+    let migration_service =
+        bootstrap::migration_service(&root, legacy.as_deref(), migration_host_types);
+    let allow_beta_contract = !ConfigRoot::uses_formal_default();
+    bootstrap::ensure_headless_ready(&migration_service, allow_beta_contract)?;
+
+    let storage = StorageCoordinator::new(&root);
+    let locale = sys_locale::get_locale().unwrap_or_else(|| "en".to_owned());
+    let (plugins, host_types) =
+        plugin_catalogs::readonly_runtime_catalogs(storage.clone(), &locale)?;
+
+    let runtime = ApplicationRuntime::new().map_err(|source| {
+        AppError::infrastructure_with_source("无法创建 Kerminal 应用 runtime", source)
+    })?;
+    let handle = runtime.handle();
+    tracing::info!(event = "HEADLESS_MCP_START");
+
+    let run_result = runtime.block_on(async move {
+        let mut composition =
+            HeadlessCoreComposition::build(handle, plugins, host_types, storage).await?;
+        let shutdown = CancellationToken::new();
+        let signal_task = spawn_shutdown_signal_listener(shutdown.clone());
+
+        let serve_result =
+            kerminal_mcp::serve_stdio(composition.mcp_services(), shutdown.clone()).await;
+
+        shutdown.cancel();
+        signal_task.abort();
+
+        tracing::info!(event = "HEADLESS_MCP_SHUTDOWN_BEGIN");
+        let deadline = Instant::now() + SHUTDOWN_TIMEOUT;
+        let cleanup_result = composition.shutdown_until(deadline).await;
+        match (&serve_result, &cleanup_result) {
+            (Ok(()), Ok(())) => {
+                tracing::info!(event = "HEADLESS_MCP_SHUTDOWN_COMPLETE");
+                Ok(())
+            }
+            (Err(_), Ok(())) => {
+                tracing::warn!(event = "HEADLESS_MCP_SHUTDOWN_COMPLETE");
+                serve_result
+            }
+            (Ok(()), Err(error)) => {
+                tracing::error!(
+                    event = "HEADLESS_MCP_SHUTDOWN_FAILED",
+                    code = error.public_code().as_str(),
+                );
+                cleanup_result
+            }
+            (Err(_), Err(cleanup_error)) => {
+                tracing::error!(
+                    event = "HEADLESS_MCP_SHUTDOWN_FAILED",
+                    code = cleanup_error.public_code().as_str(),
+                );
+                serve_result
+            }
+        }
+    });
+
+    runtime.shutdown();
+    run_result
+}
+
+/// 监听中断与终止信号并转发为统一取消令牌，确保客户端终止进程时能有序释放 PTY 与 SSH 资源。
+///
+/// @author kongweiguang
+fn spawn_shutdown_signal_listener(shutdown: CancellationToken) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        #[cfg(unix)]
+        {
+            use tokio::signal::unix::{SignalKind, signal};
+            match signal(SignalKind::terminate()) {
+                Ok(mut sigterm) => {
+                    tokio::select! {
+                        _ = tokio::signal::ctrl_c() => {}
+                        _ = sigterm.recv() => {}
+                        _ = shutdown.cancelled() => return,
+                    }
+                }
+                Err(_) => {
+                    tokio::select! {
+                        _ = tokio::signal::ctrl_c() => {}
+                        _ = shutdown.cancelled() => return,
+                    }
+                }
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = shutdown.cancelled() => return,
+            }
+        }
+        shutdown.cancel();
+    })
+}
+
+/// 输出简明用法说明，仅在显式请求 `--help` 时写入 stdout。
+///
+/// @author kongweiguang
+fn help_text() -> &'static str {
+    "kerminal-mcp — Kerminal 本地无窗口 stdio MCP 服务\n\
+\n\
+用法：\n\
+  kerminal-mcp [--config-root <PATH>]\n\
+  kerminal-mcp --help | -h\n\
+  kerminal-mcp --version | -V\n\
+\n\
+说明：\n\
+  默认通过 stdin/stdout 运行 MCP 协议，无需先启动 Kerminal 桌面窗口。\n\
+  配置目录默认遵循 Kerminal 规则（正式版 ~/.kerminal，开发版 ~/.kerminal-gpui），\n\
+  可通过 --config-root 或环境变量 KERMINAL_CONFIG_ROOT 覆盖。\n\
+  诊断日志仅输出到 stderr（可通过 KERMINAL_MCP_LOG 调整级别）。"
+}

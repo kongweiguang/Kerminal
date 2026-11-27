@@ -263,10 +263,20 @@ fn capabilities(services: &McpServices, arguments: Map<String, Value>) -> CallTo
         "持久、交互或本地 shell 使用 terminal.create 与明确 sessionId。"
     };
 
+    let kerminal_role = match services.transport_mode {
+        crate::McpTransportMode::DesktopHttp => {
+            "Kerminal 校验参数、提供桌面 HTTP 服务并执行运行态用例。"
+        }
+        crate::McpTransportMode::HeadlessStdio => {
+            "Kerminal stdio 无窗口进程校验参数并执行后台运行态用例；会话、传输和端口转发归当前子进程所有并在退出时回收。"
+        }
+    };
+
     success(
         format!("Kerminal MCP 能力指南已读取：当前暴露 {exposed_count} 个 tools。"),
         json!({
             "schemaVersion": 1,
+            "transport": services.transport_mode.as_str(),
             "purpose": "帮助外部 Agent 发现 Kerminal 运行态工具、配置边界与 host 审批职责。",
             "recommendedFirstCalls": recommended_first_calls,
             "sessionWorkspace": {
@@ -301,7 +311,7 @@ fn capabilities(services: &McpServices, arguments: Map<String, Value>) -> CallTo
             "deliberatelyAbsentToolFamilies": ABSENT_TOOL_FAMILIES,
             "hostPolicy": {
                 "approvalOwner": "MCP host 决定确认、权限、hook 与审计策略。",
-                "kerminalRole": "Kerminal 校验参数、仅绑定 loopback 服务并执行运行态用例。"
+                "kerminalRole": kerminal_role
             },
             "toolCounts": {"exposed": exposed_count, "write": write_ids.len(), "destructive": destructive_ids.len()},
             "writeToolIds": write_ids,
@@ -791,6 +801,9 @@ async fn runtime_snapshot(
                 Vec::new()
             }
         }
+    } else if services.transport_mode == crate::McpTransportMode::HeadlessStdio {
+        // 无窗口 stdio 运行时不装配桌面内置 Agent 会话，属于预期边界而非降级异常。
+        Vec::new()
     } else {
         diagnostics.push(json!({"source":"agent.sessions","code":"agentCapabilityUnavailable","status":"degraded","severity":"warning"}));
         Vec::new()
@@ -815,7 +828,12 @@ async fn runtime_snapshot(
     let families = tool_catalog_entries(services);
     let data = json!({
         "schemaVersion":1,
-        "runtime":{"terminalSessionCount":terminal_sessions.len(),"agentSessionCount":agent_sessions.len(),"portForwardCount":forwards.len()},
+        "runtime":{
+            "transport":services.transport_mode.as_str(),
+            "terminalSessionCount":terminal_sessions.len(),
+            "agentSessionCount":agent_sessions.len(),
+            "portForwardCount":forwards.len()
+        },
         "terminalSessions":terminal_summaries,
         "agentSessions":agent_sessions,
         "portForwards":forwards,

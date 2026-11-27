@@ -25,6 +25,11 @@ main = true
 [[binaries]]
 path = "kerminal-plugin"
 main = false
+
+# 无窗口本地 stdio MCP 入口，与主程序同目录分发。
+[[binaries]]
+path = "kerminal-mcp"
+main = false
 # 只注册旧版实际使用的 Kerminal 自有 scheme；ssh:// 与 sftp:// 是解析器兼容输入，不抢占系统关联。
 [[deep-link-protocols]]
 schemes = ["kerminal"]

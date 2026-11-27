@@ -21,6 +21,28 @@ use kerminal_application::{
 use kerminal_domain::identity::AgentSessionId;
 use tokio_util::sync::CancellationToken;
 
+/// 标识 MCP 当前运行传输模式，供发现与快照工具如实报告能力，避免无头模式误报桌面 Agent 缺失。
+///
+/// @author kongweiguang
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum McpTransportMode {
+    #[default]
+    DesktopHttp,
+    HeadlessStdio,
+}
+
+impl McpTransportMode {
+    /// 返回稳定协议标签，供 `kerminal.runtime_snapshot` 与 `kerminal.help` 复用。
+    ///
+    /// @author kongweiguang
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::DesktopHttp => "http",
+            Self::HeadlessStdio => "stdio",
+        }
+    }
+}
+
 /// MCP 只依赖应用服务端口，不直接持有基础设施对象或 GPUI 状态。
 #[derive(Clone)]
 pub struct McpServices {
@@ -40,6 +62,7 @@ pub struct McpServices {
     pub(crate) agent_scope: Option<AgentSessionId>,
     /// Agent 终端命令路由在每次请求时读取已提交设置，保持与设置页即时一致。
     pub(crate) preferences: Option<PreferencesService>,
+    pub(crate) transport_mode: McpTransportMode,
 }
 
 impl McpServices {
@@ -60,7 +83,16 @@ impl McpServices {
             task_executor: None,
             agent_scope: None,
             preferences: None,
+            transport_mode: McpTransportMode::DesktopHttp,
         }
+    }
+
+    /// 显式声明当前服务运行的传输模式，无头 stdio 入口借此跳过桌面 Agent 降级告警。
+    ///
+    /// @author kongweiguang
+    pub fn with_transport_mode(mut self, transport_mode: McpTransportMode) -> Self {
+        self.transport_mode = transport_mode;
+        self
     }
 
     /// 复用 composition root 的唯一 tracker，令 MCP 请求与应用退出共享取消和 join 生命周期。
@@ -228,8 +260,25 @@ impl McpServices {
 
     /// 在桌面启动 MCP 前一次检查所有目录工具的运行态依赖，阻止部分装配却发布完整目录。
     pub fn validate_complete(&self) -> Result<(), McpServicesValidationError> {
+        self.validate_dependencies(true)
+    }
+
+    /// 无窗口 stdio 入口只校验核心后台用例，不强制装配桌面专属的内置 Agent 服务。
+    ///
+    /// @author kongweiguang
+    pub fn validate_headless(&self) -> Result<(), McpServicesValidationError> {
+        self.validate_dependencies(false)
+    }
+
+    /// 统一校验桌面与无头装配的必需依赖，避免两处检查口径随目录演进而漂移。
+    ///
+    /// @author kongweiguang
+    fn validate_dependencies(
+        &self,
+        require_agents: bool,
+    ) -> Result<(), McpServicesValidationError> {
         let mut missing = Vec::new();
-        if self.agents.is_none() {
+        if require_agents && self.agents.is_none() {
             missing.push("agents");
         }
         if self.remote_connections.is_none() {
