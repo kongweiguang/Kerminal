@@ -612,6 +612,8 @@ async fn full_enablement_keeps_catalog_baseline_and_agent_scope() {
         "terminal.resize",
         "terminal.list",
         "terminal.close",
+        "host.list",
+        "sftp.list",
         "sftp.transfer.enqueue",
         "sftp.transfer.list",
         "sftp.transfer.cancel",
@@ -631,7 +633,7 @@ async fn full_enablement_keeps_catalog_baseline_and_agent_scope() {
             .collect::<std::collections::BTreeSet<_>>(),
         expected
     );
-    assert_eq!(names.len(), 20);
+    assert_eq!(names.len(), 22);
     assert!(
         !names
             .iter()
@@ -650,7 +652,7 @@ async fn full_enablement_keeps_catalog_baseline_and_agent_scope() {
         .for_agent_session(AgentSessionId::new());
     let (client, server) = start_client(scoped).await;
     let scoped_names = tool_names(&client).await;
-    assert_eq!(scoped_names.len(), 21);
+    assert_eq!(scoped_names.len(), 23);
     assert!(
         scoped_names
             .iter()

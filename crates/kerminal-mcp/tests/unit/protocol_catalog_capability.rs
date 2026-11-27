@@ -27,7 +27,7 @@ fn capability_map_covers_frozen_catalog_exactly() {
         .iter()
         .copied()
         .collect::<BTreeSet<_>>();
-    assert_eq!(catalog.len(), 21);
+    assert_eq!(catalog.len(), 23);
     assert_eq!(catalog, known);
     for tool in &catalog {
         assert!(

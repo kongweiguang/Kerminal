@@ -23,6 +23,7 @@ use kerminal_application::{
         management::{HostManagementRepository, HostManagementService},
     },
     executor::ApplicationTaskExecutor,
+    files::{FileAccessProvider, FileBookmarkRepository, FileService},
     operations::{
         OperationsCommandExecutor, OperationsService, PortForwardRuntime, ServerInfoCollector,
     },
@@ -49,7 +50,7 @@ use kerminal_infrastructure::{
         serial::{SerialRuntimeConfig, SerialSessionTransportFactory},
         telnet::{TelnetRuntimeConfig, TelnetSessionTransportFactory},
     },
-    files::SftpTransferBackend,
+    files::{JsonFileBookmarkRepository, LocalFileProvider, SftpFileProvider, SftpTransferBackend},
     local_pty::LocalPtySessionTransportFactory,
     operations::{
         ContainerSessionTransportFactory, ContainerTransferBackend, PortForwardDefinitionStore,
@@ -259,6 +260,15 @@ impl HeadlessCoreComposition {
             .with_terminal_proxy(commands.clone()),
         );
 
+        let bookmark_repository: Arc<dyn FileBookmarkRepository> =
+            Arc::new(JsonFileBookmarkRepository::new(config_root));
+        let local_files: Arc<dyn FileAccessProvider> = Arc::new(LocalFileProvider);
+        let sftp_files: Arc<dyn FileAccessProvider> = Arc::new(
+            SftpFileProvider::new(remote_connections.clone())
+                .with_host_management(host_management.clone()),
+        );
+        let files = FileService::new(vec![local_files, sftp_files], bookmark_repository)?;
+
         let transfer_backends: Vec<Arc<dyn TransferBackend>> = vec![
             Arc::new(SftpTransferBackend::new(remote_connections.clone())),
             Arc::new(ContainerTransferBackend::new(operations_command_executor)),
@@ -279,6 +289,7 @@ impl HeadlessCoreComposition {
             .with_transport_mode(McpTransportMode::HeadlessStdio)
             .with_task_executor(task_executor.clone())
             .with_connections(remote_connections, host_management, credential_service)
+            .with_files(files)
             .with_transfers(transfers.clone())
             .with_operations(operations.as_ref().clone())
             .with_commands(commands.as_ref().clone())

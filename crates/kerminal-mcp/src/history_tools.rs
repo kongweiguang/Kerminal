@@ -98,7 +98,77 @@ pub(crate) async fn history_search(
     if cancellation.is_cancelled() {
         return failure(AppError::cancelled("history search cancelled"));
     }
-    success(summarize_history(&entries), json!({}), Vec::new())
+    let items: Vec<Value> = entries.iter().map(project_history_entry).collect();
+    let entities: Vec<Value> = entries
+        .iter()
+        .map(|entry| {
+            json!({
+                "type": "commandHistory",
+                "id": entry.id,
+                "target": history_target_wire(entry.target),
+                "source": history_source_wire(entry.source),
+                "remoteHostId": entry.remote_host_id.as_ref().map(HostId::as_str),
+                "sessionId": entry.session_id.as_ref().map(SessionId::as_str),
+            })
+        })
+        .collect();
+    success(
+        summarize_history(&entries),
+        json!({
+            "count": items.len(),
+            "entries": items,
+        }),
+        entities,
+    )
+}
+
+/// 投影单条命令历史的结构化安全字段，超长命令按 Unicode 边界有界截断，方便调用方程序化处理。
+///
+/// @author kongweiguang
+fn project_history_entry(entry: &CommandHistoryEntry) -> Value {
+    const MAX_ENTRY_COMMAND_CHARS: usize = 512;
+    let mut characters = entry.command.chars();
+    let command: String = characters.by_ref().take(MAX_ENTRY_COMMAND_CHARS).collect();
+    let truncated = characters.next().is_some();
+    json!({
+        "id": entry.id,
+        "command": command,
+        "truncated": truncated,
+        "target": history_target_wire(entry.target),
+        "source": history_source_wire(entry.source),
+        "remoteHostId": entry.remote_host_id.as_ref().map(HostId::as_str),
+        "sessionId": entry.session_id.as_ref().map(SessionId::as_str),
+        "paneId": entry.pane_id.as_ref().map(PaneId::as_str),
+        "cwd": entry.cwd,
+        "shell": entry.shell,
+        "createdAt": entry.created_at,
+    })
+}
+
+/// 映射历史目标枚举为稳定小写 wire 值。
+///
+/// @author kongweiguang
+const fn history_target_wire(target: CommandHistoryTarget) -> &'static str {
+    match target {
+        CommandHistoryTarget::Local => "local",
+        CommandHistoryTarget::Ssh => "ssh",
+        CommandHistoryTarget::Telnet => "telnet",
+        CommandHistoryTarget::Serial => "serial",
+        CommandHistoryTarget::Container => "container",
+    }
+}
+
+/// 映射历史来源枚举为稳定小写 wire 值。
+///
+/// @author kongweiguang
+const fn history_source_wire(source: CommandHistorySource) -> &'static str {
+    match source {
+        CommandHistorySource::User => "user",
+        CommandHistorySource::Snippet => "snippet",
+        CommandHistorySource::Broadcast => "broadcast",
+        CommandHistorySource::Tool => "tool",
+        CommandHistorySource::Workflow => "workflow",
+    }
 }
 
 /// 把 MCP 边界字符串解析为领域值类型，并拒绝历史工具契约未公开的过滤枚举。

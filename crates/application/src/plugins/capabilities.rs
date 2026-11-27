@@ -57,7 +57,8 @@ pub fn tool_units(tool: &str) -> &'static [&'static str] {
     match tool {
         "kerminal.agent.target_context" => &[AGENTS_UNIT],
         "ssh.command" => &[SSH_UNIT],
-        "sftp.transfer.enqueue"
+        "sftp.list"
+        | "sftp.transfer.enqueue"
         | "sftp.transfer.list"
         | "sftp.transfer.cancel"
         | "sftp.transfer.retry" => &[SFTP_UNIT],
@@ -69,7 +70,7 @@ pub fn tool_units(tool: &str) -> &'static [&'static str] {
     }
 }
 
-/// 当前 MCP 目录实际暴露的 21 个工具；与冻结目录的契约测试据此发现两份名单漂移。
+/// 当前 MCP 目录实际暴露的 23 个工具（22 全局 + 1 Agent scoped）；与冻结目录的契约测试据此发现两份名单漂移。
 ///
 /// 名单仍是 `tool_units` 的唯一“已知工具”来源：对未知名称返回空表与“已知”必须分开，
 /// 否则拼写错误会被当成无插件依赖的核心工具继续分派。
@@ -79,6 +80,7 @@ pub const KNOWN_TOOLS: &[&str] = &[
     "kerminal.help",
     "kerminal.runtime_snapshot",
     "kerminal.config.validate",
+    "host.list",
     "terminal.create",
     "terminal.write",
     "terminal.snapshot",
@@ -89,6 +91,7 @@ pub const KNOWN_TOOLS: &[&str] = &[
     "kerminal.host.upsert_with_credential",
     "kerminal.vault.encrypt_secret",
     "ssh.command",
+    "sftp.list",
     "sftp.transfer.enqueue",
     "sftp.transfer.list",
     "sftp.transfer.cancel",

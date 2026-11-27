@@ -46,6 +46,8 @@ const MAX_SUMMARY_SAMPLE_CHARS: usize = 160;
 struct ResolvedCommandArgs {
     command: String,
     #[serde(default)]
+    cwd: Option<String>,
+    #[serde(default)]
     host_id: Option<String>,
     #[serde(default)]
     group_id: Option<String>,
@@ -90,6 +92,7 @@ struct SshCommandTarget<'a> {
 /// 两种 SSH 工具共有的单次命令输入；代理只属于远端脚本环境，限额仍在执行入口统一规范化。
 struct SshCommandInput<'a> {
     command: &'a str,
+    cwd: Option<&'a str>,
     proxy_url: Option<&'a str>,
     proxy_protocol: Option<&'a str>,
     timeout_seconds: Option<u64>,
@@ -205,7 +208,7 @@ pub(crate) async fn command(
                     "candidates": candidates.iter().take(10).collect::<Vec<_>>(),
                 }),
                 candidate_entities(&hosts, &group_names),
-                vec!["检查 hosts/*.toml 中的主机配置，或提供更明确的 hostId。"],
+                vec!["可先调用 host.list 查看全部已保存主机与 hostId，再重试。"],
             );
         }
         Err(TargetResolutionError::Ambiguous(matches)) => {
@@ -251,6 +254,7 @@ pub(crate) async fn command(
         },
         SshCommandInput {
             command: &args.command,
+            cwd: args.cwd.as_deref(),
             proxy_url: args.proxy_url.as_deref(),
             proxy_protocol: args.proxy_protocol.as_deref(),
             timeout_seconds: args.timeout_seconds,
@@ -460,6 +464,10 @@ async fn execute(
     cancel: CancellationToken,
 ) -> CallToolResult {
     let script = match normalize_script(input.command) {
+        Ok(script) => script,
+        Err(error) => return failure(error),
+    };
+    let script = match apply_working_directory(script, input.cwd) {
         Ok(script) => script,
         Err(error) => return failure(error),
     };
@@ -763,6 +771,23 @@ fn selector_failure(
         "recoverable": true,
         "nextHints": next_hints,
     }))
+}
+
+/// 按 POSIX 单引号规则安全前置远端工作目录切换；拒绝空路径或含控制字符的路径。
+///
+/// @author kongweiguang
+fn apply_working_directory(script: String, cwd: Option<&str>) -> AppResult<String> {
+    let Some(cwd) = cwd else {
+        return Ok(script);
+    };
+    let cwd = cwd.trim();
+    if cwd.is_empty() || cwd.chars().any(char::is_control) {
+        return Err(AppError::invalid(
+            "cwd cannot be empty or contain control characters",
+        ));
+    }
+    let escaped = cwd.replace('\'', "'\"'\"'");
+    Ok(format!("cd -- '{escaped}' && {script}"))
 }
 
 /// 复制旧 MCP proxyUrl 语义：只设置远端 HTTP(S)/SOCKS 环境，不修改 SSH proxy/jump route。

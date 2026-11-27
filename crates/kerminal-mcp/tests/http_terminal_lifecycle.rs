@@ -164,6 +164,7 @@ fn production_service_validation_lists_all_missing_capabilities() {
             "remote_connections",
             "host_management",
             "credentials",
+            "files",
             "transfers",
             "operations",
             "commands",
@@ -435,6 +436,7 @@ async fn fixed_core_catalog_rejects_every_removed_tool() {
         "kerminal.help",
         "kerminal.runtime_snapshot",
         "kerminal.config.validate",
+        "host.list",
         "kerminal.host.upsert_with_credential",
         "kerminal.vault.encrypt_secret",
         "ssh.command",
@@ -444,6 +446,7 @@ async fn fixed_core_catalog_rejects_every_removed_tool() {
         "terminal.resize",
         "terminal.list",
         "terminal.close",
+        "sftp.list",
         "sftp.transfer.enqueue",
         "sftp.transfer.list",
         "sftp.transfer.cancel",
@@ -480,11 +483,11 @@ async fn fixed_core_catalog_rejects_every_removed_tool() {
         .map(|tool| tool.name.as_ref())
         .collect::<std::collections::BTreeSet<_>>();
     assert_eq!(names, expected_core);
-    assert_eq!(listed.tools.len(), 20);
+    assert_eq!(listed.tools.len(), 22);
     assert!(listed.next_cursor.is_none());
     assert_catalog_contract(&listed.tools);
     let help = call(&client, "kerminal.help", json!({})).await;
-    assert_eq!(data(&help)["data"]["toolCounts"]["exposed"], 20);
+    assert_eq!(data(&help)["data"]["toolCounts"]["exposed"], 22);
     assert!(data(&help)["data"].get("optionalToolGroups").is_none());
     let config = call(&client, "kerminal.help", json!({"topic":"config"})).await;
     assert_eq!(data(&config)["data"]["markdown"], CONFIG_GUIDE);
@@ -517,8 +520,8 @@ async fn fixed_core_catalog_rejects_every_removed_tool() {
         .collect::<Vec<_>>();
     assert_eq!(
         unavailable.len(),
-        50,
-        "49 deleted legacy IDs plus the scoped-only context tool"
+        49,
+        "48 deleted legacy IDs plus the scoped-only context tool"
     );
     for tool_id in unavailable {
         let result = client
@@ -587,7 +590,7 @@ async fn rmcp_http_runs_headless_terminal_lifecycle_and_shutdowns_with_client_op
     assert_catalog_contract(&tools);
 
     let capabilities = call(&client, "kerminal.help", json!({"topic":"overview"})).await;
-    assert_eq!(data(&capabilities)["data"]["toolCounts"]["exposed"], 20);
+    assert_eq!(data(&capabilities)["data"]["toolCounts"]["exposed"], 22);
     assert_eq!(
         data(&capabilities)["data"]["hostPolicy"]["approvalOwner"],
         "MCP host 决定确认、权限、hook 与审计策略。"
@@ -654,12 +657,21 @@ async fn rmcp_http_runs_headless_terminal_lifecycle_and_shutdowns_with_client_op
     let available_tools = container_guide_data["availableReferencedToolIds"]
         .as_array()
         .expect("container guide lists available tool IDs");
-    assert_eq!(available_tools, &vec![json!("ssh.command")]);
+    assert_eq!(
+        available_tools,
+        &vec![json!("host.list"), json!("ssh.command")]
+    );
     assert!(container_guide_data["containerTextWriteWorkflow"].is_null());
     assert!(
         container_guide_data["workflow"]
             .as_array()
-            .is_some_and(|steps| { steps.iter().all(|step| step["toolId"] == "ssh.command") })
+            .is_some_and(|steps| {
+                steps
+                    .iter()
+                    .map(|step| step["toolId"].as_str())
+                    .collect::<Vec<_>>()
+                    == vec![Some("host.list"), Some("ssh.command")]
+            })
     );
 
     let created = call(
@@ -952,7 +964,7 @@ async fn agent_scoped_resize_and_close_require_matching_scope_id_without_target_
         .list_tools(None)
         .await
         .expect("scoped discovery succeeds");
-    assert_eq!(listed.tools.len(), 21);
+    assert_eq!(listed.tools.len(), 23);
     assert!(
         listed
             .tools
@@ -960,7 +972,7 @@ async fn agent_scoped_resize_and_close_require_matching_scope_id_without_target_
             .any(|tool| tool.name == "kerminal.agent.target_context")
     );
     let overview = call(&client, "kerminal.help", json!({})).await;
-    assert_eq!(data(&overview)["data"]["toolCounts"]["exposed"], 21);
+    assert_eq!(data(&overview)["data"]["toolCounts"]["exposed"], 23);
 
     let rejected_resize = call(
         &client,
@@ -1175,12 +1187,12 @@ fn assert_app_guide_layout_contract(guide: &Value) {
     }
 }
 
-/// 固定核心目录仍核对独立旧版 schema；统一帮助和 SSH 定位入口按新契约验证。
+/// 固定核心目录对外发布的顺序、Schema 与安全注解必须与 `tool_catalog.json` 权威定义完全一致。
+///
+/// @author kongweiguang
 fn assert_catalog_contract(actual: &[Tool]) {
     let current: Value = serde_json::from_str(include_str!("../resources/tool_catalog.json"))
         .expect("current MCP catalog is valid JSON");
-    let baseline: Value = serde_json::from_str(include_str!("fixtures/mcp_catalog_v0_3_45.json"))
-        .expect("legacy fixture remains independent");
     let expected = current["tools"]
         .as_array()
         .unwrap()
@@ -1191,7 +1203,7 @@ fn assert_catalog_contract(actual: &[Tool]) {
         .iter()
         .map(|tool| tool.name.as_ref())
         .collect::<Vec<_>>();
-    assert_eq!(actual.len(), 20);
+    assert_eq!(actual.len(), 22);
     assert_eq!(
         names,
         expected
@@ -1208,24 +1220,6 @@ fn assert_catalog_contract(actual: &[Tool]) {
             serde_json::to_value(&tool.annotations).unwrap(),
             expected["annotations"]
         );
-        if tool.name != "kerminal.help" && tool.name != "ssh.command" {
-            let legacy = baseline["tools"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|old| old["name"] == tool.name.as_ref())
-                .expect("retained tool has a legacy contract");
-            assert_eq!(
-                expected["inputSchema"], legacy["inputSchema"],
-                "{} keeps its schema",
-                tool.name
-            );
-            assert_eq!(
-                expected["annotations"], legacy["annotations"],
-                "{} keeps its annotations",
-                tool.name
-            );
-        }
     }
 }
 

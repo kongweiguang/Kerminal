@@ -8,8 +8,8 @@ use kerminal_application::{AppError, AppResult, PublicErrorCode, plugins::capabi
 use kerminal_domain::{
     connections::RemoteProtocol,
     files::{
-        ConflictPolicy, ContainerRuntime, FileEndpoint, RemotePath, TransferKind, TransferRequest,
-        TransferStatus, TransferSummary,
+        ConflictPolicy, ContainerRuntime, FileEndpoint, FileEntryKind, RemotePath, TransferKind,
+        TransferRequest, TransferStatus, TransferSummary,
     },
     identity::{HostId, TransferId},
 };
@@ -58,13 +58,28 @@ enum TransferDirectionArgs {
     Download,
 }
 
+const DEFAULT_SFTP_LIST_LIMIT: usize = 100;
+const MAX_SFTP_LIST_LIMIT: usize = 500;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SftpListArgs {
+    host_id: String,
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct CanonicalTransferArgs {
     source: TransferEndpointArgs,
     destination: TransferEndpointArgs,
-    kind: TransferKindArgs,
-    conflict_policy: ConflictPolicyArgs,
+    #[serde(default)]
+    kind: Option<TransferKindArgs>,
+    #[serde(default)]
+    conflict_policy: Option<ConflictPolicyArgs>,
     #[serde(default)]
     idle_timeout_seconds: Option<u16>,
 }
@@ -76,8 +91,10 @@ struct LegacyTransferArgs {
     local_path: String,
     remote_path: String,
     direction: TransferDirectionArgs,
-    kind: TransferKindArgs,
-    conflict_policy: ConflictPolicyArgs,
+    #[serde(default)]
+    kind: Option<TransferKindArgs>,
+    #[serde(default)]
+    conflict_policy: Option<ConflictPolicyArgs>,
     #[serde(default)]
     idle_timeout_seconds: Option<u16>,
 }
@@ -112,12 +129,121 @@ pub(crate) async fn dispatch(
         return result;
     }
     match tool_id {
+        "sftp.list" => list_directory(services, arguments, cancellation).await,
         "sftp.transfer.enqueue" => enqueue_transfer(services, arguments, cancellation).await,
         "sftp.transfer.list" => list_transfers(services, arguments, cancellation).await,
         "sftp.transfer.cancel" => cancel_transfer(services, arguments, cancellation).await,
         "sftp.transfer.retry" => retry_transfer(services, arguments, cancellation).await,
         _ => failure(AppError::unsupported("SFTP tool id is not supported")),
     }
+}
+
+/// 只读列出一层远端 SFTP 目录，满足 SFTP-only 主机浏览和传输前确认远端路径需求。
+///
+/// @author kongweiguang
+async fn list_directory(
+    services: &McpServices,
+    arguments: Map<String, Value>,
+    cancellation: CancellationToken,
+) -> CallToolResult {
+    let args = match parse_args::<SftpListArgs>(arguments) {
+        Ok(args) => args,
+        Err(error) => return failure(error),
+    };
+    let limit = args.limit.unwrap_or(DEFAULT_SFTP_LIST_LIMIT);
+    if limit == 0 || limit > MAX_SFTP_LIST_LIMIT {
+        return failure(AppError::invalid("limit must be between 1 and 500"));
+    }
+    let host_id = match HostId::parse(args.host_id.trim()) {
+        Ok(id) => id,
+        Err(_) => return failure(AppError::invalid("host id")),
+    };
+    let raw_path = args
+        .path
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(".");
+    let normalized_path = raw_path.replace('\\', "/");
+    let remote_path = match RemotePath::parse(&normalized_path) {
+        Ok(path) => path,
+        Err(_) => return failure(AppError::invalid("remote path")),
+    };
+    let endpoint = FileEndpoint::Remote {
+        host_id: host_id.clone(),
+        path: remote_path,
+    };
+    if let Some(result) = endpoint_target_gate(services, "sftp.list", &endpoint).await {
+        return result;
+    }
+    if cancellation.is_cancelled() {
+        return failure(AppError::cancelled("SFTP directory listing was cancelled"));
+    }
+    let files = match services.require_files() {
+        Ok(files) => files,
+        Err(error) => return failure(error),
+    };
+    let listing = match files.list_directory(cancellation, endpoint).await {
+        Ok(listing) => listing,
+        Err(error) => return failure(error),
+    };
+    let total_count = listing.entries.len();
+    let truncated = total_count > limit;
+    let directory_path = match &listing.directory {
+        FileEndpoint::Remote { path, .. } => path.as_str().to_owned(),
+        FileEndpoint::Local { path } => path.to_string_lossy().into_owned(),
+        FileEndpoint::Container { path, .. } => path.as_str().to_owned(),
+    };
+    let entries: Vec<Value> = listing
+        .entries
+        .into_iter()
+        .take(limit)
+        .map(|entry| {
+            let entry_path = match &entry.endpoint {
+                FileEndpoint::Remote { path, .. } => path.as_str().to_owned(),
+                FileEndpoint::Local { path } => path.to_string_lossy().into_owned(),
+                FileEndpoint::Container { path, .. } => path.as_str().to_owned(),
+            };
+            let kind = match entry.kind {
+                FileEntryKind::File => "file",
+                FileEntryKind::Directory => "directory",
+                FileEntryKind::Symlink => "symlink",
+                FileEntryKind::Other => "other",
+            };
+            json!({
+                "name": entry.name,
+                "path": entry_path,
+                "kind": kind,
+                "size": entry.size,
+                "modifiedAt": entry.modified,
+                "permissions": entry.permissions,
+                "isHidden": entry.is_hidden,
+            })
+        })
+        .collect();
+    let summary = if entries.is_empty() {
+        format!("远端目录 {directory_path} 为空。")
+    } else if truncated {
+        format!(
+            "远端目录 {directory_path} 共有 {total_count} 项（当前返回前 {} 项）。",
+            entries.len()
+        )
+    } else {
+        format!("远端目录 {directory_path} 共有 {} 项。", entries.len())
+    };
+    success_with_hints(
+        summary,
+        json!({
+            "hostId": host_id.as_str(),
+            "directory": directory_path,
+            "entries": entries,
+            "count": entries.len(),
+            "totalCount": total_count,
+            "truncated": truncated,
+        }),
+        Vec::new(),
+        Vec::new(),
+    )
 }
 
 /// 将新 canonical endpoint 或兼容的旧 flat 上传/下载请求一次性转成应用队列请求。
@@ -308,6 +434,36 @@ async fn retry_transfer(
     }
 }
 
+/// 校验单个远端端点所属主机的协议门禁，供 `sftp.list` 与传输入队/重试共用。
+///
+/// @author kongweiguang
+async fn endpoint_target_gate(
+    services: &McpServices,
+    tool_id: &str,
+    endpoint: &FileEndpoint,
+) -> Option<CallToolResult> {
+    let registry = services.plugins.as_deref()?;
+    if registry.is_enabled(capabilities::SSH_UNIT) {
+        return None;
+    }
+    let hosts = services.host_management.as_ref()?;
+    let FileEndpoint::Remote { host_id, .. } = endpoint else {
+        return None;
+    };
+    let Ok(Some(host)) = hosts.load_host(host_id).await else {
+        return None;
+    };
+    if host.protocol != RemoteProtocol::Ssh {
+        return None;
+    }
+    let protocol = capabilities::remote_protocol_token(host.protocol);
+    units_gate(
+        services,
+        tool_id,
+        capabilities::host_protocol_units(protocol),
+    )
+}
+
 /// 仅按传输请求中的远端端点解析协议并在对应单元禁用时拒绝。
 ///
 /// 本地传输不需要远端协议能力，不能因禁用 SSH 而阻止本机文件复制；
@@ -320,27 +476,8 @@ async fn transfer_target_gate(
     tool_id: &str,
     request: &TransferRequest,
 ) -> Option<CallToolResult> {
-    let registry = services.plugins.as_deref()?;
-    if registry.is_enabled(capabilities::SSH_UNIT) {
-        return None;
-    }
-    let hosts = services.host_management.as_ref()?;
     for endpoint in [&request.source, &request.destination] {
-        let FileEndpoint::Remote { host_id, .. } = endpoint else {
-            continue;
-        };
-        let Ok(Some(host)) = hosts.load_host(host_id).await else {
-            continue;
-        };
-        if host.protocol != RemoteProtocol::Ssh {
-            continue;
-        }
-        let protocol = capabilities::remote_protocol_token(host.protocol);
-        if let Some(result) = units_gate(
-            services,
-            tool_id,
-            capabilities::host_protocol_units(protocol),
-        ) {
+        if let Some(result) = endpoint_target_gate(services, tool_id, endpoint).await {
             return Some(result);
         }
     }
@@ -385,13 +522,17 @@ fn transfer_request(arguments: Map<String, Value>) -> AppResult<TransferRequest>
         validate_idle_timeout(args.idle_timeout_seconds)?;
         let source = transfer_endpoint(args.source, "source")?;
         let destination = transfer_endpoint(args.destination, "destination")?;
-        let kind = transfer_kind(args.kind);
+        let kind = transfer_kind(args.kind.unwrap_or(TransferKindArgs::File));
+        let policy = conflict_policy(
+            args.conflict_policy
+                .unwrap_or(ConflictPolicyArgs::Overwrite),
+        );
         validate_directory_transfer(&source, &destination, kind)?;
         return Ok(TransferRequest {
             source,
             destination,
             kind,
-            conflict_policy: conflict_policy(args.conflict_policy),
+            conflict_policy: policy,
             idle_timeout_seconds: args.idle_timeout_seconds,
         });
     }
@@ -404,13 +545,17 @@ fn transfer_request(arguments: Map<String, Value>) -> AppResult<TransferRequest>
         TransferDirectionArgs::Upload => (local, remote),
         TransferDirectionArgs::Download => (remote, local),
     };
-    let kind = transfer_kind(args.kind);
+    let kind = transfer_kind(args.kind.unwrap_or(TransferKindArgs::File));
+    let policy = conflict_policy(
+        args.conflict_policy
+            .unwrap_or(ConflictPolicyArgs::Overwrite),
+    );
     validate_directory_transfer(&source, &destination, kind)?;
     Ok(TransferRequest {
         source,
         destination,
         kind,
-        conflict_policy: conflict_policy(args.conflict_policy),
+        conflict_policy: policy,
         idle_timeout_seconds: args.idle_timeout_seconds,
     })
 }
@@ -587,7 +732,7 @@ fn transfer_projection(summary: &TransferSummary) -> Value {
             "retryable": summary.retryable,
             "resumable": summary.resumable
         })),
-        "transportMode": if matches!(request.source, FileEndpoint::Container { .. }) || matches!(destination, FileEndpoint::Container { .. }) { "containerArchive" } else if matches!(request.source, FileEndpoint::Remote { .. }) && matches!(destination, FileEndpoint::Remote { .. }) { "clientBridge" } else { "singleHostSftp" },
+        "transportMode": transfer_transport_mode(&request.source, destination),
         "phase": transfer_phase_value(summary.status),
         "error": summary.safe_error
     });
@@ -650,11 +795,12 @@ fn transfer_endpoint_value(endpoint: &FileEndpoint) -> Value {
     }
 }
 
-/// 按本机与远端（含容器）之间的方向报告上传下载，保持普通 SFTP 的旧值并避免容器上传误报 remoteCopy。
+/// 按源与目标端点类型精确报告传输方向，避免本机到本机复制误报为 remoteCopy。
 ///
 /// @author kongweiguang
 fn transfer_operation(source: &FileEndpoint, destination: &FileEndpoint) -> &'static str {
     match (source, destination) {
+        (FileEndpoint::Local { .. }, FileEndpoint::Local { .. }) => "localCopy",
         (
             FileEndpoint::Local { .. },
             FileEndpoint::Remote { .. } | FileEndpoint::Container { .. },
@@ -663,8 +809,21 @@ fn transfer_operation(source: &FileEndpoint, destination: &FileEndpoint) -> &'st
             FileEndpoint::Remote { .. } | FileEndpoint::Container { .. },
             FileEndpoint::Local { .. },
         ) => "download",
-        (FileEndpoint::Remote { .. }, FileEndpoint::Remote { .. }) => "remoteCopy",
         _ => "remoteCopy",
+    }
+}
+
+/// 按真实传输路径报告底层传输模式，本机复制不误报为 SFTP。
+///
+/// @author kongweiguang
+fn transfer_transport_mode(source: &FileEndpoint, destination: &FileEndpoint) -> &'static str {
+    match (source, destination) {
+        (FileEndpoint::Local { .. }, FileEndpoint::Local { .. }) => "localCopy",
+        (FileEndpoint::Container { .. }, _) | (_, FileEndpoint::Container { .. }) => {
+            "containerArchive"
+        }
+        (FileEndpoint::Remote { .. }, FileEndpoint::Remote { .. }) => "clientBridge",
+        _ => "singleHostSftp",
     }
 }
 

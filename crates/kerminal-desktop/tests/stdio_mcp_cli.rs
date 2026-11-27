@@ -184,7 +184,9 @@ fn stdio_binary_runs_end_to_end_terminal_lifecycle_and_exits_cleanly() {
     let tools = tools_response["result"]["tools"]
         .as_array()
         .expect("tools array");
-    assert_eq!(tools.len(), 20);
+    assert_eq!(tools.len(), 22);
+    assert!(tools.iter().any(|tool| tool["name"] == "host.list"));
+    assert!(tools.iter().any(|tool| tool["name"] == "sftp.list"));
     assert!(
         !tools
             .iter()
@@ -197,6 +199,10 @@ fn stdio_binary_runs_end_to_end_terminal_lifecycle_and_exits_cleanly() {
         "stdio"
     );
     assert_eq!(
+        snapshot["structuredContent"]["data"]["runtime"]["hostCount"],
+        0
+    );
+    assert_eq!(
         snapshot["structuredContent"]["data"]["diagnostics"]
             .as_array()
             .expect("diagnostics array")
@@ -207,13 +213,20 @@ fn stdio_binary_runs_end_to_end_terminal_lifecycle_and_exits_cleanly() {
     let validation = client.call_tool("kerminal.config.validate", json!({}));
     assert_eq!(validation["isError"], Value::Bool(false));
 
-    // 覆盖帮助、历史查询、端口转发查询、凭据加密、主机保存与本机文件传输闭环。
+    // 覆盖帮助（含跨主题混传参数精确报错）、主机发现、私钥保存与免密更新、本机文件传输与终端 waitMs 闭环。
     let help = client.call_tool("kerminal.help", json!({ "topic": "overview" }));
     assert_eq!(help["isError"], Value::Bool(false));
     assert_eq!(help["structuredContent"]["data"]["transport"], "stdio");
-
-    let history = client.call_tool("history.search", json!({ "limit": 5 }));
-    assert_eq!(history["isError"], Value::Bool(false));
+    let bad_help = client.call_tool(
+        "kerminal.help",
+        json!({ "topic": "overview", "includeSchemas": false }),
+    );
+    assert_eq!(bad_help["isError"], Value::Bool(true));
+    assert!(
+        bad_help["structuredContent"]["error"]
+            .as_str()
+            .is_some_and(|message| message.contains("includeSchemas") && message.contains("tools"))
+    );
 
     let forwards = client.call_tool("port_forward.list", json!({}));
     assert_eq!(forwards["isError"], Value::Bool(false));
@@ -225,7 +238,8 @@ fn stdio_binary_runs_end_to_end_terminal_lifecycle_and_exits_cleanly() {
             "host": "127.0.0.1",
             "port": 2222,
             "username": "tester",
-            "password": "stdio-host-password"
+            "password": "stdio-host-password",
+            "tags": ["lab"]
         }),
     );
     assert_eq!(
@@ -237,6 +251,60 @@ fn stdio_binary_runs_end_to_end_terminal_lifecycle_and_exits_cleanly() {
         .as_str()
         .expect("upserted host id")
         .to_owned();
+
+    // 不重传密码更新备注与名称，应沿用原 encrypted vault 引用。
+    let updated = client.call_tool(
+        "kerminal.host.upsert_with_credential",
+        json!({
+            "id": host_id,
+            "name": "stdio-lab-renamed",
+            "host": "127.0.0.1",
+            "port": 2222,
+            "username": "tester",
+            "note": "updated without password"
+        }),
+    );
+    assert_eq!(
+        updated["isError"],
+        Value::Bool(false),
+        "host metadata update without password failed: {updated}"
+    );
+    assert_eq!(updated["structuredContent"]["data"]["authType"], "password");
+    assert!(
+        updated["structuredContent"]["data"]["secretRef"]
+            .as_str()
+            .is_some_and(|value| !value.is_empty())
+    );
+
+    // 新建私钥认证主机，验证 privateKey 入 vault 且 host.list 可发现但不泄露任何秘密字段。
+    let key_host = client.call_tool(
+        "kerminal.host.upsert_with_credential",
+        json!({
+            "name": "stdio-key-box",
+            "host": "127.0.0.1",
+            "port": 1,
+            "username": "deploy",
+            "authType": "privateKey",
+            "privateKey": "-----BEGIN OPENSSH PRIVATE KEY-----\nTEST\n-----END OPENSSH PRIVATE KEY-----\n"
+        }),
+    );
+    assert_eq!(
+        key_host["isError"],
+        Value::Bool(false),
+        "privateKey host upsert failed: {key_host}"
+    );
+    assert_eq!(
+        key_host["structuredContent"]["data"]["authType"],
+        "privateKey"
+    );
+
+    let host_list = client.call_tool("host.list", json!({ "query": "stdio" }));
+    assert_eq!(host_list["isError"], Value::Bool(false));
+    assert_eq!(host_list["structuredContent"]["data"]["count"], 2);
+    let host_list_text = host_list.to_string();
+    assert!(!host_list_text.contains("stdio-host-password"));
+    assert!(!host_list_text.contains("secretRef"));
+    assert!(!host_list_text.contains("BEGIN OPENSSH PRIVATE KEY"));
 
     let encrypted = client.call_tool(
         "kerminal.vault.encrypt_secret",
@@ -259,6 +327,7 @@ fn stdio_binary_runs_end_to_end_terminal_lifecycle_and_exits_cleanly() {
             .is_some_and(|value| !value.is_empty())
     );
 
+    // 省略 kind 与 conflictPolicy，验证默认值 file + overwrite 以及 localCopy 精确元数据。
     let source_file = root.path().join("stdio-transfer-src.txt");
     let destination_file = root.path().join("stdio-transfer-dst.txt");
     fs::write(&source_file, "kerminal-stdio-transfer-payload").expect("write transfer source");
@@ -266,12 +335,18 @@ fn stdio_binary_runs_end_to_end_terminal_lifecycle_and_exits_cleanly() {
         "sftp.transfer.enqueue",
         json!({
             "source": { "type": "local", "path": source_file.to_string_lossy() },
-            "destination": { "type": "local", "path": destination_file.to_string_lossy() },
-            "kind": "file",
-            "conflictPolicy": "overwrite"
+            "destination": { "type": "local", "path": destination_file.to_string_lossy() }
         }),
     );
     assert_eq!(enqueued["isError"], Value::Bool(false));
+    assert_eq!(
+        enqueued["structuredContent"]["data"]["transfer"]["operation"],
+        "localCopy"
+    );
+    assert_eq!(
+        enqueued["structuredContent"]["data"]["transfer"]["transportMode"],
+        "localCopy"
+    );
     let transfer_id = enqueued["structuredContent"]["data"]["transfer"]["id"]
         .as_str()
         .expect("enqueued transfer id")
@@ -304,20 +379,43 @@ fn stdio_binary_runs_end_to_end_terminal_lifecycle_and_exits_cleanly() {
         .expect("created session id")
         .to_owned();
 
+    // 验证 terminal.write 的 waitMs 写后顺带回读快照能力。
     let written = client.call_tool(
         "terminal.write",
         json!({
             "sessionId": session_id,
-            "data": "echo KERMINAL_STDIO_OK\r"
+            "data": "echo KERMINAL_STDIO_OK\r",
+            "waitMs": 300
         }),
     );
     assert_eq!(written["isError"], Value::Bool(false));
+    assert!(
+        written["structuredContent"]["data"]["snapshot"]["output"]
+            .as_str()
+            .is_some(),
+        "waitMs > 0 should include inline terminal snapshot: {written}"
+    );
 
     let snap = client.call_tool("terminal.snapshot", json!({ "sessionId": session_id }));
     assert_eq!(snap["isError"], Value::Bool(false));
 
     let closed = client.call_tool("terminal.close", json!({ "sessionId": session_id }));
     assert_eq!(closed["isError"], Value::Bool(false));
+
+    // history.search 应返回结构化 entries 数组与 count 字段。
+    let history = client.call_tool("history.search", json!({ "limit": 10 }));
+    assert_eq!(history["isError"], Value::Bool(false));
+    assert!(
+        history["structuredContent"]["data"]["entries"]
+            .as_array()
+            .is_some(),
+        "history.search must return structured entries array: {history}"
+    );
+    assert!(
+        history["structuredContent"]["data"]["count"]
+            .as_u64()
+            .is_some()
+    );
 
     let status = client.close_and_wait();
     assert!(status.success(), "kerminal-mcp exited with {status}");

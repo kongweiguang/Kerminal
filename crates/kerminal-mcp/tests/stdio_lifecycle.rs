@@ -240,6 +240,7 @@ async fn headless_validation_excludes_desktop_agents_and_blocks_partial_stdio() 
             "remote_connections",
             "host_management",
             "credentials",
+            "files",
             "transfers",
             "operations",
             "commands",
@@ -266,7 +267,9 @@ async fn stdio_transport_exposes_headless_catalog_and_closes_cleanly_on_eof() {
     let (client, server_task) = connect_duplex(services, shutdown).await;
 
     let tools = client.list_all_tools().await.expect("list_tools succeeds");
-    assert_eq!(tools.len(), 20);
+    assert_eq!(tools.len(), 22);
+    assert!(tools.iter().any(|tool| tool.name == "host.list"));
+    assert!(tools.iter().any(|tool| tool.name == "sftp.list"));
     assert!(
         !tools
             .iter()
@@ -279,6 +282,22 @@ async fn stdio_transport_exposes_headless_catalog_and_closes_cleanly_on_eof() {
         .expect("kerminal.help succeeds");
     let help_data = help.structured_content.expect("structured help response");
     assert_eq!(help_data["data"]["transport"], "stdio");
+
+    let bad_help = client
+        .call_tool(call_params(
+            "kerminal.help",
+            json!({ "topic": "overview", "includeSchemas": false }),
+        ))
+        .await
+        .expect("mixed help arguments return structured error");
+    assert_eq!(bad_help.is_error, Some(true));
+    let bad_help_data = bad_help.structured_content.expect("bad help error payload");
+    assert!(
+        bad_help_data["error"]
+            .as_str()
+            .is_some_and(|msg| msg.contains("includeSchemas") && msg.contains("tools")),
+        "help error should explain which topic owns includeSchemas: {bad_help_data}"
+    );
 
     let snapshot = client
         .call_tool(call_params("kerminal.runtime_snapshot", json!({})))

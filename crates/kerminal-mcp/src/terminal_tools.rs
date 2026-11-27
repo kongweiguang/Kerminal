@@ -31,6 +31,8 @@ const DEFAULT_COLUMNS: u16 = 120;
 const DEFAULT_ROWS: u16 = 30;
 const DEFAULT_SNAPSHOT_BYTES: usize = 24 * 1024;
 const MAX_SNAPSHOT_BYTES: usize = 1024 * 1024;
+const MAX_WRITE_WAIT_MS: u64 = 5_000;
+const WRITE_WAIT_SNAPSHOT_BYTES: usize = 8 * 1024;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -69,6 +71,8 @@ struct WriteArgs {
     #[serde(default)]
     binding_generation: Option<u64>,
     data: String,
+    #[serde(default)]
+    wait_ms: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -261,6 +265,10 @@ pub(crate) async fn write(
     if args.data.is_empty() {
         return failure(AppError::invalid("terminal input is empty"));
     }
+    let wait_ms = args.wait_ms.unwrap_or(0);
+    if wait_ms > MAX_WRITE_WAIT_MS {
+        return failure(AppError::invalid("waitMs must be between 0 and 5000"));
+    }
     let scoped = services.agent_scope.is_some();
     // 显式 scoped 目标先查真实会话，使已确认安全的 headless 写入不受设置读取故障影响；
     // 同时避免在后台模式下先解析首选绑定、再发现目标是用户可见终端。
@@ -287,7 +295,8 @@ pub(crate) async fn write(
             {
                 return result;
             }
-            return write_terminal_input(services, session_id, args.data, cancellation).await;
+            return write_terminal_input(services, session_id, args.data, wait_ms, cancellation)
+                .await;
         }
         let routing = match require_agent_command_routing(services).await {
             Ok(routing) => routing,
@@ -310,7 +319,7 @@ pub(crate) async fn write(
         {
             return result;
         }
-        return write_terminal_input(services, session_id, args.data, cancellation).await;
+        return write_terminal_input(services, session_id, args.data, wait_ms, cancellation).await;
     }
     // 隐式 scoped 写入必须在解析首选绑定之前确认路由，避免后台模式触碰用户可见终端。
     // 全局 endpoint 即使携带显式 agentSessionId 也保持原行为，不受该开关约束。
@@ -338,14 +347,18 @@ pub(crate) async fn write(
     if let Some(result) = session_target_gate(services, "terminal.write", &session_id).await {
         return result;
     }
-    write_terminal_input(services, session_id, args.data, cancellation).await
+    write_terminal_input(services, session_id, args.data, wait_ms, cancellation).await
 }
 
-/// 统一执行实际写入，避免路由分支各自复制字节计数和错误映射。
+/// 统一执行实际写入；可选 `wait_ms > 0` 时写后短暂等待并顺带回读最新脱敏输出尾段，
+/// 减少交互式命令场景下 Agent 额外的 snapshot 轮询往返。
+///
+/// @author kongweiguang
 async fn write_terminal_input(
     services: &McpServices,
     session_id: SessionId,
     data: String,
+    wait_ms: u64,
     cancellation: CancellationToken,
 ) -> CallToolResult {
     let bytes_written = data.len();
@@ -353,21 +366,52 @@ async fn write_terminal_input(
         Ok(commands) => commands,
         Err(error) => return failure(error),
     };
-    match commands
-        .write_mcp_terminal_input(session_id, data, cancellation)
+    let receipt = match commands
+        .write_mcp_terminal_input(session_id.clone(), data, cancellation.clone())
         .await
     {
-        Ok(receipt) => success(
-            if receipt.history_error_code.is_some() {
-                "已向终端写入输入字节；命令历史未能保存。".to_owned()
-            } else {
-                "已向终端写入输入字节。".to_owned()
-            },
-            json!({ "bytesWritten": bytes_written }),
-            Vec::new(),
-        ),
-        Err(error) => failure(error),
+        Ok(receipt) => receipt,
+        Err(error) => return failure(error),
+    };
+    let mut payload = json!({ "bytesWritten": bytes_written });
+    if wait_ms > 0 && !cancellation.is_cancelled() {
+        tokio::select! {
+            _ = tokio::time::sleep(std::time::Duration::from_millis(wait_ms)) => {}
+            _ = cancellation.cancelled() => {}
+        }
+        if !cancellation.is_cancelled()
+            && let Ok(snapshot) = services
+                .sessions
+                .plaintext_snapshot(
+                    session_id,
+                    PlainTextSnapshotRequest {
+                        include_scrollback: true,
+                        max_lines: 200,
+                        max_bytes: Some(WRITE_WAIT_SNAPSHOT_BYTES),
+                    },
+                )
+                .await
+        {
+            let (safe_output, redacted) = redact_terminal_text(&snapshot.text);
+            let mut safe_output = safe_output.to_string();
+            let mut truncated = snapshot.truncated;
+            truncate_utf8_to_bytes(&mut safe_output, WRITE_WAIT_SNAPSHOT_BYTES, &mut truncated);
+            payload["snapshot"] = json!({
+                "output": safe_output,
+                "truncated": truncated,
+                "redacted": redacted,
+            });
+        }
     }
+    success(
+        if receipt.history_error_code.is_some() {
+            "已向终端写入输入字节；命令历史未能保存。".to_owned()
+        } else {
+            "已向终端写入输入字节。".to_owned()
+        },
+        payload,
+        Vec::new(),
+    )
 }
 
 /// 返回终端引擎的有界纯文本快照；不会从活动 Tab 猜测 Agent 的输出来源。

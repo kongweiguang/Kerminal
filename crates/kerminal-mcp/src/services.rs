@@ -12,6 +12,7 @@ use kerminal_application::{
         RemoteConnectionService, credentials::CredentialService, management::HostManagementService,
     },
     executor::ApplicationTaskExecutor,
+    files::FileService,
     operations::OperationsService,
     plugins::PluginRegistry,
     preferences::{ConfigurationValidationService, PreferencesService, ProfileService},
@@ -51,6 +52,7 @@ pub struct McpServices {
     pub(crate) remote_connections: Option<Arc<dyn RemoteConnectionService>>,
     pub(crate) host_management: Option<HostManagementService>,
     pub(crate) credentials: Option<CredentialService>,
+    pub(crate) files: Option<FileService>,
     pub(crate) transfers: Option<TransferService>,
     pub(crate) operations: Option<OperationsService>,
     pub(crate) commands: Option<CommandsService>,
@@ -74,6 +76,7 @@ impl McpServices {
             remote_connections: None,
             host_management: None,
             credentials: None,
+            files: None,
             transfers: None,
             operations: None,
             commands: None,
@@ -117,6 +120,14 @@ impl McpServices {
         self.remote_connections = Some(remote);
         self.host_management = Some(hosts);
         self.credentials = Some(credentials);
+        self
+    }
+
+    /// 注入共享文件访问服务，供只读 `sftp.list` 复用既有远端 SFTP provider。
+    ///
+    /// @author kongweiguang
+    pub fn with_files(mut self, files: FileService) -> Self {
+        self.files = Some(files);
         self
     }
 
@@ -208,6 +219,15 @@ impl McpServices {
             .ok_or_else(|| AppError::unsupported("Credential vault capability unavailable"))
     }
 
+    /// 要求统一文件服务存在，供只读 `sftp.list` 浏览远端目录。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn require_files(&self) -> AppResult<&FileService> {
+        self.files
+            .as_ref()
+            .ok_or_else(|| AppError::unsupported("File listing capability unavailable"))
+    }
+
     /// 要求统一传输队列用例存在，SFTP 和容器传输不可各自维护任务状态。
     pub(crate) fn require_transfers(&self) -> AppResult<&TransferService> {
         self.transfers
@@ -289,6 +309,9 @@ impl McpServices {
         }
         if self.credentials.is_none() {
             missing.push("credentials");
+        }
+        if self.files.is_none() {
+            missing.push("files");
         }
         if self.transfers.is_none() {
             missing.push("transfers");

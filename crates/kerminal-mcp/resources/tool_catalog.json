@@ -1,5 +1,5 @@
 {
-  "baseline": "gpui-core-v2",
+  "baseline": "gpui-core-v3",
   "sourceCommit": "17c5d4be46172ca508f92546bfae5fe5ef477f11",
   "source": {
     "registry": "crates/kerminal-mcp/resources/tool_catalog.json::tools",
@@ -25,37 +25,6 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "toolId": {
-            "type": "string",
-            "description": "精确 MCP tool id，例如 terminal.write。"
-          },
-          "family": {
-            "type": "string",
-            "description": "工具族过滤，可用于读取一组相关 tools。",
-            "enum": [
-              "discovery",
-              "agent-session",
-              "terminal",
-              "ssh",
-              "sftp",
-              "tmux",
-              "container",
-              "port-forward",
-              "server-info",
-              "history",
-              "diagnostics",
-              "config",
-              "credentials"
-            ]
-          },
-          "query": {
-            "type": "string",
-            "description": "按工具 id、标题、描述或分类做大小写不敏感搜索。"
-          },
-          "includeSchemas": {
-            "type": "boolean",
-            "description": "是否返回 inputSchema，默认 true；false 时只返回摘要、示例和安全标注。"
-          },
           "topic": {
             "type": "string",
             "enum": [
@@ -65,11 +34,39 @@
               "tools",
               "operation"
             ],
-            "description": "帮助主题；指定工具筛选时默认 tools，指定 intent 时默认 operation。"
+            "description": "帮助主题；指定 toolId/family/query/includeSchemas 时默认 tools，指定 intent/goal 时默认 operation。不要跨主题混传参数。"
+          },
+          "toolId": {
+            "type": "string",
+            "description": "仅 topic=tools：精确 MCP tool id，例如 terminal.write 或 host.list。"
+          },
+          "family": {
+            "type": "string",
+            "description": "仅 topic=tools：工具族过滤，读取一组相关 tools。",
+            "enum": [
+              "discovery",
+              "hosts",
+              "agent-session",
+              "terminal",
+              "ssh",
+              "sftp",
+              "port-forward",
+              "history",
+              "config",
+              "credentials"
+            ]
+          },
+          "query": {
+            "type": "string",
+            "description": "仅 topic=tools：按工具 id、标题、描述或分类做大小写不敏感搜索。"
+          },
+          "includeSchemas": {
+            "type": "boolean",
+            "description": "仅 topic=tools：是否返回 inputSchema，默认 true；false 时只返回摘要、示例和安全标注。"
           },
           "intent": {
             "type": "string",
-            "description": "操作意图，默认 overview。",
+            "description": "仅 topic=operation：操作意图，默认 overview。",
             "enum": [
               "overview",
               "terminal",
@@ -88,7 +85,7 @@
           },
           "goal": {
             "type": "string",
-            "description": "用户目标的可选自然语言摘要；仅回显帮助 Agent 对齐上下文。"
+            "description": "仅 topic=operation：用户目标的可选自然语言摘要，仅回显帮助对齐上下文。"
           }
         },
         "required": []
@@ -98,7 +95,7 @@
     {
       "name": "kerminal.runtime_snapshot",
       "title": "读取 Kerminal 运行态快照",
-      "description": "返回当前 Kerminal 运行态摘要：终端、Agent session、targetBinding、端口转发、本机代理入口和 MCP 工具数量，并说明外部 MCP 默认后台、headless PTY 与显式 UI Tab 的执行路径；不读取 secrets，不提供文件型配置 CRUD。",
+      "description": "返回当前 Kerminal 运行态摘要：传输模式（stdio/http）、已保存主机数、活动终端、Agent 会话、端口转发和可用工具族；只读，不读取 secrets。",
       "category": "diagnostics",
       "annotations": {
         "readOnlyHint": true,
@@ -117,9 +114,60 @@
       "agentScoped": false
     },
     {
+      "name": "host.list",
+      "title": "列出已保存主机",
+      "description": "只读列出 Kerminal 已保存的主机与分组，返回稳定 hostId、名称、分组、协议、地址、端口、用户名、认证方式和标签，供远程命令、终端、文件传输和端口转发工具选用；绝不返回密码、私钥或 vault 引用。",
+      "category": "ssh",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "enabled": true,
+      "exposedToMcp": true,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "可选模糊关键词，大小写不敏感匹配主机名称、地址、用户名、分组名、标签或备注。"
+          },
+          "groupId": {
+            "type": "string",
+            "description": "可选精确主机分组 id。"
+          },
+          "groupName": {
+            "type": "string",
+            "description": "可选主机分组名称关键词。"
+          },
+          "protocol": {
+            "type": "string",
+            "description": "可选协议筛选。",
+            "enum": [
+              "ssh",
+              "sftp",
+              "rdp",
+              "telnet",
+              "serial"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "description": "返回数量上限，默认 50，范围 1–200。",
+            "minimum": 1,
+            "maximum": 200
+          }
+        },
+        "required": []
+      },
+      "agentScoped": false
+    },
+    {
       "name": "terminal.create",
       "title": "创建后台终端",
-      "description": "为持久、交互或 local shell 创建可操作的 headless PTY；target=local 支持本地 shell，target=ssh 使用已保存 SSH 主机的登录 shell，返回 sessionId 供 terminal.snapshot/write/resize/close 使用，不创建 UI pane 或 Tab。外部 MCP 必须沿用该显式 sessionId；内置右栏 Agent 的 session-terminal 才可按 targetBinding 解析现有用户终端。",
+      "description": "为持久、交互或 local shell 创建可操作的 headless PTY；target=local 支持本地 shell，target=ssh 使用已保存 SSH 主机的登录 shell（可先用 host.list 获取 hostId），返回 sessionId 供 terminal.snapshot/write/resize/close 使用，不创建 UI pane 或 Tab。",
       "category": "terminal",
       "annotations": {
         "readOnlyHint": false,
@@ -154,16 +202,20 @@
             "description": "可选 shell；仅 target=local 时生效，target=ssh 使用已保存主机的登录 shell。"
           },
           "cols": {
-            "type": "number",
-            "description": "可选列数，默认 120。"
+            "type": "integer",
+            "description": "可选列数，默认 120，范围 20–500。",
+            "minimum": 20,
+            "maximum": 500
           },
           "rows": {
-            "type": "number",
-            "description": "可选行数，默认 30。"
+            "type": "integer",
+            "description": "可选行数，默认 30，范围 5–200。",
+            "minimum": 5,
+            "maximum": 200
           },
           "agentSessionId": {
             "type": "string",
-            "description": "可选 Agent session id，仅作为调用关联信息，不限制 global scope；省略时创建可供第三方 MCP 使用的全局 headless session。"
+            "description": "可选 Agent session id，仅作为调用关联信息。"
           }
         },
         "required": []
@@ -173,7 +225,7 @@
     {
       "name": "terminal.write",
       "title": "写入终端",
-      "description": "向既有终端写入原始输入。外部 MCP 仅在 terminal.create 返回的 headless sessionId 或用户明确指定并确认的 UI Tab sessionId 上使用；可见输入/输出不是默认路径。内置右栏 Agent/session-terminal 仍使用 global scope 和 targetBinding 首选目标，不额外创建 Kerminal 确认步骤。本描述是静态目录说明；实际命令路由（可见终端或后台 headless）以每次调用读取的已提交设置为准，响应的 nextHints 会实时说明当前路径，设置不可读时不会静默按可见终端放行。",
+      "description": "向既有终端写入原始 UTF-8 输入（执行命令行请以 \\r 结尾）。外部 MCP 必须传入 terminal.create 返回的显式 sessionId 或用户明确指定的 UI Tab sessionId；可选 waitMs（0–5000）用于在写入后短暂等待并顺带返回最新输出快照，减少额外轮询。",
       "category": "terminal",
       "annotations": {
         "readOnlyHint": false,
@@ -189,19 +241,25 @@
         "properties": {
           "sessionId": {
             "type": "string",
-            "description": "外部 MCP 使用 terminal.create 后必须传回的显式 session id，或用户明确指定并确认的 UI Tab session id；内置右栏 Agent 可省略并按 targetBinding 解析，Agent session 的 scope 为 global。"
+            "description": "外部 MCP 使用 terminal.create 后必须传回的显式 session id，或用户明确指定并确认的 UI Tab session id；内置右栏 Agent 可省略并按 targetBinding 解析。"
           },
           "agentSessionId": {
             "type": "string",
-            "description": "Kerminal Agent session id；仅内置右栏 Agent/session-terminal 用于解析 targetBinding 和 global scope。"
+            "description": "Kerminal Agent session id；仅内置右栏 Agent/session-terminal 用于解析 targetBinding。"
           },
           "bindingGeneration": {
             "type": "number",
-            "description": "兼容旧调用的可选 generation；当前 targetBinding 或显式 sessionId 路径无需提供。"
+            "description": "兼容旧调用的可选 generation；普通显式 sessionId 路径无需提供。"
           },
           "data": {
             "type": "string",
-            "description": "写入终端的原始输入。"
+            "description": "写入终端的原始 UTF-8 输入；发送 shell 命令时通常需要以 \\r 结尾。"
+          },
+          "waitMs": {
+            "type": "integer",
+            "description": "可选写后等待毫秒数（0–5000，默认 0 不等待）；大于 0 时等待后顺带在 data.snapshot 返回最近输出尾段。",
+            "minimum": 0,
+            "maximum": 5000
           }
         },
         "required": [
@@ -213,7 +271,7 @@
     {
       "name": "terminal.snapshot",
       "title": "读取终端快照",
-      "description": "读取指定 headless session 或用户明确指定的 UI Tab 的最近输出快照，用于写入前确认上下文；内置右栏 Agent/session-terminal 也可按 targetBinding 读取 global scope 成员。",
+      "description": "读取指定 headless session 或用户明确指定的 UI Tab 的最近输出快照；内置右栏 Agent/session-terminal 也可按 targetBinding 读取。",
       "category": "terminal",
       "annotations": {
         "readOnlyHint": true,
@@ -233,11 +291,13 @@
           },
           "agentSessionId": {
             "type": "string",
-            "description": "Kerminal Agent session id；仅内置右栏 Agent/session-terminal 用于解析 targetBinding 和 global scope。"
+            "description": "Kerminal Agent session id；仅内置右栏 Agent/session-terminal 用于解析 targetBinding。"
           },
           "maxBytes": {
-            "type": "number",
-            "description": "最多读取的最近输出字节数，默认 24576。"
+            "type": "integer",
+            "description": "最多读取的最近输出字节数，默认 24576，范围 1–1048576。",
+            "minimum": 1,
+            "maximum": 1048576
           }
         },
         "required": []
@@ -247,7 +307,7 @@
     {
       "name": "kerminal.agent.target_context",
       "title": "读取 Agent 目标上下文",
-      "description": "读取内置右栏 Agent 的 targetBinding 首选目标、global scope、live/stale 状态和最近终端输出快照；terminals 中 UI 会话带 tabId/paneId，显式 sessionId 读取非首选 pane 不重绑首选目标；外部 MCP 默认不因该上下文切换到可见 Tab。",
+      "description": "读取内置右栏 Agent 的 targetBinding 首选目标、global scope、live/stale 状态和最近终端输出快照；terminals 中 UI 会话带 tabId/paneId，显式 sessionId 读取非首选 pane 不重绑首选目标。",
       "category": "terminal",
       "annotations": {
         "readOnlyHint": true,
@@ -266,8 +326,10 @@
             "description": "Kerminal Agent session id。"
           },
           "maxBytes": {
-            "type": "number",
-            "description": "最多读取的最近输出字节数，默认 24576。"
+            "type": "integer",
+            "description": "最多读取的最近输出字节数，默认 24576，范围 1–1048576。",
+            "minimum": 1,
+            "maximum": 1048576
           }
         },
         "required": [
@@ -313,7 +375,7 @@
     {
       "name": "terminal.resize",
       "title": "调整终端尺寸",
-      "description": "同步 rows/cols 到后端会话。",
+      "description": "同步 cols/rows 到后端会话。",
       "category": "terminal",
       "annotations": {
         "readOnlyHint": false,
@@ -336,12 +398,16 @@
             "description": "Agent session id；提供时校验当前 scope。"
           },
           "cols": {
-            "type": "number",
-            "description": "目标列数。"
+            "type": "integer",
+            "description": "目标列数，范围 20–500。",
+            "minimum": 20,
+            "maximum": 500
           },
           "rows": {
-            "type": "number",
-            "description": "目标行数。"
+            "type": "integer",
+            "description": "目标行数，范围 5–200。",
+            "minimum": 5,
+            "maximum": 200
           }
         },
         "required": [
@@ -355,7 +421,7 @@
     {
       "name": "terminal.list",
       "title": "列出终端会话",
-      "description": "读取当前运行时全部用户终端会话摘要；Agent endpoint 默认按 global scope 返回所有 Kerminal tabs 的用户终端及断开 pane 成员，targetBinding 仅标记内置 Agent 的首选目标。外部 MCP 可用该列表做后台会话查询、诊断和清理；列表可见不等于 UI 操作授权，只有用户明确要求操作某个 UI Tab 时才可选择对应 sessionId 写入。",
+      "description": "读取当前运行时全部用户终端会话摘要；外部 MCP 可用该列表做后台会话查询、诊断和清理。",
       "category": "terminal",
       "annotations": {
         "readOnlyHint": true,
@@ -381,7 +447,7 @@
     {
       "name": "terminal.close",
       "title": "关闭终端会话",
-      "description": "关闭并移除指定本地终端会话；调用前确认由 MCP host 负责。",
+      "description": "关闭并移除指定终端会话；调用前确认由 MCP host 负责。",
       "category": "terminal",
       "annotations": {
         "readOnlyHint": false,
@@ -413,7 +479,7 @@
     {
       "name": "kerminal.host.upsert_with_credential",
       "title": "保存主机和凭据",
-      "description": "创建或更新 SSH password 主机，并把明文密码写入 Kerminal encrypted vault；公开 hosts/*.toml 只保存 secret_ref。调用前确认由 MCP host 负责。",
+      "description": "创建或更新 SSH/SFTP 主机，支持密码、私钥（可选口令）和 SSH Agent 认证；明文凭据写入 Kerminal encrypted vault，公开 hosts/*.toml 只保存 secret_ref。更新既有主机（传 id）时可省略凭据以沿用原 vault 引用。",
       "category": "ssh",
       "annotations": {
         "readOnlyHint": false,
@@ -429,38 +495,75 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "可选主机 id；传入时更新该主机。"
+            "description": "可选主机 id；传入时更新该主机并可在省略凭据时沿用原 vault 引用。"
           },
           "groupId": {
             "type": "string",
-            "description": "可选主机分组 id。"
+            "description": "可选主机分组 id；传空字符串清除分组。"
           },
           "name": {
             "type": "string",
             "description": "主机名称。"
           },
+          "protocol": {
+            "type": "string",
+            "description": "可选协议，默认 ssh（更新既有主机时默认沿用原协议）。",
+            "enum": [
+              "ssh",
+              "sftp"
+            ]
+          },
           "host": {
             "type": "string",
-            "description": "SSH 主机名或 IP。"
+            "description": "主机名或 IP。"
           },
           "port": {
-            "type": "number",
-            "description": "SSH 端口；默认 22。"
+            "type": "integer",
+            "description": "端口，默认 22，范围 1–65535。",
+            "minimum": 1,
+            "maximum": 65535
           },
           "username": {
             "type": "string",
-            "description": "SSH 用户名。"
+            "description": "登录用户名。"
+          },
+          "authType": {
+            "type": "string",
+            "description": "认证方式；省略时按传入的 password/privateKey 自动推断，更新且未传凭据时沿用原方式。",
+            "enum": [
+              "password",
+              "privateKey",
+              "agent"
+            ]
           },
           "password": {
             "type": "string",
-            "description": "本次保存的 SSH 明文密码；只写入 encrypted vault。"
+            "description": "密码认证的明文密码；只写入 encrypted vault。"
+          },
+          "privateKey": {
+            "type": "string",
+            "description": "私钥认证的 PEM 私钥正文；只写入 encrypted vault。"
+          },
+          "passphrase": {
+            "type": "string",
+            "description": "可选私钥口令（仅 authType=privateKey 有效）；只写入 encrypted vault。"
+          },
+          "note": {
+            "type": "string",
+            "description": "可选备注说明；传空字符串清除备注。"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "可选标签列表。"
           }
         },
         "required": [
           "name",
           "host",
-          "username",
-          "password"
+          "username"
         ]
       },
       "agentScoped": false
@@ -526,7 +629,7 @@
     {
       "name": "ssh.command",
       "title": "执行远程命令",
-      "description": "执行一次后台 SSH 命令。右栏助手开启终端回显时，对绑定主机使用 terminal.write。支持明确 hostId，或按分组、名称、地址、用户名、端口定位已保存主机。目标缺失或有歧义时报错，复用加密凭据，不创建 UI Tab。",
+      "description": "在已保存 SSH 主机上执行一次后台命令（可用于普通运维、docker/容器、tmux、日志与系统查询）。支持明确 hostId（推荐先用 host.list 获取）或按分组、名称、地址、用户名、端口定位；支持可选 cwd 切换远端工作目录，复用加密凭据，不创建 UI Tab。",
       "category": "ssh",
       "annotations": {
         "readOnlyHint": false,
@@ -565,12 +668,18 @@
             "description": "可选 SSH 用户名。"
           },
           "port": {
-            "type": "number",
-            "description": "可选 SSH 端口。"
+            "type": "integer",
+            "description": "可选 SSH 端口，范围 1–65535。",
+            "minimum": 1,
+            "maximum": 65535
           },
           "command": {
             "type": "string",
             "description": "远程 shell 命令或脚本片段。"
+          },
+          "cwd": {
+            "type": "string",
+            "description": "可选远端工作目录；传入时以安全 POSIX 转义先切换到该目录再执行命令。"
           },
           "proxyUrl": {
             "type": "string",
@@ -585,12 +694,16 @@
             ]
           },
           "timeoutSeconds": {
-            "type": "number",
-            "description": "执行超时时间，单位秒。"
+            "type": "integer",
+            "description": "执行超时时间（秒），默认 30，范围 1–300。",
+            "minimum": 1,
+            "maximum": 300
           },
           "maxOutputBytes": {
-            "type": "number",
-            "description": "stdout/stderr 最大保留字节数。"
+            "type": "integer",
+            "description": "stdout/stderr 最大保留字节数，默认 16384，范围 256–131072。",
+            "minimum": 256,
+            "maximum": 131072
           }
         },
         "required": [
@@ -600,9 +713,47 @@
       "agentScoped": false
     },
     {
+      "name": "sftp.list",
+      "title": "列出远端目录",
+      "description": "只读列出一层远端 SFTP 目录内容（含文件名、路径、类型、大小、修改时间与权限），适用于 SFTP-only 主机及传输前确认远端路径。",
+      "category": "sftp",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "enabled": true,
+      "exposedToMcp": true,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "hostId": {
+            "type": "string",
+            "description": "已保存的 SSH/SFTP 主机 id（可通过 host.list 获取）。"
+          },
+          "path": {
+            "type": "string",
+            "description": "可选远端目录路径，默认当前登录目录 \".\"。"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "返回条目上限，默认 100，范围 1–500。",
+            "minimum": 1,
+            "maximum": 500
+          }
+        },
+        "required": [
+          "hostId"
+        ]
+      },
+      "agentScoped": false
+    },
+    {
       "name": "sftp.transfer.enqueue",
       "title": "创建 SFTP 传输任务",
-      "description": "按 source -> destination 快速入队并返回任务 id；后台传输没有总时长限制，默认 180 秒无确认进度才触发保护。随后用 sftp.transfer.list 按 transferId 查询终态；安全文件任务首次停滞自动恢复一次，终态 retryable=true 再用 sftp.transfer.retry 继续。大文件无需擅自提高 idleTimeoutSeconds，正式文件尚未出现不代表传输失败。",
+      "description": "按 source -> destination 快速入队并返回 transferId；kind 默认 file，conflictPolicy 默认 overwrite。随后用 sftp.transfer.list 按 transferId 查询终态；大文件无需提高 idleTimeoutSeconds。",
       "category": "sftp",
       "annotations": {
         "readOnlyHint": false,
@@ -615,16 +766,6 @@
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
-        "allOf": [
-          {
-            "required": [
-              "source",
-              "destination",
-              "kind",
-              "conflictPolicy"
-            ]
-          }
-        ],
         "properties": {
           "source": {
             "description": "源端点",
@@ -720,7 +861,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "传输对象类型。",
+            "description": "传输对象类型，默认 file。",
             "enum": [
               "file",
               "directory"
@@ -728,7 +869,7 @@
           },
           "conflictPolicy": {
             "type": "string",
-            "description": "目标已存在时的处理方式。",
+            "description": "目标已存在时的处理方式，默认 overwrite。",
             "enum": [
               "overwrite",
               "skip",
@@ -736,19 +877,23 @@
             ]
           },
           "idleTimeoutSeconds": {
-            "type": "number",
-            "description": "可选的连续无字节进度保护秒数；30-3600，未传时使用全局设置。不会限制传输总时长。",
+            "type": "integer",
+            "description": "可选的连续无字节进度保护秒数；30–3600，未传时使用全局设置。",
             "minimum": 30,
             "maximum": 3600
           }
-        }
+        },
+        "required": [
+          "source",
+          "destination"
+        ]
       },
       "agentScoped": false
     },
     {
       "name": "sftp.transfer.list",
       "title": "列出 SFTP 传输任务",
-      "description": "读取 SFTP 队列、状态和进度；可按 transferId 精确查询。status=running 且 phase=waiting 时继续查询，recoveryAttempt=1 表示一次自动恢复进行过。终态 retryable=true 时可按 id 使用 sftp.transfer.retry。",
+      "description": "读取 SFTP 队列、状态和进度；可按 transferId 精确查询。status=running 且 phase=waiting 时继续查询，终态 retryable=true 时可用 sftp.transfer.retry 继续。",
       "category": "sftp",
       "annotations": {
         "readOnlyHint": true,
@@ -774,7 +919,7 @@
     {
       "name": "sftp.transfer.cancel",
       "title": "取消 SFTP 传输任务",
-      "description": "请求取消指定传输任务；调用是短请求，继续按 transferId 查询，直到 canceled、failed 或 succeeded。若原子提交已成功，保留 succeeded。调用前确认由 MCP host 负责。",
+      "description": "请求取消指定传输任务；调用是短请求，继续按 transferId 查询直到终态。若原子提交已成功，保留 succeeded。",
       "category": "sftp",
       "annotations": {
         "readOnlyHint": false,
@@ -802,7 +947,7 @@
     {
       "name": "sftp.transfer.retry",
       "title": "继续 SFTP 传输任务",
-      "description": "继续指定的可重试 SFTP 传输；复用原始端点、冲突策略和无进度阈值。resumable=true 时从已确认断点继续，resumable=false 时从头传输；调用只表示已入队，不代表已完成。调用前确认由 MCP host 负责。",
+      "description": "继续指定的可重试 SFTP 传输（由 list 返回 retryable=true）；复用原始端点、冲突策略和无进度阈值，resumable=true 时从已确认断点续传。",
       "category": "sftp",
       "annotations": {
         "readOnlyHint": false,
@@ -830,7 +975,7 @@
     {
       "name": "port_forward.create",
       "title": "创建端口转发",
-      "description": "创建 SSH 端口转发，包括本机和远端 SOCKS 转发。",
+      "description": "在已保存 SSH 主机上创建端口转发（local/remote/dynamic/remoteDynamic），默认监听 127.0.0.1。",
       "category": "portForward",
       "annotations": {
         "readOnlyHint": false,
@@ -846,15 +991,15 @@
         "properties": {
           "hostId": {
             "type": "string",
-            "description": "远程主机 id。"
+            "description": "远程主机 id（可通过 host.list 获取）。"
           },
           "name": {
             "type": "string",
-            "description": "用户可见转发名称。"
+            "description": "可选转发名称。"
           },
           "kind": {
             "type": "string",
-            "description": "转发类型。",
+            "description": "转发类型：local（本地转发）、remote（远程转发）、dynamic（本地 SOCKS5）、remoteDynamic（远端 SOCKS5）。",
             "enum": [
               "local",
               "remote",
@@ -882,20 +1027,24 @@
             "description": "远端监听地址。"
           },
           "sourcePort": {
-            "type": "number",
-            "description": "监听端口；remote 时为远端端口。"
+            "type": "integer",
+            "description": "监听端口（1–65535，不支持 0）；remote 时为远端端口。",
+            "minimum": 1,
+            "maximum": 65535
           },
           "targetHost": {
             "type": "string",
-            "description": "目标主机；dynamic 转发可为空。"
+            "description": "目标主机；local/remote 必填，dynamic/remoteDynamic 不能传。"
           },
           "targetPort": {
-            "type": "number",
-            "description": "目标端口；dynamic 转发可为空。"
+            "type": "integer",
+            "description": "目标端口（1–65535）；local/remote 必填，dynamic/remoteDynamic 不能传。",
+            "minimum": 1,
+            "maximum": 65535
           },
           "remoteAccessScope": {
             "type": "string",
-            "description": "远端监听范围；非 loopback 需 GatewayPorts。",
+            "description": "远端监听范围；非 loopback 需远端开启 GatewayPorts。",
             "enum": [
               "loopback",
               "privateNetwork",
@@ -926,7 +1075,7 @@
     {
       "name": "port_forward.list",
       "title": "列出端口转发",
-      "description": "读取端口转发配置和状态。",
+      "description": "读取当前运行时的端口转发配置和状态。",
       "category": "portForward",
       "annotations": {
         "readOnlyHint": true,
@@ -947,7 +1096,7 @@
     {
       "name": "port_forward.close",
       "title": "停止端口转发",
-      "description": "停止转发会话并保留配置；调用前确认由 MCP host 负责。",
+      "description": "停止指定转发会话并保留配置；调用前确认由 MCP host 负责。",
       "category": "portForward",
       "annotations": {
         "readOnlyHint": false,
@@ -975,7 +1124,7 @@
     {
       "name": "history.search",
       "title": "搜索命令历史",
-      "description": "读取本地命令历史摘要；不会执行命令。",
+      "description": "只读搜索命令历史，返回结构化 entries 数组与摘要；不会执行命令。",
       "category": "history",
       "annotations": {
         "readOnlyHint": true,
@@ -1024,8 +1173,10 @@
             "description": "终端 session id。"
           },
           "limit": {
-            "type": "number",
-            "description": "返回数量上限。"
+            "type": "integer",
+            "description": "返回数量上限，范围 1–200。",
+            "minimum": 1,
+            "maximum": 200
           }
         },
         "required": []

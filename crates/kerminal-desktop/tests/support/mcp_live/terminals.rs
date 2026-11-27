@@ -189,7 +189,7 @@ async fn agent_context(
         .serve(StreamableHttpClientTransport::from_uri(scoped_endpoint))
         .await
         .unwrap();
-    assert_eq!(client.peer().list_all_tools().await.unwrap().len(), 21);
+    assert_eq!(client.peer().list_all_tools().await.unwrap().len(), 23);
     let call = async |tool: &'static str, args: Value, expect_error: bool| {
         let result = timeout(
             Duration::from_secs(30),

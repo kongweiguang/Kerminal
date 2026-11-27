@@ -715,6 +715,7 @@ impl DesktopComposition {
                 host_management.clone(),
                 credential_service.clone(),
             )
+            .with_files(files.clone())
             .with_transfers(transfers.clone())
             .with_operations(operations.as_ref().clone())
             .with_commands(commands.as_ref().clone())

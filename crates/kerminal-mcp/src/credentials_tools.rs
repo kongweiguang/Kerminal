@@ -45,7 +45,20 @@ struct HostUpsertArgs {
     #[serde(default)]
     port: Option<u16>,
     username: String,
-    password: String,
+    #[serde(default)]
+    protocol: Option<String>,
+    #[serde(default)]
+    auth_type: Option<String>,
+    #[serde(default)]
+    password: Option<String>,
+    #[serde(default)]
+    private_key: Option<String>,
+    #[serde(default)]
+    passphrase: Option<String>,
+    #[serde(default)]
+    note: Option<String>,
+    #[serde(default)]
+    tags: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -77,7 +90,7 @@ pub(crate) async fn dispatch(
     }
 }
 
-/// 保持冻结的凭据输入契约；更新仅替换声明字段，不能重置已有备注、终端、传输和显示选项。
+/// 保持冻结的凭据输入契约并扩展私钥/Agent 认证与免密更新；未声明字段保留既有主机配置。
 /// 凭据发布仍经过 vault-save→host-CAS，失败时不丢失可核对的旧引用。
 ///
 /// @author kongweiguang
@@ -90,8 +103,16 @@ async fn upsert_host(
         Ok(args) => args,
         Err(error) => return failure(error),
     };
-    let password = match secret_value(std::mem::take(&mut args.password)) {
+    let password = match args.password.take().map(secret_value).transpose() {
         Ok(password) => password,
+        Err(error) => return failure(error),
+    };
+    let private_key = match args.private_key.take().map(secret_value).transpose() {
+        Ok(private_key) => private_key,
+        Err(error) => return failure(error),
+    };
+    let passphrase = match args.passphrase.take().map(secret_value).transpose() {
+        Ok(passphrase) => passphrase,
         Err(error) => return failure(error),
     };
     let hosts = match services.require_host_management() {
@@ -103,9 +124,19 @@ async fn upsert_host(
         Err(error) => return failure(error),
     };
     let port = args.port.unwrap_or(22);
-    let protocol = existing
-        .as_ref()
-        .map_or(RemoteProtocol::Ssh, |host| host.protocol);
+    if port == 0 {
+        return failure(AppError::invalid("port must be between 1 and 65535"));
+    }
+    let protocol = match args.protocol.as_deref().map(str::trim) {
+        None | Some("") => existing
+            .as_ref()
+            .map_or(RemoteProtocol::Ssh, |host| host.protocol),
+        Some(value) => match value.to_ascii_lowercase().as_str() {
+            "ssh" => RemoteProtocol::Ssh,
+            "sftp" => RemoteProtocol::Sftp,
+            _ => return failure(AppError::invalid("protocol must be ssh or sftp")),
+        },
+    };
     if !matches!(
         protocol,
         RemoteProtocol::Ssh | RemoteProtocol::Sftp | RemoteProtocol::Rdp
@@ -123,32 +154,113 @@ async fn upsert_host(
     ) {
         return result;
     }
+
+    let authentication_mode = match resolve_authentication_mode(
+        args.auth_type.as_deref(),
+        password.is_some(),
+        private_key.is_some(),
+        existing.as_ref().map(|host| host.authentication_mode),
+        protocol,
+    ) {
+        Ok(mode) => mode,
+        Err(error) => return failure(error),
+    };
+    if authentication_mode != HostAuthenticationMode::PrivateKey && passphrase.is_some() {
+        return failure(AppError::invalid(
+            "passphrase is only valid when authType is privateKey",
+        ));
+    }
+    if authentication_mode == HostAuthenticationMode::Agent
+        && (password.is_some() || private_key.is_some())
+    {
+        return failure(AppError::invalid(
+            "agent authentication cannot be combined with password or privateKey",
+        ));
+    }
+
+    let mut credential_changes = Vec::new();
+    match authentication_mode {
+        HostAuthenticationMode::Password => {
+            if let Some(secret) = password {
+                let slot = if protocol == RemoteProtocol::Rdp {
+                    HostCredentialSlot::RdpPassword
+                } else {
+                    HostCredentialSlot::TargetPassword
+                };
+                credential_changes.push(HostCredentialChange::Replace { slot, secret });
+            } else if existing.as_ref().and_then(credential_reference).is_none() {
+                return failure(AppError::invalid(
+                    "password authentication requires password when creating a new host or switching from another authType",
+                ));
+            }
+        }
+        HostAuthenticationMode::PrivateKey => {
+            if let Some(secret) = private_key {
+                credential_changes.push(HostCredentialChange::Replace {
+                    slot: HostCredentialSlot::TargetPrivateKey,
+                    secret,
+                });
+            } else if !existing.as_ref().is_some_and(|host| {
+                matches!(
+                    host.authentication,
+                    Some(SshAuthentication::PrivateKey { .. })
+                )
+            }) {
+                return failure(AppError::invalid(
+                    "privateKey authentication requires privateKey when creating a new host or switching from another authType",
+                ));
+            }
+            if let Some(secret) = passphrase {
+                credential_changes.push(HostCredentialChange::Replace {
+                    slot: HostCredentialSlot::TargetKeyPassphrase,
+                    secret,
+                });
+            }
+        }
+        HostAuthenticationMode::Agent => {}
+    }
+
     let host_id = existing.as_ref().map(|host| host.id.clone());
     let group_id = requested_group(
         args.group_id,
         existing.as_ref().and_then(|host| host.group_id.clone()),
     );
+    let note = match args.note {
+        Some(value) if value.trim().is_empty() => None,
+        Some(value) => Some(value),
+        None => existing.as_ref().and_then(|host| host.note.clone()),
+    };
+    let tags = match args.tags {
+        Some(tags) => tags
+            .into_iter()
+            .map(|tag| tag.trim().to_owned())
+            .filter(|tag| !tag.is_empty())
+            .collect(),
+        None => existing
+            .as_ref()
+            .map_or_else(Vec::new, |host| host.tags.clone()),
+    };
     let draft = HostDraft {
         id: host_id,
         group_id,
         name: args.name.trim().to_owned(),
-        note: existing.as_ref().and_then(|host| host.note.clone()),
+        note,
         protocol,
         endpoint: kerminal_domain::connections::HostEndpoint {
             host: args.host.trim().to_owned(),
             port,
             username: args.username.trim().to_owned(),
         },
-        authentication: None,
-        authentication_mode: HostAuthenticationMode::Password,
+        authentication: existing
+            .as_ref()
+            .and_then(|host| host.authentication.clone()),
+        authentication_mode,
         rdp_password: existing.as_ref().and_then(|host| host.rdp_password.clone()),
         route: existing
             .as_ref()
             .map_or_else(HostRouteSettings::default, |host| host.route.clone()),
         serial: None,
-        tags: existing
-            .as_ref()
-            .map_or_else(Vec::new, |host| host.tags.clone()),
+        tags,
         sort_order: existing.as_ref().map_or(0, |host| host.sort_order),
         connect_timeout_ms: existing
             .as_ref()
@@ -167,55 +279,62 @@ async fn upsert_host(
             .map_or_else(Default::default, |host| host.rdp_display.clone()),
     };
     let expected_revision = existing.as_ref().map(|host| host.revision.clone());
-    let slot = if protocol == RemoteProtocol::Rdp {
-        HostCredentialSlot::RdpPassword
-    } else {
-        HostCredentialSlot::TargetPassword
-    };
     let receipt = match hosts
-        .save_host_with_credentials(
-            draft,
-            expected_revision,
-            vec![HostCredentialChange::Replace {
-                slot,
-                secret: password,
-            }],
-            cancellation,
-        )
+        .save_host_with_credentials(draft, expected_revision, credential_changes, cancellation)
         .await
     {
         Ok(receipt) => receipt,
         Err(error) => return failure(error),
     };
     let secret_ref = credential_reference(&receipt.host);
-    let Some(secret_ref) = secret_ref else {
+    if authentication_mode != HostAuthenticationMode::Agent && secret_ref.is_none() {
         return failure(AppError::infrastructure(
             "已保存主机缺少凭据引用，配置需要重新读取确认",
         ));
-    };
+    }
     let cleanup_note = match receipt.cleanup {
         kerminal_application::connections::management::CredentialCleanupStatus::Complete => {
             String::new()
         }
         kerminal_application::connections::management::CredentialCleanupStatus::Deferred {
             remaining,
-        } => format!("旧凭据清理暂缓（待核对 {} 条）。", remaining),
+        } => format!("旧凭据清理暂缓（待核对 {remaining} 条）。"),
     };
     let host = receipt.host;
+    let auth_type_str = match host.authentication_mode {
+        HostAuthenticationMode::Password => "password",
+        HostAuthenticationMode::PrivateKey => "privateKey",
+        HostAuthenticationMode::Agent => "agent",
+    };
+    let credential_status = if host.authentication_mode == HostAuthenticationMode::Agent {
+        "agent"
+    } else {
+        "vault"
+    };
+    let summary_detail = if host.authentication_mode == HostAuthenticationMode::Agent {
+        "使用 SSH Agent 认证"
+    } else {
+        "凭据已写入或沿用 encrypted vault"
+    };
     success(
         format!(
-            "主机已保存：{}@{}:{}，凭据已写入 encrypted vault。{}",
-            host.endpoint.username, host.endpoint.host, host.endpoint.port, cleanup_note
+            "主机已保存：{}@{}:{}，{}。{}",
+            host.endpoint.username,
+            host.endpoint.host,
+            host.endpoint.port,
+            summary_detail,
+            cleanup_note
         ),
         json!({
             "hostId": host.id.as_str(),
             "name": host.name,
+            "protocol": capabilities::remote_protocol_token(host.protocol),
             "host": host.endpoint.host,
             "port": host.endpoint.port,
             "username": host.endpoint.username,
-            "authType": "password",
-            "secretRef": secret_ref.as_str(),
-            "credentialStatus": "vault"
+            "authType": auth_type_str,
+            "secretRef": secret_ref.as_ref().map(CredentialRef::as_str),
+            "credentialStatus": credential_status
         }),
         vec![],
     )
@@ -336,6 +455,64 @@ fn requested_group(requested: Option<String>, existing: Option<String>) -> Optio
     }
 }
 
+/// 按显式 authType、传入凭据与既有主机状态推导认证模式，拒绝互相矛盾的凭据组合。
+///
+/// @author kongweiguang
+fn resolve_authentication_mode(
+    requested: Option<&str>,
+    has_password: bool,
+    has_private_key: bool,
+    existing: Option<HostAuthenticationMode>,
+    protocol: RemoteProtocol,
+) -> Result<HostAuthenticationMode, AppError> {
+    if has_password && has_private_key {
+        return Err(AppError::invalid(
+            "password and privateKey cannot both be provided in the same request",
+        ));
+    }
+    if protocol == RemoteProtocol::Rdp {
+        if has_private_key || matches!(requested, Some("privateKey" | "agent")) {
+            return Err(AppError::invalid(
+                "RDP hosts only support password authentication",
+            ));
+        }
+        return Ok(HostAuthenticationMode::Password);
+    }
+    match requested.map(str::trim) {
+        Some("password") => {
+            if has_private_key {
+                return Err(AppError::invalid(
+                    "privateKey is not valid when authType is password",
+                ));
+            }
+            Ok(HostAuthenticationMode::Password)
+        }
+        Some("privateKey") => {
+            if has_password {
+                return Err(AppError::invalid(
+                    "password is not valid when authType is privateKey",
+                ));
+            }
+            Ok(HostAuthenticationMode::PrivateKey)
+        }
+        Some("agent") => Ok(HostAuthenticationMode::Agent),
+        Some("") | None => {
+            if has_private_key {
+                Ok(HostAuthenticationMode::PrivateKey)
+            } else if has_password {
+                Ok(HostAuthenticationMode::Password)
+            } else if let Some(existing) = existing {
+                Ok(existing)
+            } else {
+                Ok(HostAuthenticationMode::Password)
+            }
+        }
+        Some(_) => Err(AppError::invalid(
+            "authType must be password, privateKey, or agent",
+        )),
+    }
+}
+
 /// 从成功保存的类型化主机快照取出当前认证模式对应的 opaque 凭据引用。
 fn credential_reference(
     host: &kerminal_application::connections::management::ManagedHost,
@@ -345,6 +522,7 @@ fn credential_reference(
     }
     match host.authentication.as_ref() {
         Some(SshAuthentication::Password { secret }) => Some(secret.clone()),
+        Some(SshAuthentication::PrivateKey { secret, .. }) => secret.clone(),
         _ => None,
     }
 }

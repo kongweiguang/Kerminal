@@ -31,7 +31,6 @@ const ABSENT_TOOL_FAMILIES: &[&str] = &[
     "history.record",
     "history.delete",
     "history.clear",
-    "sftp.list",
     "sftp.preview",
     "sftp.rename",
     "sftp.delete",
@@ -186,7 +185,7 @@ fn intent_has_primary_tool(intent: &str, available: &[&str]) -> bool {
         "terminal" => has(|id| id.starts_with("terminal.")),
         "session-terminal" => available.contains(&"kerminal.agent.target_context"),
         "ssh-command" | "tmux" | "container" | "server-info" => available.contains(&"ssh.command"),
-        "sftp" => has(|id| id.starts_with("sftp.transfer.")),
+        "sftp" => has(|id| id == "sftp.list" || id.starts_with("sftp.transfer.")),
         "port-forward" => has(|id| id.starts_with("port_forward.")),
         "history" => available.contains(&"history.search"),
         "credentials" => available.iter().any(|id| {
@@ -200,12 +199,49 @@ fn intent_has_primary_tool(intent: &str, available: &[&str]) -> bool {
     }
 }
 
+/// 对仅接受无附加参数的帮助主题给出明确错误提示，避免跨主题混传参数时只报笼统错误。
+///
+/// @author kongweiguang
+fn reject_unexpected_topic_arguments(
+    topic: &str,
+    arguments: &Map<String, Value>,
+) -> Option<CallToolResult> {
+    if arguments.is_empty() {
+        return None;
+    }
+    let mut keys: Vec<&str> = arguments.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    let hint = if keys
+        .iter()
+        .any(|key| matches!(*key, "toolId" | "family" | "query" | "includeSchemas"))
+    {
+        "toolId / family / query / includeSchemas 仅适用于 topic=\"tools\"。"
+    } else if keys.iter().any(|key| matches!(*key, "intent" | "goal")) {
+        "intent / goal 仅适用于 topic=\"operation\"。"
+    } else {
+        "请移除不支持的参数后重试。"
+    };
+    let message = format!(
+        "topic=\"{topic}\" 不接受附加参数：{}。{hint}",
+        keys.join(", ")
+    );
+    Some(CallToolResult::structured_error(json!({
+        "summary": message,
+        "error": message,
+        "data": { "topic": topic, "unexpectedArguments": keys },
+        "entities": [],
+        "errorKind": "invalid",
+        "recoverable": true,
+        "nextHints": [hint]
+    })))
+}
+
 /// 概览从当前 endpoint 的目录选择首呼，右栏助手先读取绑定，外部调用方保留独立执行入口。
 ///
 /// @author kongweiguang
 fn capabilities(services: &McpServices, arguments: Map<String, Value>) -> CallToolResult {
-    if !arguments.is_empty() {
-        return failure(AppError::invalid("tool arguments"));
+    if let Some(error) = reject_unexpected_topic_arguments("overview", &arguments) {
+        return error;
     }
     let catalog = tool_catalog_entries(services);
     let exposed_count = catalog.len();
@@ -246,7 +282,8 @@ fn capabilities(services: &McpServices, arguments: Map<String, Value>) -> CallTo
             })
         })
         .collect::<Vec<_>>();
-    let mut recommended_first_calls = vec!["kerminal.help", "kerminal.runtime_snapshot"];
+    let mut recommended_first_calls =
+        vec!["host.list", "kerminal.help", "kerminal.runtime_snapshot"];
     if catalog
         .iter()
         .any(|tool| tool["toolId"] == "kerminal.agent.target_context")
@@ -340,8 +377,8 @@ fn capabilities(services: &McpServices, arguments: Map<String, Value>) -> CallTo
 ///
 /// @author kongweiguang
 fn app_guide(services: &McpServices, arguments: Map<String, Value>) -> CallToolResult {
-    if !arguments.is_empty() {
-        return failure(AppError::invalid("tool arguments"));
+    if let Some(error) = reject_unexpected_topic_arguments("app", &arguments) {
+        return error;
     }
     let ssh_enabled = unit_enabled(services, capabilities::SSH_UNIT);
     let credentials_enabled = ssh_enabled || unit_enabled(services, capabilities::RDP_UNIT);
@@ -482,8 +519,8 @@ fn app_guide(services: &McpServices, arguments: Map<String, Value>) -> CallToolR
 
 /// 从 application 唯一配置指南常量返回规则正文，避免模板和 MCP 文档产生两份事实源。
 fn config_guide(arguments: Map<String, Value>) -> CallToolResult {
-    if !arguments.is_empty() {
-        return failure(AppError::invalid("tool arguments"));
+    if let Some(error) = reject_unexpected_topic_arguments("config", &arguments) {
+        return error;
     }
     success(
         format!(
@@ -825,11 +862,23 @@ async fn runtime_snapshot(
     } else {
         Vec::new()
     };
+    let host_count = if let Some(hosts) = services.host_management.as_ref() {
+        match hosts.list_hosts().await {
+            Ok(items) => Some(items.len()),
+            Err(_) => {
+                diagnostics.push(json!({"source":"host.list","code":"hostsUnavailable","status":"degraded","severity":"warning"}));
+                None
+            }
+        }
+    } else {
+        None
+    };
     let families = tool_catalog_entries(services);
     let data = json!({
         "schemaVersion":1,
         "runtime":{
             "transport":services.transport_mode.as_str(),
+            "hostCount":host_count,
             "terminalSessionCount":terminal_sessions.len(),
             "agentSessionCount":agent_sessions.len(),
             "portForwardCount":forwards.len()
@@ -923,6 +972,7 @@ fn family_matches(requested: &str, family: &str) -> bool {
     let requested = requested.trim().to_ascii_lowercase().replace('_', "-");
     match requested.as_str() {
         "guide" | "guides" => family == "discovery",
+        "host" | "hosts" => family == "hosts",
         "agent" | "session" => family == "agent-session",
         "ssh-command" => family == "ssh",
         "port" | "port-forwarding" => family == "port-forward",
@@ -979,16 +1029,18 @@ fn intent_calls(intent: &str) -> Vec<&'static str> {
             "terminal.close",
         ],
         "session-terminal" => vec!["kerminal.agent.target_context", "terminal.snapshot"],
-        "ssh-command" => vec!["kerminal.runtime_snapshot", "ssh.command"],
+        "ssh-command" => vec!["host.list", "ssh.command"],
         "sftp" => vec![
+            "host.list",
+            "sftp.list",
             "sftp.transfer.enqueue",
             "sftp.transfer.list",
             "sftp.transfer.retry",
             "sftp.transfer.cancel",
         ],
-        "tmux" | "container" | "server-info" => vec!["ssh.command"],
+        "tmux" | "container" | "server-info" => vec!["host.list", "ssh.command"],
         "port-forward" => vec![
-            "kerminal.runtime_snapshot",
+            "host.list",
             "port_forward.list",
             "port_forward.create",
             "port_forward.close",
@@ -1021,6 +1073,8 @@ fn workflow_steps(intent: &str, tool_ids: &[&str], catalog: &[Value]) -> Vec<Val
 /// @author kongweiguang
 fn step_description(intent: &str, tool_id: &str) -> &'static str {
     match tool_id {
+        "host.list" => "只读列出已保存的主机与分组，获取精确 hostId（不包含密钥）。",
+        "sftp.list" => "只读列出一层远端 SFTP 目录内容，确认路径后再传输。",
         "terminal.create" => "创建一个无需 UI Tab 的后台终端并记录返回 sessionId。",
         "terminal.write" => "只向显式 sessionId 写入已授权的终端输入。",
         "terminal.snapshot" => "读取已选 session 的有界文本快照。",

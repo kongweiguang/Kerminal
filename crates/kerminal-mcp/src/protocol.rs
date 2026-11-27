@@ -22,8 +22,8 @@ use kerminal_application::plugins::capabilities;
 use kerminal_domain::identity::AgentSessionId;
 
 use crate::{
-    McpServices, agent_tools, config_tools, files_tools, guides_tools, history_tools,
-    port_forward_tools, ssh_tools, terminal_tools,
+    McpServices, agent_tools, config_tools, credentials_tools, files_tools, guides_tools,
+    history_tools, host_tools, port_forward_tools, ssh_tools, terminal_tools,
 };
 
 const TOOL_PAGE_SIZE: usize = 50;
@@ -124,11 +124,13 @@ pub(crate) fn tool_catalog_entries(services: &McpServices) -> Vec<Value> {
 pub(crate) fn tool_family(tool_id: &str) -> &'static str {
     match tool_id {
         "kerminal.help" | "kerminal.runtime_snapshot" => "discovery",
+        "host.list" => "hosts",
         "kerminal.agent.target_context" => "agent-session",
         "kerminal.config.validate" => "config",
         "kerminal.host.upsert_with_credential" | "kerminal.vault.encrypt_secret" => "credentials",
         "ssh.command" => "ssh",
-        "sftp.transfer.enqueue"
+        "sftp.list"
+        | "sftp.transfer.enqueue"
         | "sftp.transfer.list"
         | "sftp.transfer.cancel"
         | "sftp.transfer.retry" => "sftp",
@@ -251,6 +253,7 @@ async fn dispatch_tool(
         "kerminal.config.validate" => {
             config_tools::validate(services, arguments, cancellation).await
         }
+        "host.list" => host_tools::dispatch(tool_id, services, arguments, cancellation).await,
         "terminal.create" => terminal_tools::create(services, arguments, cancellation).await,
         "terminal.write" => terminal_tools::write(services, arguments, cancellation).await,
         "terminal.snapshot" => terminal_tools::snapshot(services, arguments, cancellation).await,
@@ -261,10 +264,11 @@ async fn dispatch_tool(
         "terminal.list" => terminal_tools::list(services, arguments, cancellation).await,
         "terminal.close" => terminal_tools::close(services, arguments, cancellation).await,
         "kerminal.host.upsert_with_credential" | "kerminal.vault.encrypt_secret" => {
-            crate::credentials_tools::dispatch(tool_id, services, arguments, cancellation).await
+            credentials_tools::dispatch(tool_id, services, arguments, cancellation).await
         }
         "ssh.command" => ssh_tools::dispatch(tool_id, services, arguments, cancellation).await,
-        "sftp.transfer.enqueue"
+        "sftp.list"
+        | "sftp.transfer.enqueue"
         | "sftp.transfer.list"
         | "sftp.transfer.cancel"
         | "sftp.transfer.retry" => {

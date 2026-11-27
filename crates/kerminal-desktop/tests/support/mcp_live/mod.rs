@@ -109,12 +109,12 @@ async fn all_retained_tools_work_over_live_mcp() {
     let outcome = tokio::spawn(async move {
         let harness = scenario;
         let tools = harness.client.peer().list_all_tools().await.unwrap();
-        assert_eq!(tools.len(), 20);
+        assert_eq!(tools.len(), 22);
         core::run(&harness, &shared).await;
         terminals::run(&harness, &shared, &endpoint).await;
         let mut expected: BTreeSet<String> = tools.into_iter().map(|t| t.name.into_owned()).collect();
         expected.insert("kerminal.agent.target_context".into());
-        assert_eq!(expected.len(), 21, "advertised tool names must be distinct");
+        assert_eq!(expected.len(), 23, "advertised tool names must be distinct");
         assert_eq!(*harness.verified.lock().await, expected, "every advertised tool requires a successful real invocation and scenario assertions");
         json!({"schemaVersion": 1, "fixtureRunId": run_id,
             "transport": "RMCP Streamable HTTP", "services": "DesktopComposition production adapters",
