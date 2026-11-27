@@ -96,7 +96,7 @@ fn rdp_display_options_choose_fixed_or_scaled_canvas_dimensions() {
     );
 }
 
-/// 自适应只发送最后一次真实窗口尺寸与 DPI；固定分辨率不请求远端 resize。
+/// 窗口调整按尺寸模式防抖；自适应与本地 1:1 缩放互不影响。
 #[gpui_kit::test]
 fn rdp_resize_debounces_and_respects_fixed_mode(app: &mut TestAppContext) {
     use gpui_kit::{px, size};
@@ -165,7 +165,17 @@ fn rdp_resize_debounces_and_respects_fixed_mode(app: &mut TestAppContext) {
     visual.run_until_parked();
     visual.executor().advance_clock(Duration::from_millis(350));
     visual.run_until_parked();
-    assert!(commands.lock().expect("commands").is_empty());
+    let bounds = visual.update(|_, app| view.read(app).canvas_bounds.expect("canvas bounds"));
+    let (width, height, scale_percent) =
+        display_dimensions(&RdpDisplayOptions::default(), Some(bounds), 1.5);
+    assert_eq!(
+        *commands.lock().expect("commands"),
+        vec![RdpInputCommand::RequestResize {
+            width,
+            height,
+            scale_percent,
+        }]
+    );
 }
 
 /// 真实焦点路径无需快捷键捕获即可发按键，退出捕获后仍能继续输入并同步剪贴板。
@@ -283,61 +293,6 @@ fn rdp_canvas_keyboard_focus_capture_and_clipboard(app: &mut TestAppContext) {
     );
 }
 
-/// 点击证书按钮应复制指纹，窄窗口中的主机长名称不能挤走连接操作。
-#[gpui_kit::test]
-fn rdp_certificate_button_copies_fingerprint_in_narrow_window(app: &mut TestAppContext) {
-    use gpui_kit::{ElementId, px, size};
-    let (_runtime, view, visual, _) = mount(app, false);
-    visual.simulate_resize(size(px(500.0), px(500.0)));
-    visual.update(|_, app| {
-        view.update(app, |view, cx| {
-            view.host_name = "a-very-long-remote-desktop-host-name".repeat(8);
-            view.endpoint = "a-very-long-remote-endpoint.example:3389".repeat(8);
-            view.metadata.cert_sha256 = Some("AA:BB:CC".into());
-            cx.notify();
-        })
-    });
-    let mut certificate = None;
-    for width in [500.0, 320.0] {
-        visual.simulate_resize(size(px(width), px(500.0)));
-        visual.update(|window, app| window.draw(app).clear(app));
-        visual.run_until_parked();
-        visual.update(|window, app| window.draw(app).clear(app));
-        for name in [
-            "rdp-certificate",
-            "rdp-capture",
-            "rdp-special-keys",
-            "rdp-scale",
-            "rdp-connect",
-        ] {
-            let bounds = visual.update(|window, _| {
-                let id: ElementId = name.into();
-                gpui_kit::base::test_support::find(window, &[], &id)
-                    .expect("toolbar action")
-                    .bounds()
-            });
-            assert!(
-                bounds.left() >= px(0.0) && bounds.right() <= px(width),
-                "{name} at {width}: {bounds:?}"
-            );
-            if name == "rdp-certificate" {
-                certificate = Some(bounds);
-            }
-        }
-    }
-    visual.simulate_click(
-        certificate.expect("certificate").center(),
-        Default::default(),
-    );
-    assert_eq!(
-        visual
-            .read_from_clipboard()
-            .and_then(|item| item.text())
-            .as_deref(),
-        Some("AA:BB:CC")
-    );
-}
-
 /// 认证失败输入框的 Enter 必须触发与按钮相同的立即重试流程。
 #[gpui_kit::test]
 fn rdp_password_enter_retries_connection(app: &mut TestAppContext) {
@@ -424,6 +379,9 @@ fn rdp_native_wheel_pans_and_keeps_pointer_aligned(app: &mut TestAppContext) {
         position,
         ..Default::default()
     });
+    visual.run_until_parked();
+    visual.executor().advance_clock(Duration::from_millis(8));
+    visual.run_until_parked();
     let expected_x = (f32::from(position.x - bounds.origin.x) + 120.0) as u16;
     let expected_y = (f32::from(position.y - bounds.origin.y) + 200.0) as u16;
     assert!(
@@ -435,17 +393,11 @@ fn rdp_native_wheel_pans_and_keeps_pointer_aligned(app: &mut TestAppContext) {
                 y: expected_y
             })
     );
-    let scale_button = visual.update(|window, _| {
-        let id: gpui_kit::ElementId = "rdp-scale".into();
-        gpui_kit::base::test_support::find(window, &[], &id)
-            .expect("scale button")
-            .bounds()
-    });
-    visual.simulate_click(scale_button.center(), Default::default());
     visual.update(|_, app| {
         view.update(app, |view, cx| {
-            assert_eq!(view.saved.scale_mode, RdpScaleMode::Fit);
-            assert_eq!(view.native_scroll, (0.0, 0.0));
+            view.saved.scale_mode = RdpScaleMode::Fit;
+            view.native_scroll = (0.0, 0.0);
+            cx.notify();
             view.saved.scale_mode = RdpScaleMode::Native;
             view.native_scroll = (120.0, 200.0);
             view.apply_event(

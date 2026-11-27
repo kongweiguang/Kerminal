@@ -175,6 +175,12 @@ fn mount(
 
 #[path = "rdp_display_polish.rs"]
 mod display_polish;
+#[path = "rdp_pointer_polish.rs"]
+mod pointer_polish;
+#[path = "rdp_shortcut_errors.rs"]
+mod shortcut_errors;
+#[path = "rdp_toolbar_pointer.rs"]
+mod toolbar_pointer;
 #[path = "rdp_ui_polish.rs"]
 mod ui_polish;
 
@@ -214,6 +220,50 @@ fn rdp_cold_restore_stays_idle_without_dialing(app: &mut TestAppContext) {
     runtime.block_on(tokio::task::yield_now());
     visual.update(|_, app| assert_eq!(view.read(app).phase, RdpViewPhase::Idle));
     assert_eq!(calls.load(Ordering::SeqCst), 0);
+}
+
+/// 空瓦片批次推进代次但不触发重绘；有效瓦片仍发出通知并保持原有缓存行为。
+#[gpui_kit::test]
+fn rdp_empty_tile_batches_do_not_notify(app: &mut TestAppContext) {
+    let (_runtime, view, visual, _) = mount(app, false);
+    let notifications = Rc::new(std::cell::Cell::new(0));
+    let observed = notifications.clone();
+    let _subscription =
+        visual.update(|_, app| app.observe(&view, move |_, _| observed.set(observed.get() + 1)));
+    visual.run_until_parked();
+    notifications.set(0);
+    visual.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.apply_event(
+                RdpSessionEvent::TilesUpdated {
+                    generation: 5,
+                    tiles: Vec::new(),
+                },
+                cx,
+            );
+            assert_eq!(view.generation, 5);
+            assert!(view.pending_tiles.is_empty());
+        })
+    });
+    assert_eq!(notifications.get(), 0);
+    visual.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.apply_event(
+                RdpSessionEvent::TilesUpdated {
+                    generation: 5,
+                    tiles: vec![RdpDirtyTile {
+                        col: 0,
+                        row: 0,
+                        width: 1,
+                        height: 1,
+                        bgra_bytes: Arc::from(vec![0; 4]),
+                    }],
+                },
+                cx,
+            );
+        })
+    });
+    assert_eq!(notifications.get(), 1);
 }
 
 /// 隐藏时只保留最新 CPU 瓦片；显示、替换和尺寸变化分别验证纹理退休。

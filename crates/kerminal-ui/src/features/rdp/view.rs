@@ -97,7 +97,7 @@ pub struct RdpSessionView {
     pub(super) tile_size: u16,
     pub(super) canvas_bounds: Option<Bounds<Pixels>>,
     pub(super) native_scroll: (f32, f32),
-    display: Option<RdpDisplayOptions>,
+    pub(super) display: Option<RdpDisplayOptions>,
     pub(super) scale_factor: f32,
     resize_generation: u64,
     pub(super) ime_marked: bool,
@@ -116,6 +116,7 @@ pub struct RdpSessionView {
     >,
     pub(super) pressed_mouse: HashSet<gpui_kit::MouseButton>,
     pub(super) last_pointer: Option<(u16, u16)>,
+    pub(super) pointer_throttle: super::pointer::PointerThrottle,
     pub(super) password: Entity<super::password::RdpPasswordInput>,
     pub(super) auth_failed: bool,
     pub(super) capturing: bool,
@@ -233,6 +234,7 @@ impl RdpSessionView {
             pressed_keys: HashMap::new(),
             pressed_mouse: HashSet::new(),
             last_pointer: None,
+            pointer_throttle: super::pointer::PointerThrottle::default(),
             password,
             auth_failed: false,
             capturing: false,
@@ -328,6 +330,10 @@ impl RdpSessionView {
                 } else {
                     None
                 };
+                if phase != RdpSessionPhase::Connected {
+                    let _ = self.pointer_throttle.reset();
+                    self.last_pointer = None;
+                }
                 self.phase = RdpViewPhase::Session(phase);
                 if matches!(
                     phase,
@@ -352,6 +358,7 @@ impl RdpSessionView {
                 height,
                 tile_size,
             } => {
+                let _ = self.pointer_throttle.reset();
                 self.retire_all();
                 self.pending_tiles.clear();
                 self.generation = 0;
@@ -365,6 +372,9 @@ impl RdpSessionView {
                 if generation >= self.generation =>
             {
                 self.generation = generation;
+                if tiles.is_empty() {
+                    return;
+                }
                 for tile in tiles {
                     self.pending_tiles.insert((tile.col, tile.row), tile);
                 }
@@ -372,7 +382,7 @@ impl RdpSessionView {
                     self.flush_tiles();
                 }
             }
-            RdpSessionEvent::TilesUpdated { .. } => {}
+            RdpSessionEvent::TilesUpdated { .. } => return,
             RdpSessionEvent::MetadataUpdated(metadata) => {
                 if self.metadata.resolution != metadata.resolution {
                     self.native_scroll = (0.0, 0.0);
@@ -408,8 +418,11 @@ impl RdpSessionView {
         cx.notify();
     }
 
-    /// 每次替换先退休旧图像，避免 Arc 释放后 GPU atlas 仍保留纹理。
+    /// 空批次无需遍历或触碰纹理；替换时先退休旧图像，避免 GPU atlas 长期保留。
     fn flush_tiles(&mut self) {
+        if self.pending_tiles.is_empty() {
+            return;
+        }
         for (key, tile) in self.pending_tiles.drain() {
             if let Some(buffer) = image::RgbaImage::from_raw(
                 u32::from(tile.width),
@@ -462,14 +475,20 @@ impl RdpSessionView {
         Ok(())
     }
 
-    /// 即使本地状态已清空也发送统一释放命令；有界队列拒绝时把错误交还宿主。
+    /// 失焦前先交付最新指针位置，释放远端按键后使旧定时器失效；队列失败必须返回。
     pub(super) fn release_capture(&mut self) -> AppResult<()> {
         self.capturing = false;
         self.skip_text = None;
         self.ime_marked = false;
         self.keyboard.release_all_modifiers();
         let mut first_error = None;
+        let pending_pointer = self.pointer_throttle.reset();
         if let Some(session) = &self.session {
+            if let Some((x, y)) = pending_pointer
+                && let Err(error) = session.try_send_input(RdpInputCommand::MouseMove { x, y })
+            {
+                first_error.get_or_insert(error);
+            }
             if let Some((x, y)) = self.last_pointer {
                 for button in self.pressed_mouse.drain() {
                     let input = super::input::RdpEncodedInput::MouseButton {
@@ -501,6 +520,7 @@ impl RdpSessionView {
             self.pressed_mouse.clear();
             self.pressed_keys.clear();
         }
+        self.last_pointer = None;
         first_error.map_or(Ok(()), Err)
     }
 

@@ -461,6 +461,15 @@ fn rdp_input_native_mapping_handles_centering_and_scrolling() {
     assert_eq!(mixed.map_pointer(100.0, 0.0), Some((0, 100)));
 }
 
+/// 1:1 画布上的整数坐标必须保持原像素，避免除法舍入让鼠标事件偏移。
+#[test]
+fn rdp_input_native_mapping_keeps_integer_pixel_positions() {
+    let geometry = RdpViewportGeometry::new(800.0, 600.0, 3000, 2000, false);
+    for x in 0..800 {
+        assert_eq!(geometry.map_pointer(f32::from(x), 108.0), Some((x, 108)));
+    }
+}
+
 /// 无效或尚未布局的尺寸和非有限指针不产生坐标，避免除零与饱和转换产生误点击。
 #[test]
 fn rdp_input_invalid_geometry_never_maps_a_pointer() {

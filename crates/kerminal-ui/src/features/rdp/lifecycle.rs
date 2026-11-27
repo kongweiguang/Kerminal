@@ -56,7 +56,7 @@ impl Drop for ClosingGuard {
 }
 
 impl RdpSessionView {
-    /// 画布和 DPI 同步测量；仅自适应连接在 Fit 下延迟请求远端调整尺寸。
+    /// 自适应尺寸独立于本地缩放；窗口变化仍合并，手动选项则立即请求。
     pub(in crate::features::rdp) fn canvas_resized(
         &mut self,
         bounds: Bounds<Pixels>,
@@ -79,11 +79,10 @@ impl RdpSessionView {
         );
         self.resize_generation = self.resize_generation.wrapping_add(1);
         let generation = self.resize_generation;
-        if self.saved.scale_mode != RdpScaleMode::Fit
-            || self
-                .display
-                .as_ref()
-                .is_none_or(|display| fixed_dimensions(display).is_some())
+        if self
+            .display
+            .as_ref()
+            .is_none_or(|display| fixed_dimensions(display).is_some())
         {
             return;
         }
@@ -92,9 +91,7 @@ impl RdpSessionView {
                 .timer(Duration::from_millis(350))
                 .await;
             let _ = this.update(cx, |view, cx| {
-                if view.resize_generation != generation
-                    || view.saved.scale_mode != RdpScaleMode::Fit
-                {
+                if view.resize_generation != generation {
                     return;
                 }
                 let Some(display) = view.display.as_ref() else {
@@ -116,6 +113,39 @@ impl RdpSessionView {
             });
         })
         .detach();
+    }
+
+    /// 切换会话尺寸时取消旧防抖请求；自适应使用当前画布，预设不受 DPI 缩放。
+    pub(in crate::features::rdp) fn select_display_size(
+        &mut self,
+        fixed: Option<(u16, u16)>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.is_connected() {
+            return;
+        }
+        let display = self.display.get_or_insert_default();
+        display.fullscreen = fixed.is_none();
+        display.width = fixed.map(|size| size.0);
+        display.height = fixed.map(|size| size.1);
+        if fixed.is_none() {
+            self.saved.scale_mode = RdpScaleMode::Fit;
+            self.native_scroll = (0.0, 0.0);
+        }
+        self.resize_generation = self.resize_generation.wrapping_add(1);
+        if fixed.is_some() || self.canvas_bounds.is_some() {
+            let (width, height, scale_percent) =
+                display_dimensions(display, self.canvas_bounds, self.scale_factor);
+            self.send_input(
+                RdpInputCommand::RequestResize {
+                    width,
+                    height,
+                    scale_percent,
+                },
+                cx,
+            );
+        }
+        cx.notify();
     }
 
     /// 等待打开结果的共享 future 同时供关闭流程持有，取消后不会遗失迟到会话的回收责任。

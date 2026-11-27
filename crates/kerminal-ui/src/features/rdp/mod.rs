@@ -7,6 +7,8 @@ pub mod content;
 #[allow(dead_code)] // 保留阶段 3A 的完整编码契约供后续输入适配和测试复用。
 pub(crate) mod input;
 mod password;
+mod pointer;
 mod toolbar;
+mod toolbar_controls;
 pub(crate) use toolbar::phase_label;
 pub mod view;

@@ -193,7 +193,7 @@ impl RdpViewportGeometry {
         self.image_bounds
     }
 
-    /// 仅转换画布内真实绘制的半开区域；黑边和原生尺寸下被裁剪的区域不产生远端输入。
+    /// 仅转换画布内真实绘制的半开区域；先乘后除避免 1:1 整数坐标因浮点舍入偏移一像素。
     pub(crate) fn map_pointer(&self, local_x: f32, local_y: f32) -> Option<(u16, u16)> {
         let (origin_x, origin_y, width, height) = self.image_bounds;
         if !local_x.is_finite()
@@ -216,9 +216,9 @@ impl RdpViewportGeometry {
             return None;
         }
         // f32 布局舍入可能让右下边缘恰好映射到尺寸本身，限定在最后一个真实像素。
-        let remote_x = ((x / width * f64::from(self.remote_width)) as u16)
+        let remote_x = ((x * f64::from(self.remote_width) / width) as u16)
             .min(self.remote_width.saturating_sub(1));
-        let remote_y = ((y / height * f64::from(self.remote_height)) as u16)
+        let remote_y = ((y * f64::from(self.remote_height) / height) as u16)
             .min(self.remote_height.saturating_sub(1));
         Some((remote_x, remote_y))
     }
@@ -231,6 +231,11 @@ pub(crate) struct RdpKeyboardEncoder {
 }
 
 impl RdpKeyboardEncoder {
+    /// 菜单组合键只释放自己按下的 Windows 键，避免破坏画布已经持有的修饰键。
+    pub(super) fn platform_pressed(&self) -> bool {
+        self.modifiers.platform
+    }
+
     /// 将 GPUI 键名按 US 布局映射为 XT Set 1；键名不能可靠还原非 US 布局的物理位置。
     /// Windows 的 CapsLock 经修饰键变化事件报告，接线方须按锁状态变化合成一次按下和释放。
     ///

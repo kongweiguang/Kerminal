@@ -20,6 +20,7 @@ use super::{
         RdpEncodedInput, RdpKeyboardEncoder, RdpMouseButton as EncodedMouseButton,
         RdpViewportGeometry,
     },
+    pointer::{flush_pointer, move_pointer},
     view::RdpSessionView,
 };
 
@@ -117,7 +118,7 @@ fn release_mouse(
         return;
     }
     if let Some((x, y)) = map_pointer(view, event.position).or(view.last_pointer) {
-        view.last_pointer = Some((x, y));
+        flush_pointer(view, Some((x, y)), cx);
         view.send_input(
             command(RdpEncodedInput::MouseButton {
                 button: button(event.button),
@@ -218,9 +219,8 @@ pub(super) fn render(view: &mut RdpSessionView, cx: &mut Context<RdpSessionView>
             if !view.is_connected() {
                 return;
             }
-            if let Some((x, y)) = map_pointer(view, event.position) {
-                view.last_pointer = Some((x, y));
-                view.send_input(command(RdpEncodedInput::MouseMove { x, y }), cx);
+            if let Some(position) = map_pointer(view, event.position) {
+                move_pointer(view, position, cx);
             }
         }))
         .on_scroll_wheel(cx.listener(|view, event: &ScrollWheelEvent, _, cx| {
@@ -233,6 +233,8 @@ pub(super) fn render(view: &mut RdpSessionView, cx: &mut Context<RdpSessionView>
                 && (f32::from(view.metadata.resolution.0) > f32::from(bounds.size.width)
                     || f32::from(view.metadata.resolution.1) > f32::from(bounds.size.height))
             {
+                let position = map_pointer(view, event.position);
+                flush_pointer(view, position, cx);
                 let (mut dx, mut dy) = match event.delta {
                     ScrollDelta::Lines(delta) => (delta.x * 40.0, delta.y * 40.0),
                     ScrollDelta::Pixels(delta) => (f32::from(delta.x), f32::from(delta.y)),
@@ -257,6 +259,7 @@ pub(super) fn render(view: &mut RdpSessionView, cx: &mut Context<RdpSessionView>
                 return;
             }
             if let Some((x, y)) = map_pointer(view, event.position) {
+                flush_pointer(view, Some((x, y)), cx);
                 let (horizontal, vertical) = match event.delta {
                     ScrollDelta::Lines(delta) => (delta.x * 120., delta.y * 120.),
                     ScrollDelta::Pixels(delta) => {
@@ -394,7 +397,7 @@ pub(super) fn render(view: &mut RdpSessionView, cx: &mut Context<RdpSessionView>
                         return;
                     }
                     if let Some((x, y)) = map_pointer(view, event.position) {
-                        view.last_pointer = Some((x, y));
+                        flush_pointer(view, Some((x, y)), cx);
                         view.pressed_mouse.insert(event.button);
                         view.send_input(
                             command(RdpEncodedInput::MouseButton {

@@ -3,31 +3,29 @@
 //! @author kongweiguang
 
 use gpui_kit::{
-    AnyElement, ClipboardItem, Context, IntoElement, Window,
+    AnyElement, Context, IntoElement, SharedString, Window,
     base::StyledExt as _,
     component::{
         ActiveTheme as _, Disableable as _, Sizable as _,
         button::{Button, ButtonVariants as _},
-        menu::{DropdownMenu as _, PopupMenuItem},
         spinner::Spinner,
+        tooltip::Tooltip,
     },
     div,
     prelude::*,
     rems,
 };
-use kerminal_application::connections::rdp_session::{
-    RdpInputCommand, RdpSessionPhase, RdpSpecialKeyCombo,
-};
+use kerminal_application::connections::rdp_session::RdpSessionPhase;
 
 use super::{
-    content::RdpScaleMode,
+    toolbar_controls::{display_button, shortcuts_button},
     view::{RdpSessionView, RdpViewPhase},
 };
 
 /// 会话状态对应真实连接阶段；TCP 建立不能提前显示为已连接。
 ///
 /// @author kongweiguang
-pub(crate) fn phase_label(phase: RdpViewPhase) -> gpui_kit::SharedString {
+pub(crate) fn phase_label(phase: RdpViewPhase) -> SharedString {
     match phase {
         RdpViewPhase::Idle => crate::locale::text("准备连接", "Ready to connect"),
         RdpViewPhase::Session(RdpSessionPhase::ConnectingTcp) => {
@@ -57,12 +55,22 @@ pub(crate) fn phase_label(phase: RdpViewPhase) -> gpui_kit::SharedString {
     }
 }
 
-/// 重连先关闭旧会话，防止同一标签同时拥有两个远端桌面。
-fn connect_or_retry(view: &mut RdpSessionView, cx: &mut Context<RdpSessionView>) {
-    view.retry(cx);
+/// 状态提示只汇总已报告的公开信息，完整指纹仍可在 Context 面板查看。
+pub(super) fn status_summary(view: &RdpSessionView) -> SharedString {
+    let mut summary = format!("{} · {}", view.host_name, phase_label(view.phase));
+    if !view.endpoint.is_empty() {
+        summary.push_str(&format!("\n{}", view.endpoint));
+    }
+    if let Some(subject) = &view.metadata.cert_subject {
+        summary.push_str(&format!("\n{subject}"));
+    }
+    if let Some(fingerprint) = &view.metadata.cert_sha256 {
+        summary.push_str(&format!("\nSHA-256: {fingerprint}"));
+    }
+    summary.into()
 }
 
-/// 工具栏宽度跟随实际画布；窄区域改用带可访问名称和提示的图标操作。
+/// 工具栏只在活动会话提供三个操作；其他阶段的连接入口归属于状态卡。
 pub(super) fn render(
     view: &mut RdpSessionView,
     window: &mut Window,
@@ -91,17 +99,16 @@ pub(super) fn render(
     } else {
         cx.theme().muted_foreground
     };
-    let owner = cx.entity().clone();
-    let resolution = view.metadata.resolution;
-    let capture = view.capturing;
-    let scale = view.saved.scale_mode;
+    let summary = status_summary(view);
     let mut info = div()
+        .id("rdp-host-status")
         .flex_1()
         .min_w_0()
         .flex()
         .items_center()
         .gap_2()
         .overflow_hidden()
+        .tooltip(move |window, cx| Tooltip::new(summary.clone()).build(window, cx))
         .child(div().size_2().flex_shrink_0().rounded_full().bg(dot))
         .child(div().min_w_0().truncate().child(view.host_name.clone()))
         .child(
@@ -112,6 +119,7 @@ pub(super) fn render(
                 .text_sm()
                 .child(view.endpoint.clone()),
         );
+    let resolution = view.metadata.resolution;
     if resolution.0 > 0 && resolution.1 > 0 {
         info = info.child(
             div()
@@ -145,152 +153,54 @@ pub(super) fn render(
         .bg(cx.theme().background)
         .text_color(cx.theme().foreground)
         .child(info);
-    if let Some(cert) = view.metadata.cert_sha256.clone() {
+    if connected || reconnecting {
+        bar = bar
+            .child(display_button(view, cx))
+            .child(shortcuts_button(view, compact, cx))
+            .child(
+                Button::new("rdp-capture")
+                    .small()
+                    .when(view.capturing, |button| button.primary())
+                    .when(!view.capturing, |button| button.ghost())
+                    .accessibility_label(crate::locale::text("锁定快捷键", "Lock shortcuts"))
+                    .when(compact, |button| button.icon(gpui_kit::assets::IconName::Keyboard))
+                    .when(!compact, |button| button.label(crate::locale::text("锁定快捷键", "Lock shortcuts")))
+                    .tooltip(crate::locale::text(
+                        "开启后将 Ctrl+W / Ctrl+Tab 等快捷键发给远端桌面；按 Ctrl+Alt+Shift 退出",
+                        "Send host shortcuts (Ctrl+W, Ctrl+Tab, etc.) to remote desktop; press Ctrl+Alt+Shift to release",
+                    ))
+                    .disabled(!view.is_connected())
+                    .on_click(cx.listener(|view, _, window: &mut Window, cx| {
+                        if view.capturing {
+                            if let Err(error) = view.release_capture() {
+                                view.detail = Some(error.public_message().to_owned());
+                            }
+                        } else {
+                            view.capturing = true;
+                            window.focus(&view.focus, cx);
+                        }
+                        view.state_changed(window, cx);
+                        cx.notify();
+                    })),
+            );
+    } else if connecting {
+        let label = crate::locale::text("取消", "Cancel");
         bar = bar.child(
-            Button::new("rdp-certificate")
+            Button::new("rdp-connect")
                 .small()
                 .ghost()
-                .accessibility_label(crate::locale::text("证书", "Certificate"))
-                .when(compact, |button| {
-                    button.icon(gpui_kit::assets::IconName::Copy)
-                })
-                .when(!compact, |button| {
-                    button.label(crate::locale::text("证书", "Certificate"))
-                })
-                .tooltip(crate::locale::text(
-                    "点击复制证书指纹",
-                    "Click to copy certificate fingerprint",
-                ))
-                .on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(cert.clone()))
-                }),
+                .accessibility_label(label.clone())
+                .tooltip(label.clone())
+                .when(compact, |button| button.icon(gpui_kit::assets::IconName::X))
+                .when(!compact, |button| button.label(label))
+                .disabled(view.is_closing())
+                .on_click(cx.listener(|view, _, _, cx| view.disconnect(false, cx))),
         );
     }
-    bar = bar.child(
-        Button::new("rdp-capture")
-            .small()
-            .when(capture, |button| button.primary())
-            .accessibility_label(crate::locale::text("键盘捕获", "Capture shortcuts"))
-            .when(compact, |button| {
-                button.icon(gpui_kit::assets::IconName::Keyboard)
-            })
-            .when(!compact, |button| {
-                button.label(crate::locale::text("键盘捕获", "Capture shortcuts"))
-            })
-            .tooltip(crate::locale::text(
-                "键盘捕获：按 Ctrl+Alt+Shift 释放",
-                "Capture shortcuts; press Ctrl+Alt+Shift to release",
-            ))
-            .disabled(!connected || view.is_closing())
-            .on_click(cx.listener(|view, _, window: &mut Window, cx| {
-                if view.capturing {
-                    if let Err(error) = view.release_capture() {
-                        view.detail = Some(error.public_message().to_owned());
-                    }
-                } else {
-                    view.capturing = true;
-                    window.focus(&view.focus, cx);
-                }
-                view.state_changed(window, cx);
-                cx.notify();
-            })),
-    );
-    bar = bar.child(
-        Button::new("rdp-special-keys")
-            .small()
-            .ghost()
-            .accessibility_label(crate::locale::text("特殊按键", "Special keys"))
-            .when(compact, |button| {
-                button.icon(gpui_kit::assets::IconName::Settings2)
-            })
-            .when(!compact, |button| {
-                button.label(crate::locale::text("特殊按键", "Special keys"))
-            })
-            .tooltip(crate::locale::text("特殊按键", "Special keys"))
-            .dropdown_caret(true)
-            .disabled(!connected || view.is_closing())
-            .dropdown_menu(move |mut menu, _, _| {
-                for (label, combo) in [
-                    ("Ctrl+Alt+Del", RdpSpecialKeyCombo::CtrlAltDel),
-                    ("Win", RdpSpecialKeyCombo::WinKey),
-                    ("Alt+Tab", RdpSpecialKeyCombo::AltTab),
-                    ("PrintScreen", RdpSpecialKeyCombo::PrintScreen),
-                ] {
-                    let owner = owner.clone();
-                    menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, app| {
-                        owner.update(app, |view, cx| {
-                            view.send_input(RdpInputCommand::SendSpecialCombo(combo), cx)
-                        });
-                    }));
-                }
-                menu
-            }),
-    );
-    bar = bar.child(
-        Button::new("rdp-scale")
-            .small()
-            .ghost()
-            .label(if scale == RdpScaleMode::Fit {
-                crate::locale::text("自适应", "Fit")
-            } else {
-                "1:1".into()
-            })
-            .tooltip(crate::locale::text(
-                "1:1 模式：Alt+滚轮滚动，Alt+Shift+滚轮水平滚动",
-                "In 1:1 mode: Alt+wheel to pan, Alt+Shift+wheel horizontally",
-            ))
-            .on_click(cx.listener(|view, _, window, cx| {
-                view.saved.scale_mode = if view.saved.scale_mode == RdpScaleMode::Fit {
-                    RdpScaleMode::Native
-                } else {
-                    RdpScaleMode::Fit
-                };
-                if view.saved.scale_mode == RdpScaleMode::Fit {
-                    view.native_scroll = (0.0, 0.0);
-                }
-                if let Some(bounds) = view.canvas_bounds.take() {
-                    view.canvas_resized(bounds, window.scale_factor(), cx);
-                }
-                view.state_changed(window, cx);
-                cx.notify();
-            })),
-    );
-    let label = if connected || reconnecting {
-        crate::locale::text("断开", "Disconnect")
-    } else if connecting {
-        crate::locale::text("取消", "Cancel")
-    } else {
-        crate::locale::text("连接", "Connect")
-    };
-    bar.child(
-        Button::new("rdp-connect")
-            .small()
-            .ghost()
-            .accessibility_label(label.clone())
-            .tooltip(label.clone())
-            .when(compact, |button| {
-                button.icon(if connected || reconnecting {
-                    gpui_kit::assets::IconName::Unplug
-                } else if connecting {
-                    gpui_kit::assets::IconName::X
-                } else {
-                    gpui_kit::assets::IconName::Play
-                })
-            })
-            .when(!compact, |button| button.label(label))
-            .disabled(view.is_closing())
-            .on_click(cx.listener(move |view, _, _, cx| {
-                if connected || reconnecting || connecting {
-                    view.disconnect(false, cx);
-                } else {
-                    connect_or_retry(view, cx);
-                }
-            })),
-    )
-    .into_any_element()
+    bar.into_any_element()
 }
 
-/// 初始、连接中和错误态在画布内部居中，重连时保留最后一帧不遮挡远端桌面。
+/// 空闲和终态提供唯一连接入口；连接中保留进度，重连时保留最后一帧。
 pub(super) fn overlay(
     view: &RdpSessionView,
     cx: &mut Context<RdpSessionView>,
@@ -365,28 +275,21 @@ pub(super) fn overlay(
     }
     if connecting {
         card = card.child(Spinner::new().small());
-    }
-    let label = if connecting {
-        crate::locale::text("取消", "Cancel")
-    } else if view.phase == RdpViewPhase::Idle {
-        crate::locale::text("连接", "Connect")
     } else {
-        crate::locale::text("重新连接", "Reconnect")
-    };
-    card = card.child(
-        Button::new("rdp-overlay-connect")
-            .small()
-            .primary()
-            .label(label)
-            .disabled(view.is_closing())
-            .on_click(cx.listener(move |view, _, _, cx| {
-                if connecting {
-                    view.disconnect(false, cx);
-                } else {
-                    connect_or_retry(view, cx);
-                }
-            })),
-    );
+        let label = if view.phase == RdpViewPhase::Idle {
+            crate::locale::text("连接", "Connect")
+        } else {
+            crate::locale::text("重新连接", "Reconnect")
+        };
+        card = card.child(
+            Button::new("rdp-overlay-connect")
+                .small()
+                .primary()
+                .label(label)
+                .disabled(view.is_closing())
+                .on_click(cx.listener(|view, _, _, cx| view.retry(cx))),
+        );
+    }
     Some(
         div()
             .absolute()
