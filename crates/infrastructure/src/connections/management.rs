@@ -947,43 +947,45 @@ impl HostManagementRepository for HostConfigurationRepository {
                 revision: deleted.revision,
                 source: deleted.source,
             };
-            if Self::document_is_local(&document).unwrap_or(false) {
-                match Self::decode_local_host(document, &host_id) {
+            match Self::document_is_local(&document) {
+                Ok(true) => match Self::decode_local_host(document, &host_id) {
                     Ok(local) => deleted_credential_references.extend(local.environment_ref),
                     Err(_) => has_unproven_plugin_credentials = true,
-                }
-            } else if Self::document_is_plugin(&document).unwrap_or(false) {
-                match self.decode_plugin_host(document, &host_id) {
-                    Ok(host) => {
-                        let resolved = self
-                            .store
-                            .host_types()
-                            .get(&host.provider_id, &host.type_id)
-                            .zip(host.configuration.as_ref())
-                            .and_then(|(host_type, configuration)| {
-                                host_type
-                                    .codec
-                                    .credential_references(
-                                        host.configuration_version,
-                                        configuration,
-                                    )
-                                    .ok()
-                                    .flatten()
-                            });
-                        if let Some(references) = resolved {
-                            deleted_credential_references.extend(references);
-                        } else {
-                            has_unproven_plugin_credentials = true;
+                },
+                Ok(false) => match Self::document_is_plugin(&document) {
+                    Ok(true) => match self.decode_plugin_host(document, &host_id) {
+                        Ok(host) => {
+                            let resolved = self
+                                .store
+                                .host_types()
+                                .get(&host.provider_id, &host.type_id)
+                                .zip(host.configuration.as_ref())
+                                .and_then(|(host_type, configuration)| {
+                                    host_type
+                                        .codec
+                                        .credential_references(
+                                            host.configuration_version,
+                                            configuration,
+                                        )
+                                        .ok()
+                                        .flatten()
+                                });
+                            if let Some(references) = resolved {
+                                deleted_credential_references.extend(references);
+                            } else {
+                                has_unproven_plugin_credentials = true;
+                            }
                         }
-                    }
+                        Err(_) => has_unproven_plugin_credentials = true,
+                    },
+                    Ok(false) => match Self::decode_host(document, &host_id) {
+                        Ok(managed) => deleted_credential_references
+                            .extend(collect_managed_host_credential_references(&managed)),
+                        Err(_) => has_unproven_plugin_credentials = true,
+                    },
                     Err(_) => has_unproven_plugin_credentials = true,
-                }
-            } else {
-                match Self::decode_host(document, &host_id) {
-                    Ok(managed) => deleted_credential_references
-                        .extend(collect_managed_host_credential_references(&managed)),
-                    Err(_) => has_unproven_plugin_credentials = true,
-                }
+                },
+                Err(_) => has_unproven_plugin_credentials = true,
             }
         }
         Ok(DeletedHostGroupSnapshot {
