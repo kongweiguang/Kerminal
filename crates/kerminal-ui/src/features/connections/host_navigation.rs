@@ -2456,7 +2456,7 @@ impl Render for HostNavigation {
                     menu = menu
                         .separator()
                         .item(
-                            PopupMenuItem::new(crate::locale::text("添加连接…", "Add connection…"))
+                            PopupMenuItem::new(crate::locale::text("新建主机…", "New host…"))
                                 .icon(gpui_kit::assets::IconName::Plus)
                                 .on_click({
                                     let create_entity = create_entity.clone();
@@ -2465,15 +2465,6 @@ impl Render for HostNavigation {
                                             navigation.request_create_host(None, false, cx);
                                         });
                                     }
-                                }),
-                        )
-                        .item(
-                            PopupMenuItem::new(crate::locale::text("新建分组…", "New group…"))
-                                .icon(gpui_kit::assets::IconName::FolderPlus)
-                                .on_click(move |_, _, app| {
-                                    create_group_entity.update(app, |_, cx| {
-                                        cx.emit(HostNavigationEvent::CreateGroupRequested);
-                                    });
                                 }),
                         )
                         .item(
@@ -2487,9 +2478,18 @@ impl Render for HostNavigation {
                                     navigation.request_create_local_profile(None, cx);
                                 });
                             }),
+                        )
+                        .item(
+                            PopupMenuItem::new(crate::locale::text("新建分组…", "New group…"))
+                                .icon(gpui_kit::assets::IconName::FolderPlus)
+                                .on_click(move |_, _, app| {
+                                    create_group_entity.update(app, |_, cx| {
+                                        cx.emit(HostNavigationEvent::CreateGroupRequested);
+                                    });
+                                }),
                         );
                     if super::ssh_config_import_dialog::available(window, app) {
-                        menu = menu.item(
+                        menu = menu.separator().item(
                             PopupMenuItem::new(crate::locale::text(
                                 "导入 SSH Config…",
                                 "Import SSH Config…",
@@ -2898,8 +2898,9 @@ fn host_primary_action_label(protocol: RemoteProtocol) -> gpui_kit::SharedString
     }
 }
 
-/// 搜索框取得按钮组以外的全部宽度；窄图标槽位保留控件高度，避免搜索被三枚方形按钮挤压。
-/// 刷新沿用同一异步加载门禁，按钮组只在相邻动作间保留小间距。
+/// 搜索框取得按钮组以外的全部宽度；窄图标槽位保留控件高度，避免搜索被工具按钮挤压。
+/// 顶部仅保留高频浏览与工作台动作，新增与 SSH Config 导入统一收拢到底部 `+` 菜单和空白处右键。
+/// 刷新沿用同一异步加载门禁，按钮组按实际可见按钮数精确计算宽度并保留小间距。
 /// 搜索悬停与普通工具动作使用中性色，强调色保留给真实焦点或选中状态。
 /// 搜索外框统一控制两侧留白，避免输入组件为后缀叠加右侧内边距；清除后焦点回到输入框。
 /// @author kongweiguang
@@ -2908,12 +2909,14 @@ fn render_navigation_header(
     theme: ThemeTokens,
     search_focused: bool,
     metrics: HostNavigationLayoutMetrics,
-    window: &Window,
+    _window: &Window,
     cx: &mut Context<HostNavigation>,
 ) -> impl IntoElement {
-    let import_available = super::ssh_config_import_dialog::available(window, cx);
     let group_ids = navigation.visible_group_ids();
     let all_collapsed = all_groups_are_collapsed(&group_ids, navigation.active_collapsed_groups());
+    let sftp_enabled = navigation.hosts.protocol_enabled(RemoteProtocol::Sftp);
+    let action_count = if sftp_enabled { 3. } else { 2. };
+    let action_gaps = (action_count - 1.) * 2.;
     let search = div()
         .id("host-navigation-search-frame")
         .test_support()
@@ -2979,9 +2982,7 @@ fn render_navigation_header(
             )
         });
     let actions = div()
-        .w(px(metrics.action_width
-            * if import_available { 4. } else { 3. }
-            + 4.))
+        .w(px(metrics.action_width * action_count + action_gaps))
         .flex_shrink_0()
         .flex()
         .gap(px(2.))
@@ -3007,7 +3008,7 @@ fn render_navigation_header(
     );
     // SFTP 单元禁用时整个工作台入口没有可用目标；这里只做条件显示，按钮样式和
     // 槽位度量保持不变，旧帧点击仍由 Root 事件门禁兜底。
-    let actions = if navigation.hosts.protocol_enabled(RemoteProtocol::Sftp) {
+    let actions = if sftp_enabled {
         actions.child(
             Button::new("host-navigation-sftp-workbench")
                 .debug_selector(|| "host-navigation-sftp-workbench".into())
@@ -3031,23 +3032,6 @@ fn render_navigation_header(
                 .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
                     cx.emit(HostNavigationEvent::OpenSftpWorkbenchRequested)
                 })),
-        )
-    } else {
-        actions
-    };
-    let actions = if import_available {
-        actions.child(
-            Button::new("host-navigation-import-ssh-config")
-                .compact()
-                .ghost()
-                .w(px(metrics.action_width))
-                .h(px(metrics.control_height))
-                .icon(gpui_kit::assets::IconName::Download)
-                .accessibility_label(crate::locale::text("导入 SSH Config", "Import SSH Config"))
-                .tooltip(crate::locale::text("导入 SSH Config", "Import SSH Config"))
-                .on_click(|_, window, app| {
-                    super::ssh_config_import_dialog::open_from_navigation(window, app);
-                }),
         )
     } else {
         actions
@@ -4124,8 +4108,8 @@ fn group_context_menu(
     let create_id = group_id.clone();
     let menu = menu.item(
         PopupMenuItem::new(crate::locale::text(
-            "添加连接到此分组…",
-            "Add connection to this group…",
+            "新建主机到此分组…",
+            "New host in this group…",
         ))
         .icon(gpui_kit::assets::IconName::FolderPlus)
         .on_click(move |_, _, app| {
@@ -4138,8 +4122,8 @@ fn group_context_menu(
     let profile_group_id = group_id.clone();
     let menu = menu.item(
         PopupMenuItem::new(crate::locale::text(
-            "在此分组中新建本地主机",
-            "New local host in group",
+            "新建本地主机到此分组…",
+            "New local host in this group…",
         ))
         .icon(gpui_kit::assets::IconName::Terminal)
         .on_click(move |_, _, app| {
@@ -4840,7 +4824,10 @@ fn empty_state(is_first_empty: bool, read_only: bool, theme: ThemeTokens) -> imp
                     .child(if read_only {
                         crate::locale::text("配置处于只读恢复模式。", "Configuration is read-only.")
                     } else {
-                        crate::locale::text("用底部 + 添加连接。", "Add one with + below.")
+                        crate::locale::text(
+                            "用底部 + 新建主机或导入配置。",
+                            "Use + below to add or import.",
+                        )
                     }),
             )
         })

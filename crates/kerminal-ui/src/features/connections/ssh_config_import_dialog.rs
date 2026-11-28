@@ -73,12 +73,7 @@ pub(super) fn available(window: &Window, app: &App) -> bool {
     app.try_global::<WindowImports>()
         .and_then(|registry| registry.panels.get(&window.window_handle().window_id()))
         .and_then(WeakEntity::upgrade)
-        .is_some_and(|panel| {
-            let panel = panel.read(app);
-            panel.ssh_config_import_service.is_some()
-                && panel.recovery.mode
-                    != kerminal_domain::preferences::ConfigurationMode::ReadOnlyRecovery
-        })
+        .is_some_and(|panel| panel.read(app).ssh_config_import_available())
 }
 
 /// 从导航触发时先固定窗口和面板身份，不通过活动标签猜测目标。
@@ -585,9 +580,17 @@ fn selected_entries(
 }
 
 impl ConnectionsPanel {
+    /// 返回当前连接面板是否允许发起 SSH Config 导入；只读恢复或未注入服务时不暴露可执行入口。
+    /// @author kongweiguang
+    pub(crate) fn ssh_config_import_available(&self) -> bool {
+        self.ssh_config_import_service.is_some()
+            && self.recovery.mode
+                != kerminal_domain::preferences::ConfigurationMode::ReadOnlyRecovery
+    }
+
     /// 弹层在系统窗口级打开，即使主机面板未显示也能接收 Escape 并由 Kit 归还焦点。
     /// @author kongweiguang
-    pub(super) fn open_ssh_config_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_ssh_config_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(service) = self.ssh_config_import_service.clone() else {
             self.status = Some(
                 crate::locale::text(
@@ -608,6 +611,9 @@ impl ConnectionsPanel {
                 .to_string(),
             );
             cx.notify();
+            return;
+        }
+        if window.has_active_dialog(cx) {
             return;
         }
         let dialog = if self.ssh_config_import_unknown {

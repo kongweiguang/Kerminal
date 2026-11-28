@@ -427,7 +427,8 @@ fn remote_menu_new_connection_uses_clicked_group(app: &mut TestAppContext) {
     }
 }
 
-/// 背景“添加连接…”不携带目标分组并标记为非显式，表单才能沿用上次选择；
+/// 背景“新建主机…”不携带目标分组并标记为非显式，表单才能沿用上次选择；
+/// 顶栏不再放 SSH Config 导入按钮，保留清爽的搜索与浏览工具槽位。
 /// 行与分组入口始终标记显式，未分组目标不会被默认值改写。
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -443,6 +444,16 @@ fn background_menu_marks_group_not_explicit(app: &mut TestAppContext) {
         events.clone(),
     );
     draw(visual);
+    let import_button_id: gpui_kit::ElementId = "host-navigation-import-ssh-config".into();
+    let header_has_import = visual.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .any(|node| node.visible() && node.path().contains(&import_button_id))
+    });
+    assert!(
+        !header_has_import,
+        "顶部搜索栏不应再展示导入 SSH Config 按钮"
+    );
     // 侧栏底部空白属于背景菜单；树本身没有独立 ElementId，不能按目录元素定位。
     let target = visual.update(|window, _| {
         let viewport = window.visual_viewport_bounds();
@@ -455,7 +466,7 @@ fn background_menu_marks_group_not_explicit(app: &mut TestAppContext) {
     visual.simulate_mouse_up(target, MouseButton::Right, Default::default());
     draw(visual);
     let refresh = crate::locale::text("刷新主机列表", "Refresh hosts").to_string();
-    let add = crate::locale::text("添加连接…", "Add connection…").to_string();
+    let add = crate::locale::text("新建主机…", "New host…").to_string();
     let labels = visual.update(|window, _| {
         gpui_kit::base::test_support::snapshots(window)
             .into_iter()

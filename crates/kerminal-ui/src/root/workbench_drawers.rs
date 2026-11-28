@@ -27,14 +27,23 @@ pub(super) struct ToolDrawerLayout {
     pub width: f32,
 }
 
+/// 主机抽屉的宽度与右侧避让留白来自同一布局快照，不改写用户持久化的侧栏宽度。
+///
+/// @author kongweiguang
+pub(super) struct HostDrawerLayout {
+    pub width: f32,
+    pub right_inset: f32,
+}
+
 /// 主机抽屉避开工具 Rail；关闭使用无折叠箭头的面板图标，并核对主机 owner。
+/// 底部复刻常驻侧栏底栏（设置与 `+` 新建/导入菜单），避免窄窗下丢失新增与导入入口。
 /// Escape 仍让搜索和菜单先消费，避免抽屉抢走子控件的键盘交互。
 ///
 /// @author kongweiguang
 pub(super) fn render_compact_host_drawer(
     host_navigation: Option<Entity<HostNavigation>>,
-    drawer_width: f32,
-    right_inset: f32,
+    footer: AnyElement,
+    layout: HostDrawerLayout,
     theme: ThemeTokens,
     panel_background: gpui_kit::Hsla,
     focus_handle: &FocusHandle,
@@ -69,7 +78,7 @@ pub(super) fn render_compact_host_drawer(
         .top_0()
         .bottom_0()
         .left_0()
-        .right(px(right_inset))
+        .right(px(layout.right_inset))
         .occlude()
         .flex()
         .bg(theme.scrim)
@@ -82,7 +91,7 @@ pub(super) fn render_compact_host_drawer(
                 .on_key_down(cx.listener(|root, event, window, cx| {
                     root.handle_compact_drawer_key_down(None, event, window, cx);
                 }))
-                .w(px(drawer_width))
+                .w(px(layout.width))
                 .h_full()
                 .occlude()
                 .flex()
@@ -124,6 +133,7 @@ pub(super) fn render_compact_host_drawer(
                         ),
                 )
                 .child(navigation)
+                .child(footer)
                 .focus_trap("workbench-compact-host-drawer-focus-trap", focus_handle),
         )
         .into_any_element()

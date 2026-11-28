@@ -8,7 +8,7 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Entity, InteractiveElement as _, IntoElement,
+    Anchor, AnyElement, App, ClickEvent, Context, Entity, InteractiveElement as _, IntoElement,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     StatefulInteractiveElement as _, Window,
     assets::IconName,
@@ -17,6 +17,7 @@ use gpui_kit::{
     component::{
         Disableable, FocusTrapElement as _, Icon, Sizable as _, WindowExt as _,
         button::{Button, ButtonVariants},
+        menu::{DropdownMenu as _, PopupMenuItem},
         resizable::{h_resizable, resizable_panel, v_resizable},
         tooltip::Tooltip,
     },
@@ -31,9 +32,15 @@ use kerminal_application::{
     },
     workspace::{WorkspaceSessionSnapshot, WorkspaceSessionTab},
 };
-use kerminal_domain::identity::{PaneId, TabId};
+use kerminal_domain::{
+    identity::{PaneId, TabId},
+    preferences::ConfigurationMode,
+};
 
-use crate::{features::connections::HostNavigation, theme::ThemeTokens};
+use crate::{
+    features::connections::{HostNavigation, HostNavigationEvent},
+    theme::ThemeTokens,
+};
 
 #[cfg(target_os = "windows")]
 use super::windows_title_bar::windows_workbench_title_bar;
@@ -1559,54 +1566,9 @@ pub(super) fn render_workbench(
                         .child(navigation)
                 },
             ));
-        sidebar = sidebar.child(
-            div()
-                .id("workbench-sidebar-footer")
-                .w_full()
-                .relative()
-                .flex_shrink_0()
-                .px(px(footer_x))
-                .py(px(footer_y))
-                .flex()
-                .items_center()
-                .gap_1()
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left(px(footer_x + 8.))
-                        .right(px(footer_x + 8.))
-                        .h(px(1.))
-                        .bg(theme.border),
-                )
-                .child(render_settings_button(
-                    "workbench-open-preferences-sidebar",
-                    "workbench-open-preferences-sidebar-tooltip",
-                    theme,
-                    cx.listener(RootView::open_preferences),
-                ))
-                .child(div().flex_1())
-                .child(
-                    Button::new("workbench-create-host")
-                        .compact()
-                        .ghost()
-                        .icon(IconName::Plus)
-                        .accessibility_label(crate::locale::text("新建主机", "Create host"))
-                        .tooltip(crate::locale::text("新建主机", "Create host"))
-                        .tab_stop(true)
-                        .on_click(cx.listener(|root, _: &ClickEvent, window, cx| {
-                            if let Some(panel) = root.connections_panel.clone() {
-                                if root.prepare_connection_editor_modal(window, cx) {
-                                    panel.update(cx, |panel, cx| {
-                                        panel.begin_create_host(window, cx)
-                                    });
-                                }
-                            } else {
-                                root.report_host_status("主机连接服务尚未配置。", cx);
-                            }
-                        })),
-                ),
-        );
+        if !effective_host_sidebar_collapsed {
+            sidebar = sidebar.child(render_sidebar_footer(root, footer_x, footer_y, theme, cx));
+        }
         sidebar.into_any_element()
     };
 
@@ -2589,6 +2551,7 @@ pub(super) fn render_workbench(
     }
 
     if show_compact_host_drawer {
+        let drawer_footer = render_sidebar_footer(root, footer_x, footer_y, theme, cx);
         workbench_body = workbench_body.child(
             div()
                 .absolute()
@@ -2599,8 +2562,11 @@ pub(super) fn render_workbench(
                 .opacity(motion.host_drawer)
                 .child(workbench_drawers::render_compact_host_drawer(
                     compact_host_navigation,
-                    host_drawer_width,
-                    TOOL_RAIL_WIDTH + WORKBENCH_PANEL_GUTTER,
+                    drawer_footer,
+                    workbench_drawers::HostDrawerLayout {
+                        width: host_drawer_width,
+                        right_inset: TOOL_RAIL_WIDTH + WORKBENCH_PANEL_GUTTER,
+                    },
                     theme,
                     panel_background,
                     &root.compact_drawer_focus_handle,
@@ -3706,6 +3672,209 @@ fn render_settings_button(
                 .tab_stop(true)
                 .on_click(on_click),
         )
+}
+
+/// 常驻主机侧栏与紧凑主机抽屉共用同一底栏；两者在单帧中互斥挂载，保持设置与 `+` 入口行为完全一致。
+///
+/// @author kongweiguang
+fn render_sidebar_footer(
+    root: &RootView,
+    footer_x: f32,
+    footer_y: f32,
+    theme: ThemeTokens,
+    cx: &mut Context<RootView>,
+) -> AnyElement {
+    div()
+        .id("workbench-sidebar-footer")
+        .w_full()
+        .relative()
+        .flex_shrink_0()
+        .px(px(footer_x))
+        .py(px(footer_y))
+        .flex()
+        .items_center()
+        .gap_1()
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left(px(footer_x + 8.))
+                .right(px(footer_x + 8.))
+                .h(px(1.))
+                .bg(theme.border),
+        )
+        .child(render_settings_button(
+            "workbench-open-preferences-sidebar",
+            "workbench-open-preferences-sidebar-tooltip",
+            theme,
+            cx.listener(|root, event: &ClickEvent, window, cx| {
+                if root.compact_host_drawer_open {
+                    root.close_compact_drawer(window, cx);
+                }
+                root.open_preferences(event, window, cx);
+            }),
+        ))
+        .child(div().flex_1())
+        .child(render_sidebar_add_button(root, theme, cx))
+        .into_any_element()
+}
+
+/// 延迟派发底栏新建菜单动作；先关闭可能打开的紧凑主机抽屉并归还前置焦点，
+/// 避免抽屉遮挡分组编辑器或在编辑/导入弹框取消后把焦点滞留在失效抽屉上。
+///
+/// @author kongweiguang
+fn dispatch_sidebar_add_navigation_event(
+    root_entity: Entity<RootView>,
+    event: HostNavigationEvent,
+    window: &mut Window,
+    app: &mut App,
+) {
+    window.defer(app, move |window, app| {
+        root_entity.update(app, |root, cx| {
+            if root.compact_host_drawer_open {
+                root.close_compact_drawer(window, cx);
+            }
+            super::connections::handle_host_navigation_event(root, &event, window, cx);
+        });
+    });
+}
+
+/// 底部 `+` 统一承接新建主机、新建本地主机、新建分组与导入 SSH Config，避免低频导入挤占顶栏搜索。
+///
+/// 菜单使用原生 `DropdownMenu` 向上贴右展开并支持键盘导航；点击条目后经 `window.defer`
+/// 待菜单关闭并归还前置焦点后再打开编辑器或导入弹框，确保取消时焦点回到打开菜单前的位置。
+/// 只读恢复或缺少连接服务时直接禁用触发器，防止打开不可操作的空菜单；菜单构建时仍按实时状态兜底。
+///
+/// @author kongweiguang
+fn render_sidebar_add_button(
+    root: &RootView,
+    theme: ThemeTokens,
+    cx: &mut Context<RootView>,
+) -> AnyElement {
+    let readonly = root.configuration_recovery.mode == ConfigurationMode::ReadOnlyRecovery;
+    let has_connections = root.connections_panel.is_some();
+    let can_edit = has_connections && !readonly;
+    let label = if readonly {
+        crate::locale::text(
+            "配置只读恢复中，暂不能新建或导入",
+            "Configuration is read-only",
+        )
+    } else if !has_connections {
+        crate::locale::text(
+            "主机连接服务尚未配置",
+            "Host connection services are unavailable",
+        )
+    } else {
+        crate::locale::text("新建或导入", "New or import")
+    };
+    let button = Button::new("workbench-create-host")
+        .debug_selector(|| "workbench-create-host".into())
+        .compact()
+        .ghost()
+        .w(theme.metrics.control_height)
+        .h(theme.metrics.control_height)
+        .icon(IconName::Plus)
+        .accessibility_label(label.clone())
+        .tooltip(label)
+        .tab_stop(true);
+    if !can_edit {
+        return button.disabled(true).into_any_element();
+    }
+
+    let root_entity = cx.entity();
+    let menu_min_width = px(184. * theme.text_body.as_f32() / 14.);
+    button
+        .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, app| {
+            let live_root = root_entity.read(app);
+            let live_can_edit = live_root.connections_panel.is_some()
+                && live_root.configuration_recovery.mode != ConfigurationMode::ReadOnlyRecovery;
+            let live_import_available = live_can_edit
+                && live_root
+                    .connections_panel
+                    .as_ref()
+                    .is_some_and(|panel| panel.read(app).ssh_config_import_available());
+
+            let create_host_root = root_entity.clone();
+            let create_local_root = root_entity.clone();
+            let create_group_root = root_entity.clone();
+            let mut menu = crate::ui_popup::dropdown_menu(menu, theme)
+                .min_w(menu_min_width)
+                .item(
+                    PopupMenuItem::new(crate::locale::text("新建主机…", "New host…"))
+                        .icon(IconName::Plus)
+                        .disabled(!live_can_edit)
+                        .on_click(move |_, window, app| {
+                            dispatch_sidebar_add_navigation_event(
+                                create_host_root.clone(),
+                                HostNavigationEvent::CreateHostRequested {
+                                    group_id: None,
+                                    group_explicit: false,
+                                },
+                                window,
+                                app,
+                            );
+                        }),
+                )
+                .item(
+                    PopupMenuItem::new(crate::locale::text("新建本地主机…", "New local host…"))
+                        .icon(IconName::Terminal)
+                        .disabled(!live_can_edit)
+                        .on_click(move |_, window, app| {
+                            dispatch_sidebar_add_navigation_event(
+                                create_local_root.clone(),
+                                HostNavigationEvent::CreateLocalProfileRequested { group_id: None },
+                                window,
+                                app,
+                            );
+                        }),
+                )
+                .item(
+                    PopupMenuItem::new(crate::locale::text("新建分组…", "New group…"))
+                        .icon(IconName::FolderPlus)
+                        .disabled(!live_can_edit)
+                        .on_click(move |_, window, app| {
+                            dispatch_sidebar_add_navigation_event(
+                                create_group_root.clone(),
+                                HostNavigationEvent::CreateGroupRequested,
+                                window,
+                                app,
+                            );
+                        }),
+                );
+
+            if live_import_available {
+                let import_root = root_entity.clone();
+                menu = menu.separator().item(
+                    PopupMenuItem::new(crate::locale::text(
+                        "导入 SSH Config…",
+                        "Import SSH Config…",
+                    ))
+                    .icon(IconName::Download)
+                    .on_click(move |_, window, app| {
+                        let import_root = import_root.clone();
+                        window.defer(app, move |window, app| {
+                            let panel = import_root.update(app, |root, cx| {
+                                if root.preferences_modal_open || root.connections_modal_open {
+                                    return None;
+                                }
+                                if root.compact_host_drawer_open {
+                                    root.close_compact_drawer(window, cx);
+                                }
+                                root.connections_panel.clone()
+                            });
+                            if let Some(panel) = panel {
+                                panel.update(app, |panel, cx| {
+                                    panel.open_ssh_config_import(window, cx);
+                                });
+                            }
+                        });
+                    }),
+                );
+            }
+            menu
+        })
+        .auto_flip()
+        .into_any_element()
 }
 
 /// Rail 与临时抽屉共用名称投影；传稳定 ToolId 同时约束抽屉 Escape owner，不复制标题或增加参数。

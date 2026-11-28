@@ -1123,3 +1123,274 @@ fn compact_plugin_host_content_releases_drawer_and_preserves_recovery(app: &mut 
         );
     });
 }
+
+struct SidebarTestSshConfigImportService;
+
+#[async_trait::async_trait]
+impl kerminal_application::connections::SshConfigImportService
+    for SidebarTestSshConfigImportService
+{
+    /// 内存假实现不读宿主 `~/.ssh/config`，仅验证底栏菜单能打开真实导入弹框。
+    ///
+    /// @author kongweiguang
+    async fn preview(
+        &self,
+        _path: Option<&std::path::Path>,
+        _existing: &[kerminal_application::connections::management::ManagedHost],
+    ) -> kerminal_application::AppResult<kerminal_application::connections::SshConfigImportPreview>
+    {
+        Ok(kerminal_application::connections::SshConfigImportPreview::default())
+    }
+
+    /// 菜单集成测试只验证导入弹框拉起，不执行真实写入。
+    ///
+    /// @author kongweiguang
+    async fn import(
+        &self,
+        _entries: Vec<kerminal_application::connections::SshConfigImportEntry>,
+        _hosts: &kerminal_application::connections::management::HostManagementService,
+        _group_id: Option<String>,
+    ) -> kerminal_application::AppResult<kerminal_application::connections::SshConfigImportReport>
+    {
+        Ok(kerminal_application::connections::SshConfigImportReport::default())
+    }
+}
+
+/// 收集当前窗口可见的菜单项文案并按视觉纵坐标排序，兼顾断言稳定性和条目上下次序。
+///
+/// @author kongweiguang
+fn visible_menu_item_labels(visual: &mut VisualTestContext) -> Vec<String> {
+    visual.update(|window, app| {
+        window.draw(app).clear(app);
+        let mut items = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .filter(|node| node.visible() && node.role() == Some(gpui_kit::Role::MenuItem))
+            .filter_map(|node| Some((node.bounds().origin.y.as_f32(), node.label()?.to_owned())))
+            .collect::<Vec<_>>();
+        items.sort_by(|left, right| left.0.total_cmp(&right.0));
+        items.into_iter().map(|(_, label)| label).collect()
+    })
+}
+
+/// 点击当前可见菜单中指定文案的菜单项，复现真实指针触发路径。
+///
+/// @author kongweiguang
+fn click_visible_menu_item(visual: &mut VisualTestContext, label: &str) {
+    let target = visual.update(|window, app| {
+        window.draw(app).clear(app);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|node| {
+                node.visible()
+                    && node.role() == Some(gpui_kit::Role::MenuItem)
+                    && node.label() == Some(label)
+            })
+            .unwrap_or_else(|| panic!("menu item `{label}` is not visible"))
+            .bounds()
+            .center()
+    });
+    visual.simulate_click(target, Default::default());
+}
+
+/// 底部 `+` 菜单统一承载新建主机、新建本地主机、新建分组与导入 SSH Config，顶栏不再重复放置导入图标。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn sidebar_add_menu_exposes_create_and_ssh_import_actions(app: &mut TestAppContext) {
+    let (runtime, root, _, _, visual) = fixture_with_configuration_and_services(
+        app,
+        Arc::new(SidebarConfiguration::default()),
+        |services| services.with_ssh_config_import(Arc::new(SidebarTestSshConfigImportService)),
+    );
+    settle(&runtime, visual);
+
+    // 顶栏不再渲染导入 SSH Config 按钮。
+    let header_import_id: gpui_kit::ElementId = "host-navigation-import-ssh-config".into();
+    let header_has_import = visual.update(|window, app| {
+        window.draw(app).clear(app);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .any(|node| node.visible() && node.path().contains(&header_import_id))
+    });
+    assert!(!header_has_import, "顶栏不应再显示导入 SSH Config 按钮");
+
+    let new_host = crate::locale::text("新建主机…", "New host…").to_string();
+    let new_local = crate::locale::text("新建本地主机…", "New local host…").to_string();
+    let new_group = crate::locale::text("新建分组…", "New group…").to_string();
+    let import_ssh = crate::locale::text("导入 SSH Config…", "Import SSH Config…").to_string();
+
+    // 左键点击底部 `+` 弹出新建/导入菜单，四项完整可见。
+    click_root_button(visual, "workbench-create-host");
+    let labels = visible_menu_item_labels(visual);
+    assert_eq!(
+        labels,
+        vec![
+            new_host.clone(),
+            new_local.clone(),
+            new_group.clone(),
+            import_ssh.clone(),
+        ]
+    );
+
+    // 1. 新建主机… -> 打开主机编辑模态，Escape 关闭。
+    click_visible_menu_item(visual, &new_host);
+    settle(&runtime, visual);
+    root.read_with(visual, |root, _| {
+        assert!(
+            root.connections_modal_open,
+            "点击新建主机应打开主机编辑模态"
+        );
+    });
+    visual.simulate_keystrokes("escape");
+    settle(&runtime, visual);
+    root.read_with(visual, |root, _| {
+        assert!(
+            !root.connections_modal_open,
+            "Escape 应关闭未脏的新建主机模态"
+        );
+    });
+
+    // 2. 新建本地主机… -> 打开本地主机编辑模态，Escape 关闭。
+    click_root_button(visual, "workbench-create-host");
+    click_visible_menu_item(visual, &new_local);
+    settle(&runtime, visual);
+    root.read_with(visual, |root, _| {
+        assert!(
+            root.connections_modal_open,
+            "点击新建本地主机应打开本地主机编辑模态"
+        );
+    });
+    visual.simulate_keystrokes("escape");
+    settle(&runtime, visual);
+    root.read_with(visual, |root, _| {
+        assert!(!root.connections_modal_open);
+    });
+
+    // 3. 新建分组… -> 进入分组编辑器并记录返回工作区。
+    click_root_button(visual, "workbench-create-host");
+    click_visible_menu_item(visual, &new_group);
+    settle(&runtime, visual);
+    root.read_with(visual, |root, _| {
+        assert_eq!(root.center_panel, CenterPanel::Connections);
+        assert!(
+            root.group_rename_return_surface.is_some(),
+            "新建分组应记录原中心面板返回点"
+        );
+    });
+    // 取消分组编辑，恢复原中心工作区，再验证 SSH 导入入口。
+    visual.update(|window, app| {
+        let panel = root.read(app).connections_panel.clone().unwrap();
+        panel.update(app, |panel, cx| panel.cancel_group_rename(window, cx));
+        root.update(app, |root, cx| {
+            root.group_rename_return_surface = None;
+            root.set_center_panel(CenterPanel::Terminal, window, cx);
+        });
+    });
+    settle(&runtime, visual);
+
+    // 4. 导入 SSH Config… -> 打开真实导入弹框，Escape 关闭。
+    click_root_button(visual, "workbench-create-host");
+    click_visible_menu_item(visual, &import_ssh);
+    settle(&runtime, visual);
+    let import_dialog_visible = visual.update(|window, app| {
+        window.draw(app).clear(app);
+        window.debug_selector_bounds("ssh-config-import").is_some()
+    });
+    assert!(import_dialog_visible, "点击导入 SSH Config 应打开导入弹框");
+    visual.simulate_keystrokes("escape");
+    settle(&runtime, visual);
+    let import_dialog_closed = visual.update(|window, app| {
+        window.draw(app).clear(app);
+        window.debug_selector_bounds("ssh-config-import").is_none()
+    });
+    assert!(import_dialog_closed, "Escape 应关闭 SSH Config 导入弹框");
+}
+
+/// 未注入导入服务时不暴露导入项；配置处于只读恢复态时底部 `+` 禁用且不弹出空菜单。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn sidebar_add_menu_hides_ssh_import_without_service_and_disables_in_readonly(
+    app: &mut TestAppContext,
+) {
+    let (runtime, root, _, _, visual) = fixture_with_configuration_and_services(
+        app,
+        Arc::new(SidebarConfiguration::default()),
+        |services| services,
+    );
+    settle(&runtime, visual);
+
+    let new_host = crate::locale::text("新建主机…", "New host…").to_string();
+    let new_local = crate::locale::text("新建本地主机…", "New local host…").to_string();
+    let new_group = crate::locale::text("新建分组…", "New group…").to_string();
+    let import_ssh = crate::locale::text("导入 SSH Config…", "Import SSH Config…").to_string();
+
+    click_root_button(visual, "workbench-create-host");
+    let labels = visible_menu_item_labels(visual);
+    assert_eq!(labels, vec![new_host, new_local, new_group]);
+    assert!(!labels.contains(&import_ssh));
+    visual.simulate_keystrokes("escape");
+    settle(&runtime, visual);
+
+    // 切入只读恢复模式后，底部 `+` 禁用，点击不会再弹出菜单。
+    visual.update(|_, app| {
+        root.update(app, |root, cx| {
+            root.configuration_recovery.mode =
+                kerminal_domain::preferences::ConfigurationMode::ReadOnlyRecovery;
+            cx.notify();
+        });
+    });
+    settle(&runtime, visual);
+
+    click_root_button(visual, "workbench-create-host");
+    settle(&runtime, visual);
+    assert!(
+        visible_menu_item_labels(visual).is_empty(),
+        "只读恢复模式下底部 + 应禁用且不得打开菜单"
+    );
+}
+
+/// 窄窗紧凑主机抽屉复用同一底栏 `+` 菜单，点击新建分组或导入前先收起抽屉，不遮挡目标工作区。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn compact_host_drawer_shares_sidebar_add_menu_and_dismisses_on_action(app: &mut TestAppContext) {
+    let (runtime, root, _, _, visual) = fixture_with_configuration_and_services(
+        app,
+        Arc::new(SidebarConfiguration::default()),
+        |services| services.with_ssh_config_import(Arc::new(SidebarTestSshConfigImportService)),
+    );
+    visual.simulate_resize(size(px(800.), px(640.)));
+    settle(&runtime, visual);
+
+    click_root_button(visual, "workbench-toggle-host-sidebar");
+    settle(&runtime, visual);
+    root.read_with(visual, |root, _| {
+        assert!(
+            root.compact_host_drawer_open,
+            "窄窗点击侧栏切换应打开主机抽屉"
+        );
+    });
+
+    let new_host = crate::locale::text("新建主机…", "New host…").to_string();
+    let new_local = crate::locale::text("新建本地主机…", "New local host…").to_string();
+    let new_group = crate::locale::text("新建分组…", "New group…").to_string();
+    let import_ssh = crate::locale::text("导入 SSH Config…", "Import SSH Config…").to_string();
+
+    click_root_button(visual, "workbench-create-host");
+    assert_eq!(
+        visible_menu_item_labels(visual),
+        vec![new_host, new_local, new_group.clone(), import_ssh]
+    );
+
+    click_visible_menu_item(visual, &new_group);
+    settle(&runtime, visual);
+    root.read_with(visual, |root, _| {
+        assert!(
+            !root.compact_host_drawer_open,
+            "紧凑抽屉内触发新建分组后应先收起抽屉，避免遮挡分组编辑器"
+        );
+        assert_eq!(root.center_panel, CenterPanel::Connections);
+        assert!(root.group_rename_return_surface.is_some());
+    });
+}
