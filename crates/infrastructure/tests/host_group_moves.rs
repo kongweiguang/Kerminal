@@ -7,11 +7,11 @@ use std::{collections::BTreeMap, fs, sync::Arc};
 use kerminal_application::{
     connections::{
         CredentialResolver,
-        credentials::{CredentialService, CredentialVaultRepository},
+        credentials::{CredentialService, CredentialVaultRepository, SecretValue},
         management::{
-            CredentialCleanupStatus, HostAuthenticationMode, HostDraft, HostGroupDraft,
-            HostManagementRepository, HostManagementService, LocalHostDraft,
-            RecoverableLocalHostSaveOutcome,
+            CredentialCleanupStatus, HostAuthenticationMode, HostCredentialChange,
+            HostCredentialSlot, HostDraft, HostGroupDraft, HostManagementRepository,
+            HostManagementService, LocalHostDraft, RecoverableLocalHostSaveOutcome,
         },
     },
     error::{AppError, PublicErrorCode},
@@ -325,5 +325,138 @@ async fn stale_missing_and_deleted_destination_never_write_host_documents() {
             .await,
         &path,
         &original,
+    );
+}
+
+/// 级联删除分组必须同时删除组内远端与本地主机并清理其独占 vault 凭据，同时完整保留其它主机及其凭据。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn delete_group_and_hosts_removes_members_and_cleans_unreferenced_vault_credentials() {
+    let root = tempfile::tempdir().expect("创建隔离配置根");
+    let configuration = ConfigurationStore::initialize(root.path()).expect("初始化配置");
+    let vault = Arc::new(VaultStore::open(configuration.storage_coordinator()));
+    let credentials = CredentialService::new(vault.clone() as Arc<dyn CredentialVaultRepository>);
+    let repository: Arc<dyn HostManagementRepository> =
+        Arc::new(HostConfigurationRepository::new(configuration));
+    let service = HostManagementService::with_credentials(repository, credentials)
+        .with_local_environment_resolver(vault.clone() as Arc<dyn CredentialResolver>);
+
+    let rev = create_group(&service, "disposable", None).await;
+    let rev = create_group(&service, "keep", Some(rev)).await;
+
+    let mut doomed_remote = remote_draft(
+        HostId::parse("doomed-remote").expect("主机 ID"),
+        "disposable",
+    );
+    doomed_remote.authentication_mode = HostAuthenticationMode::Password;
+    let saved_doomed_remote = service
+        .save_host_with_credentials(
+            doomed_remote,
+            None,
+            vec![HostCredentialChange::Replace {
+                slot: HostCredentialSlot::TargetPassword,
+                secret: SecretValue::new("doomed-secret-password".to_owned()),
+            }],
+            CancellationToken::new(),
+        )
+        .await
+        .expect("保存待删除远端主机");
+    let doomed_remote_ref = match &saved_doomed_remote.host.authentication {
+        Some(kerminal_domain::connections::SshAuthentication::Password { secret }) => {
+            secret.clone()
+        }
+        other => panic!("应保存密码引用: {other:?}"),
+    };
+
+    let mut doomed_env = BTreeMap::new();
+    doomed_env.insert("API_TOKEN".to_owned(), "doomed-local-token".to_owned());
+    let doomed_local_id = HostId::parse("doomed-local").expect("本地主机 ID");
+    let doomed_local_outcome = service
+        .save_local_host_recoverable(
+            LocalHostDraft {
+                id: Some(doomed_local_id.clone()),
+                group_id: Some("disposable".to_owned()),
+                name: "待删除本地主机".to_owned(),
+                shell: "shell-test".to_owned(),
+                args: Vec::new(),
+                cwd: None,
+                env: doomed_env,
+                sort_order: 0,
+            },
+            None,
+            CancellationToken::new(),
+        )
+        .await
+        .expect("保存待删除本地主机");
+    let doomed_local_ref = match doomed_local_outcome {
+        RecoverableLocalHostSaveOutcome::Saved { host, .. } => {
+            host.environment_ref.expect("本地环境引用")
+        }
+        _ => panic!("本地主机应确认保存"),
+    };
+
+    let mut kept_remote = remote_draft(HostId::parse("kept-remote").expect("主机 ID"), "keep");
+    kept_remote.authentication_mode = HostAuthenticationMode::Password;
+    let saved_kept_remote = service
+        .save_host_with_credentials(
+            kept_remote,
+            None,
+            vec![HostCredentialChange::Replace {
+                slot: HostCredentialSlot::TargetPassword,
+                secret: SecretValue::new("kept-secret-password".to_owned()),
+            }],
+            CancellationToken::new(),
+        )
+        .await
+        .expect("保存保留远端主机");
+    let kept_remote_ref = match &saved_kept_remote.host.authentication {
+        Some(kerminal_domain::connections::SshAuthentication::Password { secret }) => {
+            secret.clone()
+        }
+        other => panic!("应保存保留主机密码引用: {other:?}"),
+    };
+
+    let receipt = service
+        .delete_group_and_hosts("disposable".to_owned(), rev)
+        .await
+        .expect("级联删除分组应成功");
+
+    assert_eq!(receipt.deleted_hosts, 2);
+    assert_eq!(
+        receipt.credential_cleanup,
+        CredentialCleanupStatus::Complete
+    );
+    assert_eq!(receipt.groups.groups.len(), 1);
+    assert_eq!(receipt.groups.groups[0].id, "keep");
+    assert!(!root.path().join("hosts/doomed-remote.toml").exists());
+    assert!(!root.path().join("hosts/doomed-local.toml").exists());
+    assert!(root.path().join("hosts/kept-remote.toml").exists());
+
+    let catalog = service.list_catalog().await.expect("读回剩余目录");
+    assert_eq!(catalog.hosts.len(), 1);
+    assert_eq!(catalog.hosts[0].id.as_str(), "kept-remote");
+    assert!(catalog.local_hosts.is_empty());
+
+    assert!(
+        vault
+            .resolve(&doomed_remote_ref, &CancellationToken::new())
+            .await
+            .is_err(),
+        "已删除远端主机的独占凭据应从 vault 清理"
+    );
+    assert!(
+        vault
+            .resolve(&doomed_local_ref, &CancellationToken::new())
+            .await
+            .is_err(),
+        "已删除本地主机的独占环境凭据应从 vault 清理"
+    );
+    assert!(
+        vault
+            .resolve(&kept_remote_ref, &CancellationToken::new())
+            .await
+            .is_ok(),
+        "保留主机的凭据必须保持可用"
     );
 }

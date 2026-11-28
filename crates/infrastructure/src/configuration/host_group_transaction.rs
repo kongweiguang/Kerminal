@@ -35,6 +35,25 @@ pub(crate) struct HostGroupTransactionResult {
     pub(crate) reassigned_hosts: usize,
 }
 
+/// 分组级联删除事务中被移除的主机原始文档，供仓储在事务确认后提取凭据引用。
+///
+/// @author kongweiguang
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct DeletedHostDocument {
+    pub(crate) host_id: String,
+    pub(crate) revision: ConfigRevision,
+    pub(crate) source: String,
+}
+
+/// 分组级联删除事务的已确认结果；组内主机文件已删除且 groups 文档已同步移除该分组。
+///
+/// @author kongweiguang
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct HostGroupCascadeTransactionResult {
+    pub(crate) groups: ConfigDocument,
+    pub(crate) deleted_hosts: Vec<DeletedHostDocument>,
+}
+
 #[derive(Clone, Debug)]
 struct HostDocumentSnapshot {
     source: String,
@@ -167,7 +186,7 @@ impl ConfigurationStore {
             entries.push(HostGroupJournalEntry {
                 relative_path: portable_relative(&relative),
                 before_revision: host.revision.as_str().to_owned(),
-                after_source,
+                after_source: Some(after_source),
             });
             reassigned_hosts += 1;
         }
@@ -178,7 +197,7 @@ impl ConfigurationStore {
         entries.push(HostGroupJournalEntry {
             relative_path: portable_relative(&relative_path(&ConfigDocumentPath::HostGroups)?),
             before_revision: groups_document.revision.as_str().to_owned(),
-            after_source: after_groups.clone(),
+            after_source: Some(after_groups.clone()),
         });
 
         let journal = HostGroupJournal {
@@ -186,6 +205,7 @@ impl ConfigurationStore {
             operation: HostGroupOperation {
                 deleted_group_id: group_id,
                 destination_group_id,
+                delete_hosts: false,
             },
             entries,
         };
@@ -226,6 +246,118 @@ impl ConfigurationStore {
                 source: after_groups,
             },
             reassigned_hosts,
+        })
+    }
+
+    /// 锁内复核全部主机 revision 后在一个可重放 journal 事务中删除组内全部主机并移除该分组；
+    /// 崩溃恢复会幂等补完剩余主机删除和 groups 更新，不留下悬空 group_id。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn delete_host_group_and_hosts(
+        &self,
+        group_id: String,
+        expected_group_revision: ConfigRevision,
+        expected_hosts: Vec<HostDocumentRevision>,
+    ) -> AppResult<HostGroupCascadeTransactionResult> {
+        self.ensure_writable()?;
+        let _lock =
+            self.inner.storage.lock().map_err(|source| {
+                AppError::infrastructure_with_source("无法锁定配置存储", source)
+            })?;
+        self.ensure_writable()?;
+        self.ensure_configuration_transactions_absent()?;
+
+        if !is_safe_group_id(&group_id) {
+            return Err(AppError::invalid("主机分组标识无效"));
+        }
+
+        let groups_document = read_groups_document(&self.inner.root)?
+            .ok_or_else(|| AppError::not_found("主机分组不存在"))?;
+        if groups_document.revision != expected_group_revision {
+            return Err(AppError::conflict("主机分组已变化，请刷新后重试"));
+        }
+        let group_ids = parse_group_ids(&groups_document.source)?;
+        if !group_ids.contains(&group_id) {
+            return Err(AppError::not_found("主机分组不存在"));
+        }
+
+        let hosts = read_host_documents(&self.inner.root, &group_ids, &self.inner.host_types)?;
+        validate_complete_host_revision_set(&hosts, &expected_hosts)?;
+        let mut entries = Vec::new();
+        let mut deleted_hosts = Vec::new();
+        for (host_id, host) in &hosts {
+            if host.group_id.as_deref() != Some(group_id.as_str()) {
+                continue;
+            }
+            let path = ConfigDocumentPath::Host(host_id.clone());
+            let relative = relative_path(&path)?;
+            entries.push(HostGroupJournalEntry {
+                relative_path: portable_relative(&relative),
+                before_revision: host.revision.as_str().to_owned(),
+                after_source: None,
+            });
+            deleted_hosts.push(DeletedHostDocument {
+                host_id: host_id.clone(),
+                revision: host.revision.clone(),
+                source: host.source.clone(),
+            });
+        }
+
+        let after_groups = remove_group_from_source(&groups_document.source, &group_id)?;
+        super::validation::validate_document(&ConfigDocumentPath::HostGroups, &after_groups)
+            .map_err(|source| AppError::configuration_corrupt("主机分组").with_source(source))?;
+        entries.push(HostGroupJournalEntry {
+            relative_path: portable_relative(&relative_path(&ConfigDocumentPath::HostGroups)?),
+            before_revision: groups_document.revision.as_str().to_owned(),
+            after_source: Some(after_groups.clone()),
+        });
+
+        let journal = HostGroupJournal {
+            schema_version: 1,
+            operation: HostGroupOperation {
+                deleted_group_id: group_id,
+                destination_group_id: None,
+                delete_hosts: true,
+            },
+            entries,
+        };
+        if let Err(error) = write_host_group_journal(&self.inner.root, &journal) {
+            if error.public_code() == PublicErrorCode::OutcomeUnknown {
+                mark_recovery_required(self, HOST_GROUP_JOURNAL);
+            }
+            return Err(error);
+        }
+
+        match apply_host_group_journal_locked(&self.inner.root, &self.inner.host_types) {
+            Ok(()) => {}
+            Err(original) if original.public_code() == PublicErrorCode::OutcomeUnknown => {
+                mark_recovery_required(self, HOST_GROUP_JOURNAL);
+                return Err(original);
+            }
+            Err(original) => {
+                if let Err(recovery) =
+                    apply_host_group_journal_locked(&self.inner.root, &self.inner.host_types)
+                {
+                    mark_recovery_required(self, HOST_GROUP_JOURNAL);
+                    return Err(AppError::outcome_unknown_with_source(
+                        "主机分组事务恢复结果未知，请保留恢复文件并重新读取",
+                        HostGroupRecoveryFailure { original, recovery },
+                    ));
+                }
+            }
+        }
+
+        // 数据已确认全部到达目标状态；journal 清理失败时回执仍成功，但本进程进入只读恢复态。
+        if remove_host_group_journal(&self.inner.root).is_err() {
+            mark_recovery_required(self, HOST_GROUP_JOURNAL);
+        }
+        Ok(HostGroupCascadeTransactionResult {
+            groups: ConfigDocument {
+                path: ConfigDocumentPath::HostGroups,
+                revision: revision_for(&after_groups),
+                source: after_groups,
+            },
+            deleted_hosts,
         })
     }
 }
@@ -641,12 +773,16 @@ fn read_host_group_journal(
 }
 
 /// 校验 journal 的每个路径只落在 hosts 白名单，groups 必须最后提交。
+/// 级联删除模式禁止携带迁移目标，且主机条目必须无 after_source；迁移模式必须提供目标文档。
+///
+/// @author kongweiguang
 fn validate_host_group_journal(
     journal: &HostGroupJournal,
     host_types: &HostConfigurationCatalog,
 ) -> AppResult<()> {
     if journal.schema_version != 1
         || !is_safe_group_id(&journal.operation.deleted_group_id)
+        || (journal.operation.delete_hosts && journal.operation.destination_group_id.is_some())
         || journal
             .operation
             .destination_group_id
@@ -665,35 +801,55 @@ fn validate_host_group_journal(
             return Err(invalid_journal());
         }
         let (relative, document_path) = journal_entry_path(&entry.relative_path)?;
-        super::validation::validate_document_with_host_types(
-            &document_path,
-            &entry.after_source,
-            host_types,
-        )
-        .map_err(|source| {
-            AppError::configuration_corrupt("主机分组事务文件无效").with_source(source)
-        })?;
         match &document_path {
             ConfigDocumentPath::Host(id) => {
-                if index + 1 == journal.entries.len() {
-                    return Err(invalid_journal());
-                }
-                let host: toml::Value = toml::from_str(&entry.after_source).map_err(|source| {
-                    AppError::configuration_corrupt("主机分组事务文件无效").with_source(source)
-                })?;
-                let after_group = host.get("group_id").and_then(toml::Value::as_str);
-                if after_group != journal.operation.destination_group_id.as_deref()
+                if index + 1 == journal.entries.len()
                     || id.is_empty()
                     || portable_relative(&relative) != entry.relative_path
                 {
                     return Err(invalid_journal());
                 }
+                if journal.operation.delete_hosts {
+                    if entry.after_source.is_some() {
+                        return Err(invalid_journal());
+                    }
+                } else {
+                    let Some(after_source) = entry.after_source.as_deref() else {
+                        return Err(invalid_journal());
+                    };
+                    super::validation::validate_document_with_host_types(
+                        &document_path,
+                        after_source,
+                        host_types,
+                    )
+                    .map_err(|source| {
+                        AppError::configuration_corrupt("主机分组事务文件无效").with_source(source)
+                    })?;
+                    let host: toml::Value = toml::from_str(after_source).map_err(|source| {
+                        AppError::configuration_corrupt("主机分组事务文件无效").with_source(source)
+                    })?;
+                    let after_group = host.get("group_id").and_then(toml::Value::as_str);
+                    if after_group != journal.operation.destination_group_id.as_deref() {
+                        return Err(invalid_journal());
+                    }
+                }
             }
             ConfigDocumentPath::HostGroups => {
+                let Some(after_source) = entry.after_source.as_deref() else {
+                    return Err(invalid_journal());
+                };
                 if index + 1 != journal.entries.len() || group_after.is_some() {
                     return Err(invalid_journal());
                 }
-                let groups = parse_group_ids(&entry.after_source)?;
+                super::validation::validate_document_with_host_types(
+                    &document_path,
+                    after_source,
+                    host_types,
+                )
+                .map_err(|source| {
+                    AppError::configuration_corrupt("主机分组事务文件无效").with_source(source)
+                })?;
+                let groups = parse_group_ids(after_source)?;
                 if groups.contains(&journal.operation.deleted_group_id)
                     || journal
                         .operation
@@ -703,7 +859,7 @@ fn validate_host_group_journal(
                 {
                     return Err(invalid_journal());
                 }
-                group_after = Some(entry.after_source.as_str());
+                group_after = Some(after_source);
             }
             _ => return Err(invalid_journal()),
         }
@@ -759,11 +915,51 @@ fn apply_host_group_journal_locked(
         let current = read_configuration_file(&path).map_err(|source| {
             AppError::infrastructure_with_source("读取主机分组事务目标失败", source)
         })?;
+        let Some(after_source) = entry.after_source.as_deref() else {
+            let Some(current) = current else {
+                // 幂等重放：此前已经确认删除的主机文件不再重复报错。
+                continue;
+            };
+            let current_revision = revision_for(&current);
+            if current_revision.as_str() != entry.before_revision {
+                return Err(AppError::conflict("主机配置在分组事务期间被外部修改"));
+            }
+            super::validation::validate_document_with_host_types(
+                &document_path,
+                &current,
+                host_types,
+            )
+            .map_err(|source| {
+                AppError::configuration_corrupt("主机分组事务目标无效").with_source(source)
+            })?;
+            validate_journal_before_source(&journal.operation, &document_path, &current)?;
+            match remove_file_with_parent_sync(&path) {
+                Ok(()) => {}
+                Err(AtomicCommitError::NotCommitted(source))
+                    if source.kind() == io::ErrorKind::NotFound =>
+                {
+                    return Err(AppError::conflict("主机配置在分组事务期间已删除"));
+                }
+                Err(AtomicCommitError::NotCommitted(source)) => {
+                    return Err(AppError::infrastructure_with_source(
+                        "删除分组内主机配置失败",
+                        source,
+                    ));
+                }
+                Err(AtomicCommitError::CommitUnknown(source)) => {
+                    return Err(AppError::outcome_unknown_with_source(
+                        "分组内主机删除结果未知，请保留恢复文件并重新读取",
+                        source,
+                    ));
+                }
+            }
+            continue;
+        };
         let Some(current) = current else {
             return Err(AppError::conflict("主机配置在分组事务期间已删除"));
         };
         let current_revision = revision_for(&current);
-        let after_revision = revision_for(&entry.after_source);
+        let after_revision = revision_for(after_source);
         if current_revision == after_revision {
             continue;
         }
@@ -777,13 +973,13 @@ fn apply_host_group_journal_locked(
         validate_journal_before_source(&journal.operation, &document_path, &current)?;
         super::validation::validate_document_with_host_types(
             &document_path,
-            &entry.after_source,
+            after_source,
             host_types,
         )
         .map_err(|source| {
             AppError::configuration_corrupt("主机分组事务文件无效").with_source(source)
         })?;
-        atomic_replace(root, &relative, entry.after_source.as_bytes(), || {
+        atomic_replace(root, &relative, after_source.as_bytes(), || {
             if final_path_is_symlink(&path).map_err(|source| {
                 AppError::infrastructure_with_source("检查主机分组事务目标失败", source)
             })? {
@@ -889,6 +1085,8 @@ struct HostGroupJournal {
 struct HostGroupOperation {
     deleted_group_id: String,
     destination_group_id: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    delete_hosts: bool,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -896,7 +1094,8 @@ struct HostGroupOperation {
 struct HostGroupJournalEntry {
     relative_path: String,
     before_revision: String,
-    after_source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    after_source: Option<String>,
 }
 
 /// 拒绝未知事务原因并保留一个稳定内部分类供安全恢复状态使用。

@@ -23,9 +23,9 @@ use kerminal_application::{
         management::{
             CredentialCleanupStatus, HostAuthenticationMode, HostCredentialChange,
             HostCredentialSlot, HostDeletionReceipt, HostDraft, HostGroup,
-            HostGroupDeletionReceipt, HostGroupDraft, HostGroupSnapshot, HostManagementService,
-            HostSaveRecoveryToken, ManagedHost, RdpClientMode, RdpDisplayOptions, RdpSharedFolder,
-            RecoverableHostSaveOutcome,
+            HostGroupCascadeDeletionReceipt, HostGroupDeletionReceipt, HostGroupDraft,
+            HostGroupSnapshot, HostManagementService, HostSaveRecoveryToken, ManagedHost,
+            RdpClientMode, RdpDisplayOptions, RdpSharedFolder, RecoverableHostSaveOutcome,
         },
         probe::{
             ConnectionProbeOutcome, ConnectionProbeRequest, ConnectionProbeService, ProbeField,
@@ -252,6 +252,15 @@ pub enum ConnectionsEvent {
     HostDeletionFinished {
         message: String,
     },
+    GroupDeletionFinished {
+        message: String,
+    },
+    LocalHostDeletionFinished {
+        message: String,
+    },
+    DeletionNotice {
+        message: String,
+    },
 }
 
 /// 只有确认写入或明确采用读回时才发布导航选中意图，普通列表刷新不改变用户选择。
@@ -386,13 +395,16 @@ pub(super) enum SerialPortScanIssue {
 pub(super) struct PendingHostDeletion {
     pub(super) host_id: HostId,
     pub(super) revision: kerminal_domain::preferences::ConfigRevision,
+    pub(super) error: Option<String>,
 }
 
-/// 分组删除确认保留原 groups.toml revision；目标分组由用户在确认时显式选择。
+/// 分组删除确认保留原 groups.toml revision；默认同时删除组内主机，用户也可在确认卡中切换为仅删除分组。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct PendingGroupDeletion {
     pub(super) group_id: String,
     pub(super) revision: kerminal_domain::preferences::ConfigRevision,
+    pub(super) delete_hosts: bool,
+    pub(super) error: Option<String>,
 }
 
 /// 未知分组写入只允许读回并由用户确认后再发起新的保存，不把刷新伪装成提交成功。
@@ -1086,6 +1098,8 @@ pub struct ConnectionsPanel {
     pub(super) serial_ports_loading: bool,
     pub(super) serial_ports_issue: Option<SerialPortScanIssue>,
     pub(super) rows: Vec<ManagedHost>,
+    /// 本地主机与插件主机的分组归属投影，用于删除分组确认时准确统计组内全部主机数量。
+    pub(super) extra_group_memberships: Vec<String>,
     pub(super) groups: Vec<HostGroup>,
     pub(super) group_revision: Option<kerminal_domain::preferences::ConfigRevision>,
     pub(super) selected_host: Option<HostId>,
@@ -1214,6 +1228,7 @@ impl ConnectionsPanel {
             serial_ports_loading: false,
             serial_ports_issue: None,
             rows: Vec::new(),
+            extra_group_memberships: Vec::new(),
             groups: Vec::new(),
             group_revision: None,
             selected_host: None,
@@ -1759,8 +1774,10 @@ impl ConnectionsPanel {
         self
     }
 
-    /// 首次绘制时订阅共享配置事件，借用面板取消令牌管理监听任务生命周期。
-    pub(super) fn start_configuration_watch(&mut self, cx: &mut Context<Self>) {
+    /// 首次绘制或由 Root 组装后订阅共享配置事件，借用面板取消令牌管理监听任务生命周期。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn start_configuration_watch(&mut self, cx: &mut Context<Self>) {
         if self.configuration_watch_started {
             return;
         }
@@ -2287,16 +2304,27 @@ impl ConnectionsPanel {
         cx.spawn(async move |this, cx| {
             let result = executor
                 .run(move |_| async move {
-                    let rows = hosts.list_hosts().await?;
+                    let catalog = hosts.list_catalog().await?;
                     let groups = hosts.load_groups().await?;
-                    Ok((rows, groups))
+                    let extra_group_memberships = catalog
+                        .local_hosts
+                        .into_iter()
+                        .filter_map(|host| host.group_id)
+                        .chain(
+                            catalog
+                                .plugin_hosts
+                                .into_iter()
+                                .filter_map(|host| host.group_id),
+                        )
+                        .collect::<Vec<_>>();
+                    Ok((catalog.hosts, extra_group_memberships, groups))
                 })
                 .await;
             cx.update(|app| {
                 let _ = this.update(app, |panel, cx| {
                     panel.loading = false;
                     match result {
-                        Ok((rows, groups)) => {
+                        Ok((rows, extra_group_memberships, groups)) => {
                             if !apply_host_snapshot_read_if_current(
                                 &panel.host_snapshot_generation,
                                 read_generation,
@@ -2312,6 +2340,7 @@ impl ConnectionsPanel {
                                 );
                                 return;
                             }
+                            panel.extra_group_memberships = extra_group_memberships;
                             panel.group_save_reconciliation =
                                 group_save_reconciliation_after_readback(
                                     panel.group_save_reconciliation,
@@ -2837,14 +2866,15 @@ impl ConnectionsPanel {
     /// 绑定主机删除确认到列表中的 revision；真正提交前仍由应用和配置仓储做 CAS。
     /// @author kongweiguang
     pub fn request_delete_host(&mut self, host_id: &HostId, cx: &mut Context<Self>) {
+        self.start_configuration_watch(cx);
         if self.recovery.mode == ConfigurationMode::ReadOnlyRecovery {
-            self.status = Some(
-                crate::locale::text(
-                    "配置处于只读恢复模式，不能删除主机。",
-                    "Configuration is read-only during recovery; hosts cannot be deleted.",
-                )
-                .to_string(),
-            );
+            let message = crate::locale::text(
+                "配置处于只读恢复模式，不能删除主机。",
+                "Configuration is read-only during recovery; hosts cannot be deleted.",
+            )
+            .to_string();
+            self.status = Some(message.clone());
+            cx.emit(ConnectionsEvent::DeletionNotice { message });
             cx.notify();
             return;
         }
@@ -2854,13 +2884,13 @@ impl ConnectionsPanel {
             .find(|host| &host.id == host_id)
             .map(|host| host.revision.clone())
         else {
-            self.status = Some(
-                crate::locale::text(
-                    "主机已不存在，请刷新后重试。",
-                    "The host no longer exists. Refresh and try again.",
-                )
-                .to_string(),
-            );
+            let message = crate::locale::text(
+                "主机已不存在，请刷新后重试。",
+                "The host no longer exists. Refresh and try again.",
+            )
+            .to_string();
+            self.status = Some(message.clone());
+            cx.emit(ConnectionsEvent::DeletionNotice { message });
             self.reload(cx);
             return;
         };
@@ -2868,6 +2898,7 @@ impl ConnectionsPanel {
         self.pending_host_deletion = Some(PendingHostDeletion {
             host_id: host_id.clone(),
             revision,
+            error: None,
         });
         self.status = None;
         cx.notify();
@@ -3021,9 +3052,11 @@ impl ConnectionsPanel {
         {
             return;
         }
-        let Some(pending) = self.pending_host_deletion.clone() else {
+        let Some(pending) = self.pending_host_deletion.as_mut() else {
             return;
         };
+        pending.error = None;
+        let pending = pending.clone();
         let hosts = self.hosts.clone();
         let executor = self.executor.clone();
         self.configuration_mutation_busy = true;
@@ -3044,45 +3077,79 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
-    /// 分组删除确认捕获当前文件 revision；迁移目标必须在随后选择，不依赖隐式默认。
+    /// 统计分组内全部主机数量（远端、本地与插件主机），确保删除确认展示真实影响范围。
+    ///
+    /// @author kongweiguang
+    pub(super) fn affected_hosts_in_group(&self, group_id: &str) -> usize {
+        let remote = self
+            .rows
+            .iter()
+            .filter(|host| host.group_id.as_deref() == Some(group_id))
+            .count();
+        let extra = self
+            .extra_group_memberships
+            .iter()
+            .filter(|member| member.as_str() == group_id)
+            .count();
+        remote + extra
+    }
+
+    /// 切换分组删除是否连同组内主机一并删除；提交进行中禁止更改语义。
+    ///
+    /// @author kongweiguang
+    pub fn set_group_deletion_include_hosts(&mut self, delete_hosts: bool, cx: &mut Context<Self>) {
+        if self.configuration_mutation_busy {
+            return;
+        }
+        if let Some(pending) = self.pending_group_deletion.as_mut() {
+            pending.delete_hosts = delete_hosts;
+            pending.error = None;
+            cx.notify();
+        }
+    }
+
+    /// 分组删除确认捕获当前文件 revision；默认勾选级联删除组内主机，并允许用户切换为仅删分组。
     /// @author kongweiguang
     pub fn request_delete_group(&mut self, group_id: &str, cx: &mut Context<Self>) {
+        self.start_configuration_watch(cx);
         if self.recovery.mode == ConfigurationMode::ReadOnlyRecovery {
-            self.status = Some(
-                crate::locale::text(
-                    "配置处于只读恢复模式，不能删除分组。",
-                    "Configuration is read-only during recovery; groups cannot be deleted.",
-                )
-                .to_string(),
-            );
+            let message = crate::locale::text(
+                "配置处于只读恢复模式，不能删除分组。",
+                "Configuration is read-only during recovery; groups cannot be deleted.",
+            )
+            .to_string();
+            self.status = Some(message.clone());
+            cx.emit(ConnectionsEvent::DeletionNotice { message });
             cx.notify();
             return;
         }
         let Some(revision) = self.group_revision.clone() else {
-            self.status = Some(
-                crate::locale::text(
-                    "分组配置尚未就绪，请刷新后重试。",
-                    "Group configuration is not ready. Refresh and try again.",
-                )
-                .to_string(),
-            );
+            let message = crate::locale::text(
+                "分组配置尚未就绪，请刷新后重试。",
+                "Group configuration is not ready. Refresh and try again.",
+            )
+            .to_string();
+            self.status = Some(message.clone());
+            cx.emit(ConnectionsEvent::DeletionNotice { message });
             self.reload(cx);
             return;
         };
         if !self.groups.iter().any(|group| group.id == group_id) {
-            self.status = Some(
-                crate::locale::text(
-                    "分组已不存在，请刷新后重试。",
-                    "The group no longer exists. Refresh and try again.",
-                )
-                .to_string(),
-            );
+            let message = crate::locale::text(
+                "分组已不存在，请刷新后重试。",
+                "The group no longer exists. Refresh and try again.",
+            )
+            .to_string();
+            self.status = Some(message.clone());
+            cx.emit(ConnectionsEvent::DeletionNotice { message });
             self.reload(cx);
             return;
         }
         self.pending_group_deletion = Some(PendingGroupDeletion {
             group_id: group_id.to_owned(),
             revision,
+            delete_hosts: true,
+            error: None,
         });
         self.editing_group_id = None;
         self.status = None;
@@ -3098,7 +3165,8 @@ impl ConnectionsPanel {
         }
     }
 
-    /// 删除分组只确认一次；组内主机在同一个配置事务中统一归入未分组，不提供迁移目标。
+    /// 按确认卡选定策略在单次原子配置事务中删除分组：默认连同组内主机一并删除并清理无引用凭据，
+    /// 取消勾选时仅删除分组并将组内主机归入未分组。
     /// @author kongweiguang
     pub fn confirm_group_deletion(&mut self, cx: &mut Context<Self>) {
         if self.configuration_mutation_busy
@@ -3106,26 +3174,49 @@ impl ConnectionsPanel {
         {
             return;
         }
-        let Some(pending) = self.pending_group_deletion.clone() else {
+        let Some(pending) = self.pending_group_deletion.as_mut() else {
             return;
         };
+        pending.error = None;
+        let pending = pending.clone();
         let hosts = self.hosts.clone();
         let executor = self.executor.clone();
         self.configuration_mutation_busy = true;
-        cx.spawn(async move |this, cx| {
-            let result = executor
-                .run(move |_| async move {
-                    hosts
-                        .delete_group(pending.group_id, None, pending.revision)
-                        .await
-                })
-                .await;
-            cx.update(|app| {
-                let _ = this.update(app, |panel, cx| panel.finish_group_deletion(result, cx));
-            });
-        })
-        .detach();
-        self.status = Some(crate::locale::text("正在删除分组…", "Deleting group…").to_string());
+        if pending.delete_hosts {
+            cx.spawn(async move |this, cx| {
+                let result = executor
+                    .run(move |_| async move {
+                        hosts
+                            .delete_group_and_hosts(pending.group_id, pending.revision)
+                            .await
+                    })
+                    .await;
+                cx.update(|app| {
+                    let _ = this.update(app, |panel, cx| {
+                        panel.finish_group_cascade_deletion(result, cx)
+                    });
+                });
+            })
+            .detach();
+            self.status = Some(
+                crate::locale::text("正在删除分组及主机…", "Deleting group and hosts…").to_string(),
+            );
+        } else {
+            cx.spawn(async move |this, cx| {
+                let result = executor
+                    .run(move |_| async move {
+                        hosts
+                            .delete_group(pending.group_id, None, pending.revision)
+                            .await
+                    })
+                    .await;
+                cx.update(|app| {
+                    let _ = this.update(app, |panel, cx| panel.finish_group_deletion(result, cx));
+                });
+            })
+            .detach();
+            self.status = Some(crate::locale::text("正在删除分组…", "Deleting group…").to_string());
+        }
         cx.notify();
     }
 
@@ -3470,7 +3561,13 @@ impl ConnectionsPanel {
                 self.reload(cx);
                 cx.emit(ConnectionsEvent::HostDeletionFinished { message });
             }
-            Err(error) => self.status = Some(localized_error(&error)),
+            Err(error) => {
+                let message = localized_error(&error);
+                if let Some(pending) = self.pending_host_deletion.as_mut() {
+                    pending.error = Some(message.clone());
+                }
+                self.status = Some(message);
+            }
         }
         cx.notify();
     }
@@ -3486,10 +3583,7 @@ impl ConnectionsPanel {
         self.configuration_mutation_busy = false;
         match result {
             Ok(receipt) => {
-                self.pending_group_deletion = None;
-                self.groups = receipt.groups.groups;
-                self.group_revision = receipt.groups.revision;
-                self.status_after_reload = Some(if receipt.reassigned_hosts == 0 {
+                let message = if receipt.reassigned_hosts == 0 {
                     crate::locale::text("分组已删除。", "Group deleted.").to_string()
                 } else {
                     crate::locale::text(
@@ -3503,8 +3597,14 @@ impl ConnectionsPanel {
                         ),
                     )
                     .to_string()
-                });
+                };
+                self.pending_group_deletion = None;
+                self.groups = receipt.groups.groups;
+                self.group_revision = receipt.groups.revision;
+                self.status_after_reload = Some(message.clone());
                 self.reload(cx);
+                self.reload_local_hosts(cx);
+                cx.emit(ConnectionsEvent::GroupDeletionFinished { message });
             }
             Err(error)
                 if matches!(
@@ -3512,18 +3612,82 @@ impl ConnectionsPanel {
                     PublicErrorCode::OutcomeUnknown | PublicErrorCode::Conflict
                 ) =>
             {
+                let message = if error.public_code() == PublicErrorCode::OutcomeUnknown {
+                    crate::locale::text("分组事务结果未知；已刷新分组和主机列表，请核对归属后再手动处理，不会自动重试。", "The group transaction outcome is unknown. Groups and hosts were refreshed; verify membership before deciding manually. No automatic retry was made.").to_string()
+                } else {
+                    crate::locale::text("分组或主机配置已变化；列表已刷新，请重新确认操作。", "Group or host configuration changed. The lists were refreshed; confirm the operation again if needed.").to_string()
+                };
                 self.pending_group_deletion = None;
-                self.status_after_reload = Some(
-                    if error.public_code() == PublicErrorCode::OutcomeUnknown {
-                        crate::locale::text("分组事务结果未知；已刷新分组和主机列表，请核对归属后再手动处理，不会自动重试。", "The group transaction outcome is unknown. Groups and hosts were refreshed; verify membership before deciding manually. No automatic retry was made.").to_string()
-                    } else {
-                        crate::locale::text("分组或主机配置已变化；列表已刷新，请重新确认操作。", "Group or host configuration changed. The lists were refreshed; confirm the operation again if needed.").to_string()
-                    },
-                );
+                self.status_after_reload = Some(message.clone());
                 self.external_conflict = false;
                 self.reload(cx);
+                self.reload_local_hosts(cx);
+                cx.emit(ConnectionsEvent::GroupDeletionFinished { message });
             }
-            Err(error) => self.status = Some(localized_error(&error)),
+            Err(error) => {
+                let message = localized_error(&error);
+                if let Some(pending) = self.pending_group_deletion.as_mut() {
+                    pending.error = Some(message.clone());
+                }
+                self.status = Some(message);
+            }
+        }
+        cx.notify();
+    }
+
+    /// 级联删除分组及组内主机的回执处理；区分已删除数量与凭据延迟清理，未知结果只刷新不重试。
+    ///
+    /// @author kongweiguang
+    fn finish_group_cascade_deletion(
+        &mut self,
+        result: Result<HostGroupCascadeDeletionReceipt, AppError>,
+        cx: &mut Context<Self>,
+    ) {
+        self.configuration_mutation_busy = false;
+        match result {
+            Ok(receipt) => {
+                let message = group_cascade_deletion_notice(&receipt);
+                self.pending_group_deletion = None;
+                self.groups = receipt.groups.groups;
+                self.group_revision = receipt.groups.revision;
+                self.status_after_reload = Some(message.clone());
+                self.reload(cx);
+                self.reload_local_hosts(cx);
+                cx.emit(ConnectionsEvent::GroupDeletionFinished { message });
+            }
+            Err(error)
+                if matches!(
+                    error.public_code(),
+                    PublicErrorCode::OutcomeUnknown | PublicErrorCode::Conflict
+                ) =>
+            {
+                let message = if error.public_code() == PublicErrorCode::OutcomeUnknown {
+                    crate::locale::text(
+                        "分组删除结果未知；已刷新分组和主机列表，请核对后再手动处理，不会自动重试。",
+                        "The group deletion outcome is unknown. Groups and hosts were refreshed; verify before deciding manually. No automatic retry was made.",
+                    )
+                    .to_string()
+                } else {
+                    crate::locale::text(
+                        "分组或主机配置已变化；列表已刷新，请重新确认删除。",
+                        "Group or host configuration changed. The lists were refreshed; confirm deletion again if needed.",
+                    )
+                    .to_string()
+                };
+                self.pending_group_deletion = None;
+                self.status_after_reload = Some(message.clone());
+                self.external_conflict = false;
+                self.reload(cx);
+                self.reload_local_hosts(cx);
+                cx.emit(ConnectionsEvent::GroupDeletionFinished { message });
+            }
+            Err(error) => {
+                let message = localized_error(&error);
+                if let Some(pending) = self.pending_group_deletion.as_mut() {
+                    pending.error = Some(message.clone());
+                }
+                self.status = Some(message);
+            }
         }
         cx.notify();
     }
@@ -6184,6 +6348,42 @@ fn profile_configuration_changed(paths: &[String], full_rescan_required: bool) -
             let path = path.replace('\\', "/");
             path.starts_with("profiles/") && path.ends_with(".toml")
         })
+}
+
+/// 分组及组内主机级联删除结果分开表达配置删除数量和凭据清理状态，避免凭据保留诱发重复操作。
+///
+/// @author kongweiguang
+fn group_cascade_deletion_notice(receipt: &HostGroupCascadeDeletionReceipt) -> String {
+    if receipt.deleted_hosts == 0 {
+        return crate::locale::text("分组已删除。", "Group deleted.").to_string();
+    }
+    let deleted = receipt.deleted_hosts;
+    match receipt.credential_cleanup {
+        CredentialCleanupStatus::Complete => crate::locale::text(
+            format!("分组及组内 {deleted} 台主机已删除。"),
+            if deleted == 1 {
+                "Group and 1 host were deleted.".to_owned()
+            } else {
+                format!("Group and {deleted} hosts were deleted.")
+            },
+        )
+        .to_string(),
+        CredentialCleanupStatus::Deferred { remaining } => crate::locale::text(
+            format!(
+                "分组及组内 {deleted} 台主机已删除；{remaining} 项凭据仍被其他主机引用或尚未确认清理。"
+            ),
+            if deleted == 1 {
+                format!(
+                    "Group and 1 host were deleted; {remaining} credential references remain in use or could not be confirmed as cleaned."
+                )
+            } else {
+                format!(
+                    "Group and {deleted} hosts were deleted; {remaining} credential references remain in use or could not be confirmed as cleaned."
+                )
+            },
+        )
+        .to_string(),
+    }
 }
 
 /// 主机文件删除成功与凭据清理结果分开呈现，避免清理延迟诱发重复删除。

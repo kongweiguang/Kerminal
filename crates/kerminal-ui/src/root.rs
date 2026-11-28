@@ -806,8 +806,6 @@ pub struct RootView {
     connections_modal_generation: u64,
     /// 分组重命名开始时的中心工作区；离开连接页或显式导航后立即作废，防止迟到保存回执劫持导航。
     group_rename_return_surface: Option<CenterPanel>,
-    /// 主机删除确认临时占用的中心工作区；取消或结算后仅当连接页仍活动时恢复。
-    host_deletion_return_surface: Option<CenterPanel>,
     /// 操作/文件危险确认只保存当前 feature owner；表单基线与提交仍由该 Entity 持有。
     root_confirmation_owner: Option<RootConfirmationOwner>,
     tool_rail_customizer: Option<Entity<tool_rail_customizer::ToolRailCustomizer>>,
@@ -3849,10 +3847,13 @@ impl RootView {
                     Some(service) => panel.with_connection_probe_service(service),
                     None => panel,
                 };
-                match rdp_status {
+                let mut panel = match rdp_status {
                     Some(service) => panel.with_rdp_launch_status_service(service),
                     None => panel,
-                }
+                };
+                // 即使尚未挂载空白连接页，也要实时订阅配置变更，确保左栏右键删除时的 revision 与组内主机数最新。
+                panel.start_configuration_watch(cx);
+                panel
             })
         });
         let host_navigation = services.hosts.clone().map(|hosts| {
@@ -4342,7 +4343,6 @@ impl RootView {
             connections_modal_return_focus: None,
             connections_modal_generation: 0,
             group_rename_return_surface: None,
-            host_deletion_return_surface: None,
             root_confirmation_owner: None,
             tool_rail_customizer: None,
             root_confirmation_operations_view: None,
@@ -5245,7 +5245,6 @@ impl RootView {
         cx: &mut Context<Self>,
     ) {
         self.group_rename_return_surface = None;
-        self.host_deletion_return_surface = None;
         // Preferences is a modal surface: preserving center_panel keeps its Entity mounted and
         // prevents settings navigation from resetting terminal focus, tabs, or running sessions.
         if panel == CenterPanel::Preferences {

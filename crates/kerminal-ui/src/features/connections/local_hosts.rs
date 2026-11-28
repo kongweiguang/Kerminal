@@ -1646,26 +1646,26 @@ impl ConnectionsPanel {
         if self.local_hosts.mutation_blocked()
             || self.recovery.mode == ConfigurationMode::ReadOnlyRecovery
         {
-            self.status = Some(
-                crate::locale::text(
-                    "当前配置状态不允许删除本地主机。",
-                    "The current configuration state does not allow deleting this local host.",
-                )
-                .to_string(),
-            );
+            let message = crate::locale::text(
+                "当前配置状态不允许删除本地主机。",
+                "The current configuration state does not allow deleting this local host.",
+            )
+            .to_string();
+            self.status = Some(message.clone());
+            cx.emit(ConnectionsEvent::DeletionNotice { message });
             cx.notify();
             return;
         }
         if self.local_host_is_dirty(cx) {
             self.local_hosts.pending_action = Some(LocalHostPendingAction::Delete(profile_id));
             self.begin_editor_discard_confirmation(window, cx);
-            self.status = Some(
-                crate::locale::text(
-                    "请先处理本地编辑草稿，再确认删除。",
-                    "Resolve the local editor draft before confirming deletion.",
-                )
-                .to_string(),
-            );
+            let message = crate::locale::text(
+                "请先处理本地编辑草稿，再确认删除。",
+                "Resolve the local editor draft before confirming deletion.",
+            )
+            .to_string();
+            self.status = Some(message.clone());
+            cx.emit(ConnectionsEvent::DeletionNotice { message });
             cx.notify();
             return;
         }
@@ -1702,16 +1702,20 @@ impl ConnectionsPanel {
                         panel.status = None;
                     }
                     Ok(None) => {
-                        panel.status = Some(
-                            crate::locale::text(
-                                "本地主机已不存在，列表正在刷新。",
-                                "The local host no longer exists. Refreshing the list.",
-                            )
-                            .to_string(),
-                        );
+                        let message = crate::locale::text(
+                            "本地主机已不存在，列表正在刷新。",
+                            "The local host no longer exists. Refreshing the list.",
+                        )
+                        .to_string();
+                        panel.status = Some(message.clone());
+                        cx.emit(ConnectionsEvent::DeletionNotice { message });
                         panel.reload_local_hosts(cx);
                     }
-                    Err(error) => panel.status = Some(super::panel::localized_error(&error)),
+                    Err(error) => {
+                        let message = super::panel::localized_error(&error);
+                        panel.status = Some(message.clone());
+                        cx.emit(ConnectionsEvent::DeletionNotice { message });
+                    }
                 }
                 cx.notify();
             });
@@ -1796,7 +1800,7 @@ impl ConnectionsPanel {
                     receipt.credential_cleanup,
                     CredentialCleanupStatus::Deferred { .. }
                 );
-                self.status = Some(match receipt.credential_cleanup {
+                let message = match receipt.credential_cleanup {
                     CredentialCleanupStatus::Complete => {
                         crate::locale::text("本地主机已删除。", "Local host deleted.").to_string()
                     }
@@ -1805,8 +1809,11 @@ impl ConnectionsPanel {
                         format!("Local host deleted; {remaining} old credentials await cleanup."),
                     )
                     .to_string(),
-                });
+                };
+                self.status = Some(message.clone());
+                self.reload(cx);
                 self.reload_local_hosts(cx);
+                cx.emit(ConnectionsEvent::LocalHostDeletionFinished { message });
             }
             Err(error) if error.public_code() == PublicErrorCode::OutcomeUnknown => {
                 self.local_hosts.save_outcome_unknown = true;
@@ -1826,21 +1833,25 @@ impl ConnectionsPanel {
             }
             Err(error) if error.public_code() == PublicErrorCode::NotFound => {
                 self.local_hosts.pending_delete = None;
-                self.status = Some(
-                    crate::locale::text(
-                        "本地主机已不存在，列表正在刷新。",
-                        "The local host no longer exists. Refreshing the list.",
-                    )
-                    .to_string(),
-                );
+                let message = crate::locale::text(
+                    "本地主机已不存在，列表正在刷新。",
+                    "The local host no longer exists. Refreshing the list.",
+                )
+                .to_string();
+                self.status = Some(message.clone());
+                self.reload(cx);
                 self.reload_local_hosts(cx);
+                cx.emit(ConnectionsEvent::LocalHostDeletionFinished { message });
             }
             Err(error) => {
                 self.local_hosts.pending_delete = None;
-                self.status = Some(super::panel::localized_error(&error));
+                let message = super::panel::localized_error(&error);
+                self.status = Some(message.clone());
                 if error.public_code() == PublicErrorCode::Conflict {
+                    self.reload(cx);
                     self.reload_local_hosts(cx);
                 }
+                cx.emit(ConnectionsEvent::LocalHostDeletionFinished { message });
             }
         }
         self.local_hosts.status = self.status.clone();

@@ -8,6 +8,7 @@ use gpui_kit::{
     component::{
         Disableable, FocusTrapElement as _, Sizable as _,
         button::{Button, ButtonVariants},
+        checkbox::Checkbox,
         input::Input,
     },
     div,
@@ -28,16 +29,15 @@ use super::{
 };
 
 impl ConnectionsPanel {
-    /// 无编辑器时 Root 只需要承载能真正打开 Root 模态的确认层：本地主机删除与两类外部凭据；
-    /// 远端主机/分组删除仍由面板 Render 持有，prompt-only overlay 不会替它们占位。
-    /// 再画一整块空主机面板会在弹层背后留下无意义的暗色大框。
-    /// 层顺序与面板内 Render 共用同一层枚举，最外层拦截点击并保持焦点陷阱稳定。
+    /// 无编辑器时 Root 直接承载全部已提升为 Root 模态的确认层（远端/本地主机删除、分组删除与外部凭据），
+    /// 无需把中央工作区切到空白连接页。层顺序与面板内 Render 共用同一枚举，最外层拦截点击并保持焦点陷阱稳定。
     /// @author kongweiguang
     pub(crate) fn render_root_confirmation_overlay(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        self.start_configuration_watch(cx);
         let theme = ThemeTokens::current(window, cx);
         let layers = confirmation_layers(self, theme, true, cx);
         (!layers.is_empty()).then(|| {
@@ -817,7 +817,8 @@ fn deletion_confirmation_overlay(
         .into_any_element()
 }
 
-/// 删除分组只确认一次；组内主机由后端在同一事务中统一归入未分组，界面不再提供迁移目标。
+/// 分组删除确认按真实组内主机总数展示影响范围：非空分组默认勾选连同主机一并删除，
+/// 并允许用户明确取消勾选以仅删除分组并将主机归入未分组；失败错误直接呈现在确认卡内。
 /// @author kongweiguang
 fn render_group_deletion_confirmation(
     panel: &mut ConnectionsPanel,
@@ -835,21 +836,46 @@ fn render_group_deletion_confirmation(
         || crate::locale::text("此分组", "this group"),
         |group| crate::locale::text(group.name.clone(), group.name.clone()),
     );
-    let affected = panel
-        .rows
-        .iter()
-        .filter(|host| host.group_id.as_deref() == Some(pending.group_id.as_str()))
-        .count();
+    let affected = panel.affected_hosts_in_group(&pending.group_id);
     let consequence = if affected == 0 {
         crate::locale::text("分组内没有主机。", "This group has no hosts.").to_string()
+    } else if pending.delete_hosts {
+        crate::locale::text(
+            format!(
+                "将永久删除该分组及组内 {affected} 台主机配置，不会关闭已打开的终端；仍被其他主机引用的 vault 凭据会保留。"
+            ),
+            if affected == 1 {
+                "Permanently deletes this group and its 1 host configuration without closing already-open terminals. Vault credentials still referenced elsewhere are retained.".to_owned()
+            } else {
+                format!(
+                    "Permanently deletes this group and its {affected} host configurations without closing already-open terminals. Vault credentials still referenced elsewhere are retained."
+                )
+            },
+        )
+        .to_string()
     } else {
         crate::locale::text(
-            format!("组内 {affected} 台主机将归入未分组。"),
-            format!("{affected} hosts in this group will become ungrouped."),
+            format!("仅删除分组，组内 {affected} 台主机将归入未分组。"),
+            if affected == 1 {
+                "Only the group is deleted; 1 host in this group will become ungrouped.".to_owned()
+            } else {
+                format!(
+                    "Only the group is deleted; {affected} hosts in this group will become ungrouped."
+                )
+            },
         )
         .to_string()
     };
-    let card = div()
+    let confirm_label = if panel.configuration_mutation_busy {
+        crate::locale::text("正在删除…", "Deleting…")
+    } else if affected == 0 {
+        crate::locale::text("删除", "Delete")
+    } else if pending.delete_hosts {
+        crate::locale::text("删除分组及主机", "Delete group & hosts")
+    } else {
+        crate::locale::text("仅删除分组", "Delete group only")
+    };
+    let mut card = div()
         .id("connections-delete-group-confirmation")
         .w_full()
         .p(theme.metrics.dialog_padding)
@@ -864,14 +890,43 @@ fn render_group_deletion_confirmation(
                     format!("删除分组“{group_name}”？"),
                     format!("Delete group “{group_name}”?"),
                 )),
-        )
-        .child(
+        );
+    if affected > 0 {
+        let include_label = crate::locale::text(
+            format!("同时删除组内 {affected} 台主机"),
+            if affected == 1 {
+                "Also delete 1 host in this group".to_owned()
+            } else {
+                format!("Also delete {affected} hosts in this group")
+            },
+        );
+        card = card.child(
+            Checkbox::new("connections-delete-group-include-hosts")
+                .w_full()
+                .label(include_label)
+                .checked(pending.delete_hosts)
+                .disabled(panel.configuration_mutation_busy)
+                .on_change(cx.listener(|panel, checked: &bool, _, cx| {
+                    panel.set_group_deletion_include_hosts(*checked, cx)
+                })),
+        );
+    }
+    card = card.child(
+        div()
+            .text_size(theme.text_xs)
+            .text_color(theme.muted)
+            .child(consequence),
+    );
+    if let Some(error) = pending.error {
+        card = card.child(
             div()
                 .text_size(theme.text_xs)
-                .text_color(theme.muted)
-                .child(consequence),
-        )
-        .child(
+                .text_color(theme.error)
+                .child(error),
+        );
+    }
+    card =
+        card.child(
             crate::ui_surface::dialog_actions(theme)
                 .w_full()
                 .child(
@@ -888,7 +943,7 @@ fn render_group_deletion_confirmation(
                     Button::new("connections-delete-group-confirm")
                         .compact()
                         .danger()
-                        .label(crate::locale::text("删除", "Delete"))
+                        .label(confirm_label)
                         .disabled(panel.configuration_mutation_busy)
                         .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
                             panel.confirm_group_deletion(cx)
@@ -904,7 +959,7 @@ fn render_group_deletion_confirmation(
     )
 }
 
-/// 删除主机前确认精确名称和配置后果；凭据是否可清理由回执单独说明。
+/// 删除主机前确认精确名称和配置后果；凭据是否可清理由回执单独说明，失败错误在确认卡内直接展示。
 /// @author kongweiguang
 fn render_host_deletion_confirmation(
     panel: &mut ConnectionsPanel,
@@ -912,7 +967,11 @@ fn render_host_deletion_confirmation(
     theme: ThemeTokens,
     cx: &mut Context<ConnectionsPanel>,
 ) -> AnyElement {
-    let card = div()
+    let error = panel
+        .pending_host_deletion
+        .as_ref()
+        .and_then(|pending| pending.error.clone());
+    let mut card = div()
         .id("connections-delete-host-confirmation")
         .w_full()
         .p(theme.metrics.dialog_padding)
@@ -933,38 +992,46 @@ fn render_host_deletion_confirmation(
                 .text_size(theme.text_xs)
                 .text_color(theme.muted)
                 .child(crate::locale::text(
-                    "主机文件删除后，仍被其他主机引用或无法确认安全的 vault 凭据会保留并单独提示。",
-                    "After the host file is deleted, vault credentials still referenced elsewhere or not safe to verify are retained and reported separately.",
+                    "主机文件删除后，不会关闭已打开的终端；仍被其他主机引用或无法确认安全的 vault 凭据会保留并单独提示。",
+                    "Deleting the host file does not close already-open terminals. Vault credentials still referenced elsewhere or not safe to verify are retained and reported separately.",
                 )),
-        )
-        .child(
-            crate::ui_surface::dialog_actions(theme)
-                .w_full()
-                .child(
-                    Button::new("connections-delete-host-cancel")
-                        .compact()
-                        .ghost()
-                        .label(crate::locale::text("取消", "Cancel"))
-                        .disabled(panel.configuration_mutation_busy)
-                        .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
-                            panel.cancel_host_deletion(cx)
-                        })),
-                )
-                .child(
-                    Button::new("connections-delete-host-confirm")
-                        .compact()
-                        .danger()
-                        .label(if panel.configuration_mutation_busy {
-                            crate::locale::text("正在删除…", "Deleting…")
-                        } else {
-                            crate::locale::text("确认删除配置", "Delete configuration")
-                        })
-                        .disabled(panel.configuration_mutation_busy)
-                        .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
-                            panel.confirm_host_deletion(cx)
-                        })),
-                ),
         );
+    if let Some(error) = error {
+        card = card.child(
+            div()
+                .text_size(theme.text_xs)
+                .text_color(theme.error)
+                .child(error),
+        );
+    }
+    card = card.child(
+        crate::ui_surface::dialog_actions(theme)
+            .w_full()
+            .child(
+                Button::new("connections-delete-host-cancel")
+                    .compact()
+                    .ghost()
+                    .label(crate::locale::text("取消", "Cancel"))
+                    .disabled(panel.configuration_mutation_busy)
+                    .on_click(
+                        cx.listener(|panel, _: &ClickEvent, _, cx| panel.cancel_host_deletion(cx)),
+                    ),
+            )
+            .child(
+                Button::new("connections-delete-host-confirm")
+                    .compact()
+                    .danger()
+                    .label(if panel.configuration_mutation_busy {
+                        crate::locale::text("正在删除…", "Deleting…")
+                    } else {
+                        crate::locale::text("确认删除配置", "Delete configuration")
+                    })
+                    .disabled(panel.configuration_mutation_busy)
+                    .on_click(
+                        cx.listener(|panel, _: &ClickEvent, _, cx| panel.confirm_host_deletion(cx)),
+                    ),
+            ),
+    );
     deletion_confirmation_overlay(
         "connections-delete-host-overlay",
         "rr-connections-delete-host-card",

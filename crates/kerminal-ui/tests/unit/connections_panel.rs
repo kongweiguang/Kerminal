@@ -968,6 +968,7 @@ fn host_deletion_confirmation_uses_pending_row_after_selection_drift(app: &mut T
             panel.pending_host_deletion = Some(super::PendingHostDeletion {
                 host_id: deleting.id.clone(),
                 revision: deleting.revision.clone(),
+                error: None,
             });
             assert!(panel.host_deletion_confirmation_visible());
             assert!(panel.root_confirmation_active());
@@ -1006,10 +1007,13 @@ fn deletion_confirmation_reconciles_targets_removed_by_reload(app: &mut TestAppC
             panel.pending_host_deletion = Some(super::PendingHostDeletion {
                 host_id: deleting.id.clone(),
                 revision: deleting.revision.clone(),
+                error: None,
             });
             panel.pending_group_deletion = Some(super::PendingGroupDeletion {
                 group_id: "fixture-group".into(),
                 revision: ConfigRevision::from_sha256("fixture-groups".into()),
+                delete_hosts: true,
+                error: None,
             });
             assert!(panel.root_confirmation_active());
 
@@ -1056,6 +1060,7 @@ fn deletion_confirmation_reconciles_targets_removed_by_reload(app: &mut TestAppC
             panel.pending_host_deletion = Some(super::PendingHostDeletion {
                 host_id: other.id.clone(),
                 revision: other.revision.clone(),
+                error: None,
             });
             panel.configuration_mutation_busy = true;
             panel.rows.clear();
@@ -1089,6 +1094,7 @@ fn escape_deletion_confirmation_reports_cancellation_or_in_flight_reason(app: &m
             panel.pending_host_deletion = Some(super::PendingHostDeletion {
                 host_id: host.id.clone(),
                 revision: host.revision.clone(),
+                error: None,
             });
             panel.cancel_pending_deletion_confirmation(cx);
             assert!(panel.pending_host_deletion.is_none());
@@ -1104,6 +1110,7 @@ fn escape_deletion_confirmation_reports_cancellation_or_in_flight_reason(app: &m
             panel.pending_host_deletion = Some(super::PendingHostDeletion {
                 host_id: host.id.clone(),
                 revision: host.revision.clone(),
+                error: None,
             });
             panel.configuration_mutation_busy = true;
             panel.cancel_pending_deletion_confirmation(cx);
@@ -1120,6 +1127,62 @@ fn escape_deletion_confirmation_reports_cancellation_or_in_flight_reason(app: &m
                 "in-flight escape must explain why it cannot cancel"
             );
             panel.configuration_mutation_busy = false;
+        });
+    });
+}
+
+/// 分组删除确认默认勾选同时删除组内全部主机（含远端与本地/插件主机），且支持切换为仅删分组。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn group_deletion_confirmation_defaults_to_cascade_and_counts_all_member_types(
+    app: &mut TestAppContext,
+) {
+    let mut remote = deletion_test_host("remote-in-group");
+    remote.group_id = Some("ops".into());
+    let group = HostGroup {
+        id: "ops".into(),
+        name: "运维组".into(),
+        sort_order: 0,
+        created_at: "1".into(),
+        updated_at: "1".into(),
+    };
+    let (_runtime, panel, visual) =
+        super::connections_editor_dirty_tests::fixture(app, vec![remote], vec![group]);
+    visual.update(|window, app| {
+        panel.update(app, |panel, cx| {
+            panel.group_revision = Some(ConfigRevision::from_sha256("ops-rev".into()));
+            panel.extra_group_memberships = vec!["ops".into()];
+            assert_eq!(panel.affected_hosts_in_group("ops"), 2);
+
+            panel.request_delete_group("ops", cx);
+            let pending = panel
+                .pending_group_deletion
+                .as_ref()
+                .expect("group deletion should be pending");
+            assert!(
+                pending.delete_hosts,
+                "group deletion must default to deleting hosts inside the group"
+            );
+        });
+        window.draw(app).clear(app);
+        let checkbox_id: gpui_kit::ElementId = "connections-delete-group-include-hosts".into();
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .any(|node| node.visible() && node.path().contains(&checkbox_id)),
+            "non-empty group deletion confirmation must render the cascade checkbox"
+        );
+
+        panel.update(app, |panel, cx| {
+            panel.set_group_deletion_include_hosts(false, cx);
+            assert!(
+                !panel
+                    .pending_group_deletion
+                    .as_ref()
+                    .expect("pending remains")
+                    .delete_hosts
+            );
         });
     });
 }

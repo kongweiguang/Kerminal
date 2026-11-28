@@ -16,10 +16,11 @@ use kerminal_application::{
     connections::{
         HostConnectionRepository,
         management::{
-            HostAuthenticationMode, HostCatalog, HostCredentialReferenceCoverage,
-            HostDocumentRevision, HostDraft, HostGroup, HostGroupDeletionReceipt, HostGroupDraft,
-            HostGroupSnapshot, HostManagementRepository, HostSftpOptions, HostTerminalOptions,
-            ManagedHost, ManagedJumpHost, RdpClientMode, RdpDisplayOptions, RdpSharedFolder,
+            DeletedHostGroupSnapshot, HostAuthenticationMode, HostCatalog,
+            HostCredentialReferenceCoverage, HostDocumentRevision, HostDraft, HostGroup,
+            HostGroupDeletionReceipt, HostGroupDraft, HostGroupSnapshot, HostManagementRepository,
+            HostSftpOptions, HostTerminalOptions, ManagedHost, ManagedJumpHost, RdpClientMode,
+            RdpDisplayOptions, RdpSharedFolder, collect_managed_host_credential_references,
             host_note_is_valid, is_reserved_serial_host_tag, normalize_host_note,
         },
         rdp_session::RdpHostSnapshot,
@@ -907,6 +908,89 @@ impl HostManagementRepository for HostConfigurationRepository {
         Ok(HostGroupDeletionReceipt {
             groups: snapshot,
             reassigned_hosts: result.reassigned_hosts,
+        })
+    }
+
+    /// 组内全部主机删除与 groups 更新在同一存储 journal 中提交；事务确认后再从删除前快照
+    /// 提取远端/本地/插件凭据引用，供应用层在安全覆盖扫描后清理无引用密文。
+    ///
+    /// @author kongweiguang
+    async fn delete_group_and_hosts(
+        &self,
+        group_id: String,
+        expected_group_revision: ConfigRevision,
+        expected_hosts: Vec<HostDocumentRevision>,
+    ) -> AppResult<DeletedHostGroupSnapshot> {
+        self.ensure_host_writable().await?;
+        let store = self.store.clone();
+        let result = task::spawn_blocking(move || {
+            store.delete_host_group_and_hosts(group_id, expected_group_revision, expected_hosts)
+        })
+        .await
+        .map_err(|source| {
+            AppError::infrastructure_with_source("分组级联删除事务任务意外终止", source)
+        })??;
+        let snapshot = HostGroupSnapshot {
+            groups: parse_groups(&result.groups.source)?,
+            revision: Some(result.groups.revision),
+        };
+        let deleted_hosts = result.deleted_hosts.len();
+        let mut deleted_credential_references = Vec::new();
+        let mut has_unproven_plugin_credentials = false;
+        for deleted in result.deleted_hosts {
+            let Ok(host_id) = HostId::parse(&deleted.host_id) else {
+                has_unproven_plugin_credentials = true;
+                continue;
+            };
+            let document = ConfigDocument {
+                path: ConfigDocumentPath::Host(deleted.host_id),
+                revision: deleted.revision,
+                source: deleted.source,
+            };
+            if Self::document_is_local(&document).unwrap_or(false) {
+                match Self::decode_local_host(document, &host_id) {
+                    Ok(local) => deleted_credential_references.extend(local.environment_ref),
+                    Err(_) => has_unproven_plugin_credentials = true,
+                }
+            } else if Self::document_is_plugin(&document).unwrap_or(false) {
+                match self.decode_plugin_host(document, &host_id) {
+                    Ok(host) => {
+                        let resolved = self
+                            .store
+                            .host_types()
+                            .get(&host.provider_id, &host.type_id)
+                            .zip(host.configuration.as_ref())
+                            .and_then(|(host_type, configuration)| {
+                                host_type
+                                    .codec
+                                    .credential_references(
+                                        host.configuration_version,
+                                        configuration,
+                                    )
+                                    .ok()
+                                    .flatten()
+                            });
+                        if let Some(references) = resolved {
+                            deleted_credential_references.extend(references);
+                        } else {
+                            has_unproven_plugin_credentials = true;
+                        }
+                    }
+                    Err(_) => has_unproven_plugin_credentials = true,
+                }
+            } else {
+                match Self::decode_host(document, &host_id) {
+                    Ok(managed) => deleted_credential_references
+                        .extend(collect_managed_host_credential_references(&managed)),
+                    Err(_) => has_unproven_plugin_credentials = true,
+                }
+            }
+        }
+        Ok(DeletedHostGroupSnapshot {
+            groups: snapshot,
+            deleted_hosts,
+            deleted_credential_references,
+            has_unproven_plugin_credentials,
         })
     }
 }

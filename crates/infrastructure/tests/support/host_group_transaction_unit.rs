@@ -245,17 +245,18 @@ fn startup_replays_partially_applied_group_journal() {
         operation: HostGroupOperation {
             deleted_group_id: "old".to_owned(),
             destination_group_id: Some("dest".to_owned()),
+            delete_hosts: false,
         },
         entries: vec![
             HostGroupJournalEntry {
                 relative_path: "hosts/server-a.toml".to_owned(),
                 before_revision: revision_for(&original_host).as_str().to_owned(),
-                after_source: after_host.clone(),
+                after_source: Some(after_host.clone()),
             },
             HostGroupJournalEntry {
                 relative_path: "hosts/groups.toml".to_owned(),
                 before_revision: original_groups.revision.as_str().to_owned(),
-                after_source: after_groups.clone(),
+                after_source: Some(after_groups.clone()),
             },
         ],
     };
@@ -309,5 +310,168 @@ fn future_group_journal_is_preserved_and_read_only() {
     let error = store
         .ensure_configuration_transactions_absent()
         .expect_err("未恢复的 journal 必须阻断普通配置读写");
+    assert_eq!(error.public_code(), PublicErrorCode::ConfigurationCorrupt);
+}
+
+/// 级联删除分组必须同时删除组内远端与本地主机，保留其它分组与未分组主机并清理 journal。
+///
+/// @author kongweiguang
+#[test]
+fn group_delete_cascade_removes_remote_and_local_hosts_atomically() {
+    let (temp, store) = initialized_store();
+    let local = concat!(
+        "schema_version = 3\nprotocol = \"local\"\nid = \"local-old\"\n",
+        "group_id = \"old\"\nname = \"Local Old\"\nsort_order = 0\n",
+        "created_at = \"1\"\nupdated_at = \"1\"\n",
+        "[local]\nshell = \"fixture-shell\"\nargs = []\n",
+    );
+    let survivor = host_source("server-dest", Some("dest"));
+    let ungrouped = host_source("server-root", None);
+    fs::write(temp.path().join("hosts/local-old.toml"), local).expect("写入组内本地主机");
+    fs::write(temp.path().join("hosts/server-dest.toml"), &survivor).expect("写入另一分组主机");
+    fs::write(temp.path().join("hosts/server-root.toml"), &ungrouped).expect("写入未分组主机");
+
+    let groups = read_groups_document(temp.path())
+        .expect("读取 groups")
+        .expect("groups 存在");
+    let mut expected_hosts = expected_host_revisions(temp.path());
+    for (id, source) in [
+        ("local-old", local),
+        ("server-dest", survivor.as_str()),
+        ("server-root", ungrouped.as_str()),
+    ] {
+        expected_hosts.push(HostDocumentRevision {
+            host_id: HostId::parse(id).expect("合法主机 ID"),
+            revision: revision_for(source),
+        });
+    }
+
+    let receipt = store
+        .delete_host_group_and_hosts("old".to_owned(), groups.revision, expected_hosts)
+        .expect("完成级联删除事务");
+
+    assert_eq!(receipt.deleted_hosts.len(), 2);
+    assert!(!temp.path().join("hosts/server-a.toml").exists());
+    assert!(!temp.path().join("hosts/local-old.toml").exists());
+    assert_eq!(
+        fs::read_to_string(temp.path().join("hosts/server-dest.toml")).unwrap(),
+        survivor
+    );
+    assert_eq!(
+        fs::read_to_string(temp.path().join("hosts/server-root.toml")).unwrap(),
+        ungrouped
+    );
+    let remaining_groups = parse_group_ids(&receipt.groups.source).expect("解析回执 groups");
+    assert!(!remaining_groups.contains("old"));
+    assert!(remaining_groups.contains("dest"));
+    assert!(!temp.path().join(HOST_GROUP_JOURNAL).exists());
+}
+
+/// 级联删除在 host revision 快照不完整时必须冲突，所有主机和 groups 原样保留。
+///
+/// @author kongweiguang
+#[test]
+fn group_delete_cascade_rejects_incomplete_host_snapshot() {
+    let (temp, store) = initialized_store();
+    let groups = read_groups_document(temp.path())
+        .expect("读取 groups")
+        .expect("groups 存在");
+    let host_before = fs::read(temp.path().join("hosts/server-a.toml")).expect("保存原主机");
+
+    let error = store
+        .delete_host_group_and_hosts("old".to_owned(), groups.revision, Vec::new())
+        .expect_err("不完整快照必须冲突");
+
+    assert_eq!(error.public_code(), PublicErrorCode::Conflict);
+    assert_eq!(
+        fs::read(temp.path().join("hosts/server-a.toml")).unwrap(),
+        host_before
+    );
+    assert_eq!(
+        fs::read_to_string(temp.path().join("hosts/groups.toml")).unwrap(),
+        groups_source()
+    );
+    assert!(!temp.path().join(HOST_GROUP_JOURNAL).exists());
+}
+
+/// 级联删除崩溃后启动恢复必须幂等跳过已删主机，补完剩余主机删除和 groups 更新并移除 journal。
+///
+/// @author kongweiguang
+#[test]
+fn startup_replays_partially_applied_cascade_group_journal() {
+    let (temp, store) = initialized_store();
+    let second_host = host_source("server-b", Some("old"));
+    fs::write(temp.path().join("hosts/server-b.toml"), &second_host).expect("写入第二台组内主机");
+    let original_groups = read_groups_document(temp.path())
+        .expect("读取 groups")
+        .expect("groups 存在");
+    let original_first =
+        fs::read_to_string(temp.path().join("hosts/server-a.toml")).expect("读取第一台主机");
+    let after_groups = remove_group_from_source(&original_groups.source, "old").expect("删除分组");
+    let journal = HostGroupJournal {
+        schema_version: 1,
+        operation: HostGroupOperation {
+            deleted_group_id: "old".to_owned(),
+            destination_group_id: None,
+            delete_hosts: true,
+        },
+        entries: vec![
+            HostGroupJournalEntry {
+                relative_path: "hosts/server-a.toml".to_owned(),
+                before_revision: revision_for(&original_first).as_str().to_owned(),
+                after_source: None,
+            },
+            HostGroupJournalEntry {
+                relative_path: "hosts/server-b.toml".to_owned(),
+                before_revision: revision_for(&second_host).as_str().to_owned(),
+                after_source: None,
+            },
+            HostGroupJournalEntry {
+                relative_path: "hosts/groups.toml".to_owned(),
+                before_revision: original_groups.revision.as_str().to_owned(),
+                after_source: Some(after_groups.clone()),
+            },
+        ],
+    };
+    write_host_group_journal(temp.path(), &journal).expect("原子写入级联恢复 journal");
+    // 模拟崩溃前已删除第一台主机，但第二台主机与 groups.toml 尚未提交。
+    fs::remove_file(temp.path().join("hosts/server-a.toml")).expect("模拟首台主机已删除");
+
+    recover_host_group_transaction(temp.path(), &store.inner.storage, &store.inner.host_types)
+        .expect("启动恢复应幂等完成级联删除并清理 journal");
+
+    assert!(!temp.path().join("hosts/server-a.toml").exists());
+    assert!(!temp.path().join("hosts/server-b.toml").exists());
+    assert_eq!(
+        fs::read_to_string(temp.path().join("hosts/groups.toml")).unwrap(),
+        after_groups
+    );
+    assert!(!temp.path().join(HOST_GROUP_JOURNAL).exists());
+    assert_eq!(store.recovery_state().mode, ConfigurationMode::ReadWrite);
+}
+
+/// 级联删除 journal 携带迁移目标或非空主机目标文档时必须被判定为损坏，不执行任何写入。
+///
+/// @author kongweiguang
+#[test]
+fn validate_rejects_malformed_cascade_group_journal() {
+    let (_temp, store) = initialized_store();
+    let valid_rev = "a".repeat(64);
+    let after_groups = remove_group_from_source(&groups_source(), "old").expect("删除分组");
+    let malformed = HostGroupJournal {
+        schema_version: 1,
+        operation: HostGroupOperation {
+            deleted_group_id: "old".to_owned(),
+            destination_group_id: Some("dest".to_owned()),
+            delete_hosts: true,
+        },
+        entries: vec![HostGroupJournalEntry {
+            relative_path: "hosts/groups.toml".to_owned(),
+            before_revision: valid_rev,
+            after_source: Some(after_groups),
+        }],
+    };
+    let error = validate_host_group_journal(&malformed, &store.inner.host_types)
+        .expect_err("级联删除携带迁移目标必须被拒绝");
     assert_eq!(error.public_code(), PublicErrorCode::ConfigurationCorrupt);
 }

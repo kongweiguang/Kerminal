@@ -2696,6 +2696,188 @@ fn remote_host_deletion_confirmation_is_root_modal_and_cancellable(app: &mut Tes
     });
 }
 
+/// 从左栏右键触发主机删除或分组删除时，必须保持当前活动终端工作区，绝不切到空白“选择一台主机”连接页。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn sidebar_host_and_group_deletion_keep_active_terminal_workspace(app: &mut TestAppContext) {
+    use crate::features::connections::HostNavigationEvent;
+
+    struct HostsWithGroup {
+        saved: Vec<ManagedHost>,
+        groups: HostGroupSnapshot,
+    }
+
+    #[async_trait]
+    impl HostManagementRepository for HostsWithGroup {
+        async fn ensure_host_writable(&self) -> AppResult<()> {
+            Ok(())
+        }
+        async fn list_hosts(&self) -> AppResult<Vec<ManagedHost>> {
+            Ok(self.saved.clone())
+        }
+        async fn load_host(&self, id: &HostId) -> AppResult<Option<ManagedHost>> {
+            Ok(self.saved.iter().find(|host| &host.id == id).cloned())
+        }
+        async fn save_host(
+            &self,
+            _: HostId,
+            _: HostDraft,
+            _: Option<ConfigRevision>,
+        ) -> AppResult<ManagedHost> {
+            unavailable()
+        }
+        async fn delete_host(&self, _: &HostId, _: &ConfigRevision) -> AppResult<ManagedHost> {
+            unavailable()
+        }
+        async fn load_groups(&self) -> AppResult<HostGroupSnapshot> {
+            Ok(self.groups.clone())
+        }
+        async fn save_group(
+            &self,
+            _: HostGroupDraft,
+            _: Option<ConfigRevision>,
+        ) -> AppResult<HostGroupSnapshot> {
+            unavailable()
+        }
+        async fn delete_group_and_reassign(
+            &self,
+            _: String,
+            _: Option<String>,
+            _: ConfigRevision,
+            _: Vec<HostDocumentRevision>,
+        ) -> AppResult<HostGroupDeletionReceipt> {
+            unavailable()
+        }
+    }
+
+    let host_id = HostId::new();
+    let mut saved = saved_sftp_host(host_id.clone());
+    saved.group_id = Some("group-a".to_owned());
+    let groups = HostGroupSnapshot {
+        groups: vec![kerminal_application::connections::management::HostGroup {
+            id: "group-a".into(),
+            name: "测试分组".into(),
+            sort_order: 0,
+            created_at: "1".into(),
+            updated_at: "1".into(),
+        }],
+        revision: Some(ConfigRevision::from_sha256("group-rev".into())),
+    };
+    let (runtime, root, _, _, visual) = fixture_with_configuration_and_services(
+        app,
+        Arc::new(EmptyConfiguration),
+        move |services| {
+            services.with_connections(
+                HostManagementService::new(Arc::new(HostsWithGroup {
+                    saved: vec![saved],
+                    groups,
+                })),
+                Arc::new(NoRemote),
+                None,
+            )
+        },
+    );
+    settle(&runtime, visual);
+
+    visual.update(|window, app| {
+        window.activate_window();
+        root.update(app, |root, cx| {
+            root.center_panel = CenterPanel::Terminal;
+            crate::root::connections::handle_host_navigation_event(
+                root,
+                &HostNavigationEvent::DeleteHostRequested {
+                    host_id: host_id.clone(),
+                },
+                window,
+                cx,
+            );
+            assert_eq!(
+                root.center_panel,
+                CenterPanel::Terminal,
+                "右键删除主机不得把活动终端切到空白连接页"
+            );
+        });
+    });
+    settle(&runtime, visual);
+    visual.update(|window, app| {
+        assert_eq!(root.read(app).center_panel, CenterPanel::Terminal);
+        assert!(root.read(app).connection_prompt_modal_open);
+        window.draw(app).clear(app);
+        let empty_id: gpui_kit::ElementId = "connections-empty-state".into();
+        let confirm_id: gpui_kit::ElementId = "connections-delete-host-confirmation".into();
+        let nodes = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            nodes
+                .iter()
+                .any(|node| node.visible() && node.path().contains(&confirm_id)),
+            "主机删除确认卡必须在 Root 模态层可见"
+        );
+        assert!(
+            !nodes
+                .iter()
+                .any(|node| node.visible() && node.path().contains(&empty_id)),
+            "主机删除期间不得渲染“选择一台主机”空白连接页"
+        );
+    });
+    visual.simulate_keystrokes("escape");
+    settle(&runtime, visual);
+    visual.update(|window, app| {
+        assert_eq!(root.read(app).center_panel, CenterPanel::Terminal);
+        assert!(!root.read(app).connection_prompt_modal_open);
+
+        root.update(app, |root, cx| {
+            crate::root::connections::handle_host_navigation_event(
+                root,
+                &HostNavigationEvent::DeleteGroupRequested {
+                    group_id: "group-a".into(),
+                },
+                window,
+                cx,
+            );
+            assert_eq!(
+                root.center_panel,
+                CenterPanel::Terminal,
+                "右键删除分组不得把活动终端切到空白连接页"
+            );
+        });
+    });
+    settle(&runtime, visual);
+    visual.update(|window, app| {
+        assert_eq!(root.read(app).center_panel, CenterPanel::Terminal);
+        assert!(root.read(app).connection_prompt_modal_open);
+        window.draw(app).clear(app);
+        let empty_id: gpui_kit::ElementId = "connections-empty-state".into();
+        let confirm_id: gpui_kit::ElementId = "connections-delete-group-confirmation".into();
+        let checkbox_id: gpui_kit::ElementId = "connections-delete-group-include-hosts".into();
+        let nodes = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            nodes
+                .iter()
+                .any(|node| node.visible() && node.path().contains(&confirm_id)),
+            "分组删除确认卡必须在 Root 模态层可见"
+        );
+        assert!(
+            nodes
+                .iter()
+                .any(|node| node.visible() && node.path().contains(&checkbox_id)),
+            "非空分组删除确认卡必须展示级联删除主机选项"
+        );
+        assert!(
+            !nodes
+                .iter()
+                .any(|node| node.visible() && node.path().contains(&empty_id)),
+            "分组删除期间不得渲染“选择一台主机”空白连接页"
+        );
+    });
+    visual.simulate_keystrokes("escape");
+    settle(&runtime, visual);
+    visual.update(|_, app| {
+        assert_eq!(root.read(app).center_panel, CenterPanel::Terminal);
+        assert!(!root.read(app).connection_prompt_modal_open);
+    });
+}
+
 /// 两侧真实事件各自排队；同侧新意图替换旧项，取消首项后继续原来的另一侧。
 ///
 /// @author kongweiguang

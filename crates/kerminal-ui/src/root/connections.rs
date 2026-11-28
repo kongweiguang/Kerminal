@@ -899,13 +899,20 @@ pub(super) fn handle_connections_event(
             finish_group_rename_return(root, window, cx);
             true
         }
-        ConnectionsEvent::HostDeletionDismissed => {
-            finish_host_deletion_return(root, window, cx);
+        ConnectionsEvent::HostDeletionDismissed => true,
+        ConnectionsEvent::HostDeletionFinished { message }
+        | ConnectionsEvent::GroupDeletionFinished { message }
+        | ConnectionsEvent::LocalHostDeletionFinished { message } => {
+            root.status = Some(message.clone().into());
+            if let Some(navigation) = root.host_navigation.clone() {
+                navigation.update(cx, |navigation, cx| navigation.reload(cx));
+            }
+            cx.notify();
             true
         }
-        ConnectionsEvent::HostDeletionFinished { message } => {
+        ConnectionsEvent::DeletionNotice { message } => {
             root.status = Some(message.clone().into());
-            finish_host_deletion_return(root, window, cx);
+            cx.notify();
             true
         }
         ConnectionsEvent::SftpOpenStarted { request_id } => {
@@ -1795,27 +1802,6 @@ fn finish_group_rename_return(
     }
 }
 
-/// 删除主机确认结束或取消后仅恢复原临时导航；用户已显式离开连接页时不抢回。
-///
-/// @author kongweiguang
-fn finish_host_deletion_return(
-    root: &mut RootView,
-    window: &mut Window,
-    cx: &mut Context<RootView>,
-) {
-    let return_panel = root.host_deletion_return_surface.take();
-    let Some(return_panel) = group_rename_return_target(root.center_panel, return_panel) else {
-        return;
-    };
-    if root.center_panel != return_panel {
-        let files_selection = root.files_workspace_selection.clone();
-        root.set_center_panel(return_panel, window, cx);
-        if return_panel == CenterPanel::Files {
-            root.files_workspace_selection = files_selection;
-        }
-    }
-}
-
 /// Root 只允许固定当前 SSH pane 或文件 Tab 宿主下、且摘要与事件目标完全一致的容器。
 /// @author kongweiguang
 pub(super) fn pin_container_from_operations(
@@ -2311,10 +2297,6 @@ pub(super) fn handle_host_navigation_event(
         // 忽略编辑中重复触发，避免重置分组草稿或覆盖原工作区返回点。
         return;
     }
-    let host_deletion_return_panel =
-        (matches!(event, HostNavigationEvent::DeleteHostRequested { .. })
-            && root.center_panel != CenterPanel::Connections)
-            .then_some(root.center_panel);
     match event {
         HostNavigationEvent::OpenSftpWorkbenchRequested => {
             // 导航按钮在同一刷新帧会隐藏，但快捷键、旧帧点击或迟到事件仍可能到达；
@@ -2383,9 +2365,12 @@ pub(super) fn handle_host_navigation_event(
         }
         HostNavigationEvent::DeleteHostRequested { .. }
         | HostNavigationEvent::DeleteLocalProfileRequested { .. }
-        | HostNavigationEvent::CreateGroupRequested
-        | HostNavigationEvent::RenameGroupRequested { .. }
         | HostNavigationEvent::DeleteGroupRequested { .. } => {
+            // 远端主机、本地主机与分组删除确认均由 Root 全工作区模态层直接承载，
+            // 保持当前活动中央工作区（如终端/文件标签）不被切到空白连接页。
+        }
+        HostNavigationEvent::CreateGroupRequested
+        | HostNavigationEvent::RenameGroupRequested { .. } => {
             root.set_center_panel(CenterPanel::Connections, window, cx);
         }
         HostNavigationEvent::PinnedContainerSelected { .. }
@@ -2393,12 +2378,6 @@ pub(super) fn handle_host_navigation_event(
         | HostNavigationEvent::PinnedContainerRemoveRequested { .. }
         | HostNavigationEvent::PinnedContainerDetailsRequested { .. }
         | HostNavigationEvent::PinnedContainerFilesRequested { .. } => {}
-    }
-
-    if let Some(return_panel) = host_deletion_return_panel
-        && root.center_panel == CenterPanel::Connections
-    {
-        root.host_deletion_return_surface = Some(return_panel);
     }
 
     let Some(panel) = root.connections_panel.clone() else {

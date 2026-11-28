@@ -661,6 +661,27 @@ pub struct HostGroupDeletionReceipt {
     pub reassigned_hosts: usize,
 }
 
+/// 仓储级联删除分组与组内主机后回传的快照；凭据引用用于事务确认后的安全清理。
+///
+/// @author kongweiguang
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DeletedHostGroupSnapshot {
+    pub groups: HostGroupSnapshot,
+    pub deleted_hosts: usize,
+    pub deleted_credential_references: Vec<CredentialRef>,
+    pub has_unproven_plugin_credentials: bool,
+}
+
+/// 分组及组内主机级联删除的确认回执；凭据清理延迟不回滚已确认的配置删除。
+///
+/// @author kongweiguang
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HostGroupCascadeDeletionReceipt {
+    pub groups: HostGroupSnapshot,
+    pub deleted_hosts: usize,
+    pub credential_cleanup: CredentialCleanupStatus,
+}
+
 /// Host 文件已确认删除后的回执；vault 清理失败不回滚主机删除。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HostDeletionReceipt {
@@ -906,6 +927,18 @@ pub trait HostManagementRepository: Send + Sync + 'static {
         expected_group_revision: ConfigRevision,
         expected_hosts: Vec<HostDocumentRevision>,
     ) -> AppResult<HostGroupDeletionReceipt>;
+
+    /// 在一个 host-group journal 事务中删除组内全部主机并移除该分组，返回待核对的凭据引用集合。
+    ///
+    /// @author kongweiguang
+    async fn delete_group_and_hosts(
+        &self,
+        _group_id: String,
+        _expected_group_revision: ConfigRevision,
+        _expected_hosts: Vec<HostDocumentRevision>,
+    ) -> AppResult<DeletedHostGroupSnapshot> {
+        Err(AppError::unsupported("级联删除分组内主机不可用"))
+    }
 }
 
 /// UI 共用的 host/group 管理用例；数据访问和 TOML 语法均留在 infrastructure。
@@ -1837,6 +1870,92 @@ impl HostManagementService {
             )
             .await
     }
+
+    /// 固定全部主机 revision 后在一个 journal 事务中删除分组及组内所有主机，
+    /// 仅在配置事务确认完成后再清理已无引用的 vault 凭据。
+    ///
+    /// @author kongweiguang
+    pub async fn delete_group_and_hosts(
+        &self,
+        group_id: String,
+        expected_group_revision: ConfigRevision,
+    ) -> AppResult<HostGroupCascadeDeletionReceipt> {
+        if !is_safe_group_id(&group_id) {
+            return Err(AppError::invalid("分组标识无效"));
+        }
+
+        let _gate = self.local_host_gate.lock().await;
+        self.repository.ensure_host_writable().await?;
+        let groups = self.repository.load_groups().await?;
+        if groups.revision.as_ref() != Some(&expected_group_revision) {
+            return Err(AppError::conflict("主机分组已变化，请刷新后再删除"));
+        }
+        if !groups.groups.iter().any(|group| group.id == group_id) {
+            return Err(AppError::not_found("主机分组不存在"));
+        }
+
+        let catalog = self.repository.list_catalog().await?;
+        let mut expected_hosts = catalog
+            .hosts
+            .into_iter()
+            .map(|host| HostDocumentRevision {
+                host_id: host.id,
+                revision: host.revision,
+            })
+            .collect::<Vec<_>>();
+        expected_hosts.extend(
+            catalog
+                .local_hosts
+                .into_iter()
+                .map(|host| HostDocumentRevision {
+                    host_id: host.id,
+                    revision: host.revision,
+                }),
+        );
+        expected_hosts.extend(
+            catalog
+                .plugin_hosts
+                .into_iter()
+                .map(|host| HostDocumentRevision {
+                    host_id: host.id,
+                    revision: host.revision,
+                }),
+        );
+
+        let snapshot = self
+            .repository
+            .delete_group_and_hosts(group_id, expected_group_revision, expected_hosts)
+            .await?;
+
+        let deleted_refs = snapshot
+            .deleted_credential_references
+            .into_iter()
+            .map(|reference| reference.as_str().to_owned())
+            .collect::<std::collections::HashSet<_>>();
+        let mut credential_cleanup = if deleted_refs.is_empty() {
+            CredentialCleanupStatus::Complete
+        } else if let Some(credentials) = self.credentials.as_ref() {
+            self.cleanup_old(
+                credentials,
+                &deleted_refs,
+                &std::collections::HashSet::new(),
+            )
+            .await
+        } else {
+            CredentialCleanupStatus::Deferred {
+                remaining: deleted_refs.len(),
+            }
+        };
+        if snapshot.has_unproven_plugin_credentials {
+            credential_cleanup = add_deferred(credential_cleanup, 1);
+        }
+
+        Ok(HostGroupCascadeDeletionReceipt {
+            groups: snapshot.groups,
+            deleted_hosts: snapshot.deleted_hosts,
+            credential_cleanup,
+        })
+    }
 }
 
 /// 从 Vault 解析密码类凭据并核对材料类型，避免把私钥字节当作密码回显。
@@ -2370,6 +2489,16 @@ fn apply_credential_reference(
         }
     }
     Ok(())
+}
+
+/// 公开收集单台已解析远端主机的所有 vault 引用，供基础设施在级联删除分组后复用同一引用提取口径。
+///
+/// @author kongweiguang
+pub fn collect_managed_host_credential_references(host: &ManagedHost) -> Vec<CredentialRef> {
+    collect_host_references(host)
+        .into_iter()
+        .filter_map(|reference| CredentialRef::new(reference).ok())
+        .collect()
 }
 
 /// 收集 host 与路由内的所有 vault ref，清理时使用完整目录扫描防止删去共享引用。
