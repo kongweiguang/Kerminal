@@ -1035,6 +1035,7 @@ impl RootView {
         {
             self.keybinding_runtime.clear_pending();
             if !event.is_held && !reconnecting {
+                self.clear_pending_pane_focus();
                 if modifiers.shift {
                     window.focus_prev(cx);
                 } else {

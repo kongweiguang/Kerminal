@@ -707,31 +707,21 @@ impl RootView {
         let _ = self
             .workspace_runtime
             .invalidate_session_snapshot(&pane_id, &binding.session_id);
-        // 先退役旧输入 handler 并保留只读视口绑定：若原终端持有焦点则把焦点交接给 Root 锚点，
-        // 避免保存即将销毁的 FocusHandle 或在手动重连期间丢弃只读画面绑定。
+        // 先退役旧输入 handler 并保留只读视口绑定：若原终端持有焦点则先交接给 Root 锚点，
+        // 随后始终记录此刻的真实焦点（含键盘 Tab 到重连按钮触发的场景），避免沿用旧锚点。
         self.retire_pane_input_handler_for_history(
             &binding.session_id,
             Some(binding.clone()),
             window,
             cx,
         );
-        let anchor_recorded = self
-            .pending_pane_focus_intent
-            .as_ref()
-            .is_some_and(|intent| {
-                intent.tab_id == tab_id
-                    && intent.pane_id == pane_id
-                    && intent.session_id.as_ref() == Some(&binding.session_id)
-            });
-        if !anchor_recorded {
-            self.remember_reconnect_pane_focus_intent(
-                tab_id.clone(),
-                pane_id.clone(),
-                binding.session_id.clone(),
-                window,
-                cx,
-            );
-        }
+        self.remember_reconnect_pane_focus_intent(
+            tab_id.clone(),
+            pane_id.clone(),
+            binding.session_id.clone(),
+            window,
+            cx,
+        );
         let sessions = Arc::clone(&self.services.sessions);
         let executor = self.services.executor.clone();
         let task_pane = pane_id.clone();

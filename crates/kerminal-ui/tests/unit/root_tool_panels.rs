@@ -1693,6 +1693,33 @@ fn standard_paste_gestures_dispatch_once_to_the_focused_terminal(app: &mut TestA
                 root.status,
                 Some(crate::root::terminal_keyboard::disconnected_terminal_readonly_notice())
             );
+
+            // 稳定断开下用户单次按 Tab 主动移开焦点时，应撤销旧回焦意图以免后台重连抢回焦点。
+            if let kerminal_domain::sessions::SessionOwner::Ui { tab_id, pane_id } = &binding.owner
+            {
+                root.remember_reconnect_pane_focus_intent(
+                    tab_id.clone(),
+                    pane_id.clone(),
+                    binding.session_id.clone(),
+                    window,
+                    cx,
+                );
+            }
+            let single_tab = KeyDownEvent {
+                keystroke: Keystroke::parse("tab").unwrap(),
+                is_held: false,
+                prefer_character_input: false,
+            };
+            assert!(root.handle_terminal_history_key_down(
+                binding.clone(),
+                &single_tab,
+                window,
+                cx
+            ));
+            assert!(
+                root.pending_pane_focus_intent.is_none(),
+                "稳定断开下单次 Tab 主动移开焦点后应取消旧回焦意图"
+            );
         });
     });
 }
