@@ -36,6 +36,15 @@ pub(super) struct SessionActionProjection {
     pub cancelling: bool,
 }
 
+impl SessionActionProjection {
+    /// 自动连接没有可取消的本地票据，遗漏服务通知时可以补查生命周期。
+    ///
+    /// @author kongweiguang
+    pub(super) fn is_automatic_connecting(&self) -> bool {
+        self.busy && self.attempt_id.is_none()
+    }
+}
+
 /// 供右栏读取器使用的同轮服务观察；目标与 generation 由 SessionService 一起确认。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct SessionPanelObservation {
@@ -400,7 +409,7 @@ impl SessionReconnectController {
         Some(state.result.clone())
     }
 
-    /// 为任何可重新连接的既有 session 返回精确绑定；同 pane 操作在途时只暴露同一 attempt。
+    /// 保留精确会话身份投影自动连接状态；手动操作在途时只暴露同一 attempt。
     ///
     /// @author kongweiguang
     fn action_projection(
@@ -449,13 +458,14 @@ impl SessionReconnectController {
         if observation.info.session_id != *session_id
             || observation.info.target != *target
             || !observation_matches(observation, tab_id, pane_id, &binding, target)
-            || !can_restart(&observation.info)
+            || (!can_restart(&observation.info)
+                && observation.info.lifecycle != SessionLifecycle::Starting)
         {
             return None;
         }
         Some(SessionActionProjection {
             binding,
-            busy: false,
+            busy: observation.info.lifecycle == SessionLifecycle::Starting,
             attempt_id: None,
             cancelling: false,
         })
@@ -627,8 +637,8 @@ impl RootView {
         )
     }
 
-    /// 标题栏断开标记只来自当前 pane 的完整服务观察；启动、重连进行中都不冒充断开。
-    /// 断开的终端正文保持只读，用户需要一眼看到唯一的重连入口。
+    /// 启动中的既有会话尚不可写，保留未连接标记避免反复重试时标题栏横向跳动。
+    /// 标记只来自当前 pane 的服务观察，运行后立即撤下。
     ///
     /// @author kongweiguang
     pub(super) fn pane_session_disconnected(&self, pane_id: &PaneId) -> bool {
@@ -639,7 +649,9 @@ impl RootView {
             .is_some_and(|observation| {
                 matches!(
                     observation.info.lifecycle,
-                    SessionLifecycle::Exited | SessionLifecycle::Failed
+                    SessionLifecycle::Starting
+                        | SessionLifecycle::Exited
+                        | SessionLifecycle::Failed
                 )
             })
     }

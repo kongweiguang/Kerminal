@@ -108,6 +108,7 @@ fn observe(
 }
 
 /// 所有已注册 transport 都按原身份暴露同一重新连接入口；未确认或关闭的 session 不显示入口。
+/// Starting 仍保留标题栏状态，但没有可取消或可提交的手动尝试。
 ///
 /// @author kongweiguang
 #[test]
@@ -117,6 +118,7 @@ fn supported_runtime_targets_offer_one_reconnect_action() {
             SessionLifecycle::Running,
             SessionLifecycle::Exited,
             SessionLifecycle::Failed,
+            SessionLifecycle::Starting,
         ] {
             let (tab_id, pane_id, session_id) = identity();
             let mut controller = SessionReconnectController::default();
@@ -143,18 +145,17 @@ fn supported_runtime_targets_offer_one_reconnect_action() {
             assert_eq!(projection.binding.session_id, session_id);
             assert_eq!(projection.binding.session_generation, 4);
             assert!(projection.attempt_id.is_none());
-            assert!(
+            let starting = lifecycle == SessionLifecycle::Starting;
+            assert_eq!(projection.is_automatic_connecting(), starting);
+            assert_eq!(
                 controller
                     .begin_attempt(&pane_id, &tab_id, projection.binding, target.clone())
-                    .is_some()
+                    .is_none(),
+                starting
             );
         }
 
-        for lifecycle in [
-            SessionLifecycle::Starting,
-            SessionLifecycle::Closing,
-            SessionLifecycle::Closed,
-        ] {
+        for lifecycle in [SessionLifecycle::Closing, SessionLifecycle::Closed] {
             let (tab_id, pane_id, session_id) = identity();
             let mut controller = SessionReconnectController::default();
             observe(

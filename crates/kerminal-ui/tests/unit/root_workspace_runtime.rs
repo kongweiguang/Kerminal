@@ -1102,6 +1102,7 @@ fn engine_viewport_snapshot_survives_scroll_refresh_and_resize() {
 }
 
 /// 初始快照后唯一一次输出可能早于 binding；dirty 必须保留至绑定，失败也不能产生并发或热循环。
+/// 隐藏时失败需保留首次重绑机会，否则重新显示可能一直停在旧画面。
 ///
 /// @author kongweiguang
 #[test]
@@ -1151,6 +1152,18 @@ fn deferred_and_failed_snapshot_remains_retryable_without_parallel_rpc() {
         .expect("becoming visible starts the deferred refresh");
     assert_eq!(started_session, session_id);
     assert_eq!(request.since_revision, Some(1));
+
+    assert!(
+        !runtime
+            .finish_snapshot_request(&pane_id, &session_id, token, false, false)
+            .unwrap()
+    );
+    assert!(runtime.snapshot_needs_refresh(&pane_id));
+    assert!(!runtime.pane(&pane_id).unwrap().last_snapshot_error);
+    let (_, token, _) = runtime
+        .begin_snapshot(&pane_id)
+        .unwrap()
+        .expect("first visible request keeps its recovery opportunity");
 
     runtime
         .mark_snapshot_failed(&pane_id, &session_id, token)

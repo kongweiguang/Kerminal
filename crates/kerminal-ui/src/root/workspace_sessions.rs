@@ -561,6 +561,7 @@ impl RootView {
 
     /// 对指定 pane 读取引擎当前视口；绑定尚未安装时保留 dirty，由安装回调补读且不回写 offset。
     /// 重连中保留旧帧；已有合并的刷新信号则补读一次，避免 watch 合并生命周期和新提示符输出时漏帧。
+    /// 隐藏后的迟到结果只标记画面待刷新，不能消耗返回时用于重绑的首次冲突机会。
     /// 尺寸失效或主/备用屏等拓扑变化后的有效快照才重查搜索；复制模式仅在同代快照确认后恢复跨视口操作。
     ///
     /// @author kongweiguang
@@ -703,12 +704,21 @@ impl RootView {
                         root.request_workspace_pane_snapshot(tab_id.clone(), pane_id.clone(), cx);
                     }
                 }
+                Err(_) if !root.workspace_tab_is_visible(&tab_id) => {
+                    let _ = root.workspace_runtime.finish_snapshot_request(
+                        &pane_id,
+                        &session_id,
+                        token,
+                        false,
+                        false,
+                    );
+                }
                 Err(error) if error.public_code() == PublicErrorCode::Cancelled => {
                     let follow_up = root
                         .workspace_runtime
                         .finish_snapshot_request(&pane_id, &session_id, token, false, true)
                         .unwrap_or(false);
-                    if follow_up && root.workspace_tab_is_visible(&tab_id) {
+                    if follow_up {
                         root.request_workspace_pane_snapshot(tab_id.clone(), pane_id.clone(), cx);
                     }
                 }
@@ -744,9 +754,9 @@ impl RootView {
                             binding_replaced,
                         )
                         .unwrap_or(false);
-                    if follow_up && root.workspace_tab_is_visible(&tab_id) {
+                    if follow_up {
                         root.request_workspace_pane_snapshot(tab_id.clone(), pane_id.clone(), cx);
-                    } else if recoverable_conflict && root.workspace_tab_is_visible(&tab_id) {
+                    } else if recoverable_conflict {
                         // 首个 generation 冲突来自生命周期切换；静默重绑一次，不把内部 CAS 竞态弹给用户。
                         root.request_snapshot_binding_reconcile(
                             tab_id.clone(),
@@ -755,7 +765,7 @@ impl RootView {
                             cx,
                         );
                         root.refresh_workspace_views(cx);
-                    } else if root.workspace_tab_is_visible(&tab_id) {
+                    } else {
                         root.status = Some(error.public_message().into());
                         root.refresh_workspace_views(cx);
                     }

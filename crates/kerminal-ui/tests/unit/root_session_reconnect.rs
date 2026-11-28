@@ -157,7 +157,7 @@ fn action_projection_requires_matching_identity_and_supported_lifecycle() {
     ));
 }
 
-/// 重新连接入口覆盖运行中和断开态，但 Starting/Closing/Closed 均不能生成操作绑定。
+/// 自动连接仅暴露忙碌投影，其他受支持生命周期才允许发起重连。
 ///
 /// @author kongweiguang
 #[test]
@@ -208,11 +208,35 @@ fn session_action_projection_requires_a_supported_lifecycle() {
         );
     }
 
-    for lifecycle in [
+    let mut controller = SessionReconnectController::default();
+    observe(
+        &mut controller,
+        &tab_id,
+        &pane_id,
+        &session_id,
+        target.clone(),
         SessionLifecycle::Starting,
-        SessionLifecycle::Closing,
-        SessionLifecycle::Closed,
-    ] {
+        11,
+    );
+    let starting = controller
+        .action_projection(
+            &pane_id,
+            &tab_id,
+            &session_id,
+            &target,
+            RuntimePanePhase::Ready,
+        )
+        .expect("starting lifecycle is visible");
+    assert!(starting.busy);
+    assert_eq!(starting.attempt_id, None);
+    assert_eq!(starting.binding.session_generation, 11);
+    assert!(
+        controller
+            .begin_attempt(&pane_id, &tab_id, starting.binding, target.clone())
+            .is_none()
+    );
+
+    for lifecycle in [SessionLifecycle::Closing, SessionLifecycle::Closed] {
         let mut controller = SessionReconnectController::default();
         observe(
             &mut controller,

@@ -289,6 +289,8 @@ impl RootView {
     /// Ready 不重放创建前已发布的 Running lifecycle，因此可见首帧接管后显式查 context；后台恢复 pane 等待焦点路径按需绑定。
     /// lifecycle 仍查询隐藏 pane 以退休历史；只有所属 tab 可见时才安装 Running handler，且每个回执都经过身份与 generation 门禁。
     /// Starting 停用写入但保留原画面绑定；失败或退出用服务核对的代次恢复只读能力。
+    /// 隐藏时确认 Running 也要撤销阻挡下次聚焦的只读绑定，画面继续由 workspace 缓存。
+    /// 查询中合并到的会话变更可能更新生命周期，隐藏时也要完成补查，但仍延迟输入绑定。
     /// Fresh probe 只在可见 pane 的精确 binding 真正安装后触发；若 Ready 入场或回执时 pane 已隐藏，
     /// 则消费 fresh 标记并记录固定拒绝原因，不延迟到用户之后激活 pane 时注入探针。普通输入绑定仍由焦点路径按需恢复。
     /// 此入口只协调 UI pane，从 tab/pane 派生 owner，避免调用方传入互相矛盾的身份。
@@ -371,7 +373,7 @@ impl RootView {
                     }
                     if root
                         .session_action_projection(&pane_id)
-                        .is_some_and(|projection| projection.busy)
+                        .is_some_and(|projection| projection.attempt_id.is_some())
                     {
                         root.invalidate_pane_input_handler(&session_id, cx);
                         return;
@@ -387,13 +389,12 @@ impl RootView {
                     if output_during_lookup
                         && (stale_observation
                             || !matches!(input_context.as_ref(), Ok(Some((SessionLifecycle::Running, Some(_))))))
-                        && root.workspace_tab_is_visible(&tab_id)
                     {
                         root.request_terminal_input_context_reconcile(
                             tab_id,
                             pane_id,
                             session_id,
-                            true,
+                            require_visible_tab,
                             #[cfg(feature = "acceptance-metrics")]
                             fresh_probe_pending,
                             cx,
@@ -454,12 +455,9 @@ impl RootView {
                                     root.maybe_start_terminal_echo_probes(&binding, cx);
                                     fresh_probe_pending.store(false, Ordering::Release);
                                 }
-                            } else if root
-                                .pane_input_handlers
-                                .get(&session_id)
-                                .is_some_and(|registration| registration.binding != binding)
-                            {
-                                // Hidden pane must not gain a new writer or retain a handler for an older generation.
+                            } else if root.terminal_view_bindings.get(&session_id).is_some_and(|current| {
+                                current != &binding || !root.pane_input_handlers.contains_key(&session_id)
+                            }) {
                                 root.invalidate_pane_input_handler(&session_id, cx);
                             }
                         }
@@ -528,6 +526,7 @@ impl RootView {
     /// acceptance-metrics watch task 若早于异步输入绑定启动，会在每次收到变化后重试读取 generation；首次成功后固定该代。
     /// 新 tab 的持久化失败需将 Ready session 转交 orphan cleanup，避免 pane 不可见后遗留运行资源。
     /// lifecycle 仅触发换代核对而不终止订阅；合并流跳过 lifecycle 时，可见 pane 的首次输出也能补装绑定。
+    /// 已知自动重连时，输出或标题变化可能覆盖 Running 通知，需要补查 lifecycle，隐藏 pane 也不例外。
     ///
     /// @author kongweiguang
     pub(super) fn open_workspace_terminal_pane(
@@ -1662,18 +1661,21 @@ impl RootView {
                 }
                 if change.kind != SessionChangeKind::Lifecycle {
                     let _ = this.update(cx, |root, cx| {
-                        if change.kind == SessionChangeKind::Output
-                            && root.workspace_tab_is_visible(&tab_id)
-                            && !root.pane_input_handlers.contains_key(&watch_session_id)
+                        if let Some(pending) = root
+                            .pane_input_binding_requests
+                            .get_mut(&watch_session_id)
+                            .and_then(|request| request.output_during_lookup.as_mut())
                         {
-                            if let Some(pending) = root
-                                .pane_input_binding_requests
-                                .get_mut(&watch_session_id)
-                                .and_then(|request| request.output_during_lookup.as_mut())
-                            {
-                                *pending = true;
-                                return;
-                            }
+                            *pending = true;
+                            return;
+                        }
+                        if root
+                            .session_action_projection(&pane_id)
+                            .is_some_and(|action| action.is_automatic_connecting())
+                            || (change.kind == SessionChangeKind::Output
+                                && root.workspace_tab_is_visible(&tab_id)
+                                && !root.pane_input_handlers.contains_key(&watch_session_id))
+                        {
                             root.request_snapshot_binding_reconcile(
                                 tab_id.clone(),
                                 pane_id.clone(),

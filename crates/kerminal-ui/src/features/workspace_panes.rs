@@ -1217,7 +1217,7 @@ fn split_button(
 
 /// 重新连接与取消重连共用固定图标槽位，避免断开状态增加整行控件。
 /// 点击继续使用渲染时冻结的 binding/attempt，避免图标化改变会话身份校验；
-/// 重连进行中保留可点击状态以便取消，取消收尾阶段则禁用重复提交。
+/// 手动重连可取消，自动重连和取消收尾禁用操作并说明当前状态。
 /// 运行中与断开后使用同一入口；断开时按钮改用警示样式并配套标题栏标记，用户不必猜测图标含义。
 ///
 /// @author kongweiguang
@@ -1233,6 +1233,10 @@ fn pane_session_action_button(
     let binding = action.as_ref().map(|action| action.binding.clone());
     let attempt_id = action.as_ref().and_then(|action| action.attempt_id);
     let (icon, label) = match kind {
+        Some(PaneSessionActionKind::Reconnect) if busy => (
+            IconName::LoaderCircle,
+            crate::locale::text("正在重新连接", "Reconnecting"),
+        ),
         Some(PaneSessionActionKind::Reconnect) if disconnected => (
             IconName::RefreshCw,
             crate::locale::text(
@@ -1243,6 +1247,10 @@ fn pane_session_action_button(
         Some(PaneSessionActionKind::Reconnect) => (
             IconName::RefreshCw,
             crate::locale::text("重新连接当前终端", "Reconnect terminal"),
+        ),
+        Some(PaneSessionActionKind::CancelReconnect) if !enabled => (
+            IconName::LoaderCircle,
+            crate::locale::text("正在取消重新连接", "Cancelling reconnect"),
         ),
         Some(PaneSessionActionKind::CancelReconnect) => (
             IconName::LoaderCircle,

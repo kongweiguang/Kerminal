@@ -877,6 +877,7 @@ impl RootView {
     }
 
     /// Exited pane 仅保留读操作；本地滚动不读取旧 TUI 模式，且任何事件都不向已退出 PTY 写入。
+    /// 重连已有标题栏反馈，稳定断开时只提示首次按键，避免长按重复弹出同一提示。
     ///
     /// @author kongweiguang
     pub(super) fn handle_terminal_history_key_down(
@@ -995,7 +996,6 @@ impl RootView {
             return true;
         }
 
-        // 已退出或断开的终端没有可写 PTY；字符与回车不再静默丢弃，直接把唯一恢复入口告诉用户。
         if matches!(
             terminal_event.map(|key| key.key),
             Some(TerminalKey::Character(_) | TerminalKey::Enter)
@@ -1003,11 +1003,15 @@ impl RootView {
             && !modifiers.alt
             && !modifiers.super_key
         {
-            self.status = Some(crate::locale::text(
-                "终端未连接，历史内容只读；点击标题栏的重新连接可恢复输入。",
-                "The terminal is not connected and its history is read-only; click Reconnect in the title bar to resume typing.",
-            ));
-            cx.notify();
+            let reconnecting = matches!(&binding.owner, SessionOwner::Ui { pane_id, .. }
+                if self.session_action_projection(pane_id).is_some_and(|action| action.busy));
+            if !event.is_held && !reconnecting {
+                self.status = Some(crate::locale::text(
+                    "终端未连接，历史内容只读；点击标题栏的重新连接可恢复输入。",
+                    "The terminal is not connected and its history is read-only; click Reconnect in the title bar to resume typing.",
+                ));
+                cx.notify();
+            }
             self.keybinding_runtime.clear_pending();
             return true;
         }

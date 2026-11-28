@@ -458,6 +458,8 @@ impl RootView {
     }
 
     /// 点击或显式切回 Terminal 时，历史 pane 聚焦 Root 只读路由；其它输入绑定失败仍按原意重试，迟到 ACK 不夺焦点。
+    /// 只读帧可能正等待换代，也保留本次聚焦意图，等输入可写后再核对原 pane 和焦点。
+    /// 自动重连的 Running 通知可能被输出合并；激活时走生命周期核对，让标题和输入一起恢复。
     ///
     /// @author kongweiguang
     pub(super) fn request_workspace_pane_focus(
@@ -474,15 +476,32 @@ impl RootView {
             tab_id: tab_id.clone(),
             pane_id: pane_id.clone(),
         };
+        let session_action = self.session_action_projection(&pane_id);
         let input_handler = session_id.as_ref().and_then(|session_id| {
             // 自动渲染在绑定错误后保持失败锁存；只有显式焦点操作才解除并重试一次，避免渲染循环反复查找。
             self.pane_input_binding_failures.remove(session_id);
+            if let Some(action) = session_action.as_ref().filter(|action| action.busy) {
+                if action.is_automatic_connecting()
+                    && !self
+                        .pane_input_binding_requests
+                        .get(session_id)
+                        .is_some_and(|request| request.output_during_lookup.is_some())
+                {
+                    self.request_snapshot_binding_reconcile(
+                        tab_id.clone(),
+                        pane_id.clone(),
+                        session_id.clone(),
+                        cx,
+                    );
+                }
+                return None;
+            }
             self.ensure_pane_input_handler(session_id.clone(), owner.clone(), cx)
         });
         if let Some(input_handler) = input_handler {
             window.focus(&input_handler.read(cx).focus_handle(), cx);
             self.pending_pane_focus_intent = None;
-        } else if let Some(_binding) = session_id
+        } else if let Some(binding) = session_id
             .as_ref()
             .and_then(|session_id| self.terminal_view_bindings.get(session_id))
             .filter(|binding| {
@@ -498,10 +517,9 @@ impl RootView {
                     && !self.host_shutdown_requested
                     && !self.connection_prompt_modal_open
             })
+            .cloned()
         {
-            // Exited pane 的显式点击是用户焦点意图；复用 Root 的只读快捷键路由，不创建已退休的写入 handler。
-            window.focus(&self.focus_handle, cx);
-            self.pending_pane_focus_intent = None;
+            self.focus_reconnect_anchor(&binding, window, cx);
         } else {
             // 保持当前真实焦点不动；无焦点时也可在 pane 就绪后恢复，但任何焦点变化都会取消。
             self.pending_pane_focus_intent = Some(PendingPaneFocusIntent {

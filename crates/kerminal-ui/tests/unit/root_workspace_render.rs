@@ -330,7 +330,7 @@ fn surface_state_requires_matching_session_snapshot() {
     );
 }
 
-/// 运行和断开态都只占据标题栏同一个重新连接槽位，连接中点击用于取消。
+/// 自动连接不可点击，手动连接可取消，所有状态共用标题栏槽位。
 ///
 /// @author kongweiguang
 #[test]
@@ -357,6 +357,17 @@ fn session_actions_share_one_header_slot() {
     assert!(reconnect.enabled);
     assert!(!reconnect.busy);
     assert_eq!(reconnect.attempt_id, None);
+
+    pane.session_action = Some(SessionActionProjection {
+        binding: binding.clone(),
+        busy: true,
+        attempt_id: None,
+        cancelling: false,
+    });
+    let automatic = pane_session_action_projection(&pane).expect("automatic reconnect action");
+    assert_eq!(automatic.kind, PaneSessionActionKind::Reconnect);
+    assert!(automatic.busy);
+    assert!(!automatic.enabled);
 
     pane.session_action = Some(SessionActionProjection {
         binding: binding.clone(),

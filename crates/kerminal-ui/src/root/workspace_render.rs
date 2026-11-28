@@ -512,7 +512,7 @@ enum ProjectionLookupError {
 
 /// 将服务观察折叠到标题栏唯一“重新连接”槽位；进行中同槽位转为取消。
 ///
-/// 连接中仍允许点击以取消，取消收尾则禁用；稳定与进行态都保留图标槽位，不新增整行。
+/// 手动连接允许取消；自动连接与取消收尾只显示忙碌，避免提交不受支持的操作。
 ///
 /// @author kongweiguang
 fn pane_session_action_projection(
@@ -527,7 +527,7 @@ fn pane_session_action_projection(
         } else {
             PaneSessionActionKind::Reconnect
         },
-        enabled: !action.cancelling,
+        enabled: !action.cancelling && (!action.busy || in_flight),
         busy: action.busy,
         attempt_id: action.attempt_id,
     })
