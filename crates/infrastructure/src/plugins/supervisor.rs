@@ -44,7 +44,7 @@ pub struct ProcessSupervisor {
     oneshot_tasks: TaskTracker,
     oneshot_shutdown: CancellationToken,
     oneshot_shutdown_deadline: Arc<Mutex<Option<Instant>>>,
-    oneshot_cleanup_failure: Arc<Mutex<Option<AppError>>>,
+    pending_oneshot_cleanups: Arc<Mutex<Vec<FailedProcess>>>,
     router: RouterSlot,
     events: broadcast::Sender<PluginProcessMessage>,
     executor: ApplicationTaskExecutor,
@@ -150,7 +150,7 @@ impl ProcessSupervisor {
             oneshot_tasks: TaskTracker::new(),
             oneshot_shutdown: CancellationToken::new(),
             oneshot_shutdown_deadline: Arc::new(Mutex::new(None)),
-            oneshot_cleanup_failure: Arc::new(Mutex::new(None)),
+            pending_oneshot_cleanups: Arc::new(Mutex::new(Vec::new())),
             router: Arc::new(Mutex::new(None)),
             events,
             executor,
@@ -264,7 +264,7 @@ impl ProcessSupervisor {
         let router = Arc::clone(&self.router);
         let shutdown_cancel = self.oneshot_shutdown.clone();
         let shutdown_deadline_slot = Arc::clone(&self.oneshot_shutdown_deadline);
-        let cleanup_failure_slot = Arc::clone(&self.oneshot_cleanup_failure);
+        let pending_cleanups_slot = Arc::clone(&self.pending_oneshot_cleanups);
         let caller_cancel = cancellation.clone();
         self.oneshot_tasks.spawn(async move {
             let _plugin_permit = plugin_permit;
@@ -283,7 +283,7 @@ impl ProcessSupervisor {
                                 plugin = %slot.spec.id,
                                 code = error.public_code().as_str(),
                             );
-                            record_oneshot_cleanup_failure(&cleanup_failure_slot, error);
+                            push_pending_oneshot_cleanup(&pending_cleanups_slot, owner);
                         }
                     }
                     let _ = reply_tx.send(Err(failure.error));
@@ -338,7 +338,10 @@ impl ProcessSupervisor {
                     plugin = %slot.spec.id,
                     code = error.public_code().as_str(),
                 );
-                record_oneshot_cleanup_failure(&cleanup_failure_slot, error);
+                push_pending_oneshot_cleanup(
+                    &pending_cleanups_slot,
+                    FailedProcess::Process(process),
+                );
             }
             let _ = reply_tx.send(outcome);
         });
@@ -677,7 +680,11 @@ impl PluginProcessPort for ProcessSupervisor {
         self.events.subscribe()
     }
 
-    /// 所有 Sidecar 与在途 Oneshot 进程并发收到同一个绝对截止时间并等待回收。
+    /// 所有 Sidecar 与在途 Oneshot 进程并发收到同一个绝对截止时间并等待回收；
+    /// 同时在当前 `deadline` 内逐一重试回收历史未完结的 `pending_oneshot_cleanups`：
+    /// 全部回收成功即清空队列并返回 `Ok(())`，仍有未回收项则留回队列并如实返回错误供重试。
+    ///
+    /// @author kongweiguang
     async fn shutdown_until(&self, deadline: Instant) -> AppResult<()> {
         self.stopping.store(true, Ordering::Release);
         if let Ok(mut guard) = self.oneshot_shutdown_deadline.lock() {
@@ -726,10 +733,28 @@ impl PluginProcessPort for ProcessSupervisor {
         {
             failure.get_or_insert_with(|| AppError::timeout("回收 Oneshot 插件进程"));
         }
-        if let Ok(guard) = self.oneshot_cleanup_failure.lock()
-            && let Some(error) = guard.as_ref()
-        {
-            failure.get_or_insert_with(|| error.clone());
+        // 逐一重试回收运行期或上轮停服中未能按期 reap 的 Oneshot 进程所有权：
+        // 全部回收干净则自愈返回 Ok(())；本轮仍超时或失败的进程放回队列并如实上报错误以支持重试。
+        let pending_cleanups = {
+            let mut guard = self
+                .pending_oneshot_cleanups
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            std::mem::take(&mut *guard)
+        };
+        let mut remaining_cleanups = Vec::new();
+        for mut owner in pending_cleanups {
+            if let Err(error) = owner.force_stop(deadline).await {
+                failure.get_or_insert(error);
+                remaining_cleanups.push(owner);
+            }
+        }
+        if !remaining_cleanups.is_empty() {
+            let mut guard = self
+                .pending_oneshot_cleanups
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.extend(remaining_cleanups);
         }
         failure.map_or(Ok(()), Err)
     }
@@ -764,13 +789,17 @@ async fn acquire_oneshot_permit(
     }
 }
 
-/// 记录 Oneshot 子进程清理过程中的首个失败，供停服阶段如实上报而不伪装成功。
+/// 将本次预算内未能完成回收的 Oneshot 进程所有权保留到待回收队列，供停服或重试阶段按新截止时间继续回收。
+///
+/// 与 Sidecar 的 `cleanup: Option<FailedProcess>` 原型保持一致：绝不静默丢弃仍存活的子进程或日志/RPC 句柄，
+/// 也不以一次性全局错误永久毒化后续正常停服。
 ///
 /// @author kongweiguang
-fn record_oneshot_cleanup_failure(slot: &Arc<Mutex<Option<AppError>>>, error: AppError) {
-    if let Ok(mut guard) = slot.lock() {
-        guard.get_or_insert(error);
-    }
+fn push_pending_oneshot_cleanup(slot: &Arc<Mutex<Vec<FailedProcess>>>, owner: FailedProcess) {
+    let mut guard = slot
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    guard.push(owner);
 }
 
 /// 若全局关闭已触发且设置了共享截止时间，回收阶段不得超过该全局关闭截止时间。

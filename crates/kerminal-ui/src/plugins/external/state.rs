@@ -244,7 +244,10 @@ impl ViewState {
         self.new_values.remove(path);
     }
 
-    /// 补丁只确认其实际命中的恢复路径；无关补丁不能把静态默认值当作已知远端基线。
+    /// 补丁前后比对脏路径的远端快照，仅当远端值或非对象祖先结构确实变化时才标记「有新值」；
+    /// 全量补丁重复携带等值字段时不会误报冲突，与 `replace_remote` 语义保持统一。
+    ///
+    /// @author kongweiguang
     pub fn apply_patch(&mut self, patch: &Value) -> Result<(), ViewStateError> {
         self.ensure_open()?;
         let size = serde_json::to_vec(patch)
@@ -260,14 +263,14 @@ impl ViewState {
                 (
                     path.clone(),
                     self.value(path).cloned(),
-                    patch_touches(Some(&self.remote), patch, path.segments()),
+                    RemotePathSnapshot::capture(&self.remote, path.segments()),
                 )
             })
             .collect::<Vec<_>>();
         merge_patch(&mut self.remote, patch);
         merge_patch(&mut self.data, patch);
-        for (path, value, touched) in protected {
-            if touched {
+        for (path, value, snapshot) in protected {
+            if snapshot.changed_in(&self.remote, path.segments()) {
                 self.new_values.insert(path.clone());
             }
             restore_value(&mut self.data, path.segments(), value);
@@ -277,6 +280,8 @@ impl ViewState {
     }
 
     /// 完整快照建立所有路径的权威基线后才允许等值草稿收敛，同时保留与服务端不同的草稿。
+    ///
+    /// @author kongweiguang
     pub fn replace_remote(&mut self, data: Value) -> Result<(), ViewStateError> {
         self.ensure_open()?;
         let drafts = self
@@ -286,14 +291,14 @@ impl ViewState {
                 (
                     path.clone(),
                     self.value(path).cloned(),
-                    self.remote_value(path) != value_at(&data, path.segments()),
+                    RemotePathSnapshot::capture(&self.remote, path.segments()),
                 )
             })
             .collect::<Vec<_>>();
         self.remote = data.clone();
         self.data = data;
-        for (path, value, changed) in drafts {
-            if changed {
+        for (path, value, snapshot) in drafts {
+            if snapshot.changed_in(&self.remote, path.segments()) {
                 self.new_values.insert(path.clone());
             }
             restore_value(&mut self.data, path.segments(), value);
@@ -640,24 +645,55 @@ fn merge_patch(target: &mut Value, patch: &Value) {
     }
 }
 
-/// 祖先被删除或替换时命中后代；仅更新兄弟字段不会制造冲突标记。
-fn patch_touches(target: Option<&Value>, patch: &Value, path: &[String]) -> bool {
-    if path.is_empty() || !patch.is_object() {
-        return true;
+/// 记录绑定路径在远端更新前的叶值与非对象祖先快照，用于精准判断远端是否发生实质变更。
+///
+/// 相比只判断补丁是否触及键名，前后值比对可彻底消除全量补丁重传等值字段时误报
+/// 「有新值」，同时保留祖先在对象与非对象之间替换时的冲突提示。
+///
+/// @author kongweiguang
+struct RemotePathSnapshot {
+    value: Option<Value>,
+    non_object_ancestors: Vec<(usize, Value)>,
+}
+
+impl RemotePathSnapshot {
+    /// 采集某路径在当前远端文档中的叶值及全部非对象祖先节点。
+    fn capture(remote: &Value, segments: &[String]) -> Self {
+        let value = value_at(remote, segments).cloned();
+        let mut non_object_ancestors = Vec::new();
+        for len in 0..segments.len() {
+            if let Some(ancestor) = value_at(remote, &segments[..len])
+                && !ancestor.is_object()
+            {
+                non_object_ancestors.push((len, ancestor.clone()));
+            }
+        }
+        Self {
+            value,
+            non_object_ancestors,
+        }
     }
-    if target.is_some_and(|value| !value.is_object()) {
-        return true;
+
+    /// 对比合并后的远端文档，仅在叶值变化或非对象祖先结构变化时返回 `true`。
+    fn changed_in(&self, remote: &Value, segments: &[String]) -> bool {
+        if self.value.as_ref() != value_at(remote, segments) {
+            return true;
+        }
+        let mut current = Vec::new();
+        for len in 0..segments.len() {
+            if let Some(ancestor) = value_at(remote, &segments[..len])
+                && !ancestor.is_object()
+            {
+                current.push((len, ancestor));
+            }
+        }
+        if current.len() != self.non_object_ancestors.len() {
+            return true;
+        }
+        current.iter().zip(&self.non_object_ancestors).any(
+            |((cur_len, cur_val), (old_len, old_val))| cur_len != old_len || *cur_val != old_val,
+        )
     }
-    let Some((first, remaining)) = path.split_first() else {
-        return true;
-    };
-    let Some(next_patch) = patch.as_object().and_then(|object| object.get(first)) else {
-        return false;
-    };
-    let next_target = target
-        .and_then(Value::as_object)
-        .and_then(|object| object.get(first));
-    patch_touches(next_target, next_patch, remaining)
 }
 
 /// 采用分段前缀比较，避免 `form.a` 误匹配 `form.ab`。

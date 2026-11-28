@@ -949,13 +949,17 @@ impl DesktopComposition {
                 api
             },
         )?;
-        let installer = Arc::new(PackageInstaller::new(
-            startup.store.clone(),
-            catalog.clone(),
-            Arc::new(plugins.settings.clone()),
-            crate::plugins::startup::HOST_API.into(),
-            platform,
-        ));
+        let installer = Arc::new(
+            PackageInstaller::new(
+                startup.store.clone(),
+                catalog.clone(),
+                Arc::new(plugins.settings.clone()),
+                crate::plugins::startup::HOST_API.into(),
+                platform,
+            )
+            // 显式绑定受监督进程端口，确保删除插件数据前可核查 Sidecar/Oneshot 活跃进程状态。
+            .with_process_port(plugins.process_port()),
+        );
         use kerminal_application::extensions::ExternalPluginStartupMode;
         // 安装偏好不会随安全模式改变，界面需要本次冻结的实际加载状态。
         let startup_mode = match (

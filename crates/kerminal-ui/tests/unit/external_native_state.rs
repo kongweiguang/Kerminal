@@ -328,3 +328,39 @@ fn matching_remote_patch_confirms_only_matching_drafts() {
     assert!(!state.has_new_value(&name));
     assert!(state.is_dirty(&port));
 }
+
+/// 全量补丁重复携带未变化的远端字段时，绝不能对本地草稿误报「有新值」；
+/// 只有远端值实际改变后才标记 `new_values`，与 `replace_remote` 语义保持一致。
+///
+/// @author kongweiguang
+#[test]
+fn apply_patch_ignores_equal_remote_values_for_dirty_drafts() {
+    let mut state = ViewState::new(
+        json!({"form": {"name": "old", "port": 22}, "status": "idle"}),
+        1,
+    );
+    let name = path("form.name");
+    let port = path("form.port");
+    state.edit(&name, json!("draft")).unwrap();
+    state.edit(&port, json!(2222)).unwrap();
+
+    // 全量补丁重传了相同的 form.name / form.port，只更新了无关兄弟字段 status。
+    state
+        .apply_patch(&json!({"form": {"name": "old", "port": 22}, "status": "running"}))
+        .unwrap();
+    assert!(!state.has_new_value(&name));
+    assert!(!state.has_new_value(&port));
+    assert!(state.is_dirty(&name));
+    assert!(state.is_dirty(&port));
+    assert_eq!(state.value(&name), Some(&json!("draft")));
+    assert_eq!(state.value(&port), Some(&json!(2222)));
+    assert_eq!(state.data()["status"], json!("running"));
+
+    // 只有真正改变远端值的字段才应触发「有新值」。
+    state
+        .apply_patch(&json!({"form": {"name": "remote-updated", "port": 22}}))
+        .unwrap();
+    assert!(state.has_new_value(&name));
+    assert!(!state.has_new_value(&port));
+    assert_eq!(state.remote_value(&name), Some(&json!("remote-updated")));
+}

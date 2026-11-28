@@ -556,7 +556,8 @@ impl NativeRenderer {
                 self.request_snapshot(cx);
             }
         } else {
-            self.error = Some(
+            self.error = None;
+            self.status = OpenStatus::Failed(
                 crate::locale::text(
                     "插件视图数据仍无法恢复",
                     "Plugin view data is still unavailable",
@@ -805,10 +806,17 @@ impl NativeRenderer {
                 let event = subscription.recv(cancellation.clone()).await;
                 match event {
                     Ok(Some(event)) => {
-                        if this
-                            .update_in(cx, |renderer, window, cx| renderer.event(event, window, cx))
-                            .is_err()
-                        {
+                        let keep_watching = this
+                            .update_in(cx, |renderer, window, cx| {
+                                if renderer.watch_generation == generation {
+                                    renderer.event(event, window, cx);
+                                    true
+                                } else {
+                                    false
+                                }
+                            })
+                            .unwrap_or(false);
+                        if !keep_watching {
                             break;
                         }
                     }

@@ -1,6 +1,8 @@
 //! 插件秘密使用隔离引用并复用 Vault 加密和 pair 恢复事务。
 //! @author kongweiguang
 
+use std::collections::BTreeSet;
+
 use async_trait::async_trait;
 use kerminal_application::{
     AppError, AppResult, PublicErrorCode, plugin_settings::PluginSecretRepository,
@@ -15,10 +17,11 @@ use super::{
     error::{VaultError, to_app_error},
     format,
     store::{parse_key_bytes, parse_vault_bytes},
-    transaction::{self, PairUpdate, read_pair},
+    transaction::{self, PairUpdate, read_pair, read_pair_readonly},
 };
 
 const KIND: &str = "plugin-secret";
+const PLUGIN_SECRET_PREFIX: &str = "credential:kerminal-plugin:";
 const MAX_SECRET_BYTES: usize = 4 * 1024 * 1024;
 
 /// 槽值只参与摘要，避免分隔符和路径字符造成跨槽或跨插件混淆。
@@ -31,7 +34,19 @@ fn slot_digest(slot: &str) -> AppResult<String> {
 
 /// 插件身份已经由领域类型验证，冒号边界使前缀匹配不能覆盖相近身份。
 fn prefix(plugin: &PluginId) -> String {
-    format!("credential:kerminal-plugin:{}:", plugin.as_str())
+    format!("{PLUGIN_SECRET_PREFIX}{}:", plugin.as_str())
+}
+
+/// 从 Vault 条目的 `kind` 与 `id` 中提取合法插件身份；忽略宿主凭据或非插件前缀，绝不解密密文。
+///
+/// @author kongweiguang
+fn plugin_id_from_vault_entry(entry: &format::VaultEntry) -> Option<PluginId> {
+    if entry.kind != KIND {
+        return None;
+    }
+    let rest = entry.id.strip_prefix(PLUGIN_SECRET_PREFIX)?;
+    let (raw_id, _) = rest.split_once(':')?;
+    PluginId::parse(raw_id).ok()
 }
 
 /// API 槽稳定映射到一个条目，设置槽则使用带随机版本的不可变候选。
@@ -288,6 +303,33 @@ impl VaultStore {
         .map_err(|error| to_app_error("删除插件秘密失败", error))?;
         Ok(true)
     }
+
+    /// 只读扫描 Vault 条目索引中包含插件秘密命名空间的合法插件 ID。
+    ///
+    /// 使用 `read_pair_readonly` 不创建 `secrets/` 目录、不修改磁盘也不解密任何密文，
+    /// 供孤儿数据扫描发现卸载后仅残留 Vault 凭据的插件。
+    ///
+    /// @author kongweiguang
+    fn list_plugin_ids_sync(&self) -> AppResult<BTreeSet<PluginId>> {
+        let _guard = self
+            .storage
+            .lock()
+            .map_err(|_| AppError::infrastructure("无法锁定 Vault"))?;
+        let (_key_source, vault_source) = read_pair_readonly(&self.storage)
+            .map_err(|error| to_app_error("读取插件秘密失败", error))?;
+        let Some(vault_source) = vault_source else {
+            return Ok(BTreeSet::new());
+        };
+        let vault = parse_vault_bytes(Some(vault_source.as_slice()))
+            .map_err(|error| to_app_error("读取插件秘密失败", error))?;
+        let mut ids = BTreeSet::new();
+        for entry in &vault.entries {
+            if let Some(plugin_id) = plugin_id_from_vault_entry(entry) {
+                ids.insert(plugin_id);
+            }
+        }
+        Ok(ids)
+    }
 }
 
 #[async_trait]
@@ -399,5 +441,17 @@ impl PluginSecretRepository for VaultStore {
             AppError::outcome_unknown_with_source("插件秘密删除结果未知，请读回核对", error)
         })??;
         Ok(())
+    }
+
+    /// 只读枚举 Vault 条目索引中包含插件秘密命名空间的合法插件 ID，不解密任何密文。
+    ///
+    /// @author kongweiguang
+    async fn list_plugin_ids(&self) -> AppResult<BTreeSet<PluginId>> {
+        let store = self.clone();
+        tokio::task::spawn_blocking(move || store.list_plugin_ids_sync())
+            .await
+            .map_err(|error| {
+                AppError::infrastructure_with_source("读取插件秘密索引任务失败", error)
+            })?
     }
 }

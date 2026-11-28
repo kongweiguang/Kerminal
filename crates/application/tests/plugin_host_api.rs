@@ -18,11 +18,15 @@ use kerminal_application::{
     connections::{self, ConnectionIntent},
     files::{FileAccessProvider, FileBookmarkRepository, FileService},
     mcp_runtime::{McpRuntimeControl, McpRuntimeSnapshot, McpRuntimeState},
-    operations::{PortForwardRuntime, PortForwardRuntimeHandle, PortForwardService},
+    operations::{
+        PortForwardDefinition, PortForwardDefinitionRepository, PortForwardRuntime,
+        PortForwardRuntimeHandle, PortForwardService,
+    },
     plugin_host_api::{
         PluginEventSubscriptions, PluginHostApiService, PluginHostSummary, PluginHostsPort,
         PluginUiPort, PluginWorkspaceContextPort, PluginWorkspaceContextSummary,
-        host_api_method_supported, validate_external_browser_url,
+        host_api_method_supported, parse_plugin_session_owner, plugin_session_owner,
+        validate_external_browser_url,
     },
     plugin_ports::{
         ExternalBrowserPort, PluginHostApi, PluginHostError, PluginHostRouter,
@@ -2045,7 +2049,7 @@ async fn terminal_lifecycle_service_owner_isolation_and_cascade_cleanup() {
     .await
     .unwrap();
     let session_id = created["sessionId"].as_str().unwrap().to_owned();
-    assert_eq!(created["owner"], format!("plugin:{}", f.first.as_str()));
+    assert_eq!(created["owner"], format!("plugin:{}:1", f.first.as_str()));
     assert_eq!(created["cols"], 100);
     assert_eq!(created["rows"], 30);
 
@@ -2057,12 +2061,7 @@ async fn terminal_lifecycle_service_owner_isolation_and_cascade_cleanup() {
         .get(&parsed_id)
         .cloned()
         .unwrap();
-    assert_eq!(
-        stored.owner,
-        SessionOwner::Service {
-            name: format!("plugin:{}", f.first.as_str()),
-        }
-    );
+    assert_eq!(stored.owner, plugin_session_owner(&f.first, 1));
 
     // 另一插件不得写入、读取、缩放或关闭归属第一插件的后台会话
     for (method, params) in [
@@ -2666,4 +2665,336 @@ async fn call_plugin_cancels_immediately_during_sidecar_handshake() {
         .expect("join")
         .unwrap_err();
     assert_eq!(error.public_code(), PublicErrorCode::Cancelled);
+}
+
+struct MemoryForwardDefinitions {
+    items: Mutex<Vec<PortForwardDefinition>>,
+}
+
+#[async_trait]
+impl PortForwardDefinitionRepository for MemoryForwardDefinitions {
+    /// 返回测试预置的持久化端口转发定义清单。
+    ///
+    /// @author kongweiguang
+    async fn list(&self) -> AppResult<Vec<PortForwardDefinition>> {
+        Ok(self.items.lock().unwrap().clone())
+    }
+    /// 本测试仅预置定义并验证运行期归属切换，拒绝意外写入。
+    ///
+    /// @author kongweiguang
+    async fn create(&self, _: PortForwardDefinition) -> AppResult<()> {
+        Err(AppError::unsupported("测试不支持新增定义"))
+    }
+    /// 本测试不修改定义，拒绝意外更新。
+    ///
+    /// @author kongweiguang
+    async fn update(&self, _: PortForwardDefinition, _: PortForwardDefinition) -> AppResult<()> {
+        Err(AppError::unsupported("测试不支持更新定义"))
+    }
+    /// 本测试不删除定义，拒绝意外删除。
+    ///
+    /// @author kongweiguang
+    async fn delete(&self, _: PortForwardDefinition) -> AppResult<bool> {
+        Err(AppError::unsupported("测试不支持删除定义"))
+    }
+}
+
+#[tokio::test]
+/// 插件启动 `def-1` -> UI 停止 `def-1` -> UI 重启 `def-1` 后，`def-1` 归属为 `User`：
+/// 插件无权 `port_forward.stop` 且插件崩溃/停服级联清理绝不得误杀 UI 的 `def-1`。
+///
+/// @author kongweiguang
+async fn port_forward_definition_restarted_by_ui_cannot_be_stopped_or_killed_by_plugin() {
+    let f = fixture();
+    let definition = PortForwardDefinition {
+        id: "def-1".into(),
+        config: kerminal_domain::operations::PortForwardConfig {
+            host_id: HostId::parse("prod-1").unwrap(),
+            name: "shared-def".into(),
+            kind: kerminal_domain::operations::ForwardKind::Local,
+            bind: ForwardEndpoint::new("127.0.0.1", 18200).unwrap(),
+            destination: Some(ForwardEndpoint::new("127.0.0.1", 8080).unwrap()),
+            proxy_protocol: None,
+            remote_access_scope: None,
+            proxy_apply_scope: kerminal_domain::operations::ProxyApplyScope::None,
+        },
+    };
+    let port_forwards = PortForwardService::new(Arc::new(StubForwardRuntime {
+        closed: Arc::new(AtomicBool::new(false)),
+    }))
+    .with_definition_repository(Arc::new(MemoryForwardDefinitions {
+        items: Mutex::new(vec![definition]),
+    }));
+    let api = f
+        .api
+        .with_port_forwards(port_forwards.clone())
+        .with_process_port(f.process.clone());
+
+    // 1. 插件先按 definitionId 启动 def-1
+    let started = invoke(
+        &api,
+        &f.first,
+        None,
+        "port_forward.start",
+        json!({ "definitionId": "def-1" }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(started["id"], "def-1");
+
+    // 2. UI 停止 def-1 并重新以 User 身份启动 def-1
+    port_forwards.stop("def-1").await.unwrap();
+    assert!(port_forwards.get("def-1").await.is_none());
+    let restarted = port_forwards
+        .start_definition("def-1", CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(restarted.forward.id, "def-1");
+
+    // 3. 插件不得再越权停用已被 UI 接管的 def-1
+    let stop_err = invoke(
+        &api,
+        &f.first,
+        None,
+        "port_forward.stop",
+        json!({ "forwardId": "def-1" }),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(stop_err.code, error_code::PERMISSION_DENIED);
+    assert!(port_forwards.get("def-1").await.is_some());
+
+    // 4. 插件崩溃清理与全插件停服清理均不得误杀 UI 重启后的 def-1
+    let crashed_cleaned = api
+        .handle_process_state_event_for_generation(
+            &f.first,
+            "crashed",
+            Some(1),
+            tokio::time::Instant::now() + Duration::from_secs(2),
+        )
+        .await
+        .unwrap();
+    assert_eq!(crashed_cleaned, 0);
+    assert!(port_forwards.get("def-1").await.is_some());
+
+    let shutdown_cleaned = api
+        .cleanup_all_plugin_sessions_until(tokio::time::Instant::now() + Duration::from_secs(2))
+        .await
+        .unwrap();
+    assert_eq!(shutdown_cleaned, 0);
+    assert!(port_forwards.get("def-1").await.is_some());
+
+    port_forwards.stop("def-1").await.unwrap();
+}
+
+#[tokio::test]
+/// 代次 1 崩溃后的延迟清理（`max_generation = Some(1)`）仅回收代次 1 的会话与转发，
+/// 绝不误杀快重启后代次 2 新创建的后台终端与端口转发。
+///
+/// @author kongweiguang
+async fn delayed_generation_one_cleanup_does_not_kill_generation_two_sessions_or_forwards() {
+    assert_eq!(
+        parse_plugin_session_owner("plugin:acme.notes:2"),
+        Some(("acme.notes", Some(2)))
+    );
+    assert_eq!(
+        parse_plugin_session_owner("plugin:acme.notes"),
+        Some(("acme.notes", None))
+    );
+    assert_eq!(parse_plugin_session_owner("plugin:"), None);
+    assert_eq!(parse_plugin_session_owner("plugin:acme.notes:bad"), None);
+    assert_eq!(parse_plugin_session_owner("other:acme.notes:1"), None);
+
+    let f = fixture();
+    let sessions = Arc::new(MemoryPluginSessions::default());
+    let port_forwards = PortForwardService::new(Arc::new(StubForwardRuntime {
+        closed: Arc::new(AtomicBool::new(false)),
+    }));
+    let api = f
+        .api
+        .with_sessions(sessions.clone())
+        .with_port_forwards(port_forwards.clone())
+        .with_process_port(f.process.clone());
+
+    // 代次 1 创建会话 s1 与端口转发 f1
+    let s1 = api
+        .invoke(
+            &f.first,
+            1,
+            None,
+            "terminal.create",
+            json!({ "target": "local", "shell": "/bin/sh" }),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let s1_id = SessionId::parse(s1["sessionId"].as_str().unwrap()).unwrap();
+    let f1 = api
+        .invoke(
+            &f.first,
+            1,
+            None,
+            "port_forward.start",
+            json!({
+                "hostId": "prod-1",
+                "kind": "local",
+                "sourcePort": 18211,
+                "targetHost": "127.0.0.1",
+                "targetPort": 8080,
+                "name": "gen1-tunnel"
+            }),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let f1_id = f1["id"].as_str().unwrap().to_owned();
+
+    // 模拟插件快速重启到代次 2，并创建新会话 s2 与新转发 f2
+    f.process
+        .states
+        .lock()
+        .unwrap()
+        .insert(f.first.clone(), PluginRuntimeState::Ready { generation: 2 });
+    let s2 = api
+        .invoke(
+            &f.first,
+            2,
+            None,
+            "terminal.create",
+            json!({ "target": "local", "shell": "/bin/sh" }),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let s2_id = SessionId::parse(s2["sessionId"].as_str().unwrap()).unwrap();
+    let f2 = api
+        .invoke(
+            &f.first,
+            2,
+            None,
+            "port_forward.start",
+            json!({
+                "hostId": "prod-1",
+                "kind": "local",
+                "sourcePort": 18212,
+                "targetHost": "127.0.0.1",
+                "targetPort": 8081,
+                "name": "gen2-tunnel"
+            }),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let f2_id = f2["id"].as_str().unwrap().to_owned();
+
+    // 代次 2 不能操作代次 1 遗留会话
+    let cross_gen_err = api
+        .invoke(
+            &f.first,
+            2,
+            None,
+            "terminal.write",
+            json!({ "sessionId": s1_id.to_string(), "data": "ls\n" }),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(cross_gen_err.code, error_code::STALE);
+
+    // 迟到的代次 1 崩溃清理必须仅回收 s1 与 f1，保留代次 2 的 s2 与 f2
+    let cleaned = api
+        .handle_process_state_event_for_generation(
+            &f.first,
+            "crashed",
+            Some(1),
+            tokio::time::Instant::now() + Duration::from_secs(2),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cleaned, 2);
+
+    let closed_sessions = sessions.closed.lock().unwrap().clone();
+    assert!(closed_sessions.contains(&s1_id));
+    assert!(!closed_sessions.contains(&s2_id));
+    assert!(port_forwards.get(&f1_id).await.is_none());
+    assert!(port_forwards.get(&f2_id).await.is_some());
+
+    // 清理剩余代次 2 资源
+    let final_cleaned = api
+        .cleanup_all_plugin_sessions_until(tokio::time::Instant::now() + Duration::from_secs(2))
+        .await
+        .unwrap();
+    assert_eq!(final_cleaned, 2);
+}
+
+#[tokio::test]
+/// `PluginRuntimeService::open` 在 Sidecar 激活握手阻塞期间同样立即响应 `cancellation` 并清理未完成实例占位。
+///
+/// @author kongweiguang
+async fn open_view_cancels_immediately_during_sidecar_handshake() {
+    let f = fixture();
+    let mut prepared_plugin = (*prepared(f.first.as_str())).clone();
+    Arc::make_mut(&mut prepared_plugin.package)
+        .manifest
+        .views
+        .insert(
+            "editor".into(),
+            kerminal_plugin_protocol::ViewDefinition::Native {
+                file: "views/editor.json".into(),
+                extensions: BTreeMap::new(),
+            },
+        );
+    prepared_plugin
+        .native_views
+        .insert("editor".into(), Arc::new(json!({})));
+    let prepared_plugin = Arc::new(prepared_plugin);
+
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let (events, _) = broadcast::channel(8);
+    let process = Arc::new(StalledActivateProcess {
+        entered: entered.clone(),
+        events,
+    });
+    let executor = ApplicationTaskExecutor::new(tokio::runtime::Handle::current());
+    let runtime = PluginRuntimeService::new(
+        vec![PluginRuntimeDescriptor::from_prepared(prepared_plugin)],
+        process,
+        Arc::new(f.api),
+        executor,
+    )
+    .unwrap();
+
+    let identity = PluginViewIdentity {
+        plugin: f.first.clone(),
+        view: "editor".into(),
+        instance: "cancel-during-handshake".into(),
+        generation: 1,
+    };
+    let cancel = CancellationToken::new();
+    let open_cancel = cancel.clone();
+    let open_identity = identity.clone();
+    let open_runtime = runtime.clone();
+    let task = tokio::spawn(async move {
+        open_runtime
+            .open(
+                open_identity,
+                json!({}),
+                None,
+                Instant::now() + Duration::from_secs(10),
+                open_cancel,
+            )
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(2), entered.notified())
+        .await
+        .expect("应已进入 Sidecar activate 握手");
+    cancel.cancel();
+
+    let error = tokio::time::timeout(Duration::from_secs(1), task)
+        .await
+        .expect("取消后必须立即退出 view.open 握手等待")
+        .expect("join")
+        .unwrap_err();
+    assert_eq!(error.public_code(), PublicErrorCode::Cancelled);
+    assert_eq!(runtime.cached_data(&identity).unwrap(), None);
 }

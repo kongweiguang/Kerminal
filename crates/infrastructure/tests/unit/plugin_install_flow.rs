@@ -1889,3 +1889,116 @@ async fn install_rejects_plugin_with_active_dev_link() {
     assert_eq!(error.public_code(), PublicErrorCode::Conflict);
     assert!(!layout::pending_package_directory(root.path(), &id).exists());
 }
+
+/// `overview().orphan_data` 取 `plugins/data/`、`settings.toml` 与 Vault 三源并集并减去已安装与保留 ID，
+/// 确保纯设置或纯 Vault 凭据型卸载残留都能被发现并在显式 `delete_data` 后清空。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn overview_discovers_and_cleans_settings_only_and_vault_only_orphan_data() {
+    use kerminal_application::preferences::ConfigurationRepository;
+    use kerminal_domain::preferences::ConfigDocumentPath;
+    use zeroize::Zeroizing;
+
+    let root = tempfile::tempdir().unwrap();
+    let installed_dir = root.path().join("plugins/acme.notes");
+    std::fs::create_dir_all(&installed_dir).unwrap();
+    std::fs::write(
+        installed_dir.join("kerminal-plugin.json"),
+        drop_in_manifest("1.0.0"),
+    )
+    .unwrap();
+
+    let config = crate::configuration::ConfigurationStore::initialize(root.path()).unwrap();
+    let store = PluginStore::new(config.storage_coordinator()).unwrap();
+    let vault = Arc::new(crate::vault::VaultStore::open(config.storage_coordinator()));
+    let settings = Arc::new(PluginSettingsService::new(
+        Arc::new(config.clone()),
+        Arc::new(config.clone()),
+        vault,
+    ));
+    let catalog = Arc::new(CatalogClient::testing(
+        config.storage_coordinator(),
+        "http://127.0.0.1/catalog.json".into(),
+        String::new(),
+    ));
+    let platform = Platform::current().unwrap();
+    let installer = PackageInstaller::new(
+        store.clone(),
+        catalog,
+        settings.clone(),
+        "1.0.0".into(),
+        platform,
+    );
+    let validator = ProtocolBootValidator {
+        host_api: "1.0.0".into(),
+        platform,
+    };
+    store.begin_startup(&validator, false).unwrap();
+
+    let installed_id = PluginId::parse("acme.notes").unwrap();
+    let settings_only = PluginId::parse("acme.settings-only").unwrap();
+    let vault_only = PluginId::parse("acme.vault-only").unwrap();
+
+    // 1. 在 settings.toml 写入已安装插件、纯设置孤儿插件与保留身份节（无任何 plugins/data 目录）
+    let raw_settings = r#"schema_version = 1
+
+[plugins."acme.notes"]
+enabled = true
+
+[plugins."acme.settings-only"]
+endpoint = "https://example.invalid"
+
+[plugins."kerminal.core"]
+reserved = true
+"#;
+    config
+        .write(ConfigDocumentPath::Settings, raw_settings.to_owned(), None)
+        .await
+        .unwrap();
+
+    // 2. 在 Vault 写入已安装插件与纯凭据孤儿插件条目（无 plugins/data 目录也无 settings.toml 节）
+    settings
+        .secret_set(
+            &installed_id,
+            "api_key",
+            Zeroizing::new("installed-secret".into()),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    settings
+        .secret_set(
+            &vault_only,
+            "api_key",
+            Zeroizing::new("orphan-vault-secret".into()),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+    assert!(!root.path().join("plugins/data/acme.settings-only").exists());
+    assert!(!root.path().join("plugins/data/acme.vault-only").exists());
+
+    // 3. overview 必须同时发现纯设置与纯 Vault 孤儿，且排除已安装的 acme.notes 与保留的 kerminal.core
+    let overview = installer.overview().await.unwrap();
+    assert_eq!(
+        overview.orphan_data,
+        BTreeSet::from([settings_only.clone(), vault_only.clone()])
+    );
+
+    // 4. 显式 delete_data 清除纯设置与纯 Vault 孤儿后，overview.orphan_data 归空且已安装插件数据完好
+    installer.delete_data(settings_only.clone()).await.unwrap();
+    installer.delete_data(vault_only.clone()).await.unwrap();
+    let after = installer.overview().await.unwrap();
+    assert!(after.orphan_data.is_empty());
+    assert_eq!(
+        settings
+            .secret_get(&installed_id, "api_key", CancellationToken::new())
+            .await
+            .unwrap()
+            .as_deref()
+            .map(String::as_str),
+        Some("installed-secret")
+    );
+}

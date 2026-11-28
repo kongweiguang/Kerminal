@@ -563,3 +563,39 @@ async fn missing_vault_key_preserves_encrypted_material() {
     );
     assert_eq!(fs::read(vault_path).unwrap(), before);
 }
+
+/// `list_stored_plugin_ids` 只读合并 `settings.toml` 与 Vault 中的插件身份，且读取 Vault 索引无需解密密文。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn list_stored_plugin_ids_unions_settings_and_vault_without_decrypting() {
+    use std::collections::BTreeSet;
+
+    let root = tempfile::tempdir().unwrap();
+    let (config, service) = fixture(root.path());
+    let settings_only = PluginId::parse("acme.settings-only").unwrap();
+    let vault_only = PluginId::parse("acme.vault-only").unwrap();
+
+    config
+        .write(
+            ConfigDocumentPath::Settings,
+            "schema_version = 1\n[plugins.\"acme.settings-only\"]\nflag = true\n".into(),
+            None,
+        )
+        .await
+        .unwrap();
+    service
+        .secret_set(
+            &vault_only,
+            "token",
+            Zeroizing::new("secret-token".into()),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+    // 删除 vault-key.toml 证明只读索引枚举不触碰密钥与解密路径
+    fs::remove_file(root.path().join("secrets/vault-key.toml")).unwrap();
+    let ids = service.list_stored_plugin_ids().await.unwrap();
+    assert_eq!(ids, BTreeSet::from([settings_only, vault_only]));
+}

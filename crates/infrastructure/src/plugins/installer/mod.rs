@@ -71,7 +71,10 @@ impl PackageInstaller {
         }
     }
 
-    /// 绑定受监督进程端口到共享设置服务，供独立测试或组合根在删除数据前检查运行中进程。
+    /// 绑定受监督进程端口到共享设置服务，供独立测试或组合根在删除数据前核查 Sidecar/Oneshot 活跃进程。
+    ///
+    /// 若调用方传入的 `PluginSettingsService` 已在外部通过 `bind_process_port` 绑定同一进程端口，
+    /// 二者完全兼容且幂等；推荐组合根仍显式调用本方法以在装配边界明示活跃进程门禁。
     ///
     /// @author kongweiguang
     pub fn with_process_port(self, process: Arc<dyn PluginProcessPort>) -> Self {
@@ -979,12 +982,15 @@ impl PluginPackageStore for PackageInstaller {
         .map_err(|e| AppError::infrastructure_with_source("读取插件状态任务失败", e))?
     }
 
-    /// 投影当前权威 `state.toml`、磁盘已安装目录、`dev_links` 与 `.pending/` 操作。
+    /// 投影当前权威 `state.toml`、磁盘已安装目录、`dev_links`、`.pending/` 操作与全源孤儿数据并集。
+    ///
+    /// 孤儿数据取 `plugins/data/<id>`、`settings.toml` 的 `[plugins.<id>]` 表键与 Vault 插件命名空间
+    /// 三源并集，再减去当前 `installed` 与保留插件 ID，确保纯设置或纯凭据卸载残留也能被发现和清理。
     ///
     /// @author kongweiguang
     async fn overview(&self) -> AppResult<ExtensionsOverview> {
         let installer = self.clone();
-        tokio::task::spawn_blocking(move || {
+        let mut overview = tokio::task::spawn_blocking(move || {
             let snapshot = installer.store.load().map_err(store_error)?;
             let root = installer.store.root();
             let validator = ProtocolBootValidator {
@@ -1114,7 +1120,7 @@ impl PluginPackageStore for PackageInstaller {
                 }
             }
 
-            Ok(ExtensionsOverview {
+            Ok::<_, AppError>(ExtensionsOverview {
                 state: snapshot.state,
                 installed,
                 pending,
@@ -1122,7 +1128,28 @@ impl PluginPackageStore for PackageInstaller {
             })
         })
         .await
-        .map_err(|e| AppError::infrastructure_with_source("读取插件总览任务失败", e))?
+        .map_err(|e| AppError::infrastructure_with_source("读取插件总览任务失败", e))??;
+
+        // 合并 `settings.toml` 与 Vault 中的插件残留并减去已安装与保留 ID；
+        // 配置/Vault 只读扫描失败时记录脱敏警告但不阻断扩展页总览加载。
+        match self.settings.list_stored_plugin_ids().await {
+            Ok(stored_ids) => {
+                for id in stored_ids {
+                    if !is_reserved_plugin_id(id.as_str()) && !overview.installed.contains_key(&id)
+                    {
+                        overview.orphan_data.insert(id);
+                    }
+                }
+            }
+            Err(error) => {
+                tracing::warn!(
+                    event = "PLUGIN_ORPHAN_SCAN_PARTIAL_FAILED",
+                    code = error.public_code().as_str(),
+                );
+            }
+        }
+
+        Ok(overview)
     }
 
     /// 枚举尚未启用的手动放入插件；目录状态按当前磁盘证据计算，不写回状态。

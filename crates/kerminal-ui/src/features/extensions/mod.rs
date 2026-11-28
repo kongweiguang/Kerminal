@@ -90,6 +90,9 @@ pub struct ExtensionsPage {
     source_dialog_generation: u64,
     source_saving: bool,
     source_error: Option<String>,
+    /// 后台保存失败且当时弹层未开启时置 `true`，保证重开时仍可见该未读原因；
+    /// 已展示过的错误在取消、关闭或重开编辑器时立即清零，避免旧报错残留。
+    source_error_unseen: bool,
     source_pending: Option<String>,
     catalog: Option<CatalogSnapshot>,
     offline: bool,
@@ -131,6 +134,9 @@ pub struct ExtensionsPage {
     state_cancel: Option<CancellationToken>,
     progress: Option<InstallProgress>,
     active_install: Option<PluginId>,
+    /// 任意写操作回执要求重启（例如启用/停用或确认 drop-in，即使不产生 `pending` 队列）时置 `true`，
+    /// 让页头统一展示“立即重启”入口形成完整闭环。
+    restart_required: bool,
     batch: Option<BatchProgress>,
     retry_batch: bool,
     inspecting: bool,
@@ -180,6 +186,7 @@ impl ExtensionsPage {
         let source_subscription = cx.subscribe(&source_input, |page, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) && page.source_error.is_some() {
                 page.source_error = None;
+                page.source_error_unseen = false;
                 cx.notify();
             }
         });
@@ -196,6 +203,7 @@ impl ExtensionsPage {
             source_dialog_generation: 0,
             source_saving: false,
             source_error: None,
+            source_error_unseen: false,
             source_pending: None,
             catalog: None,
             offline: false,
@@ -237,6 +245,7 @@ impl ExtensionsPage {
             state_cancel: None,
             progress: None,
             active_install: None,
+            restart_required: false,
             batch: None,
             retry_batch: false,
             inspecting: false,
@@ -616,10 +625,11 @@ impl ExtensionsPage {
                     Confirmation::DropIn(inspection) => inspection.permissions.clone(),
                 }
             }),
-            pending_restart: self
-                .overview
-                .as_ref()
-                .is_some_and(|overview| !overview.pending.is_empty()),
+            pending_restart: self.restart_required
+                || self
+                    .overview
+                    .as_ref()
+                    .is_some_and(|overview| !overview.pending.is_empty()),
             content_width: self.content_width.get().map(|width| width.as_f32()),
             back_to_list: self.back_to_list,
             groups,

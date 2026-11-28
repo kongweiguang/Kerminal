@@ -375,6 +375,12 @@ impl SettingsForm {
                     self.subscriptions.push(cx.subscribe(
                         &state,
                         move |form, _, event: &SelectEvent<Vec<Choice>>, cx| {
+                            if form.busy
+                                || form.snapshot.is_none()
+                                || form.require_readback.is_some()
+                            {
+                                return;
+                            }
                             if let SelectEvent::Confirm(Some(index)) = event
                                 && let Some(value) = index
                                     .parse::<usize>()
@@ -398,7 +404,11 @@ impl SettingsForm {
                     self.subscriptions.push(cx.subscribe(
                         &state,
                         move |form, input, event: &InputEvent, cx| {
-                            if !matches!(event, InputEvent::Change) {
+                            if !matches!(event, InputEvent::Change)
+                                || form.busy
+                                || form.snapshot.is_none()
+                                || form.require_readback.is_some()
+                            {
                                 return;
                             }
                             if secret {
@@ -506,12 +516,16 @@ impl SettingsForm {
     }
 
     /// 读取使用共享执行器；未知提交和冲突之后必须由用户显式要求读回。
+    /// 置忙并清空旧错误后立即通知视图，保证禁用态与加载指示在首帧就生效。
+    ///
+    /// @author kongweiguang
     fn load(&mut self, cx: &mut Context<Self>) {
         if self.busy {
             return;
         }
         self.busy = true;
         self.error = None;
+        cx.notify();
         let plugin = self.prepared.id.clone();
         let schema = self.schema.clone();
         let service = self.service.clone();
@@ -737,6 +751,12 @@ impl Render for SettingsForm {
                             .checked(checked)
                             .disabled(disabled)
                             .on_change(cx.listener(move |form, checked: &bool, _, cx| {
+                                if form.busy
+                                    || form.snapshot.is_none()
+                                    || form.require_readback.is_some()
+                                {
+                                    return;
+                                }
                                 form.edit(&spec, Value::Bool(*checked), cx)
                             })),
                     );

@@ -197,6 +197,13 @@ impl DesktopPlugins {
         })
     }
 
+    /// 返回共享受监督进程端口句柄，供安装器等组合根组件显式绑定运行态进程核查。
+    ///
+    /// @author kongweiguang
+    pub fn process_port(&self) -> Arc<dyn PluginProcessPort> {
+        self.process.clone()
+    }
+
     /// 声明为 startup 的进程在所有宿主服务可用后启动；失败保留监督器的可重试状态。
     pub async fn activate_startup(&self) {
         for plugin in &self.startup.enabled {
@@ -218,6 +225,9 @@ impl DesktopPlugins {
 
     /// 与桌面共享绝对截止时间；任务、进程或插件后台会话未回收时保留 owner 以便退出重试。
     ///
+    /// 停服前先取消后台进程状态清理监听，避免 `process.shutdown_until` 广播再拉起独立的 5 秒后台清理协程，
+    /// 再由 `cleanup_all_plugin_sessions_until` 使用同一共享 `deadline` 统一回收全部插件会话与端口转发。
+    ///
     /// @author kongweiguang
     pub async fn shutdown_until(&mut self, deadline: Instant) -> AppResult<()> {
         self.cancellation.cancel();
@@ -228,6 +238,8 @@ impl DesktopPlugins {
                 Err(error) => first_error = Some(error),
             }
         }
+        // 先停掉后台进程状态清理监听，避免 process.shutdown_until 广播触发独立的 5 秒后台清理竞态。
+        self.api.cancel_process_cleanup_monitor();
         // 监听器失败也必须向进程监督器与插件后台会话传递同一截止时间，不能跳过资源回收。
         if let Err(error) = self.process.shutdown_until(deadline).await {
             first_error.get_or_insert(error);

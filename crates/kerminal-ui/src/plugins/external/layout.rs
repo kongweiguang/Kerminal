@@ -13,8 +13,8 @@ use super::{
     state::{BindingPath, PageTicket},
 };
 use gpui_kit::{
-    AnyElement, AppContext as _, Bounds, Context, IntoElement, KeyDownEvent, PathPromptOptions,
-    Pixels, Role, Styled, Window,
+    AnyElement, AppContext as _, Bounds, Context, IntoElement, PathPromptOptions, Pixels, Role,
+    Styled, Window,
     assets::IconName,
     base::{Disableable as _, StyledExt as _},
     black, canvas,
@@ -327,9 +327,13 @@ impl NativeRenderer {
             Text { text, tone, .. } => {
                 let theme = crate::theme::ThemeTokens::current(window, cx).for_workbench();
                 let color = tone_foreground(tone.unwrap_or(Tone::Default), theme);
-                apply_text_appearance(div().min_w_0().text_color(color), node, cx)
-                    .child(self.projection.text(text))
-                    .into_any_element()
+                apply_text_appearance(
+                    div().min_w_0().text_color(color).whitespace_normal(),
+                    node,
+                    cx,
+                )
+                .child(self.projection.text(text))
+                .into_any_element()
             }
             Badge { text, tone, .. } => self.render_badge_node(node, text, *tone, window, cx),
             Notice { text, tone, .. } => self.render_notice_node(node, text, *tone, window, cx),
@@ -1332,21 +1336,17 @@ impl NativeRenderer {
             let is_copied = copied.as_deref() == Some(item_key.as_str());
 
             let tooltip_text = hint_text.unwrap_or_else(|| title_text.clone());
-            let mut item_surface = div()
+            // 地址主体点击区与行尾复制按钮保持严格兄弟关系，不将 KitButton 嵌套在
+            // Role::Button 容器内，避免非法嵌套交互元素与事件冒泡竞态；键盘激活复用
+            // GPUI 对 tab_index(0) + on_click 的内置 Enter/Space 支持，不再手写 on_key_down
+            // 造成单次按键双重触发。
+            let mut select_area = div()
                 .id(format!("external-flat-row-{path}-{index}"))
                 .flex_1()
                 .min_w_0()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_1()
                 .px_2()
                 .py_1()
                 .rounded(theme.control_radius)
-                .when(is_selected, |d| d.bg(theme.surface_selected()))
-                .when(!is_selected, |d| {
-                    d.hover(|style| style.bg(theme.surface_hover()))
-                })
                 .when(!tooltip_text.is_empty(), |d| {
                     d.tooltip(move |window, cx| {
                         Tooltip::new(tooltip_text.clone()).build(window, cx)
@@ -1354,7 +1354,7 @@ impl NativeRenderer {
                 })
                 .child(
                     div()
-                        .flex_1()
+                        .w_full()
                         .min_w_0()
                         .truncate()
                         .font_family(mono_font.clone())
@@ -1372,7 +1372,7 @@ impl NativeRenderer {
                 } else {
                     title_text.clone().into()
                 };
-                item_surface = item_surface
+                select_area = select_area
                     .role(Role::Button)
                     .aria_label(accessible)
                     .aria_keyshortcuts("Enter Space");
@@ -1380,10 +1380,7 @@ impl NativeRenderer {
                     let activate_key = format!("{node_key}.select.{index}");
                     let activate_action = action.to_owned();
                     let activate_item = item_key.clone();
-                    let key_for_key_down = activate_key.clone();
-                    let action_for_key_down = activate_action.clone();
-                    let item_for_key_down = activate_item.clone();
-                    item_surface = item_surface
+                    select_area = select_area
                         .tab_index(0)
                         .cursor_pointer()
                         .on_click(cx.listener(move |renderer, _, _, cx| {
@@ -1393,23 +1390,24 @@ impl NativeRenderer {
                                 Some(activate_item.clone()),
                                 cx,
                             );
-                        }))
-                        .on_key_down(cx.listener(move |renderer, event: &KeyDownEvent, _, cx| {
-                            if matches!(
-                                event.keystroke.key.to_ascii_lowercase().as_str(),
-                                "enter" | "space" | " "
-                            ) {
-                                renderer.action(
-                                    key_for_key_down.clone(),
-                                    action_for_key_down.clone(),
-                                    Some(item_for_key_down.clone()),
-                                    cx,
-                                );
-                                cx.stop_propagation();
-                            }
                         }));
                 }
             }
+
+            let mut item_surface = div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_1()
+                .rounded(theme.control_radius)
+                .when(is_selected, |d| d.bg(theme.surface_selected()))
+                .when(!is_selected, |d| {
+                    d.hover(|style| style.bg(theme.surface_hover()))
+                })
+                .when(row_action.is_some(), |d| d.pr_1())
+                .child(select_area);
 
             if let Some(action) = row_action.clone() {
                 let copy_key = format!("{node_key}.copy.{index}");
@@ -1437,7 +1435,6 @@ impl NativeRenderer {
                         .loading(copy_busy)
                         .disabled(disabled || copy_busy)
                         .on_click(cx.listener(move |renderer, _, _, cx| {
-                            cx.stop_propagation();
                             renderer.action(
                                 copy_key.clone(),
                                 action.clone(),
@@ -1823,9 +1820,11 @@ fn apply_text_appearance<E: Styled + gpui_kit::prelude::FluentBuilder>(
         .when(has_appearance(node, Appearance::Label), |d| {
             d.text_sm().font_semibold()
         })
-        .when(has_appearance(node, Appearance::Caption), |d| d.text_sm())
+        .when(has_appearance(node, Appearance::Caption), |d| {
+            d.text_sm().whitespace_normal()
+        })
         .when(has_appearance(node, Appearance::CenteredCaption), |d| {
-            d.w_full().text_sm().text_center()
+            d.w_full().text_sm().text_center().whitespace_normal()
         })
         .when(has_appearance(node, Appearance::Value), |d| {
             d.text_sm().whitespace_normal()

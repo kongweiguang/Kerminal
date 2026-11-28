@@ -16,6 +16,7 @@ use gpui_kit::{
         input::{Input, InputContentType, InputEvent, InputState},
         searchable_list::SearchableListItem,
         select::{Select, SelectState},
+        spinner::Spinner,
         switch::Switch,
     },
     div,
@@ -310,7 +311,7 @@ impl HostFormFactory for ExternalHostFormFactory {
                         subscriptions.push(cx.subscribe(
                             &input,
                             move |view: &mut HostFormView, input, event: &InputEvent, cx| {
-                                if !matches!(event, InputEvent::Change) {
+                                if !matches!(event, InputEvent::Change) || view.secret_loading {
                                     return;
                                 }
                                 let current = input.read(cx).value();
@@ -450,7 +451,42 @@ impl HostFormView {
         }
     }
 
-    /// 异步从宿主 Vault 回显已保存秘密；失败保留可见错误提示并支持用户重试，不再静默吞错。
+    /// 保存或测试前确认异步秘密基线已就绪；仍在加载或加载失败时显式阻断，
+    /// 防止未知秘密状态产生静默 `Remove` 删除宿主 Vault 凭据。
+    ///
+    /// @author kongweiguang
+    fn ensure_secrets_ready(&self) -> AppResult<()> {
+        if self.secret_loading {
+            return Err(AppError::conflict("主机秘密仍在加载，请稍候再试"));
+        }
+        if self.secret_load_error.is_some() {
+            return Err(AppError::conflict(
+                "主机秘密加载失败，请先重试加载成功后再继续",
+            ));
+        }
+        Ok(())
+    }
+
+    /// 用户显式点击重试时，对当前仍为空串的秘密字段清除 `touched_secrets` 标记，
+    /// 让随后成功的异步回执可以重新回填 Vault 凭据，再发起新一轮加载。
+    ///
+    /// @author kongweiguang
+    fn retry_load_secrets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.secret_loading {
+            return;
+        }
+        self.touched_secrets.retain(|pointer| {
+            matches!(
+                self.controls.get(pointer),
+                Some(HostControl::Text(input)) if !input.read(cx).value().is_empty()
+            )
+        });
+        self.load_secrets(window, cx);
+    }
+
+    /// 异步从宿主 Vault 回显已保存秘密；开始时立即通知界面刷新加载态并保留错误横幅供
+    /// 重试按钮展示加载反馈。若字段被编辑过且当前仍为空串，跳过回填且不写入 `loaded_secrets`，
+    /// 防止建立虚假基线导致静默删除用户凭据。
     ///
     /// @author kongweiguang
     fn load_secrets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -461,7 +497,7 @@ impl HostFormView {
             return;
         }
         self.secret_loading = true;
-        self.secret_load_error = None;
+        cx.notify();
         let token = self.cancellation.child_token();
         let window_handle = window.window_handle();
         cx.spawn(async move |this, cx| {
@@ -480,15 +516,21 @@ impl HostFormView {
                         Ok(loaded) => {
                             view.secret_load_error = None;
                             for (pointer, secret) in loaded {
-                                if !view.touched_secrets.contains(&pointer)
-                                    && let Some(HostControl::Text(input)) =
-                                        view.controls.get(&pointer)
-                                {
+                                let Some(HostControl::Text(input)) = view.controls.get(&pointer)
+                                else {
+                                    continue;
+                                };
+                                let touched = view.touched_secrets.contains(&pointer);
+                                let current_empty = input.read(cx).value().is_empty();
+                                if !touched {
+                                    let value = secret.as_str().to_owned();
+                                    view.loaded_secrets.insert(pointer, secret);
                                     input.update(cx, |input, cx| {
-                                        input.set_value(secret.as_str().to_owned(), window, cx);
+                                        input.set_value(value, window, cx);
                                     });
+                                } else if !current_empty {
+                                    view.loaded_secrets.insert(pointer, secret);
                                 }
-                                view.loaded_secrets.insert(pointer, secret);
                             }
                         }
                         Err(error) => {
@@ -597,7 +639,7 @@ impl Render for HostFormView {
                                 .loading(self.secret_loading)
                                 .disabled(!self.enabled || self.secret_loading)
                                 .on_click(cx.listener(|view, _, window, cx| {
-                                    view.load_secrets(window, cx);
+                                    view.retry_load_secrets(window, cx);
                                 })),
                         )
                     }),
@@ -608,12 +650,22 @@ impl Render for HostFormView {
                 continue;
             };
             let label = resolve_localized(&self.plugin, &field.label, &self.locale);
+            let is_secret = matches!(field.kind, FieldKind::Secret);
             let mut row = div().flex().flex_col().gap_1().w_full().child(
                 div()
-                    .text_size(theme.text_sm)
-                    .font_medium()
-                    .text_color(theme.foreground)
-                    .child(label.clone()),
+                    .flex()
+                    .items_center()
+                    .gap(theme.metrics.gap / 2.)
+                    .child(
+                        div()
+                            .text_size(theme.text_sm)
+                            .font_medium()
+                            .text_color(theme.foreground)
+                            .child(label.clone()),
+                    )
+                    .when(is_secret && self.secret_loading, |header| {
+                        header.child(Spinner::new().small().color(theme.muted))
+                    }),
             );
             if let Some(description) = &field.description {
                 row = row.child(
@@ -625,17 +677,14 @@ impl Render for HostFormView {
                 );
             }
             let control_el = match control {
-                HostControl::Text(input) => {
-                    let is_secret = matches!(field.kind, FieldKind::Secret);
-                    Input::new(input)
-                        .aria_label(label)
-                        .when(is_secret, |input| {
-                            input.mask_toggle().content_type(InputContentType::Password)
-                        })
-                        .disabled(!self.enabled)
-                        .w_full()
-                        .into_any_element()
-                }
+                HostControl::Text(input) => Input::new(input)
+                    .aria_label(label)
+                    .when(is_secret, |input| {
+                        input.mask_toggle().content_type(InputContentType::Password)
+                    })
+                    .disabled(!self.enabled || (is_secret && self.secret_loading))
+                    .w_full()
+                    .into_any_element(),
                 HostControl::Boolean(checked) => {
                     let pointer = field.pointer.clone();
                     Switch::new(format!("external-host-switch-{}", field.pointer))
@@ -765,9 +814,12 @@ impl HostFormInstance for ExternalHostForm {
             configuration: host_configuration_from_json(values)?,
         })
     }
-    /// 只捕获本次输入的秘密；执行器负责解密旧值、校验并建立不可变候选。
+    /// 只捕获本次输入的秘密；秘密仍在加载或加载失败时显式阻断，避免静默删库。
+    ///
+    /// @author kongweiguang
     fn begin_prepare(&mut self, cx: &App) -> AppResult<HostFormPrepare> {
         let view = self.view.read(cx);
+        view.ensure_secrets_ready()?;
         let mut edits = BTreeMap::new();
         let mut secret_paths = Vec::new();
         for field in &view.fields {
@@ -813,8 +865,12 @@ impl HostFormInstance for ExternalHostForm {
         true
     }
 
-    /// 使用同一草稿和 Vault 绑定执行真实探测，测试不创建秘密候选或保存主机。
+    /// 使用同一草稿和 Vault 绑定执行真实探测，测试不创建秘密候选或保存主机；
+    /// 秘密未就绪或加载失败时显式阻断，防止带着空基线产生误删或无效测试。
+    ///
+    /// @author kongweiguang
     fn begin_test(&mut self, cx: &mut App) -> AppResult<HostFormTest> {
+        self.view.read(cx).ensure_secrets_ready()?;
         let draft = self.snapshot(cx)?;
         let view = self.view.read(cx);
         let mut edits = BTreeMap::new();

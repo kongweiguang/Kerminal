@@ -1512,22 +1512,143 @@ $null = [Console]::In.ReadLine()
         );
         let _ = call_task.await;
 
-        // 等子进程被 force_stop 终止并确保 finish_oneshot 已因在途回调阻塞而记录清理超时，再放行回调清空队列
+        // 等子进程被 force_stop 终止并确保 finish_oneshot 已因在途回调阻塞而将 FailedProcess 入队；
+        // 回调尚未放行前，以短截止时间再次停服仍必须如实报错并保留待回收所有权。
         if let Some(watch) = watch {
             let _ = unsafe {
                 windows_sys::Win32::System::Threading::WaitForSingleObject(watch.0, 5000)
             };
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
-        release.notify_waiters();
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        let blocked_retry = supervisor
+            .shutdown_until(Instant::now() + Duration::from_millis(50))
+            .await;
+        assert!(
+            blocked_retry.is_err(),
+            "pending oneshot cleanup must keep failing while host callback is still blocked"
+        );
 
-        let second_shutdown = supervisor
+        // 放行在途回调后，新截止时间的停服重试必须成功清空待回收队列并返回 Ok(())。
+        release.notify_waiters();
+        let recovered_shutdown = supervisor
             .shutdown_until(Instant::now() + Duration::from_secs(5))
             .await;
         assert!(
-            second_shutdown.is_err(),
-            "recorded finish_oneshot cleanup failure must not be swallowed on subsequent shutdown"
+            recovered_shutdown.is_ok(),
+            "retry shutdown after pending cleanup unblocks must succeed: {recovered_shutdown:?}"
         );
+    }
+
+    #[tokio::test]
+    /// 运行期 Oneshot 偶发清理超期将进程所有权转入 `pending_oneshot_cleanups`，随后自愈且绝不永久毒化后续正常停服。
+    ///
+    /// @author kongweiguang
+    async fn oneshot_runtime_reap_delay_recovers_without_poisoning_subsequent_shutdown() {
+        struct DelayedHostRouter {
+            entered: Arc<tokio::sync::Notify>,
+            release: Arc<tokio::sync::Notify>,
+        }
+
+        #[async_trait]
+        impl PluginHostRouter for DelayedHostRouter {
+            /// 阻塞运行期宿主回调以触发 `finish_oneshot` 默认 2 秒清理预算超期，随后放行验证自愈。
+            async fn route(
+                &self,
+                _plugin: &PluginId,
+                _generation: u64,
+                _method: &str,
+                _params: Value,
+                _: CancellationToken,
+            ) -> Result<Value, PluginHostError> {
+                self.entered.notify_waiters();
+                self.release.notified().await;
+                Ok(json!({"host": "healed"}))
+            }
+        }
+
+        let root = tempfile::tempdir().expect("temp root");
+        let script = r#"
+$ErrorActionPreference = 'Stop'
+[IO.File]::WriteAllText((Join-Path $env:KERMINAL_PLUGIN_DATA 'oneshot_heal.pid'), $PID.ToString())
+$null = [Console]::In.ReadLine()
+[Console]::Out.WriteLine((@{jsonrpc='2.0';id='p:1';method='settings.get';params=@{key='delayed'}} | ConvertTo-Json -Compress -Depth 8))
+$null = [Console]::In.ReadLine()
+"#;
+        let executor = ApplicationTaskExecutor::new(tokio::runtime::Handle::current());
+        let supervisor = Arc::new(
+            ProcessSupervisor::new_with_oneshot(
+                Vec::new(),
+                vec![oneshot_spec(
+                    root.path(),
+                    "acme.heal-reap",
+                    script,
+                    Some(Duration::from_secs(1)),
+                )],
+                executor,
+            )
+            .expect("supervisor"),
+        );
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let router: Arc<DelayedHostRouter> = Arc::new(DelayedHostRouter {
+            entered: entered.clone(),
+            release: release.clone(),
+        });
+        let router_trait: Arc<dyn PluginHostRouter> = router.clone();
+        supervisor
+            .register_host_router(Arc::downgrade(&router_trait))
+            .expect("register router");
+
+        let id = PluginId::parse("acme.heal-reap").expect("id");
+        let cancel = CancellationToken::new();
+        let call_cancel = cancel.clone();
+        let call_supervisor = supervisor.clone();
+        let call_task = tokio::spawn(async move {
+            call_supervisor
+                .call(
+                    &id,
+                    0,
+                    "mcp.call",
+                    json!({"tool": "delayed", "arguments": {}}),
+                    Instant::now() + Duration::from_secs(1),
+                    call_cancel,
+                )
+                .await
+        });
+
+        tokio::time::timeout(Duration::from_secs(10), entered.notified())
+            .await
+            .expect("delayed host callback entered");
+        let pid_path = root.path().join("data/oneshot_heal.pid");
+        let pid = std::fs::read_to_string(&pid_path).expect("oneshot pid file");
+        let watch = OneshotProcessWatch::open(&pid);
+
+        // 运行期取消请求：默认 2 秒清理预算内回调仍阻塞，触发 finish_oneshot 超期并推入待回收队列
+        cancel.cancel();
+        let call_result = call_task.await.expect("join");
+        assert!(call_result.is_err());
+
+        // 等待超过 2 秒确保运行期 finish_oneshot 确实超期并将 FailedProcess 推入 pending_oneshot_cleanups
+        tokio::time::sleep(Duration::from_millis(2400)).await;
+        // 放行在途回调后，正常停服必须成功回收并自愈，不得被历史运行期偶发超期永久毒化
+        release.notify_waiters();
+
+        let shutdown_result = supervisor
+            .shutdown_until(Instant::now() + Duration::from_secs(5))
+            .await;
+        assert!(
+            shutdown_result.is_ok(),
+            "transient runtime reap timeout must heal on subsequent shutdown: {shutdown_result:?}"
+        );
+        if let Some(watch) = watch {
+            let wait = unsafe {
+                windows_sys::Win32::System::Threading::WaitForSingleObject(watch.0, 2000)
+            };
+            assert_eq!(
+                wait,
+                windows_sys::Win32::Foundation::WAIT_OBJECT_0,
+                "healed oneshot child should be reaped"
+            );
+        }
     }
 }

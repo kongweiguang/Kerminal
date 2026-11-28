@@ -334,31 +334,34 @@ impl ExtensionsPage {
                         Operation::Install(selection) => service
                             .install(selection, progress_tx, token)
                             .await
-                            .map(|receipt| receipt.cleanup_warning),
+                            .map(|receipt| (receipt.restart_required, receipt.cleanup_warning)),
                         Operation::File(path, inspected) => service
                             .install_file(path, inspected, true, progress_tx, token)
                             .await
-                            .map(|receipt| receipt.cleanup_warning),
+                            .map(|receipt| (receipt.restart_required, receipt.cleanup_warning)),
                         Operation::Change(change) => service
                             .change(change)
                             .await
-                            .map(|receipt| receipt.cleanup_warning),
+                            .map(|receipt| (receipt.restart_required, receipt.cleanup_warning)),
                         Operation::ConfirmDropIn { id, fingerprint } => service
                             .confirm_drop_in(id, fingerprint)
                             .await
-                            .map(|receipt| receipt.cleanup_warning),
-                        Operation::Delete(id) => service.delete_data(id, true).await.map(|()| None),
+                            .map(|receipt| (receipt.restart_required, receipt.cleanup_warning)),
+                        Operation::Delete(id) => service
+                            .delete_data(id, true)
+                            .await
+                            .map(|()| (false, None)),
                         Operation::BatchUpdate(_) => Err(kerminal_application::AppError::invalid(
                             "批量更新必须通过批量入口执行",
                         )),
                     };
                     Ok(match write {
-                        Err(error) => Err((error, false, None)),
-                        Ok(warning) => service
+                        Err(error) => Err((error, false, false, None)),
+                        Ok((restart_required, warning)) => service
                             .overview()
                             .await
-                            .map(|overview| (overview, warning.clone()))
-                            .map_err(|error| (error, true, warning)),
+                            .map(|overview| (overview, restart_required, warning.clone()))
+                            .map_err(|error| (error, true, restart_required, warning)),
                     })
                 })
                 .await;
@@ -374,8 +377,9 @@ impl ExtensionsPage {
                 page.active_install = None;
                 let confirm_drop_in = matches!(&retry_candidate, Operation::ConfirmDropIn { .. });
                 match result {
-                    Ok(Ok((overview, warning))) => {
+                    Ok(Ok((overview, restart_required, warning))) => {
                         page.overview = Some(overview);
+                        page.restart_required |= restart_required;
                         page.state_error = None;
                         page.status_is_warning = warning.is_some();
                         page.status = warning.map(|error| error.public_message().to_owned());
@@ -384,7 +388,8 @@ impl ExtensionsPage {
                         }
                         page.reload_drop_in_state(cx);
                     }
-                    Ok(Err((error, committed, warning))) => {
+                    Ok(Err((error, committed, restart_required, warning))) => {
+                        page.restart_required |= restart_required;
                         if error.public_code() != PublicErrorCode::Cancelled {
                             let stale_drop_in = confirm_drop_in
                                 && !committed
@@ -424,13 +429,16 @@ impl ExtensionsPage {
                             } else if error.public_code() == PublicErrorCode::Conflict {
                                 page.retry_operation = None;
                                 page.status_is_warning = true;
-                                page.status = Some(
+                                let detail = error.public_message().trim();
+                                page.status = Some(if detail.is_empty() {
                                     crate::locale::text(
                                         "状态已更改，请刷新后重新确认",
                                         "The state has changed; refresh and confirm again.",
                                     )
-                                    .to_string(),
-                                );
+                                    .to_string()
+                                } else {
+                                    detail.to_owned()
+                                });
                                 if matches!(retry_candidate, Operation::Install(_)) {
                                     page.refresh_catalog(false, cx);
                                 } else {

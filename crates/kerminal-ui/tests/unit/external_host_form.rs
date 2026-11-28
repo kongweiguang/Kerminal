@@ -178,9 +178,95 @@ impl kerminal_application::plugin_settings::PluginSecretRepository for FailingSe
     }
 }
 
+struct SwitchableSecretVault {
+    fail_reads: std::sync::atomic::AtomicBool,
+    secret_value: String,
+}
+
+impl SwitchableSecretVault {
+    fn new(secret_value: &str) -> Self {
+        Self {
+            fail_reads: std::sync::atomic::AtomicBool::new(true),
+            secret_value: secret_value.to_owned(),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl kerminal_application::plugin_settings::PluginSecretRepository for SwitchableSecretVault {
+    async fn create_setting(
+        &self,
+        _: &kerminal_domain::plugins::PluginId,
+        _: &str,
+        _: zeroize::Zeroizing<String>,
+        _: tokio_util::sync::CancellationToken,
+    ) -> kerminal_application::AppResult<String> {
+        Ok("vault://new".into())
+    }
+
+    async fn read_setting(
+        &self,
+        _: &kerminal_domain::plugins::PluginId,
+        _: &str,
+        _: &str,
+        _: tokio_util::sync::CancellationToken,
+    ) -> kerminal_application::AppResult<zeroize::Zeroizing<String>> {
+        if self.fail_reads.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(kerminal_application::AppError::infrastructure(
+                "vault locked",
+            ));
+        }
+        Ok(zeroize::Zeroizing::new(self.secret_value.clone()))
+    }
+
+    async fn get(
+        &self,
+        _: &kerminal_domain::plugins::PluginId,
+        _: &str,
+        _: tokio_util::sync::CancellationToken,
+    ) -> kerminal_application::AppResult<Option<zeroize::Zeroizing<String>>> {
+        Ok(None)
+    }
+
+    async fn set(
+        &self,
+        _: &kerminal_domain::plugins::PluginId,
+        _: &str,
+        _: zeroize::Zeroizing<String>,
+        _: tokio_util::sync::CancellationToken,
+    ) -> kerminal_application::AppResult<()> {
+        Ok(())
+    }
+
+    async fn delete(
+        &self,
+        _: &kerminal_domain::plugins::PluginId,
+        _: &str,
+        _: tokio_util::sync::CancellationToken,
+    ) -> kerminal_application::AppResult<bool> {
+        Ok(false)
+    }
+
+    async fn delete_all(
+        &self,
+        _: &kerminal_domain::plugins::PluginId,
+        _: tokio_util::sync::CancellationToken,
+    ) -> kerminal_application::AppResult<()> {
+        Ok(())
+    }
+}
+
 fn host_form_fixture(
     executor: kerminal_application::ApplicationTaskExecutor,
     locale: &str,
+) -> super::ExternalHostFormFactory {
+    host_form_fixture_with_vault(executor, locale, std::sync::Arc::new(FailingSecretVault))
+}
+
+fn host_form_fixture_with_vault(
+    executor: kerminal_application::ApplicationTaskExecutor,
+    locale: &str,
+    vault: std::sync::Arc<dyn kerminal_application::plugin_settings::PluginSecretRepository>,
 ) -> super::ExternalHostFormFactory {
     use kerminal_application::{
         plugin_ports::PreparedPlugin, plugin_runtime::PluginRuntimeService,
@@ -270,15 +356,8 @@ fn host_form_fixture(
         executor.clone(),
     )
     .unwrap();
-    super::ExternalHostFormFactory::new(
-        prepared,
-        "tunnel",
-        Arc::new(FailingSecretVault),
-        runtime,
-        executor,
-        locale,
-    )
-    .unwrap()
+    super::ExternalHostFormFactory::new(prepared, "tunnel", vault, runtime, executor, locale)
+        .unwrap()
 }
 
 /// 外部主机表单必须将布尔/枚举升级为开关和下拉控件，正确解析 `%key%` 本地化文案，
@@ -403,5 +482,181 @@ fn host_form_upgrades_switch_select_focus_and_surfaces_secret_errors(
         assert_eq!(config["enabled"], json!(true));
         assert_eq!(config["mode"], json!("%opt_safe%"));
         assert_eq!(config["port"], json!(443));
+    });
+}
+
+/// 异步秘密加载失败或加载中必须阻断保存与测试；当字段被标记为已编辑且输入仍为空串时，
+/// 异步回执绝不能将旧秘密写入 `loaded_secrets` 产生静默 `Remove`；显式重试则清除空串字段
+/// 的 `touched_secrets` 并完整回填已保存凭据。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn host_form_secret_load_failure_and_retry_never_produce_silent_remove(
+    app: &mut gpui_kit::TestAppContext,
+) {
+    use super::HostFormFactory as _;
+    use kerminal_application::{
+        ApplicationTaskExecutor, PublicErrorCode, connections::host_types::PluginHost,
+    };
+    use kerminal_domain::{identity::HostId, preferences::ConfigRevision};
+    use std::{
+        cell::RefCell,
+        rc::Rc,
+        sync::{Arc, atomic::Ordering},
+    };
+    use zeroize::Zeroizing;
+
+    let runtime_guard = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let executor = ApplicationTaskExecutor::new(runtime_guard.handle().clone());
+    let vault = Arc::new(SwitchableSecretVault::new("vault-secret-1"));
+    let factory = host_form_fixture_with_vault(executor, "zh-CN", vault.clone());
+
+    let original = PluginHost {
+        id: HostId::new(),
+        provider_id: "acme.tunnel".into(),
+        type_id: "acme.tunnel/tunnel".into(),
+        name: "My Tunnel".into(),
+        group_id: None,
+        sort_order: 0,
+        configuration_version: 1,
+        configuration: Some(
+            toml::from_str(
+                "enabled = false\nmode = \"%opt_fast%\"\nport = 443\ntoken = \"vault://existing\"",
+            )
+            .unwrap(),
+        ),
+        runtime_available: true,
+        revision: ConfigRevision::from_sha256("rev-1".into()),
+    };
+    let seed = super::HostFormSeed {
+        original: Some(original),
+        default_group: None,
+    };
+
+    app.update(crate::init);
+    let slot: Rc<RefCell<Option<Box<dyn super::HostFormInstance>>>> = Rc::new(RefCell::new(None));
+    let mounted = slot.clone();
+    let (_, visual) = app.add_window_view(move |window, cx| {
+        let instance = factory.create(&seed, window, cx).unwrap();
+        let view = instance.view();
+        *mounted.borrow_mut() = Some(instance);
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let mut form = slot.borrow_mut().take().unwrap();
+    for _ in 0..8 {
+        runtime_guard.block_on(async { tokio::task::yield_now().await });
+        visual.run_until_parked();
+    }
+
+    // 1. 秘密加载失败时，begin_prepare 和 begin_test 必须明确阻断，不能静默删库。
+    visual.update(|_, cx| {
+        let view = form
+            .view()
+            .downcast::<super::HostFormView>()
+            .ok()
+            .expect("host form view");
+        assert!(view.read(cx).secret_load_error.is_some());
+        assert_eq!(
+            form.begin_prepare(cx).err().map(|e| e.public_code()),
+            Some(PublicErrorCode::Conflict)
+        );
+        assert_eq!(
+            form.begin_test(cx).err().map(|e| e.public_code()),
+            Some(PublicErrorCode::Conflict)
+        );
+
+        // 模拟加载中同样必须阻断提交与测试。
+        view.update(cx, |view, _| view.secret_loading = true);
+        assert_eq!(
+            form.begin_prepare(cx).err().map(|e| e.public_code()),
+            Some(PublicErrorCode::Conflict)
+        );
+        assert_eq!(
+            form.begin_test(cx).err().map(|e| e.public_code()),
+            Some(PublicErrorCode::Conflict)
+        );
+        view.update(cx, |view, _| {
+            view.secret_loading = false;
+            view.touched_secrets.insert("/token".to_owned());
+        });
+    });
+
+    // 2. 放开 Vault 读取；直接触发 load_secrets 时，因 /token 已标记 touched 且仍为空串，
+    //    必须跳过回填且绝不写入 loaded_secrets，避免产生虚假 Remove 基线。
+    vault.fail_reads.store(false, Ordering::SeqCst);
+    visual.update(|window, cx| {
+        let view = form
+            .view()
+            .downcast::<super::HostFormView>()
+            .ok()
+            .expect("host form view");
+        view.update(cx, |view, cx| {
+            view.load_secrets(window, cx);
+            assert!(
+                view.secret_load_error.is_some(),
+                "重试加载启动时应保留错误横幅以展示按钮 loading 状态"
+            );
+            assert!(view.secret_loading);
+        });
+    });
+    for _ in 0..8 {
+        runtime_guard.block_on(async { tokio::task::yield_now().await });
+        visual.run_until_parked();
+    }
+    visual.update(|_, cx| {
+        let view = form
+            .view()
+            .downcast::<super::HostFormView>()
+            .ok()
+            .expect("host form view");
+        let read = view.read(cx);
+        assert!(read.secret_load_error.is_none());
+        assert!(!read.secret_loading);
+        assert!(
+            !read.loaded_secrets.contains_key("/token"),
+            "被 touched 且仍为空串的秘密绝不能写入 loaded_secrets 造成虚假 Remove"
+        );
+        assert!(
+            super::host_secret_edit(
+                Zeroizing::new(String::new()),
+                read.loaded_secrets.get("/token")
+            )
+            .is_none()
+        );
+    });
+
+    // 3. 显式点击重试（retry_load_secrets）会清除空串字段的 touched_secrets 并正确回填凭据。
+    visual.update(|window, cx| {
+        let view = form
+            .view()
+            .downcast::<super::HostFormView>()
+            .ok()
+            .expect("host form view");
+        view.update(cx, |view, cx| view.retry_load_secrets(window, cx));
+    });
+    for _ in 0..8 {
+        runtime_guard.block_on(async { tokio::task::yield_now().await });
+        visual.run_until_parked();
+    }
+    visual.update(|_, cx| {
+        let view = form
+            .view()
+            .downcast::<super::HostFormView>()
+            .ok()
+            .expect("host form view");
+        let read = view.read(cx);
+        assert_eq!(
+            read.loaded_secrets.get("/token").map(|s| s.as_str()),
+            Some("vault-secret-1")
+        );
+        let super::HostControl::Text(input) = &read.controls["/token"] else {
+            panic!("expected token input");
+        };
+        assert_eq!(input.read(cx).value().as_ref(), "vault-secret-1");
+        assert!(!form.is_dirty(cx));
+        assert!(form.begin_prepare(cx).is_ok());
     });
 }

@@ -19,7 +19,8 @@ use kerminal_domain::plugins::{PluginId, PluginInstallStatus};
 use tokio_util::sync::CancellationToken;
 
 impl ExtensionsPage {
-    /// 单项与批量共用同一可更新判定，避免行内按钮和批量范围各说一套。
+    /// 单项与批量共用同一可更新判定，避免行内按钮和批量范围各说一套；
+    /// 显式跳过 `dev_link` 开发链接扩展，避免展示必败的“更新”入口或阻断整批更新。
     ///
     /// @author kongweiguang
     pub(super) fn update_selection(&self, id: &PluginId) -> Option<CatalogSelection> {
@@ -28,7 +29,7 @@ impl ExtensionsPage {
         }
         let overview = self.overview.as_ref()?;
         let installed = overview.installed.get(id)?;
-        if overview.pending.contains_key(id) {
+        if overview.pending.contains_key(id) || installed.dev_link {
             return None;
         }
         if matches!(installed.status, PluginInstallStatus::Unsupported { .. }) {
@@ -45,7 +46,7 @@ impl ExtensionsPage {
         (available.version.as_semver() > installed_version.as_semver()).then_some(available)
     }
 
-    /// 批量范围来自全部已安装记录，不受搜索或分类筛选影响。
+    /// 批量范围来自全部已安装记录，不受搜索或分类筛选影响，但显式排除 `dev_link` 开发链接。
     ///
     /// @author kongweiguang
     pub(super) fn update_candidates(&self) -> Vec<UpdateCandidate> {
@@ -59,6 +60,9 @@ impl ExtensionsPage {
             .installed
             .iter()
             .filter_map(|(id, installed)| {
+                if installed.dev_link {
+                    return None;
+                }
                 let installed_version = installed.version.as_ref()?;
                 let available = self.update_selection(id)?;
                 let plugin = snapshot
@@ -163,6 +167,7 @@ impl ExtensionsPage {
             let mut warnings: Vec<String> = Vec::new();
             let mut failure: Option<BatchFailure> = None;
             let mut cancelled = false;
+            let mut batch_restart_required = false;
             for (index, item) in plan.items.iter().enumerate() {
                 if cancel.is_cancelled() {
                     cancelled = true;
@@ -201,6 +206,7 @@ impl ExtensionsPage {
                     .await;
                 match outcome {
                     Ok(receipt) => {
+                        batch_restart_required |= receipt.restart_required;
                         if let Some(warning) = receipt.cleanup_warning {
                             warnings.push(format!("{}: {}", item.name, warning.public_message()));
                         }
@@ -273,6 +279,7 @@ impl ExtensionsPage {
                 page.progress = None;
                 page.batch = None;
                 page.active_install = None;
+                page.restart_required |= batch_restart_required;
                 let state_ok = match state_result {
                     Ok(overview) => {
                         page.overview = Some(overview);

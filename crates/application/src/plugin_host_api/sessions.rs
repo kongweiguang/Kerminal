@@ -1,7 +1,7 @@
-//! 插件后台终端能力（`terminal.*`）、`SessionOwner::Service` 级联清理与 `session.lifecycle` 事件分发。
+//! 插件后台终端能力（`terminal.*`）、`SessionOwner::Service` 代次隔离级联清理与 `session.lifecycle` 事件分发。
 //!
-//! 所有由插件创建的 PTY 均使用 `SessionOwner::Service { name: "plugin:<plugin_id>" }`，
-//! 插件只能操作归属自身的会话；当插件停止、崩溃或卸载时，自动级联关闭其名下全部会话。
+//! 所有由插件创建的 PTY 均使用带进程代次编码的 `SessionOwner::Service { name: "plugin:<plugin_id>:<generation>" }`，
+//! 插件只能操作归属自身与当前代次的会话；当插件停止、崩溃或卸载时，按代次安全级联关闭旧会话，绝不误杀快重启后的新代次会话。
 //!
 //! @author kongweiguang
 
@@ -49,7 +49,9 @@ const MAX_SNAPSHOT_BYTES: usize = 1024 * 1024;
 const MAX_SNAPSHOT_LINES: usize = 10_000;
 const EVENT_PUBLISH_BUDGET: Duration = Duration::from_secs(2);
 
-/// 构造插件服务会话的唯一归属标识，彻底隔离 UI、Agent、MCP 与其他插件的会话空间。
+/// 构造不带代次的插件服务会话历史前缀标识，保留用于只读兼容校验。
+///
+/// 新建后台终端统一使用 [`plugin_session_owner`] 携带精确进程代次。
 ///
 /// @author kongweiguang
 pub fn plugin_service_owner(plugin: &PluginId) -> SessionOwner {
@@ -58,13 +60,69 @@ pub fn plugin_service_owner(plugin: &PluginId) -> SessionOwner {
     }
 }
 
-/// 从 `SessionOwner::Service` 名称中解析所属插件 ID；非插件服务会话返回 `None`。
+/// 构造携带进程代次编码的插件服务会话归属标识（`plugin:<plugin_id>:<generation>`），
+/// 同时隔离 UI/Agent/MCP、其他插件以及同插件崩溃快速重启后的新旧代次会话。
+///
+/// @author kongweiguang
+pub fn plugin_session_owner(plugin: &PluginId, generation: u64) -> SessionOwner {
+    SessionOwner::Service {
+        name: format!("plugin:{}:{generation}", plugin.as_str()),
+    }
+}
+
+/// 从 `SessionOwner::Service` 名称解析插件 ID 与可选进程代次。
+///
+/// 兼容新格式 `plugin:<plugin_id>:<generation>` 与旧格式 `plugin:<plugin_id>`；
+/// 非法前缀或无法解析为 `u64` 的代次后缀一律返回 `None`，避免模糊前缀越权命中。
+///
+/// @author kongweiguang
+pub fn parse_plugin_session_owner(name: &str) -> Option<(&str, Option<u64>)> {
+    let rest = name.strip_prefix("plugin:")?;
+    if rest.is_empty() {
+        return None;
+    }
+    match rest.split_once(':') {
+        None => Some((rest, None)),
+        Some((plugin_id, generation_str)) => {
+            if plugin_id.is_empty() {
+                return None;
+            }
+            let generation = generation_str.parse::<u64>().ok()?;
+            Some((plugin_id, Some(generation)))
+        }
+    }
+}
+
+/// 从 `SessionOwner::Service` 名称中解析所属插件 ID；兼容带代次与历史无代次前缀，非插件服务会话返回 `None`。
 ///
 /// @author kongweiguang
 pub fn plugin_id_from_service_owner(owner: &SessionOwner) -> Option<&str> {
     match owner {
-        SessionOwner::Service { name } => name.strip_prefix("plugin:"),
+        SessionOwner::Service { name } => parse_plugin_session_owner(name).map(|(id, _)| id),
         SessionOwner::Ui { .. } | SessionOwner::Agent { .. } | SessionOwner::Mcp => None,
+    }
+}
+
+/// 判断会话归属是否命中目标插件与可选代次上限；历史无代次前缀在清理中统一视作待回收旧会话。
+///
+/// @author kongweiguang
+fn session_matches_plugin_generation(
+    owner: &SessionOwner,
+    plugin: &PluginId,
+    max_generation: Option<u64>,
+) -> bool {
+    let SessionOwner::Service { name } = owner else {
+        return false;
+    };
+    let Some((owner_plugin, session_generation)) = parse_plugin_session_owner(name) else {
+        return false;
+    };
+    if owner_plugin != plugin.as_str() {
+        return false;
+    }
+    match (max_generation, session_generation) {
+        (None, _) | (Some(_), None) => true,
+        (Some(limit), Some(session_gen)) => session_gen <= limit,
     }
 }
 
@@ -104,24 +162,25 @@ pub fn session_lifecycle_payload(session: &SessionInfo) -> Value {
     payload
 }
 
-/// 在绝对截止时间内级联关闭指定插件名下的全部 `SessionOwner::Service` 会话。
+/// 在绝对截止时间内级联关闭指定插件名下符合代次条件的 `SessionOwner::Service` 会话。
 ///
-/// 即使其中某个会话关闭失败或超时，也会继续尝试回收其余会话并保留首个错误，
-/// 防止插件停止、崩溃或卸载后残留后台 PTY 与 SSH 通道。
+/// - `max_generation = Some(gen)` 时仅关闭代次 `<= gen` 的旧代次会话（以及历史无代次前缀），
+///   绝不误杀快重启后已创建的 `gen + 1` 新代次会话；
+/// - `max_generation = None` 时关闭该插件名下全部会话；
+/// - 即使其中某个会话关闭失败或超时，也会继续尝试回收其余会话并保留首个错误。
 ///
 /// @author kongweiguang
 pub async fn cleanup_plugin_sessions_until(
     sessions: &dyn SessionService,
     plugin: &PluginId,
+    max_generation: Option<u64>,
     deadline: TokioInstant,
 ) -> AppResult<usize> {
-    let owner = plugin_service_owner(plugin);
-    let owned = sessions
-        .list(SessionFilter {
-            owner: Some(owner),
-            target: None,
-        })
-        .await?;
+    let all = sessions.list(SessionFilter::default()).await?;
+    let owned = all
+        .into_iter()
+        .filter(|session| session_matches_plugin_generation(&session.owner, plugin, max_generation))
+        .collect();
     close_sessions_until(sessions, owned, deadline).await
 }
 
@@ -167,11 +226,13 @@ async fn close_sessions_until(
     }
 }
 
-/// 创建受插件 `SessionOwner::Service` 拥有的后台终端并启动生命周期事件转发。
+/// 创建受插件 `SessionOwner::Service` 拥有的后台终端并编码当前进程代次，同时启动生命周期事件转发。
 ///
 /// @author kongweiguang
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn handle_terminal_create(
     plugin: &PluginId,
+    generation: u64,
     sessions: Option<&Arc<dyn SessionService>>,
     profiles: Option<&ProfileService>,
     events: &Arc<PluginEventSubscriptions>,
@@ -192,7 +253,7 @@ pub(super) async fn handle_terminal_create(
         .clamp(MIN_TIMEOUT_MS, MAX_TIMEOUT_MS);
     let deadline = TokioInstant::now() + Duration::from_millis(timeout_ms);
     let child_cancel = cancellation.child_token();
-    let owner = plugin_service_owner(plugin);
+    let owner = plugin_session_owner(plugin, generation);
 
     let session = tokio::select! {
         biased;
@@ -238,18 +299,19 @@ pub(super) async fn handle_terminal_create(
 
     Ok(json!({
         "sessionId": session.session_id.to_string(),
-        "owner": format!("plugin:{}", plugin.as_str()),
+        "owner": format!("plugin:{}:{generation}", plugin.as_str()),
         "lifecycle": lifecycle_label(session.lifecycle),
         "cols": session.size.columns(),
         "rows": session.size.rows(),
     }))
 }
 
-/// 向插件自有的后台终端写入 UTF-8 数据；非本插件拥有的会话一律拒绝。
+/// 向插件自有的后台终端写入 UTF-8 数据；跨插件或跨代次会话一律拒绝。
 ///
 /// @author kongweiguang
 pub(super) async fn handle_terminal_write(
     plugin: &PluginId,
+    generation: u64,
     sessions: Option<&Arc<dyn SessionService>>,
     object: &Map<String, Value>,
     cancellation: CancellationToken,
@@ -266,7 +328,7 @@ pub(super) async fn handle_terminal_write(
         .and_then(Value::as_str)
         .filter(|text| !text.is_empty() && text.len() <= MAX_WRITE_BYTES)
         .ok_or_else(|| host_error(error_code::INVALID_PARAMS))?;
-    let _owned = require_owned_session(sessions.as_ref(), plugin, &session_id).await?;
+    let _owned = require_owned_session(sessions.as_ref(), plugin, generation, &session_id).await?;
     if cancellation.is_cancelled() {
         return Err(host_error(error_code::CANCELLED));
     }
@@ -279,11 +341,12 @@ pub(super) async fn handle_terminal_write(
     Ok(json!({ "acknowledgedBytes": byte_len }))
 }
 
-/// 读取插件自有后台终端的有界纯文本快照。
+/// 读取插件自有后台终端的有界纯文本快照；跨插件或跨代次会话一律拒绝。
 ///
 /// @author kongweiguang
 pub(super) async fn handle_terminal_snapshot(
     plugin: &PluginId,
+    generation: u64,
     sessions: Option<&Arc<dyn SessionService>>,
     object: &Map<String, Value>,
     cancellation: CancellationToken,
@@ -307,7 +370,7 @@ pub(super) async fn handle_terminal_snapshot(
     let max_bytes = optional_usize(object, "maxBytes")?
         .unwrap_or(DEFAULT_SNAPSHOT_BYTES)
         .clamp(1, MAX_SNAPSHOT_BYTES);
-    let _owned = require_owned_session(sessions.as_ref(), plugin, &session_id).await?;
+    let _owned = require_owned_session(sessions.as_ref(), plugin, generation, &session_id).await?;
     if cancellation.is_cancelled() {
         return Err(host_error(error_code::CANCELLED));
     }
@@ -332,11 +395,12 @@ pub(super) async fn handle_terminal_snapshot(
     }))
 }
 
-/// 调整插件自有后台终端的网格尺寸；非本插件拥有的会话一律拒绝。
+/// 调整插件自有后台终端的网格尺寸；跨插件或跨代次会话一律拒绝。
 ///
 /// @author kongweiguang
 pub(super) async fn handle_terminal_resize(
     plugin: &PluginId,
+    generation: u64,
     sessions: Option<&Arc<dyn SessionService>>,
     object: &Map<String, Value>,
     cancellation: CancellationToken,
@@ -354,7 +418,7 @@ pub(super) async fn handle_terminal_resize(
         optional_u16(object, "rows")?.ok_or_else(|| host_error(error_code::INVALID_PARAMS))?;
     let size =
         TerminalSize::new(cols, rows, 0, 0).map_err(|_| host_error(error_code::INVALID_PARAMS))?;
-    let _owned = require_owned_session(sessions.as_ref(), plugin, &session_id).await?;
+    let _owned = require_owned_session(sessions.as_ref(), plugin, generation, &session_id).await?;
     if cancellation.is_cancelled() {
         return Err(host_error(error_code::CANCELLED));
     }
@@ -365,11 +429,12 @@ pub(super) async fn handle_terminal_resize(
     Ok(json!({ "cols": cols, "rows": rows }))
 }
 
-/// 在有界截止时间内关闭插件自有的后台终端会话。
+/// 在有界截止时间内关闭插件自有的后台终端会话；跨插件或跨代次会话一律拒绝。
 ///
 /// @author kongweiguang
 pub(super) async fn handle_terminal_close(
     plugin: &PluginId,
+    generation: u64,
     sessions: Option<&Arc<dyn SessionService>>,
     object: &Map<String, Value>,
     cancellation: CancellationToken,
@@ -384,7 +449,7 @@ pub(super) async fn handle_terminal_close(
     let timeout_ms = optional_u64(object, "timeoutMs")?
         .unwrap_or(DEFAULT_SESSION_CLOSE_BUDGET.as_millis() as u64)
         .clamp(MIN_TIMEOUT_MS, 30_000);
-    let _owned = require_owned_session(sessions.as_ref(), plugin, &session_id).await?;
+    let _owned = require_owned_session(sessions.as_ref(), plugin, generation, &session_id).await?;
     if cancellation.is_cancelled() {
         return Err(host_error(error_code::CANCELLED));
     }
@@ -463,15 +528,16 @@ pub fn spawn_session_lifecycle_watcher(
     });
 }
 
-/// 严格核对会话归属：`sessionId` 必须属于当前插件的 `SessionOwner::Service`，防止越权操作他方会话。
+/// 严格核对会话归属：`sessionId` 必须属于当前插件的 `SessionOwner::Service` 且匹配当前进程代次（兼容无代次旧前缀），
+/// 防止跨插件或跨代次越权操作他方会话。
 ///
 /// @author kongweiguang
 async fn require_owned_session(
     sessions: &dyn SessionService,
     plugin: &PluginId,
+    generation: u64,
     session_id: &SessionId,
 ) -> Result<SessionInfo, PluginHostError> {
-    let expected_owner = plugin_service_owner(plugin);
     let all = sessions
         .list(SessionFilter::default())
         .await
@@ -479,8 +545,17 @@ async fn require_owned_session(
     let Some(session) = all.into_iter().find(|item| &item.session_id == session_id) else {
         return Err(host_error(error_code::STALE));
     };
-    if session.owner != expected_owner {
+    let SessionOwner::Service { name } = &session.owner else {
         return Err(host_error(error_code::PERMISSION_DENIED));
+    };
+    let Some((owner_plugin, owner_generation)) = parse_plugin_session_owner(name) else {
+        return Err(host_error(error_code::PERMISSION_DENIED));
+    };
+    if owner_plugin != plugin.as_str() {
+        return Err(host_error(error_code::PERMISSION_DENIED));
+    }
+    if owner_generation.is_some_and(|session_gen| session_gen != generation) {
+        return Err(host_error(error_code::STALE));
     }
     Ok(session)
 }

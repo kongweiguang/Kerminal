@@ -378,11 +378,13 @@ impl ExtensionsPage {
                     || self.source_saving
                     || self.inspecting
                     || self.batch.is_some();
+                let title = if self.catalog_error.is_some() {
+                    crate::locale::text("市场目录暂不可用", "Marketplace catalog unavailable")
+                } else {
+                    crate::locale::text("尚未加载市场目录", "Marketplace catalog not loaded")
+                };
                 empty = empty
-                    .child(crate::locale::text(
-                        "市场目录暂不可用",
-                        "Marketplace catalog unavailable",
-                    ))
+                    .child(title)
                     .when_some(self.catalog_error.as_ref(), |box_, error| {
                         box_.child(
                             div()

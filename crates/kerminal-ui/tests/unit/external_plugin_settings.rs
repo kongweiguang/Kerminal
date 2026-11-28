@@ -531,5 +531,21 @@ fn settings_form_prebuilds_controls_clears_reverted_secret_dirty_and_preserves_f
         assert_eq!(token_input.entity_id(), token_id);
         assert!(name_input.read(cx).focus_handle(cx).is_focused(window));
         assert_eq!(name_input.read(cx).value().as_ref(), "beta");
+
+        // 在 busy / require_readback / snapshot.is_none 态下，控件事件不得污染草稿或脏态。
+        let name_input = name_input.clone();
+        form.update(cx, |form, _| {
+            form.require_readback = Some(super::SettingsReadbackReason::Conflict);
+        });
+        name_input.update(cx, |input, cx| {
+            input.set_value("blocked-edit", window, cx);
+            cx.emit(InputEvent::Change);
+        });
+    });
+    visual.run_until_parked();
+    visual.update(|_, cx| {
+        let read = form.read(cx);
+        assert_eq!(read.draft["name"], json!("beta"));
+        assert!(!read.dirty);
     });
 }

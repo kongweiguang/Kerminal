@@ -184,22 +184,27 @@ impl ExtensionsPage {
                         self.render_header_status_slot(theme, cx),
                         |actions, slot| actions.child(slot),
                     )
-                    .when(pending_count > 0 || can_restart_normally, |actions| {
-                        let label = if can_restart_normally {
-                            crate::locale::text("正常重启", "Restart normally")
-                        } else {
-                            crate::locale::text("立即重启", "Restart now")
-                        };
-                        actions.child(
-                            Button::new("extensions-restart")
-                                .h(theme.metrics.control_height)
-                                .label(label)
-                                .disabled(source_disabled)
-                                .on_click(cx.listener(|_, _, _, cx| {
-                                    cx.emit(ExtensionsEvent::RestartRequested)
-                                })),
-                        )
-                    })
+                    .when(
+                        pending_count > 0 || self.restart_required || can_restart_normally,
+                        |actions| {
+                            let label = if can_restart_normally {
+                                crate::locale::text("正常重启", "Restart normally")
+                            } else {
+                                crate::locale::text("立即重启", "Restart now")
+                            };
+                            actions.child(
+                                div().debug_selector(|| "extensions-restart".into()).child(
+                                    Button::new("extensions-restart")
+                                        .h(theme.metrics.control_height)
+                                        .label(label)
+                                        .disabled(source_disabled)
+                                        .on_click(cx.listener(|_, _, _, cx| {
+                                            cx.emit(ExtensionsEvent::RestartRequested)
+                                        })),
+                                ),
+                            )
+                        },
+                    )
                     .when(show_activity, |actions| {
                         actions.child(
                             div()

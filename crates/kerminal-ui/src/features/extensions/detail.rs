@@ -7,34 +7,31 @@
 
 use super::ExtensionsPage;
 use super::detail_sections::{
-    delete_data_protection, detail_header, detail_info_view, detail_meta_table,
-    detail_permissions_view, external_link, manage_dropdown_menu, pending_restart_text,
-    render_empty_detail, state_error_note, write_status_indicator,
+    detail_header, detail_info_view, detail_meta_table, detail_permissions_view, external_link,
+    pending_restart_text, render_empty_detail, state_error_note, write_status_indicator,
 };
 use super::list::extension_scroll_viewport;
 use super::state::{
-    Confirmation, DetailTab, Operation, RowTone, SelectedEntry, StoredActionsPolicy, WriteStage,
-    drop_in_confirmation_operation, drop_in_state, drop_in_status_label, is_registered_plugin,
-    label, progress_label, selection, stored_actions_policy,
+    Confirmation, DetailTab, RowTone, SelectedEntry, StoredActionsPolicy, WriteStage,
+    drop_in_state, drop_in_status_label, is_registered_plugin, label, progress_label, selection,
+    stored_actions_policy,
 };
 use crate::plugins::tools::ToolIcon;
 use crate::theme::ThemeTokens;
 use gpui_kit::{
-    Anchor, AnyElement, Context, Div, InteractiveElement as _, IntoElement, KeyDownEvent,
+    AnyElement, Context, Div, InteractiveElement as _, IntoElement, KeyDownEvent,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
     assets::IconName,
     component::{
         ActiveTheme as _, Disableable as _, Sizable as _,
-        button::{Button, ButtonVariants as _, DropdownButton},
+        button::{Button, ButtonVariants as _},
         tab::{Tab, TabBar},
     },
     div,
     prelude::FluentBuilder as _,
     px, relative,
 };
-use kerminal_application::extensions::{
-    CatalogPlugin, ExtensionChange, InstalledPluginView, PendingPluginOperation,
-};
+use kerminal_application::extensions::{CatalogPlugin, InstalledPluginView};
 use kerminal_domain::plugins::{PluginId, PluginInstallStatus};
 
 impl ExtensionsPage {
@@ -284,6 +281,13 @@ impl ExtensionsPage {
                 ),
             );
         } else if let Some(installed) = current.as_ref()
+            && installed.dev_link
+        {
+            update_blocked_note = Some(crate::locale::text(
+                "当前为开发链接扩展，无法直接从市场更新；请先卸载并重启以解除开发链接，再安装市场版本。",
+                "This extension is dev-linked and cannot be updated directly from the marketplace; uninstall and restart to remove the dev link, then install the marketplace version.",
+            ));
+        } else if let Some(installed) = current.as_ref()
             && installed
                 .version
                 .as_ref()
@@ -299,15 +303,57 @@ impl ExtensionsPage {
             ));
         }
         if let Some(installed) = current.clone() {
-            action_row = action_row.child(self.installed_manage_button(
-                plugin.id.clone(),
-                "extension-manage",
-                "extension-toggle",
-                installed.enabled,
-                pending_change,
-                theme,
-                cx,
-            ));
+            let registered = is_registered_plugin(self.overview.as_ref(), &plugin.id);
+            let inspection = (!registered)
+                .then(|| {
+                    self.drop_ins
+                        .iter()
+                        .find(|inspection| inspection.id == plugin.id)
+                })
+                .flatten();
+            let policy = stored_actions_policy(&installed, inspection);
+            let manage_control = if policy == StoredActionsPolicy::Manage {
+                div()
+                    .debug_selector(|| "extension-manage".into())
+                    .child(self.installed_manage_button(
+                        plugin.id.clone(),
+                        "extension-manage",
+                        "extension-toggle",
+                        installed.enabled,
+                        pending_change,
+                        theme,
+                        cx,
+                    ))
+                    .into_any_element()
+            } else if policy == StoredActionsPolicy::ConfirmDropIn
+                && let Some(inspection) = inspection.cloned()
+            {
+                div()
+                    .debug_selector(|| "extension-confirm-drop-in".into())
+                    .child(self.confirm_drop_in_button(
+                        plugin.id.clone(),
+                        inspection,
+                        "extension-confirm-drop-in-menu",
+                        "extension-confirm-drop-in",
+                        pending_change,
+                        theme,
+                        cx,
+                    ))
+                    .into_any_element()
+            } else {
+                div()
+                    .debug_selector(|| "extension-uninstall-unavailable".into())
+                    .child(self.installed_unavailable_button(
+                        plugin.id.clone(),
+                        "extension-uninstall-menu",
+                        "extension-uninstall",
+                        pending_change,
+                        theme,
+                        cx,
+                    ))
+                    .into_any_element()
+            };
+            action_row = action_row.child(manage_control);
         }
         let has_orphan_data = current.is_none()
             && !pending_change
@@ -510,12 +556,6 @@ impl ExtensionsPage {
             .overview
             .as_ref()
             .is_some_and(|overview| overview.pending.contains_key(&id));
-        let pending_remove = self.overview.as_ref().is_some_and(|overview| {
-            matches!(
-                overview.pending.get(&id),
-                Some(PendingPluginOperation::Remove)
-            )
-        });
         let enabled = installed.enabled;
         let registered = is_registered_plugin(self.overview.as_ref(), &id);
         let inspection = (!registered)
@@ -559,97 +599,24 @@ impl ExtensionsPage {
         } else if policy == StoredActionsPolicy::ConfirmDropIn
             && let Some(inspection) = inspection.cloned()
         {
-            let uninstall_id = id.clone();
-            let delete_id = id.clone();
-            let menu_disabled = self.busy || self.state_error.is_some();
-            let uninstall_disabled = self.busy || pending_change || self.state_error.is_some();
-            let (delete_disabled, delete_reason) =
-                delete_data_protection(self.busy, self.state_error.is_some(), true, pending_remove);
-            let confirming = self.writing
-                && self.active_write.as_ref().is_some_and(|active| {
-                    active.id == id && active.stage == WriteStage::ConfirmingDropIn
-                });
-            let page_entity = cx.entity();
-            action_row = action_row.child(
-                DropdownButton::new("extension-confirm-drop-in-menu")
-                    .small()
-                    .primary()
-                    .disabled(menu_disabled)
-                    .button(
-                        Button::new("extension-confirm-drop-in")
-                            .label(if confirming {
-                                WriteStage::ConfirmingDropIn.label()
-                            } else {
-                                crate::locale::text("确认并启用", "Confirm and enable")
-                            })
-                            .disabled(
-                                self.busy
-                                    || pending_change
-                                    || self.state_error.is_some()
-                                    || drop_in_confirmation_operation(&inspection).is_none(),
-                            )
-                            .on_click(cx.listener(move |page, _, _, cx| {
-                                page.open_confirmation(
-                                    Confirmation::DropIn(inspection.clone()),
-                                    cx,
-                                );
-                            })),
-                    )
-                    .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
-                        manage_dropdown_menu(
-                            menu,
-                            page_entity.clone(),
-                            Some((uninstall_id.clone(), uninstall_disabled)),
-                            delete_id.clone(),
-                            delete_disabled,
-                            delete_reason.clone(),
-                            theme,
-                        )
-                    }),
-            );
+            action_row = action_row.child(self.confirm_drop_in_button(
+                id.clone(),
+                inspection,
+                "extension-confirm-drop-in-menu",
+                "extension-confirm-drop-in",
+                pending_change,
+                theme,
+                cx,
+            ));
         } else {
-            let target = id.clone();
-            let delete_target = id.clone();
-            let menu_disabled = self.busy || self.state_error.is_some();
-            let (delete_disabled, delete_reason) =
-                delete_data_protection(self.busy, self.state_error.is_some(), true, pending_remove);
-            let uninstalling = self.writing
-                && self.active_write.as_ref().is_some_and(|active| {
-                    active.id == id && active.stage == WriteStage::Uninstalling
-                });
-            let page_entity = cx.entity();
-            action_row = action_row.child(
-                DropdownButton::new("extension-uninstall-local-menu")
-                    .small()
-                    .outline()
-                    .disabled(menu_disabled)
-                    .button(
-                        Button::new("extension-uninstall-local")
-                            .label(if uninstalling {
-                                WriteStage::Uninstalling.label()
-                            } else {
-                                crate::locale::text("卸载", "Uninstall")
-                            })
-                            .disabled(self.busy || pending_change || self.state_error.is_some())
-                            .on_click(cx.listener(move |page, _, _, cx| {
-                                page.run_operation(
-                                    Operation::Change(ExtensionChange::Uninstall(target.clone())),
-                                    cx,
-                                )
-                            })),
-                    )
-                    .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
-                        manage_dropdown_menu(
-                            menu,
-                            page_entity.clone(),
-                            None,
-                            delete_target.clone(),
-                            delete_disabled,
-                            delete_reason.clone(),
-                            theme,
-                        )
-                    }),
-            );
+            action_row = action_row.child(self.installed_unavailable_button(
+                id.clone(),
+                "extension-uninstall-local-menu",
+                "extension-uninstall-local",
+                pending_change,
+                theme,
+                cx,
+            ));
         }
         if let Some(indicator) =
             write_status_indicator(self.active_write.as_ref(), &id, self.writing, theme)
@@ -739,15 +706,23 @@ impl ExtensionsPage {
                 theme.foreground,
             ));
         } else {
+            let note = if installed.dev_link {
+                crate::locale::text(
+                    "当前为开发链接扩展；如需改为市场版本，请先卸载并重启以解除开发链接，再从市场安装。",
+                    "This extension is dev-linked. To switch to the marketplace version, uninstall and restart to remove the dev link, then install from the marketplace.",
+                )
+            } else {
+                crate::locale::text(
+                    "本地安装或目录中不可用的扩展仍可在此管理。",
+                    "Extensions installed locally or removed from the catalog remain manageable here.",
+                )
+            };
             scroll = scroll.child(
                 div()
                     .text_size(theme.text_sm)
                     .line_height(relative(1.6))
                     .text_color(theme.muted)
-                    .child(crate::locale::text(
-                        "本地安装或目录中不可用的扩展仍可在此管理。",
-                        "Extensions installed locally or removed from the catalog remain manageable here.",
-                    )),
+                    .child(note),
             );
         }
         scroll = scroll.child(detail_meta_table(rows, mono_font, theme));

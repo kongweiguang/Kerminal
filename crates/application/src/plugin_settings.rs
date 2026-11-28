@@ -102,6 +102,14 @@ pub trait PluginSettingsRepository: Send + Sync + 'static {
         expected: Option<ConfigRevision>,
         cancellation: CancellationToken,
     ) -> AppResult<Option<ConfigRevision>>;
+    /// 只读枚举配置文档中存在 `[plugins.<id>]` 节的合法插件 ID，供孤儿数据扫描发现纯设置残留。
+    ///
+    /// 默认返回空集合以兼容仅覆盖单插件读写的轻量测试桩。
+    ///
+    /// @author kongweiguang
+    async fn list_plugin_ids(&self) -> AppResult<BTreeSet<PluginId>> {
+        Ok(BTreeSet::new())
+    }
 }
 
 /// 状态文件和整个插件数据目录归基础设施管理，不能从插件提供的路径拼接。
@@ -126,6 +134,12 @@ pub trait PluginStateRepository: Send + Sync + 'static {
         plugin: &PluginId,
         cancellation: CancellationToken,
     ) -> AppResult<()>;
+    /// 只读枚举状态仓储中存在持久化数据的合法插件 ID；默认返回空集合以兼容轻量测试桩。
+    ///
+    /// @author kongweiguang
+    async fn list_plugin_ids(&self) -> AppResult<BTreeSet<PluginId>> {
+        Ok(BTreeSet::new())
+    }
 }
 
 /// Vault 引用由适配器产生和核对，调用方不能传入别的插件的裸引用。
@@ -172,6 +186,14 @@ pub trait PluginSecretRepository: Send + Sync + 'static {
     /// 只清除此插件的 API 槽及设置候选，不清除任何其他 Vault 条目。
     async fn delete_all(&self, plugin: &PluginId, cancellation: CancellationToken)
     -> AppResult<()>;
+    /// 只读枚举 Vault 中含插件秘密命名空间条目的合法插件 ID，不解密任何密文。
+    ///
+    /// 默认返回空集合以兼容仅覆盖单插件读写的轻量测试桩。
+    ///
+    /// @author kongweiguang
+    async fn list_plugin_ids(&self) -> AppResult<BTreeSet<PluginId>> {
+        Ok(BTreeSet::new())
+    }
 }
 
 /// 同一个服务实例串行协调删除与提交，调用方共享 clone 才能保持该边界。
@@ -238,6 +260,19 @@ impl PluginSettingsService {
     pub fn with_process_port(self, process: Arc<dyn PluginProcessPort>) -> Self {
         self.bind_process_port(process);
         self
+    }
+
+    /// 合并状态数据、`settings.toml` 与 Vault 三个持久化来源中所有存在插件残留的身份集合。
+    ///
+    /// 仅执行只读索引扫描且不解密 Vault 明文，供安装器总览与 `plugins/data/` 取并集，
+    /// 彻底覆盖卸载后只残留纯设置或纯 Vault 凭据的孤儿清理发现。
+    ///
+    /// @author kongweiguang
+    pub async fn list_stored_plugin_ids(&self) -> AppResult<BTreeSet<PluginId>> {
+        let mut ids = self.state.list_plugin_ids().await?;
+        ids.extend(self.settings.list_plugin_ids().await?);
+        ids.extend(self.secrets.list_plugin_ids().await?);
+        Ok(ids)
     }
 
     /// 订阅落后时应重新读取快照，不能把事件当作权威存储。

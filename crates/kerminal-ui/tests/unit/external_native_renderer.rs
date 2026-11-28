@@ -1885,3 +1885,71 @@ fn conflict_actions_secret_feedback_and_typed_nodes_render(app: &mut gpui_kit::T
         });
     });
 }
+
+/// `retry()` 在快照恢复失败时只更新 `OpenStatus::Failed` 并清空 `error`，避免界面叠加两条错误横幅。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn retry_resync_failure_replaces_failed_status_without_duplicate_error_banner(
+    app: &mut gpui_kit::TestAppContext,
+) {
+    use kerminal_application::{ApplicationTaskExecutor, plugin_ports::PluginViewIdentity};
+    use serde_json::json;
+    use std::{cell::RefCell, rc::Rc, sync::Arc};
+
+    let runtime_guard = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let prepared = pending_open_plugin();
+    let identity = PluginViewIdentity {
+        plugin: prepared.id.clone(),
+        view: "main".into(),
+        instance: "retry-single-banner".into(),
+        generation: 1,
+    };
+    let view = Arc::new(
+        kerminal_plugin_protocol::native::parse_native_view(
+            br#"{"schema":1,"root":{"type":"text","text":"Hello"}}"#,
+        )
+        .unwrap(),
+    );
+    let backend = Arc::new(PendingOpenRuntime::default());
+    let config = super::NativeRendererConfig {
+        prepared,
+        view,
+        identity,
+        scope: json!({}),
+        saved_state: None,
+        initial_data: None,
+        runtime: backend,
+        executor: ApplicationTaskExecutor::new(runtime_guard.handle().clone()),
+        locale: "en".into(),
+        content_identity: None,
+        embedded_form: None,
+    };
+    app.update(crate::init);
+    let slot = Rc::new(RefCell::new(None));
+    let mounted = slot.clone();
+    let (_, visual) = app.add_window_view(move |window, cx| {
+        let renderer = super::NativeRenderer::mount(config, window, cx).unwrap();
+        *mounted.borrow_mut() = Some(renderer.clone());
+        gpui_kit::base::Root::new(renderer, window, cx)
+    });
+    let renderer = slot.borrow_mut().take().unwrap();
+    visual.update(|window, cx| {
+        renderer.update(cx, |renderer, cx| {
+            renderer.opened = true;
+            renderer.process_generation = Some(1);
+            renderer.status = super::OpenStatus::Failed("old failure".into());
+            renderer.error = Some("stale inline error".into());
+            renderer.retry(window, cx);
+            assert!(matches!(renderer.status, super::OpenStatus::Failed(_)));
+            assert!(
+                renderer.error.is_none(),
+                "retry resync 失败后不得同时保留 error 叠加两条错误横幅"
+            );
+            renderer.cancellation.cancel();
+        });
+    });
+}

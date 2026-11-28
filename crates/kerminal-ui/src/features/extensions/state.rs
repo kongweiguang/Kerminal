@@ -517,7 +517,9 @@ pub(super) fn drop_in_confirmation_operation(inspection: &DropInInspection) -> O
         })
 }
 
-/// 状态失败和读取中优先于搜索/分类文案；正在刷新目录时优先显示加载中，避免卡死在旧的暂不可用态。
+/// 状态失败和读取中优先于搜索/分类文案；仅当目录仍在刷新时返回 `CatalogReading`，
+/// 若首次刷新被取消或目录缺失但未在刷新，则落入提供“刷新目录 / 商店来源…”恢复按钮的 `CatalogUnavailable`，
+/// 避免用户取消首次刷新后永久卡死在加载提示。
 ///
 /// @author kongweiguang
 pub(super) fn empty_state_kind(
@@ -537,10 +539,8 @@ pub(super) fn empty_state_kind(
         EmptyStateKind::SearchNoMatch
     } else if catalog_refreshing && (!catalog_present || catalog_error) {
         EmptyStateKind::CatalogReading
-    } else if catalog_error {
+    } else if catalog_error || !catalog_present {
         EmptyStateKind::CatalogUnavailable
-    } else if !catalog_present {
-        EmptyStateKind::CatalogReading
     } else if let Some(category) = category {
         EmptyStateKind::CategoryEmpty(category.to_owned())
     } else {

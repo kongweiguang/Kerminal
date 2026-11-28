@@ -399,12 +399,14 @@ impl HeadlessCoreComposition {
         self.mcp_services.clone()
     }
 
-    /// 先停止无头插件运行时并关闭任务与运维接收入口，再用同一绝对截止时间并行回收转发、传输、SSH、PTY 与会话日志。
+    /// 先停掉后台插件清理监听，再停止无头插件运行时并回收全部插件会话/转发，随后用同一绝对截止时间并行回收其余资源。
     /// 任意子系统失败或超时均保留原始原因并继续回收其余资源，不静默伪造退出成功。
     ///
     /// @author kongweiguang
     pub async fn shutdown_until(&mut self, deadline: Instant) -> AppResult<()> {
         let mut failures = Vec::new();
+        // 先停掉后台进程状态清理监听，避免 plugin_process.shutdown_until 广播触发独立的 5 秒后台清理竞态。
+        self.plugin_host_api.cancel_process_cleanup_monitor();
         // 插件子进程及在途 Oneshot 依赖共享任务执行器清理回调，必须先于 task_executor.begin_shutdown() 停止。
         record_shutdown_result(
             &mut failures,

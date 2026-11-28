@@ -9,9 +9,12 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_domain::operations::{
-    ForwardEndpoint, ForwardKind, ForwardState, PortForward, PortForwardConfig,
-    ProxyApplicationOutcome,
+use kerminal_domain::{
+    operations::{
+        ForwardEndpoint, ForwardKind, ForwardState, PortForward, PortForwardConfig,
+        ProxyApplicationOutcome,
+    },
+    plugins::PluginId,
 };
 use serde::{Deserialize, Serialize};
 use tokio::{
@@ -108,7 +111,17 @@ pub trait PortForwardRuntime: Send + Sync + 'static {
     ) -> AppResult<Arc<dyn PortForwardRuntimeHandle>>;
 }
 
+/// 端口转发运行期归属；区分用户/MCP 与特定插件及进程代次，防止跨方越权停用与快重启代次误杀。
+///
+/// @author kongweiguang
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum PortForwardOwner {
+    User,
+    Plugin { plugin: PluginId, generation: u64 },
+}
+
 struct PortForwardRecord {
+    owner: PortForwardOwner,
     forward: Mutex<PortForward>,
     runtime: Arc<dyn PortForwardRuntimeHandle>,
     failure_code: Mutex<Option<PublicErrorCode>>,
@@ -119,9 +132,14 @@ struct PortForwardRecord {
     changes: watch::Sender<u64>,
 }
 
+struct PendingStart {
+    cancel: CancellationToken,
+    owner: PortForwardOwner,
+}
+
 struct ForwardLifecycle {
     accepting: bool,
-    starts: HashMap<String, CancellationToken>,
+    starts: HashMap<String, PendingStart>,
     shutdown_deadline: Option<Instant>,
 }
 
@@ -191,13 +209,65 @@ impl PortForwardService {
         cancel: CancellationToken,
     ) -> AppResult<PortForwardSnapshot> {
         let id = uuid::Uuid::new_v4().to_string();
-        self.start_with_id(id, config, cancel).await
+        self.start_with_id(id, config, PortForwardOwner::User, cancel)
+            .await
+    }
+
+    /// 以指定插件与进程代次身份启动临时端口转发；写入 `records` 时原子绑定归属，彻底消除取消竞态孤儿。
+    ///
+    /// @author kongweiguang
+    pub async fn start_for_owner(
+        &self,
+        config: PortForwardConfig,
+        plugin: PluginId,
+        generation: u64,
+        cancel: CancellationToken,
+    ) -> AppResult<PortForwardSnapshot> {
+        let id = uuid::Uuid::new_v4().to_string();
+        self.start_with_id(
+            id,
+            config,
+            PortForwardOwner::Plugin { plugin, generation },
+            cancel,
+        )
+        .await
     }
 
     /// 运行定义使用其稳定 ID 作为 runtime owner，因而停止、代理策略和重启后的再次启动都指向同一条记录。
     pub async fn start_definition(
         &self,
         id: &str,
+        cancel: CancellationToken,
+    ) -> AppResult<PortForwardSnapshot> {
+        self.start_definition_with_owner(id, PortForwardOwner::User, cancel)
+            .await
+    }
+
+    /// 以指定插件与进程代次身份启动持久化转发定义；同 `definitionId` 被 UI 停用并重建后归属自动切回 `User`。
+    ///
+    /// @author kongweiguang
+    pub async fn start_definition_for_owner(
+        &self,
+        id: &str,
+        plugin: PluginId,
+        generation: u64,
+        cancel: CancellationToken,
+    ) -> AppResult<PortForwardSnapshot> {
+        self.start_definition_with_owner(
+            id,
+            PortForwardOwner::Plugin { plugin, generation },
+            cancel,
+        )
+        .await
+    }
+
+    /// 在定义锁下读取持久化配置并以指定归属原子启动，避免定义读取与运行态登记交错。
+    ///
+    /// @author kongweiguang
+    async fn start_definition_with_owner(
+        &self,
+        id: &str,
+        owner: PortForwardOwner,
         cancel: CancellationToken,
     ) -> AppResult<PortForwardSnapshot> {
         let _definition_guard = self.definition_lock.lock().await;
@@ -208,7 +278,7 @@ impl PortForwardService {
             .into_iter()
             .find(|definition| definition.id == id)
             .ok_or_else(|| AppError::not_found("端口转发定义不存在"))?;
-        self.start_with_id(definition.id, definition.config, cancel)
+        self.start_with_id(definition.id, definition.config, owner, cancel)
             .await
     }
 
@@ -347,11 +417,14 @@ impl PortForwardService {
         Ok(items)
     }
 
-    /// 运行 handle 一旦产生就先登记所有权；取消和退出只改变回执，清理失败仍保留同一 ID 可重试。
+    /// 运行 handle 一旦产生就先原子登记归属与所有权；取消和退出只改变回执，清理失败仍保留同一 ID 可重试。
+    ///
+    /// @author kongweiguang
     async fn start_with_id(
         &self,
         id: String,
         config: PortForwardConfig,
+        owner: PortForwardOwner,
         cancel: CancellationToken,
     ) -> AppResult<PortForwardSnapshot> {
         validate_definition_id(&id)?;
@@ -369,9 +442,13 @@ impl PortForwardService {
             if lifecycle.starts.contains_key(&id) || lock_recover(&self.records).contains_key(&id) {
                 return Err(AppError::conflict("同一端口转发定义正在运行或启动"));
             }
-            lifecycle
-                .starts
-                .insert(id.clone(), operation_cancel.clone());
+            lifecycle.starts.insert(
+                id.clone(),
+                PendingStart {
+                    cancel: operation_cancel.clone(),
+                    owner: owner.clone(),
+                },
+            );
             self.start_count.send_replace(lifecycle.starts.len());
         }
         let _permit = StartPermit {
@@ -386,6 +463,7 @@ impl PortForwardService {
             .start(id.clone(), config, operation_cancel.clone())
             .await?;
         let record = Arc::new(PortForwardRecord {
+            owner,
             forward: Mutex::new(forward),
             runtime,
             failure_code: Mutex::new(None),
@@ -457,6 +535,106 @@ impl PortForwardService {
         self.stop_until(id, Instant::now() + STOP_TIMEOUT).await
     }
 
+    /// 仅在目标转发归属指定插件时执行关闭；用户/MCP 或他方插件持有的转发一律拒绝，绝不提前取消其代理策略。
+    ///
+    /// @author kongweiguang
+    pub async fn stop_for_owner(&self, id: &str, plugin: &PluginId) -> AppResult<()> {
+        let record = lock_recover(&self.records)
+            .get(id)
+            .cloned()
+            .ok_or_else(|| AppError::not_found("端口转发不存在"))?;
+        if !owner_matches_plugin(&record.owner, plugin, None) {
+            return Err(AppError::capability_not_supported(
+                "port_forward.owner_mismatch",
+            ));
+        }
+        self.stop_record_until(id, &record, Instant::now() + STOP_TIMEOUT)
+            .await
+    }
+
+    /// 在统一绝对截止时间内回收指定插件名下符合代次上限的端口转发（含取消在途启动）。
+    ///
+    /// - `max_generation = Some(gen)` 时仅清理代次 `<= gen` 的旧转发，绝不误杀快重启后的新代次转发；
+    /// - `max_generation = None` 时清理该插件名下全部转发；
+    /// - 永远不会触碰 `PortForwardOwner::User` 或其他插件的转发。
+    ///
+    /// @author kongweiguang
+    pub async fn cleanup_plugin_forwards_until(
+        &self,
+        plugin: &PluginId,
+        max_generation: Option<u64>,
+        deadline: Instant,
+    ) -> AppResult<usize> {
+        {
+            let lifecycle = lock_recover(&self.lifecycle);
+            for pending in lifecycle.starts.values() {
+                if owner_matches_plugin(&pending.owner, plugin, max_generation) {
+                    pending.cancel.cancel();
+                }
+            }
+        }
+        let targets: Vec<(String, Arc<PortForwardRecord>)> = lock_recover(&self.records)
+            .iter()
+            .filter(|(_, record)| owner_matches_plugin(&record.owner, plugin, max_generation))
+            .map(|(id, record)| (id.clone(), Arc::clone(record)))
+            .collect();
+        self.stop_records_until(targets, deadline).await
+    }
+
+    /// 在统一绝对截止时间内回收全部插件持有的端口转发（含取消在途插件启动），不影响用户/MCP 转发。
+    ///
+    /// @author kongweiguang
+    pub async fn cleanup_all_plugin_forwards_until(&self, deadline: Instant) -> AppResult<usize> {
+        {
+            let lifecycle = lock_recover(&self.lifecycle);
+            for pending in lifecycle.starts.values() {
+                if matches!(pending.owner, PortForwardOwner::Plugin { .. }) {
+                    pending.cancel.cancel();
+                }
+            }
+        }
+        let targets: Vec<(String, Arc<PortForwardRecord>)> = lock_recover(&self.records)
+            .iter()
+            .filter(|(_, record)| matches!(record.owner, PortForwardOwner::Plugin { .. }))
+            .map(|(id, record)| (id.clone(), Arc::clone(record)))
+            .collect();
+        self.stop_records_until(targets, deadline).await
+    }
+
+    /// 并发按同一绝对截止时间关闭已筛选出的转发记录，累加确认释放数并保留首个错误。
+    ///
+    /// @author kongweiguang
+    async fn stop_records_until(
+        &self,
+        targets: Vec<(String, Arc<PortForwardRecord>)>,
+        deadline: Instant,
+    ) -> AppResult<usize> {
+        if targets.is_empty() {
+            return Ok(0);
+        }
+        let mut stops = JoinSet::new();
+        for (id, record) in targets {
+            let service = self.clone();
+            stops.spawn(async move { service.stop_record_until(&id, &record, deadline).await });
+        }
+        let mut closed = 0;
+        let mut first_error = None;
+        while let Some(result) = stops.join_next().await {
+            match result {
+                Ok(Ok(())) => closed += 1,
+                Ok(Err(error)) => retain_cleanup_error(&mut first_error, error),
+                Err(error) => retain_cleanup_error(
+                    &mut first_error,
+                    AppError::infrastructure_with_source("端口转发清理任务异常结束", error),
+                ),
+            }
+        }
+        match first_error {
+            Some(error) => Err(error),
+            None => Ok(closed),
+        }
+    }
+
     /// 表单编辑和直接删除先释放冻结配置的同代运行实例；已停止定义无需伪造 stop 成功。
     /// @author kongweiguang
     pub async fn stop_definition_instance(
@@ -487,8 +665,8 @@ impl PortForwardService {
                 .shutdown_deadline
                 .map_or(deadline, |current| current.min(deadline)),
         );
-        for cancel in lifecycle.starts.values() {
-            cancel.cancel();
+        for pending in lifecycle.starts.values() {
+            pending.cancel.cancel();
         }
         self.start_count.send_replace(lifecycle.starts.len());
     }
@@ -653,6 +831,23 @@ impl PortForwardService {
             records.remove(id);
             publish_forward_change(&self.changes);
         }
+    }
+}
+
+/// 判断端口转发归属是否命中指定插件与可选代次上限；`PortForwardOwner::User` 永不命中。
+///
+/// @author kongweiguang
+fn owner_matches_plugin(
+    owner: &PortForwardOwner,
+    plugin: &PluginId,
+    max_generation: Option<u64>,
+) -> bool {
+    match owner {
+        PortForwardOwner::Plugin {
+            plugin: owner_plugin,
+            generation,
+        } if owner_plugin == plugin => max_generation.is_none_or(|limit| *generation <= limit),
+        _ => false,
     }
 }
 

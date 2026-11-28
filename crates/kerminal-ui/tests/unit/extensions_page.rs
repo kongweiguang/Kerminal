@@ -354,11 +354,25 @@ impl CatalogSource for FakeCatalog {
     }
 
     /// 只有注入快照的用例走成功刷新；默认失败好过伪造一份可安装目录。
-    async fn refresh(&self, _cancellation: CancellationToken) -> AppResult<CatalogSnapshot> {
+    /// 等待闸门期间必须响应取消令牌，贴合真实目录客户端的协作取消契约。
+    ///
+    /// @author kongweiguang
+    async fn refresh(&self, cancellation: CancellationToken) -> AppResult<CatalogSnapshot> {
         self.refresh_calls.fetch_add(1, Ordering::SeqCst);
+        if cancellation.is_cancelled() {
+            return Err(AppError::cancelled("目录刷新已取消"));
+        }
         let gate = self.refresh_gate.lock().unwrap().take();
         if let Some(gate) = gate {
-            let _ = gate.await;
+            tokio::select! {
+                _ = cancellation.cancelled() => {
+                    return Err(AppError::cancelled("目录刷新已取消"));
+                }
+                _ = gate => {}
+            }
+        }
+        if cancellation.is_cancelled() {
+            return Err(AppError::cancelled("目录刷新已取消"));
         }
         self.refresh_snapshot
             .lock()
@@ -375,6 +389,7 @@ enum FakeInstallOutcome {
     Success,
     SuccessWithCleanupWarning,
     Failure,
+    Conflict(&'static str),
     Unknown,
     Cancelled,
 }
@@ -477,6 +492,7 @@ impl PluginPackageStore for FakeStore {
             .unwrap_or(FakeInstallOutcome::Failure);
         match outcome {
             FakeInstallOutcome::Failure => Err(AppError::invalid("测试安装失败")),
+            FakeInstallOutcome::Conflict(message) => Err(AppError::conflict(message)),
             FakeInstallOutcome::Unknown => Err(AppError::outcome_unknown("测试安装结果未知")),
             FakeInstallOutcome::Cancelled => Err(AppError::cancelled("测试安装已取消")),
             FakeInstallOutcome::Success | FakeInstallOutcome::SuccessWithCleanupWarning => {
@@ -1331,8 +1347,12 @@ fn empty_state_distinguishes_failure_filter_and_real_empty() {
         EmptyStateKind::CatalogUnavailable
     );
     assert_eq!(
-        empty_state_kind("", None, false, false, false, true, false),
+        empty_state_kind("", None, false, false, true, true, false),
         EmptyStateKind::CatalogReading
+    );
+    assert_eq!(
+        empty_state_kind("", None, false, false, false, true, false),
+        EmptyStateKind::CatalogUnavailable
     );
     assert_eq!(
         empty_state_kind("", Some("dev"), true, false, false, true, false),
@@ -4727,6 +4747,273 @@ fn empty_or_invalid_repository_omits_button_and_wide_arrow_unifies_back_to_list(
         visual.debug_bounds("extension-repository").is_none(),
         "无效 repository 地址不能渲染无用仓库按钮"
     );
+}
+
+/// 取消首次网络目录刷新后不能永久卡死在“正在读取市场目录…”，必须回落到可提供刷新和改源的恢复空态。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn cancelling_initial_catalog_refresh_falls_back_to_recoverable_empty_state(
+    app: &mut TestAppContext,
+) {
+    let store = Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new()));
+    let catalog = Arc::new(FakeCatalog::default());
+    let (_gate_tx, gate_rx) = oneshot::channel();
+    *catalog.refresh_gate.lock().unwrap() = Some(gate_rx);
+    let (runtime, page, visual) = page_fixture(app, store, catalog);
+
+    visual.update(|_, app| {
+        page.update(app, |page, cx| page.activate(cx));
+    });
+    pump(&runtime, visual);
+    visual.update(|_, app| {
+        let page = page.read(app);
+        assert!(page.catalog.is_none());
+        assert!(page.refreshing);
+        assert!(page.can_cancel_catalog_refresh());
+    });
+    assert!(
+        visual
+            .debug_bounds("extensions-empty-catalog-reading")
+            .is_some(),
+        "刷新进行中应显示正在读取目录"
+    );
+
+    visual.update(|_, app| {
+        page.update(app, |page, cx| {
+            page.cancel_refresh();
+            cx.notify();
+        });
+    });
+    pump(&runtime, visual);
+    visual.update(|_, app| {
+        let page = page.read(app);
+        assert!(!page.refreshing);
+        assert!(page.catalog.is_none());
+        assert!(page.catalog_error.is_none());
+    });
+    assert!(
+        visual
+            .debug_bounds("extensions-empty-catalog-reading")
+            .is_none(),
+        "取消首次刷新后不得继续卡在读取提示"
+    );
+    assert!(
+        visual.debug_bounds("extensions-empty-refresh").is_some(),
+        "取消首次刷新后必须提供刷新目录恢复按钮"
+    );
+    assert!(
+        visual.debug_bounds("extensions-empty-source").is_some(),
+        "取消首次刷新后必须提供商店来源恢复按钮"
+    );
+}
+
+/// `dev_link` 开发链接扩展必须被 `update_selection` 与 `update_candidates` 跳过，
+/// 详情页展示解除开发链接说明；非 drop-in 冲突错误必须保留 `error.public_message()` 具体原因。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn dev_link_excluded_from_updates_and_conflict_preserves_specific_reason(app: &mut TestAppContext) {
+    let dev_id = PluginId::parse("acme.devlink").unwrap();
+    let normal_id = PluginId::parse("acme.normal").unwrap();
+    let mut overview = ExtensionsOverview::default();
+    overview.installed.insert(
+        dev_id.clone(),
+        installed_view(true, true, PluginInstallStatus::Ready),
+    );
+    overview.installed.insert(
+        normal_id.clone(),
+        installed_view(true, false, PluginInstallStatus::Ready),
+    );
+    overview.state.enabled.insert(dev_id.clone(), true);
+    overview.state.enabled.insert(normal_id.clone(), true);
+
+    let mut dev_plugin = catalog_plugin(dev_id.as_str());
+    dev_plugin.versions[0].version = PluginVersion::parse("2.0.0").unwrap();
+    let mut normal_plugin = catalog_plugin(normal_id.as_str());
+    normal_plugin.versions[0].version = PluginVersion::parse("2.0.0").unwrap();
+    let snapshot = catalog_snapshot(vec![dev_plugin.clone(), normal_plugin.clone()]);
+
+    let store = Arc::new(FakeStore::new(overview.clone(), Vec::new()));
+    store
+        .install_outcomes
+        .lock()
+        .unwrap()
+        .push_back(FakeInstallOutcome::Conflict("当前为开发链接，无法直接覆盖"));
+    let (runtime, page, visual) = page_fixture(app, store, Arc::new(FakeCatalog::default()));
+
+    visual.update(|_, app| {
+        page.update(app, |page, cx| {
+            page.overview = Some(overview.clone());
+            page.catalog = Some(snapshot.clone());
+            page.active = true;
+            assert!(
+                page.update_selection(&dev_id).is_none(),
+                "dev_link 扩展不得被判定为可市场更新"
+            );
+            assert!(page.update_selection(&normal_id).is_some());
+            let candidates = page.update_candidates();
+            assert_eq!(candidates.len(), 1);
+            assert_eq!(candidates[0].id, normal_id);
+            page.select(SelectedEntry::Plugin(dev_id.clone()), cx);
+        });
+    });
+    pump(&runtime, visual);
+    assert!(
+        visual.debug_bounds("extension-install").is_none(),
+        "dev_link 详情不得展示必败的更新按钮"
+    );
+    assert!(
+        visual.debug_bounds("extension-update-blocked").is_some(),
+        "dev_link 详情必须展示解除开发链接说明"
+    );
+
+    // 验证非 drop-in Conflict 错误保留具体业务原因。
+    let target = selection(&normal_plugin, "1.0.0", Some(&snapshot.identity)).unwrap();
+    visual.update(|_, app| {
+        page.update(app, |page, cx| {
+            page.run_operation(Operation::Install(target.clone()), cx);
+        });
+    });
+    pump(&runtime, visual);
+    visual.update(|_, app| {
+        let page = page.read(app);
+        assert!(page.status_is_warning);
+        assert_eq!(
+            page.status.as_deref(),
+            Some("当前为开发链接，无法直接覆盖"),
+            "Conflict 必须保留具体错误文案而不是吞掉"
+        );
+    });
+}
+
+/// 启停或确认 drop-in 即使不写入 `overview.pending`，只要回执 `restart_required == true`，
+/// 页头也必须立即展示“立即重启”按钮；同时 `render_catalog_detail` 中损坏条目只展示卸载入口。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn restart_required_shows_header_restart_and_corrupt_catalog_entry_hides_toggle(
+    app: &mut TestAppContext,
+) {
+    let ok_id = PluginId::parse("acme.toggleable").unwrap();
+    let corrupt_id = PluginId::parse("acme.corrupt").unwrap();
+    let mut overview = ExtensionsOverview::default();
+    overview.installed.insert(
+        ok_id.clone(),
+        installed_view(true, false, PluginInstallStatus::Ready),
+    );
+    overview.installed.insert(
+        corrupt_id.clone(),
+        installed_view(true, false, PluginInstallStatus::Corrupt),
+    );
+    overview.state.enabled.insert(ok_id.clone(), true);
+    overview.state.enabled.insert(corrupt_id.clone(), true);
+    let snapshot = catalog_snapshot(vec![
+        catalog_plugin(ok_id.as_str()),
+        catalog_plugin(corrupt_id.as_str()),
+    ]);
+    let store = Arc::new(FakeStore::new(overview.clone(), Vec::new()));
+    let (runtime, page, visual) = page_fixture(app, store, Arc::new(FakeCatalog::default()));
+
+    visual.update(|_, app| {
+        page.update(app, |page, cx| {
+            page.overview = Some(overview.clone());
+            page.catalog = Some(snapshot.clone());
+            page.active = true;
+            page.select(SelectedEntry::Plugin(corrupt_id.clone()), cx);
+        });
+    });
+    pump(&runtime, visual);
+    assert!(
+        visual.debug_bounds("extensions-restart").is_none(),
+        "初始无重启需求时不展示立即重启按钮"
+    );
+    assert!(
+        visual.debug_bounds("extension-manage").is_none(),
+        "损坏目录条目不得展示无效启停按钮"
+    );
+    assert!(
+        visual
+            .debug_bounds("extension-uninstall-unavailable")
+            .is_some(),
+        "损坏目录条目必须展示卸载入口"
+    );
+
+    visual.update(|_, app| {
+        page.update(app, |page, cx| {
+            page.run_operation(
+                Operation::Change(ExtensionChange::Disable(ok_id.clone())),
+                cx,
+            );
+        });
+    });
+    pump(&runtime, visual);
+    visual.update(|_, app| {
+        let page = page.read(app);
+        assert!(
+            page.overview
+                .as_ref()
+                .is_some_and(|ov| ov.pending.is_empty())
+        );
+        assert!(
+            page.restart_required,
+            "启停回执 restart_required=true 后必须置位页面重启标记"
+        );
+    });
+    assert!(
+        visual.debug_bounds("extensions-restart").is_some(),
+        "启停返回 restart_required=true 后页头必须展示立即重启按钮"
+    );
+}
+
+/// 来源编辑器保存失败后取消关闭再重开，必须清零旧的 `source_error` 不再残留。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn catalog_source_cancel_and_reopen_clears_stale_source_error(app: &mut TestAppContext) {
+    let (runtime, page, visual) = page_fixture(
+        app,
+        Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new())),
+        Arc::new(FakeCatalog::default()),
+    );
+    visual.update(|window, app| {
+        page.update(app, |page, cx| {
+            page.catalog = Some(empty_catalog_snapshot());
+            page.overview = Some(ExtensionsOverview::default());
+            page.active = true;
+            page.open_source_editor(window, cx);
+        });
+    });
+    pump(&runtime, visual);
+    visual.update(|_, app| {
+        page.update(app, |page, cx| {
+            page.fail_catalog_source_save("旧来源校验失败".to_owned(), cx);
+        });
+    });
+    pump(&runtime, visual);
+    visual.update(|_, app| {
+        assert_eq!(
+            page.read(app).source_error.as_deref(),
+            Some("旧来源校验失败")
+        );
+    });
+
+    // Escape 关闭弹层走 clear_source_dialog，旧错误应立刻清零，重开不再残留。
+    visual.simulate_keystrokes("escape");
+    pump(&runtime, visual);
+    visual.update(|window, app| {
+        assert!(page.read(app).source_error.is_none());
+        page.update(app, |page, cx| page.open_source_editor(window, cx));
+    });
+    pump(&runtime, visual);
+    visual.update(|_, app| {
+        let page = page.read(app);
+        assert!(page.source_dialog_open);
+        assert!(
+            page.source_error.is_none(),
+            "取消后重开商店来源弹层不得残留旧报错"
+        );
+    });
 }
 
 /// 测试与验收读取当前生效来源；运行态只能经设置保存回执切换，不暴露可变入口。

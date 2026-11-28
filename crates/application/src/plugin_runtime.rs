@@ -445,6 +445,10 @@ impl PluginRuntime for PluginRuntimeService {
     }
 
     /// 先登记独立实例，再发送带随机 wire 身份的打开请求，迟到回执无法命中重开实例。
+    ///
+    /// Sidecar 激活握手期间与 `call_plugin` 对齐受 `cancellation` 立即打断，取消时自动清理未完成的实例占位。
+    ///
+    /// @author kongweiguang
     async fn open(
         &self,
         identity: PluginViewIdentity,
@@ -521,7 +525,13 @@ impl PluginRuntime for PluginRuntimeService {
                     let generation = if oneshot(&shared, &identity.plugin) {
                         0
                     } else {
-                        shared.process.activate(&identity.plugin, deadline).await?
+                        tokio::select! {
+                            biased;
+                            _ = token.cancelled() => {
+                                return Err(AppError::cancelled("插件视图打开已取消"));
+                            }
+                            result = shared.process.activate(&identity.plugin, deadline) => result?,
+                        }
                     };
                     {
                         let mut instances = shared

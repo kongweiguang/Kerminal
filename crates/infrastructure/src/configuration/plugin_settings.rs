@@ -1,6 +1,8 @@
 //! 在既有配置 CAS 上隔离插件节，状态文件单独置于插件数据目录。
 //! @author kongweiguang
 
+use std::collections::BTreeSet;
+
 use async_trait::async_trait;
 use kerminal_application::{
     AppError, AppResult,
@@ -49,6 +51,29 @@ fn decode(source: &str, plugin: &PluginId) -> AppResult<Option<Value>> {
             serde_json::to_value(value).map_err(|_| AppError::configuration_corrupt("插件设置"))
         })
         .transpose()
+}
+
+/// 只读枚举 `settings.toml` 中 `[plugins.<id>]` 下所有合法且为表结构的插件身份。
+///
+/// 供孤儿数据总览发现卸载后仅残留设置节（无 `plugins/data/<id>` 目录）的插件。
+///
+/// @author kongweiguang
+fn list_namespace_ids(source: &str) -> AppResult<BTreeSet<PluginId>> {
+    validate_namespaces(source)?;
+    let root: toml::Value =
+        toml::from_str(source).map_err(|_| AppError::configuration_corrupt("插件设置"))?;
+    let Some(plugins) = root.get("plugins").and_then(toml::Value::as_table) else {
+        return Ok(BTreeSet::new());
+    };
+    let mut ids = BTreeSet::new();
+    for (raw_id, value) in plugins {
+        if value.is_table()
+            && let Ok(id) = PluginId::parse(raw_id.clone())
+        {
+            ids.insert(id);
+        }
+    }
+    Ok(ids)
 }
 
 /// 保留其它设置的原文和注释，仅替换目标插件整个表。
@@ -173,5 +198,15 @@ impl PluginSettingsRepository for ConfigurationStore {
         self.write(ConfigDocumentPath::Settings, source, expected)
             .await
             .map(Some)
+    }
+
+    /// 只读扫描 `settings.toml` 中的 `[plugins.<id>]` 表键；文件尚未创建时返回空集合。
+    ///
+    /// @author kongweiguang
+    async fn list_plugin_ids(&self) -> AppResult<BTreeSet<PluginId>> {
+        let Some(document) = self.read(ConfigDocumentPath::Settings).await? else {
+            return Ok(BTreeSet::new());
+        };
+        list_namespace_ids(&document.source)
     }
 }

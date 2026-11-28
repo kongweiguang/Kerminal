@@ -46,6 +46,11 @@ impl ExtensionsPage {
         self.source_input.update(cx, |input, cx| {
             input.set_value(value, window, cx);
         });
+        if self.source_error_unseen {
+            self.source_error_unseen = false;
+        } else {
+            self.source_error = None;
+        }
         self.source_pending = None;
         self.source_dialog_open = true;
         self.source_dialog_generation = self.source_dialog_generation.wrapping_add(1);
@@ -274,6 +279,7 @@ impl ExtensionsPage {
         let url = self.source_input.read(cx).value().trim().to_owned();
         self.source_saving = true;
         self.source_error = None;
+        self.source_error_unseen = false;
         self.source_pending = Some(url.clone());
         let owner = cx.entity().downgrade();
         cx.defer(move |app| {
@@ -288,13 +294,18 @@ impl ExtensionsPage {
         cx.notify();
     }
 
-    /// 关闭来源弹层：先作废未执行的打开回调，再延迟关闭窗口级 Dialog。
+    /// 关闭来源弹层：先作废未执行的打开回调，再延迟关闭窗口级 Dialog；
+    /// 若弹层此前处于可见且非保存中态，同时清零已展示过的旧报错，避免重开残留。
     ///
     /// @author kongweiguang
     pub(super) fn close_source_dialog(&mut self, cx: &mut Context<Self>) {
         let was_open = self.source_dialog_open;
         self.source_dialog_open = false;
         self.source_dialog_generation = self.source_dialog_generation.wrapping_add(1);
+        if was_open && !self.source_saving {
+            self.source_error = None;
+            self.source_error_unseen = false;
+        }
         if was_open {
             let window_handle = self.window_handle;
             cx.defer(move |app| {
@@ -304,12 +315,14 @@ impl ExtensionsPage {
         cx.notify();
     }
 
-    /// 按钮或 Escape 已由 Kit 关闭弹层，这里只清理页面状态并作废延迟打开。
+    /// 按钮或 Escape 已由 Kit 关闭弹层，这里清理页面状态、旧报错并作废延迟打开。
     ///
     /// @author kongweiguang
     fn clear_source_dialog(&mut self, cx: &mut Context<Self>) {
         self.source_dialog_open = false;
         self.source_dialog_generation = self.source_dialog_generation.wrapping_add(1);
+        self.source_error = None;
+        self.source_error_unseen = false;
         cx.notify();
     }
 
@@ -325,6 +338,7 @@ impl ExtensionsPage {
                 self.source_saving = false;
                 self.source_pending = None;
                 self.source_error = None;
+                self.source_error_unseen = false;
                 self.close_source_dialog(cx);
                 self.invalidate_for_source_change(cx);
                 if self.active {
@@ -336,18 +350,21 @@ impl ExtensionsPage {
                 self.source_saving = false;
                 self.source_pending = None;
                 self.source_error = Some(error.public_message().to_owned());
+                self.source_error_unseen = !self.source_dialog_open;
                 cx.notify();
             }
         }
     }
 
     /// 设置保存失败时保留弹层与输入，只显示原因；当前生效来源保持不变。
+    /// 若失败回执到达时弹层已收起，标记为未读以防下次打开时被误清空。
     ///
     /// @author kongweiguang
     pub(crate) fn fail_catalog_source_save(&mut self, message: String, cx: &mut Context<Self>) {
         self.source_saving = false;
         self.source_pending = None;
         self.source_error = Some(message);
+        self.source_error_unseen = !self.source_dialog_open;
         cx.notify();
     }
 
@@ -362,6 +379,8 @@ impl ExtensionsPage {
         self.catalog = None;
         self.offline = false;
         self.catalog_error = None;
+        self.source_error = None;
+        self.source_error_unseen = false;
         self.refreshing = false;
         self.initial_catalog_loading = false;
         if let Some(token) = self.readme_cancel.take() {
