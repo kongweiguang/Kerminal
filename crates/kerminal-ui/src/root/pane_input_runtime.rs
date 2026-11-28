@@ -309,6 +309,14 @@ impl RootView {
         );
         self.refresh_active_suggestion_context(cx);
         self.refresh_commands_session(cx);
+        if self.logical_focused_pane_binding(cx).as_ref() == Some(&binding)
+            && self
+                .status
+                .as_deref()
+                .is_some_and(super::terminal_keyboard::is_transient_disconnect_status)
+        {
+            self.status = None;
+        }
         self.restore_pending_pane_focus(&binding, cx);
         self.resume_bound_workspace_snapshot(&binding, cx);
         if let SessionOwner::Ui { tab_id, pane_id } = &binding.owner {
@@ -706,6 +714,13 @@ impl RootView {
             let _ = self
                 .workspace_runtime
                 .clear_pending_transport_resize_after_exit(&pane_id, session_id);
+        }
+        let already_retired_same_binding = !self.pane_input_handlers.contains_key(session_id)
+            && binding.is_some()
+            && self.terminal_view_bindings.get(session_id) == binding.as_ref();
+        if already_retired_same_binding {
+            // 自动重连在 Failed 与 Starting 间往返时仍属于同一只读代次，不重复撤销搜索、选区或复制模式。
+            return;
         }
         self.invalidate_pane_input_handler(session_id, cx);
         if should_focus_history && let Some(binding) = binding.as_ref() {

@@ -85,14 +85,17 @@ impl RootView {
         if !self.owns_active_host_signal_session(session_id, session_generation) {
             return;
         }
-        if matches!(
-            &signal,
-            TerminalHostSignal::Bell { .. } | TerminalHostSignal::CommandCompleted { .. }
-        ) && let Some(tab_id) = self
-            .workspace_runtime
-            .pane_for_session(session_id)
-            .and_then(|pane_id| self.workspace_runtime.pane(pane_id))
-            .map(|pane| pane.tab_id.clone())
+        let bell_enabled = self
+            .settings_snapshot
+            .as_ref()
+            .is_some_and(|settings| settings.terminal.bell_mode != TerminalBellMode::None);
+        if (matches!(&signal, TerminalHostSignal::CommandCompleted { .. })
+            || (matches!(&signal, TerminalHostSignal::Bell { .. }) && bell_enabled))
+            && let Some(tab_id) = self
+                .workspace_runtime
+                .pane_for_session(session_id)
+                .and_then(|pane_id| self.workspace_runtime.pane(pane_id))
+                .map(|pane| pane.tab_id.clone())
         {
             self.workspace_tabs_view
                 .update(cx, |tabs, cx| tabs.mark_background_attention(&tab_id, cx));

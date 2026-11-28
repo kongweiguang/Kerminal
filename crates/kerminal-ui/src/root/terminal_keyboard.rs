@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use gpui_kit::{Context, Entity, KeyDownEvent, Modifiers, Window};
+use gpui_kit::{Context, Entity, KeyDownEvent, Modifiers, SharedString, Window};
 use kerminal_domain::{commands::SuggestionQueryMode, sessions::SessionOwner};
 use kerminal_terminal::input::{
     InputModifiers, KeyPhase, TerminalInputEvent, TerminalKey, TerminalKeyAlternates,
@@ -16,6 +16,33 @@ use super::{
     RootView, SessionCommand, UiSessionBinding, command_suggestions, keybinding_focus, keybindings,
     pane_input::PaneTerminalInputHandler, terminal_input_modal_blocked, terminal_key,
 };
+
+const DISCONNECTED_TERMINAL_READONLY_ZH: &str =
+    "终端未连接，历史内容只读；点击标题栏的重新连接可恢复输入。";
+const DISCONNECTED_TERMINAL_READONLY_EN: &str = "The terminal is not connected and its history is read-only; click Reconnect in the title bar to resume typing.";
+
+/// 统一断开后只读输入提示文案，供按键提示与重连恢复清理共用单一定义源。
+///
+/// @author kongweiguang
+pub(super) fn disconnected_terminal_readonly_notice() -> SharedString {
+    crate::locale::text(
+        DISCONNECTED_TERMINAL_READONLY_ZH,
+        DISCONNECTED_TERMINAL_READONLY_EN,
+    )
+}
+
+/// 识别断线切换瞬间或只读按键留下的短暂提示，重连恢复可写后自动撤除，避免提示与真实状态矛盾。
+///
+/// @author kongweiguang
+pub(super) fn is_transient_disconnect_status(status: &str) -> bool {
+    matches!(
+        status,
+        DISCONNECTED_TERMINAL_READONLY_ZH
+            | DISCONNECTED_TERMINAL_READONLY_EN
+            | "终端会话当前不可写入"
+            | "可见终端输入目标或 generation 已失效"
+    )
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum TerminalClipboardAction {
@@ -996,6 +1023,28 @@ impl RootView {
             return true;
         }
 
+        let reconnecting = matches!(&binding.owner, SessionOwner::Ui { pane_id, .. }
+            if self.session_action_projection(pane_id).is_some_and(|action| action.busy));
+
+        // 长按 Tab 跨断线或重连期间必须留在当前只读锚点，防止焦点乱跳并取消自动回焦；
+        // 稳定断开时的单次 Tab / Shift+Tab 仍显式推进焦点，保留标题栏重连按钮的键盘可达性。
+        if terminal_event.map(|key| key.key) == Some(TerminalKey::Tab)
+            && !modifiers.control
+            && !modifiers.alt
+            && !modifiers.super_key
+        {
+            self.keybinding_runtime.clear_pending();
+            if !event.is_held && !reconnecting {
+                if modifiers.shift {
+                    window.focus_prev(cx);
+                } else {
+                    window.focus_next(cx);
+                }
+                cx.notify();
+            }
+            return true;
+        }
+
         if matches!(
             terminal_event.map(|key| key.key),
             Some(TerminalKey::Character(_) | TerminalKey::Enter)
@@ -1003,13 +1052,8 @@ impl RootView {
             && !modifiers.alt
             && !modifiers.super_key
         {
-            let reconnecting = matches!(&binding.owner, SessionOwner::Ui { pane_id, .. }
-                if self.session_action_projection(pane_id).is_some_and(|action| action.busy));
             if !event.is_held && !reconnecting {
-                self.status = Some(crate::locale::text(
-                    "终端未连接，历史内容只读；点击标题栏的重新连接可恢复输入。",
-                    "The terminal is not connected and its history is read-only; click Reconnect in the title bar to resume typing.",
-                ));
+                self.status = Some(disconnected_terminal_readonly_notice());
                 cx.notify();
             }
             self.keybinding_runtime.clear_pending();

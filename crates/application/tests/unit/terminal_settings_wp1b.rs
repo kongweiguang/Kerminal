@@ -21,7 +21,7 @@ fn scheme(id: &str) -> CustomTerminalColorScheme {
 #[test]
 fn legacy_fields_default_and_enum_names_are_stable() {
     let terminal: TerminalSettings = serde_json::from_str("{}").expect("legacy terminal");
-    assert_eq!(terminal.bell_mode, TerminalBellMode::Visual);
+    assert_eq!(terminal.bell_mode, TerminalBellMode::None);
     assert_eq!(terminal.background_command_notify_seconds, 10);
     assert!(
         terminal.osc52_clipboard_write

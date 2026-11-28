@@ -31,7 +31,7 @@
 
 终端 `colorScheme` 可为 `kerminal`、`tokyoNight`、`solarized`、`github`、`catppuccin`、`dracula`、`nord`、`gruvbox` 或 `oneDark`。`fontFamily` 可为系统字体族名，也兼容旧版逗号分隔的候选字体列表；绘制时按顺序选择已安装字体，不可用时使用应用回退规则。`fontSize` 为 10–24 的整数，`lineHeight` 为 1.0–1.8 的数值，`scrollback` 为 1000–50000 行；超出范围的配置会被 validator 拒绝。
 
-终端设置还接受以下字段，缺省时保持兼容：`bellMode` 为 `none`、`visual`（默认）、`sound` 或 `notification`；`backgroundCommandNotifySeconds` 默认 10，范围 0–3600，0 表示关闭；`osc52ClipboardWrite`、`confirmMultilinePaste`、`fontLigatures` 默认 `true`；`fontFallbacks` 默认空数组，最多 8 项，每项非空、最多 128 字符且不含控制字符；`minimumContrast` 默认 1.0，范围 1.0–21.0，必须为有限数值。这些字段目前是配置契约，运行态行为由后续能力接入。
+终端设置还接受以下字段，缺省时保持兼容：`bellMode` 为 `none`（默认）、`visual`、`sound` 或 `notification`；`backgroundCommandNotifySeconds` 默认 10，范围 0–3600，0 表示关闭；`osc52ClipboardWrite`、`confirmMultilinePaste`、`fontLigatures` 默认 `true`；`fontFallbacks` 默认空数组，最多 8 项，每项非空、最多 128 字符且不含控制字符；`minimumContrast` 默认 1.0，范围 1.0–21.0，必须为有限数值。这些字段目前是配置契约，运行态行为由后续能力接入。
 
 `customColorSchemes` 最多包含 32 套，每套包含非空唯一 `id`、`name`、`foreground`、`background`、`cursor` 和 16 个元素的 `ansi` 数组；所有颜色均使用 `#RRGGBB`。可选 `customColorSchemeId` 必须引用其中的 `id`；为空或省略表示不选择自定义方案。自定义色盘目前只保存和校验，尚未接入终端绘制。关键词规则的 `triggerAction` 可为 `none`（默认）、`notify` 或 `tabBadge`，动作执行由后续能力接入。
 

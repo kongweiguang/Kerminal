@@ -3589,9 +3589,11 @@ impl RootView {
         let focus_in_subscription = cx.on_focus(&focus_handle, window, |view, _, cx| {
             let session_id = view.focused_terminal_session_id();
             view.set_reported_focus_session(session_id, cx);
+            cx.notify();
         });
         let focus_out_subscription = cx.on_blur(&focus_handle, window, |view, _, cx| {
             view.set_reported_focus_session(None, cx);
+            cx.notify();
         });
         let floating_drag_focus_lost_subscription = cx.on_focus_lost(window, |view, _, cx| {
             if view.tool_rail_state.finish_floating_drag() {
@@ -6528,26 +6530,7 @@ impl RootView {
         }
         self.observe_keybinding_focus(window, cx);
         let contexts = window.context_stack();
-        let is_modal = terminal_input_modal_blocked(
-            window.has_active_prompt()
-                || self.pending_quit_intent.is_some()
-                || self.preferences_modal_open
-                || self.connections_modal_open
-                || self.connection_prompt_modal_open
-                || self.root_confirmation_owner.is_some()
-                || self.snippet_editor_modal_open
-                || (self.custom_agent_manager.is_some()
-                    || self
-                        .tool_rail_customizer
-                        .as_ref()
-                        .is_some_and(|dialog| dialog.read(cx).is_open()))
-                || self.split_target_picker.read(cx).is_open()
-                || self
-                    .workspace_tabs_view
-                    .read(cx)
-                    .is_create_target_picker_open(),
-            self.quick_open_modal_open,
-        );
+        let is_modal = self.workspace_modal_active(window, cx);
         // 只读历史借用工作台焦点；上层模态仍应优先，已处理的按键也不能再进入祖先派发。
         if !is_modal
             && self.focus_handle.is_focused(window)
@@ -6574,6 +6557,50 @@ impl RootView {
             window,
             cx,
         );
+    }
+
+    /// 统一工作台模态阻断判定，让键盘分流与历史焦点 Tab 覆盖遵循同一边界。
+    ///
+    /// @author kongweiguang
+    fn workspace_modal_active(&self, window: &Window, cx: &Context<Self>) -> bool {
+        terminal_input_modal_blocked(
+            window.has_active_prompt()
+                || self.pending_quit_intent.is_some()
+                || self.preferences_modal_open
+                || self.connections_modal_open
+                || self.connection_prompt_modal_open
+                || self.root_confirmation_owner.is_some()
+                || self.snippet_editor_modal_open
+                || (self.custom_agent_manager.is_some()
+                    || self
+                        .tool_rail_customizer
+                        .as_ref()
+                        .is_some_and(|dialog| dialog.read(cx).is_open()))
+                || self.split_target_picker.read(cx).is_open()
+                || self
+                    .workspace_tabs_view
+                    .read(cx)
+                    .is_create_target_picker_open(),
+            self.quick_open_modal_open,
+        )
+    }
+
+    /// 仅当工作台根焦点作为断开/重连终端的只读锚点时接管 Tab，避免长按 Tab 跨断线逃逸并破坏回焦；
+    /// 非长按单次 Tab 仍由只读路由显式推进焦点，保持键盘可达性。
+    ///
+    /// @author kongweiguang
+    fn workspace_key_context(&self, window: &Window, cx: &Context<Self>) -> gpui_kit::KeyContext {
+        let mut context = gpui_kit::KeyContext::default();
+        context.add(crate::keybindings::KeybindingContext::Workspace.as_gpui_identifier());
+        if self.focus_handle.is_focused(window)
+            && !self.workspace_modal_active(window, cx)
+            && self
+                .logical_focused_terminal_view_binding(cx)
+                .is_some_and(|binding| !self.pane_input_handlers.contains_key(&binding.session_id))
+        {
+            context.add(crate::terminal_input_handler::TERMINAL_INPUT_CONTEXT);
+        }
+        context
     }
 
     /// 同一焦点身份承接 chord；焦点句柄变化时立即丢弃旧前缀，避免跨控件拼接按键。
@@ -7569,9 +7596,7 @@ impl Render for RootView {
                 div()
                     .id("workbench-workspace-key-context")
                     .size_full()
-                    .key_context(
-                        crate::keybindings::KeybindingContext::Workspace.as_gpui_identifier(),
-                    )
+                    .key_context(self.workspace_key_context(window, cx))
                     .track_focus(&self.focus_handle)
                     .on_key_down(cx.listener(|root, event, window, cx| {
                         root.handle_workbench_key_down(event, window, cx);

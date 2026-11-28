@@ -375,7 +375,7 @@ impl RootView {
                         .session_action_projection(&pane_id)
                         .is_some_and(|projection| projection.attempt_id.is_some())
                     {
-                        root.invalidate_pane_input_handler(&session_id, cx);
+                        root.retire_pane_input_handler_for_history(&session_id, None, window, cx);
                         return;
                     }
                     let stale_observation = matches!(
@@ -1661,12 +1661,21 @@ impl RootView {
                 }
                 if change.kind != SessionChangeKind::Lifecycle {
                     let _ = this.update(cx, |root, cx| {
-                        if let Some(pending) = root
-                            .pane_input_binding_requests
-                            .get_mut(&watch_session_id)
-                            .and_then(|request| request.output_during_lookup.as_mut())
+                        if let Some(request) =
+                            root.pane_input_binding_requests.get_mut(&watch_session_id)
                         {
-                            *pending = true;
+                            if let Some(pending) = request.output_during_lookup.as_mut() {
+                                *pending = true;
+                                let _ = root.workspace_runtime.defer_snapshot(&pane_id);
+                                return;
+                            }
+                            // ensure_pane_input_handler 正在查询上下文，不能被普通输出覆盖或清空目录门禁；
+                            // 仅标记快照待刷新，安装 handler 后由 resume_bound_workspace_snapshot 补读。
+                            root.request_workspace_pane_snapshot(
+                                tab_id.clone(),
+                                pane_id.clone(),
+                                cx,
+                            );
                             return;
                         }
                         if root

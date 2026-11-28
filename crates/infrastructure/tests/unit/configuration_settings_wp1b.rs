@@ -14,7 +14,7 @@ fn legacy_toml_defaults_and_unknown_fields_survive_patch() {
         .expect("legacy settings")
         .validated()
         .expect("valid");
-    assert_eq!(snapshot.terminal.bell_mode, TerminalBellMode::Visual);
+    assert_eq!(snapshot.terminal.bell_mode, TerminalBellMode::None);
     assert!(snapshot.terminal.osc52_clipboard_write);
     let updated = patch_settings_document(Some(source), &snapshot).expect("patch");
     assert!(updated.contains("futureOption = \"keep\" # 用户注释"));

@@ -27,11 +27,12 @@ pub enum TerminalColorScheme {
 }
 
 /// 响铃设置只保存意图，后续运行态分别实现视觉、声音和通知反馈。
+/// 默认关闭，避免普通退格和 Tab 补全触发的 BEL 造成终端边框或画面反复闪烁。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TerminalBellMode {
-    None,
     #[default]
+    None,
     Visual,
     Sound,
     Notification,
@@ -420,7 +421,7 @@ impl Default for TerminalSettings {
             dark_color_scheme: TerminalColorScheme::Kerminal,
             custom_color_scheme_id: None,
             custom_color_schemes: Vec::new(),
-            bell_mode: TerminalBellMode::Visual,
+            bell_mode: TerminalBellMode::None,
             background_command_notify_seconds: default_background_command_notify_seconds(),
             osc52_clipboard_write: true,
             confirm_multiline_paste: true,

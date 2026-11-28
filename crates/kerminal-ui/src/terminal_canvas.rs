@@ -654,7 +654,7 @@ fn split_probe_rect_contains(parent: SplitProbeRect, child: SplitProbeRect) -> b
         && child.y + child.height <= parent.y + parent.height + SPLIT_GEOMETRY_TOLERANCE
 }
 
-const VISUAL_BELL_BORDER_OPACITY: f32 = 0.55;
+const VISUAL_BELL_BORDER_OPACITY: f32 = 0.35;
 const PROMPT_MARKER_HEIGHT: f32 = 2.0;
 const PROMPT_MARKER_NORMAL_WIDTH_RATIO: f32 = 0.5;
 const PROMPT_MARKER_MUTED_OPACITY: f32 = 0.55;
@@ -1597,11 +1597,25 @@ pub(crate) fn terminal_canvas(
                     }
                 }
                 if state.visual_bell_active {
-                    window.paint_quad(gpui_kit::outline(
-                        bounds,
-                        paint_theme.accent.opacity(VISUAL_BELL_BORDER_OPACITY),
-                        BorderStyle::default(),
-                    ));
+                    let inset = px(1.0);
+                    let inner_size = size(
+                        (bounds.size.width - inset * 2.0).max(px(0.0)),
+                        (bounds.size.height - inset * 2.0).max(px(0.0)),
+                    );
+                    if inner_size.width > px(0.0) && inner_size.height > px(0.0) {
+                        let ring = gpui_kit::bounds(
+                            point(bounds.origin.x + inset, bounds.origin.y + inset),
+                            inner_size,
+                        );
+                        window.paint_quad(
+                            gpui_kit::outline(
+                                ring,
+                                paint_theme.accent.opacity(VISUAL_BELL_BORDER_OPACITY),
+                                BorderStyle::default(),
+                            )
+                            .corner_radii(paint_theme.radius_sm),
+                        );
+                    }
                 }
                 if let Some(cursor) = state.copy_cursor {
                     window.paint_quad(gpui_kit::outline(

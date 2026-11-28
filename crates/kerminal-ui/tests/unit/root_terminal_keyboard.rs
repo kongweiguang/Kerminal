@@ -1265,3 +1265,25 @@ fn history_viewport_shortcuts_ignore_retired_tui_modes() {
         None
     );
 }
+
+/// 重连成功后只自动撤除断线瞬间或只读按键产生的短暂提示，不覆盖其他真实状态反馈。
+///
+/// @author kongweiguang
+#[test]
+fn transient_disconnect_status_matcher_only_clears_disconnect_notices() {
+    assert!(super::is_transient_disconnect_status(
+        super::disconnected_terminal_readonly_notice().as_ref()
+    ));
+    assert!(super::is_transient_disconnect_status(
+        "终端会话当前不可写入"
+    ));
+    assert!(super::is_transient_disconnect_status(
+        "可见终端输入目标或 generation 已失效"
+    ));
+    assert!(!super::is_transient_disconnect_status(
+        "SSH authentication failed"
+    ));
+    assert!(!super::is_transient_disconnect_status(
+        "当前没有可复制的终端选择。"
+    ));
+}

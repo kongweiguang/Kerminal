@@ -630,8 +630,12 @@ impl WorkspacePanes {
                         .child(title.clone()),
                 );
 
-        if header_projection.session_disconnected {
-            header = header.child(pane_disconnected_badge(theme));
+        let reconnecting = header_projection
+            .session_action
+            .as_ref()
+            .is_some_and(|action| action.busy);
+        if header_projection.session_disconnected || reconnecting {
+            header = header.child(pane_connection_badge(pane_id, reconnecting, theme));
         }
 
         if candidate_pane {
@@ -1301,19 +1305,36 @@ fn pane_session_action_button(
     button
 }
 
-/// 断开标记固定占用标题栏的一小段槽位：不插入正文状态条，重连成功后自动消失。
+/// 连接状态标记固定占用标题栏同一窄槽：重连中用中性色，断开用警示色，中文同为三字不致横向跳动。
 ///
 /// @author kongweiguang
-fn pane_disconnected_badge(theme: ThemeTokens) -> impl IntoElement {
+fn pane_connection_badge(
+    pane_id: &PaneId,
+    reconnecting: bool,
+    theme: ThemeTokens,
+) -> impl IntoElement {
+    let (label, background, foreground) = if reconnecting {
+        (
+            crate::locale::text("重连中", "Reconnecting"),
+            theme.secondary,
+            theme.muted,
+        )
+    } else {
+        (
+            crate::locale::text("未连接", "Not connected"),
+            theme.warning.opacity(0.16),
+            theme.warning,
+        )
+    };
     div()
-        .id("workspace-pane-disconnected")
+        .id(format!("workspace-pane-disconnected-{}", pane_id.as_str()))
         .flex_shrink_0()
         .px_1()
-        .rounded(px(4.))
-        .bg(theme.warning.opacity(0.16))
-        .text_color(theme.warning)
+        .rounded(theme.radius_sm)
+        .bg(background)
+        .text_color(foreground)
         .text_size(px(11.))
-        .child(crate::locale::text("未连接", "Not connected"))
+        .child(label)
 }
 
 /// 分屏方向映射到不会暗示抽屉开合的固定图标，避免重绘后图形视觉反转。

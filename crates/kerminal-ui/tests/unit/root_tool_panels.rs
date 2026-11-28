@@ -1653,6 +1653,46 @@ fn standard_paste_gestures_dispatch_once_to_the_focused_terminal(app: &mut TestA
             };
             assert!(root.handle_terminal_history_key_down(binding.clone(), &held, window, cx));
             assert_eq!(root.status, copy_status);
+
+            // 退役输入后工作台根焦点作为只读/重连锚点：长按 Tab 留在原焦点，单次 Tab 推进键盘导航。
+            root.retire_pane_input_handler_for_history(
+                &binding.session_id,
+                Some(binding.clone()),
+                window,
+                cx,
+            );
+            window.focus(&root.focus_handle, cx);
+            let anchor_context = root.workspace_key_context(window, cx);
+            assert!(anchor_context.contains(crate::terminal_input_handler::TERMINAL_INPUT_CONTEXT));
+
+            let held_tab = KeyDownEvent {
+                keystroke: Keystroke::parse("tab").unwrap(),
+                is_held: true,
+                prefer_character_input: false,
+            };
+            assert!(root.handle_terminal_history_key_down(binding.clone(), &held_tab, window, cx));
+            assert!(
+                root.focus_handle.is_focused(window),
+                "长按 Tab 跨断线时不得从工作台只读锚点逃逸"
+            );
+
+            // 同一只读代次重复退役（如自动重连在 Failed/Starting 间切换）应幂等保留绑定与状态。
+            root.status =
+                Some(crate::root::terminal_keyboard::disconnected_terminal_readonly_notice());
+            root.retire_pane_input_handler_for_history(
+                &binding.session_id,
+                Some(binding.clone()),
+                window,
+                cx,
+            );
+            assert_eq!(
+                root.terminal_view_bindings.get(&binding.session_id),
+                Some(&binding)
+            );
+            assert_eq!(
+                root.status,
+                Some(crate::root::terminal_keyboard::disconnected_terminal_readonly_notice())
+            );
         });
     });
 }
