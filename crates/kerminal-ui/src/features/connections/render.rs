@@ -806,11 +806,12 @@ fn deletion_confirmation_overlay(
                 .max_w_full()
                 .max_h_full()
                 .overflow_y_scroll()
-                .rounded_lg()
+                .rounded(theme.radius_dialog)
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.panel)
                 .text_color(theme.foreground)
+                .shadow_lg()
                 .on_click(|_, _, cx| cx.stop_propagation())
                 .child(card),
         )
@@ -838,17 +839,19 @@ fn render_group_deletion_confirmation(
     );
     let affected = panel.affected_hosts_in_group(&pending.group_id);
     let consequence = if affected == 0 {
-        crate::locale::text("分组内没有主机。", "This group has no hosts.").to_string()
+        crate::locale::text(
+            "分组内没有主机，将直接删除该分组。",
+            "This group has no hosts and will be removed directly.",
+        )
+        .to_string()
     } else if pending.delete_hosts {
         crate::locale::text(
-            format!(
-                "将永久删除该分组及组内 {affected} 台主机配置，不会关闭已打开的终端；仍被其他主机引用的 vault 凭据会保留。"
-            ),
+            format!("将永久删除该分组及组内 {affected} 台主机配置，不影响已打开的终端。"),
             if affected == 1 {
-                "Permanently deletes this group and its 1 host configuration without closing already-open terminals. Vault credentials still referenced elsewhere are retained.".to_owned()
+                "Permanently deletes this group and its 1 host configuration without closing open terminals.".to_owned()
             } else {
                 format!(
-                    "Permanently deletes this group and its {affected} host configurations without closing already-open terminals. Vault credentials still referenced elsewhere are retained."
+                    "Permanently deletes this group and its {affected} host configurations without closing open terminals."
                 )
             },
         )
@@ -884,7 +887,7 @@ fn render_group_deletion_confirmation(
         .gap_3()
         .child(
             div()
-                .text_size(theme.text_body)
+                .text_size(theme.text_heading)
                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                 .child(crate::locale::text(
                     format!("删除分组“{group_name}”？"),
@@ -901,19 +904,29 @@ fn render_group_deletion_confirmation(
             },
         );
         card = card.child(
-            Checkbox::new("connections-delete-group-include-hosts")
+            div()
                 .w_full()
-                .label(include_label)
-                .checked(pending.delete_hosts)
-                .disabled(panel.configuration_mutation_busy)
-                .on_change(cx.listener(|panel, checked: &bool, _, cx| {
-                    panel.set_group_deletion_include_hosts(*checked, cx)
-                })),
+                .px_3()
+                .py_2()
+                .rounded(theme.control_radius)
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.secondary)
+                .child(
+                    Checkbox::new("connections-delete-group-include-hosts")
+                        .w_full()
+                        .label(include_label)
+                        .checked(pending.delete_hosts)
+                        .disabled(panel.configuration_mutation_busy)
+                        .on_change(cx.listener(|panel, checked: &bool, _, cx| {
+                            panel.set_group_deletion_include_hosts(*checked, cx)
+                        })),
+                ),
         );
     }
     card = card.child(
         div()
-            .text_size(theme.text_xs)
+            .text_size(theme.text_sm)
             .text_color(theme.muted)
             .child(consequence),
     );
@@ -955,7 +968,9 @@ fn render_group_deletion_confirmation(
         "rr-connections-delete-group-card",
         theme,
         card.into_any_element(),
-        Some(cx.listener(|panel, _: &ClickEvent, _, cx| panel.cancel_group_deletion(cx))),
+        Some(cx.listener(|panel, _: &ClickEvent, _, cx| {
+            panel.cancel_pending_deletion_confirmation(cx)
+        })),
     )
 }
 
@@ -980,20 +995,20 @@ fn render_host_deletion_confirmation(
         .gap_3()
         .child(
             div()
-                .text_size(theme.text_body)
+                .text_size(theme.text_heading)
                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                 .child(crate::locale::text(
-                    format!("删除主机配置“{}”？", host.name),
-                    format!("Delete host configuration “{}”?", host.name),
+                    format!("删除主机“{}”？", host.name),
+                    format!("Delete host “{}”?", host.name),
                 )),
         )
         .child(
             div()
-                .text_size(theme.text_xs)
+                .text_size(theme.text_sm)
                 .text_color(theme.muted)
                 .child(crate::locale::text(
-                    "主机文件删除后，不会关闭已打开的终端；仍被其他主机引用或无法确认安全的 vault 凭据会保留并单独提示。",
-                    "Deleting the host file does not close already-open terminals. Vault credentials still referenced elsewhere or not safe to verify are retained and reported separately.",
+                    "将永久删除该主机配置，不影响已打开的终端；仍被其他主机引用的凭据会安全保留。",
+                    "Permanently deletes this host configuration without closing open terminals. Credentials still referenced elsewhere are safely retained.",
                 )),
         );
     if let Some(error) = error {
@@ -1037,7 +1052,9 @@ fn render_host_deletion_confirmation(
         "rr-connections-delete-host-card",
         theme,
         card.into_any_element(),
-        Some(cx.listener(|panel, _: &ClickEvent, _, cx| panel.cancel_host_deletion(cx))),
+        Some(cx.listener(|panel, _: &ClickEvent, _, cx| {
+            panel.cancel_pending_deletion_confirmation(cx)
+        })),
     )
 }
 
@@ -1084,14 +1101,11 @@ fn render_local_host_deletion_confirmation(
         .gap_3()
         .child(
             div()
-                .text_size(theme.text_body)
+                .text_size(theme.text_heading)
                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                 .child(crate::locale::text(
-                    format!("删除本地主机配置“{}”？", pending.profile.name),
-                    format!(
-                        "Delete local host configuration “{}”?",
-                        pending.profile.name
-                    ),
+                    format!("删除本地主机“{}”？", pending.profile.name),
+                    format!("Delete local host “{}”?", pending.profile.name),
                 )),
         )
         .child(
@@ -1105,7 +1119,7 @@ fn render_local_host_deletion_confirmation(
         )
         .child(
             div()
-                .text_size(theme.text_xs)
+                .text_size(theme.text_sm)
                 .text_color(theme.muted)
                 .child(detail),
         );
@@ -1159,7 +1173,9 @@ fn render_local_host_deletion_confirmation(
         "rr-connections-delete-local-host-card",
         theme,
         card.child(actions).into_any_element(),
-        Some(cx.listener(|panel, _: &ClickEvent, _, cx| panel.cancel_delete_local_host(cx))),
+        Some(cx.listener(|panel, _: &ClickEvent, _, cx| {
+            panel.cancel_pending_deletion_confirmation(cx)
+        })),
     )
 }
 

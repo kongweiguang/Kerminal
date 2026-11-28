@@ -3719,8 +3719,8 @@ fn render_sidebar_footer(
         .into_any_element()
 }
 
-/// 延迟派发底栏新建菜单动作；先关闭可能打开的紧凑主机抽屉并归还前置焦点，
-/// 避免抽屉遮挡分组编辑器或在编辑/导入弹框取消后把焦点滞留在失效抽屉上。
+/// 延迟派发底栏新建/导入菜单动作；待下拉菜单关闭并归还前置焦点后再进入统一导航路由，
+/// 紧凑主机抽屉由 Root 在目标动作获准打开时按需收起，避免失败时误关抽屉或把焦点滞留在失效抽屉上。
 ///
 /// @author kongweiguang
 fn dispatch_sidebar_add_navigation_event(
@@ -3731,9 +3731,6 @@ fn dispatch_sidebar_add_navigation_event(
 ) {
     window.defer(app, move |window, app| {
         root_entity.update(app, |root, cx| {
-            if root.compact_host_drawer_open {
-                root.close_compact_drawer(window, cx);
-            }
             super::connections::handle_host_navigation_event(root, &event, window, cx);
         });
     });
@@ -3851,23 +3848,12 @@ fn render_sidebar_add_button(
                     ))
                     .icon(IconName::Download)
                     .on_click(move |_, window, app| {
-                        let import_root = import_root.clone();
-                        window.defer(app, move |window, app| {
-                            let panel = import_root.update(app, |root, cx| {
-                                if root.preferences_modal_open || root.connections_modal_open {
-                                    return None;
-                                }
-                                if root.compact_host_drawer_open {
-                                    root.close_compact_drawer(window, cx);
-                                }
-                                root.connections_panel.clone()
-                            });
-                            if let Some(panel) = panel {
-                                panel.update(app, |panel, cx| {
-                                    panel.open_ssh_config_import(window, cx);
-                                });
-                            }
-                        });
+                        dispatch_sidebar_add_navigation_event(
+                            import_root.clone(),
+                            HostNavigationEvent::ImportSshConfigRequested,
+                            window,
+                            app,
+                        );
                     }),
                 );
             }

@@ -1394,3 +1394,83 @@ fn compact_host_drawer_shares_sidebar_add_menu_and_dismisses_on_action(app: &mut
         assert!(root.group_rename_return_surface.is_some());
     });
 }
+
+/// 空白处右键与底栏 `+` 共用 `ImportSshConfigRequested`：窄窗打开导入框前先收起主机抽屉，
+/// 但若已有设置模态阻塞则拒绝导入且保留原抽屉不丢失操作位置；目录重读后同时清理过期选中主机。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn ssh_import_navigation_event_respects_modal_guard_drawer_and_catalog_selection_cleanup(
+    app: &mut TestAppContext,
+) {
+    let (runtime, root, _, _, visual) = fixture_with_configuration_and_services(
+        app,
+        Arc::new(SidebarConfiguration::default()),
+        |services| services.with_ssh_config_import(Arc::new(SidebarTestSshConfigImportService)),
+    );
+    visual.simulate_resize(size(px(800.), px(640.)));
+    settle(&runtime, visual);
+
+    // 1. 设置模态打开时，迟到的导入事件不得叠开弹框，也不得误关已打开的紧凑抽屉。
+    click_root_button(visual, "workbench-toggle-host-sidebar");
+    settle(&runtime, visual);
+    visual.update(|window, app| {
+        root.update(app, |root, cx| root.open_preferences_modal(window, cx));
+        let navigation = root.read(app).host_navigation.clone().unwrap();
+        navigation.update(app, |_, cx| {
+            cx.emit(crate::features::connections::HostNavigationEvent::ImportSshConfigRequested);
+        });
+    });
+    settle(&runtime, visual);
+    visual.update(|window, app| {
+        window.draw(app).clear(app);
+        assert!(
+            window.debug_selector_bounds("ssh-config-import").is_none(),
+            "设置模态激活时不得叠开 SSH Config 导入弹框"
+        );
+        assert!(
+            root.read(app).compact_host_drawer_open,
+            "导入被模态门禁拒绝时必须保留原紧凑抽屉状态"
+        );
+    });
+
+    // 2. 关闭设置模态后，再次触发导入事件：先收起紧凑抽屉，再打开导入弹框。
+    visual.simulate_keystrokes("escape");
+    settle(&runtime, visual);
+    visual.update(|_, app| {
+        let navigation = root.read(app).host_navigation.clone().unwrap();
+        navigation.update(app, |_, cx| {
+            cx.emit(crate::features::connections::HostNavigationEvent::ImportSshConfigRequested);
+        });
+    });
+    settle(&runtime, visual);
+    visual.update(|window, app| {
+        window.draw(app).clear(app);
+        assert!(
+            !root.read(app).compact_host_drawer_open,
+            "获准打开导入弹框后应先收起紧凑抽屉"
+        );
+        assert!(
+            window.debug_selector_bounds("ssh-config-import").is_some(),
+            "空白右键与底栏共享的导入事件应打开真实导入弹框"
+        );
+    });
+    visual.simulate_keystrokes("escape");
+    settle(&runtime, visual);
+
+    // 3. 当 ConnectionsPanel 异步重读目录且目标主机已不在目录中时，Root observer 自动清理悬空选中态。
+    visual.update(|_, app| {
+        root.update(app, |root, _| {
+            root.selected_host_id = Some(HostId::new());
+        });
+        let panel = root.read(app).connections_panel.clone().unwrap();
+        panel.update(app, |panel, cx| panel.reload(cx));
+    });
+    settle(&runtime, visual);
+    root.read_with(visual, |root, _| {
+        assert!(
+            root.selected_host_id.is_none(),
+            "异步目录刷新后已不存在的主机必须从 Root selected_host_id 自动清理"
+        );
+    });
+}

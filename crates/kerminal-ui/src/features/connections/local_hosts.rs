@@ -1644,13 +1644,26 @@ impl ConnectionsPanel {
         cx: &mut Context<Self>,
     ) {
         if self.local_hosts.mutation_blocked()
+            || self.configuration_mutation_busy
+            || self.has_active_or_pending_deletion()
+            || self.pending_external_username.is_some()
+            || self.pending_external_password.is_some()
             || self.recovery.mode == ConfigurationMode::ReadOnlyRecovery
         {
-            let message = crate::locale::text(
-                "当前配置状态不允许删除本地主机。",
-                "The current configuration state does not allow deleting this local host.",
-            )
-            .to_string();
+            let message =
+                if self.configuration_mutation_busy || self.has_active_or_pending_deletion() {
+                    crate::locale::text(
+                    "请先完成或取消当前删除确认，再执行其它删除操作。",
+                    "Finish or cancel the current deletion confirmation before starting another.",
+                )
+                .to_string()
+                } else {
+                    crate::locale::text(
+                        "当前配置状态不允许删除本地主机。",
+                        "The current configuration state does not allow deleting this local host.",
+                    )
+                    .to_string()
+                };
             self.status = Some(message.clone());
             cx.emit(ConnectionsEvent::DeletionNotice { message });
             cx.notify();
@@ -1696,6 +1709,15 @@ impl ConnectionsPanel {
                     return;
                 }
                 panel.local_hosts.delete_checking = false;
+                if panel.recovery.mode == ConfigurationMode::ReadOnlyRecovery
+                    || panel.configuration_mutation_busy
+                    || panel.has_active_or_pending_deletion()
+                    || panel.pending_external_username.is_some()
+                    || panel.pending_external_password.is_some()
+                {
+                    cx.notify();
+                    return;
+                }
                 match result {
                     Ok(Some(snapshot)) => {
                         panel.local_hosts.pending_delete = Some(snapshot);

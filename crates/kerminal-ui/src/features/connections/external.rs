@@ -106,35 +106,8 @@ impl ConnectionsPanel {
             self.cancel_external_username(window, cx);
         } else if self.pending_external_password.is_some() {
             self.cancel_external_password(window, cx);
-        } else if self.pending_host_deletion.is_some() {
-            self.cancel_host_deletion(cx);
-            if self.pending_host_deletion.is_none() {
-                self.status = Some(
-                    crate::locale::text(
-                        "已取消删除主机，配置未改变。",
-                        "Host deletion was cancelled; configuration is unchanged.",
-                    )
-                    .to_string(),
-                );
-            }
-            cx.notify();
-        } else if self.pending_group_deletion.is_some() {
-            self.cancel_group_deletion(cx);
-            if self.pending_group_deletion.is_none() {
-                self.status = Some(
-                    crate::locale::text(
-                        "已取消删除分组，配置未改变。",
-                        "Group deletion was cancelled; configuration is unchanged.",
-                    )
-                    .to_string(),
-                );
-            }
-            cx.notify();
-        } else if self.local_hosts.pending_delete.is_some()
-            && !self.local_hosts.saving
-            && !self.local_hosts.save_outcome_unknown
-        {
-            self.cancel_delete_local_host(cx);
+        } else if self.has_pending_deletion_confirmation() {
+            self.cancel_pending_deletion_confirmation(cx);
         }
     }
 

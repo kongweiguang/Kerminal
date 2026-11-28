@@ -2,7 +2,9 @@
 //!
 //! @author kongweiguang
 
-use gpui_kit::{AppContext as _, Context, Entity, PathPromptOptions, Window};
+use gpui_kit::{
+    AppContext as _, Context, Entity, PathPromptOptions, Window, component::WindowExt as _,
+};
 use kerminal_application::{
     AppError, AppResult,
     connections::RdpClientLifecycle,
@@ -904,6 +906,9 @@ pub(super) fn handle_connections_event(
         | ConnectionsEvent::GroupDeletionFinished { message }
         | ConnectionsEvent::LocalHostDeletionFinished { message } => {
             root.status = Some(message.clone().into());
+            if let Some(panel) = root.connections_panel.clone() {
+                reconcile_selected_host_with_catalog(root, &panel, cx);
+            }
             if let Some(navigation) = root.host_navigation.clone() {
                 navigation.update(cx, |navigation, cx| navigation.reload(cx));
             }
@@ -2369,6 +2374,37 @@ pub(super) fn handle_host_navigation_event(
             // 远端主机、本地主机与分组删除确认均由 Root 全工作区模态层直接承载，
             // 保持当前活动中央工作区（如终端/文件标签）不被切到空白连接页。
         }
+        HostNavigationEvent::ImportSshConfigRequested => {
+            // 空白处右键与底栏 `+` 共用同一导入入口；存在任一更高优先级模态或无法拉起导入框时
+            // 保留紧凑主机抽屉不丢失原位置，确认可打开后再收起抽屉并归还前置焦点。
+            if root.preferences_modal_open
+                || root.connections_modal_open
+                || root.connection_prompt_modal_open
+                || root.root_confirmation_owner.is_some()
+                || root.snippet_editor_modal_open
+                || root.custom_agent_manager.is_some()
+                || window.has_active_dialog(cx)
+            {
+                return;
+            }
+            let Some(panel) = root.connections_panel.clone() else {
+                root.status = Some(crate::locale::text(
+                    "主机连接服务尚未配置。",
+                    "Host connection services are unavailable.",
+                ));
+                cx.notify();
+                return;
+            };
+            if !panel.read(cx).can_open_ssh_config_import() {
+                panel.update(cx, |panel, cx| panel.open_ssh_config_import(window, cx));
+                return;
+            }
+            if root.compact_host_drawer_open {
+                root.close_compact_drawer(window, cx);
+            }
+            panel.update(cx, |panel, cx| panel.open_ssh_config_import(window, cx));
+            return;
+        }
         HostNavigationEvent::CreateGroupRequested
         | HostNavigationEvent::RenameGroupRequested { .. } => {
             root.set_center_panel(CenterPanel::Connections, window, cx);
@@ -2468,10 +2504,15 @@ pub(super) fn handle_host_navigation_event(
         HostNavigationEvent::DeleteGroupRequested { group_id } => {
             panel.request_delete_group(group_id, cx)
         }
+        HostNavigationEvent::ImportSshConfigRequested => {}
     });
     if let Some(return_panel) = group_editor_return_panel {
         if group_editor_started {
             root.group_rename_return_surface = Some(return_panel);
+            if root.compact_host_drawer_open {
+                root.close_compact_drawer(window, cx);
+                panel.update(cx, |panel, cx| panel.focus_group_name_input(window, cx));
+            }
         } else if root.center_panel != return_panel {
             root.set_center_panel(return_panel, window, cx);
         }
@@ -2483,6 +2524,40 @@ pub(super) fn handle_host_navigation_event(
         ));
         cx.notify();
     }
+}
+
+/// 对照连接面板最新目录快照清理 Root 已失效的主机选中态并刷新运维面板目标；
+/// 供删除完成回执与异步目录重读（如未知回执或外部磁盘删除）共用，避免悬空 HostId 残留。
+///
+/// @author kongweiguang
+pub(super) fn reconcile_selected_host_with_catalog(
+    root: &mut RootView,
+    panel: &Entity<crate::features::connections::ConnectionsPanel>,
+    cx: &mut Context<RootView>,
+) -> bool {
+    let (clear_remote, clear_plugin) = {
+        let panel = panel.read(cx);
+        let clear_remote = root
+            .selected_host_id
+            .as_ref()
+            .is_some_and(|id| !panel.contains_remote_host(id));
+        let clear_plugin = root
+            .selected_plugin_host_id
+            .as_ref()
+            .is_some_and(|id| !panel.contains_plugin_host(id));
+        (clear_remote, clear_plugin)
+    };
+    if clear_remote {
+        root.selected_host_id = None;
+    }
+    if clear_plugin {
+        root.selected_plugin_host_id = None;
+    }
+    let selection_cleared = clear_remote || clear_plugin;
+    if selection_cleared {
+        root.refresh_operations_panel_targets(cx);
+    }
+    selection_cleared
 }
 
 /// 将本地主机连接意图保留为 Profile 目标，防止统一列表导航时重解释其身份。

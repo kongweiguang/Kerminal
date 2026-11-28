@@ -76,18 +76,6 @@ pub(super) fn available(window: &Window, app: &App) -> bool {
         .is_some_and(|panel| panel.read(app).ssh_config_import_available())
 }
 
-/// 从导航触发时先固定窗口和面板身份，不通过活动标签猜测目标。
-/// @author kongweiguang
-pub(super) fn open_from_navigation(window: &mut Window, app: &mut App) {
-    let owner = app
-        .try_global::<WindowImports>()
-        .and_then(|registry| registry.panels.get(&window.window_handle().window_id()))
-        .and_then(WeakEntity::upgrade);
-    if let Some(panel) = owner {
-        panel.update(app, |panel, cx| panel.open_ssh_config_import(window, cx));
-    }
-}
-
 /// 提交完成只更新已登记的同窗口主机树，迟到结果不能转移到新窗口。
 /// @author kongweiguang
 fn refresh_navigation(window_id: WindowId, cx: &mut App) {
@@ -588,6 +576,23 @@ impl ConnectionsPanel {
                 != kerminal_domain::preferences::ConfigurationMode::ReadOnlyRecovery
     }
 
+    /// 预检面板侧是否允许拉起导入弹框，供 Root 结合窗口级模态门禁后再收起紧凑主机抽屉。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn can_open_ssh_config_import(&self) -> bool {
+        if !self.ssh_config_import_available()
+            || self.configuration_mutation_busy
+            || self.has_active_or_pending_deletion()
+        {
+            return false;
+        }
+        if self.ssh_config_import_unknown {
+            self.ssh_config_import_dialog.is_some()
+        } else {
+            self.ssh_config_import_dialog.is_none()
+        }
+    }
+
     /// 弹层在系统窗口级打开，即使主机面板未显示也能接收 Escape 并由 Kit 归还焦点。
     /// @author kongweiguang
     pub(crate) fn open_ssh_config_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -607,6 +612,17 @@ impl ConnectionsPanel {
                 crate::locale::text(
                     "当前配置只读，暂不能导入主机。",
                     "Configuration is read-only. Hosts cannot be imported.",
+                )
+                .to_string(),
+            );
+            cx.notify();
+            return;
+        }
+        if self.configuration_mutation_busy || self.has_active_or_pending_deletion() {
+            self.status = Some(
+                crate::locale::text(
+                    "请先完成或取消当前删除操作，再导入 SSH Config。",
+                    "Finish or cancel the current deletion before importing SSH Config.",
                 )
                 .to_string(),
             );

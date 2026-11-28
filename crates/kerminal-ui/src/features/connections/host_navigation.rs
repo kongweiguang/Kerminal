@@ -237,6 +237,8 @@ pub enum HostNavigationEvent {
     DeleteGroupRequested {
         group_id: String,
     },
+    /// 请求打开 SSH Config 导入弹框；由 Root 统一执行模态门禁与紧凑抽屉收口。
+    ImportSshConfigRequested,
 }
 
 /// 保存确认后切换两个互斥的左栏选择身份，避免远端 Host 与本地 Profile 同时高亮。
@@ -2489,17 +2491,19 @@ impl Render for HostNavigation {
                                 }),
                         );
                     if super::ssh_config_import_dialog::available(window, app) {
+                        let import_entity = entity.clone();
                         menu = menu.separator().item(
                             PopupMenuItem::new(crate::locale::text(
                                 "导入 SSH Config…",
                                 "Import SSH Config…",
                             ))
                             .icon(gpui_kit::assets::IconName::Download)
-                            .on_click(|_, window, app| {
-                                window.defer(app, |window, app| {
-                                    super::ssh_config_import_dialog::open_from_navigation(
-                                        window, app,
-                                    );
+                            .on_click(move |_, window, app| {
+                                let import_entity = import_entity.clone();
+                                window.defer(app, move |_, app| {
+                                    import_entity.update(app, |_, cx| {
+                                        cx.emit(HostNavigationEvent::ImportSshConfigRequested);
+                                    });
                                 });
                             }),
                         );
@@ -4111,7 +4115,7 @@ fn group_context_menu(
             "新建主机到此分组…",
             "New host in this group…",
         ))
-        .icon(gpui_kit::assets::IconName::FolderPlus)
+        .icon(gpui_kit::assets::IconName::Plus)
         .on_click(move |_, _, app| {
             create_entity.update(app, |navigation, cx| {
                 navigation.request_group_action(create_id.clone(), GroupAction::CreateHost, cx)

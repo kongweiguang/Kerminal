@@ -1183,6 +1183,344 @@ fn group_deletion_confirmation_defaults_to_cascade_and_counts_all_member_types(
                     .expect("pending remains")
                     .delete_hosts
             );
+
+            // 已有删除确认打开时，再次发起另一删除请求必须被门禁拦截，不得叠开第二个弹层。
+            panel.request_delete_host(&panel.rows[0].id.clone(), cx);
+            assert!(
+                panel.pending_host_deletion.is_none(),
+                "must not stack a host deletion confirmation on top of group deletion"
+            );
+            assert!(
+                panel.pending_group_deletion.is_some(),
+                "existing group deletion confirmation must remain intact"
+            );
+        });
+    });
+}
+
+/// 面板正在刷新或缓存尚未包含刚创建的分组时，右键删除必须等待最新快照再打开确认卡，
+/// 不能用旧缓存误报“分组已不存在”。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn group_deletion_waits_for_fresh_reload_when_cache_is_stale(app: &mut TestAppContext) {
+    use std::sync::Arc;
+
+    use async_trait::async_trait;
+    use kerminal_application::{
+        AppError, AppResult, ApplicationTaskExecutor,
+        connections::management::{
+            HostDocumentRevision, HostDraft, HostGroupDeletionReceipt, HostGroupDraft,
+            HostManagementRepository, HostManagementService,
+        },
+    };
+    use kerminal_domain::preferences::{ConfigurationMode, ConfigurationRecoveryState};
+
+    struct VersionedGroupRepo {
+        hosts: Vec<ManagedHost>,
+        groups: Vec<HostGroup>,
+        revision: ConfigRevision,
+    }
+
+    #[async_trait]
+    impl HostManagementRepository for VersionedGroupRepo {
+        async fn ensure_host_writable(&self) -> AppResult<()> {
+            Ok(())
+        }
+        async fn list_hosts(&self) -> AppResult<Vec<ManagedHost>> {
+            Ok(self.hosts.clone())
+        }
+        async fn load_host(&self, host_id: &HostId) -> AppResult<Option<ManagedHost>> {
+            Ok(self.hosts.iter().find(|host| &host.id == host_id).cloned())
+        }
+        async fn save_host(
+            &self,
+            _: HostId,
+            _: HostDraft,
+            _: Option<ConfigRevision>,
+        ) -> AppResult<ManagedHost> {
+            Err(AppError::unsupported("not used"))
+        }
+        async fn delete_host(&self, _: &HostId, _: &ConfigRevision) -> AppResult<ManagedHost> {
+            Err(AppError::unsupported("not used"))
+        }
+        async fn load_groups(&self) -> AppResult<HostGroupSnapshot> {
+            Ok(HostGroupSnapshot {
+                groups: self.groups.clone(),
+                revision: Some(self.revision.clone()),
+            })
+        }
+        async fn save_group(
+            &self,
+            _: HostGroupDraft,
+            _: Option<ConfigRevision>,
+        ) -> AppResult<HostGroupSnapshot> {
+            Err(AppError::unsupported("not used"))
+        }
+        async fn delete_group_and_reassign(
+            &self,
+            _: String,
+            _: Option<String>,
+            _: ConfigRevision,
+            _: Vec<HostDocumentRevision>,
+        ) -> AppResult<HostGroupDeletionReceipt> {
+            Err(AppError::unsupported("not used"))
+        }
+    }
+
+    app.update(gpui_kit::init);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let executor = ApplicationTaskExecutor::new(runtime.handle().clone());
+    let mut remote = deletion_test_host("fresh-member");
+    remote.group_id = Some("fresh-group".into());
+    let group = HostGroup {
+        id: "fresh-group".into(),
+        name: "新建分组".into(),
+        sort_order: 0,
+        created_at: "1".into(),
+        updated_at: "1".into(),
+    };
+    let service = HostManagementService::new(Arc::new(VersionedGroupRepo {
+        hosts: vec![remote],
+        groups: vec![group],
+        revision: ConfigRevision::from_sha256("fresh-rev".into()),
+    }));
+    let (panel, visual) = app.add_window_view(|window, cx| {
+        ConnectionsPanel::new(
+            service,
+            None,
+            executor,
+            ConfigurationRecoveryState {
+                mode: ConfigurationMode::ReadWrite,
+                issues: Vec::new(),
+            },
+            window,
+            cx,
+        )
+    });
+    for _ in 0..8 {
+        visual.run_until_parked();
+        runtime.block_on(tokio::task::yield_now());
+    }
+    visual.update(|_, app| {
+        panel.update(app, |panel, cx| {
+            // 模拟创建分组后 ConnectionsPanel 尚未拿到最新快照的瞬间窗口。
+            panel.groups.clear();
+            panel.group_revision = None;
+            panel.request_delete_group("fresh-group", cx);
+            assert!(
+                panel.pending_group_deletion.is_none(),
+                "confirmation waits for the fresh reload to finish"
+            );
+        });
+    });
+    for _ in 0..8 {
+        visual.run_until_parked();
+        runtime.block_on(tokio::task::yield_now());
+    }
+    visual.update(|_, app| {
+        let panel = panel.read(app);
+        let pending = panel
+            .pending_group_deletion
+            .as_ref()
+            .expect("fresh reload must open the deferred group deletion confirmation");
+        assert_eq!(pending.group_id, "fresh-group");
+        assert!(pending.delete_hosts);
+        assert_eq!(panel.affected_hosts_in_group("fresh-group"), 1);
+    });
+}
+
+/// 当较早的一轮目录刷新尚在途时触发分组删除，待删查询必须等到新排队的刷新真正落定，
+/// 不能被旧快照提前消费而误报“分组已不存在”；且在核对/删除期间拦截分组编辑与重复删除。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn pending_delete_lookup_waits_for_queued_reload_and_guards_mutations(app: &mut TestAppContext) {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    use async_trait::async_trait;
+    use kerminal_application::{
+        AppError, AppResult, ApplicationTaskExecutor,
+        connections::management::{
+            HostDocumentRevision, HostDraft, HostGroupDeletionReceipt, HostGroupDraft,
+            HostManagementRepository, HostManagementService,
+        },
+    };
+    use kerminal_domain::preferences::{ConfigurationMode, ConfigurationRecoveryState};
+
+    struct StaleThenFreshGroupRepo {
+        calls: AtomicUsize,
+        first_load_gate: Arc<tokio::sync::Notify>,
+        fresh_group: HostGroup,
+        revision: ConfigRevision,
+    }
+
+    #[async_trait]
+    impl HostManagementRepository for StaleThenFreshGroupRepo {
+        async fn ensure_host_writable(&self) -> AppResult<()> {
+            Ok(())
+        }
+        async fn list_hosts(&self) -> AppResult<Vec<ManagedHost>> {
+            Ok(Vec::new())
+        }
+        async fn load_host(&self, _: &HostId) -> AppResult<Option<ManagedHost>> {
+            Ok(None)
+        }
+        async fn save_host(
+            &self,
+            _: HostId,
+            _: HostDraft,
+            _: Option<ConfigRevision>,
+        ) -> AppResult<ManagedHost> {
+            Err(AppError::unsupported("not used"))
+        }
+        async fn delete_host(&self, _: &HostId, _: &ConfigRevision) -> AppResult<ManagedHost> {
+            Err(AppError::unsupported("not used"))
+        }
+        async fn load_groups(&self) -> AppResult<HostGroupSnapshot> {
+            let call = self.calls.fetch_add(1, Ordering::SeqCst);
+            if call == 0 {
+                // 第一次刷新模拟在分组创建之前发出且较晚返回。
+                self.first_load_gate.notified().await;
+                Ok(HostGroupSnapshot {
+                    groups: Vec::new(),
+                    revision: Some(ConfigRevision::from_sha256("rev-old".into())),
+                })
+            } else {
+                Ok(HostGroupSnapshot {
+                    groups: vec![self.fresh_group.clone()],
+                    revision: Some(self.revision.clone()),
+                })
+            }
+        }
+        async fn save_group(
+            &self,
+            _: HostGroupDraft,
+            _: Option<ConfigRevision>,
+        ) -> AppResult<HostGroupSnapshot> {
+            Err(AppError::unsupported("not used"))
+        }
+        async fn delete_group_and_reassign(
+            &self,
+            _: String,
+            _: Option<String>,
+            _: ConfigRevision,
+            _: Vec<HostDocumentRevision>,
+        ) -> AppResult<HostGroupDeletionReceipt> {
+            Err(AppError::unsupported("not used"))
+        }
+    }
+
+    app.update(gpui_kit::init);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let executor = ApplicationTaskExecutor::new(runtime.handle().clone());
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let fresh_group = HostGroup {
+        id: "race-group".into(),
+        name: "竞态分组".into(),
+        sort_order: 0,
+        created_at: "1".into(),
+        updated_at: "1".into(),
+    };
+    let hosts = HostManagementService::new(Arc::new(StaleThenFreshGroupRepo {
+        calls: AtomicUsize::new(0),
+        first_load_gate: gate.clone(),
+        fresh_group,
+        revision: ConfigRevision::from_sha256("rev-new".into()),
+    }));
+    let (panel, visual) = app.add_window_view(|window, cx| {
+        ConnectionsPanel::new(
+            hosts,
+            None,
+            executor,
+            ConfigurationRecoveryState {
+                mode: ConfigurationMode::ReadWrite,
+                issues: Vec::new(),
+            },
+            window,
+            cx,
+        )
+    });
+    // 驱动到首次 reload(call=0) 挂起在 first_load_gate 上，此时 panel.loading 仍为 true。
+    for _ in 0..4 {
+        visual.run_until_parked();
+        runtime.block_on(tokio::task::yield_now());
+    }
+    visual.update(|window, app| {
+        panel.update(app, |panel, cx| {
+            assert!(panel.loading, "initial stale reload must be in flight");
+            panel.request_delete_group("race-group", cx);
+            assert!(panel.has_active_or_pending_deletion());
+            // 核对中发起创建分组或另一删除请求必须被门禁拒绝。
+            assert!(
+                !panel.begin_create_group(window, cx),
+                "group creation must be blocked while a delete lookup is pending"
+            );
+            panel.request_delete_host(&HostId::new(), cx);
+            assert!(panel.pending_host_deletion.is_none());
+        });
+    });
+    // 放行旧快照(call=0)，它必须触发排队中的新快照(call=1)，最终成功打开确认卡。
+    gate.notify_one();
+    for _ in 0..16 {
+        visual.run_until_parked();
+        runtime.block_on(tokio::task::yield_now());
+    }
+    visual.update(|window, app| {
+        let panel_ref = panel.read(app);
+        let pending = panel_ref
+            .pending_group_deletion
+            .as_ref()
+            .expect("queued fresh reload must resolve deferred group deletion");
+        assert_eq!(pending.group_id, "race-group");
+        assert_eq!(
+            pending.revision,
+            ConfigRevision::from_sha256("rev-new".into())
+        );
+
+        // 顺带验证本地删除提交在途时经统一 cancel_root_confirmation 给出明确状态提示且不取消。
+        panel.update(app, |panel, cx| {
+            panel.pending_group_deletion = None;
+            panel.local_hosts.pending_delete =
+                Some(kerminal_application::preferences::VersionedProfile {
+                    profile: kerminal_domain::preferences::TerminalProfile {
+                        id: "local-busy".into(),
+                        name: "本地忙碌".into(),
+                        shell: "pwsh".into(),
+                        args: Vec::new(),
+                        cwd: None,
+                        env: std::collections::BTreeMap::new(),
+                        is_default: false,
+                        sidebar_group_id: None,
+                        sort_order: 0,
+                        created_at: "1".into(),
+                        updated_at: "1".into(),
+                    },
+                    revision: ConfigRevision::from_sha256("rev-local".into()),
+                });
+            panel.local_hosts.saving = true;
+            panel.status = None;
+            panel.cancel_root_confirmation(window, cx);
+            assert!(
+                panel.local_hosts.pending_delete.is_some(),
+                "saving local host deletion must not be cancelled"
+            );
+            assert!(
+                panel.status.as_ref().is_some_and(|status| {
+                    status.contains("不能取消") || status.contains("cannot be cancelled")
+                }),
+                "cancel_root_confirmation must report why saving local deletion stayed open"
+            );
+            panel.local_hosts.saving = false;
         });
     });
 }

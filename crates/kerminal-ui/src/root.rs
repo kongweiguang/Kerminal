@@ -4110,13 +4110,20 @@ impl RootView {
         });
         let connections_editor_observer = connections_panel.as_ref().map(|panel| {
             cx.observe_in(panel, window, |root, panel, window, cx| {
-                if sidebar_containers::sync_preflight(root, panel.read(cx)) {
+                let (preflight_changed, catalog_loaded, editor_open, prompt_open) = {
+                    let panel = panel.read(cx);
+                    (
+                        sidebar_containers::sync_preflight(root, panel),
+                        panel.catalog_loaded(),
+                        panel.editor_open(),
+                        panel.root_confirmation_active(),
+                    )
+                };
+                let selection_cleared = catalog_loaded
+                    && connections::reconcile_selected_host_with_catalog(root, &panel, cx);
+                if preflight_changed || selection_cleared {
                     cx.notify();
                 }
-                let (editor_open, prompt_open) = {
-                    let panel = panel.read(cx);
-                    (panel.editor_open(), panel.root_confirmation_active())
-                };
                 root.sync_connection_editor_modal(editor_open, prompt_open, window, cx);
             })
         });
@@ -5570,11 +5577,16 @@ impl RootView {
         let Some(panel) = self.connections_panel.clone() else {
             return false;
         };
-        if self.preferences_modal_open {
+        if self.preferences_modal_open
+            || self.connections_modal_open
+            || self.connection_prompt_modal_open
+            || self.root_confirmation_owner.is_some()
+        {
             return false;
         }
-        if self.connections_modal_open {
-            return false;
+        if self.compact_host_drawer_open {
+            // 仅在获准打开编辑模态时收起紧凑主机抽屉，确保返回焦点落回原工作区而非已卸载抽屉。
+            self.close_compact_drawer(window, cx);
         }
 
         // 模态曾经打开即失效旧异步焦点请求，不能仅依赖最终句柄是否相同。

@@ -2872,9 +2872,28 @@ fn sidebar_host_and_group_deletion_keep_active_terminal_workspace(app: &mut Test
     });
     visual.simulate_keystrokes("escape");
     settle(&runtime, visual);
-    visual.update(|_, app| {
+    visual.update(|window, app| {
         assert_eq!(root.read(app).center_panel, CenterPanel::Terminal);
         assert!(!root.read(app).connection_prompt_modal_open);
+
+        // 模拟选中待删主机后收到删除完成事件，Root 必须清理过期 selected_host_id 并保持当前终端工作区。
+        root.update(app, |root, cx| {
+            let deleted_id = HostId::new();
+            root.selected_host_id = Some(deleted_id);
+            handle_connections_event(
+                root,
+                &ConnectionsEvent::HostDeletionFinished {
+                    message: "主机已删除。".into(),
+                },
+                window,
+                cx,
+            );
+            assert!(
+                root.selected_host_id.is_none(),
+                "deleted host must be cleared from Root selection"
+            );
+            assert_eq!(root.center_panel, CenterPanel::Terminal);
+        });
     });
 }
 
