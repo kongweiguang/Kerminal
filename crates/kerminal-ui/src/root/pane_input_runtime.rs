@@ -88,7 +88,7 @@ impl RootView {
             || self
                 .pane_input_binding_requests
                 .get(&session_id)
-                .is_some_and(|(_, requested_owner)| requested_owner == &owner)
+                .is_some_and(|request| request.owner == owner)
         {
             return None;
         }
@@ -99,8 +99,14 @@ impl RootView {
             .wrapping_add(1)
             .max(1);
         let request_generation = self.pane_input_binding_request_generation;
-        self.pane_input_binding_requests
-            .insert(session_id.clone(), (request_generation, owner.clone()));
+        self.pane_input_binding_requests.insert(
+            session_id.clone(),
+            super::terminal_open::PaneInputBindingRequest {
+                generation: request_generation,
+                owner: owner.clone(),
+                output_during_lookup: None,
+            },
+        );
         let executor = self.services.executor.clone();
         let sessions = self.services.sessions.clone();
         let requested_session = session_id.clone();
@@ -117,8 +123,8 @@ impl RootView {
                     let request_is_current = root
                         .pane_input_binding_requests
                         .get(&requested_session)
-                        .is_some_and(|(generation, current_owner)| {
-                            *generation == request_generation && current_owner == &owner
+                        .is_some_and(|request| {
+                            request.generation == request_generation && request.owner == owner
                         });
                     if !request_is_current {
                         return;
@@ -183,6 +189,7 @@ impl RootView {
 
     /// 绑定 handler 与上下文并补读等待绑定的脏快照；blur 只清预编辑，不释放会话输入 owner。
     /// 焦点进出都重绘按键 context，避免搜索控件继承上一次画布聚焦时的 Tab 覆盖。
+    /// 首个回执直接到达新 Running 代次时，也要在撤销旧 handler 前承接同一 pane 的焦点。
     ///
     /// @author kongweiguang
     pub(super) fn install_pane_input_handler(
@@ -198,13 +205,13 @@ impl RootView {
         {
             return;
         }
-        self.terminal_view_bindings
-            .insert(binding.session_id.clone(), binding.clone());
         if self
             .pane_input_handlers
             .get(&binding.session_id)
             .is_some_and(|current| current.binding == binding)
         {
+            self.terminal_view_bindings
+                .insert(binding.session_id.clone(), binding.clone());
             self.command_line_projection
                 .observe_context(&binding, &context);
             self.terminal_command_contexts.insert(
@@ -219,6 +226,19 @@ impl RootView {
             self.restore_pending_pane_focus(&binding, cx);
             self.resume_bound_workspace_snapshot(&binding, cx);
             return;
+        }
+        if matches!(binding.owner, SessionOwner::Ui { .. })
+            && window.is_window_active()
+            && !window.has_active_prompt()
+            && self
+                .pane_input_handlers
+                .get(&binding.session_id)
+                .is_some_and(|old| {
+                    old.binding.owner == binding.owner
+                        && self.pane_input_binding_is_focused(&old.binding, window, cx)
+                })
+        {
+            self.focus_reconnect_anchor(&binding, window, cx);
         }
         let keyword_state = self.take_keyword_state_for_binding(&binding);
         self.invalidate_pane_input_handler(&binding.session_id, cx);
@@ -601,17 +621,20 @@ impl RootView {
         self.refresh_commands_session(cx);
     }
 
-    /// 自然退出先撤销未发送 work 并清理失效 resize 标记，再保留精确只读 binding 供历史交互。
+    /// 结束后保留服务核对的只读 binding，重连失败时即使旧 handler 已清理也可浏览历史。
     /// 仅当当前 pane 的实际 handler 仍聚焦且未被搜索、菜单或模态覆盖时，将物理焦点交给 Root。
+    /// 回焦意图记录交接后的 Root 焦点，恢复输入时仍由既有门禁判断用户是否已移开。
     ///
     /// @author kongweiguang
     pub(super) fn retire_pane_input_handler_for_history(
         &mut self,
         session_id: &SessionId,
+        observed_binding: Option<UiSessionBinding>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let binding = self.terminal_view_bindings.get(session_id).cloned();
+        let binding =
+            observed_binding.or_else(|| self.terminal_view_bindings.get(session_id).cloned());
         let should_focus_history = binding.as_ref().is_some_and(|binding| {
             let logical_binding_matches =
                 self.logical_focused_terminal_view_binding(cx).as_ref() == Some(binding);
@@ -667,13 +690,33 @@ impl RootView {
                 .clear_pending_transport_resize_after_exit(&pane_id, session_id);
         }
         self.invalidate_pane_input_handler(session_id, cx);
+        if should_focus_history && let Some(binding) = binding.as_ref() {
+            self.focus_reconnect_anchor(binding, window, cx);
+        }
         if let Some(binding) = binding {
             self.terminal_view_bindings
                 .insert(session_id.clone(), binding);
         }
-        if should_focus_history {
-            // 只在退出回执仍属于当前物理与逻辑焦点时恢复只读键盘路由；异步迟到回执不会夺走新目标或弹层焦点。
-            window.focus(&self.focus_handle, cx);
+    }
+
+    /// 旧 FocusHandle 将被销毁，暂由 Root 持有焦点。异步恢复时核对用户是否仍停在这个锚点。
+    ///
+    /// @author kongweiguang
+    fn focus_reconnect_anchor(
+        &mut self,
+        binding: &UiSessionBinding,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.focus_handle, cx);
+        if let SessionOwner::Ui { tab_id, pane_id } = &binding.owner {
+            self.remember_reconnect_pane_focus_intent(
+                tab_id.clone(),
+                pane_id.clone(),
+                binding.session_id.clone(),
+                window,
+                cx,
+            );
         }
     }
 

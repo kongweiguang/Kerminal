@@ -702,6 +702,36 @@ pub trait SessionService: Send + Sync {
         ))
     }
 
+    /// 工作台用同一份观测决定安装可写或只读绑定，避免把旧生命周期配给新代次。
+    ///
+    /// @author kongweiguang
+    async fn terminal_view_context(
+        &self,
+        session_id: SessionId,
+        owner: SessionOwner,
+    ) -> AppResult<Option<(SessionLifecycle, Option<TerminalCommandContext>)>> {
+        let Some(info) = self
+            .list(SessionFilter {
+                owner: Some(owner),
+                target: None,
+            })
+            .await?
+            .into_iter()
+            .find(|info| info.session_id == session_id)
+        else {
+            return Ok(None);
+        };
+        let context = if matches!(
+            info.lifecycle,
+            SessionLifecycle::Running | SessionLifecycle::Failed | SessionLifecycle::Exited
+        ) {
+            Some(self.terminal_command_context(session_id).await?)
+        } else {
+            None
+        };
+        Ok(Some((info.lifecycle, context)))
+    }
+
     /// 查询独立的 Shell 编辑快照能力；旧 adapter 默认明确降级，不改变普通终端输入。
     ///
     /// @author kongweiguang

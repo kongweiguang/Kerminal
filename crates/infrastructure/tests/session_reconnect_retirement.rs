@@ -15,10 +15,10 @@ use std::{
 
 use async_trait::async_trait;
 use kerminal_application::{
-    AppError, AppResult,
+    AppError, AppResult, PublicErrorCode,
     sessions::{
         CreateSessionRequest, SessionService, SessionTransport, SessionTransportControl,
-        SessionTransportFactory, SessionTransportOpenError,
+        SessionTransportFactory, SessionTransportOpenError, UiSessionBinding,
     },
 };
 use kerminal_domain::{
@@ -1048,7 +1048,7 @@ async fn restart_close_failure_retains_original_owner_until_retry_ack() {
     cleanup.expect("replacement transport closes cleanly");
 }
 
-/// 调用方 abort 后，后台 restart 仍完成旧 transport 收尾并把 Starting 收敛为可关闭的 Failed owner。
+/// 固定旧 transport 的收尾窗口，核对重连中同一终端的绘制如何等待，以及取消后历史是否重新可读。
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "current_thread")]
@@ -1093,6 +1093,31 @@ async fn aborted_restart_finishes_retirement_without_losing_cleanup_owner() {
         .await
         .expect("session remains registered while closing");
     assert_eq!(during_restart[0].lifecycle, SessionLifecycle::Starting);
+    let during_view = manager
+        .terminal_view_context(created.session_id.clone(), created.owner.clone())
+        .await
+        .expect("working pane remains observable during restart");
+
+    let binding = UiSessionBinding {
+        session_id: created.session_id.clone(),
+        owner: created.owner.clone(),
+        session_generation: context_before.session_generation,
+    };
+    let deferred_snapshot = manager
+        .render_snapshot_ui(binding.clone(), Default::default())
+        .await;
+    let wrong_owner_snapshot = manager
+        .render_snapshot_ui(
+            UiSessionBinding {
+                owner: SessionOwner::Ui {
+                    tab_id: TabId::new(),
+                    pane_id: PaneId::new(),
+                },
+                ..binding.clone()
+            },
+            Default::default(),
+        )
+        .await;
 
     caller.abort();
     assert!(
@@ -1137,10 +1162,40 @@ async fn aborted_restart_finishes_retirement_without_losing_cleanup_owner() {
     );
     assert_eq!(factory.opens.load(Ordering::Acquire), 1);
 
+    let recovered_snapshot = manager
+        .render_snapshot_ui(binding, Default::default())
+        .await;
+    let recovered_view = manager
+        .terminal_view_context(created.session_id.clone(), created.owner.clone())
+        .await
+        .expect("failed pane remains observable after cancellation");
+
     manager
         .close_all_until(Instant::now() + Duration::from_secs(2))
         .await
         .expect("retained original transport owner closes cleanly");
+    assert_eq!(during_view, Some((SessionLifecycle::Starting, None)));
+    let (lifecycle, context) = recovered_view.expect("the original pane still owns the session");
+    assert_eq!(lifecycle, SessionLifecycle::Failed);
+    assert_eq!(
+        context
+            .expect("failed pane can rebuild a read-only binding")
+            .session_generation,
+        context_before.session_generation,
+    );
+    assert_eq!(
+        deferred_snapshot
+            .expect_err("snapshot waits for recovery")
+            .public_code(),
+        PublicErrorCode::Cancelled
+    );
+    assert_eq!(
+        wrong_owner_snapshot
+            .expect_err("snapshot owner must match")
+            .public_code(),
+        PublicErrorCode::Conflict
+    );
+    recovered_snapshot.expect("original history is readable after the restart is cancelled");
     assert!(
         manager
             .list(Default::default())

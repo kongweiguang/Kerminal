@@ -120,7 +120,7 @@ pub struct SshServerFixture {
 
 impl SshServerFixture {
     /// 绑定动态 loopback 端口并启动真实 SSH handshake，避免单测依赖系统 sshd。
-    /// accepted task 的 abort handle 由 fixture 持有，使硬断只影响本用例连接并可等待 drop 计数。
+    /// fixture 直接持有 TCP socket，避免中止外层任务时 russh 的独立 worker 仍然保持连接。
     ///
     /// @author kongweiguang
     pub async fn spawn(options: SshServerOptions) -> AppResult<Self> {
@@ -173,14 +173,20 @@ impl SshServerFixture {
                 tokio::select! {
                     _ = task_shutdown.cancelled() => break,
                     accepted = listener.accept() => match accepted {
-                        Ok((stream, _)) => {
+                        Ok((mut stream, _)) => {
                             task_accepted_connections.fetch_add(1, Ordering::Relaxed);
                             let config = Arc::clone(&config);
                             let handler = server.new_client(None);
                             let closed_connections = Arc::clone(&task_closed_connections);
                             let connection_task = tokio::spawn(async move {
                                 let _closed = FixtureConnectionClosed(closed_connections);
-                                let _ = server::run_stream(config, stream, handler).await;
+                                let (server_stream, mut relay) = tokio::io::duplex(64 * 1024);
+                                let server = async {
+                                    if let Ok(session) = server::run_stream(config, server_stream, handler).await {
+                                        let _ = session.await;
+                                    }
+                                };
+                                let _ = tokio::join!(server, tokio::io::copy_bidirectional(&mut stream, &mut relay));
                             });
                             task_connection_abort_handles
                                 .lock()

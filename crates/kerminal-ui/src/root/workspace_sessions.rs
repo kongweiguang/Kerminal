@@ -560,6 +560,7 @@ impl RootView {
     }
 
     /// 对指定 pane 读取引擎当前视口；绑定尚未安装时保留 dirty，由安装回调补读且不回写 offset。
+    /// 重连中保留旧帧；已有合并的刷新信号则补读一次，避免 watch 合并生命周期和新提示符输出时漏帧。
     /// 尺寸失效或主/备用屏等拓扑变化后的有效快照才重查搜索；复制模式仅在同代快照确认后恢复跨视口操作。
     ///
     /// @author kongweiguang
@@ -699,6 +700,15 @@ impl RootView {
                         }
                     }
                     if follow_up {
+                        root.request_workspace_pane_snapshot(tab_id.clone(), pane_id.clone(), cx);
+                    }
+                }
+                Err(error) if error.public_code() == PublicErrorCode::Cancelled => {
+                    let follow_up = root
+                        .workspace_runtime
+                        .finish_snapshot_request(&pane_id, &session_id, token, false, true)
+                        .unwrap_or(false);
+                    if follow_up && root.workspace_tab_is_visible(&tab_id) {
                         root.request_workspace_pane_snapshot(tab_id.clone(), pane_id.clone(), cx);
                     }
                 }

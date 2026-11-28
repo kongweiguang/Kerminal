@@ -749,7 +749,7 @@ pub struct RootView {
     pane_input_handlers: HashMap<SessionId, PaneInputRegistration>,
     /// 只读绑定在 shell 退出后保留，输入 handler 的撤销不应丢弃历史操作归属。
     terminal_view_bindings: HashMap<SessionId, UiSessionBinding>,
-    pane_input_binding_requests: HashMap<SessionId, (u64, SessionOwner)>,
+    pane_input_binding_requests: HashMap<SessionId, terminal_open::PaneInputBindingRequest>,
     pane_input_binding_failures: HashSet<SessionId>,
     pane_input_binding_request_generation: u64,
     /// 输入绑定异步完成后，只有原 pane 意图和焦点仍成立才允许恢复焦点。

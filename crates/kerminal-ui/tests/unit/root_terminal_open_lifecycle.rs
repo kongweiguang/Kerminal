@@ -11,8 +11,7 @@ use kerminal_domain::{
 
 use crate::root::terminal_open::{
     lifecycle_context_generation_is_current, lifecycle_context_request_is_current,
-    lifecycle_retains_terminal_history, next_lifecycle_context_request_generation,
-    register_lifecycle_context_request,
+    lifecycle_retains_terminal_history, register_lifecycle_context_request,
 };
 
 /// 用实际 UI session owner 测试异步回执是否仍对应同一个 pane。
@@ -33,22 +32,34 @@ fn delayed_lifecycle_results_are_fenced_by_restart_and_running_ticket() {
     let session_id = SessionId::new();
     let owner = test_owner();
     let mut request_generation = 0;
-    let mut requests = HashMap::<SessionId, (u64, SessionOwner)>::new();
+    let mut requests = HashMap::new();
 
-    let old_running_ticket = next_lifecycle_context_request_generation(&mut request_generation);
-    requests.insert(session_id.clone(), (old_running_ticket, owner.clone()));
+    let old_running_ticket = register_lifecycle_context_request(
+        &mut request_generation,
+        &mut requests,
+        session_id.clone(),
+        owner.clone(),
+    );
     let old_context_generation = 7;
 
     // restart 开始时使先前 Running 查询失效；Starting 查询可能仍在异步执行。
     requests.remove(&session_id);
-    let starting_ticket = next_lifecycle_context_request_generation(&mut request_generation);
-    requests.insert(session_id.clone(), (starting_ticket, owner.clone()));
+    let starting_ticket = register_lifecycle_context_request(
+        &mut request_generation,
+        &mut requests,
+        session_id.clone(),
+        owner.clone(),
+    );
 
     // restart 完成时再失效在途 Starting 查询，然后处理新的 Running 观察。
     requests.remove(&session_id);
     let current_service_generation = 8;
-    let running_ticket = next_lifecycle_context_request_generation(&mut request_generation);
-    requests.insert(session_id.clone(), (running_ticket, owner.clone()));
+    let running_ticket = register_lifecycle_context_request(
+        &mut request_generation,
+        &mut requests,
+        session_id.clone(),
+        owner.clone(),
+    );
 
     // Ok(Some)、Ok(None)、Err 都在结果分支之前经过同一个票据门，旧回执无权修改 handler/status。
     for _result_kind in ["context", "empty", "error"] {
@@ -81,7 +92,7 @@ fn delayed_lifecycle_results_are_fenced_by_restart_and_running_ticket() {
     assert!(lifecycle_context_generation_is_current(1, None));
 }
 
-/// This unit test covers only the shared owner-scoped ticket primitive, not the GPUI Ready callback or its service lookup.
+/// 输出补查只随当前票据消化，换代后旧回执和旧输出标记都不能接管新请求。
 ///
 /// @author kongweiguang
 #[test]
@@ -89,7 +100,7 @@ fn newer_lifecycle_request_fences_the_initial_ready_ticket() {
     let session_id = SessionId::new();
     let owner = test_owner();
     let mut request_generation = 0;
-    let mut requests = HashMap::<SessionId, (u64, SessionOwner)>::new();
+    let mut requests = HashMap::new();
 
     let ready_ticket = register_lifecycle_context_request(
         &mut request_generation,
@@ -102,6 +113,7 @@ fn newer_lifecycle_request_fences_the_initial_ready_ticket() {
         ready_ticket,
         &owner,
     ));
+    requests.get_mut(&session_id).unwrap().output_during_lookup = Some(true);
 
     let lifecycle_ticket = register_lifecycle_context_request(
         &mut request_generation,
@@ -119,6 +131,7 @@ fn newer_lifecycle_request_fences_the_initial_ready_ticket() {
         lifecycle_ticket,
         &owner,
     ));
+    assert_eq!(requests[&session_id].output_during_lookup, Some(false));
 }
 
 /// Exited/Failed 保留只读历史，进入清理或终态后必须释放可操作的视口绑定。

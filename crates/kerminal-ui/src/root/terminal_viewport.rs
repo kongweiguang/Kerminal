@@ -21,7 +21,7 @@ pub(super) fn copy_frame_matches(captured: &RenderSnapshot, current: &RenderSnap
         && captured.scrollback_offset == current.scrollback_offset
 }
 
-/// 从持有 binding 的引擎重新读取视口，用于提交剪贴板前的校验。
+/// 提交剪贴板前复核实时视口。重连推迟绘制时，显式复制仍反馈本次选区已无法确认。
 ///
 /// @author kongweiguang
 pub(super) async fn verify_live_copy_frame(
@@ -29,16 +29,19 @@ pub(super) async fn verify_live_copy_frame(
     binding: &UiSessionBinding,
     captured: &RenderSnapshot,
 ) -> kerminal_application::AppResult<()> {
-    let current = sessions
+    match sessions
         .render_snapshot_ui(binding.clone(), Default::default())
-        .await?;
-    if copy_frame_matches(captured, &current) {
-        Ok(())
-    } else {
-        Err(kerminal_application::AppError::conflict(
-            "终端内容或视口已变化，复制已取消。",
-        ))
+        .await
+    {
+        Ok(current) if copy_frame_matches(captured, &current) => return Ok(()),
+        Err(error) if error.public_code() != kerminal_application::PublicErrorCode::Cancelled => {
+            return Err(error);
+        }
+        _ => {}
     }
+    Err(kerminal_application::AppError::conflict(
+        "终端内容或视口已变化，复制已取消。",
+    ))
 }
 
 impl RootView {

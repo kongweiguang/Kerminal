@@ -601,7 +601,7 @@ impl RootView {
         self.agent_needs_snapshot = false;
         self.clear_agent_creation_focus_for_terminal(session_id);
         if lifecycle_retains_terminal_history(lifecycle) {
-            self.retire_pane_input_handler_for_history(session_id, window, cx);
+            self.retire_pane_input_handler_for_history(session_id, None, window, cx);
         } else {
             self.invalidate_pane_input_handler(session_id, cx);
         }

@@ -22,7 +22,10 @@ use kerminal_application::{
         SftpChannelHandle, ShellScriptRequest, TerminalOpenRequest, TunnelChannelHandle,
         TunnelRequest,
     },
-    sessions::{SessionTransport, SessionTransportFactory},
+    sessions::{
+        CreateSessionRequest, SessionService, SessionTransport, SessionTransportFactory,
+        UiInputProjection, UiSessionBinding, UiTerminalInputRequest,
+    },
 };
 use kerminal_domain::{
     connections::{
@@ -31,9 +34,10 @@ use kerminal_domain::{
         SshJumpHost, SshRoute,
         credentials::{CredentialKind, CredentialMaterial, CredentialReference, CredentialScope},
     },
-    identity::HostId,
+    identity::{HostId, PaneId, TabId},
     sessions::{
-        SessionExitStatus, SessionTarget, SshInitialCommand, SshSessionTarget, TerminalSize,
+        SessionExitStatus, SessionLifecycle, SessionOwner, SessionTarget, SshInitialCommand,
+        SshSessionTarget, TerminalSize,
     },
 };
 #[allow(
@@ -52,7 +56,13 @@ use support::ssh_harness::{
     connection_service,
 };
 
-use kerminal_infrastructure::connections::SshSessionTransportFactory;
+use kerminal_infrastructure::{
+    connections::SshSessionTransportFactory,
+    sessions::{SessionManager, SessionRuntimeConfig},
+};
+use kerminal_terminal::input::{
+    InputModifiers, KeyPhase, TerminalInputEvent, TerminalKey, TerminalKeyEvent,
+};
 
 /// 使用 loopback fixture 地址生成不引用用户 home/config 的 SSH profile。
 fn profile_for(
@@ -2028,6 +2038,113 @@ async fn hard_tcp_disconnect_joins_parent_before_close_ack_and_reconnect() {
         .await
         .expect("replacement route closes normally");
     wait_for_all_fixture_connections_closed(&server).await;
+    server.shutdown().await;
+}
+
+/// 让重复 Tab 走真实 PTY，再硬断 TCP，验证同一 pane 自动换代并拒绝旧按键。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn repeated_tab_stays_on_its_ssh_generation_across_automatic_reconnect() {
+    let server = SshServerFixture::spawn(SshServerOptions::default())
+        .await
+        .expect("loopback server starts");
+    let (profile, credentials) = password_setup(&server);
+    let target = ssh_session_target(profile.host_id.clone());
+    let known_hosts = trusted_known_hosts(&server, &profile.endpoint);
+    let service = connection_service(profile, credentials, known_hosts);
+    let manager = SessionManager::new(
+        Arc::new(SshSessionTransportFactory::new(service.clone())),
+        tokio::runtime::Handle::current(),
+        SessionRuntimeConfig::default(),
+    );
+    manager.set_auto_reconnect_enabled(true).await.unwrap();
+    let created = manager
+        .create(CreateSessionRequest {
+            target,
+            owner: SessionOwner::Ui {
+                tab_id: TabId::new(),
+                pane_id: PaneId::new(),
+            },
+            size: TerminalSize::default(),
+            initial_palette: None,
+        })
+        .await
+        .expect("the first interactive SSH session opens");
+    let context = manager
+        .terminal_command_context(created.session_id.clone())
+        .await
+        .unwrap();
+    let mut input = UiTerminalInputRequest {
+        binding: UiSessionBinding {
+            session_id: created.session_id.clone(),
+            owner: created.owner.clone(),
+            session_generation: context.session_generation,
+        },
+        expected_context: None,
+        projection: UiInputProjection::Invalidates,
+        event: TerminalInputEvent::Key(TerminalKeyEvent {
+            key: TerminalKey::Tab,
+            phase: KeyPhase::Repeat,
+            modifiers: InputModifiers::default(),
+        }),
+    };
+    let repeated_tabs = [b'\t'; 32];
+    for _ in repeated_tabs {
+        manager.write_ui_input(input.clone()).await.unwrap();
+    }
+    wait_for_terminal_marker(&server, &repeated_tabs).await;
+    assert_eq!(
+        manager.list(Default::default()).await.unwrap()[0].lifecycle,
+        SessionLifecycle::Running
+    );
+    server.hard_disconnect_accepted_connections().await.unwrap();
+
+    let replacement = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let sessions = manager.list(Default::default()).await.unwrap();
+            let context = manager
+                .terminal_command_context(created.session_id.clone())
+                .await
+                .unwrap();
+            if sessions[0].lifecycle == SessionLifecycle::Running
+                && context.session_generation > input.binding.session_generation
+            {
+                break context;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("automatic recovery reopens the original SSH session");
+    assert_eq!(replacement.owner, created.owner);
+    assert_eq!(
+        manager
+            .write_ui_input(input.clone())
+            .await
+            .unwrap_err()
+            .public_code(),
+        PublicErrorCode::Conflict
+    );
+    input.binding.session_generation = replacement.session_generation;
+    input.event = TerminalInputEvent::Text("new-generation-input".to_owned());
+    manager.write_ui_input(input).await.unwrap();
+    wait_for_terminal_marker(&server, b"new-generation-input").await;
+    {
+        let captured = server.terminal_input.lock().unwrap();
+        let expected = [repeated_tabs.as_slice(), b"new-generation-input"].concat();
+        assert_eq!(
+            captured.concat(),
+            expected,
+            "recovery must not replay old keys"
+        );
+    }
+    manager
+        .close_all_until(tokio::time::Instant::now() + std::time::Duration::from_secs(5))
+        .await
+        .unwrap();
+    wait_for_all_fixture_connections_closed(&server).await;
+    assert_eq!(service.cleanup_status().reserved_route_owners, 0);
     server.shutdown().await;
 }
 

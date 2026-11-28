@@ -2786,7 +2786,7 @@ impl SessionService for SessionManager {
         })
     }
 
-    /// 返回同一 session 中实际 shell markers、owner 与输入 generation 的一致性快照。
+    /// 非视图调用只消费实际 shell markers、owner 与输入 generation。
     ///
     /// @author kongweiguang
     async fn terminal_command_context(
@@ -2794,7 +2794,35 @@ impl SessionService for SessionManager {
         session_id: SessionId,
     ) -> AppResult<TerminalCommandContext> {
         let session = self.session(&session_id).await?;
-        Ok(terminal_command_context_for(&session).await)
+        Ok(terminal_command_context_for(&session).await.1)
+    }
+
+    /// 工作台在同一把状态锁下核对 owner、生命周期与代次，防止跨重连拼出错误的只读绑定。
+    ///
+    /// @author kongweiguang
+    async fn terminal_view_context(
+        &self,
+        session_id: SessionId,
+        owner: SessionOwner,
+    ) -> AppResult<Option<(SessionLifecycle, Option<TerminalCommandContext>)>> {
+        let session = match self.session(&session_id).await {
+            Ok(session) => session,
+            Err(error)
+                if error.public_code() == kerminal_application::PublicErrorCode::NotFound =>
+            {
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
+        let (lifecycle, context) = terminal_command_context_for(&session).await;
+        Ok((context.owner == owner).then(|| {
+            let context = matches!(
+                lifecycle,
+                SessionLifecycle::Running | SessionLifecycle::Failed | SessionLifecycle::Exited
+            )
+            .then_some(context);
+            (lifecycle, context)
+        }))
     }
 
     /// 能力握手与命令生命周期分开校验，允许失效的 UI 投影通过真实 Shell 快照恢复。
@@ -3326,7 +3354,7 @@ impl SessionService for SessionManager {
         Ok(state.engine.render_snapshot(request))
     }
 
-    /// Reads a workspace snapshot only when its exact visible binding is still eligible for history access.
+    /// 重连期间让原可见 owner 保留上一帧，等生命周期事件补读；真正失效的绑定仍按历史访问门禁拒绝。
     ///
     /// @author kongweiguang
     async fn render_snapshot_ui(
@@ -3336,6 +3364,15 @@ impl SessionService for SessionManager {
     ) -> AppResult<RenderSnapshot> {
         let session = self.session(&binding.session_id).await?;
         let mut state = session.state.lock().await;
+        if state.info.lifecycle == SessionLifecycle::Starting
+            && matches!(
+                state.info.owner,
+                SessionOwner::Ui { .. } | SessionOwner::Agent { .. }
+            )
+            && state.info.owner == binding.owner
+        {
+            return Err(AppError::cancelled("等待终端重连完成后刷新快照"));
+        }
         let shell = session.shell_integration.lock().await;
         if !ui_history_access_is_current(&session, &state, &shell, &binding) {
             return Err(AppError::conflict("可见终端快照目标或 generation 已失效"));
@@ -5297,20 +5334,25 @@ fn pending_command_write_accepts_marker(
     }
 }
 
-/// 生成可用于 inline suggestion 的有界快照；命令行文本始终只由 UI 的 typed input 维护。
+/// 同锁读取生命周期与输入上下文，保留重连代次和会话状态之间的一致性。
 ///
 /// @author kongweiguang
-async fn terminal_command_context_for(session: &ManagedSession) -> TerminalCommandContext {
+async fn terminal_command_context_for(
+    session: &ManagedSession,
+) -> (SessionLifecycle, TerminalCommandContext) {
     let shell_dialect = *session.shell_dialect.read().await;
     let shell_integration_enabled = *session.shell_integration_enabled.read().await;
     let state = session.state.lock().await;
     let shell = session.shell_integration.lock().await;
-    terminal_command_context_from_state(
-        session,
-        &state,
-        &shell,
-        shell_dialect,
-        shell_integration_enabled,
+    (
+        state.info.lifecycle,
+        terminal_command_context_from_state(
+            session,
+            &state,
+            &shell,
+            shell_dialect,
+            shell_integration_enabled,
+        ),
     )
 }
 
@@ -5659,7 +5701,7 @@ async fn write_ui_input_inner_with_receipt(
         // 焦点报告为固定的短协议帧；共用输入 gate 与 writer 锁可保持命令顺序，且不注册为用户行编辑。
         write_input_bytes(&session, &bytes, &cancellation, &bytes_written).await?;
         return Ok(UiTerminalCommandSubmissionReceipt {
-            context: terminal_command_context_for(&session).await,
+            context: terminal_command_context_for(&session).await.1,
             command_associated: false,
         });
     }
@@ -5751,7 +5793,7 @@ async fn write_ui_input_inner_with_receipt(
     finish_terminal_input_write(&session, generation, result.is_err()).await;
     result?;
     Ok(UiTerminalCommandSubmissionReceipt {
-        context: terminal_command_context_for(&session).await,
+        context: terminal_command_context_for(&session).await.1,
         command_associated: capture_command,
     })
 }

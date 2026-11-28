@@ -654,7 +654,6 @@ fn split_probe_rect_contains(parent: SplitProbeRect, child: SplitProbeRect) -> b
         && child.y + child.height <= parent.y + parent.height + SPLIT_GEOMETRY_TOLERANCE
 }
 
-const VISUAL_BELL_OPACITY: f32 = 0.08;
 const VISUAL_BELL_BORDER_OPACITY: f32 = 0.55;
 const PROMPT_MARKER_HEIGHT: f32 = 2.0;
 const PROMPT_MARKER_NORMAL_WIDTH_RATIO: f32 = 0.5;
@@ -856,6 +855,7 @@ fn terminal_echo_candidate(
 /// Canvas 是自定义 Element，父级填满空间不会替它推导高度，因此必须显式填满父容器，
 /// 否则 request_layout 的 auto 尺寸会让行数计算为零并呈现空白终端。
 /// 帧上下文只转移原参数；只读绘制绑定用于已结束 pane 的历史操作，输入仍绑定独立 handler。
+/// 视觉响铃只短暂描边，避免远端补全反复响铃时整片终端和壁纸变色。
 /// feature-only echo 样本在匹配文字 paint 后读取窗口活动位，作为观测字段，不增设轮询或准入条件。
 ///
 /// @author kongweiguang
@@ -1597,10 +1597,6 @@ pub(crate) fn terminal_canvas(
                     }
                 }
                 if state.visual_bell_active {
-                    window.paint_quad(fill(
-                        bounds,
-                        paint_theme.accent.opacity(VISUAL_BELL_OPACITY),
-                    ));
                     window.paint_quad(gpui_kit::outline(
                         bounds,
                         paint_theme.accent.opacity(VISUAL_BELL_BORDER_OPACITY),

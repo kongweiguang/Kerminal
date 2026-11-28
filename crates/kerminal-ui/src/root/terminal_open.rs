@@ -178,17 +178,33 @@ fn next_lifecycle_context_request_generation(generation: &mut u64) -> u64 {
     *generation
 }
 
-/// Ready and later lifecycle observations share one ticket registry so either result can invalidate the other.
+/// 共享票据隔离迟到的查找结果；只有能观察生命周期的查询可以合并输出后的补查。
+///
+/// @author kongweiguang
+pub(super) struct PaneInputBindingRequest {
+    pub(super) generation: u64,
+    pub(super) owner: SessionOwner,
+    pub(super) output_during_lookup: Option<bool>,
+}
+
+/// Ready 和生命周期观察共用请求票据，输出事件只登记一次补查而不取消在途查询。
 ///
 /// @author kongweiguang
 fn register_lifecycle_context_request(
     generation: &mut u64,
-    requests: &mut std::collections::HashMap<SessionId, (u64, SessionOwner)>,
+    requests: &mut std::collections::HashMap<SessionId, PaneInputBindingRequest>,
     session_id: SessionId,
     owner: SessionOwner,
 ) -> u64 {
     let request_generation = next_lifecycle_context_request_generation(generation);
-    requests.insert(session_id, (request_generation, owner));
+    requests.insert(
+        session_id,
+        PaneInputBindingRequest {
+            generation: request_generation,
+            owner,
+            output_during_lookup: Some(false),
+        },
+    );
     request_generation
 }
 
@@ -204,13 +220,12 @@ fn terminal_echo_probe_may_start(fresh_probe_pending: bool, exact_binding_instal
 ///
 /// @author kongweiguang
 fn lifecycle_context_request_is_current(
-    current: Option<&(u64, SessionOwner)>,
+    current: Option<&PaneInputBindingRequest>,
     request_generation: u64,
     owner: &SessionOwner,
 ) -> bool {
-    current.is_some_and(|(generation, current_owner)| {
-        *generation == request_generation && current_owner == owner
-    })
+    current
+        .is_some_and(|request| request.generation == request_generation && &request.owner == owner)
 }
 
 /// 首次创建 session 时可能尚无服务观察，允许其 context；已观察过的 pane 则拒绝旧代次。
@@ -273,6 +288,7 @@ impl RootView {
 
     /// Ready 不重放创建前已发布的 Running lifecycle，因此可见首帧接管后显式查 context；后台恢复 pane 等待焦点路径按需绑定。
     /// lifecycle 仍查询隐藏 pane 以退休历史；只有所属 tab 可见时才安装 Running handler，且每个回执都经过身份与 generation 门禁。
+    /// Starting 停用写入但保留原画面绑定；失败或退出用服务核对的代次恢复只读能力。
     /// Fresh probe 只在可见 pane 的精确 binding 真正安装后触发；若 Ready 入场或回执时 pane 已隐藏，
     /// 则消费 fresh 标记并记录固定拒绝原因，不延迟到用户之后激活 pane 时注入探针。普通输入绑定仍由焦点路径按需恢复。
     /// 此入口只协调 UI pane，从 tab/pane 派生 owner，避免调用方传入互相矛盾的身份。
@@ -323,26 +339,9 @@ impl RootView {
             let lookup_owner = owner.clone();
             let input_context = executor
                 .run(move |_| async move {
-                    let listed = sessions
-                        .list(SessionFilter {
-                            owner: Some(lookup_owner),
-                            target: None,
-                        })
-                        .await?;
-                    let Some(info) = listed
-                        .into_iter()
-                        .find(|info| info.session_id == lookup_session_id)
-                    else {
-                        return Ok(None);
-                    };
-                    let lifecycle = info.lifecycle;
-                    if lifecycle != SessionLifecycle::Running {
-                        return Ok(Some((lifecycle, None)));
-                    }
                     sessions
-                        .terminal_command_context(lookup_session_id)
+                        .terminal_view_context(lookup_session_id, lookup_owner)
                         .await
-                        .map(|context| Some((lifecycle, Some(context))))
                 })
                 .await;
             let _ = cx.update_window(window_handle, move |_, window, app| {
@@ -357,7 +356,9 @@ impl RootView {
                     {
                         return;
                     }
-                    root.pane_input_binding_requests.remove(&session_id);
+                    let output_during_lookup = root.pane_input_binding_requests.remove(&session_id)
+                        .and_then(|request| request.output_during_lookup)
+                        .unwrap_or(false);
                     if require_visible_tab && !root.workspace_tab_is_visible(&tab_id) {
                         #[cfg(feature = "acceptance-metrics")]
                         if fresh_probe_pending.swap(false, Ordering::AcqRel) {
@@ -375,23 +376,60 @@ impl RootView {
                         root.invalidate_pane_input_handler(&session_id, cx);
                         return;
                     }
-                    if let Ok(Some((_, Some(context)))) = input_context.as_ref()
-                        && !lifecycle_context_generation_is_current(
+                    let stale_observation = matches!(
+                        input_context.as_ref(),
+                        Ok(Some((_, Some(context)))) if !lifecycle_context_generation_is_current(
                             context.session_generation,
                             root.session_action_projection(&pane_id)
                                 .map(|projection| projection.binding.session_generation),
                         )
+                    );
+                    if output_during_lookup
+                        && (stale_observation
+                            || !matches!(input_context.as_ref(), Ok(Some((SessionLifecycle::Running, Some(_))))))
+                        && root.workspace_tab_is_visible(&tab_id)
                     {
-                        // 迟到的旧 generation 不得撤销或覆盖当前 pane 的输入绑定。
+                        root.request_terminal_input_context_reconcile(
+                            tab_id,
+                            pane_id,
+                            session_id,
+                            true,
+                            #[cfg(feature = "acceptance-metrics")]
+                            fresh_probe_pending,
+                            cx,
+                        );
+                        return;
+                    }
+                    if stale_observation {
                         return;
                     }
                     match input_context {
-                        Ok(Some((lifecycle, None)))
-                            if lifecycle_retains_terminal_history(lifecycle) =>
-                        {
-                            root.retire_pane_input_handler_for_history(&session_id, window, cx);
+                        Ok(Some((SessionLifecycle::Starting, None))) => {
+                            root.retire_pane_input_handler_for_history(
+                                &session_id,
+                                None,
+                                window,
+                                cx,
+                            );
                         }
-                        Ok(Some((_, Some(context))))
+                        Ok(Some((lifecycle, Some(context))))
+                            if lifecycle_retains_terminal_history(lifecycle)
+                                && context.session_id == session_id
+                                && context.owner == owner =>
+                        {
+                            let binding = UiSessionBinding {
+                                session_id: context.session_id,
+                                owner: context.owner,
+                                session_generation: context.session_generation,
+                            };
+                            root.retire_pane_input_handler_for_history(
+                                &session_id,
+                                Some(binding),
+                                window,
+                                cx,
+                            );
+                        }
+                        Ok(Some((SessionLifecycle::Running, Some(context))))
                             if context.session_id == session_id && context.owner == owner =>
                         {
                             let binding = UiSessionBinding {
@@ -489,7 +527,7 @@ impl RootView {
     /// 验收探针仅由精确匹配的 fresh pane generation 或新建 split 输入 binding 首次成功安装触发，恢复和重连不启动探针。
     /// acceptance-metrics watch task 若早于异步输入绑定启动，会在每次收到变化后重试读取 generation；首次成功后固定该代。
     /// 新 tab 的持久化失败需将 Ready session 转交 orphan cleanup，避免 pane 不可见后遗留运行资源。
-    /// lifecycle 仅触发换代核对而不终止订阅；旧帧可见但目录要等当前绑定的有效快照重新确认。
+    /// lifecycle 仅触发换代核对而不终止订阅；合并流跳过 lifecycle 时，可见 pane 的首次输出也能补装绑定。
     ///
     /// @author kongweiguang
     pub(super) fn open_workspace_terminal_pane(
@@ -1458,8 +1496,14 @@ impl RootView {
                                 let request_generation = next_lifecycle_context_request_generation(
                                     &mut root.pane_input_binding_request_generation,
                                 );
-                                root.pane_input_binding_requests
-                                    .insert(watch_session_id.clone(), (request_generation, owner));
+                                root.pane_input_binding_requests.insert(
+                                    watch_session_id.clone(),
+                                    PaneInputBindingRequest {
+                                        generation: request_generation,
+                                        owner,
+                                        output_during_lookup: None,
+                                    },
+                                );
                                 Some(())
                             })
                             .ok()
@@ -1618,6 +1662,26 @@ impl RootView {
                 }
                 if change.kind != SessionChangeKind::Lifecycle {
                     let _ = this.update(cx, |root, cx| {
+                        if change.kind == SessionChangeKind::Output
+                            && root.workspace_tab_is_visible(&tab_id)
+                            && !root.pane_input_handlers.contains_key(&watch_session_id)
+                        {
+                            if let Some(pending) = root
+                                .pane_input_binding_requests
+                                .get_mut(&watch_session_id)
+                                .and_then(|request| request.output_during_lookup.as_mut())
+                            {
+                                *pending = true;
+                                return;
+                            }
+                            root.request_snapshot_binding_reconcile(
+                                tab_id.clone(),
+                                pane_id.clone(),
+                                watch_session_id.clone(),
+                                cx,
+                            );
+                            return;
+                        }
                         root.request_workspace_pane_snapshot(tab_id.clone(), pane_id.clone(), cx);
                     });
                 }
