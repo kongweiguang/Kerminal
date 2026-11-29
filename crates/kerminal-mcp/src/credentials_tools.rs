@@ -123,10 +123,6 @@ async fn upsert_host(
         Ok(host) => host,
         Err(error) => return failure(error),
     };
-    let port = args.port.unwrap_or(22);
-    if port == 0 {
-        return failure(AppError::invalid("port must be between 1 and 65535"));
-    }
     let protocol = match args.protocol.as_deref().map(str::trim) {
         None | Some("") => existing
             .as_ref()
@@ -144,6 +140,19 @@ async fn upsert_host(
         return failure(AppError::capability_not_supported(
             "credential upsert supports SSH, SFTP, and RDP hosts",
         ));
+    }
+    // 更新既有主机且省略可选 port 时保留原端口；新建时按协议取默认端口（RDP=3389，其余=22）。
+    let default_port = if protocol == RemoteProtocol::Rdp {
+        3389
+    } else {
+        22
+    };
+    let port = args
+        .port
+        .or_else(|| existing.as_ref().map(|host| host.endpoint.port))
+        .unwrap_or(default_port);
+    if port == 0 {
+        return failure(AppError::invalid("port must be between 1 and 65535"));
     }
 
     let authentication_mode = match resolve_authentication_mode(
@@ -179,10 +188,23 @@ async fn upsert_host(
                     HostCredentialSlot::TargetPassword
                 };
                 credential_changes.push(HostCredentialChange::Replace { slot, secret });
-            } else if existing.as_ref().and_then(credential_reference).is_none() {
-                return failure(AppError::invalid(
-                    "password authentication requires password when creating a new host or switching from another authType",
-                ));
+            } else {
+                // 仅当既有主机原本就保存了对应密码凭据时才允许省略 password，防止 privateKey -> password 切换绕过校验。
+                let has_existing_password = existing.as_ref().is_some_and(|host| {
+                    if protocol == RemoteProtocol::Rdp {
+                        host.rdp_password.is_some()
+                    } else {
+                        matches!(
+                            host.authentication,
+                            Some(SshAuthentication::Password { .. })
+                        )
+                    }
+                });
+                if !has_existing_password {
+                    return failure(AppError::invalid(
+                        "password authentication requires password when creating a new host or switching from another authType",
+                    ));
+                }
             }
         }
         HostAuthenticationMode::PrivateKey => {

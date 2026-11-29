@@ -11,8 +11,15 @@ use kerminal_application::{AppError, AppResult};
 use uuid::Uuid;
 
 /// 缓存与用户原始文件分离，允许会话关闭后继续粘贴直到工厂关闭。
+///
+/// 先规范化系统临时目录（消除 macOS `/var -> private/var` 等系统级符号链接），
+/// 避免逐层目录防链接检查在 macOS 上误判系统根路径为不安全。
+///
+/// @author kongweiguang
 pub fn clipboard_cache_root() -> PathBuf {
-    std::env::temp_dir().join("Kerminal").join("rdp-clipboard")
+    let base = std::env::temp_dir();
+    let canonical = fs::canonicalize(&base).unwrap_or(base);
+    canonical.join("Kerminal").join("rdp-clipboard")
 }
 
 /// 批次只持有本次独占创建的目录，失败时可安全删除未完成内容。
@@ -107,7 +114,9 @@ pub fn cleanup_empty_session(root: &Path, session_id: Uuid) -> AppResult<()> {
                 error,
             ));
         }
-        Ok(metadata) if is_link(&metadata) || !metadata.is_dir() => return Err(invalid()),
+        Ok(metadata) if is_link_path(&path, &metadata) || !metadata.is_dir() => {
+            return Err(invalid());
+        }
         Ok(_) => {}
     }
     ensure_existing_chain(root)?;
@@ -166,7 +175,29 @@ pub(super) fn ensure_existing_chain(path: &Path) -> AppResult<()> {
         let metadata = fs::symlink_metadata(directory).map_err(|error| {
             AppError::infrastructure_with_source("读取 RDP 剪贴板缓存失败", error)
         })?;
-        if is_link(&metadata) || !metadata.is_dir() {
+        if is_link_path(directory, &metadata) || !metadata.is_dir() {
+            return Err(invalid());
+        }
+    }
+    Ok(())
+}
+
+/// 仅校验受信任规范根之下的相对段是否出现符号链接或名称代理重解析点，
+/// 避免 macOS `/var`/`/tmp` 或 Windows OneDrive 祖先目录导致合法用户文件被拒。
+///
+/// @author kongweiguang
+pub(super) fn ensure_existing_chain_under(base: &Path, path: &Path) -> AppResult<()> {
+    if !base.is_absolute() || !path.is_absolute() {
+        return Err(invalid());
+    }
+    let relative = path.strip_prefix(base).map_err(|_| invalid())?;
+    let mut current = base.to_path_buf();
+    for component in relative.components() {
+        current.push(component);
+        let metadata = fs::symlink_metadata(&current).map_err(|error| {
+            AppError::infrastructure_with_source("读取 RDP 剪贴板目录失败", error)
+        })?;
+        if is_link_path(&current, &metadata) || !metadata.is_dir() {
             return Err(invalid());
         }
     }
@@ -177,7 +208,7 @@ pub(super) fn ensure_existing_chain(path: &Path) -> AppResult<()> {
 pub(super) fn ensure_directory(path: &Path) -> AppResult<()> {
     match fs::symlink_metadata(path) {
         Ok(metadata) => {
-            if is_link(&metadata) || !metadata.is_dir() {
+            if is_link_path(path, &metadata) || !metadata.is_dir() {
                 return Err(invalid());
             }
             return Ok(());
@@ -202,26 +233,83 @@ pub(super) fn ensure_directory(path: &Path) -> AppResult<()> {
     }
     let metadata = fs::symlink_metadata(path)
         .map_err(|error| AppError::infrastructure_with_source("读取 RDP 剪贴板目录失败", error))?;
-    if is_link(&metadata) || !metadata.is_dir() {
+    if is_link_path(path, &metadata) || !metadata.is_dir() {
         return Err(invalid());
     }
     Ok(())
 }
 
-/// Windows junction 同样会重定向目录，必须和符号链接一起拒绝。
-pub(super) fn is_link(metadata: &fs::Metadata) -> bool {
+/// 判断给定路径及其 `symlink_metadata` 是否为符号链接或目录重定向（名称代理重解析点）。
+///
+/// Windows 上依据 WinNT 官方 `IsReparseTagNameSurrogate(tag)`（bit 29 = `0x2000_0000`）
+/// 精准区分符号链接/Junction/Mount Point 与 OneDrive Cloud 占位符等非重定向过滤驱动；
+/// 标签无法读取时保守返回 `true`（fail-closed）。
+///
+/// @author kongweiguang
+pub(super) fn is_link_path(path: &Path, metadata: &fs::Metadata) -> bool {
     if metadata.file_type().is_symlink() {
         return true;
     }
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
-        metadata.file_attributes() & 0x400 != 0
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0 {
+            return false;
+        }
+        match windows_reparse_tag(path) {
+            Some(tag) => is_windows_name_surrogate_tag(tag),
+            None => true,
+        }
     }
     #[cfg(not(windows))]
     {
+        let _ = path;
         false
     }
+}
+
+/// 按 WinNT `IsReparseTagNameSurrogate` 规则判断重解析标签是否会重定向路径。
+///
+/// @author kongweiguang
+#[cfg(any(windows, test))]
+pub(super) fn is_windows_name_surrogate_tag(tag: u32) -> bool {
+    (tag & 0x2000_0000) != 0
+}
+
+#[cfg(windows)]
+fn windows_reparse_tag(path: &Path) -> Option<u32> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::{
+        Foundation::INVALID_HANDLE_VALUE,
+        Storage::FileSystem::{FindClose, FindFirstFileW, WIN32_FIND_DATAW},
+    };
+    let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+    if wide.is_empty() {
+        return None;
+    }
+    const BACKSLASH: u16 = b'\\' as u16;
+    const SLASH: u16 = b'/' as u16;
+    const COLON: u16 = b':' as u16;
+    while wide.len() > 1 && matches!(wide.last(), Some(&BACKSLASH | &SLASH)) {
+        if wide.len() == 3 && wide[1] == COLON {
+            return Some(0);
+        }
+        wide.pop();
+    }
+    if wide.len() == 2 && wide[1] == COLON {
+        return Some(0);
+    }
+    wide.push(0);
+    let mut data: WIN32_FIND_DATAW = unsafe { std::mem::zeroed() };
+    let handle = unsafe { FindFirstFileW(wide.as_ptr(), &mut data) };
+    if handle == INVALID_HANDLE_VALUE {
+        return None;
+    }
+    unsafe {
+        FindClose(handle);
+    }
+    Some(data.dwReserved0)
 }
 
 /// 只移除当前拥有的目录，拒绝最终路径被替换为链接。
@@ -234,7 +322,9 @@ fn remove_directory(path: &Path) -> AppResult<()> {
                 error,
             ));
         }
-        Ok(metadata) if is_link(&metadata) || !metadata.is_dir() => return Err(invalid()),
+        Ok(metadata) if is_link_path(path, &metadata) || !metadata.is_dir() => {
+            return Err(invalid());
+        }
         Ok(_) => {}
     }
     let parent = path.parent().ok_or_else(invalid)?;

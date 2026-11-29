@@ -143,12 +143,23 @@ impl IronRdpSessionFactory {
             session.cancellation.cancel();
         }
         let mut completed = 0;
+        let mut first_error = None;
         for session in sessions {
-            session.close_until(deadline).await?;
-            completed += 1;
+            match session.close_until(deadline).await {
+                Ok(()) => completed += 1,
+                Err(error) => {
+                    first_error.get_or_insert(error);
+                }
+            }
         }
-        self.cleanup_clipboard_cache(deadline).await?;
-        Ok(completed)
+        // 即使个别会话回收失败或超时，也必须继续收尾其余会话与磁盘剪贴板缓存，避免临时文件泄漏。
+        if let Err(error) = self.cleanup_clipboard_cache(deadline).await {
+            first_error.get_or_insert(error);
+        }
+        match first_error {
+            Some(error) => Err(error),
+            None => Ok(completed),
+        }
     }
 
     /// 清理任务跨超时保留 owner；重试等待同一任务，不冒称缓存已释放。

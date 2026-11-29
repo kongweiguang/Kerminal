@@ -31,9 +31,9 @@
 
 终端 `colorScheme` 可为 `kerminal`、`tokyoNight`、`solarized`、`github`、`catppuccin`、`dracula`、`nord`、`gruvbox` 或 `oneDark`。`fontFamily` 可为系统字体族名，也兼容旧版逗号分隔的候选字体列表；绘制时按顺序选择已安装字体，不可用时使用应用回退规则。`fontSize` 为 10–24 的整数，`lineHeight` 为 1.0–1.8 的数值，`scrollback` 为 1000–50000 行；超出范围的配置会被 validator 拒绝。
 
-终端设置还接受以下字段，缺省时保持兼容：`bellMode` 为 `none`（默认）、`visual`、`sound` 或 `notification`；`backgroundCommandNotifySeconds` 默认 10，范围 0–3600，0 表示关闭；`osc52ClipboardWrite`、`confirmMultilinePaste`、`fontLigatures` 默认 `true`；`fontFallbacks` 默认空数组，最多 8 项，每项非空、最多 128 字符且不含控制字符；`minimumContrast` 默认 1.0，范围 1.0–21.0，必须为有限数值。这些字段目前是配置契约，运行态行为由后续能力接入。
+终端设置还接受以下字段，缺省时保持兼容：`bellMode` 为 `none`（默认）、`visual`、`sound` 或 `notification`；`backgroundCommandNotifySeconds` 默认 10，范围 0–3600，0 表示关闭；`osc52ClipboardWrite`、`confirmMultilinePaste`、`fontLigatures` 默认 `true`；`fontFallbacks` 默认空数组，最多 8 项，每项非空、最多 128 字符且不含控制字符；`minimumContrast` 默认 1.0，范围 1.0–21.0，必须为有限数值。
 
-`customColorSchemes` 最多包含 32 套，每套包含非空唯一 `id`、`name`、`foreground`、`background`、`cursor` 和 16 个元素的 `ansi` 数组；所有颜色均使用 `#RRGGBB`。可选 `customColorSchemeId` 必须引用其中的 `id`；为空或省略表示不选择自定义方案。自定义色盘目前只保存和校验，尚未接入终端绘制。关键词规则的 `triggerAction` 可为 `none`（默认）、`notify` 或 `tabBadge`，动作执行由后续能力接入。
+`customColorSchemes` 最多包含 32 套，每套包含非空唯一 `id`、`name`、`foreground`、`background`、`cursor` 和 16 个元素的 `ansi` 数组；所有颜色均使用 `#RRGGBB`。可选 `customColorSchemeId` 必须引用其中的 `id`；为空或省略表示不选择自定义方案，非空时在终端绘制中优先生效。关键词规则的 `triggerAction` 可为 `none`（默认）、`notify` 或 `tabBadge`。
 
 `cursorStyle` 可为 `block`、`bar` 或 `underline`，`cursorBlink` 控制默认光标闪烁。`rightClickBehavior` 可为 `none`、`paste` 或 `menu`；`selectionCopy`、`showTabNumbers`、`confirmCloseTab` 和 `autoReconnect` 分别控制选中复制、标签序号、关闭确认和自动重连。`macOptionIsMeta` 只用于 macOS。旧 `showCommandBlockRail` 字段保留兼容，设置界面不再提供该选项。
 
@@ -170,7 +170,7 @@ shell = "<installed-shell-executable>"
 args = []
 ```
 
-SSH/SFTP 高级项使用当前 snake_case 字段：`[ssh_options.terminal]` 的 `connect_timeout_seconds` 为 1–600 秒（默认 30），`keepalive_seconds` 为 0–600 秒（默认 60，0 关闭）；`term` 是无空白/控制字符、最多 128 字节的终端类型，省略时使用 `xterm-256color`；`working_directory` 为非空且不含控制字符的默认目录。显式启动和恢复目录优先，默认目录不覆盖正在浏览或恢复的位置。`forward_agent` 为布尔值，默认 `false`；`host_key_policy` 为 `autoTrust`（默认）或 `strict`。两项当前随主机配置和连接 profile 保存传递，运行时转发及严格主机密钥策略由后续能力接入。
+SSH/SFTP 高级项使用当前 snake_case 字段：`[ssh_options.terminal]` 的 `connect_timeout_seconds` 为 1–600 秒（默认 30），`keepalive_seconds` 为 0–600 秒（默认 60，0 关闭）；`term` 是无空白/控制字符、最多 128 字节的终端类型，省略时使用 `xterm-256color`；`working_directory` 为非空且不含控制字符的默认目录。显式启动和恢复目录优先，默认目录不覆盖正在浏览或恢复的位置。`forward_agent` 为布尔值，默认 `false`；`host_key_policy` 为 `autoTrust`（默认）或 `strict`，严格策略下首次连接未知主机或指纹变更时将触发显式确认/拒绝，不静默信任。
 
 `[ssh_options.sftp]` 的 `enabled` 默认 true，仅控制 SSH 主机附带的文件能力；`protocol = "sftp"` 始终提供文件能力，旧文件的 `enabled = false` 不会禁用该类型，下次显式保存时规范化为 true。可选 `local_start_directory` 必须是当前平台绝对路径，`remote_start_directory` 使用规范远端路径；`preserve_mtime` 默认 true，`follow_source_symlinks` 默认 false。`concurrency` 省略时继承全局每主机并发，填写时为 1–8 且仍受全局总上限约束。SSH 关闭附带 SFTP 只拒绝之后的文件/传输准入，不断开 SSH 终端或强杀在途任务。链接选项仅解引用源端，并检查范围、环路和断链；目标写入和删除不跟随链接。
 

@@ -139,6 +139,8 @@ impl RootView {
         self.host_shutdown_requested = true;
         self.pending_quit_intent = None;
         self.quit_ready_intent = Some(intent.clone());
+        // 独立 RDP 窗口会在下方 content close 过程中被销毁；先清除主窗口侧映射，避免 StopFailed 残留失效窗口句柄。
+        self.rdp_detached.clear();
         let (jobs, first_error) =
             begin_plugin_closes(&mut self.content_host, &mut self.plugin_tools, deadline, cx);
         if jobs.is_empty() {

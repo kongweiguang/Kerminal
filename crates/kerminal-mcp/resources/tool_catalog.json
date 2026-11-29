@@ -53,7 +53,8 @@
               "port-forward",
               "history",
               "config",
-              "credentials"
+              "credentials",
+              "plugin"
             ]
           },
           "query": {
@@ -80,7 +81,8 @@
               "history",
               "config",
               "credentials",
-              "diagnostics"
+              "diagnostics",
+              "plugin"
             ]
           },
           "goal": {

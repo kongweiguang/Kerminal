@@ -43,7 +43,7 @@ xattr -dr com.apple.quarantine /Applications/Kerminal.app
 
 ## 工作台能做什么
 
-- **管理终端和连接。** 用标签和多级分屏组织本机、SSH、独立 SFTP、Telnet 和串口会话。RDP 由系统客户端打开。SSH 支持密码、私钥、SSH Agent、代理与多级跳板。
+- **管理终端和连接。** 用标签、多级分屏与多窗口组织本机、SSH、独立 SFTP、Telnet、串口与嵌入式 RDP 会话（支持剪贴板、本地文件夹重定向、独立窗口分离与独占全屏，亦可选外部客户端）。SSH 支持密码、私钥、SSH Agent、代理、多级跳板与主机指纹校验，并可从 `~/.ssh/config` 导入主机。
 - **传输和编辑文件。** 在侧栏浏览当前会话的文件，或在双端工作台选择源和目标。SFTP 传输可取消、重试并处理同名冲突。远端安装 `lrzsz` 后，可在 SSH 分屏用 `rz` 上传、用 `sz` 下载。传输提示出现后，按 `Enter` 打开系统选择器，按 `Esc` 取消。ZMODEM 下载遇到同名文件会保留两份。内置编辑器可以打开本机、SFTP 和容器中的文本文件。
 - **查看和管理远端服务。** 通过 SSH 查看服务器资源和进程，管理 Docker、Podman 和 Compose，查看容器日志或打开容器终端。也可以管理 tmux 会话和 SSH 端口转发。可用操作取决于连接类型、远端工具和账号权限。
 - **把常用操作留在手边。** 搜索终端输出、回查命令历史、保存带变量的命令片段，或向明确选中的分屏批量发送输入。
@@ -60,7 +60,7 @@ xattr -dr com.apple.quarantine /Applications/Kerminal.app
 
 **在终端旁使用 Agent。** 先安装并配置对应 CLI，再从右侧 Agent 面板启动 Codex、Claude Code、PI Agent 或自定义 CLI。切换标签会保留原来的 Agent 目标。可在终端设置中选择把 Agent 命令发往后台终端。内置 Codex 和 Claude Code 默认以完整权限启动。
 
-**接入外部 MCP 客户端。** 首次使用时，在「设置 → MCP」点击「启动」，再复制连接配置。手动启动会记住自动启动偏好，点击「停止」可关闭。默认端点为 `http://127.0.0.1:37657/mcp`，使用 Streamable HTTP。连接后调用 `kerminal.help` 查看入口。客户端可创建后台终端、执行 SSH 命令、传输文件和管理转发，权限与审批由客户端宿主管理。局域网模式应仅用于可信网络。见 [MCP 工具定义](crates/kerminal-mcp/resources/tool_catalog.json)。
+**接入外部 MCP 客户端。** 在「设置 → MCP」中，既可复制随包分发的无窗口 `kerminal-mcp` stdio 启动配置（不需先打开桌面窗口），也可点击「启动」开启桌面 Streamable HTTP 服务（默认 `http://127.0.0.1:37657/mcp`，手动启动会记住自动启动偏好，点击「停止」可关闭）。连接后调用 `kerminal.help` 查看入口。客户端可创建后台终端、执行 SSH 命令、传输文件、管理转发与调用插件桥接工具，权限与审批由客户端宿主管理。局域网模式应仅用于可信网络。见 [MCP 工具定义](crates/kerminal-mcp/resources/tool_catalog.json)。
 
 **安装扩展。** 在「设置 → 扩展」管理插件。插件可以添加连接类型、工作区视图、工具或命令，安装和启停后需要重启。Sidecar 使用当前用户的权限，只启用信任的插件。见[插件目录](https://github.com/kongweiguang/Kerminal/releases/tag/plugins-catalog-v1)和[开发示例](sdk/examples/README.md)。
 

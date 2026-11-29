@@ -455,6 +455,14 @@ SectionEnd
     SetErrorLevel 1
     Abort
   ${EndIf}
+  nsis_tauri_utils::FindProcess "kerminal-mcp.exe"
+  Pop $R0
+  ${If} $R0 = 0
+    IfSilent +2 0
+      MessageBox MB_OK|MB_ICONSTOP "$(appRunning)"
+    SetErrorLevel 1
+    Abort
+  ${EndIf}
 !macroend
 
 Section Install

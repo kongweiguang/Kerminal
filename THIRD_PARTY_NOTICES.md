@@ -6,7 +6,7 @@
 
 ## 本项目许可证
 
-本工作区的项目代码（包括核心产品 crate、`xtask` 与 `sdk/{protocol,rust,cli}`）采用 GNU GPL-3.0-or-later，许可证正文见根目录 [LICENSE](LICENSE)。这是 Kerminal 自身代码的许可证，不代表下文 API 依赖的代码被复制进源码。随主程序同目录分发的 `kerminal-plugin` CLI 为纯 Rust 工具（附带声明见 [NOTICE.txt](sdk/cli/licenses/NOTICE.txt)），不随包分发任何外部 JavaScript 运行时、`esbuild` 二进制或第三方 WebView 引擎（如 `wry`、`webview2-com`、`webkit2gtk`）。
+本工作区的项目代码（包括核心产品 crate、`xtask` 与 `sdk/{protocol,rust,cli}`）采用 GNU GPL-3.0-or-later，许可证正文见根目录 [LICENSE](LICENSE)。这是 Kerminal 自身代码的许可证，不代表下文 API 依赖的代码被复制进源码。随主程序同目录分发的 `kerminal-plugin` CLI（附带声明见 [NOTICE.txt](sdk/cli/licenses/NOTICE.txt)）与无窗口 `kerminal-mcp` CLI 均为纯 Rust 工具，不随包分发任何外部 JavaScript 运行时、`esbuild` 二进制或第三方 WebView 引擎（如 `wry`、`webview2-com`、`webkit2gtk`）。
 
 ## 源码与静态数据复用审计
 
@@ -49,6 +49,8 @@
 | `single-application` | 0.1.1（本地 patch） | 单实例 socket 与消息收发 | MIT | [mengyou1024/single-application](https://github.com/mengyou1024/single-application) |
 | `russh`、`bssh-russh-sftp` | 0.62.5、2.3.0 | SSH 与 SFTP API | Apache-2.0 | [warp-tech/russh](https://github.com/warp-tech/russh)、[lablup/bssh](https://github.com/lablup/bssh) |
 | `justelnet-core`、`tokio-serial`、`serialport` | 0.1.0、5.5.0、4.10.1 | Telnet 与串口 API | MIT OR Apache-2.0、MIT、MPL-2.0 | [justelnet](https://github.com/kihyun1998/justelnet)、[tokio-serial](https://github.com/berkowski/tokio-serial)、[serialport-rs](https://github.com/serialport/serialport-rs) |
+| `ironrdp-*`（含 `ironrdp-egfx-native`） | 0.2–0.13（见 `Cargo.lock`） | 嵌入式 RDP 协议、EGFX/H.264、CLIPRDR 与 RDPDR | MIT OR Apache-2.0 | [Devolutions/IronRDP](https://github.com/Devolutions/IronRDP) |
+| `rmcp`、`fast-socks5`、`jsonschema`、`schemars` | 2.1.0、1.0.0、0.37.4、1.2.3 | MCP 协议、SOCKS5 代理与插件 Schema 校验 | MIT / Apache-2.0（见自动报告） | [modelcontextprotocol/rust-sdk](https://github.com/modelcontextprotocol/rust-sdk)、[fast-socks5](https://github.com/dizda/fast-socks5)、[jsonschema](https://github.com/Stranger6667/jsonschema)、[schemars](https://github.com/GREsau/schemars) |
 
 本表只帮助读者辨认核心技术来源。所有目标平台实际使用的直接与传递依赖，以及相应原始许可证正文，应以生成的依赖报告为准；不可将本表当作完整合规清单。
 

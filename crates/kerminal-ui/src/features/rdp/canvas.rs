@@ -323,6 +323,10 @@ pub(super) fn render(view: &mut RdpSessionView, cx: &mut Context<RdpSessionView>
                 return;
             }
             if view.capturing && RdpKeyboardEncoder::is_release_capture_shortcut(&event.keystroke) {
+                // 先释放此前已发往远端的 Ctrl/Alt/Shift，避免解除捕获后远端修饰键卡死。
+                for encoded in view.keyboard.release_all_modifiers() {
+                    view.send_input(command(encoded), cx);
+                }
                 if let Err(error) = view.release_capture() {
                     view.detail = Some(error.public_message().to_owned());
                 }
@@ -397,6 +401,10 @@ pub(super) fn render(view: &mut RdpSessionView, cx: &mut Context<RdpSessionView>
                     && !modifiers.platform
                     && !modifiers.function
                 {
+                    // 解除捕获前先释放已发往远端的修饰键，避免远端桌面修饰键卡死。
+                    for encoded in view.keyboard.release_all_modifiers() {
+                        view.send_input(command(encoded), cx);
+                    }
                     if let Err(error) = view.release_capture() {
                         view.detail = Some(error.public_message().to_owned());
                     }
@@ -409,16 +417,15 @@ pub(super) fn render(view: &mut RdpSessionView, cx: &mut Context<RdpSessionView>
                 }
                 if event.capslock.on != view.caps_lock {
                     view.caps_lock = event.capslock.on;
-                    for pressed in [true, false] {
-                        view.send_input(
-                            RdpInputCommand::KeyScancode {
-                                scancode: 0x3a,
-                                kind: RdpScancodeKind::Normal,
-                                pressed,
-                            },
-                            cx,
-                        );
-                    }
+                    // 使用 RDP 协议幂等 SyncLockKeys 对齐锁键绝对态，避免与 KeyDown("capslock") 叠加导致双重翻转。
+                    view.send_input(
+                        RdpInputCommand::SyncLockKeys {
+                            caps_lock: event.capslock.on,
+                            num_lock: false,
+                            scroll_lock: false,
+                        },
+                        cx,
+                    );
                 }
             }),
         );

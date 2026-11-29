@@ -16,23 +16,27 @@ use ironrdp_cliprdr::pdu::{
 use kerminal_application::{AppError, AppResult};
 use tokio_util::sync::CancellationToken;
 
-use super::cliprdr_cache::{ensure_existing_chain, is_link};
+use super::cliprdr_cache::{ensure_existing_chain_under, is_link_path};
 
 /// 文件清单和请求块分别受限，避免一次复制占用无界资源。
 pub const MAX_FILE_ENTRIES: usize = 2_000;
 pub const MAX_FILE_RANGE: u32 = 4 * 1024 * 1024;
 pub const MAX_FILE_BATCH: u64 = 512 * 1024 * 1024;
 
-/// 保存协议索引对应的原始绝对路径，不能从远端请求中拼接本地路径。
+/// 保存协议索引对应的原始绝对路径与规范化信任基目录，不能从远端请求中拼接本地路径。
 #[derive(Clone, Debug)]
 pub struct LocalFileEntry {
     pub descriptor: FileDescriptor,
     pub path: PathBuf,
+    pub trusted_parent: PathBuf,
     pub size: u64,
     pub directory: bool,
 }
 
-/// 遍历本地树时拒绝符号链接、重解析点、重复名称与过长协议路径。
+/// 遍历本地树时拒绝符号链接、名称代理重解析点、重复名称与过长协议路径；
+/// 用户显式选定路径的父目录先规范化，避免 macOS `/var`/`/tmp` 与 Windows OneDrive 祖先目录被误拒。
+///
+/// @author kongweiguang
 pub fn collect_local_files(
     paths: &[PathBuf],
     cancel: &CancellationToken,
@@ -54,14 +58,22 @@ pub fn collect_local_files(
         if !names.insert(name.to_lowercase()) {
             return Err(invalid());
         }
-        collect_one(path, name, cancel, &mut output)?;
+        let parent = path.parent().ok_or_else(invalid)?;
+        let trusted_parent = fs::canonicalize(parent).map_err(|error| {
+            AppError::infrastructure_with_source("读取 RDP 剪贴板父目录失败", error)
+        })?;
+        let resolved = trusted_parent.join(name);
+        collect_one(&resolved, &trusted_parent, name, cancel, &mut output)?;
     }
     Ok(output)
 }
 
-/// 深度优先维护 wire 相对路径，并对每层重新检查取消与链接类型。
+/// 深度优先维护 wire 相对路径，并对信任根之下的每层重新检查取消与链接类型。
+///
+/// @author kongweiguang
 fn collect_one(
     path: &Path,
+    trusted_parent: &Path,
     wire: &str,
     cancel: &CancellationToken,
     output: &mut Vec<LocalFileEntry>,
@@ -72,10 +84,10 @@ fn collect_one(
     if output.len() >= MAX_FILE_ENTRIES || wire.encode_utf16().count() > 259 {
         return Err(invalid());
     }
-    ensure_existing_chain(path.parent().ok_or_else(invalid)?)?;
+    ensure_existing_chain_under(trusted_parent, path.parent().ok_or_else(invalid)?)?;
     let metadata = fs::symlink_metadata(path)
         .map_err(|error| AppError::infrastructure_with_source("读取 RDP 剪贴板文件失败", error))?;
-    if is_link(&metadata) || (!metadata.is_file() && !metadata.is_dir()) {
+    if is_link_path(path, &metadata) || (!metadata.is_file() && !metadata.is_dir()) {
         return Err(invalid());
     }
     let (parent, name) = wire
@@ -95,6 +107,7 @@ fn collect_one(
     output.push(LocalFileEntry {
         descriptor,
         path: path.to_path_buf(),
+        trusted_parent: trusted_parent.to_path_buf(),
         size: metadata.len(),
         directory: metadata.is_dir(),
     });
@@ -118,7 +131,13 @@ fn collect_one(
             let name = child.file_name();
             let name = name.to_str().ok_or_else(invalid)?;
             validate_component(name)?;
-            collect_one(&child.path(), &format!("{wire}\\{name}"), cancel, output)?;
+            collect_one(
+                &child.path(),
+                trusted_parent,
+                &format!("{wire}\\{name}"),
+                cancel,
+                output,
+            )?;
         }
     }
     Ok(())
@@ -138,7 +157,10 @@ pub fn read_local_file(
     if entry.directory || request.flags.validate().is_err() {
         return Err(invalid());
     }
-    ensure_existing_chain(entry.path.parent().ok_or_else(invalid)?)?;
+    ensure_existing_chain_under(
+        &entry.trusted_parent,
+        entry.path.parent().ok_or_else(invalid)?,
+    )?;
     if request.flags == FileContentsFlags::SIZE {
         if request.position != 0 || request.requested_size != 8 {
             return Err(invalid());
@@ -146,7 +168,10 @@ pub fn read_local_file(
         let metadata = fs::symlink_metadata(&entry.path).map_err(|error| {
             AppError::infrastructure_with_source("读取 RDP 剪贴板文件失败", error)
         })?;
-        if is_link(&metadata) || !metadata.is_file() || metadata.len() != entry.size {
+        if is_link_path(&entry.path, &metadata)
+            || !metadata.is_file()
+            || metadata.len() != entry.size
+        {
             return Err(invalid());
         }
         return Ok(FileContentsResponse::new_size_response(
@@ -162,15 +187,19 @@ pub fn read_local_file(
     }
     let metadata = fs::symlink_metadata(&entry.path)
         .map_err(|error| AppError::infrastructure_with_source("读取 RDP 剪贴板文件失败", error))?;
-    if is_link(&metadata) || !metadata.is_file() || metadata.len() != entry.size {
+    if is_link_path(&entry.path, &metadata) || !metadata.is_file() || metadata.len() != entry.size {
         return Err(invalid());
     }
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(windows)]
     {
-        use std::os::windows::fs::OpenOptionsExt;
-        options.custom_flags(0x0020_0000);
+        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+        // 对普通文件加 FILE_FLAG_OPEN_REPARSE_POINT 防 TOCTOU 替换成链接；
+        // 对已验证非名称代理的 OneDrive 云文件不加该标志，允许系统按需水合并读取内容。
+        if metadata.file_attributes() & 0x0400 == 0 {
+            options.custom_flags(0x0020_0000);
+        }
     }
     #[cfg(unix)]
     {
@@ -183,7 +212,7 @@ pub fn read_local_file(
     let opened = file.metadata().map_err(|error| {
         AppError::infrastructure_with_source("读取 RDP 剪贴板文件状态失败", error)
     })?;
-    if is_link(&opened) || !opened.is_file() || opened.len() != entry.size {
+    if is_link_path(&entry.path, &opened) || !opened.is_file() || opened.len() != entry.size {
         return Err(invalid());
     }
     file.seek(SeekFrom::Start(request.position))

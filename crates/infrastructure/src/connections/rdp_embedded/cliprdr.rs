@@ -270,11 +270,21 @@ impl CliprdrBackend for TextClipboardBackend {
         ""
     }
 
-    /// 协商文件流和大文件；不宣称尚未实现的跨代次锁定能力。
+    /// 仅在已具备原生剪贴板文件适配器的平台（当前为 Windows）通告文件流与大文件能力，
+    /// 避免非 Windows 平台下载完整远端文件后必然因系统剪贴板不支持文件格式而弹错。
+    ///
+    /// @author kongweiguang
     fn client_capabilities(&self) -> ClipboardGeneralCapabilityFlags {
-        ClipboardGeneralCapabilityFlags::STREAM_FILECLIP_ENABLED
-            | ClipboardGeneralCapabilityFlags::FILECLIP_NO_FILE_PATHS
-            | ClipboardGeneralCapabilityFlags::HUGE_FILE_SUPPORT_ENABLED
+        #[cfg(windows)]
+        {
+            ClipboardGeneralCapabilityFlags::STREAM_FILECLIP_ENABLED
+                | ClipboardGeneralCapabilityFlags::FILECLIP_NO_FILE_PATHS
+                | ClipboardGeneralCapabilityFlags::HUGE_FILE_SUPPORT_ENABLED
+        }
+        #[cfg(not(windows))]
+        {
+            ClipboardGeneralCapabilityFlags::empty()
+        }
     }
 
     /// 通知 actor 真实通道已就绪，不能把初始化中的格式请求当成可用状态。

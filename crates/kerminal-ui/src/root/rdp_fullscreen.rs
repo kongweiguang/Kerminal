@@ -20,6 +20,9 @@ use super::{CenterPanel, RootView};
 #[path = "../../tests/unit/rdp_fullscreen.rs"]
 mod tests;
 
+/// 退出等待迟到原生全屏确认的有界宽限；超时后放弃等待并停止 250ms 轮询，避免永久锁死全屏入口。
+const RDP_FULLSCREEN_EXIT_GRACE: Duration = Duration::from_secs(5);
+
 /// 区分原先已全屏和本次请求，并记住异步平台是否已经确认窗口状态。
 pub(super) struct RdpFullscreenState {
     tab_id: TabId,
@@ -28,6 +31,7 @@ pub(super) struct RdpFullscreenState {
     toggled_os_fullscreen: bool,
     observed_os_fullscreen: bool,
     exit_requested: bool,
+    exit_requested_at: Option<Instant>,
     started: Instant,
     generation: u64,
 }
@@ -116,6 +120,7 @@ impl RootView {
                 return;
             };
             state.exit_requested = false;
+            state.exit_requested_at = None;
             state.started = Instant::now();
             state.observed_os_fullscreen = window.is_fullscreen();
             view.update(cx, |view, cx| view.set_fullscreen(true, cx));
@@ -152,6 +157,7 @@ impl RootView {
             toggled_os_fullscreen: !os_fullscreen,
             observed_os_fullscreen: os_fullscreen,
             exit_requested: false,
+            exit_requested_at: None,
             started: Instant::now(),
             generation: self.rdp_fullscreen_generation,
         };
@@ -227,6 +233,7 @@ impl RootView {
         }
         if state.toggled_os_fullscreen && !state.observed_os_fullscreen && !window.is_fullscreen() {
             state.exit_requested = true;
+            state.exit_requested_at.get_or_insert_with(Instant::now);
             self.rdp_fullscreen = Some(state);
             cx.notify();
             return;
@@ -237,7 +244,10 @@ impl RootView {
         cx.notify();
     }
 
-    /// 重绘与轮询都检查外部全屏退出、标签变化、断线和模态，任何失效都走同一恢复路径。
+    /// 重绘与轮询都检查外部全屏退出、标签变化、断线和模态，任何失效都走同一恢复路径；
+    /// 退出宽限超时后清空状态并停止 250ms 轮询，防止系统忽略全屏请求时永久锁死。
+    ///
+    /// @author kongweiguang
     pub(super) fn reconcile_rdp_fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(state) = self.rdp_fullscreen.as_mut() else {
             return;
@@ -249,7 +259,13 @@ impl RootView {
         let pending_expired =
             !state.observed_os_fullscreen && state.started.elapsed() >= Duration::from_secs(3);
         if state.exit_requested && !os_fullscreen {
-            // 请求超时也不能丢掉回执责任；视图弱引用允许已关闭标签正常释放。
+            let exit_grace_expired = state
+                .exit_requested_at
+                .is_some_and(|requested| requested.elapsed() >= RDP_FULLSCREEN_EXIT_GRACE);
+            if exit_grace_expired {
+                self.rdp_fullscreen = None;
+                cx.notify();
+            }
             return;
         }
         let exit = state.exit_requested

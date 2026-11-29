@@ -18,7 +18,9 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::{
-    cliprdr_cache::{ClipboardBatchDirectory, ensure_directory, ensure_existing_chain, is_link},
+    cliprdr_cache::{
+        ClipboardBatchDirectory, ensure_directory, ensure_existing_chain, is_link_path,
+    },
     cliprdr_files::{MAX_FILE_BATCH, MAX_FILE_ENTRIES, validate_remote_name},
 };
 
@@ -309,12 +311,12 @@ fn create_file(base: &Path, relative: &Path) -> AppResult<File> {
         options.custom_flags(libc::O_NOFOLLOW);
     }
     let file = options
-        .open(path)
+        .open(&path)
         .map_err(|error| AppError::infrastructure_with_source("创建 RDP 剪贴板文件失败", error))?;
     let metadata = file.metadata().map_err(|error| {
         AppError::infrastructure_with_source("读取 RDP 剪贴板文件状态失败", error)
     })?;
-    if is_link(&metadata) || !metadata.is_file() {
+    if is_link_path(&path, &metadata) || !metadata.is_file() {
         return Err(invalid());
     }
     Ok(file)

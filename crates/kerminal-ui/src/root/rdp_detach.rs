@@ -35,6 +35,9 @@ pub(super) struct DetachedRdpState {
     host_name: String,
 }
 
+/// 独立窗口退出等待迟到原生全屏确认的有界宽限，防止系统忽略切换时轮询永久泄漏。
+const DETACHED_FULLSCREEN_EXIT_GRACE: Duration = Duration::from_secs(5);
+
 /// 独立窗口接管实体的绘制和窗口活动状态，宿主弱引用避免形成循环。
 struct DetachedRdpWindow {
     view: Entity<RdpSessionView>,
@@ -44,6 +47,7 @@ struct DetachedRdpWindow {
     fullscreen_started: Option<Instant>,
     fullscreen_observed: bool,
     fullscreen_exit_requested: bool,
+    fullscreen_exit_requested_at: Option<Instant>,
     fullscreen_toggled_os: bool,
     _activation: Subscription,
 }
@@ -91,6 +95,7 @@ impl DetachedRdpWindow {
             fullscreen_started: None,
             fullscreen_observed: false,
             fullscreen_exit_requested: false,
+            fullscreen_exit_requested_at: None,
             fullscreen_toggled_os: false,
             _activation: activation,
         }
@@ -103,14 +108,22 @@ impl DetachedRdpWindow {
         if self.fullscreen_toggled_os && window.is_fullscreen() {
             window.toggle_fullscreen();
             self.fullscreen_started = None;
+            self.fullscreen_exit_requested = false;
+            self.fullscreen_exit_requested_at = None;
         } else if self.fullscreen_toggled_os && !self.fullscreen_observed {
             self.fullscreen_exit_requested = true;
+            self.fullscreen_exit_requested_at
+                .get_or_insert_with(Instant::now);
         } else {
             self.fullscreen_started = None;
+            self.fullscreen_exit_requested = false;
+            self.fullscreen_exit_requested_at = None;
         }
     }
 
-    /// 平台全屏可能异步完成，轮询保留迟到回执并处理系统或连接状态变化。
+    /// 平台全屏可能异步完成，轮询保留迟到回执并处理系统或连接状态变化；退出宽限超时后自动结束轮询。
+    ///
+    /// @author kongweiguang
     fn toggle_fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.fullscreen_started.is_some() {
             if !self.fullscreen_exit_requested {
@@ -124,6 +137,7 @@ impl DetachedRdpWindow {
         self.fullscreen_started = Some(Instant::now());
         self.fullscreen_observed = window.is_fullscreen();
         self.fullscreen_exit_requested = false;
+        self.fullscreen_exit_requested_at = None;
         self.fullscreen_toggled_os = !window.is_fullscreen();
         if self.fullscreen_toggled_os {
             window.toggle_fullscreen();
@@ -150,8 +164,19 @@ impl DetachedRdpWindow {
                                 }
                             } else if this.fullscreen_observed {
                                 this.fullscreen_started = None;
+                                this.fullscreen_exit_requested = false;
+                                this.fullscreen_exit_requested_at = None;
                                 this.view
                                     .update(cx, |view, cx| view.set_fullscreen(false, cx));
+                                return false;
+                            } else if this.fullscreen_exit_requested
+                                && this.fullscreen_exit_requested_at.is_some_and(|requested| {
+                                    requested.elapsed() >= DETACHED_FULLSCREEN_EXIT_GRACE
+                                })
+                            {
+                                this.fullscreen_started = None;
+                                this.fullscreen_exit_requested = false;
+                                this.fullscreen_exit_requested_at = None;
                                 return false;
                             }
                             if !this.fullscreen_exit_requested
