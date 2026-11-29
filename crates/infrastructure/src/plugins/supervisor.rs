@@ -326,7 +326,8 @@ impl ProcessSupervisor {
             } else {
                 Instant::now()
             };
-            let default_reap = if shutdown_cancel.is_cancelled() {
+            let default_reap = if shutdown_cancel.is_cancelled() || outcome.is_err() {
+                // 停服、调用方取消或已超时/失败时，固定 2 秒强杀回收预算，绝不被长 effective_deadline 拖长。
                 Instant::now() + Duration::from_secs(2)
             } else {
                 effective_deadline.max(Instant::now() + Duration::from_secs(2))

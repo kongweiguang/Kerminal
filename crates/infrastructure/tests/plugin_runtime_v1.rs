@@ -1560,7 +1560,7 @@ $null = [Console]::In.ReadLine()
                 _params: Value,
                 _: CancellationToken,
             ) -> Result<Value, PluginHostError> {
-                self.entered.notify_waiters();
+                self.entered.notify_one();
                 self.release.notified().await;
                 Ok(json!({"host": "healed"}))
             }
@@ -1582,7 +1582,7 @@ $null = [Console]::In.ReadLine()
                     root.path(),
                     "acme.heal-reap",
                     script,
-                    Some(Duration::from_secs(1)),
+                    Some(Duration::from_secs(15)),
                 )],
                 executor,
             )
@@ -1610,7 +1610,7 @@ $null = [Console]::In.ReadLine()
                     0,
                     "mcp.call",
                     json!({"tool": "delayed", "arguments": {}}),
-                    Instant::now() + Duration::from_secs(1),
+                    Instant::now() + Duration::from_secs(15),
                     call_cancel,
                 )
                 .await
