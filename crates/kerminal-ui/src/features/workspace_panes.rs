@@ -19,6 +19,7 @@ use gpui_kit::{
         Disableable as _,
         button::{Button, ButtonVariants as _},
         checkbox::Checkbox,
+        spinner::Spinner,
         tooltip::Tooltip,
     },
     div,
@@ -1260,13 +1261,11 @@ fn pane_session_action_button(
         .map(str::to_owned);
     let binding = action.as_ref().map(|action| action.binding.clone());
     let attempt_id = action.as_ref().and_then(|action| action.attempt_id);
-    let (icon, label): (IconName, SharedString) = match kind {
-        Some(PaneSessionActionKind::Reconnect) if busy => (
-            IconName::LoaderCircle,
-            crate::locale::text("正在重新连接", "Reconnecting"),
-        ),
-        Some(PaneSessionActionKind::Reconnect) if disconnected => (
-            IconName::RefreshCw,
+    let label: SharedString = match kind {
+        Some(PaneSessionActionKind::Reconnect) if busy => {
+            crate::locale::text("正在重新连接", "Reconnecting")
+        }
+        Some(PaneSessionActionKind::Reconnect) if disconnected => {
             if let Some(reason) = last_error.as_deref() {
                 crate::locale::text(
                     format!("终端未连接（{reason}），按 Enter 或点击重新连接"),
@@ -1277,44 +1276,30 @@ fn pane_session_action_button(
                     "终端未连接，按 Enter 或点击重新连接",
                     "Terminal is not connected; press Enter or click to reconnect",
                 )
-            },
-        ),
-        Some(PaneSessionActionKind::Reconnect) => (
-            IconName::RefreshCw,
-            crate::locale::text("重新连接当前终端", "Reconnect terminal"),
-        ),
-        Some(PaneSessionActionKind::CancelReconnect) if !enabled => (
-            IconName::LoaderCircle,
-            crate::locale::text("正在取消重新连接", "Cancelling reconnect"),
-        ),
+            }
+        }
+        Some(PaneSessionActionKind::Reconnect) => {
+            crate::locale::text("重新连接当前终端", "Reconnect terminal")
+        }
+        Some(PaneSessionActionKind::CancelReconnect) if !enabled => {
+            crate::locale::text("正在取消重新连接", "Cancelling reconnect")
+        }
         Some(PaneSessionActionKind::CancelReconnect)
             if auto_reconnecting && attempt > 0 && max_attempts > 0 =>
         {
-            (
-                IconName::LoaderCircle,
-                crate::locale::text(
-                    format!("正在自动重连 ({attempt}/{max_attempts})，点击取消"),
-                    format!(
-                        "Reconnecting automatically ({attempt}/{max_attempts}); click to cancel"
-                    ),
-                ),
+            crate::locale::text(
+                format!("正在自动重连 ({attempt}/{max_attempts})，点击取消"),
+                format!("Reconnecting automatically ({attempt}/{max_attempts}); click to cancel"),
             )
         }
-        Some(PaneSessionActionKind::CancelReconnect) => (
-            IconName::LoaderCircle,
-            crate::locale::text("取消重新连接", "Cancel reconnect"),
+        Some(PaneSessionActionKind::CancelReconnect) => {
+            crate::locale::text("取消重新连接", "Cancel reconnect")
+        }
+        None if disconnected => crate::locale::text(
+            "终端未连接，当前没有可执行的重连操作",
+            "Terminal is not connected; no reconnect action is available yet",
         ),
-        None if disconnected => (
-            IconName::RefreshCw,
-            crate::locale::text(
-                "终端未连接，当前没有可执行的重连操作",
-                "Terminal is not connected; no reconnect action is available yet",
-            ),
-        ),
-        None => (
-            IconName::RefreshCw,
-            crate::locale::text("当前没有可执行的会话操作", "No session action available"),
-        ),
+        None => crate::locale::text("当前没有可执行的会话操作", "No session action available"),
     };
     // 只强调可执行的重新连接；取消重连沿用普通图标，避免把中断操作渲染成告警。
     let emphasize =
@@ -1325,11 +1310,16 @@ fn pane_session_action_button(
     } else {
         button.ghost()
     };
+    // 忙碌态直接挂载 Spinner 而非静态 LoaderCircle：手动与自动重连期间按钮既保持旋转动效，
+    // 又不被 Button::loading 阻塞点击，从而稳定支持点击取消。
+    button = if busy {
+        button.icon(Spinner::new())
+    } else {
+        button.icon(IconName::RefreshCw)
+    };
     let mut button = button
-        .icon(icon)
         .w(px(22.))
         .h(px(22.))
-        .loading(busy && !enabled)
         .flex_shrink_0()
         .accessibility_label(label.clone())
         .tooltip(label)

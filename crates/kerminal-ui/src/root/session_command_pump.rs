@@ -666,7 +666,11 @@ impl RootView {
                                 if let Some(ticket) = work.command_line_ticket.as_ref() {
                                     root.command_line_projection.apply_failure(ticket);
                                 }
-                                if let Some(Err(error)) = failure {
+                                if let Some(Err(error)) = failure
+                                    && !super::terminal_keyboard::is_silent_write_disconnect_race(
+                                        error.public_message(),
+                                    )
+                                {
                                     root.status = Some(error.public_message().to_owned().into());
                                 }
                                 if root.is_active_suggestion_binding(&binding) {

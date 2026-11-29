@@ -1554,6 +1554,7 @@ impl SessionManager {
             }
             let was_active = runtime.active;
             runtime.active = false;
+            runtime.attempts_started = 0;
             runtime.pending_failure = None;
             runtime.cancellation = None;
             runtime.task = None;
@@ -2253,7 +2254,7 @@ impl SessionManager {
         }
         .await;
         if let Err(error) = retirement {
-            mark_reconnect_failed(&session).await;
+            mark_reconnect_failed(&session, Some(&error)).await;
             return Err(error);
         }
         if let Ok(current_cancellation) =
@@ -2263,14 +2264,14 @@ impl SessionManager {
         }
 
         if caller_cancellation.is_cancelled() {
-            mark_reconnect_failed(&session).await;
+            mark_reconnect_failed(&session, None).await;
             return Err(mode.cancelled_error());
         }
         let cancellation = self.shutdown_cancel.child_token();
         let mut pending = match self.register_pending_creation(cancellation.clone()).await {
             Ok(pending) => pending,
             Err(error) => {
-                mark_reconnect_failed(&session).await;
+                mark_reconnect_failed(&session, Some(&error)).await;
                 return Err(error);
             }
         };
@@ -2293,7 +2294,7 @@ impl SessionManager {
         {
             Ok((transport, _open_context)) => transport,
             Err(error) => {
-                mark_reconnect_failed(&session).await;
+                mark_reconnect_failed(&session, Some(&error)).await;
                 return Err(error);
             }
         };
@@ -2306,7 +2307,7 @@ impl SessionManager {
                     None,
                     mode.cancelled_error(),
                 ).await;
-                mark_reconnect_failed(&session).await;
+                mark_reconnect_failed(&session, Some(&cleanup)).await;
                 return Err(cleanup);
             }
             _ = cancellation.cancelled() => {
@@ -2316,7 +2317,7 @@ impl SessionManager {
                     None,
                     mode.runtime_closing_error(),
                 ).await;
-                mark_reconnect_failed(&session).await;
+                mark_reconnect_failed(&session, Some(&cleanup)).await;
                 return Err(cleanup);
             }
             result = transport.control.resize(previous.size) => result,
@@ -2330,7 +2331,7 @@ impl SessionManager {
                     error,
                 )
                 .await;
-            mark_reconnect_failed(&session).await;
+            mark_reconnect_failed(&session, Some(&error)).await;
             return Err(error);
         }
 
@@ -2353,7 +2354,7 @@ impl SessionManager {
                     primary,
                 )
                 .await;
-            mark_reconnect_failed(&session).await;
+            mark_reconnect_failed(&session, Some(&cleanup)).await;
             return Err(cleanup);
         };
         if cancellation.is_cancelled()
@@ -2374,7 +2375,7 @@ impl SessionManager {
                     primary,
                 )
                 .await;
-            mark_reconnect_failed(&session).await;
+            mark_reconnect_failed(&session, Some(&cleanup)).await;
             return Err(cleanup);
         }
 
@@ -2399,7 +2400,7 @@ impl SessionManager {
                         primary,
                     )
                     .await;
-                mark_reconnect_failed(&session).await;
+                mark_reconnect_failed(&session, Some(&cleanup)).await;
                 return Err(cleanup);
             }
             if let Err(error) = state.engine.reset_for_reconnect() {
@@ -2413,7 +2414,7 @@ impl SessionManager {
                         engine_error(error),
                     )
                     .await;
-                mark_reconnect_failed(&session).await;
+                mark_reconnect_failed(&session, Some(&error)).await;
                 return Err(error);
             }
             let mut shell = session.shell_integration.lock().await;
@@ -2471,7 +2472,7 @@ impl SessionManager {
                         primary,
                     )
                     .await;
-                mark_reconnect_failed(&session).await;
+                mark_reconnect_failed(&session, Some(&cleanup)).await;
                 return Err(cleanup);
             }
             if transition_session_lifecycle(&mut state, SessionLifecycleEvent::ReconnectSucceeded)
@@ -2487,7 +2488,7 @@ impl SessionManager {
                         AppError::conflict("终端会话恢复结果已过期，不能复活已关闭会话"),
                     )
                     .await;
-                mark_reconnect_failed(&session).await;
+                mark_reconnect_failed(&session, Some(&cleanup)).await;
                 return Err(cleanup);
             }
             state.info.exit_status = None;
@@ -3878,21 +3879,12 @@ impl SessionService for SessionManager {
         session_id: SessionId,
         caller_cancellation: CancellationToken,
     ) -> AppResult<SessionInfo> {
-        let result = self
-            .recover_session_cancellable_mode(
-                session_id.clone(),
-                caller_cancellation,
-                SessionRecoveryMode::ExplicitReconnect,
-            )
-            .await;
-        if let Err(error) = &result
-            && error.public_code() != kerminal_application::PublicErrorCode::Cancelled
-            && let Ok(session) = self.session(&session_id).await
-        {
-            session.auto_reconnect.lock().await.last_error =
-                Some(error.public_message().to_owned());
-        }
-        result
+        self.recover_session_cancellable_mode(
+            session_id,
+            caller_cancellation,
+            SessionRecoveryMode::ExplicitReconnect,
+        )
+        .await
     }
 
     /// 返回当前会话的自动重连状态与最近断线原因，供 UI 在退避与建连全程稳定展示。
@@ -6867,10 +6859,12 @@ async fn close_unpublished_transport(
     }
 }
 
-/// 重连任一步失败时通知稳定 session shell，保留 registry 供显式重试或关闭。
+/// 重连任一步失败时先更新脱敏失败原因再发布生命周期变更，确保订阅方读到最新原因而非旧值。
+///
+/// 主动取消不覆盖既有断线原因，避免把原网络故障抹成空说明。
 ///
 /// @author kongweiguang
-async fn mark_reconnect_failed(session: &ManagedSession) {
+async fn mark_reconnect_failed(session: &ManagedSession, failure: Option<&AppError>) {
     let mut state = session.state.lock().await;
     if transition_session_lifecycle(&mut state, SessionLifecycleEvent::ReconnectFailed).is_err() {
         tracing::debug!(
@@ -6888,6 +6882,11 @@ async fn mark_reconnect_failed(session: &ManagedSession) {
         .lock()
         .await
         .end_command_tracking(CommandBlockUnknownReason::Disconnected);
+    if let Some(error) = failure
+        && error.public_code() != kerminal_application::PublicErrorCode::Cancelled
+    {
+        session.auto_reconnect.lock().await.last_error = Some(error.public_message().to_owned());
+    }
     session.changes.send_replace(SessionChange {
         revision: state.engine.revision().wrapping_add(1),
         kind: SessionChangeKind::Lifecycle,

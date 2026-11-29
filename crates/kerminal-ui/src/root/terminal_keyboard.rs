@@ -17,21 +17,31 @@ use super::{
     pane_input::PaneTerminalInputHandler, terminal_input_modal_blocked, terminal_key,
 };
 
+/// 识别断线瞬间在途按键撞上会话不可写或换代的竞态错误；标题栏已即时展示连接状态，
+/// 不必再弹出右下角浮窗打扰用户。
+///
+/// @author kongweiguang
+pub(super) fn is_silent_write_disconnect_race(status: &str) -> bool {
+    matches!(
+        status,
+        "终端会话当前不可写入" | "可见终端输入目标或 generation 已失效"
+    )
+}
+
 /// 识别断线切换瞬间或只读按键留下的短暂提示，重连恢复可写后自动撤除，避免提示与真实状态矛盾。
 ///
 /// @author kongweiguang
 pub(super) fn is_transient_disconnect_status(status: &str) -> bool {
-    matches!(
-        status,
-        "终端会话当前不可写入"
-            | "可见终端输入目标或 generation 已失效"
-            | "终端输入写入超时"
-            | "终端输入 flush 超时"
-            | "终端已退出，历史内容只读，无法发送 Ctrl+C。"
-            | "The terminal has exited; its history is read-only and cannot receive Ctrl+C."
-            | "终端已退出，历史内容只读，无法粘贴。"
-            | "The terminal has exited; its history is read-only and cannot receive paste input."
-    )
+    is_silent_write_disconnect_race(status)
+        || matches!(
+            status,
+            "终端输入写入超时"
+                | "终端输入 flush 超时"
+                | "终端已退出，历史内容只读，无法发送 Ctrl+C。"
+                | "The terminal has exited; its history is read-only and cannot receive Ctrl+C."
+                | "终端已退出，历史内容只读，无法粘贴。"
+                | "The terminal has exited; its history is read-only and cannot receive paste input."
+        )
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

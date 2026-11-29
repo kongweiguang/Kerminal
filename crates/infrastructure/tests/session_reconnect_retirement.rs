@@ -543,6 +543,14 @@ async fn assert_retirement_failure_keeps_owner(behavior: RetirementBehavior) {
         .terminal_command_context(created.session_id.clone())
         .await
         .expect("failed retirement retains its session");
+    let status_after_failure = manager
+        .reconnect_status(created.session_id.clone())
+        .await
+        .expect("reconnect status after failed attempt");
+    assert!(
+        status_after_failure.last_error.is_some(),
+        "重连失败后必须保留最新脱敏失败原因供标题栏提示"
+    );
     let opens_after_failure = factory.opens.load(Ordering::Acquire);
     let closes_after_failure = factory.old_control.close_calls.load(Ordering::Acquire);
     let waits_after_failure = factory.old_control.wait_calls.load(Ordering::Acquire);
@@ -557,6 +565,14 @@ async fn assert_retirement_failure_keeps_owner(behavior: RetirementBehavior) {
         .terminal_command_context(created.session_id.clone())
         .await
         .expect("retry context remains observable");
+    let status_after_retry = manager
+        .reconnect_status(created.session_id.clone())
+        .await
+        .expect("reconnect status after recovery");
+    assert!(
+        !status_after_retry.active && status_after_retry.last_error.is_none(),
+        "重连成功后必须清空旧失败原因与重连活跃状态"
+    );
     let cleanup = manager
         .close_all_until(Instant::now() + Duration::from_secs(2))
         .await;

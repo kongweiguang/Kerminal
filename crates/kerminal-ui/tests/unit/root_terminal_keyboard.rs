@@ -1271,6 +1271,13 @@ fn history_viewport_shortcuts_ignore_retired_tui_modes() {
 /// @author kongweiguang
 #[test]
 fn transient_disconnect_status_matcher_only_clears_disconnect_notices() {
+    assert!(super::is_silent_write_disconnect_race(
+        "终端会话当前不可写入"
+    ));
+    assert!(super::is_silent_write_disconnect_race(
+        "可见终端输入目标或 generation 已失效"
+    ));
+    assert!(!super::is_silent_write_disconnect_race("终端输入写入超时"));
     assert!(super::is_transient_disconnect_status(
         "终端会话当前不可写入"
     ));
