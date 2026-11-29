@@ -721,10 +721,11 @@ impl PluginHostApi for PluginHostApiService {
                 })).collect::<Vec<_>>() }))
             }
             "workspace.context" => {
+                // 无头 MCP 等无工作台场景不注册 workspace_context，返回 METHOD_NOT_FOUND 与 HeadlessPluginUiPort 对齐。
                 let context_port = self
                     .workspace_context
                     .as_ref()
-                    .ok_or_else(|| host_error(error_code::INTERNAL_ERROR))?;
+                    .ok_or_else(|| host_error(error_code::METHOD_NOT_FOUND))?;
                 let summary = context_port
                     .snapshot(plugin, instance, cancellation)
                     .await
@@ -732,6 +733,10 @@ impl PluginHostApi for PluginHostApiService {
                 serde_json::to_value(summary).map_err(|_| host_error(error_code::INTERNAL_ERROR))
             }
             "terminal.create" => {
+                // Oneshot 为单次往返即回收的短生命周期进程，不具备常驻代次与退出回收监听，禁止创建跨调用持久 PTY。
+                if self.oneshot_plugins.contains(plugin) {
+                    return Err(host_error(error_code::METHOD_NOT_FOUND));
+                }
                 sessions::handle_terminal_create(
                     plugin,
                     generation,
@@ -745,6 +750,9 @@ impl PluginHostApi for PluginHostApiService {
                 .await
             }
             "terminal.write" => {
+                if self.oneshot_plugins.contains(plugin) {
+                    return Err(host_error(error_code::METHOD_NOT_FOUND));
+                }
                 sessions::handle_terminal_write(
                     plugin,
                     generation,
@@ -755,6 +763,9 @@ impl PluginHostApi for PluginHostApiService {
                 .await
             }
             "terminal.snapshot" => {
+                if self.oneshot_plugins.contains(plugin) {
+                    return Err(host_error(error_code::METHOD_NOT_FOUND));
+                }
                 sessions::handle_terminal_snapshot(
                     plugin,
                     generation,
@@ -765,6 +776,9 @@ impl PluginHostApi for PluginHostApiService {
                 .await
             }
             "terminal.resize" => {
+                if self.oneshot_plugins.contains(plugin) {
+                    return Err(host_error(error_code::METHOD_NOT_FOUND));
+                }
                 sessions::handle_terminal_resize(
                     plugin,
                     generation,
@@ -775,6 +789,9 @@ impl PluginHostApi for PluginHostApiService {
                 .await
             }
             "terminal.close" => {
+                if self.oneshot_plugins.contains(plugin) {
+                    return Err(host_error(error_code::METHOD_NOT_FOUND));
+                }
                 sessions::handle_terminal_close(
                     plugin,
                     generation,
@@ -802,6 +819,10 @@ impl PluginHostApi for PluginHostApiService {
                     .await
             }
             "port_forward.start" => {
+                // Oneshot 为单次往返即回收的短生命周期进程，禁止创建跨调用持久化端口转发以免泄漏监听端口。
+                if self.oneshot_plugins.contains(plugin) {
+                    return Err(host_error(error_code::METHOD_NOT_FOUND));
+                }
                 remote::handle_port_forward_start(
                     plugin,
                     generation,
@@ -812,8 +833,12 @@ impl PluginHostApi for PluginHostApiService {
                 .await
             }
             "port_forward.stop" => {
+                if self.oneshot_plugins.contains(plugin) {
+                    return Err(host_error(error_code::METHOD_NOT_FOUND));
+                }
                 remote::handle_port_forward_stop(
                     plugin,
+                    generation,
                     self.port_forwards.as_ref(),
                     object,
                     cancellation,

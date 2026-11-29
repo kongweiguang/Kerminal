@@ -1017,11 +1017,14 @@ impl NativeRenderer {
         cx.notify();
     }
 
-    /// 非阻塞发送显隐通知；通知失败只显示错误，不虚构成功回执。
+    /// 非阻塞发送显隐通知；仅在当前代次仍匹配且非取消错误时反馈异常，不虚构成功回执。
+    ///
+    /// @author kongweiguang
     fn send_visibility(&mut self, cx: &mut Context<Self>) {
+        let generation = self.process_generation;
         let request = RuntimeRequest {
             identity: self.identity.clone(),
-            process_generation: self.process_generation,
+            process_generation: generation,
             method: "view.visibility".into(),
             params: json!({"visible":self.visible,"focused":self.focused}),
             deadline: Instant::now() + OPEN_TIMEOUT,
@@ -1041,7 +1044,13 @@ impl NativeRenderer {
                 })
                 .await;
             if let Err(error) = result {
+                if error.public_code() == kerminal_application::PublicErrorCode::Cancelled {
+                    return;
+                }
                 let _ = this.update(cx, |renderer, cx| {
+                    if renderer.process_generation != generation {
+                        return;
+                    }
                     renderer.error = Some(error.public_message().to_owned());
                     cx.notify();
                 });
@@ -1163,10 +1172,16 @@ impl NativeRenderer {
     }
 
     /// 快照由异步应用服务缓存；同步工作区保存只读取确认过的结果。
+    ///
+    /// 纯声明式插件或无持久化状态的后端视图返回 `NotFound`/`InvalidInput`/`MethodNotFound` 属于正常无状态行为，
+    /// 取消或已换代次的迟到错误亦不污染当前错误横幅。
+    ///
+    /// @author kongweiguang
     fn request_snapshot(&mut self, cx: &mut Context<Self>) {
+        let generation = self.process_generation;
         let request = RuntimeRequest {
             identity: self.identity.clone(),
-            process_generation: self.process_generation,
+            process_generation: generation,
             method: "view.snapshot".into(),
             params: json!({}),
             deadline: Instant::now() + OPEN_TIMEOUT,
@@ -1187,7 +1202,19 @@ impl NativeRenderer {
                 })
                 .await;
             if let Err(error) = result {
+                if matches!(
+                    error.public_code(),
+                    kerminal_application::PublicErrorCode::Cancelled
+                        | kerminal_application::PublicErrorCode::NotFound
+                        | kerminal_application::PublicErrorCode::Invalid
+                        | kerminal_application::PublicErrorCode::CapabilityNotSupported
+                ) {
+                    return;
+                }
                 let _ = this.update(cx, |renderer, cx| {
+                    if renderer.process_generation != generation {
+                        return;
+                    }
                     renderer.error = Some(error.public_message().to_owned());
                     cx.notify();
                 });

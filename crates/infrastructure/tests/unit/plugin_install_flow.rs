@@ -505,11 +505,14 @@ async fn confirmed_drop_in_enables_after_restart_and_can_toggle() {
 #[tokio::test]
 async fn missing_record_removal_requires_missing_directory_without_pending() {
     let fixture = drop_in_fixture("1.0.0");
+    let id = fixture.id.clone();
+    update_drop_in_state(&fixture.store, |state| {
+        state.enabled.insert(id.clone(), false);
+    });
     fixture
         .store
         .begin_startup(&fixture.validator, false)
         .unwrap();
-    let id = fixture.id.clone();
     let directory = fixture.root.path().join("plugins/acme.notes");
     let data = fixture.root.path().join("plugins/data/acme.notes/keep");
     std::fs::create_dir_all(data.parent().unwrap()).unwrap();
@@ -1724,13 +1727,18 @@ async fn overview_collects_orphan_data_and_ignores_dev_reload_control_files() {
             .installed
             .contains_key(&PluginId::parse("dev-reload.json").unwrap())
     );
-    assert!(
-        fixture
-            .installer
-            .inspect_drop_ins(CancellationToken::new())
-            .await
-            .unwrap()
-            .is_empty()
+    let drop_ins = fixture
+        .installer
+        .inspect_drop_ins(CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(
+        drop_ins
+            .iter()
+            .map(|entry| entry.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["acme.notes"],
+        "未确认 drop-in 应保留可见，且 dev-reload 控制文件不得混入"
     );
 
     // 孤儿数据可被显式删除并在下次 overview 中消失
@@ -2001,4 +2009,90 @@ reserved = true
             .map(String::as_str),
         Some("installed-secret")
     );
+}
+
+#[tokio::test]
+/// 首次启动收敛绝不能将未确认 drop-in 偷偷登记到 `state.enabled`，普通 Enable 须被拒绝，
+/// 且 Oneshot 原生进程形态的 drop-in 必须暴露 `full-access` 标记。
+///
+/// @author kongweiguang
+async fn boot_preserves_unconfirmed_drop_in_and_marks_oneshot_full_access() {
+    let root = tempfile::tempdir().unwrap();
+    let config = crate::configuration::ConfigurationStore::initialize(root.path()).unwrap();
+    let store = PluginStore::new(config.storage_coordinator()).unwrap();
+    let id = PluginId::parse("acme.oneshot-dropin").unwrap();
+    let dir = layout::package_directory(root.path(), &id);
+    std::fs::create_dir_all(dir.join("bin")).unwrap();
+    let platform = Platform::current().unwrap();
+    let exe_rel = if cfg!(windows) {
+        "bin/plugin.exe"
+    } else {
+        "bin/plugin"
+    };
+    std::fs::write(dir.join(exe_rel), b"binary").unwrap();
+    let platform_key = serde_json::to_value(platform)
+        .unwrap()
+        .as_str()
+        .unwrap()
+        .to_owned();
+    std::fs::write(
+        dir.join("kerminal-plugin.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "schema": 1,
+            "id": id.as_str(),
+            "name": { "en": "Oneshot Drop-in" },
+            "version": "1.0.0",
+            "api": "^1.0.0",
+            "runtime": {
+                "kind": "oneshot",
+                "main": { platform_key: exe_rel }
+            },
+            "permissions": [],
+            "contributes": {}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let validator = ProtocolBootValidator {
+        host_api: "1.1.0".into(),
+        platform,
+    };
+    let boot = store.begin_startup(&validator, false).unwrap();
+    assert_eq!(
+        boot.store.state.enabled.get(&id),
+        None,
+        "启动收敛不得将未确认 drop-in 写入 state.enabled"
+    );
+
+    let vault = Arc::new(crate::vault::VaultStore::open(config.storage_coordinator()));
+    let settings = Arc::new(PluginSettingsService::new(
+        Arc::new(config.clone()),
+        Arc::new(config.clone()),
+        vault,
+    ));
+    let catalog = Arc::new(CatalogClient::testing(
+        config.storage_coordinator(),
+        "http://127.0.0.1/catalog.json".into(),
+        String::new(),
+    ));
+    let installer = PackageInstaller::new(store, catalog, settings, "1.1.0".into(), platform);
+    let drop_ins = installer
+        .inspect_drop_ins(CancellationToken::new())
+        .await
+        .unwrap();
+    let item = drop_ins
+        .iter()
+        .find(|entry| entry.id == id)
+        .expect("启动后仍应保持未确认 drop-in 可发现");
+    assert!(
+        item.permissions.iter().any(|p| p == "full-access"),
+        "Oneshot drop-in 必须包含 full-access 安全披露标记"
+    );
+
+    let bypass = installer
+        .change(ExtensionChange::Enable(id.clone()))
+        .await
+        .expect_err("未确认 drop-in 禁止直接通过 Enable 绕过指纹确认");
+    assert_eq!(bypass.public_code(), PublicErrorCode::Conflict);
 }

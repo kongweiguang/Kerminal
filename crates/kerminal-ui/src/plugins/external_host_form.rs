@@ -928,7 +928,21 @@ impl HostFormInstance for ExternalHostForm {
                 if result.ok {
                     Ok(())
                 } else {
-                    Err(AppError::infrastructure("插件主机测试失败"))
+                    let message = result
+                        .message
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|text| !text.is_empty());
+                    if let Some(business) = message.and_then(|text| {
+                        kerminal_application::plugin_ports::PluginBusinessError::new(-32100, text)
+                    }) {
+                        Err(AppError::infrastructure_with_source(
+                            "插件主机测试失败",
+                            business,
+                        ))
+                    } else {
+                        Err(AppError::infrastructure("插件主机测试失败"))
+                    }
                 }
             })
         }))

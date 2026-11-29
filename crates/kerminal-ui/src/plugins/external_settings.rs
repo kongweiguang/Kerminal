@@ -719,7 +719,7 @@ impl Render for SettingsForm {
             self.locale = locale;
             self.refresh_translations(window, cx);
         }
-        let theme = crate::theme::ThemeTokens::current(window, cx).for_workbench();
+        let theme = crate::theme::ThemeTokens::current(window, cx).for_settings();
         let disabled = self.busy || self.require_readback.is_some() || self.snapshot.is_none();
         let mut body = div().flex().flex_col().gap(theme.metrics.gap).w_full();
         for field in &self.fields {

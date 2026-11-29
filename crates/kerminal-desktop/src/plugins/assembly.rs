@@ -170,10 +170,28 @@ impl DesktopPlugins {
                         }
                     };
                     for (plugin, values) in updates {
-                        if let Some(generation) = worker_runtime.process_generation(&plugin)? {
-                            if generation == 0 { continue; }
-                            if let Err(error) = worker_process.notify(&plugin, generation, "settings.changed", json!({"settings": values}), Instant::now() + Duration::from_secs(5)).await {
-                                tracing::warn!(event = "PLUGIN_SETTINGS_NOTIFY_FAILED", plugin = %plugin, code = error.public_code().as_str());
+                        // 未启用、待重启或安全模式下插件不在运行时表内，NotFound 属正常跳过，绝不能中断全局订阅循环。
+                        match worker_runtime.process_generation(&plugin) {
+                            Ok(Some(generation)) if generation > 0 => {
+                                if let Err(error) = worker_process
+                                    .notify(
+                                        &plugin,
+                                        generation,
+                                        "settings.changed",
+                                        json!({"settings": values}),
+                                        Instant::now() + Duration::from_secs(5),
+                                    )
+                                    .await
+                                {
+                                    tracing::warn!(event = "PLUGIN_SETTINGS_NOTIFY_FAILED", plugin = %plugin, code = error.public_code().as_str());
+                                }
+                            }
+                            Ok(_) => {}
+                            Err(error)
+                                if error.public_code()
+                                    == kerminal_application::PublicErrorCode::NotFound => {}
+                            Err(error) => {
+                                tracing::warn!(event = "PLUGIN_SETTINGS_LOOKUP_FAILED", plugin = %plugin, code = error.public_code().as_str());
                             }
                         }
                     }

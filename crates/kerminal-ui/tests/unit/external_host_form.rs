@@ -427,7 +427,6 @@ fn host_form_upgrades_switch_select_focus_and_surfaces_secret_errors(
         let view = form
             .view()
             .downcast::<super::HostFormView>()
-            .ok()
             .expect("host form view");
         let read = view.read(cx);
         assert!(read.name.read(cx).focus_handle(cx).is_focused(window));
@@ -556,7 +555,6 @@ fn host_form_secret_load_failure_and_retry_never_produce_silent_remove(
         let view = form
             .view()
             .downcast::<super::HostFormView>()
-            .ok()
             .expect("host form view");
         assert!(view.read(cx).secret_load_error.is_some());
         assert_eq!(
@@ -591,7 +589,6 @@ fn host_form_secret_load_failure_and_retry_never_produce_silent_remove(
         let view = form
             .view()
             .downcast::<super::HostFormView>()
-            .ok()
             .expect("host form view");
         view.update(cx, |view, cx| {
             view.load_secrets(window, cx);
@@ -610,7 +607,6 @@ fn host_form_secret_load_failure_and_retry_never_produce_silent_remove(
         let view = form
             .view()
             .downcast::<super::HostFormView>()
-            .ok()
             .expect("host form view");
         let read = view.read(cx);
         assert!(read.secret_load_error.is_none());
@@ -633,7 +629,6 @@ fn host_form_secret_load_failure_and_retry_never_produce_silent_remove(
         let view = form
             .view()
             .downcast::<super::HostFormView>()
-            .ok()
             .expect("host form view");
         view.update(cx, |view, cx| view.retry_load_secrets(window, cx));
     });
@@ -645,7 +640,6 @@ fn host_form_secret_load_failure_and_retry_never_produce_silent_remove(
         let view = form
             .view()
             .downcast::<super::HostFormView>()
-            .ok()
             .expect("host form view");
         let read = view.read(cx);
         assert_eq!(

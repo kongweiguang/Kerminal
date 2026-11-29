@@ -181,6 +181,13 @@ impl PluginRuntime {
         matches!(self, Self::Oneshot { .. })
     }
 
+    /// Sidecar 与 Oneshot 均以当前用户完整权限执行原生二进制，用于界面安全披露而非授权门禁。
+    ///
+    /// @author kongweiguang
+    pub fn runs_native_process(&self) -> bool {
+        self.is_sidecar() || self.is_oneshot()
+    }
+
     /// 返回包含可执行入口的平台映射；纯声明插件没有二进制入口。
     ///
     /// @author kongweiguang

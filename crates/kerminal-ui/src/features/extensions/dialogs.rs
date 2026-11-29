@@ -460,8 +460,8 @@ impl ExtensionsPage {
                         format!("Update {count} extensions?"),
                     ),
                     subtitle: crate::locale::text(
-                        "将按当前已验签目录逐项安装更高版本；每项完成后需重启生效。",
-                        "Higher versions from the current verified catalog will be installed one by one; restart is required afterwards.",
+                        "将按当前市场目录逐项安装更高版本；每项完成后需重启生效。",
+                        "Higher versions from the current marketplace catalog will be installed one by one; restart is required afterwards.",
                     ),
                     warning: Some(crate::locale::text(
                         "扩展以当前用户权限运行，清单中的权限声明不是沙箱。仅更新已安装且目录中版本更高的扩展。",

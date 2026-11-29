@@ -289,9 +289,44 @@ async fn write_receipt(
             AppError::infrastructure_with_source("创建开发插件重载目录失败", source)
         })?;
     }
-    tokio::fs::write(path, bytes)
-        .await
-        .map_err(|source| AppError::infrastructure_with_source("保存开发插件重载回执失败", source))
+    // 先写同目录临时文件并刷盘再替换，避免 CLI 监听方读到写入一半的半截 JSON。
+    let target = path.to_path_buf();
+    tokio::task::spawn_blocking(move || -> AppResult<()> {
+        let parent = target
+            .parent()
+            .ok_or_else(|| AppError::invalid("开发插件重载回执路径无效"))?;
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_nanos());
+        let temp_path = parent.join(format!(
+            ".dev-reload-result.{}.{}.tmp",
+            std::process::id(),
+            nonce
+        ));
+        let write_result = (|| -> std::io::Result<()> {
+            let mut file = std::fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(&temp_path)?;
+            std::io::Write::write_all(&mut file, &bytes)?;
+            file.sync_all()?;
+            drop(file);
+            std::fs::rename(&temp_path, &target)?;
+            Ok(())
+        })();
+        if let Err(source) = write_result {
+            let _ = std::fs::remove_file(&temp_path);
+            return Err(AppError::infrastructure_with_source(
+                "保存开发插件重载回执失败",
+                source,
+            ));
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|source| {
+        AppError::infrastructure_with_source("保存开发插件重载回执任务失败", source)
+    })?
 }
 
 #[cfg(test)]

@@ -231,7 +231,7 @@ async fn reopen(
         instance.needs_reopen = false;
         (instance.scope.clone(), instance.state.clone())
     };
-    let result = if generation == 0 {
+    let result = if declarative(shared, &identity.plugin) {
         let data = prepared_plugin(shared, &identity.plugin)?
             .native_views
             .get(&identity.view)

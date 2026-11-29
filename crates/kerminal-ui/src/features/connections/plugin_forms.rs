@@ -392,7 +392,11 @@ impl ConnectionsPanel {
                             Ok(()) => {
                                 crate::locale::text("测试成功。", "Test succeeded.").to_string()
                             }
-                            Err(error) => error.public_message().to_owned(),
+                            Err(error) => {
+                                kerminal_application::plugin_ports::plugin_business_error(&error)
+                                    .map(|business| business.message().to_owned())
+                                    .unwrap_or_else(|| error.public_message().to_owned())
+                            }
                         }
                     });
                 }

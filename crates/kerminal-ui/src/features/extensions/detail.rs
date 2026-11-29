@@ -372,7 +372,7 @@ impl ExtensionsPage {
                     .debug_selector(|| "extension-clean-orphan-data".into())
                     .child(
                         Button::new("extension-clean-orphan-data")
-                            .outline()
+                            .danger()
                             .small()
                             .label(if deleting {
                                 WriteStage::DeletingData.label()

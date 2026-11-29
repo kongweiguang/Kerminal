@@ -7,7 +7,7 @@
 
 use super::state::{
     ActiveWrite, BatchFailure, BatchProgress, BatchUpdatePlan, Confirmation, UpdateCandidate,
-    WriteStage, label, selection,
+    WriteStage, label, selection, unconfirmed_drop_in,
 };
 use super::{ExtensionsEvent, ExtensionsPage};
 use gpui_kit::Context;
@@ -20,7 +20,7 @@ use tokio_util::sync::CancellationToken;
 
 impl ExtensionsPage {
     /// 单项与批量共用同一可更新判定，避免行内按钮和批量范围各说一套；
-    /// 显式跳过 `dev_link` 开发链接扩展，避免展示必败的“更新”入口或阻断整批更新。
+    /// 显式跳过 `dev_link` 开发链接与未确认的手动 drop-in，避免展示必败的“更新”入口或用市场包覆盖本地未确认目录。
     ///
     /// @author kongweiguang
     pub(super) fn update_selection(&self, id: &PluginId) -> Option<CatalogSelection> {
@@ -29,7 +29,10 @@ impl ExtensionsPage {
         }
         let overview = self.overview.as_ref()?;
         let installed = overview.installed.get(id)?;
-        if overview.pending.contains_key(id) || installed.dev_link {
+        if overview.pending.contains_key(id)
+            || installed.dev_link
+            || unconfirmed_drop_in(Some(overview), id).is_some()
+        {
             return None;
         }
         if matches!(installed.status, PluginInstallStatus::Unsupported { .. }) {

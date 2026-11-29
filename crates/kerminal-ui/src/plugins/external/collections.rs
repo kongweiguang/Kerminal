@@ -759,6 +759,7 @@ impl Render for NativeCollection {
                             slots,
                             range,
                             &callback_node,
+                            source_rpc,
                             theme_muted,
                             window,
                             cx,
@@ -815,23 +816,26 @@ impl Render for NativeCollection {
                             ),
                     )
                     .child(
-                        gpui_kit::component::button::Button::new("native-collection-retry")
-                            .small()
-                            .ghost()
-                            .flex_shrink_0()
-                            .label(crate::locale::text("重试", "Retry"))
-                            .on_click(move |_, window, app| {
-                                retry_entity.update(app, |collection, cx| {
-                                    collection.error = None;
-                                    let node = collection.config.node_key.clone();
-                                    let range = range.clone();
-                                    let query = query.clone();
-                                    cx.on_next_frame(window, move |_, _, cx| {
-                                        cx.emit(CollectionEvent::Visible { node, range, query });
-                                    });
-                                    cx.notify();
+                        gpui_kit::component::button::Button::new(format!(
+                            "native-collection-retry-{}",
+                            self.config.node_key
+                        ))
+                        .small()
+                        .ghost()
+                        .flex_shrink_0()
+                        .label(crate::locale::text("重试", "Retry"))
+                        .on_click(move |_, window, app| {
+                            retry_entity.update(app, |collection, cx| {
+                                collection.error = None;
+                                let node = collection.config.node_key.clone();
+                                let range = range.clone();
+                                let query = query.clone();
+                                cx.on_next_frame(window, move |_, _, cx| {
+                                    cx.emit(CollectionEvent::Visible { node, range, query });
                                 });
-                            }),
+                                cx.notify();
+                            });
+                        }),
                     ),
             );
         }
@@ -869,12 +873,17 @@ fn render_flat_range(
         .collect()
 }
 
-/// 树完整收集所有可见父查询范围，并只在真正构造业务行时记录验收键。
+/// 树完整收集所有可见父查询范围，并只在真正构造业务行时记录验收键；
+/// 仅当集合声明了远端 `source_rpc` 时才触发 `view.fetch` 调度，内联树绝不发起多余 RPC。
+///
+/// @author kongweiguang
+#[allow(clippy::too_many_arguments)]
 fn render_tree_range(
     this: &mut NativeCollection,
     slots: &[TreeSlot],
     range: Range<usize>,
     node: &NativeNode,
+    source_rpc: bool,
     muted: gpui_kit::Hsla,
     window: &mut Window,
     cx: &mut Context<NativeCollection>,
@@ -886,14 +895,16 @@ fn render_tree_range(
             elements.push(div().h_10().into_any_element());
             continue;
         };
-        if let Some((_, visible_range)) = visible_queries
-            .iter_mut()
-            .find(|(query, _)| query == &slot.query)
-        {
-            visible_range.start = visible_range.start.min(slot.index);
-            visible_range.end = visible_range.end.max(slot.index + 1);
-        } else {
-            visible_queries.push((slot.query.clone(), slot.index..slot.index + 1));
+        if source_rpc {
+            if let Some((_, visible_range)) = visible_queries
+                .iter_mut()
+                .find(|(query, _)| query == &slot.query)
+            {
+                visible_range.start = visible_range.start.min(slot.index);
+                visible_range.end = visible_range.end.max(slot.index + 1);
+            } else {
+                visible_queries.push((slot.query.clone(), slot.index..slot.index + 1));
+            }
         }
         if let Some(row) = &slot.row {
             #[cfg(feature = "right-rail-acceptance")]
@@ -905,8 +916,10 @@ fn render_tree_range(
             elements.push(div().h_10().into_any_element());
         }
     }
-    for (query, range) in visible_queries {
-        this.schedule_visible(range, query, window, cx);
+    if source_rpc {
+        for (query, range) in visible_queries {
+            this.schedule_visible(range, query, window, cx);
+        }
     }
     elements
 }
@@ -931,10 +944,7 @@ fn render_row(
     let tree_row = matches!(&node.kind, NativeNodeKind::Tree { .. });
     let has_children = tree_row && this.tree_has_children(row);
     let mut element = div()
-        .id(format!(
-            "native-row-{}-{item_key}",
-            node.id.as_deref().unwrap_or("collection")
-        ))
+        .id(format!("native-row-{}-{item_key}", this.config.node_key))
         .h_10()
         .w_full()
         .role(gpui_kit::Role::Button)
@@ -1009,7 +1019,10 @@ fn render_row(
             let keyboard_key = item_key.clone();
             element = element.child(
                 div()
-                    .id(format!("native-tree-toggle-{item_key}"))
+                    .id(format!(
+                        "native-tree-toggle-{}-{item_key}",
+                        this.config.node_key
+                    ))
                     .w_5()
                     .text_sm()
                     .text_color(muted)

@@ -53,6 +53,7 @@ const MAX_SFTP_LIST_LIMIT: usize = 500;
 const DEFAULT_SFTP_READ_BYTES: usize = 1024 * 1024;
 
 const DEFAULT_PORT_FORWARD_START_TIMEOUT_MS: u64 = 30_000;
+const DEFAULT_PORT_FORWARD_STOP_TIMEOUT_MS: u64 = 5_000;
 
 struct StreamCapture {
     bytes: Vec<u8>,
@@ -460,11 +461,13 @@ pub(super) async fn handle_port_forward_start(
     encode_port_forward_snapshot(snapshot)
 }
 
-/// 停止指定 `forwardId` 的端口转发实例；由 `PortForwardService::stop_for_owner` 原子校验归属，防止越权停用 UI 或他方插件转发。
+/// 停止指定 `forwardId` 的端口转发实例；由 `PortForwardService::stop_for_owner_until` 原子校验归属与代次，
+/// 防止越权停用 UI、他方插件或重启后新代次的转发实例，并复用宿主统一截止时间。
 ///
 /// @author kongweiguang
 pub(super) async fn handle_port_forward_stop(
     plugin: &PluginId,
+    generation: u64,
     port_forwards: Option<&PortForwardService>,
     object: &Map<String, Value>,
     cancellation: CancellationToken,
@@ -474,7 +477,15 @@ pub(super) async fn handle_port_forward_stop(
     }
     let service = port_forwards.ok_or_else(|| host_error(error_code::INTERNAL_ERROR))?;
     let forward_id = required_clean_string(object, "forwardId")?;
-    match service.stop_for_owner(&forward_id, plugin).await {
+    let timeout_ms = optional_u64(object, "timeoutMs")?
+        .unwrap_or(DEFAULT_PORT_FORWARD_STOP_TIMEOUT_MS)
+        .clamp(MIN_TIMEOUT_MS, MAX_TIMEOUT_MS);
+    let deadline = TokioInstant::now() + Duration::from_millis(timeout_ms);
+    match tokio::select! {
+        biased;
+        _ = cancellation.cancelled() => return Err(host_error(error_code::CANCELLED)),
+        result = service.stop_for_owner_until(&forward_id, plugin, Some(generation), deadline) => result,
+    } {
         Ok(()) => Ok(json!({
             "forwardId": forward_id,
             "closed": true,

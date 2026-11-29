@@ -57,7 +57,7 @@ pub fn run(executable: &Path, id: &str, version: &str, fixture: bool) -> Result<
     send(
         &mut input,
         json!({"jsonrpc":"2.0","id":"h:initialize","method":"initialize","params":{
-            "protocol":PROTOCOL_VERSION,"host_api":"1.0","plugin":{"id":id,"version":version},
+            "protocol":PROTOCOL_VERSION,"host_api":"1.1.0","plugin":{"id":id,"version":version},
             "locale":"en","theme":"dark","data_dir":data.path(),"generation":1
         }}),
     )?;

@@ -1051,6 +1051,7 @@ fn refresh_reloads_drop_in_observation_for_confirmation(app: &mut TestAppContext
     let id = PluginId::parse("acme.notes").unwrap();
     let missing = drop_in_inspection("acme.notes", PluginInstallStatus::Missing, None, false);
     let mut overview = ExtensionsOverview::default();
+    overview.state.enabled.insert(id.clone(), false);
     overview
         .installed
         .insert(id.clone(), installed_record(PluginInstallStatus::Ready));
@@ -1156,6 +1157,7 @@ fn stale_drop_in_confirmation_prompts_and_reloads_without_retry(app: &mut TestAp
 fn catalog_failure_does_not_block_installed_state(app: &mut TestAppContext) {
     let id = PluginId::parse("acme.notes").unwrap();
     let mut overview = ExtensionsOverview::default();
+    overview.state.enabled.insert(id.clone(), false);
     overview
         .installed
         .insert(id.clone(), installed_record(PluginInstallStatus::Ready));
@@ -2035,6 +2037,7 @@ fn list_entries_keep_header_and_row_indices_aligned() {
 fn installed_rows_prefer_catalog_metadata(app: &mut TestAppContext) {
     let id = PluginId::parse("acme.notes").unwrap();
     let mut overview = ExtensionsOverview::default();
+    overview.state.enabled.insert(id.clone(), false);
     overview
         .installed
         .insert(id.clone(), installed_record(PluginInstallStatus::Ready));
@@ -2338,6 +2341,7 @@ fn catalog_refresh_does_not_hold_write_busy(app: &mut TestAppContext) {
 fn catalog_refresh_failure_retries_from_same_button_without_moving_list(app: &mut TestAppContext) {
     let id = PluginId::parse("acme.notes").unwrap();
     let mut overview = ExtensionsOverview::default();
+    overview.state.enabled.insert(id.clone(), false);
     overview
         .installed
         .insert(id.clone(), installed_record(PluginInstallStatus::Ready));
@@ -2446,6 +2450,7 @@ fn catalog_refresh_failure_retries_from_same_button_without_moving_list(app: &mu
 fn catalog_stale_fallback_keeps_state_and_retries_from_same_button(app: &mut TestAppContext) {
     let id = PluginId::parse("acme.notes").unwrap();
     let mut overview = ExtensionsOverview::default();
+    overview.state.enabled.insert(id.clone(), false);
     overview
         .installed
         .insert(id.clone(), installed_record(PluginInstallStatus::Ready));
@@ -2592,6 +2597,7 @@ fn catalog_stale_fallback_keeps_state_and_retries_from_same_button(app: &mut Tes
 fn catalog_stale_fallback_adopts_cache_when_page_has_no_catalog(app: &mut TestAppContext) {
     let id = PluginId::parse("acme.notes").unwrap();
     let mut overview = ExtensionsOverview::default();
+    overview.state.enabled.insert(id.clone(), false);
     overview
         .installed
         .insert(id.clone(), installed_record(PluginInstallStatus::Ready));
@@ -3045,6 +3051,7 @@ fn readme_switch_discards_previous_request(app: &mut TestAppContext) {
 fn update_action_and_batch_share_eligibility(app: &mut TestAppContext) {
     let id = PluginId::parse("acme.notes").unwrap();
     let mut overview = ExtensionsOverview::default();
+    overview.state.enabled.insert(id.clone(), false);
     overview
         .installed
         .insert(id.clone(), installed_record(PluginInstallStatus::Ready));
@@ -3089,9 +3096,17 @@ fn batch_scope_excludes_pending_unsupported_and_unknown_state(app: &mut TestAppC
     let up_to_date = PluginId::parse("acme.current").unwrap();
     let pending = PluginId::parse("acme.pending").unwrap();
     let unsupported = PluginId::parse("acme.unsupported").unwrap();
+    let unconfirmed = PluginId::parse("acme.dropin").unwrap();
     let mut overview = ExtensionsOverview::default();
+    overview.state.enabled.insert(updatable.clone(), false);
+    overview.state.enabled.insert(up_to_date.clone(), false);
+    overview.state.enabled.insert(unsupported.clone(), false);
     overview.installed.insert(
         updatable.clone(),
+        installed_record(PluginInstallStatus::Ready),
+    );
+    overview.installed.insert(
+        unconfirmed.clone(),
         installed_record(PluginInstallStatus::Ready),
     );
     let mut current = installed_record(PluginInstallStatus::Ready);
@@ -3109,14 +3124,20 @@ fn batch_scope_excludes_pending_unsupported_and_unknown_state(app: &mut TestAppC
             version: Some(PluginVersion::parse("2.0.0").unwrap()),
         },
     );
-    let plugins: Vec<CatalogPlugin> = [&updatable, &up_to_date, &pending, &unsupported]
-        .into_iter()
-        .map(|id| {
-            let mut plugin = catalog_plugin(id.as_str());
-            plugin.versions[0].version = PluginVersion::parse("2.0.0").unwrap();
-            plugin
-        })
-        .collect();
+    let plugins: Vec<CatalogPlugin> = [
+        &updatable,
+        &up_to_date,
+        &pending,
+        &unsupported,
+        &unconfirmed,
+    ]
+    .into_iter()
+    .map(|id| {
+        let mut plugin = catalog_plugin(id.as_str());
+        plugin.versions[0].version = PluginVersion::parse("2.0.0").unwrap();
+        plugin
+    })
+    .collect();
     let snapshot = catalog_snapshot(plugins);
     let (_, page, visual) = page_fixture(
         app,
@@ -3177,6 +3198,7 @@ fn batch_scope_excludes_pending_unsupported_and_unknown_state(app: &mut TestAppC
 fn batch_failure_reports_partial_and_allows_replan(app: &mut TestAppContext) {
     let id = PluginId::parse("acme.notes").unwrap();
     let mut overview = ExtensionsOverview::default();
+    overview.state.enabled.insert(id.clone(), false);
     overview
         .installed
         .insert(id.clone(), installed_record(PluginInstallStatus::Ready));
@@ -3224,6 +3246,7 @@ fn batch_state_and_snapshot(ids: &[&str]) -> (ExtensionsOverview, CatalogSnapsho
     let mut plugins = Vec::new();
     for id in ids {
         let id = PluginId::parse(*id).unwrap();
+        overview.state.enabled.insert(id.clone(), false);
         overview
             .installed
             .insert(id.clone(), installed_record(PluginInstallStatus::Ready));
@@ -3752,6 +3775,7 @@ fn row_action_click_does_not_open_detail(app: &mut TestAppContext) {
 fn narrow_toolbar_keeps_search_and_update_all_reachable(app: &mut TestAppContext) {
     let id = PluginId::parse("acme.notes").unwrap();
     let mut overview = ExtensionsOverview::default();
+    overview.state.enabled.insert(id.clone(), false);
     overview
         .installed
         .insert(id.clone(), installed_record(PluginInstallStatus::Ready));
@@ -4461,7 +4485,7 @@ fn orphan_data_cleanup_flow_and_installed_delete_protection(app: &mut TestAppCon
     pump(&runtime, visual);
     assert_eq!(
         delete_calls.lock().unwrap().as_slice(),
-        &[orphan_local.clone()]
+        std::slice::from_ref(&orphan_local)
     );
     visual.update(|_, app| {
         let page = page.read(app);

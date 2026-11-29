@@ -342,7 +342,7 @@ fn tree_cache_eviction_preserves_all_visible_parent_query_ranges(app: &mut TestA
             ];
             collection.visible_queries.clear();
             let muted = cx.theme().muted_foreground;
-            let elements = super::render_tree_range(collection,&slots,0..2,&node,muted,window,cx);
+            let elements = super::render_tree_range(collection,&slots,0..2,&node,true,muted,window,cx);
             assert_eq!(elements.len(),2);
             assert_eq!(collection.visible_queries.get(&a),Some(&(2047..2048)));
             assert_eq!(collection.visible_queries.get(&b),Some(&(0..1)));

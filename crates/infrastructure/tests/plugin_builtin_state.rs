@@ -220,7 +220,7 @@ fn broken_drop_in_record_is_cleaned_after_directory_removal() {
     fs::create_dir_all(&directory).unwrap();
 
     let first = store.begin_startup(&FixtureValidator, false).unwrap();
-    assert_eq!(first.store.state.enabled.get(&broken), Some(&false));
+    assert_eq!(first.store.state.enabled.get(&broken), None);
     assert_eq!(first.rejected[&broken], BootPackageError::Corrupt);
 
     fs::remove_dir_all(&directory).unwrap();

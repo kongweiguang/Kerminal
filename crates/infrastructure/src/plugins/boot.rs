@@ -571,17 +571,34 @@ fn apply_pending_packages(
         match fs::symlink_metadata(&target_path) {
             Ok(target_meta) => {
                 if !target_meta.is_dir() || !safe_metadata(&target_meta) {
-                    return Err(layout_error(LayoutError::Unsafe("目标插件路径不安全")));
+                    rejected.insert(id, BootPackageError::Corrupt);
+                    cleanup_failed = true;
+                    continue;
                 }
-                let trash_path =
-                    layout::trash_directory(root, &id, &operation_id).map_err(layout_error)?;
-                layout::move_directory(&target_path, &trash_path, &operation_id)
-                    .map_err(layout_error)?;
+                let Ok(trash_path) = layout::trash_directory(root, &id, &operation_id) else {
+                    rejected.insert(id, BootPackageError::Corrupt);
+                    cleanup_failed = true;
+                    continue;
+                };
+                if layout::move_directory(&target_path, &trash_path, &operation_id).is_err() {
+                    // 单插件目录被占用或搬移失败时仅隔离该插件并保留 .pending 供下次重试，绝不阻断整个应用启动。
+                    rejected.insert(id, BootPackageError::Corrupt);
+                    cleanup_failed = true;
+                    continue;
+                }
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(PluginStoreError::Io(error)),
+            Err(_) => {
+                rejected.insert(id, BootPackageError::Corrupt);
+                cleanup_failed = true;
+                continue;
+            }
         }
-        layout::move_directory(&pending_path, &target_path, &operation_id).map_err(layout_error)?;
+        if layout::move_directory(&pending_path, &target_path, &operation_id).is_err() {
+            rejected.insert(id, BootPackageError::Corrupt);
+            cleanup_failed = true;
+            continue;
+        }
         cleanup_failed |= !layout::cleanup_trash(root).unwrap_or(false);
         state.enabled.entry(id).or_insert(true);
     }
@@ -651,19 +668,27 @@ fn apply_pending_removals(
         let target_path = layout::package_directory(root, &id);
         match fs::symlink_metadata(&target_path) {
             Ok(meta) if meta.is_dir() && safe_metadata(&meta) => {
-                // 先移入 `.trash/` 再清理，避免删除中途中断造成半残包目录被第 5 步认领。
+                // 先移入 `.trash/` 再清理，避免删除中途中断造成半残包目录被第 5 步认领；
+                // 单插件移除失败时保留 `.remove` 标记等待下次启动重试，绝不阻断应用启动。
                 let operation_id = uuid::Uuid::new_v4().to_string();
-                let trash_path =
-                    layout::trash_directory(root, &id, &operation_id).map_err(layout_error)?;
-                layout::move_directory(&target_path, &trash_path, &operation_id)
-                    .map_err(layout_error)?;
+                let Ok(trash_path) = layout::trash_directory(root, &id, &operation_id) else {
+                    cleanup_failed = true;
+                    continue;
+                };
+                if layout::move_directory(&target_path, &trash_path, &operation_id).is_err() {
+                    cleanup_failed = true;
+                    continue;
+                }
                 cleanup_failed |= !layout::cleanup_trash(root).unwrap_or(false);
             }
             Ok(_) => {
                 cleanup_failed = true;
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(PluginStoreError::Io(error)),
+            Err(_) => {
+                cleanup_failed = true;
+                continue;
+            }
         }
         state.enabled.remove(&id);
         state.dev_links.remove(&id);
@@ -681,8 +706,8 @@ fn apply_pending_removals(
 ///   记录从 `state.enabled` / `state.dev_links` 清理，并将该身份记入 `rejected`。
 /// - 无效或缺失的 `dev_links` 路径直接从 `state.dev_links` 清除；若无对应 `plugins/<id>/`，
 ///   其 `state.enabled` 孤儿条目一并清理。
-/// - 磁盘新发现的手动放入目录（未在 `state.enabled` 登记）默认写入 `enabled = false`，
-///   遵循“手动放入默认停用、需显式启用”的安全边界。
+/// - 磁盘新发现的手动放入目录（未在 `state.enabled` 登记）绝不自动写入 `state.enabled`，
+///   保持未确认状态且 `enabled = false`，直到用户在扩展页完成指纹确认。
 ///
 /// @author kongweiguang
 fn align_and_build_plugins<V: BootPackageValidator>(
@@ -752,12 +777,10 @@ fn align_and_build_plugins<V: BootPackageValidator>(
         }
     }
 
-    // 有效 dev_link 优先默认启用；新发现的磁盘 drop-in 目录默认停用。
+    // 有效 dev_link 优先默认启用；磁盘新发现的手动 drop-in 绝不写入 `state.enabled`，
+    // 保留未登记状态以强制走扩展页指纹确认，启动清单中按缺省 `false` 保持停用。
     for id in valid_dev_links.keys() {
         state.enabled.entry(id.clone()).or_insert(true);
-    }
-    for id in disk_dirs.keys() {
-        state.enabled.entry(id.clone()).or_insert(false);
     }
 
     // 合并磁盘目录与有效 dev_links（dev_links 优先），校验并构造激活清单。

@@ -118,7 +118,8 @@ impl ExtensionsPage {
         cx.notify();
     }
 
-    /// 用户所选文件先经过界面确认，路径只传给应用服务进行校验。
+    /// 用户所选文件先经过界面确认，路径只传给应用服务进行校验；
+    /// 弹窗期间切离扩展页或代次变更时丢弃迟到结果，避免在非活跃页解包改写状态。
     ///
     /// @author kongweiguang
     pub(super) fn choose_file(&mut self, cx: &mut Context<Self>) {
@@ -126,6 +127,7 @@ impl ExtensionsPage {
             return;
         }
         self.retry_operation = None;
+        let generation = self.generation;
         let selected = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -138,6 +140,9 @@ impl ExtensionsPage {
         cx.spawn(async move |this, cx| {
             let result = selected.await;
             let _ = this.update(cx, |page, cx| {
+                if !page.active || page.generation != generation {
+                    return;
+                }
                 match result {
                     Ok(Ok(Some(mut paths))) => {
                         if let Some(path) = paths.pop() {

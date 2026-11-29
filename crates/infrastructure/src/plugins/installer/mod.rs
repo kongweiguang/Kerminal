@@ -747,15 +747,15 @@ fn inspect_drop_in_directory(
         }
         _ => PluginInstallStatus::Corrupt,
     };
-    let (name, mut permissions, sidecar) = match (&status, probe) {
+    let (name, mut permissions, native_process) = match (&status, probe) {
         (PluginInstallStatus::Ready | PluginInstallStatus::Unsupported { .. }, Some(probe)) => (
             probe.name,
             probe.permissions,
-            probe.runtime_kind == "sidecar",
+            matches!(probe.runtime_kind.as_str(), "sidecar" | "oneshot"),
         ),
         _ => (BTreeMap::new(), Vec::new(), false),
     };
-    if sidecar && !permissions.iter().any(|value| value == "full-access") {
+    if native_process && !permissions.iter().any(|value| value == "full-access") {
         permissions.push("full-access".into());
     }
     Some(DropInInspection {
@@ -1319,7 +1319,7 @@ impl PluginPackageStore for PackageInstaller {
                 .validate(&extracted, &id, &version, PluginSource::Local)
                 .map_err(|_| AppError::invalid("插件包与当前宿主不兼容"))?;
                 let mut permissions = package.manifest.permissions.clone();
-                if package.manifest.runtime.is_sidecar()
+                if package.manifest.runtime.runs_native_process()
                     && !permissions.iter().any(|value| value == "full-access")
                 {
                     permissions.push("full-access".into());
@@ -1418,6 +1418,12 @@ impl PluginPackageStore for PackageInstaller {
                 ExtensionChange::Enable(id) => {
                     let (directory, _) =
                         resolved_dir.ok_or_else(|| AppError::not_found("插件未安装"))?;
+                    // 未在 `state.enabled` 与 `dev_links` 登记的磁盘目录属于未确认 drop-in，必须先走指纹确认。
+                    if !expected.state.enabled.contains_key(&id)
+                        && !expected.state.dev_links.contains_key(&id)
+                    {
+                        return Err(AppError::conflict("手动放入的插件需先确认指纹后再启用"));
+                    }
                     if expected.state.enabled.get(&id) == Some(&true) {
                         return Err(AppError::conflict("插件已处于目标状态"));
                     }

@@ -947,7 +947,10 @@ impl NativeRenderer {
         self.sync_controls(window, cx);
     }
 
-    /// 明文只交给 Vault，成功后清空控件并向视图提供引用；失败保留输入供用户重试。
+    /// 明文只交给 Vault，成功后仅在同代次且输入未被再次改写时清空控件并提交新引用；
+    /// 在途修改或失败保留用户输入供重新保存，绝不以旧引用覆盖新输入。
+    ///
+    /// @author kongweiguang
     pub(super) fn save_secret(&mut self, key: &str, cx: &mut Context<Self>) {
         let Some(FieldControl::Input {
             state,
@@ -967,6 +970,7 @@ impl NativeRenderer {
             return;
         }
         cx.notify();
+        let generation = self.process_generation;
         let identity = self.identity.clone();
         let runtime = self.runtime.clone();
         let executor = self.executor.clone();
@@ -983,13 +987,19 @@ impl NativeRenderer {
                 .await;
             let _ = this.update_in(cx, |renderer, window, cx| {
                 let unchanged = write.finish();
+                if renderer.process_generation != generation {
+                    return;
+                }
                 match result {
                     Ok((bind, reference)) => {
                         if unchanged {
                             state.update(cx, |input, cx| input.set_value("", window, cx));
                             write.mark_saved();
+                            renderer.edit_field(&bind, Value::String(reference), cx);
+                        } else {
+                            // 写入期间用户继续修改了输入框：放弃旧引用覆写，保留最新明文待用户再次保存。
+                            cx.notify();
                         }
-                        renderer.edit_field(&bind, Value::String(reference), cx);
                     }
                     Err(error) => {
                         renderer.error = Some(error.public_message().to_owned());

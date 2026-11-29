@@ -2174,6 +2174,31 @@ async fn oneshot_plugin_rejects_persistent_event_subscription() {
         .unwrap_err();
     assert_eq!(err.code, error_code::METHOD_NOT_FOUND);
 
+    // Oneshot 短生命周期进程禁止创建跨调用持久 PTY 与端口转发，无工作台上下文时亦返回 METHOD_NOT_FOUND。
+    for (method, params) in [
+        ("terminal.create", json!({})),
+        ("port_forward.start", json!({})),
+        ("port_forward.stop", json!({ "forwardId": "pf-1" })),
+        ("workspace.context", json!({})),
+    ] {
+        let err = api
+            .invoke(
+                &oneshot_id,
+                0,
+                None,
+                method,
+                params,
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.code,
+            error_code::METHOD_NOT_FOUND,
+            "{method} 应拒绝 Oneshot 或无工作台上下文调用"
+        );
+    }
+
     let stale_err = api
         .invoke(
             &oneshot_id,

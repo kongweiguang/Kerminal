@@ -352,8 +352,8 @@ fn uninstall_keeps_plugin_data() {
 }
 
 #[test]
-/// 手动放入 `plugins/<id>/` 的扩展首次默认记为 `enabled = false`，不会静默激活，
-/// 需要显式开启后才在启动中启用。
+/// 手动放入 `plugins/<id>/` 的扩展首次默认保持未登记（不写入 `state.enabled`）且停用，
+/// 不会静默激活或绕过扩展页指纹确认；经确认写入 `state.enabled = true` 后才在下次启动中启用。
 fn drop_in_is_discovered_disabled_until_enabled() {
     let root = tempfile::tempdir().unwrap();
     let store = store(root.path());
@@ -362,7 +362,7 @@ fn drop_in_is_discovered_disabled_until_enabled() {
     write_package_at(&layout::package_directory(root.path(), &id), &id, &version);
 
     let first = store.begin_startup(&FixtureValidator, false).unwrap();
-    assert_eq!(first.store.state.enabled.get(&id), Some(&false));
+    assert_eq!(first.store.state.enabled.get(&id), None);
     assert_eq!(first.plugins.len(), 1);
     assert!(!first.plugins[0].enabled);
 

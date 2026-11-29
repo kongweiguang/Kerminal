@@ -535,20 +535,45 @@ impl PortForwardService {
         self.stop_until(id, Instant::now() + STOP_TIMEOUT).await
     }
 
-    /// 仅在目标转发归属指定插件时执行关闭；用户/MCP 或他方插件持有的转发一律拒绝，绝不提前取消其代理策略。
+    /// 仅在目标转发归属指定插件且代次匹配时在给定绝对截止时间内执行关闭；
+    /// 用户/MCP、他方插件或重启后新代次持有的转发一律拒绝，绝不提前取消其代理策略。
     ///
     /// @author kongweiguang
-    pub async fn stop_for_owner(&self, id: &str, plugin: &PluginId) -> AppResult<()> {
+    pub async fn stop_for_owner_until(
+        &self,
+        id: &str,
+        plugin: &PluginId,
+        expected_generation: Option<u64>,
+        deadline: Instant,
+    ) -> AppResult<()> {
         let record = lock_recover(&self.records)
             .get(id)
             .cloned()
             .ok_or_else(|| AppError::not_found("端口转发不存在"))?;
-        if !owner_matches_plugin(&record.owner, plugin, None) {
+        let owner_matches = match (&record.owner, expected_generation) {
+            (
+                PortForwardOwner::Plugin {
+                    plugin: owner_plugin,
+                    generation: owner_gen,
+                },
+                Some(expected),
+            ) => owner_plugin == plugin && *owner_gen == expected,
+            (owner, None) => owner_matches_plugin(owner, plugin, None),
+            _ => false,
+        };
+        if !owner_matches {
             return Err(AppError::capability_not_supported(
                 "port_forward.owner_mismatch",
             ));
         }
-        self.stop_record_until(id, &record, Instant::now() + STOP_TIMEOUT)
+        self.stop_record_until(id, &record, deadline).await
+    }
+
+    /// 仅在目标转发归属指定插件时执行关闭（保留默认停止预算的便捷入口）。
+    ///
+    /// @author kongweiguang
+    pub async fn stop_for_owner(&self, id: &str, plugin: &PluginId) -> AppResult<()> {
+        self.stop_for_owner_until(id, plugin, None, Instant::now() + STOP_TIMEOUT)
             .await
     }
 
