@@ -3999,3 +3999,377 @@ impl ToolFactory for SplitFixtureFactory {
         }))
     }
 }
+
+/// 回归验证：终端搜索经 Ctrl+F、右栏 ToggleSearch 及断线退回只读历史后均能稳定打开、接受输入并触发 Enter 搜索。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn terminal_search_opens_via_ctrl_f_and_toggle_event_and_works_after_history_retire(
+    app: &mut TestAppContext,
+) {
+    use crate::features::terminal_tools::{TerminalSearchEvent, TerminalToolsEvent};
+    use crate::keybindings::KeybindingAction;
+    use gpui_kit::{KeyDownEvent, KeyUpEvent, Keystroke, Modifiers};
+    use kerminal_application::preferences::SettingsSnapshot;
+    use kerminal_terminal::{
+        engine::{TerminalEngine, TerminalLimits},
+        snapshot::RenderSnapshotRequest,
+    };
+    use std::{cell::RefCell, rc::Rc};
+
+    app.update(crate::init);
+    let (runtime, root, visual) =
+        crate::root::external_auth::tests::host_file_workspace_fixture(app, |services| services);
+    visual.simulate_resize(size(px(1020.), px(720.)));
+    settle_split_fixture(&runtime, visual);
+
+    let tab = TabId::new();
+    let pane = PaneId::new();
+    let session = SessionId::new();
+    let binding = split_binding(session.clone(), tab.clone(), pane.clone(), 1);
+    visual.update(|window, app| {
+        window.activate_window();
+        root.update(app, |root, cx| {
+            root.keybinding_runtime
+                .update(&SettingsSnapshot::default().keybindings);
+            let mut controller = WorkspaceController::from_missing().unwrap();
+            controller
+                .synchronize_snapshot(WorkspaceSessionSnapshot {
+                    active_tab_id: Some(tab.clone()),
+                    focused_pane_id: Some(pane.clone()),
+                    selected_machine_id: Some("local".to_owned()),
+                    terminal_tabs: vec![WorkspaceSessionTab::Terminal {
+                        id: tab.clone(),
+                        tab_group_id: None,
+                        title: "shell".to_owned(),
+                        machine_id: "local".to_owned(),
+                        layout: TerminalLayoutNode::pane(pane.clone()),
+                    }],
+                    terminal_panes: vec![split_workspace_pane(pane.clone())],
+                    pinned_containers: Vec::new(),
+                    tab_groups: BTreeMap::new(),
+                })
+                .unwrap();
+            root.workspace_runtime =
+                WorkspaceRuntime::from_snapshot(controller.snapshot()).unwrap();
+            root.workspace_controller = Some(controller);
+            root.workspace_load_pending = false;
+            root.center_panel = CenterPanel::Terminal;
+            let size = TerminalSize::default();
+            root.workspace_runtime
+                .install_session(&pane, session.clone(), split_session_target(), size)
+                .unwrap();
+            let mut engine =
+                TerminalEngine::new(session.clone(), size, TerminalLimits::default()).unwrap();
+            let snapshot = engine.render_snapshot(RenderSnapshotRequest::default());
+            assert!(
+                root.workspace_runtime
+                    .accept_initial_snapshot(&pane, &session, snapshot)
+                    .unwrap()
+            );
+            root.install_pane_input_handler(
+                binding.clone(),
+                split_command_context(&binding),
+                window,
+                cx,
+            );
+            let input = root.pane_input_handlers[&session].entity.clone();
+            window.focus(&input.read(cx).focus_handle(), cx);
+            root.refresh_workspace_views(cx);
+        });
+        window.draw(app).clear(app);
+        window.draw(app).clear(app);
+    });
+
+    // 1. Ctrl+F 打开搜索，首帧即可接收字符与 Enter。
+    visual.simulate_event(KeyDownEvent {
+        keystroke: Keystroke::parse("ctrl-f").unwrap(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    visual.simulate_event(KeyUpEvent {
+        keystroke: Keystroke::parse("f").unwrap(),
+    });
+    settle_split_fixture(&runtime, visual);
+    visual.update(|window, app| window.draw(app).clear(app));
+    assert!(
+        visual
+            .debug_bounds("terminal-search-overlay-card-bounds")
+            .is_some(),
+        "Ctrl+F must mount the floating search card immediately"
+    );
+
+    let search_events = Rc::new(RefCell::new(Vec::new()));
+    let recorded_search_events = search_events.clone();
+    let _search_sub = visual.update(|window, app| {
+        let search = root
+            .read(app)
+            .workspace_tools
+            .get(&session)
+            .and_then(|tools| tools.read(app).search_overlay())
+            .expect("search overlay mounted");
+        assert!(
+            search.read(app).query_focus_handle(app).is_focused(window),
+            "Ctrl+F must focus the search query input"
+        );
+        app.subscribe(&search, move |_, event: &TerminalSearchEvent, _| {
+            recorded_search_events.borrow_mut().push(event.clone());
+        })
+    });
+
+    let keydown_result = visual.update(|window, app| {
+        window.dispatch_event(
+            gpui_kit::PlatformInput::KeyDown(KeyDownEvent {
+                keystroke: Keystroke {
+                    modifiers: Modifiers::default(),
+                    key: "a".to_owned(),
+                    key_char: Some("a".to_owned()),
+                },
+                is_held: false,
+                prefer_character_input: false,
+            }),
+            app,
+        )
+    });
+    assert!(
+        keydown_result.propagate,
+        "plain character KeyDown in search input must propagate for TranslateMessage/WM_CHAR"
+    );
+
+    visual.simulate_input("abc");
+    visual.simulate_keystrokes("enter");
+    settle_split_fixture(&runtime, visual);
+    assert!(
+        search_events.borrow().iter().any(|event| matches!(
+            event,
+            TerminalSearchEvent::Search {
+                request,
+                navigate: true,
+                ..
+            } if request.query == "abc"
+        )),
+        "Enter in search input must emit navigating Search event, got {:?}",
+        search_events.borrow()
+    );
+
+    // 2. 右栏 ToggleSearch 统一经 Root 关闭并重新打开，不绕过 Root 状态协调。
+    visual.update(|window, app| {
+        let tools = root.read(app).workspace_tools[&session].clone();
+        root.update(app, |root, cx| {
+            root.handle_terminal_tools_event_from(
+                tools.clone(),
+                &TerminalToolsEvent::ToggleSearch {
+                    session_id: session.clone(),
+                },
+                window,
+                cx,
+            );
+        });
+        window.draw(app).clear(app);
+    });
+    assert!(
+        visual
+            .debug_bounds("terminal-search-overlay-card-bounds")
+            .is_none(),
+        "ToggleSearch must close an open search overlay via Root"
+    );
+
+    visual.update(|window, app| {
+        let tools = root.read(app).workspace_tools[&session].clone();
+        root.update(app, |root, cx| {
+            root.handle_terminal_tools_event_from(
+                tools,
+                &TerminalToolsEvent::ToggleSearch {
+                    session_id: session.clone(),
+                },
+                window,
+                cx,
+            );
+        });
+        window.draw(app).clear(app);
+    });
+    assert!(
+        visual
+            .debug_bounds("terminal-search-overlay-card-bounds")
+            .is_some(),
+        "ToggleSearch must reopen search overlay via Root"
+    );
+
+    // 关闭后再退回只读历史，立刻调用 KeybindingAction::TerminalSearch（中间不额外渲染工作台）。
+    visual.simulate_event(KeyDownEvent {
+        keystroke: Keystroke::parse("escape").unwrap(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    settle_split_fixture(&runtime, visual);
+
+    search_events.borrow_mut().clear();
+    visual.update(|window, app| {
+        root.update(app, |root, cx| {
+            root.retire_pane_input_handler_for_history(&session, Some(binding.clone()), window, cx);
+            assert!(
+                root.dispatch_keybinding_action(KeybindingAction::TerminalSearch, window, cx),
+                "TerminalSearch keybinding action must support retired read-only history terminals"
+            );
+        });
+        window.draw(app).clear(app);
+    });
+    assert!(
+        visual
+            .debug_bounds("terminal-search-overlay-card-bounds")
+            .is_some(),
+        "retired history terminal search must open immediately after retirement"
+    );
+    visual.simulate_input("hist");
+    visual.simulate_keystrokes("enter");
+    settle_split_fixture(&runtime, visual);
+    assert!(
+        search_events.borrow().iter().any(|event| matches!(
+            event,
+            TerminalSearchEvent::Search {
+                request,
+                navigate: true,
+                ..
+            } if request.query == "hist"
+        )),
+        "retired history terminal search must not stay suspended and must submit on Enter, got {:?}",
+        search_events.borrow()
+    );
+}
+
+/// 回归验证：分屏中真实鼠标点击非聚焦 pane 搜索栏的 × 按钮不会抢走当前活跃 pane 的键盘焦点。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn closing_unfocused_split_pane_search_does_not_steal_active_pane_focus(app: &mut TestAppContext) {
+    use kerminal_domain::workspace::SplitDirection;
+    use kerminal_terminal::{
+        engine::{TerminalEngine, TerminalLimits},
+        snapshot::RenderSnapshotRequest,
+    };
+
+    app.update(crate::init);
+    let (runtime, root, visual) =
+        crate::root::external_auth::tests::host_file_workspace_fixture(app, |services| services);
+    visual.simulate_resize(size(px(1020.), px(720.)));
+    settle_split_fixture(&runtime, visual);
+
+    let tab = TabId::new();
+    let pane_a = PaneId::new();
+    let pane_b = PaneId::new();
+    let session_a = SessionId::new();
+    let session_b = SessionId::new();
+    let binding_a = split_binding(session_a.clone(), tab.clone(), pane_a.clone(), 1);
+    let binding_b = split_binding(session_b.clone(), tab.clone(), pane_b.clone(), 1);
+    let layout = TerminalLayoutNode::pane(pane_a.clone())
+        .split_pane(
+            &pane_a,
+            pane_b.clone(),
+            SplitDirection::Horizontal,
+            "split-search-focus",
+            false,
+        )
+        .unwrap();
+
+    let focus_a = visual.update(|window, app| {
+        window.activate_window();
+        root.update(app, |root, cx| {
+            let mut controller = WorkspaceController::from_missing().unwrap();
+            controller
+                .synchronize_snapshot(WorkspaceSessionSnapshot {
+                    active_tab_id: Some(tab.clone()),
+                    focused_pane_id: Some(pane_a.clone()),
+                    selected_machine_id: Some("local".to_owned()),
+                    terminal_tabs: vec![WorkspaceSessionTab::Terminal {
+                        id: tab.clone(),
+                        tab_group_id: None,
+                        title: "split".to_owned(),
+                        machine_id: "local".to_owned(),
+                        layout,
+                    }],
+                    terminal_panes: vec![
+                        split_workspace_pane(pane_a.clone()),
+                        split_workspace_pane(pane_b.clone()),
+                    ],
+                    pinned_containers: Vec::new(),
+                    tab_groups: BTreeMap::new(),
+                })
+                .unwrap();
+            root.workspace_runtime =
+                WorkspaceRuntime::from_snapshot(controller.snapshot()).unwrap();
+            root.workspace_controller = Some(controller);
+            root.workspace_load_pending = false;
+            root.center_panel = CenterPanel::Terminal;
+            let size = TerminalSize::default();
+            for (pane, session, binding) in [
+                (&pane_a, &session_a, &binding_a),
+                (&pane_b, &session_b, &binding_b),
+            ] {
+                root.workspace_runtime
+                    .install_session(pane, session.clone(), split_session_target(), size)
+                    .unwrap();
+                let mut engine =
+                    TerminalEngine::new(session.clone(), size, TerminalLimits::default()).unwrap();
+                let snapshot = engine.render_snapshot(RenderSnapshotRequest::default());
+                assert!(
+                    root.workspace_runtime
+                        .accept_initial_snapshot(pane, session, snapshot)
+                        .unwrap()
+                );
+                root.install_pane_input_handler(
+                    binding.clone(),
+                    split_command_context(binding),
+                    window,
+                    cx,
+                );
+            }
+            root.refresh_workspace_views(cx);
+        });
+        window.draw(app).clear(app);
+        let focus_a = root.update(app, |root, cx| {
+            assert!(root.open_terminal_search_for_binding(&binding_b, window, cx));
+            let input_a = root.pane_input_handlers[&session_a].entity.clone();
+            let focus_a = input_a.read(cx).focus_handle();
+            window.focus(&focus_a, cx);
+            root.refresh_workspace_views(cx);
+            focus_a
+        });
+        window.draw(app).clear(app);
+        focus_a
+    });
+
+    // 真实模拟鼠标点击 pane_b 搜索栏的 × 按钮，验证 MouseDown + MouseUp 全过程焦点始终留在 pane_a 且搜索栏已关闭。
+    let close_bounds = visual
+        .debug_bounds("terminal-search-close")
+        .expect("pane_b search close button bounds");
+    let close_center = gpui_kit::point(
+        close_bounds.origin.x + close_bounds.size.width / 2.0,
+        close_bounds.origin.y + close_bounds.size.height / 2.0,
+    );
+    visual.update(|window, _| assert!(focus_a.is_focused(window)));
+    visual.simulate_mouse_down(
+        close_center,
+        gpui_kit::MouseButton::Left,
+        gpui_kit::Modifiers::none(),
+    );
+    visual.simulate_mouse_up(
+        close_center,
+        gpui_kit::MouseButton::Left,
+        gpui_kit::Modifiers::none(),
+    );
+    settle_split_fixture(&runtime, visual);
+    visual.update(|window, app| {
+        window.draw(app).clear(app);
+        assert!(
+            focus_a.is_focused(window),
+            "clicking × on an unfocused split pane's search bar must not steal focus from the active pane"
+        );
+        assert!(
+            root.read(app).workspace_tools[&session_b]
+                .read(app)
+                .search_overlay()
+                .is_none(),
+            "clicking × must still close pane_b's search overlay"
+        );
+    });
+}

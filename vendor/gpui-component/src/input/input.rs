@@ -759,6 +759,19 @@ impl RenderOnce for Input {
             .focused(focused)
             .disabled(disabled)
             .track_focus(&frame_focus_handle)
+            .when(!presentation.is_disabled(), |this| {
+                let state = state.clone();
+                this.on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    // 仅在没有可聚焦 prefix/suffix 子控件已消费本次点击时，将内边距点击转交给 InputState，
+                    // 并阻止 BaseInput 自身的 track_focus 把焦点抢回外框。
+                    if !window.default_prevented() {
+                        if !state.presentation(cx).focus_handle().is_focused(window) {
+                            state.focus(window, cx);
+                        }
+                        window.prevent_default();
+                    }
+                })
+            })
             .on_mouse_down(MouseButton::Right, {
                 let state = state.clone();
                 move |_, window, cx| {

@@ -58,12 +58,16 @@ pub enum TerminalToolsEvent {
         request: TerminalSearchRequest,
         selected_match: Option<usize>,
     },
+    ToggleSearch {
+        session_id: SessionId,
+    },
     ClearSearch {
         session_id: SessionId,
     },
     CloseSearch {
         session_id: SessionId,
         via_escape: bool,
+        restore_focus: bool,
     },
     SetSelection {
         session_id: SessionId,
@@ -190,7 +194,8 @@ impl TerminalToolsView {
             } => {
                 if view.session_id.as_ref() != Some(&session_id)
                     || !view.search_visible
-                    || view.active_search_request_id.wrapping_add(1) != request_id
+                    || request_id != view.search.read(cx).current_request_id()
+                    || request_id == view.active_search_request_id
                 {
                     return;
                 }
@@ -213,7 +218,9 @@ impl TerminalToolsView {
                 safe_top_rows,
             } => {
                 if view.session_id.as_ref() != Some(&session_id)
-                    || view.active_search_request_id.wrapping_add(1) != request_id
+                    || !view.search_visible
+                    || request_id != view.search.read(cx).current_request_id()
+                    || request_id == view.active_search_request_id
                 {
                     return;
                 }
@@ -236,7 +243,8 @@ impl TerminalToolsView {
             } => {
                 if view.session_id.as_ref() != Some(&session_id)
                     || !view.search_visible
-                    || view.active_search_request_id.wrapping_add(1) != request_id
+                    || request_id != view.search.read(cx).current_request_id()
+                    || request_id == view.active_search_request_id
                 {
                     return;
                 }
@@ -250,28 +258,35 @@ impl TerminalToolsView {
                 });
                 cx.notify();
             }
-            TerminalSearchEvent::Clear { session_id } => {
+            TerminalSearchEvent::Clear {
+                session_id,
+                request_id,
+            } => {
                 if view.session_id.as_ref() != Some(&session_id) {
                     return;
                 }
-                view.active_search_request_id = view.active_search_request_id.wrapping_add(1);
+                // 使用事件携带的代次，避免同批 effect flush 中先执行 Clear 时提前拉高代次而误吞后续 Search。
+                view.active_search_request_id = request_id;
                 view.clear_search_result();
                 cx.emit(TerminalToolsEvent::ClearSearch { session_id });
                 cx.notify();
             }
             TerminalSearchEvent::Close {
                 session_id,
+                request_id,
                 via_escape,
+                restore_focus,
             } => {
                 if view.session_id.as_ref() != Some(&session_id) {
                     return;
                 }
-                view.active_search_request_id = view.active_search_request_id.wrapping_add(1);
+                view.active_search_request_id = request_id;
                 view.search_visible = false;
                 view.clear_search_result();
                 cx.emit(TerminalToolsEvent::CloseSearch {
                     session_id,
                     via_escape,
+                    restore_focus,
                 });
                 cx.notify();
             }
@@ -410,6 +425,8 @@ impl TerminalToolsView {
         }
         let changed = !self.search_visible;
         self.search_visible = true;
+        // 打开前对齐请求代次，确保期间被丢弃的关闭态草稿不会让后续查询永久失步。
+        self.active_search_request_id = self.search.read(cx).current_request_id();
         self.search
             .update(cx, |search, cx| search.focus(window, cx));
         if changed {
@@ -1544,16 +1561,18 @@ impl TerminalToolsView {
     ///
     /// @author kongweiguang
     pub(crate) fn close_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.active_search_request_id = self.active_search_request_id.wrapping_add(1);
+        let restore_focus = self.search.read(cx).contains_focus(window, cx);
         self.search_visible = false;
         self.clear_search_result();
-        self.search.update(cx, |search, cx| {
+        self.active_search_request_id = self.search.update(cx, |search, cx| {
             search.dismiss_local(window, cx);
+            search.current_request_id()
         });
         if let Some(session_id) = self.session_id.clone() {
             cx.emit(TerminalToolsEvent::CloseSearch {
                 session_id,
                 via_escape: false,
+                restore_focus,
             });
         }
         cx.notify();
@@ -1629,14 +1648,10 @@ impl Render for TerminalToolsView {
                         Button::new("terminal-tools-search-toggle")
                             .compact()
                             .label(search_label)
-                            .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
-                                if view.search_visible {
-                                    view.close_search(window, cx);
-                                } else {
-                                    let session_id = view.session_id.clone();
-                                    if let Some(session_id) = session_id {
-                                        view.open_search_for(&session_id, window, cx);
-                                    }
+                            .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+                                // 统一经 Root 切换搜索，确保取消选区手势、清理命令建议并刷新分屏浮层。
+                                if let Some(session_id) = view.session_id.clone() {
+                                    cx.emit(TerminalToolsEvent::ToggleSearch { session_id });
                                 }
                             })),
                     )

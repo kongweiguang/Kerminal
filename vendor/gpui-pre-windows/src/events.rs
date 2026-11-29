@@ -743,7 +743,16 @@ impl WindowsWindowInner {
         button: MouseButton,
         lparam: LPARAM,
     ) -> Option<isize> {
-        unsafe { SetCapture(handle) };
+        unsafe {
+            SetCapture(handle);
+            // 活跃 GPUI 窗口内点击时确保 Win32 键盘焦点归位，防止子句柄或失配焦点吞掉后续按键与 IME。
+            if GetFocus() != handle
+                && GetActiveWindow() == handle
+                && IsWindowEnabled(handle).as_bool()
+            {
+                let _ = SetFocus(Some(handle));
+            }
+        };
 
         let Some(mut func) = self.state.callbacks.input.take() else {
             return Some(1);
@@ -934,9 +943,42 @@ impl WindowsWindowInner {
         None
     }
 
-    /// 将提交送回组合开始时的处理器；opt-in 诊断只保留 handler 存在位与 UTF-16 长度，不扩大正文日志边界。
+    /// 活动组合期间只把提交送回 START 锁定的处理器；空闲态收到的独立 WM_IME_CHAR（如中文标点、直接提交、Emoji 面板）
+    /// 转交给当前接受文本输入的 handler，而在 CPS_CANCEL 同步重入期间丢弃以防旧组合泄露到新焦点。
+    ///
+    /// @author kongweiguang
     fn handle_ime_char_msg(&self, wparam: WPARAM) -> Option<isize> {
-        if !self.state.ime_composition_handler.has_handler() {
+        if self.state.cancelling_ime.get() {
+            self.state.ime_pending_surrogate.set(None);
+            return Some(0);
+        }
+        if self.state.ime_composition_handler.is_active() {
+            if !self.state.ime_composition_handler.has_handler() {
+                if ime_diagnostics_enabled() {
+                    eprintln!("KERMINAL_IME_DIAGNOSTIC phase=100 handler=0");
+                }
+                self.state.ime_pending_surrogate.set(None);
+                return Some(0);
+            }
+            let Some(input) = self.parse_ime_char_message(wparam) else {
+                return Some(0);
+            };
+            if ime_diagnostics_enabled() {
+                eprintln!(
+                    "KERMINAL_IME_DIAGNOSTIC phase=101 handler=1 utf16_units={}",
+                    input.encode_utf16().count()
+                );
+            }
+            self.state
+                .ime_composition_handler
+                .with(|input_handler| input_handler.replace_text_in_range(None, &input));
+            return Some(0);
+        }
+
+        let accepts_text = self
+            .with_input_handler(|input_handler| input_handler.query_accepts_text_input())
+            .unwrap_or(false);
+        if !accepts_text {
             if ime_diagnostics_enabled() {
                 eprintln!("KERMINAL_IME_DIAGNOSTIC phase=100 handler=0");
             }
@@ -952,9 +994,9 @@ impl WindowsWindowInner {
                 input.encode_utf16().count()
             );
         }
-        self.state
-            .ime_composition_handler
-            .with(|input_handler| input_handler.replace_text_in_range(None, &input));
+        self.with_input_handler(|input_handler| {
+            input_handler.replace_text_in_range(None, &input);
+        });
         Some(0)
     }
 
@@ -1002,21 +1044,10 @@ impl WindowsWindowInner {
         }
     }
 
-    /// 帧回调结束后以已提交文本目标决定 IME 状态；没有目标时取消旧组合。
-    fn update_ime_enabled(&self, handle: HWND) {
-        let current_ime_enabled =
-            self.with_input_handler(|input_handler| input_handler.query_accepts_text_input());
-        if self.state.ime_composition_handler.is_active() && current_ime_enabled != Some(true) {
-            // 帧回调完成后仍没有可接收文本的目标，才把空槽视为真实焦点变化。
-            self.cancel_ime_composition(handle);
-        }
-        let ime_enabled = current_ime_enabled
-            .or_else(|| {
-                self.state
-                    .ime_composition_handler
-                    .with(|input_handler| input_handler.query_accepts_text_input())
-            })
-            .unwrap_or(false);
+    /// 统一同步原生窗口的 IME 关联状态，供 WM_PAINT 帧尾与 text_input_state_changed 共用单一数据源。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn apply_ime_enabled(&self, handle: HWND, ime_enabled: bool) {
         if ime_enabled == self.state.ime_enabled.get() {
             return;
         }
@@ -1034,19 +1065,87 @@ impl WindowsWindowInner {
         }
     }
 
-    /// 只接受由 START 锁定的目标；缺少 START/目标时消费消息，避免默认过程重投到新焦点。
+    /// 帧回调结束后以已提交文本目标决定 IME 状态；没有目标时取消旧组合。
+    fn update_ime_enabled(&self, handle: HWND) {
+        let current_ime_enabled =
+            self.with_input_handler(|input_handler| input_handler.query_accepts_text_input());
+        if self.state.ime_composition_handler.is_active() && current_ime_enabled != Some(true) {
+            // 帧回调完成后仍没有可接收文本的目标，才把空槽视为真实焦点变化。
+            self.cancel_ime_composition(handle);
+        }
+        let ime_enabled = current_ime_enabled
+            .or_else(|| {
+                self.state
+                    .ime_composition_handler
+                    .with(|input_handler| input_handler.query_accepts_text_input())
+            })
+            .unwrap_or(false);
+        self.apply_ime_enabled(handle, ime_enabled);
+    }
+
+    /// 活动组合只投递到 START 锁定的目标；空闲态若 IME 跳过 START 直接发 RESULTSTR/COMPSTR，
+    /// 则按当前可输入目标承接（含 COMPSTR 时顺带锁定组合），CPS_CANCEL 同步重入期间一律丢弃。
+    ///
+    /// @author kongweiguang
     fn handle_ime_composition(&self, handle: HWND, lparam: LPARAM) -> Option<isize> {
-        if !self.state.ime_composition_handler.has_handler() {
+        if self.state.cancelling_ime.get() {
             return Some(0);
         }
+        if self.state.ime_composition_handler.is_active() {
+            if !self.state.ime_composition_handler.has_handler() {
+                return Some(0);
+            }
+            let Some(ctx) = ImeContext::get(handle) else {
+                self.state
+                    .ime_composition_handler
+                    .cancel(PlatformInputHandler::unmark_text);
+                self.state.ime_pending_surrogate.set(None);
+                return Some(0);
+            };
+            return self.handle_ime_composition_inner(*ctx, lparam);
+        }
+
+        let flags = lparam.0 as u32;
+        if flags & (GCS_RESULTSTR.0 | GCS_COMPSTR.0) == 0 {
+            return Some(0);
+        }
+        let accepts_text = self
+            .with_input_handler(|input_handler| input_handler.query_accepts_text_input())
+            .unwrap_or(false);
+        if !accepts_text {
+            return Some(0);
+        }
+        if flags & GCS_COMPSTR.0 > 0 {
+            // 未收到 START 就进入预编辑时先锁定当前 handler，保证后续更新与 END 仍隔离到同一焦点。
+            let _ = self.handle_ime_start_composition(handle);
+            if !self.state.ime_composition_handler.has_handler() {
+                return Some(0);
+            }
+            let Some(ctx) = ImeContext::get(handle) else {
+                self.state
+                    .ime_composition_handler
+                    .cancel(PlatformInputHandler::unmark_text);
+                self.state.ime_pending_surrogate.set(None);
+                return Some(0);
+            };
+            return self.handle_ime_composition_inner(*ctx, lparam);
+        }
         let Some(ctx) = ImeContext::get(handle) else {
-            self.state
-                .ime_composition_handler
-                .cancel(PlatformInputHandler::unmark_text);
-            self.state.ime_pending_surrogate.set(None);
             return Some(0);
         };
-        self.handle_ime_composition_inner(*ctx, lparam)
+        let Some(comp_result) = parse_ime_composition_string(*ctx, GCS_RESULTSTR) else {
+            return Some(0);
+        };
+        if ime_diagnostics_enabled() {
+            eprintln!(
+                "KERMINAL_IME_DIAGNOSTIC phase=104 utf16_units={}",
+                comp_result.len()
+            );
+        }
+        self.with_input_handler(|input_handler| {
+            input_handler.replace_text_in_range(None, &String::from_utf16_lossy(&comp_result));
+        });
+        Some(0)
     }
 
     /// 固定 handler 处理结果、预编辑和取消；无 GCS 标志按 Windows 契约清除，诊断不输出结果正文。
@@ -1248,15 +1347,38 @@ impl WindowsWindowInner {
 
     /// 先失效并 unmark 固定目标，再在所有 handler 借用结束后请求 IME 取消组合。
     pub(crate) fn cancel_ime_composition(&self, handle: HWND) {
+        self.cancel_ime_composition_inner(handle, false);
+    }
+
+    /// Window::draw 持锁期间调用：先解除组合锁并取消原生 IME，再把 unmark_text 排到帧外主线程执行，
+    /// 避免 PlatformInputHandler::unmark_text 因 App 重入借用冲突被静默跳过而残留 ime_marked_range。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn cancel_ime_composition_deferred(&self, handle: HWND) {
+        self.cancel_ime_composition_inner(handle, true);
+    }
+
+    /// 统一实现取消语义；CPS_CANCEL 同步重入期间通过作用域哨兵阻止迟到提交泄露到新焦点。
+    ///
+    /// @author kongweiguang
+    fn cancel_ime_composition_inner(&self, handle: HWND, defer_unmark: bool) {
         self.state.ime_composition_focus_id.set(None);
         self.state.ime_pending_surrogate.set(None);
         if !self.state.ime_composition_handler.is_active() {
             return;
         }
 
-        self.state
-            .ime_composition_handler
-            .end(PlatformInputHandler::unmark_text);
+        if let Some(mut old_handler) = self.state.ime_composition_handler.take_for_end() {
+            if defer_unmark {
+                self.executor
+                    .spawn(async move {
+                        old_handler.unmark_text();
+                    })
+                    .detach();
+            } else {
+                old_handler.unmark_text();
+            }
+        }
 
         // unmark 回调可能重入并开始新组合；旧取消请求不能伤及新 START。
         if self.state.ime_composition_handler.is_active() {
@@ -1265,6 +1387,20 @@ impl WindowsWindowInner {
 
         let Some(context) = ImeContext::get(handle) else {
             return;
+        };
+        let prev_cancelling = self.state.cancelling_ime.replace(true);
+        struct RestoreCancelling<'a> {
+            flag: &'a Cell<bool>,
+            prev: bool,
+        }
+        impl Drop for RestoreCancelling<'_> {
+            fn drop(&mut self) {
+                self.flag.set(self.prev);
+            }
+        }
+        let _restore = RestoreCancelling {
+            flag: &self.state.cancelling_ime,
+            prev: prev_cancelling,
         };
         unsafe {
             ImmNotifyIME(*context, NI_COMPOSITIONSTR, CPS_CANCEL, 0)

@@ -264,8 +264,8 @@ fn ime_composition_delays_search_and_escape_does_not_dismiss(cx: &mut TestAppCon
     assert!(search_events(&harness, cx).is_empty());
     advance(cx, Duration::from_millis(1));
     let searches = search_events(&harness, cx);
-    let state = cx.update(|window, app| toolbar.update(app, |toolbar, cx| {
-        let composing = toolbar.query_is_composing(window, cx);
+    let state = cx.update(|_, app| toolbar.update(app, |toolbar, cx| {
+        let composing = toolbar.query_is_composing(cx);
         format!("open={} suspended={} query={:?} composing={} rev={} submitted={:?} generation={} task={}",
             toolbar.is_open, toolbar.suspended, toolbar.query.read(cx).value(), composing,
             toolbar.query_revision, toolbar.submitted_query_revision,
@@ -310,7 +310,7 @@ fn explicit_close_dismisses_ime_composition_and_cancels_pending_preview(cx: &mut
         toolbar.update(app, |toolbar, cx| {
             toolbar.close(false, window, cx);
             assert!(!toolbar.is_open);
-            assert!(!toolbar.query_is_composing(window, cx));
+            assert!(!toolbar.query_is_composing(cx));
             assert_eq!(toolbar.query.read(cx).value(), "组合查询");
         });
     });
@@ -529,4 +529,113 @@ fn bottom_overlay_retries_top_margin_for_next_navigation(cx: &mut TestAppContext
             )));
         });
     });
+}
+
+/// 在真实窗口按键分发栈内按 Enter 不应因重入 window_handle.update 失败而被静默吞掉。
+///
+/// @author kongweiguang
+#[gpui::test]
+fn press_enter_submits_and_navigates_without_window_handle_reentrancy_failure(
+    cx: &mut TestAppContext,
+) {
+    let (harness, cx) = fixture(cx);
+    let toolbar = toolbar_entity(&harness, cx);
+    cx.update(|window, app| toolbar.update(app, |toolbar, cx| toolbar.focus(window, cx)));
+    draw(cx);
+    cx.simulate_input("match");
+    draw(cx);
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+
+    let submissions = search_events(&harness, cx);
+    assert!(
+        submissions
+            .iter()
+            .any(|(_, request, navigate)| request.query == "match" && *navigate),
+        "pressing Enter in focused search input must emit a navigating Search event, got {submissions:?}"
+    );
+}
+
+/// 焦点位于搜索栏选项按钮时，capture_key_down 不应吞掉 Enter 导致按钮无法键盘激活。
+///
+/// @author kongweiguang
+#[gpui::test]
+fn enter_on_focused_toolbar_button_toggles_option_instead_of_being_swallowed(
+    cx: &mut TestAppContext,
+) {
+    let (harness, cx) = fixture(cx);
+    let toolbar = toolbar_entity(&harness, cx);
+    cx.update(|window, app| toolbar.update(app, |toolbar, cx| toolbar.focus(window, cx)));
+    draw(cx);
+    // 从输入框推进焦点到第一个按钮（区分大小写 Aa）。
+    cx.update(|window, app| window.focus_next(app));
+    draw(cx);
+    let query_still_focused = cx.update(|window, app| {
+        toolbar.read_with(app, |toolbar, cx| {
+            toolbar.query_focus_handle(cx).is_focused(window)
+        })
+    });
+    assert!(
+        !query_still_focused,
+        "focus_next should move focus to toolbar button"
+    );
+
+    let before = cx.update(|_, app| toolbar.read_with(app, |toolbar, _| toolbar.case_sensitive));
+    let enter = gpui::Keystroke::parse("enter").unwrap();
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: enter.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    cx.simulate_event(gpui::KeyUpEvent { keystroke: enter });
+    draw(cx);
+    let after = cx.update(|_, app| toolbar.read_with(app, |toolbar, _| toolbar.case_sensitive));
+    assert_ne!(
+        before, after,
+        "pressing Enter on focused Aa button must toggle case_sensitive"
+    );
+}
+
+/// 点击 Input 内边距区域必须把焦点转交底层文本状态，避免亮绿框却没有光标、无法输入。
+///
+/// @author kongweiguang
+#[gpui::test]
+fn clicking_search_input_padding_focuses_text_state(cx: &mut TestAppContext) {
+    let (harness, cx) = fixture(cx);
+    let toolbar = toolbar_entity(&harness, cx);
+    cx.update(|window, app| toolbar.update(app, |toolbar, cx| toolbar.focus(window, cx)));
+    draw(cx);
+    let input_bounds = cx
+        .debug_bounds("terminal-search-query-input")
+        .expect("search input bounds");
+    // 先把焦点清离搜索框。
+    cx.update(|window, app| window.blur(app));
+    draw(cx);
+
+    // 点击输入框最左侧 2px 内边距（处于 BaseInput 边框内、TextElement 文本区外）。
+    let padding_click = gpui::point(
+        input_bounds.origin.x + gpui::px(2.),
+        input_bounds.origin.y + input_bounds.size.height / 2.0,
+    );
+    cx.simulate_mouse_down(
+        padding_click,
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    cx.simulate_mouse_up(
+        padding_click,
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    draw(cx);
+
+    let focused = cx.update(|window, app| {
+        toolbar.read_with(app, |toolbar, cx| {
+            toolbar.query_focus_handle(cx).is_focused(window)
+        })
+    });
+    assert!(
+        focused,
+        "clicking inside Input padding must focus InputState instead of stranding focus on frame"
+    );
 }

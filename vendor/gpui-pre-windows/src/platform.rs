@@ -508,6 +508,11 @@ fn translate_accelerator(msg: &MSG) -> Option<()> {
         return None;
     }
 
+    if !crate::window::is_gpui_window(msg.hwnd) {
+        // 非 GPUI 子窗口不识别 WM_GPUI_KEYDOWN，DefWindowProcW 会返回 0 导致误跳过 TranslateMessage。
+        return None;
+    }
+
     if msg.message == WM_SYSKEYDOWN && msg.wParam.0 as u32 == VK_SPACE.0 as u32 {
         let modifiers = current_modifiers();
         if is_unmodified_alt_space_system_keydown(

@@ -2518,6 +2518,12 @@ async fn ui_search_reveal_respects_overlay_safe_top_rows() {
         .expect("selected match is visible");
 
     assert_eq!(revealed.reveal_safe_margin_reached, Some(true));
+    assert_eq!(
+        revealed.result.projection_revision(),
+        Some(revealed.revision),
+        "reveal scroll only changes viewport offset and must keep projection revision aligned"
+    );
+    assert_eq!(revealed.result.projection_revision(), Some(view.revision));
     assert!(
         visible_row >= 4,
         "match row {visible_row} overlaps the overlay"

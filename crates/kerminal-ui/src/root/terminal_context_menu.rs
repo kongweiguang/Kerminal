@@ -483,10 +483,15 @@ impl RootView {
         self.terminal_command_suggestions.clear();
         self.suggestion_menu_binding = None;
         self.sync_suggestion_menu(cx);
-        cx.notify();
-        tools.update(cx, |view, cx| {
+        let opened = tools.update(cx, |view, cx| {
             view.open_search_for(&binding.session_id, window, cx)
-        })
+        });
+        if opened {
+            self.refresh_transient_terminal(cx);
+        } else {
+            cx.notify();
+        }
+        opened
     }
 
     /// Escape 仅关闭绑定 pane 的搜索控件，并将焦点还给该代次的终端输入句柄。
@@ -521,6 +526,7 @@ impl RootView {
             };
         if is_registered && tools.read(cx).search_overlay().is_some() {
             tools.update(cx, |view, cx| view.close_search(window, cx));
+            self.refresh_transient_terminal(cx);
             return self.restore_terminal_focus_after_search_close(binding, window, cx);
         }
         false

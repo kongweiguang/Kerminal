@@ -8,7 +8,7 @@ mod tests;
 
 use crate::gpui::Focusable as _;
 use gpui_kit::{
-    AppContext as _, Context, Entity, EntityInputHandler as _, SharedString, Window,
+    AppContext as _, Context, Entity, SharedString, Window,
     component::{
         input::{EditorState, InputEvent, InputState, TextareaState},
         searchable_list::SearchableListItem,
@@ -646,7 +646,6 @@ impl NativeRenderer {
         let secret_events = secret_write.clone();
         // 输入法确认键可能先结束组合再产生 Enter；在输入控件分发前记录这一拍。
         let suppress_enter = Rc::new(Cell::new(false));
-        let window_handle = window.window_handle();
         let composition_input = state.clone();
         if on_submit.is_some() {
             let focus = state.read(cx).focus_handle(cx);
@@ -659,9 +658,7 @@ impl NativeRenderer {
                     {
                         return;
                     }
-                    if !input.update(app, |input, cx| {
-                        input.marked_text_range(window, cx).is_some()
-                    }) {
+                    if !input.read(app).is_composing() {
                         return;
                     }
                     suppress.set(true);
@@ -724,12 +721,7 @@ impl NativeRenderer {
                         if suppress_enter.replace(false) {
                             return;
                         }
-                        let composing = window_handle.update(cx, |_, window, app| {
-                            composition_input.update(app, |input, cx| {
-                                input.marked_text_range(window, cx).is_some()
-                            })
-                        });
-                        if matches!(composing, Ok(false))
+                        if !composition_input.read(cx).is_composing()
                             && let Some(action) = &on_submit
                         {
                             renderer.action(node_key.clone(), action.clone(), None, cx);

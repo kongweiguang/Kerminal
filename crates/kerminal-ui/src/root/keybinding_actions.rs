@@ -105,10 +105,12 @@ impl RootView {
                     cx.notify();
                     return true;
                 };
+                // 同时支持运行态终端与已退出/断开的只读历史终端；open_terminal_search_for_binding 已覆盖两类目标。
                 let Some(binding) = self
                     .pane_input_handlers
                     .get(&session_id)
                     .map(|registration| registration.binding.clone())
+                    .or_else(|| self.terminal_view_bindings.get(&session_id).cloned())
                 else {
                     self.status = Some(crate::locale::text(
                         "当前终端输入目标尚未就绪。",

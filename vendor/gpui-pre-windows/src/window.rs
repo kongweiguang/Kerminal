@@ -74,6 +74,7 @@ pub struct WindowsWindowState {
     pub ime_composition_handler: ImeCompositionHandler<PlatformInputHandler>,
     pub ime_composition_focus_id: Cell<Option<FocusId>>,
     pub ime_pending_surrogate: Cell<Option<u16>>,
+    pub cancelling_ime: Cell<bool>,
     pub ime_enabled: Cell<bool>,
     pub pending_surrogate: Cell<Option<u16>>,
     pub last_reported_modifiers: Cell<Option<Modifiers>>,
@@ -332,6 +333,7 @@ impl WindowsWindowState {
             ime_composition_handler: ImeCompositionHandler::default(),
             ime_composition_focus_id: Cell::new(None),
             ime_pending_surrogate: Cell::new(None),
+            cancelling_ime: Cell::new(false),
             ime_enabled: Cell::new(true),
             pending_surrogate: Cell::new(pending_surrogate),
             last_reported_modifiers: Cell::new(last_reported_modifiers),
@@ -1038,6 +1040,8 @@ impl PlatformWindow for WindowsWindow {
     }
 
     /// 只在平台收到 GPUI 已提交的新 handler 时比较焦点；take/set 的同焦点重绘不结束组合。
+    ///
+    /// @author kongweiguang
     fn set_input_handler(&mut self, input_handler: PlatformInputHandler) {
         let composition_active = self.state.ime_composition_handler.is_active();
         let same_focus = same_composition_focus(
@@ -1047,12 +1051,29 @@ impl PlatformWindow for WindowsWindow {
         // 先发布新目标，防止 CPS_CANCEL 的同步重入 START 捕获已失焦的旧 handler。
         self.state.input_handler.set(Some(input_handler));
         if composition_active && !same_focus {
-            self.0.cancel_ime_composition(self.0.hwnd);
+            // set_input_handler 在 Window::draw 持有 &mut App 期间调用，延迟 unmark 以免重入借用冲突吞掉清理。
+            self.0.cancel_ime_composition_deferred(self.0.hwnd);
         }
     }
 
     fn take_input_handler(&mut self) -> Option<PlatformInputHandler> {
         self.state.input_handler.take()
+    }
+
+    /// 在 GPUI 提交文本焦点变化时立即同步 Win32 IME 关联，避免同步重绘跳过 WM_PAINT 时 IME 仍被禁用。
+    ///
+    /// @author kongweiguang
+    fn text_input_state_changed(&self, change: TextInputStateChange) {
+        match change {
+            TextInputStateChange::FocusGained => {
+                self.0.apply_ime_enabled(self.0.hwnd, true);
+            }
+            TextInputStateChange::FocusLost => {
+                self.0.cancel_ime_composition_deferred(self.0.hwnd);
+                self.0.apply_ime_enabled(self.0.hwnd, false);
+            }
+            TextInputStateChange::SelectionChanged | TextInputStateChange::ContentChanged => {}
+        }
     }
 
     fn prompt(
@@ -1930,6 +1951,17 @@ unsafe extern "system" fn window_procedure(
     result
 }
 
+/// 通过窗口类过程地址识别 GPUI 自有窗口；窗口被 UIA/辅助工具子类化只改 GWLP_WNDPROC，不改类 GCLP_WNDPROC，
+/// 从而既能避开非 GPUI 子句柄（DefWindowProcW 对 WM_GPUI_KEYDOWN 返回 0 误吞按键），也不被子类化误伤。
+///
+/// @author kongweiguang
+pub(crate) fn is_gpui_window(hwnd: HWND) -> bool {
+    if hwnd.is_invalid() {
+        return false;
+    }
+    unsafe { get_class_long(hwnd, GCLP_WNDPROC) == window_procedure as *const () as usize }
+}
+
 pub(crate) fn window_from_hwnd(hwnd: HWND) -> Option<Rc<WindowsWindowInner>> {
     if hwnd.is_invalid() {
         return None;
@@ -2267,5 +2299,13 @@ mod tests {
             state.update(MouseButton::Right, point(DevicePixels(10), DevicePixels(0))),
             1
         );
+    }
+
+    /// 回归锁定空句柄或非 GPUI 句柄不会被识别为 GPUI 窗口，防止 translate_accelerator 误吞按键。
+    ///
+    /// @author kongweiguang
+    #[test]
+    fn non_gpui_hwnd_is_rejected_by_window_predicate() {
+        assert!(!super::is_gpui_window(super::HWND::default()));
     }
 }

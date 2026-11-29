@@ -885,6 +885,7 @@ pub struct RootView {
     agent_terminal_lifecycle: Option<SessionLifecycle>,
     /// Agent PTY 点击后明确保留焦点身份，不借用中央工作区当前 Pane。
     focused_agent_terminal: bool,
+    agent_terminal_visible: bool,
     /// 显式新建的单次焦点意图；异步首帧必须仍匹配用户原焦点和目标才能消费。
     pending_agent_focus_intent: Option<agent_terminal::PendingAgentFocusIntent>,
     /// 底部工具折叠仅隐藏 Entity；会话、事件订阅和后台任务继续由 Root 保活。
@@ -4049,6 +4050,7 @@ impl RootView {
                 }
                 if let crate::features::terminal_tools::TerminalToolsEvent::CloseSearch {
                     session_id,
+                    restore_focus: true,
                     ..
                 } = event
                     && root.agent_terminal_session_id.as_ref() == Some(session_id)
@@ -4430,6 +4432,7 @@ impl RootView {
             pending_agent_resizes: HashMap::new(),
             failed_session_resizes: HashMap::new(),
             focused_agent_terminal: false,
+            agent_terminal_visible: false,
             pending_agent_focus_intent: None,
             agent_watch_generation: 0,
             agent_watch_cancellation: CancellationToken::new(),

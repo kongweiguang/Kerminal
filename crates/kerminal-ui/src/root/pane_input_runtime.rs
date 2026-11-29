@@ -741,6 +741,11 @@ impl RootView {
         if let Some(binding) = binding {
             self.terminal_view_bindings
                 .insert(session_id.clone(), binding);
+            // 立即恢复可见只读历史终端的搜索门禁，避免在下一帧 render_workbench 前按 Ctrl+F 落入 suspended 状态。
+            self.reconcile_workspace_search_visibility(cx);
+            if self.agent_terminal_session_id.as_ref() == Some(session_id) {
+                self.reconcile_agent_search_visibility(self.agent_terminal_visible, cx);
+            }
         }
     }
 

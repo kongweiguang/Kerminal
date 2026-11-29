@@ -311,3 +311,30 @@ fn focus_change_cancels_old_binding_and_allows_a_new_composition() {
     assert_eq!(&*accepted.borrow(), &[72]);
     composition.end(BoundInput::unmark);
 }
+
+/// 延迟取消先解除组合锁并交回原处理器，确保在绘制锁外执行 unmark 且旧 epoch 不再匹配。
+///
+/// @author kongweiguang
+#[test]
+fn take_for_end_releases_lock_immediately_for_deferred_unmark() {
+    let composition = ImeCompositionHandler::default();
+    let unmark_count = Rc::new(Cell::new(0));
+    let current = Cell::new(Some(BoundInput {
+        binding: 81,
+        active: Rc::new(Cell::new(true)),
+        accepted: Rc::new(RefCell::new(Vec::new())),
+        rejected: Rc::new(RefCell::new(Vec::new())),
+        unmark_count: unmark_count.clone(),
+    }));
+
+    assert!(composition.begin(&current));
+    let mut old = composition
+        .take_for_end()
+        .expect("active composition returns its pinned handler");
+    assert!(!composition.is_active());
+    assert!(!composition.has_handler());
+    assert_eq!(unmark_count.get(), 0);
+
+    old.unmark();
+    assert_eq!(unmark_count.get(), 1);
+}

@@ -3847,7 +3847,9 @@ impl SessionService for SessionManager {
             if !request.commit_gate.try_commit() {
                 return Err(AppError::cancelled("终端搜索定位已取消"));
             }
-            state.engine.scroll_to_offset(target_offset);
+            state
+                .engine
+                .scroll_to_offset_preserving_search_projection(target_offset, &mut result);
             let actual_row =
                 i128::from(match_line) + i128::try_from(target_offset).unwrap_or(i128::MAX);
             reveal_safe_margin_reached = Some(

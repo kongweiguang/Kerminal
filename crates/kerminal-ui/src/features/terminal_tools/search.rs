@@ -5,9 +5,9 @@
 use std::{sync::Arc, time::Duration};
 
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Entity, EntityInputHandler,
-    EventEmitter, FocusHandle, IntoElement, KeyDownEvent, MouseButton, Pixels, Render,
-    Subscription, Task, Window,
+    App, AppContext as _, ClickEvent, Context, Entity, EntityInputHandler, EventEmitter,
+    FocusHandle, IntoElement, KeyDownEvent, MouseButton, Pixels, Render, Subscription, Task,
+    Window,
     assets::IconName,
     base::Selectable as _,
     component::button::{Button, ButtonVariants as _},
@@ -58,10 +58,13 @@ pub enum TerminalSearchEvent {
     },
     Clear {
         session_id: SessionId,
+        request_id: u64,
     },
     Close {
         session_id: SessionId,
+        request_id: u64,
         via_escape: bool,
+        restore_focus: bool,
     },
 }
 
@@ -124,7 +127,7 @@ fn submitted_search_refresh_request(
 pub struct TerminalSearchToolbar {
     session_id: Option<SessionId>,
     query: Entity<InputState>,
-    window_handle: AnyWindowHandle,
+    toolbar_focus_handle: FocusHandle,
     case_sensitive: bool,
     regex: bool,
     matches: Arc<[TerminalSearchMatch]>,
@@ -176,7 +179,7 @@ impl TerminalSearchToolbar {
                 .placeholder(crate::locale::text("搜索终端内容", "Find in terminal"))
         });
         let query_for_events = query.clone();
-        let window_handle = window.window_handle();
+        let toolbar_focus_handle = cx.focus_handle();
         let ime_query = query.clone();
         let ime_focus_handle = query.read(cx).focus_handle(cx);
         let ime_toolbar = cx.weak_entity();
@@ -187,10 +190,7 @@ impl TerminalSearchToolbar {
             if (!is_enter && !is_escape) || !ime_focus_handle.is_focused(window) {
                 return;
             }
-            let is_composing = ime_query.update(app, |input, cx| {
-                input.marked_text_range(window, cx).is_some()
-            });
-            if !is_composing {
+            if !ime_query.read(app).is_composing() {
                 return;
             }
 
@@ -229,12 +229,8 @@ impl TerminalSearchToolbar {
                     toolbar.suppress_composition_enter = false;
                     return;
                 }
-                let composition_state = window_handle.update(cx, |_, window, app| {
-                    query_for_events.update(app, |input, cx| {
-                        input.marked_text_range(window, cx).is_some()
-                    })
-                });
-                if matches!(composition_state, Ok(false)) {
+                // 直接读取 InputState::is_composing，避免窗口借用栈内调用 window_handle.update 必然失败。
+                if !query_for_events.read(cx).is_composing() {
                     toolbar.navigate_or_submit(*shift, cx);
                 }
             }
@@ -245,7 +241,7 @@ impl TerminalSearchToolbar {
         Self {
             session_id,
             query,
-            window_handle,
+            toolbar_focus_handle,
             case_sensitive: false,
             regex: false,
             matches: Arc::from([]),
@@ -341,7 +337,10 @@ impl TerminalSearchToolbar {
         if let Some(session_id) = self.session_id.clone() {
             // 只有绑定目标后才存在可撤销请求；无 session 时让后续 set_session 与 view 同步递增。
             self.request_id = self.request_id.wrapping_add(1);
-            cx.emit(TerminalSearchEvent::Clear { session_id });
+            cx.emit(TerminalSearchEvent::Clear {
+                session_id,
+                request_id: self.request_id,
+            });
         }
         cx.notify();
         true
@@ -392,6 +391,14 @@ impl TerminalSearchToolbar {
     /// @author kongweiguang
     pub(crate) fn query_focus_handle(&self, cx: &App) -> FocusHandle {
         self.query.read(cx).focus_handle(cx)
+    }
+
+    /// 返回查询框或工具栏按钮当前是否持有焦点，供父视图判断关闭时是否需要回焦终端。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn contains_focus(&self, window: &Window, cx: &App) -> bool {
+        self.toolbar_focus_handle.contains_focused(window, cx)
+            || self.query.read(cx).focus_handle(cx).is_focused(window)
     }
 
     /// 切换 session 时清空查询草稿并撤销全部异步代次，避免旧 pane 状态串到新目标。
@@ -524,10 +531,14 @@ impl TerminalSearchToolbar {
     }
 
     /// 读取当前输入构造请求；保存最后一次已提交选项，供纯展示刷新复用而不重建查询。
+    /// 未打开或挂起时不推进 request_id，防止与父视图 active_search_request_id 失步。
     ///
     /// @author kongweiguang
     fn submit(&mut self, backwards: bool, navigate: bool, cx: &mut Context<Self>) {
         self.cancel_debounce_task();
+        if !self.is_open {
+            return;
+        }
         let query = self.query.read(cx).value().to_owned();
         let Some(session_id) = self.session_id.clone().filter(|_| !self.suspended) else {
             return;
@@ -542,7 +553,10 @@ impl TerminalSearchToolbar {
             self.truncated = false;
             self.error = None;
             self.busy = false;
-            cx.emit(TerminalSearchEvent::Clear { session_id });
+            cx.emit(TerminalSearchEvent::Clear {
+                session_id,
+                request_id: self.request_id,
+            });
             cx.notify();
             return;
         }
@@ -557,6 +571,7 @@ impl TerminalSearchToolbar {
             self.busy = false;
             cx.emit(TerminalSearchEvent::Clear {
                 session_id: session_id.clone(),
+                request_id: self.request_id,
             });
             self.set_error(
                 &session_id,
@@ -599,7 +614,7 @@ impl TerminalSearchToolbar {
     ///
     /// @author kongweiguang
     pub(crate) fn refresh_after_view_revision(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.suspended {
+        if !self.is_open || self.suspended {
             return false;
         }
         let Some(session_id) = self.session_id.clone() else {
@@ -632,15 +647,7 @@ impl TerminalSearchToolbar {
     /// @author kongweiguang
     fn observe_query_input(&mut self, cx: &mut Context<Self>) {
         let value = self.query.read(cx).value().to_string();
-        let query = self.query.clone();
-        let composing = self
-            .window_handle
-            .update(cx, |_, window, app| {
-                query.update(app, |input, cx| {
-                    input.marked_text_range(window, cx).is_some()
-                })
-            })
-            .unwrap_or(false);
+        let composing = self.query.read(cx).is_composing();
         if self.observed_query == value && self.observed_composition == composing {
             return;
         }
@@ -664,7 +671,10 @@ impl TerminalSearchToolbar {
         self.busy = false;
         self.error = None;
         if let Some(session_id) = self.session_id.clone() {
-            cx.emit(TerminalSearchEvent::Clear { session_id });
+            cx.emit(TerminalSearchEvent::Clear {
+                session_id,
+                request_id: self.request_id,
+            });
         }
         self.schedule_query_preview(cx);
         cx.notify();
@@ -686,20 +696,12 @@ impl TerminalSearchToolbar {
         let query_revision = self.query_revision;
         let debounce_generation = self.debounce_generation;
         let query_entity = self.query.clone();
-        let mut await_composition_commit = self
-            .window_handle
-            .update(cx, |_, window, app| {
-                query_entity.update(app, |input, cx| {
-                    input.marked_text_range(window, cx).is_some()
-                })
-            })
-            .unwrap_or(false);
+        let mut await_composition_commit = query_entity.read(cx).is_composing();
         let initial_delay = if await_composition_commit {
             SEARCH_IME_POLL_INTERVAL
         } else {
             SEARCH_PREVIEW_DEBOUNCE
         };
-        let window_handle = self.window_handle;
         self.debounce_task = Some(cx.spawn(async move |toolbar_entity, cx| {
             let mut delay = initial_delay;
             loop {
@@ -713,14 +715,7 @@ impl TerminalSearchToolbar {
                 if !matches!(task_is_current, Ok(true)) {
                     break;
                 }
-                let composition_state = window_handle.update(cx, |_, window, app| {
-                    query_entity.update(app, |input, cx| {
-                        input.marked_text_range(window, cx).is_some()
-                    })
-                });
-                let Ok(is_composing) = composition_state else {
-                    break;
-                };
+                let is_composing = query_entity.read_with(cx, |input, _| input.is_composing());
                 if is_composing {
                     await_composition_commit = true;
                     delay = SEARCH_IME_POLL_INTERVAL;
@@ -764,8 +759,12 @@ impl TerminalSearchToolbar {
     ///
     /// @author kongweiguang
     fn navigate_or_submit(&mut self, backwards: bool, cx: &mut Context<Self>) {
-        if self.busy || self.session_id.is_none() || self.suspended {
-            if self.busy && !self.last_request_navigates && self.selected_match.is_none() {
+        if !self.is_open || self.busy || self.session_id.is_none() || self.suspended {
+            if self.is_open
+                && self.busy
+                && !self.last_request_navigates
+                && self.selected_match.is_none()
+            {
                 self.submit(backwards, true, cx);
             }
             return;
@@ -788,33 +787,37 @@ impl TerminalSearchToolbar {
     }
 
     /// × 与 Esc 共用关闭事件；组合态拦截只属于键盘 Esc，显式点击关闭仍应可靠生效。
+    /// 仅当本次由 Esc 触发或关闭前焦点正位于该搜索栏内部时才通知 Root 回焦原终端，
+    /// 避免在分屏中点按非聚焦 pane 的 × 按钮抢走当前活跃 pane 的焦点。
     ///
     /// @author kongweiguang
     fn close(&mut self, via_escape: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(session_id) = self.session_id.clone() {
+        let session_id = self.session_id.clone();
+        let restore_focus = via_escape || self.contains_focus(window, cx);
+        self.dismiss_local(window, cx);
+        if let Some(session_id) = session_id {
             // Root 恢复终端焦点后仍需吞掉本次 Escape 的重复和释放。
             cx.emit(TerminalSearchEvent::Close {
                 session_id,
+                request_id: self.request_id,
                 via_escape,
+                restore_focus,
             });
         }
-        self.dismiss_local(window, cx);
     }
 
-    /// 读取真实 IME marked range，让 Esc 在组合事务中优先回到原生输入处理。
+    /// 读取真实 IME marked range，让 Esc/Enter 在组合事务中优先回到原生输入处理。
     ///
     /// @author kongweiguang
-    fn query_is_composing(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        self.query.update(cx, |input, cx| {
-            input.marked_text_range(window, cx).is_some()
-        })
+    fn query_is_composing(&self, cx: &App) -> bool {
+        self.query.read(cx).is_composing()
     }
 
     /// Next/Prev 保存目标索引和提交请求，主题刷新替换尚在途的导航时仍保留用户的新目标。
     ///
     /// @author kongweiguang
     fn move_match(&mut self, backwards: bool, cx: &mut Context<Self>) {
-        if self.matches.is_empty() {
+        if !self.is_open || self.matches.is_empty() {
             return;
         }
         let Some(session_id) = self.session_id.clone() else {
@@ -916,12 +919,19 @@ impl Render for TerminalSearchToolbar {
         };
         let compact = width < px(SEARCH_COMPACT_BREAKPOINT);
         let close_button = Button::new("terminal-search-close")
+            .debug_selector(|| "terminal-search-close".to_owned())
             .compact()
             .ghost()
             .flex_shrink_0()
             .icon(IconName::Close)
             .accessibility_label(crate::locale::text("关闭搜索", "Close search"))
             .tooltip(crate::locale::text("关闭搜索", "Close search"))
+            // 鼠标按下时阻止按钮和卡片的 track_focus 先抢走当前活跃 pane 焦点，
+            // 使 on_click 中的 contains_focus 如实反映点击前焦点是否位于本搜索栏内；
+            // 同时保留按钮 focusable 以维持键盘 Tab + Enter/Space 可达性。
+            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                window.prevent_default();
+            })
             .on_click(cx.listener(|toolbar, _: &ClickEvent, window, cx| {
                 toolbar.close(false, window, cx);
             }));
@@ -972,8 +982,8 @@ impl Render for TerminalSearchToolbar {
             .accessibility_label(crate::locale::text("上一个匹配项", "Previous match"))
             .tooltip(crate::locale::text("上一个匹配项", "Previous match"))
             .disabled(!can_navigate)
-            .on_click(cx.listener(|toolbar, _: &ClickEvent, window, cx| {
-                if !toolbar.query_is_composing(window, cx) {
+            .on_click(cx.listener(|toolbar, _: &ClickEvent, _, cx| {
+                if !toolbar.query_is_composing(cx) {
                     toolbar.navigate_or_submit(true, cx);
                 }
             }));
@@ -986,13 +996,14 @@ impl Render for TerminalSearchToolbar {
             .accessibility_label(crate::locale::text("下一个匹配项", "Next match"))
             .tooltip(crate::locale::text("下一个匹配项", "Next match"))
             .disabled(!can_navigate)
-            .on_click(cx.listener(|toolbar, _: &ClickEvent, window, cx| {
-                if !toolbar.query_is_composing(window, cx) {
+            .on_click(cx.listener(|toolbar, _: &ClickEvent, _, cx| {
+                if !toolbar.query_is_composing(cx) {
                     toolbar.navigate_or_submit(false, cx);
                 }
             }));
         let mut card = div()
             .id("terminal-search-toolbar")
+            .track_focus(&self.toolbar_focus_handle)
             .w(width)
             .px_2()
             .py_1()
@@ -1012,17 +1023,19 @@ impl Render for TerminalSearchToolbar {
                     && !modifiers.alt
                     && !modifiers.shift
                     && modifiers.number_of_modifiers() == 1;
-                if is_search_shortcut && !toolbar.query_is_composing(window, cx) {
+                if is_search_shortcut && !toolbar.query_is_composing(cx) {
                     toolbar.focus(window, cx);
                     window.prevent_default();
                     cx.stop_propagation();
                 } else if event.keystroke.key.eq_ignore_ascii_case("enter")
                     && (modifiers.number_of_modifiers() == 0
                         || (modifiers.shift && modifiers.number_of_modifiers() == 1))
+                    && toolbar.query_focus_handle(cx).is_focused(window)
                     && !toolbar.suppress_composition_enter
-                    && !toolbar.query_is_composing(window, cx)
+                    && !toolbar.query_is_composing(cx)
                 {
-                    // InputState 已发出 PressEnter；阻止其 propagate 后再走字符输入而产生虚假的 Change。
+                    // 仅当焦点在查询输入框内时截断 Enter，阻止其继续走字符输入产生虚假 Change；
+                    // 焦点在 Aa/.* 等工具栏按钮上时放行给按钮自身的键盘激活。
                     window.prevent_default();
                     cx.stop_propagation();
                 } else if event.keystroke.key.eq_ignore_ascii_case("escape")
@@ -1048,7 +1061,12 @@ impl Render for TerminalSearchToolbar {
             .on_click(|_, _, cx| cx.stop_propagation())
             .on_scroll_wheel(|_, _, cx| cx.stop_propagation());
 
-        let search_input = Input::new(&self.query).flex_1().min_w(px(80.));
+        let search_input = div()
+            .id("terminal-search-query-input")
+            .debug_selector(|| "terminal-search-query-input".to_owned())
+            .flex_1()
+            .min_w(px(80.))
+            .child(Input::new(&self.query).w_full());
         if compact {
             card = card.child(
                 div()

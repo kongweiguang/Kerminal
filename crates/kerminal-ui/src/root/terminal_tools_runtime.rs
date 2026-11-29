@@ -677,20 +677,36 @@ impl RootView {
                     });
                 }
             }
+            TerminalToolsEvent::ToggleSearch { session_id } => {
+                if let Some(owner) = resolve_owner(self, &source, session_id, cx)
+                    && owner_is_current(self, &owner, cx)
+                    && let Some(binding) = self.terminal_view_bindings.get(session_id).cloned()
+                {
+                    if source.read(cx).search_overlay().is_some() {
+                        let _ = self.close_terminal_search_for_binding(&binding, window, cx);
+                    } else {
+                        let _ = self.open_terminal_search_for_binding(&binding, window, cx);
+                    }
+                }
+            }
             TerminalToolsEvent::ClearSearch { session_id } => {
                 if let Some(owner) = resolve_owner(self, &source, session_id, cx) {
                     self.terminal_tools_runtime
                         .cancel(&owner, TerminalToolsRequestKind::Search);
+                    self.refresh_transient_terminal(cx);
                 }
             }
             TerminalToolsEvent::CloseSearch {
                 session_id,
                 via_escape,
+                restore_focus,
             } => {
                 if let Some(owner) = resolve_owner(self, &source, session_id, cx) {
                     self.terminal_tools_runtime
                         .cancel(&owner, TerminalToolsRequestKind::Search);
-                    if let Some(binding) = self.terminal_view_bindings.get(session_id).cloned()
+                    self.refresh_transient_terminal(cx);
+                    if *restore_focus
+                        && let Some(binding) = self.terminal_view_bindings.get(session_id).cloned()
                         && self.restore_terminal_focus_after_search_close(&binding, window, cx)
                         && *via_escape
                         && self.pane_input_binding_is_focused(&binding, window, cx)
@@ -894,6 +910,7 @@ impl RootView {
                         ),
                     }
                 });
+                root.refresh_transient_terminal(cx);
                 root.request_visible_snapshot_for_session(&session_id, cx);
             });
         });
@@ -1283,7 +1300,7 @@ impl RootView {
             let tab_id = pane.tab_id.clone();
             let pane_id = pane_id.clone();
             self.request_workspace_pane_snapshot(tab_id, pane_id, cx);
-        } else if self.focused_agent_terminal
+        } else if (self.focused_agent_terminal || self.agent_terminal_visible)
             && self.agent_terminal_session_id.as_ref() == Some(session_id)
         {
             self.request_agent_snapshot(cx);

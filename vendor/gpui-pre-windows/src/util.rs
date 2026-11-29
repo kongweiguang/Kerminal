@@ -71,6 +71,20 @@ pub(crate) unsafe fn get_window_long(hwnd: HWND, nindex: WINDOW_LONG_PTR_INDEX) 
     }
 }
 
+/// 读取窗口类字段；与实例级 GWLP_WNDPROC 不同，窗口被辅助功能或工具子类化后类 WndProc 仍保持不变。
+///
+/// @author kongweiguang
+pub(crate) unsafe fn get_class_long(hwnd: HWND, nindex: GET_CLASS_LONG_INDEX) -> usize {
+    #[cfg(target_pointer_width = "64")]
+    unsafe {
+        GetClassLongPtrW(hwnd, nindex)
+    }
+    #[cfg(target_pointer_width = "32")]
+    unsafe {
+        GetClassLongW(hwnd, nindex) as usize
+    }
+}
+
 pub(crate) unsafe fn set_window_long(
     hwnd: HWND,
     nindex: WINDOW_LONG_PTR_INDEX,

@@ -610,6 +610,33 @@ pub(crate) struct TerminalSearchRowWitness {
 }
 
 impl TerminalSearchResult {
+    /// 读取当前投影记录的快照代次，供测试和同锁视口滚动核对对齐关系。
+    ///
+    /// @author kongweiguang
+    pub fn projection_revision(&self) -> Option<OutputRevision> {
+        self.projection
+            .as_deref()
+            .map(|projection| projection.revision)
+    }
+
+    /// 同锁 Reveal 滚动只改变视口偏移而不改写网格内容；仅允许 crate 内由引擎纯滚动入口推进投影代次。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn advance_projection_revision_for_viewport_scroll(
+        &mut self,
+        expected_session_id: &SessionId,
+        expected_revision: OutputRevision,
+        new_revision: OutputRevision,
+    ) {
+        if let Some(projection) = self.projection.as_mut()
+            && &projection.session_id == expected_session_id
+            && projection.revision == expected_revision
+            && new_revision > projection.revision
+        {
+            Arc::make_mut(projection).revision = new_revision;
+        }
+    }
+
     /// 将已提交命中安全投影到当前 viewport，并保留原索引供 UI 继续标识选中项。
     ///
     /// 同代快照直接使用搜索坐标；后续快照按 scroll origin 平移，且要求整条闭合逻辑行的

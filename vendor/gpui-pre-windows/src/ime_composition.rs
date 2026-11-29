@@ -72,11 +72,17 @@ impl<T: Clone> ImeCompositionHandler<T> {
         self.with(f).is_some()
     }
 
+    /// 先解除组合锁并取回固定处理器，供调用方按是否在绘制借用内决定同步或延迟 unmark。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn take_for_end(&self) -> Option<T> {
+        self.active_epoch.set(None);
+        self.handler.take().map(|(_, handler)| handler)
+    }
+
     /// 先解除组合锁，再清理并释放固定处理器，避免清理回调期间的迟到消息继续匹配旧组合。
     pub(crate) fn end(&self, f: impl FnOnce(&mut T)) {
-        self.active_epoch.set(None);
-        let handler = self.handler.take();
-        if let Some((_, mut handler)) = handler {
+        if let Some(mut handler) = self.take_for_end() {
             f(&mut handler);
         }
     }

@@ -88,6 +88,7 @@ impl RootView {
         visible: bool,
         cx: &mut Context<Self>,
     ) {
+        self.agent_terminal_visible = visible;
         let Some(source) = self.agent_terminal_tools.clone() else {
             return;
         };

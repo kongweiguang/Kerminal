@@ -957,6 +957,25 @@ impl TerminalEngine {
         self.collect_damage();
     }
 
+    /// 执行纯视口滚动并同步推进同代搜索结果的投影代次；类型边界保证只有纯滚动能对齐该代次。
+    ///
+    /// @author kongweiguang
+    pub fn scroll_to_offset_preserving_search_projection(
+        &mut self,
+        offset: usize,
+        result: &mut TerminalSearchResult,
+    ) {
+        let revision_before = self.revision;
+        self.scroll_to_offset(offset);
+        if self.revision != revision_before {
+            result.advance_projection_revision_for_viewport_scroll(
+                &self.session_id,
+                revision_before,
+                self.revision,
+            );
+        }
+    }
+
     /// 用仿真器选择模型保存 typed 坐标，保证复制按 wrap 与宽字符规则生成；普通点击会替换旧选择并结束当前 token。
     ///
     /// @author kongweiguang
