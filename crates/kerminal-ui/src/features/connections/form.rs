@@ -120,7 +120,7 @@ impl SearchableListItem for HostGroupOption {
 
 /// 固定将“未分组”放在第一项，后续选项直接映射当前已验证的配置分组。
 /// @author kongweiguang
-fn group_select_options(groups: &[HostGroup]) -> Vec<HostGroupOption> {
+pub(super) fn group_select_options(groups: &[HostGroup]) -> Vec<HostGroupOption> {
     let mut options = Vec::with_capacity(groups.len() + 1);
     options.push(HostGroupOption {
         id: None,

@@ -9,27 +9,43 @@ use std::{
 };
 
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, EventEmitter, Focusable as _, Global, PathPromptOptions,
-    Subscription, WeakEntity, Window, WindowId,
+    Anchor, AnyWindowHandle, App, AppContext as _, Context, Entity, EventEmitter, Focusable as _,
+    FontWeight, Global, PathPromptOptions, ScrollHandle, Subscription, Task, WeakEntity, Window,
+    WindowId,
+    assets::IconName,
     component::{
-        WindowExt as _,
+        Disableable as _, WindowExt as _,
+        button::{Button, ButtonVariants as _},
+        dialog::DialogEntrance,
         input::{InputEvent, InputState},
+        notification::Notification,
+        select::{SelectEvent, SelectState},
     },
+    div,
     prelude::*,
+    rems,
 };
 use kerminal_application::{
     AppError, ApplicationTaskExecutor, PublicErrorCode,
     connections::{
         SshConfigImportEntry, SshConfigImportPreview, SshConfigImportReport,
-        SshConfigImportService, management::HostManagementService,
+        SshConfigImportService,
+        management::{HostGroup, HostManagementService},
     },
 };
 
-use super::{host_navigation::HostNavigation, panel::ConnectionsPanel};
+use super::{
+    form::{HostGroupOption, group_select_options},
+    host_navigation::HostNavigation,
+    panel::ConnectionsPanel,
+};
 use crate::theme::ThemeTokens;
 
 #[path = "ssh_config_import_render.rs"]
 mod render;
+
+/// 复用同一通知槽位，避免连续导入产生多条堆叠提示。
+struct SshConfigImportNotification;
 
 /// 窗口身份是关联边界，弱引用不延长面板或导航生命周期。
 #[derive(Default)]
@@ -121,19 +137,34 @@ enum Phase {
     Importing,
 }
 
-/// 扫描结果是冻结快照，路径变化或重新扫描都会使旧选择失效。
+/// 列表框内切换可导入主机与冲突/忽略项，保持弹框总高度固定不跳动。
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum ImportViewTab {
+    #[default]
+    Available,
+    Issues,
+}
+
+/// 扫描结果是冻结快照；同路径重扫保留用户勾选偏好与滚动位，手动修改路径立即使旧预览失效。
 pub(crate) struct SshConfigImportDialog {
     service: Arc<dyn SshConfigImportService>,
     hosts: HostManagementService,
     executor: ApplicationTaskExecutor,
     path: Entity<InputState>,
-    _path_subscription: Subscription,
+    filter: Entity<InputState>,
+    group_select: Entity<SelectState<Vec<HostGroupOption>>>,
+    target_group_id: Option<String>,
+    list_scroll: ScrollHandle,
+    _subscriptions: Vec<Subscription>,
     phase: Phase,
     picking: bool,
+    suppress_path_invalidation: bool,
     generation: u64,
+    scan_task: Option<Task<()>>,
+    scanned_path: Option<Option<PathBuf>>,
     preview: Option<SshConfigImportPreview>,
     selected: BTreeSet<String>,
-    details_expanded: bool,
+    active_tab: ImportViewTab,
     status: Option<String>,
     error: Option<String>,
     unknown: bool,
@@ -142,6 +173,7 @@ pub(crate) struct SshConfigImportDialog {
     preview_skipped: usize,
     owner: WeakEntity<ConnectionsPanel>,
     window_id: WindowId,
+    window_handle: AnyWindowHandle,
 }
 impl EventEmitter<SshConfigImportEvent> for SshConfigImportDialog {}
 
@@ -152,37 +184,68 @@ impl SshConfigImportDialog {
         service: Arc<dyn SshConfigImportService>,
         hosts: HostManagementService,
         executor: ApplicationTaskExecutor,
+        groups: &[HostGroup],
         owner: WeakEntity<ConnectionsPanel>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let path = cx.new(|cx| InputState::new(window, cx).placeholder("~/.ssh/config"));
-        let subscription = cx.subscribe(&path, |dialog, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change)
-                && dialog.phase != Phase::Importing
-                && !dialog.unknown
-            {
-                dialog.generation = dialog.generation.wrapping_add(1);
-                dialog.phase = Phase::Idle;
-                dialog.preview = None;
-                dialog.selected.clear();
-                dialog.error = None;
-                dialog.status = None;
+        let filter = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::locale::text("筛选主机…", "Filter…"))
+        });
+        let group_select =
+            cx.new(|cx| SelectState::new(group_select_options(groups), None, window, cx));
+        group_select.update(cx, |select, cx| {
+            select.set_selected_value(&None, window, cx);
+        });
+        let path_subscription =
+            cx.subscribe(&path, |dialog, _, event: &InputEvent, cx| match event {
+                InputEvent::Change
+                    if !dialog.suppress_path_invalidation
+                        && dialog.phase != Phase::Importing
+                        && !dialog.unknown =>
+                {
+                    dialog.invalidate_preview_for_path_edit(cx);
+                }
+                InputEvent::PressEnter { .. } => {
+                    dialog.scan(cx);
+                }
+                _ => {}
+            });
+        let filter_subscription = cx.subscribe(&filter, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
                 cx.notify();
             }
         });
+        let group_subscription = cx.subscribe(
+            &group_select,
+            |dialog, _, event: &SelectEvent<Vec<HostGroupOption>>, cx| {
+                if let SelectEvent::Confirm(Some(group_id)) = event {
+                    dialog.target_group_id = group_id.clone();
+                    cx.notify();
+                }
+            },
+        );
+        let window_handle = window.window_handle();
         Self {
             service,
             hosts,
             executor,
             path,
-            _path_subscription: subscription,
+            filter,
+            group_select,
+            target_group_id: None,
+            list_scroll: ScrollHandle::new(),
+            _subscriptions: vec![path_subscription, filter_subscription, group_subscription],
             phase: Phase::Idle,
             picking: false,
+            suppress_path_invalidation: false,
             generation: 0,
+            scan_task: None,
+            scanned_path: None,
             preview: None,
             selected: BTreeSet::new(),
-            details_expanded: false,
+            active_tab: ImportViewTab::Available,
             status: None,
             error: None,
             unknown: false,
@@ -190,8 +253,24 @@ impl SshConfigImportDialog {
             unknown_unidentified: false,
             preview_skipped: 0,
             owner,
-            window_id: window.window_handle().window_id(),
+            window_id: window_handle.window_id(),
+            window_handle,
         }
+    }
+
+    /// 手动编辑路径后立即失效旧扫描快照与勾选，避免把旧路径主机误提交到新路径上下文。
+    /// @author kongweiguang
+    fn invalidate_preview_for_path_edit(&mut self, cx: &mut Context<Self>) {
+        self.generation = self.generation.wrapping_add(1);
+        self.scan_task = None;
+        self.phase = Phase::Idle;
+        self.scanned_path = None;
+        self.preview = None;
+        self.selected.clear();
+        self.active_tab = ImportViewTab::Available;
+        self.error = None;
+        self.status = None;
+        cx.notify();
     }
 
     /// 把默认路径映射为 None，其它输入保持用户指定的原始路径。
@@ -201,7 +280,7 @@ impl SshConfigImportDialog {
         resolve_import_path(&text)
     }
 
-    /// 每次扫描先读取当前目录，只有同一代次的结果能覆盖列表和勾选。
+    /// 扫描时保留已有预览与用户选择避免全框闪烁；结果到达后按同源路径原子合并。
     /// @author kongweiguang
     fn scan(&mut self, cx: &mut Context<Self>) {
         if self.phase == Phase::Importing || self.unknown {
@@ -209,11 +288,9 @@ impl SshConfigImportDialog {
         }
         self.generation = self.generation.wrapping_add(1);
         let generation = self.generation;
-        self.phase = Phase::Scanning;
+        self.scan_task = None;
         self.error = None;
         self.status = None;
-        self.preview = None;
-        self.selected.clear();
         let path = match self.selected_path(cx) {
             Ok(path) => path,
             Err(error) => {
@@ -223,38 +300,158 @@ impl SshConfigImportDialog {
                 return;
             }
         };
+        self.phase = Phase::Scanning;
         let service = self.service.clone();
         let hosts = self.hosts.clone();
         let executor = self.executor.clone();
+        let target_path = path.clone();
         cx.notify();
-        cx.spawn(async move |this, cx| {
-            let result = executor.run(move |cancel| async move {
-                if cancel.is_cancelled() { return Err(AppError::cancelled("SSH 配置扫描已取消")); }
-                let existing = hosts.list_hosts().await?;
-                if cancel.is_cancelled() { return Err(AppError::cancelled("SSH 配置扫描已取消")); }
-                service.preview(path.as_deref(), &existing).await
-            }).await;
+        self.scan_task = Some(cx.spawn(async move |this, cx| {
+            let result = executor
+                .run(move |cancel| async move {
+                    if cancel.is_cancelled() {
+                        return Err(AppError::cancelled("SSH 配置扫描已取消"));
+                    }
+                    let existing = hosts.list_hosts().await?;
+                    let groups = hosts.load_groups().await.ok().map(|snapshot| snapshot.groups);
+                    if cancel.is_cancelled() {
+                        return Err(AppError::cancelled("SSH 配置扫描已取消"));
+                    }
+                    let preview = service.preview(path.as_deref(), &existing).await?;
+                    Ok((preview, groups))
+                })
+                .await;
             let _ = this.update(cx, |dialog, cx| {
-                if dialog.generation != generation || dialog.phase != Phase::Scanning { return; }
+                if dialog.generation != generation || dialog.phase != Phase::Scanning {
+                    return;
+                }
                 dialog.phase = Phase::Idle;
+                dialog.scan_task = None;
                 match result {
-                    Ok(preview) => {
-                        let mut names = BTreeSet::new();
-                        if preview.candidates.iter().any(|entry| !names.insert(entry.name.clone())) {
-                            dialog.error = Some(crate::locale::text("扫描结果包含重复别名，无法安全选择。", "The scan contains duplicate aliases and cannot be safely selected.").to_string());
+                    Ok((preview, groups)) => {
+                        if let Some(groups) = groups {
+                            dialog.sync_group_options(&groups, cx);
+                        }
+                        let mut seen = BTreeSet::new();
+                        if preview
+                            .candidates
+                            .iter()
+                            .any(|entry| !seen.insert(entry.name.clone()))
+                        {
+                            dialog.error = Some(
+                                crate::locale::text(
+                                    "扫描结果包含重复别名，无法安全选择。",
+                                    "The scan contains duplicate aliases and cannot be safely selected.",
+                                )
+                                .to_string(),
+                            );
                         } else {
-                            dialog.selected = names;
+                            let same_source = dialog.scanned_path.as_ref() == Some(&target_path);
+                            dialog.selected = merge_selection_after_scan(
+                                dialog.preview.as_ref(),
+                                &dialog.selected,
+                                &preview,
+                                same_source,
+                            );
+                            dialog.scanned_path = Some(target_path);
                             dialog.preview = Some(preview);
+                            if dialog.active_tab == ImportViewTab::Issues
+                                && dialog.issues_count() == 0
+                            {
+                                dialog.active_tab = ImportViewTab::Available;
+                            }
                         }
                     }
                     Err(error) => dialog.error = Some(error.public_message().to_owned()),
                 }
                 cx.notify();
             });
-        }).detach();
+        }));
     }
 
-    /// 选择器只回填本次窗口的路径，用户取消不改变现有扫描结果。
+    /// 扫描顺带同步最新分组列表；若原选中分组已被删除则安全回退到“未分组”。
+    /// @author kongweiguang
+    fn sync_group_options(&mut self, groups: &[HostGroup], cx: &mut Context<Self>) {
+        if let Some(selected_id) = &self.target_group_id
+            && !groups.iter().any(|group| &group.id == selected_id)
+        {
+            self.target_group_id = None;
+        }
+        let target_group = self.target_group_id.clone();
+        let options = group_select_options(groups);
+        let group_select = self.group_select.clone();
+        let _ = self.window_handle.update(cx, |_, window, app| {
+            group_select.update(app, |select, cx| {
+                select.set_items(options, window, cx);
+                select.set_selected_value(&target_group, window, cx);
+            });
+        });
+    }
+
+    /// 当前预览中的冲突与忽略条目总数，用于页签计数与空态切换。
+    /// @author kongweiguang
+    fn issues_count(&self) -> usize {
+        self.preview
+            .as_ref()
+            .map_or(0, |preview| preview.conflicts.len() + preview.skipped.len())
+    }
+
+    /// 清除搜索筛选词，立即恢复完整候选视图而不改动勾选状态。
+    /// @author kongweiguang
+    fn clear_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.filter
+            .update(cx, |input, cx| input.set_value(String::new(), window, cx));
+        cx.notify();
+    }
+
+    /// 切换单条主机选中态；导入中或未知结果门禁期间禁止修改。
+    /// @author kongweiguang
+    fn toggle_candidate(&mut self, name: &str, checked: bool, cx: &mut Context<Self>) {
+        if self.phase == Phase::Importing || self.unknown {
+            return;
+        }
+        if checked {
+            self.selected.insert(name.to_owned());
+        } else {
+            self.selected.remove(name);
+        }
+        cx.notify();
+    }
+
+    /// 全选或取消全选仅作用于当前可见的筛选结果，避免误改动被筛选隐藏的主机。
+    /// @author kongweiguang
+    fn toggle_visible_selection(
+        &mut self,
+        visible_names: Vec<String>,
+        select_all: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.phase == Phase::Importing || self.unknown || visible_names.is_empty() {
+            return;
+        }
+        if select_all {
+            for name in visible_names {
+                self.selected.insert(name);
+            }
+        } else {
+            for name in visible_names {
+                self.selected.remove(&name);
+            }
+        }
+        cx.notify();
+    }
+
+    /// 切换列表框内的“可导入 / 冲突与忽略”页签，固定高度内平滑切换。
+    /// @author kongweiguang
+    fn switch_tab(&mut self, tab: ImportViewTab, cx: &mut Context<Self>) {
+        if self.active_tab == tab {
+            return;
+        }
+        self.active_tab = tab;
+        cx.notify();
+    }
+
+    /// 选择器只回填本次窗口的路径，用户取消不改变现有扫描结果；回填后平滑过渡到新扫描。
     /// @author kongweiguang
     fn choose_file(&mut self, cx: &mut Context<Self>) {
         if self.phase == Phase::Importing || self.unknown || self.picking {
@@ -284,9 +481,11 @@ impl SshConfigImportDialog {
                     Ok(Ok(Some(paths))) => {
                         if let Some(path) = paths.into_iter().next() {
                             if let Some(path) = path.to_str() {
+                                dialog.suppress_path_invalidation = true;
                                 dialog.path.update(cx, |input, cx| {
                                     input.set_value(path.to_owned(), window, cx)
                                 });
+                                dialog.suppress_path_invalidation = false;
                                 dialog.scan(cx);
                             } else {
                                 dialog.error = Some(
@@ -316,7 +515,7 @@ impl SshConfigImportDialog {
         .detach();
     }
 
-    /// 只提交已勾选的预览条目；服务负责逐项 CAS 和冲突复查，结果未知时禁止重放。
+    /// 只提交已勾选的预览条目并应用所选目标分组；结果未知时禁止重放。
     /// @author kongweiguang
     fn import_selected(&mut self, cx: &mut Context<Self>) {
         if self.phase != Phase::Idle || self.unknown || self.picking {
@@ -335,12 +534,14 @@ impl SshConfigImportDialog {
                 + preview.skipped.len()
                 + preview.candidates.len().saturating_sub(entries.len())
         });
+        self.scan_task = None;
         self.phase = Phase::Importing;
         self.error = None;
         self.status = None;
         let service = self.service.clone();
         let hosts = self.hosts.clone();
         let executor = self.executor.clone();
+        let group_id = self.target_group_id.clone();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = executor
@@ -348,7 +549,7 @@ impl SshConfigImportDialog {
                     if cancel.is_cancelled() {
                         return Err(AppError::cancelled("SSH 导入已取消"));
                     }
-                    service.import(entries, &hosts, None).await
+                    service.import(entries, &hosts, group_id).await
                 })
                 .await;
             let _ = this.update(cx, |dialog, cx| {
@@ -381,7 +582,7 @@ impl SshConfigImportDialog {
         .detach();
     }
 
-    /// 成功、跳过和失败分开计数；未知结果保留主机 ID 并封锁再次导入。
+    /// 全部导入成功时自动关闭弹框并发送轻提示；存在失败、跳过或未知结果时留在弹框核对。
     /// @author kongweiguang
     fn finish_report(&mut self, report: SshConfigImportReport, cx: &mut Context<Self>) {
         let unknown = report
@@ -389,7 +590,8 @@ impl SshConfigImportDialog {
             .iter()
             .any(|failure| failure.error.public_code() == PublicErrorCode::OutcomeUnknown);
         let succeeded = report.imported.len();
-        let skipped = report.skipped.len() + self.preview_skipped;
+        let runtime_skipped = report.skipped.len();
+        let skipped = runtime_skipped + self.preview_skipped;
         let failed = report.failed.len();
         let failure_details = report
             .failed
@@ -439,13 +641,38 @@ impl SshConfigImportDialog {
             self.error = Some(failure_details);
         }
         self.preview = None;
+        self.scanned_path = None;
         self.selected.clear();
         cx.emit(SshConfigImportEvent::Finished {
             imported: report.imported,
             unknown,
         });
         refresh_navigation(self.window_id, cx);
+
+        if !unknown && failed == 0 && runtime_skipped == 0 && succeeded > 0 {
+            let summary = crate::locale::text(
+                format!("已导入 {succeeded} 台主机"),
+                format!(
+                    "Imported {succeeded} {}",
+                    if succeeded == 1 { "host" } else { "hosts" }
+                ),
+            );
+            self.detach_from_owner(cx);
+            let window_handle = self.window_handle;
+            cx.defer(move |app| {
+                let _ = window_handle.update(app, |_, window, cx| {
+                    window.close_dialog(cx);
+                    window.push_notification(
+                        Notification::success(summary)
+                            .id::<SshConfigImportNotification>()
+                            .placement(Anchor::BottomRight),
+                        cx,
+                    );
+                });
+            });
+        }
     }
+
     /// 对未知写入按原 HostId 定向读回；只有读取成功后才解除重试门禁，不自动重放。
     /// @author kongweiguang
     fn readback_unknown(&mut self, cx: &mut Context<Self>) {
@@ -509,10 +736,11 @@ impl SshConfigImportDialog {
         .detach();
     }
 
-    /// 取消只结束当前对话框；未知结果保留实体和恢复材料供再次打开核对。
+    /// 取消只结束当前对话框并取消在途扫描；未知结果保留实体和恢复材料供再次打开核对。
     /// @author kongweiguang
     fn detach_from_owner(&mut self, cx: &mut Context<Self>) {
         self.generation = self.generation.wrapping_add(1);
+        self.scan_task = None;
         let keep = self.unknown;
         let id = cx.entity_id();
         if let Some(owner) = self.owner.upgrade() {
@@ -545,6 +773,48 @@ impl SshConfigImportDialog {
         self.detach_from_owner(cx);
         window.close_dialog(cx);
     }
+}
+
+/// 同路径重新扫描保留用户既有的勾选/取消偏好，只对新出现的条目默认勾选；换路径则全选新快照。
+/// @author kongweiguang
+fn merge_selection_after_scan(
+    previous_preview: Option<&SshConfigImportPreview>,
+    previous_selected: &BTreeSet<String>,
+    new_preview: &SshConfigImportPreview,
+    same_source: bool,
+) -> BTreeSet<String> {
+    if !same_source {
+        return new_preview
+            .candidates
+            .iter()
+            .map(|entry| entry.name.clone())
+            .collect();
+    }
+    let Some(previous_preview) = previous_preview else {
+        return new_preview
+            .candidates
+            .iter()
+            .map(|entry| entry.name.clone())
+            .collect();
+    };
+    let previous_names: BTreeSet<&str> = previous_preview
+        .candidates
+        .iter()
+        .map(|entry| entry.name.as_str())
+        .collect();
+    new_preview
+        .candidates
+        .iter()
+        .filter(|entry| {
+            let name = entry.name.as_str();
+            if previous_names.contains(name) {
+                previous_selected.contains(name)
+            } else {
+                true
+            }
+        })
+        .map(|entry| entry.name.clone())
+        .collect()
 }
 
 /// 默认路径交由后端解析，其它 ~/ 路径按当前平台用户主目录展开，不猜测其他用户目录。
@@ -666,11 +936,13 @@ impl ConnectionsPanel {
                 return;
             }
             let owner = cx.weak_entity();
+            let groups = self.groups.clone();
             let dialog = cx.new(|cx| {
                 SshConfigImportDialog::new(
                     service,
                     self.hosts.clone(),
                     self.executor.clone(),
+                    &groups,
                     owner,
                     window,
                     cx,
@@ -694,15 +966,64 @@ impl ConnectionsPanel {
             (!dialog.read(cx).unknown).then(|| dialog.read(cx).path.read(cx).focus_handle(cx));
         let dialog_for_view = dialog.clone();
         let dialog_for_cancel = dialog.clone();
+        let dialog_for_close = dialog.clone();
         window.open_dialog(cx, move |surface, window, app| {
             let dialog_for_cancel = dialog_for_cancel.clone();
+            let dialog_for_close = dialog_for_close.clone();
             let theme = ThemeTokens::current(window, app);
+            let rem = window.rem_size();
+            let width = rems(44.).to_pixels(rem).min(
+                (window.viewport_size().width - theme.metrics.dialog_padding * 2.)
+                    .max(rems(22.).to_pixels(rem)),
+            );
+            let close_blocked = dialog_for_view.read(app).close_blocked();
             surface
                 .centered()
-                .width(window.rem_size() * 42.)
+                .entrance(DialogEntrance::Fade)
+                .backdrop_blur(theme.modal_blur_radius)
+                .surface_backdrop_filter(theme.floating_blur_radius, theme.floating_saturation)
+                .p_0()
+                .gap_0()
+                .width(width)
+                .rounded(theme.radius_dialog)
+                .bg(theme.floating_surface)
                 .close_button(false)
                 .overlay_closable(false)
-                .title(crate::locale::text("导入 SSH Config", "Import SSH Config"))
+                .title(
+                    crate::ui_surface::panel_header(theme)
+                        .w_full()
+                        .min_h(theme.metrics.toolbar_height)
+                        .px(theme.metrics.dialog_padding)
+                        .py(theme.metrics.gap)
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .text_size(theme.text_heading)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.foreground)
+                                .child(crate::locale::text("导入 SSH Config", "Import SSH Config")),
+                        )
+                        .child(
+                            Button::new("ssh-config-header-close")
+                                .compact()
+                                .ghost()
+                                .w(theme.metrics.control_height)
+                                .h(theme.metrics.control_height)
+                                .flex_shrink_0()
+                                .icon(IconName::X)
+                                .disabled(close_blocked)
+                                .accessibility_label(crate::locale::text(
+                                    "关闭弹窗",
+                                    "Close dialog",
+                                ))
+                                .on_click(move |_, window, app| {
+                                    dialog_for_close.update(app, |dialog, cx| {
+                                        dialog.dismiss(window, cx);
+                                    });
+                                }),
+                        ),
+                )
                 .child(dialog_for_view.clone())
                 .footer(render::render_dialog_footer(
                     dialog_for_view.clone(),
