@@ -639,3 +639,130 @@ fn clicking_search_input_padding_focuses_text_state(cx: &mut TestAppContext) {
         "clicking inside Input padding must focus InputState instead of stranding focus on frame"
     );
 }
+
+/// 鼠标点击 Aa/.* 按钮或计数空白区不得把焦点抢离查询输入框，且 F3/Shift+F3/Alt+C/Alt+R 快捷键保持流畅可用。
+///
+/// @author kongweiguang
+#[gpui::test]
+fn mouse_option_clicks_count_click_and_keyboard_shortcuts_preserve_input_focus(
+    cx: &mut TestAppContext,
+) {
+    let (harness, cx) = fixture(cx);
+    let toolbar = toolbar_entity(&harness, cx);
+    cx.update(|window, app| toolbar.update(app, |toolbar, cx| toolbar.focus(window, cx)));
+    draw(cx);
+    cx.simulate_input("match");
+    draw(cx);
+
+    // 1. 鼠标点击 Aa 按钮：切换区分大小写，同时焦点仍留在查询输入框内。
+    let case_bounds = cx
+        .debug_bounds("terminal-search-case")
+        .expect("case toggle button bounds");
+    let case_center = gpui::point(
+        case_bounds.origin.x + case_bounds.size.width / 2.0,
+        case_bounds.origin.y + case_bounds.size.height / 2.0,
+    );
+    cx.simulate_mouse_down(
+        case_center,
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    cx.simulate_mouse_up(
+        case_center,
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    draw(cx);
+    let (case_sensitive, query_focused) = cx.update(|window, app| {
+        toolbar.read_with(app, |toolbar, cx| {
+            (
+                toolbar.case_sensitive,
+                toolbar.query_focus_handle(cx).is_focused(window),
+            )
+        })
+    });
+    assert!(case_sensitive, "clicking Aa must toggle case_sensitive");
+    assert!(
+        query_focused,
+        "clicking Aa with mouse must keep focus in the search query input"
+    );
+
+    // 2. 点击计数槽空白区不会把焦点留在不可输入的 card 容器上，而是回到查询输入框。
+    cx.update(|window, app| window.blur(app));
+    draw(cx);
+    let count_bounds = cx
+        .debug_bounds("terminal-search-count")
+        .expect("count slot bounds");
+    let count_center = gpui::point(
+        count_bounds.origin.x + count_bounds.size.width / 2.0,
+        count_bounds.origin.y + count_bounds.size.height / 2.0,
+    );
+    cx.simulate_mouse_down(
+        count_center,
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    cx.simulate_mouse_up(
+        count_center,
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    draw(cx);
+    let focused_after_count_click = cx.update(|window, app| {
+        toolbar.read_with(app, |toolbar, cx| {
+            toolbar.query_focus_handle(cx).is_focused(window)
+        })
+    });
+    assert!(
+        focused_after_count_click,
+        "clicking count slot on search card must focus query input instead of dead card focus"
+    );
+
+    // 3. Alt+C / Alt+R 切换选项，F3 / Shift+F3 触发向前/向后搜索导航。
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("alt-c").unwrap(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("alt-r").unwrap(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    draw(cx);
+    let (case_after_alt, regex_after_alt) = cx.update(|_, app| {
+        toolbar.read_with(app, |toolbar, _| (toolbar.case_sensitive, toolbar.regex))
+    });
+    assert!(!case_after_alt, "Alt+C must toggle case_sensitive back off");
+    assert!(regex_after_alt, "Alt+R must toggle regex on");
+
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("shift-f3").unwrap(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    draw(cx);
+    let submissions = search_events(&harness, cx);
+    assert!(
+        submissions
+            .iter()
+            .any(|(_, req, navigate)| req.query == "match" && req.backwards && *navigate),
+        "Shift+F3 must emit backwards navigating Search event, got {submissions:?}"
+    );
+
+    // 4. 清空查询后置底状态回到 TopRight 默认锚点。
+    cx.update(|_, app| {
+        toolbar.update(app, |toolbar, cx| {
+            toolbar.overlay_placement = super::SearchOverlayPlacement::BottomRight;
+            cx.notify();
+        });
+    });
+    replace_query(&toolbar, "", cx);
+    let placement =
+        cx.update(|_, app| toolbar.read_with(app, |toolbar, _| toolbar.overlay_placement));
+    assert_eq!(
+        placement,
+        super::SearchOverlayPlacement::TopRight,
+        "clearing query must reset BottomRight fallback back to TopRight"
+    );
+}

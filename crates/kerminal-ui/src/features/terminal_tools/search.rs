@@ -448,6 +448,7 @@ impl TerminalSearchToolbar {
         self.truncated = false;
         self.busy = false;
         self.error = None;
+        self.overlay_placement = SearchOverlayPlacement::TopRight;
         cx.notify();
     }
 
@@ -553,6 +554,7 @@ impl TerminalSearchToolbar {
             self.truncated = false;
             self.error = None;
             self.busy = false;
+            self.overlay_placement = SearchOverlayPlacement::TopRight;
             cx.emit(TerminalSearchEvent::Clear {
                 session_id,
                 request_id: self.request_id,
@@ -650,6 +652,9 @@ impl TerminalSearchToolbar {
         let composing = self.query.read(cx).is_composing();
         if self.observed_query == value && self.observed_composition == composing {
             return;
+        }
+        if value.trim().is_empty() {
+            self.overlay_placement = SearchOverlayPlacement::TopRight;
         }
         self.observed_query = value;
         self.observed_composition = composing;
@@ -925,7 +930,7 @@ impl Render for TerminalSearchToolbar {
             .flex_shrink_0()
             .icon(IconName::Close)
             .accessibility_label(crate::locale::text("关闭搜索", "Close search"))
-            .tooltip(crate::locale::text("关闭搜索", "Close search"))
+            .tooltip(crate::locale::text("关闭搜索 (Esc)", "Close search (Esc)"))
             // 鼠标按下时阻止按钮和卡片的 track_focus 先抢走当前活跃 pane 焦点，
             // 使 on_click 中的 contains_focus 如实反映点击前焦点是否位于本搜索栏内；
             // 同时保留按钮 focusable 以维持键盘 Tab + Enter/Space 可达性。
@@ -936,18 +941,27 @@ impl Render for TerminalSearchToolbar {
                 toolbar.close(false, window, cx);
             }));
         let case_button = Button::new("terminal-search-case")
+            .debug_selector(|| "terminal-search-case".to_owned())
             .compact()
             .ghost()
             .flex_shrink_0()
             .label("Aa")
             .selected(self.case_sensitive)
             .accessibility_label(case_accessibility_label)
-            .tooltip(crate::locale::text("区分大小写", "Match case"))
+            .tooltip(crate::locale::text(
+                "区分大小写 (Alt+C)",
+                "Match case (Alt+C)",
+            ))
+            // 鼠标点选选项不抢走查询输入框焦点，用户可无缝继续打字或按 Enter；键盘 Tab 仍可达。
+            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                window.prevent_default();
+            })
             .on_click(cx.listener(|toolbar, _: &ClickEvent, _, cx| {
                 toolbar.case_sensitive = !toolbar.case_sensitive;
                 toolbar.invalidate_query(cx);
             }));
         let regex_button = Button::new("terminal-search-regex")
+            .debug_selector(|| "terminal-search-regex".to_owned())
             .compact()
             .ghost()
             .flex_shrink_0()
@@ -955,9 +969,12 @@ impl Render for TerminalSearchToolbar {
             .selected(self.regex)
             .accessibility_label(regex_accessibility_label)
             .tooltip(crate::locale::text(
-                "使用正则表达式",
-                "Use regular expressions",
+                "使用正则表达式 (Alt+R)",
+                "Use regular expressions (Alt+R)",
             ))
+            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                window.prevent_default();
+            })
             .on_click(cx.listener(|toolbar, _: &ClickEvent, _, cx| {
                 toolbar.regex = !toolbar.regex;
                 toolbar.invalidate_query(cx);
@@ -971,17 +988,25 @@ impl Render for TerminalSearchToolbar {
             .overflow_hidden()
             .whitespace_nowrap()
             .text_ellipsis()
+            .text_right()
             .text_size(theme.text_xs)
             .text_color(theme.muted)
             .child(count_label);
         let previous_button = Button::new("terminal-search-previous")
+            .debug_selector(|| "terminal-search-previous".to_owned())
             .compact()
             .ghost()
             .flex_shrink_0()
             .icon(IconName::ArrowUp)
             .accessibility_label(crate::locale::text("上一个匹配项", "Previous match"))
-            .tooltip(crate::locale::text("上一个匹配项", "Previous match"))
+            .tooltip(crate::locale::text(
+                "上一个匹配项 (Shift+Enter / Shift+F3)",
+                "Previous match (Shift+Enter / Shift+F3)",
+            ))
             .disabled(!can_navigate)
+            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                window.prevent_default();
+            })
             .on_click(cx.listener(|toolbar, _: &ClickEvent, _, cx| {
                 if !toolbar.query_is_composing(cx) {
                     toolbar.navigate_or_submit(true, cx);
@@ -994,8 +1019,14 @@ impl Render for TerminalSearchToolbar {
             .flex_shrink_0()
             .icon(IconName::ArrowDown)
             .accessibility_label(crate::locale::text("下一个匹配项", "Next match"))
-            .tooltip(crate::locale::text("下一个匹配项", "Next match"))
+            .tooltip(crate::locale::text(
+                "下一个匹配项 (Enter / F3)",
+                "Next match (Enter / F3)",
+            ))
             .disabled(!can_navigate)
+            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                window.prevent_default();
+            })
             .on_click(cx.listener(|toolbar, _: &ClickEvent, _, cx| {
                 if !toolbar.query_is_composing(cx) {
                     toolbar.navigate_or_submit(false, cx);
@@ -1010,10 +1041,10 @@ impl Render for TerminalSearchToolbar {
             .flex()
             .flex_col()
             .gap_1()
-            .bg(theme.panel)
+            .bg(theme.floating_surface)
             .border_1()
             .border_color(theme.border)
-            .rounded_md()
+            .rounded(theme.radius)
             .shadow_sm()
             .text_color(theme.foreground)
             .capture_key_down(cx.listener(|toolbar, event: &KeyDownEvent, window, cx| {
@@ -1023,8 +1054,40 @@ impl Render for TerminalSearchToolbar {
                     && !modifiers.alt
                     && !modifiers.shift
                     && modifiers.number_of_modifiers() == 1;
+                let is_find_next_key = event.keystroke.key.eq_ignore_ascii_case("f3")
+                    && (modifiers.number_of_modifiers() == 0
+                        || (modifiers.shift && modifiers.number_of_modifiers() == 1));
+                let is_alt_option_shortcut = !event.prefer_character_input
+                    && modifiers.alt
+                    && modifiers.number_of_modifiers() == 1;
                 if is_search_shortcut && !toolbar.query_is_composing(cx) {
                     toolbar.focus(window, cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                } else if is_find_next_key && !toolbar.query_is_composing(cx) {
+                    if !event.is_held {
+                        toolbar.navigate_or_submit(modifiers.shift, cx);
+                    }
+                    window.prevent_default();
+                    cx.stop_propagation();
+                } else if is_alt_option_shortcut
+                    && event.keystroke.key.eq_ignore_ascii_case("c")
+                    && !toolbar.query_is_composing(cx)
+                {
+                    if !event.is_held {
+                        toolbar.case_sensitive = !toolbar.case_sensitive;
+                        toolbar.invalidate_query(cx);
+                    }
+                    window.prevent_default();
+                    cx.stop_propagation();
+                } else if is_alt_option_shortcut
+                    && event.keystroke.key.eq_ignore_ascii_case("r")
+                    && !toolbar.query_is_composing(cx)
+                {
+                    if !event.is_held {
+                        toolbar.regex = !toolbar.regex;
+                        toolbar.invalidate_query(cx);
+                    }
                     window.prevent_default();
                     cx.stop_propagation();
                 } else if event.keystroke.key.eq_ignore_ascii_case("enter")
@@ -1052,7 +1115,20 @@ impl Render for TerminalSearchToolbar {
                     }
                 }
             }))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|toolbar, _, window, cx| {
+                    // 点击浮层空白区或计数槽时把焦点交回查询输入框，防止 card 自身的 track_focus
+                    // 截留成不可输入的死焦点；已被子控件（输入框或按钮）消费的点击不覆盖。
+                    if !window.default_prevented() {
+                        toolbar
+                            .query
+                            .update(cx, |input, cx| input.focus(window, cx));
+                        window.prevent_default();
+                    }
+                    cx.stop_propagation();
+                }),
+            )
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
             .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1066,7 +1142,7 @@ impl Render for TerminalSearchToolbar {
             .debug_selector(|| "terminal-search-query-input".to_owned())
             .flex_1()
             .min_w(px(80.))
-            .child(Input::new(&self.query).w_full());
+            .child(Input::new(&self.query).cleanable(true).w_full());
         if compact {
             card = card.child(
                 div()
@@ -1117,6 +1193,6 @@ impl Render for TerminalSearchToolbar {
                     .child(error.clone()),
             );
         }
-        card
+        crate::ui_backdrop::floating_surface(card, theme, theme.radius)
     }
 }
