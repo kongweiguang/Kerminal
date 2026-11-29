@@ -97,7 +97,8 @@ pub(super) enum WorkspaceRenderEvent {
         tab_id: TabId,
         pane_id: PaneId,
         binding: UiSessionBinding,
-        attempt_id: u64,
+        /// 手动重连携带对应 attempt_id；后台自动重连为 None。
+        attempt_id: Option<u64>,
     },
     CancelSplitCandidate {
         preview: SplitCandidatePreview,
@@ -270,14 +271,11 @@ impl WorkspaceRender {
                         });
                     }
                     PaneSessionActionKind::CancelReconnect => {
-                        let Some(attempt_id) = event.attempt_id else {
-                            return;
-                        };
                         cx.emit(WorkspaceRenderEvent::CancelReconnect {
                             tab_id: action_tab_id.clone(),
                             pane_id: event.pane_id.clone(),
                             binding: event.binding.clone(),
-                            attempt_id,
+                            attempt_id: event.attempt_id,
                         });
                     }
                 }
@@ -512,24 +510,28 @@ enum ProjectionLookupError {
 
 /// 将服务观察折叠到标题栏唯一“重新连接”槽位；进行中同槽位转为取消。
 ///
-/// 手动连接允许取消；自动连接与取消收尾只显示忙碌，避免提交不受支持的操作。
+/// 手动重连与后台自动重连均允许取消；取消收尾或非可取消的启动态只显示忙碌。
 ///
 /// @author kongweiguang
 fn pane_session_action_projection(
     projection: &WorkspacePaneProjection,
 ) -> Option<PaneSessionActionProjection> {
     let action = projection.session_action.as_ref()?;
-    let in_flight = action.attempt_id.is_some();
+    let can_cancel = action.attempt_id.is_some() || action.auto_reconnecting;
     Some(PaneSessionActionProjection {
         binding: action.binding.clone(),
-        kind: if in_flight {
+        kind: if can_cancel {
             PaneSessionActionKind::CancelReconnect
         } else {
             PaneSessionActionKind::Reconnect
         },
-        enabled: !action.cancelling && (!action.busy || in_flight),
+        enabled: !action.cancelling && (!action.busy || can_cancel),
         busy: action.busy,
         attempt_id: action.attempt_id,
+        auto_reconnecting: action.auto_reconnecting,
+        attempt: action.attempt,
+        max_attempts: action.max_attempts,
+        last_error: action.last_error.clone(),
     })
 }
 
@@ -554,8 +556,10 @@ fn validated_pane_session_action(
             .filter(|action| {
                 action.binding == event.binding
                     && !action.cancelling
-                    && action.attempt_id.is_some()
-                    && event.attempt_id == action.attempt_id
+                    && ((action.attempt_id.is_some() && event.attempt_id == action.attempt_id)
+                        || (action.attempt_id.is_none()
+                            && action.auto_reconnecting
+                            && event.attempt_id.is_none()))
             })
             .map(|_| PaneSessionActionKind::CancelReconnect),
     }

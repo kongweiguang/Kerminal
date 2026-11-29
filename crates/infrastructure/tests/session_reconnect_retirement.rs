@@ -1204,3 +1204,97 @@ async fn aborted_restart_finishes_retirement_without_losing_cleanup_owner() {
             .is_empty()
     );
 }
+
+/// 自动重连在退避睡眠期间应持续向订阅方暴露 `active=true` 与脱敏失败原因，且可通过
+/// `cancel_auto_reconnect` 立即取消而不触发下一次建连。
+///
+/// @author kongweiguang
+#[tokio::test(flavor = "current_thread")]
+async fn auto_reconnect_exposes_backoff_status_and_supports_explicit_cancel() {
+    let factory = Arc::new(RetirementFactory::new(
+        RetirementBehavior::TypedDisconnectPersistentBrokenPipe,
+    ));
+    let manager = SessionManager::new(
+        factory.clone(),
+        tokio::runtime::Handle::current(),
+        SessionRuntimeConfig {
+            close_wait: Duration::from_secs(2),
+            ..SessionRuntimeConfig::default()
+        },
+    );
+    manager
+        .set_auto_reconnect_enabled(true)
+        .await
+        .expect("enable auto reconnect");
+    let created = manager
+        .create(CreateSessionRequest {
+            target: SessionTarget::Ssh(SshSessionTarget {
+                host_id: HostId::new(),
+                working_directory: None,
+                command: None,
+            }),
+            owner: SessionOwner::Ui {
+                tab_id: TabId::new(),
+                pane_id: PaneId::new(),
+            },
+            size: TerminalSize::default(),
+            initial_palette: None,
+        })
+        .await
+        .expect("create interactive UI SSH session");
+    let remote_peer = factory.old_control.peer.lock().await.take();
+    drop(remote_peer);
+
+    let status_during_backoff = timeout(Duration::from_secs(2), async {
+        loop {
+            let status = manager
+                .reconnect_status(created.session_id.clone())
+                .await
+                .expect("query reconnect status");
+            if status.active && status.attempt >= 1 {
+                break status;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("auto reconnect enters backoff with active status");
+    assert!(status_during_backoff.active);
+    assert_eq!(status_during_backoff.attempt, 1);
+    assert_eq!(status_during_backoff.max_attempts, 8);
+    assert!(status_during_backoff.last_error.is_some());
+    assert_eq!(
+        factory.opens.load(Ordering::Acquire),
+        1,
+        "首次退避等待期间尚未发起第二次建连"
+    );
+
+    manager
+        .cancel_auto_reconnect(created.session_id.clone())
+        .await
+        .expect("cancel active auto reconnect");
+    let cancelled_status = manager
+        .reconnect_status(created.session_id.clone())
+        .await
+        .expect("query status after cancel");
+    assert!(!cancelled_status.active);
+    assert_eq!(cancelled_status.attempt, 0);
+    assert!(cancelled_status.last_error.is_some());
+
+    let listed = manager
+        .list(Default::default())
+        .await
+        .expect("list after auto reconnect cancel");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].lifecycle, SessionLifecycle::Failed);
+    assert_eq!(
+        factory.opens.load(Ordering::Acquire),
+        1,
+        "取消自动重连后不得继续发起新的连接尝试"
+    );
+
+    manager
+        .close_all_until(Instant::now() + Duration::from_secs(2))
+        .await
+        .expect("close session cleanly");
+}

@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use gpui_kit::{Context, Entity, KeyDownEvent, Modifiers, SharedString, Window};
+use gpui_kit::{Context, Entity, KeyDownEvent, Modifiers, Window};
 use kerminal_domain::{commands::SuggestionQueryMode, sessions::SessionOwner};
 use kerminal_terminal::input::{
     InputModifiers, KeyPhase, TerminalInputEvent, TerminalKey, TerminalKeyAlternates,
@@ -17,30 +17,20 @@ use super::{
     pane_input::PaneTerminalInputHandler, terminal_input_modal_blocked, terminal_key,
 };
 
-const DISCONNECTED_TERMINAL_READONLY_ZH: &str =
-    "终端未连接，历史内容只读；点击标题栏的重新连接可恢复输入。";
-const DISCONNECTED_TERMINAL_READONLY_EN: &str = "The terminal is not connected and its history is read-only; click Reconnect in the title bar to resume typing.";
-
-/// 统一断开后只读输入提示文案，供按键提示与重连恢复清理共用单一定义源。
-///
-/// @author kongweiguang
-pub(super) fn disconnected_terminal_readonly_notice() -> SharedString {
-    crate::locale::text(
-        DISCONNECTED_TERMINAL_READONLY_ZH,
-        DISCONNECTED_TERMINAL_READONLY_EN,
-    )
-}
-
 /// 识别断线切换瞬间或只读按键留下的短暂提示，重连恢复可写后自动撤除，避免提示与真实状态矛盾。
 ///
 /// @author kongweiguang
 pub(super) fn is_transient_disconnect_status(status: &str) -> bool {
     matches!(
         status,
-        DISCONNECTED_TERMINAL_READONLY_ZH
-            | DISCONNECTED_TERMINAL_READONLY_EN
-            | "终端会话当前不可写入"
+        "终端会话当前不可写入"
             | "可见终端输入目标或 generation 已失效"
+            | "终端输入写入超时"
+            | "终端输入 flush 超时"
+            | "终端已退出，历史内容只读，无法发送 Ctrl+C。"
+            | "The terminal has exited; its history is read-only and cannot receive Ctrl+C."
+            | "终端已退出，历史内容只读，无法粘贴。"
+            | "The terminal has exited; its history is read-only and cannot receive paste input."
     )
 }
 
@@ -1035,15 +1025,19 @@ impl RootView {
 
         // 长按 Tab 跨断线或重连期间必须留在当前只读锚点，防止焦点乱跳并取消自动回焦；
         // 稳定断开时的单次 Tab / Shift+Tab 仍显式推进焦点，保留标题栏重连按钮的键盘可达性。
-        if terminal_event.map(|key| key.key) == Some(TerminalKey::Tab)
-            && !modifiers.control
+        if matches!(
+            terminal_event.map(|key| key.key),
+            Some(TerminalKey::Tab | TerminalKey::BackTab)
+        ) && !modifiers.control
             && !modifiers.alt
             && !modifiers.super_key
         {
             self.keybinding_runtime.clear_pending();
             if !event.is_held && !reconnecting {
                 self.clear_pending_pane_focus();
-                if modifiers.shift {
+                if modifiers.shift
+                    || terminal_event.map(|key| key.key) == Some(TerminalKey::BackTab)
+                {
                     window.focus_prev(cx);
                 } else {
                     window.focus_next(cx);
@@ -1053,17 +1047,41 @@ impl RootView {
             return true;
         }
 
+        // 稳定断开时按纯 Enter 直接触发原位重连（与 Zed/主流终端一致）；重连进行中或长按重复键静默忽略。
+        if terminal_event.map(|key| key.key) == Some(TerminalKey::Enter)
+            && !modifiers.control
+            && !modifiers.alt
+            && !modifiers.super_key
+            && !modifiers.shift
+        {
+            self.keybinding_runtime.clear_pending();
+            if !event.is_held
+                && !reconnecting
+                && let SessionOwner::Ui { tab_id, pane_id } = &binding.owner
+                && let Some(action) = self.session_action_projection(pane_id)
+                && !action.busy
+                && action.binding == binding
+            {
+                self.reconnect_workspace_pane(
+                    tab_id.clone(),
+                    pane_id.clone(),
+                    action.binding,
+                    window,
+                    cx,
+                );
+            }
+            return true;
+        }
+
+        // 断开后标题栏已有明确的“未连接/重连中”状态与重连入口；普通字符按键静默吞掉，
+        // 不再反复弹出右下角浮窗遮挡终端正文。
         if matches!(
             terminal_event.map(|key| key.key),
-            Some(TerminalKey::Character(_) | TerminalKey::Enter)
+            Some(TerminalKey::Character(_))
         ) && !modifiers.control
             && !modifiers.alt
             && !modifiers.super_key
         {
-            if !event.is_held && !reconnecting {
-                self.status = Some(disconnected_terminal_readonly_notice());
-                cx.notify();
-            }
             self.keybinding_runtime.clear_pending();
             return true;
         }

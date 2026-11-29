@@ -5,28 +5,25 @@
 use std::ops::Range;
 
 use gpui_kit::{
-    App, Bounds, ClipboardItem, FocusHandle, InputHandler, KeyBinding, NoAction, Pixels, Point,
+    App, Bounds, ClipboardItem, InputHandler, KeyBinding, NoAction, Pixels, Point,
     TextInputConfiguration, UTF16Selection, Window,
 };
 
 pub(crate) const TERMINAL_INPUT_CONTEXT: &str = "KerminalTerminalInput";
 
-/// 只覆盖真实聚焦画布的 Tab 导航，让中央和 Agent 终端都能先接收补全/TUI 按键。
-/// 搜索框、工具按钮不挂此 context，继续使用 Kit 的正常焦点顺序。
+/// 覆盖聚焦终端画布的 Tab 导航与根级复制动作，让终端始终先于 Kit Root 接收 Tab、Shift+Tab 与 Ctrl+C/Cmd+C。
+/// 搜索框、浮层按钮作为画布兄弟节点不挂此 context，继续使用 Kit 的正常焦点与复制语义。
 ///
 /// @author kongweiguang
 pub(crate) fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("tab", NoAction, Some(TERMINAL_INPUT_CONTEXT)),
         KeyBinding::new("shift-tab", NoAction, Some(TERMINAL_INPUT_CONTEXT)),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("cmd-c", NoAction, Some(TERMINAL_INPUT_CONTEXT)),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-c", NoAction, Some(TERMINAL_INPUT_CONTEXT)),
     ]);
-}
-
-/// 焦点在搜索或按钮上时移除覆盖，避免终端祖先吞掉子控件正常的 Tab 导航。
-///
-/// @author kongweiguang
-pub(crate) fn keyboard_context(focus: &FocusHandle, window: &Window) -> Option<&'static str> {
-    focus.is_focused(window).then_some(TERMINAL_INPUT_CONTEXT)
 }
 
 /// 判断当前按键是否应跳过 IME 优先路由，让终端把 Option 作为 Meta 处理。

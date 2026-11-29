@@ -372,3 +372,59 @@ async fn parser_write_failure_guard_requires_current_running_ssh_generation() {
     let (local, _local_receiver, _local_size) = test_session().await;
     assert!(!ssh_parser_failure_keeps_reader(&local, 1).await);
 }
+
+/// 永远阻塞的 writer，模拟半开 SSH 连接背压挂死。
+struct PendingWriter;
+
+impl AsyncWrite for PendingWriter {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        _cx: &mut std::task::Context<'_>,
+        _buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        Poll::Pending
+    }
+
+    fn poll_flush(
+        self: Pin<&mut Self>,
+        _cx: &mut std::task::Context<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Poll::Pending
+    }
+
+    fn poll_shutdown(
+        self: Pin<&mut Self>,
+        _cx: &mut std::task::Context<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Poll::Pending
+    }
+}
+
+/// VT 查询回写遇到挂起 writer 时必须在 `close_wait` 内超时返回，避免永久卡住 reader 循环。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn parser_response_write_times_out_on_stalled_writer() {
+    let (session, _receiver, _size) = test_session().await;
+    *session.writer.lock().await = Box::pin(PendingWriter);
+
+    let error = deliver_reader_batch(
+        &session,
+        b"\x1b[6n",
+        &[],
+        ReaderDeliveryContext {
+            output_recorder: None,
+            control: &NoopControl,
+            transport_generation: 1,
+            close_wait: Duration::from_millis(50),
+            editing_invalidated: false,
+            write_responses: true,
+        },
+    )
+    .await
+    .expect_err("stalled writer must time out instead of hanging reader");
+    assert_eq!(
+        error.public_code(),
+        kerminal_application::PublicErrorCode::Timeout
+    );
+}

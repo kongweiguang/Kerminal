@@ -165,6 +165,13 @@ impl AutoReconnectPolicy {
         Ok(())
     }
 
+    /// 返回当前策略允许的最大自动重连次数，供运行态投影展示进度。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn max_attempts(self) -> u8 {
+        self.max_attempts
+    }
+
     /// 按尝试序号指数增长并封顶，确保连续断线既有恢复机会也有有限重试节奏。
     ///
     /// @author kongweiguang

@@ -51,6 +51,7 @@ fn observation(
             exit_status: None,
         },
         session_generation: generation,
+        reconnect_status: kerminal_application::sessions::SessionReconnectStatus::default(),
     }
 }
 
@@ -907,4 +908,120 @@ fn exact_closed_receipt_cancels_stale_work_and_preserves_readonly_identity() {
             .lifecycle,
         SessionLifecycle::Closed
     );
+}
+
+/// 后台自动重连处于 Failed 退避等待期间时，标题栏投影保持忙碌并暴露进度与取消入口，不闪烁回未连接。
+///
+/// @author kongweiguang
+#[test]
+fn auto_reconnect_backoff_keeps_busy_projection_and_allows_cancel() {
+    let (tab_id, pane_id, session_id) = identity();
+    let target = ssh_target();
+    let owner = SessionOwner::Ui {
+        tab_id: tab_id.clone(),
+        pane_id: pane_id.clone(),
+    };
+    let mut controller = SessionReconnectController::default();
+
+    let ticket =
+        controller.begin_refresh(&pane_id, session_id.clone(), owner.clone(), target.clone());
+    let mut backoff_obs = observation(
+        &tab_id,
+        &pane_id,
+        &session_id,
+        target.clone(),
+        SessionLifecycle::Failed,
+        11,
+    );
+    backoff_obs.reconnect_status = kerminal_application::sessions::SessionReconnectStatus {
+        active: true,
+        attempt: 2,
+        max_attempts: 8,
+        last_error: Some("远端连接中断".to_owned()),
+    };
+    controller.finish_refresh(&pane_id, ticket, Ok(backoff_obs));
+
+    let projection = controller
+        .action_projection(
+            &pane_id,
+            &tab_id,
+            &session_id,
+            &target,
+            RuntimePanePhase::Ready,
+        )
+        .expect("自动重连退避期间必须保留动作投影");
+    assert!(projection.busy);
+    assert!(projection.auto_reconnecting);
+    assert!(!projection.cancelling);
+    assert!(projection.is_automatic_connecting());
+    assert_eq!(projection.attempt, 2);
+    assert_eq!(projection.max_attempts, 8);
+    assert_eq!(projection.last_error.as_deref(), Some("远端连接中断"));
+
+    // 自动重连活跃时不能叠加发起手动 attempt。
+    assert!(
+        controller
+            .begin_attempt(
+                &pane_id,
+                &tab_id,
+                projection.binding.clone(),
+                target.clone()
+            )
+            .is_none()
+    );
+
+    // 显式取消自动重连后立即投影 cancelling=true，防止重复点击。
+    let (incarnation, cancelled_session) = controller
+        .begin_auto_cancel(&pane_id, &projection.binding)
+        .expect("活跃自动重连必须可取消");
+    assert_eq!(cancelled_session, session_id);
+    let cancelling = controller
+        .action_projection(
+            &pane_id,
+            &tab_id,
+            &session_id,
+            &target,
+            RuntimePanePhase::Ready,
+        )
+        .expect("取消收尾期仍应保留动作投影");
+    assert!(cancelling.cancelling);
+    assert!(
+        controller
+            .begin_auto_cancel(&pane_id, &projection.binding)
+            .is_none(),
+        "取消收尾期间不得重复提交取消"
+    );
+
+    controller.finish_auto_cancel(&pane_id, incarnation);
+    let settled_ticket =
+        controller.begin_refresh(&pane_id, session_id.clone(), owner, target.clone());
+    let mut settled_obs = observation(
+        &tab_id,
+        &pane_id,
+        &session_id,
+        target.clone(),
+        SessionLifecycle::Failed,
+        11,
+    );
+    settled_obs.reconnect_status = kerminal_application::sessions::SessionReconnectStatus {
+        active: false,
+        attempt: 0,
+        max_attempts: 8,
+        last_error: Some("远端连接中断".to_owned()),
+    };
+    controller.finish_refresh(&pane_id, settled_ticket, Ok(settled_obs));
+
+    let idle = controller
+        .action_projection(
+            &pane_id,
+            &tab_id,
+            &session_id,
+            &target,
+            RuntimePanePhase::Ready,
+        )
+        .expect("取消后回落为可手动重连的稳定断开投影");
+    assert!(!idle.busy);
+    assert!(!idle.auto_reconnecting);
+    assert!(!idle.cancelling);
+    assert_eq!(idle.last_error.as_deref(), Some("远端连接中断"));
 }

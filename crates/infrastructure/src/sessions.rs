@@ -19,16 +19,17 @@ use kerminal_application::sessions::{
     CommandBlockText, CommandBlockTextUnknownReason, CommandBlockUnknownReason,
     CreateSessionRequest, DEFAULT_SESSION_CLOSE_BUDGET, MAX_COMMAND_BLOCK_OUTPUT_BYTES,
     OutputRevision, ScrollRequest, SelectionViewport, SessionChange, SessionChangeKind,
-    SessionCleanupPending, SessionFilter, SessionOpenCleanupOwner, SessionRuntimeMetadata,
-    SessionService, SessionSubscription, SessionTransport, SessionTransportControl,
-    SessionTransportFactory, SessionTransportOpenError, ShellCommandOutcome, ShellCommandRequest,
-    ShellCommandUnknownReason, TerminalCommandAvailability, TerminalCommandContext,
-    TerminalCommandContextVersion, TerminalCommandUnavailableReason, TerminalHostSignal,
-    TerminalResizeCapability, TerminalWriteAdmission, TerminalWriteReceipt, UiCommandLineRequest,
-    UiInputProjection, UiSessionBinding, UiSnippetCommandLineRequest,
-    UiTerminalCommandSubmissionReceipt, UiTerminalCommandSubmissionRequest, UiTerminalInputRequest,
-    UiTerminalSearchRequest, UiTerminalSearchResult, UiTerminalSearchViewport, ZmodemDecision,
-    ZmodemStatus, classify_command_block_text, io_transport_error, is_plain_command_enter,
+    SessionCleanupPending, SessionFilter, SessionOpenCleanupOwner, SessionReconnectStatus,
+    SessionRuntimeMetadata, SessionService, SessionSubscription, SessionTransport,
+    SessionTransportControl, SessionTransportFactory, SessionTransportOpenError,
+    ShellCommandOutcome, ShellCommandRequest, ShellCommandUnknownReason,
+    TerminalCommandAvailability, TerminalCommandContext, TerminalCommandContextVersion,
+    TerminalCommandUnavailableReason, TerminalHostSignal, TerminalResizeCapability,
+    TerminalWriteAdmission, TerminalWriteReceipt, UiCommandLineRequest, UiInputProjection,
+    UiSessionBinding, UiSnippetCommandLineRequest, UiTerminalCommandSubmissionReceipt,
+    UiTerminalCommandSubmissionRequest, UiTerminalInputRequest, UiTerminalSearchRequest,
+    UiTerminalSearchResult, UiTerminalSearchViewport, ZmodemDecision, ZmodemStatus,
+    classify_command_block_text, io_transport_error, is_plain_command_enter,
 };
 use kerminal_domain::connections::RemoteShellDialect;
 use kerminal_domain::identity::SessionId;
@@ -86,6 +87,8 @@ const COMMAND_INTERRUPT_NONE: u8 = 0;
 const COMMAND_INTERRUPT_USER_INPUT: u8 = 1;
 const COMMAND_INTERRUPT_DISCONNECT: u8 = 2;
 const AUTO_RECONNECT_STABILITY_WINDOW: Duration = Duration::from_secs(30);
+/// 单次终端输入写/刷超时上限，防止半开 SSH 连接或阻塞 PTY 无限占住 `writer` 与 `input_gate`。
+const TERMINAL_INPUT_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 static NEXT_RESIZE_DIAGNOSTIC_SESSION_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 const MAX_RESIZE_DIAGNOSTIC_READER_CHUNKS: u64 = 16;
 
@@ -1266,6 +1269,9 @@ impl SessionManager {
 
     /// 只把实际 wait_exit 的 typed disconnect 交给每条 session 唯一持有的 retry supervisor。
     ///
+    /// 在确认符合自动重连策略后立即把 `active` 置为 `true` 并广播生命周期变化，避免断线后
+    /// 进入退避等待的瞬间在 UI 闪烁一次 `未连接`。
+    ///
     /// @author kongweiguang
     async fn schedule_auto_reconnect(&self, session: Arc<ManagedSession>, failure: AppError) {
         if !self.auto_reconnect_enabled.load(Ordering::Acquire)
@@ -1275,7 +1281,39 @@ impl SessionManager {
             return;
         }
 
+        let (info, generation, command_active) = {
+            let state = session.state.lock().await;
+            let shell = session.shell_integration.lock().await;
+            (
+                state.info.clone(),
+                shell.session_generation,
+                shell.active_command.is_some(),
+            )
+        };
+        if info.lifecycle != SessionLifecycle::Failed || command_active {
+            return;
+        }
+
         let mut runtime = session.auto_reconnect.lock().await;
+        let decision = self.auto_reconnect_policy.decide(
+            self.auto_reconnect_enabled.load(Ordering::Acquire),
+            AutoReconnectContext {
+                owner: &info.owner,
+                target: &info.target,
+                failure: &failure,
+                manually_closed: false,
+                exit_status: info.exit_status.as_ref(),
+                attempts_started: runtime.attempts_started,
+                session_generation: generation,
+            },
+        );
+        if !matches!(decision, AutoReconnectDecision::Retry(_)) {
+            return;
+        }
+
+        runtime.active = true;
+        runtime.max_attempts = self.auto_reconnect_policy.max_attempts();
+        runtime.last_error = Some(failure.public_message().to_owned());
         runtime.pending_failure = Some(failure);
         if !runtime
             .task
@@ -1294,6 +1332,7 @@ impl SessionManager {
         }
         drop(runtime);
         session.auto_reconnect_changed.notify_one();
+        notify_lifecycle_change(&session);
     }
 
     /// 在固定退避预算内重连同一 UI 交互式 SSH session，并保留跨快速断线的尝试计数。
@@ -1377,7 +1416,14 @@ impl SessionManager {
                         break;
                     }
                 };
-                session.auto_reconnect.lock().await.attempts_started = plan.attempt;
+                {
+                    let mut runtime = session.auto_reconnect.lock().await;
+                    runtime.active = true;
+                    runtime.attempts_started = plan.attempt;
+                    runtime.max_attempts = self.auto_reconnect_policy.max_attempts();
+                    runtime.last_error = Some(failure.public_message().to_owned());
+                }
+                notify_lifecycle_change(&session);
 
                 tokio::select! {
                     _ = cancellation.cancelled() => break,
@@ -1471,7 +1517,10 @@ impl SessionManager {
                             code = error.public_code().as_str(),
                             "automatic reconnect attempt failed; retry remains eligible"
                         );
-                        session.auto_reconnect.lock().await.pending_failure = Some(error);
+                        let mut runtime = session.auto_reconnect.lock().await;
+                        runtime.last_error = Some(error.public_message().to_owned());
+                        runtime.pending_failure = Some(error);
+                        drop(runtime);
                         session.auto_reconnect_changed.notify_one();
                     }
                     Err(error) => {
@@ -1482,6 +1531,10 @@ impl SessionManager {
                             code = error.public_code().as_str(),
                             "automatic reconnect stopped after a non-retryable failure"
                         );
+                        if error.public_code() != kerminal_application::PublicErrorCode::Cancelled {
+                            session.auto_reconnect.lock().await.last_error =
+                                Some(error.public_message().to_owned());
+                        }
                         break;
                     }
                 }
@@ -1499,11 +1552,16 @@ impl SessionManager {
                 session.auto_reconnect_changed.notify_one();
                 continue 'supervisor;
             }
+            let was_active = runtime.active;
+            runtime.active = false;
             runtime.pending_failure = None;
             runtime.cancellation = None;
             runtime.task = None;
             drop(runtime);
             session.auto_reconnect_changed.notify_one();
+            if was_active {
+                notify_lifecycle_change(&session);
+            }
             return;
         }
     }
@@ -2435,6 +2493,12 @@ impl SessionManager {
             state.info.exit_status = None;
             let shell_generation = session.shell_integration.lock().await.session_generation;
             new_control.bind_session(&session_id, shell_generation);
+            {
+                // 发布 Running 前先清除自动重连活跃标志与旧失败原因，避免订阅方读到陈旧重连态。
+                let mut runtime = session.auto_reconnect.lock().await;
+                runtime.active = false;
+                runtime.last_error = None;
+            }
             session.changes.send_replace(SessionChange {
                 revision: state.engine.revision(),
                 kind: SessionChangeKind::Lifecycle,
@@ -2555,7 +2619,7 @@ async fn deliver_reader_batch(
         }
     }
     if context.write_responses {
-        write_parser_responses(session, delivery.writes).await?;
+        write_parser_responses(session, delivery.writes, context.close_wait).await?;
     }
     if delivery.close_requested
         && let Err(error) = context
@@ -3814,12 +3878,55 @@ impl SessionService for SessionManager {
         session_id: SessionId,
         caller_cancellation: CancellationToken,
     ) -> AppResult<SessionInfo> {
-        self.recover_session_cancellable_mode(
-            session_id,
-            caller_cancellation,
-            SessionRecoveryMode::ExplicitReconnect,
-        )
-        .await
+        let result = self
+            .recover_session_cancellable_mode(
+                session_id.clone(),
+                caller_cancellation,
+                SessionRecoveryMode::ExplicitReconnect,
+            )
+            .await;
+        if let Err(error) = &result
+            && error.public_code() != kerminal_application::PublicErrorCode::Cancelled
+            && let Ok(session) = self.session(&session_id).await
+        {
+            session.auto_reconnect.lock().await.last_error =
+                Some(error.public_message().to_owned());
+        }
+        result
+    }
+
+    /// 返回当前会话的自动重连状态与最近断线原因，供 UI 在退避与建连全程稳定展示。
+    ///
+    /// @author kongweiguang
+    async fn reconnect_status(&self, session_id: SessionId) -> AppResult<SessionReconnectStatus> {
+        let session = self.session(&session_id).await?;
+        let runtime = session.auto_reconnect.lock().await;
+        Ok(SessionReconnectStatus {
+            active: runtime.active,
+            attempt: runtime.attempts_started,
+            max_attempts: if runtime.max_attempts > 0 {
+                runtime.max_attempts
+            } else {
+                self.auto_reconnect_policy.max_attempts()
+            },
+            last_error: runtime.last_error.clone(),
+        })
+    }
+
+    /// 显式取消后台自动重连并广播生命周期变化，让 UI 立即退出重连态并保留终端历史。
+    ///
+    /// @author kongweiguang
+    async fn cancel_auto_reconnect(&self, session_id: SessionId) -> AppResult<()> {
+        let session = self.session(&session_id).await?;
+        let deadline = Instant::now() + self.config.close_wait;
+        Self::cancel_auto_reconnect_until(&session, deadline).await?;
+        {
+            let mut runtime = session.auto_reconnect.lock().await;
+            runtime.active = false;
+            runtime.attempts_started = 0;
+        }
+        notify_lifecycle_change(&session);
+        Ok(())
     }
 
     /// 对当前 session 执行原位重启，沿用同一身份并仅在旧资源退役 ACK 后发布新代次。
@@ -4828,7 +4935,10 @@ struct ManagedSession {
 /// @author kongweiguang
 #[derive(Default)]
 struct AutoReconnectRuntime {
+    active: bool,
     attempts_started: u8,
+    max_attempts: u8,
+    last_error: Option<String>,
     cancellation: Option<CancellationToken>,
     task: Option<JoinHandle<()>>,
     pending_failure: Option<AppError>,
@@ -5859,7 +5969,10 @@ async fn write_input_bytes(
     write_input_bytes_locked(&mut writer, bytes, cancellation, bytes_written).await
 }
 
-/// 允许已在准入门禁持有 writer 的调用复用同一部分写入与取消语义。
+/// 允许已在准入门禁持有 writer 的调用复用同一部分写入、取消与有界超时语义。
+///
+/// 对单次 write 与 flush 均施加有界超时，避免半开 SSH 连接或阻塞的 PTY 无限占住 `writer`
+/// 和 `input_gate`，进而拖垮后续输入、重连或关闭。
 ///
 /// @author kongweiguang
 async fn write_input_bytes_locked(
@@ -5878,15 +5991,21 @@ async fn write_input_bytes_locked(
             _ = cancellation.cancelled() => {
                 return Err(input_write_cancelled(offset));
             }
-            result = writer.write(&bytes[offset..]) => match result {
-                Ok(written) => written,
-                Err(error) if offset > 0 => {
+            result = tokio::time::timeout(TERMINAL_INPUT_WRITE_TIMEOUT, writer.write(&bytes[offset..])) => match result {
+                Ok(Ok(written)) => written,
+                Ok(Err(error)) if offset > 0 => {
                     return Err(AppError::outcome_unknown_with_source(
                         "终端输入已部分发送，最终结果未知",
                         error,
                     ));
                 }
-                Err(error) => return Err(io_transport_error(error)),
+                Ok(Err(error)) => return Err(io_transport_error(error)),
+                Err(_) if offset > 0 => {
+                    return Err(AppError::outcome_unknown(
+                        "终端输入已部分发送，写入超时，最终结果未知",
+                    ));
+                }
+                Err(_) => return Err(AppError::timeout("终端输入写入超时")),
             },
         };
         if written == 0 {
@@ -5904,13 +6023,17 @@ async fn write_input_bytes_locked(
         _ = cancellation.cancelled() => {
             Err(input_write_cancelled(offset))
         }
-        result = writer.flush() => match result {
-            Ok(()) => Ok(()),
-            Err(error) if offset > 0 => Err(AppError::outcome_unknown_with_source(
+        result = tokio::time::timeout(TERMINAL_INPUT_WRITE_TIMEOUT, writer.flush()) => match result {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(error)) if offset > 0 => Err(AppError::outcome_unknown_with_source(
                 "终端输入已发送但 flush 失败，最终结果未知",
                 error,
             )),
-            Err(error) => Err(io_transport_error(error)),
+            Ok(Err(error)) => Err(io_transport_error(error)),
+            Err(_) if offset > 0 => Err(AppError::outcome_unknown(
+                "终端输入已发送但 flush 超时，最终结果未知",
+            )),
+            Err(_) => Err(AppError::timeout("终端输入 flush 超时")),
         },
     }
 }
@@ -6815,10 +6938,27 @@ impl std::fmt::Display for SessionCleanupSummary {
 
 impl std::error::Error for SessionCleanupSummary {}
 
-/// 将 VT 响应按序写回对应 transport；opt-in 只摘录首个 CPR 坐标，且不能把它当作 native resize 确认。
+/// 向订阅方广播一次生命周期变化，避免后台自动重连进入退避或取消时 UI 状态滞后。
 ///
 /// @author kongweiguang
-async fn write_parser_responses(session: &ManagedSession, writes: Vec<Vec<u8>>) -> AppResult<()> {
+fn notify_lifecycle_change(session: &ManagedSession) {
+    let revision = session.changes.borrow().revision.wrapping_add(1);
+    session.changes.send_replace(SessionChange {
+        revision,
+        kind: SessionChangeKind::Lifecycle,
+    });
+}
+
+/// 将 VT 响应按序写回对应 transport；施加有界 deadline 防止半开 SSH 连接拖住 reader 主循环。
+///
+/// opt-in 只摘录首个 CPR 坐标，且不能把它当作 native resize 确认。
+///
+/// @author kongweiguang
+async fn write_parser_responses(
+    session: &ManagedSession,
+    writes: Vec<Vec<u8>>,
+    write_timeout: Duration,
+) -> AppResult<()> {
     if writes.is_empty() {
         return Ok(());
     }
@@ -6844,14 +6984,23 @@ async fn write_parser_responses(session: &ManagedSession, writes: Vec<Vec<u8>>) 
             }
         }
     }
-    let mut writer = session.writer.lock().await;
+    let deadline = Instant::now() + write_timeout;
+    let mut writer = tokio::time::timeout_at(deadline, session.writer.lock())
+        .await
+        .map_err(|_| AppError::timeout("等待终端回写 writer 锁超时"))?;
     if zmodem_runtime::ensure_input(session).await.is_err() {
         return Ok(());
     }
     for bytes in writes {
-        writer.write_all(&bytes).await.map_err(io_transport_error)?;
+        tokio::time::timeout_at(deadline, writer.write_all(&bytes))
+            .await
+            .map_err(|_| AppError::timeout("终端 VT 响应写入超时"))?
+            .map_err(io_transport_error)?;
     }
-    writer.flush().await.map_err(io_transport_error)
+    tokio::time::timeout_at(deadline, writer.flush())
+        .await
+        .map_err(|_| AppError::timeout("终端 VT 响应 flush 超时"))?
+        .map_err(io_transport_error)
 }
 
 /// 发布与当前 transport generation 匹配的原生退出状态，并只为首次观察建立共享收尾 deadline。
@@ -7037,6 +7186,11 @@ async fn mark_reader_exit(
         .lock()
         .await
         .end_command_tracking(CommandBlockUnknownReason::Disconnected);
+    if state.info.lifecycle == SessionLifecycle::Failed
+        && let Some(error) = &failure
+    {
+        session.auto_reconnect.lock().await.last_error = Some(error.public_message().to_owned());
+    }
     let revision = state.engine.revision().wrapping_add(1);
     session.changes.send_replace(SessionChange {
         revision,
@@ -7082,12 +7236,14 @@ async fn mark_reader_failure(
         .lock()
         .await
         .end_command_tracking(CommandBlockUnknownReason::ReaderFailed);
+    tracing::debug!(error = %error, "terminal reader failed");
+    session.auto_reconnect.lock().await.last_error =
+        Some(io_transport_error(error).public_message().to_owned());
     let revision = state.engine.revision().wrapping_add(1);
     session.changes.send_replace(SessionChange {
         revision,
         kind: SessionChangeKind::Lifecycle,
     });
-    tracing::debug!(error = %error, "terminal reader failed");
 }
 
 /// parser response 写失败本身不足以证明连接已断；只让已识别 SSH 当前代的读泵继续确认。
@@ -7147,6 +7303,7 @@ async fn mark_writer_failure(session: &ManagedSession, transport_generation: u64
         .lock()
         .await
         .end_command_tracking(CommandBlockUnknownReason::WriterFailed);
+    session.auto_reconnect.lock().await.last_error = Some("终端输出通道写入失败或超时".to_owned());
     let revision = state.engine.revision().wrapping_add(1);
     session.changes.send_replace(SessionChange {
         revision,

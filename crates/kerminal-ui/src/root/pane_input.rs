@@ -138,18 +138,20 @@ impl PaneInputState {
         self.selection_bytes = 0..0;
     }
 
-    /// 焦点离开时撤销未提交组合；重获焦点后 Plain 回调须匹配新按键，避免旧提交冒充新文本。
+    /// 焦点离开时撤销未提交组合；只有失焦瞬间确实存在未提交组合时才启用迟到提交门禁，
+    /// 避免普通切回焦点后直接输入中文标点或死键（无预编辑回调）被误当成迟到提交丢弃。
     ///
     /// @author kongweiguang
     fn lose_focus(&mut self) {
         if !self.active {
             return;
         }
+        let had_composition = self.composition.is_some();
         self.ime.cancel_for_focus_loss();
         self.composition = None;
         self.buffer.clear();
         self.selection_bytes = 0..0;
-        self.focus_loss_pending = true;
+        self.focus_loss_pending = had_composition;
         self.plain_keydown_after_focus_loss = None;
     }
 
@@ -220,14 +222,11 @@ impl PaneInputState {
         self.active && self.composition.is_none()
     }
 
-    /// 只在状态确实需要清理时响应焦点变化，避免无关失焦导致重复重绘。
+    /// 只在存在未提交组合或待核对的失焦后文本候选时响应焦点变化，避免无关失焦导致重复重绘。
     ///
     /// @author kongweiguang
     fn needs_focus_loss_cancellation(&self) -> bool {
-        self.active
-            && (self.composition.is_some()
-                || !self.focus_loss_pending
-                || self.plain_keydown_after_focus_loss.is_some())
+        self.active && (self.composition.is_some() || self.plain_keydown_after_focus_loss.is_some())
     }
 }
 

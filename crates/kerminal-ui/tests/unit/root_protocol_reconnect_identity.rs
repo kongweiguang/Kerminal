@@ -111,6 +111,7 @@ fn reconnect_validation_binds_every_transport_identity_and_generation() {
                 ..after.info.clone()
             },
             session_generation: after.session_generation,
+            reconnect_status: after.reconnect_status.clone(),
         };
         assert!(validate_reconnected_after(&changed_owner, &before, &binding, &target).is_err());
 

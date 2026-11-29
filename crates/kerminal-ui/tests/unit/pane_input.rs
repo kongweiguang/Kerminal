@@ -226,3 +226,19 @@ fn utf16_selection_round_trip_keeps_unicode_boundaries() {
     assert_eq!(utf16_range_to_bytes(text, 2..3), 1..5);
     assert_eq!(utf16_range_to_bytes(text, 99..101), text.len()..text.len());
 }
+
+/// 失焦时若不存在未完成的 IME 组合，重新聚焦后直接提交的中文标点或死键不得被误吞。
+///
+/// @author kongweiguang
+#[test]
+fn blur_without_composition_preserves_direct_text_commit_on_refocus() {
+    let target = ui_binding("session-a", "tab-a", "pane-a", 1);
+    let mut state = PaneInputState::new(target);
+
+    state.lose_focus();
+    assert!(!state.needs_focus_loss_cancellation());
+    assert_eq!(
+        state.commit_text("，"),
+        Some(("，".to_owned(), ImeTextSource::Plain))
+    );
+}

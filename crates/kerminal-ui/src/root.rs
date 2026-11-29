@@ -2666,17 +2666,16 @@ impl RootView {
             focus.clone(),
             right_click_behavior,
         );
+        // 画布叶子独立承载焦点与 TERMINAL_INPUT_CONTEXT，搜索/建议/ZMODEM 等浮层作为兄弟节点挂载在
+        // 外层 host 上：画布获焦首帧即受 Tab/Ctrl+C 保护，无需等二次重绘，同时不遮蔽浮层控件的 Tab 导航。
         let mut canvas_region = div()
             .id(format!("workspace-terminal-canvas-{}", pane_id.as_str()))
             // 普通 Div 的 ElementId 不进入 Kit 观察树；验收从实际布局定位输入区域。
             .debug_selector(|| format!("workspace-terminal-canvas-{}", pane_id.as_str()))
             .size_full()
-            .flex_1()
-            .relative()
             .min_w(px(0.))
             .min_h(px(0.))
-            .overflow_hidden()
-            .bg(terminal_background_color(snapshot.palette).opacity(terminal_body_opacity));
+            .overflow_hidden();
         if input_handler.is_none() {
             let click_tab_id = tab_id.clone();
             let click_pane_id = pane_id.clone();
@@ -2699,10 +2698,7 @@ impl RootView {
             let key_up_input = input.clone();
             canvas_region = canvas_region
                 .track_focus(&focus)
-                .when_some(
-                    crate::terminal_input_handler::keyboard_context(&focus, window),
-                    |region, context| region.key_context(context),
-                )
+                .key_context(crate::terminal_input_handler::TERMINAL_INPUT_CONTEXT)
                 .on_key_down(cx.listener(move |root, event, window, cx| {
                     root.handle_pane_key_down(key_down_input.clone(), event, window, cx);
                 }))
@@ -2711,9 +2707,22 @@ impl RootView {
                 }));
         }
         canvas_region = canvas_region.child(canvas);
+        let mut canvas_host = div()
+            .id(format!(
+                "workspace-terminal-canvas-host-{}",
+                pane_id.as_str()
+            ))
+            .size_full()
+            .flex_1()
+            .relative()
+            .min_w(px(0.))
+            .min_h(px(0.))
+            .overflow_hidden()
+            .bg(terminal_background_color(snapshot.palette).opacity(terminal_body_opacity))
+            .child(canvas_region);
         if let Some(search) = search_overlay {
             let placement = search.read(cx).overlay_placement();
-            canvas_region = canvas_region.child(terminal_search_overlay_element(
+            canvas_host = canvas_host.child(terminal_search_overlay_element(
                 search,
                 placement,
                 &self.terminal_metrics,
@@ -2751,7 +2760,7 @@ impl RootView {
             && menu_matches_binding
             && let Some(menu) = self.suggestion_menu.as_ref()
         {
-            canvas_region = canvas_region.child(suggestion_overlay::anchored_menu(
+            canvas_host = canvas_host.child(suggestion_overlay::anchored_menu(
                 menu.clone(),
                 snapshot.cursor,
                 self.terminal_metrics.clone(),
@@ -2766,7 +2775,7 @@ impl RootView {
                     | u32::from(foreground.green) << 8
                     | u32::from(foreground.blue),
             );
-            canvas_region = canvas_region.child(suggestion_overlay::inline_ghost(
+            canvas_host = canvas_host.child(suggestion_overlay::inline_ghost(
                 format!("suggestion-ghost-{}", pane_id.as_str()).into(),
                 ghost.text.into(),
                 snapshot.cursor,
@@ -2777,17 +2786,17 @@ impl RootView {
         if let Some(binding) = active_binding.as_ref()
             && let Some(overlay) = self.render_keyboard_copy_overlay(binding, window, cx)
         {
-            canvas_region = canvas_region.child(overlay);
+            canvas_host = canvas_host.child(overlay);
         }
         if let Some(binding) = active_binding.as_ref()
             && let Some(overlay) = self.render_zmodem_overlay(binding, window, cx)
         {
-            canvas_region = canvas_region.child(overlay);
+            canvas_host = canvas_host.child(overlay);
         }
         if let Some(binding) = active_binding.as_ref()
             && let Some(overlay) = self.render_ssh_drop_overlay(binding, window, cx)
         {
-            canvas_region = canvas_region.child(overlay);
+            canvas_host = canvas_host.child(overlay);
         }
         if matches!(projection.target.as_ref(), Some(SessionTarget::Serial(_)))
             && let Some(binding) = active_binding.as_ref()
@@ -2795,7 +2804,7 @@ impl RootView {
         {
             container = container.child(toolbar);
         }
-        container = container.child(canvas_region);
+        container = container.child(canvas_host);
         container.into_any_element()
     }
 
@@ -3238,11 +3247,16 @@ impl RootView {
                 binding,
             } => self.reconnect_workspace_pane(tab_id, pane_id, binding, window, cx),
             workspace_render::WorkspaceRenderEvent::CancelReconnect {
-                tab_id: _,
+                tab_id,
                 pane_id,
                 binding,
                 attempt_id,
-            } => self.cancel_session_reconnect(pane_id, binding, attempt_id, cx),
+            } => match attempt_id {
+                Some(attempt_id) => {
+                    self.cancel_session_reconnect(pane_id, binding, attempt_id, cx);
+                }
+                None => self.cancel_auto_reconnect(tab_id, pane_id, binding, cx),
+            },
             workspace_render::WorkspaceRenderEvent::CancelSplitCandidate { preview } => {
                 self.cancel_unadmitted_workspace_split(&preview, cx);
             }
@@ -7528,6 +7542,24 @@ impl Render for RootView {
                     focus.clone(),
                     right_click_behavior,
                 );
+                let mut canvas_leaf = div()
+                    .id("agent-terminal-canvas-leaf")
+                    .absolute()
+                    .inset_0()
+                    .child(canvas);
+                if let Some(input) = input_handler {
+                    let key_down_input = input.clone();
+                    let key_up_input = input.clone();
+                    canvas_leaf = canvas_leaf
+                        .track_focus(&focus)
+                        .key_context(crate::terminal_input_handler::TERMINAL_INPUT_CONTEXT)
+                        .on_key_down(cx.listener(move |root, event, window, cx| {
+                            root.handle_pane_key_down(key_down_input.clone(), event, window, cx);
+                        }))
+                        .on_key_up(cx.listener(move |root, event, window, cx| {
+                            root.handle_pane_key_up(key_up_input.clone(), event, window, cx);
+                        }));
+                }
                 let mut canvas_slot = div()
                     .id("agent-terminal-canvas-slot")
                     .w_full()
@@ -7536,24 +7568,9 @@ impl Render for RootView {
                     .min_w(px(0.))
                     .min_h(px(0.))
                     .overflow_hidden()
-                    // 画布退出正常流，由已分配剩余高度的 slot 提供四边约束，避免百分比高度循环解析为零。
-                    .child(div().absolute().inset_0().child(canvas));
-                if let Some(input) = input_handler {
-                    let key_down_input = input.clone();
-                    let key_up_input = input.clone();
-                    canvas_slot = canvas_slot
-                        .track_focus(&focus)
-                        .when_some(
-                            crate::terminal_input_handler::keyboard_context(&focus, window),
-                            |slot, context| slot.key_context(context),
-                        )
-                        .on_key_down(cx.listener(move |root, event, window, cx| {
-                            root.handle_pane_key_down(key_down_input.clone(), event, window, cx);
-                        }))
-                        .on_key_up(cx.listener(move |root, event, window, cx| {
-                            root.handle_pane_key_up(key_up_input.clone(), event, window, cx);
-                        }));
-                }
+                    // 画布退出正常流，由已分配剩余高度的 slot 提供四边约束，避免百分比高度循环解析为零；
+                    // 搜索浮层作为兄弟节点挂载，保证画布始终持有 TERMINAL_INPUT_CONTEXT 且不阻断浮层 Tab。
+                    .child(canvas_leaf);
                 if let Some(search) = search_overlay {
                     let placement = search.read(cx).overlay_placement();
                     canvas_slot = canvas_slot.child(terminal_search_overlay_element(
@@ -7822,6 +7839,7 @@ fn terminal_key(key: &str) -> Option<TerminalKey> {
     Some(match normalized.as_str() {
         "enter" | "return" => TerminalKey::Enter,
         "tab" => TerminalKey::Tab,
+        "backtab" => TerminalKey::BackTab,
         "backspace" => TerminalKey::Backspace,
         "escape" | "esc" => TerminalKey::Escape,
         "up" | "arrowup" => TerminalKey::Up,

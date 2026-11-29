@@ -78,6 +78,7 @@ fn observation(
             exit_status: None,
         },
         session_generation: generation,
+        reconnect_status: kerminal_application::sessions::SessionReconnectStatus::default(),
     }
 }
 

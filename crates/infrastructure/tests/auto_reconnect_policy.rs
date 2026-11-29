@@ -74,6 +74,7 @@ fn context<'a>(
 #[test]
 fn retries_only_ui_owned_interactive_ssh_with_bounded_backoff() {
     let policy = AutoReconnectPolicy::default();
+    assert_eq!(policy.max_attempts(), 8);
     let owner = ui_owner();
     let target = ssh_target(None);
     let failure = retryable_disconnect();

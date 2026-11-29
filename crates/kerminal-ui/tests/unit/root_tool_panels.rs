@@ -1676,9 +1676,23 @@ fn standard_paste_gestures_dispatch_once_to_the_focused_terminal(app: &mut TestA
                 "长按 Tab 跨断线时不得从工作台只读锚点逃逸"
             );
 
+            // 断开后普通字符按键静默吞掉，不再反复在右下角弹出浮窗遮挡终端正文。
+            root.status = None;
+            let plain_char = KeyDownEvent {
+                keystroke: Keystroke::parse("a").unwrap(),
+                is_held: false,
+                prefer_character_input: true,
+            };
+            assert!(root.handle_terminal_history_key_down(
+                binding.clone(),
+                &plain_char,
+                window,
+                cx
+            ));
+            assert_eq!(root.status, None);
+
             // 同一只读代次重复退役（如自动重连在 Failed/Starting 间切换）应幂等保留绑定与状态。
-            root.status =
-                Some(crate::root::terminal_keyboard::disconnected_terminal_readonly_notice());
+            root.status = Some("终端会话当前不可写入".into());
             root.retire_pane_input_handler_for_history(
                 &binding.session_id,
                 Some(binding.clone()),
@@ -1689,10 +1703,7 @@ fn standard_paste_gestures_dispatch_once_to_the_focused_terminal(app: &mut TestA
                 root.terminal_view_bindings.get(&binding.session_id),
                 Some(&binding)
             );
-            assert_eq!(
-                root.status,
-                Some(crate::root::terminal_keyboard::disconnected_terminal_readonly_notice())
-            );
+            assert_eq!(root.status, Some("终端会话当前不可写入".into()));
 
             // 稳定断开下用户单次按 Tab 主动移开焦点时，应撤销旧回焦意图以免后台重连抢回焦点。
             if let kerminal_domain::sessions::SessionOwner::Ui { tab_id, pane_id } = &binding.owner

@@ -256,6 +256,24 @@ impl SessionSubscription {
     }
 }
 
+/// 会话自动重连的实时运行态投影；用于 UI 稳定展示重连进度、失败原因与取消入口。
+///
+/// `active` 在整个自动重连退避与建连周期内持续为 `true`，避免退避等待期间状态在
+/// `未连接` 与 `重连中` 之间反复闪烁。
+///
+/// @author kongweiguang
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SessionReconnectStatus {
+    /// 是否正在进行后台自动重连（含退避等待与建连阶段）。
+    pub active: bool,
+    /// 当前或最近一次自动重连的尝试序号（从 1 开始；未开始为 0）。
+    pub attempt: u8,
+    /// 本轮自动重连允许的最大尝试次数。
+    pub max_attempts: u8,
+    /// 最近一次断线或重连失败的脱敏原因；会话恢复运行后清空。
+    pub last_error: Option<String>,
+}
+
 /// 仅包含 transport 和 OSC 133 tracker 能直接确认的运行态元数据。
 ///
 /// PID 对远端 transport 留空；prompt_ready 只在真实 shell integration marker 到达后为真。
@@ -1210,6 +1228,20 @@ pub trait SessionService: Send + Sync {
         _cancellation: CancellationToken,
     ) -> AppResult<SessionInfo> {
         Err(AppError::unsupported("终端服务不支持显式重启会话"))
+    }
+
+    /// 查询当前 session 的自动重连运行态与最近断线原因；默认适配器返回空闲状态。
+    ///
+    /// @author kongweiguang
+    async fn reconnect_status(&self, _session_id: SessionId) -> AppResult<SessionReconnectStatus> {
+        Ok(SessionReconnectStatus::default())
+    }
+
+    /// 显式取消正在退避或建连中的后台自动重连；不会关闭会话或清理历史内容。
+    ///
+    /// @author kongweiguang
+    async fn cancel_auto_reconnect(&self, _session_id: SessionId) -> AppResult<()> {
+        Ok(())
     }
 
     /// 取消、关闭 transport 并等待子进程或远端 channel 清理完成。

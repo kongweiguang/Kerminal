@@ -18,32 +18,32 @@ struct TerminalTabHarness {
 }
 
 impl Render for TerminalTabHarness {
-    /// 复用生产按键上下文与 Kit Root，同时覆盖紧凑抽屉的焦点陷阱，避免窄窗再次吞掉 Tab。
+    /// 复用生产按键上下文与 Kit Root：终端画布无条件挂载输入上下文，外部控件与覆盖层作为兄弟节点，
+    /// 避免首帧聚焦切换时因条件上下文延迟一帧导致 Tab 逃逸或 Ctrl+C 被 Root 劫持。
     ///
     /// @author kongweiguang
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let content = div().size_full().child(
-            div()
-                .id("terminal")
-                .track_focus(&self.terminal)
-                .tab_index(0)
-                .when_some(
-                    super::keyboard_context(&self.terminal, window),
-                    |canvas, context| canvas.key_context(context),
-                )
-                .on_key_down(cx.listener(|this, event: &gpui_kit::KeyDownEvent, _, cx| {
-                    this.keys.push(event.keystroke.key.clone());
-                    cx.stop_propagation();
-                }))
-                .child("terminal")
-                .child(
-                    div()
-                        .id("control")
-                        .track_focus(&self.control)
-                        .tab_index(0)
-                        .child("control"),
-                ),
-        );
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let content = div()
+            .size_full()
+            .child(
+                div()
+                    .id("terminal")
+                    .track_focus(&self.terminal)
+                    .tab_index(0)
+                    .key_context(super::TERMINAL_INPUT_CONTEXT)
+                    .on_key_down(cx.listener(|this, event: &gpui_kit::KeyDownEvent, _, cx| {
+                        this.keys.push(event.keystroke.key.clone());
+                        cx.stop_propagation();
+                    }))
+                    .child("terminal"),
+            )
+            .child(
+                div()
+                    .id("control")
+                    .track_focus(&self.control)
+                    .tab_index(0)
+                    .child("control"),
+            );
         if let Some(focus) = self.drawer_focus.as_ref() {
             content
                 .focus_trap("test-tool-drawer", focus)
@@ -95,17 +95,23 @@ fn assert_terminal_tab_routing(cx: &mut TestAppContext, in_drawer: bool) {
         gpui_kit::base::Root::new(view, window, cx)
     });
     let view: Entity<TerminalTabHarness> = returned.borrow_mut().take().unwrap();
+    // 仅完成初始首绘，聚焦到 terminal 后不再强制额外重绘：验证无条件 key_context 彻底消除首帧逃逸。
     visual.update(|window, app| {
+        window.draw(app).clear(app);
         let focus = view.read(app).terminal.clone();
         window.focus(&focus, app);
-        window.draw(app).clear(app);
     });
-    for key in ["tab", "shift-tab"] {
+    let interrupt_shortcut = if cfg!(target_os = "macos") {
+        "cmd-c"
+    } else {
+        "ctrl-c"
+    };
+    for key in ["tab", "shift-tab", interrupt_shortcut] {
         visual.simulate_keystrokes(key);
         visual.update(|window, app| assert!(view.read(app).terminal.is_focused(window)));
     }
     visual.update(|window, app| {
-        assert_eq!(view.read(app).keys, ["tab", "tab"]);
+        assert_eq!(view.read(app).keys, ["tab", "tab", "c"]);
         let focus = view.read(app).control.clone();
         window.focus(&focus, app);
         window.draw(app).clear(app);
@@ -120,7 +126,7 @@ fn assert_terminal_tab_routing(cx: &mut TestAppContext, in_drawer: bool) {
         );
         assert_eq!(
             view.read(app).keys.len(),
-            2,
+            3,
             "control Tab must not enter the terminal"
         );
     });

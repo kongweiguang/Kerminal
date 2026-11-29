@@ -83,6 +83,14 @@ pub(crate) struct PaneSessionActionProjection {
     pub(crate) busy: bool,
     /// 取消重连必须回传发起时的 attempt，避免迟到点击取消新尝试。
     pub(crate) attempt_id: Option<u64>,
+    /// 后台自动重连是否活跃（含退避等待与建连阶段）。
+    pub(crate) auto_reconnecting: bool,
+    /// 自动重连当前尝试序号（从 1 开始；未开始为 0）。
+    pub(crate) attempt: u8,
+    /// 自动重连最大尝试次数。
+    pub(crate) max_attempts: u8,
+    /// 最近一次断线或重连失败的脱敏原因，用于悬停说明。
+    pub(crate) last_error: Option<String>,
 }
 
 /// 标题栏唯一会话操作槽位的动作种类；运行和断开状态都表达“重新连接”。
@@ -635,7 +643,12 @@ impl WorkspacePanes {
             .as_ref()
             .is_some_and(|action| action.busy);
         if header_projection.session_disconnected || reconnecting {
-            header = header.child(pane_connection_badge(pane_id, reconnecting, theme));
+            header = header.child(pane_connection_badge(
+                pane_id,
+                reconnecting,
+                header_projection.session_action.as_ref(),
+                theme,
+            ));
         }
 
         if candidate_pane {
@@ -1221,8 +1234,9 @@ fn split_button(
 
 /// 重新连接与取消重连共用固定图标槽位，避免断开状态增加整行控件。
 /// 点击继续使用渲染时冻结的 binding/attempt，避免图标化改变会话身份校验；
-/// 手动重连可取消，自动重连和取消收尾禁用操作并说明当前状态。
-/// 运行中与断开后使用同一入口；断开时按钮改用警示样式并配套标题栏标记，用户不必猜测图标含义。
+/// 手动重连与后台自动重连均可取消，取消收尾禁用操作并说明当前状态。
+/// 运行中与断开后使用同一入口；断开时按钮改用警示样式并配套标题栏标记，且仅断开或忙碌时进入 Tab 焦点环，
+/// 避免健康运行的终端误触重启按钮。
 ///
 /// @author kongweiguang
 fn pane_session_action_button(
@@ -1234,19 +1248,36 @@ fn pane_session_action_button(
     let kind = action.as_ref().map(|action| action.kind);
     let enabled = action.as_ref().is_some_and(|action| action.enabled);
     let busy = action.as_ref().is_some_and(|action| action.busy);
+    let auto_reconnecting = action
+        .as_ref()
+        .is_some_and(|action| action.auto_reconnecting);
+    let attempt = action.as_ref().map_or(0, |action| action.attempt);
+    let max_attempts = action.as_ref().map_or(0, |action| action.max_attempts);
+    let last_error = action
+        .as_ref()
+        .and_then(|action| action.last_error.as_deref())
+        .filter(|reason| !reason.trim().is_empty())
+        .map(str::to_owned);
     let binding = action.as_ref().map(|action| action.binding.clone());
     let attempt_id = action.as_ref().and_then(|action| action.attempt_id);
-    let (icon, label) = match kind {
+    let (icon, label): (IconName, SharedString) = match kind {
         Some(PaneSessionActionKind::Reconnect) if busy => (
             IconName::LoaderCircle,
             crate::locale::text("正在重新连接", "Reconnecting"),
         ),
         Some(PaneSessionActionKind::Reconnect) if disconnected => (
             IconName::RefreshCw,
-            crate::locale::text(
-                "终端未连接，点击重新连接",
-                "Terminal is not connected; click to reconnect",
-            ),
+            if let Some(reason) = last_error.as_deref() {
+                crate::locale::text(
+                    format!("终端未连接（{reason}），按 Enter 或点击重新连接"),
+                    format!("Terminal disconnected ({reason}); press Enter or click to reconnect"),
+                )
+            } else {
+                crate::locale::text(
+                    "终端未连接，按 Enter 或点击重新连接",
+                    "Terminal is not connected; press Enter or click to reconnect",
+                )
+            },
         ),
         Some(PaneSessionActionKind::Reconnect) => (
             IconName::RefreshCw,
@@ -1256,6 +1287,19 @@ fn pane_session_action_button(
             IconName::LoaderCircle,
             crate::locale::text("正在取消重新连接", "Cancelling reconnect"),
         ),
+        Some(PaneSessionActionKind::CancelReconnect)
+            if auto_reconnecting && attempt > 0 && max_attempts > 0 =>
+        {
+            (
+                IconName::LoaderCircle,
+                crate::locale::text(
+                    format!("正在自动重连 ({attempt}/{max_attempts})，点击取消"),
+                    format!(
+                        "Reconnecting automatically ({attempt}/{max_attempts}); click to cancel"
+                    ),
+                ),
+            )
+        }
         Some(PaneSessionActionKind::CancelReconnect) => (
             IconName::LoaderCircle,
             crate::locale::text("取消重新连接", "Cancel reconnect"),
@@ -1289,7 +1333,7 @@ fn pane_session_action_button(
         .flex_shrink_0()
         .accessibility_label(label.clone())
         .tooltip(label)
-        .tab_stop(true)
+        .tab_stop(disconnected || busy)
         .disabled(!enabled);
     if enabled && let (Some(binding), Some(kind)) = (binding, kind) {
         button = button.on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
@@ -1305,12 +1349,14 @@ fn pane_session_action_button(
     button
 }
 
-/// 连接状态标记固定占用标题栏同一窄槽：重连中用中性色，断开用警示色，中文同为三字不致横向跳动。
+/// 连接状态标记固定占用标题栏同一窄槽：重连中用中性色，断开用警示色，中文同为三字不致横向跳动；
+/// 详细重连进度与断线原因放在悬停提示中，不破坏标题栏布局。
 ///
 /// @author kongweiguang
 fn pane_connection_badge(
     pane_id: &PaneId,
     reconnecting: bool,
+    action: Option<&PaneSessionActionProjection>,
     theme: ThemeTokens,
 ) -> impl IntoElement {
     let (label, background, foreground) = if reconnecting {
@@ -1326,7 +1372,8 @@ fn pane_connection_badge(
             theme.warning,
         )
     };
-    div()
+    let badge_tooltip = pane_connection_badge_tooltip(reconnecting, action);
+    let mut badge = div()
         .id(format!("workspace-pane-disconnected-{}", pane_id.as_str()))
         .flex_shrink_0()
         .px_1()
@@ -1334,7 +1381,52 @@ fn pane_connection_badge(
         .bg(background)
         .text_color(foreground)
         .text_size(px(11.))
-        .child(label)
+        .child(label);
+    if let Some(tooltip_text) = badge_tooltip {
+        badge =
+            badge.tooltip(move |window, cx| Tooltip::new(tooltip_text.clone()).build(window, cx));
+    }
+    badge
+}
+
+/// 为标题栏连接状态标记生成悬停说明；仅使用后端已脱敏的进度与失败文案。
+///
+/// @author kongweiguang
+fn pane_connection_badge_tooltip(
+    reconnecting: bool,
+    action: Option<&PaneSessionActionProjection>,
+) -> Option<SharedString> {
+    let action = action?;
+    let reason = action
+        .last_error
+        .as_deref()
+        .filter(|text| !text.trim().is_empty());
+    if reconnecting && action.auto_reconnecting && action.attempt > 0 && action.max_attempts > 0 {
+        let progress = format!("{}/{}", action.attempt, action.max_attempts);
+        return Some(match reason {
+            Some(reason) => crate::locale::text(
+                format!("正在自动重连 ({progress})：{reason}"),
+                format!("Reconnecting automatically ({progress}): {reason}"),
+            ),
+            None => crate::locale::text(
+                format!("正在自动重连 ({progress})"),
+                format!("Reconnecting automatically ({progress})"),
+            ),
+        });
+    }
+    reason.map(|reason| {
+        if reconnecting {
+            crate::locale::text(
+                format!("正在重新连接：{reason}"),
+                format!("Reconnecting: {reason}"),
+            )
+        } else {
+            crate::locale::text(
+                format!("连接已断开：{reason}；按 Enter 或点击右侧按钮重连"),
+                format!("Disconnected: {reason}; press Enter or click the button to reconnect"),
+            )
+        }
+    })
 }
 
 /// 分屏方向映射到不会暗示抽屉开合的固定图标，避免重绘后图形视觉反转。

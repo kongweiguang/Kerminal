@@ -13,7 +13,7 @@ use std::{
 use gpui_kit::{AppContext as _, Context, Window};
 use kerminal_application::{
     AppError, PublicErrorCode, SessionService,
-    sessions::{SessionFilter, UiSessionBinding},
+    sessions::{SessionFilter, SessionReconnectStatus, UiSessionBinding},
 };
 use kerminal_domain::{
     identity::{PaneId, SessionId, TabId},
@@ -34,6 +34,14 @@ pub(super) struct SessionActionProjection {
     pub attempt_id: Option<u64>,
     /// 取消已提交但清理回执未到，按钮必须保留禁用态，不能改投新请求。
     pub cancelling: bool,
+    /// 后台自动重连进行中（含退避等待与建连阶段）；允许用户点击标题栏按钮取消。
+    pub auto_reconnecting: bool,
+    /// 当前自动重连尝试序号（从 1 开始；未开始为 0）。
+    pub attempt: u8,
+    /// 本轮自动重连允许的最大尝试次数。
+    pub max_attempts: u8,
+    /// 最近一次断线或重连失败的脱敏原因，用于悬停说明。
+    pub last_error: Option<String>,
 }
 
 impl SessionActionProjection {
@@ -53,11 +61,12 @@ pub(super) struct SessionPanelObservation {
     pub lifecycle: SessionLifecycle,
 }
 
-/// 同一 SessionId 的真实列表信息与 engine generation；二者必须在同一查询轮次吻合。
+/// 同一 SessionId 的真实列表信息、自动重连运行态与 engine generation；必须在同一查询轮次吻合。
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ReconnectObservation {
     info: SessionInfo,
     session_generation: u64,
+    reconnect_status: SessionReconnectStatus,
 }
 
 /// 异步刷新回执只覆盖发起时仍在当前 pane incarnation 中的查询。
@@ -110,6 +119,7 @@ struct PaneReconnectState {
     refresh_revision: u64,
     observation: Option<ReconnectObservation>,
     active_attempt: Option<u64>,
+    auto_cancelling: bool,
     result: ReconnectResultState,
 }
 
@@ -204,7 +214,11 @@ impl SessionReconnectController {
                     return;
                 }
                 let became_running = observation.info.lifecycle == SessionLifecycle::Running;
+                let auto_active = observation.reconnect_status.active;
                 state.observation = Some(observation);
+                if became_running || !auto_active {
+                    state.auto_cancelling = false;
+                }
                 if state.active_attempt.is_none() && became_running {
                     state.result = ReconnectResultState::Ready;
                 }
@@ -226,14 +240,11 @@ impl SessionReconnectController {
         binding: UiSessionBinding,
         target: SessionTarget,
     ) -> Option<(u64, Arc<ReconnectCancellation>, SessionOperationKind)> {
-        let kind = match self
-            .panes
-            .get(pane_id)?
-            .observation
-            .as_ref()?
-            .info
-            .lifecycle
-        {
+        let observation = self.panes.get(pane_id)?.observation.as_ref()?;
+        if observation.reconnect_status.active {
+            return None;
+        }
+        let kind = match observation.info.lifecycle {
             SessionLifecycle::Running => SessionOperationKind::Restart,
             SessionLifecycle::Exited | SessionLifecycle::Failed => SessionOperationKind::Reconnect,
             _ => return None,
@@ -409,6 +420,40 @@ impl SessionReconnectController {
         Some(state.result.clone())
     }
 
+    /// 标记后台自动重连正在取消，防止重复提交取消或在新状态确认前错误启用按钮。
+    ///
+    /// @author kongweiguang
+    fn begin_auto_cancel(
+        &mut self,
+        pane_id: &PaneId,
+        binding: &UiSessionBinding,
+    ) -> Option<(u64, SessionId)> {
+        let state = self.panes.get_mut(pane_id)?;
+        let observation = state.observation.as_ref()?;
+        if state.active_attempt.is_some()
+            || state.auto_cancelling
+            || !observation.reconnect_status.active
+            || observation.info.session_id != binding.session_id
+            || observation.info.owner != binding.owner
+            || observation.session_generation != binding.session_generation
+        {
+            return None;
+        }
+        state.auto_cancelling = true;
+        Some((state.incarnation, binding.session_id.clone()))
+    }
+
+    /// 清除同代 pane 的自动重连取消标记；陈旧 incarnation 不会干扰替换后的新 pane。
+    ///
+    /// @author kongweiguang
+    fn finish_auto_cancel(&mut self, pane_id: &PaneId, incarnation: u64) {
+        if let Some(state) = self.panes.get_mut(pane_id)
+            && state.incarnation == incarnation
+        {
+            state.auto_cancelling = false;
+        }
+    }
+
     /// 保留精确会话身份投影自动连接状态；手动操作在途时只暴露同一 attempt。
     ///
     /// @author kongweiguang
@@ -438,6 +483,10 @@ impl SessionReconnectController {
                 busy: true,
                 attempt_id: Some(*attempt_id),
                 cancelling: attempt.cancelling,
+                auto_reconnecting: false,
+                attempt: 0,
+                max_attempts: 0,
+                last_error: None,
             });
         }
         if self
@@ -463,11 +512,17 @@ impl SessionReconnectController {
         {
             return None;
         }
+        let auto_reconnecting = observation.reconnect_status.active;
+        let busy = observation.info.lifecycle == SessionLifecycle::Starting || auto_reconnecting;
         Some(SessionActionProjection {
             binding,
-            busy: observation.info.lifecycle == SessionLifecycle::Starting,
+            busy,
             attempt_id: None,
-            cancelling: false,
+            cancelling: auto_reconnecting && state.auto_cancelling,
+            auto_reconnecting,
+            attempt: observation.reconnect_status.attempt,
+            max_attempts: observation.reconnect_status.max_attempts,
+            last_error: observation.reconnect_status.last_error.clone(),
         })
     }
 
@@ -524,6 +579,7 @@ impl SessionReconnectController {
                     refresh_revision: 0,
                     observation: None,
                     active_attempt: None,
+                    auto_cancelling: false,
                     result: ReconnectResultState::Ready,
                 },
             );
@@ -536,6 +592,7 @@ impl SessionReconnectController {
                 refresh_revision: 0,
                 observation: None,
                 active_attempt: None,
+                auto_cancelling: false,
                 result: ReconnectResultState::Ready,
             })
     }
@@ -960,6 +1017,43 @@ impl RootView {
         }
     }
 
+    /// 显式取消该 pane 的后台自动重连；完成后重读实时状态，让标题栏回落到可手动重连的未连接态。
+    ///
+    /// @author kongweiguang
+    pub(super) fn cancel_auto_reconnect(
+        &mut self,
+        tab_id: TabId,
+        pane_id: PaneId,
+        binding: UiSessionBinding,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((incarnation, session_id)) =
+            self.session_reconnect.begin_auto_cancel(&pane_id, &binding)
+        else {
+            return;
+        };
+        self.refresh_workspace_views(cx);
+        cx.notify();
+        let sessions = Arc::clone(&self.services.sessions);
+        let executor = self.services.executor.clone();
+        let this = cx.weak_entity();
+        cx.spawn(async move |_, cx| {
+            let result = executor
+                .run(move |_| async move { sessions.cancel_auto_reconnect(session_id).await })
+                .await;
+            let _ = this.update(cx, |root, cx| {
+                root.session_reconnect
+                    .finish_auto_cancel(&pane_id, incarnation);
+                if let Err(error) = result {
+                    root.status = Some(error.public_message().to_owned().into());
+                }
+                root.refresh_session_reconnect_state(tab_id, pane_id, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// 只有仍属于同一 tab/pane/session/target 的 Closed 回执能保留原只读身份并标记终态。
     ///
     /// @author kongweiguang
@@ -1057,9 +1151,14 @@ async fn read_live_observation(
     if context.session_id != session_id || context.owner != owner {
         return Err(AppError::conflict("终端会话 generation 查询已失效"));
     }
+    let reconnect_status = sessions
+        .reconnect_status(session_id)
+        .await
+        .unwrap_or_default();
     Ok(ReconnectObservation {
         info,
         session_generation: context.session_generation,
+        reconnect_status,
     })
 }
 

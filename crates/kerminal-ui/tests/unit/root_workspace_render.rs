@@ -350,6 +350,10 @@ fn session_actions_share_one_header_slot() {
         busy: false,
         attempt_id: None,
         cancelling: false,
+        auto_reconnecting: false,
+        attempt: 0,
+        max_attempts: 0,
+        last_error: None,
     });
 
     let reconnect = pane_session_action_projection(&pane).expect("stable pane action");
@@ -363,17 +367,44 @@ fn session_actions_share_one_header_slot() {
         busy: true,
         attempt_id: None,
         cancelling: false,
+        auto_reconnecting: false,
+        attempt: 0,
+        max_attempts: 0,
+        last_error: None,
     });
-    let automatic = pane_session_action_projection(&pane).expect("automatic reconnect action");
-    assert_eq!(automatic.kind, PaneSessionActionKind::Reconnect);
-    assert!(automatic.busy);
-    assert!(!automatic.enabled);
+    let starting = pane_session_action_projection(&pane).expect("non-cancellable starting action");
+    assert_eq!(starting.kind, PaneSessionActionKind::Reconnect);
+    assert!(starting.busy);
+    assert!(!starting.enabled);
+
+    pane.session_action = Some(SessionActionProjection {
+        binding: binding.clone(),
+        busy: true,
+        attempt_id: None,
+        cancelling: false,
+        auto_reconnecting: true,
+        attempt: 2,
+        max_attempts: 8,
+        last_error: Some("远端连接中断".to_owned()),
+    });
+    let auto_cancel = pane_session_action_projection(&pane).expect("auto reconnect action");
+    assert_eq!(auto_cancel.kind, PaneSessionActionKind::CancelReconnect);
+    assert!(auto_cancel.busy);
+    assert!(auto_cancel.enabled);
+    assert!(auto_cancel.auto_reconnecting);
+    assert_eq!(auto_cancel.attempt, 2);
+    assert_eq!(auto_cancel.max_attempts, 8);
+    assert_eq!(auto_cancel.attempt_id, None);
 
     pane.session_action = Some(SessionActionProjection {
         binding: binding.clone(),
         busy: true,
         attempt_id: Some(7),
         cancelling: false,
+        auto_reconnecting: false,
+        attempt: 0,
+        max_attempts: 0,
+        last_error: None,
     });
     let cancel = pane_session_action_projection(&pane).expect("connecting pane action");
     assert_eq!(cancel.kind, PaneSessionActionKind::CancelReconnect);
@@ -386,6 +417,10 @@ fn session_actions_share_one_header_slot() {
         busy: true,
         attempt_id: Some(7),
         cancelling: true,
+        auto_reconnecting: false,
+        attempt: 0,
+        max_attempts: 0,
+        last_error: None,
     });
     let cancelling = pane_session_action_projection(&pane).expect("cancelling pane action");
     assert_eq!(cancelling.kind, PaneSessionActionKind::CancelReconnect);
@@ -412,6 +447,10 @@ fn stale_header_session_actions_are_rejected() {
         busy: false,
         attempt_id: None,
         cancelling: false,
+        auto_reconnecting: false,
+        attempt: 0,
+        max_attempts: 0,
+        last_error: None,
     });
     let stable_reconnect = WorkspacePaneSessionActionEvent {
         pane_id: pane_id.clone(),
@@ -429,6 +468,10 @@ fn stale_header_session_actions_are_rejected() {
         busy: true,
         attempt_id: Some(9),
         cancelling: false,
+        auto_reconnecting: false,
+        attempt: 0,
+        max_attempts: 0,
+        last_error: None,
     });
 
     let late_reconnect = WorkspacePaneSessionActionEvent {
@@ -448,13 +491,36 @@ fn stale_header_session_actions_are_rejected() {
     assert_eq!(validated_pane_session_action(&pane, &stale_cancel), None);
 
     let current_cancel = WorkspacePaneSessionActionEvent {
-        pane_id,
-        binding,
+        pane_id: pane_id.clone(),
+        binding: binding.clone(),
         kind: PaneSessionActionKind::CancelReconnect,
         attempt_id: Some(9),
     };
     assert_eq!(
         validated_pane_session_action(&pane, &current_cancel),
+        Some(PaneSessionActionKind::CancelReconnect)
+    );
+
+    // 后台自动重连期间允许无 attempt_id 的取消事件，但不接受旧手动 attempt_id。
+    pane.session_action = Some(SessionActionProjection {
+        binding: binding.clone(),
+        busy: true,
+        attempt_id: None,
+        cancelling: false,
+        auto_reconnecting: true,
+        attempt: 3,
+        max_attempts: 8,
+        last_error: None,
+    });
+    assert_eq!(validated_pane_session_action(&pane, &current_cancel), None);
+    let auto_cancel = WorkspacePaneSessionActionEvent {
+        pane_id,
+        binding,
+        kind: PaneSessionActionKind::CancelReconnect,
+        attempt_id: None,
+    };
+    assert_eq!(
+        validated_pane_session_action(&pane, &auto_cancel),
         Some(PaneSessionActionKind::CancelReconnect)
     );
 }
