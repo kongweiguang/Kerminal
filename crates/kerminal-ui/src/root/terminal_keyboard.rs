@@ -917,6 +917,13 @@ impl RootView {
         if self.terminal_view_bindings.get(&binding.session_id) != Some(&binding) {
             return false;
         }
+        // 只读历史终端同样允许使用 Quick Select 与键盘 Copy Mode 快速复制报错输出。
+        if self.handle_quick_select_key(&binding, event, cx) {
+            return true;
+        }
+        if self.handle_keyboard_copy_key(&binding, event, cx) {
+            return true;
+        }
         // 修饰键先松开时，仍由首次消费方接管，避免长按变成字符提示或默认滚动。
         if consumed_terminal_shortcut_repeat(&self.keybinding_runtime, event) {
             return true;

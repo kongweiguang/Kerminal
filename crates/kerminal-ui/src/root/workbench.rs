@@ -3979,10 +3979,10 @@ fn empty_terminal_workspace_slot(
     on_create_host: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let create_label = crate::locale::text("本地终端", "Local terminal");
-    let host_label = crate::locale::text("新建连接", "New connection");
+    let host_label = crate::locale::text("新建主机", "New host");
     let unavailable_label = crate::locale::text(
-        "主机连接服务尚未配置，暂时无法新建连接。",
-        "Host connection services are unavailable, so a connection cannot be created yet.",
+        "主机连接服务尚未配置，暂时无法新建主机。",
+        "Host connection services are unavailable, so a host cannot be created yet.",
     );
     div()
         .id("workbench-empty-terminal")
@@ -3991,8 +3991,8 @@ fn empty_terminal_workspace_slot(
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(px(10.))
-        .p_4()
+        .gap(theme.metrics.gap)
+        .p(theme.metrics.panel_padding)
         .text_color(theme.foreground)
         .child(
             Icon::new(IconName::SquareTerminal)
@@ -4014,10 +4014,10 @@ fn empty_terminal_workspace_slot(
                 .flex_wrap()
                 .items_center()
                 .justify_center()
-                .gap_2()
+                .gap(theme.metrics.gap)
                 .child(
                     Button::new("workbench-empty-terminal-create")
-                        .primary()
+                        .outline()
                         .icon(IconName::Plus)
                         .label(create_label.clone())
                         .accessibility_label(create_label)

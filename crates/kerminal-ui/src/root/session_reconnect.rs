@@ -321,7 +321,7 @@ impl SessionReconnectController {
     }
 
     /// pane 被关闭或替换时撤下可见状态并取消任务，但 in-flight owner 留到 service ACK。
-    fn cancel_for_pane(&mut self, pane_id: &PaneId) {
+    pub(super) fn cancel_for_pane(&mut self, pane_id: &PaneId) {
         self.panes.remove(pane_id);
         for attempt in self
             .in_flight

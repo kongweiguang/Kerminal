@@ -76,15 +76,31 @@ pub(super) fn available(window: &Window, app: &App) -> bool {
         .is_some_and(|panel| panel.read(app).ssh_config_import_available())
 }
 
-/// 提交完成只更新已登记的同窗口主机树，迟到结果不能转移到新窗口。
+/// 提交完成同步刷新全部已登记存活窗口的主机树与未编辑中的连接面板，避免多窗口目录陈旧或触发 CAS 冲突。
+///
 /// @author kongweiguang
-fn refresh_navigation(window_id: WindowId, cx: &mut App) {
-    let navigation = cx
+fn refresh_navigation(_window_id: WindowId, cx: &mut App) {
+    let (navigations, panels) = cx
         .try_global::<WindowImports>()
-        .and_then(|registry| registry.navigation.get(&window_id))
-        .and_then(WeakEntity::upgrade);
-    if let Some(navigation) = navigation {
+        .map(|registry| {
+            let navigations: Vec<_> = registry
+                .navigation
+                .values()
+                .filter_map(WeakEntity::upgrade)
+                .collect();
+            let panels: Vec<_> = registry
+                .panels
+                .values()
+                .filter_map(WeakEntity::upgrade)
+                .collect();
+            (navigations, panels)
+        })
+        .unwrap_or_default();
+    for navigation in navigations {
         navigation.update(cx, |navigation, cx| navigation.reload(cx));
+    }
+    for panel in panels {
+        panel.update(cx, |panel, cx| panel.sync_from_peer_window(cx));
     }
 }
 
@@ -516,7 +532,7 @@ impl SshConfigImportDialog {
 
     /// 提交及未知结果读回在途时必须保留窗口，直到收到真实结果才能释放恢复材料。
     /// @author kongweiguang
-    fn close_blocked(&self) -> bool {
+    pub(super) fn close_blocked(&self) -> bool {
         self.phase == Phase::Importing || (self.unknown && self.phase == Phase::Scanning)
     }
 
@@ -621,8 +637,8 @@ impl ConnectionsPanel {
         if self.configuration_mutation_busy || self.has_active_or_pending_deletion() {
             self.status = Some(
                 crate::locale::text(
-                    "请先完成或取消当前删除操作，再导入 SSH Config。",
-                    "Finish or cancel the current deletion before importing SSH Config.",
+                    "请先完成或取消当前配置写入或删除操作，再导入 SSH Config。",
+                    "Finish or cancel the current configuration write or deletion before importing SSH Config.",
                 )
                 .to_string(),
             );

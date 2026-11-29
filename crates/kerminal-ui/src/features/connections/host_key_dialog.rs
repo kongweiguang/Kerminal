@@ -101,22 +101,22 @@ pub(crate) fn open_host_key_dialog(
             .flex()
             .flex_col()
             .gap_1()
-            .child(format!(
-                "{}: {}",
-                crate::locale::text("主机", "Host"),
-                challenge.host
+            .child(crate::locale::text(
+                format!("主机：{}", challenge.host),
+                format!("Host: {}", challenge.host),
             ))
-            .child(format!(
-                "{}: {}",
-                crate::locale::text("端口", "Port"),
-                challenge.port
+            .child(crate::locale::text(
+                format!("端口：{}", challenge.port),
+                format!("Port: {}", challenge.port),
             ))
-            .child(format!(
-                "{}: {}",
-                crate::locale::text("算法", "Algorithm"),
-                challenge.algorithm
+            .child(crate::locale::text(
+                format!("算法：{}", challenge.algorithm),
+                format!("Algorithm: {}", challenge.algorithm),
             ))
-            .child(format!("SHA-256: {}", challenge.fingerprint_sha256));
+            .child(crate::locale::text(
+                format!("SHA-256：{}", challenge.fingerprint_sha256),
+                format!("SHA-256: {}", challenge.fingerprint_sha256),
+            ));
         let title = match challenge.kind {
             HostKeyChallengeKind::Unknown => {
                 crate::locale::text("未知主机指纹", "Unknown host fingerprint")

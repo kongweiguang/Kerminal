@@ -439,6 +439,13 @@ impl RootView {
         let WindowRole::Secondary { .. } = self.window_role else {
             return;
         };
+        // 副窗口已进入 StopFailed / Stopping 停止页时直接走本窗口重试关闭，不再弹出“移回主窗口”对话框。
+        if self.host_shutdown_requested {
+            if self.host_lifecycle == super::RootHostLifecycle::StopFailed {
+                self.retry_host_shutdown(cx);
+            }
+            return;
+        }
         if self.secondary_close.is_some()
             || self.window_transfer_preparing.is_some()
             || self.pending_window_transfer.is_some()
@@ -500,33 +507,72 @@ impl RootView {
             self.begin_secondary_quit(cx);
             return;
         }
+        let has_non_terminal_tabs = self
+            .workspace_controller
+            .as_ref()
+            .is_some_and(|controller| {
+                controller
+                    .snapshot()
+                    .terminal_tabs
+                    .iter()
+                    .any(|tab| !matches!(tab, WorkspaceSessionTab::Terminal { .. }))
+            });
+        let description = if has_non_terminal_tabs {
+            crate::locale::text(
+                "此窗口仍有终端与其他标签。选择“移回主窗口”将仅移回终端会话并关闭其余非终端标签。",
+                "This window has terminal and other tabs. Moving to the main window transfers terminal sessions and closes non-terminal tabs.",
+            )
+        } else {
+            crate::locale::text(
+                "此窗口仍有终端会话。选择移回主窗口或关闭这些会话。",
+                "This window still has terminal sessions. Move them to the main window or close them.",
+            )
+        };
         let root = cx.entity();
         window.open_alert_dialog(cx, move |alert, _, _| {
             let merge_root = root.clone();
             let close_root = root.clone();
             let cancel_root = root.clone();
             let escape_root = root.clone();
-            alert.title(crate::locale::text("关闭窗口？", "Close window?"))
-                .description(crate::locale::text(
-                    "此窗口仍有终端会话。选择移回主窗口或关闭这些会话。",
-                    "This window still has terminal sessions. Move them to the main window or close them.",
-                ))
-                .footer(div().flex().gap_2()
-                    .child(Button::new("secondary-close-cancel").label(crate::locale::text("取消", "Cancel"))
-                        .on_click(move |_, window, app| {
-                            window.close_dialog(app);
-                            cancel_root.update(app, |root, cx| root.cancel_secondary_close(cx));
-                        }))
-                    .child(Button::new("secondary-close-merge").label(crate::locale::text("移回主窗口", "Move to main window"))
-                        .on_click(move |_, window, app| {
-                            window.close_dialog(app);
-                            merge_root.update(app, |root, cx| root.begin_secondary_merge(cx));
-                        }))
-                    .child(Button::new("secondary-close-sessions").danger().label(crate::locale::text("关闭会话并关闭窗口", "Close sessions and window"))
-                        .on_click(move |_, window, app| {
-                            window.close_dialog(app);
-                            close_root.update(app, |root, cx| root.begin_secondary_quit(cx));
-                        })))
+            alert
+                .title(crate::locale::text("关闭窗口？", "Close window?"))
+                .description(description.clone())
+                .footer(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(
+                            Button::new("secondary-close-cancel")
+                                .label(crate::locale::text("取消", "Cancel"))
+                                .on_click(move |_, window, app| {
+                                    window.close_dialog(app);
+                                    cancel_root
+                                        .update(app, |root, cx| root.cancel_secondary_close(cx));
+                                }),
+                        )
+                        .child(
+                            Button::new("secondary-close-merge")
+                                .label(crate::locale::text("移回主窗口", "Move to main window"))
+                                .on_click(move |_, window, app| {
+                                    window.close_dialog(app);
+                                    merge_root
+                                        .update(app, |root, cx| root.begin_secondary_merge(cx));
+                                }),
+                        )
+                        .child(
+                            Button::new("secondary-close-sessions")
+                                .danger()
+                                .label(crate::locale::text(
+                                    "关闭会话并关闭窗口",
+                                    "Close sessions and window",
+                                ))
+                                .on_click(move |_, window, app| {
+                                    window.close_dialog(app);
+                                    close_root
+                                        .update(app, |root, cx| root.begin_secondary_quit(cx));
+                                }),
+                        ),
+                )
                 .on_cancel(move |_, _, app| {
                     escape_root.update(app, |root, cx| root.cancel_secondary_close(cx));
                     true
@@ -634,10 +680,19 @@ impl RootView {
         deadline: std::time::Instant,
         cx: &mut Context<Self>,
     ) {
-        if !matches!(self.window_role, WindowRole::Secondary { .. })
-            || self.secondary_close.is_none()
-        {
+        if !matches!(self.window_role, WindowRole::Secondary { .. }) {
             return;
+        }
+        // StopFailed 后点击重试关闭时，secondary_close 可能已被前次失败清理；只要已进入本窗口关闭态就地重建。
+        if self.secondary_close.is_none() {
+            if !self.host_shutdown_requested {
+                return;
+            }
+            self.secondary_close = Some(SecondaryCloseState {
+                round_id: None,
+                remaining_tabs: Default::default(),
+                merging: false,
+            });
         }
         let requests = self
             .workspace_runtime
@@ -1291,6 +1346,12 @@ impl RootView {
                             root.session_watch_cancellations.remove(&binding.session_id)
                         {
                             watch.cancel();
+                        }
+                        if let kerminal_domain::sessions::SessionOwner::Ui { pane_id, .. } =
+                            &binding.owner
+                        {
+                            root.session_reconnect.cancel_for_pane(pane_id);
+                            root.terminal_link_discovery_caches.remove(pane_id);
                         }
                         root.invalidate_pane_input_handler(&binding.session_id, cx);
                         if let Some(tools) = root.workspace_tools.remove(&binding.session_id) {

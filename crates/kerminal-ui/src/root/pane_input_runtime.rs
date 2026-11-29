@@ -415,8 +415,7 @@ impl RootView {
                         return;
                     }
                     // 实际交接时再次采样前台和模态；预留时合法不代表迟到 ACK 仍可改变用户当前焦点。
-                    let focus_unchanged = window.is_window_active()
-                        && !window.has_active_prompt()
+                    let modal_clear = !window.has_active_prompt()
                         && !root.host_shutdown_requested
                         && !root.connection_prompt_modal_open
                         && !root.quick_open_modal_open
@@ -427,7 +426,9 @@ impl RootView {
                             root.snippet_editor_modal_open,
                             root.root_confirmation_owner.is_some(),
                             root.pending_quit_intent.is_some(),
-                        )
+                        );
+                    let focus_unchanged = window.is_window_active()
+                        && modal_clear
                         && window.focused(cx) == intent.expected_focus;
                     let pane_is_current =
                         root.workspace_controller
@@ -456,8 +457,19 @@ impl RootView {
                                 .is_some_and(|current| current.binding == binding);
                     if focus_unchanged && pane_is_current {
                         window.focus(&handler.read(cx).focus_handle(), cx);
+                        root.pending_pane_focus_intent = None;
+                    } else if !window.is_window_active()
+                        && modal_clear
+                        && pane_is_current
+                        && window.focused(cx) == intent.expected_focus
+                    {
+                        // 新创建的副窗口在首帧异步查询完成时可能尚未收到 OS 激活事件；
+                        // 预先把焦点落到终端句柄（等待窗口激活生效），避免弹出分离窗口后敲键无响应。
+                        window.focus(&handler.read(cx).focus_handle(), cx);
+                        root.pending_pane_focus_intent = None;
+                    } else {
+                        root.pending_pane_focus_intent = None;
                     }
-                    root.pending_pane_focus_intent = None;
                     root.cancel_unfocused_pane_compositions(window, cx);
                 });
             });

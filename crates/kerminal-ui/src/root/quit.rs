@@ -67,6 +67,10 @@ pub enum RootViewEvent {
         window_id: u64,
         round_id: u64,
     },
+    /// 任一窗口提交设置变更后通知桌面宿主广播给其余存活窗口同步快照与 revision。
+    PreferencesCommitted,
+    /// 任一窗口提交主机/分组/导入变更后通知桌面宿主广播给其余存活窗口刷新目录。
+    HostDirectoryCommitted,
     /// 主窗口在自身不可逆收尾之前请求宿主协调副窗口。
     CoordinateGlobalQuit {
         intent: QuitIntent,
@@ -161,11 +165,15 @@ fn retryable_update_request(
 /// 以宿主回执判断成功或失败。重试期间收起上次错误，避免将已经开始的操作仍显示为失败。
 ///
 /// @author kongweiguang
-fn host_shutdown_presentation(
+/// 区分主窗口应用退出与副窗口单窗关闭的停止页文案，避免副窗口关闭失败误导为全局退出。
+///
+/// @author kongweiguang
+fn host_shutdown_presentation_for_role(
     requested: bool,
     lifecycle: RootHostLifecycle,
     intent: Option<&QuitIntent>,
     failure: Option<&SharedString>,
+    is_secondary: bool,
 ) -> Option<HostShutdownPresentation> {
     use crate::locale::text;
 
@@ -173,31 +181,42 @@ fn host_shutdown_presentation(
         return None;
     }
     let retry_exit = can_retry_exit(lifecycle);
-    let title = match (lifecycle, intent) {
-        (RootHostLifecycle::OutcomeUnknown, _) => text("更新结果待确认", "Update result unknown"),
-        (RootHostLifecycle::RestartFailed, _) => {
-            text("Kerminal 未能重启", "Kerminal could not restart")
+    let title = if is_secondary {
+        if retry_exit {
+            text("窗口未能关闭", "Could not close window")
+        } else {
+            text("正在关闭窗口", "Closing window")
         }
-        (_, Some(QuitIntent::RestartForUpdate { .. })) if retry_exit => {
-            text("未能完成更新", "Could not update Kerminal")
+    } else {
+        match (lifecycle, intent) {
+            (RootHostLifecycle::OutcomeUnknown, _) => {
+                text("更新结果待确认", "Update result unknown")
+            }
+            (RootHostLifecycle::RestartFailed, _) => {
+                text("Kerminal 未能重启", "Kerminal could not restart")
+            }
+            (_, Some(QuitIntent::RestartForUpdate { .. })) if retry_exit => {
+                text("未能完成更新", "Could not update Kerminal")
+            }
+            (_, Some(QuitIntent::RestartForExtensions)) if retry_exit => {
+                text("Kerminal 未能重启", "Kerminal could not restart")
+            }
+            (_, _) if retry_exit => text("Kerminal 未能退出", "Kerminal could not quit"),
+            (_, Some(QuitIntent::RestartForUpdate { .. })) => {
+                text("正在更新 Kerminal", "Updating Kerminal")
+            }
+            (_, Some(QuitIntent::RestartForExtensions)) => {
+                text("正在重启 Kerminal", "Restarting Kerminal")
+            }
+            _ => text("正在退出 Kerminal", "Quitting Kerminal"),
         }
-        (_, Some(QuitIntent::RestartForExtensions)) if retry_exit => {
-            text("Kerminal 未能重启", "Kerminal could not restart")
-        }
-        (_, _) if retry_exit => text("Kerminal 未能退出", "Kerminal could not quit"),
-        (_, Some(QuitIntent::RestartForUpdate { .. })) => {
-            text("正在更新 Kerminal", "Updating Kerminal")
-        }
-        (_, Some(QuitIntent::RestartForExtensions)) => {
-            text("正在重启 Kerminal", "Restarting Kerminal")
-        }
-        _ => text("正在退出 Kerminal", "Quitting Kerminal"),
     };
     Some(HostShutdownPresentation {
         title,
         detail: failure.filter(|_| retry_exit).cloned(),
         retry_exit,
-        retry_restart: lifecycle == RootHostLifecycle::StopFailed
+        retry_restart: !is_secondary
+            && lifecycle == RootHostLifecycle::StopFailed
             && intent == Some(&QuitIntent::RestartForExtensions),
     })
 }
@@ -383,6 +402,19 @@ impl RootView {
         if self.quit_ready_emitted || self.pending_quit_intent.is_some() {
             return false;
         }
+        // 已离开 Running（例如副窗口 StopFailed）时的退出重试必须留在当前窗口收尾路径，
+        // 绝不能因 secondary_close 已清空而误升级为 CoordinateGlobalQuit 关闭整个应用。
+        if self.host_lifecycle != RootHostLifecycle::Running {
+            if can_retry_exit(self.host_lifecycle) && intent == QuitIntent::Exit {
+                if matches!(self.window_role, super::WindowRole::Secondary { .. }) {
+                    return self.retry_host_shutdown(cx);
+                }
+                self.pending_quit_intent = Some(QuitIntent::Exit);
+                self.emit_quit_ready(cx);
+                return true;
+            }
+            return false;
+        }
         if matches!(self.window_role, super::WindowRole::Secondary { .. })
             && self.secondary_close.is_none()
         {
@@ -399,14 +431,6 @@ impl RootView {
             let update_id = self.coordinated_update_id(&intent);
             cx.emit(RootViewEvent::CoordinateGlobalQuit { intent, update_id });
             return true;
-        }
-        if self.host_lifecycle != RootHostLifecycle::Running {
-            if can_retry_exit(self.host_lifecycle) && intent == QuitIntent::Exit {
-                self.pending_quit_intent = Some(QuitIntent::Exit);
-                self.emit_quit_ready(cx);
-                return true;
-            }
-            return false;
         }
         self.failed_quit_intent = None;
         if self.cancel_quit_for_connection_changes(cx) {
@@ -1202,11 +1226,13 @@ impl RootView {
             .as_ref()
             .or(self.failed_quit_intent.as_ref())
             .or(update_intent.as_ref());
-        let presentation = host_shutdown_presentation(
+        let is_secondary = matches!(self.window_role, super::WindowRole::Secondary { .. });
+        let presentation = host_shutdown_presentation_for_role(
             self.host_shutdown_requested,
             self.host_lifecycle,
             intent,
             self.host_failure_message.as_ref(),
+            is_secondary,
         )?;
         if !self.host_shutdown_view_shown {
             window.focus(&self.focus_handle, cx);
@@ -1314,6 +1340,8 @@ impl RootView {
             ));
             actions = actions.child(if has_operation_retry {
                 exit.ghost().label(crate::locale::text("退出", "Quit"))
+            } else if is_secondary {
+                exit.label(crate::locale::text("重试关闭", "Retry closing"))
             } else {
                 exit.label(crate::locale::text("重试退出", "Retry quitting"))
             });

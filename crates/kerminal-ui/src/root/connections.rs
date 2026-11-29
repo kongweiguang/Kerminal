@@ -767,6 +767,7 @@ pub(super) fn handle_connections_event(
                     navigation.select_saved_host(host_id.clone(), cx)
                 });
             }
+            cx.emit(super::RootViewEvent::HostDirectoryCommitted);
             cx.notify();
             true
         }
@@ -780,6 +781,7 @@ pub(super) fn handle_connections_event(
                     navigation.select_saved_plugin_host(host_id.clone(), cx);
                 });
             }
+            cx.emit(super::RootViewEvent::HostDirectoryCommitted);
             cx.notify();
             true
         }
@@ -793,6 +795,7 @@ pub(super) fn handle_connections_event(
                     navigation.select_saved_profile(profile_id.clone(), cx)
                 });
             }
+            cx.emit(super::RootViewEvent::HostDirectoryCommitted);
             cx.notify();
             true
         }
@@ -897,8 +900,13 @@ pub(super) fn handle_connections_event(
             }
             true
         }
-        ConnectionsEvent::GroupRenameCancelled | ConnectionsEvent::GroupRenameSaved => {
+        ConnectionsEvent::GroupRenameCancelled => {
             finish_group_rename_return(root, window, cx);
+            true
+        }
+        ConnectionsEvent::GroupRenameSaved => {
+            finish_group_rename_return(root, window, cx);
+            cx.emit(super::RootViewEvent::HostDirectoryCommitted);
             true
         }
         ConnectionsEvent::HostDeletionDismissed => true,
@@ -912,6 +920,7 @@ pub(super) fn handle_connections_event(
             if let Some(navigation) = root.host_navigation.clone() {
                 navigation.update(cx, |navigation, cx| navigation.reload(cx));
             }
+            cx.emit(super::RootViewEvent::HostDirectoryCommitted);
             cx.notify();
             true
         }

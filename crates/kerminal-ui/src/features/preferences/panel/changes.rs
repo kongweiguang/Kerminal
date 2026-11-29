@@ -198,6 +198,16 @@ impl PreferencesPanel {
         }
     }
 
+    /// 供桌面多窗口广播调用：当其它窗口提交了设置变更时刷新本窗口快照与 revision，
+    /// 复用既有三方合并门禁，不覆写本窗口正在编辑的脏草稿或在途保存。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn sync_from_peer_window(&mut self, cx: &mut Context<Self>) {
+        if !self.settings_readback_running && !self.loading_settings {
+            self.spawn_settings_revision_check(cx);
+        }
+    }
+
     /// 外部快照按 baseline/local/remote 三方合并；MCP 独立提交也核对同 revision 回读，
     /// 普通设置的未知写入只在回读等于提交快照时确认，
     /// 同 revision 的成功写入回声则续存保存期间已排队的后续编辑；只有最新回执释放读回忙态。

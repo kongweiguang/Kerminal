@@ -89,11 +89,14 @@ impl RootView {
         )
     }
 
-    /// 进入或退出当前 pane 的复制状态；重连和换焦点不能复用旧网格坐标。
+    /// 进入或退出当前 pane 的复制状态（含断开/退出后的只读历史终端）；重连和换焦点不能复用旧网格坐标。
     ///
     /// @author kongweiguang
     pub(super) fn toggle_keyboard_copy_mode(&mut self, cx: &mut Context<Self>) {
-        let Some(binding) = self.logical_focused_pane_binding(cx) else {
+        let Some(binding) = self
+            .logical_focused_pane_binding(cx)
+            .or_else(|| self.logical_focused_terminal_view_binding(cx))
+        else {
             return;
         };
         if self

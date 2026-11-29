@@ -61,7 +61,7 @@ impl RootView {
                         if root.host_shutdown_requested {
                             return false;
                         }
-                        root.handle_host_signal(signal, window, cx);
+                        root.handle_host_signal(signal, true, window, cx);
                         true
                     })
                 });
@@ -72,17 +72,19 @@ impl RootView {
         }));
     }
 
-    /// 仅消费本窗口仍拥有的活动会话；后台铃声和命令结束标记所属标签，剪贴板写入遵循当前设置。
+    /// 仅消费本窗口仍拥有的活动会话；区分是否已通过 `SessionService::terminal_command_context` 核实权威代次，
+    /// 已核实权威代次的后台标签即使尚未挂载前景 `terminal_view_bindings`，仍可正常触发后台提醒点与 OSC 52。
     ///
     /// @author kongweiguang
     fn handle_host_signal(
         &mut self,
         signal: TerminalHostSignal,
+        context_verified: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let (session_id, session_generation) = signal.session_identity();
-        if !self.owns_active_host_signal_session(session_id, session_generation) {
+        if !self.owns_active_host_signal_session(session_id, session_generation, context_verified) {
             return;
         }
         let bell_enabled = self
@@ -133,20 +135,21 @@ impl RootView {
         }
     }
 
-    /// 仅接纳与当前 view binding 代次一致的 Ready pane 或 Agent 终端；缺少绑定时不猜测目标。
+    /// 优先核对前景 `terminal_view_bindings` 代次；后台恢复或后台重连的标签有意不挂载前景绑定，
+    /// 当外层监听已通过运行时 `terminal_command_context` 核实代次且会话归属本窗口 Ready pane/Agent 时放行。
     ///
     /// @author kongweiguang
     fn owns_active_host_signal_session(
         &self,
         session_id: &SessionId,
         session_generation: u64,
+        context_verified: bool,
     ) -> bool {
-        if !self
-            .terminal_view_bindings
-            .get(session_id)
-            .is_some_and(|binding| binding.session_generation == session_generation)
-        {
-            return false;
+        match self.terminal_view_bindings.get(session_id) {
+            Some(binding) if binding.session_generation != session_generation => return false,
+            Some(_) => {}
+            None if !context_verified => return false,
+            None => {}
         }
         let workspace = self
             .workspace_runtime

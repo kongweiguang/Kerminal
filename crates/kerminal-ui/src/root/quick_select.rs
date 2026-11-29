@@ -26,11 +26,14 @@ pub(super) struct QuickSelectState {
 }
 
 impl RootView {
-    /// 使用当前会话的可见快照分配提示；没有命中时明确提示而不进入吞键状态。
+    /// 使用当前会话（含断开/退出后的只读历史终端）的可见快照分配提示；没有命中时明确提示而不进入吞键状态。
     ///
     /// @author kongweiguang
     pub(super) fn start_quick_select(&mut self, cx: &mut Context<Self>) {
-        let Some(binding) = self.logical_focused_pane_binding(cx) else {
+        let Some(binding) = self
+            .logical_focused_pane_binding(cx)
+            .or_else(|| self.logical_focused_terminal_view_binding(cx))
+        else {
             return;
         };
         let Some(snapshot) = self.terminal_snapshot_for_binding(&binding) else {

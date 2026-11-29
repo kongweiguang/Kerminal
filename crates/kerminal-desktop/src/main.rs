@@ -996,7 +996,12 @@ fn route_secondary_window_event(
             let accepted = primary.as_ref().is_some_and(|(root, handle)| {
                 root.upgrade().is_some_and(|root| {
                     update_window_root(&root, *handle, app, |root, window, cx| {
-                        root.accept_window_transfer(&transfer, window, cx)
+                        let accepted = root.accept_window_transfer(&transfer, window, cx);
+                        if accepted {
+                            // 若主窗口已隐藏至系统托盘，移回标签时必须唤醒并前置，避免副窗口关闭后会话不可见。
+                            show_and_activate_window(window);
+                        }
+                        accepted
                     })
                 })
             });
@@ -1089,8 +1094,52 @@ fn route_secondary_window_event(
                 root.finish_forwarded_quit(update_id, accepted, cx)
             });
         }
+        RootViewEvent::PreferencesCommitted => {
+            broadcast_peer_window_sync(&windows, source_handle, true, app);
+        }
+        RootViewEvent::HostDirectoryCommitted => {
+            broadcast_peer_window_sync(&windows, source_handle, false, app);
+        }
         RootViewEvent::SecondaryWindowCloseCancelled { .. } => {}
         _ => tracing::warn!(event = "SECONDARY_UNEXPECTED_WINDOW_EVENT"),
+    }
+}
+
+/// 将任一窗口已提交的设置或主机目录变更同步广播到其余全部存活窗口，防止多窗口外观撕裂与 CAS revision 冲突。
+///
+/// @author kongweiguang
+fn broadcast_peer_window_sync(
+    windows: &Rc<RefCell<DesktopWindows>>,
+    origin: gpui_kit::AnyWindowHandle,
+    preferences: bool,
+    app: &mut App,
+) {
+    let targets = {
+        let state = windows.borrow();
+        let mut list = Vec::new();
+        if let Some((root, handle)) = state.primary.as_ref()
+            && *handle != origin
+            && let Some(root) = root.upgrade()
+        {
+            list.push(root);
+        }
+        for (root, handle) in state.secondary.values() {
+            if *handle != origin
+                && let Some(root) = root.upgrade()
+            {
+                list.push(root);
+            }
+        }
+        list
+    };
+    for root in targets {
+        root.update(app, |root, cx| {
+            if preferences {
+                root.sync_external_preferences(cx);
+            } else {
+                root.sync_external_host_directory(cx);
+            }
+        });
     }
 }
 
@@ -1444,6 +1493,14 @@ fn run_native_ui(
                     }
                     RootViewEvent::DetachTabToNewWindow(transfer) => {
                         open_secondary_window(routing_windows.clone(), routing_services.clone(), root_entity.clone(), primary_handle, Some(transfer.clone()), app);
+                        return;
+                    }
+                    RootViewEvent::PreferencesCommitted => {
+                        broadcast_peer_window_sync(&routing_windows, primary_handle, true, app);
+                        return;
+                    }
+                    RootViewEvent::HostDirectoryCommitted => {
+                        broadcast_peer_window_sync(&routing_windows, primary_handle, false, app);
                         return;
                     }
                     RootViewEvent::CoordinateGlobalQuit { intent, .. } => {

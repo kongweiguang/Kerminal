@@ -44,7 +44,8 @@ pub(super) fn parse_itermcolors(source: &str, fallback_name: &str) -> AppResult<
             let node = components
                 .get(key)
                 .ok_or_else(|| AppError::invalid(INVALID_COLORS))?;
-            if node.tag != "real" || !node.children.is_empty() {
+            // Apple plist 允许纯 0/1 等整数 RGB 分量以 <integer> 序列化。
+            if !matches!(node.tag.as_str(), "real" | "integer") || !node.children.is_empty() {
                 return Err(AppError::invalid(INVALID_COLORS));
             }
             let value: f64 = node

@@ -6,10 +6,19 @@ use gpui_kit::SharedString;
 use kerminal_application::{platform::window_state::ClosePolicy, updates::DownloadedUpdateId};
 
 use super::{
-    QuitIntent, RootHostLifecycle, UpdateInstallRequest, can_retry_exit,
-    host_shutdown_presentation, quit_preparation_is_running, retryable_update_request,
+    HostShutdownPresentation, QuitIntent, RootHostLifecycle, UpdateInstallRequest, can_retry_exit,
+    host_shutdown_presentation_for_role, quit_preparation_is_running, retryable_update_request,
     window_close_policy, workspace_quit_preparation_failure, workspace_quit_preparation_in_flight,
 };
+
+fn host_shutdown_presentation(
+    requested: bool,
+    lifecycle: RootHostLifecycle,
+    intent: Option<&QuitIntent>,
+    failure: Option<&SharedString>,
+) -> Option<HostShutdownPresentation> {
+    host_shutdown_presentation_for_role(requested, lifecycle, intent, failure, false)
+}
 
 /// Stopping 也包含 CAS 准备阶段，未派发收尾前不得遮住确认弹层或取消后恢复的工作台。
 ///

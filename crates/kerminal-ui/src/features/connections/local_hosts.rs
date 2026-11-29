@@ -1712,6 +1712,10 @@ impl ConnectionsPanel {
                 if panel.recovery.mode == ConfigurationMode::ReadOnlyRecovery
                     || panel.configuration_mutation_busy
                     || panel.has_active_or_pending_deletion()
+                    || panel.editor_open()
+                    || panel.presentation.shows_group_editor()
+                    || panel.local_hosts.saving
+                    || panel.local_hosts.save_outcome_unknown
                     || panel.pending_external_username.is_some()
                     || panel.pending_external_password.is_some()
                 {

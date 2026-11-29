@@ -3680,6 +3680,7 @@ impl RootView {
             |root, _panel, event, window, cx| match event {
                 PreferencesEvent::ProfilesChanged => {
                     preferences::refresh_profile_directory(root, cx);
+                    cx.emit(RootViewEvent::HostDirectoryCommitted);
                 }
                 PreferencesEvent::SettingsLoaded(settings) => {
                     root.pending_tool_rail_placement_focus = None;
@@ -3689,6 +3690,7 @@ impl RootView {
                     root.apply_settings_snapshot(settings.clone(), window, cx);
                     root.finish_tool_rail_customizer_save(Ok(()), window, cx);
                     root.complete_tool_rail_placement_focus(window, cx);
+                    cx.emit(RootViewEvent::PreferencesCommitted);
                 }
                 PreferencesEvent::SettingsPreview(settings) => {
                     root.apply_settings_snapshot(settings.clone(), window, cx);
@@ -3716,6 +3718,7 @@ impl RootView {
                 }
                 PreferencesEvent::WorkbenchLayoutPersisted { request_id, layout } => {
                     root.accept_workbench_layout_receipt(*request_id, layout.clone(), cx);
+                    cx.emit(RootViewEvent::PreferencesCommitted);
                 }
                 PreferencesEvent::WorkbenchLayoutSaveFailed { message, .. } => {
                     // 旧 A 失败仍阻断末 B；不能按 request_id 不同而忽略 owner 的失败 fence。
@@ -3732,6 +3735,7 @@ impl RootView {
                         window,
                         cx,
                     );
+                    cx.emit(RootViewEvent::PreferencesCommitted);
                 }
                 PreferencesEvent::AgentLauncherSaveFailed { code, message } => {
                     use crate::features::agents::CustomAgentManagerWriteOutcome as Outcome;
@@ -5944,7 +5948,34 @@ impl RootView {
         }
     }
 
-    /// 单独出现的连接确认也提升为 Root 模态，避免它只遮住左栏而让工作区仍可操作。
+    /// 供多窗口桌面协调调用：接收其它窗口提交的设置变更，刷新本窗口快照与 revision，不覆盖本窗口脏草稿。
+    ///
+    /// @author kongweiguang
+    pub fn sync_external_preferences(&mut self, cx: &mut Context<Self>) {
+        if self.host_shutdown_requested {
+            return;
+        }
+        self.preferences_panel
+            .update(cx, |panel, cx| panel.sync_from_peer_window(cx));
+    }
+
+    /// 供多窗口桌面协调调用：接收其它窗口提交的主机/分组变更，刷新主机导航与未编辑中的连接面板。
+    ///
+    /// @author kongweiguang
+    pub fn sync_external_host_directory(&mut self, cx: &mut Context<Self>) {
+        if self.host_shutdown_requested {
+            return;
+        }
+        if let Some(navigation) = self.host_navigation.clone() {
+            navigation.update(cx, |navigation, cx| navigation.reload(cx));
+        }
+        if let Some(panel) = self.connections_panel.clone() {
+            panel.update(cx, |panel, cx| panel.sync_from_peer_window(cx));
+        }
+    }
+
+    /// 单独出现的连接确认也提升为 Root 模态，避免它只遮住左栏而让工作区仍可操作；
+    /// 更高优先级模态（设置页或全局退出确认）打开时拒绝抢走焦点到未渲染分支。
     ///
     /// @author kongweiguang
     fn prepare_connection_confirmation_modal(
@@ -5952,6 +5983,12 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.preferences_modal_open
+            || self.root_confirmation_owner.is_some()
+            || self.host_shutdown_requested
+        {
+            return false;
+        }
         if !self.connections_modal_open {
             self.clear_pending_pane_focus();
             self.connections_modal_return_focus = window.focused(cx);

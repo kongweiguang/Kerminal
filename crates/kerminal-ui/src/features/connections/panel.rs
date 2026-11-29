@@ -1746,7 +1746,12 @@ impl ConnectionsPanel {
             || self.local_hosts.readback_in_progress
             || self.configuration_mutation_busy
             || self.has_active_or_pending_deletion()
-            || self.group_save_reconciliation.is_some();
+            || self.group_save_reconciliation.is_some()
+            || self.ssh_config_import_unknown
+            || self
+                .ssh_config_import_dialog
+                .as_ref()
+                .is_some_and(|dialog| dialog.read(cx).close_blocked());
         if unresolved_write {
             return Some(crate::locale::text(
                 "连接配置仍有写入、删除或结果核对待处理；请先完成或取消该操作，再退出。",
@@ -2294,6 +2299,15 @@ impl ConnectionsPanel {
     /// @author kongweiguang
     pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
         self.reload_with_group_save_review(false, cx);
+    }
+
+    /// 供多窗口广播调用：在未处于保存或编辑表单态时刷新主机与分组目录，防止跨窗口 CAS revision 冲突。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn sync_from_peer_window(&mut self, cx: &mut Context<Self>) {
+        if !self.saving && !self.editor_open() && !self.presentation.shows_group_editor() {
+            self.reload(cx);
+        }
     }
 
     /// 主机与分组共享一份读代次；已确认主机保存会使此前启动的读取失效并触发同意图重读。
