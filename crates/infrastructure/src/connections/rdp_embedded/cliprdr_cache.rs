@@ -270,9 +270,10 @@ pub(super) fn is_link_path(path: &Path, metadata: &fs::Metadata) -> bool {
 }
 
 /// 按 WinNT `IsReparseTagNameSurrogate` 规则判断重解析标签是否会重定向路径。
+/// 仅 Windows 重解析点检查路径调用，避免非 Windows 测试目标触发 dead_code。
 ///
 /// @author kongweiguang
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 pub(super) fn is_windows_name_surrogate_tag(tag: u32) -> bool {
     (tag & 0x2000_0000) != 0
 }

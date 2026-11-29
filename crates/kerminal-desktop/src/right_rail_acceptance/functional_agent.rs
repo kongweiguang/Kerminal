@@ -4040,7 +4040,9 @@ fn set_activity_main_window_visible(
         handle.update(cx, |_, window, _| {
             super::isolation::capture()?
                 .validate_activity_window_state(window.is_visible(), window.is_window_active())?;
-            let raw = window.window_handle().map_err(io::Error::other)?;
+            let raw = window
+                .window_handle()
+                .map_err(|error| io::Error::other(error.to_string()))?;
             let RawWindowHandle::Win32(win32) = raw.as_raw() else {
                 return Err(io::Error::other("验收窗口不是 Win32 原生窗口"));
             };

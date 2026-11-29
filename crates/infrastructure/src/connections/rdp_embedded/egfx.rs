@@ -34,7 +34,11 @@ pub(super) struct DecoderState {
 pub(super) type SharedDecoder = Arc<Mutex<DecoderState>>;
 
 /// 同一连接复用解码器状态，通道关闭后仍能识别先前的解码失败。
+/// 非 Windows 下由 `#[path]` 集成测试 `rdp_embedded_egfx` 直接调用，`lib --test` 目标不引用。
+///
+/// @author kongweiguang
 #[cfg(any(windows, test))]
+#[cfg_attr(all(not(windows), test), allow(dead_code))]
 pub(super) fn share_decoder(decoder: Box<dyn H264Decoder>) -> SharedDecoder {
     Arc::new(Mutex::new(DecoderState {
         decoder,

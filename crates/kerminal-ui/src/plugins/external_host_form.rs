@@ -94,6 +94,7 @@ impl SearchableListItem for HostChoice {
     }
 }
 
+#[derive(Clone)]
 enum HostControl {
     Text(Entity<InputState>),
     Boolean(bool),

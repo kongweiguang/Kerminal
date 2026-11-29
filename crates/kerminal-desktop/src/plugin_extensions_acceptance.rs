@@ -16,7 +16,6 @@ use gpui_kit::{
 };
 use gpui_pre::{Bounds, TitlebarOptions, WindowBounds, px, size};
 use kerminal_application::preferences::ThemeMode;
-use kerminal_domain::plugins::PluginStoreState;
 use kerminal_ui::{AppServices, QuitIntent, RootView, RootViewEvent};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
