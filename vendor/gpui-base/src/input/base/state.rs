@@ -4134,9 +4134,15 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
             .map(|range| self.range_to_utf16(&range.into()))
     }
 
-    fn unmark_text(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
-        self.ime_marked_range = None;
+    /// 清理 IME 预编辑标记；确有标记被移除时立即通知重绘与观察者，避免失焦或取消后残留组合下划线与陈旧组合态。
+    ///
+    /// @author kongweiguang
+    fn unmark_text(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let had_marked_range = self.ime_marked_range.take().is_some();
         self.undo_manager.commit_transaction();
+        if had_marked_range {
+            cx.notify();
+        }
     }
 
     /// Replace text in range.

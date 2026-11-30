@@ -258,8 +258,7 @@ fn ime_composition_delays_search_and_escape_does_not_dismiss(cx: &mut TestAppCon
         });
     });
     cx.run_until_parked();
-    advance(cx, Duration::from_millis(50));
-    assert!(search_events(&harness, cx).is_empty());
+    // unmark_text 移除标记后立即通知观察者，从结束组合的当拍开始计算完整 200ms 防抖间隔。
     advance(cx, Duration::from_millis(199));
     assert!(search_events(&harness, cx).is_empty());
     advance(cx, Duration::from_millis(1));
@@ -718,14 +717,19 @@ fn mouse_option_clicks_count_click_and_keyboard_shortcuts_preserve_input_focus(
         "clicking count slot on search card must focus query input instead of dead card focus"
     );
 
-    // 3. Alt+C / Alt+R 切换选项，F3 / Shift+F3 触发向前/向后搜索导航。
+    // 3. 平台选项快捷键（Windows/Linux: Alt+C / Alt+R；macOS: Cmd+Alt+C / Cmd+Alt+R）与 F3/Shift+F3。
+    let (case_keystroke, regex_keystroke) = if cfg!(target_os = "macos") {
+        ("cmd-alt-c", "cmd-alt-r")
+    } else {
+        ("alt-c", "alt-r")
+    };
     cx.simulate_event(gpui::KeyDownEvent {
-        keystroke: gpui::Keystroke::parse("alt-c").unwrap(),
+        keystroke: gpui::Keystroke::parse(case_keystroke).unwrap(),
         is_held: false,
         prefer_character_input: false,
     });
     cx.simulate_event(gpui::KeyDownEvent {
-        keystroke: gpui::Keystroke::parse("alt-r").unwrap(),
+        keystroke: gpui::Keystroke::parse(regex_keystroke).unwrap(),
         is_held: false,
         prefer_character_input: false,
     });
@@ -733,8 +737,11 @@ fn mouse_option_clicks_count_click_and_keyboard_shortcuts_preserve_input_focus(
     let (case_after_alt, regex_after_alt) = cx.update(|_, app| {
         toolbar.read_with(app, |toolbar, _| (toolbar.case_sensitive, toolbar.regex))
     });
-    assert!(!case_after_alt, "Alt+C must toggle case_sensitive back off");
-    assert!(regex_after_alt, "Alt+R must toggle regex on");
+    assert!(
+        !case_after_alt,
+        "case shortcut must toggle case_sensitive back off"
+    );
+    assert!(regex_after_alt, "regex shortcut must toggle regex on");
 
     cx.simulate_event(gpui::KeyDownEvent {
         keystroke: gpui::Keystroke::parse("shift-f3").unwrap(),
@@ -764,5 +771,148 @@ fn mouse_option_clicks_count_click_and_keyboard_shortcuts_preserve_input_focus(
         placement,
         super::SearchOverlayPlacement::TopRight,
         "clearing query must reset BottomRight fallback back to TopRight"
+    );
+}
+
+/// 焦点不在搜索栏时点击 Aa 应收回查询输入框焦点，避免用户接着敲 Enter 或字母误输入到终端；
+/// 点击内联清空按钮应清空查询、重置置底并保活输入框焦点；unmark_text 移除预编辑标记时须立刻通知观察者。
+///
+/// @author kongweiguang
+#[gpui::test]
+fn unfocused_option_click_inline_clear_and_unmark_notify_close_the_loop(cx: &mut TestAppContext) {
+    let (harness, cx) = fixture(cx);
+    let toolbar = toolbar_entity(&harness, cx);
+    cx.update(|window, app| toolbar.update(app, |toolbar, cx| toolbar.focus(window, cx)));
+    draw(cx);
+    cx.simulate_input("match");
+    draw(cx);
+
+    // 1. 先失焦搜索栏（模拟用户点回终端），再鼠标点击 Aa：应切换选项且把焦点收回到查询输入框。
+    cx.update(|window, app| window.blur(app));
+    draw(cx);
+    let case_bounds = cx
+        .debug_bounds("terminal-search-case")
+        .expect("case toggle button bounds");
+    let case_center = gpui::point(
+        case_bounds.origin.x + case_bounds.size.width / 2.0,
+        case_bounds.origin.y + case_bounds.size.height / 2.0,
+    );
+    cx.simulate_mouse_down(
+        case_center,
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    cx.simulate_mouse_up(
+        case_center,
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    draw(cx);
+    let (case_sensitive, query_focused) = cx.update(|window, app| {
+        toolbar.read_with(app, |toolbar, cx| {
+            (
+                toolbar.case_sensitive,
+                toolbar.query_focus_handle(cx).is_focused(window),
+            )
+        })
+    });
+    assert!(
+        case_sensitive,
+        "clicking Aa while unfocused must toggle case_sensitive"
+    );
+    assert!(
+        query_focused,
+        "clicking Aa while unfocused must reclaim focus into query input"
+    );
+
+    // 2. 点击输入框右侧内联清空按钮：清空查询、重置 BottomRight 并保持输入框焦点。
+    cx.update(|_, app| {
+        toolbar.update(app, |toolbar, cx| {
+            toolbar.overlay_placement = super::SearchOverlayPlacement::BottomRight;
+            cx.notify();
+        });
+    });
+    draw(cx);
+    let input_bounds = cx
+        .debug_bounds("terminal-search-query-input")
+        .expect("search input bounds");
+    let clear_point = gpui::point(
+        input_bounds.origin.x + input_bounds.size.width - gpui::px(18.),
+        input_bounds.origin.y + input_bounds.size.height / 2.0,
+    );
+    cx.simulate_mouse_down(
+        clear_point,
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    cx.simulate_mouse_up(
+        clear_point,
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    draw(cx);
+    let (value_after_clear, placement_after_clear, focused_after_clear) =
+        cx.update(|window, app| {
+            toolbar.read_with(app, |toolbar, cx| {
+                (
+                    toolbar.query.read(cx).value().to_string(),
+                    toolbar.overlay_placement,
+                    toolbar.query_focus_handle(cx).is_focused(window),
+                )
+            })
+        });
+    assert!(
+        value_after_clear.is_empty(),
+        "clicking inline clear button must empty query, got {value_after_clear:?}"
+    );
+    assert_eq!(
+        placement_after_clear,
+        super::SearchOverlayPlacement::TopRight,
+        "inline clear must reset BottomRight placement back to TopRight"
+    );
+    assert!(
+        focused_after_clear,
+        "inline clear must keep focus in query input"
+    );
+
+    // 3. unmark_text 清除预编辑标记后须立刻通知观察者，不残留陈旧 observed_composition。
+    cx.update(|window, app| {
+        toolbar.update(app, |toolbar, cx| {
+            toolbar.query.update(cx, |input, cx| {
+                input.replace_and_mark_text_in_range(None, "nihao", None, window, cx);
+            });
+        });
+    });
+    cx.run_until_parked();
+    let composing_before = cx.update(|_, app| {
+        toolbar.read_with(app, |toolbar, cx| {
+            (
+                toolbar.observed_composition,
+                toolbar.query.read(cx).is_composing(),
+            )
+        })
+    });
+    assert_eq!(composing_before, (true, true));
+
+    cx.update(|window, app| {
+        toolbar.update(app, |toolbar, cx| {
+            toolbar.query.update(cx, |input, cx| {
+                input.unmark_text(window, cx);
+            });
+        });
+    });
+    cx.run_until_parked();
+    let composing_after = cx.update(|_, app| {
+        toolbar.read_with(app, |toolbar, cx| {
+            (
+                toolbar.observed_composition,
+                toolbar.query.read(cx).is_composing(),
+            )
+        })
+    });
+    assert_eq!(
+        composing_after,
+        (false, false),
+        "unmark_text must notify observers so toolbar immediately leaves composing state"
     );
 }

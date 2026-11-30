@@ -123,6 +123,18 @@ fn submitted_search_refresh_request(
     Some((request?.clone(), selected_match))
 }
 
+/// 仅匹配当前平台约定的搜索选项快捷键：macOS 用 ⌥⌘C / ⌥⌘R 避开 Option 字符输入，Windows/Linux 用 Alt+C / Alt+R。
+///
+/// @author kongweiguang
+fn is_search_option_shortcut(event: &KeyDownEvent) -> bool {
+    let modifiers = event.keystroke.modifiers;
+    if cfg!(target_os = "macos") {
+        modifiers.platform && modifiers.alt && !modifiers.control && !modifiers.shift
+    } else {
+        !event.prefer_character_input && modifiers.alt && modifiers.number_of_modifiers() == 1
+    }
+}
+
 /// 搜索栏的输入与命中索引属于视图状态，终端会话和快照仍由 Root 持有。
 pub struct TerminalSearchToolbar {
     session_id: Option<SessionId>,
@@ -399,6 +411,17 @@ impl TerminalSearchToolbar {
     pub(crate) fn contains_focus(&self, window: &Window, cx: &App) -> bool {
         self.toolbar_focus_handle.contains_focused(window, cx)
             || self.query.read(cx).focus_handle(cx).is_focused(window)
+    }
+
+    /// 鼠标按下非关闭工具按钮或卡片空白区时，把焦点保持或收回到查询输入框并阻止外层 track_focus 截留死焦点。
+    /// 已聚焦输入框时零抖动保留光标与选区；原焦点在终端时则及时收回焦点，避免后续回车或键入泄露到 PTY。
+    ///
+    /// @author kongweiguang
+    fn focus_query_on_mouse_down(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.query_focus_handle(cx).is_focused(window) {
+            self.query.update(cx, |input, cx| input.focus(window, cx));
+        }
+        window.prevent_default();
     }
 
     /// 切换 session 时清空查询草稿并撤销全部异步代次，避免旧 pane 状态串到新目标。
@@ -940,6 +963,16 @@ impl Render for TerminalSearchToolbar {
             .on_click(cx.listener(|toolbar, _: &ClickEvent, window, cx| {
                 toolbar.close(false, window, cx);
             }));
+        let case_shortcut_hint = if cfg!(target_os = "macos") {
+            "⌥⌘C"
+        } else {
+            "Alt+C"
+        };
+        let regex_shortcut_hint = if cfg!(target_os = "macos") {
+            "⌥⌘R"
+        } else {
+            "Alt+R"
+        };
         let case_button = Button::new("terminal-search-case")
             .debug_selector(|| "terminal-search-case".to_owned())
             .compact()
@@ -949,13 +982,16 @@ impl Render for TerminalSearchToolbar {
             .selected(self.case_sensitive)
             .accessibility_label(case_accessibility_label)
             .tooltip(crate::locale::text(
-                "区分大小写 (Alt+C)",
-                "Match case (Alt+C)",
+                format!("区分大小写 ({case_shortcut_hint})"),
+                format!("Match case ({case_shortcut_hint})"),
             ))
-            // 鼠标点选选项不抢走查询输入框焦点，用户可无缝继续打字或按 Enter；键盘 Tab 仍可达。
-            .on_mouse_down(MouseButton::Left, |_, window, _| {
-                window.prevent_default();
-            })
+            // 鼠标点选选项时保持/收回查询输入框焦点，用户可无缝继续打字或按 Enter；键盘 Tab 仍可达。
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|toolbar, _, window, cx| {
+                    toolbar.focus_query_on_mouse_down(window, cx);
+                }),
+            )
             .on_click(cx.listener(|toolbar, _: &ClickEvent, _, cx| {
                 toolbar.case_sensitive = !toolbar.case_sensitive;
                 toolbar.invalidate_query(cx);
@@ -969,12 +1005,15 @@ impl Render for TerminalSearchToolbar {
             .selected(self.regex)
             .accessibility_label(regex_accessibility_label)
             .tooltip(crate::locale::text(
-                "使用正则表达式 (Alt+R)",
-                "Use regular expressions (Alt+R)",
+                format!("使用正则表达式 ({regex_shortcut_hint})"),
+                format!("Use regular expressions ({regex_shortcut_hint})"),
             ))
-            .on_mouse_down(MouseButton::Left, |_, window, _| {
-                window.prevent_default();
-            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|toolbar, _, window, cx| {
+                    toolbar.focus_query_on_mouse_down(window, cx);
+                }),
+            )
             .on_click(cx.listener(|toolbar, _: &ClickEvent, _, cx| {
                 toolbar.regex = !toolbar.regex;
                 toolbar.invalidate_query(cx);
@@ -982,6 +1021,7 @@ impl Render for TerminalSearchToolbar {
         let count = div()
             .id("terminal-search-count")
             .debug_selector(|| "terminal-search-count".to_owned())
+            .role(gpui_kit::Role::Status)
             .w(gpui_kit::rems(5.))
             .px_1()
             .flex_shrink_0()
@@ -1004,9 +1044,12 @@ impl Render for TerminalSearchToolbar {
                 "Previous match (Shift+Enter / Shift+F3)",
             ))
             .disabled(!can_navigate)
-            .on_mouse_down(MouseButton::Left, |_, window, _| {
-                window.prevent_default();
-            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|toolbar, _, window, cx| {
+                    toolbar.focus_query_on_mouse_down(window, cx);
+                }),
+            )
             .on_click(cx.listener(|toolbar, _: &ClickEvent, _, cx| {
                 if !toolbar.query_is_composing(cx) {
                     toolbar.navigate_or_submit(true, cx);
@@ -1024,9 +1067,12 @@ impl Render for TerminalSearchToolbar {
                 "Next match (Enter / F3)",
             ))
             .disabled(!can_navigate)
-            .on_mouse_down(MouseButton::Left, |_, window, _| {
-                window.prevent_default();
-            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|toolbar, _, window, cx| {
+                    toolbar.focus_query_on_mouse_down(window, cx);
+                }),
+            )
             .on_click(cx.listener(|toolbar, _: &ClickEvent, _, cx| {
                 if !toolbar.query_is_composing(cx) {
                     toolbar.navigate_or_submit(false, cx);
@@ -1057,9 +1103,7 @@ impl Render for TerminalSearchToolbar {
                 let is_find_next_key = event.keystroke.key.eq_ignore_ascii_case("f3")
                     && (modifiers.number_of_modifiers() == 0
                         || (modifiers.shift && modifiers.number_of_modifiers() == 1));
-                let is_alt_option_shortcut = !event.prefer_character_input
-                    && modifiers.alt
-                    && modifiers.number_of_modifiers() == 1;
+                let is_alt_option_shortcut = is_search_option_shortcut(event);
                 if is_search_shortcut && !toolbar.query_is_composing(cx) {
                     toolbar.focus(window, cx);
                     window.prevent_default();
@@ -1121,10 +1165,7 @@ impl Render for TerminalSearchToolbar {
                     // 点击浮层空白区或计数槽时把焦点交回查询输入框，防止 card 自身的 track_focus
                     // 截留成不可输入的死焦点；已被子控件（输入框或按钮）消费的点击不覆盖。
                     if !window.default_prevented() {
-                        toolbar
-                            .query
-                            .update(cx, |input, cx| input.focus(window, cx));
-                        window.prevent_default();
+                        toolbar.focus_query_on_mouse_down(window, cx);
                     }
                     cx.stop_propagation();
                 }),

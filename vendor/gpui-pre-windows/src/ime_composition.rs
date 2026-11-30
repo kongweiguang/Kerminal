@@ -10,6 +10,17 @@ pub(crate) fn same_composition_focus<T: PartialEq>(
     matches!((composition_focus, committed_focus), (Some(composition), Some(committed)) if composition == committed)
 }
 
+/// 延迟 unmark 执行前核对窗口是否已为同一焦点建立新组合，避免旧取消任务擦除新组合的预编辑状态。
+///
+/// @author kongweiguang
+pub(crate) fn should_run_deferred_unmark<T: PartialEq>(
+    composition_active: bool,
+    active_focus: Option<T>,
+    cancelled_focus: Option<T>,
+) -> bool {
+    !(composition_active && same_composition_focus(active_focus, cancelled_focus))
+}
+
 /// 保存 IME 组合期间的原始输入处理器，避免按后续焦点重新选取目标。
 pub(crate) struct ImeCompositionHandler<T> {
     active_epoch: Cell<Option<u64>>,

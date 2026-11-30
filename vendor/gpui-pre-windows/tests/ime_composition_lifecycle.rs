@@ -5,7 +5,7 @@ use std::{cell::Cell, cell::RefCell, rc::Rc};
 #[path = "../src/ime_composition.rs"]
 mod ime_composition;
 
-use ime_composition::{ImeCompositionHandler, same_composition_focus};
+use ime_composition::{ImeCompositionHandler, same_composition_focus, should_run_deferred_unmark};
 
 #[derive(Clone)]
 struct BoundInput {
@@ -337,4 +337,16 @@ fn take_for_end_releases_lock_immediately_for_deferred_unmark() {
 
     old.unmark();
     assert_eq!(unmark_count.get(), 1);
+}
+
+/// 延迟 unmark 必须跳过已切回同一焦点的新活跃组合，防止旧取消任务误擦除新预编辑。
+///
+/// @author kongweiguang
+#[test]
+fn deferred_unmark_skips_when_same_focus_started_new_composition() {
+    assert!(!should_run_deferred_unmark(true, Some(10u64), Some(10u64)));
+    assert!(should_run_deferred_unmark(true, Some(20u64), Some(10u64)));
+    assert!(should_run_deferred_unmark(false, Some(10u64), Some(10u64)));
+    assert!(should_run_deferred_unmark(true, Some(10u64), None));
+    assert!(should_run_deferred_unmark(false, None::<u64>, None));
 }

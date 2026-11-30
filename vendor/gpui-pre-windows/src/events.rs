@@ -1,4 +1,8 @@
-use std::{cell::Cell, rc::Rc, sync::atomic::Ordering};
+use std::{
+    cell::Cell,
+    rc::{Rc, Weak},
+    sync::atomic::Ordering,
+};
 
 use anyhow::Context as _;
 use gpui_util::ResultExt;
@@ -914,7 +918,13 @@ impl WindowsWindowInner {
     }
 
     /// 捕获组合开始时的输入处理器及其 focus id；重复 START 保持原绑定，直到 END 释放。
+    /// CPS_CANCEL 同步重入期间丢弃迟到 START，避免取消旧组合时劫持新焦点。
+    ///
+    /// @author kongweiguang
     fn handle_ime_start_composition(&self, handle: HWND) -> Option<isize> {
+        if self.state.cancelling_ime.get() {
+            return Some(0);
+        }
         let started = self
             .state
             .ime_composition_handler
@@ -1347,21 +1357,26 @@ impl WindowsWindowInner {
 
     /// 先失效并 unmark 固定目标，再在所有 handler 借用结束后请求 IME 取消组合。
     pub(crate) fn cancel_ime_composition(&self, handle: HWND) {
-        self.cancel_ime_composition_inner(handle, false);
+        self.cancel_ime_composition_inner(handle, None);
     }
 
     /// Window::draw 持锁期间调用：先解除组合锁并取消原生 IME，再把 unmark_text 排到帧外主线程执行，
-    /// 避免 PlatformInputHandler::unmark_text 因 App 重入借用冲突被静默跳过而残留 ime_marked_range。
+    /// 避免 PlatformInputHandler::unmark_text 因 App 重入借用冲突被静默跳过而残留 ime_marked_range；
+    /// 执行前核对窗口仍存活且同一焦点未开启新组合，防止旧取消任务误伤新预编辑。
     ///
     /// @author kongweiguang
-    pub(crate) fn cancel_ime_composition_deferred(&self, handle: HWND) {
-        self.cancel_ime_composition_inner(handle, true);
+    pub(crate) fn cancel_ime_composition_deferred(self: &Rc<Self>, handle: HWND) {
+        self.cancel_ime_composition_inner(handle, Some(Rc::downgrade(self)));
     }
 
     /// 统一实现取消语义；CPS_CANCEL 同步重入期间通过作用域哨兵阻止迟到提交泄露到新焦点。
     ///
     /// @author kongweiguang
-    fn cancel_ime_composition_inner(&self, handle: HWND, defer_unmark: bool) {
+    fn cancel_ime_composition_inner(
+        &self,
+        handle: HWND,
+        defer_window: Option<Weak<WindowsWindowInner>>,
+    ) {
         self.state.ime_composition_focus_id.set(None);
         self.state.ime_pending_surrogate.set(None);
         if !self.state.ime_composition_handler.is_active() {
@@ -1369,10 +1384,19 @@ impl WindowsWindowInner {
         }
 
         if let Some(mut old_handler) = self.state.ime_composition_handler.take_for_end() {
-            if defer_unmark {
+            if let Some(window_weak) = defer_window {
+                let cancelled_focus_id = old_handler.focus_id();
                 self.executor
                     .spawn(async move {
-                        old_handler.unmark_text();
+                        if let Some(window) = window_weak.upgrade()
+                            && should_run_deferred_unmark(
+                                window.state.ime_composition_handler.is_active(),
+                                window.state.ime_composition_focus_id.get(),
+                                cancelled_focus_id,
+                            )
+                        {
+                            old_handler.unmark_text();
+                        }
                     })
                     .detach();
             } else {
