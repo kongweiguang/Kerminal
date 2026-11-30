@@ -984,6 +984,8 @@ pub struct RootView {
     workbench_bottom_restore_pending: bool,
     /// 折叠只隐藏主机列表，展开时继续使用同一个 ResizableState 恢复用户宽度。
     host_sidebar_collapsed: bool,
+    /// 副窗口一旦发生本窗侧栏折叠或面板尺寸手势，即独立维护运行态布局，不被首次迟到或主窗口广播覆盖。
+    secondary_workbench_layout_customized: bool,
     /// 右侧 dock 折叠时暂不渲染分组，但继续保留其尺寸状态与工具 Entity。
     workbench_dock_resizable_state: Entity<ResizableState>,
     /// 左侧工具与终端共享一组可恢复尺寸，偏好只在真实 resize 回调中提交。
@@ -4503,6 +4505,7 @@ impl RootView {
             workbench_bottom_restore_height: None,
             workbench_bottom_restore_pending: false,
             host_sidebar_collapsed: false,
+            secondary_workbench_layout_customized: false,
             workbench_dock_resizable_state,
             workbench_left_tool_resizable_state,
             workbench_bottom_resizable_state,
@@ -5037,12 +5040,14 @@ impl RootView {
     ) {
         if preferences::workbench_layout_only_update(self.settings_snapshot.as_ref(), &settings) {
             let layout = settings.workbench_layout.clone();
-            let restore_layout = workbench::should_restore_workbench_layout(
+            let restore_layout = workbench::should_restore_workbench_layout_for_window(
+                self.window_role,
                 self.settings_snapshot
                     .as_ref()
                     .map(|settings| &settings.workbench_layout),
                 &layout,
                 self.workbench_layout_intent.is_some(),
+                self.secondary_workbench_layout_customized,
             );
             self.settings_snapshot = Some(settings);
             if restore_layout {
@@ -5058,12 +5063,14 @@ impl RootView {
             return;
         }
         let layout = settings.workbench_layout.clone();
-        let restore_layout = workbench::should_restore_workbench_layout(
+        let restore_layout = workbench::should_restore_workbench_layout_for_window(
+            self.window_role,
             self.settings_snapshot
                 .as_ref()
                 .map(|settings| &settings.workbench_layout),
             &layout,
             self.workbench_layout_intent.is_some(),
+            self.secondary_workbench_layout_customized,
         );
         let show_tab_numbers = settings.terminal.show_tab_numbers;
         let confirm_terminal_close = settings.terminal.confirm_close_tab;
@@ -5238,9 +5245,13 @@ impl RootView {
         self.workbench_dock_restore_pending = self.workbench_dock_restore_width.is_some();
         self.workbench_layout_restore_generation =
             self.workbench_layout_restore_generation.wrapping_add(1);
-        let mut layout = self.current_workbench_layout_intent();
-        layout.host_sidebar_collapsed = self.host_sidebar_collapsed;
-        self.request_workbench_layout_intent(layout, cx);
+        if self.window_role == WindowRole::Primary {
+            let mut layout = self.current_workbench_layout_intent();
+            layout.host_sidebar_collapsed = self.host_sidebar_collapsed;
+            self.request_workbench_layout_intent(layout, cx);
+        } else {
+            self.secondary_workbench_layout_customized = true;
+        }
         cx.notify();
     }
 

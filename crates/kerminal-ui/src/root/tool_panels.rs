@@ -933,24 +933,28 @@ impl RootView {
             self.workbench_layout_restore_generation.wrapping_add(1);
         self.workbench_dock_restore_pending = false;
         self.workbench_dock_restore_width = None;
-        let mut layout = self.current_workbench_layout_intent();
-        if self.tool_rail_state.attached_width(tool).is_some() {
-            for shared_tool in [
-                ToolRailToolId::AgentLauncher,
-                ToolRailToolId::Sftp,
-                ToolRailToolId::Containers,
-                ToolRailToolId::Snippets,
-                ToolRailToolId::Tmux,
-                ToolRailToolId::Ports,
-                ToolRailToolId::System,
-                ToolRailToolId::Logs,
-            ] {
-                layout.dock_panel_widths.insert(shared_tool, content);
+        if self.window_role == super::WindowRole::Primary {
+            let mut layout = self.current_workbench_layout_intent();
+            if self.tool_rail_state.attached_width(tool).is_some() {
+                for shared_tool in [
+                    ToolRailToolId::AgentLauncher,
+                    ToolRailToolId::Sftp,
+                    ToolRailToolId::Containers,
+                    ToolRailToolId::Snippets,
+                    ToolRailToolId::Tmux,
+                    ToolRailToolId::Ports,
+                    ToolRailToolId::System,
+                    ToolRailToolId::Logs,
+                ] {
+                    layout.dock_panel_widths.insert(shared_tool, content);
+                }
+            } else {
+                layout.dock_panel_widths.clear();
             }
+            self.request_workbench_layout_intent(layout, cx);
         } else {
-            layout.dock_panel_widths.clear();
+            self.secondary_workbench_layout_customized = true;
         }
-        self.request_workbench_layout_intent(layout, cx);
         cx.notify();
     }
 

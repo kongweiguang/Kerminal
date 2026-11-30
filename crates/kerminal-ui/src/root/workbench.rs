@@ -106,6 +106,27 @@ pub(super) fn should_restore_workbench_layout(
     !has_pending_intent && previous != Some(incoming)
 }
 
+/// 仅主窗口在后续配置变更时同步磁盘布局；副窗口只在首次加载且尚未发生本窗手势时继承基线，
+/// 避免主窗口与副窗口的左侧栏折叠、宽度或 Dock 尺寸互相串扰。
+///
+/// @author kongweiguang
+pub(super) fn should_restore_workbench_layout_for_window(
+    role: super::WindowRole,
+    previous: Option<&WorkbenchLayoutSettings>,
+    incoming: &WorkbenchLayoutSettings,
+    has_pending_intent: bool,
+    secondary_customized: bool,
+) -> bool {
+    match role {
+        super::WindowRole::Primary => {
+            should_restore_workbench_layout(previous, incoming, has_pending_intent)
+        }
+        super::WindowRole::Secondary { .. } => {
+            !secondary_customized && previous.is_none() && !has_pending_intent
+        }
+    }
+}
+
 /// owner 已完成仍可能有待派发的末序号收据；退出必须同时等两个只读投影归零。
 ///
 /// @author kongweiguang
@@ -761,6 +782,7 @@ impl RootView {
     }
 
     /// 显式手势/重试才创建新 request；SettingsLoaded、程序恢复与 watcher 从不调用此写入口。
+    /// 副窗口布局属于本窗运行态，不写入全局 `settings.toml`，防止反向修改主窗口侧栏或面板尺寸。
     ///
     /// @author kongweiguang
     pub(super) fn request_workbench_layout_intent(
@@ -768,6 +790,11 @@ impl RootView {
         layout: WorkbenchLayoutSettings,
         cx: &mut Context<Self>,
     ) {
+        if self.window_role != super::WindowRole::Primary {
+            self.secondary_workbench_layout_customized = true;
+            cx.notify();
+            return;
+        }
         let request_id = self.preferences_panel.update(cx, |panel, cx| {
             panel.request_workbench_layout(layout.clone(), cx)
         });
@@ -833,6 +860,7 @@ impl RootView {
     }
 
     /// 侧栏只有用户完成拖动才写内容宽度；程序化恢复/容器调整不会经过该回调。
+    /// 副窗口只更新本窗运行态宽度，不改写全局布局偏好。
     ///
     /// @author kongweiguang
     fn record_user_sidebar_width(&mut self, width: gpui_kit::Pixels, cx: &mut Context<Self>) {
@@ -847,12 +875,18 @@ impl RootView {
             self.workbench_layout_restore_generation.wrapping_add(1);
         self.workbench_sidebar_restore_width = Some(width);
         self.workbench_sidebar_restore_pending = false;
-        let mut layout = self.current_workbench_layout_intent();
-        layout.host_sidebar_width = content;
-        self.request_workbench_layout_intent(layout, cx);
+        if self.window_role == super::WindowRole::Primary {
+            let mut layout = self.current_workbench_layout_intent();
+            layout.host_sidebar_width = content;
+            self.request_workbench_layout_intent(layout, cx);
+        } else {
+            self.secondary_workbench_layout_customized = true;
+            cx.notify();
+        }
     }
 
     /// 底部没有侧向 resize 槽，直接保存逻辑高度；只在当前底部工具的拖动结束后受理。
+    /// 副窗口只更新本窗运行态高度，不改写全局布局偏好。
     ///
     /// @author kongweiguang
     fn record_user_bottom_height(
@@ -872,9 +906,14 @@ impl RootView {
             self.workbench_layout_restore_generation.wrapping_add(1);
         self.workbench_bottom_restore_height = Some(height);
         self.workbench_bottom_restore_pending = false;
-        let mut layout = self.current_workbench_layout_intent();
-        layout.bottom_panel_height = content;
-        self.request_workbench_layout_intent(layout, cx);
+        if self.window_role == super::WindowRole::Primary {
+            let mut layout = self.current_workbench_layout_intent();
+            layout.bottom_panel_height = content;
+            self.request_workbench_layout_intent(layout, cx);
+        } else {
+            self.secondary_workbench_layout_customized = true;
+            cx.notify();
+        }
     }
 
     /// 显式核对只确认读回已存在且完全匹配的事实；不匹配继续保留错误与末意图，绝不重放。

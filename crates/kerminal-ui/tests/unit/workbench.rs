@@ -990,6 +990,48 @@ fn settings_layout_restore_never_overwrites_pending_ram_intent() {
     assert!(!should_restore_workbench_layout(None, &a, true));
 }
 
+/// 副窗口只在首次加载且尚未进行本窗手势时继承磁盘布局，后续主窗口布局变更不得串扰副窗口。
+///
+/// @author kongweiguang
+#[test]
+fn secondary_window_only_restores_initial_workbench_layout_before_local_gesture() {
+    use crate::root::{WindowRole, workbench::should_restore_workbench_layout_for_window};
+    let a = WorkbenchLayoutSettings::default();
+    let b = WorkbenchLayoutSettings {
+        host_sidebar_collapsed: true,
+        ..Default::default()
+    };
+    let secondary = WindowRole::Secondary { window_id: 1 };
+
+    assert!(should_restore_workbench_layout_for_window(
+        WindowRole::Primary,
+        Some(&a),
+        &b,
+        false,
+        false,
+    ));
+    assert!(should_restore_workbench_layout_for_window(
+        secondary, None, &a, false, false,
+    ));
+    assert!(!should_restore_workbench_layout_for_window(
+        secondary, None, &a, false, true,
+    ));
+    assert!(!should_restore_workbench_layout_for_window(
+        secondary,
+        Some(&a),
+        &b,
+        false,
+        false,
+    ));
+    assert!(!should_restore_workbench_layout_for_window(
+        secondary,
+        Some(&a),
+        &b,
+        false,
+        true,
+    ));
+}
+
 /// 恢复仅把稀疏配置的逻辑宽度转换为 Kit 槽宽，不把未设置工具的动态默认补成覆盖。
 ///
 /// @author kongweiguang

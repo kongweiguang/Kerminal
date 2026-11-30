@@ -1078,3 +1078,66 @@ fn running_agent_panel_blocks_its_tab_transfer(app: &mut TestAppContext) {
         });
     });
 }
+
+/// 副窗口折叠或展开左侧栏只作用于本窗口，不写入全局设置或广播给主窗口，也不被主窗口后续布局变更反向覆盖。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn secondary_sidebar_toggle_is_window_local_and_isolated_from_primary_layout_updates(
+    app: &mut TestAppContext,
+) {
+    let (_runtime, root, visual) =
+        crate::root::external_auth::tests::host_file_workspace_fixture(app, |services| services);
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let _subscription = visual.update(|_, app| {
+        let events = events.clone();
+        app.subscribe(&root, move |_, event: &RootViewEvent, _| {
+            events.borrow_mut().push(event.clone())
+        })
+    });
+    visual.update(|window, app| {
+        root.update(app, |root, cx| {
+            root.window_role = WindowRole::Secondary { window_id: 21 };
+            root.settings_snapshot = None;
+            root.secondary_workbench_layout_customized = false;
+            root.host_sidebar_collapsed = false;
+
+            // 首次设置加载继承保存基线。
+            let mut initial = SettingsSnapshot::default();
+            initial.workbench_layout.host_sidebar_collapsed = true;
+            root.apply_settings_snapshot(initial, window, cx);
+            assert!(root.host_sidebar_collapsed);
+
+            // 副窗口展开自身侧栏：仅更新本窗口状态，不写入 settings.toml，也不触发跨窗广播。
+            root.set_host_sidebar_collapsed(false, cx);
+            assert!(!root.host_sidebar_collapsed);
+            assert!(root.secondary_workbench_layout_customized);
+            assert!(root.workbench_layout_intent.is_none());
+            assert!(
+                !root
+                    .preferences_panel
+                    .read(cx)
+                    .has_pending_workbench_layout()
+            );
+
+            // 主窗口随后变更布局并推送新快照时，只推进基线不覆盖副窗口当前侧栏状态。
+            let mut primary_update = SettingsSnapshot::default();
+            primary_update.workbench_layout.host_sidebar_collapsed = true;
+            root.apply_settings_snapshot(primary_update.clone(), window, cx);
+            assert!(!root.host_sidebar_collapsed);
+            assert_eq!(
+                root.settings_snapshot
+                    .as_ref()
+                    .map(|snapshot| snapshot.workbench_layout.host_sidebar_collapsed),
+                Some(true)
+            );
+        });
+    });
+    visual.run_until_parked();
+    assert!(
+        !events
+            .borrow()
+            .iter()
+            .any(|event| matches!(event, RootViewEvent::PreferencesCommitted))
+    );
+}
