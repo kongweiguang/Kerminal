@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use kerminal_application::{
     preferences::ToolRailToolId,
@@ -34,6 +34,8 @@ pub struct QuickOpenOpenContext {
     /// 面板打开时冻结的禁用工具身份；动作映射据此隐藏入口。
     /// 只保存纯身份集合，不把插件目录或运行时带进搜索实体，避免视图层持有第二份启停状态。
     pub disabled_tools: BTreeSet<ToolRailToolId>,
+    /// 打开面板时从运行态有效快捷键表导出的动作展示键位，确保显示与真实分发完全同源。
+    pub action_shortcuts: BTreeMap<KeybindingAction, String>,
 }
 
 /// UI 目录边界只保存稳定命令身份和安全上下文，不传递插件运行时或主机配置。
@@ -96,6 +98,7 @@ pub enum QuickOpenEvent {
 pub struct QuickOpenEntry {
     pub(super) label: String,
     pub(super) detail: String,
+    pub(super) shortcut: Option<String>,
     pub(super) keywords: Vec<String>,
     pub(super) selection: Option<QuickOpenSelection>,
     pub(super) disabled: bool,
@@ -153,6 +156,7 @@ pub(super) fn workspace_entries(
                     QuickOpenEntry {
                         label: title.clone(),
                         detail: text("终端标签", "Terminal tab"),
+                        shortcut: None,
                         keywords: vec![id.to_string(), machine_id.clone()],
                         selection: Some(QuickOpenSelection::Tab(id.clone())),
                         disabled: false,
@@ -181,6 +185,7 @@ pub(super) fn workspace_entries(
                         QuickOpenEntry {
                             label: pane.title.clone(),
                             detail,
+                            shortcut: None,
                             keywords: vec![pane.id.to_string(), pane.machine_id.clone()],
                             selection: Some(QuickOpenSelection::Pane {
                                 tab_id: id.clone(),
@@ -196,6 +201,7 @@ pub(super) fn workspace_entries(
                             QuickOpenEntry {
                                 label: path.to_owned(),
                                 detail: text("当前终端目录", "Current terminal directory"),
+                                shortcut: None,
                                 keywords: vec![pane.title.clone(), pane.id.to_string()],
                                 selection: Some(QuickOpenSelection::CurrentDirectory {
                                     tab_id: id.clone(),
@@ -219,6 +225,7 @@ pub(super) fn workspace_entries(
                 QuickOpenEntry {
                     label: title.clone(),
                     detail: text("SFTP 标签", "SFTP tab"),
+                    shortcut: None,
                     keywords: vec![id.to_string(), machine_id.clone()],
                     selection: Some(QuickOpenSelection::Tab(id.clone())),
                     disabled: false,
@@ -252,6 +259,7 @@ pub(super) fn workspace_entries(
                         detail: path
                             .map(str::to_owned)
                             .unwrap_or_else(|| text("文件工作区", "File workspace")),
+                        shortcut: None,
                         keywords,
                         selection: Some(QuickOpenSelection::WorkspaceFile(id.clone())),
                         disabled: false,
@@ -266,6 +274,7 @@ pub(super) fn workspace_entries(
                 QuickOpenEntry {
                     label: title.clone(),
                     detail: path.clone(),
+                    shortcut: None,
                     keywords: vec![id.to_string(), path.clone()],
                     selection: Some(QuickOpenSelection::WorkspaceFile(id.clone())),
                     disabled: false,
@@ -282,6 +291,7 @@ pub(super) fn workspace_entries(
                 QuickOpenEntry {
                     label: title.clone(),
                     detail: text("扩展标签", "Extension tab"),
+                    shortcut: None,
                     keywords: vec![id.to_string(), content_id.clone()],
                     selection: Some(QuickOpenSelection::Tab(id.clone())),
                     disabled: false,

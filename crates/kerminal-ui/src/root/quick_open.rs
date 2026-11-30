@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use gpui_kit::{Context, FocusHandle, Window};
+use gpui_kit::{Context, FocusHandle, Window, component::WindowExt as _};
 use kerminal_application::{
     preferences::ToolRailToolId,
     sessions::{
@@ -26,6 +26,36 @@ use crate::features::quick_open::{
 use super::{CenterPanel, RootView, SessionCommand, terminal_keyboard};
 
 impl RootView {
+    /// 检查是否存在 Quick Open 以外的活动模态、系统弹框或选择器，避免双层遮罩争抢焦点陷阱。
+    /// 仅 Quick Open 自身已打开时仍允许保留返回焦点并切换模式，但其它模态可见时一律拦截打开。
+    ///
+    /// @author kongweiguang
+    fn quick_open_blocked_by_other_modal(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        window.has_active_dialog(cx)
+            || window.has_active_prompt()
+            || self.pending_quit_intent.is_some()
+            || self.quit_ready_intent.is_some()
+            || self.preferences_modal_open
+            || self.connections_modal_open
+            || self.connection_prompt_modal_open
+            || self.root_confirmation_owner.is_some()
+            || self.snippet_editor_modal_open
+            || self.custom_agent_manager.is_some()
+            || self
+                .tool_rail_customizer
+                .as_ref()
+                .is_some_and(|dialog| dialog.read(cx).is_open())
+            || self.split_target_picker.read(cx).is_open()
+            || self
+                .workspace_tabs_view
+                .read(cx)
+                .is_create_target_picker_open()
+    }
+
     /// 打开时固定 workspace 快照和当前可信 prompt binding，并镜像模态状态以隔离底层输入。
     /// 输入门禁只读 Root 的镜像，不能在 Command 回调持有子实体时反向借用面板。
     /// 非终端发起焦点单独捕获；终端继续用 binding 恢复，避免绕过重连代次校验。
@@ -37,6 +67,9 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.quick_open_blocked_by_other_modal(window, cx) {
+            return;
+        }
         let Some(view) = self.quick_open_view.clone() else {
             self.set_quick_open_status("快速打开面板尚未装配。", "Quick Open is unavailable.", cx);
             return;
@@ -54,7 +87,51 @@ impl RootView {
         self.quick_open_modal_open = true;
     }
 
+    /// 校验打开面板时捕获的终端绑定是否对应当前活动终端，兼顾运行态与已退出只读历史终端。
+    ///
+    /// @author kongweiguang
+    fn quick_open_terminal_binding_is_active(&self, binding: &UiSessionBinding) -> bool {
+        if self
+            .pane_input_handlers
+            .get(&binding.session_id)
+            .is_some_and(|registration| registration.binding == *binding)
+        {
+            return match &binding.owner {
+                SessionOwner::Ui { .. } => self.is_active_suggestion_binding(binding),
+                SessionOwner::Agent { agent_session_id } => {
+                    self.focused_agent_terminal
+                        && self.selected_agent_session_id.as_ref() == Some(agent_session_id)
+                        && self.agent_terminal_session_id.as_ref() == Some(&binding.session_id)
+                }
+                SessionOwner::Mcp | SessionOwner::Service { .. } => false,
+            };
+        }
+        if self.terminal_snapshot_for_binding(binding).is_none() {
+            return false;
+        }
+        match &binding.owner {
+            SessionOwner::Ui { tab_id, pane_id } => {
+                !self.focused_agent_terminal
+                    && self
+                        .workspace_controller
+                        .as_ref()
+                        .is_some_and(|controller| {
+                            let snapshot = controller.snapshot();
+                            snapshot.active_tab_id.as_ref() == Some(tab_id)
+                                && snapshot.focused_pane_id.as_ref() == Some(pane_id)
+                        })
+            }
+            SessionOwner::Agent { agent_session_id } => {
+                self.focused_agent_terminal
+                    && self.selected_agent_session_id.as_ref() == Some(agent_session_id)
+                    && self.agent_terminal_session_id.as_ref() == Some(&binding.session_id)
+            }
+            SessionOwner::Mcp | SessionOwner::Service { .. } => false,
+        }
+    }
+
     /// 从当前 reducer/runtime 独立捕获动作 binding 和 clean-prompt 上下文，插件命令也固定此刻的安全目标。
+    /// 已退出/断开的只读历史终端也会回退读取 `terminal_view_bindings`，以便命令面板执行搜索与清空历史。
     ///
     /// @author kongweiguang
     fn quick_open_open_context(&self) -> QuickOpenOpenContext {
@@ -63,18 +140,14 @@ impl RootView {
             .as_ref()
             .map(|controller| controller.snapshot().clone());
         let terminal_binding = self.focused_terminal_session_id().and_then(|session_id| {
-            let registration = self.pane_input_handlers.get(&session_id)?;
-            let binding = registration.binding.clone();
-            let owner_is_active = match &binding.owner {
-                SessionOwner::Ui { .. } => self.is_active_suggestion_binding(&binding),
-                SessionOwner::Agent { agent_session_id } => {
-                    self.focused_agent_terminal
-                        && self.selected_agent_session_id.as_ref() == Some(agent_session_id)
-                        && self.agent_terminal_session_id.as_ref() == Some(&binding.session_id)
-                }
-                SessionOwner::Mcp | SessionOwner::Service { .. } => false,
-            };
-            (owner_is_active && binding.session_id == session_id).then_some(binding)
+            let binding = self
+                .pane_input_handlers
+                .get(&session_id)
+                .map(|registration| registration.binding.clone())
+                .or_else(|| self.terminal_view_bindings.get(&session_id).cloned())?;
+            (binding.session_id == session_id
+                && self.quick_open_terminal_binding_is_active(&binding))
+            .then_some(binding)
         });
         let terminal = terminal_binding.as_ref().and_then(|binding| {
             let context = self.suggestion_context_for_binding(binding)?;
@@ -88,11 +161,19 @@ impl RootView {
                 })
         });
         let disabled_tools = self.quick_open_disabled_tools();
+        let action_shortcuts = crate::keybindings::effective_runtime_shortcuts(
+            self.settings_snapshot
+                .as_ref()
+                .map(|settings| settings.keybindings.as_slice())
+                .unwrap_or(&[]),
+            crate::keybindings::KeybindingPlatform::current(),
+        );
         QuickOpenOpenContext {
             workspace,
             terminal,
             terminal_binding,
             disabled_tools,
+            action_shortcuts,
             plugin_commands: {
                 let context = self.capture_plugin_command_context();
                 super::plugin_commands::plugin_commands(
@@ -256,27 +337,9 @@ impl RootView {
                                 cx,
                             );
                         }
-                    } else if matches!(
-                        action,
-                        crate::keybindings::KeybindingAction::TerminalJumpPreviousPrompt
-                            | crate::keybindings::KeybindingAction::TerminalDetachTabToNewWindow
-                            | crate::keybindings::KeybindingAction::TerminalJumpNextPrompt
-                            | crate::keybindings::KeybindingAction::TerminalDuplicateTab
-                            | crate::keybindings::KeybindingAction::TerminalCopyLastCommandOutput
-                            | crate::keybindings::KeybindingAction::TerminalQuickSelect
-                            | crate::keybindings::KeybindingAction::TerminalToggleCopyMode
-                            | crate::keybindings::KeybindingAction::TerminalToggleSessionLog
-                            | crate::keybindings::KeybindingAction::TerminalToggleBroadcast
-                            | crate::keybindings::KeybindingAction::TerminalTogglePaneZoom
-                            | crate::keybindings::KeybindingAction::TerminalFocusPaneUp
-                            | crate::keybindings::KeybindingAction::TerminalFocusPaneDown
-                            | crate::keybindings::KeybindingAction::TerminalFocusPaneLeft
-                            | crate::keybindings::KeybindingAction::TerminalFocusPaneRight
-                            | crate::keybindings::KeybindingAction::TerminalResizePaneUp
-                            | crate::keybindings::KeybindingAction::TerminalResizePaneDown
-                            | crate::keybindings::KeybindingAction::TerminalResizePaneLeft
-                            | crate::keybindings::KeybindingAction::TerminalResizePaneRight
-                    ) {
+                    } else if *action
+                        == crate::keybindings::KeybindingAction::TerminalClearScrollback
+                    {
                         let Some(binding) = terminal_binding.as_ref() else {
                             self.set_quick_open_status(
                                 "打开命令面板时没有捕获到终端目标。",
@@ -285,10 +348,36 @@ impl RootView {
                             );
                             return;
                         };
+                        let restored = self.restore_quick_open_focus(binding, window, cx)
+                            || self.focus_terminal_history_target(binding, window, cx);
+                        if !restored {
+                            self.set_quick_open_status(
+                                "原终端目标已关闭或重连，未切换到其它终端。",
+                                "The captured terminal closed or reconnected; no other terminal was selected.",
+                                cx,
+                            );
+                            return;
+                        }
+                        self.clear_scrollback_for_binding(binding.clone(), cx);
+                    } else if action.requires_terminal_binding() {
+                        let Some(binding) = terminal_binding.as_ref() else {
+                            self.set_quick_open_status(
+                                "打开命令面板时没有捕获到终端目标。",
+                                "No terminal target was captured when the palette opened.",
+                                cx,
+                            );
+                            return;
+                        };
+                        let restored = self.restore_quick_open_focus(binding, window, cx)
+                            || (!matches!(
+                                action,
+                                crate::keybindings::KeybindingAction::TerminalDetachTabToNewWindow
+                                    | crate::keybindings::KeybindingAction::TerminalDuplicateTab
+                            ) && self.focus_terminal_history_target(binding, window, cx));
                         if !terminal_keyboard::terminal_action_can_target_workspace(
                             *action,
                             &binding.owner,
-                        ) || !self.restore_quick_open_focus(binding, window, cx)
+                        ) || !restored
                         {
                             self.set_quick_open_status("原终端目标不可用或不支持此工作区操作。", "The captured terminal is unavailable or does not support this workspace action.", cx);
                             return;

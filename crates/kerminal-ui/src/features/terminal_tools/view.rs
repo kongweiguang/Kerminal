@@ -11,7 +11,10 @@ use gpui_kit::{
     Subscription, Window, WindowAppearance, component::button::Button, div, prelude::*,
 };
 use kerminal_application::preferences::{TerminalKeywordHighlightSettings, ThemeMode};
-use kerminal_application::sessions::{UiSessionBinding, logging::SessionLogState};
+use kerminal_application::sessions::{
+    UiSessionBinding,
+    logging::{SessionLogFormat, SessionLogState},
+};
 use kerminal_domain::identity::{AgentSessionId, SessionId};
 use kerminal_terminal::snapshot::{
     RenderSnapshot, SelectionViewport, TerminalPoint, TerminalRow, TerminalSearchRequest,
@@ -98,6 +101,7 @@ pub enum TerminalToolsEvent {
     BroadcastCancel,
     LogStart {
         session_id: SessionId,
+        format: SessionLogFormat,
     },
     LogStop {
         session_id: SessionId,
@@ -313,8 +317,8 @@ impl TerminalToolsView {
                 }
             });
         let logs_subscription = cx.subscribe(&logs, |_, _, event, cx| match event.clone() {
-            TerminalLogEvent::Start { session_id } => {
-                cx.emit(TerminalToolsEvent::LogStart { session_id });
+            TerminalLogEvent::Start { session_id, format } => {
+                cx.emit(TerminalToolsEvent::LogStart { session_id, format });
             }
             TerminalLogEvent::Stop { session_id } => {
                 cx.emit(TerminalToolsEvent::LogStop { session_id });

@@ -122,21 +122,25 @@ async fn create_ui_session() -> (
     (manager, factory, info.session_id, owner)
 }
 
-/// 等待 production reader 把 peer 输出送入活动终端引擎，不依赖可合并 watch 的通知次数。
+/// 等待 production reader 把指定文本送入活动终端引擎，不依赖可合并 watch 的通知次数。
 ///
 /// @author kongweiguang
-async fn wait_until_output(manager: &dyn SessionService, session_id: &SessionId) {
+async fn wait_until_output_contains(
+    manager: &dyn SessionService,
+    session_id: &SessionId,
+    needle: &str,
+) {
     tokio::time::timeout(Duration::from_secs(2), async {
         loop {
             let snapshot = manager
                 .render_snapshot(session_id.clone(), RenderSnapshotRequest::default())
                 .await
                 .expect("read terminal render snapshot");
-            if snapshot.rows.iter().any(|row| {
-                row.runs
-                    .iter()
-                    .any(|run| run.text.contains("visible-content"))
-            }) {
+            if snapshot
+                .rows
+                .iter()
+                .any(|row| row.runs.iter().any(|run| run.text.contains(needle)))
+            {
                 return;
             }
             tokio::task::yield_now().await;
@@ -144,6 +148,13 @@ async fn wait_until_output(manager: &dyn SessionService, session_id: &SessionId)
     })
     .await
     .expect("reader publishes peer output");
+}
+
+/// 等待 production reader 把 peer 输出送入活动终端引擎，不依赖可合并 watch 的通知次数。
+///
+/// @author kongweiguang
+async fn wait_until_output(manager: &dyn SessionService, session_id: &SessionId) {
+    wait_until_output_contains(manager, session_id, "visible-content").await;
 }
 
 /// 精确绑定成功时全选当前 session；陈旧代次或不存在目标都不能改变已有选择或重定向。
@@ -209,4 +220,87 @@ async fn select_all_requires_exact_visible_session_binding() {
         .await
         .expect("close fake session and join reader");
     assert!(manager.select_all_ui(binding).await.is_err());
+}
+
+/// 原子 `clear_scrollback_ui` 仅接受精确匹配的可见绑定，过期 generation、错目标与已关闭会话一律拒绝。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn clear_scrollback_ui_requires_exact_visible_session_binding() {
+    let (manager, factory, session_id, owner) = create_ui_session().await;
+    {
+        let mut peer = factory.peer.lock().await;
+        peer.as_mut()
+            .expect("open test PTY peer")
+            .write_all(b"initial-history-line\r\n")
+            .await
+            .expect("send initial terminal content");
+    }
+    wait_until_output_contains(manager.as_ref(), &session_id, "initial-history-line").await;
+
+    let context = manager
+        .terminal_command_context(session_id.clone())
+        .await
+        .expect("read exact runtime generation");
+    let binding = UiSessionBinding {
+        session_id: session_id.clone(),
+        owner,
+        session_generation: context.session_generation,
+    };
+
+    manager
+        .clear_scrollback_ui(binding.clone())
+        .await
+        .expect("clear exact visible session");
+    let after_clear = manager
+        .render_snapshot(session_id.clone(), RenderSnapshotRequest::default())
+        .await
+        .expect("read cleared snapshot");
+    let has_initial = after_clear.rows.iter().any(|row| {
+        row.runs
+            .iter()
+            .any(|run| run.text.contains("initial-history-line"))
+    });
+    assert!(!has_initial, "valid binding must clear terminal content");
+
+    {
+        let mut peer = factory.peer.lock().await;
+        peer.as_mut()
+            .expect("open test PTY peer")
+            .write_all(b"preserved-after-clear\r\n")
+            .await
+            .expect("send follow-up content");
+    }
+    wait_until_output_contains(manager.as_ref(), &session_id, "preserved-after-clear").await;
+
+    let mut stale = binding.clone();
+    stale.session_generation = stale.session_generation.wrapping_add(1);
+    assert!(manager.clear_scrollback_ui(stale).await.is_err());
+
+    let missing_target = UiSessionBinding {
+        session_id: SessionId::new(),
+        owner: binding.owner.clone(),
+        session_generation: binding.session_generation,
+    };
+    assert!(manager.clear_scrollback_ui(missing_target).await.is_err());
+
+    let after_rejected = manager
+        .render_snapshot(session_id.clone(), RenderSnapshotRequest::default())
+        .await
+        .expect("read preserved snapshot");
+    let has_preserved = after_rejected.rows.iter().any(|row| {
+        row.runs
+            .iter()
+            .any(|run| run.text.contains("preserved-after-clear"))
+    });
+    assert!(
+        has_preserved,
+        "stale or mismatched binding must not clear active terminal content"
+    );
+
+    manager
+        .close_all_until(Instant::now() + Duration::from_secs(5))
+        .await
+        .expect("close fake session and join reader");
+    assert!(manager.clear_scrollback_ui(binding).await.is_err());
 }

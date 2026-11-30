@@ -160,7 +160,7 @@ pub(super) const MAIN_SHORTCUT_PRESENTATIONS: [MainShortcutPresentation; 16] = [
 ];
 
 /// GPUI 专属动作提供本地化文案，同时保持 main 动作在各组内的既有排序。
-const GPUI_SHORTCUT_PRESENTATIONS: [MainShortcutPresentation; 5] = [
+const GPUI_SHORTCUT_PRESENTATIONS: [MainShortcutPresentation; 39] = [
     MainShortcutPresentation {
         action: "terminal.search",
         label_zh: "搜索终端",
@@ -169,11 +169,32 @@ const GPUI_SHORTCUT_PRESENTATIONS: [MainShortcutPresentation; 5] = [
         description_en: "Search the current terminal.",
     },
     MainShortcutPresentation {
+        action: "terminal.clearScrollback",
+        label_zh: "清空终端与历史",
+        label_en: "Clear terminal and scrollback",
+        description_zh: "清空当前终端屏幕与历史滚动缓冲区。",
+        description_en: "Clear the current terminal screen and scrollback history.",
+    },
+    MainShortcutPresentation {
         action: "terminal.paste",
         label_zh: "粘贴到终端",
         label_en: "Paste into terminal",
         description_zh: "将剪贴板内容粘贴到当前终端。",
         description_en: "Paste clipboard text into the current terminal.",
+    },
+    MainShortcutPresentation {
+        action: "workspace.newWindow",
+        label_zh: "新建窗口",
+        label_en: "New window",
+        description_zh: "打开一个新的独立应用窗口。",
+        description_en: "Open a new independent application window.",
+    },
+    MainShortcutPresentation {
+        action: "terminal.detachTabToNewWindow",
+        label_zh: "移动终端标签到其他窗口",
+        label_en: "Move terminal tab to another window",
+        description_zh: "将当前终端标签移出到其他窗口。",
+        description_en: "Move the current terminal tab to another window.",
     },
     MainShortcutPresentation {
         action: "workspace.quickOpen",
@@ -188,6 +209,223 @@ const GPUI_SHORTCUT_PRESENTATIONS: [MainShortcutPresentation; 5] = [
         label_en: "Command palette",
         description_zh: "打开命令面板。",
         description_en: "Open the command palette.",
+    },
+    MainShortcutPresentation {
+        action: "terminal.jumpPreviousPrompt",
+        label_zh: "跳到上一个提示符",
+        label_en: "Jump to previous prompt",
+        description_zh: "向上滚动到上一个 Shell 命令提示符。",
+        description_en: "Scroll up to the previous shell prompt.",
+    },
+    MainShortcutPresentation {
+        action: "terminal.jumpNextPrompt",
+        label_zh: "跳到下一个提示符",
+        label_en: "Jump to next prompt",
+        description_zh: "向下滚动到下一个 Shell 命令提示符。",
+        description_en: "Scroll down to the next shell prompt.",
+    },
+    MainShortcutPresentation {
+        action: "terminal.duplicateTab",
+        label_zh: "复制当前终端标签",
+        label_en: "Duplicate terminal tab",
+        description_zh: "使用当前连接目标打开一个新的终端标签。",
+        description_en: "Open a new terminal tab with the current target.",
+    },
+    MainShortcutPresentation {
+        action: "terminal.copyLastCommandOutput",
+        label_zh: "复制上一条命令输出",
+        label_en: "Copy last command output",
+        description_zh: "将最近一次完整命令的输出复制到剪贴板。",
+        description_en: "Copy the output of the most recent completed command.",
+    },
+    MainShortcutPresentation {
+        action: "terminal.toggleCopyMode",
+        label_zh: "切换 Vi 复制模式",
+        label_en: "Toggle Vi Copy Mode",
+        description_zh: "进入或退出键盘 Vi 风格终端复制模式。",
+        description_en: "Enter or exit keyboard Vi-style terminal copy mode.",
+    },
+    MainShortcutPresentation {
+        action: "terminal.quickSelect",
+        label_zh: "快速选择终端内容",
+        label_en: "Quick Select terminal content",
+        description_zh: "高亮终端可见文本中的路径、链接与标识以便快速复制。",
+        description_en: "Highlight visible paths, URLs, and tokens for quick copying.",
+    },
+    MainShortcutPresentation {
+        action: "terminal.toggleSessionLog",
+        label_zh: "开始或停止终端录制",
+        label_en: "Toggle terminal recording",
+        description_zh: "开始或停止录制当前终端的会话输出。",
+        description_en: "Start or stop recording output from the current terminal.",
+    },
+    MainShortcutPresentation {
+        action: "terminal.toggleBroadcast",
+        label_zh: "切换分屏同步输入",
+        label_en: "Toggle synchronized input",
+        description_zh: "开启或关闭当前标签内多个分屏的同步键盘输入。",
+        description_en: "Enable or disable synchronized keyboard input across panes.",
+    },
+    MainShortcutPresentation {
+        action: "terminal.zoomIn",
+        label_zh: "放大终端字号",
+        label_en: "Zoom terminal text in",
+        description_zh: "临时增大当前窗口的终端字体大小。",
+        description_en: "Temporarily increase terminal font size in this window.",
+    },
+    MainShortcutPresentation {
+        action: "terminal.zoomOut",
+        label_zh: "缩小终端字号",
+        label_en: "Zoom terminal text out",
+        description_zh: "临时减小当前窗口的终端字体大小。",
+        description_en: "Temporarily decrease terminal font size in this window.",
+    },
+    MainShortcutPresentation {
+        action: "terminal.zoomReset",
+        label_zh: "还原终端字号",
+        label_en: "Reset terminal text size",
+        description_zh: "恢复设置中配置的默认终端字体大小。",
+        description_en: "Restore the configured default terminal font size.",
+    },
+    MainShortcutPresentation {
+        action: "terminal.focusPaneUp",
+        label_zh: "聚焦上方分屏",
+        label_en: "Focus pane above",
+        description_zh: "将键盘焦点移动到上方的终端分屏。",
+        description_en: "Move keyboard focus to the terminal pane above.",
+    },
+    MainShortcutPresentation {
+        action: "terminal.focusPaneDown",
+        label_zh: "聚焦下方分屏",
+        label_en: "Focus pane below",
+        description_zh: "将键盘焦点移动到下方的终端分屏。",
+        description_en: "Move keyboard focus to the terminal pane below.",
+    },
+    MainShortcutPresentation {
+        action: "terminal.focusPaneLeft",
+        label_zh: "聚焦左侧分屏",
+        label_en: "Focus pane left",
+        description_zh: "将键盘焦点移动到左侧的终端分屏。",
+        description_en: "Move keyboard focus to the terminal pane to the left.",
+    },
+    MainShortcutPresentation {
+        action: "terminal.focusPaneRight",
+        label_zh: "聚焦右侧分屏",
+        label_en: "Focus pane right",
+        description_zh: "将键盘焦点移动到右侧的终端分屏。",
+        description_en: "Move keyboard focus to the terminal pane to the right.",
+    },
+    MainShortcutPresentation {
+        action: "terminal.togglePaneZoom",
+        label_zh: "放大或还原分屏",
+        label_en: "Toggle pane zoom",
+        description_zh: "将当前分屏临时放大至全标签区域或还原布局。",
+        description_en: "Temporarily expand the current pane or restore the split layout.",
+    },
+    MainShortcutPresentation {
+        action: "terminal.resizePaneUp",
+        label_zh: "向上调整分屏",
+        label_en: "Resize pane up",
+        description_zh: "向上微调当前分屏的分隔线位置。",
+        description_en: "Adjust the current pane split boundary upward.",
+    },
+    MainShortcutPresentation {
+        action: "terminal.resizePaneDown",
+        label_zh: "向下调整分屏",
+        label_en: "Resize pane down",
+        description_zh: "向下微调当前分屏的分隔线位置。",
+        description_en: "Adjust the current pane split boundary downward.",
+    },
+    MainShortcutPresentation {
+        action: "terminal.resizePaneLeft",
+        label_zh: "向左调整分屏",
+        label_en: "Resize pane left",
+        description_zh: "向左微调当前分屏的分隔线位置。",
+        description_en: "Adjust the current pane split boundary to the left.",
+    },
+    MainShortcutPresentation {
+        action: "terminal.resizePaneRight",
+        label_zh: "向右调整分屏",
+        label_en: "Resize pane right",
+        description_zh: "向右微调当前分屏的分隔线位置。",
+        description_en: "Adjust the current pane split boundary to the right.",
+    },
+    MainShortcutPresentation {
+        action: "terminal.selectTab1",
+        label_zh: "选择第 1 个标签",
+        label_en: "Select tab 1",
+        description_zh: "切换到工作区中的第 1 个标签。",
+        description_en: "Switch to workspace tab 1.",
+    },
+    MainShortcutPresentation {
+        action: "terminal.selectTab2",
+        label_zh: "选择第 2 个标签",
+        label_en: "Select tab 2",
+        description_zh: "切换到工作区中的第 2 个标签。",
+        description_en: "Switch to workspace tab 2.",
+    },
+    MainShortcutPresentation {
+        action: "terminal.selectTab3",
+        label_zh: "选择第 3 个标签",
+        label_en: "Select tab 3",
+        description_zh: "切换到工作区中的第 3 个标签。",
+        description_en: "Switch to workspace tab 3.",
+    },
+    MainShortcutPresentation {
+        action: "terminal.selectTab4",
+        label_zh: "选择第 4 个标签",
+        label_en: "Select tab 4",
+        description_zh: "切换到工作区中的第 4 个标签。",
+        description_en: "Switch to workspace tab 4.",
+    },
+    MainShortcutPresentation {
+        action: "terminal.selectTab5",
+        label_zh: "选择第 5 个标签",
+        label_en: "Select tab 5",
+        description_zh: "切换到工作区中的第 5 个标签。",
+        description_en: "Switch to workspace tab 5.",
+    },
+    MainShortcutPresentation {
+        action: "terminal.selectTab6",
+        label_zh: "选择第 6 个标签",
+        label_en: "Select tab 6",
+        description_zh: "切换到工作区中的第 6 个标签。",
+        description_en: "Switch to workspace tab 6.",
+    },
+    MainShortcutPresentation {
+        action: "terminal.selectTab7",
+        label_zh: "选择第 7 个标签",
+        label_en: "Select tab 7",
+        description_zh: "切换到工作区中的第 7 个标签。",
+        description_en: "Switch to workspace tab 7.",
+    },
+    MainShortcutPresentation {
+        action: "terminal.selectTab8",
+        label_zh: "选择第 8 个标签",
+        label_en: "Select tab 8",
+        description_zh: "切换到工作区中的第 8 个标签。",
+        description_en: "Switch to workspace tab 8.",
+    },
+    MainShortcutPresentation {
+        action: "terminal.selectTab9",
+        label_zh: "选择第 9 个标签",
+        label_en: "Select tab 9",
+        description_zh: "切换到工作区中的第 9 个标签。",
+        description_en: "Switch to workspace tab 9.",
+    },
+    MainShortcutPresentation {
+        action: "tool.tmux",
+        label_zh: "打开 tmux",
+        label_en: "Open tmux",
+        description_zh: "打开 tmux 会话管理工具面板。",
+        description_en: "Open the tmux session manager tool window.",
+    },
+    MainShortcutPresentation {
+        action: "tool.containers",
+        label_zh: "打开容器",
+        label_en: "Open containers",
+        description_zh: "打开容器管理工具面板。",
+        description_en: "Open the container management tool window.",
     },
     MainShortcutPresentation {
         action: "application.quit",
@@ -916,6 +1154,17 @@ impl PreferencesPanel {
             body = body.child(group);
         }
 
+        let footer_hint = if missing_shortcut_count > 0 {
+            crate::locale::text(
+                "选择平台后点击铅笔录制；恢复默认只影响当前平台。新增默认快捷键已在运行期自动生效；如需在设置中查看或自定义可点「恢复缺失动作」写入配置。",
+                "Pick a platform, then use the pencil to record. Restore affects only that platform. New default shortcuts are already active at runtime; click \"Restore missing actions\" to write them into settings for viewing or customization.",
+            )
+        } else {
+            crate::locale::text(
+                "选择平台后点击铅笔录制；恢复默认只影响当前平台。",
+                "Pick a platform, then use the pencil to record. Restore affects only that platform.",
+            )
+        };
         body.child(
             div()
                 .w_full()
@@ -933,10 +1182,7 @@ impl PreferencesPanel {
                         .min_w(px(160.))
                         .text_size(theme.text_xs)
                         .text_color(theme.muted)
-                        .child(crate::locale::text(
-                            "选择平台后点击铅笔录制；恢复默认只影响当前平台。",
-                            "Pick a platform, then use the pencil to record. Restore affects only that platform.",
-                        )),
+                        .child(footer_hint),
                 )
                 .when(missing_shortcut_count > 0, |footer| {
                     footer.child(
@@ -949,8 +1195,8 @@ impl PreferencesPanel {
                                 "Restore missing actions",
                             ))
                             .tooltip(crate::locale::text(
-                                "补入各平台缺失的默认动作，保留已有自定义行",
-                                "Restore missing default actions across platforms and keep existing rows.",
+                                "新增默认快捷键已在运行期自动生效；点击将缺失动作写入配置以便查看或自定义，保留已有自定义行",
+                                "New default shortcuts are already active at runtime; click to write missing actions into settings while keeping existing rows.",
                             ))
                             .accessibility_label(crate::locale::text(
                                 "恢复缺失动作",

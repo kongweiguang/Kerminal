@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use super::super::workspace_close::workspace_tab_activation_accepted;
-use super::adjacent_workspace_tab_id;
+use super::{adjacent_workspace_tab_id, clear_scrollback_error_status};
 use crate::features::{
     workspace_controller::WorkspaceControllerEffect,
     workspace_tabs::{
@@ -12,6 +12,7 @@ use crate::features::{
     },
 };
 use gpui_kit::SharedString;
+use kerminal_application::PublicErrorCode;
 use kerminal_domain::identity::TabId;
 
 /// 构造最小标签投影，保持测试覆盖顺序与身份而不引入 Root、文件或终端运行时。
@@ -167,4 +168,25 @@ fn accepted_activation_authorizes_root_navigation_for_unchanged_and_changed() {
 
     assert!(workspace_tab_activation_accepted(&event, Some(&unchanged)));
     assert!(workspace_tab_activation_accepted(&event, Some(&changed)));
+}
+
+/// 清空终端历史的各类错误码都必须投影为非空的本地化提示，避免暴露内部错误键或空白反馈。
+///
+/// @author kongweiguang
+#[test]
+fn clear_scrollback_error_status_maps_public_error_codes_to_localized_copy() {
+    for code in [
+        PublicErrorCode::Cancelled,
+        PublicErrorCode::Conflict,
+        PublicErrorCode::NotFound,
+        PublicErrorCode::Unsupported,
+        PublicErrorCode::Infrastructure,
+    ] {
+        let message = clear_scrollback_error_status(code);
+        assert!(!message.trim().is_empty(), "{code:?} must have status copy");
+        assert!(
+            !message.contains("clear_scrollback_cancelled"),
+            "{code:?} must not leak internal reason tokens"
+        );
+    }
 }

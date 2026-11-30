@@ -4,7 +4,10 @@
 
 use gpui_kit::{
     App, Context, Entity, Window,
-    component::menu::{PopupMenu, PopupMenuItem},
+    component::{
+        WindowExt as _,
+        menu::{PopupMenu, PopupMenuItem},
+    },
 };
 use kerminal_application::sessions::UiSessionBinding;
 use kerminal_domain::{sessions::SessionOwner, workspace::SplitDirection};
@@ -28,8 +31,12 @@ pub(crate) enum TerminalContextMenuAction {
     CopySelection,
     ClearSelection,
     SelectAll,
+    CopyLastCommandOutput,
+    QuickSelect,
+    ToggleCopyMode,
     Paste,
     Search,
+    ClearScrollback,
     ClearScreen,
     Split {
         direction: SplitDirection,
@@ -79,14 +86,39 @@ pub(crate) fn build_terminal_context_menu(
             .separator();
     }
 
-    menu = menu.item(context_menu_item(
-        crate::locale::text("全选", "Select all"),
-        root.clone(),
-        input_handler.clone(),
-        tools.clone(),
-        binding.clone(),
-        TerminalContextMenuAction::SelectAll,
-    ));
+    menu = menu
+        .item(context_menu_item(
+            crate::locale::text("全选", "Select all"),
+            root.clone(),
+            input_handler.clone(),
+            tools.clone(),
+            binding.clone(),
+            TerminalContextMenuAction::SelectAll,
+        ))
+        .item(context_menu_item(
+            crate::locale::text("复制上一条命令输出", "Copy last command output"),
+            root.clone(),
+            input_handler.clone(),
+            tools.clone(),
+            binding.clone(),
+            TerminalContextMenuAction::CopyLastCommandOutput,
+        ))
+        .item(context_menu_item(
+            crate::locale::text("快速选择", "Quick Select"),
+            root.clone(),
+            input_handler.clone(),
+            tools.clone(),
+            binding.clone(),
+            TerminalContextMenuAction::QuickSelect,
+        ))
+        .item(context_menu_item(
+            crate::locale::text("Vi 复制模式", "Vi copy mode"),
+            root.clone(),
+            input_handler.clone(),
+            tools.clone(),
+            binding.clone(),
+            TerminalContextMenuAction::ToggleCopyMode,
+        ));
     menu = menu.separator();
     if let Some(input_handler) = input_handler.as_ref() {
         menu = menu.item(context_menu_item(
@@ -106,8 +138,16 @@ pub(crate) fn build_terminal_context_menu(
         binding.clone(),
         TerminalContextMenuAction::Search,
     ));
+    menu = menu.separator().item(context_menu_item(
+        crate::locale::text("清空终端与历史", "Clear terminal and scrollback"),
+        root.clone(),
+        input_handler.clone(),
+        tools.clone(),
+        binding.clone(),
+        TerminalContextMenuAction::ClearScrollback,
+    ));
     if let Some(input_handler) = input_handler.as_ref() {
-        menu = menu.separator().item(context_menu_item(
+        menu = menu.item(context_menu_item(
             crate::locale::text("发送 Ctrl+L", "Send Ctrl+L"),
             root.clone(),
             Some(input_handler.clone()),
@@ -316,12 +356,24 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> TerminalContextMenuOutcome {
+        if self.workspace_modal_active(window, cx)
+            || self.quit_ready_intent.is_some()
+            || window.has_active_dialog(cx)
+            || window.has_active_prompt()
+        {
+            return TerminalContextMenuOutcome::TargetChanged;
+        }
+
         let read_only_action = matches!(
             action,
             TerminalContextMenuAction::CopySelection
                 | TerminalContextMenuAction::ClearSelection
                 | TerminalContextMenuAction::SelectAll
+                | TerminalContextMenuAction::CopyLastCommandOutput
+                | TerminalContextMenuAction::QuickSelect
+                | TerminalContextMenuAction::ToggleCopyMode
                 | TerminalContextMenuAction::Search
+                | TerminalContextMenuAction::ClearScrollback
                 | TerminalContextMenuAction::Split { .. }
         );
         let target_is_active = if read_only_action {
@@ -356,6 +408,12 @@ impl RootView {
             return TerminalContextMenuOutcome::TargetChanged;
         }
 
+        if terminal_context_menu_requires_target_anchor(action)
+            && !self.anchor_terminal_context_menu_target(&binding, &tools, window, cx)
+        {
+            return TerminalContextMenuOutcome::TargetChanged;
+        }
+
         match action {
             TerminalContextMenuAction::ClearScreen => {
                 let Some(input_handler) = input_handler else {
@@ -368,6 +426,22 @@ impl RootView {
                 } else {
                     TerminalContextMenuOutcome::InputRejected
                 }
+            }
+            TerminalContextMenuAction::ClearScrollback => {
+                self.clear_scrollback_for_binding(binding, cx);
+                TerminalContextMenuOutcome::Completed
+            }
+            TerminalContextMenuAction::CopyLastCommandOutput => {
+                self.copy_last_command_output(cx);
+                TerminalContextMenuOutcome::Completed
+            }
+            TerminalContextMenuAction::QuickSelect => {
+                self.start_quick_select(cx);
+                TerminalContextMenuOutcome::Completed
+            }
+            TerminalContextMenuAction::ToggleCopyMode => {
+                self.toggle_keyboard_copy_mode(cx);
+                TerminalContextMenuOutcome::Completed
             }
             TerminalContextMenuAction::Search => {
                 if self.open_terminal_search_for_binding(&binding, window, cx) {
@@ -429,8 +503,12 @@ impl RootView {
                     }
                     TerminalContextMenuAction::Paste
                     | TerminalContextMenuAction::Search
+                    | TerminalContextMenuAction::ClearScrollback
                     | TerminalContextMenuAction::ClearScreen
-                    | TerminalContextMenuAction::SelectAll => {
+                    | TerminalContextMenuAction::SelectAll
+                    | TerminalContextMenuAction::CopyLastCommandOutput
+                    | TerminalContextMenuAction::QuickSelect
+                    | TerminalContextMenuAction::ToggleCopyMode => {
                         return TerminalContextMenuOutcome::InputRejected;
                     }
                     TerminalContextMenuAction::Split { .. } => {
@@ -440,6 +518,63 @@ impl RootView {
                 self.handle_terminal_tools_event_from(tools, &event, window, cx);
                 TerminalContextMenuOutcome::Completed
             }
+        }
+    }
+
+    /// 将依赖当前逻辑焦点的右键动作锚定回菜单打开时冻结的 `UiSessionBinding`：
+    /// 先核对完整工作台模态/弹框门禁，再按实时 `pane_input_handlers` 注册态判定走运行态画布还是只读历史，
+    /// 使菜单打开期间退出的同代会话也能平滑回退到只读历史锚点，同时绝不跨重连或误投其它终端。
+    ///
+    /// @author kongweiguang
+    fn anchor_terminal_context_menu_target(
+        &mut self,
+        binding: &UiSessionBinding,
+        tools: &Entity<TerminalToolsView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let modal_blocked = self.workspace_modal_active(window, cx)
+            || self.quit_ready_intent.is_some()
+            || window.has_active_dialog(cx)
+            || window.has_active_prompt();
+        let live_handler = (!modal_blocked)
+            .then(|| {
+                self.pane_input_handlers
+                    .get(&binding.session_id)
+                    .filter(|registration| registration.binding == *binding)
+                    .map(|registration| registration.entity.clone())
+            })
+            .flatten()
+            .filter(|handler| {
+                terminal_context_menu_target_is_active(self, binding, handler, tools, cx)
+            });
+        let view_target_active =
+            !modal_blocked && terminal_context_view_target_is_active(self, binding, tools, cx);
+
+        match resolve_context_menu_anchor_mode(
+            modal_blocked,
+            live_handler.is_some(),
+            view_target_active,
+        ) {
+            ContextMenuAnchorMode::LiveCanvas => {
+                let Some(input_handler) = live_handler else {
+                    return false;
+                };
+                self.focus_terminal_canvas_target(
+                    binding,
+                    input_handler.clone(),
+                    tools.clone(),
+                    window,
+                    cx,
+                ) && terminal_context_target_is_current(self, binding, &input_handler, tools, cx)
+                    && self.logical_focused_terminal_view_binding(cx).as_ref() == Some(binding)
+            }
+            ContextMenuAnchorMode::ReadOnlyHistory => {
+                self.focus_terminal_history_target(binding, window, cx)
+                    && terminal_context_view_target_is_active(self, binding, tools, cx)
+                    && self.logical_focused_terminal_view_binding(cx).as_ref() == Some(binding)
+            }
+            ContextMenuAnchorMode::Unavailable => false,
         }
     }
 
@@ -739,6 +874,74 @@ fn split_menu_action_requires_terminal_focus(action: TerminalContextMenuAction) 
     matches!(action, TerminalContextMenuAction::Split { .. })
 }
 
+/// 复制上一条输出、快速选择、Vi 复制模式与清空历史都复用 Root 的逻辑终端动作入口，
+/// 执行前必须把焦点精确锚定并校验回原 `UiSessionBinding`，绝不误投到其它终端。
+///
+/// @author kongweiguang
+fn terminal_context_menu_requires_target_anchor(action: TerminalContextMenuAction) -> bool {
+    matches!(
+        action,
+        TerminalContextMenuAction::CopyLastCommandOutput
+            | TerminalContextMenuAction::QuickSelect
+            | TerminalContextMenuAction::ToggleCopyMode
+            | TerminalContextMenuAction::ClearScrollback
+    )
+}
+
+/// 右键动作在锚定焦点前区分运行态画布、退出后的只读历史以及模态/失配拒绝态。
+///
+/// @author kongweiguang
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ContextMenuAnchorMode {
+    LiveCanvas,
+    ReadOnlyHistory,
+    Unavailable,
+}
+
+/// 按当前模态门禁与实时注册态选择锚定路径：模态激活时先拒绝不改焦点；
+/// 菜单打开期间由运行态退入只读历史且绑定未换代时平滑回退到只读历史目标。
+///
+/// @author kongweiguang
+fn resolve_context_menu_anchor_mode(
+    modal_blocked: bool,
+    live_handler_matches: bool,
+    view_target_active: bool,
+) -> ContextMenuAnchorMode {
+    if modal_blocked {
+        ContextMenuAnchorMode::Unavailable
+    } else if live_handler_matches {
+        ContextMenuAnchorMode::LiveCanvas
+    } else if view_target_active {
+        ContextMenuAnchorMode::ReadOnlyHistory
+    } else {
+        ContextMenuAnchorMode::Unavailable
+    }
+}
+
+/// 统一无 Window 上下文时的右键模态阻断判定，覆盖 Quick Open、分屏选主机与各类工作台模态。
+///
+/// @author kongweiguang
+fn terminal_context_modal_blocked(root: &RootView, cx: &App) -> bool {
+    root.preferences_modal_open
+        || root.connections_modal_open
+        || root.connection_prompt_modal_open
+        || root.snippet_editor_modal_open
+        || root.root_confirmation_owner.is_some()
+        || root.pending_quit_intent.is_some()
+        || root.quit_ready_intent.is_some()
+        || root.quick_open_modal_open
+        || root.custom_agent_manager.is_some()
+        || root
+            .tool_rail_customizer
+            .as_ref()
+            .is_some_and(|dialog| dialog.read(cx).is_open())
+        || root.split_target_picker.read(cx).is_open()
+        || root
+            .workspace_tabs_view
+            .read(cx)
+            .is_create_target_picker_open()
+}
+
 /// 菜单动作可作用于同一活动 tab 中的任意分屏；不得要求右键打开时先切换 pane 焦点。
 ///
 /// @author kongweiguang
@@ -750,12 +953,7 @@ fn terminal_context_menu_target_is_active(
     cx: &App,
 ) -> bool {
     if !terminal_context_target_is_registered(root, binding, input_handler, tools, cx)
-        || root.preferences_modal_open
-        || root.connections_modal_open
-        || root.connection_prompt_modal_open
-        || root.snippet_editor_modal_open
-        || root.root_confirmation_owner.is_some()
-        || root.pending_quit_intent.is_some()
+        || terminal_context_modal_blocked(root, cx)
     {
         return false;
     }
@@ -799,6 +997,8 @@ fn terminal_context_view_target_is_registered(
 }
 
 /// 菜单只在当前活动的逻辑目标且无 modal 时操作历史，切换目标后的旧弹层不越界。
+///
+/// @author kongweiguang
 fn terminal_context_view_target_is_active(
     root: &RootView,
     binding: &UiSessionBinding,
@@ -806,12 +1006,7 @@ fn terminal_context_view_target_is_active(
     cx: &App,
 ) -> bool {
     if !terminal_context_view_target_is_registered(root, binding, tools, cx)
-        || root.preferences_modal_open
-        || root.connections_modal_open
-        || root.connection_prompt_modal_open
-        || root.snippet_editor_modal_open
-        || root.root_confirmation_owner.is_some()
-        || root.pending_quit_intent.is_some()
+        || terminal_context_modal_blocked(root, cx)
     {
         return false;
     }

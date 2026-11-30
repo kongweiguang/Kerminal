@@ -30,8 +30,9 @@ use crate::{
     features::workspace_panes::{
         PaneHeaderProjection, PaneSessionActionKind, PaneSessionActionProjection,
         SplitCandidatePreview, SplitCandidateProbeContext, WorkspacePaneEvent,
-        WorkspacePaneSessionActionEvent, WorkspacePanes,
+        WorkspacePaneSessionActionEvent, WorkspacePaneTerminalActionEvent, WorkspacePanes,
     },
+    keybindings::KeybindingAction,
     theme::ThemeTokens,
 };
 
@@ -103,6 +104,12 @@ pub(super) enum WorkspaceRenderEvent {
     CancelSplitCandidate {
         preview: SplitCandidatePreview,
     },
+    /// 页头“更多终端操作”菜单发出的动作，固定触发时的 tab 与 pane，由 Root 先聚焦确认再分发。
+    TerminalAction {
+        tab_id: TabId,
+        pane_id: PaneId,
+        action: KeybindingAction,
+    },
 }
 
 /// 每个叶子的内容由 Root 按明确的 PaneId、SessionId 和快照创建。
@@ -145,6 +152,7 @@ pub(super) struct WorkspaceRender {
     panes: Entity<WorkspacePanes>,
     _pane_subscription: Subscription,
     _pane_session_action_subscription: Subscription,
+    _pane_terminal_action_subscription: Subscription,
 }
 
 impl EventEmitter<WorkspaceRenderEvent> for WorkspaceRender {}
@@ -281,6 +289,25 @@ impl WorkspaceRender {
                 }
             },
         );
+        let terminal_action_tab_id = tab_id.clone();
+        let terminal_action_projection = Rc::clone(&projection_index);
+        let pane_terminal_action_subscription = cx.subscribe(
+            &panes,
+            move |_, _, event: &WorkspacePaneTerminalActionEvent, cx| {
+                if terminal_action_projection
+                    .borrow()
+                    .lookup(&event.pane_id)
+                    .is_err()
+                {
+                    return;
+                }
+                cx.emit(WorkspaceRenderEvent::TerminalAction {
+                    tab_id: terminal_action_tab_id.clone(),
+                    pane_id: event.pane_id.clone(),
+                    action: event.action,
+                });
+            },
+        );
         panes.update(cx, |panes, cx| {
             panes.set_projection(
                 initial_layout,
@@ -299,6 +326,7 @@ impl WorkspaceRender {
             panes,
             _pane_subscription: pane_subscription,
             _pane_session_action_subscription: pane_session_action_subscription,
+            _pane_terminal_action_subscription: pane_terminal_action_subscription,
         }
     }
 

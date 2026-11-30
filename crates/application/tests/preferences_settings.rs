@@ -288,6 +288,11 @@ fn defaults_include_quick_open_and_command_palette_bindings() {
         .iter()
         .find(|binding| binding.action == "terminal.search")
         .expect("Terminal Search default exists");
+    let terminal_clear_scrollback = settings
+        .keybindings
+        .iter()
+        .find(|binding| binding.action == "terminal.clearScrollback")
+        .expect("Terminal Clear Scrollback default exists");
     let application_quit = settings
         .keybindings
         .iter()
@@ -303,6 +308,10 @@ fn defaults_include_quick_open_and_command_palette_bindings() {
     assert_eq!(terminal_search.scope, KeybindingScope::Terminal);
     assert_eq!(terminal_search.windows_binding, "Ctrl+F");
     assert_eq!(terminal_search.mac_binding, "Cmd+F");
+    assert_eq!(terminal_clear_scrollback.scope, KeybindingScope::Terminal);
+    assert_eq!(terminal_clear_scrollback.binding, "Ctrl+Shift+K");
+    assert_eq!(terminal_clear_scrollback.windows_binding, "Ctrl+Shift+K");
+    assert_eq!(terminal_clear_scrollback.mac_binding, "Cmd+K");
     assert_eq!(application_quit.scope, KeybindingScope::Global);
     assert_eq!(application_quit.windows_binding, "Ctrl+Shift+Q");
     assert_eq!(application_quit.mac_binding, "Cmd+Q");

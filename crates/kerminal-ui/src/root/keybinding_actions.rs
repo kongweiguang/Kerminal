@@ -2,10 +2,14 @@
 //!
 //! @author kongweiguang
 
-use gpui_kit::{Context, Window};
-use kerminal_application::{preferences::ToolRailToolId, workspace::WorkspaceSessionTab};
+use gpui_kit::{Context, SharedString, Window};
+use kerminal_application::{
+    AppError, PublicErrorCode, preferences::ToolRailToolId, sessions::UiSessionBinding,
+    workspace::WorkspaceSessionTab,
+};
 use kerminal_domain::{
     identity::{PaneId, TabId},
+    sessions::SessionOwner,
     workspace::{PaneNavigationDirection, SplitDirection, SplitLayoutSizes, TerminalLayoutNode},
 };
 
@@ -44,6 +48,94 @@ impl RootView {
     pub(super) fn adjust_terminal_zoom(&mut self, delta: i8, cx: &mut Context<Self>) {
         self.terminal_metrics = self.terminal_metrics.with_zoom_delta(delta);
         self.refresh_transient_terminal(cx);
+    }
+
+    /// 先取消本会话上的 Quick Select 与 Vi 复制模式，再经共享执行器原子核验同代绑定并清空终端与历史。
+    /// 供快捷键、命令面板与终端右键/窗格菜单共同复用；服务侧在单把锁内验证 `UiSessionBinding`
+    /// （session_id、owner、session_generation），成功后显式请求最新渲染快照以覆盖只读历史窗格，
+    /// 失败、冲突或取消均使用双语文案如实反馈。
+    ///
+    /// @author kongweiguang
+    pub(super) fn clear_scrollback_for_binding(
+        &mut self,
+        binding: UiSessionBinding,
+        cx: &mut Context<Self>,
+    ) {
+        if self.terminal_view_bindings.get(&binding.session_id) != Some(&binding) {
+            self.set_action_status(
+                "当前终端目标已失效，无法清空历史。",
+                "The terminal target is stale; scrollback was not cleared.",
+                cx,
+            );
+            return;
+        }
+        self.cancel_quick_select_for_session(&binding.session_id, cx);
+        self.cancel_keyboard_copy_for_session(&binding.session_id, cx);
+        let sessions = self.services.sessions.clone();
+        let executor = self.services.executor.clone();
+        let callback_binding = binding.clone();
+        cx.spawn(async move |root, cx| {
+            let result = executor
+                .run(move |cancel| async move {
+                    if cancel.is_cancelled() {
+                        return Err(AppError::cancelled("clear_scrollback_cancelled"));
+                    }
+                    sessions.clear_scrollback_ui(binding).await
+                })
+                .await;
+            let _ = root.update(cx, |root, cx| {
+                let binding_still_current = root
+                    .terminal_view_bindings
+                    .get(&callback_binding.session_id)
+                    == Some(&callback_binding);
+                match result {
+                    Ok(()) => {
+                        if binding_still_current {
+                            match &callback_binding.owner {
+                                SessionOwner::Ui { tab_id, pane_id } => {
+                                    if root.workspace_runtime.pane(pane_id).is_some_and(|pane| {
+                                        pane.tab_id == *tab_id
+                                            && pane.session_id.as_ref()
+                                                == Some(&callback_binding.session_id)
+                                    }) {
+                                        root.request_workspace_pane_snapshot(
+                                            tab_id.clone(),
+                                            pane_id.clone(),
+                                            cx,
+                                        );
+                                    }
+                                }
+                                SessionOwner::Agent { agent_session_id }
+                                    if root.agent_terminal_session_id.as_ref()
+                                        == Some(&callback_binding.session_id)
+                                        && root.selected_agent_session_id.as_ref()
+                                            == Some(agent_session_id) =>
+                                {
+                                    root.request_agent_snapshot(cx);
+                                }
+                                SessionOwner::Agent { .. }
+                                | SessionOwner::Mcp
+                                | SessionOwner::Service { .. } => {}
+                            }
+                            root.refresh_transient_terminal(cx);
+                        }
+                    }
+                    Err(error) => {
+                        let code = error.public_code();
+                        if binding_still_current
+                            || matches!(
+                                code,
+                                PublicErrorCode::Cancelled | PublicErrorCode::Conflict
+                            )
+                        {
+                            root.status = Some(clear_scrollback_error_status(code));
+                            cx.notify();
+                        }
+                    }
+                }
+            });
+        })
+        .detach();
     }
 
     /// 将快捷键交给同一宿主或 reducer；TerminalPaste 还必须服从 Root 的 Quick Open 模态镜像，
@@ -126,6 +218,17 @@ impl RootView {
                         cx,
                     );
                 }
+            }
+            KeybindingAction::TerminalClearScrollback => {
+                let Some(binding) = self.logical_focused_terminal_view_binding(cx) else {
+                    self.set_action_status(
+                        "当前没有可清空历史的终端。",
+                        "There is no focused terminal to clear.",
+                        cx,
+                    );
+                    return true;
+                };
+                self.clear_scrollback_for_binding(binding, cx);
             }
             KeybindingAction::TerminalPaste => {
                 if terminal_input_modal_blocked(false, self.quick_open_modal_open) {
@@ -688,6 +791,31 @@ impl RootView {
     ) {
         self.status = Some(crate::locale::text(zh_cn, en_us));
         cx.notify();
+    }
+}
+
+/// 将清空终端历史服务错误码映射为双语状态文案，避免底层内部错误或单语消息直接暴露到界面。
+///
+/// @author kongweiguang
+fn clear_scrollback_error_status(code: PublicErrorCode) -> SharedString {
+    match code {
+        PublicErrorCode::Cancelled => crate::locale::text(
+            "清空终端历史已取消。",
+            "Clearing terminal scrollback was cancelled.",
+        ),
+        PublicErrorCode::Conflict => crate::locale::text(
+            "当前终端已重连或目标已失效，未清空历史。",
+            "The terminal reconnected or became stale; scrollback was not cleared.",
+        ),
+        PublicErrorCode::NotFound => crate::locale::text(
+            "当前终端会话已关闭，无法清空历史。",
+            "The terminal session is closed; scrollback could not be cleared.",
+        ),
+        PublicErrorCode::Unsupported => crate::locale::text(
+            "当前终端会话不支持清空历史。",
+            "Clearing scrollback is not supported for this terminal session.",
+        ),
+        _ => crate::locale::text("清空终端历史失败。", "Failed to clear terminal scrollback."),
     }
 }
 

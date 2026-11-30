@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use gpui_kit::{
     AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, IntoElement, Render,
@@ -183,6 +183,7 @@ impl QuickOpenView {
             terminal_binding: None,
             plugin_commands: Vec::new(),
             disabled_tools: BTreeSet::new(),
+            action_shortcuts: BTreeMap::new(),
         });
         let query = self.query.clone();
         let local_entries = self.local_entries(mode, &context, &query);
@@ -310,10 +311,65 @@ impl Render for QuickOpenView {
         let confirm_view = view.clone();
         let cancel_view = view.clone();
         let command_items = self.entries.iter().map(|entry| {
+            let disabled = entry.disabled || entry.selection.is_none();
+            let label = entry.label.clone();
+            let detail = entry.detail.clone();
+            let shortcut = entry.shortcut.clone();
             let mut item = CommandItem::new()
                 .label(format!("{}  ·  {}", entry.label, entry.detail))
-                .keywords(entry.keywords.clone());
-            if entry.disabled || entry.selection.is_none() {
+                .keywords(entry.keywords.clone())
+                .child(move |_, _| {
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .overflow_hidden()
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .max_w_full()
+                                        .truncate()
+                                        .child(label.clone()),
+                                )
+                                .when(!detail.is_empty(), |row| {
+                                    row.child(
+                                        div()
+                                            .min_w_0()
+                                            .flex_1()
+                                            .truncate()
+                                            .text_size(theme.text_xs)
+                                            .opacity(0.68)
+                                            .child(detail.clone()),
+                                    )
+                                }),
+                        )
+                        .when_some(shortcut.clone(), |row, shortcut| {
+                            row.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .px_1p5()
+                                    .py(px(1.))
+                                    .rounded(theme.radius_sm)
+                                    .border_1()
+                                    .border_color(theme.border)
+                                    .bg(theme.background)
+                                    .text_size(theme.text_xs)
+                                    .text_color(theme.muted)
+                                    .when(disabled, |badge| badge.opacity(0.65))
+                                    .child(shortcut),
+                            )
+                        })
+                });
+            if disabled {
                 item = item.disabled(true);
             }
             item
@@ -464,6 +520,7 @@ pub(super) fn local_search_entries(
                 QuickOpenEntry {
                     label: command.title.clone(),
                     detail: text("扩展命令", "Extension command"),
+                    shortcut: None,
                     keywords: vec![command.plugin.clone(), command.command.clone()],
                     selection: Some(QuickOpenSelection::PluginCommand(command.clone())),
                     disabled: false,
@@ -485,6 +542,7 @@ pub(super) fn local_search_entries(
                     QuickOpenEntry {
                         label: text("打开扩展", "Open extensions"),
                         detail: text("应用", "Application"),
+                        shortcut: None,
                         keywords: vec!["extensions".into(), "plugins".into()],
                         selection: Some(QuickOpenSelection::Extensions),
                         disabled: false,
@@ -499,23 +557,25 @@ pub(super) fn local_search_entries(
                 continue;
             }
             let label = action_label(action);
-            let terminal_action_without_target = matches!(
-                action,
-                KeybindingAction::TerminalSearch
-                    | KeybindingAction::TerminalPaste
-                    | KeybindingAction::TerminalDetachTabToNewWindow
-            ) && context.terminal_binding.is_none();
+            let terminal_action_without_target =
+                action.requires_terminal_binding() && context.terminal_binding.is_none();
             let detail = if terminal_action_without_target {
                 text("需要打开中的终端", "Requires an open terminal")
             } else {
                 action_category(action)
             };
+            let shortcut = context.action_shortcuts.get(&action).cloned();
+            let mut keywords = vec![action.id().to_owned()];
+            if let Some(shortcut) = &shortcut {
+                keywords.push(shortcut.clone());
+            }
             push_matching(
                 &mut entries,
                 QuickOpenEntry {
                     label: label.clone(),
                     detail,
-                    keywords: vec![action.id().to_owned()],
+                    shortcut,
+                    keywords,
                     selection: Some(QuickOpenSelection::Action(action)),
                     disabled: terminal_action_without_target,
                 },
@@ -560,6 +620,9 @@ fn action_label(action: KeybindingAction) -> String {
         KeybindingAction::SettingsKeybindings => ("快捷键设置", "Keyboard shortcuts"),
         KeybindingAction::TerminalFocus => ("聚焦终端", "Focus terminal"),
         KeybindingAction::TerminalSearch => ("搜索终端", "Search terminal"),
+        KeybindingAction::TerminalClearScrollback => {
+            ("清空终端与历史", "Clear terminal and scrollback")
+        }
         KeybindingAction::TerminalPaste => ("粘贴到终端", "Paste into terminal"),
         KeybindingAction::TerminalNewTab => ("新建终端标签", "New terminal tab"),
         KeybindingAction::TerminalDetachTabToNewWindow => (
@@ -637,6 +700,7 @@ fn action_category(action: KeybindingAction) -> String {
         }
         KeybindingAction::TerminalFocus
         | KeybindingAction::TerminalSearch
+        | KeybindingAction::TerminalClearScrollback
         | KeybindingAction::TerminalPaste
         | KeybindingAction::TerminalNewTab
         | KeybindingAction::TerminalDetachTabToNewWindow
@@ -745,6 +809,7 @@ async fn append_hosts(
                     QuickOpenEntry {
                         label: host.name,
                         detail: remote_protocol_label(host.protocol),
+                        shortcut: None,
                         keywords: host.tags,
                         selection: Some(QuickOpenSelection::Host(host.id)),
                         disabled: false,
@@ -848,6 +913,7 @@ async fn append_command_catalogs(
                                 QuickOpenEntry {
                                     label: entry.command.clone(),
                                     detail,
+                                    shortcut: None,
                                     keywords: vec![entry.id, entry.shell.unwrap_or_default()],
                                     selection: Some(QuickOpenSelection::HistoryCommand(
                                         entry.command,
@@ -913,6 +979,7 @@ async fn append_command_catalogs(
                             text("命令片段", "Snippet"),
                             snippet_risk_label(snippet.risk)
                         ),
+                        shortcut: None,
                         keywords: snippet.tags,
                         selection: Some(QuickOpenSelection::Snippet(snippet.id)),
                         disabled: false,
@@ -949,6 +1016,7 @@ async fn append_command_catalogs(
                             workflow.steps.len(),
                             text("步骤", "steps")
                         ),
+                        shortcut: None,
                         keywords: workflow.tags,
                         selection: Some(QuickOpenSelection::Workflow(workflow.id)),
                         disabled: false,
@@ -992,6 +1060,7 @@ async fn append_agents(
                         } else {
                             text("Agent 会话", "Agent session")
                         },
+                        shortcut: None,
                         keywords: vec![format!("{:?}", item.session.agent_id)],
                         selection: Some(QuickOpenSelection::Agent(item.session.agent_session_id)),
                         disabled: archived,

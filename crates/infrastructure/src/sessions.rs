@@ -2726,6 +2726,26 @@ impl SessionService for SessionManager {
         Ok(())
     }
 
+    /// 在相同 session 与 shell 锁内原子核验可见 owner/generation 后清理屏幕与历史，消除检查与清理间的重连竞态。
+    ///
+    /// @author kongweiguang
+    async fn clear_scrollback_ui(&self, binding: UiSessionBinding) -> AppResult<()> {
+        let session = self.session(&binding.session_id).await?;
+        let mut state = session.state.lock().await;
+        let mut shell = session.shell_integration.lock().await;
+        if !ui_history_access_is_current(&session, &state, &shell, &binding) {
+            return Err(AppError::conflict("可见终端清理目标或 generation 已失效"));
+        }
+
+        state.engine.clear_history();
+        shell.host_command_started = None;
+        session.changes.send_replace(SessionChange {
+            revision: state.engine.revision(),
+            kind: SessionChangeKind::Output,
+        });
+        Ok(())
+    }
+
     /// 查找和滚动在同一引擎锁内完成，避免输出改变历史后跳到错误位置。
     ///
     /// @author kongweiguang

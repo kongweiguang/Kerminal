@@ -3,9 +3,10 @@
 //! @author kongweiguang
 
 use super::{
-    SplitDirectionIntent, WorkspacePaneEvent, split_button_icon, split_event,
-    split_target_request_event,
+    SplitDirectionIntent, WorkspacePaneEvent, pane_more_menu_groups, split_button_icon,
+    split_event, split_target_request_event,
 };
+use crate::keybindings::KeybindingAction;
 use gpui_kit::assets::IconName;
 use kerminal_domain::{identity::PaneId, workspace::SplitDirection};
 
@@ -99,4 +100,61 @@ fn split_icons_remain_fixed_for_each_axis() {
         IconName::Columns2
     );
     assert_eq!(split_button_icon(SplitDirection::Vertical), IconName::Rows2);
+}
+
+/// 分屏页头“更多终端操作”菜单固定三组动作；仅多分屏且未处于候选锁定时允许放大/还原分屏，
+/// 文案随放大状态切换且不增减条目。
+///
+/// @author kongweiguang
+#[test]
+fn pane_more_menu_groups_reflect_pane_count_and_zoom_state() {
+    let single = pane_more_menu_groups(1, false, false);
+    assert_eq!(
+        single[0]
+            .iter()
+            .map(|entry| entry.action)
+            .collect::<Vec<_>>(),
+        vec![
+            KeybindingAction::TerminalQuickSelect,
+            KeybindingAction::TerminalToggleCopyMode,
+            KeybindingAction::TerminalCopyLastCommandOutput,
+            KeybindingAction::TerminalJumpPreviousPrompt,
+            KeybindingAction::TerminalJumpNextPrompt,
+        ]
+    );
+    assert_eq!(
+        single[1]
+            .iter()
+            .map(|entry| entry.action)
+            .collect::<Vec<_>>(),
+        vec![
+            KeybindingAction::TerminalTogglePaneZoom,
+            KeybindingAction::TerminalZoomIn,
+            KeybindingAction::TerminalZoomOut,
+            KeybindingAction::TerminalZoomReset,
+        ]
+    );
+    assert_eq!(
+        single[2]
+            .iter()
+            .map(|entry| entry.action)
+            .collect::<Vec<_>>(),
+        vec![
+            KeybindingAction::TerminalToggleSessionLog,
+            KeybindingAction::TerminalClearScrollback,
+        ]
+    );
+    assert!(!single[1][0].enabled);
+    assert_eq!(single[1][0].zh_label, "放大分屏");
+
+    let multi = pane_more_menu_groups(2, false, false);
+    assert!(multi[1][0].enabled);
+    assert_eq!(multi[1][0].zh_label, "放大分屏");
+
+    let zoomed = pane_more_menu_groups(2, true, false);
+    assert!(zoomed[1][0].enabled);
+    assert_eq!(zoomed[1][0].zh_label, "还原分屏");
+
+    let locked = pane_more_menu_groups(2, false, true);
+    assert!(!locked[1][0].enabled);
 }

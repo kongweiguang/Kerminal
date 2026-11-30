@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::features::quick_open::{QuickOpenMode, QuickOpenOpenContext, QuickOpenSelection};
 use crate::keybindings::KeybindingAction;
@@ -46,6 +46,7 @@ fn terminal_search_remains_enabled_without_a_clean_prompt_context() {
         terminal_binding: Some(binding.clone()),
         plugin_commands: Vec::new(),
         disabled_tools: BTreeSet::new(),
+        action_shortcuts: BTreeMap::new(),
     };
 
     let entries = local_search_entries(&context, QuickOpenMode::CommandPalette, "terminal.search");
@@ -59,6 +60,59 @@ fn terminal_search_remains_enabled_without_a_clean_prompt_context() {
     assert!(!search.disabled);
 }
 
+/// 命令面板中的清空终端与历史动作同样只在打开时捕获终端 binding 后可执行。
+///
+/// @author kongweiguang
+#[test]
+fn terminal_clear_scrollback_requires_a_captured_binding() {
+    let without_terminal = QuickOpenOpenContext {
+        workspace: None,
+        terminal: None,
+        terminal_binding: None,
+        plugin_commands: Vec::new(),
+        disabled_tools: BTreeSet::new(),
+        action_shortcuts: BTreeMap::new(),
+    };
+    let unavailable = local_search_entries(
+        &without_terminal,
+        QuickOpenMode::CommandPalette,
+        "terminal.clearScrollback",
+    )
+    .into_iter()
+    .find(|entry| {
+        entry.selection
+            == Some(QuickOpenSelection::Action(
+                KeybindingAction::TerminalClearScrollback,
+            ))
+    })
+    .expect("terminal clear scrollback action remains discoverable");
+    assert!(unavailable.disabled);
+    assert!(!unavailable.label.is_empty());
+
+    let with_terminal = QuickOpenOpenContext {
+        workspace: None,
+        terminal: None,
+        terminal_binding: Some(ui_binding()),
+        plugin_commands: Vec::new(),
+        disabled_tools: BTreeSet::new(),
+        action_shortcuts: BTreeMap::new(),
+    };
+    let available = local_search_entries(
+        &with_terminal,
+        QuickOpenMode::CommandPalette,
+        "terminal.clearScrollback",
+    )
+    .into_iter()
+    .find(|entry| {
+        entry.selection
+            == Some(QuickOpenSelection::Action(
+                KeybindingAction::TerminalClearScrollback,
+            ))
+    })
+    .expect("terminal clear scrollback action is listed");
+    assert!(!available.disabled);
+}
+
 /// 没有打开时目标时仍显示禁用原因，避免命令面板默默省略用户可发现的动作。
 ///
 /// @author kongweiguang
@@ -70,6 +124,7 @@ fn terminal_search_is_disabled_when_no_binding_was_captured() {
         terminal_binding: None,
         plugin_commands: Vec::new(),
         disabled_tools: BTreeSet::new(),
+        action_shortcuts: BTreeMap::new(),
     };
 
     let entries = local_search_entries(&context, QuickOpenMode::CommandPalette, "terminal.search");
@@ -95,6 +150,7 @@ fn terminal_paste_requires_a_captured_binding() {
         terminal_binding: None,
         plugin_commands: Vec::new(),
         disabled_tools: BTreeSet::new(),
+        action_shortcuts: BTreeMap::new(),
     };
     let unavailable = local_search_entries(
         &without_terminal,
@@ -115,6 +171,7 @@ fn terminal_paste_requires_a_captured_binding() {
         terminal_binding: Some(ui_binding()),
         plugin_commands: Vec::new(),
         disabled_tools: BTreeSet::new(),
+        action_shortcuts: BTreeMap::new(),
     };
     let available = local_search_entries(
         &with_terminal,
@@ -140,6 +197,7 @@ fn command_palette_empty_query_keeps_quit_after_existing_actions() {
         terminal_binding: None,
         plugin_commands: Vec::new(),
         disabled_tools: BTreeSet::new(),
+        action_shortcuts: BTreeMap::new(),
     };
 
     let entries = local_search_entries(&context, QuickOpenMode::CommandPalette, "");
@@ -169,6 +227,7 @@ fn command_palette_uses_human_details_while_preserving_action_search_ids() {
         terminal_binding: Some(ui_binding()),
         plugin_commands: Vec::new(),
         disabled_tools: BTreeSet::new(),
+        action_shortcuts: BTreeMap::new(),
     };
 
     let entries = local_search_entries(&context, QuickOpenMode::CommandPalette, "");
@@ -203,6 +262,7 @@ fn command_history_action_matches_tool_rail_name_and_id() {
         terminal_binding: None,
         plugin_commands: Vec::new(),
         disabled_tools: BTreeSet::new(),
+        action_shortcuts: BTreeMap::new(),
     };
     let entries = local_search_entries(&context, QuickOpenMode::CommandPalette, &label);
     assert!(entries.iter().any(|entry| {
@@ -225,6 +285,7 @@ fn command_palette_skips_actions_of_disabled_tool_units() {
         terminal_binding: None,
         plugin_commands: Vec::new(),
         disabled_tools: BTreeSet::from([ToolRailToolId::Sftp]),
+        action_shortcuts: BTreeMap::new(),
     };
     let entries = local_search_entries(&context, QuickOpenMode::CommandPalette, "");
     assert!(
@@ -280,6 +341,7 @@ fn plugin_palette_entry_keeps_captured_command_and_context() {
         terminal_binding: None,
         plugin_commands: vec![command.clone()],
         disabled_tools: BTreeSet::new(),
+        action_shortcuts: BTreeMap::new(),
     };
     let entries = local_search_entries(&context, QuickOpenMode::CommandPalette, "fixture.commands");
     assert_eq!(entries.len(), 1);
@@ -303,6 +365,7 @@ fn context_with_disabled(
         terminal_binding: None,
         plugin_commands: Vec::new(),
         disabled_tools: disabled.into_iter().collect(),
+        action_shortcuts: BTreeMap::new(),
     }
 }
 
@@ -383,4 +446,75 @@ fn offline_empty_registry_keeps_legacy_catalog_status() {
 
     assert!(entries.is_empty());
     assert_eq!(statuses.len(), 1, "离线测试仍需保留命令目录未配置的旧状态");
+}
+
+/// 命令面板动作行应携带运行态有效快捷键并允许按快捷键文本检索，同时与 `requires_terminal_binding` 保持一致。
+///
+/// @author kongweiguang
+#[test]
+fn command_palette_attaches_runtime_shortcuts_and_gates_terminal_actions_consistently() {
+    let shortcuts = BTreeMap::from([
+        (
+            KeybindingAction::TerminalClearScrollback,
+            "Ctrl+Shift+K".to_owned(),
+        ),
+        (
+            KeybindingAction::TerminalToggleSessionLog,
+            "Ctrl+Shift+R".to_owned(),
+        ),
+    ]);
+    let without_terminal = QuickOpenOpenContext {
+        workspace: None,
+        terminal: None,
+        terminal_binding: None,
+        plugin_commands: Vec::new(),
+        disabled_tools: BTreeSet::new(),
+        action_shortcuts: shortcuts.clone(),
+    };
+
+    let matched_by_shortcut = local_search_entries(
+        &without_terminal,
+        QuickOpenMode::CommandPalette,
+        "ctrl+shift+k",
+    );
+    let clear = matched_by_shortcut
+        .iter()
+        .find(|entry| {
+            entry.selection
+                == Some(QuickOpenSelection::Action(
+                    KeybindingAction::TerminalClearScrollback,
+                ))
+        })
+        .expect("shortcut text must be searchable in command palette");
+    assert_eq!(clear.shortcut.as_deref(), Some("Ctrl+Shift+K"));
+    assert!(clear.disabled);
+
+    let all_without_terminal =
+        local_search_entries(&without_terminal, QuickOpenMode::CommandPalette, "");
+    for entry in &all_without_terminal {
+        if let Some(QuickOpenSelection::Action(action)) = entry.selection {
+            assert_eq!(
+                entry.disabled,
+                action.requires_terminal_binding(),
+                "{action:?} disabled state must match requires_terminal_binding()"
+            );
+        }
+    }
+
+    let with_terminal = QuickOpenOpenContext {
+        terminal_binding: Some(ui_binding()),
+        ..without_terminal
+    };
+    let all_with_terminal = local_search_entries(&with_terminal, QuickOpenMode::CommandPalette, "");
+    let record = all_with_terminal
+        .iter()
+        .find(|entry| {
+            entry.selection
+                == Some(QuickOpenSelection::Action(
+                    KeybindingAction::TerminalToggleSessionLog,
+                ))
+        })
+        .expect("toggle session log action is listed");
+    assert_eq!(record.shortcut.as_deref(), Some("Ctrl+Shift+R"));
+    assert!(!record.disabled);
 }

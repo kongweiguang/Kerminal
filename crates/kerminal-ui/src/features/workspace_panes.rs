@@ -10,15 +10,16 @@ use std::{
 
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::{
-    AnyElement, AppContext as _, Bounds, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
-    Hsla, InteractiveElement as _, IntoElement, MouseButton, Pixels, Render, SharedString,
-    StatefulInteractiveElement as _, StyleRefinement, Window,
+    Anchor, AnyElement, AppContext as _, Bounds, ClickEvent, Context, Entity, EventEmitter,
+    FocusHandle, Hsla, InteractiveElement as _, IntoElement, MouseButton, Pixels, Render,
+    SharedString, StatefulInteractiveElement as _, StyleRefinement, Window,
     assets::IconName,
     component::resizable::{ResizableState, h_resizable, resizable_panel, v_resizable},
     component::{
         Disableable as _,
         button::{Button, ButtonVariants as _},
         checkbox::Checkbox,
+        menu::{DropdownMenu as _, PopupMenuItem},
         spinner::Spinner,
         tooltip::Tooltip,
     },
@@ -38,6 +39,7 @@ use crate::{
         host_picker::{HostPickerPopoverConfig, HostPickerPopoverProjection, host_picker_popover},
         workspace_broadcast::PaneBroadcastProjection,
     },
+    keybindings::KeybindingAction,
     theme::ThemeTokens,
 };
 
@@ -202,6 +204,16 @@ pub(crate) struct WorkspacePaneSessionActionEvent {
     pub(crate) attempt_id: Option<u64>,
 }
 
+/// 页头“更多终端操作”下拉菜单发出的类型化动作意图；固定触发时的 pane 身份，
+/// 经 `WorkspaceRender` 直达 Root 统一分发，不侵入持久化布局 reducer。
+///
+/// @author kongweiguang
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct WorkspacePaneTerminalActionEvent {
+    pub(crate) pane_id: PaneId,
+    pub(crate) action: KeybindingAction,
+}
+
 /// 多级布局组件只保留 Root 发布的结构、焦点投影与 terminal canvas renderer。
 pub struct WorkspacePanes {
     layout: TerminalLayoutNode,
@@ -222,6 +234,7 @@ pub struct WorkspacePanes {
 
 impl EventEmitter<WorkspacePaneEvent> for WorkspacePanes {}
 impl EventEmitter<WorkspacePaneSessionActionEvent> for WorkspacePanes {}
+impl EventEmitter<WorkspacePaneTerminalActionEvent> for WorkspacePanes {}
 
 /// 分屏叶子表面样式集中解析，避免激活态在透明或壁纸窗口下重新铺出整块面板蒙版。
 ///
@@ -723,6 +736,18 @@ impl WorkspacePanes {
                 cx,
             ));
 
+        if !candidate_pane {
+            let zoomed = self.zoomed_pane.as_ref() == Some(pane_id);
+            header = header.child(pane_more_actions_button(
+                pane_id.clone(),
+                pane_count,
+                zoomed,
+                preview_locked,
+                theme,
+                cx,
+            ));
+        }
+
         if self.zoomed_pane.as_ref() == Some(pane_id) {
             let pane_for_restore = pane_id.clone();
             let label = crate::locale::text("还原分屏", "Restore panes");
@@ -837,6 +862,174 @@ impl WorkspacePanes {
         }
         pane
     }
+}
+
+/// 页头“更多终端操作”菜单项描述，用于渲染与单元测试共享同一份分组定义。
+///
+/// @author kongweiguang
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct PaneMoreMenuEntry {
+    action: KeybindingAction,
+    zh_label: &'static str,
+    en_label: &'static str,
+    enabled: bool,
+}
+
+/// 按“选择与导航 / 视图与缩放 / 录制与清理”三组生成分屏页头菜单项，
+/// 单分屏或候选测量期仅禁用分屏放大项而不增减菜单条目，保持菜单肌肉记忆稳定。
+///
+/// @author kongweiguang
+fn pane_more_menu_groups(
+    pane_count: usize,
+    zoomed: bool,
+    preview_locked: bool,
+) -> [Vec<PaneMoreMenuEntry>; 3] {
+    let (zoom_zh, zoom_en) = if zoomed {
+        ("还原分屏", "Restore panes")
+    } else {
+        ("放大分屏", "Zoom pane")
+    };
+    [
+        vec![
+            PaneMoreMenuEntry {
+                action: KeybindingAction::TerminalQuickSelect,
+                zh_label: "快速选择",
+                en_label: "Quick Select",
+                enabled: true,
+            },
+            PaneMoreMenuEntry {
+                action: KeybindingAction::TerminalToggleCopyMode,
+                zh_label: "Vi 复制模式",
+                en_label: "Vi copy mode",
+                enabled: true,
+            },
+            PaneMoreMenuEntry {
+                action: KeybindingAction::TerminalCopyLastCommandOutput,
+                zh_label: "复制上一条命令输出",
+                en_label: "Copy last command output",
+                enabled: true,
+            },
+            PaneMoreMenuEntry {
+                action: KeybindingAction::TerminalJumpPreviousPrompt,
+                zh_label: "跳到上一个提示符",
+                en_label: "Jump to previous prompt",
+                enabled: true,
+            },
+            PaneMoreMenuEntry {
+                action: KeybindingAction::TerminalJumpNextPrompt,
+                zh_label: "跳到下一个提示符",
+                en_label: "Jump to next prompt",
+                enabled: true,
+            },
+        ],
+        vec![
+            PaneMoreMenuEntry {
+                action: KeybindingAction::TerminalTogglePaneZoom,
+                zh_label: zoom_zh,
+                en_label: zoom_en,
+                enabled: pane_count > 1 && !preview_locked,
+            },
+            PaneMoreMenuEntry {
+                action: KeybindingAction::TerminalZoomIn,
+                zh_label: "放大字号",
+                en_label: "Zoom in",
+                enabled: true,
+            },
+            PaneMoreMenuEntry {
+                action: KeybindingAction::TerminalZoomOut,
+                zh_label: "缩小字号",
+                en_label: "Zoom out",
+                enabled: true,
+            },
+            PaneMoreMenuEntry {
+                action: KeybindingAction::TerminalZoomReset,
+                zh_label: "还原字号",
+                en_label: "Reset zoom",
+                enabled: true,
+            },
+        ],
+        vec![
+            PaneMoreMenuEntry {
+                action: KeybindingAction::TerminalToggleSessionLog,
+                zh_label: "录制终端 (.log / .cast)",
+                en_label: "Record terminal (.log / .cast)",
+                enabled: true,
+            },
+            PaneMoreMenuEntry {
+                action: KeybindingAction::TerminalClearScrollback,
+                zh_label: "清空终端与历史",
+                en_label: "Clear terminal and scrollback",
+                enabled: true,
+            },
+        ],
+    ]
+}
+
+/// 分屏页头右侧唯一 22×22 `···` 渐进展开菜单，不新增工具栏行也不挤占标题空间；
+/// 点击项发射固定 `PaneId` 的类型化动作事件，由宿主先聚焦确认再复用统一分发入口。
+///
+/// @author kongweiguang
+fn pane_more_actions_button(
+    pane_id: PaneId,
+    pane_count: usize,
+    zoomed: bool,
+    preview_locked: bool,
+    theme: ThemeTokens,
+    cx: &mut Context<WorkspacePanes>,
+) -> impl IntoElement {
+    let label = crate::locale::text("更多终端操作", "More terminal actions");
+    let panes_weak = cx.weak_entity();
+    let groups = pane_more_menu_groups(pane_count, zoomed, preview_locked);
+    let menu_pane_id = pane_id.clone();
+    let trigger = Button::new(format!("pane-more-actions-{}", pane_id.as_str()))
+        .compact()
+        .ghost()
+        .icon(IconName::Ellipsis)
+        .w(px(22.))
+        .h(px(22.))
+        .flex_none()
+        .accessibility_label(label.clone())
+        .tooltip(label)
+        .tab_stop(true)
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+            let mut menu = crate::ui_popup::dropdown_menu(menu, theme)
+                .min_w(px(216.))
+                .max_h(px(420.));
+            for (group_index, group) in groups.iter().enumerate() {
+                if group_index > 0 {
+                    menu = menu.separator();
+                }
+                for entry in group {
+                    let panes_weak = panes_weak.clone();
+                    let pane_id = menu_pane_id.clone();
+                    let action = entry.action;
+                    let enabled = entry.enabled;
+                    let mut item =
+                        PopupMenuItem::new(crate::locale::text(entry.zh_label, entry.en_label))
+                            .disabled(!enabled);
+                    if enabled {
+                        item = item.on_click(move |_, _, app| {
+                            let _ = panes_weak.update(app, |_, cx| {
+                                cx.emit(WorkspacePaneTerminalActionEvent {
+                                    pane_id: pane_id.clone(),
+                                    action,
+                                });
+                            });
+                        });
+                    }
+                    menu = menu.item(item);
+                }
+            }
+            menu
+        })
+        .auto_flip();
+
+    // 阻止点击冒泡到外层 pane 卡片，避免展开菜单时误触普通卡片 Activate。
+    div()
+        .id(format!("pane-more-actions-slot-{}", pane_id.as_str()))
+        .flex_none()
+        .on_click(|_, _, cx| cx.stop_propagation())
+        .child(trigger)
 }
 
 /// 勾选和重新打开共用 22px 命中区；回调只提交意图，阻止冒泡以保留“当前目标”的原焦点语义。

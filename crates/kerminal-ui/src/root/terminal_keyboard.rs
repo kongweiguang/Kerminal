@@ -844,6 +844,12 @@ impl RootView {
                     cx.stop_propagation();
                     return;
                 }
+                if action == KeybindingAction::TerminalClearScrollback {
+                    self.keybinding_runtime.clear_pending();
+                    self.clear_scrollback_for_binding(binding.clone(), cx);
+                    cx.stop_propagation();
+                    return;
+                }
                 if self.dispatch_keybinding_action(action, window, cx) {
                     cx.stop_propagation();
                     return;
@@ -1118,6 +1124,10 @@ impl RootView {
                     action if !terminal_action_can_target_workspace(action, &binding.owner) => true,
                     KeybindingAction::TerminalSearch => {
                         self.open_terminal_search_for_binding(&binding, window, cx);
+                        true
+                    }
+                    KeybindingAction::TerminalClearScrollback => {
+                        self.clear_scrollback_for_binding(binding.clone(), cx);
                         true
                     }
                     crate::keybindings::KeybindingAction::TerminalPaste => {

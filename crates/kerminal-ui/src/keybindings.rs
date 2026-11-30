@@ -2,12 +2,15 @@
 //!
 //! @author kongweiguang
 
-use std::rc::Rc;
+use std::{
+    collections::{BTreeMap, HashSet},
+    rc::Rc,
+};
 
 use gpui_kit::{
     DummyKeyboardMapper, KeyBinding, KeyBindingContextPredicate, KeyContext, Keymap, Keystroke,
 };
-use kerminal_application::preferences::{KeybindingPreference, KeybindingScope};
+use kerminal_application::preferences::{KeybindingPreference, KeybindingScope, SettingsSnapshot};
 
 /// GPUI 视图树中快捷键需要识别的上下文标记。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +48,8 @@ pub enum KeybindingAction {
     TerminalFocus,
     /// 搜索当前终端的可见输出与 scrollback。
     TerminalSearch,
+    /// 清空当前终端的屏幕与历史缓冲区。
+    TerminalClearScrollback,
     /// 将系统剪贴板文本经固定终端会话的粘贴通道输入。
     TerminalPaste,
     /// 新建终端 Tab。
@@ -149,11 +154,12 @@ pub enum KeybindingAction {
 
 impl KeybindingAction {
     /// 返回由 Root 实际分发的完整 action 集，供命令面板复用而不维护第二份动作目录。
-    pub const ALL: [Self; 54] = [
+    pub const ALL: [Self; 55] = [
         Self::SettingsOpen,
         Self::SettingsKeybindings,
         Self::TerminalFocus,
         Self::TerminalSearch,
+        Self::TerminalClearScrollback,
         Self::TerminalPaste,
         Self::TerminalNewTab,
         Self::TerminalDetachTabToNewWindow,
@@ -216,6 +222,7 @@ impl KeybindingAction {
             "settings.keybindings" => Some(Self::SettingsKeybindings),
             "terminal.focus" => Some(Self::TerminalFocus),
             "terminal.search" => Some(Self::TerminalSearch),
+            "terminal.clearScrollback" => Some(Self::TerminalClearScrollback),
             "terminal.paste" => Some(Self::TerminalPaste),
             "terminal.newTab" => Some(Self::TerminalNewTab),
             "terminal.detachTabToNewWindow" => Some(Self::TerminalDetachTabToNewWindow),
@@ -279,6 +286,7 @@ impl KeybindingAction {
             Self::SettingsKeybindings => "settings.keybindings",
             Self::TerminalFocus => "terminal.focus",
             Self::TerminalSearch => "terminal.search",
+            Self::TerminalClearScrollback => "terminal.clearScrollback",
             Self::TerminalPaste => "terminal.paste",
             Self::TerminalNewTab => "terminal.newTab",
             Self::TerminalDetachTabToNewWindow => "terminal.detachTabToNewWindow",
@@ -329,6 +337,37 @@ impl KeybindingAction {
             Self::WorkspaceQuickOpen => "workspace.quickOpen",
             Self::WorkspaceCommandPalette => "workspace.commandPalette",
         }
+    }
+
+    /// 判定该动作在命令面板中是否必须具备打开时捕获的终端会话绑定。
+    /// 命令面板的禁用态展示与 Root 动作路由共用同一定义源，避免两处名单漂移。
+    ///
+    /// @author kongweiguang
+    pub const fn requires_terminal_binding(self) -> bool {
+        matches!(
+            self,
+            Self::TerminalSearch
+                | Self::TerminalClearScrollback
+                | Self::TerminalPaste
+                | Self::TerminalDetachTabToNewWindow
+                | Self::TerminalJumpPreviousPrompt
+                | Self::TerminalJumpNextPrompt
+                | Self::TerminalDuplicateTab
+                | Self::TerminalCopyLastCommandOutput
+                | Self::TerminalQuickSelect
+                | Self::TerminalToggleCopyMode
+                | Self::TerminalToggleSessionLog
+                | Self::TerminalToggleBroadcast
+                | Self::TerminalTogglePaneZoom
+                | Self::TerminalFocusPaneUp
+                | Self::TerminalFocusPaneDown
+                | Self::TerminalFocusPaneLeft
+                | Self::TerminalFocusPaneRight
+                | Self::TerminalResizePaneUp
+                | Self::TerminalResizePaneDown
+                | Self::TerminalResizePaneLeft
+                | Self::TerminalResizePaneRight
+        )
     }
 }
 
@@ -645,6 +684,141 @@ fn scopes_overlap(left: KeybindingScope, right: KeybindingScope) -> bool {
             | (KeybindingScope::Terminal, KeybindingScope::Workspace)
             | (KeybindingScope::Terminal, KeybindingScope::Terminal)
     )
+}
+
+/// 计算已知内置动作在指定平台上的 GPUI 规范按键序列；空绑定、未知动作或无效语法返回 None。
+///
+/// @author kongweiguang
+fn canonical_binding_sequence(
+    preference: &KeybindingPreference,
+    platform: KeybindingPlatform,
+) -> Option<String> {
+    let action = KeybindingAction::from_id(&preference.action)?;
+    let selected = effective_binding(preference, platform);
+    if selected.trim().is_empty() {
+        return None;
+    }
+    let normalized = normalize_legacy_binding(selected);
+    let binding = KeyBinding::load(
+        &normalized,
+        Box::new(KerminalShortcutAction { action }),
+        None,
+        false,
+        None,
+        &DummyKeyboardMapper,
+    )
+    .ok()?;
+    Some(
+        binding
+            .keystrokes()
+            .iter()
+            .map(|stroke| stroke.unparse())
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
+}
+
+/// 在运行期为缺失的内置动作补齐默认快捷键，不改写用户磁盘配置。
+///
+/// 完整保留 `configured` 中的每一条记录（包括自定义键位、未知动作与显式清空禁用为 `""` 的条目）；
+/// 仅对配置中尚未出现该 action 的内置默认项，在目标平台有效键位非空且与已有生效键位（及已并入默认项）
+/// 无作用域/前缀冲突时才纳入返回列表，确保用户显式配置永远优先且不引入伪冲突。
+///
+/// @author kongweiguang
+pub(crate) fn merge_runtime_default_keybindings(
+    configured: &[KeybindingPreference],
+    platform: KeybindingPlatform,
+) -> Vec<KeybindingPreference> {
+    let mut merged = configured.to_vec();
+    let existing_actions = configured
+        .iter()
+        .map(|preference| preference.action.as_str())
+        .collect::<HashSet<_>>();
+    let mut active_bindings = configured
+        .iter()
+        .filter_map(|preference| {
+            canonical_binding_sequence(preference, platform)
+                .map(|sequence| (preference.scope, sequence))
+        })
+        .collect::<Vec<_>>();
+
+    for default in SettingsSnapshot::default().keybindings {
+        if existing_actions.contains(default.action.as_str()) {
+            continue;
+        }
+        let Some(canonical) = canonical_binding_sequence(&default, platform) else {
+            continue;
+        };
+        let conflicts = active_bindings
+            .iter()
+            .any(|(existing_scope, existing_sequence)| {
+                sequences_overlap(existing_sequence, &canonical)
+                    && scopes_overlap(*existing_scope, default.scope)
+            });
+        if conflicts {
+            continue;
+        }
+        active_bindings.push((default.scope, canonical));
+        merged.push(default);
+    }
+
+    merged
+}
+
+/// 计算当前平台运行期真正生效的内置动作快捷键展示映射，供命令面板与菜单复用。
+///
+/// 严格复用 `merge_runtime_default_keybindings`、`effective_binding` 与 `canonical_binding_sequence`：
+/// 仅当某内置动作首次出现、语法有效且不与先前生效绑定冲突时，才收录去空白后的可读快捷键文本；
+/// 显式清空禁用或被冲突跳过的动作均不返回，确保界面显示永远与实际运行态分发一致。
+///
+/// @author kongweiguang
+pub(crate) fn effective_runtime_shortcuts(
+    configured: &[KeybindingPreference],
+    platform: KeybindingPlatform,
+) -> BTreeMap<KeybindingAction, String> {
+    let merged = merge_runtime_default_keybindings(configured, platform);
+    let mut shortcuts = BTreeMap::new();
+    let mut seen_actions = HashSet::new();
+    let mut active_bindings: Vec<(KeybindingScope, String)> = Vec::new();
+
+    for preference in &merged {
+        let Some(action) = KeybindingAction::from_id(&preference.action) else {
+            continue;
+        };
+        if !seen_actions.insert(action) {
+            continue;
+        }
+        let Some(canonical) = canonical_binding_sequence(preference, platform) else {
+            continue;
+        };
+        let conflicts = active_bindings
+            .iter()
+            .any(|(existing_scope, existing_sequence)| {
+                sequences_overlap(existing_sequence, &canonical)
+                    && scopes_overlap(*existing_scope, preference.scope)
+            });
+        if conflicts {
+            continue;
+        }
+        active_bindings.push((preference.scope, canonical));
+        let display = effective_binding(preference, platform).trim().to_owned();
+        if !display.is_empty() {
+            shortcuts.insert(action, display);
+        }
+    }
+
+    shortcuts
+}
+
+/// 查询单个内置动作在当前平台运行期真正生效的可读快捷键文本；被禁用或冲突跳过时返回 `None`。
+///
+/// @author kongweiguang
+pub(crate) fn effective_action_shortcut(
+    configured: &[KeybindingPreference],
+    action: KeybindingAction,
+    platform: KeybindingPlatform,
+) -> Option<String> {
+    effective_runtime_shortcuts(configured, platform).remove(&action)
 }
 
 #[cfg(test)]

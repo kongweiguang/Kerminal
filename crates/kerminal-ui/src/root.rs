@@ -3263,6 +3263,40 @@ impl RootView {
             workspace_render::WorkspaceRenderEvent::CancelSplitCandidate { preview } => {
                 self.cancel_unadmitted_workspace_split(&preview, cx);
             }
+            workspace_render::WorkspaceRenderEvent::TerminalAction {
+                tab_id,
+                pane_id,
+                action,
+            } => {
+                if self.workspace_modal_active(window, cx)
+                    || self.quit_ready_intent.is_some()
+                    || gpui_kit::component::WindowExt::has_active_dialog(window, cx)
+                    || window.has_active_prompt()
+                    || self.center_panel != CenterPanel::Terminal
+                    || self.visible_workspace_tab_id().as_ref() != Some(&tab_id)
+                    || !self
+                        .workspace_runtime
+                        .pane(&pane_id)
+                        .is_some_and(|pane| pane.tab_id == tab_id)
+                {
+                    return;
+                }
+                if !self.focus_workspace_pane(tab_id.clone(), pane_id.clone(), window, cx) {
+                    return;
+                }
+                let focused_matches =
+                    self.workspace_controller
+                        .as_ref()
+                        .is_some_and(|controller| {
+                            let snapshot = controller.snapshot();
+                            snapshot.active_tab_id.as_ref() == Some(&tab_id)
+                                && snapshot.focused_pane_id.as_ref() == Some(&pane_id)
+                        });
+                if !focused_matches {
+                    return;
+                }
+                self.dispatch_keybinding_action(action, window, cx);
+            }
             workspace_render::WorkspaceRenderEvent::Pane { tab_id, event } => {
                 // 失败且没有 session/orphan 的候选只剩占位；其它 pane 的关闭或分屏
                 // 不应被一个不存在清理回执的失败项挡住。激活等其他事件保持候选可见。
@@ -4346,7 +4380,15 @@ impl RootView {
             workspace_broadcast,
             pending_key_commits: VecDeque::new(),
             key_commit_generation: 0,
-            keybinding_runtime: keybindings::RootKeybindingRuntime::default(),
+            keybinding_runtime: {
+                let mut runtime = keybindings::RootKeybindingRuntime::default();
+                let defaults = crate::keybindings::merge_runtime_default_keybindings(
+                    &[],
+                    crate::keybindings::KeybindingPlatform::current(),
+                );
+                runtime.update(&defaults);
+                runtime
+            },
             plugin_commands: plugin_commands::PluginCommandState::default(),
             keybinding_focus: keybinding_focus::KeybindingFocusTracker::default(),
             terminal_command_suggestions: command_suggestions::TerminalCommandSuggestionBridge::new(
@@ -5075,7 +5117,11 @@ impl RootView {
         let show_tab_numbers = settings.terminal.show_tab_numbers;
         let confirm_terminal_close = settings.terminal.confirm_close_tab;
         let suggestion_settings = settings.terminal.inline_suggestion.clone();
-        self.keybinding_runtime.update(&settings.keybindings);
+        let runtime_keybindings = crate::keybindings::merge_runtime_default_keybindings(
+            &settings.keybindings,
+            crate::keybindings::KeybindingPlatform::current(),
+        );
+        self.keybinding_runtime.update(&runtime_keybindings);
         self.install_plugin_command_bindings();
         if let Some(commands) = self.services.commands.as_ref() {
             commands.update_suggestion_settings(&suggestion_settings);

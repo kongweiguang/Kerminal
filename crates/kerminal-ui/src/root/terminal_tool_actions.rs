@@ -44,12 +44,12 @@ pub(super) fn handle_terminal_tools_event_from(
         }
         TerminalToolsEvent::BroadcastStop => stop_broadcast(root, source, cx),
         TerminalToolsEvent::BroadcastCancel => cancel_broadcast_draft(root, source, cx),
-        TerminalToolsEvent::LogStart { session_id } => {
+        TerminalToolsEvent::LogStart { session_id, format } => {
             run_log_action(
                 root,
                 source,
                 session_id.clone(),
-                LogAction::Start(SessionLogFormat::PlainText),
+                LogAction::Start(*format),
                 cx,
             );
         }

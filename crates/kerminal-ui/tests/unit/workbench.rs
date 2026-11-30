@@ -1292,3 +1292,29 @@ fn agent_launcher_host_reserves_terminal_height(app: &mut gpui_kit::TestAppConte
         "terminal must own the remaining host height: terminal={terminal:?}"
     );
 }
+
+/// 顶部命令面板按钮的悬停提示实时反映生效快捷键，用户禁用快捷键后仅保留动作名称。
+///
+/// @author kongweiguang
+#[test]
+fn command_palette_tooltip_reflects_live_and_disabled_shortcut() {
+    let default_tooltip = super::workbench_command_palette_tooltip(Some("Ctrl+Shift+P"));
+    assert!(
+        default_tooltip.contains("(Ctrl+Shift+P)"),
+        "active shortcut tooltip should include the effective binding: {default_tooltip}"
+    );
+
+    let custom_tooltip = super::workbench_command_palette_tooltip(Some("Cmd+K"));
+    assert!(
+        custom_tooltip.contains("(Cmd+K)"),
+        "custom shortcut tooltip should reflect user override: {custom_tooltip}"
+    );
+
+    for disabled in [None, Some(""), Some("   ")] {
+        let tooltip = super::workbench_command_palette_tooltip(disabled);
+        assert!(
+            !tooltip.contains('(') && !tooltip.contains(')'),
+            "disabled shortcut tooltip must omit empty parentheses: {tooltip}"
+        );
+    }
+}

@@ -1517,6 +1517,52 @@ pub(super) fn render_workbench(
                 }
             })),
     );
+    let command_palette_shortcut = crate::keybindings::effective_action_shortcut(
+        root.settings_snapshot
+            .as_ref()
+            .map(|settings| settings.keybindings.as_slice())
+            .unwrap_or(&[]),
+        crate::keybindings::KeybindingAction::WorkspaceCommandPalette,
+        crate::keybindings::KeybindingPlatform::current(),
+    );
+    let command_palette_tooltip =
+        workbench_command_palette_tooltip(command_palette_shortcut.as_deref());
+    let command_palette_slot = div()
+        .id("workbench-command-palette-slot")
+        .occlude()
+        .flex_shrink_0()
+        .h_full()
+        .pr_1()
+        .flex()
+        .items_center()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(
+            Button::new("workbench-command-palette")
+                .compact()
+                .ghost()
+                .icon(IconName::Search)
+                .w(px(24.))
+                .h(px(24.))
+                .flex_none()
+                .accessibility_label(command_palette_tooltip.clone())
+                .tooltip(command_palette_tooltip)
+                .tab_stop(true)
+                .on_click(cx.listener(|root, _: &ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    if root.workspace_modal_active(window, cx)
+                        || root.quit_ready_intent.is_some()
+                        || window.has_active_dialog(cx)
+                        || window.has_active_prompt()
+                    {
+                        return;
+                    }
+                    root.open_quick_open(
+                        crate::features::quick_open::QuickOpenMode::CommandPalette,
+                        window,
+                        cx,
+                    );
+                })),
+        );
     let title_content = div()
         .id("workbench-title-content")
         .flex_1()
@@ -1546,7 +1592,8 @@ pub(super) fn render_workbench(
                         .h_full()
                         .overflow_hidden()
                         .child(root.workspace_tabs_view.clone()),
-                ),
+                )
+                .child(command_palette_slot),
         );
     let title_content = title_content.into_any_element();
 
@@ -4094,6 +4141,22 @@ fn empty_terminal_workspace_slot(
             )
         })
         .into_any_element()
+}
+
+/// 按当前生效快捷键生成命令面板按钮的悬停提示与可访问名称；显式禁用快捷键时仅保留动作名。
+///
+/// @author kongweiguang
+fn workbench_command_palette_tooltip(shortcut: Option<&str>) -> gpui_kit::SharedString {
+    match shortcut
+        .map(str::trim)
+        .filter(|binding| !binding.is_empty())
+    {
+        Some(shortcut) => crate::locale::text(
+            format!("命令面板 ({shortcut})"),
+            format!("Command Palette ({shortcut})"),
+        ),
+        None => crate::locale::text("命令面板", "Command Palette"),
+    }
 }
 
 /// 只把活动终端标签当前明确聚焦且属于该 layout 的 pane 交给底部工具栏。

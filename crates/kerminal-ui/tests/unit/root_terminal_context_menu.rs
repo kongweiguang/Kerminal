@@ -10,9 +10,11 @@ use kerminal_domain::{
 
 use crate::features::workspace_panes::WorkspacePaneEvent;
 use crate::root::terminal_context_menu::{
-    TerminalContextMenuAction, binding_matches_exactly, clear_screen_input_event,
-    split_menu_action_requires_terminal_focus, terminal_right_click_requires_focus,
-    terminal_split_menu_actions, workspace_pane_event_for_menu_action,
+    ContextMenuAnchorMode, TerminalContextMenuAction, binding_matches_exactly,
+    clear_screen_input_event, resolve_context_menu_anchor_mode,
+    split_menu_action_requires_terminal_focus, terminal_context_menu_requires_target_anchor,
+    terminal_right_click_requires_focus, terminal_split_menu_actions,
+    workspace_pane_event_for_menu_action,
 };
 use crate::terminal_interaction::TerminalRightClickAction;
 use kerminal_domain::workspace::SplitDirection;
@@ -134,10 +136,72 @@ fn only_split_menu_actions_anchor_terminal_focus_before_handoff() {
         TerminalContextMenuAction::CopySelection,
         TerminalContextMenuAction::ClearSelection,
         TerminalContextMenuAction::SelectAll,
+        TerminalContextMenuAction::CopyLastCommandOutput,
+        TerminalContextMenuAction::QuickSelect,
+        TerminalContextMenuAction::ToggleCopyMode,
         TerminalContextMenuAction::Paste,
         TerminalContextMenuAction::Search,
+        TerminalContextMenuAction::ClearScrollback,
         TerminalContextMenuAction::ClearScreen,
     ] {
         assert!(!split_menu_action_requires_terminal_focus(action));
     }
+}
+
+/// 新增的命令输出复制、快速选择、Vi 复制模式与清空历史动作都必须锚定回原 binding 后执行，
+/// 避免未聚焦分屏上的右键动作落到其它终端。
+///
+/// @author kongweiguang
+#[test]
+fn context_menu_target_anchor_covers_command_output_selection_and_scrollback_actions() {
+    for action in [
+        TerminalContextMenuAction::CopyLastCommandOutput,
+        TerminalContextMenuAction::QuickSelect,
+        TerminalContextMenuAction::ToggleCopyMode,
+        TerminalContextMenuAction::ClearScrollback,
+    ] {
+        assert!(terminal_context_menu_requires_target_anchor(action));
+    }
+    for action in [
+        TerminalContextMenuAction::CopySelection,
+        TerminalContextMenuAction::ClearSelection,
+        TerminalContextMenuAction::SelectAll,
+        TerminalContextMenuAction::Paste,
+        TerminalContextMenuAction::Search,
+        TerminalContextMenuAction::ClearScreen,
+        TerminalContextMenuAction::Split {
+            direction: SplitDirection::Horizontal,
+            before: false,
+        },
+    ] {
+        assert!(!terminal_context_menu_requires_target_anchor(action));
+    }
+}
+
+/// 模态阻断必须先于焦点变更拒绝右键动作；菜单打开期间终端由运行态退入只读历史时，
+/// 只要同一 `UiSessionBinding` 的视图绑定仍有效就平滑回退到历史锚点。
+///
+/// @author kongweiguang
+#[test]
+fn context_menu_anchor_mode_respects_modals_and_live_to_history_transition() {
+    assert_eq!(
+        resolve_context_menu_anchor_mode(true, true, true),
+        ContextMenuAnchorMode::Unavailable
+    );
+    assert_eq!(
+        resolve_context_menu_anchor_mode(true, false, true),
+        ContextMenuAnchorMode::Unavailable
+    );
+    assert_eq!(
+        resolve_context_menu_anchor_mode(false, true, true),
+        ContextMenuAnchorMode::LiveCanvas
+    );
+    assert_eq!(
+        resolve_context_menu_anchor_mode(false, false, true),
+        ContextMenuAnchorMode::ReadOnlyHistory
+    );
+    assert_eq!(
+        resolve_context_menu_anchor_mode(false, false, false),
+        ContextMenuAnchorMode::Unavailable
+    );
 }

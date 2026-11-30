@@ -632,6 +632,18 @@ pub trait SessionService: Send + Sync {
         Err(AppError::unsupported("当前会话服务不支持清理终端历史"))
     }
 
+    /// 按同一可见终端绑定原子核验 owner/generation 后清理屏幕与历史，消除重连窗口的 TOCTOU 竞态。
+    ///
+    /// 适配器必须在验证 owner/generation 与清理 engine 的同一 session 锁期间执行；
+    /// 已失效绑定不得落到其它会话。默认拒绝未实现该原子能力的独立 adapter。
+    ///
+    /// @author kongweiguang
+    async fn clear_scrollback_ui(&self, _binding: UiSessionBinding) -> AppResult<()> {
+        Err(AppError::unsupported(
+            "当前会话服务不支持按可见终端绑定清理终端历史",
+        ))
+    }
+
     /// 在同一引擎中查找并跳转 prompt，避免调用方使用过期的网格坐标。
     ///
     /// @author kongweiguang

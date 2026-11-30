@@ -72,6 +72,14 @@ pub(super) fn default_keybindings() -> Vec<KeybindingPreference> {
             KeybindingScope::Terminal,
         ),
         (
+            "terminal.clearScrollback",
+            "清空终端与历史",
+            "Ctrl+Shift+K",
+            "Ctrl+Shift+K",
+            "Cmd+K",
+            KeybindingScope::Terminal,
+        ),
+        (
             "workspace.newWindow",
             "新建窗口",
             "Ctrl+Shift+N",

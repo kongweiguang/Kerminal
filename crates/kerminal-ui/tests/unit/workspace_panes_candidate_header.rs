@@ -153,6 +153,14 @@ fn pending_split_keeps_header_controls_and_closes_candidate(app: &mut TestAppCon
         visual,
         &format!("pane-split-vertical-after-{}-trigger", candidate.as_str()),
     );
+    button_bounds(visual, &format!("pane-more-actions-{}", source.as_str()));
+    let candidate_more_id: ElementId = format!("pane-more-actions-{}", candidate.as_str()).into();
+    visual.update(|window, _| {
+        assert!(
+            gpui_kit::base::test_support::find(window, &[], &candidate_more_id).is_none(),
+            "candidate preview pane must not render the more-actions menu trigger"
+        );
+    });
     assert!(
         visual.debug_bounds("rr-workspace-pane-prepare").is_some(),
         "candidate status badge must occupy its own slot instead of replacing controls"
