@@ -404,7 +404,10 @@ async fn source_digest(source: &std::path::Path) -> Result<(u64, String)> {
         hasher.update(&buffer[..read]);
         bytes += read as u64;
     }
-    Ok((bytes, format!("{:x}", hasher.finalize())))
+    Ok((
+        bytes,
+        kerminal_infrastructure::encode_lower_hex(&hasher.finalize()),
+    ))
 }
 
 /// 小型控制命令保留短读取期限，避免心跳和单文件探针受目录校验预算影响。
@@ -841,11 +844,14 @@ fn directory_probe_fixture() -> Result<(tempfile::TempDir, String)> {
         let name = format!("item-{index:04}.bin");
         let content = format!("kerminal-directory-fixture-{index:04}\n");
         std::fs::write(source.path().join(&name), content.as_bytes())?;
-        let digest = Sha256::digest(content.as_bytes());
-        let entry = format!("{digest:x}  {name}\n");
+        let digest = kerminal_infrastructure::encode_lower_hex(&Sha256::digest(content.as_bytes()));
+        let entry = format!("{digest}  {name}\n");
         manifest.update(entry.as_bytes());
     }
-    Ok((source, format!("{:x}", manifest.finalize())))
+    Ok((
+        source,
+        kerminal_infrastructure::encode_lower_hex(&manifest.finalize()),
+    ))
 }
 
 /// 仅删除新建私有目录中确定属于本夹具的名称；任何额外条目都会保留 owner 并使清理失败。

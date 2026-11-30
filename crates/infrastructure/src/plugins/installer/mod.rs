@@ -123,9 +123,9 @@ impl PackageInstaller {
         .map_err(layout_app_error)?;
         let canonical = fs::canonicalize(&staging_root)
             .map_err(|e| AppError::infrastructure_with_source("解析插件暂存路径失败", e))?;
-        let disks = sysinfo::Disks::new_with_refreshed_list();
+        let disks = sysinfo::Disks::new_with_refreshed_list()
+            .map_err(|e| AppError::infrastructure_with_source("读取磁盘空间列表失败", e))?;
         let disk = disks
-            .list()
             .iter()
             .filter(|disk| path_on_mount(&canonical, disk.mount_point()))
             .max_by_key(|disk| disk.mount_point().components().count())
@@ -592,7 +592,7 @@ fn file_digest(path: &Path, cancellation: &CancellationToken) -> AppResult<(u64,
         }
         hasher.update(&buffer[..read]);
     }
-    Ok((count, format!("{:x}", hasher.finalize())))
+    Ok((count, crate::encode_lower_hex(&hasher.finalize())))
 }
 
 /// 保留冲突和未知提交类别，其余底层错误留在诊断链中。

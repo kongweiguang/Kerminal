@@ -132,6 +132,7 @@ fn color_scheme_name(scheme: AppColorScheme) -> &'static str {
 }
 
 /// 缩略图只投影真实语义色，不读取图片、启动新窗口或更改当前全局主题。
+/// 补一层轻边框防止浅色模式下纯白面板预览融进白色设置卡片。
 ///
 /// @author kongweiguang
 fn palette_preview(theme: ThemeTokens) -> impl IntoElement {
@@ -140,6 +141,8 @@ fn palette_preview(theme: ThemeTokens) -> impl IntoElement {
         .h_8()
         .overflow_hidden()
         .rounded(theme.radius_sm)
+        .border_1()
+        .border_color(theme.border.opacity(0.65))
         .bg(theme.background)
         .flex()
         .child(div().w_3().h_full().bg(theme.sidebar))

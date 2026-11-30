@@ -11,8 +11,8 @@ use super::{
 };
 use crate::features::files::action_test_support as support;
 use gpui_kit::{
-    AppContext as _, Focusable as _, KeyUpEvent, Keystroke, MouseButton, ScrollDelta,
-    ScrollWheelEvent, Subscription, TestAppContext, VisualTestContext, point, px, size,
+    AppContext as _, Focusable as _, KeyUpEvent, Keystroke, MouseButton, ScrollDelta, ScrollEvent,
+    Subscription, TestAppContext, VisualTestContext, point, px, size,
 };
 use kerminal_domain::{connections::RemoteProtocol, files::FileEndpoint, identity::HostId};
 
@@ -647,7 +647,7 @@ fn host_tabs_reveal_active_and_keyboard_focus_in_narrow_workspace(app: &mut Test
         .update(|window, _| window.debug_selector_bounds("files-host-tabs-0"))
         .expect("left host strip");
     visual.simulate_mouse_move(viewport.center(), None, Default::default());
-    visual.simulate_event(ScrollWheelEvent {
+    visual.simulate_event(ScrollEvent {
         position: viewport.center(),
         delta: ScrollDelta::Pixels(point(px(5_000.), px(0.))),
         ..Default::default()

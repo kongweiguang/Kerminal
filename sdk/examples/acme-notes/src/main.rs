@@ -113,6 +113,7 @@ impl Ctx {
 
 /// 普通模式只通过标准输入输出收发协议帧，诊断只写标准错误。
 fn main() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
     if let Err(error) = run() {
         eprintln!("acme-notes: {error}");
         process::exit(1);

@@ -349,27 +349,28 @@ fn is_plain_text_stroke(keystroke: &Keystroke) -> bool {
 ///
 /// @author kongweiguang
 pub(super) fn context_stack(scope: KeybindingFocusScope) -> Option<Vec<KeyContext>> {
-    let mut app = KeyContext::new_with_defaults();
+    let os = KeybindingPlatform::current().operating_system();
+    let mut app = KeyContext::new_with_defaults(os);
     app.add(KeybindingContext::App.as_gpui_identifier());
 
     match scope {
         KeybindingFocusScope::App => Some(vec![app]),
         KeybindingFocusScope::Workspace => {
-            let mut workspace = KeyContext::new_with_defaults();
+            let mut workspace = KeyContext::new_with_defaults(os);
             workspace.add(KeybindingContext::Workspace.as_gpui_identifier());
             Some(vec![app, workspace])
         }
         KeybindingFocusScope::Terminal => {
-            let mut workspace = KeyContext::new_with_defaults();
+            let mut workspace = KeyContext::new_with_defaults(os);
             workspace.add(KeybindingContext::Workspace.as_gpui_identifier());
-            let mut terminal = KeyContext::new_with_defaults();
+            let mut terminal = KeyContext::new_with_defaults(os);
             terminal.add(KeybindingContext::Terminal.as_gpui_identifier());
             Some(vec![app, workspace, terminal])
         }
         KeybindingFocusScope::Editor => {
-            let mut workspace = KeyContext::new_with_defaults();
+            let mut workspace = KeyContext::new_with_defaults(os);
             workspace.add(KeybindingContext::Workspace.as_gpui_identifier());
-            let mut editor = KeyContext::new_with_defaults();
+            let mut editor = KeyContext::new_with_defaults(os);
             editor.add(KeybindingContext::TextInput.as_gpui_identifier());
             Some(vec![app, workspace, editor])
         }

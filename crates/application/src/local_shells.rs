@@ -72,7 +72,12 @@ impl LocalShellCandidate {
     /// 首次初始化与重新扫描共用持久化 ID；安装路径变化或用户改名都不会另建一份模板。
     /// @author kongweiguang
     pub fn standard_profile_id(&self) -> String {
-        format!("standard-{:x}", Sha256::digest(self.id.as_bytes()))
+        let mut id = String::from("standard-");
+        for byte in Sha256::digest(self.id.as_bytes()) {
+            use std::fmt::Write as _;
+            let _ = write!(&mut id, "{byte:02x}");
+        }
+        id
     }
 
     /// 返回适合列表展示的本地化候选名称，不把 executable 路径当作标题。

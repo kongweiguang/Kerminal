@@ -18,8 +18,9 @@
 | `data/command.sqlite` | 命令历史与索引，由应用管理；不要直接替换或编辑。 |
 | `data/port-forwards/definitions.json` | 应用管理的转发定义，schema 为 1；不保存 PID、监听器或自动启动状态，不通过 MCP CRUD 编辑。 |
 | `data/transfer-recovery.json` | 应用管理的传输恢复事实，`schemaVersion` 为 1；不是待重放任务清单，不手改状态或清理所有权。 |
-| `secrets/vault.toml` | 加密凭据正文；由凭据流程维护，可参与配置同步。 |
-| `secrets/vault-key.toml` | 本机解密密钥，不进 Git 或同步，也不复制到聊天和日志。 |
+| `secrets/vault.toml` | 加密凭据正文；由凭据流程维护，端到端加密同步按单条凭据 ID 自动合并。 |
+| `secrets/vault-key.toml` | 本机解密密钥，绝不以明文同步、也不复制到聊天和日志；跨设备同步时经同步口令信封加密包裹传输。 |
+| `sync/` | 本机同步连接配置、状态基线与备份；仅限本机维护，不参与跨设备同步。 |
 
 普通 TOML 文件使用 `schema_version = 1`；`hosts/*.toml` 使用 `schema_version = 3` 并显式写 `protocol`。当前 schema 不匹配或字段损坏时，应用保留原件并进入只读恢复；validator 不会自动迁移或修复文件。0.4 以前的 host 格式只通过一次性迁移转换，普通读取不会猜测旧字段或补默认值。
 
@@ -328,8 +329,8 @@ updated_at = "<preserve-existing-timestamp>"
 - 只改请求涉及的文件和字段；保留现有 schema、注释、未知字段、时间戳和排序。应用写入按原始文件 revision 做并发检查。
 - 文件 ID 使用 ASCII 字母、数字、点、下划线或连字符；不能是 `.` 或 `..`。普通 host ID 不能是保留名 `groups`，路径文件名 stem 必须与文档 `id` 一致。
 - `hosts/groups.toml` 的 `groups[].id` 必须唯一。本地和远程 Host 的 `group_id` 若设置，必须引用现存分组；Profile 不保存分组。`__ungrouped__` 是运行时标识，不写入文件。
-- 不要手工编辑 `secrets/`。`vault-key.toml`、密钥备份、`.storage-transactions/`、vault 事务 journal、SQLite、运行日志、Agent 运行态文件和 `.storage.lock` 属于本机状态；加密 `vault.toml` 可以同步。
-- 未经请求不要直接编辑 `workspace/session.json`、`data/command.sqlite` 或 `secrets/`。`.gitignore` 必须排除本机 vault key 和备份，不能因此排除加密 vault 正文。
+- 不要手工编辑 `secrets/` 或 `sync/`。`vault-key.toml`、`sync-secrets.enc`、密钥备份、`.storage-transactions/`、vault 事务 journal、`sync/`、SQLite、运行日志、Agent 运行态文件和 `.storage.lock` 属于本机状态；跨设备同步由应用内置端到端加密引擎自动打包处理。
+- 未经请求不要直接编辑 `workspace/session.json`、`data/command.sqlite`、`sync/` 或 `secrets/`。
 
 ## 校验
 

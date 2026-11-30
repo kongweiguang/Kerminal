@@ -123,6 +123,7 @@ async fn download_verified(
             attempt.stop()
         }
     });
+    crate::ensure_rustls_ring_provider();
     let mut builder = Client::builder();
     for certificate in additional_trust_roots {
         builder = builder.add_root_certificate(certificate.clone());

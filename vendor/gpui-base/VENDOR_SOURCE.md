@@ -2,49 +2,63 @@
 
 # Vendored source
 
-`gpui-base 0.7.3` is copied from the resolved Cargo registry source. Its package
-metadata identifies the upstream repository snapshot and source directory:
+`gpui-base 0.11.0` and `gpui-component 0.11.0` are copied from the resolved Cargo registry source.
+Their package metadata identifies the upstream repository snapshot and source directories:
 
 - Upstream: https://github.com/longbridge/gpui-kit
-- Crate version: `gpui-base 0.7.3`
-- Upstream source commit: `67265a36e260ffe03c5aaebdcd8d654dbf892eab`
-- Source path: `crates/base`
+- Crate versions: `gpui-base 0.11.0`, `gpui-component 0.11.0`
+- Upstream source commit: `e97fe438129c5e4ccab504f2e6fafd9a4e396bba`
+- Source paths: `crates/base`, `crates/component`
 - License: Apache-2.0; see `LICENSE-APACHE`
 
-The local tooltip change binds a managed hover request to the originating
-`GlobalElementId`. A deferred element validates that source against the
-completed current-frame hover registration before painting its popup. The
-registration is limited to visible elements with hover callbacks and is
-preserved across cached prepaint reuse. An invalidated request is not revived
-by remounting an element with the same ID; a fresh hover creates a new request.
-The matching `gpui-pre` frame-registration patch is documented in
-`../gpui-pre/VENDOR_SOURCE.md`.
+## Removed local patches (superseded by upstream `0.11.0` or unused)
 
-The source lifecycle regression is an explicit integration target because this
-crate disables Cargo's automatic test discovery. It exercises cached frames,
-occlusion, grace movement, persistent entities, and keyed or manually rendered
-view unmount/remount through GPUI's public event and draw paths. It requires the
-`test-support` feature and runs with:
+1. `gpui-base/src/root.rs`: FocusTrap Tab cycle limit fix (fixed upstream in `0.11.0`).
+2. `gpui-base/src/resizable/panel.rs`: stale `resizing_panel_ix` fix (fixed upstream in `0.11.0`).
+3. `gpui-base/src/resizable/{mod.rs,panel.rs}`: `preserve_panel_size_on_container_resize` & `preferred_panel_size` (replaced upstream by `ResizablePanel::fixed()`).
+4. `gpui-base/src/{global_state.rs,popover.rs}` & `gpui-component/src/{combobox.rs,select.rs,menu/context_menu.rs}`: window-scoped `DeferredPopoverRegistration` (unused).
+5. `gpui-base/src/positioner.rs` (`Positioner::center`) & `gpui-component/src/dialog/dialog.rs` (`Dialog::centered`) (native `Dialog::centered()` / `AlertDialog::centered()` in `0.11.0`).
+6. `gpui-component/src/button/button.rs`: `Button::focus_handle` (native `Button::track_focus(&FocusHandle)` in `0.11.0`).
+7. `gpui-component/src/menu/context_menu.rs`: nested context menu bubbling fix (fixed upstream in `0.11.0`).
+8. `gpui-component/src/theme/color.rs`: `parse_hex` non-ASCII panic fix (fixed upstream in `0.11.0`).
+9. `gpui-component/src/menu/popup_menu.rs`: hardcoded `.debug_selector(|| "rr-popup-menu".into())` (use upstream `"popup-menu"`).
 
-```text
-cargo test -p gpui-base --test tooltip_source_lifecycle --no-default-features --features test-support
-```
+## Retained minimal local patches
 
-本地还为 `InputState` 增加只读 `is_composing()`，仅公开是否存在输入法组合文本，
-不暴露组合文本或选区。标签重命名在按键 action 处理前读取该状态，避免输入组件
-清除 marked range 后，外层将候选确认或取消误判为保存、关闭编辑。
+### `vendor/gpui-base`
 
-ResizeHandle 在左键 MouseDown capture 阶段仅对实际顶层 hitbox 阻止默认聚焦，
-避免拖动分隔线时焦点跳到父面板；覆盖层和相邻控件仍按自身 hitbox 正常取得焦点。
-事件仍继续进入原有 bubble 按下、拖动和释放流程。回归用例放在
-`src/resizable/resize_handle.rs` 的内嵌 GPUI headless tests 中。
-当前应用 workspace 没有将 gpui-base 列为成员，不能从根目录使用 `-p gpui-base`
-运行其测试。验证时在独立测试目录保留 `vendor/gpui-base` 层级并复制根 `README.md`
-（现有 text-view 测试在编译时读取它），在副本 manifest 添加空 `[workspace]`，
-并通过 Cargo 配置复用应用根 manifest 中的全部本地 `[patch.crates-io]`；
-在这个独立包目录定向运行，保持生产 manifest 和锁文件不变：
+1. **`src/input/base/state.rs`**:
+   - `InputBaseState::is_composing(&self) -> bool` — `Upstream PR: longbridge/gpui-kit#4222`.
+   - `EntityInputHandler::unmark_text`: calls `cx.notify()` when `ime_marked_range` is cleared — `Upstream PR: longbridge/gpui-kit#4230 (merged, awaiting release)`.
+2. **`src/resizable/resize_handle.rs` & `src/resizable/panel.rs`**:
+   - Capture-phase left-click `prevent_default()` focus guard on top hitbox + apply pointer position on first drag-threshold frame — `Upstream PR: longbridge/gpui-kit#4227 (approved)`.
+3. **`src/tooltip.rs` & `tests/tooltip_source_lifecycle.rs`**:
+   - Managed tooltip trigger source lifecycle guard (`TooltipSourceGuard`, relies on `gpui-pre`'s `managed_tooltip_trigger` / `managed_tooltip_source_is_live`; documented in `../gpui-pre/VENDOR_SOURCE.md`).
+   - Explicit integration target `tooltip_source_lifecycle` declared in `Cargo.toml` (requires `test-support` feature).
+4. **`src/positioner.rs`, `src/popup.rs`, `src/popover.rs`**:
+   - Opt-in `auto_flip`, `trigger_width(min, max)`, `available_height(min_space, max_h)`, `trigger_on_mouse_down(bool)` adapted for `0.11.0` RTL `LayoutDirection`.
+5. **`src/test_support.rs`**:
+   - `ElementSnapshot::tracked_focus_id()` and `ElementSnapshot::supports_click()`.
 
-```text
-cargo --config <本地patch配置> test --no-default-features --features test-support --lib resize_handle_focus_guard_respects_top_hitbox_and_adjacent_controls
-cargo --config <本地patch配置> test --no-default-features --features test-support --lib first_threshold_move_resizes_and_mouse_up_emits_once
-```
+### `vendor/gpui-component`
+
+1. **`src/input/input.rs`**:
+   - Forward non-disabled left-click on padding to `InputState` focus with `prevent_default()` — `Upstream PR: longbridge/gpui-kit#4223 (approved)`.
+   - Opt-in `Input::hover_style(StyleRefinement)`.
+2. **`src/select.rs`**:
+   - Opt-in `Select::hover_style(StyleRefinement)`.
+3. **`src/theme/color.rs`**:
+   - `Hsla::to_hex` channel rounding via `.clamp(0., 1.).round() as u8` — `Upstream PR: longbridge/gpui-kit#4224 (approved)`.
+4. **`src/switch.rs`**:
+   - `Switch::label_side(Side)` — `Upstream PR: longbridge/gpui-kit#4225`.
+   - Opt-in `Switch::track_size(width, height)`.
+5. **`src/button/button.rs`**:
+   - `ButtonCustomVariant::hover_foreground(Hsla)` — `Upstream PR: longbridge/gpui-kit#4226`.
+6. **`src/menu/popup_menu.rs` & `src/menu/menu_item.rs`**:
+   - `PopupMenuItem::danger()` — `Upstream PR: longbridge/gpui-kit#4228`.
+   - Long label truncation with `text_ellipsis()` — `Upstream PR: longbridge/gpui-kit#4231 (approved)`.
+   - Menu styling/surface hooks: `surface_style`, `items_style`, `item_style`, `item_checked_style`, `separator_style`, `item_hover_style`, `render_surface`, and `MenuItemElement::interactive_style`.
+7. **`src/popover.rs` & `src/menu/dropdown_menu.rs`**:
+   - Forward `auto_flip`, `trigger_width`, `available_height`, `trigger_on_mouse_down`, `offset`, flipped arrow targeting, and opaque `dropdown_popup` animation.
+8. **`src/dialog/{dialog.rs,alert_dialog.rs,entrance.rs}`**:
+   - Opt-in `backdrop_blur` and `surface_backdrop_filter` (using `Window::paint_backdrop_filter` from `gpui-pre`), preserving `0.11.0` native `centered()` and exit animations.

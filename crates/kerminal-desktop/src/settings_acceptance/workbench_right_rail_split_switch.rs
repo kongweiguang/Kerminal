@@ -1547,7 +1547,8 @@ fn render_logs_snapshot(
                 io::Error::new(io::ErrorKind::InvalidInput, "invalid screenshot filename")
             })?
             .to_owned();
-        let pixel_sha256 = format!("{:x}", Sha256::digest(image.as_raw()));
+        let pixel_sha256 =
+            kerminal_infrastructure::encode_lower_hex(&Sha256::digest(image.as_raw()));
         image.save(&path).map_err(io::Error::other)?;
         Some(CaptureRecord {
             file,
@@ -2186,7 +2187,9 @@ fn region_pixel_sha256(
         let end = row as usize * stride + rect.right as usize * 4;
         hasher.update(&raw[start..end]);
     }
-    Ok(format!("{:x}", hasher.finalize()))
+    Ok(kerminal_infrastructure::encode_lower_hex(
+        &hasher.finalize(),
+    ))
 }
 
 /// 固定区域先按顺序核对 key 和 selector，再要求所有逻辑边界有限且非空；

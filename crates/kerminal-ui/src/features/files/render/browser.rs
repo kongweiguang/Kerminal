@@ -931,7 +931,7 @@ pub(super) fn render_browser(
                     keyboard_names.as_slice(),
                 ) {
                     let modifiers = event.keystroke.modifiers;
-                    let gesture = if modifiers.shift && modifiers.secondary() {
+                    let gesture = if modifiers.shift && modifiers.secondary(cx) {
                         super::super::selection::SelectionGesture::AddRange
                     } else if modifiers.shift {
                         super::super::selection::SelectionGesture::Extend
@@ -941,7 +941,7 @@ pub(super) fn render_browser(
                     pane.select_entry(side, entry, gesture, keyboard_names.as_slice(), cx);
                 }
                 cx.stop_propagation();
-            } else if key == "a" && event.keystroke.modifiers.secondary() {
+            } else if key == "a" && event.keystroke.modifiers.secondary(cx) {
                 let snapshot_is_current = pane.browser_action_snapshot_is_current(
                     side,
                     keyboard_generation,
@@ -2337,11 +2337,11 @@ fn render_entry(view: FileEntryRowView, cx: &mut Context<FilesPane>) -> AnyEleme
                 return;
             }
             let modifiers = event.modifiers();
-            let gesture = if modifiers.shift && modifiers.secondary() {
+            let gesture = if modifiers.shift && modifiers.secondary(cx) {
                 super::super::selection::SelectionGesture::AddRange
             } else if modifiers.shift {
                 super::super::selection::SelectionGesture::Extend
-            } else if modifiers.secondary() {
+            } else if modifiers.secondary(cx) {
                 super::super::selection::SelectionGesture::Toggle
             } else {
                 super::super::selection::SelectionGesture::Replace

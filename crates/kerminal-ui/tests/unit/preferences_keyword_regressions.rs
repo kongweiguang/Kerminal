@@ -1079,7 +1079,7 @@ fn keyword_narrow_window_keeps_scroll_regions_operable(app: &mut TestAppContext)
     reveal_narrow_keyword_outer(visual, &panel, "keyword-rule-list-viewport");
     let before = visual.update(|_, cx| panel.read(cx).content_scroll.offset());
     let list = visual.update(|_, cx| panel.read(cx).keyword_editor.list_scroll.bounds());
-    visual.simulate_event(ScrollWheelEvent {
+    visual.simulate_event(ScrollEvent {
         position: list.center(),
         delta: ScrollDelta::Pixels(point(px(0.), px(-5_000.))),
         ..Default::default()
@@ -1128,7 +1128,7 @@ fn keyword_narrow_window_keeps_scroll_regions_operable(app: &mut TestAppContext)
         outer_before.y + outer_max.y > px(12.),
         "outer page needs remaining scroll space to test list edge propagation"
     );
-    visual.simulate_event(ScrollWheelEvent {
+    visual.simulate_event(ScrollEvent {
         position: list.center(),
         delta: ScrollDelta::Pixels(point(px(0.), px(-12.))),
         ..Default::default()
@@ -1158,7 +1158,7 @@ fn keyword_narrow_window_keeps_scroll_regions_operable(app: &mut TestAppContext)
             content.intersect(&list).center(),
         )
     });
-    visual.simulate_event(ScrollWheelEvent {
+    visual.simulate_event(ScrollEvent {
         position,
         delta: ScrollDelta::Lines(point(0., -3.)),
         ..Default::default()
@@ -1186,7 +1186,7 @@ fn keyword_narrow_window_keeps_scroll_regions_operable(app: &mut TestAppContext)
         assert!(!clip.is_empty());
         (panel.content_scroll.offset(), clip.center())
     });
-    visual.simulate_event(ScrollWheelEvent {
+    visual.simulate_event(ScrollEvent {
         position,
         delta: ScrollDelta::Lines(point(0., 1_000.)),
         ..Default::default()
@@ -1211,7 +1211,7 @@ fn keyword_narrow_window_keeps_scroll_regions_operable(app: &mut TestAppContext)
         assert!(!clip.is_empty());
         (panel.content_scroll.offset(), clip.center())
     });
-    visual.simulate_event(ScrollWheelEvent {
+    visual.simulate_event(ScrollEvent {
         position,
         delta: ScrollDelta::Lines(point(0., 1.)),
         ..Default::default()
@@ -1255,7 +1255,7 @@ fn reveal_narrow_keyword_outer(
         } else {
             -((target.bottom() - content.bottom()).as_f32() + 4.)
         };
-        visual.simulate_event(ScrollWheelEvent {
+        visual.simulate_event(ScrollEvent {
             position: point(content.left() + px(2.), content.center().y),
             delta: ScrollDelta::Pixels(point(px(0.), px(delta))),
             ..Default::default()
@@ -1296,7 +1296,7 @@ fn reveal_narrow_keyword_editor_field(
         } else {
             -((target.0.bottom() - clip.bottom()).as_f32() + 4.)
         };
-        visual.simulate_event(ScrollWheelEvent {
+        visual.simulate_event(ScrollEvent {
             position: clip.center(),
             delta: ScrollDelta::Pixels(point(px(0.), px(delta))),
             ..Default::default()
@@ -1697,7 +1697,7 @@ fn keyword_rule_list_scrolls_to_last_without_hiding_save(app: &mut TestAppContex
     let list_bounds = visual.update(|_, cx| panel.read(cx).keyword_editor.list_scroll.bounds());
     assert!(list_bounds.size.height > px(0.));
     for _ in 0..20 {
-        visual.simulate_event(ScrollWheelEvent {
+        visual.simulate_event(ScrollEvent {
             position: list_bounds.center(),
             delta: ScrollDelta::Lines(point(0., -20.)),
             ..Default::default()

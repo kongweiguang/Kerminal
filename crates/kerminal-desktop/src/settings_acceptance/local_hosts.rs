@@ -450,11 +450,11 @@ fn scroll_local_editor(
                 root.settings_acceptance_local_editor_bounds(cx)
             })
             .ok_or_else(|| io::Error::other("local host editor is not mounted"))?;
-        let event = ScrollWheelEvent {
+        let event = ScrollEvent {
             position: clip.center(),
             delta: ScrollDelta::Pixels(point(px(0.), px(delta))),
             touch_phase: TouchPhase::Moved,
-            ..ScrollWheelEvent::default()
+            ..ScrollEvent::default()
         };
         window.dispatch_event(event.to_platform_input(), app);
         Ok::<_, io::Error>(())

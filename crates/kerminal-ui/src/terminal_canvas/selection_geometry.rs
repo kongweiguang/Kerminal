@@ -51,7 +51,7 @@ pub(super) fn selection_paths(
     cell_width: Pixels,
     line_height: Pixels,
     inset: Pixels,
-) -> Vec<Path<Pixels>> {
+) -> Vec<Path> {
     let left = canvas_bounds.origin.x.as_f32() + inset.as_f32();
     let top = canvas_bounds.origin.y.as_f32() + inset.as_f32();
     let right =
@@ -258,7 +258,7 @@ type RoundedCorner = ((f32, f32), (f32, f32), (f32, f32));
 /// 用二次曲线把尖角替换成小圆角，返回线段起点、控制点和终点。
 ///
 /// @author kongweiguang
-fn rounded_corner(
+pub(super) fn rounded_corner(
     previous: &OutlineVertex,
     current: &OutlineVertex,
     next: &OutlineVertex,
@@ -294,7 +294,7 @@ fn rounded_corner(
 /// 把带直角标记的轮廓编译成一条填充路径；几何退化时返回错误交由调用方跳过。
 ///
 /// @author kongweiguang
-fn build_outline_path(vertices: &[OutlineVertex]) -> Result<Path<Pixels>, String> {
+fn build_outline_path(vertices: &[OutlineVertex]) -> Result<Path, String> {
     if vertices.len() < 3 {
         return Err("selection outline needs at least three vertices".to_owned());
     }

@@ -41,7 +41,7 @@ fn import_is_read_only_when_previewed_and_idempotent_after_commit() {
     let original = legacy_source(&source);
     fs::write(
         target.join(".kerminal-format.toml"),
-        b"data_format = 4\nmigration_contract = 4\n",
+        b"data_format = 4\nmigration_contract = 5\n",
     )
     .unwrap();
     let repository = FileDataMigrationRepository::new(&target);
@@ -105,7 +105,7 @@ fn edited_imported_host_blocks_repeat_without_overwriting() {
     legacy_source(&source);
     fs::write(
         target.join(".kerminal-format.toml"),
-        b"data_format = 4\nmigration_contract = 4\n",
+        b"data_format = 4\nmigration_contract = 5\n",
     )
     .unwrap();
     let repository = FileDataMigrationRepository::new(&target);
@@ -138,7 +138,7 @@ fn edited_imported_host_after_id_gap_still_blocks_repeat() {
     legacy_source(&source);
     fs::write(
         target.join(".kerminal-format.toml"),
-        b"data_format = 4\nmigration_contract = 4\n",
+        b"data_format = 4\nmigration_contract = 5\n",
     )
     .unwrap();
     let host_id = format!("local-{}", super::super::journal::sha256(b"work"));
@@ -195,7 +195,7 @@ fn import_rejects_same_or_nested_roots() {
     fs::create_dir(&nested).unwrap();
     fs::write(
         root.path().join(".kerminal-format.toml"),
-        b"data_format = 4\nmigration_contract = 4\n",
+        b"data_format = 4\nmigration_contract = 5\n",
     )
     .unwrap();
     let repository = FileDataMigrationRepository::new(root.path());

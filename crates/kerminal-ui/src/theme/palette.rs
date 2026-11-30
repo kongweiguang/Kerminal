@@ -45,9 +45,9 @@ struct PaletteHex {
     selected: u32,
 }
 
-/// 颜色锚点参考 Kerminal 图标、JetBrains New UI、GMark 和 VS Code Modern；文字与按钮色按对比度适配。
-/// Kerminal 从图标绿色派生柔和强调色，减少长滑块与多处选中态同时出现时的视觉竞争。
-/// 浅色及白字按钮使用同色系深绿；图标本身保留亮绿，键盘焦点仍使用可读的强调色。
+/// 颜色锚点参考 Kerminal 翡翠青曜图标、JetBrains New UI、GMark 和 VS Code Modern；文字与按钮色按对比度适配。
+/// Kerminal 从图标冷翡翠提示符派生柔和强调色，既保持绿色基因，又与语义成功绿拉开层次，减少长滑块与多处选中态的视觉竞争。
+/// 浅色及白字按钮使用同色系深松石翡翠；深色中性底色带极微冷石墨调并收窄侧栏跨度，避免辅助区反客为主。
 /// 两侧辅助区保留足够的中性明暗差，避免材质叠加后与中央工作区近同色。
 /// VS Code 来源：microsoft/vscode extensions/theme-defaults/themes/{dark,light}_modern.json。
 ///
@@ -55,32 +55,32 @@ struct PaletteHex {
 pub(super) fn palette(scheme: AppColorScheme, dark: bool) -> AppPalette {
     let colors = match (scheme, dark) {
         (AppColorScheme::Kerminal, true) => PaletteHex {
-            background: 0x101012,
-            sidebar: 0x242528,
-            panel: 0x1c1c1e,
-            secondary: 0x27272a,
-            hover: 0x303033,
-            foreground: 0xf4f4f5,
-            muted: 0xa1a1aa,
-            accent: 0x8fc4a5,
-            primary: 0x167344,
-            primary_hover: 0x1b7f4b,
-            border: 0x36363a,
-            selected: 0x263b30,
+            background: 0x111416,
+            sidebar: 0x1b2023,
+            panel: 0x171b1e,
+            secondary: 0x22272b,
+            hover: 0x2a3036,
+            foreground: 0xeff3f5,
+            muted: 0xa0acb5,
+            accent: 0x82cebe,
+            primary: 0x0e756b,
+            primary_hover: 0x118277,
+            border: 0x2f373e,
+            selected: 0x1b3533,
         },
         (AppColorScheme::Kerminal, false) => PaletteHex {
-            background: 0xf5f5f7,
-            sidebar: 0xe9ebee,
+            background: 0xf6f7f9,
+            sidebar: 0xebeff2,
             panel: 0xffffff,
-            secondary: 0xf4f4f5,
-            hover: 0xe8e8eb,
-            foreground: 0x18181b,
-            muted: 0x595960,
-            accent: 0x116b3c,
-            primary: 0x167344,
-            primary_hover: 0x1b7f4b,
-            border: 0xd4d4d8,
-            selected: 0xdcf5e6,
+            secondary: 0xf0f3f6,
+            hover: 0xe5e9ee,
+            foreground: 0x15191d,
+            muted: 0x535e68,
+            accent: 0x0c6a61,
+            primary: 0x0e756b,
+            primary_hover: 0x0b6259,
+            border: 0xd2d9e0,
+            selected: 0xdff2ee,
         },
         (AppColorScheme::JetBrains, true) => PaletteHex {
             background: 0x1e1f22,

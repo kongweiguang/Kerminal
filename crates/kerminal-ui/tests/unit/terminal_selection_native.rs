@@ -90,7 +90,7 @@ impl Render for SelectionNativeHarness {
 struct SelectionScene {
     background: Hsla,
     checker: Vec<(Bounds<Pixels>, Hsla)>,
-    selection_paths: Vec<Path<Pixels>>,
+    selection_paths: Vec<Path>,
     selection_color: Hsla,
     text: Vec<ShapedText>,
     cursor: Option<(Bounds<Pixels>, Hsla)>,

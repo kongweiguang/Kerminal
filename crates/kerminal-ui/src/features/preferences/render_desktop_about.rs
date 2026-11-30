@@ -987,7 +987,7 @@ impl PreferencesPanel {
                     .gap_2()
                     .text_size(theme.text_sm)
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .child(Icon::new(IconName::Keyboard).text_color(theme.accent))
+                    .child(Icon::new(IconName::Keyboard).text_color(theme.muted))
                     .child(crate::locale::text("快捷键", "Keyboard shortcuts")),
             )
             .child(
@@ -1213,7 +1213,9 @@ impl PreferencesPanel {
     }
 }
 
-/// 卡片标题图标与文本在主题变化时共用语义颜色。
+/// 卡片静态标题图标统一使用次要中性色，与外观设置页保持一致，不把品牌强调色散落到装饰图标上。
+///
+/// @author kongweiguang
 fn card_heading(
     icon: IconName,
     title: impl Into<SharedString>,
@@ -1225,7 +1227,7 @@ fn card_heading(
         .gap_2()
         .text_size(theme.text_sm)
         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-        .child(Icon::new(icon).text_color(theme.accent))
+        .child(Icon::new(icon).text_color(theme.muted))
         .child(title.into())
 }
 
@@ -1613,7 +1615,12 @@ pub(super) fn display_shortcut(binding: &str, platform: KeyboardPlatform) -> Str
 /// 单个按键按目标平台显示修饰键名称，解析失败时保留原始输入。
 fn display_shortcut_stroke(stroke: &str, platform: KeyboardPlatform) -> String {
     let normalized = crate::keybindings::normalize_legacy_binding(stroke);
-    let Ok(keystroke) = Keystroke::parse(&normalized) else {
+    let os = match platform {
+        KeyboardPlatform::Windows => gpui_kit::OperatingSystem::Windows,
+        KeyboardPlatform::Linux => gpui_kit::OperatingSystem::Linux,
+        KeyboardPlatform::Mac => gpui_kit::OperatingSystem::Mac,
+    };
+    let Ok(keystroke) = Keystroke::parse_with_os(&normalized, os) else {
         return stroke.to_owned();
     };
     let modifiers = keystroke.modifiers;

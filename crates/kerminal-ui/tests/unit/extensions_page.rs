@@ -3840,7 +3840,7 @@ fn extension_list_scrollbar_stays_at_viewport_edge(app: &mut TestAppContext) {
         assert!(viewport.size.height > px(0.));
         assert_eq!(visual.debug_bounds("scrollbar-overlay"), Some(viewport));
 
-        visual.simulate_event(gpui_kit::ScrollWheelEvent {
+        visual.simulate_event(gpui_kit::ScrollEvent {
             position: viewport.center(),
             delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-240.))),
             ..Default::default()

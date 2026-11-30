@@ -285,8 +285,9 @@ pub(in crate::features::preferences) fn shortcut_sequence_problem(
     platform: RuntimeKeybindingPlatform,
 ) -> Option<ShortcutProblem> {
     let normalized = crate::keybindings::normalize_legacy_binding(value);
+    let os = platform.operating_system();
     for part in normalized.split_whitespace() {
-        let Ok(stroke) = Keystroke::parse(part) else {
+        let Ok(stroke) = Keystroke::parse_with_os(part, os) else {
             continue;
         };
         if let Some(problem) = shortcut_stroke_problem(&stroke, platform) {

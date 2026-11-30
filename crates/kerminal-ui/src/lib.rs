@@ -38,6 +38,7 @@ pub(crate) mod root_commands_service;
 #[cfg(feature = "right-rail-acceptance")]
 pub use features::files::{RightRailSftpTransferItem, RightRailSftpTransferTarget};
 pub use features::{editor::FileEditorWorkspace, preferences::PreferencesPanel};
+pub use keybindings::KeybindingPlatform;
 #[cfg(feature = "right-rail-acceptance")]
 pub use root::RightRailAcceptanceShellSnapshot;
 #[cfg(feature = "right-rail-acceptance")]

@@ -24,6 +24,10 @@ fn only_known_previous_contracts_are_migratable() {
         classify_marker_bytes(&file_tabs_marker_bytes()).expect("旧文件标签契约可分类"),
         MarkerRead::PreviousSupported(3)
     );
+    assert_eq!(
+        classify_marker_bytes(&legacy_git_sync_marker_bytes()).expect("旧 Git 同步契约可分类"),
+        MarkerRead::PreviousSupported(4)
+    );
     for (format, contract, expected) in [
         (
             4,
@@ -34,9 +38,9 @@ fn only_known_previous_contracts_are_migratable() {
         ),
         (
             4,
-            5,
+            6,
             DataMigrationBlocker::FutureMigrationContract {
-                migration_contract: 5,
+                migration_contract: 6,
             },
         ),
         (

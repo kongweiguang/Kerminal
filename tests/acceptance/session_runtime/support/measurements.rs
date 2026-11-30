@@ -156,10 +156,11 @@ impl ResourceSampler {
     /// 先加载有限 CPU、内存和进程字段，避免读取用户命令行或进程环境。
     pub(in crate::acceptance) fn new() -> Self {
         let system = System::new_with_specifics(
-            RefreshKind::new()
-                .with_cpu(CpuRefreshKind::new().with_cpu_usage())
+            RefreshKind::nothing()
+                .with_cpu(CpuRefreshKind::nothing().with_usage())
                 .with_memory(MemoryRefreshKind::everything()),
-        );
+        )
+        .expect("initialize sysinfo sampler");
         Self {
             system,
             cpu_sample_ready: false,
@@ -190,12 +191,13 @@ impl ResourceSampler {
         self.system
             .refresh_memory_specifics(MemoryRefreshKind::everything());
         self.system
-            .refresh_cpu_specifics(CpuRefreshKind::new().with_cpu_usage());
+            .refresh_cpu_specifics(CpuRefreshKind::nothing().with_usage());
         let cpu_sample_ready = self.cpu_sample_ready;
         self.cpu_sample_ready = true;
         self.system.refresh_processes_specifics(
             ProcessesToUpdate::Some(&process_ids),
-            ProcessRefreshKind::new().with_cpu().with_memory(),
+            true,
+            ProcessRefreshKind::nothing().with_cpu().with_memory(),
         );
         let process = self.system.process(own_pid);
         let child_processes = child_pids

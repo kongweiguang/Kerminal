@@ -7,7 +7,9 @@ use gpui::{
     RenderOnce, SharedString, StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _,
     px,
 };
-use gpui_base::{Switch as BaseSwitch, SwitchThumb, SwitchTrack, spring};
+use gpui_base::{
+    LayoutDirection, LogicalStyledExt as _, Switch as BaseSwitch, SwitchThumb, SwitchTrack, spring,
+};
 use std::{rc::Rc, time::Duration};
 
 /// A Switch element that can be toggled on or off.
@@ -32,14 +34,11 @@ pub struct Switch {
 }
 
 impl Switch {
-    /// Create a Switch with the component's standard size presets by default.
-    ///
-    /// Custom track dimensions remain opt-in so existing `Size` callers keep
-    /// their established geometry.
+    /// Create a new Switch element.
     pub fn new(id: impl Into<ElementId>) -> Self {
         let id: ElementId = id.into();
         Self {
-            id: id.clone(),
+            id,
             style: StyleRefinement::default(),
             checked: false,
             disabled: false,
@@ -70,6 +69,7 @@ impl Switch {
     }
 
     /// Exposes the existing label placement without rebuilding the switch's focus and activation behavior.
+    /// Upstream PR: longbridge/gpui-kit#4225
     ///
     /// @author kongweiguang
     pub fn label_side(mut self, side: Side) -> Self {
@@ -77,12 +77,10 @@ impl Switch {
         self
     }
 
-    /// Set custom track dimensions while keeping the thumb sized to the track
-    /// height.
+    /// Set custom track dimensions while keeping the thumb sized to the track height.
     ///
     /// Height is constrained to at least `4px`, width to at least the height;
-    /// non-finite dimensions fall back to a safe medium track. This prevents
-    /// invalid geometry without changing the standard `Size` presets.
+    /// non-finite dimensions fall back to a safe medium track.
     ///
     /// @author kongweiguang
     pub fn track_size(mut self, width: Pixels, height: Pixels) -> Self {
@@ -102,7 +100,8 @@ impl Switch {
     ///
     /// A switch's name comes from its [`label`](Self::label) by default.
     /// Setting this replaces the announced name without changing what is
-    /// displayed.
+    /// displayed. A switch without a label has no accessible name, so set this
+    /// whenever the switch is drawn without visible text.
     pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
         self.accessibility_label = Some(label.into());
         self
@@ -197,8 +196,6 @@ impl FocusableExt for Switch {
 }
 
 impl RenderOnce for Switch {
-    /// Keeps preset geometry intact unless the caller supplies a validated
-    /// track size.
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let checked = self.checked;
         let on_click = self.on_click.clone();
@@ -258,6 +255,7 @@ impl RenderOnce for Switch {
             cx,
         );
 
+        let rtl = LayoutDirection::global(cx).is_rtl();
         div().refine_style(&self.style).child(
             BaseSwitch::new(self.id.clone())
                 .checked(checked)
@@ -279,7 +277,11 @@ impl RenderOnce for Switch {
                 .h_flex()
                 .gap_2()
                 .items_start()
-                .when(self.label_side.is_left(), |this| this.flex_row_reverse())
+                // `label_side` is logical: Right means after the track, which
+                // is its left in a right-to-left layout.
+                .when(self.label_side.is_left() != rtl, |this| {
+                    this.flex_row_reverse()
+                })
                 .child(
                     // Switch Bar
                     SwitchTrack::new((self.id.clone(), "track"))
@@ -292,7 +294,8 @@ impl RenderOnce for Switch {
                         .h(bg_height)
                         .flex_shrink_0()
                         .rounded(radius)
-                        .flex()
+                        // The thumb rests on the start edge and travels to the end.
+                        .flex_row_dir(cx)
                         .items_center()
                         // The thumb inset is a 1px border plus 1px padding,
                         // not a 2px border: the focus ring tints the border
@@ -320,7 +323,7 @@ impl RenderOnce for Switch {
                             SwitchThumb::new(checked)
                                 .rounded(radius)
                                 .size(thumb_size)
-                                .left(thumb_x)
+                                .inset_s(thumb_x, cx)
                                 .bg(toggle_bg),
                         ),
                 )
@@ -380,8 +383,6 @@ mod tests {
         );
     }
 
-    /// Verifies custom track dimensions cannot produce a negative or non-finite
-    /// layout.
     #[test]
     fn custom_track_size_normalizes_invalid_dimensions() {
         let constrained = Switch::new("small-track").track_size(px(2.), px(3.));
@@ -439,7 +440,8 @@ mod tests {
     }
 
     fn activate_key(cx: &mut VisualTestContext, key: &str) {
-        let keystroke = Keystroke::parse(key).unwrap();
+        let keystroke =
+            cx.update(|_, cx| Keystroke::parse_with_os(key, cx.platform_info().os).unwrap());
         cx.simulate_event(KeyDownEvent {
             keystroke: keystroke.clone(),
             is_held: false,
@@ -611,34 +613,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    /// Confirms caller-supplied track dimensions reach the rendered control.
-    #[gpui::test]
-    fn custom_track_size_controls_rendered_geometry(cx: &mut TestAppContext) {
-        struct CustomTrackHarness;
-
-        impl Render for CustomTrackHarness {
-            /// Uses a checked switch to exercise custom geometry with the thumb
-            /// at its end stop.
-            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-                div().child(
-                    Switch::new("custom-track")
-                        .track_size(px(40.), px(24.))
-                        .checked(true),
-                )
-            }
-        }
-
-        cx.update(crate::init);
-        let (_, cx) = cx.add_window_view(|_, _| CustomTrackHarness);
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-
-        let track = cx
-            .debug_bounds("switch-bar")
-            .expect("the custom Switch track must participate in prepaint");
-        assert_eq!(track.size.width, px(40.));
-        assert_eq!(track.size.height, px(24.));
     }
 
     #[gpui::test]

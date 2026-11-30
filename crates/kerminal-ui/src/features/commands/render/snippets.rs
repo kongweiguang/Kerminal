@@ -480,7 +480,7 @@ impl CommandsView {
                     .child(
                         Button::new("snippet-import-review-close")
                             .compact()
-                            .focus_handle(&self.snippet_manager_focus)
+                            .track_focus(&self.snippet_manager_focus)
                             .ghost()
                             .w(px(36.))
                             .h(px(36.))

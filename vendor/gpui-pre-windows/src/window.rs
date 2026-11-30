@@ -109,6 +109,7 @@ pub struct WindowsWindowState {
     initial_placement: Cell<Option<WindowOpenStatus>>,
     hwnd: HWND,
     pub(crate) a11y: RefCell<Option<A11yState>>,
+    pub mouse_position: Cell<Point<Pixels>>,
 }
 
 pub(crate) struct WindowsWindowInner {
@@ -354,6 +355,7 @@ impl WindowsWindowState {
             draw_coordinator,
             direct_manipulation,
             a11y: RefCell::new(None),
+            mouse_position: Cell::new(Point::default()),
         })
     }
 
@@ -1952,7 +1954,7 @@ unsafe extern "system" fn window_procedure(
 }
 
 /// 通过窗口类过程地址识别 GPUI 自有窗口；窗口被 UIA/辅助工具子类化只改 GWLP_WNDPROC，不改类 GCLP_WNDPROC，
-/// 从而既能避开非 GPUI 子句柄（DefWindowProcW 对 WM_GPUI_KEYDOWN 返回 0 误吞按键），也不被子类化误伤。
+/// 从而既能避开非 GPUI 子句柄，也不被子类化误伤。
 ///
 /// @author kongweiguang
 pub(crate) fn is_gpui_window(hwnd: HWND) -> bool {

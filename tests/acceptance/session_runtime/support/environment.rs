@@ -71,26 +71,34 @@ pub(in crate::acceptance) struct ProbeRecord {
 /// 从当前主机、编译环境、Git 和独立图形栈探针采集可复现环境信息。
 pub(in crate::acceptance) fn collect_environment(root: &Path) -> SourceEnvironment {
     let system = System::new_with_specifics(
-        RefreshKind::new()
-            .with_cpu(CpuRefreshKind::new().with_cpu_usage())
+        RefreshKind::nothing()
+            .with_cpu(CpuRefreshKind::nothing().with_usage())
             .with_memory(MemoryRefreshKind::everything()),
-    );
+    )
+    .ok();
     let (vulkan_probe, glx_probe) = display_stack_probes();
     SourceEnvironment {
         os: System::long_os_version()
-            .or_else(System::name)
+            .ok()
+            .or_else(|| System::name().ok())
             .unwrap_or_else(|| std::env::consts::OS.to_owned()),
         arch: std::env::consts::ARCH.to_owned(),
-        kernel: System::kernel_version(),
+        kernel: System::kernel_version().ok(),
         wsl_distro: std::env::var("WSL_DISTRO_NAME").ok(),
-        cpu_model: system
-            .cpus()
-            .first()
-            .map(|cpu| cpu.brand().trim())
-            .filter(|brand| !brand.is_empty())
-            .map(str::to_owned),
-        cpu_count: (!system.cpus().is_empty()).then_some(system.cpus().len()),
-        total_memory_bytes: reported_nonzero(system.total_memory()),
+        cpu_model: system.as_ref().and_then(|system| {
+            system
+                .cpus()
+                .first()
+                .map(|cpu| cpu.brand().trim())
+                .filter(|brand| !brand.is_empty())
+                .map(str::to_owned)
+        }),
+        cpu_count: system
+            .as_ref()
+            .and_then(|system| (!system.cpus().is_empty()).then_some(system.cpus().len())),
+        total_memory_bytes: system
+            .as_ref()
+            .and_then(|system| reported_nonzero(system.total_memory())),
         rustc_version: command_version("rustc", "--version"),
         cargo_version: command_version("cargo", "--version"),
         cargo_target_dir: std::env::var("CARGO_TARGET_DIR").ok(),
@@ -296,5 +304,7 @@ fn sha256_file(path: &Path) -> Option<String> {
         hasher.update(&buffer[..read]);
     }
 
-    Some(format!("{:x}", hasher.finalize()))
+    Some(kerminal_infrastructure::encode_lower_hex(
+        &hasher.finalize(),
+    ))
 }

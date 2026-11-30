@@ -1,67 +1,981 @@
-//! 单次配置同步和 Vault key 编辑页面；I/O 与状态回执由 application 用例驱动。
+//! 全新端到端加密配置同步与密钥恢复页面（零服务端：WebDAV / S3 / 同步文件夹）。
+//!
+//! 遵循 `design.md` 视觉与状态闭环基线：全部颜色、圆角与字号取自 `ThemeTokens`，
+//! 初载零闪屏、成功态安静融入总览行、冲突与异常就地可见且平时零占位。
 //!
 //! @author kongweiguang
 
 use gpui_kit::{
     ClickEvent, Context, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    PathBuilder, StatefulInteractiveElement, WeakEntity,
+    PathBuilder, SharedString, StatefulInteractiveElement, WeakEntity, Window,
     assets::IconName,
     canvas,
     component::{
-        Disableable, Icon, WindowExt as _,
-        button::{Button, ButtonVariant, ButtonVariants},
-        input::Textarea,
+        Disableable, Icon, Selectable as _, WindowExt as _,
+        button::{Button, ButtonGroup, ButtonVariant, ButtonVariants},
+        input::{Input, InputContentType, Textarea},
+        switch::Switch,
     },
     div, point,
     prelude::*,
     px,
 };
 use kerminal_application::configuration_sync::{
-    ConfigurationSyncOutcome, ConfigurationSyncStatus, SyncRepositoryState,
+    SyncBackendKind, SyncConflictItem, SyncConflictResolution, SyncEntityKind, SyncOutcome,
+    SyncRunReport, SyncStatusSnapshot,
 };
 
 use crate::theme::ThemeTokens;
 
 use super::panel::{PreferencesPanel, RecoveryDirectoryStatus};
 
+/// 自动同步检查间隔选项（分钟）。
+const SYNC_INTERVAL_OPTIONS: [u32; 4] = [5, 15, 30, 60];
+
 impl PreferencesPanel {
-    /// 用真实仓库状态约束同步和恢复入口，避免缺上游或变基冲突被显示为远端同步成功。
+    /// 按“静默初载 / 引导配置态 / 已启用工作态”清晰层次渲染数据同步设置页。
     ///
     /// @author kongweiguang
     pub(super) fn render_configuration_sync(
         &mut self,
         theme: ThemeTokens,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let service_missing = self.configuration_sync.is_none();
-        let key_service_missing = self.vault_keys.is_none();
         let status = self.sync_status.clone();
-        let workspace = self.connectivity.workspace_info.clone();
+        let initial_loading = status.is_none() && self.sync_loading && !service_missing;
+        let configured_enabled = status.as_ref().is_some_and(|s| s.configured && s.enabled);
+        let show_setup =
+            !initial_loading && (!configured_enabled || self.sync_panel.editing_config);
+        let legacy_git_notice = status.as_ref().is_some_and(|s| s.legacy_git_notice);
+        let sync_result = self.connectivity.sync_run_result.clone();
+        let medium_layout = window.viewport_size().width.as_f32() >= 768.;
+        // 仅在非安静成功态（或处于引导态）时展示独立底部反馈卡，避免常态工作页挂常驻成功条。
+        let standalone_result = sync_result.as_ref().filter(|report| {
+            show_setup
+                || !matches!(
+                    report.outcome,
+                    SyncOutcome::Succeeded | SyncOutcome::NoChanges
+                )
+        });
+
+        div()
+            .id("preferences-configuration-sync")
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .track_scroll(&self.content_scroll)
+            .flex()
+            .flex_col()
+            .gap_4()
+            .when(legacy_git_notice, |page| {
+                page.child(self.render_legacy_git_migration_notice(theme, cx))
+            })
+            .when(initial_loading, |page| {
+                page.child(render_sync_initial_loading(theme))
+            })
+            .when(show_setup, |page| {
+                page.child(self.render_sync_setup_card(
+                    status.as_ref(),
+                    configured_enabled,
+                    service_missing,
+                    medium_layout,
+                    theme,
+                    cx,
+                ))
+            })
+            .when(!initial_loading && !show_setup, |page| {
+                if let Some(snapshot) = status.as_ref() {
+                    let has_conflicts = !snapshot.conflicts.is_empty();
+                    let quiet_result = sync_result.as_ref().filter(|report| {
+                        matches!(
+                            report.outcome,
+                            SyncOutcome::Succeeded | SyncOutcome::NoChanges
+                        )
+                    });
+                    page.child(self.render_sync_overview_card(
+                        snapshot,
+                        quiet_result,
+                        service_missing,
+                        theme,
+                        cx,
+                    ))
+                    .when(has_conflicts, |page| {
+                        page.child(self.render_sync_conflicts_card(snapshot, theme, cx))
+                    })
+                    .child(self.render_sync_preferences_card(snapshot, theme, cx))
+                    .child(self.render_sync_security_card(snapshot, medium_layout, theme, cx))
+                } else {
+                    page
+                }
+            })
+            .when(service_missing, |page| {
+                page.child(sync_note(
+                    crate::locale::text(
+                        "数据同步服务未由应用装配。",
+                        "The data sync service is unavailable.",
+                    ),
+                    theme.error,
+                    theme,
+                ))
+            })
+            .when(self.sync_outcome_unknown, |page| {
+                page.child(sync_note(
+                    crate::locale::text(
+                        "上次同步结果尚未确认；请先点击「核对状态」确认远端与本地一致，再继续同步。",
+                        "The previous sync outcome is unknown. Click Verify status before syncing again.",
+                    ),
+                    theme.warning,
+                    theme,
+                ))
+            })
+            .when_some(self.sync_error.clone(), |page, error| {
+                page.child(sync_note(error, theme.error, theme))
+            })
+            .when_some(standalone_result.cloned(), |page, result| {
+                page.child(sync_run_result(&result.summary, result.outcome, theme))
+            })
+            .child(self.render_workspace_and_key_disclosure(status.as_ref(), theme, cx))
+            .child(self.render_save_notice(theme))
+    }
+
+    /// 契约 5 迁移后仅在检测到历史 `.git/` 目录时展示的一次性温和过渡提示。
+    fn render_legacy_git_migration_notice(
+        &self,
+        theme: ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        sync_card(theme).child(
+            div()
+                .w_full()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_size(theme.text_sm)
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                .text_color(theme.foreground)
+                                .child(crate::locale::text(
+                                    "已升级为端到端加密同步",
+                                    "Upgraded to end-to-end encrypted sync",
+                                )),
+                        )
+                        .child(
+                            div()
+                                .text_size(theme.text_xs)
+                                .text_color(theme.muted)
+                                .child(crate::locale::text(
+                                    "旧版 Git 同步已移除。您原有的配置与 .git 历史均已完整保留，请在下方任选 WebDAV、S3 或同步文件夹重新启用同步。",
+                                    "Legacy Git sync has been removed. Your configuration and .git history remain intact. Choose WebDAV, S3, or a Sync Folder below to enable sync.",
+                                )),
+                        ),
+                )
+                .child(
+                    Button::new("sync-dismiss-legacy-git-notice")
+                        .compact()
+                        .outline()
+                        .label(crate::locale::text("知道了", "Got it"))
+                        .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
+                            panel.dismiss_legacy_git_notice(cx);
+                        })),
+                ),
+        )
+    }
+
+    /// 常态工作态主卡片：提供方摘要、真实状态、实体统计与一键同步/取消/编辑/停用。
+    fn render_sync_overview_card(
+        &self,
+        status: &SyncStatusSnapshot,
+        quiet_result: Option<&SyncRunReport>,
+        service_missing: bool,
+        theme: ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let sync_busy = self.connectivity.sync_running || self.sync_loading;
         let busy = sync_busy || self.connectivity.key_loading || self.connectivity.key_saving;
-        let sync_available = self.sync_outcome_unknown
-            || status.as_ref().is_some_and(|status| {
-                status.git_available
-                    && status.writable
-                    && !status.rebase_in_progress
-                    && status.conflicts.is_empty()
-                    && matches!(
-                        status.repository,
-                        SyncRepositoryState::Ready | SyncRepositoryState::NoUpstream
+        let can_sync = !busy && !service_missing && (self.sync_outcome_unknown || status.writable);
+        let (backend_icon, backend_title) = match status.backend.as_ref().map(|b| b.kind()) {
+            Some(SyncBackendKind::WebDav) => (IconName::Network, "WebDAV".to_string()),
+            Some(SyncBackendKind::S3) => (IconName::HardDrive, "S3".to_string()),
+            Some(SyncBackendKind::Folder) => (
+                IconName::FolderOpen,
+                crate::locale::text("同步文件夹", "Sync Folder").to_string(),
+            ),
+            None => (
+                IconName::RefreshCw,
+                crate::locale::text("数据同步", "Data sync").to_string(),
+            ),
+        };
+        let target_label = status
+            .backend
+            .as_ref()
+            .map(|b| b.display_target())
+            .unwrap_or_default();
+        let (state_text, state_color) = if sync_busy {
+            (crate::locale::text("正在同步…", "Syncing…"), theme.accent)
+        } else if self.sync_outcome_unknown {
+            (
+                crate::locale::text("需核对状态", "Verification needed"),
+                theme.warning,
+            )
+        } else if !status.writable {
+            (
+                crate::locale::text("只读暂停", "Paused (read-only)"),
+                theme.warning,
+            )
+        } else if !status.conflicts.is_empty() {
+            (
+                crate::locale::text("存在冲突需处理", "Conflicts need attention"),
+                theme.error,
+            )
+        } else if let Some(last) = status.last_sync_at.as_deref() {
+            (
+                SharedString::from(format!(
+                    "{} · {}",
+                    crate::locale::text("已同步", "Synced"),
+                    short_timestamp(last)
+                )),
+                theme.success,
+            )
+        } else {
+            (crate::locale::text("已启用", "Enabled"), theme.muted)
+        };
+
+        let counts = &status.entity_counts;
+        let rev_suffix = status
+            .last_revision
+            .map(|rev| format!(" · v{rev}"))
+            .unwrap_or_default();
+        let counts_summary = format!(
+            "{} {} · {} {} · {} {} · {} {}{}",
+            counts.hosts,
+            crate::locale::text("主机", "hosts"),
+            counts.credentials,
+            crate::locale::text("凭据", "credentials"),
+            counts.snippets,
+            crate::locale::text("片段", "snippets"),
+            counts.workflows,
+            crate::locale::text("工作流", "workflows"),
+            rev_suffix,
+        );
+        let panel_entity = cx.entity().downgrade();
+
+        sync_card(theme).child(
+            div()
+                .w_full()
+                .flex()
+                .flex_wrap()
+                .items_start()
+                .justify_between()
+                .gap_3()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    Icon::new(backend_icon)
+                                        .size(px(15.))
+                                        .text_color(theme.accent),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(theme.text_sm)
+                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                        .child(format!("{backend_title} · {target_label}")),
+                                )
+                                .child(
+                                    div()
+                                        .px_2()
+                                        .py(px(2.))
+                                        .rounded(theme.radius_sm)
+                                        .bg(theme.hover)
+                                        .text_size(theme.text_xs)
+                                        .text_color(state_color)
+                                        .child(state_text),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_size(theme.text_xs)
+                                .font_family("monospace")
+                                .text_color(theme.muted)
+                                .child(counts_summary),
+                        )
+                        .when_some(quiet_result, |col, report| {
+                            col.child(
+                                div()
+                                    .text_size(theme.text_xs)
+                                    .text_color(theme.success)
+                                    .child(report.summary.clone()),
+                            )
+                        }),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            Button::new("sync-edit-connection")
+                                .compact()
+                                .outline()
+                                .label(crate::locale::text("连接设置…", "Connection…"))
+                                .disabled(busy)
+                                .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
+                                    panel.sync_panel.editing_config = true;
+                                    panel.sync_panel.probe_result = None;
+                                    panel.sync_panel.probe_error = None;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("sync-disable-button")
+                                .compact()
+                                .outline()
+                                .label(crate::locale::text("停用…", "Disable…"))
+                                .disabled(busy)
+                                .on_click(cx.listener(move |_, _: &ClickEvent, window, cx| {
+                                    let entity = panel_entity.clone();
+                                    window.open_alert_dialog(cx, move |alert, _, _| {
+                                        let entity = entity.clone();
+                                        alert
+                                            .confirm()
+                                            .title(crate::locale::text(
+                                                "停用数据同步？",
+                                                "Disable data sync?",
+                                            ))
+                                            .description(crate::locale::text(
+                                                "停用后将暂停本机自动同步并清除本机保存的同步口令，不会删除您的任何本地配置或远端已同步备份。",
+                                                "Disabling pauses automatic sync and clears saved sync credentials on this device. Local and remote data remain intact.",
+                                            ))
+                                            .ok_text(crate::locale::text("停用同步", "Disable sync"))
+                                            .ok_variant(ButtonVariant::Danger)
+                                            .cancel_text(crate::locale::text("取消", "Cancel"))
+                                            .on_ok(move |_, _, app| {
+                                                let _ = entity.update(app, |panel, cx| {
+                                                    panel.disable_workspace_sync(true, cx);
+                                                });
+                                                true
+                                            })
+                                    });
+                                })),
+                        )
+                        .child(if self.connectivity.sync_running {
+                            Button::new("workspace-sync-cancel")
+                                .compact()
+                                .outline()
+                                .icon(Icon::new(IconName::X).size(px(14.)))
+                                .label(crate::locale::text("取消", "Cancel"))
+                                .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
+                                    panel.cancel_workspace_sync(cx);
+                                }))
+                        } else {
+                            Button::new("workspace-sync-run")
+                                .compact()
+                                .primary()
+                                .icon(Icon::new(IconName::RefreshCw).size(px(14.)))
+                                .label(if self.sync_outcome_unknown {
+                                    crate::locale::text("核对状态", "Verify status")
+                                } else {
+                                    crate::locale::text("立即同步", "Sync now")
+                                })
+                                .disabled(!can_sync)
+                                .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
+                                    panel.run_workspace_sync(cx);
+                                }))
+                        }),
+                ),
+        )
+    }
+
+    /// 并发实体冲突卡片（仅存在待裁决冲突时渲染，平时零占位）。
+    fn render_sync_conflicts_card(
+        &self,
+        status: &SyncStatusSnapshot,
+        theme: ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let busy = self.connectivity.sync_running;
+        let mut card = sync_card(theme).child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .text_size(theme.text_sm)
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .text_color(theme.error)
+                        .child(crate::locale::text(
+                            "需要处理的并发冲突",
+                            "Concurrent conflicts need your choice",
+                        )),
+                )
+                .child(
+                    div()
+                        .text_size(theme.text_xs)
+                        .text_color(theme.muted)
+                        .child(crate::locale::text(
+                            "您的本地配置保持完整合法。请为每一项选择保留方案，处理后会自动完成同步。",
+                            "Your local configuration remains valid. Choose how to resolve each item to finish syncing.",
+                        )),
+                ),
+        );
+        for item in &status.conflicts {
+            card = card.child(self.render_single_conflict_row(item, busy, theme, cx));
+        }
+        card
+    }
+
+    fn render_single_conflict_row(
+        &self,
+        item: &SyncConflictItem,
+        busy: bool,
+        theme: ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let entity_id = item.entity_id.clone();
+        let id_local = entity_id.clone();
+        let id_remote = entity_id.clone();
+        let id_both = entity_id.clone();
+        let kind_label = entity_kind_label(item.kind);
+        let local_desc = if item.local_deleted {
+            crate::locale::text("已删除", "Deleted").to_string()
+        } else {
+            item.local_updated_at
+                .as_deref()
+                .map(short_timestamp)
+                .unwrap_or_else(|| crate::locale::text("已修改", "Modified").to_string())
+        };
+        let remote_desc = if item.remote_deleted {
+            crate::locale::text("已删除", "Deleted").to_string()
+        } else {
+            item.remote_updated_at
+                .as_deref()
+                .map(short_timestamp)
+                .unwrap_or_else(|| crate::locale::text("已修改", "Modified").to_string())
+        };
+        let detail = format!(
+            "{} · {} {} / {} {}",
+            kind_label,
+            crate::locale::text("本机", "Local"),
+            local_desc,
+            crate::locale::text("远端", "Remote"),
+            remote_desc,
+        );
+        let supports_keep_both = !item.local_deleted && !item.remote_deleted;
+        let (local_btn_label, remote_btn_label) = if item.local_deleted {
+            (
+                crate::locale::text("确认删除", "Confirm delete"),
+                crate::locale::text("恢复远端版本", "Restore remote"),
+            )
+        } else if item.remote_deleted {
+            (
+                crate::locale::text("保留本机版本", "Keep local"),
+                crate::locale::text("接受远端删除", "Accept delete"),
+            )
+        } else {
+            (
+                crate::locale::text("保留本机", "Keep local"),
+                crate::locale::text("采用远端", "Use remote"),
+            )
+        };
+
+        div()
+            .w_full()
+            .p_3()
+            .rounded(theme.control_radius)
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.field_surface())
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(theme.text_sm)
+                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                            .truncate()
+                            .child(item.display_name.clone()),
                     )
-            });
-        let can_sync = !busy && sync_available && !service_missing;
-        let rebase_in_progress = status
+                    .child(
+                        div()
+                            .text_size(theme.text_xs)
+                            .text_color(theme.muted)
+                            .child(detail),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        Button::new(format!("sync-conflict-local-{entity_id}"))
+                            .compact()
+                            .outline()
+                            .disabled(busy)
+                            .label(local_btn_label)
+                            .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
+                                panel.resolve_sync_conflict(
+                                    id_local.clone(),
+                                    SyncConflictResolution::KeepLocal,
+                                    cx,
+                                );
+                            })),
+                    )
+                    .child(
+                        Button::new(format!("sync-conflict-remote-{entity_id}"))
+                            .compact()
+                            .outline()
+                            .disabled(busy)
+                            .label(remote_btn_label)
+                            .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
+                                panel.resolve_sync_conflict(
+                                    id_remote.clone(),
+                                    SyncConflictResolution::UseRemote,
+                                    cx,
+                                );
+                            })),
+                    )
+                    .when(supports_keep_both, |row| {
+                        row.child(
+                            Button::new(format!("sync-conflict-both-{entity_id}"))
+                                .compact()
+                                .outline()
+                                .disabled(busy)
+                                .label(crate::locale::text("保留副本", "Keep both"))
+                                .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
+                                    panel.resolve_sync_conflict(
+                                        id_both.clone(),
+                                        SyncConflictResolution::KeepBoth,
+                                        cx,
+                                    );
+                                })),
+                        )
+                    }),
+            )
+    }
+
+    /// 同步策略卡片：自动同步、同步周期与跨平台内容范围，即时生效无总保存按钮。
+    fn render_sync_preferences_card(
+        &self,
+        status: &SyncStatusSnapshot,
+        theme: ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let prefs = status.preferences.clone();
+        let busy = self.connectivity.sync_running || self.sync_panel.preferences_saving;
+        let auto_sync = prefs.schedule.auto_sync;
+        let interval = prefs.schedule.interval_minutes;
+
+        let prefs_auto = prefs.clone();
+        let prefs_hosts = prefs.clone();
+        let prefs_snippets = prefs.clone();
+        let prefs_settings = prefs.clone();
+        let prefs_local = prefs.clone();
+
+        sync_card(theme)
+            .child(
+                div()
+                    .text_size(theme.text_sm)
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .child(crate::locale::text("同步策略与范围", "Sync schedule & scope")),
+            )
+            .child(toggle_row(
+                "sync-auto-enabled",
+                crate::locale::text("自动同步", "Automatic sync"),
+                crate::locale::text(
+                    "启动后自动检查更新，配置修改后防抖静默推送。",
+                    "Checks on startup and pushes local changes automatically after a short debounce.",
+                ),
+                auto_sync,
+                busy,
+                theme,
+                cx.listener(move |panel, checked: &bool, _, cx| {
+                    let mut next = prefs_auto.clone();
+                    next.schedule.auto_sync = *checked;
+                    panel.update_sync_preferences(next, cx);
+                }),
+            ))
+            .when(auto_sync, |card| {
+                let mut group = ButtonGroup::new("sync-interval-group").compact();
+                for minutes in SYNC_INTERVAL_OPTIONS {
+                    let prefs_i = prefs.clone();
+                    let label = format!("{minutes} {}", crate::locale::text("分钟", "min"));
+                    group = group.child(
+                        Button::new(format!("sync-interval-{minutes}"))
+                            .compact()
+                            .selected(interval == minutes)
+                            .disabled(busy)
+                            .label(label)
+                            .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
+                                let mut next = prefs_i.clone();
+                                next.schedule.interval_minutes = minutes;
+                                panel.update_sync_preferences(next, cx);
+                            })),
+                    );
+                }
+                card.child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            div()
+                                .text_size(theme.text_xs)
+                                .text_color(theme.muted)
+                                .child(crate::locale::text(
+                                    "后台检查间隔",
+                                    "Background check interval",
+                                )),
+                        )
+                        .child(group),
+                )
+            })
+            .child(
+                div()
+                    .w_full()
+                    .pt_2()
+                    .border_t_1()
+                    .border_color(theme.border)
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(toggle_row(
+                        "sync-scope-hosts",
+                        crate::locale::text("主机、分组与加密凭据", "Hosts, groups & credentials"),
+                        crate::locale::text(
+                            "凭据按单条记录自动并集合并，双机新增零冲突。",
+                            "Credentials merge per entry with zero conflicts across devices.",
+                        ),
+                        prefs.scope.hosts_and_credentials,
+                        busy,
+                        theme,
+                        cx.listener(move |panel, checked: &bool, _, cx| {
+                            let mut next = prefs_hosts.clone();
+                            next.scope.hosts_and_credentials = *checked;
+                            panel.update_sync_preferences(next, cx);
+                        }),
+                    ))
+                    .child(toggle_row(
+                        "sync-scope-snippets",
+                        crate::locale::text("片段与工作流", "Snippets & workflows"),
+                        crate::locale::text(
+                            "同步所有自定义命令片段与多步工作流。",
+                            "Syncs reusable command snippets and multi-step workflows.",
+                        ),
+                        prefs.scope.snippets_and_workflows,
+                        busy,
+                        theme,
+                        cx.listener(move |panel, checked: &bool, _, cx| {
+                            let mut next = prefs_snippets.clone();
+                            next.scope.snippets_and_workflows = *checked;
+                            panel.update_sync_preferences(next, cx);
+                        }),
+                    ))
+                    .child(toggle_row(
+                        "sync-scope-settings",
+                        crate::locale::text("外观与终端设置", "Appearance & terminal settings"),
+                        crate::locale::text(
+                            "自动跳过窗口布局、背景图路径与本机 MCP 监听配置，跨系统不互踩。",
+                            "Automatically skips local window layout, wallpaper path, and MCP bind settings.",
+                        ),
+                        prefs.scope.settings,
+                        busy,
+                        theme,
+                        cx.listener(move |panel, checked: &bool, _, cx| {
+                            let mut next = prefs_settings.clone();
+                            next.scope.settings = *checked;
+                            panel.update_sync_preferences(next, cx);
+                        }),
+                    ))
+                    .child(toggle_row(
+                        "sync-scope-local-profiles",
+                        crate::locale::text(
+                            "本地终端模板与本地主机",
+                            "Local profiles & local hosts",
+                        ),
+                        crate::locale::text(
+                            "包含操作系统专属 Shell 路径，建议仅在同系统设备间开启。",
+                            "Contains OS-specific shell paths; recommended only between same-OS devices.",
+                        ),
+                        prefs.scope.local_profiles_and_hosts,
+                        busy,
+                        theme,
+                        cx.listener(move |panel, checked: &bool, _, cx| {
+                            let mut next = prefs_local.clone();
+                            next.scope.local_profiles_and_hosts = *checked;
+                            panel.update_sync_preferences(next, cx);
+                        }),
+                    )),
+            )
+    }
+
+    /// 端到端加密安全摘要与原子口令修改内联区（带二次确认与恢复码生成）。
+    fn render_sync_security_card(
+        &self,
+        status: &SyncStatusSnapshot,
+        medium_layout: bool,
+        theme: ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let changing = self.sync_panel.passphrase_changing;
+        let busy = self.connectivity.sync_running || changing;
+        let show_form = self.sync_panel.show_passphrase_change;
+        let cols = if medium_layout { 2 } else { 1 };
+        let generated_new_code = self
+            .sync_panel
+            .generated_new_recovery_code
             .as_ref()
-            .is_some_and(|status| status.rebase_in_progress);
-        let conflicts = status
-            .as_ref()
-            .map_or_else(Vec::new, |status| status.conflicts.clone());
-        let can_rebase = !busy
-            && !self.sync_outcome_unknown
-            && status
-                .as_ref()
-                .is_some_and(|status| status.writable && status.rebase_in_progress);
+            .map(|c| c.as_str().to_owned());
+        let copied_new_code = self.sync_panel.copied_new_recovery_code;
+
+        sync_card(theme)
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                Icon::new(IconName::ShieldCheck)
+                                    .size(px(16.))
+                                    .text_color(theme.accent),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_0p5()
+                                    .child(
+                                        div()
+                                            .text_size(theme.text_sm)
+                                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                            .child(format!(
+                                                "{} · {}",
+                                                status.encryption_label,
+                                                crate::locale::text(
+                                                    "端到端加密",
+                                                    "End-to-end encrypted"
+                                                )
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(theme.text_xs)
+                                            .text_color(theme.muted)
+                                            .child(crate::locale::text(
+                                                "新设备只需连接同一存储并输入同步口令，即可自动同步全部凭据。",
+                                                "Connect a new device to the same storage and enter your passphrase to unlock everything.",
+                                            )),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        Button::new("sync-toggle-passphrase-change")
+                            .compact()
+                            .outline()
+                            .disabled(busy)
+                            .label(if show_form {
+                                crate::locale::text("收起", "Close")
+                            } else {
+                                crate::locale::text("修改同步口令…", "Change passphrase…")
+                            })
+                            .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
+                                panel.sync_panel.show_passphrase_change =
+                                    !panel.sync_panel.show_passphrase_change;
+                                panel.sync_panel.passphrase_error = None;
+                                panel.sync_panel.passphrase_message = None;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .when(show_form, |card| {
+                card.child(
+                    div()
+                        .w_full()
+                        .pt_2()
+                        .border_t_1()
+                        .border_color(theme.border)
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(labeled_input(
+                            crate::locale::text("当前同步口令", "Current passphrase"),
+                            Input::new(&self.sync_panel.current_passphrase)
+                                .mask_toggle()
+                                .content_type(InputContentType::Password)
+                                .disabled(busy)
+                                .w_full(),
+                            theme,
+                        ))
+                        .child(
+                            div()
+                                .w_full()
+                                .grid()
+                                .grid_cols(cols)
+                                .gap_3()
+                                .child(div().min_w(px(0.)).child(labeled_input(
+                                    crate::locale::text("新同步口令", "New passphrase"),
+                                    Input::new(&self.sync_panel.new_passphrase)
+                                        .mask_toggle()
+                                        .content_type(InputContentType::Password)
+                                        .disabled(busy)
+                                        .w_full(),
+                                    theme,
+                                )))
+                                .child(div().min_w(px(0.)).child(labeled_input(
+                                    crate::locale::text("确认新同步口令", "Confirm new passphrase"),
+                                    Input::new(&self.sync_panel.confirm_new_passphrase)
+                                        .mask_toggle()
+                                        .content_type(InputContentType::Password)
+                                        .disabled(busy)
+                                        .w_full(),
+                                    theme,
+                                ))),
+                        )
+                        .when_some(generated_new_code, |form, code| {
+                            form.child(
+                                div()
+                                    .w_full()
+                                    .px_3()
+                                    .py_2()
+                                    .rounded(theme.control_radius)
+                                    .border_1()
+                                    .border_color(theme.border)
+                                    .bg(theme.field_surface())
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w(px(0.))
+                                            .text_size(theme.text_xs)
+                                            .font_family("monospace")
+                                            .text_color(theme.foreground)
+                                            .child(code),
+                                    )
+                                    .child(
+                                        Button::new("sync-copy-new-recovery-code")
+                                            .compact()
+                                            .outline()
+                                            .icon(
+                                                Icon::new(if copied_new_code {
+                                                    IconName::Check
+                                                } else {
+                                                    IconName::Copy
+                                                })
+                                                .size(px(14.)),
+                                            )
+                                            .label(if copied_new_code {
+                                                crate::locale::text("已复制", "Copied")
+                                            } else {
+                                                crate::locale::text("复制新恢复码", "Copy code")
+                                            })
+                                            .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
+                                                panel.copy_generated_new_recovery_code(cx);
+                                            })),
+                                    ),
+                            )
+                        })
+                        .child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    Button::new("sync-generate-new-recovery-code")
+                                        .compact()
+                                        .ghost()
+                                        .icon(Icon::new(IconName::KeyRound).size(px(14.)))
+                                        .label(crate::locale::text("生成恢复码", "Generate code"))
+                                        .disabled(busy)
+                                        .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
+                                            panel.generate_new_passphrase_recovery_code(cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("sync-submit-passphrase-change")
+                                        .compact()
+                                        .primary()
+                                        .disabled(busy)
+                                        .label(if changing {
+                                            crate::locale::text("更新中…", "Updating…")
+                                        } else {
+                                            crate::locale::text("更新同步口令", "Update passphrase")
+                                        })
+                                        .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
+                                            panel.submit_passphrase_change(cx);
+                                        })),
+                                ),
+                        ),
+                )
+            })
+            .when_some(self.sync_panel.passphrase_error.clone(), |card, err| {
+                card.child(sync_note(err, theme.error, theme))
+            })
+            .when_some(self.sync_panel.passphrase_message.clone(), |card, msg| {
+                card.child(sync_note(msg, theme.success, theme))
+            })
+    }
+
+    /// 次级折叠区：配置目录入口与本机 `vault-key.toml` 应急恢复编辑器（平时安静折叠）。
+    fn render_workspace_and_key_disclosure(
+        &self,
+        status: Option<&SyncStatusSnapshot>,
+        theme: ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let expanded = self.sync_panel.show_key_section;
+        let key_service_missing = self.vault_keys.is_none();
         let directory_pending = matches!(
             self.recovery_directory_status.as_ref(),
             Some(RecoveryDirectoryStatus::Requesting)
@@ -70,12 +984,17 @@ impl PreferencesPanel {
             Some(RecoveryDirectoryStatus::Failed(message)) => Some(message.clone()),
             _ => None,
         };
-        let sync_result = self.connectivity.sync_run_result.clone();
-        let key_path = workspace.as_ref().map(|info| info.vault_key_path.as_str());
-        let root_path = workspace.as_ref().map(|info| info.workspace_root.as_str());
+        let loading_fallback = crate::locale::text("正在读取…", "Loading…");
+        let root_path = status
+            .map(|s| s.workspace_root.as_str())
+            .unwrap_or(loading_fallback.as_ref());
+        let key_path = status
+            .map(|s| s.vault_key_path.as_str())
+            .unwrap_or(loading_fallback.as_ref());
         let key_editor_disabled = key_service_missing || self.connectivity.key_loading;
         let key_editor_height = self.connectivity.key_document_height;
         let panel_entity = cx.entity().downgrade();
+
         let key_resize_handle = div()
             .id("workspace-sync-key-resize-handle")
             .absolute()
@@ -88,7 +1007,7 @@ impl PreferencesPanel {
             .justify_center()
             .when(!key_editor_disabled, |handle| {
                 handle
-                    .child(key_resize_input_events(panel_entity.clone(), theme.border))
+                    .child(key_resize_input_events(panel_entity, theme.border))
                     .cursor_row_resize()
                     .on_mouse_down(
                         MouseButton::Left,
@@ -101,260 +1020,350 @@ impl PreferencesPanel {
                     )
             });
 
-        div()
-            .id("preferences-configuration-sync")
-            .flex_1()
-            .min_h(px(0.))
-            .overflow_y_scroll()
-            .track_scroll(&self.content_scroll)
-            .flex()
-            .flex_col()
-            .gap_4()
+        sync_card(theme)
             .child(
-                sync_card(theme)
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
                     .child(
                         div()
-                            .w_full()
                             .flex()
-                            .flex_wrap()
-                            .items_start()
-                            .justify_between()
-                            .gap_3()
-                            .child(div().flex_1().min_w(px(0.)).flex().flex_col().gap_1()
-                                .child(div().text_size(theme.text_sm).font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                    .child(crate::locale::text("同步", "Sync")))
-                                .child(div().max_w(px(620.)).text_size(theme.text_xs).text_color(theme.muted)
-                                    .child(crate::locale::text(
-                                        "先提交本地配置，再拉取远端并推送待同步的提交。",
-                                        "Commit local configuration, then pull and push pending commits.",
-                                    ))))
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                Icon::new(IconName::FileKey)
+                                    .size(px(15.))
+                                    .text_color(theme.muted),
+                            )
                             .child(
                                 div()
-                                    .flex()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .justify_end()
-                                    .gap_2()
-                                    .child(Button::new("workspace-sync-open-directory")
-                                        .compact()
-                                        .outline()
-                                        .icon(Icon::new(IconName::FolderOpen).size(px(14.)))
-                                        .label(crate::locale::text("配置文件夹", "Config folder"))
-                                        .disabled(self.configuration_directory.is_none() || directory_pending)
-                                        .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
-                                            panel.open_recovery_configuration_directory(cx);
-                                        })))
-                                    .child(Button::new("workspace-sync-refresh-status")
-                                        .compact()
-                                        .outline()
-                                        .icon(Icon::new(IconName::Activity).size(px(14.)))
-                                        .label(crate::locale::text("状态", "Status"))
-                                        .disabled(busy || service_missing)
-                                        .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
-                                            panel.refresh_configuration_sync(cx);
-                                        })))
-                                    .child(
-                                Button::new("workspace-sync-run")
-                                    .compact()
-                                    .primary()
-                                    .icon(Icon::new(IconName::RefreshCw).size(px(16.)))
-                                    .label(if busy {
-                                        if sync_busy && self.sync_outcome_unknown {
-                                            crate::locale::text("核实中…", "Verifying…")
-                                        } else if sync_busy {
-                                            crate::locale::text("同步中…", "Syncing…")
-                                        } else {
-                                            crate::locale::text("同步", "Sync")
-                                        }
-                                    } else if self.sync_outcome_unknown {
-                                        crate::locale::text("刷新并核实", "Fetch and verify")
-                                    } else {
-                                        crate::locale::text("同步", "Sync")
-                                    })
-                                    .disabled(!can_sync)
-                                    .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
-                                        panel.run_workspace_sync(cx);
-                                    })),
-                                ),
+                                    .text_size(theme.text_sm)
+                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                    .child(crate::locale::text(
+                                        "配置目录与本机密钥管理",
+                                        "Config directory & local key recovery",
+                                    )),
                             ),
                     )
-                    .child(div().flex().gap_3()
-                        .child(div().min_w(px(0.)).flex_grow(1.).flex_basis(px(0.))
-                            .child(sync_info_row(
-                                IconName::GitBranch,
-                                crate::locale::text("Git 状态", "Git status"),
-                                status.as_ref().map_or_else(
-                                    || if self.sync_loading { crate::locale::text("检查中", "Checking") } else { crate::locale::text("尚未读取", "Not checked") },
-                                    repository_label,
-                                ),
-                                theme,
-                            )))
-                        .child(div().min_w(px(0.)).flex_grow(1.5).flex_basis(px(0.))
-                            .child(sync_path_row(
-                                IconName::FileKey,
-                                "workspace-root-path",
-                                crate::locale::text("工作区", "Workspace"),
-                                root_path.unwrap_or(if service_missing { "同步服务不可用" } else { "正在读取路径…" }),
-                                theme,
-                            ))))
-                    .when_some(directory_error, |card, error| card.child(sync_note(error, theme.error)))
-                    .when_some(self.sync_result.as_ref().and_then(|result| result.commit_hash.clone()), |card, hash| {
-                        card.child(sync_info_row(
-                            IconName::GitCommitHorizontal,
-                            crate::locale::text("最近提交", "Latest commit"),
-                            hash,
-                            theme,
-                        ))
-                    }),
-            )
-            .when(rebase_in_progress, |page| {
-                let abort_entity = panel_entity.clone();
-                page.child(
-                    sync_card(theme)
-                        .child(div().text_size(theme.text_sm).font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .child(crate::locale::text("变基需要处理", "Rebase needs attention")))
-                        .child(sync_note(crate::locale::text(
-                            "在配置目录中解决并暂存冲突，刷新状态后继续，或中止本次变基。",
-                            "Resolve and stage conflicts in the configuration folder, then refresh and continue or abort the rebase.",
-                        ), theme.muted))
-                        .children(conflicts.iter().map(|path| {
-                            div().w_full().min_w(px(0.)).text_size(theme.text_xs)
-                                .font_family("monospace").text_color(theme.foreground)
-                                .child(path.clone())
-                        }))
-                        .child(div().flex().flex_wrap().items_center().gap_2()
-                            .child(Button::new("workspace-sync-rebase-continue")
-                                .compact().outline()
-                                .label(crate::locale::text("继续变基", "Continue rebase"))
-                                .disabled(!can_rebase || !conflicts.is_empty())
-                                .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
-                                    panel.continue_workspace_rebase(cx);
-                                })))
-                            .child(Button::new("workspace-sync-rebase-abort")
-                                .compact().outline()
-                                .label(crate::locale::text("中止变基", "Abort rebase"))
-                                .disabled(!can_rebase)
-                                .on_click(cx.listener(move |_, _: &ClickEvent, window, cx| {
-                                    let entity = abort_entity.clone();
-                                    window.open_alert_dialog(cx, move |alert, _, _| {
-                                        let entity = entity.clone();
-                                        alert.confirm()
-                                            .title(crate::locale::text("中止变基？", "Abort rebase?"))
-                                            .description(crate::locale::text(
-                                                "未提交的冲突处理可能丢失。",
-                                                "Uncommitted conflict resolutions may be lost.",
-                                            ))
-                                            .ok_text(crate::locale::text("中止变基", "Abort rebase"))
-                                            .ok_variant(ButtonVariant::Danger)
-                                            .cancel_text(crate::locale::text("取消", "Cancel"))
-                                            .on_ok(move |_, _, app| {
-                                                let _ = entity.update(app, |panel, cx| panel.abort_workspace_rebase(cx));
-                                                true
-                                            })
-                                    });
-                                }))))
-                )
-            })
-            .child(
-                sync_card(theme)
-                    .child(div().flex().flex_wrap().items_start().justify_between().gap_3()
-                            .child(div().flex_1().min_w(px(0.)).flex().flex_col().gap_1()
-                            .child(div().flex().items_center().gap_2()
-                                .child(Icon::new(IconName::FileKey).size(px(16.)).text_color(theme.accent))
-                                .child(div().text_size(theme.text_sm).font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                    .child(crate::locale::text("密钥文件", "Key file"))))
-                            .child(div().id("vault-key-path").w_full().min_w(px(0.)).truncate()
-                                .text_size(theme.text_xs).font_family("monospace")
-                                .text_color(theme.muted)
-                                .child(key_path.unwrap_or(if key_service_missing { "Vault 密钥服务不可用" } else { "正在读取路径…" }).to_owned())))
-                        .child(Button::new("workspace-sync-key-save")
-                            .compact()
-                            .icon(Icon::new(IconName::Save).size(px(16.)))
-                            .label(if self.connectivity.key_saving {
-                                crate::locale::text("保存中…", "Saving…")
-                            } else {
-                                crate::locale::text("保存", "Save")
-                            })
-                            .disabled(key_service_missing
-                                || self.connectivity.key_loading
-                                || self.connectivity.key_saving
-                                || self.connectivity.sync_running
-                                || self.sync_loading)
-                            .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
-                                let workspace_sync_loading = panel.sync_loading;
-                                panel.connectivity.save_key(
-                                    panel.vault_keys.clone(),
-                                    workspace_sync_loading,
-                                    cx,
-                                );
-                            }))))
                     .child(
                         div()
-                            .w_full()
-                            .relative()
+                            .flex()
+                            .items_center()
+                            .gap_2()
                             .child(
-                                Textarea::new(&self.connectivity.key_document)
-                                    .bg(theme.field_surface())
-                                    .border_color(theme.border)
-                                    .rounded(theme.radius_panel)
-                                    .font_family("monospace")
-                                    .text_size(theme.text_xs)
-                                    .line_height(px(20.))
-                                    .min_h(px(256.))
-                                    .h(px(key_editor_height))
-                                    .w_full()
-                                    .disabled(key_editor_disabled)
-                                    .aria_label(crate::locale::text(
-                                        "密钥文件内容",
-                                        "Key file content",
-                                    )),
+                                Button::new("workspace-sync-open-directory")
+                                    .compact()
+                                    .outline()
+                                    .icon(Icon::new(IconName::FolderOpen).size(px(14.)))
+                                    .label(crate::locale::text(
+                                        "打开配置文件夹",
+                                        "Open config folder",
+                                    ))
+                                    .disabled(
+                                        self.configuration_directory.is_none() || directory_pending,
+                                    )
+                                    .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
+                                        panel.open_recovery_configuration_directory(cx);
+                                    })),
                             )
-                            .child(key_resize_handle),
-                    )
-                    .child(div().text_size(theme.text_xs).text_color(theme.muted)
-                        .child(crate::locale::text(
-                            "保存时会校验 TOML 格式、密钥格式，并确认它能解密当前保险箱；校验失败不会写入文件。",
-                            "Saving validates TOML and key formats, then confirms the key can decrypt the current vault. Validation failures do not write the file.",
-                        ))),
+                            .child(
+                                Button::new("sync-toggle-key-disclosure")
+                                    .compact()
+                                    .ghost()
+                                    .icon(
+                                        Icon::new(if expanded {
+                                            IconName::ChevronDown
+                                        } else {
+                                            IconName::ChevronRight
+                                        })
+                                        .size(px(14.)),
+                                    )
+                                    .label(if expanded {
+                                        crate::locale::text("收起", "Hide")
+                                    } else {
+                                        crate::locale::text("高级密钥", "Local key")
+                                    })
+                                    .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
+                                        panel.sync_panel.show_key_section =
+                                            !panel.sync_panel.show_key_section;
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
             )
-            .when(service_missing, |page| {
-                page.child(sync_note(crate::locale::text(
-                    "配置同步服务未由应用装配。",
-                    "The configuration sync service is unavailable.",
-                ), theme.error))
+            .when_some(directory_error, |card, err| {
+                card.child(sync_note(err, theme.error, theme))
             })
-            .when(self.sync_outcome_unknown, |page| {
-                page.child(sync_note(crate::locale::text(
-                    "上次同步结果仍需确认，读取状态完成前不会重复执行。",
-                    "The previous sync result still needs verification. No retry will run until status is confirmed.",
-                ), theme.warning))
+            .when(expanded, |card| {
+                card.child(
+                    div()
+                        .w_full()
+                        .pt_2()
+                        .border_t_1()
+                        .border_color(theme.border)
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_size(theme.text_xs)
+                                        .font_family("monospace")
+                                        .text_color(theme.muted)
+                                        .truncate()
+                                        .child(format!(
+                                            "{}: {root_path}",
+                                            crate::locale::text("工作区", "Workspace")
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .id("vault-key-path")
+                                        .text_size(theme.text_xs)
+                                        .font_family("monospace")
+                                        .text_color(theme.muted)
+                                        .truncate()
+                                        .child(format!(
+                                            "{}: {key_path}",
+                                            crate::locale::text("本机密钥", "Local key")
+                                        )),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .relative()
+                                .child(
+                                    Textarea::new(&self.connectivity.key_document)
+                                        .bg(theme.field_surface())
+                                        .border_color(theme.border)
+                                        .rounded(theme.radius_panel)
+                                        .font_family("monospace")
+                                        .text_size(theme.text_xs)
+                                        .line_height(px(20.))
+                                        .min_h(px(200.))
+                                        .h(px(key_editor_height))
+                                        .w_full()
+                                        .disabled(key_editor_disabled)
+                                        .aria_label(crate::locale::text(
+                                            "密钥文件内容",
+                                            "Key file content",
+                                        )),
+                                )
+                                .child(key_resize_handle),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_3()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .text_size(theme.text_xs)
+                                        .text_color(theme.muted)
+                                        .child(crate::locale::text(
+                                            "仅用于应急密钥恢复：保存前会校验 TOML 与解密一致性，失败不会覆盖原文件。",
+                                            "Emergency recovery only: validates TOML and vault decryption before writing.",
+                                        )),
+                                )
+                                .child(
+                                    Button::new("workspace-sync-key-save")
+                                        .compact()
+                                        .outline()
+                                        .icon(Icon::new(IconName::Save).size(px(14.)))
+                                        .label(if self.connectivity.key_saving {
+                                            crate::locale::text("保存中…", "Saving…")
+                                        } else {
+                                            crate::locale::text("保存密钥文件", "Save key file")
+                                        })
+                                        .disabled(
+                                            key_service_missing
+                                                || self.connectivity.key_loading
+                                                || self.connectivity.key_saving
+                                                || self.connectivity.sync_running
+                                                || self.sync_loading,
+                                        )
+                                        .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
+                                            let workspace_sync_loading = panel.sync_loading;
+                                            panel.connectivity.save_key(
+                                                panel.vault_keys.clone(),
+                                                workspace_sync_loading,
+                                                cx,
+                                            );
+                                        })),
+                                ),
+                        )
+                        .when_some(self.connectivity.key_error.clone(), |inner, err| {
+                            inner.child(sync_note(err, theme.error, theme))
+                        })
+                        .when_some(self.connectivity.key_status.clone(), |inner, msg| {
+                            inner.child(sync_note(msg, theme.success, theme))
+                        }),
+                )
             })
-            .when_some(self.sync_error.clone(), |page, error| {
-                page.child(sync_note(error, theme.error))
-            })
-            .when_some(sync_result, |page, result| {
-                page.child(sync_run_result(&result.summary, result.outcome, theme))
-            })
-            .when(self.connectivity.key_loading, |page| {
-                page.child(div().text_size(theme.text_xs).text_color(theme.muted)
-                    .child(crate::locale::text("正在读取密钥文件…", "Reading key file…")))
-            })
-            .when_some(self.connectivity.key_error.clone(), |page, error| {
-                page.child(sync_note(error, theme.error))
-            })
-            .when_some(self.connectivity.key_status.clone(), |page, message| {
-                page.child(sync_note(message, theme.success))
-            })
-            .child(self.render_save_notice(theme))
     }
 }
 
+/// 初次进入同步页读取本机 `sync/config.toml` 时的安静占位，杜绝已配置用户看到引导表单闪屏。
+fn render_sync_initial_loading(theme: ThemeTokens) -> impl IntoElement {
+    sync_card(theme).child(
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_size(theme.text_xs)
+            .text_color(theme.muted)
+            .child(
+                Icon::new(IconName::RefreshCw)
+                    .size(px(14.))
+                    .text_color(theme.muted),
+            )
+            .child(crate::locale::text(
+                "正在读取同步状态…",
+                "Loading sync status…",
+            )),
+    )
+}
+
+pub(super) fn sync_card(theme: ThemeTokens) -> gpui_kit::Div {
+    div()
+        .w_full()
+        .p_4()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .rounded(theme.radius_panel)
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.panel)
+}
+
+pub(super) fn field_label(text: impl Into<SharedString>, theme: ThemeTokens) -> impl IntoElement {
+    div()
+        .text_size(theme.text_xs)
+        .text_color(theme.field_label)
+        .child(text.into())
+}
+
+pub(super) fn labeled_input(
+    label: impl Into<SharedString>,
+    input: impl IntoElement,
+    theme: ThemeTokens,
+) -> impl IntoElement {
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(field_label(label, theme))
+        .child(input)
+}
+
+pub(super) fn toggle_row(
+    id: &'static str,
+    title: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    checked: bool,
+    disabled: bool,
+    theme: ThemeTokens,
+    on_click: impl Fn(&bool, &mut Window, &mut gpui_kit::App) + 'static,
+) -> impl IntoElement {
+    div()
+        .w_full()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .child(
+                    div()
+                        .text_size(theme.text_sm)
+                        .text_color(theme.foreground)
+                        .child(title.into()),
+                )
+                .child(
+                    div()
+                        .text_size(theme.text_xs)
+                        .text_color(theme.muted)
+                        .child(description.into()),
+                ),
+        )
+        .child(
+            Switch::new(id)
+                .checked(checked)
+                .disabled(disabled)
+                .on_click(on_click),
+        )
+}
+
+fn sync_run_result(summary: &str, outcome: SyncOutcome, theme: ThemeTokens) -> impl IntoElement {
+    let color = match outcome {
+        SyncOutcome::Succeeded | SyncOutcome::NoChanges => theme.success,
+        SyncOutcome::Conflict | SyncOutcome::OutcomeUnknown => theme.error,
+        SyncOutcome::Cancelled | SyncOutcome::Blocked => theme.warning,
+    };
+    div()
+        .w_full()
+        .p_3()
+        .rounded(theme.radius_panel)
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.panel)
+        .text_size(theme.text_xs)
+        .text_color(color)
+        .child(summary.to_owned())
+}
+
+pub(super) fn sync_note(
+    text: impl Into<SharedString>,
+    color: gpui_kit::Hsla,
+    theme: ThemeTokens,
+) -> impl IntoElement {
+    div()
+        .w_full()
+        .text_size(theme.text_xs)
+        .text_color(color)
+        .child(text.into())
+}
+
+fn entity_kind_label(kind: SyncEntityKind) -> SharedString {
+    match kind {
+        SyncEntityKind::Host => crate::locale::text("主机", "Host"),
+        SyncEntityKind::LocalHost => crate::locale::text("本地主机", "Local host"),
+        SyncEntityKind::HostGroups => crate::locale::text("主机分组", "Host groups"),
+        SyncEntityKind::Credential => crate::locale::text("凭据", "Credential"),
+        SyncEntityKind::Snippet => crate::locale::text("片段", "Snippet"),
+        SyncEntityKind::Workflow => crate::locale::text("工作流", "Workflow"),
+        SyncEntityKind::Profile => crate::locale::text("终端模板", "Profile"),
+        SyncEntityKind::Settings => crate::locale::text("设置", "Settings"),
+    }
+}
+
+fn short_timestamp(rfc3339: &str) -> String {
+    rfc3339
+        .get(..19)
+        .map(|s| s.replace('T', " "))
+        .unwrap_or_else(|| rfc3339.to_owned())
+}
+
 /// 在 textarea 右下角绘制原生 resize 抓手，并在 paint 阶段注册跨 hitbox 拖动事件。
-///
-/// GPUI Textarea 没有浏览器的 `resize-y`，因此用小型斜线保留相同位置与视觉语义；
-/// 弱实体让窗口级事件不延长设置视图生命周期。
-///
-/// @author kongweiguang
 fn key_resize_input_events(
     panel: WeakEntity<PreferencesPanel>,
     grip_color: gpui_kit::Hsla,
@@ -405,169 +1414,6 @@ fn key_resize_input_events(
     )
     .absolute()
     .inset_0()
-}
-
-/// 变基通常临时处于 detached HEAD；优先显示恢复状态，避免提示用户错误切换分支。
-///
-/// @author kongweiguang
-fn repository_label(status: &ConfigurationSyncStatus) -> gpui_kit::SharedString {
-    if !status.git_available {
-        crate::locale::text("Git 不可用", "Git unavailable")
-    } else if status.rebase_in_progress {
-        crate::locale::text("变基中", "Rebase in progress")
-    } else {
-        match status.repository {
-            SyncRepositoryState::Missing => crate::locale::text("未初始化", "Not initialized"),
-            SyncRepositoryState::Ready => crate::locale::text("已初始化", "Initialized"),
-            SyncRepositoryState::Detached => crate::locale::text("detached HEAD", "detached HEAD"),
-            SyncRepositoryState::NoUpstream => crate::locale::text("无上游分支", "No upstream"),
-            SyncRepositoryState::PendingBusy => crate::locale::text("正在清理", "Cleaning up"),
-        }
-    }
-}
-
-/// 同步信息卡统一使用浅深主题表面和 8px 内圆角。
-fn sync_card(theme: ThemeTokens) -> gpui_kit::Div {
-    div()
-        .w_full()
-        .p_4()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .rounded_md()
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.panel)
-}
-
-/// 状态项沿用 main 的图标、标签和值层级；列宽由外层按 main 的 1:1.5 比例分配。
-fn sync_info_row(
-    icon: IconName,
-    label: impl Into<gpui_kit::SharedString>,
-    value: impl Into<gpui_kit::SharedString>,
-    theme: ThemeTokens,
-) -> impl IntoElement {
-    div()
-        .min_w(px(0.))
-        .flex()
-        .items_center()
-        .gap_3()
-        .child(
-            div()
-                .w(px(32.))
-                .h(px(32.))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_md()
-                .bg(theme.hover)
-                .child(Icon::new(icon).size(px(16.)).text_color(theme.muted)),
-        )
-        .child(
-            div()
-                .min_w(px(0.))
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(
-                    div()
-                        .text_size(theme.text_xs)
-                        .text_color(theme.muted)
-                        .child(label.into()),
-                )
-                .child(
-                    div()
-                        .min_w(px(0.))
-                        .truncate()
-                        .text_size(theme.text_sm)
-                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .child(value.into()),
-                ),
-        )
-}
-
-/// 路径项使用文件图标并截断绝对路径，避免它推挤相邻 Git 状态信息。
-fn sync_path_row(
-    icon: IconName,
-    id: &'static str,
-    label: impl Into<gpui_kit::SharedString>,
-    value: &str,
-    theme: ThemeTokens,
-) -> impl IntoElement {
-    div()
-        .min_w(px(0.))
-        .flex()
-        .items_center()
-        .gap_3()
-        .child(
-            div()
-                .w(px(32.))
-                .h(px(32.))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_md()
-                .bg(theme.hover)
-                .child(Icon::new(icon).size(px(16.)).text_color(theme.muted)),
-        )
-        .child(
-            div()
-                .min_w(px(0.))
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(
-                    div()
-                        .text_size(theme.text_xs)
-                        .text_color(theme.muted)
-                        .child(label.into()),
-                )
-                .child(
-                    div()
-                        .id(id)
-                        .w_full()
-                        .min_w(px(0.))
-                        .truncate()
-                        .text_size(theme.text_xs)
-                        .font_family("monospace")
-                        .child(value.to_owned()),
-                ),
-        )
-}
-
-/// 结果色和文字同时表达部分失败、冲突或未知状态。
-fn sync_run_result(
-    summary: &str,
-    outcome: ConfigurationSyncOutcome,
-    theme: ThemeTokens,
-) -> impl IntoElement {
-    let color = match outcome {
-        ConfigurationSyncOutcome::Succeeded | ConfigurationSyncOutcome::NoChanges => theme.success,
-        ConfigurationSyncOutcome::Conflict | ConfigurationSyncOutcome::OutcomeUnknown => {
-            theme.error
-        }
-        ConfigurationSyncOutcome::Cancelled | ConfigurationSyncOutcome::Blocked => theme.warning,
-    };
-    div()
-        .w_full()
-        .p_3()
-        .rounded_md()
-        .border_1()
-        .border_color(theme.border)
-        .text_size(theme.text_xs)
-        .text_color(color)
-        .child(summary.to_owned())
-}
-
-/// 错误、保护状态和外部运行状态不只依赖颜色表达。
-fn sync_note(text: impl Into<gpui_kit::SharedString>, color: gpui_kit::Hsla) -> impl IntoElement {
-    div()
-        .w_full()
-        .text_size(px(12.))
-        .text_color(color)
-        .child(text.into())
 }
 
 #[cfg(test)]

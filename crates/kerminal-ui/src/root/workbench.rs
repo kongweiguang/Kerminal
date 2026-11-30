@@ -1967,28 +1967,19 @@ pub(super) fn render_workbench(
             let preferred_height = root
                 .workbench_bottom_resizable_state
                 .read(cx)
-                .preferred_panel_size(1)
-                .or_else(|| {
-                    root.workbench_bottom_resizable_state
-                        .read(cx)
-                        .sizes()
-                        .get(1)
-                        .copied()
-                })
+                .sizes()
+                .get(1)
+                .copied()
                 .unwrap_or(px(240.))
                 .as_f32()
                 .clamp(min_height, max_height);
             let stack = v_resizable("workbench-bottom-tool-split")
                 .with_state(&root.workbench_bottom_resizable_state)
-                .preserve_panel_size_on_container_resize(1)
                 .with_handle_appearance(resize_handle_appearance.clone())
                 .on_resize({
                     let root_entity = cx.entity();
                     move |state, _, app| {
-                        let height = state
-                            .read(app)
-                            .preferred_panel_size(1)
-                            .or_else(|| state.read(app).sizes().get(1).copied());
+                        let height = state.read(app).sizes().get(1).copied();
                         if let Some(height) = height {
                             root_entity.update(app, |root, cx| {
                                 root.record_user_bottom_height(tool, height, cx);
@@ -2003,6 +1994,7 @@ pub(super) fn render_workbench(
                 )
                 .child(
                     resizable_panel()
+                        .fixed()
                         .size(px(preferred_height))
                         // 固定范围保留大高度首选；容器策略临时让出中心最小高度，而不截断持久目标。
                         .size_range(px(min_height)..px(4_000.))
@@ -2215,22 +2207,17 @@ pub(super) fn render_workbench(
     let initial_left_tool_width = root
         .workbench_left_tool_resizable_state
         .read(cx)
-        .preferred_panel_size(0)
-        .or_else(|| {
-            root.workbench_left_tool_resizable_state
-                .read(cx)
-                .sizes()
-                .first()
-                .copied()
-        })
+        .sizes()
+        .first()
+        .copied()
         .unwrap_or(left_default_width);
     let center_area = if let Some(left_panel) = left_tool_panel {
         h_resizable("workbench-left-tool-panel-split")
-            .preserve_panel_size_on_container_resize(0)
             .with_state(&root.workbench_left_tool_resizable_state)
             .with_handle_appearance(resize_handle_appearance.clone())
             .child(
                 resizable_panel()
+                    .fixed()
                     .size(initial_left_tool_width)
                     .size_range(
                         px(LEFT_TOOL_PANEL_MIN_WIDTH + RESIZABLE_EDGE_GUTTER)
@@ -2421,16 +2408,12 @@ pub(super) fn render_workbench(
             .take()
             .unwrap_or_else(|| repeated_tool_panel_renderer(dock_tool));
         h_resizable("workbench-attached-dock-split")
-            .preserve_panel_size_on_container_resize(1)
             .with_state(&root.workbench_dock_resizable_state)
             .with_handle_appearance(resize_handle_appearance.clone())
             .on_resize({
                 let root_entity = cx.entity();
                 move |state, _, app| {
-                    let width = state
-                        .read(app)
-                        .preferred_panel_size(1)
-                        .or_else(|| state.read(app).sizes().last().copied());
+                    let width = state.read(app).sizes().last().copied();
                     if let Some(width) = width {
                         root_entity.update(app, |root, cx| {
                             root.record_user_attached_width(dock_tool, width, cx);
@@ -2453,6 +2436,7 @@ pub(super) fn render_workbench(
             )
             .child(
                 resizable_panel()
+                    .fixed()
                     .size(initial_dock_width)
                     .size_range(
                         px(workbench_layout::ATTACHED_DOCK_CONTENT_MIN_WIDTH
@@ -2499,16 +2483,12 @@ pub(super) fn render_workbench(
         let min_width =
             HOST_NAVIGATION_MIN_WIDTH + RESIZABLE_EDGE_GUTTER + main_workspace_min_width;
         let columns = h_resizable("workbench-sidebar-split")
-            .preserve_panel_size_on_container_resize(0)
             .with_state(&root.workbench_sidebar_resizable_state)
             .with_handle_appearance(resize_handle_appearance)
             .on_resize({
                 let root_entity = cx.entity();
                 move |state, _, app| {
-                    let width = state
-                        .read(app)
-                        .preferred_panel_size(0)
-                        .or_else(|| state.read(app).sizes().first().copied());
+                    let width = state.read(app).sizes().first().copied();
                     if let Some(width) = width {
                         root_entity
                             .update(app, |root, cx| root.record_user_sidebar_width(width, cx));
@@ -2517,6 +2497,7 @@ pub(super) fn render_workbench(
             })
             .child(
                 resizable_panel()
+                    .fixed()
                     .size(
                         root.workbench_sidebar_restore_width
                             .unwrap_or(px(HOST_NAVIGATION_WIDTH + RESIZABLE_EDGE_GUTTER)),
@@ -3347,7 +3328,6 @@ fn project_workbench_viewport(
         let state = root.workbench_sidebar_resizable_state.read(cx);
         root.workbench_sidebar_restore_width
             .filter(|_| root.workbench_sidebar_restore_pending)
-            .or_else(|| state.preferred_panel_size(0))
             .or_else(|| state.sizes().first().copied())
             .unwrap_or(px(HOST_NAVIGATION_WIDTH + RESIZABLE_EDGE_GUTTER))
             .as_f32()
@@ -3364,14 +3344,9 @@ fn project_workbench_viewport(
     let left_tool_panel_preferred_width = root
         .workbench_left_tool_resizable_state
         .read(cx)
-        .preferred_panel_size(0)
-        .or_else(|| {
-            root.workbench_left_tool_resizable_state
-                .read(cx)
-                .sizes()
-                .first()
-                .copied()
-        })
+        .sizes()
+        .first()
+        .copied()
         .unwrap_or_else(|| {
             px(
                 workbench_layout::initial_tool_panel_width(viewport.width.as_f32())

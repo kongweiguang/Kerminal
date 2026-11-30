@@ -601,7 +601,9 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let options = parse_options(std::env::args_os().skip(2))?;
     let output = resolve_output(&options.output, options.phase)?;
     let config = output.join("config");
-    let candidate_sha256 = format!("{:x}", Sha256::digest(fs::read(std::env::current_exe()?)?));
+    let candidate_sha256 = kerminal_infrastructure::encode_lower_hex(&Sha256::digest(fs::read(
+        std::env::current_exe()?,
+    )?));
     let expected_host = if options.phase == Phase::Prepare {
         fs::create_dir(&config)?;
         None

@@ -337,13 +337,15 @@ pub(crate) fn plugin_shortcut_bindings(
         let action = PluginCommandAction {
             id: command.id.clone(),
         };
-        let binding = match KeyBinding::load(
+        let os = crate::keybindings::KeybindingPlatform::current().operating_system();
+        let binding = match KeyBinding::load_with_os(
             &normalized,
             Box::new(action),
             Some(predicate),
             false,
             None,
             &DummyKeyboardMapper,
+            os,
         ) {
             Ok(binding) if !binding.keystrokes().is_empty() => binding,
             _ => {
@@ -367,10 +369,11 @@ pub(crate) fn plugin_shortcut_bindings(
 
 /// 使用 GPUI 实际解析结果比较组合键，而不是把别名或大小写不同的键位当成不同绑定。
 fn canonical_binding(binding: &KeyBinding) -> String {
+    let os = crate::keybindings::KeybindingPlatform::current().operating_system();
     binding
         .keystrokes()
         .iter()
-        .map(|stroke| stroke.unparse())
+        .map(|stroke| stroke.unparse(os))
         .collect::<Vec<_>>()
         .join(" ")
 }

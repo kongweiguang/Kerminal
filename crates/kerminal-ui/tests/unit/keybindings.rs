@@ -109,7 +109,7 @@ fn preference(
 
 /// 创建带有应用、工作区和终端层级的 GPUI context stack。
 fn terminal_context_stack() -> Vec<KeyContext> {
-    let mut app = KeyContext::new_with_defaults();
+    let mut app = KeyContext::new_with_defaults(KeybindingPlatform::current().operating_system());
     app.add(KeybindingContext::App.as_gpui_identifier());
     let mut workspace = KeyContext::default();
     workspace.add(KeybindingContext::Workspace.as_gpui_identifier());

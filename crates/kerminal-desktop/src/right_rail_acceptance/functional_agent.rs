@@ -14,7 +14,7 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyWindowHandle, AsyncApp, Bounds, Entity, InputEvent, Pixels, ScrollDelta, ScrollWheelEvent,
+    AnyWindowHandle, AsyncApp, Bounds, Entity, InputEvent, Pixels, ScrollDelta, ScrollEvent,
     TouchPhase, point, px,
 };
 use kerminal_application::{
@@ -700,11 +700,11 @@ fn dispatch_scroll(
     delta_y: f32,
 ) {
     let _ = window.dispatch_event(
-        ScrollWheelEvent {
+        ScrollEvent {
             position: point(px(x), px(y)),
             delta: ScrollDelta::Pixels(point(px(0.), px(delta_y))),
             touch_phase: TouchPhase::Moved,
-            ..ScrollWheelEvent::default()
+            ..ScrollEvent::default()
         }
         .to_platform_input(),
         app,

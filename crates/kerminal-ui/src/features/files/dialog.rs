@@ -878,7 +878,7 @@ fn dialog_close_button(
 ) -> Button {
     let label = locale::text("关闭弹框", "Close dialog");
     Button::new("files-global-dialog-close")
-        .focus_handle(close_focus)
+        .track_focus(close_focus)
         .size(theme.metrics.control_height)
         .flex_shrink_0()
         .ghost()

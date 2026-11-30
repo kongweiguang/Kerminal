@@ -190,6 +190,7 @@ impl RootView {
                     tab.context_menu(move |menu, _, _| {
                         crate::features::editor::editor_tab_context_menu(
                             menu,
+                            theme,
                             editor.clone(),
                             endpoint.clone(),
                             generation,

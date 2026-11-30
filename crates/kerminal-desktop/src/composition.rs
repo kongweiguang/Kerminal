@@ -15,7 +15,9 @@ use kerminal_application::{
     },
     configuration_changes::{ConfigurationChangeMessage, ConfigurationChangeService},
     configuration_directory::ConfigurationDirectoryService,
-    configuration_sync::{ConfigurationSyncRepository, ConfigurationSyncService},
+    configuration_sync::{
+        AutoSyncCoordinator, ConfigurationSyncRepository, ConfigurationSyncService,
+    },
     connections::{
         CredentialResolver, HostConnectionRepository, KnownHostsRepository, RdpLaunchService,
         RdpPlatformLauncher, RemoteConnectionService, SerialPortRepository, SerialPortService,
@@ -70,7 +72,7 @@ use kerminal_infrastructure::{
     },
     configuration::ConfigurationStore,
     configuration_changes::ConfigurationChangeWatcher,
-    configuration_sync::GitConfigurationSyncRepository,
+    configuration_sync::EntitySyncRepository,
     connections::{
         ExternalRuntimeRegistry, FileSshConfigImportService, KnownHostsStore,
         RusshRemoteConnectionDependencies, RusshRemoteConnectionService,
@@ -219,7 +221,8 @@ pub struct DesktopComposition {
     commands: Arc<CommandsService>,
     // 保留同一 vault owner，避免组合根销毁其 credential/key 管理实例。
     _vault: Arc<VaultStore>,
-    git_sync_repository: Arc<GitConfigurationSyncRepository>,
+    configuration_sync: ConfigurationSyncService,
+    auto_sync: Option<AutoSyncCoordinator>,
     // 临时外部连接注册表与外部启动 service 使用同一共享实例。
     _external_runtime_registry: Arc<ExternalRuntimeRegistry>,
     external_launch: ExternalLaunchService,
@@ -340,6 +343,7 @@ impl DesktopComposition {
         factories: PluginFactories,
         storage: StorageCoordinator,
     ) -> AppResult<Self> {
+        kerminal_infrastructure::ensure_rustls_ring_provider();
         crate::plugin_catalogs::validate_host_catalog(&plugins, &host_types)?;
         builtin_plugins::validate_content_factories(&plugins, &factories.content)?;
         builtin_plugins::validate_tool_factories(&plugins, &factories.tools)?;
@@ -682,13 +686,15 @@ impl DesktopComposition {
         ));
         let snippet_transfer_files =
             SnippetTransferFileService::new(Arc::new(SystemSnippetTransferFileAdapter));
-        let git_sync_repository = Arc::new(GitConfigurationSyncRepository::new(
-            configuration.clone(),
-            vault.as_ref().clone(),
-            operations_command_executor.clone(),
-            runtime.clone(),
-        )?);
-        let sync_repository: Arc<dyn ConfigurationSyncRepository> = git_sync_repository.clone();
+        let sync_repository: Arc<dyn ConfigurationSyncRepository> = Arc::new(
+            EntitySyncRepository::new(configuration.clone(), vault.as_ref().clone())
+                .with_folder_picker(Arc::new(|| {
+                    Ok(rfd::FileDialog::new()
+                        .set_title("选择同步文件夹")
+                        .pick_folder()
+                        .map(|path| path.to_string_lossy().into_owned()))
+                })),
+        );
         let configuration_sync = ConfigurationSyncService::new(sync_repository);
 
         let session_log_repository: Arc<dyn SessionLogRepository> = Arc::new(session_logs.clone());
@@ -847,7 +853,8 @@ impl DesktopComposition {
             agent_manager,
             commands,
             _vault: vault,
-            git_sync_repository,
+            configuration_sync,
+            auto_sync: None,
             _external_runtime_registry: external_runtime_registry,
             external_launch,
             remote_command_suggestions,
@@ -864,6 +871,11 @@ impl DesktopComposition {
             Ok(watcher) => composition.watcher = Some(watcher),
             Err(error) => return Err(composition.cleanup_startup_failure(error).await),
         }
+        composition.auto_sync = Some(AutoSyncCoordinator::start(
+            composition.configuration_sync.clone(),
+            composition.configuration_changes.clone(),
+            &composition.runtime,
+        ));
         composition.prune_old_suggestion_data().await;
         Ok(composition)
     }
@@ -1039,7 +1051,7 @@ impl DesktopComposition {
         let watcher = &mut self.watcher;
         let settings_refresh_task = &mut self.settings_refresh_task;
         let remote_command_suggestions = &self.remote_command_suggestions;
-        let git_sync_repository = &self.git_sync_repository;
+        let auto_sync = &mut self.auto_sync;
         let remote_connection_backend = &self.remote_connection_backend;
         let connection_probe_backend = &self.connection_probe_backend;
         let sessions = &self.sessions;
@@ -1081,7 +1093,7 @@ impl DesktopComposition {
                     transfer_result,
                     watcher_result,
                     suggestion_result,
-                    git_sync_result,
+                    auto_sync_result,
                     ssh_result,
                     connection_probe_result,
                     (task_executor_result, session_result, rdp_result, embedded_rdp_result),
@@ -1092,7 +1104,14 @@ impl DesktopComposition {
                     transfers.shutdown_until(deadline),
                     stop_configuration_watcher(watcher, settings_refresh_task, deadline),
                     remote_command_suggestions.shutdown_until(deadline),
-                    git_sync_repository.shutdown_until(deadline),
+                    async {
+                        match auto_sync.as_mut() {
+                            Some(coordinator) => {
+                                coordinator.shutdown_until(deadline.into_std()).await
+                            }
+                            None => Ok(()),
+                        }
+                    },
                     remote_connection_backend.shutdown_until(deadline),
                     connection_probe_backend.shutdown_until(deadline),
                     join_session_dependent_shutdowns(
@@ -1114,7 +1133,7 @@ impl DesktopComposition {
                     ("transfer", transfer_result),
                     ("configuration_watcher", watcher_result),
                     ("command_suggestions", suggestion_result),
-                    ("git_sync", git_sync_result),
+                    ("auto_sync", auto_sync_result),
                     ("ssh", ssh_result),
                     ("connection_probe", connection_probe_result),
                     ("task_executor", task_executor_result),

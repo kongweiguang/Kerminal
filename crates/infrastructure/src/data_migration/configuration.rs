@@ -60,6 +60,9 @@ const CONFIG_GUIDE_REVISION_17_SHA256: &str =
 // revision 18 的 HEAD 正文按 config_guide_digest 的 LF 规范化规则冻结。
 const CONFIG_GUIDE_REVISION_18_SHA256: &str =
     "b2a28a2b9481aa791ea784c136dd2a91acb301ddc46c15c0b7403c67458373fb";
+// revision 19 的受管正文在切换为端到端加密同步（revision 20）前按 LF 规范化冻结。
+const CONFIG_GUIDE_REVISION_19_SHA256: &str =
+    "ee2988061924a0d957ce50ffe28db2466cdebf67c7b26f5e231c963f1c31e923";
 const LEGACY_TAURI_CONFIG_GUIDE_SHA256: &str =
     "e70de091c515a0a143cd04f379a4274fbe18f810a411a6ca273277bc743220ad";
 
@@ -1332,6 +1335,8 @@ fn outdated_guide_revision(contents: &[u8]) -> Option<u32> {
     if digest == configuration::config_guide_digest(kerminal_application::preferences::CONFIG_GUIDE)
     {
         None
+    } else if digest == CONFIG_GUIDE_REVISION_19_SHA256 {
+        Some(19)
     } else if digest == CONFIG_GUIDE_REVISION_18_SHA256 {
         Some(18)
     } else if digest == CONFIG_GUIDE_REVISION_17_SHA256 {
@@ -1402,6 +1407,7 @@ fn known_previous_guide_digest(revision: u32) -> Option<&'static str> {
         16 => Some(CONFIG_GUIDE_REVISION_16_SHA256),
         17 => Some(CONFIG_GUIDE_REVISION_17_SHA256),
         18 => Some(CONFIG_GUIDE_REVISION_18_SHA256),
+        19 => Some(CONFIG_GUIDE_REVISION_19_SHA256),
         _ => None,
     }
 }

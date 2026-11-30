@@ -368,6 +368,18 @@ pub(super) fn collect_plan(
             }
         })?,
     );
+    // 契约 5 彻底移除旧版 Git CLI 同步；若根目录仍存在历史 `.git/`，保留其原样不删除，
+    // 仅生成确定性一次性过渡提示文件供新版同步界面引导用户重新配置。
+    if path_exists_without_following(&root.join(".git")).unwrap_or(false)
+        && !path_exists_without_following(&root.join("sync/legacy-git-notice.json")).unwrap_or(true)
+    {
+        edits.push(FileEdit {
+            relative_path: std::path::PathBuf::from("sync/legacy-git-notice.json"),
+            before: None,
+            after: br#"{"schemaVersion":1,"detectedAt":"migrated-to-e2ee-sync","dismissed":false}"#
+                .to_vec(),
+        });
+    }
     Ok(edits)
 }
 
@@ -437,6 +449,7 @@ pub(super) fn validate_edits(root: &Path, edits: &[FileEdit]) -> Result<(), Data
             || normalized == "window-state.json";
         let allowed = allowed
             || normalized == "data/port-forwards/definitions.json"
+            || normalized == "sync/legacy-git-notice.json"
             || (normalized == operational_state::LEGACY_FORWARDS
                 && edit.before.as_deref() == Some(edit.after.as_slice()));
         if !safe_components

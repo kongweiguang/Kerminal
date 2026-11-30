@@ -171,6 +171,52 @@ fn runtime_theme_switch_keeps_kit_and_views_in_sync(app: &mut gpui_kit::TestAppC
                 assert_eq!(KitTheme::global(cx).colors.primary, expected.primary);
                 assert_eq!(KitTheme::global(cx).colors.popover, expected.panel);
                 assert_eq!(KitTheme::global(cx).colors.slider_bar, expected.primary);
+                assert_eq!(KitTheme::global(cx).colors.switch, expected.border);
+                assert!(
+                    contrast(
+                        KitTheme::global(cx).colors.slider_thumb,
+                        KitTheme::global(cx).colors.slider_bar,
+                        expected.panel,
+                    ) >= 4.5,
+                    "{scheme:?} dark: slider thumb must stay distinct on slider bar"
+                );
+                assert!(
+                    contrast(
+                        KitTheme::global(cx).colors.switch_thumb,
+                        KitTheme::global(cx).colors.switch,
+                        expected.panel,
+                    ) >= 1.4,
+                    "{scheme:?} dark: unchecked switch track must stay distinct from thumb"
+                );
+                assert!(
+                    contrast(
+                        KitTheme::global(cx).colors.switch,
+                        expected.panel,
+                        expected.panel,
+                    ) >= 1.25,
+                    "{scheme:?} dark: unchecked switch track must stay distinct from panel"
+                );
+                for surface in [expected.background, expected.panel] {
+                    let selection_contrast =
+                        contrast(KitTheme::global(cx).colors.selection, surface, surface);
+                    assert!(
+                        (1.35..=2.0).contains(&selection_contrast),
+                        "{scheme:?} dark: text selection contrast {selection_contrast}"
+                    );
+                    assert!(
+                        contrast(
+                            expected.foreground,
+                            KitTheme::global(cx).colors.selection,
+                            surface,
+                        ) >= 4.5,
+                        "{scheme:?} dark: selected text must stay readable"
+                    );
+                }
+                assert!(
+                    KitTheme::global(cx).colors.scrollbar_thumb_hover.a
+                        > KitTheme::global(cx).colors.scrollbar_thumb.a,
+                    "{scheme:?} dark: scrollbar thumb hover must be stronger than resting thumb"
+                );
                 assert_eq!(KitTheme::global(cx).colors.caret, expected.accent);
                 assert_eq!(KitTheme::global(cx).colors.button_danger, expected.error);
                 let editor = &KitTheme::global(cx).highlight_theme.style;
@@ -194,6 +240,34 @@ fn runtime_theme_switch_keeps_kit_and_views_in_sync(app: &mut gpui_kit::TestAppC
                 assert_eq!(ThemeTokens::current(window, cx).panel, expected.panel);
                 assert_eq!(KitTheme::global(cx).colors.primary, expected.primary);
                 let colors = KitTheme::global(cx).colors;
+                assert_eq!(colors.switch, expected.border);
+                assert!(
+                    contrast(colors.slider_thumb, colors.slider_bar, expected.panel) >= 4.5,
+                    "{scheme:?} light: slider thumb must stay distinct on slider bar"
+                );
+                assert!(
+                    contrast(colors.switch_thumb, colors.switch, expected.panel) >= 1.4,
+                    "{scheme:?} light: unchecked switch track must stay distinct from thumb"
+                );
+                assert!(
+                    contrast(colors.switch, expected.panel, expected.panel) >= 1.4,
+                    "{scheme:?} light: unchecked switch track must stay visible on white panel"
+                );
+                for surface in [expected.background, expected.panel] {
+                    let selection_contrast = contrast(colors.selection, surface, surface);
+                    assert!(
+                        (1.35..=2.0).contains(&selection_contrast),
+                        "{scheme:?} light: text selection contrast {selection_contrast}"
+                    );
+                    assert!(
+                        contrast(expected.foreground, colors.selection, surface) >= 4.5,
+                        "{scheme:?} light: selected text must stay readable"
+                    );
+                }
+                assert!(
+                    colors.scrollbar_thumb_hover.a > colors.scrollbar_thumb.a,
+                    "{scheme:?} light: scrollbar thumb hover must be stronger than resting thumb"
+                );
                 let editor = &KitTheme::global(cx).highlight_theme.style;
                 assert_eq!(editor.editor_background, Some(expected.code_surface()));
                 assert_eq!(editor.editor_gutter_background, editor.editor_background);

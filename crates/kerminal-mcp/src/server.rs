@@ -150,7 +150,7 @@ impl McpServer {
             },
             sessions.clone(),
             StreamableHttpServerConfig::default()
-                .with_stateful_mode(true)
+                .with_legacy_session_mode(true)
                 .with_allowed_hosts(allowed_hosts)
                 .with_allowed_origins(allowed_origins.clone())
                 .with_cancellation_token(cancellation.child_token()),
@@ -263,7 +263,8 @@ fn is_authorized_peer(
 /// 仅发布本机网卡实际 IPv4 地址，去重后按稳定顺序供 Host 校验与复制使用。
 pub(crate) async fn local_ipv4_addresses() -> AppResult<Vec<Ipv4Addr>> {
     tokio::task::spawn_blocking(|| {
-        let networks = sysinfo::Networks::new_with_refreshed_list();
+        let networks = sysinfo::Networks::new_with_refreshed_list()
+            .map_err(|error| AppError::infrastructure_with_source("MCP 网卡地址读取失败", error))?;
         let mut addresses = networks
             .values()
             .flat_map(|network| network.ip_networks())
@@ -274,10 +275,10 @@ pub(crate) async fn local_ipv4_addresses() -> AppResult<Vec<Ipv4Addr>> {
             .collect::<Vec<_>>();
         addresses.sort_unstable();
         addresses.dedup();
-        addresses
+        Ok(addresses)
     })
     .await
-    .map_err(|error| AppError::infrastructure_with_source("MCP 网卡地址读取失败", error))
+    .map_err(|error| AppError::infrastructure_with_source("MCP 网卡地址读取失败", error))?
 }
 
 /// 运行中的 MCP server 句柄；显式 shutdown 等待连接与 listener 有序停止。

@@ -9,6 +9,7 @@ mod mcp_token;
 mod plugin_credentials;
 pub(crate) mod profile_migration;
 mod store;
+pub(crate) mod sync_bridge;
 mod transaction;
 
 pub use error::VaultError;

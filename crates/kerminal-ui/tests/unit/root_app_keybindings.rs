@@ -26,8 +26,9 @@ fn preference(action: &str, binding: &str, scope: KeybindingScope) -> Keybinding
 
 /// 构造 GPUI 原生按键事件，逐项控制重复键和 AltGr 字符优先语义。
 fn key_down(binding: &str, is_held: bool, prefer_character_input: bool) -> KeyDownEvent {
+    let os = crate::keybindings::KeybindingPlatform::current().operating_system();
     KeyDownEvent {
-        keystroke: Keystroke::parse(binding).expect("valid key stroke"),
+        keystroke: Keystroke::parse_with_os(binding, os).expect("valid key stroke"),
         is_held,
         prefer_character_input,
     }

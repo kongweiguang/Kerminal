@@ -893,11 +893,11 @@ async fn scroll_host_tree_to_top(
             }
             let viewport = selector_bounds(window, "host-navigation-tree")?;
             window.dispatch_event(
-                ScrollWheelEvent {
+                ScrollEvent {
                     position: viewport.center(),
                     delta: ScrollDelta::Pixels(point(px(0.), px(2_000.))),
                     touch_phase: TouchPhase::Moved,
-                    ..ScrollWheelEvent::default()
+                    ..ScrollEvent::default()
                 }
                 .to_platform_input(),
                 app,

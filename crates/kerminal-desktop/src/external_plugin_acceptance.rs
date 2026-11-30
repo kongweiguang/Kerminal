@@ -269,7 +269,7 @@ fn dimension(value: Option<OsString>, default: u32, min: u32, max: u32) -> Resul
 
 /// 摘要绑定真实字节，使两个进程使用同一候选的证明不依赖文件名或版本文案。
 fn digest(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    kerminal_infrastructure::encode_lower_hex(&Sha256::digest(bytes))
 }
 
 /// 冻结资源与实际可执行入口一起绑定，源码变化不能让重启验收跨过不同插件候选。
@@ -295,7 +295,9 @@ fn frozen_digest(prepared: &PreparedPlugin) -> Result<String, Box<dyn Error>> {
         // 无进程插件没有可执行入口，摘要只绑定冻结清单和资源，不能伪造进程字节。
         PluginRuntime::None { .. } => {}
     }
-    Ok(format!("{:x}", digest.finalize()))
+    Ok(kerminal_infrastructure::encode_lower_hex(
+        &digest.finalize(),
+    ))
 }
 
 /// 读取真实应用端口，并与生产设置页共用已校验 schema；schema 不属于网页资源表。

@@ -328,7 +328,7 @@ fn rdp_password_enter_retries_connection(app: &mut TestAppContext) {
 /// 本地 Alt 滚轮平移不会进入远端；后续鼠标命中必须使用相同的滚动偏移。
 #[gpui_kit::test]
 fn rdp_native_wheel_pans_and_keeps_pointer_aligned(app: &mut TestAppContext) {
-    use gpui_kit::{Modifiers, MouseMoveEvent, ScrollDelta, ScrollWheelEvent, point};
+    use gpui_kit::{Modifiers, MouseMoveEvent, ScrollDelta, ScrollEvent, point};
     let (_runtime, view, visual, _) = mount(app, false);
     let commands = Arc::new(Mutex::new(Vec::new()));
     visual.update(|_, app| {
@@ -347,7 +347,7 @@ fn rdp_native_wheel_pans_and_keeps_pointer_aligned(app: &mut TestAppContext) {
     visual.run_until_parked();
     let bounds = visual.update(|_, app| view.read(app).canvas_bounds.expect("canvas bounds"));
     let position = bounds.center();
-    visual.simulate_event(ScrollWheelEvent {
+    visual.simulate_event(ScrollEvent {
         position,
         delta: ScrollDelta::Lines(point(0.0, -5.0)),
         modifiers: Modifiers {
@@ -356,7 +356,7 @@ fn rdp_native_wheel_pans_and_keeps_pointer_aligned(app: &mut TestAppContext) {
         },
         ..Default::default()
     });
-    visual.simulate_event(ScrollWheelEvent {
+    visual.simulate_event(ScrollEvent {
         position,
         delta: ScrollDelta::Lines(point(0.0, -3.0)),
         modifiers: Modifiers {

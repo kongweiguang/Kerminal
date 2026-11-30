@@ -52,13 +52,12 @@ impl PreferencesPanel {
         }
     }
 
-    /// 同步按钮仅在真实仓库就绪且 Git/密钥操作空闲后可用于端到端点击。
+    /// 同步按钮仅在已启用且本地可写、同步/密钥操作空闲后可用于端到端点击。
     pub(crate) fn settings_acceptance_sync_ready(&self) -> bool {
-        self.sync_status.as_ref().is_some_and(|status| {
-            status.git_available
-                && status.repository
-                    == kerminal_application::configuration_sync::SyncRepositoryState::Ready
-        }) && !self.settings_acceptance_sync_busy()
+        self.sync_status
+            .as_ref()
+            .is_some_and(|status| status.configured && status.enabled && status.writable)
+            && !self.settings_acceptance_sync_busy()
     }
 
     /// 同步后的状态刷新和密钥读写也属于忙碌区间，避免验收误点禁用按钮。
@@ -69,10 +68,10 @@ impl PreferencesPanel {
             || self.connectivity.key_saving
     }
 
-    /// 公开生产用例的阶段回执用于验收，不把文字回显当作远端已提交证据。
+    /// 公开生产用例的同步回执用于验收，不把文字回显当作远端已提交证据。
     pub(crate) fn settings_acceptance_sync_result(
         &self,
-    ) -> Option<kerminal_application::configuration_sync::ConfigurationSyncRunResult> {
+    ) -> Option<kerminal_application::configuration_sync::SyncRunReport> {
         self.connectivity.sync_run_result.clone()
     }
 

@@ -26,7 +26,7 @@ use std::{
 
 use async_trait::async_trait;
 use gpui_kit::{
-    AppContext as _, Bounds, ElementId, Entity, MouseButton, Pixels, ScrollDelta, ScrollWheelEvent,
+    AppContext as _, Bounds, ElementId, Entity, MouseButton, Pixels, ScrollDelta, ScrollEvent,
     TestAppContext, VisualTestContext, hsla, point, px, size,
 };
 use kerminal_application::{
@@ -711,7 +711,7 @@ fn observed_element(
                 gpui_kit::base::test_support::snapshots(window)
                     .into_iter()
                     .filter(|snapshot| snapshot.path().contains(&id))
-                    .min_by_key(|snapshot| snapshot.path().len())
+                    .min_by_key(|snapshot| (snapshot.value().is_none(), snapshot.path().len()))
             })
             .unwrap_or_else(|| {
                 let paths = gpui_kit::base::test_support::snapshots(window)
@@ -812,7 +812,7 @@ fn scroll_until_visible(
         } else {
             viewport.center()
         };
-        visual.simulate_event(ScrollWheelEvent {
+        visual.simulate_event(ScrollEvent {
             position,
             delta: ScrollDelta::Lines(point(0., delta_y)),
             ..Default::default()
@@ -840,7 +840,7 @@ fn scroll_target_fully_into_content_clip(
             return (bounds, clip);
         }
 
-        visual.simulate_event(ScrollWheelEvent {
+        visual.simulate_event(ScrollEvent {
             position: clip.center(),
             delta: ScrollDelta::Lines(point(0., -1.)),
             ..Default::default()
@@ -935,7 +935,7 @@ fn production_navigation_opens_all_settings_pages(app: &mut TestAppContext) {
         ("preferences-nav-sftp", "preferences-sftp-advanced"),
         ("preferences-nav-external-launch", "external-launch-enabled"),
         ("preferences-nav-mcp", "mcp-access-mode-stdio"),
-        ("preferences-nav-sync", "workspace-sync-key-save"),
+        ("preferences-nav-sync", "workspace-sync-open-directory"),
         ("preferences-nav-desktop", "desktop-notifications-enabled"),
         (
             "preferences-nav-shortcuts",
@@ -1896,7 +1896,7 @@ fn app_color_scheme_keyboard_navigation_changes_selection(app: &mut TestAppConte
 
     let (_runtime, panel, _repository, visual) = fixture(app);
     // Base 单选的 Space 在按键释放时提交；dispatch_keystroke 只产生按下，必须派发完整物理序列。
-    let press = |visual: &mut VisualTestContext, key: &str| {
+    let press = |visual: &mut VisualTestContext, key: &'static str| {
         let keystroke = gpui_kit::Keystroke::parse(key).unwrap();
         visual.simulate_event(gpui_kit::KeyDownEvent {
             keystroke: keystroke.clone(),

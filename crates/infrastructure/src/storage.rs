@@ -306,7 +306,8 @@ fn current_process_started_at() -> io::Result<u64> {
     }
 
     let pid = std::process::id();
-    let system = System::new_all();
+    let system = System::new_all()
+        .map_err(|error| io::Error::other(format!("cannot read system processes: {error}")))?;
     let started_at = system
         .process(Pid::from_u32(pid))
         .map(|process| process.start_time())
@@ -414,7 +415,9 @@ fn owner_is_provably_dead(owner: &LockMetadata) -> bool {
             .unwrap_or(false);
     }
 
-    let system = System::new_all();
+    let Ok(system) = System::new_all() else {
+        return false;
+    };
     match system.process(Pid::from_u32(owner.pid)) {
         Some(process) => {
             let observed_start_time = process.start_time();

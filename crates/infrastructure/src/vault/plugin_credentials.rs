@@ -29,7 +29,7 @@ fn slot_digest(slot: &str) -> AppResult<String> {
     if slot.is_empty() || slot.len() > 4096 || slot.contains('\0') {
         return Err(AppError::invalid("插件秘密槽无效"));
     }
-    Ok(format!("{:x}", Sha256::digest(slot.as_bytes())))
+    Ok(crate::encode_lower_hex(&Sha256::digest(slot.as_bytes())))
 }
 
 /// 插件身份已经由领域类型验证，冒号边界使前缀匹配不能覆盖相近身份。

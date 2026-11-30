@@ -50,7 +50,7 @@ pub struct SettingsAcceptanceState {
     protocol_settled: bool,
     sync_ready: bool,
     sync_busy: bool,
-    sync_result: Option<kerminal_application::configuration_sync::ConfigurationSyncRunResult>,
+    sync_result: Option<kerminal_application::configuration_sync::SyncRunReport>,
     sync_error: Option<String>,
     profile: crate::features::preferences::settings_acceptance::ProfileAcceptanceState,
 }
@@ -116,9 +116,7 @@ impl SettingsAcceptanceState {
     }
 
     /// 提供完整阶段结果供验收断言 commit/pull/push 的实际顺序。
-    pub fn sync_result(
-        &self,
-    ) -> Option<&kerminal_application::configuration_sync::ConfigurationSyncRunResult> {
+    pub fn sync_result(&self) -> Option<&kerminal_application::configuration_sync::SyncRunReport> {
         self.sync_result.as_ref()
     }
 

@@ -23,7 +23,6 @@ pub(crate) use overlay::{
 };
 
 use std::collections::{HashMap, VecDeque};
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -31,9 +30,9 @@ use std::time::{Duration, Instant};
 use gpui_kit::{
     AnyElement, App, BorderStyle, Bounds, BoxShadow, ContentMask, ElementInputHandler, Entity,
     ExternalPaths, FocusHandle, FontWeight, Hsla, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollWheelEvent, ShapedLine, SharedString,
-    TextAlign, TextRun, TextStyle, UnderlineStyle as GpuiUnderlineStyle, WeakEntity, Window,
-    canvas, component::menu::ContextMenuExt, div, fill, point, prelude::*, px, size,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, ShapedLine, SharedString, TextAlign,
+    TextRun, TextStyle, UnderlineStyle as GpuiUnderlineStyle, WeakEntity, Window, canvas,
+    component::menu::ContextMenuExt, div, fill, point, prelude::*, px, size,
 };
 use kerminal_application::preferences::TerminalRightClickBehavior;
 use kerminal_application::sessions::UiSessionBinding;
@@ -677,7 +676,7 @@ struct TerminalPaintState {
     terminal_backgrounds: Vec<(Bounds<Pixels>, Hsla)>,
     overlay_backgrounds: Vec<(Bounds<Pixels>, Hsla)>,
     /// 选区连续轮廓单独一次填充，必须在搜索/关键词背景之上、文字之下。
-    selection_backgrounds: Vec<(gpui_kit::Path<Pixels>, Hsla)>,
+    selection_backgrounds: Vec<(gpui_kit::Path, Hsla)>,
     cursor_backgrounds: Vec<(Bounds<Pixels>, Hsla)>,
     cursor_glyphs: Vec<PaintedRun>,
     cursor_marks: Vec<(Bounds<Pixels>, Hsla)>,
@@ -1813,7 +1812,7 @@ pub(crate) fn terminal_canvas(
     let wheel_input_handler = input_handler.clone();
     let wheel_view_binding = view_binding.clone();
     let wheel_view = view.clone();
-    element = element.on_scroll_wheel(move |event: &ScrollWheelEvent, window, cx| {
+    element = element.on_scroll(move |event: &ScrollEvent, window, cx| {
         #[cfg(feature = "acceptance-metrics")]
         terminal_echo_probe_registry()
             .record_canvas_wheel_callback(event.touch_phase, &event.delta);
@@ -2439,7 +2438,7 @@ fn handle_mouse_down(
             selection_kind,
             snapshot.revision,
             viewport,
-            event.modifiers.secondary(),
+            event.modifiers.secondary(tools_cx),
             clear_selection_on_click,
             tools_cx,
         )
@@ -2532,12 +2531,12 @@ fn handle_mouse_up(
                 .and_then(|frame| frame.pending_scroll);
             if pending_scroll.is_some_and(|pending| !pending.is_acknowledged_by(snapshot.revision))
             {
-                tools.update(cx, |tools, _| {
+                tools.update(cx, |tools, tools_cx| {
                     tools.defer_canvas_selection_release(
                         &token,
                         cell,
                         plain_unmodified_release,
-                        event.modifiers.secondary(),
+                        event.modifiers.secondary(tools_cx),
                         event.click_count,
                     )
                 });
@@ -2565,7 +2564,7 @@ fn handle_mouse_up(
             && completed.selection.is_none()
             && allows_osc8_click(
                 completed.open_link_on_click,
-                event.modifiers.secondary(),
+                event.modifiers.secondary(cx),
                 event.click_count,
             )
             && let Some(link) = link_at_point(&snapshot.rows, completed.start)
@@ -3050,7 +3049,7 @@ fn cell_clip(
         .then(|| gpui_kit::bounds(point(left, top), size(right - left, bottom - top)))
 }
 
-/// 用文本哈希和 GPUI run 样式命中系统 layout cache，避免为未变化的字形重新 shape。
+/// 复用 GPUI 文本系统的单行 layout cache，避免为未变化的终端字形重复塑形。
 ///
 /// @author kongweiguang
 fn shape_cached_line(
@@ -3060,15 +3059,11 @@ fn shape_cached_line(
     runs: &[TextRun],
     force_width: Option<Pixels>,
 ) -> ShapedLine {
-    let mut hasher = DefaultHasher::new();
-    text.hash(&mut hasher);
-    window.text_system().shape_line_by_hash(
-        hasher.finish(),
-        text.len(),
+    window.text_system().shape_line(
+        SharedString::from(Arc::<str>::from(text)),
         font_size,
         runs,
         force_width,
-        || SharedString::from(Arc::<str>::from(text)),
     )
 }
 

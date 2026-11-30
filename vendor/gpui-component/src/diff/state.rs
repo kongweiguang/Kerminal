@@ -7,9 +7,9 @@ use std::{
 };
 
 use gpui::{
-    App, AppContext as _, Context, ElementId, EventEmitter, FocusHandle, Focusable, ListAlignment,
-    ListOffset, ListState, Pixels, ScrollHandle, SharedString, Size, Subscription, Task, Window,
-    WindowId, point, px,
+    App, AppContext as _, Context, ElementId, EventEmitter, FocusHandle, Focusable, HighlightStyle,
+    ListAlignment, ListOffset, ListState, Pixels, ScrollHandle, SharedString, Size, Subscription,
+    Task, Window, WindowId, point, px,
 };
 use gpui_base::{TextSelection, TextSelectionContentKey, TextSelectionEvent, TextSelectionHandle};
 
@@ -17,7 +17,9 @@ use super::{
     DiffAnnotation, DiffConflictResolution, DiffFile, DiffFileStatus, DiffInlineUnit,
     DiffLinePosition, DiffLineRange, DiffMode, DiffSide,
     conflict::ConflictPart,
-    presentation::{FilePresentation, PresentationOptions, SyntaxHighlighters},
+    presentation::{
+        DiffSyntaxHighlighter, FilePresentation, PresentationOptions, SyntaxHighlighters,
+    },
     selection::SelectionGeometry,
 };
 
@@ -100,17 +102,22 @@ pub(crate) struct LayoutKey {
     font_family: SharedString,
     mode: DiffMode,
     line_number: bool,
+    marker_lane: bool,
     soft_wrap: bool,
+    split_ratio: f32,
 }
 
 impl LayoutKey {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         rem: Pixels,
         font_size: Pixels,
         font_family: SharedString,
         mode: DiffMode,
         line_number: bool,
+        marker_lane: bool,
         soft_wrap: bool,
+        split_ratio: f32,
     ) -> Self {
         Self {
             rem,
@@ -118,7 +125,9 @@ impl LayoutKey {
             font_family,
             mode,
             line_number,
+            marker_lane,
             soft_wrap,
+            split_ratio,
         }
     }
 }
@@ -225,11 +234,14 @@ pub struct DiffState {
     selection_cursor: Option<DiffLinePosition>,
     selecting: bool,
     presentation_options: PresentationOptions,
+    syntax_highlighter: Option<DiffSyntaxHighlighter>,
     presentations: Vec<Option<Arc<FilePresentation>>>,
     viewport: Size<Pixels>,
     layout: Option<LayoutKey>,
     content_width: Pixels,
     row_height: Option<Pixels>,
+    /// The list width the row-height hint was last applied at.
+    hinted_width: Option<Pixels>,
     annotations: HashSet<(Option<DiffLinePosition>, SharedString, ElementId)>,
     window: Option<WindowId>,
     /// Bumped when files or presentation options change, so a preparation
@@ -357,10 +369,12 @@ impl DiffState {
                 inline_max_line_length: 1000,
                 syntax_max_line_length: 1000,
             },
+            syntax_highlighter: None,
             viewport: Size::default(),
             layout: None,
             content_width: px(0.),
             row_height: None,
+            hinted_width: None,
             annotations: HashSet::new(),
             window: None,
             presentation_generation: 0,
@@ -421,6 +435,50 @@ impl DiffState {
         self.presentation_options.syntax_max_line_length = length;
         self.reset_presentation();
         self
+    }
+
+    /// Highlights syntax with the application's highlighter instead of GPUI
+    /// Kit's. Given a file's [language](DiffFile::language) and the source
+    /// text of one side of one hunk, it returns byte ranges into that text
+    /// with their styles; a range that splits a character is ignored.
+    ///
+    /// It runs on the background executor, once for each side of each hunk,
+    /// so an unterminated comment in one hunk cannot color the next. Styles
+    /// are kept as returned rather than resolved against the theme when a line
+    /// paints; set a new highlighter when its colors change.
+    pub fn with_syntax_highlighter<F>(mut self, highlighter: F) -> Self
+    where
+        F: Fn(&str, &str) -> Vec<(Range<usize>, HighlightStyle)> + Send + Sync + 'static,
+    {
+        self.syntax_highlighter = Some(Arc::new(highlighter));
+        self.reset_presentation();
+        self
+    }
+
+    /// Replaces the application's highlighter, preparing syntax again without
+    /// resetting selection or scrolling. See [`Self::with_syntax_highlighter`].
+    pub fn set_syntax_highlighter<F>(&mut self, highlighter: F, cx: &mut Context<Self>)
+    where
+        F: Fn(&str, &str) -> Vec<(Range<usize>, HighlightStyle)> + Send + Sync + 'static,
+    {
+        self.replace_syntax_highlighter(Some(Arc::new(highlighter)), cx);
+    }
+
+    /// Returns to GPUI Kit's highlighter, preparing syntax again without
+    /// resetting selection or scrolling.
+    pub fn clear_syntax_highlighter(&mut self, cx: &mut Context<Self>) {
+        self.replace_syntax_highlighter(None, cx);
+    }
+
+    fn replace_syntax_highlighter(
+        &mut self,
+        highlighter: Option<DiffSyntaxHighlighter>,
+        cx: &mut Context<Self>,
+    ) {
+        self.syntax_highlighter = highlighter;
+        self.reset_presentation();
+        self.ensure_presentation(cx);
+        cx.notify();
     }
 
     /// Changes the number of lines each disclosure reveals, preserving selection and scrolling.
@@ -588,7 +646,18 @@ impl DiffState {
             return;
         }
         self.mode = mode;
+        // A diff shown from its top stays there: the top row's anchor is the
+        // file's first line, and revealing it scrolls the header off when
+        // rows wrap to heights the list has not measured yet.
+        let top = self.list.logical_scroll_top();
+        let at_top = top.item_ix == 0 && top.offset_in_item <= px(0.);
         self.rebuild_at_anchor();
+        if at_top {
+            self.list.scroll_to(ListOffset {
+                item_ix: 0,
+                offset_in_item: px(0.),
+            });
+        }
         self.horizontal_scroll.set_offset(point(px(0.), px(0.)));
         cx.notify();
     }
@@ -618,6 +687,41 @@ impl DiffState {
         self.expanded.iter_mut().for_each(Vec::clear);
         self.rebuild_at_anchor();
         cx.notify();
+    }
+
+    /// Collapses the given files to their headers, or expands them, without
+    /// emitting a user event. One rebuild covers the whole change; calling
+    /// [`Self::set_file_collapsed`] per file rebuilds the rows each time,
+    /// which freezes a view of thousands of files.
+    pub fn set_files_collapsed(
+        &mut self,
+        paths: impl IntoIterator<Item = SharedString>,
+        collapsed: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let mut changed = false;
+        for path in paths {
+            let Some(ix) = self.file_ix(&path) else {
+                continue;
+            };
+            let path = self.files[ix].path().clone();
+            changed |= if collapsed {
+                self.collapsed.insert(path)
+            } else {
+                self.collapsed.remove(&path)
+            };
+        }
+        if changed {
+            self.rebuild_at_anchor();
+            cx.notify();
+        }
+    }
+
+    /// Collapses every file to its header, or expands them all, in one
+    /// rebuild like [`Self::set_files_collapsed`].
+    pub fn set_all_files_collapsed(&mut self, collapsed: bool, cx: &mut Context<Self>) {
+        let paths: Vec<SharedString> = self.files.iter().map(|file| file.path().clone()).collect();
+        self.set_files_collapsed(paths, collapsed, cx);
     }
 
     /// Collapses the file at `path` to its header, or expands it, without
@@ -775,6 +879,13 @@ impl DiffState {
         }
     }
 
+    /// Whether the patch carries the source line at `position`, shown or
+    /// folded. A line beyond the context the patch was made with is not
+    /// there to scroll to.
+    pub fn has_line(&self, position: &DiffLinePosition) -> bool {
+        self.line_index(position).is_some()
+    }
+
     /// Scrolls to the header of the file at `path`, a [`DiffFile::path`].
     pub fn scroll_to_file(&mut self, path: &str, cx: &mut Context<Self>) {
         let Some(item_ix) = self
@@ -790,7 +901,8 @@ impl DiffState {
         cx.notify();
     }
 
-    /// Moves to the next changed group after the current viewport, across files.
+    /// Moves to the next changed group after the current viewport, across files,
+    /// wrapping to the first once the list is scrolled to its end.
     pub fn next_change(&mut self, cx: &mut Context<Self>) {
         self.move_change(true, cx);
     }
@@ -1171,9 +1283,20 @@ impl DiffState {
         let top = self.list.logical_scroll_top().item_ix;
         let groups = &self.change_rows;
         let target = if forward {
+            // Scrolled to the end, the list clamps any later change below the
+            // top, so the top never passes it and the key would stop there.
+            // The last row's bounds answer even when the rows above the
+            // viewport were never measured, as after a jump to the end.
+            let at_end = self
+                .list
+                .item_count()
+                .checked_sub(1)
+                .and_then(|last| self.list.bounds_for_item(last))
+                .is_some_and(|last| last.bottom() <= self.list.viewport_bounds().bottom());
             groups
                 .get(groups.partition_point(|ix| *ix <= top))
                 .copied()
+                .filter(|_| !at_end)
                 .or(groups.first().copied())
         } else {
             groups
@@ -1323,6 +1446,24 @@ impl DiffState {
         rows
     }
 
+    /// Applies the row-height hint again once the list has laid out at a new
+    /// width. Returns whether it did, so the frame must be laid out again.
+    ///
+    /// A list that lays out at a new width forgets every row height, hints
+    /// included, which happens on its first layout too. The patch then
+    /// measures only the rows rendered so far, and scrolling stops once the
+    /// last of them reaches the bottom of the viewport. Call this after the
+    /// list's prepaint, so the hint is back before the next wheel event.
+    pub(crate) fn keep_row_height_hint(&mut self) -> bool {
+        let width = self.list.viewport_bounds().size.width;
+        if self.row_height.is_none() || self.hinted_width == Some(width) {
+            return false;
+        }
+        self.hinted_width = Some(width);
+        self.apply_row_height_hint();
+        true
+    }
+
     /// Gives unmeasured rows a code-row height so the scrollbar is sized for
     /// the whole patch before every row has been rendered.
     fn apply_row_height_hint(&self) {
@@ -1358,17 +1499,20 @@ impl DiffState {
             return;
         }
         let options = self.presentation_options;
+        let custom = self.syntax_highlighter.clone();
         self.preparing = Some(generation);
         self._presentation = cx.spawn(async move |this, cx| {
             let mut highlighters = Some(SyntaxHighlighters::default());
             for (ix, file) in pending {
                 let mut moved = highlighters.take();
+                let custom = custom.clone();
                 let (presentation, returned) = cx
                     .background_spawn(async move {
                         let presentation = FilePresentation::prepare(
                             &file,
                             options,
                             moved.get_or_insert_default(),
+                            custom.as_ref(),
                         );
                         (presentation, moved)
                     })

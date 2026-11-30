@@ -141,7 +141,7 @@ fn build_environment() -> io::Result<Value> {
         "cpu_identifier": cpu,
         "logical_cpu_count": thread::available_parallelism().ok().map(usize::from),
         "executable": executable,
-        "executable_sha256": format!("{:x}", digest.finalize()),
+        "executable_sha256": kerminal_infrastructure::encode_lower_hex(&digest.finalize()),
         "package_version": env!("CARGO_PKG_VERSION"),
         "debug_assertions": cfg!(debug_assertions),
     }))

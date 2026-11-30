@@ -1403,7 +1403,7 @@ fn click_root_button(visual: &mut VisualTestContext, selector: &str) {
 /// @author kongweiguang
 #[gpui_kit::test]
 fn tool_customizer_last_controls_scroll_into_view_without_moving_footer(app: &mut TestAppContext) {
-    use gpui_kit::{ScrollDelta, ScrollWheelEvent, point, px, size};
+    use gpui_kit::{ScrollDelta, ScrollEvent, point, px, size};
 
     let (runtime, root, _, _, visual) = fixture(app);
     settle(&runtime, visual);
@@ -1440,7 +1440,7 @@ fn tool_customizer_last_controls_scroll_into_view_without_moving_footer(app: &mu
         });
         assert!(footer.top() >= px(0.) && footer.bottom() <= px(height));
         visual.simulate_mouse_move(first.center(), None, Default::default());
-        visual.simulate_event(ScrollWheelEvent {
+        visual.simulate_event(ScrollEvent {
             position: first.center(),
             delta: ScrollDelta::Pixels(point(px(0.), px(-5_000.))),
             ..Default::default()

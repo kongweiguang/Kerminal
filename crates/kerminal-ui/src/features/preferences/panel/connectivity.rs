@@ -10,9 +10,7 @@ use gpui_kit::{
 };
 use kerminal_application::{
     AppError, ApplicationTaskExecutor, PublicErrorCode,
-    configuration_sync::{
-        ConfigurationSyncRunResult, ConfigurationSyncService, ConfigurationWorkspaceInfo,
-    },
+    configuration_sync::{ConfigurationSyncService, SyncRunReport},
     connections::credentials::{VaultKeyAvailability, VaultKeyDocument, VaultKeyManagementService},
     mcp_runtime::{Instant, McpRuntimeControl, McpRuntimeSnapshot, McpRuntimeState},
     platform::{
@@ -40,9 +38,8 @@ pub(in crate::features::preferences) struct ConnectivityState {
     key_refresh_pending: bool,
     pub(in crate::features::preferences) key_error: Option<String>,
     pub(in crate::features::preferences) key_status: Option<String>,
-    pub(in crate::features::preferences) workspace_info: Option<ConfigurationWorkspaceInfo>,
     pub(in crate::features::preferences) sync_running: bool,
-    pub(in crate::features::preferences) sync_run_result: Option<ConfigurationSyncRunResult>,
+    pub(in crate::features::preferences) sync_run_result: Option<SyncRunReport>,
     key_generation: u64,
     key_edit_generation: u64,
     key_edited: bool,
@@ -108,7 +105,6 @@ impl ConnectivityState {
             key_refresh_pending: false,
             key_error: None,
             key_status: None,
-            workspace_info: None,
             sync_running: false,
             sync_run_result: None,
             key_generation: 0,
@@ -185,7 +181,7 @@ impl ConnectivityState {
             return false;
         }
         self.key_refresh_pending = false;
-        let (Some(vault_keys), Some(sync)) = (vault_keys, sync) else {
+        let Some(vault_keys) = vault_keys else {
             self.key_loaded = true;
             self.key_error = Some(
                 crate::locale::text(
@@ -197,6 +193,7 @@ impl ConnectivityState {
             cx.notify();
             return false;
         };
+        let _ = sync;
         self.key_generation = self.key_generation.wrapping_add(1).max(1);
         let generation = self.key_generation;
         let edit_generation = self.key_edit_generation;
@@ -209,8 +206,7 @@ impl ConnectivityState {
             let result = executor
                 .run(move |_| async move {
                     let (availability, key_result) = read_vault_key_document(vault_keys).await;
-                    let workspace_result = sync.workspace_info().await;
-                    Ok::<_, AppError>((availability, key_result, workspace_result))
+                    Ok::<_, AppError>((availability, key_result))
                 })
                 .await;
             let _ = this.update_in(cx, |panel, window, cx| {
@@ -223,7 +219,7 @@ impl ConnectivityState {
                     state.key_loading = false;
                     state.key_loaded = true;
                     match result {
-                        Ok((availability, key_result, workspace_result)) => {
+                        Ok((availability, key_result)) => {
                             panel.vault_availability = availability.clone();
                             panel.vault_error = None;
                             if availability.as_ref().is_some_and(|availability| {
@@ -275,13 +271,6 @@ impl ConnectivityState {
                                 if let Err(error) = key_result {
                                     state.key_error = Some(super::localized_error(&error));
                                 }
-                            }
-                            match workspace_result {
-                                Ok(info) => state.workspace_info = info,
-                                Err(error) if state.key_error.is_none() => {
-                                    state.key_error = Some(super::localized_error(&error));
-                                }
-                                Err(_) => {}
                             }
                         }
                         Err(error) => {

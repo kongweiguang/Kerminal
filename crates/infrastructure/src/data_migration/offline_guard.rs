@@ -171,26 +171,46 @@ fn classify_macos_socket_error(error_kind: std::io::ErrorKind) -> ProbeStatus {
 ///
 /// 查询失败不能解释为旧版退出；D-Bus 身份与旧插件使用的 application identifier 完全一致。
 /// 该检查只覆盖当前 session bus，并不封锁其它 session 中启动的旧版。
+/// `zbus 6` 移除了 `blocking` 模块，这里通过短生命周期的独立 Tokio `current_thread` 运行时
+/// 执行一次性查询，并在已处于 Tokio 上下文时切到专用短线程，避免嵌套 `block_on` panic。
 ///
 /// @author kongweiguang
 #[cfg(target_os = "linux")]
 fn probe_linux_instance() -> AppResult<ProbeStatus> {
-    use zbus::{blocking::Connection, blocking::fdo::DBusProxy, names::BusName};
+    let run_probe = || -> AppResult<ProbeStatus> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|error| {
+                AppError::infrastructure_with_source(LEGACY_INSTANCE_STATUS_UNKNOWN, error)
+            })?;
+        runtime.block_on(async {
+            use zbus::{Connection, fdo::DBusProxy, names::BusName};
 
-    let connection = Connection::session().map_err(|error| {
-        AppError::infrastructure_with_source(LEGACY_INSTANCE_STATUS_UNKNOWN, error)
-    })?;
-    let proxy = DBusProxy::new(&connection).map_err(|error| {
-        AppError::infrastructure_with_source(LEGACY_INSTANCE_STATUS_UNKNOWN, error)
-    })?;
-    let name = BusName::try_from(LINUX_DBUS_NAME).map_err(|error| {
-        AppError::infrastructure_with_source(LEGACY_INSTANCE_STATUS_UNKNOWN, error)
-    })?;
-    let has_owner = proxy.name_has_owner(name).map_err(|error| {
-        AppError::infrastructure_with_source(LEGACY_INSTANCE_STATUS_UNKNOWN, error)
-    })?;
+            let connection = Connection::session().await.map_err(|error| {
+                AppError::infrastructure_with_source(LEGACY_INSTANCE_STATUS_UNKNOWN, error)
+            })?;
+            let proxy = DBusProxy::new(&connection).await.map_err(|error| {
+                AppError::infrastructure_with_source(LEGACY_INSTANCE_STATUS_UNKNOWN, error)
+            })?;
+            let name = BusName::try_from(LINUX_DBUS_NAME).map_err(|error| {
+                AppError::infrastructure_with_source(LEGACY_INSTANCE_STATUS_UNKNOWN, error)
+            })?;
+            let has_owner = proxy.name_has_owner(name).await.map_err(|error| {
+                AppError::infrastructure_with_source(LEGACY_INSTANCE_STATUS_UNKNOWN, error)
+            })?;
 
-    Ok(classify_linux_name_owner(has_owner))
+            Ok(classify_linux_name_owner(has_owner))
+        })
+    };
+
+    if tokio::runtime::Handle::try_current().is_ok() {
+        std::thread::spawn(run_probe)
+            .join()
+            .map_err(|_| AppError::infrastructure(LEGACY_INSTANCE_STATUS_UNKNOWN))?
+    } else {
+        run_probe()
+    }
 }
 
 /// 将总线对旧版名称持有状态的布尔回答转为平台无关结果，避免错误路径误报已停止。

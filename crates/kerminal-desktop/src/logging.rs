@@ -272,7 +272,7 @@ const SAFE_SHUTDOWN_RESOURCES: &[&str] = &[
     "transfer",
     "configuration_watcher",
     "command_suggestions",
-    "git_sync",
+    "auto_sync",
     "ssh",
     "task_executor",
     "terminal_sessions",

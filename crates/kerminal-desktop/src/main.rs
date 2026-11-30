@@ -126,6 +126,7 @@ struct MacApplicationQuit;
 ///
 /// @author kongweiguang
 fn main() {
+    kerminal_infrastructure::ensure_rustls_ring_provider();
     #[cfg(not(feature = "acceptance-metrics"))]
     if std::env::args_os().nth(1).is_some_and(|argument| {
         argument == "--native-list-probe" || argument == "--native-list-probe-worker"
@@ -867,12 +868,19 @@ fn open_secondary_window(
         return;
     };
     let options = secondary_window_options(app);
-    let initial_theme = windows
+    let (initial_theme, initial_settings) = windows
         .borrow()
         .primary
         .as_ref()
         .and_then(|(root, _)| root.upgrade())
-        .map(|root| root.read(app).window_theme_mode());
+        .map(|root| {
+            let root = root.read(app);
+            (
+                Some(root.window_theme_mode()),
+                root.window_settings_snapshot(),
+            )
+        })
+        .unwrap_or((None, None));
     let factory_windows = windows.clone();
     let factory_services = services.clone();
     let result = gpui_kit::open_window(options, app, move |window, app| {
@@ -882,6 +890,7 @@ fn open_secondary_window(
                 factory_services.clone(),
                 WindowRole::Secondary { window_id },
                 initial_theme,
+                initial_settings.clone(),
                 window,
                 cx,
             )

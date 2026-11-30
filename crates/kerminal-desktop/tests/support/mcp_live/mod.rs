@@ -11,7 +11,7 @@ use std::{
 
 use rmcp::{
     RoleClient, ServiceExt,
-    model::{CallToolRequestParams, ClientInfo, InitializeRequestParams},
+    model::{CallToolRequestParams, ClientConfig, InitializeRequestParams},
     service::RunningService,
     transport::StreamableHttpClientTransport,
 };
@@ -93,7 +93,7 @@ async fn all_retained_tools_work_over_live_mcp() {
         .endpoint
         .unwrap();
     let transport = StreamableHttpClientTransport::from_uri(endpoint.clone());
-    let client = ClientInfo::default()
+    let client = ClientConfig::default()
         .serve(transport)
         .await
         .expect("real RMCP HTTP initialization succeeds");

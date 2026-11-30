@@ -255,7 +255,7 @@ fn options(arguments: impl IntoIterator<Item = OsString>) -> Result<Options, io:
 
 /// 摘要固定真实文件字节，文件名或版本不能代替候选身份。
 fn digest(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    kerminal_infrastructure::encode_lower_hex(&Sha256::digest(bytes))
 }
 
 /// 包内全部普通文件按路径字节序参与摘要；路径与内容各自长度前缀，
@@ -268,7 +268,7 @@ fn plugin_content_digest(files: &std::collections::BTreeMap<String, Vec<u8>>) ->
         hash.update((bytes.len() as u64).to_le_bytes());
         hash.update(bytes);
     }
-    format!("{:x}", hash.finalize())
+    kerminal_infrastructure::encode_lower_hex(&hash.finalize())
 }
 
 /// 从验收副本递归读取全部普通文件并按共享规则摘要；PS 对同一目录使用相同路径字节序和

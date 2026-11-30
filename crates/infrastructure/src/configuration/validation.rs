@@ -339,7 +339,6 @@ pub(super) fn validate_configuration_root(
                 }
             }
         }
-        validate_host_secret_ignore_rule(root, &mut report);
         let files =
             validation_directory_files(root, "hosts", ConfigDirectoryKind::Hosts, &mut report);
         let mut loaded = 0usize;
@@ -669,70 +668,6 @@ fn validation_directory_files(
         });
     }
     files
-}
-
-/// 保持旧配置校验要求的敏感 key 文件忽略规则，避免密钥被错误加入仓库。
-/// 尚不存在的根没有密钥或仓库，沿用离线校验的缺省语义且不创建目录；已存在的根仍必须有忽略规则。
-///
-/// @author kongweiguang
-fn validate_host_secret_ignore_rule(root: &Path, report: &mut ConfigurationValidationReport) {
-    const REQUIRED_RULE: &str = "secrets/vault-key.toml";
-    if fs::symlink_metadata(root).is_err_and(|error| error.kind() == io::ErrorKind::NotFound) {
-        return;
-    }
-    let path = root.join(".gitignore");
-    let source = match fs::read_to_string(&path) {
-        Ok(source) => source,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            report.record(ConfigurationValidationDiagnostic {
-                severity: ConfigurationValidationSeverity::Error,
-                scope: ConfigurationValidationScope::Hosts,
-                path: ".gitignore".into(),
-                message: "缺少密钥忽略规则".into(),
-                line: None,
-                column: None,
-                key: Some(REQUIRED_RULE.to_owned()),
-                recovery: Some("将 secrets/vault-key.toml 添加到 .gitignore。".to_owned()),
-            });
-            return;
-        }
-        Err(_) => {
-            report.record(ConfigurationValidationDiagnostic {
-                severity: ConfigurationValidationSeverity::Error,
-                scope: ConfigurationValidationScope::Hosts,
-                path: ".gitignore".into(),
-                message: "密钥忽略规则文件不可读取".into(),
-                line: None,
-                column: None,
-                key: Some(REQUIRED_RULE.to_owned()),
-                recovery: Some("检查 .gitignore 文件权限。".to_owned()),
-            });
-            return;
-        }
-    };
-    let present = source
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .any(|line| line == REQUIRED_RULE);
-    if present {
-        report.record_checked(
-            ConfigurationValidationScope::Hosts,
-            ".gitignore",
-            "required secret ignore rule present",
-        );
-    } else {
-        report.record(ConfigurationValidationDiagnostic {
-            severity: ConfigurationValidationSeverity::Error,
-            scope: ConfigurationValidationScope::Hosts,
-            path: ".gitignore".into(),
-            message: "缺少密钥忽略规则".into(),
-            line: None,
-            column: None,
-            key: Some(REQUIRED_RULE.to_owned()),
-            recovery: Some("将 secrets/vault-key.toml 添加到 .gitignore。".to_owned()),
-        });
-    }
 }
 
 /// 复用旧配置工具的步骤唯一性与递增顺序规则，但诊断不回显用户写入的步骤 ID。

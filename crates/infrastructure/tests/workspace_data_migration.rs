@@ -28,7 +28,7 @@ fn current_marker_with_legacy_file_tabs_is_blocked_without_rewriting() {
     fs::write(root.path().join("workspace/session.json"), bytes).unwrap();
     fs::write(
         root.path().join(".kerminal-format.toml"),
-        b"data_format = 4\nmigration_contract = 4\n",
+        b"data_format = 4\nmigration_contract = 5\n",
     )
     .unwrap();
     let repository = FileDataMigrationRepository::new(root.path());
@@ -142,7 +142,7 @@ async fn workspace_migration_commits_journal_and_reads_back_current_document() {
     );
     assert_eq!(
         fs::read(root.path().join(".kerminal-format.toml")).expect("迁移应提交当前格式 marker"),
-        b"data_format = 4\nmigration_contract = 4\n"
+        b"data_format = 4\nmigration_contract = 5\n"
     );
     assert_eq!(
         migration

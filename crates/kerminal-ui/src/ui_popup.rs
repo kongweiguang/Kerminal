@@ -17,6 +17,16 @@ use crate::{theme::ThemeTokens, ui_backdrop};
 #[path = "../tests/unit/context_menu_dispatch.rs"]
 mod context_menu_dispatch;
 
+/// 为 Kerminal 浮层菜单表面统一附加测试调试选择器，避免在 vendored `gpui-component` 中硬编码业务标识。
+///
+/// @author kongweiguang
+fn with_popup_menu_debug_selector(surface: gpui_kit::AnyElement) -> gpui_kit::AnyElement {
+    div()
+        .debug_selector(|| "rr-popup-menu".into())
+        .child(surface)
+        .into_any_element()
+}
+
 /// 下拉菜单通过勾选和选中底色表达持久选择，悬停保持中性，键盘行为仍由 Kit 管理。
 ///
 /// @author kongweiguang
@@ -32,7 +42,11 @@ pub(crate) fn dropdown_menu(menu: PopupMenu, theme: ThemeTokens) -> PopupMenu {
         .max_h(px(256.))
         .scrollable(true)
         .render_surface(move |surface, _, _| {
-            ui_backdrop::floating_surface(surface, theme, theme.radius)
+            with_popup_menu_debug_selector(ui_backdrop::floating_surface(
+                surface,
+                theme,
+                theme.radius,
+            ))
         })
 }
 
@@ -70,7 +84,9 @@ pub(crate) fn context_menu(
         .item_style(context_item_style(theme))
         .item_hover_style(context_hover_style(theme))
         .separator_style(separator_style(theme))
-        .render_surface(move |surface, _, _| ui_backdrop::context_menu_surface(surface, theme));
+        .render_surface(move |surface, _, _| {
+            with_popup_menu_debug_selector(ui_backdrop::context_menu_surface(surface, theme))
+        });
     if let Some(width) = fixed_width {
         menu.min_w(width).max_w(width)
     } else {
@@ -94,7 +110,11 @@ pub(crate) fn file_bookmark_menu(
         .items_style(items_style(theme.metrics.gap / 2.))
         .item_hover_style(file_hover_style(theme))
         .render_surface(move |surface, _, _| {
-            ui_backdrop::floating_surface(surface, theme, theme.radius)
+            with_popup_menu_debug_selector(ui_backdrop::floating_surface(
+                surface,
+                theme,
+                theme.radius,
+            ))
         })
 }
 
@@ -112,7 +132,11 @@ pub(crate) fn file_view_menu(menu: PopupMenu, theme: ThemeTokens) -> PopupMenu {
         .item_checked_style(file_view_selected_style(theme))
         .item_hover_style(file_hover_style(theme))
         .render_surface(move |surface, _, _| {
-            ui_backdrop::floating_surface(surface, theme, theme.radius)
+            with_popup_menu_debug_selector(ui_backdrop::floating_surface(
+                surface,
+                theme,
+                theme.radius,
+            ))
         })
 }
 
@@ -128,7 +152,11 @@ pub(crate) fn file_upload_menu(menu: PopupMenu, theme: ThemeTokens) -> PopupMenu
         .item_style(context_item_style(theme))
         .item_hover_style(file_hover_style(theme))
         .render_surface(move |surface, _, _| {
-            ui_backdrop::floating_surface(surface, theme, theme.radius)
+            with_popup_menu_debug_selector(ui_backdrop::floating_surface(
+                surface,
+                theme,
+                theme.radius,
+            ))
         })
 }
 

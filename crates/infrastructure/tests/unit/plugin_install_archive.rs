@@ -80,7 +80,7 @@ fn digest(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
     hasher.update(bytes);
-    format!("{:x}", hasher.finalize())
+    crate::encode_lower_hex(&hasher.finalize())
 }
 
 /// unpack_verified 的便捷封装：按给定字节构造期望值并返回完整错误供精确断言。

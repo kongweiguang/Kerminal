@@ -3393,6 +3393,7 @@ fn render_host_group(
                         .child(label.clone()),
                 )
                 .when(pinned, |label_row| {
+                    // 置顶属于常驻组织属性而非当前选中态，复用中性次级胶囊避免多组置顶在侧栏分散焦点。
                     label_row.child(
                         div()
                             .flex_shrink_0()
@@ -3401,13 +3402,13 @@ fn render_host_group(
                             .gap(px(3.))
                             .px_1()
                             .rounded_full()
-                            .bg(theme.selected)
-                            .text_color(theme.accent)
+                            .bg(theme.secondary)
+                            .text_color(theme.muted)
                             .text_size(theme.text_xs)
                             .child(
                                 Icon::new(gpui_kit::assets::IconName::Pin)
                                     .size(px(10.))
-                                    .text_color(theme.accent),
+                                    .text_color(theme.muted),
                             )
                             .child(crate::locale::text("置顶", "Pinned")),
                     )
@@ -3637,17 +3638,9 @@ fn local_profile_row(
         theme,
         metrics,
     )
-    .focus_handle(&focus_handle)
+    .track_focus(&focus_handle)
     .child(
-        div()
-            .size(px(metrics.icon_size))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded_lg()
-            .bg(theme.success.opacity(0.12))
-            .text_color(theme.success)
+        host_row_icon_container(selected, true, theme, metrics)
             .child(Icon::new(IconName::SquareTerminal).size(px(15.))),
     )
     .child(
@@ -3878,7 +3871,7 @@ fn plugin_host_row(
         theme,
         metrics,
     )
-    .focus_handle(&focus_handle)
+    .track_focus(&focus_handle)
     .min_w(px(0.))
     .custom(
         ButtonCustomVariant::new(cx)
@@ -3896,15 +3889,7 @@ fn plugin_host_row(
             .active(theme.selected),
     )
     .child(
-        div()
-            .size(px(metrics.icon_size))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded_lg()
-            .bg(theme.selected)
-            .text_color(if openable { theme.accent } else { theme.muted })
+        host_row_icon_container(selected, openable, theme, metrics)
             .child(Icon::new(gpui_kit::assets::IconName::Box).size(px(15.))),
     )
     .child(
@@ -4235,17 +4220,9 @@ fn pinned_container_row(
         theme,
         metrics,
     )
-    .focus_handle(&focus_handle)
+    .track_focus(&focus_handle)
     .child(
-        div()
-            .size(px(metrics.icon_size))
-            .flex_shrink_0()
-            .rounded_lg()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(theme.selected)
-            .text_color(theme.accent)
+        host_row_icon_container(selected, true, theme, metrics)
             .child(Icon::new(gpui_kit::assets::IconName::Box).size(px(14.))),
     )
     .child(
@@ -4466,7 +4443,7 @@ fn host_row(
         theme,
         metrics,
     )
-    .focus_handle(&focus_handle)
+    .track_focus(&focus_handle)
     .min_w(px(0.))
     .custom(
         ButtonCustomVariant::new(cx)
@@ -4484,22 +4461,10 @@ fn host_row(
             .active(theme.selected),
     )
     .child(
-        div()
-            .size(px(metrics.icon_size))
-            .flex_shrink_0()
+        host_row_icon_container(selected, protocol_enabled, theme, metrics)
             .relative()
-            .rounded_lg()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(theme.selected)
-            .text_color(if protocol_enabled {
-                theme.accent
-            } else {
-                theme.muted
-            })
             .child(protocol_icon(protocol))
-            .child(session_status_dot(session_status, theme)),
+            .child(session_status_dot(session_status, selected, theme)),
     )
     .child(
         div()
@@ -4922,14 +4887,63 @@ impl Render for HostDragPreview {
     }
 }
 
-/// 点只反映工作区会话而非网络在线探测；绝对定位及背景环保持图标和文本布局稳定。
+/// 主机、本地 Profile、插件主机与置顶容器共用统一图标容器。
+/// 未选中时使用克制中性底色避免满屏彩色块和状态绿误用；选中时改用面板底与强调色反衬，防止图标融进选中行背景。
+///
 /// @author kongweiguang
-fn session_status_dot(status: Option<HostSessionStatus>, theme: ThemeTokens) -> impl IntoElement {
+fn host_row_icon_container(
+    selected: bool,
+    enabled: bool,
+    theme: ThemeTokens,
+    metrics: HostNavigationLayoutMetrics,
+) -> gpui_kit::Div {
+    let background = if selected {
+        theme.panel
+    } else {
+        theme.secondary
+    };
+    let border = if selected {
+        theme.accent.opacity(0.35)
+    } else {
+        theme.border.opacity(0.45)
+    };
+    let foreground = if !enabled {
+        theme.muted
+    } else if selected {
+        theme.accent
+    } else {
+        theme.foreground
+    };
+    div()
+        .size(px(metrics.icon_size))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(theme.control_radius)
+        .border_1()
+        .border_color(border)
+        .bg(background)
+        .text_color(foreground)
+}
+
+/// 点只反映工作区会话而非网络在线探测；外切环随选中态匹配真实行底色，避免选中行上露出一圈侧栏底色。
+/// @author kongweiguang
+fn session_status_dot(
+    status: Option<HostSessionStatus>,
+    selected: bool,
+    theme: ThemeTokens,
+) -> impl IntoElement {
     let color = match status {
         Some(HostSessionStatus::Opening) => theme.warning,
         Some(HostSessionStatus::Ready) => theme.success,
         Some(HostSessionStatus::Failed) => theme.error,
         None => theme.subtle,
+    };
+    let cutout = if selected {
+        theme.selected
+    } else {
+        theme.sidebar
     };
     div()
         .absolute()
@@ -4940,7 +4954,7 @@ fn session_status_dot(status: Option<HostSessionStatus>, theme: ThemeTokens) -> 
         .items_center()
         .justify_center()
         .rounded_full()
-        .bg(theme.sidebar)
+        .bg(cutout)
         .child(div().size(px(10.)).rounded_full().bg(color))
 }
 

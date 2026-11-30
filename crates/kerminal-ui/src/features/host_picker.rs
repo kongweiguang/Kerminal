@@ -673,7 +673,7 @@ impl<T: Clone + 'static> RenderOnce for HostPickerList<T> {
                 if !is_composing {
                     window.prevent_default();
                     // 已勾选多个目标时，Ctrl+Enter 执行与搜索栏右侧按钮相同的批量打开。
-                    if window.modifiers().secondary()
+                    if window.modifiers().secondary(cx)
                         && confirm_selected_count > 0
                         && let Some(open_selected) = confirm_open_selected.as_ref()
                     {
@@ -692,7 +692,7 @@ impl<T: Clone + 'static> RenderOnce for HostPickerList<T> {
             .capture_key_down(move |event, window, cx| {
                 let key = event.keystroke.key.to_ascii_lowercase();
                 // Ctrl+Space 勾选键盘高亮的主机；普通空格仍属于搜索输入，不能被列表抢走。
-                if event.keystroke.modifiers.secondary()
+                if event.keystroke.modifiers.secondary(cx)
                     && key == "space"
                     && let Some(toggle) = key_multi_toggle.as_ref()
                     && let Some(option) = key_active.as_deref().and_then(|active| {
@@ -1116,7 +1116,7 @@ impl<T: Clone + 'static> RenderOnce for HostPickerList<T> {
                                 return;
                             }
                             // 已有勾选后单击行等同于勾选切换，避免用户以为在“多开”却只打开了当前行。
-                            if event.modifiers().secondary() || any_selected {
+                            if event.modifiers().secondary(cx) || any_selected {
                                 toggle(
                                     HostPickerRowSelection {
                                         row_key: toggle_row_key.clone(),

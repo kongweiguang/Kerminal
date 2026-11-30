@@ -1794,7 +1794,7 @@ fn save_frame(
         file,
         width,
         height,
-        pixel_sha256: format!("{:x}", Sha256::digest(image.as_raw())),
+        pixel_sha256: kerminal_infrastructure::encode_lower_hex(&Sha256::digest(image.as_raw())),
         window_width,
         window_height,
         viewport_width,

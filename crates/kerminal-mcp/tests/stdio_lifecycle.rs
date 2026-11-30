@@ -23,7 +23,7 @@ use kerminal_domain::{
 use kerminal_mcp::{McpServices, serve_stdio, serve_transport};
 use rmcp::{
     RoleClient, ServiceExt,
-    model::{CallToolRequestParams, ClientInfo, InitializeRequestParams},
+    model::{CallToolRequestParams, ClientConfig, InitializeRequestParams},
     service::RunningService,
 };
 use serde_json::{Map, Value, json};
@@ -204,7 +204,7 @@ async fn connect_duplex(
     let (client_io, server_io) = tokio::io::duplex(64 * 1024);
     let server_task =
         tokio::spawn(async move { serve_transport(services, server_io, shutdown).await });
-    let client = ClientInfo::default()
+    let client = ClientConfig::default()
         .serve(client_io)
         .await
         .expect("RMCP client initializes over duplex stdio");

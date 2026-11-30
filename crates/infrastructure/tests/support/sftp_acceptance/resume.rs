@@ -164,7 +164,9 @@ fn create_large_file(path: &Path, length: u64) -> io::Result<String> {
         written += count as u64;
     }
     file.sync_all()?;
-    Ok(format!("{:x}", digest.finalize()))
+    Ok(kerminal_infrastructure::encode_lower_hex(
+        &digest.finalize(),
+    ))
 }
 
 /// 以固定内存块计算对账摘要，使断点恢复验收能够覆盖整个远端文件。
@@ -179,5 +181,7 @@ fn sha256_file(path: &Path) -> io::Result<String> {
         }
         digest.update(&buffer[..count]);
     }
-    Ok(format!("{:x}", digest.finalize()))
+    Ok(kerminal_infrastructure::encode_lower_hex(
+        &digest.finalize(),
+    ))
 }

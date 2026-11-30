@@ -1786,11 +1786,12 @@ mod workspace_tabs_gpui_chrome {
                 assert!(tabs.pending_tab_reveal.is_some());
             });
         });
-        visual.simulate_event(gpui::ScrollWheelEvent {
+        visual.simulate_event(gpui::ScrollEvent {
             position: viewport.center(),
             delta: gpui::ScrollDelta::Pixels(point(px(-40.), px(0.))),
             modifiers: Modifiers::default(),
             touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
         });
         assert!(!visual.update(|_, app| tabs.read(app).pending_tab_reveal.is_some()));
         draw(visual);

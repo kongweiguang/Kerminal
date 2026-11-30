@@ -201,7 +201,7 @@ impl PreferencesPanel {
                 return true;
             }
         }
-        capture.strokes.push(stroke.unparse());
+        capture.strokes.push(stroke.unparse(cx.platform_info().os));
         capture.recording = false;
         capture.error = None;
         cx.notify();

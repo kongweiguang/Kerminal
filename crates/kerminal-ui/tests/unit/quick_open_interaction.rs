@@ -6,7 +6,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, IntoElement, MouseButton, MouseMoveEvent,
-    Render, ScrollDelta, ScrollWheelEvent, Subscription, TestAppContext, VisualTestContext, Window,
+    Render, ScrollDelta, ScrollEvent, Subscription, TestAppContext, VisualTestContext, Window,
     WindowControlArea, div, point, px,
 };
 use gpui_kit::{
@@ -123,7 +123,7 @@ impl Render for QuickOpenInteractionHarness {
         let canvas_mouse_move = cx.listener(|root, _: &MouseMoveEvent, _, _| {
             root.canvas_mouse_moves += 1;
         });
-        let canvas_scroll = cx.listener(|root, _: &ScrollWheelEvent, _, _| {
+        let canvas_scroll = cx.listener(|root, _: &ScrollEvent, _, _| {
             root.canvas_scrolls += 1;
         });
         let nc_control_mouse_down = cx.listener(|root, _, _, _| {
@@ -140,7 +140,7 @@ impl Render for QuickOpenInteractionHarness {
                     .size_full()
                     .on_mouse_down(MouseButton::Left, canvas_mouse_down)
                     .on_mouse_move(canvas_mouse_move)
-                    .on_scroll_wheel(canvas_scroll)
+                    .on_scroll(canvas_scroll)
                     .child(
                         div()
                             .id("quick-open-nc-close-probe")
@@ -315,7 +315,7 @@ fn scroll_empty_overlay(visual: &mut VisualTestContext) {
     let position = root_bounds.origin + point(px(8.), px(8.));
     visual.simulate_mouse_move(position, None, Default::default());
     render_visual_frame(visual);
-    visual.simulate_event(ScrollWheelEvent {
+    visual.simulate_event(ScrollEvent {
         position,
         delta: ScrollDelta::Lines(point(0., 1.)),
         ..Default::default()

@@ -55,6 +55,7 @@ enum CliAction {
 ///
 /// @author kongweiguang
 fn main() -> ExitCode {
+    kerminal_infrastructure::ensure_rustls_ring_provider();
     let action = match parse_arguments(std::env::args_os().skip(1)) {
         Ok(action) => action,
         Err(message) => {

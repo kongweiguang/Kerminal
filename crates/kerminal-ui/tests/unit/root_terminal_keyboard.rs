@@ -148,7 +148,7 @@ fn consumed_terminal_shortcut_repeats_are_swallowed_until_key_release() {
     paste.linux_binding = Some("Ctrl+K Ctrl+V".to_owned());
     let mut runtime = super::keybindings::RootKeybindingRuntime::default();
     runtime.update(&settings.keybindings);
-    let event = |key: &str, is_held| KeyDownEvent {
+    let event = |key: &'static str, is_held| KeyDownEvent {
         keystroke: Keystroke::parse(key).unwrap(),
         is_held,
         prefer_character_input: false,
@@ -463,8 +463,9 @@ fn clipboard_shortcuts_route_selection_and_interrupt_without_selection() {
 ///
 /// @author kongweiguang
 fn key_down(text: &str) -> KeyDownEvent {
+    let os = crate::keybindings::KeybindingPlatform::current().operating_system();
     KeyDownEvent {
-        keystroke: Keystroke::parse(text).unwrap(),
+        keystroke: Keystroke::parse_with_os(text, os).unwrap(),
         is_held: false,
         prefer_character_input: false,
     }

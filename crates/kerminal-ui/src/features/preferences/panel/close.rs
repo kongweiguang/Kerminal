@@ -283,8 +283,8 @@ impl PreferencesPanel {
                 QuitDeferral::SyncOperation {
                     cancellation_requested: true,
                 } => crate::locale::text(
-                    "已请求取消同步，正在等待 Git 清理回执；完成后请再次退出。",
-                    "Sync cancellation was requested. Wait for Git cleanup, then try quitting again.",
+                    "已请求取消同步，正在等待同步清理回执；完成后请再次退出。",
+                    "Sync cancellation was requested. Wait for sync cleanup, then try quitting again.",
                 ),
                 QuitDeferral::SyncOperation {
                     cancellation_requested: false,

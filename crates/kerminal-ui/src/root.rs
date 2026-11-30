@@ -3535,16 +3535,19 @@ impl RootView {
     ///
     /// @author kongweiguang
     pub fn new(services: AppServices, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::new_for_window(services, WindowRole::Primary, None, window, cx)
+        Self::new_for_window(services, WindowRole::Primary, None, None, window, cx)
     }
 
     /// 副窗口跳过磁盘工作区载入，并为窗口级状态创建独立内存控制器。
+    /// 可选 `initial_settings` 用于在副窗口首帧前直接对齐主窗口已生效的主题、字号、语言与初始布局，
+    /// 避免首帧闪烁及额外终端尺寸重算，且不重置全局 locale。
     ///
     /// @author kongweiguang
     pub fn new_for_window(
         services: AppServices,
         window_role: WindowRole,
         initial_theme: Option<ThemeMode>,
+        initial_settings: Option<SettingsSnapshot>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -3621,7 +3624,11 @@ impl RootView {
                     .get_or_insert_with(|| error.public_message().to_owned().into());
             }
         }
-        let initial_theme_mode = initial_theme.unwrap_or(ThemeMode::Dark);
+        let initial_theme_mode = initial_settings
+            .as_ref()
+            .map(|settings| settings.theme_mode)
+            .or(initial_theme)
+            .unwrap_or(ThemeMode::Dark);
         apply_theme_mode(initial_theme_mode, initial_appearance, cx);
         let appearance_subscription = cx.observe_window_appearance(window, |view, window, cx| {
             view.window_appearance = window.appearance();
@@ -3660,10 +3667,14 @@ impl RootView {
         let workbench_dock_resizable_state = cx.new(|_| ResizableState::default());
         let workbench_left_tool_resizable_state = cx.new(|_| ResizableState::default());
         let workbench_bottom_resizable_state = cx.new(|_| ResizableState::default());
-        crate::locale::apply_interface_language(
-            InterfaceLanguage::System,
-            services.system_locale.as_deref().unwrap_or("en-US"),
-        );
+        // 仅主窗口在首次配置加载前按系统语言初始化全局 locale；副窗口直接沿用当前全局语言，
+        // 避免弹出窗口把用户已选定的非系统语言暂时冲回系统语言并闪烁主窗口文案。
+        if window_role == WindowRole::Primary {
+            crate::locale::apply_interface_language(
+                InterfaceLanguage::System,
+                services.system_locale.as_deref().unwrap_or("en-US"),
+            );
+        }
         let files_pane = Self::new_files_panel(&services, cx);
         if let Some(pane) = files_pane.as_ref() {
             // 只有共享中央工作台允许挑选主机；右栏和独立传输标签继续保留各自的目标绑定。
@@ -4641,6 +4652,9 @@ impl RootView {
             }
         }
         if matches!(window_role, WindowRole::Secondary { .. }) {
+            if let Some(settings) = initial_settings {
+                root.apply_settings_snapshot(settings, window, cx);
+            }
             root.refresh_workspace_views(cx);
         }
         root
@@ -4658,6 +4672,15 @@ impl RootView {
     /// @author kongweiguang
     pub fn window_theme_mode(&self) -> ThemeMode {
         self.theme_mode
+    }
+
+    /// 供新建副窗口在首帧前继承主窗口已生效的设置快照与最新布局基线，避免首帧闪烁与多余重算。
+    ///
+    /// @author kongweiguang
+    pub fn window_settings_snapshot(&self) -> Option<SettingsSnapshot> {
+        let mut snapshot = self.settings_snapshot.clone()?;
+        snapshot.workbench_layout = self.current_workbench_layout_intent();
+        Some(snapshot)
     }
 
     /// 注入同一窗口协调器；状态只由 GPUI 线程访问，不引入第二个运行时。
@@ -5267,21 +5290,21 @@ impl RootView {
         }
         let was_collapsed = self.host_sidebar_collapsed;
         if !was_collapsed {
-            let sidebar_width = {
-                let state = self.workbench_sidebar_resizable_state.read(cx);
-                state
-                    .preferred_panel_size(0)
-                    .or_else(|| state.sizes().first().copied())
-            };
+            let sidebar_width = self
+                .workbench_sidebar_resizable_state
+                .read(cx)
+                .sizes()
+                .first()
+                .copied();
             self.workbench_sidebar_restore_width = sidebar_width;
         }
         if !self.right_dock_collapsed && !self.workbench_dock_restore_pending {
-            let dock_width = {
-                let state = self.workbench_dock_resizable_state.read(cx);
-                state
-                    .preferred_panel_size(1)
-                    .or_else(|| state.sizes().get(1).copied())
-            };
+            let dock_width = self
+                .workbench_dock_resizable_state
+                .read(cx)
+                .sizes()
+                .get(1)
+                .copied();
             self.workbench_dock_restore_width = dock_width;
         }
 
@@ -6617,7 +6640,7 @@ impl RootView {
                 }
             } else if self.preferences_modal_open
                 && key == "f"
-                && event.keystroke.modifiers.secondary()
+                && event.keystroke.modifiers.secondary(cx)
             {
                 let panel = self.preferences_panel.clone();
                 panel.update(cx, |panel, cx| panel.focus_navigation_search(window, cx));

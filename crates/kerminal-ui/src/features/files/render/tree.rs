@@ -189,7 +189,7 @@ pub(super) fn render_tree_content(
                 }
                 return;
             }
-            if key == "a" && modifiers.secondary() {
+            if key == "a" && modifiers.secondary(cx) {
                 pane.toggle_select_all(side, cx);
                 cx.stop_propagation();
                 return;
@@ -208,7 +208,7 @@ pub(super) fn render_tree_content(
                     let Some(TreeNode::Entry(endpoint)) = node else {
                         return;
                     };
-                    let gesture = if modifiers.shift && modifiers.secondary() {
+                    let gesture = if modifiers.shift && modifiers.secondary(cx) {
                         SelectionGesture::AddRange
                     } else if modifiers.shift {
                         SelectionGesture::Extend
@@ -471,11 +471,11 @@ fn render_entry_row(view: TreeEntryRowView<'_>) -> AnyElement {
 
     row = row.on_click(move |event: &ClickEvent, _, app| {
         let modifiers = event.modifiers();
-        let gesture = if modifiers.shift && modifiers.secondary() {
+        let gesture = if modifiers.shift && modifiers.secondary(app) {
             SelectionGesture::AddRange
         } else if modifiers.shift {
             SelectionGesture::Extend
-        } else if modifiers.secondary() {
+        } else if modifiers.secondary(app) {
             SelectionGesture::Toggle
         } else {
             SelectionGesture::Replace

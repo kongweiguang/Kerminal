@@ -691,9 +691,9 @@ impl Render for ExtensionsPage {
         } else {
             let rem = window.rem_size();
             h_resizable("extensions-split")
-                .preserve_panel_size_on_container_resize(0)
                 .child(
                     resizable_panel()
+                        .fixed()
                         .size(rem * 22.0)
                         .size_range(rem * 18.0..rem * 28.0)
                         .child(list),

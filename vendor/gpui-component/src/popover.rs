@@ -1,5 +1,3 @@
-// @author kongweiguang
-
 use gpui::{
     Anchor, Animation, AnimationExt as _, AnyElement, App, Bounds, Context, Div, ElementId,
     FocusHandle, InteractiveElement as _, IntoElement, MouseButton, ParentElement, PathBuilder,
@@ -42,30 +40,35 @@ fn dropdown_positioner(bounds: Bounds<Pixels>) -> gpui_base::Positioner {
         .margin(px(8.))
 }
 
-/// Positions a dropdown surface under its trigger and eases it into place.
+/// Positions a dropdown surface under its trigger and animates it in.
 ///
-/// This shared Select, Combobox and DatePicker motion slides the opaque surface
-/// the last 8px from the trigger's edge while its shadow settles over 150ms.
+/// This is the shared open motion for Select, Combobox and DatePicker, modelled
+/// on shadcn/ui: over 150ms the surface fades up from nothing while sliding the
+/// last 8px out of the trigger's edge, on an ease-out curve so it decelerates
+/// into place.
 ///
 /// `surface` must be the panel itself — the element carrying
 /// [`ThemeStyled::popover_style`] — and not a wrapper around it. GPUI takes a
 /// shadow's shape from the element it is set on, so a wrapper of a different
 /// size would throw the shadow out of register with the panel.
 ///
-/// # Why the surface stays opaque
+/// # Why the shadow is animated too
 ///
-/// GPUI multiplies opacity into each primitive instead of compositing the panel
-/// as one layer. Fading this surface therefore makes its themed background and
-/// option text translucent together, letting the content below show through.
-/// Only the shadow is ramped; the semantic popover background remains a distinct
-/// surface for the entire opening motion.
+/// GPUI has no group compositing: `opacity` multiplies into each primitive's
+/// alpha separately rather than fading a composited subtree. A drop shadow is
+/// painted as a full blurred rect *under* the element — the shader only cuts the
+/// element out of `inset` shadows — so a translucent panel does not hide its own
+/// shadow, and mid-fade the shadow shows straight through the panel as a dark
+/// slab. Ramping the ink by the cube of the fade keeps it out of sight until the
+/// panel is opaque enough to cover it, and still lands on the resting shadow
+/// [`popover_shadow`] gives every other popup.
 ///
 /// # Departures from shadcn
 ///
 /// - shadcn also scales the surface up from 95% (`zoom-in-95`). GPUI has no
 ///   element transform — only images and SVGs take a `TransformationMatrix` —
-///   so there is nothing to scale a subtree with, and the slide carries the
-///   motion on its own.
+///   so there is nothing to scale a subtree with, and the fade and slide carry
+///   the motion on their own.
 /// - There is no exit motion. A closing dropdown stops being rendered in the
 ///   same frame its state flips, so playing one would mean keeping the surface
 ///   mounted past the close, which is a change to how each of these components
@@ -78,8 +81,6 @@ fn dropdown_positioner(bounds: Bounds<Pixels>) -> gpui_base::Positioner {
 ///
 /// Reduced motion needs no handling here: GPUI's animation element adopts the
 /// final value on the first frame when the system asks for it.
-///
-/// @author kongweiguang
 pub(crate) fn dropdown_popup(
     id: impl Into<ElementId>,
     bounds: Bounds<Pixels>,
@@ -94,6 +95,8 @@ pub(crate) fn dropdown_popup(
         id,
         Animation::new(DROPDOWN_ENTER_DURATION).with_easing(ease_out_cubic),
         move |surface, delta| {
+            // Keep dropdown surfaces opaque; GPUI multiplies opacity per primitive rather than compositing as a group.
+            // @author kongweiguang
             surface
                 .top(px(travel * (1. - delta)))
                 .shadow(popover_shadow(ring, delta * delta * delta))
@@ -135,8 +138,6 @@ pub struct Popover {
 
 impl Popover {
     /// Create a new Popover with `view` mode.
-    ///
-    /// 翻转默认关闭，鼠标切换默认开启，保留现有锚点位置和触发契约。
     pub fn new(id: impl Into<ElementId>) -> Self {
         Self {
             id: id.into(),
@@ -180,18 +181,24 @@ impl Popover {
     }
 
     /// 显式启用视口感知翻转，同时保留 anchor 的沿边对齐。
+    ///
+    /// @author kongweiguang
     pub fn auto_flip(mut self) -> Self {
         self.auto_flip = true;
         self
     }
 
     /// Constrain the popup width to the trigger's measured width within the provided range.
+    ///
+    /// @author kongweiguang
     pub fn trigger_width(mut self, min: Pixels, max: Pixels) -> Self {
         self.trigger_width = Some((min, max));
         self
     }
 
     /// Constrain vertical popup content to the chosen side before its first layout.
+    ///
+    /// @author kongweiguang
     pub fn available_height(mut self, minimum_space: Pixels, max_height: Pixels) -> Self {
         self.auto_flip = true;
         self.available_height = Some((minimum_space.max(px(0.)), max_height.max(px(0.))));
@@ -350,9 +357,9 @@ impl Popover {
 }
 
 impl RenderOnce for Popover {
-    /// 触发方式与定位均透传给 Base 的同一状态机；受控输入不另建关闭或焦点路径。
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let anchor = self.anchor;
+        // The arrow points at the physical corner the popup resolved to.
+        let anchor = gpui_base::logical_anchor(self.anchor, gpui_base::LayoutDirection::global(cx));
         let auto_flip = self.auto_flip;
         let trigger_width = self.trigger_width;
         let available_height = self.available_height;
@@ -488,6 +495,8 @@ fn arrow_anchor(anchor: Anchor, trigger: Bounds<Pixels>) -> (Placement, Point<Pi
 }
 
 /// 按真实落边调整箭头朝向，同时沿用原 anchor 的水平对齐约束。
+///
+/// @author kongweiguang
 fn arrow_anchor_for_position(
     anchor: Anchor,
     placement: Placement,
@@ -605,14 +614,12 @@ mod tests {
         assert!(!popover.overlay_closable);
     }
 
-    /// 自动翻转必须由调用方显式启用，避免默默改变已有 anchor 行为。
     #[test]
     fn auto_flip_is_opt_in() {
         assert!(!Popover::new("legacy-popover").auto_flip);
         assert!(Popover::new("flipping-popover").auto_flip().auto_flip);
     }
 
-    /// Width bounds remain opt-in at the themed facade so legacy popovers keep intrinsic sizing.
     #[test]
     fn trigger_width_is_opt_in() {
         assert_eq!(Popover::new("legacy-width").trigger_width, None);
@@ -624,7 +631,6 @@ mod tests {
         );
     }
 
-    /// Vertical layout constraints stay opt-in so the existing popover family keeps its geometry.
     #[test]
     fn available_height_is_opt_in() {
         assert_eq!(Popover::new("legacy-height").available_height, None);
@@ -639,6 +645,38 @@ mod tests {
                 .available_height(px(152.), px(320.))
                 .auto_flip
         );
+    }
+
+    #[test]
+    fn flipped_arrow_targets_the_trigger_edge_near_the_resolved_side() {
+        let trigger = Bounds::new(point(px(120.), px(120.)), size(px(40.), px(20.)));
+        for (anchor, placement, target) in [
+            (Anchor::TopLeft, Placement::Top, trigger.origin),
+            (Anchor::TopCenter, Placement::Top, trigger.top_center()),
+            (Anchor::TopRight, Placement::Top, trigger.top_right()),
+            (Anchor::BottomLeft, Placement::Bottom, trigger.bottom_left()),
+            (
+                Anchor::BottomCenter,
+                Placement::Bottom,
+                trigger.bottom_center(),
+            ),
+            (
+                Anchor::BottomRight,
+                Placement::Bottom,
+                trigger.bottom_right(),
+            ),
+            (Anchor::LeftCenter, Placement::Left, trigger.left_center()),
+            (
+                Anchor::RightCenter,
+                Placement::Right,
+                trigger.right_center(),
+            ),
+        ] {
+            assert_eq!(
+                arrow_anchor_for_position(anchor, placement, trigger),
+                (placement, target)
+            );
+        }
     }
 
     #[test]
@@ -726,8 +764,8 @@ mod tests {
             origin: point(px(200.), px(200.)),
             arrow: false,
         });
-        window.update(|window, cx| window.draw(cx).clear(cx));
-        window.update(|window, cx| window.draw(cx).clear(cx));
+        window.update(|window, cx| crate::test_redraw(window, cx));
+        window.update(|window, cx| crate::test_redraw(window, cx));
         // Legacy TopLeft means below the trigger, including the default 0.25rem gap.
         let legacy = window.debug_bounds("positioned-content").unwrap();
         assert_eq!(legacy.left(), px(200.));
@@ -749,7 +787,7 @@ mod tests {
                     view.offset = Some(px(12.));
                     cx.notify();
                 });
-                window.draw(cx).clear(cx);
+                crate::test_redraw(window, cx);
             });
             assert_eq!(
                 window.debug_bounds("positioned-content").unwrap().origin,
@@ -763,7 +801,7 @@ mod tests {
                 view.origin = point(px(260.), px(240.));
                 cx.notify();
             });
-            window.draw(cx).clear(cx);
+            crate::test_redraw(window, cx);
         });
         assert_eq!(
             window.debug_bounds("positioned-content").unwrap().origin,
@@ -812,8 +850,8 @@ mod tests {
     fn trigger_style_is_applied_to_the_trigger_container(cx: &mut gpui::TestAppContext) {
         cx.update(crate::init);
         let (view, window) = cx.add_window_view(|_, _| TriggerStyleHarness { styled: false });
-        window.update(|window, cx| window.draw(cx).clear(cx));
-        window.update(|window, cx| window.draw(cx).clear(cx));
+        window.update(|window, cx| crate::test_redraw(window, cx));
+        window.update(|window, cx| crate::test_redraw(window, cx));
         // Unstyled: the container wraps the 40px trigger, so the content's right
         // edge meets the trigger's right edge at 140px.
         assert_eq!(
@@ -826,9 +864,9 @@ mod tests {
                 view.styled = true;
                 cx.notify();
             });
-            window.draw(cx).clear(cx);
+            crate::test_redraw(window, cx);
         });
-        window.update(|window, cx| window.draw(cx).clear(cx));
+        window.update(|window, cx| crate::test_redraw(window, cx));
         // `w_full` stretches the container across the 200px row, and the popup
         // follows the container's right edge at 300px.
         assert_eq!(
@@ -846,8 +884,8 @@ mod tests {
             origin: point(px(200.), px(8.)),
             arrow: true,
         });
-        window.update(|window, cx| window.draw(cx).clear(cx));
-        window.update(|window, cx| window.draw(cx).clear(cx));
+        window.update(|window, cx| crate::test_redraw(window, cx));
+        window.update(|window, cx| crate::test_redraw(window, cx));
         // Bottom edge 48 + tip gap 12 + arrow depth 6.
         assert_eq!(
             window.debug_bounds("positioned-content").unwrap().origin,
@@ -859,7 +897,7 @@ mod tests {
                 view.arrow = false;
                 cx.notify();
             });
-            window.draw(cx).clear(cx);
+            crate::test_redraw(window, cx);
         });
         assert_eq!(
             window.debug_bounds("positioned-content").unwrap().origin,
@@ -876,8 +914,8 @@ mod tests {
             origin: point(px(200.), px(8.)),
             arrow: true,
         });
-        window.update(|window, cx| window.draw(cx).clear(cx));
-        window.update(|window, cx| window.draw(cx).clear(cx));
+        window.update(|window, cx| crate::test_redraw(window, cx));
+        window.update(|window, cx| crate::test_redraw(window, cx));
         // Clamp to the window margin instead of flipping below the trigger.
         assert_eq!(
             window.debug_bounds("positioned-content").unwrap().top(),
@@ -931,39 +969,6 @@ mod tests {
             ),
         ] {
             assert_eq!(arrow_anchor(anchor, trigger), (side, target));
-        }
-    }
-
-    /// 翻转后箭头改指向触发器实际相邻边，同时保持原 anchor 的横向对齐。
-    #[test]
-    fn flipped_arrow_targets_the_trigger_edge_near_the_resolved_side() {
-        let trigger = Bounds::new(point(px(120.), px(120.)), size(px(40.), px(20.)));
-        for (anchor, placement, target) in [
-            (Anchor::TopLeft, Placement::Top, trigger.origin),
-            (Anchor::TopCenter, Placement::Top, trigger.top_center()),
-            (Anchor::TopRight, Placement::Top, trigger.top_right()),
-            (Anchor::BottomLeft, Placement::Bottom, trigger.bottom_left()),
-            (
-                Anchor::BottomCenter,
-                Placement::Bottom,
-                trigger.bottom_center(),
-            ),
-            (
-                Anchor::BottomRight,
-                Placement::Bottom,
-                trigger.bottom_right(),
-            ),
-            (Anchor::LeftCenter, Placement::Left, trigger.left_center()),
-            (
-                Anchor::RightCenter,
-                Placement::Right,
-                trigger.right_center(),
-            ),
-        ] {
-            assert_eq!(
-                arrow_anchor_for_position(anchor, placement, trigger),
-                (placement, target)
-            );
         }
     }
 
@@ -1059,14 +1064,14 @@ mod tests {
             let changes = changes.clone();
             move |_, _| PopoverHarness { changes }
         });
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|window, cx| crate::test_redraw(window, cx));
 
         cx.simulate_click(point(px(20.), px(20.)), Default::default());
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|window, cx| crate::test_redraw(window, cx));
         assert!(cx.debug_bounds("runtime-popover-content").is_some());
 
         cx.simulate_click(point(px(300.), px(300.)), Default::default());
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|window, cx| crate::test_redraw(window, cx));
         assert!(cx.debug_bounds("runtime-popover-content").is_none());
         // A change callback reports state transitions, not redundant dismissal
         // requests. The base host may see both paths, but only the first closes.
@@ -1096,8 +1101,8 @@ mod tests {
             init(cx);
         });
         let (_, cx) = cx.add_window_view(|_, _| DefaultOpenHarness);
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|window, cx| crate::test_redraw(window, cx));
+        cx.update(|window, cx| crate::test_redraw(window, cx));
         assert!(cx.debug_bounds("default-open-content").is_some());
     }
 
@@ -1125,16 +1130,15 @@ mod tests {
     #[gpui::test]
     fn the_enter_motion_starts_over_every_time_the_dropdown_opens(cx: &mut gpui::TestAppContext) {
         cx.update(crate::init);
+        let executor = cx.executor();
         let (view, window) = cx.add_window_view(|_, _| Harness { open: true });
 
-        window.update(|window, cx| window.draw(cx).clear(cx));
+        window.update(|window, cx| crate::test_redraw(window, cx));
         let opening = window.debug_bounds("surface").unwrap().origin;
 
-        // The animation runs off the wall clock, so settling is waited out
-        // rather than stepped. Several times the duration leaves room for a
-        // loaded machine.
-        std::thread::sleep(DROPDOWN_ENTER_DURATION * 4);
-        window.update(|window, cx| window.draw(cx).clear(cx));
+        // The animation runs on the test clock, so settling is stepped.
+        executor.advance_clock(DROPDOWN_ENTER_DURATION * 4);
+        window.update(|window, cx| crate::test_redraw(window, cx));
         let settled = window.debug_bounds("surface").unwrap().origin;
 
         assert!(
@@ -1148,7 +1152,7 @@ mod tests {
                     this.open = open;
                     cx.notify();
                 });
-                window.draw(cx).clear(cx);
+                crate::test_redraw(window, cx);
             });
         }
 

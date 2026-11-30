@@ -5,8 +5,8 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::{
-    App, AppContext as _, ClickEvent, Context, IntoElement, Pixels, Render, ScrollHandle,
-    ScrollWheelEvent, Window,
+    App, AppContext as _, ClickEvent, Context, IntoElement, Pixels, Render, ScrollEvent,
+    ScrollHandle, Window,
     base::ElementExt as _,
     component::{
         ActiveTheme, Disableable,
@@ -71,7 +71,7 @@ struct KeywordRuleDragPreview {
 ///
 /// @author kongweiguang
 fn route_keyword_scroll(
-    event: &ScrollWheelEvent,
+    event: &ScrollEvent,
     scroll: &ScrollHandle,
     line_height: Pixels,
     cx: &mut App,
@@ -494,7 +494,7 @@ impl PreferencesPanel {
                 .on_prepaint(move |_, window, _| {
                     list_prepaint_line_height.set(window.line_height());
                 })
-                .on_scroll_wheel(move |event, _, cx| {
+                .on_scroll(move |event, _, cx| {
                     route_keyword_scroll(event, &list_scroll, list_line_height.get(), cx);
                 })
                 .vertical_scrollbar(&self.keyword_editor.list_scroll);
@@ -887,7 +887,7 @@ impl PreferencesPanel {
             .on_prepaint(move |_, window, _| {
                 editor_prepaint_line_height.set(window.line_height());
             })
-            .on_scroll_wheel(move |event, _, cx| {
+            .on_scroll(move |event, _, cx| {
                 route_keyword_scroll(event, &editor_scroll, editor_line_height.get(), cx);
             })
             .vertical_scrollbar(&self.keyword_editor.editor_scroll)

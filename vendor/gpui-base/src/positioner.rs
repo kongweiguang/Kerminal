@@ -3,15 +3,14 @@
 //! Every anchored surface in Base resolves its position here so that flipping,
 //! alignment, and viewport clamping cannot drift apart between popups,
 //! tooltips, and menus.
-//! @author kongweiguang
 
 use gpui::{
     Anchor, AnyElement, App, Bounds, Decorations, Display, Edges, Element, GlobalElementId,
-    Half as _, HitboxBehavior, InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels,
-    Point, Position, Size, Style, Window, point, px,
+    Half as _, HitboxBehavior, InspectorElementId, LayoutId, ParentElement, Pixels, Point,
+    Position, Size, Style, Window, point, px,
 };
 
-use crate::Placement;
+use crate::{LayoutDirection, Placement};
 use std::{cell::Cell, rc::Rc};
 
 /// Alignment of a popup along the side it is placed on.
@@ -36,8 +35,6 @@ enum Strategy {
         anchor: Anchor,
         position: Point<Pixels>,
     },
-    /// Center the popup at the requested point, clamping its bounds to the viewport margin.
-    Center { position: Point<Pixels> },
     /// Place the popup on `placement`'s side of the trigger, flipping to the
     /// opposite side when it does not fit, then clamp into the viewport.
     Side {
@@ -48,13 +45,25 @@ enum Strategy {
     },
 }
 
+impl Align {
+    /// The physical alignment along the horizontal axis: `Start` is the
+    /// left edge in LTR and the right edge in RTL.
+    fn horizontal(self, direction: LayoutDirection) -> Self {
+        match (self, direction) {
+            (Align::Start, LayoutDirection::Rtl) => Align::End,
+            (Align::End, LayoutDirection::Rtl) => Align::Start,
+            (align, _) => align,
+        }
+    }
+}
+
 /// The bounds a popup resolved to, and the side it ended up on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ResolvedPosition {
     /// Final popup bounds in window coordinates.
     pub bounds: Bounds<Pixels>,
-    /// The side the popup was placed on. `None` for corner and center positioning,
-    /// which have no notion of a side.
+    /// The side the popup was placed on. `None` for corner positioning, which
+    /// has no notion of a side.
     pub placement: Option<Placement>,
 }
 
@@ -106,8 +115,6 @@ impl Positioner {
     /// This is the corner-anchoring path used by triggers that were written
     /// against GPUI's `anchored` element. It clamps into the viewport without
     /// changing the requested anchor.
-    ///
-    /// 该路径保持 legacy corner 语义，不与 side 翻转混用。
     pub fn corner(anchor: Anchor, position: Point<Pixels>) -> Self {
         Self {
             strategy: Strategy::Corner { anchor, position },
@@ -121,33 +128,16 @@ impl Positioner {
         }
     }
 
-    /// Centers the measured popup on a point in window coordinates.
+    /// Updates the requested corner position.
     ///
-    /// The child is measured each frame so its actual size, rather than a
-    /// guessed size, determines the popup origin.
-    pub fn center(position: Point<Pixels>) -> Self {
-        Self {
-            strategy: Strategy::Center { position },
-            corner_position: None,
-            side_trigger_bounds: None,
-            minimum_available_space: None,
-            on_position: None,
-            margin: px(4.),
-            occlude: false,
-            children: Vec::new(),
-        }
-    }
-
-    /// Updates the requested corner or center point; side positioning is unchanged.
-    ///
-    /// This is useful when an animation moves an already-composed popup.
+    /// This is useful when an animation moves an already-composed popup. It
+    /// has no effect on a side-positioned popup.
     pub fn position(mut self, position: Point<Pixels>) -> Self {
-        match &mut self.strategy {
-            Strategy::Corner {
-                position: current, ..
-            }
-            | Strategy::Center { position: current } => *current = position,
-            Strategy::Side { .. } => {}
+        if let Strategy::Corner {
+            position: current, ..
+        } = &mut self.strategy
+        {
+            *current = position;
         }
         self
     }
@@ -164,6 +154,8 @@ impl Positioner {
     }
 
     /// 保留边缘菜单的最小可用空间规则，同时让常规弹层继续按内容高度翻转。
+    ///
+    /// @author kongweiguang
     pub fn minimum_available_space(mut self, height: Pixels) -> Self {
         self.minimum_available_space = Some(height.max(px(0.)));
         self
@@ -194,6 +186,8 @@ impl Positioner {
     }
 
     /// 使用触发器本帧的测量值解析 side 策略，避免 resize 或重排后读取上一帧位置。
+    ///
+    /// @author kongweiguang
     pub(crate) fn tracked_side_trigger_bounds(
         mut self,
         trigger_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -252,13 +246,32 @@ pub(crate) fn frame_insets(decorations: Decorations, client_inset: Pixels) -> Ed
 ///
 /// Side placement picks the preferred side when the popup fits, otherwise the
 /// opposite side, otherwise whichever side has more room. The result is always
-/// clamped into the viewport, keeping `margin` from each edge. Center placement
-/// derives its origin from the measured popup size before applying that clamp.
+/// clamped into the viewport, keeping `margin` from each edge.
+#[cfg(test)]
 fn resolve(
     strategy: Strategy,
     popup_size: Size<Pixels>,
     viewport_size: Size<Pixels>,
     margin: Edges<Pixels>,
+) -> ResolvedPosition {
+    resolve_in(
+        strategy,
+        popup_size,
+        viewport_size,
+        margin,
+        LayoutDirection::Ltr,
+        None,
+    )
+}
+
+/// [`resolve`] for a layout direction: horizontal [`Align::Start`] and
+/// [`Align::End`] follow it, while [`Placement`] sides stay physical.
+fn resolve_in(
+    strategy: Strategy,
+    popup_size: Size<Pixels>,
+    viewport_size: Size<Pixels>,
+    margin: Edges<Pixels>,
+    direction: LayoutDirection,
     minimum_available_space: Option<Pixels>,
 ) -> ResolvedPosition {
     match strategy {
@@ -270,16 +283,6 @@ fn resolve(
             ),
             placement: None,
         },
-        Strategy::Center { position } => {
-            let origin = point(
-                position.x - popup_size.width / 2.,
-                position.y - popup_size.height / 2.,
-            );
-            ResolvedPosition {
-                bounds: clamp(Bounds::new(origin, popup_size), viewport_size, margin),
-                placement: None,
-            }
-        }
         Strategy::Side {
             trigger_bounds,
             placement,
@@ -295,7 +298,14 @@ fn resolve(
                 offset,
                 minimum_available_space,
             );
-            let origin = side_origin(trigger_bounds, popup_size, placement, align, offset);
+            let origin = side_origin(
+                trigger_bounds,
+                popup_size,
+                placement,
+                align,
+                offset,
+                direction,
+            );
             ResolvedPosition {
                 bounds: clamp(Bounds::new(origin, popup_size), viewport_size, margin),
                 placement: Some(placement),
@@ -305,6 +315,8 @@ fn resolve(
 }
 
 /// 使用单一边缘选择规则，令受约束弹层的尺寸计算和实际落边保持一致。
+///
+/// @author kongweiguang
 fn resolve_placement(
     trigger_bounds: Bounds<Pixels>,
     popup_size: Size<Pixels>,
@@ -356,7 +368,9 @@ fn resolve_placement(
     }
 }
 
-/// 根据 main 的垂直翻转阈值返回选定边的可用高度，供首帧布局提前限高。
+/// 根据垂直翻转阈值返回选定边的可用高度，供首帧布局提前限高。
+///
+/// @author kongweiguang
 pub(crate) fn vertical_side_space(
     trigger_bounds: Bounds<Pixels>,
     viewport_size: Size<Pixels>,
@@ -393,8 +407,9 @@ fn side_origin(
     placement: Placement,
     align: Align,
     offset: Pixels,
+    direction: LayoutDirection,
 ) -> Point<Pixels> {
-    let aligned_x = match align {
+    let aligned_x = match align.horizontal(direction) {
         Align::Start => trigger_bounds.left(),
         Align::Center => trigger_bounds.center().x - popup_size.width.half(),
         Align::End => trigger_bounds.right() - popup_size.width,
@@ -480,7 +495,6 @@ impl Element for Positioner {
         (layout_id, PositionerState { child_layout_ids })
     }
 
-    /// 在当前帧刷新可跟踪定位策略，避免触发器重排后弹层沿用上一帧 bounds。
     fn prepaint(
         &mut self,
         _: Option<&GlobalElementId>,
@@ -490,7 +504,6 @@ impl Element for Positioner {
         window: &mut Window,
         cx: &mut App,
     ) {
-        // 父布局重排后，side 策略必须使用同一帧重新测得的触发器 bounds。
         if request_layout.child_layout_ids.is_empty() {
             return;
         }
@@ -519,11 +532,12 @@ impl Element for Positioner {
         {
             *trigger_bounds = tracked.get();
         }
-        let position = resolve(
+        let position = resolve_in(
             strategy,
             popup_size,
             window.viewport_size(),
             frame.map(|inset| *inset + self.margin),
+            LayoutDirection::global(cx),
             self.minimum_available_space,
         );
         if let Some(callback) = &self.on_position {
@@ -561,14 +575,6 @@ impl Element for Positioner {
     }
 }
 
-impl IntoElement for Positioner {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -584,7 +590,6 @@ mod tests {
         Size::new(px(500.), px(400.))
     }
 
-    /// Existing side placement tests share a constructor with unconstrained legacy behavior.
     fn side(
         trigger_bounds: Bounds<Pixels>,
         placement: Option<Placement>,
@@ -601,56 +606,7 @@ mod tests {
             popup,
             viewport(),
             Edges::all(MARGIN),
-            None,
         )
-    }
-
-    /// The selector's compact rule prioritizes a usable preferred side, then the side with more room.
-    fn vertical_space(
-        trigger_bounds: Bounds<Pixels>,
-        viewport: Size<Pixels>,
-        preferred: Placement,
-    ) -> (Placement, Pixels) {
-        vertical_side_space(
-            trigger_bounds,
-            viewport,
-            Edges::all(px(8.)),
-            preferred,
-            px(6.),
-            px(152.),
-        )
-        .unwrap()
-    }
-
-    /// The picker stays below when the usable area meets its minimum threshold.
-    #[test]
-    fn vertical_space_keeps_bottom_when_it_meets_the_minimum() {
-        assert_eq!(
-            vertical_space(trigger(200., 100., 40., 24.), viewport(), Placement::Bottom),
-            (Placement::Bottom, px(262.))
-        );
-    }
-
-    /// The picker flips above when the bottom space is smaller and the top has more room.
-    #[test]
-    fn vertical_space_flips_above_when_bottom_is_too_small() {
-        assert_eq!(
-            vertical_space(trigger(200., 240., 40., 24.), viewport(), Placement::Bottom),
-            (Placement::Top, px(226.))
-        );
-    }
-
-    /// Short windows still prefer the larger side even when neither side reaches the minimum.
-    #[test]
-    fn vertical_space_uses_the_larger_side_below_the_minimum() {
-        assert_eq!(
-            vertical_space(
-                trigger(80., 40., 40., 24.),
-                Size::new(px(200.), px(200.)),
-                Placement::Bottom,
-            ),
-            (Placement::Bottom, px(122.))
-        );
     }
 
     #[test]
@@ -712,6 +668,31 @@ mod tests {
     }
 
     #[test]
+    fn rtl_aligns_start_with_the_right_edge_of_the_trigger() {
+        let strategy = |align| Strategy::Side {
+            trigger_bounds: trigger(200., 200., 100., 20.),
+            placement: Some(Placement::Bottom),
+            align,
+            offset: px(0.),
+        };
+        let popup = Size::new(px(40.), px(30.));
+        let resolve_rtl = |align| {
+            resolve_in(
+                strategy(align),
+                popup,
+                viewport(),
+                Edges::all(MARGIN),
+                LayoutDirection::Rtl,
+                None,
+            )
+        };
+
+        assert_eq!(resolve_rtl(Align::Start).bounds.right(), px(300.));
+        assert_eq!(resolve_rtl(Align::Center).bounds.left(), px(230.));
+        assert_eq!(resolve_rtl(Align::End).bounds.left(), px(200.));
+    }
+
+    #[test]
     fn side_offset_adds_a_gap_between_trigger_and_popup() {
         let position = resolve(
             Strategy::Side {
@@ -723,7 +704,6 @@ mod tests {
             Size::new(px(40.), px(30.)),
             viewport(),
             Edges::all(MARGIN),
-            None,
         );
 
         assert_eq!(position.bounds.top(), px(228.));
@@ -739,7 +719,6 @@ mod tests {
             Size::new(px(40.), px(30.)),
             viewport(),
             Edges::all(MARGIN),
-            None,
         );
 
         assert_eq!(position.placement, None);
@@ -756,56 +735,11 @@ mod tests {
             Size::new(px(40.), px(30.)),
             viewport(),
             Edges::all(MARGIN),
-            None,
         );
 
         assert_eq!(position.placement, None);
         assert_eq!(position.bounds.right(), viewport().width - MARGIN);
         assert_eq!(position.bounds.bottom(), viewport().height - MARGIN);
-    }
-
-    /// Center placement uses each frame's measured child size to derive its origin.
-    #[test]
-    fn center_positioning_uses_the_measured_popup_size() {
-        let center = point(px(250.), px(200.));
-        for (popup_size, expected_origin) in [
-            (Size::new(px(80.), px(60.)), point(px(210.), px(170.))),
-            (Size::new(px(120.), px(100.)), point(px(190.), px(150.))),
-        ] {
-            let position = resolve(
-                Strategy::Center { position: center },
-                popup_size,
-                viewport(),
-                Edges::all(MARGIN),
-                None,
-            );
-
-            assert_eq!(position.placement, None);
-            assert_eq!(position.bounds.origin, expected_origin);
-            assert_eq!(
-                position.bounds.origin + point(popup_size.width / 2., popup_size.height / 2.),
-                center
-            );
-        }
-    }
-
-    /// A center point near an edge is clamped without changing popup size or inventing a side.
-    #[test]
-    fn center_positioning_respects_the_viewport_margin() {
-        let popup_size = Size::new(px(80.), px(60.));
-        let position = resolve(
-            Strategy::Center {
-                position: point(px(0.), px(0.)),
-            },
-            popup_size,
-            viewport(),
-            Edges::all(MARGIN),
-            None,
-        );
-
-        assert_eq!(position.placement, None);
-        assert_eq!(position.bounds.origin, point(MARGIN, MARGIN));
-        assert_eq!(position.bounds.size, popup_size);
     }
 
     #[test]
@@ -819,18 +753,6 @@ mod tests {
                 position,
                 ..
             } if position == point(px(30.), px(40.))
-        ));
-    }
-
-    /// Center animation updates retain center-point semantics instead of switching to an origin.
-    #[test]
-    fn center_position_can_be_updated_without_rebuilding_the_positioner() {
-        let positioner =
-            Positioner::center(point(px(10.), px(20.))).position(point(px(30.), px(40.)));
-
-        assert!(matches!(
-            positioner.strategy,
-            Strategy::Center { position } if position == point(px(30.), px(40.))
         ));
     }
 
@@ -890,7 +812,7 @@ mod tests {
         let margin = Edges::all(MARGIN);
         let inset = px(20.);
 
-        let tiled = resolve(corner, popup, viewport(), margin, None);
+        let tiled = resolve(corner, popup, viewport(), margin);
         assert_eq!(tiled.bounds.right(), viewport().width - px(10.));
 
         let untiled = resolve(
@@ -898,7 +820,6 @@ mod tests {
             popup,
             viewport(),
             margin.map(|margin| *margin + inset),
-            None,
         );
         assert_eq!(untiled.bounds.right(), viewport().width - MARGIN - inset);
     }
@@ -925,7 +846,6 @@ mod tests {
             popup,
             viewport,
             Edges::all(margin),
-            None,
         );
         (resolved.bounds, resolved.placement.unwrap())
     }
@@ -1020,5 +940,50 @@ mod tests {
         assert_eq!(position.1, Placement::Bottom);
         assert_eq!(position.0.top(), WINDOW_MARGIN);
         assert_eq!(position.0.left(), px(60.));
+    }
+
+    /// The selector's compact rule prioritizes a usable preferred side, then the side with more room.
+    fn vertical_space(
+        trigger_bounds: Bounds<Pixels>,
+        viewport: Size<Pixels>,
+        preferred: Placement,
+    ) -> (Placement, Pixels) {
+        vertical_side_space(
+            trigger_bounds,
+            viewport,
+            Edges::all(px(8.)),
+            preferred,
+            px(6.),
+            px(152.),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn vertical_space_keeps_bottom_when_it_meets_the_minimum() {
+        assert_eq!(
+            vertical_space(trigger(200., 100., 40., 24.), viewport(), Placement::Bottom),
+            (Placement::Bottom, px(262.))
+        );
+    }
+
+    #[test]
+    fn vertical_space_flips_above_when_bottom_is_too_small() {
+        assert_eq!(
+            vertical_space(trigger(200., 240., 40., 24.), viewport(), Placement::Bottom),
+            (Placement::Top, px(226.))
+        );
+    }
+
+    #[test]
+    fn vertical_space_uses_the_larger_side_below_the_minimum() {
+        assert_eq!(
+            vertical_space(
+                trigger(80., 40., 40., 24.),
+                Size::new(px(200.), px(200.)),
+                Placement::Bottom,
+            ),
+            (Placement::Bottom, px(122.))
+        );
     }
 }

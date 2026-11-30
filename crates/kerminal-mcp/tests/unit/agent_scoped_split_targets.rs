@@ -1203,7 +1203,7 @@ async fn agent_scoped_context_discovers_split_panes_and_keeps_explicit_targets()
 async fn scoped_http_write_obeys_background_preference() {
     use rmcp::{
         ServiceExt,
-        model::{CallToolRequestParams, ClientInfo},
+        model::{CallToolRequestParams, ClientConfig},
         transport::streamable_http_client::{
             StreamableHttpClientTransport, StreamableHttpClientTransportConfig,
         },
@@ -1219,7 +1219,8 @@ async fn scoped_http_write_obeys_background_preference() {
     .await
     .expect("启动隔离的回环 MCP 服务");
     let url = server.agent_endpoint(&fixture.agent_id);
-    let client = ClientInfo::default()
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let client = ClientConfig::default()
         .serve(StreamableHttpClientTransport::from_config(
             StreamableHttpClientTransportConfig::with_uri(url),
         ))

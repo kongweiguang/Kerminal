@@ -9,8 +9,8 @@ use rmcp::{
     ErrorData, RoleServer,
     handler::server::ServerHandler,
     model::{
-        CallToolRequestParams, CallToolResult, Implementation, ListToolsResult,
-        PaginatedRequestParams, ServerCapabilities, ServerInfo, Tool, ToolAnnotations,
+        CallToolRequestParams, CallToolResponse, CallToolResult, Implementation, ListToolsResult,
+        PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
     },
     service::RequestContext,
 };
@@ -179,8 +179,8 @@ impl KerminalMcpHandler {
 
 impl ServerHandler for KerminalMcpHandler {
     /// 仅暴露运行态工具能力；没有 resources、prompts 或宿主审批能力。
-    fn get_info(&self) -> ServerInfo {
-        ServerInfo::new(ServerCapabilities::builder().enable_tools().build())
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("kerminal", env!("CARGO_PKG_VERSION")))
             .with_instructions(
                 "Kerminal MCP 只操作运行态能力；配置文件 CRUD 与调用审批由外部 host 负责。",
@@ -192,7 +192,7 @@ impl ServerHandler for KerminalMcpHandler {
         &self,
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
-    ) -> Result<CallToolResult, ErrorData> {
+    ) -> Result<CallToolResponse, ErrorData> {
         let tool_id = request.name.to_string();
         let services = self.scoped_services(&context);
         // 核心工具随内置提供方固有启用，外部插件工具按当前已启用清单动态暴露；
@@ -215,7 +215,7 @@ impl ServerHandler for KerminalMcpHandler {
             )
             .await
             .unwrap_or_else(terminal_tools::failure);
-        Ok(output)
+        Ok(CallToolResponse::Complete(output))
     }
 
     /// 按 endpoint 的真实暴露集合分页，Agent 上下文工具只在会话 endpoint 出现。
@@ -244,6 +244,7 @@ impl ServerHandler for KerminalMcpHandler {
                 .skip(offset)
                 .take(end - offset)
                 .collect(),
+            ..Default::default()
         })
     }
 }

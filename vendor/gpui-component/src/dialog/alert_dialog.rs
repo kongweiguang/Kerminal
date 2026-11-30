@@ -1,9 +1,8 @@
-// @author kongweiguang
-
 use gpui::{
     AnyElement, App, ClickEvent, IntoElement, ParentElement, Pixels, RenderOnce, SharedString,
     StyleRefinement, Styled, Window, prelude::FluentBuilder as _,
 };
+use gpui_base::LogicalStyledExt as _;
 
 use crate::{
     StyledExt as _, WindowExt as _,
@@ -233,12 +232,16 @@ impl AlertDialog {
     }
 
     /// Blur the content behind the alert dialog; disabled by default and a no-op off Windows.
+    ///
+    /// @author kongweiguang
     pub fn backdrop_blur(mut self, radius: impl Into<Pixels>) -> Self {
         self.base = self.base.backdrop_blur(radius);
         self
     }
 
     /// Filter the alert surface; saturation `1.` preserves source color, `0.` is grayscale.
+    ///
+    /// @author kongweiguang
     pub fn surface_backdrop_filter(mut self, radius: impl Into<Pixels>, saturation: f32) -> Self {
         self.base = self.base.surface_backdrop_filter(radius, saturation);
         self
@@ -282,6 +285,13 @@ impl AlertDialog {
     /// down, e.g. in the vertical middle of the window.
     pub fn margin_top(mut self, margin_top: impl Into<Pixels>) -> Self {
         self.base = self.base.margin_top(margin_top);
+        self
+    }
+
+    /// Centers the alert dialog vertically in the window, whatever its
+    /// height, in place of the [`Self::margin_top`] offset.
+    pub fn centered(mut self) -> Self {
+        self.base = self.base.centered();
         self
     }
 
@@ -338,6 +348,7 @@ impl AlertDialog {
                 this.header(
                     DialogHeader::new().child(
                         h_flex()
+                            .flex_row_dir(cx)
                             .gap_2()
                             .items_start()
                             .when_some(self.icon, |row, icon| row.child(icon))
@@ -546,6 +557,33 @@ mod tests {
         assert!(
             (bounds.origin.y - px(100.)).abs() <= px(0.5),
             "expected the surface within 0.5px of y=100, got {bounds:?}"
+        );
+    }
+
+    /// `centered` seats the surface in the vertical middle of the window,
+    /// whatever its height.
+    #[gpui::test]
+    fn centered_seats_the_alert_surface_in_the_middle(cx: &mut TestAppContext) {
+        let cx = window(cx, size(px(800.), px(600.)));
+        cx.update(|window, cx| {
+            window.open_alert_dialog(cx, |alert, _, _| {
+                alert
+                    .title("Unsaved changes")
+                    .description("Discard the draft?")
+                    .confirm()
+                    .centered()
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let bounds = cx
+            .debug_bounds("dialog-0")
+            .expect("the alert dialog surface was not painted");
+        assert!(
+            (bounds.center().y - px(300.)).abs() <= px(0.5),
+            "expected the surface centered on y=300, got {bounds:?}"
         );
     }
 }

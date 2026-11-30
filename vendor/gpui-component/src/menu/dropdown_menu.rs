@@ -1,5 +1,3 @@
-// @author kongweiguang
-
 use std::rc::Rc;
 
 use gpui::{
@@ -51,7 +49,6 @@ impl<T> DropdownMenuPopover<T>
 where
     T: Selectable + IntoElement + 'static,
 {
-    /// 默认沿用 legacy corner 定位，仅将调用方显式选择的行为存入 facade。
     fn new(
         id: ElementId,
         anchor: impl Into<Anchor>,
@@ -78,18 +75,24 @@ where
     }
 
     /// 显式允许菜单在首选边空间不足时翻到触发器相反侧。
+    ///
+    /// @author kongweiguang
     pub fn auto_flip(mut self) -> Self {
         self.auto_flip = true;
         self
     }
 
     /// Constrain the menu width to its trigger within the provided pixel range.
+    ///
+    /// @author kongweiguang
     pub fn trigger_width(mut self, min: gpui::Pixels, max: gpui::Pixels) -> Self {
         self.trigger_width = Some((min, max));
         self
     }
 
     /// Enables vertical placement and caps content before its first layout.
+    ///
+    /// @author kongweiguang
     pub fn available_height(
         mut self,
         minimum_space: gpui::Pixels,
@@ -104,6 +107,8 @@ where
     }
 
     /// Set the trigger-to-menu gap; omitted values preserve Popover's existing default.
+    ///
+    /// @author kongweiguang
     pub fn offset(mut self, offset: impl Into<gpui::Pixels>) -> Self {
         self.offset = Some(offset.into());
         self
@@ -142,14 +147,12 @@ impl<T> DropdownMenuPopover<T>
 where
     T: Selectable + IntoElement + 'static,
 {
-    /// 将菜单定位选项交给共享 Popover，焦点和关闭行为仍保持单一 owner。
     fn render_popover(
         self,
         trigger_focus: FocusHandle,
         window: &mut Window,
         cx: &mut App,
     ) -> Popover {
-        // Copy the opt-in before moving the trigger into the shared Popover facade.
         let auto_flip = self.auto_flip;
         let trigger_width = self.trigger_width;
         let available_height = self.available_height;
@@ -221,11 +224,11 @@ where
                             })
                             .detach();
 
-                        menu.clone()
+                        menu
                     }
                 };
 
-                menu.clone()
+                menu
             })
     }
 }
@@ -261,14 +264,6 @@ impl TriggerFocus {
             id,
             build: Some(Box::new(build)),
         }
-    }
-}
-
-impl IntoElement for TriggerFocus {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
     }
 }
 
@@ -353,7 +348,6 @@ mod tests {
 
     const CONTEXT: &str = "dropdown_menu_test";
 
-    /// Explicit menu gaps remain optional so all existing dropdowns keep Popover's default spacing.
     #[test]
     fn dropdown_offset_is_opt_in() {
         let menu = Button::new("default-offset")
@@ -366,7 +360,6 @@ mod tests {
         assert_eq!(menu.offset, Some(px(6.)));
     }
 
-    /// A constrained dropdown opts into side placement while other menus keep their defaults.
     #[test]
     fn dropdown_available_height_is_opt_in() {
         let menu = Button::new("default-height").dropdown_menu(|menu, _, _| menu);

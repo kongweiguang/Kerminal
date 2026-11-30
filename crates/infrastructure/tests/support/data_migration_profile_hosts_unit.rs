@@ -251,7 +251,7 @@ fn assert_contract_three_host_preserved(root: &Path, host: &Path) {
     assert_eq!(fs::read(host).unwrap(), before);
     assert_eq!(
         fs::read(root.join(".kerminal-format.toml")).unwrap(),
-        b"data_format = 4\nmigration_contract = 4\n"
+        b"data_format = 4\nmigration_contract = 5\n"
     );
     let current = repository.inspect().unwrap();
     assert_eq!(current.readiness, DataMigrationReadiness::Current);

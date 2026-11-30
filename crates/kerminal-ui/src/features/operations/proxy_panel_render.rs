@@ -5,6 +5,7 @@
 use crate::{theme::ThemeTokens, ui_button::icon_button};
 use gpui_kit::{
     ClickEvent, Context, IntoElement, Render, Window,
+    base::Selectable as _,
     component::{
         Disableable,
         button::{Button, ButtonVariants},
@@ -199,17 +200,17 @@ impl Render for ProxyApplicationPanel {
                         let is_selected = selected_id.as_deref() == Some(id.as_str());
                         let label =
                             format!("{} · {}", forward.forward.config.name, forward.actual_bind);
-                        let mut button = Button::new(format!("proxy-forward-{id}"))
+                        // 转发项选择属于对象切换而非提交，采用 secondary + selected 避免与下方主提交按钮冲突。
+                        Button::new(format!("proxy-forward-{id}"))
                             .compact()
+                            .secondary()
+                            .selected(is_selected)
+                            .toggled(is_selected)
                             .label(label)
                             .disabled(busy)
                             .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
                                 panel.select_forward(id.clone(), cx)
-                            }));
-                        if is_selected {
-                            button = button.primary();
-                        }
-                        button
+                            }))
                     })),
             );
         }

@@ -7,9 +7,7 @@ use super::*;
 /// 连续移动只保留最新点；鼠标按下、松开和滚轮都先发送对应事件坐标。
 #[gpui_kit::test]
 fn rdp_pointer_coalesces_and_flushes_before_mouse_actions(app: &mut TestAppContext) {
-    use gpui_kit::{
-        Modifiers, MouseButton, MouseMoveEvent, ScrollDelta, ScrollWheelEvent, point, px,
-    };
+    use gpui_kit::{Modifiers, MouseButton, MouseMoveEvent, ScrollDelta, ScrollEvent, point, px};
     let (_runtime, view, visual, _) = mount(app, false);
     let commands = Arc::new(Mutex::new(Vec::new()));
     visual.update(|_, app| {
@@ -74,7 +72,7 @@ fn rdp_pointer_coalesces_and_flushes_before_mouse_actions(app: &mut TestAppConte
         position: at(107.0),
         ..Default::default()
     });
-    visual.simulate_event(ScrollWheelEvent {
+    visual.simulate_event(ScrollEvent {
         position: at(108.0),
         delta: ScrollDelta::Lines(point(0.0, 1.0)),
         modifiers: Modifiers::none(),

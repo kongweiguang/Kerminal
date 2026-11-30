@@ -52,7 +52,7 @@ fn quickref_toggle_accepts_the_entire_row_and_keyboard_without_swallowing_childr
                     cx.notify();
                 }),
             )
-            .focus_handle(&self.header_focus)
+            .track_focus(&self.header_focus)
             .debug_selector(|| "quickref-test-header".into());
             div()
                 .tab_group()

@@ -532,9 +532,9 @@ impl Render for PreferencesPanel {
                 PreferencesSection::Integrations => {
                     self.render_integrations(theme, cx).into_any_element()
                 }
-                PreferencesSection::ConfigurationSync => {
-                    self.render_configuration_sync(theme, cx).into_any_element()
-                }
+                PreferencesSection::ConfigurationSync => self
+                    .render_configuration_sync(theme, window, cx)
+                    .into_any_element(),
             }
         };
 
@@ -674,7 +674,7 @@ impl PreferencesPanel {
             )
             .child(
                 Button::new("preferences-close")
-                    .focus_handle(&self.settings_close_focus)
+                    .track_focus(&self.settings_close_focus)
                     .size(px(36.))
                     .compact()
                     .custom(super::render_settings::settings_ghost_variant(theme, cx))
@@ -1238,7 +1238,7 @@ impl PreferencesPanel {
                                 dialog_actions(theme)
                                     .child(
                                         Button::new("preferences-close-cancel")
-                                            .focus_handle(
+                                            .track_focus(
                                                 &self.close_confirmation_focus.keep_editing,
                                             )
                                             .compact()
@@ -1251,7 +1251,7 @@ impl PreferencesPanel {
                                     )
                                     .child(
                                         Button::new("preferences-close-discard")
-                                            .focus_handle(&self.close_confirmation_focus.discard)
+                                            .track_focus(&self.close_confirmation_focus.discard)
                                             .compact()
                                             .label(crate::locale::text(
                                                 crate::locale::text(
@@ -1330,7 +1330,7 @@ impl PreferencesPanel {
                                 dialog_actions(theme)
                                     .child(
                                         Button::new("profile-switch-cancel")
-                                            .focus_handle(
+                                            .track_focus(
                                                 &self
                                                     .profile_switch_confirmation_focus
                                                     .keep_editing,
@@ -1345,7 +1345,7 @@ impl PreferencesPanel {
                                     )
                                     .child(
                                         Button::new("profile-switch-discard")
-                                            .focus_handle(
+                                            .track_focus(
                                                 &self.profile_switch_confirmation_focus.discard,
                                             )
                                             .compact()
@@ -1425,7 +1425,7 @@ impl PreferencesPanel {
                                 dialog_actions(theme)
                                     .child(
                                         Button::new("profile-reload-cancel")
-                                            .focus_handle(
+                                            .track_focus(
                                                 &self
                                                     .profile_reload_confirmation_focus
                                                     .keep_editing,
@@ -1440,7 +1440,7 @@ impl PreferencesPanel {
                                     )
                                     .child(
                                         Button::new("profile-reload-confirm")
-                                            .focus_handle(
+                                            .track_focus(
                                                 &self.profile_reload_confirmation_focus.discard,
                                             )
                                             .compact()
@@ -1525,7 +1525,7 @@ impl PreferencesPanel {
                             dialog_actions(theme)
                                 .child(
                                     Button::new("profile-delete-cancel")
-                                        .focus_handle(
+                                        .track_focus(
                                             &self.profile_delete_confirmation_focus.keep_editing,
                                         )
                                         .compact()
@@ -1536,7 +1536,7 @@ impl PreferencesPanel {
                                 )
                                 .child(
                                     Button::new("profile-delete-confirm")
-                                        .focus_handle(
+                                        .track_focus(
                                             &self.profile_delete_confirmation_focus.discard,
                                         )
                                         .compact()
@@ -1610,7 +1610,7 @@ impl PreferencesPanel {
                             dialog_actions(theme)
                                 .child(
                                     Button::new("preferences-quit-cancel")
-                                        .focus_handle(&self.quit_confirmation_focus.keep_editing)
+                                        .track_focus(&self.quit_confirmation_focus.keep_editing)
                                         .compact()
                                         .label(crate::locale::text("继续编辑", "Keep editing"))
                                         .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
@@ -1619,7 +1619,7 @@ impl PreferencesPanel {
                                 )
                                 .child(
                                     Button::new("preferences-quit-confirm")
-                                        .focus_handle(&self.quit_confirmation_focus.discard)
+                                        .track_focus(&self.quit_confirmation_focus.discard)
                                         .compact()
                                         .label(crate::locale::text(
                                             crate::locale::text("丢弃并退出", "Discard and quit"),

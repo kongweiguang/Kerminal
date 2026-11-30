@@ -420,7 +420,7 @@ fn config_guide(arguments: Map<String, Value>) -> CallToolResult {
             "purpose": "Expose the same file-backed configuration rules generated in the Kerminal workspace. This tool is read-only and does not perform config CRUD.",
             "markdown": CONFIG_GUIDE,
             "editableFiles": editable_files(),
-            "protectedPaths": ["data/command.sqlite", "secrets/vault.toml", "secrets/vault-key.toml", "logs/", "cache/", "temp/"],
+            "protectedPaths": ["data/command.sqlite", "secrets/vault.toml", "secrets/vault-key.toml", "secrets/sync-secrets.enc", "sync/", "logs/", "cache/", "temp/"],
             "validator": "kerminal.config.validate",
             "secretBoundary": "Do not read or edit vault files. Store credentials through authorized encrypted-vault application tools; ordinary host configuration stores secret_ref only.",
             "mcpCrudBoundary": "Configuration is file-first. Edit supported files directly and validate; settings/profile/host/snippet/workflow CRUD tools are intentionally absent.",

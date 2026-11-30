@@ -49,9 +49,8 @@ fn temporary_root_staging_checks_actual_disk_capacity() {
         .expect("resolve the temporary directory disk");
     assert!(stage.directory.is_dir());
     let canonical = fs::canonicalize(root.path().join("plugins/.staging")).unwrap();
-    let disks = sysinfo::Disks::new_with_refreshed_list();
+    let disks = sysinfo::Disks::new_with_refreshed_list().expect("list disks");
     let disk = disks
-        .list()
         .iter()
         .filter(|disk| path_on_mount(&canonical, disk.mount_point()))
         .max_by_key(|disk| disk.mount_point().components().count())

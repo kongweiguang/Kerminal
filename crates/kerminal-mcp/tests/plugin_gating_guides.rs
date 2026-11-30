@@ -26,7 +26,7 @@ use kerminal_domain::{
 use kerminal_mcp::{McpServer, McpServerConfig, McpServerHandle, McpServices};
 use rmcp::{
     RoleClient, ServiceExt,
-    model::{CallToolRequestParams, ClientInfo, InitializeRequestParams},
+    model::{CallToolRequestParams, ClientConfig, InitializeRequestParams},
     service::RunningService,
     transport::{
         StreamableHttpClientTransport, streamable_http_client::StreamableHttpClientTransportConfig,
@@ -246,7 +246,8 @@ async fn start_client(
     )
     .await
     .expect("MCP server starts");
-    let client = ClientInfo::default()
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let client = ClientConfig::default()
         .serve(StreamableHttpClientTransport::from_config(
             StreamableHttpClientTransportConfig::with_uri(server.endpoint()),
         ))

@@ -1459,7 +1459,7 @@ impl FileEditorWorkspace {
                 window.dispatch_action(Box::new(Paste), cx);
             }
             cx.stop_propagation();
-        } else if modifiers.secondary() {
+        } else if modifiers.secondary(cx) {
             match key.as_str() {
                 "s" => {
                     self.save_active(SaveResolution::CompareRevision, false, false, cx);

@@ -72,15 +72,6 @@ pub(crate) fn context_menu_surface(content: impl IntoElement, theme: ThemeTokens
     .into_any_element()
 }
 
-impl IntoElement for BackdropFilterElement {
-    type Element = Self;
-
-    /// 装饰器保留自身到绘制阶段，不创建额外 Entity 或窗口。
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for BackdropFilterElement {
     type RequestLayoutState = ();
     type PrepaintState = ();

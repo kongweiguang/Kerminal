@@ -12,7 +12,7 @@
 [package]
 edition = "2024"
 name = "gpui-component"
-version = "0.7.3"
+version = "0.11.0"
 build = "build.rs"
 publish = true
 autolib = false
@@ -64,6 +64,10 @@ speech = [
     "windows/Foundation_Collections",
     "windows/Globalization",
     "windows/Media_SpeechRecognition",
+]
+syntect = [
+    "dep:syntect",
+    "dep:two-face",
 ]
 test-support = [
     "gpui/test-support",
@@ -259,63 +263,40 @@ path = "src/lib.rs"
 doctest = false
 
 [[test]]
-name = "base_compat"
-path = "tests/base_compat.rs"
+name = "integration"
+path = "tests/integration/main.rs"
 
 [[test]]
-name = "controlled_change_callbacks"
-path = "tests/controlled_change_callbacks.rs"
-
-[[test]]
-name = "legacy_button_compat"
-path = "tests/legacy_button_compat.rs"
-
-[[test]]
-name = "legacy_controls_compat"
-path = "tests/legacy_controls_compat.rs"
-
-[[test]]
-name = "legacy_language_config_compat"
-path = "tests/legacy_language_config_compat.rs"
-
-[[test]]
-name = "table_dump_range"
-path = "tests/table_dump_range.rs"
-
-[[test]]
-name = "theme_compat"
-path = "tests/theme_compat.rs"
+name = "table_bench"
+path = "tests/table_bench.rs"
 
 [dependencies.anyhow]
 version = "1"
-
-[dependencies.chrono]
-version = "0.4.38"
 
 [dependencies.enum-iterator]
 version = "2.1.0"
 
 [dependencies.gpui]
-version = "=0.3.9"
+version = "=0.3.14"
 package = "gpui-pre"
 
 [dependencies.gpui-base]
-version = "0.7.1"
+version = "0.11.0"
 
 [dependencies.gpui-component-macros]
-version = "0.7.1"
+version = "0.11.0"
 
 [dependencies.gpui-fast]
-version = "0.1.7"
+version = "0.1.19"
 features = ["windows-manifest-provided-by-host"]
 optional = true
 package = "gpui-fast"
 
 [dependencies.gpui-kit-assets]
-version = "0.7.1"
+version = "0.11.0"
 
 [dependencies.gpui_macros]
-version = "=0.3.9"
+version = "=0.3.14"
 package = "gpui-pre-macros"
 
 [dependencies.instant]
@@ -324,6 +305,9 @@ features = ["wasm-bindgen"]
 
 [dependencies.itertools]
 version = "0.13.0"
+
+[dependencies.jiff]
+version = "1.0"
 
 [dependencies.log]
 version = "0.4"
@@ -383,11 +367,27 @@ features = ["unicode"]
 version = "1"
 
 [dependencies.sum-tree]
-version = "=0.3.9"
+version = "=0.3.14"
 package = "gpui-pre-sum-tree"
+
+[dependencies.syntect]
+version = "5.3.0"
+features = [
+    "parsing",
+    "default-syntaxes",
+    "regex-fancy",
+]
+optional = true
+default-features = false
 
 [dependencies.tracing]
 version = "0.1.41"
+
+[dependencies.two-face]
+version = "0.4.5"
+features = ["syntect-fancy"]
+optional = true
+default-features = false
 
 [dependencies.unicode-segmentation]
 version = "1"
@@ -399,12 +399,12 @@ version = "0.2"
 version = "1.10"
 
 [dev-dependencies.gpui]
-version = "=0.3.9"
+version = "=0.3.14"
 features = ["test-support"]
 package = "gpui-pre"
 
 [dev-dependencies.gpui-fast]
-version = "0.1.7"
+version = "0.1.19"
 features = [
     "windows-manifest-provided-by-host",
     "test-support",
@@ -664,6 +664,7 @@ manual_is_multiple_of = "allow"
 map_entry = "allow"
 module_inception = "allow"
 non_canonical_partial_ord_impl = "allow"
+redundant_clone = "deny"
 reversed_empty_ranges = "allow"
 single_range_in_vec_init = "allow"
 todo = "deny"

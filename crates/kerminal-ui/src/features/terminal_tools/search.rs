@@ -1096,7 +1096,7 @@ impl Render for TerminalSearchToolbar {
             .capture_key_down(cx.listener(|toolbar, event: &KeyDownEvent, window, cx| {
                 let modifiers = event.keystroke.modifiers;
                 let is_search_shortcut = event.keystroke.key.eq_ignore_ascii_case("f")
-                    && modifiers.secondary()
+                    && modifiers.secondary(cx)
                     && !modifiers.alt
                     && !modifiers.shift
                     && modifiers.number_of_modifiers() == 1;
@@ -1176,7 +1176,7 @@ impl Render for TerminalSearchToolbar {
             .on_mouse_up(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .on_mouse_up(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
             .on_click(|_, _, cx| cx.stop_propagation())
-            .on_scroll_wheel(|_, _, cx| cx.stop_propagation());
+            .on_scroll(|_, _, cx| cx.stop_propagation());
 
         let search_input = div()
             .id("terminal-search-query-input")

@@ -1,5 +1,3 @@
-// @author kongweiguang
-
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -112,14 +110,6 @@ impl<E: ParentElement + Styled> Styled for ContextMenu<E> {
     }
 }
 
-impl<E: ParentElement + Styled + IntoElement + 'static> IntoElement for ContextMenu<E> {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 struct ContextMenuSharedState {
     menu_view: Option<Entity<PopupMenu>>,
     /// Kept while open so replacing the menu preserves its input's selection
@@ -133,7 +123,6 @@ struct ContextMenuSharedState {
     /// the previously rendered frame, where the menu's own element is not yet.
     trigger_focus_handle: Option<FocusHandle>,
     _subscription: Option<Subscription>,
-    deferred_context: Option<gpui_base::DeferredPopover>,
 }
 
 pub struct ContextMenuState {
@@ -150,7 +139,6 @@ pub struct ContextMenuState {
 }
 
 impl Default for ContextMenuState {
-    /// 空闲触发器不持有弹层令牌，只有实际构建的非空菜单才需要避让。
     fn default() -> Self {
         Self {
             element: None,
@@ -162,7 +150,6 @@ impl Default for ContextMenuState {
                 position: Default::default(),
                 trigger_focus_handle: None,
                 _subscription: None,
-                deferred_context: None,
             })),
         }
     }
@@ -188,7 +175,7 @@ impl DeferredMenu {
                 div()
                     .w(window.bounds().size.width)
                     .h(window.bounds().size.height)
-                    .on_scroll_wheel(|_, _, cx| {
+                    .on_scroll(|_, _, cx| {
                         cx.stop_propagation();
                     })
                     .child(
@@ -202,14 +189,6 @@ impl DeferredMenu {
         )
         .with_priority(gpui_base::POPUP_PRIORITY)
         .into_any()
-    }
-}
-
-impl IntoElement for DeferredMenu {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
     }
 }
 
@@ -293,7 +272,8 @@ impl<E: ParentElement + Styled + IntoElement + 'static> Element for ContextMenu<
         window: &mut Window,
         cx: &mut App,
     ) -> (gpui::LayoutId, Self::RequestLayoutState) {
-        let anchor = self.anchor;
+        // At the pointer, the menu opens toward the end edge.
+        let anchor = gpui_base::logical_anchor(self.anchor, gpui_base::LayoutDirection::global(cx));
 
         self.with_element_state(
             id.unwrap(),
@@ -367,9 +347,6 @@ impl<E: ParentElement + Styled + IntoElement + 'static> Element for ContextMenu<
         window.insert_hitbox(bounds, HitboxBehavior::Normal)
     }
 
-    /// GPUI 按注册逆序冒泡，因此先注册再绘制子元素，让最内层菜单先获得右键。
-    /// 命中菜单独占这次按下，避免对象与背景菜单同时打开，也保留外侧点击关闭的捕获阶段。
-    /// @author kongweiguang
     fn paint(
         &mut self,
         _: Option<&gpui::GlobalElementId>,
@@ -404,12 +381,13 @@ impl<E: ParentElement + Styled + IntoElement + 'static> Element for ContextMenu<
             }
         });
 
-        // When right mouse click, to build content menu, and show it at the mouse position.
+        // Register before child paint so bubbling reaches the innermost
+        // trigger first, after its input has had a chance to take focus.
         let hitbox = hitbox.clone();
         window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
             if phase.bubble() && event.button == MouseButton::Right && hitbox.is_hovered(window) {
-                open_menu(&shared_state, &builder, event.position, window, cx);
                 cx.stop_propagation();
+                open_menu(&shared_state, &builder, event.position, window, cx);
             }
         });
 
@@ -421,7 +399,7 @@ impl<E: ParentElement + Styled + IntoElement + 'static> Element for ContextMenu<
 
 type MenuBuilder = dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu;
 
-/// 替换和关闭共用窗口级令牌；保留已关闭的菜单实体不能继续隐藏原生子视图。
+/// Builds the menu and shows it at `position`.
 fn open_menu(
     shared_state: &Rc<RefCell<ContextMenuSharedState>>,
     builder: &Option<Rc<MenuBuilder>>,
@@ -461,7 +439,6 @@ fn open_menu(
         shared_state.menu_view = None;
         shared_state.selection_input = None;
         shared_state._subscription = None;
-        shared_state.deferred_context = None;
         shared_state.position = position;
         shared_state.open = true;
     }
@@ -525,7 +502,6 @@ fn open_menu(
                         let mut state = shared_state.borrow_mut();
                         state.open = false;
                         state.selection_input = None;
-                        state.deferred_context = None;
                         window.refresh();
                     }
                 }
@@ -537,12 +513,6 @@ fn open_menu(
                 state.menu_view = Some(menu.clone());
                 state.selection_input = selection_input;
                 state._subscription = Some(_subscription);
-                state.deferred_context = (!menu.read(cx).is_empty()).then(|| {
-                    gpui_base::GlobalState::register_deferred_popover_in_window(
-                        window.window_handle().window_id(),
-                        cx,
-                    )
-                });
                 window.refresh();
             }
         }
@@ -561,75 +531,6 @@ mod tests {
     use std::cell::Cell;
 
     actions!(context_menu_test, [RemoveTab, CopyText]);
-
-    /// 旧菜单实体及迟到关闭事件不能影响新菜单，释放触发器也须清理登记。
-    #[gpui::test]
-    fn context_menu_registration_follows_open_owner_not_retained_entities(cx: &mut TestAppContext) {
-        cx.update(crate::init);
-        let cx = cx.add_empty_window();
-        let shared = ContextMenuState::default().shared_state;
-        let builder: Option<Rc<MenuBuilder>> =
-            Some(Rc::new(|menu, _, _| menu.menu("Copy", Box::new(CopyText))));
-
-        cx.update(|window, cx| open_menu(&shared, &builder, Point::default(), window, cx));
-        cx.run_until_parked();
-        let old_menu = shared.borrow().menu_view.clone().unwrap();
-        cx.update(|window, cx| {
-            assert!(gpui_base::GlobalState::has_deferred_popover_in_window(
-                window.window_handle().window_id(),
-                cx,
-            ));
-            open_menu(&shared, &builder, Point::default(), window, cx);
-        });
-        cx.run_until_parked();
-        let replacement = shared.borrow().menu_view.clone().unwrap();
-        assert_ne!(old_menu.entity_id(), replacement.entity_id());
-        cx.update(|_, cx| old_menu.update(cx, |_, cx| cx.emit(DismissEvent)));
-        cx.run_until_parked();
-        cx.update(|window, cx| {
-            assert!(gpui_base::GlobalState::has_deferred_popover_in_window(
-                window.window_handle().window_id(),
-                cx,
-            ));
-            replacement.update(cx, |_, cx| cx.emit(DismissEvent));
-        });
-        cx.run_until_parked();
-        assert!(shared.borrow().menu_view.is_some());
-        cx.update(|window, cx| {
-            assert!(!gpui_base::GlobalState::has_deferred_popover_in_window(
-                window.window_handle().window_id(),
-                cx,
-            ));
-            open_menu(&shared, &builder, Point::default(), window, cx);
-        });
-        cx.run_until_parked();
-        let retained_open_menu = shared.borrow().menu_view.clone().unwrap();
-        cx.update(|_, _| drop(shared));
-        cx.run_until_parked();
-        cx.update(|window, cx| {
-            assert!(!gpui_base::GlobalState::has_deferred_popover_in_window(
-                window.window_handle().window_id(),
-                cx,
-            ));
-            drop(retained_open_menu);
-        });
-    }
-
-    /// 空菜单没有可见弹层，即使触发器保留状态也不应遮挡原生视图。
-    #[gpui::test]
-    fn empty_context_menu_does_not_register_a_window_overlay(cx: &mut TestAppContext) {
-        cx.update(crate::init);
-        let cx = cx.add_empty_window();
-        let shared = ContextMenuState::default().shared_state;
-        cx.update(|window, cx| open_menu(&shared, &None, Point::default(), window, cx));
-        cx.run_until_parked();
-        cx.update(|window, cx| {
-            assert!(!gpui_base::GlobalState::has_deferred_popover_in_window(
-                window.window_handle().window_id(),
-                cx,
-            ));
-        });
-    }
 
     /// The regression shape: the action handler lives on the trigger's
     /// ancestor (like an action bar), which is NOT on the focus path while
@@ -665,7 +566,6 @@ mod tests {
         }
     }
 
-    /// 覆盖真实指针路径和动作路由，确认菜单绘制到键盘关闭期间持续避让原生视图。
     #[gpui::test]
     fn action_bubbles_from_trigger_and_focus_restores_on_dismiss(cx: &mut TestAppContext) {
         cx.update(|cx| {
@@ -705,22 +605,12 @@ mod tests {
         cx.run_until_parked();
         cx.update(|window, cx| {
             _ = window.draw(cx);
-            assert!(gpui_base::GlobalState::has_deferred_popover_in_window(
-                window.window_handle().window_id(),
-                cx,
-            ));
         });
 
         // Select "Close" and confirm. Keyboard confirm and mouse click share
         // the same `confirm` path in `PopupMenu`.
         cx.simulate_keystrokes("down enter");
         cx.run_until_parked();
-        cx.update(|window, cx| {
-            assert!(!gpui_base::GlobalState::has_deferred_popover_in_window(
-                window.window_handle().window_id(),
-                cx,
-            ));
-        });
 
         // The action must reach the handler on the trigger's ancestor chain,
         // even though the action bar was never on the focus path.

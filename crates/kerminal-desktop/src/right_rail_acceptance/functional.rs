@@ -263,7 +263,8 @@ fn capture_refresh_in_flight(
         }
         let width = image.width();
         let height = image.height();
-        let pixel_sha256 = format!("{:x}", Sha256::digest(image.as_raw()));
+        let pixel_sha256 =
+            kerminal_infrastructure::encode_lower_hex(&Sha256::digest(image.as_raw()));
         image.save(&path).map_err(io::Error::other)?;
         Ok::<_, io::Error>((
             CaptureRecord {

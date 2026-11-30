@@ -914,13 +914,13 @@ fn validate_lock_graph(root: &Path, violations: &mut Vec<String>) {
 
     validate_forbidden_lock_packages(packages, violations);
     for (name, expected) in [
-        ("gpui-kit", "0.7.3"),
-        ("gpui-kit-assets", "0.7.3"),
-        ("gpui-base", "0.7.3"),
-        ("gpui-component", "0.7.3"),
-        ("gpui-pre", "0.3.9"),
-        ("gpui-pre-platform", "0.3.9"),
-        ("gpui-pre-macros", "0.3.9"),
+        ("gpui-kit", "0.11.0"),
+        ("gpui-kit-assets", "0.11.0"),
+        ("gpui-base", "0.11.0"),
+        ("gpui-component", "0.11.0"),
+        ("gpui-pre", "0.3.14"),
+        ("gpui-pre-platform", "0.3.14"),
+        ("gpui-pre-macros", "0.3.14"),
     ] {
         validate_locked_version(packages, name, expected, violations);
     }
@@ -930,9 +930,9 @@ fn validate_lock_graph(root: &Path, violations: &mut Vec<String>) {
         };
         if name.starts_with("gpui-pre-") && name != "gpui-pre-reqwest" {
             let version = package.get("version").and_then(toml::Value::as_str);
-            if version != Some("0.3.9") {
+            if version != Some("0.3.14") {
                 violations.push(format!(
-                    "Cargo.lock resolves {name} to {version:?}, expected GPUI snapshot 0.3.9"
+                    "Cargo.lock resolves {name} to {version:?}, expected GPUI snapshot 0.3.14"
                 ));
             }
         }
@@ -996,8 +996,8 @@ mod tests;
 /// GPUI Kit 和配对 GPUI snapshot 必须精确锁在兼容发布线上。
 fn validate_version_pins(name: &str, package: &Value, violations: &mut Vec<String>) {
     if name == "kerminal-ui" || name == "kerminal-desktop" {
-        check_requirement(package, "gpui-kit", "=0.7.3", name, violations);
-        check_requirement(package, "gpui-pre", "=0.3.9", name, violations);
+        check_requirement(package, "gpui-kit", "=0.11.0", name, violations);
+        check_requirement(package, "gpui-pre", "=0.3.14", name, violations);
     }
 }
 

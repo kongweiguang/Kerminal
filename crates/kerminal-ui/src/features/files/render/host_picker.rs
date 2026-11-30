@@ -298,7 +298,7 @@ pub(super) fn render_selector_header(
             .label(title.clone())
             .tooltip(detail)
             .accessibility_label(title.clone())
-            .focus_handle(&activate_focus)
+            .track_focus(&activate_focus)
             .on_click(cx.listener(move |pane, _, window, cx| {
                 pane.activate_host_tab(side, tab_id, cx);
                 window.focus(&activate_on_click, cx);
@@ -353,7 +353,7 @@ pub(super) fn render_selector_header(
                             .icon(gpui_kit::component::IconName::Close)
                             .accessibility_label(close_label.clone())
                             .tooltip(close_label)
-                            .focus_handle(&close_focus)
+                            .track_focus(&close_focus)
                             .on_click(cx.listener(move |pane, _, window, cx| {
                                 let restore_focus = close_on_click.is_focused(window)
                                     || removed_tab_focus.is_focused(window);

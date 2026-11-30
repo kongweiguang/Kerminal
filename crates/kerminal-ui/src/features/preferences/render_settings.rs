@@ -725,12 +725,11 @@ fn percentage_control(
                 ),
         )
         .child(
+            // 直接消费 kit.rs 投影的 slider_bar 与白色 slider_thumb，避免页面覆写把圆钮糊成轨道同色。
             Slider::new(slider)
                 .w_full()
                 .min_w(px(0.))
                 .h(px(16.))
-                .bg(theme.tunnel_action)
-                .text_color(theme.tunnel_action)
                 .disabled(disabled),
         )
 }
@@ -769,7 +768,7 @@ fn theme_choice_card(
         theme.muted_surface()
     };
     let border = if selected {
-        theme.tunnel_action.opacity(0.35)
+        theme.accent.opacity(0.35)
     } else {
         theme.border.opacity(0.8)
     };
@@ -864,7 +863,7 @@ fn preference_choice_card(
         theme.muted_surface()
     };
     let border = if selected {
-        theme.tunnel_action.opacity(0.35)
+        theme.accent.opacity(0.35)
     } else {
         theme.border.opacity(0.8)
     };

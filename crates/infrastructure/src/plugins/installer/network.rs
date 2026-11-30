@@ -485,6 +485,7 @@ impl AssetNetworkSession {
         if remaining.is_zero() {
             return Err(AssetNetworkError::Timeout);
         }
+        crate::ensure_rustls_ring_provider();
         let mut builder = Client::builder()
             .no_proxy()
             .referer(false)

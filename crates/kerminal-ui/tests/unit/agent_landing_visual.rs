@@ -14,8 +14,8 @@ use std::{
 
 use chrono::{DateTime, Local};
 use gpui_kit::{
-    AppContext as _, Bounds, ElementId, Entity, Pixels, ScrollDelta, ScrollWheelEvent,
-    TestAppContext, VisualTestContext, WindowAppearance, component::Theme, point, px, size,
+    AppContext as _, Bounds, ElementId, Entity, Pixels, ScrollDelta, ScrollEvent, TestAppContext,
+    VisualTestContext, WindowAppearance, component::Theme, point, px, size,
 };
 use kerminal_application::{
     ApplicationTaskExecutor,
@@ -1058,7 +1058,7 @@ fn assert_history_anchor_and_three_row_viewport(
         px((rename.right().as_f32() + delete.left().as_f32()) / 2.0),
         rename.center().y,
     );
-    visual.simulate_event(ScrollWheelEvent {
+    visual.simulate_event(ScrollEvent {
         position: gap,
         delta: ScrollDelta::Pixels(point(px(0.), px(-10_000.))),
         ..Default::default()
@@ -1278,7 +1278,7 @@ fn landing_group_is_centered_and_scrolls_when_tall(app: &mut TestAppContext) {
         column.left() >= px(0.) && column.right() <= px(240.) + px(0.5),
         "narrow column escaped the rail: {column:?}"
     );
-    visual.simulate_event(ScrollWheelEvent {
+    visual.simulate_event(ScrollEvent {
         position: scroll.center(),
         delta: ScrollDelta::Pixels(point(px(0.), px(-10_000.))),
         ..Default::default()

@@ -1,11 +1,10 @@
-// @author kongweiguang
-
 use gpui::{
     AnyElement, App, ClickEvent, Context, DismissEvent, Edges, ElementId, Entity, EventEmitter,
     FocusHandle, Focusable, Hsla, InteractiveElement, IntoElement, Length, ParentElement, Render,
     RenderOnce, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window,
     deferred, div, prelude::FluentBuilder, px, rems,
 };
+use gpui_base::LogicalStyledExt as _;
 use gpui_base::TestSupportExt as _;
 use rust_i18n::t;
 
@@ -19,6 +18,7 @@ use crate::{
     list::List,
     searchable_list::{
         SearchableListChange, SearchableListDelegate, SearchableListItem, SearchableListState,
+        state::menu_popup,
     },
     sizing::DROPDOWN_LIST_PADDING,
     v_flex,
@@ -89,17 +89,16 @@ struct SelectOptions {
     accessibility_label: Option<SharedString>,
     title_prefix: Option<SharedString>,
     search_placeholder: Option<SharedString>,
+    highlight_matches: bool,
     menu_width: Length,
     menu_max_h: Length,
+    scroll_bounce: Option<bool>,
     disabled: bool,
     appearance: bool,
     focus_ring_enabled: bool,
 }
 
 impl Default for SelectOptions {
-    /// 默认关闭悬停覆盖，确保新 API 不改变既有 Select 调用方的视觉行为。
-    ///
-    /// @author kongweiguang
     fn default() -> Self {
         Self {
             style: StyleRefinement::default(),
@@ -112,10 +111,12 @@ impl Default for SelectOptions {
             title_prefix: None,
             menu_width: Length::Auto,
             menu_max_h: rems(20.).into(),
+            scroll_bounce: None,
             disabled: false,
             appearance: true,
             focus_ring_enabled: true,
             search_placeholder: None,
+            highlight_matches: false,
         }
     }
 }
@@ -137,7 +138,6 @@ where
     title_prefix: Option<SharedString>,
     focus_ring_enabled: bool,
     hover_style: Option<StyleRefinement>,
-    deferred_window: Option<gpui::WindowId>,
 }
 
 /// A Select element.
@@ -157,9 +157,7 @@ where
     D: SearchableListDelegate + 'static,
     <D::Item as SearchableListItem>::Value: PartialEq + Clone,
 {
-    /// 默认不覆盖悬停主题；窗口登记随打开和实际渲染绑定，避免影响其他窗口。
-    ///
-    /// @author kongweiguang
+    /// Create a new Select state.
     pub fn new(
         delegate: D,
         selected_index: Option<IndexPath>,
@@ -287,6 +285,7 @@ where
                     empty
                 } else {
                     h_flex()
+                        .flex_row_dir(cx)
                         .justify_center()
                         .py_6()
                         .text_color(cx.theme().muted_foreground.opacity(0.6))
@@ -306,7 +305,6 @@ where
             title_prefix: None,
             focus_ring_enabled: true,
             hover_style: None,
-            deferred_window: None,
         }
     }
 
@@ -367,13 +365,38 @@ where
     }
 
     /// Replace the delegate (item data) for the select state.
-    pub fn set_items(&mut self, items: D, _: &mut Window, cx: &mut Context<Self>)
+    pub fn set_items(&mut self, items: D, window: &mut Window, cx: &mut Context<Self>)
     where
         D: SearchableListDelegate + 'static,
     {
-        self.state.list.update(cx, |list, _| {
+        let mut selection = self.state.selection.clone();
+        self.state.list.update(cx, |list, cx| {
+            let cursor = list
+                .selected_index()
+                .and_then(|ix| list.delegate().delegate.item(ix))
+                .and_then(|item| items.position(item.value()));
+            // A value the new items no longer have is dropped, as
+            // `set_selected_value` does, rather than kept at an index that
+            // now points at another item.
+            selection.retain_mut(|(ix, item)| {
+                let Some(position) = items.position(item.value()) else {
+                    return false;
+                };
+                let Some(replacement) = items.item(position) else {
+                    return false;
+                };
+                *ix = position;
+                *item = replacement.clone();
+                true
+            });
             list.delegate_mut().delegate = items;
+            list.set_selected_index(cursor, window, cx);
+            list.delegate_mut()
+                .update_selection_snapshot(selection.clone());
+            cx.notify();
         });
+        self.state.selection = selection;
+        cx.notify();
     }
 
     /// Get the current selected index.
@@ -444,28 +467,23 @@ where
         });
     }
 
-    /// 保留原有关闭事件；无窗口参数的打开请求先登记全局状态，再由渲染绑定实际窗口。
     fn set_open(&mut self, open: bool, cx: &mut Context<Self>) {
         let dismissed = self.state.open && !open;
+        if self.state.open && !open {
+            self.state.menu_side.reset();
+            // Deferred: `set_open` may run inside a list update.
+            let list = self.state.list.downgrade();
+            cx.defer(move |cx| {
+                _ = list.update(cx, |list, _| list.reset_held_items_height());
+            });
+        }
         self.state.open = open;
         self.state.deferred_context = open.then(|| GlobalState::register_deferred_popover(cx));
-        self.deferred_window = None;
 
         if dismissed {
             cx.emit(DismissEvent);
         }
         cx.notify();
-    }
-
-    /// 菜单可能随实体迁到其他窗口；只在窗口变化时替换令牌，避免每帧重复登记。
-    fn bind_deferred_window(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let window_id = window.window_handle().window_id();
-        if self.state.open && self.deferred_window != Some(window_id) {
-            self.state.deferred_context = Some(GlobalState::register_deferred_popover_in_window(
-                window_id, cx,
-            ));
-            self.deferred_window = Some(window_id);
-        }
     }
 
     fn clean(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -535,15 +553,12 @@ where
     D: SearchableListDelegate + 'static,
     <D::Item as SearchableListItem>::Value: PartialEq + Clone,
 {
-    /// 渲染前绑定菜单窗口；悬停覆盖仅用于启用状态，避免禁用控件出现悬停效果。
-    ///
-    /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.bind_deferred_window(window, cx);
         let searchable = self.searchable;
         let is_focused = self.state.focus_handle.is_focused(window);
         let show_clean = self.state.cleanable && self.selected_index(cx).is_some();
         let bounds = self.state.bounds;
+        let menu_side = self.state.menu_side.clone();
         let allow_open = !(self.state.open || self.state.disabled);
         let outline_visible = self.state.open || (is_focused && !self.state.disabled);
 
@@ -553,6 +568,7 @@ where
         self.state.list.update(cx, |list, cx| {
             list.set_searchable(searchable, cx);
             list.delegate_mut().size = self.state.size;
+            list.delegate_mut().highlight_matches = self.state.highlight_matches;
         });
 
         div().size_full().relative().child(
@@ -597,6 +613,7 @@ where
                         })
                         .child(
                             h_flex()
+                                .flex_row_dir(cx)
                                 .id("inner")
                                 .w_full()
                                 .min_w_0()
@@ -641,7 +658,8 @@ where
                 )
                 .when(self.state.open, |this| {
                     this.child(
-                        deferred(crate::popover::dropdown_popup(
+                        deferred(menu_popup(
+                            &menu_side,
                             ("select-popup", cx.entity_id()),
                             bounds,
                             v_flex()
@@ -661,6 +679,10 @@ where
                                         )
                                         .with_size(self.state.size)
                                         .max_h(self.state.menu_max_h)
+                                        .hold_items_height(menu_side.is_above())
+                                        .when_some(self.state.scroll_bounce, |list, on| {
+                                            list.scroll_bounce(on)
+                                        })
                                         .paddings(Edges::all(DROPDOWN_LIST_PADDING)),
                                 )
                                 .on_mouse_down_out(cx.listener(|this, _, window, cx| {
@@ -742,9 +764,26 @@ where
         self
     }
 
+    /// Highlight the part of each row that matches the search query, default is `false`.
+    ///
+    /// Rows render with [`SearchableListItem::render_highlighted`]; the default
+    /// highlights the matched text of `title()` in the theme's
+    /// `list_highlight_foreground` color.
+    pub fn highlight_matches(mut self, highlight: bool) -> Self {
+        self.options.highlight_matches = highlight;
+        self
+    }
+
     /// Set the placeholder text for the search input.
     pub fn search_placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
         self.options.search_placeholder = Some(placeholder.into());
+        self
+    }
+
+    /// Bounce the dropdown list at its vertical boundaries. On by default on iOS,
+    /// Android and macOS, off elsewhere; reduced motion disables displacement.
+    pub fn scroll_bounce(mut self, enabled: bool) -> Self {
+        self.options.scroll_bounce = Some(enabled);
         self
     }
 
@@ -849,9 +888,6 @@ where
     D: SearchableListDelegate + 'static,
     <D::Item as SearchableListItem>::Value: PartialEq + Clone,
 {
-    /// 将调用方的 hover refinement 投影给 SelectState，由其根触发器在渲染时应用。
-    ///
-    /// @author kongweiguang
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let disabled = self.options.disabled;
         let accessibility_label = self.options.accessibility_label.clone();
@@ -866,8 +902,10 @@ where
             this.state.cleanable = opts.cleanable;
             this.state.placeholder = opts.placeholder;
             this.state.search_placeholder = opts.search_placeholder;
+            this.state.highlight_matches = opts.highlight_matches;
             this.state.menu_width = opts.menu_width;
             this.state.menu_max_h = opts.menu_max_h;
+            this.state.scroll_bounce = opts.scroll_bounce;
             this.state.disabled = opts.disabled;
             this.state.appearance = opts.appearance;
             this.focus_ring_enabled = opts.focus_ring_enabled;
@@ -910,7 +948,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use gpui::{AppContext as _, Render as _, RenderOnce as _, TestAppContext};
+    use gpui::{AppContext as _, RenderOnce as _, TestAppContext};
 
     use crate::{
         IndexPath,
@@ -918,28 +956,56 @@ mod tests {
         select::{Select, SelectGroup, SelectState},
     };
 
-    /// 实际渲染下拉菜单后登记所属窗口，关闭时立即释放，防止遮挡原生子视图。
+    struct MenuSideProbe {
+        state: gpui::Entity<SelectState<SearchableVec<String>>>,
+        at_bottom: bool,
+    }
+
+    impl gpui::Render for MenuSideProbe {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            use gpui::{ParentElement as _, Styled as _, prelude::FluentBuilder as _};
+
+            gpui::div()
+                .when(self.at_bottom, |this| this.pt(gpui::px(1000.)))
+                .child(Select::new(&self.state).w(gpui::px(200.)))
+        }
+    }
+
     #[gpui::test]
-    fn select_menu_registers_and_releases_its_window(cx: &mut TestAppContext) {
+    fn the_menu_side_is_recorded_on_open_and_reset_on_close(cx: &mut TestAppContext) {
         cx.update(crate::init);
-        let cx = cx.add_empty_window();
-        cx.update(|window, cx| {
-            let state =
-                cx.new(|cx| SelectState::new(SearchableVec::new(vec!["Rust"]), None, window, cx));
-            state.update(cx, |state, cx| {
-                state.set_open(true, cx);
-                _ = state.render(window, cx);
+        for at_bottom in [false, true] {
+            let (view, cx) = cx.add_window_view(|window, cx| {
+                let items = (0..30).map(|ix| format!("Item {ix}")).collect::<Vec<_>>();
+                MenuSideProbe {
+                    state: cx.new(|cx| {
+                        SelectState::new(SearchableVec::new(items), None, window, cx)
+                            .searchable(true)
+                    }),
+                    at_bottom,
+                }
             });
-            assert!(gpui_base::GlobalState::has_deferred_popover_in_window(
-                window.window_handle().window_id(),
-                cx,
-            ));
+            let state = view.read_with(cx, |view, _| view.state.clone());
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+
+            state.update(cx, |state, cx| state.set_open(true, cx));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            assert_eq!(
+                state.read_with(cx, |state, _| state.state.menu_side.is_above()),
+                at_bottom,
+                "the menu opens above a trigger at the bottom of the window",
+            );
+
             state.update(cx, |state, cx| state.set_open(false, cx));
-            assert!(!gpui_base::GlobalState::has_deferred_popover_in_window(
-                window.window_handle().window_id(),
-                cx,
-            ));
-        });
+            assert!(
+                !state.read_with(cx, |state, _| state.state.menu_side.is_above()),
+                "closing forgets the side",
+            );
+        }
     }
 
     #[gpui::test]
@@ -1093,5 +1159,158 @@ mod tests {
                 rust_i18n::t!("Select.placeholder").to_string(),
             );
         });
+    }
+
+    #[gpui::test]
+    fn replacing_items_reconciles_the_cursor_and_selection(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let cx = cx.add_empty_window();
+        cx.update(|window, cx| {
+            let state = cx.new(|cx| {
+                SelectState::new(
+                    vec!["main", "topic", "release"],
+                    Some(IndexPath::new(0)),
+                    window,
+                    cx,
+                )
+            });
+            let list = state.read(cx).state.list.clone();
+            list.update(cx, |list, cx| {
+                list.set_selected_index(Some(IndexPath::new(1)), window, cx)
+            });
+            state.update(cx, |state, cx| {
+                state.set_items(vec!["release", "main", "topic"], window, cx)
+            });
+            assert_eq!(state.read(cx).selected_index(cx), Some(IndexPath::new(2)));
+            assert_eq!(state.read(cx).selected_value(), Some(&"main"));
+            assert_eq!(state.read(cx).state.selection[0].0, IndexPath::new(1));
+            assert_eq!(
+                list.read(cx).delegate().selection_snapshot[0].0,
+                IndexPath::new(1)
+            );
+            state.update(cx, |state, cx| {
+                state.set_items(vec!["main", "replacement"], window, cx)
+            });
+            assert_eq!(state.read(cx).selected_index(cx), None);
+            assert_eq!(state.read(cx).selected_value(), Some(&"main"));
+
+            // A selected value the new items no longer have is dropped.
+            state.update(cx, |state, cx| {
+                state.set_items(vec!["replacement", "other"], window, cx)
+            });
+            assert_eq!(state.read(cx).selected_value(), None);
+            assert!(state.read(cx).state.selection.is_empty());
+            assert!(list.read(cx).delegate().selection_snapshot.is_empty());
+        });
+    }
+
+    #[derive(Clone)]
+    struct RemoteChoice {
+        value: &'static str,
+        title: &'static str,
+        unavailable: bool,
+    }
+
+    impl super::SelectItem for RemoteChoice {
+        type Value = &'static str;
+        fn value(&self) -> &&'static str {
+            &self.value
+        }
+        fn title(&self) -> gpui::SharedString {
+            self.title.into()
+        }
+        fn disabled(&self) -> bool {
+            self.unavailable
+        }
+    }
+
+    #[gpui::test]
+    fn disabled_items_cannot_be_confirmed(cx: &mut TestAppContext) {
+        use crate::list::ListDelegate as _;
+        cx.update(crate::init);
+        let cx = cx.add_empty_window();
+        for unavailable in [true, false] {
+            let state = cx.update(|window, cx| {
+                let state = cx.new(|cx| {
+                    SelectState::new(
+                        vec![RemoteChoice {
+                            value: "main",
+                            title: "Main",
+                            unavailable,
+                        }],
+                        Some(IndexPath::new(0)),
+                        window,
+                        cx,
+                    )
+                });
+                state.update(cx, |state, cx| state.set_open(true, cx));
+                let list = state.read(cx).state.list.clone();
+                list.update(cx, |list, cx| {
+                    list.delegate_mut().confirm(false, window, cx)
+                });
+                state
+            });
+            cx.run_until_parked();
+            cx.update(|_, cx| assert_eq!(state.read(cx).state.open, unavailable));
+        }
+    }
+
+    /// A page holding a select under retained views.
+    #[cfg(feature = "gpui-fast")]
+    mod retained {
+        use std::{cell::Cell, rc::Rc};
+
+        use gpui::{
+            AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
+            TestAppContext, Window, div, px,
+        };
+
+        use crate::{
+            searchable_list::SearchableVec,
+            select::{Select, SelectState},
+        };
+
+        /// A page that shows a select and what it selected, counting its
+        /// renders.
+        struct Page {
+            state: Entity<SelectState<SearchableVec<&'static str>>>,
+            renders: Rc<Cell<usize>>,
+        }
+
+        impl Render for Page {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                self.renders.set(self.renders.get() + 1);
+                let selected = self.state.read(cx).selected_index(cx);
+                div()
+                    .w(px(240.))
+                    .child(Select::new(&self.state))
+                    .child(format!("{selected:?}"))
+            }
+        }
+
+        /// Drawing a select again changes nothing in it: the page around it,
+        /// which reads its selection, is not built again for it.
+        #[gpui::test]
+        fn drawing_a_select_again_leaves_the_page_around_it_retained(cx: &mut TestAppContext) {
+            cx.update(crate::init);
+            let renders = Rc::new(Cell::new(0));
+            let (_, cx) = cx.add_window_view({
+                let renders = renders.clone();
+                move |window, cx| {
+                    let items = SearchableVec::new(vec!["Rust", "Go", "C++"]);
+                    Page {
+                        state: cx.new(|cx| SelectState::new(items, None, window, cx)),
+                        renders,
+                    }
+                }
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let rendered = renders.get();
+            for _ in 0..3 {
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+            }
+            assert_eq!(renders.get(), rendered, "the page was built again");
+        }
     }
 }

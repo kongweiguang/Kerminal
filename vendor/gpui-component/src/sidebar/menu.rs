@@ -12,6 +12,7 @@ use gpui::{
     ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement,
     Styled, Window, div, percentage, prelude::FluentBuilder,
 };
+use gpui_base::LogicalStyledExt as _;
 use gpui_base::TestSupportExt as _;
 use std::rc::Rc;
 
@@ -231,6 +232,12 @@ impl SidebarMenuItem {
         (self.collapsed && self.icon.is_some()).then(|| self.label.clone())
     }
 
+    /// Accessible name for the submenu caret: the toggle is icon-only,
+    /// so assistive tech needs the item it acts on.
+    fn caret_accessibility_label(&self) -> SharedString {
+        format!("Toggle {} submenu", self.label).into()
+    }
+
     /// Set the context menu for the menu item.
     pub fn context_menu(
         mut self,
@@ -282,6 +289,7 @@ impl SidebarItem for SidebarMenuItem {
         let is_open = open_state
             .as_ref()
             .map_or(false, |s| !is_collapsed && *s.read(cx));
+        let rtl = gpui_base::LayoutDirection::global(cx).is_rtl();
 
         div()
             .id(id.clone())
@@ -289,6 +297,7 @@ impl SidebarItem for SidebarMenuItem {
             .w_full()
             .child(
                 h_flex()
+                    .flex_row_dir(cx)
                     .size_full()
                     .id("item")
                     .role(Role::TreeItem)
@@ -323,12 +332,14 @@ impl SidebarItem for SidebarMenuItem {
                         this.h_7()
                             .child(
                                 h_flex()
+                                    .flex_row_dir(cx)
                                     .flex_1()
                                     .gap_x_2()
                                     .justify_between()
                                     .overflow_x_hidden()
                                     .child(
                                         h_flex()
+                                            .flex_row_dir(cx)
                                             .flex_1()
                                             .overflow_x_hidden()
                                             .refine_style(&self.label_style)
@@ -343,12 +354,26 @@ impl SidebarItem for SidebarMenuItem {
                                     Button::new("caret")
                                         .xsmall()
                                         .ghost()
+                                        .accessibility_label(self.caret_accessibility_label())
                                         .icon(
-                                            Icon::new(IconName::ChevronRight)
-                                                .size_4()
-                                                .when(is_open, |this| {
-                                                    this.rotate(percentage(90. / 360.))
-                                                }),
+                                            // Points toward the end edge while
+                                            // closed and turns down when open.
+                                            Icon::new(if rtl {
+                                                IconName::ChevronLeft
+                                            } else {
+                                                IconName::ChevronRight
+                                            })
+                                            .size_4()
+                                            .when(
+                                                is_open,
+                                                |this| {
+                                                    // A quarter turn toward down: clockwise
+                                                    // from right, counter-clockwise from left.
+                                                    this.rotate(percentage(
+                                                        if rtl { 270. } else { 90. } / 360.,
+                                                    ))
+                                                },
+                                            ),
                                         )
                                         .on_click({
                                             move |_, _, cx| {
@@ -413,11 +438,11 @@ impl SidebarItem for SidebarMenuItem {
                 this.child(
                     v_flex()
                         .id("submenu")
-                        .border_l_1()
+                        .border_s(gpui::px(1.), cx)
                         .border_color(cx.theme().sidebar_border)
                         .gap_1()
-                        .ml_3p5()
-                        .pl_2p5()
+                        .ms(gpui::rems(0.875), cx)
+                        .ps(gpui::rems(0.625), cx)
                         .py_0p5()
                         .children(self.children.into_iter().enumerate().map(|(ix, item)| {
                             let id = format!("{}-{}", id, ix);
@@ -454,5 +479,13 @@ mod tests {
 
         assert!(expanded.collapsed_tooltip().is_none());
         assert!(iconless.collapsed_tooltip().is_none());
+    }
+
+    #[test]
+    fn submenu_caret_is_named_after_the_item() {
+        let item =
+            SidebarMenuItem::new("Projects").children(vec![SidebarMenuItem::new("Overview")]);
+
+        assert_eq!(item.caret_accessibility_label(), "Toggle Projects submenu");
     }
 }

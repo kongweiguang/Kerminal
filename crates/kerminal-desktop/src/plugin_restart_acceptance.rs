@@ -204,7 +204,9 @@ async fn exercise(
         if let Some(version) = version { validate_state(&overview, version, None)?; }
         else { validate_bootstrap(&overview, false)?; }
         let executable = std::env::current_exe().map_err(io_error)?;
-        let hash = format!("{:x}", Sha256::digest(tokio::fs::read(&executable).await.map_err(io_error)?));
+        let hash = kerminal_infrastructure::encode_lower_hex(&Sha256::digest(
+            tokio::fs::read(&executable).await.map_err(io_error)?,
+        ));
         let report = json!({"schemaVersion":1,"phase":phase,"processId":std::process::id(),"candidateSha256":hash,
             "executable":executable,"frozenVersion":version,"state":overview_report(&overview),"nativeIsolation":native_startup,"argv":std::env::args_os().map(|arg|arg.to_string_lossy().into_owned()).collect::<Vec<_>>()});
         write_json(setup.output.join(format!("startup-{phase}.json")), report.clone()).await?;
@@ -779,7 +781,7 @@ async fn write_json(path: PathBuf, value: Value) -> AppResult<()> {
 async fn write_json_with_digest(path: PathBuf, value: Value) -> AppResult<String> {
     let temporary = path.with_extension("json.tmp");
     let bytes = serde_json::to_vec_pretty(&value).map_err(io_error)?;
-    let digest = format!("{:x}", Sha256::digest(&bytes));
+    let digest = kerminal_infrastructure::encode_lower_hex(&Sha256::digest(&bytes));
     let mut file = tokio::fs::OpenOptions::new()
         .write(true)
         .create_new(true)

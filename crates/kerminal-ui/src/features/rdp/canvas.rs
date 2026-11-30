@@ -5,7 +5,7 @@
 use gpui_kit::{
     AnyElement, Bounds, Context, Corners, ElementInputHandler, ExternalPaths, IntoElement,
     KeyDownEvent, KeyUpEvent, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, NavigationDirection, Pixels, Point, ScrollDelta, ScrollWheelEvent, canvas,
+    MouseUpEvent, NavigationDirection, Pixels, Point, ScrollDelta, ScrollEvent, canvas,
     component::ActiveTheme as _, div, point, prelude::*, px, size,
 };
 use kerminal_application::connections::rdp_session::{
@@ -241,7 +241,7 @@ pub(super) fn render(view: &mut RdpSessionView, cx: &mut Context<RdpSessionView>
                 move_pointer(view, position, cx);
             }
         }))
-        .on_scroll_wheel(cx.listener(|view, event: &ScrollWheelEvent, _, cx| {
+        .on_scroll(cx.listener(|view, event: &ScrollEvent, _, cx| {
             if !view.is_connected() {
                 return;
             }

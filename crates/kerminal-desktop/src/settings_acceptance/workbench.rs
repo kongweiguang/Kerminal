@@ -1607,8 +1607,11 @@ fn dispatch_workbench_key(
     window: AnyWindowHandle,
     key: &str,
 ) -> Result<(), Box<dyn Error>> {
-    let keystroke = gpui_kit::Keystroke::parse(key)
-        .map_err(|error| io::Error::other(format!("invalid workbench key {key}: {error}")))?;
+    let keystroke = gpui_kit::Keystroke::parse_with_os(
+        key,
+        kerminal_ui::KeybindingPlatform::current().operating_system(),
+    )
+    .map_err(|error| io::Error::other(format!("invalid workbench key {key}: {error}")))?;
     window.update(cx, |_, window, app| {
         ensure_hidden_window(window)?;
         let _ = window.dispatch_event(

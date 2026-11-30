@@ -427,7 +427,7 @@ fn unpack_stream<R: Read>(
     // 尾检全部通过后才比较可信期望值；比较失败必须报错，不能因为已解压而放行。
     if let Some(expected) = expected
         && (counted != expected.size
-            || !format!("{:x}", hasher.finalize()).eq_ignore_ascii_case(&expected.sha256))
+            || !crate::encode_lower_hex(&hasher.finalize()).eq_ignore_ascii_case(&expected.sha256))
     {
         return Err(AppError::invalid("插件归档摘要或大小不匹配"));
     }

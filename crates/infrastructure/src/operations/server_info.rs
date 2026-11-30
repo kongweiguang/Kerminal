@@ -631,14 +631,14 @@ fn collect_local_snapshot(tier: ServerInfoTier) -> AppResult<ServerInfoSnapshot>
     let collect_fast = matches!(tier, ServerInfoTier::Fast | ServerInfoTier::Full);
     let collect_slow = matches!(tier, ServerInfoTier::Slow | ServerInfoTier::Full);
     let collect_static = matches!(tier, ServerInfoTier::Static | ServerInfoTier::Full);
-    let cpu_refresh = CpuRefreshKind::new().with_cpu_usage();
-    let process_refresh = ProcessRefreshKind::new().with_cpu().with_memory();
-    let mut refresh = RefreshKind::new();
+    let cpu_refresh = CpuRefreshKind::nothing().with_usage();
+    let process_refresh = ProcessRefreshKind::nothing().with_cpu().with_memory();
+    let mut refresh = RefreshKind::nothing();
     if collect_fast || collect_static {
         refresh = refresh.with_cpu(if collect_fast {
             cpu_refresh
         } else {
-            CpuRefreshKind::new()
+            CpuRefreshKind::nothing()
         });
     }
     if collect_fast || collect_slow {
@@ -647,18 +647,19 @@ fn collect_local_snapshot(tier: ServerInfoTier) -> AppResult<ServerInfoSnapshot>
     if collect_slow {
         refresh = refresh.with_processes(process_refresh);
     }
-    let mut system = System::new_with_specifics(refresh);
+    let mut system = System::new_with_specifics(refresh)
+        .map_err(|error| AppError::infrastructure_with_source("读取本机系统状态失败", error))?;
     if collect_slow {
-        system.refresh_processes_specifics(ProcessesToUpdate::All, process_refresh);
+        system.refresh_processes_specifics(ProcessesToUpdate::All, true, process_refresh);
     }
     if collect_fast {
         std::thread::sleep(CPU_SAMPLE_INTERVAL);
         system.refresh_cpu_specifics(cpu_refresh);
         if collect_slow {
-            system.refresh_processes_specifics(ProcessesToUpdate::All, process_refresh);
+            system.refresh_processes_specifics(ProcessesToUpdate::All, true, process_refresh);
         }
     }
-    let load = System::load_average();
+    let load = System::load_average().ok();
     let total_memory = system.total_memory();
     let used_memory = system.used_memory();
     let total_swap = system.total_swap();
@@ -671,16 +672,19 @@ fn collect_local_snapshot(tier: ServerInfoTier) -> AppResult<ServerInfoSnapshot>
             system
                 .cpus()
                 .iter()
-                .map(|cpu| finite_percent(cpu.cpu_usage()))
+                .map(|cpu| finite_percent(cpu.usage()))
                 .collect()
         } else {
             Vec::new()
         },
         load_average: if collect_fast {
-            [load.one, load.five, load.fifteen]
-                .into_iter()
-                .filter(|value| value.is_finite())
-                .collect()
+            load.map(|load| {
+                [load.one, load.five, load.fifteen]
+                    .into_iter()
+                    .filter(|value| value.is_finite())
+                    .collect()
+            })
+            .unwrap_or_default()
         } else {
             Vec::new()
         },
@@ -709,33 +713,39 @@ fn collect_local_snapshot(tier: ServerInfoTier) -> AppResult<ServerInfoSnapshot>
     };
     let disks: Vec<_> = if collect_slow {
         Disks::new_with_refreshed_list()
-            .list()
-            .iter()
-            .map(|disk| {
-                let total = disk.total_space();
-                let available = disk.available_space();
-                DiskSnapshot {
-                    filesystem: disk.file_system().to_string_lossy().into_owned(),
-                    mount: disk.mount_point().to_string_lossy().into_owned(),
-                    total_bytes: positive(total),
-                    used_bytes: total.checked_sub(available),
-                    available_bytes: Some(available),
-                }
+            .map(|disks| {
+                disks
+                    .iter()
+                    .map(|disk| {
+                        let total = disk.total_space();
+                        let available = disk.available_space();
+                        DiskSnapshot {
+                            filesystem: disk.file_system().to_string_lossy().into_owned(),
+                            mount: disk.mount_point().to_string_lossy().into_owned(),
+                            total_bytes: positive(total),
+                            used_bytes: total.checked_sub(available),
+                            available_bytes: Some(available),
+                        }
+                    })
+                    .collect()
             })
-            .collect()
+            .unwrap_or_default()
     } else {
         Vec::new()
     };
     let network_counters: Vec<_> = if collect_fast {
         Networks::new_with_refreshed_list()
-            .list()
-            .iter()
-            .map(|(name, network)| NetworkCounterSnapshot {
-                name: name.clone(),
-                rx_bytes: network.total_received(),
-                tx_bytes: network.total_transmitted(),
+            .map(|networks| {
+                networks
+                    .iter()
+                    .map(|(name, network)| NetworkCounterSnapshot {
+                        name: name.to_string_lossy().into_owned(),
+                        rx_bytes: network.total_received(),
+                        tx_bytes: network.total_transmitted(),
+                    })
+                    .collect()
             })
-            .collect()
+            .unwrap_or_default()
     } else {
         Vec::new()
     };
@@ -792,13 +802,19 @@ fn collect_local_snapshot(tier: ServerInfoTier) -> AppResult<ServerInfoSnapshot>
             slow_at_unix_ms: collect_slow.then_some(captured_at),
             ..ServerInfoSampleTimes::default()
         },
-        uptime_seconds: collect_fast.then(System::uptime),
-        hostname: collect_static.then(System::host_name).flatten(),
+        uptime_seconds: collect_fast.then(|| System::uptime().ok()).flatten(),
+        hostname: collect_static.then(|| System::host_name().ok()).flatten(),
         operating_system: collect_static
-            .then(|| System::long_os_version().or_else(System::name))
+            .then(|| {
+                System::long_os_version()
+                    .ok()
+                    .or_else(|| System::name().ok())
+            })
             .flatten(),
         architecture: collect_static.then(|| std::env::consts::ARCH.to_owned()),
-        kernel: collect_static.then(System::kernel_version).flatten(),
+        kernel: collect_static
+            .then(|| System::kernel_version().ok())
+            .flatten(),
         cpu,
         memory,
         disks,

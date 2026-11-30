@@ -5,6 +5,7 @@
 use gpui_kit::{
     Context, Window,
     assets::IconName,
+    base::Selectable as _,
     component::{
         Disableable as _, Sizable as _,
         button::{Button, ButtonVariants as _},
@@ -232,6 +233,9 @@ pub(super) fn shortcuts_button(
 }
 
 /// 按钮共用于普通工具栏和悬浮栏，捕获状态仍由会话实体唯一持有。
+/// 快捷键锁定属于模式开关而非表单提交，用 ghost + selected/toggled 表达开启态并保留可读无障碍状态。
+///
+/// @author kongweiguang
 pub(super) fn capture_button(
     view: &RdpSessionView,
     compact: bool,
@@ -239,8 +243,9 @@ pub(super) fn capture_button(
 ) -> Button {
     Button::new("rdp-capture")
         .small()
-        .when(view.capturing, |button| button.primary())
-        .when(!view.capturing, |button| button.ghost())
+        .ghost()
+        .selected(view.capturing)
+        .toggled(view.capturing)
         .accessibility_label(crate::locale::text("锁定快捷键", "Lock shortcuts"))
         .when(compact, |button| button.icon(IconName::Keyboard))
         .when(!compact, |button| button.label(crate::locale::text("锁定快捷键", "Lock shortcuts")))

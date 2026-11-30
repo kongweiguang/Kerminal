@@ -228,6 +228,7 @@ impl CatalogClient {
         if let Some(client) = self.http.get() {
             return Ok(client.clone());
         }
+        crate::ensure_rustls_ring_provider();
         let client = Client::builder()
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(60))

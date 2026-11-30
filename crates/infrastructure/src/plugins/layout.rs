@@ -343,7 +343,11 @@ pub fn fingerprint_tree(root: &Path) -> Result<PluginFingerprint, LayoutError> {
         hasher.update(size.to_le_bytes());
         hasher.update(digest);
     }
-    let value = format!("{FINGERPRINT_ALGORITHM}:{:x}", hasher.finalize());
+    let mut value = format!("{FINGERPRINT_ALGORITHM}:");
+    for byte in hasher.finalize() {
+        use std::fmt::Write as _;
+        let _ = write!(&mut value, "{byte:02x}");
+    }
     PluginFingerprint::parse(value)
         .map_err(|_| LayoutError::Fingerprint(io::Error::other("插件摘要格式无效")))
 }

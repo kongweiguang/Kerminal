@@ -362,7 +362,11 @@ fn assert_toggle_state(
 ///
 /// @author kongweiguang
 fn press_key(cx: &mut AsyncApp, window: AnyWindowHandle, key: &str) -> Result<(), Box<dyn Error>> {
-    let keystroke = Keystroke::parse(key).map_err(io::Error::other)?;
+    let keystroke = Keystroke::parse_with_os(
+        key,
+        kerminal_ui::KeybindingPlatform::current().operating_system(),
+    )
+    .map_err(io::Error::other)?;
     window.update(cx, |_, window, app| {
         let _ = window.dispatch_event(
             KeyDownEvent {

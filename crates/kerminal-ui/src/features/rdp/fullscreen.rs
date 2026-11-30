@@ -170,7 +170,7 @@ pub(super) fn render(
             }
         }))
         .on_mouse_move(cx.listener(|_, _, _, cx| cx.stop_propagation()))
-        .on_scroll_wheel(cx.listener(|_, _, _, cx| cx.stop_propagation()));
+        .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()));
     for button in MouseButton::all() {
         hud = hud
             .on_mouse_down(button, cx.listener(|_, _, _, cx| cx.stop_propagation()))

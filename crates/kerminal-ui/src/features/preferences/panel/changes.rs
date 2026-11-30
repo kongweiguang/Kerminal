@@ -200,10 +200,11 @@ impl PreferencesPanel {
 
     /// 供桌面多窗口广播调用：当其它窗口提交了设置变更时刷新本窗口快照与 revision，
     /// 复用既有三方合并门禁，不覆写本窗口正在编辑的脏草稿或在途保存。
+    /// 允许在已有只读回读在途时继续推进代次，避免连续提交中的较晚变更被防重吞掉。
     ///
     /// @author kongweiguang
     pub(crate) fn sync_from_peer_window(&mut self, cx: &mut Context<Self>) {
-        if !self.settings_readback_running && !self.loading_settings {
+        if !self.loading_settings {
             self.spawn_settings_revision_check(cx);
         }
     }

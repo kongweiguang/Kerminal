@@ -45,7 +45,7 @@ impl ConnectionsPanel {
     ) {
         if !self.editor_open()
             || !event.keystroke.key.eq_ignore_ascii_case("s")
-            || !event.keystroke.modifiers.secondary()
+            || !event.keystroke.modifiers.secondary(cx)
             || event.keystroke.modifiers.alt
             || event.keystroke.modifiers.shift
         {

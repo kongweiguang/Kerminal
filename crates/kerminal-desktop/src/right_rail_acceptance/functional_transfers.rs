@@ -6,7 +6,7 @@ use std::{error::Error, fs, io, io::Write, path::Path};
 
 use gpui_kit::{
     AnyWindowHandle, AsyncApp, Bounds, Entity, InputEvent, KeyDownEvent, KeyUpEvent, Keystroke,
-    Pixels, ScrollDelta, ScrollWheelEvent, TouchPhase, point, px,
+    Pixels, ScrollDelta, ScrollEvent, TouchPhase, point, px,
 };
 use kerminal_application::{
     ApplicationTaskExecutor,
@@ -1408,11 +1408,11 @@ pub(super) async fn click_visible_workspace_tab(
                 };
                 window.update(cx, |_, window, app| {
                     let _ = window.dispatch_event(
-                        ScrollWheelEvent {
+                        ScrollEvent {
                             position: clip.center(),
                             delta: ScrollDelta::Pixels(point(px(delta), px(0.))),
                             touch_phase: TouchPhase::Moved,
-                            ..ScrollWheelEvent::default()
+                            ..ScrollEvent::default()
                         }
                         .to_platform_input(),
                         app,
@@ -2169,7 +2169,7 @@ fn require_actual_destination(
 ///
 /// @author kongweiguang
 fn sha256(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    kerminal_infrastructure::encode_lower_hex(&Sha256::digest(bytes))
 }
 
 /// Generate small binary payloads with run-specific content so each conflict assertion has distinct bytes.

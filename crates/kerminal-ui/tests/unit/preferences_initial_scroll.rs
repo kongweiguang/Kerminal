@@ -66,7 +66,7 @@ fn initial_and_reopened_settings_keep_first_field_visible(app: &mut TestAppConte
                 "first field must be fully visible: {window_size:?}, reopened={reopened}, {language:?}, {clip:?}"
             );
             if !reopened {
-                visual.simulate_event(ScrollWheelEvent {
+                visual.simulate_event(ScrollEvent {
                     position: clip.center(),
                     delta: ScrollDelta::Lines(point(0., -20.)),
                     ..Default::default()

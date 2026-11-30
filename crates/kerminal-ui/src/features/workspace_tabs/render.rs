@@ -1490,7 +1490,7 @@ impl Render for WorkspaceTabs {
             });
             let viewport = workspace_tabs_scroll_viewport()
                 .track_scroll(&self.scroll_handle)
-                .on_scroll_wheel(cx.listener(|tabs, _, _, _| {
+                .on_scroll(cx.listener(|tabs, _, _, _| {
                     if tabs.pending_tab_reveal.is_some() {
                         super::invalidate_tab_reveal(
                             &mut tabs.tab_reveal_generation,

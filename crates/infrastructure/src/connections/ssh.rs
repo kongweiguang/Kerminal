@@ -1254,8 +1254,9 @@ impl client::Handler for RusshHandler {
     /// @author kongweiguang
     async fn check_server_key(
         &mut self,
-        key: &russh::keys::ssh_key::PublicKey,
+        server_key: &russh::keys::PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
+        let key = server_key.public_key();
         let fingerprint = key.fingerprint(russh::keys::HashAlg::Sha256).to_string();
         let algorithm = key.algorithm().to_string();
         let public_key_openssh = match key.to_openssh() {

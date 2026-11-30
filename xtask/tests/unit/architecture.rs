@@ -493,12 +493,12 @@ fn duplicate_same_version_lock_entries_are_rejected() {
         r#"
 [[package]]
 name = "gpui-kit"
-version = "0.7.3"
+version = "0.11.0"
 source = "registry+one"
 
 [[package]]
 name = "gpui-kit"
-version = "0.7.3"
+version = "0.11.0"
 source = "git+two"
 "#,
     )
@@ -509,7 +509,7 @@ source = "git+two"
         .expect("synthetic lockfile should have package entries");
     let mut violations = Vec::new();
 
-    validate_locked_version(packages, "gpui-kit", "0.7.3", &mut violations);
+    validate_locked_version(packages, "gpui-kit", "0.11.0", &mut violations);
 
     assert_eq!(violations.len(), 1);
 }

@@ -2373,9 +2373,10 @@ fn render_send_history(
         .border_t_1()
         .border_color(theme.border);
     for item in history.iter().take(8) {
+        // 发送结果严格使用语义状态色区分成功与排队等待，不混用品牌强调色。
         let (outcome, color) = match item.outcome {
-            AgentSendOutcome::Sent => (crate::locale::text("已发送", "Sent"), theme.accent),
-            AgentSendOutcome::Queued => (crate::locale::text("已排队", "Queued"), theme.accent),
+            AgentSendOutcome::Sent => (crate::locale::text("已发送", "Sent"), theme.success),
+            AgentSendOutcome::Queued => (crate::locale::text("已排队", "Queued"), theme.warning),
             AgentSendOutcome::Cancelled => {
                 (crate::locale::text("已取消", "Cancelled"), theme.muted)
             }

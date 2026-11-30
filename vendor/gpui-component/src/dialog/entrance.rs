@@ -1,14 +1,14 @@
-// @author kongweiguang
-
 use gpui::{
     AnyElement, App, Bounds, Corners, Element, ElementId, GlobalElementId, InspectorElementId,
-    IntoElement, LayoutId, Pixels, Window, point, px,
+    LayoutId, Pixels, Window, point, px,
 };
 use serde::{Deserialize, Serialize};
 
 /// The entrance presentation shared by Dialog and AlertDialog.
 ///
-/// Closing remains immediate. Reduced motion displays the final state for every option.
+/// Closing animates the surface and backdrop back out. Reduced motion displays
+/// the final state for every option, and [`DialogEntrance::None`] opens and
+/// closes in a single frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum DialogEntrance {
@@ -45,6 +45,8 @@ pub(super) struct BackdropFilterSpec {
 
 impl EntranceSurface {
     /// Keep filter settings beside the resolved surface so blur uses its final animated bounds.
+    ///
+    /// @author kongweiguang
     pub(super) fn new(child: AnyElement, travel: Pixels, top_limit: Pixels) -> Self {
         Self {
             child,
@@ -56,16 +58,10 @@ impl EntranceSurface {
     }
 
     /// Enable a platform-backed filter without changing layout or hit testing.
+    ///
+    /// @author kongweiguang
     pub(super) fn backdrop_filter(mut self, filter: BackdropFilterSpec) -> Self {
         self.backdrop_filter = Some(filter);
-        self
-    }
-}
-
-impl IntoElement for EntranceSurface {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
         self
     }
 }
@@ -93,6 +89,8 @@ impl Element for EntranceSurface {
     }
 
     /// Return the exact travel applied to the child so a paint-time filter follows the same motion.
+    ///
+    /// @author kongweiguang
     fn prepaint(
         &mut self,
         _: Option<&GlobalElementId>,
@@ -110,6 +108,8 @@ impl Element for EntranceSurface {
     }
 
     /// Paint the optional backdrop effect before the child surface at its animated bounds.
+    ///
+    /// @author kongweiguang
     fn paint(
         &mut self,
         _: Option<&GlobalElementId>,
@@ -135,6 +135,7 @@ impl Element for EntranceSurface {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::IntoElement as _;
     use gpui::{
         Anchor, Context, InteractiveElement as _, ParentElement as _, Render,
         StatefulInteractiveElement as _, Styled as _, TestAppContext, div, size,
@@ -147,7 +148,7 @@ mod tests {
     }
 
     impl Render for SurfaceProbe {
-        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
             let mut surface = EntranceSurface::new(
                 div()
                     .id("surface")

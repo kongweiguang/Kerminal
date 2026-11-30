@@ -291,7 +291,7 @@ impl TransferRecoveryRepository for JsonTransferRecoveryRepository {
 /// 路径只使用固定 SHA256 ID 派生键，兼容旧不透明 ID 而不引入路径注入或超长文件名。
 /// @author kongweiguang
 fn archive_key(id: &TransferId) -> String {
-    format!("{:x}", Sha256::digest(id.as_str().as_bytes()))
+    crate::encode_lower_hex(&Sha256::digest(id.as_str().as_bytes()))
 }
 
 /// 冷档与 active 同属配置根，目录链接或其它对象不能成为恢复材料的新落点。

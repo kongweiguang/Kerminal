@@ -14,11 +14,12 @@ use kerminal_application::preferences::{KeybindingPreference, KeybindingScope, S
 ///
 /// @author kongweiguang
 fn terminal_context_stack() -> Vec<KeyContext> {
-    let mut app = KeyContext::new_with_defaults();
+    let os = KeybindingPlatform::current().operating_system();
+    let mut app = KeyContext::new_with_defaults(os);
     app.add(KeybindingContext::App.as_gpui_identifier());
-    let mut workspace = KeyContext::new_with_defaults();
+    let mut workspace = KeyContext::new_with_defaults(os);
     workspace.add(KeybindingContext::Workspace.as_gpui_identifier());
-    let mut terminal = KeyContext::new_with_defaults();
+    let mut terminal = KeyContext::new_with_defaults(os);
     terminal.add(KeybindingContext::Terminal.as_gpui_identifier());
     vec![app, workspace, terminal]
 }

@@ -1,12 +1,10 @@
-// @author kongweiguang
-
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
     Anchor, AnyElement, App, Context, DismissEvent, ElementId, EventEmitter, FocusHandle,
     Focusable, InteractiveElement as _, IntoElement, KeyBinding, MouseButton, ParentElement as _,
     Render, RenderOnce, Role, StatefulInteractiveElement as _, StyleRefinement, Styled,
-    Subscription, Window, WindowId, div, prelude::FluentBuilder as _,
+    Subscription, Window, div, prelude::FluentBuilder as _,
 };
 
 use crate::{
@@ -15,12 +13,19 @@ use crate::{
 };
 
 const CONTEXT: &str = "Popover";
+const CONTENT_CONTEXT: &str = "PopoverContent";
 
 pub(crate) fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("escape", Cancel, Some(CONTEXT)),
         KeyBinding::new("enter", Confirm { secondary: false }, Some(CONTEXT)),
         KeyBinding::new("space", Confirm { secondary: false }, Some(CONTEXT)),
+        KeyBinding::new("escape", Cancel, Some(CONTENT_CONTEXT)),
+        // The content is still a descendant of the trigger's dispatch node.
+        // Leave activation to its controls, not the trigger or an outer dialog.
+        // More deeply scoped input bindings retain precedence.
+        KeyBinding::new("enter", gpui::NoAction, Some(CONTENT_CONTEXT)),
+        KeyBinding::new("space", gpui::NoAction, Some(CONTENT_CONTEXT)),
     ]);
 }
 
@@ -41,11 +46,9 @@ pub struct PopoverState {
     /// Held while open, so that a state collected without being closed — this
     /// lives in element state — takes its registration with it.
     deferred_context: Option<DeferredPopover>,
-    deferred_window: Option<WindowId>,
 }
 
 impl PopoverState {
-    /// 状态可能在选择窗口前创建，窗口绑定延迟到渲染或显式状态切换。
     pub fn new(default_open: bool, cx: &mut App) -> Self {
         Self {
             focus_handle: cx.focus_handle(),
@@ -55,7 +58,6 @@ impl PopoverState {
             on_open_change: None,
             dismiss_subscription: None,
             deferred_context: None,
-            deferred_window: None,
         }
     }
 
@@ -69,32 +71,24 @@ impl PopoverState {
         }
     }
 
+    /// Whether a popup opened from inside this popover, such as a select's
+    /// menu, is open.
+    fn has_nested_popup(&self, cx: &App) -> bool {
+        self.deferred_context
+            .as_ref()
+            .is_some_and(|context| GlobalState::has_deferred_popover_after(context, cx))
+    }
+
     pub fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.open {
             self.toggle_open(window, cx);
         }
     }
 
-    /// 兼容无窗口参数的调用，下一次渲染再绑定窗口，不额外改变焦点或回调。
     #[doc(hidden)]
     pub fn set_open(&mut self, open: bool, cx: &mut Context<Self>) {
         self.open = open;
         self.deferred_context = open.then(|| GlobalState::register_deferred_popover(cx));
-        self.deferred_window = None;
-    }
-
-    /// 默认打开和受控弹层可能跳过状态切换；复用已有令牌避免每帧重复登记。
-    fn bind_deferred_context(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let window_id = window.window_handle().window_id();
-        if !self.open {
-            self.deferred_context = None;
-            self.deferred_window = None;
-        } else if self.deferred_context.is_none() || self.deferred_window != Some(window_id) {
-            self.deferred_context = Some(GlobalState::register_deferred_popover_in_window(
-                window_id, cx,
-            ));
-            self.deferred_window = Some(window_id);
-        }
     }
 
     #[doc(hidden)]
@@ -102,12 +96,42 @@ impl PopoverState {
         self.transition_to(open, false, window, cx);
     }
 
+    /// Moves focus into the popover when it opens, or back to where it was
+    /// when it closes. On close, `restore` is set only if focus was inside the
+    /// popover, and holds the handle to give focus back to, if any. Skipped if
+    /// a later transition has already flipped `open`.
+    fn move_focus(
+        &self,
+        opening: bool,
+        restore: Option<Option<FocusHandle>>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if self.open != opening {
+            return;
+        }
+        if opening {
+            self.tracked_focus_handle
+                .clone()
+                .unwrap_or_else(|| self.focus_handle.clone())
+                .focus(window, cx);
+            return;
+        }
+        match restore {
+            Some(Some(previous)) => previous.focus(window, cx),
+            // Nothing had focus when the popover opened, so nothing has it now. Left
+            // alone, focus would stay on the closed popover's own handle, which is no
+            // longer in the tree.
+            Some(None) => window.blur(cx),
+            None => {}
+        }
+    }
+
     #[doc(hidden)]
     pub fn toggle_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.transition_to(!self.open, true, window, cx);
     }
 
-    /// 仅登记实际绘制弹层的窗口，同时保持焦点、关闭和受控更新的原有语义。
     fn transition_to(
         &mut self,
         opening: bool,
@@ -116,25 +140,44 @@ impl PopoverState {
         cx: &mut Context<Self>,
     ) {
         if self.open == opening {
-            self.bind_deferred_context(window, cx);
             return;
         }
         if opening {
             self.previous_focus_handle = window.focused(cx);
         }
-        self.open = opening;
-        self.bind_deferred_context(window, cx);
+        self.set_open(opening, cx);
+
+        // Read now, while the last frame still has the popover's content.
+        let restore = if self.open {
+            None
+        } else {
+            let previous = self.previous_focus_handle.take();
+            self.focus_handle
+                .contains_focused(window, cx)
+                .then_some(previous)
+        };
+        if announce {
+            self.move_focus(self.open, restore, window, cx);
+        } else {
+            // A controlled popover syncs `open` while it renders, and that can
+            // be in the middle of another element's prepaint: `MotionReveal`
+            // lays out its child there. Elements before it have already
+            // reported focus to the accessibility tree for this frame, so
+            // focus moves after the frame instead of reporting a second one.
+            let state = cx.entity().downgrade();
+            let opening = self.open;
+            window.defer(cx, move |window, cx| {
+                _ = state.update(cx, |state, cx| {
+                    state.move_focus(opening, restore, window, cx)
+                });
+            });
+        }
 
         if self.open {
             // Weak: the subscription is stored on this state, so a strong
             // handle would keep the state, and its deferred-popover
             // registration, alive after its trigger is gone.
             let state = cx.entity().downgrade();
-            self.tracked_focus_handle
-                .clone()
-                .unwrap_or_else(|| self.focus_handle.clone())
-                .focus(window, cx);
-
             self.dismiss_subscription =
                 Some(
                     window.subscribe(&cx.entity(), cx, move |_, _: &DismissEvent, window, cx| {
@@ -144,11 +187,6 @@ impl PopoverState {
                 );
         } else {
             self.dismiss_subscription = None;
-            if let Some(previous) = self.previous_focus_handle.take() {
-                if self.focus_handle.contains_focused(window, cx) {
-                    previous.focus(window, cx);
-                }
-            }
         }
 
         if announce && let Some(callback) = self.on_open_change.as_ref() {
@@ -192,6 +230,10 @@ type ContentBuilder =
     Box<dyn FnOnce(&mut PopoverState, &mut Window, &mut Context<PopoverState>) -> AnyElement>;
 
 /// An unstyled popover owning trigger interaction, open state, dismissal, and focus.
+///
+/// Enter and Space on the trigger toggle the popover. Inside its content, those
+/// keys belong to the focused control instead; Escape dismisses the popover and
+/// restores the previous focus.
 #[derive(IntoElement)]
 pub struct Popover {
     id: ElementId,
@@ -214,7 +256,6 @@ pub struct Popover {
 }
 
 impl Popover {
-    /// 保持 corner 定位和鼠标切换作为兼容默认值，受控输入锚点需显式关闭鼠标切换。
     pub fn new(id: impl Into<ElementId>) -> Self {
         Self {
             id: id.into(),
@@ -249,18 +290,24 @@ impl Popover {
     }
 
     /// 空间不足时允许弹层翻到 anchor 指定边的相反侧。
+    ///
+    /// @author kongweiguang
     pub fn auto_flip(mut self) -> Self {
         self.auto_flip = true;
         self
     }
 
     /// Constrain popup content width from the measured trigger, capped to the viewport by Popup.
+    ///
+    /// @author kongweiguang
     pub fn trigger_width(mut self, min: gpui::Pixels, max: gpui::Pixels) -> Self {
         self.trigger_width = Some((min, max));
         self
     }
 
     /// 对垂直菜单按选定边空间限制首帧布局，参数分别为翻转阈值和总高度上限。
+    ///
+    /// @author kongweiguang
     pub fn available_height(
         mut self,
         minimum_space: gpui::Pixels,
@@ -366,7 +413,6 @@ impl Styled for Popover {
 }
 
 impl RenderOnce for Popover {
-    /// 受控锚点可跳过鼠标切换监听；首次默认打开也绑定实际窗口，避免原生子视图盖住弹层。
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = window.use_keyed_state(self.id.clone(), cx, |_, cx| {
             PopoverState::new(self.default_open, cx)
@@ -377,7 +423,6 @@ impl RenderOnce for Popover {
             if let Some(open) = self.open {
                 state.sync_open(open, window, cx);
             }
-            state.bind_deferred_context(window, cx);
         });
 
         let open = state.read(cx).is_open();
@@ -442,7 +487,7 @@ impl RenderOnce for Popover {
             .occlude()
             .tab_group()
             .track_focus(&focus_handle)
-            .key_context(CONTEXT)
+            .key_context(CONTENT_CONTEXT)
             .on_action(window.listener_for(&state, PopoverState::on_action_cancel))
             .when_some(self.content, |this, content| {
                 this.child(state.update(cx, |state, cx| (content)(state, window, cx)))
@@ -458,8 +503,22 @@ impl RenderOnce for Popover {
                         {
                             return;
                         }
-                        state.update(cx, |state, cx| state.dismiss(window, cx));
-                        cx.notify(parent_view_id);
+                        if !state.read(cx).has_nested_popup(cx) {
+                            state.update(cx, |state, cx| state.dismiss(window, cx));
+                            cx.notify(parent_view_id);
+                            return;
+                        }
+                        // A popup opened from inside is drawn outside these
+                        // bounds. A press outside it too closes it during this
+                        // event; one inside it leaves it open, and is not a
+                        // press outside the popover.
+                        let state = state.clone();
+                        window.defer(cx, move |window, cx| {
+                            if !state.read(cx).has_nested_popup(cx) {
+                                state.update(cx, |state, cx| state.dismiss(window, cx));
+                                cx.notify(parent_view_id);
+                            }
+                        });
                     }
                 })
             });
@@ -472,42 +531,6 @@ mod tests {
     use super::*;
     use gpui::{AppContext as _, Context, Render, point, px};
     use std::{cell::RefCell, rc::Rc};
-
-    /// 保证翻转能力为 opt-in，兼容既有 popover 的固定 anchor 定位。
-    #[test]
-    fn auto_flip_is_opt_in() {
-        assert!(!Popover::new("legacy-popover").auto_flip);
-        assert!(Popover::new("flipping-popover").auto_flip().auto_flip);
-    }
-
-    /// 宽度约束默认不影响其他调用方，且 builder 保留调用方给定的像素区间。
-    #[test]
-    fn trigger_width_is_opt_in() {
-        assert_eq!(Popover::new("legacy-width").trigger_width, None);
-        assert_eq!(
-            Popover::new("bounded-width")
-                .trigger_width(gpui::px(240.), gpui::px(360.))
-                .trigger_width,
-            Some((gpui::px(240.), gpui::px(360.)))
-        );
-    }
-
-    /// The vertical menu constraint remains absent by default and clamps invalid negative sizes.
-    #[test]
-    fn available_height_is_opt_in_and_non_negative() {
-        assert_eq!(Popover::new("legacy-height").available_height, None);
-        assert_eq!(
-            Popover::new("bounded-height")
-                .available_height(gpui::px(-1.), gpui::px(320.))
-                .available_height,
-            Some((gpui::px(0.), gpui::px(320.)))
-        );
-        assert!(
-            Popover::new("bounded-height")
-                .available_height(gpui::px(152.), gpui::px(320.))
-                .auto_flip
-        );
-    }
 
     /// Popover state lives in element state, which is collected as soon as it
     /// stops being rendered — a trigger scrolled out of a virtual list, a panel
@@ -540,45 +563,6 @@ mod tests {
             state.update(cx, |state, cx| state.set_open(false, cx));
             assert!(!state.read(cx).is_open());
             assert!(!GlobalState::is_in_deferred_context(cx));
-        });
-    }
-
-    /// 初始受控打开及旧接口可能跳过切换，仍须绑定窗口并在释放时清理。
-    #[gpui::test]
-    fn controlled_popover_binds_the_actual_window_without_reopening(cx: &mut gpui::TestAppContext) {
-        cx.update(crate::init);
-        let cx = cx.add_empty_window();
-        let state = cx.update(|window, cx| {
-            let state = cx.new(|cx| PopoverState::new(true, cx));
-            state.update(cx, |state, cx| state.sync_open(true, window, cx));
-            assert!(GlobalState::has_deferred_popover_in_window(
-                window.window_handle().window_id(),
-                cx
-            ));
-            state.update(cx, |state, cx| state.set_open(true, cx));
-            assert!(!GlobalState::has_deferred_popover_in_window(
-                window.window_handle().window_id(),
-                cx
-            ));
-            state.update(cx, |state, cx| state.sync_open(true, window, cx));
-            assert!(GlobalState::has_deferred_popover_in_window(
-                window.window_handle().window_id(),
-                cx
-            ));
-            state.update(cx, |state, cx| state.sync_open(false, window, cx));
-            assert!(!GlobalState::has_deferred_popover_in_window(
-                window.window_handle().window_id(),
-                cx
-            ));
-            state.update(cx, |state, cx| state.sync_open(true, window, cx));
-            state
-        });
-        cx.update(|_, _| drop(state));
-        cx.update(|window, cx| {
-            assert!(!GlobalState::has_deferred_popover_in_window(
-                window.window_handle().window_id(),
-                cx
-            ));
         });
     }
 
@@ -634,18 +618,102 @@ mod tests {
             }
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|window, cx| assert!(window.focused(cx).is_none(), "nothing has focus yet"));
 
         cx.simulate_click(point(px(20.), px(10.)), Default::default());
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(cx.debug_bounds("base-popover-content").is_some());
+        cx.update(|window, cx| assert!(window.focused(cx).is_some(), "the popover takes focus"));
 
         cx.simulate_click(point(px(300.), px(300.)), Default::default());
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(cx.debug_bounds("base-popover-content").is_none());
         assert_eq!(&*changes.borrow(), &[true, false]);
+        // Nothing had focus when the popover opened, so nothing has it now, not the closed
+        // popover's own handle.
+        cx.update(|window, cx| {
+            assert!(
+                window.focused(cx).is_none(),
+                "focus stays on {:?}",
+                window.focused(cx)
+            )
+        });
     }
 
-    /// 默认打开不经过动作切换，渲染时也须先登记窗口再协调原生子视图。
+    struct NestedPopoverHarness;
+
+    impl Render for NestedPopoverHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            Popover::new("outer-popover")
+                .trigger_with(|_, _, _| div().size(px(40.)).child("Open").into_any_element())
+                .content(|_, _, _| {
+                    div()
+                        .debug_selector(|| "outer-popover-content".into())
+                        .size(px(40.))
+                        .child(
+                            Popover::new("inner-popover")
+                                .trigger_with(|_, _, _| {
+                                    div()
+                                        .debug_selector(|| "inner-popover-trigger".into())
+                                        .size(px(20.))
+                                        .into_any_element()
+                                })
+                                .content(|_, _, _| {
+                                    div()
+                                        .debug_selector(|| "inner-popover-content".into())
+                                        .size(px(120.))
+                                }),
+                        )
+                })
+        }
+    }
+
+    /// A popup opened from inside a popover, such as a select's menu, is drawn
+    /// outside the popover's bounds. A press in it is not a press outside the
+    /// popover; a press outside both closes both.
+    #[gpui::test]
+    fn a_press_in_a_nested_popup_keeps_the_popover_open(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::init);
+        let (_, cx) = cx.add_window_view(|_, _| NestedPopoverHarness);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        cx.simulate_click(point(px(20.), px(10.)), Default::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let outer = cx
+            .debug_bounds("outer-popover-content")
+            .expect("the outer popover opens");
+
+        let inner_trigger = cx
+            .debug_bounds("inner-popover-trigger")
+            .expect("the outer popover holds the inner trigger");
+        cx.simulate_click(inner_trigger.center(), Default::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let inner = cx
+            .debug_bounds("inner-popover-content")
+            .expect("the inner popover opens");
+
+        let in_inner_only = point(inner.right() - px(2.), inner.top() + px(2.));
+        assert!(
+            !outer.contains(&in_inner_only),
+            "the press must land outside the outer popover's bounds"
+        );
+        cx.simulate_click(in_inner_only, Default::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("inner-popover-content").is_some());
+        assert!(
+            cx.debug_bounds("outer-popover-content").is_some(),
+            "a press in the nested popup must not dismiss the popover"
+        );
+
+        cx.simulate_click(point(px(300.), px(300.)), Default::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("inner-popover-content").is_none());
+        assert!(
+            cx.debug_bounds("outer-popover-content").is_none(),
+            "a press outside both closes both"
+        );
+    }
+
     #[gpui::test]
     fn default_open_renders_content_without_activation(cx: &mut gpui::TestAppContext) {
         cx.update(crate::init);
@@ -656,12 +724,6 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(cx.debug_bounds("base-popover-content").is_some());
-        cx.update(|window, cx| {
-            assert!(GlobalState::has_deferred_popover_in_window(
-                window.window_handle().window_id(),
-                cx
-            ));
-        });
     }
 
     /// A trigger that keeps "open" and "selected" apart, the way a downstream
@@ -759,5 +821,38 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
 
         assert!(cx.debug_bounds("keyboard-popover-content").is_some());
+    }
+
+    #[test]
+    fn auto_flip_is_opt_in() {
+        assert!(!Popover::new("legacy-popover").auto_flip);
+        assert!(Popover::new("flipping-popover").auto_flip().auto_flip);
+    }
+
+    #[test]
+    fn trigger_width_is_opt_in() {
+        assert_eq!(Popover::new("legacy-width").trigger_width, None);
+        assert_eq!(
+            Popover::new("bounded-width")
+                .trigger_width(gpui::px(240.), gpui::px(360.))
+                .trigger_width,
+            Some((gpui::px(240.), gpui::px(360.)))
+        );
+    }
+
+    #[test]
+    fn available_height_is_opt_in_and_non_negative() {
+        assert_eq!(Popover::new("legacy-height").available_height, None);
+        assert_eq!(
+            Popover::new("bounded-height")
+                .available_height(gpui::px(-1.), gpui::px(320.))
+                .available_height,
+            Some((gpui::px(0.), gpui::px(320.)))
+        );
+        assert!(
+            Popover::new("bounded-height")
+                .available_height(gpui::px(152.), gpui::px(320.))
+                .auto_flip
+        );
     }
 }

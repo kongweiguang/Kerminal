@@ -1164,7 +1164,7 @@ fn click_list(visual: &mut VisualTestContext) {
 /// 将指定按键作为原生 GPUI 键盘事件送入当前焦点，覆盖 FilesPane 的实际 handler。
 ///
 /// @author kongweiguang
-fn send_key(visual: &mut VisualTestContext, binding: &str) {
+fn send_key(visual: &mut VisualTestContext, binding: &'static str) {
     visual.simulate_event(KeyDownEvent {
         keystroke: Keystroke::parse(binding).expect("test key binding is valid"),
         is_held: false,

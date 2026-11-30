@@ -7,7 +7,7 @@ use std::{error::Error, fs, io, time::Instant};
 use gpui_kit::{
     AnyWindowHandle, AsyncApp, Bounds, ElementId, Entity, InputEvent, KeyDownEvent, KeyUpEvent,
     Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    ScrollDelta, ScrollWheelEvent, TouchPhase, point, px,
+    ScrollDelta, ScrollEvent, TouchPhase, point, px,
 };
 use kerminal_application::{
     AppError, ApplicationTaskExecutor,
@@ -1487,7 +1487,7 @@ async fn click_host_tab(
         };
         window.update(cx, |_, window, app| {
             let _ = window.dispatch_event(
-                ScrollWheelEvent {
+                ScrollEvent {
                     position: clip.center(),
                     delta: ScrollDelta::Pixels(point(scroll, px(0.))),
                     touch_phase: TouchPhase::Moved,
@@ -1785,11 +1785,11 @@ pub(super) async fn reveal_file_row(
         if let (Some(clip), Some(delta)) = (clip, delta) {
             window.update(cx, |_, window, app| {
                 let _ = window.dispatch_event(
-                    ScrollWheelEvent {
+                    ScrollEvent {
                         position: clip.center(),
                         delta: ScrollDelta::Pixels(point(px(0.), px(delta))),
                         touch_phase: TouchPhase::Moved,
-                        ..ScrollWheelEvent::default()
+                        ..ScrollEvent::default()
                     }
                     .to_platform_input(),
                     app,

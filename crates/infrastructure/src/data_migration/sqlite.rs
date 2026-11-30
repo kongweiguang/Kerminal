@@ -780,7 +780,7 @@ fn hash_file(path: &Path) -> AppResult<String> {
         }
         digest.update(&buffer[..count]);
     }
-    Ok(format!("{:x}", digest.finalize()))
+    Ok(crate::encode_lower_hex(&digest.finalize()))
 }
 
 /// 拒绝大写、非十六进制或非 64 字符的日志 hash，保持序列化值规范唯一。

@@ -130,6 +130,9 @@ pub(super) fn inspect_journals(root: &Path) -> AppResult<JournalScan> {
                         marker::PREVIOUS_MIGRATION_CONTRACT
                     } else if entry.after_sha256 == sha256(&marker::file_tabs_marker_bytes()) {
                         marker::FILE_TABS_MIGRATION_CONTRACT
+                    } else if entry.after_sha256 == sha256(&marker::legacy_git_sync_marker_bytes())
+                    {
+                        marker::LEGACY_GIT_SYNC_MIGRATION_CONTRACT
                     } else {
                         marker::CURRENT_MIGRATION_CONTRACT
                     }
@@ -394,11 +397,17 @@ pub(super) fn validate_journal(journal: &MigrationJournal) -> bool {
         return false;
     };
     let current_after = marker_entry.after_sha256 == sha256(&marker::current_marker_bytes());
+    let legacy_git_sync_after =
+        marker_entry.after_sha256 == sha256(&marker::legacy_git_sync_marker_bytes());
     let previous_after = marker_entry.after_sha256 == sha256(&marker::previous_marker_bytes());
     let file_tabs_after = marker_entry.after_sha256 == sha256(&marker::file_tabs_marker_bytes());
     let earliest_after = marker_entry.after_sha256 == sha256(&marker::earliest_marker_bytes());
     if marker_entry.relative_path != marker::MARKER_FILE_NAME
-        || !current_after && !previous_after && !earliest_after && !file_tabs_after
+        || !current_after
+            && !legacy_git_sync_after
+            && !previous_after
+            && !earliest_after
+            && !file_tabs_after
         || earliest_after && marker_entry.before_sha256.is_some()
     {
         return false;
@@ -434,6 +443,7 @@ pub(super) fn is_managed_path(path: &str) -> bool {
         || path == "workspace/session.json"
         || path == "data/port-forwards/definitions.json"
         || path == "data/port-forwards/sessions.json"
+        || path == "sync/legacy-git-notice.json"
         || path == marker::MARKER_FILE_NAME
     {
         return true;

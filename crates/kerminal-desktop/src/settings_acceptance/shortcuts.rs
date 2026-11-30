@@ -28,7 +28,8 @@ pub(super) async fn verify(
         .ok_or_else(|| io::Error::other("settings shortcut is missing"))?
         .windows_binding
         .clone();
-    let old = Keystroke::parse(&initial_binding.replace('+', "-").to_ascii_lowercase())
+    let os = kerminal_ui::KeybindingPlatform::current().operating_system();
+    let old = Keystroke::parse_with_os(&initial_binding.replace('+', "-").to_ascii_lowercase(), os)
         .map_err(|error| io::Error::other(format!("invalid initial settings shortcut: {error}")))?;
     if old != Keystroke::parse("ctrl-alt-s").map_err(io::Error::other)? {
         return Err(
@@ -89,7 +90,7 @@ pub(super) async fn verify(
         .shortcut_capture_strokes()
         .and_then(|strokes| strokes.first())
         .ok_or_else(|| io::Error::other("shortcut recorder did not expose the captured key"))?;
-    if Keystroke::parse(recorded_key).map_err(io::Error::other)? != expected {
+    if Keystroke::parse_with_os(recorded_key, os).map_err(io::Error::other)? != expected {
         return Err(io::Error::other("shortcut recorder captured a different key").into());
     }
     const ADD_STROKE: &str = "shortcut-add-stroke-settings.open-windows";
@@ -119,7 +120,7 @@ pub(super) async fn verify(
         .to_ascii_lowercase();
     let saved_strokes = saved_keys
         .split_whitespace()
-        .map(Keystroke::parse)
+        .map(|stroke| Keystroke::parse_with_os(stroke, os))
         .collect::<Result<Vec<_>, _>>()
         .map_err(io::Error::other)?;
     if saved_strokes

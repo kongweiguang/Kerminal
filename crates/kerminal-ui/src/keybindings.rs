@@ -400,6 +400,17 @@ impl KeybindingPlatform {
             Self::Linux
         }
     }
+
+    /// 映射到 GPUI 0.3.14 的目标平台枚举，便于脱离 `App` 编译与展示跨平台快捷键。
+    ///
+    /// @author kongweiguang
+    pub const fn operating_system(self) -> gpui_kit::OperatingSystem {
+        match self {
+            Self::Windows => gpui_kit::OperatingSystem::Windows,
+            Self::Linux => gpui_kit::OperatingSystem::Linux,
+            Self::Mac => gpui_kit::OperatingSystem::Mac,
+        }
+    }
 }
 
 /// 快捷键加载过程中的可见诊断类型。
@@ -501,13 +512,15 @@ impl CompiledKeybindings {
                         continue;
                     }
                 };
-            let binding = match KeyBinding::load(
+            let os = platform.operating_system();
+            let binding = match KeyBinding::load_with_os(
                 &normalized,
                 Box::new(KerminalShortcutAction { action }),
                 Some(predicate),
                 false,
                 None,
                 &DummyKeyboardMapper,
+                os,
             ) {
                 Ok(binding) => binding,
                 Err(error) => {
@@ -524,7 +537,7 @@ impl CompiledKeybindings {
             let canonical = binding
                 .keystrokes()
                 .iter()
-                .map(|stroke| stroke.unparse())
+                .map(|stroke| stroke.unparse(os))
                 .collect::<Vec<_>>()
                 .join(" ");
 
@@ -693,29 +706,20 @@ fn canonical_binding_sequence(
     preference: &KeybindingPreference,
     platform: KeybindingPlatform,
 ) -> Option<String> {
-    let action = KeybindingAction::from_id(&preference.action)?;
+    let _action = KeybindingAction::from_id(&preference.action)?;
     let selected = effective_binding(preference, platform);
     if selected.trim().is_empty() {
         return None;
     }
     let normalized = normalize_legacy_binding(selected);
-    let binding = KeyBinding::load(
-        &normalized,
-        Box::new(KerminalShortcutAction { action }),
-        None,
-        false,
-        None,
-        &DummyKeyboardMapper,
-    )
-    .ok()?;
-    Some(
-        binding
-            .keystrokes()
-            .iter()
-            .map(|stroke| stroke.unparse())
-            .collect::<Vec<_>>()
-            .join(" "),
-    )
+    let os = platform.operating_system();
+    let canonical = normalized
+        .split_whitespace()
+        .map(|source| Keystroke::parse_with_os(source, os).map(|stroke| stroke.unparse(os)))
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?
+        .join(" ");
+    Some(canonical)
 }
 
 /// 在运行期为缺失的内置动作补齐默认快捷键，不改写用户磁盘配置。

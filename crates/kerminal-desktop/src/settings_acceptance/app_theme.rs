@@ -1056,8 +1056,11 @@ fn press_activation_key(
     window: AnyWindowHandle,
     key: &str,
 ) -> Result<(), Box<dyn Error>> {
-    let keystroke = Keystroke::parse(key)
-        .map_err(|error| io::Error::other(format!("invalid activation key {key}: {error}")))?;
+    let keystroke = Keystroke::parse_with_os(
+        key,
+        kerminal_ui::KeybindingPlatform::current().operating_system(),
+    )
+    .map_err(|error| io::Error::other(format!("invalid activation key {key}: {error}")))?;
     window.update(cx, |_, window, app| {
         ensure_hidden_window(window)?;
         window.dispatch_keystroke(keystroke.clone(), app);

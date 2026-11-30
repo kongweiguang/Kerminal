@@ -27,7 +27,7 @@ gpui-kit             The one crate applications depend on
 
 `gpui-kit` pins the matching GPUI release and re-exports GPUI, base, component,
 and assets, so a Rust application lists a single dependency. JavaScript extension
-hosts add `gpui-shell` separately; `gpui-component-shell` supplies the styled catalog.
+hosts add `gpui-shell` separately; its default `components` feature supplies the styled catalog.
 
 See the [executable application recipe and AI-assisted development acceptance checks](examples/ai_recipes/README.md) for a tested starting point and verification commands.
 
@@ -149,6 +149,7 @@ for feature combinations and comparison commands.
 ```rs
 use gpui_kit::component::button::*;
 use gpui_kit::component::*;
+use gpui_kit::component::label::Label;
 use gpui_kit::*;
 
 pub struct HelloWorld;
@@ -160,7 +161,7 @@ impl Render for HelloWorld {
             .size_full()
             .items_center()
             .justify_center()
-            .child("Hello, World!")
+            .child(Label::new("Hello, World!"))
             .child(
                 Button::new("ok")
                     .primary()
@@ -205,6 +206,17 @@ npx skills add longbridge/gpui-kit
 | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
 | `gpui-kit`               | Setup, component catalog, usage patterns, GPUI mechanics (elements, entities, async, focus, actions, tests), and the Coding Guides. |
 | `gpui-kit-design-guides` | The Design Guides: layout, spacing, hierarchy, interaction states, overlays, and interface copy.                                    |
+
+### Claude Code plugin
+
+Claude Code users can install both skills as one plugin instead:
+
+```text
+/plugin marketplace add longbridge/gpui-kit
+/plugin install gpui-kit@gpui-kit
+```
+
+The skills are then available as `/gpui-kit:gpui-kit` and `/gpui-kit:gpui-kit-design-guides`. The plugin uses the `skills/` directory on `main`, so it tracks the latest GPUI Kit API; run `/plugin marketplace update gpui-kit` to update and `/plugin uninstall gpui-kit@gpui-kit` to remove it.
 
 ## Development
 
@@ -253,6 +265,10 @@ Check out [CONTRIBUTING.md](CONTRIBUTING.md) for more details.
 
 See the [comparison with Iced, egui and Qt 6](https://gpui-kit.com/docs/comparison) on the site.
 
+## Related project: Native Shell
+
+[Native Shell](https://nsh.dev) ([source](https://github.com/longbridge/native-shell)) is a sibling project that lets AI generate UI and renders it natively on iOS, Android, Linux (GTK) and macOS (AppKit). Its GPUI desktop backend is in development and will be built on GPUI Kit.
+
 ## License
 
 Software source and documentation code examples: [Apache-2.0](LICENSE-APACHE).
@@ -262,8 +278,3 @@ Documentation prose and original illustrations in the Docs, Base, Component, and
 - Built on [GPUI](https://github.com/zed-industries/zed), the UI framework from Zed Industries, also Apache-2.0. The `gpui-pre-*` crates are snapshots of it, published with Zed's license and notices intact.
 - UI design based on [shadcn/ui](https://ui.shadcn.com), some from [Reui](https://reui.io).
 - Icons from [Lucide](https://lucide.dev).
-
-<!-- @author kongweiguang -->
-## Kerminal local patch
-
-This directory is based on the crates.io `gpui-component` 0.7.3 source locked by Kerminal. The local menu patch gives standard popup labels a bounded flex slot and ellipsizes only their visual overflow, leaving icon, check, and shortcut slots available. The original full label continues to name the menu item for accessibility.

@@ -11,13 +11,14 @@ use kerminal_domain::files::FileEndpoint;
 use kerminal_domain::files::editor::SaveResolution;
 
 use super::workspace::FileEditorWorkspace;
-use crate::locale;
+use crate::{locale, theme::ThemeTokens};
 
 /// 为编辑区装配带只读门禁的菜单项，动作仍分发给原编辑器以保留光标和选择。
 ///
 /// @author kongweiguang
 pub(super) fn editor_context_menu(
     menu: PopupMenu,
+    theme: ThemeTokens,
     editor_focus: FocusHandle,
     workspace: Entity<FileEditorWorkspace>,
     can_edit: bool,
@@ -44,7 +45,8 @@ pub(super) fn editor_context_menu(
     let replace_workspace = workspace.clone();
     let save_workspace = workspace;
 
-    menu.action_context(editor_focus)
+    crate::ui_popup::context_menu(menu, theme, None)
+        .action_context(editor_focus)
         .item(
             PopupMenuItem::new(locale::text("撤销", "Undo"))
                 .action(Box::new(Undo))
@@ -102,30 +104,32 @@ pub(super) fn editor_context_menu(
 /// @author kongweiguang
 pub(crate) fn editor_tab_context_menu(
     menu: PopupMenu,
+    theme: ThemeTokens,
     workspace: Entity<FileEditorWorkspace>,
     endpoint: FileEndpoint,
     load_generation: u64,
 ) -> PopupMenu {
     let copy_workspace = workspace.clone();
     let copy_endpoint = endpoint.clone();
-    menu.item(
-        PopupMenuItem::new(locale::text("复制完整路径", "Copy full path")).on_click(
-            move |_, _, cx| {
-                copy_workspace.update(cx, |workspace, cx| {
-                    workspace.copy_file_path_for_generation(
-                        copy_endpoint.clone(),
-                        load_generation,
-                        cx,
-                    );
+    crate::ui_popup::context_menu(menu, theme, None)
+        .item(
+            PopupMenuItem::new(locale::text("复制完整路径", "Copy full path")).on_click(
+                move |_, _, cx| {
+                    copy_workspace.update(cx, |workspace, cx| {
+                        workspace.copy_file_path_for_generation(
+                            copy_endpoint.clone(),
+                            load_generation,
+                            cx,
+                        );
+                    });
+                },
+            ),
+        )
+        .item(
+            PopupMenuItem::new(locale::text("重新加载", "Reload")).on_click(move |_, _, cx| {
+                workspace.update(cx, |workspace, cx| {
+                    workspace.request_user_reload(endpoint.clone(), Some(load_generation), cx);
                 });
-            },
-        ),
-    )
-    .item(
-        PopupMenuItem::new(locale::text("重新加载", "Reload")).on_click(move |_, _, cx| {
-            workspace.update(cx, |workspace, cx| {
-                workspace.request_user_reload(endpoint.clone(), Some(load_generation), cx);
-            });
-        }),
-    )
+            }),
+        )
 }

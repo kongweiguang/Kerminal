@@ -3278,7 +3278,9 @@ fn frame_signature_with_validation(
         {
             return Err(io::Error::other("原生 renderer 返回全透明截图"));
         }
-        Ok::<_, io::Error>(format!("{:x}", Sha256::digest(image.as_raw())))
+        Ok::<_, io::Error>(kerminal_infrastructure::encode_lower_hex(&Sha256::digest(
+            image.as_raw(),
+        )))
     })??;
     Ok(signature)
 }
@@ -3343,7 +3345,8 @@ fn save_frame_with_validation(
         {
             return Err(io::Error::other("原生 renderer 返回全透明截图"));
         }
-        let pixel_sha256 = format!("{:x}", Sha256::digest(image.as_raw()));
+        let pixel_sha256 =
+            kerminal_infrastructure::encode_lower_hex(&Sha256::digest(image.as_raw()));
         image.save(&path).map_err(io::Error::other)?;
         Ok::<_, io::Error>((width, height, pixel_sha256))
     })??;

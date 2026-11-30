@@ -37,6 +37,7 @@ impl NetworkClient for RdpNetworkClient {
 impl RdpNetworkClient {
     /// KDC 代理的 HTTP 响应按块读取，不能信任服务端 Content-Length。
     async fn http_request(&mut self, url: &Url, data: &[u8]) -> ConnectorResult<Vec<u8>> {
+        crate::ensure_rustls_ring_provider();
         let client = self.http.get_or_insert_with(reqwest::Client::new);
         let mut response = client
             .post(url.clone())

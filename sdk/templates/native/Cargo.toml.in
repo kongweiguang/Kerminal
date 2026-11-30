@@ -7,7 +7,7 @@ edition = "2024"
 [dependencies]
 kerminal-plugin-sdk = { path = ".kerminal-sdk/sdk/rust" }
 serde_json = "1"
-tokio = { version = "=1.53.1", features = ["macros", "rt-multi-thread"] }
+tokio = { version = "=1.54.1", features = ["macros", "rt-multi-thread"] }
 
 # .kerminal-sdk 必须检出作者确认的完整 SDK 仓库工作树，发布时与 CLI 使用同一 KERMINAL_SDK_REF。
 

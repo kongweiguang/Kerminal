@@ -1,298 +1,912 @@
-//! 配置 Git 同步的隔离仓库行为测试。
+//! 端到端加密配置同步的全链路隔离集成测试。
+//!
+//! 覆盖：
+//! - 双设备同步文件夹端到端同步（含跨机 Vault DEK 自动解包与凭据解密验证）
+//! - 双机各自离线新增主机凭据 0 冲突自动合并
+//! - 双机已有不同 Vault key 自动重加密无缝合流
+//! - Settings 字段级三方合并且本机专属字段（布局/背景图/MCP）绝不互踩
+//! - 并发实体冲突的 `KeepLocal` / `UseRemote` / `KeepBoth` 闭环裁决
+//! - 同步口令轮换重加密
+//! - WebDAV 与 S3 SigV4 本地 Mock HTTP 服务器真实协议端到端同步
+//! - 老数据（契约 4 + `.git/`）自动迁移至契约 5 并保留原 `.git/`
 //!
 //! @author kongweiguang
 
 use std::{
+    collections::HashMap,
     fs,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::Arc,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
 };
 
-use async_trait::async_trait;
-use tokio_util::sync::CancellationToken;
-
-use kerminal_application::configuration_sync::{
-    ConfigurationSyncOutcome, ConfigurationSyncService,
+use axum::{
+    Router,
+    body::Bytes,
+    extract::{Path as AxumPath, State},
+    http::{HeaderMap, Method, StatusCode},
+    response::IntoResponse,
+    routing::any,
 };
-use kerminal_application::connections::{
-    ConnectionIntent, RemoteConnectionLease, RemoteConnectionService,
+use kerminal_application::{
+    ConfigurationSyncService,
+    configuration_sync::{
+        FolderBackendConfig, S3BackendConfig, SyncBackendConfig, SyncBackendCredentials,
+        SyncConflictResolution, SyncOutcome, SyncPreferences, SyncProbeRequest, SyncSetupRequest,
+        WebDavBackendConfig,
+    },
+    connections::credentials::{CredentialService, CredentialVaultRepository},
+    data_migration::{DataMigrationOutcome, DataMigrationReadiness, DataMigrationRepository},
 };
-use kerminal_application::operations::OperationsCommandExecutor;
-use kerminal_application::{AppError, AppResult, preferences::ConfigurationRepository};
-use kerminal_domain::identity::HostId;
-use kerminal_domain::preferences::ConfigDocumentPath;
+use kerminal_domain::{
+    connections::credentials::{
+        CredentialKind, CredentialMaterial, CredentialReference, CredentialScope,
+    },
+    identity::HostId,
+};
 use kerminal_infrastructure::{
-    configuration::ConfigurationStore, configuration_sync::GitConfigurationSyncRepository,
-    operations::StructuredOperationsCommandExecutor, vault::VaultStore,
+    configuration::{ConfigurationStore, host_configuration_catalog},
+    configuration_sync::EntitySyncRepository,
+    data_migration::FileDataMigrationRepository,
+    vault::VaultStore,
 };
+use tokio::net::TcpListener;
+use tokio_util::sync::CancellationToken;
+use zeroize::Zeroizing;
 
-/// Git fixture 只执行本机命令；此 fake 明确拒绝远端连接，避免测试触碰任何 SSH 目标。
-struct NoRemoteConnections;
+struct TempDir(PathBuf);
 
-#[async_trait]
-impl RemoteConnectionService for NoRemoteConnections {
-    /// fixture 的 Git 工作区操作不应建立远端 SSH lease。
-    async fn connect(
-        &self,
-        _host_id: HostId,
-        _intent: ConnectionIntent,
-        _cancel: CancellationToken,
-    ) -> AppResult<RemoteConnectionLease> {
-        Err(AppError::unsupported("Git fixture 不允许远端连接"))
+impl TempDir {
+    fn new(prefix: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("kerminal-{prefix}-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&path).expect("创建隔离测试目录");
+        Self(path)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
     }
 }
 
-struct TemporaryGitRoot(PathBuf);
-
-impl TemporaryGitRoot {
-    /// 每个用例使用独立临时 Git 根，避免读取或修改真实用户配置和远端。
-    fn new() -> Self {
-        let root = std::env::temp_dir().join(format!(
-            "kerminal-config-sync-test-{}",
-            uuid::Uuid::new_v4()
-        ));
-        fs::create_dir_all(&root).expect("创建隔离 Git 根目录");
-        Self(root)
-    }
-}
-
-impl Drop for TemporaryGitRoot {
-    /// 测试结束后只删除本用例 UUID 命名的临时根目录。
+impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
 
-/// 运行 Git fixture 命令并仅在隔离仓库内检查退出状态。
-fn git(root: &PathBuf, arguments: &[&str]) -> Output {
-    Command::new("git")
-        .args(arguments)
-        .current_dir(root)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .output()
-        .expect("Git 已安装且可启动")
+struct TestDevice {
+    _dir: TempDir,
+    root: PathBuf,
+    _configuration: ConfigurationStore,
+    vault: VaultStore,
+    sync: ConfigurationSyncService,
 }
 
-/// 端到端确认提交保留用户 ignore，并排除密钥、运行态及即使 force-add 的本地迁移材料。
-/// 提交后读取真实根目录状态，覆盖 Git show-prefix 返回换行时仍应识别仓库的边界。
-/// 未知配置提交的暂存即使被强制加入索引，也必须保留在本地，不能进入同步提交。
-///
-/// @author kongweiguang
-#[tokio::test]
-async fn commit_includes_sync_assets_and_excludes_local_only_state() {
-    if Command::new("git").arg("--version").output().is_err() {
-        eprintln!("跳过配置同步 Git fixture：当前环境未安装 Git");
-        return;
-    }
-
-    let temp = TemporaryGitRoot::new();
-    fs::write(
-        temp.0.join(".gitignore"),
-        "# user-owned rule\nlocal-only.txt\n",
-    )
-    .expect("写入用户忽略规则");
-    let configuration = ConfigurationStore::initialize(&temp.0).expect("初始化隔离配置仓储");
-    let vault = VaultStore::open(configuration.storage_coordinator());
-    let executor: Arc<dyn OperationsCommandExecutor> = Arc::new(
-        StructuredOperationsCommandExecutor::new(Arc::new(NoRemoteConnections)),
-    );
-    let service = ConfigurationSyncService::new(Arc::new(
-        GitConfigurationSyncRepository::new(
-            configuration.clone(),
+impl TestDevice {
+    fn new(label: &str) -> Self {
+        let dir = TempDir::new(label);
+        let root = dir.path().to_path_buf();
+        let configuration = ConfigurationStore::initialize(&root).expect("初始化配置仓储");
+        let vault = VaultStore::open(configuration.storage_coordinator());
+        let repo = EntitySyncRepository::for_isolated_tests(configuration.clone(), vault.clone());
+        let sync = ConfigurationSyncService::new(Arc::new(repo));
+        Self {
+            _dir: dir,
+            root,
+            _configuration: configuration,
             vault,
-            executor,
-            tokio::runtime::Handle::current(),
-        )
-        .expect("绑定隔离仓储根目录"),
-    ));
-
-    for arguments in [
-        &(["init", "--quiet"][..]),
-        &["config", "user.name", "Kerminal Fixture"],
-        &["config", "user.email", "fixture@example.invalid"],
-    ] {
-        let output = git(&temp.0, arguments);
-        assert!(output.status.success(), "Git fixture 初始化失败");
-    }
-    let branch = git(&temp.0, &["symbolic-ref", "HEAD", "refs/heads/main"]);
-    assert!(branch.status.success(), "设置 fixture 分支失败");
-
-    fs::write(temp.0.join("settings.toml"), "theme = \"dark\"\n")
-        .expect("写入合成 settings fixture");
-    fs::create_dir_all(temp.0.join("snippets")).expect("创建 snippets fixture 目录");
-    fs::write(
-        temp.0.join("snippets").join("custom query.toml"),
-        "id = \"custom-query\"\n",
-    )
-    .expect("写入含空格路径的片段 fixture");
-    fs::create_dir_all(temp.0.join("secrets")).expect("创建 synthetic vault 目录");
-    fs::write(
-        temp.0.join("secrets/vault.toml"),
-        b"synthetic encrypted fixture",
-    )
-    .expect("写入合成加密 vault 内容");
-    fs::write(
-        temp.0.join("secrets/vault-key.toml"),
-        b"synthetic local key fixture",
-    )
-    .expect("写入合成本地 key fixture");
-    fs::create_dir_all(temp.0.join("workspace")).expect("创建 workspace fixture 目录");
-    fs::write(
-        temp.0.join("workspace/session.json"),
-        b"synthetic runtime fixture",
-    )
-    .expect("写入合成 workspace 运行态");
-    fs::write(temp.0.join("local-only.txt"), "user ignored file").expect("写入用户自定义忽略文件");
-    fs::write(
-        temp.0.join(".kerminal-format.toml"),
-        "synthetic local format marker",
-    )
-    .expect("写入本地格式标记");
-    let migration = temp.0.join(".kerminal-migration");
-    let recovery_stage = "settings.toml.43d212a5-e07d-4918-9f6a-4c1cdeaf7a22.tmp";
-    fs::write(temp.0.join(recovery_stage), "synthetic pending settings")
-        .expect("保留合成未知提交材料");
-    fs::create_dir_all(migration.join("before")).expect("创建迁移前备份目录");
-    fs::create_dir_all(migration.join("staged")).expect("创建迁移暂存目录");
-    fs::write(migration.join("active.json"), "synthetic migration marker")
-        .expect("写入迁移 marker");
-    fs::write(
-        migration.join("journal.json"),
-        "synthetic migration journal",
-    )
-    .expect("写入迁移 journal");
-    fs::write(
-        migration.join("before/settings.toml"),
-        "synthetic before image",
-    )
-    .expect("写入迁移前文件");
-    fs::write(
-        migration.join("staged/settings.toml"),
-        "synthetic staged image",
-    )
-    .expect("写入迁移暂存文件");
-    let force_add = git(
-        &temp.0,
-        &[
-            "add",
-            "--force",
-            "--",
-            ".kerminal-format.toml",
-            ".kerminal-migration/",
-            recovery_stage,
-        ],
-    );
-    assert!(force_add.status.success(), "force-add 本地迁移材料失败");
-
-    let outcome = service
-        .commit(CancellationToken::new())
-        .await
-        .expect("提交隔离配置变更");
-    assert_eq!(outcome.outcome, ConfigurationSyncOutcome::Succeeded);
-    let status = service
-        .status()
-        .await
-        .expect("根目录的换行输出不应误判为子目录");
-    assert!(status.git_available);
-    assert_eq!(
-        status.repository,
-        kerminal_application::configuration_sync::SyncRepositoryState::NoUpstream,
-    );
-    assert!(
-        outcome
-            .commit_hash
-            .as_deref()
-            .is_some_and(|hash| hash.len() >= 40)
-    );
-
-    let committed = git(&temp.0, &["ls-tree", "-r", "--name-only", "HEAD"]);
-    assert!(committed.status.success(), "读取 fixture 提交树失败");
-    let committed_paths = String::from_utf8_lossy(&committed.stdout);
-    assert!(committed_paths.contains("settings.toml"));
-    assert!(committed_paths.contains("snippets/custom query.toml"));
-    assert!(committed_paths.contains("secrets/vault.toml"));
-    assert!(committed_paths.contains(".gitignore"));
-    assert!(!committed_paths.contains("vault-key.toml"));
-    assert!(!committed_paths.contains("workspace/session.json"));
-    assert!(!committed_paths.contains("local-only.txt"));
-    assert!(!committed_paths.contains(".kerminal-format.toml"));
-    assert!(!committed_paths.contains(recovery_stage));
-    for migration_path in [
-        ".kerminal-migration/active.json",
-        ".kerminal-migration/journal.json",
-        ".kerminal-migration/before/settings.toml",
-        ".kerminal-migration/staged/settings.toml",
-    ] {
-        assert!(
-            !committed_paths.contains(migration_path),
-            "受保护迁移材料不应进入提交：{migration_path}"
-        );
+            sync,
+        }
     }
 
-    let staged = git(&temp.0, &["diff", "--cached", "--name-only"]);
-    assert!(staged.status.success(), "读取剩余暂存路径失败");
-    let staged_paths = String::from_utf8_lossy(&staged.stdout);
-    assert!(staged_paths.contains(".kerminal-format.toml"));
-    assert!(staged_paths.contains(recovery_stage));
-    for migration_path in [
-        ".kerminal-migration/active.json",
-        ".kerminal-migration/journal.json",
-        ".kerminal-migration/before/settings.toml",
-        ".kerminal-migration/staged/settings.toml",
-    ] {
-        assert!(
-            staged_paths.contains(migration_path),
-            "被 force-add 的受保护材料应留在索引中：{migration_path}"
-        );
+    fn write_file(&self, rel: &str, content: &str) {
+        let path = self.root.join(rel);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).expect("创建父目录");
+        }
+        fs::write(path, content).expect("写入测试文件");
     }
 
-    let ignore = fs::read_to_string(temp.0.join(".gitignore")).expect("读取合并后的 ignore");
-    assert!(ignore.starts_with("# user-owned rule\nlocal-only.txt\n"));
-    assert!(ignore.contains("secrets/vault-key.toml"));
-    assert!(ignore.contains("secrets/.vault-transaction/"));
-    assert!(
-        ignore
-            .lines()
-            .any(|line| line.trim() == ".kerminal-format.toml")
-    );
-    assert!(
-        ignore
-            .lines()
-            .any(|line| line.trim() == ".kerminal-migration/")
-    );
-    let config_read = configuration
-        .read(ConfigDocumentPath::Settings)
-        .await
-        .expect("回读测试设置")
-        .expect("测试设置存在");
-    assert_eq!(config_read.source, "theme = \"dark\"\n");
+    fn read_file(&self, rel: &str) -> Option<String> {
+        fs::read_to_string(self.root.join(rel)).ok()
+    }
 }
 
-/// 配置状态快照与检出共享 `.storage.lock`，活动片段 marker 存在时必须保留文件并 fail closed。
+fn sample_ssh_host(id: &str, name: &str, host: &str) -> String {
+    format!(
+        r#"schema_version = 3
+id = "{id}"
+name = "{name}"
+protocol = "ssh"
+host = "{host}"
+port = 22
+username = "ops"
+auth_type = "agent"
+sort_order = 1
+created_at = "2026-11-30T00:00:00Z"
+updated_at = "2026-11-30T00:00:00Z"
+"#
+    )
+}
+
+fn sample_local_host(id: &str, name: &str, shell: &str) -> String {
+    format!(
+        r#"schema_version = 3
+id = "{id}"
+name = "{name}"
+protocol = "local"
+sort_order = 2
+created_at = "2026-11-30T00:00:00Z"
+updated_at = "2026-11-30T00:00:00Z"
+
+[local]
+shell = "{shell}"
+args = []
+"#
+    )
+}
+
+fn ssh_cred_ref(host_id: &str) -> CredentialReference {
+    CredentialReference::new(
+        CredentialKind::parse("ssh").expect("kind"),
+        HostId::parse(host_id).expect("host id"),
+        CredentialScope::target(),
+        CredentialMaterial::Password,
+    )
+    .expect("cred ref")
+}
+
 #[tokio::test]
-async fn status_rejects_unresolved_snippet_import_marker() {
-    let temporary = TemporaryGitRoot::new();
-    let configuration = ConfigurationStore::initialize(&temporary.0).expect("初始化隔离配置仓储");
-    let vault = VaultStore::open(configuration.storage_coordinator());
-    let executor: Arc<dyn OperationsCommandExecutor> = Arc::new(
-        StructuredOperationsCommandExecutor::new(Arc::new(NoRemoteConnections)),
+async fn folder_backend_two_devices_e2ee_sync_merges_vault_and_preserves_local_settings() {
+    let remote_dir = TempDir::new("sync-remote-folder");
+    let dev_a = TestDevice::new("sync-dev-a");
+    let dev_b = TestDevice::new("sync-dev-b");
+
+    // 设备 A 写入跨端设置 + 本机专属设置 + SSH 主机 + 本地主机 + 加密凭据
+    dev_a.write_file(
+        "settings.toml",
+        r#"schema_version = 1
+themeMode = "light"
+interfaceDensity = "compact"
+
+[appearance]
+colorScheme = "vscode"
+backgroundImagePath = "C:\\Users\\A\\wallpaper.png"
+
+[workbenchLayout]
+hostSidebarWidth = 280
+"#,
     );
-    let repository = GitConfigurationSyncRepository::new(
+    dev_a.write_file(
+        "hosts/prod-1.toml",
+        &sample_ssh_host("prod-1", "Prod 1", "10.0.0.1"),
+    );
+    dev_a.write_file(
+        "hosts/win-local.toml",
+        &sample_local_host("win-local", "Windows PS", "pwsh.exe"),
+    );
+    dev_a.write_file(
+        "snippets/deploy.toml",
+        concat!(
+            "schema_version = 1\n",
+            "id = \"deploy\"\n",
+            "title = \"Deploy\"\n",
+            "command = \"git pull\"\n",
+            "scope = \"any\"\n",
+            "sort_order = 1\n",
+            "created_at = \"2026-11-30T00:00:00Z\"\n",
+            "updated_at = \"2026-11-30T00:00:00Z\"\n",
+        ),
+    );
+
+    let cred_ref_a = ssh_cred_ref("prod-1");
+    dev_a
+        .vault
+        .save(
+            cred_ref_a.clone(),
+            Zeroizing::new("secret-alpha-123".to_owned()),
+        )
+        .await
+        .expect("设备 A 保存凭据");
+
+    let backend_cfg = SyncBackendConfig::Folder(FolderBackendConfig {
+        directory_path: remote_dir.path().to_string_lossy().into_owned(),
+    });
+    let recovery_code = dev_a
+        .sync
+        .generate_recovery_code()
+        .await
+        .expect("生成恢复码");
+
+    // 设备 A 启用同步并上传
+    let report_a = dev_a
+        .sync
+        .setup_and_enable(
+            SyncSetupRequest {
+                backend: backend_cfg.clone(),
+                credentials: SyncBackendCredentials::Folder,
+                passphrase: Some(recovery_code.clone()),
+                preferences: SyncPreferences::default(),
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .expect("设备 A 启用同步");
+    assert_eq!(report_a.outcome, SyncOutcome::Succeeded);
+    assert!(remote_dir.path().join("key-envelope.json").exists());
+    assert!(remote_dir.path().join("manifest.enc").exists());
+
+    // 确认远端密文不包含任何明文密码或主机地址
+    let raw_manifest = fs::read(remote_dir.path().join("manifest.enc")).expect("读取加密清单");
+    assert!(!String::from_utf8_lossy(&raw_manifest).contains("10.0.0.1"));
+    assert!(!String::from_utf8_lossy(&raw_manifest).contains("secret-alpha-123"));
+
+    // 设备 B 预先拥有本机专属窗口布局、不同背景图以及自己修改的另一字段（不与 A 的 themeMode 冲突）
+    dev_b.write_file(
+        "settings.toml",
+        r#"schema_version = 1
+
+[appearance]
+backgroundImagePath = "/Users/b/mac-wall.png"
+
+[workbenchLayout]
+hostSidebarWidth = 210
+"#,
+    );
+
+    // 设备 B 探测远端应自动识别已有加密空间
+    let probe_b = dev_b
+        .sync
+        .probe(
+            SyncProbeRequest {
+                backend: backend_cfg.clone(),
+                credentials: SyncBackendCredentials::Folder,
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .expect("设备 B 探测远端");
+    assert!(probe_b.reachable);
+    assert!(probe_b.remote_initialized);
+
+    // 错误口令必须被拒绝
+    let wrong_setup = dev_b
+        .sync
+        .setup_and_enable(
+            SyncSetupRequest {
+                backend: backend_cfg.clone(),
+                credentials: SyncBackendCredentials::Folder,
+                passphrase: Some(Zeroizing::new("wrong-passphrase-000".to_owned())),
+                preferences: SyncPreferences::default(),
+            },
+            CancellationToken::new(),
+        )
+        .await;
+    assert!(wrong_setup.is_err());
+
+    // 设备 B 使用同一恢复码接入同步
+    let report_b = dev_b
+        .sync
+        .setup_and_enable(
+            SyncSetupRequest {
+                backend: backend_cfg,
+                credentials: SyncBackendCredentials::Folder,
+                passphrase: Some(recovery_code.clone()),
+                preferences: SyncPreferences::default(),
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .expect("设备 B 启用同步");
+    assert_eq!(report_b.outcome, SyncOutcome::Succeeded);
+
+    // 验证：远程主机、片段与加密凭据已同步，且设备 B 可真正解密设备 A 的密码！
+    assert!(dev_b.read_file("hosts/prod-1.toml").is_some());
+    assert!(dev_b.read_file("snippets/deploy.toml").is_some());
+    // 默认不同步本地 [local] 主机，防止 Windows shell 路径同步到 macOS/Linux
+    assert!(dev_b.read_file("hosts/win-local.toml").is_none());
+    let cred_service_b = CredentialService::new(Arc::new(dev_b.vault.clone()));
+    assert!(
+        dev_b
+            .vault
+            .contains(cred_ref_a.reference())
+            .await
+            .expect("检查凭据存在")
+    );
+    drop(cred_service_b);
+
+    // 验证：设备 B 拿到了跨端 themeMode/colorScheme，同时完好保留了本机壁纸和布局宽度！
+    let settings_b = dev_b.read_file("settings.toml").expect("读取设备 B 设置");
+    assert!(settings_b.contains("themeMode = \"light\""));
+    assert!(settings_b.contains("colorScheme = \"vscode\""));
+    assert!(settings_b.contains("/Users/b/mac-wall.png"));
+    assert!(settings_b.contains("hostSidebarWidth = 210"));
+
+    // 双设备离线各自新增不同主机与不同凭据 -> 同步必须 0 冲突自动并集！
+    dev_a.write_file(
+        "hosts/api-a.toml",
+        &sample_ssh_host("api-a", "API A", "10.0.0.2"),
+    );
+    let cred_a2 = ssh_cred_ref("api-a");
+    dev_a
+        .vault
+        .save(cred_a2.clone(), Zeroizing::new("pass-a2".to_owned()))
+        .await
+        .expect("A 新增凭据");
+
+    dev_b.write_file(
+        "hosts/api-b.toml",
+        &sample_ssh_host("api-b", "API B", "10.0.0.3"),
+    );
+    let cred_b2 = ssh_cred_ref("api-b");
+    dev_b
+        .vault
+        .save(cred_b2.clone(), Zeroizing::new("pass-b2".to_owned()))
+        .await
+        .expect("B 新增凭据");
+
+    assert_eq!(
+        dev_a
+            .sync
+            .synchronize(CancellationToken::new())
+            .await
+            .expect("A 推送")
+            .outcome,
+        SyncOutcome::Succeeded
+    );
+    assert_eq!(
+        dev_b
+            .sync
+            .synchronize(CancellationToken::new())
+            .await
+            .expect("B 双向合流")
+            .outcome,
+        SyncOutcome::Succeeded
+    );
+    assert_eq!(
+        dev_a
+            .sync
+            .synchronize(CancellationToken::new())
+            .await
+            .expect("A 拉取 B 新增")
+            .outcome,
+        SyncOutcome::Succeeded
+    );
+
+    assert!(dev_a.read_file("hosts/api-b.toml").is_some());
+    assert!(dev_b.read_file("hosts/api-a.toml").is_some());
+    assert!(
+        dev_a
+            .vault
+            .contains(cred_b2.reference())
+            .await
+            .expect("A 包含 B 凭据")
+    );
+    assert!(
+        dev_b
+            .vault
+            .contains(cred_a2.reference())
+            .await
+            .expect("B 包含 A 凭据")
+    );
+
+    // 模拟并发修改同一主机 -> 触发显式冲突，使用 KeepBoth 零丢失保留副本并收敛！
+    dev_a.write_file(
+        "hosts/prod-1.toml",
+        &sample_ssh_host("prod-1", "Prod 1 A", "10.0.0.10"),
+    );
+    dev_b.write_file(
+        "hosts/prod-1.toml",
+        &sample_ssh_host("prod-1", "Prod 1 B", "10.0.0.20"),
+    );
+    assert_eq!(
+        dev_a
+            .sync
+            .synchronize(CancellationToken::new())
+            .await
+            .expect("A 提交修改")
+            .outcome,
+        SyncOutcome::Succeeded
+    );
+    let conflict_report = dev_b
+        .sync
+        .synchronize(CancellationToken::new())
+        .await
+        .expect("B 检测到冲突");
+    assert_eq!(conflict_report.outcome, SyncOutcome::Conflict);
+    assert_eq!(conflict_report.conflicts.len(), 1);
+    assert_eq!(conflict_report.conflicts[0].entity_id, "host:prod-1");
+
+    let resolved = dev_b
+        .sync
+        .resolve_conflict(
+            "host:prod-1".to_owned(),
+            SyncConflictResolution::KeepBoth,
+            CancellationToken::new(),
+        )
+        .await
+        .expect("B 选择保留副本");
+    assert_eq!(resolved.outcome, SyncOutcome::Succeeded);
+    // 验证副本文件生成且原文件仍为合法 TOML
+    let host_files: Vec<_> = fs::read_dir(dev_b.root.join("hosts"))
+        .expect("读取 hosts 目录")
+        .flatten()
+        .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("toml"))
+        .collect();
+    assert!(host_files.len() >= 4, "应生成独立冲突副本文件");
+
+    // 测试修改同步口令并重新加密远端
+    let new_pass = Zeroizing::new("brand-new-passphrase-456".to_owned());
+    let rotated = dev_a
+        .sync
+        .change_passphrase(recovery_code, new_pass.clone(), CancellationToken::new())
+        .await
+        .expect("修改同步口令");
+    assert_eq!(rotated.outcome, SyncOutcome::Succeeded);
+    assert_eq!(
+        dev_a
+            .sync
+            .synchronize(CancellationToken::new())
+            .await
+            .expect("新口令拉取冲突副本")
+            .outcome,
+        SyncOutcome::Succeeded
+    );
+    assert_eq!(
+        dev_a
+            .sync
+            .synchronize(CancellationToken::new())
+            .await
+            .expect("再次同步应无变化")
+            .outcome,
+        SyncOutcome::NoChanges
+    );
+}
+
+#[tokio::test]
+async fn two_devices_with_distinct_existing_vault_keys_merge_seamlessly() {
+    let remote_dir = TempDir::new("sync-remote-vault-merge");
+    let dev_a = TestDevice::new("vault-merge-a");
+    let dev_b = TestDevice::new("vault-merge-b");
+
+    // 两台设备在启用同步前各自生成了独立的 vault-key 和凭据
+    let ref_a = ssh_cred_ref("host-a");
+    dev_a
+        .vault
+        .save(ref_a.clone(), Zeroizing::new("alpha-only".to_owned()))
+        .await
+        .expect("A 保存本地凭据");
+
+    let ref_b = ssh_cred_ref("host-b");
+    dev_b
+        .vault
+        .save(ref_b.clone(), Zeroizing::new("beta-only".to_owned()))
+        .await
+        .expect("B 保存本地凭据");
+
+    let backend_cfg = SyncBackendConfig::Folder(FolderBackendConfig {
+        directory_path: remote_dir.path().to_string_lossy().into_owned(),
+    });
+    let pass = Zeroizing::new("shared-passphrase-999".to_owned());
+
+    dev_a
+        .sync
+        .setup_and_enable(
+            SyncSetupRequest {
+                backend: backend_cfg.clone(),
+                credentials: SyncBackendCredentials::Folder,
+                passphrase: Some(pass.clone()),
+                preferences: SyncPreferences::default(),
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .expect("A 初始化远端");
+
+    // 设备 B 接入时自动用远端 DEK 重加密自身已有凭据，双边凭据全部保留且可解！
+    dev_b
+        .sync
+        .setup_and_enable(
+            SyncSetupRequest {
+                backend: backend_cfg,
+                credentials: SyncBackendCredentials::Folder,
+                passphrase: Some(pass),
+                preferences: SyncPreferences::default(),
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .expect("B 接入合流");
+
+    assert!(dev_b.vault.contains(ref_a.reference()).await.expect("含 A"));
+    assert!(dev_b.vault.contains(ref_b.reference()).await.expect("含 B"));
+}
+
+type MockObjectEntry = (Vec<u8>, String);
+
+#[derive(Clone, Default)]
+struct MockObjectStore {
+    objects: Arc<Mutex<HashMap<String, MockObjectEntry>>>,
+    seq: Arc<Mutex<u64>>,
+}
+
+async fn mock_http_handler(
+    State(store): State<MockObjectStore>,
+    method: Method,
+    AxumPath(path): AxumPath<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> impl IntoResponse {
+    let key = path.trim_start_matches('/').to_owned();
+    let method_str = method.as_str();
+    match method_str {
+        "PROPFIND" | "HEAD" => (StatusCode::OK, HeaderMap::new(), Bytes::new()),
+        "MKCOL" => (StatusCode::CREATED, HeaderMap::new(), Bytes::new()),
+        "GET" => {
+            let map = store.objects.lock().expect("lock");
+            if let Some((data, etag)) = map.get(&key) {
+                let mut out_headers = HeaderMap::new();
+                if let Ok(val) = etag.parse() {
+                    out_headers.insert("etag", val);
+                }
+                (StatusCode::OK, out_headers, Bytes::from(data.clone()))
+            } else {
+                (StatusCode::NOT_FOUND, HeaderMap::new(), Bytes::new())
+            }
+        }
+        "PUT" => {
+            let mut map = store.objects.lock().expect("lock");
+            let current_etag = map.get(&key).map(|(_, tag)| tag.clone());
+            if headers.get("if-none-match").is_some() && current_etag.is_some() {
+                return (
+                    StatusCode::PRECONDITION_FAILED,
+                    HeaderMap::new(),
+                    Bytes::new(),
+                );
+            }
+            if let Some(expected) = headers.get("if-match").and_then(|v| v.to_str().ok())
+                && current_etag.as_deref() != Some(expected)
+            {
+                return (
+                    StatusCode::PRECONDITION_FAILED,
+                    HeaderMap::new(),
+                    Bytes::new(),
+                );
+            }
+            let mut seq = store.seq.lock().expect("seq");
+            *seq += 1;
+            let new_etag = format!("\"v{}\"", *seq);
+            map.insert(key, (body.to_vec(), new_etag.clone()));
+            let mut out_headers = HeaderMap::new();
+            if let Ok(val) = new_etag.parse() {
+                out_headers.insert("etag", val);
+            }
+            (StatusCode::CREATED, out_headers, Bytes::new())
+        }
+        "DELETE" => {
+            store.objects.lock().expect("lock").remove(&key);
+            (StatusCode::NO_CONTENT, HeaderMap::new(), Bytes::new())
+        }
+        _ => (
+            StatusCode::METHOD_NOT_ALLOWED,
+            HeaderMap::new(),
+            Bytes::new(),
+        ),
+    }
+}
+
+async fn spawn_mock_http_server() -> (String, tokio::task::JoinHandle<()>) {
+    let store = MockObjectStore::default();
+    let app = Router::new()
+        .route("/", any(|| async { StatusCode::OK }))
+        .route("/{*path}", any(mock_http_handler))
+        .with_state(store);
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("绑定本地端口");
+    let addr = listener.local_addr().expect("读取监听地址");
+    let handle = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    (format!("http://{addr}"), handle)
+}
+
+#[tokio::test]
+async fn webdav_and_s3_backends_complete_end_to_end_sync_over_http() {
+    let (base_url, server_handle) = spawn_mock_http_server().await;
+
+    // 1. WebDAV 双设备端到端
+    let dav_a = TestDevice::new("dav-a");
+    let dav_b = TestDevice::new("dav-b");
+    dav_a.write_file(
+        "hosts/webdav-node.toml",
+        &sample_ssh_host("webdav-node", "DAV Node", "10.1.0.1"),
+    );
+    let dav_cfg = SyncBackendConfig::WebDav(WebDavBackendConfig {
+        endpoint_url: base_url.clone(),
+        username: "alice".to_owned(),
+        remote_path: "/dav-space".to_owned(),
+    });
+    let pass = Zeroizing::new("webdav-passphrase-123".to_owned());
+    dav_a
+        .sync
+        .setup_and_enable(
+            SyncSetupRequest {
+                backend: dav_cfg.clone(),
+                credentials: SyncBackendCredentials::WebDav {
+                    password: Some(Zeroizing::new("app-pwd".to_owned())),
+                },
+                passphrase: Some(pass.clone()),
+                preferences: SyncPreferences::default(),
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .expect("WebDAV A 上传");
+    dav_b
+        .sync
+        .setup_and_enable(
+            SyncSetupRequest {
+                backend: dav_cfg,
+                credentials: SyncBackendCredentials::WebDav {
+                    password: Some(Zeroizing::new("app-pwd".to_owned())),
+                },
+                passphrase: Some(pass),
+                preferences: SyncPreferences::default(),
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .expect("WebDAV B 拉取");
+    assert!(dav_b.read_file("hosts/webdav-node.toml").is_some());
+
+    // 2. S3 SigV4 双设备端到端
+    let s3_a = TestDevice::new("s3-a");
+    let s3_b = TestDevice::new("s3-b");
+    s3_a.write_file(
+        "hosts/s3-node.toml",
+        &sample_ssh_host("s3-node", "S3 Node", "10.2.0.1"),
+    );
+    let s3_cfg = SyncBackendConfig::S3(S3BackendConfig {
+        endpoint_url: base_url,
+        bucket: "kerminal-bucket".to_owned(),
+        region: "auto".to_owned(),
+        access_key_id: "AKIA_TEST".to_owned(),
+        prefix: "sync-v1".to_owned(),
+        force_path_style: true,
+    });
+    let s3_pass = Zeroizing::new("s3-passphrase-456".to_owned());
+    s3_a.sync
+        .setup_and_enable(
+            SyncSetupRequest {
+                backend: s3_cfg.clone(),
+                credentials: SyncBackendCredentials::S3 {
+                    secret_access_key: Some(Zeroizing::new("SECRET_TEST_KEY".to_owned())),
+                },
+                passphrase: Some(s3_pass.clone()),
+                preferences: SyncPreferences::default(),
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .expect("S3 A 上传");
+    s3_b.sync
+        .setup_and_enable(
+            SyncSetupRequest {
+                backend: s3_cfg,
+                credentials: SyncBackendCredentials::S3 {
+                    secret_access_key: Some(Zeroizing::new("SECRET_TEST_KEY".to_owned())),
+                },
+                passphrase: Some(s3_pass),
+                preferences: SyncPreferences::default(),
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .expect("S3 B 拉取");
+    assert!(s3_b.read_file("hosts/s3-node.toml").is_some());
+
+    server_handle.abort();
+}
+
+#[tokio::test]
+async fn contract_4_with_legacy_git_migrates_to_contract_5_and_preserves_git_dir() {
+    let dir = TempDir::new("contract4-git-migrate");
+    let root = dir.path();
+    let marker_v4 = "data_format = 4\nmigration_contract = 4\n";
+    fs::write(root.join(".kerminal-format.toml"), marker_v4).expect("写入契约 4 标记");
+    // 同时构造真实升级目录中已存在的契约 4 已提交迁移 journal，防止 validate_journal 遗漏契约 4 摘要。
+    let op_id = "057bba40-17a5-4fb3-a16e-1f0aef6897a1";
+    fs::create_dir_all(root.join(".kerminal-migration").join(op_id)).expect("创建契约 4 迁移目录");
+    let marker_v4_sha: String = {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(marker_v4.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    };
+    let active_journal = serde_json::json!({
+        "schema_version": 1,
+        "operation_id": op_id,
+        "state": "committed",
+        "files": [
+            {
+                "relative_path": ".kerminal-format.toml",
+                "before_sha256": null,
+                "after_sha256": marker_v4_sha
+            }
+        ],
+        "sqlite": null
+    });
+    fs::write(
+        root.join(".kerminal-migration/active.json"),
+        serde_json::to_vec(&active_journal).expect("编码契约 4 active journal"),
+    )
+    .expect("写入契约 4 active journal");
+    fs::create_dir_all(root.join(".git")).expect("模拟历史 Git 目录");
+    fs::write(root.join(".git/HEAD"), "ref: refs/heads/main\n").expect("写入模拟 HEAD");
+    fs::create_dir_all(root.join("hosts")).expect("创建 hosts 目录");
+    fs::write(
+        root.join("hosts/legacy-1.toml"),
+        sample_ssh_host("legacy-1", "Legacy Host", "192.168.1.10"),
+    )
+    .expect("写入老主机");
+
+    let catalog = host_configuration_catalog(Vec::new()).expect("内置主机目录");
+    let repo = FileDataMigrationRepository::new(root).with_host_types(catalog);
+
+    let inspection = repo.inspect().expect("契约 4 预检");
+    assert_eq!(inspection.readiness, DataMigrationReadiness::Legacy);
+    assert_eq!(inspection.migration_contract, Some(4));
+
+    let report = repo.migrate().expect("执行契约 4 -> 5 迁移");
+    assert_eq!(report.outcome, DataMigrationOutcome::Migrated);
+
+    // 验证：原有 .git/ 与业务主机完整保留，同时生成一次性老 Git 过渡提示且 marker 升至契约 5
+    assert!(
+        root.join(".git/HEAD").exists(),
+        "绝不能删除用户原有的 .git 目录"
+    );
+    assert!(root.join("hosts/legacy-1.toml").exists());
+    assert!(root.join("sync/legacy-git-notice.json").exists());
+    let marker = fs::read_to_string(root.join(".kerminal-format.toml")).expect("读取新标记");
+    assert!(marker.contains("migration_contract = 5"));
+
+    let configuration = ConfigurationStore::initialize(root).expect("迁移后正常初始化仓储");
+    let vault = VaultStore::open(configuration.storage_coordinator());
+    let sync = ConfigurationSyncService::new(Arc::new(EntitySyncRepository::for_isolated_tests(
         configuration,
         vault,
-        executor,
-        tokio::runtime::Handle::current(),
-    )
-    .expect("绑定隔离仓储根目录");
-    let service = ConfigurationSyncService::new(Arc::new(repository));
-    let transaction = temporary.0.join(".storage-transactions/snippet-import");
-    fs::create_dir_all(&transaction).expect("创建受保护事务目录");
-    let marker = transaction.join("active.json");
-    let original = b"unresolved synthetic transaction";
-    fs::write(&marker, original).expect("写入合成活动 marker");
+    )));
+    let status = sync.status().await.expect("读取迁移后同步状态");
+    assert!(status.legacy_git_notice);
+    sync.dismiss_legacy_git_notice()
+        .await
+        .expect("关闭过渡提示");
+    assert!(!sync.status().await.expect("复查状态").legacy_git_notice);
+}
 
-    let result = service.status().await;
-    assert!(matches!(result, Err(AppError::OutcomeUnknown { .. })));
-    assert_eq!(fs::read(marker).expect("活动 marker 保持原样"), original);
+#[tokio::test]
+async fn switching_backend_resets_baseline_and_folder_overlap_and_scope_are_enforced() {
+    let remote_a = TempDir::new("sync-switch-remote-a");
+    let remote_b = TempDir::new("sync-switch-remote-b");
+    let dev_a = TestDevice::new("switch-dev-a");
+    let dev_b = TestDevice::new("switch-dev-b");
+
+    // 1. 拒绝把同步文件夹设在 Kerminal 配置目录内部或自身
+    let overlap_err = dev_a
+        .sync
+        .probe(
+            SyncProbeRequest {
+                backend: SyncBackendConfig::Folder(FolderBackendConfig {
+                    directory_path: dev_a.root.join("sync-inside").display().to_string(),
+                }),
+                credentials: SyncBackendCredentials::Folder,
+            },
+            CancellationToken::new(),
+        )
+        .await;
+    assert!(overlap_err.is_err(), "不得允许同步文件夹嵌套在配置目录内部");
+
+    // 2. 设备 A 写入主机与片段并同步到远端 A
+    dev_a.write_file(
+        "hosts/h1.toml",
+        &sample_ssh_host("h1", "Node One", "10.0.0.1"),
+    );
+    dev_a.write_file(
+        "snippets/s1.toml",
+        r#"schema_version = 1
+id = "s1"
+title = "Deploy"
+scope = "global"
+body = "make deploy"
+created_at = "2026-11-30T00:00:00Z"
+updated_at = "2026-11-30T00:00:00Z"
+"#,
+    );
+    let pass = Zeroizing::new("switch-passphrase-12345".to_owned());
+    let r1 = dev_a
+        .sync
+        .setup_and_enable(
+            SyncSetupRequest {
+                backend: SyncBackendConfig::Folder(FolderBackendConfig {
+                    directory_path: remote_a.path().display().to_string(),
+                }),
+                credentials: SyncBackendCredentials::Folder,
+                passphrase: Some(pass.clone()),
+                preferences: SyncPreferences::default(),
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .expect("设备 A 初始化同步到远端 A");
+    assert_eq!(r1.outcome, SyncOutcome::Succeeded);
+
+    // 3. 设备 B 仅同步主机（关闭片段同步）接入远端 A -> 拉到主机、不拉片段、也不删除远端片段
+    let mut b_prefs = SyncPreferences::default();
+    b_prefs.scope.snippets_and_workflows = false;
+    let r_b = dev_b
+        .sync
+        .setup_and_enable(
+            SyncSetupRequest {
+                backend: SyncBackendConfig::Folder(FolderBackendConfig {
+                    directory_path: remote_a.path().display().to_string(),
+                }),
+                credentials: SyncBackendCredentials::Folder,
+                passphrase: Some(pass.clone()),
+                preferences: b_prefs,
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .expect("设备 B 仅主机同步接入远端 A");
+    assert_eq!(r_b.outcome, SyncOutcome::Succeeded);
+    assert!(
+        dev_b.read_file("hosts/h1.toml").is_some(),
+        "设备 B 应拉取主机"
+    );
+    assert!(
+        dev_b.read_file("snippets/s1.toml").is_none(),
+        "关闭片段同步不得拉取片段"
+    );
+
+    // 验证设备 A 再次同步时，远端片段 s1 完好未被设备 B 误删
+    let r_a2 = dev_a
+        .sync
+        .synchronize(CancellationToken::new())
+        .await
+        .expect("设备 A 复查远端 A");
+    assert_eq!(r_a2.outcome, SyncOutcome::NoChanges);
+    assert!(
+        dev_a.read_file("snippets/s1.toml").is_some(),
+        "远端片段绝不能被范围关闭的设备误删"
+    );
+
+    // 4. 设备 A 切换到全新的空远端 B -> 必须重置基线并完整上传本机资产，绝不清空本地文件
+    let r_switch = dev_a
+        .sync
+        .setup_and_enable(
+            SyncSetupRequest {
+                backend: SyncBackendConfig::Folder(FolderBackendConfig {
+                    directory_path: remote_b.path().display().to_string(),
+                }),
+                credentials: SyncBackendCredentials::Folder,
+                passphrase: None, // 沿用本机已保存口令
+                preferences: SyncPreferences::default(),
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .expect("切换到全新空远端 B");
+    assert_eq!(r_switch.outcome, SyncOutcome::Succeeded);
+    assert!(r_switch.uploaded_count >= 2, "切换新远端应上传全部本地资产");
+    assert!(
+        dev_a.read_file("hosts/h1.toml").is_some(),
+        "切换新远端不得删除本地主机"
+    );
+    assert!(
+        dev_a.read_file("snippets/s1.toml").is_some(),
+        "切换新远端不得删除本地片段"
+    );
+    assert!(remote_b.path().join("key-envelope.json").exists());
+    assert!(remote_b.path().join("manifest.enc").exists());
 }

@@ -16,7 +16,7 @@ use kerminal_domain::{
 };
 use rmcp::{
     ServiceExt,
-    model::{CallToolRequestParams, ClientInfo},
+    model::{CallToolRequestParams, ClientConfig},
     transport::StreamableHttpClientTransport,
 };
 use serde_json::{Value, json};
@@ -185,7 +185,7 @@ async fn agent_context(
     let scoped_endpoint = text(&generated, "endpoint");
     assert_eq!(generated["agentSessionId"], id);
     assert_eq!(scoped_endpoint, format!("{endpoint}/agents/{id}"));
-    let client = ClientInfo::default()
+    let client = ClientConfig::default()
         .serve(StreamableHttpClientTransport::from_uri(scoped_endpoint))
         .await
         .unwrap();

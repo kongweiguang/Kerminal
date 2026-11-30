@@ -88,7 +88,8 @@ pub(super) fn apply_kit_palette(theme: &mut KitTheme, tokens: ThemeTokens) {
     colors.table_foot = tokens.sidebar;
     colors.table_foot_foreground = tokens.muted;
     colors.table_row_border = tokens.border;
-    colors.selection = tokens.selected.alpha(if dark { 0.52 } else { 0.7 });
+    // 文本选区直接从 accent 按可控透明度派生，避免对已柔和的 selected 二次稀释导致浅深输入框/编辑器选区几乎不可见。
+    colors.selection = tokens.accent.alpha(if dark { 0.28 } else { 0.24 });
     colors.ring = tokens.accent;
     colors.drag_border = tokens.accent;
     colors.drop_target = tokens.selected;
@@ -96,13 +97,17 @@ pub(super) fn apply_kit_palette(theme: &mut KitTheme, tokens: ThemeTokens) {
     colors.group_box_foreground = tokens.foreground;
     colors.muted = tokens.secondary;
     colors.skeleton = tokens.secondary;
-    colors.switch = tokens.secondary;
+    // Kit 的 Switch 关闭轨道无边框且圆钮为纯白；若复用浅色近白的 secondary，开关会融进白色面板。
+    // 统一映射为 border 角色，确保六套浅深色板下关闭轨道与面板及白色圆钮都保持清晰可辨。
+    colors.switch = tokens.border;
     // 开关拇指与强调按钮的前景一致，不使用普通正文色。
     colors.switch_thumb = tokens.primary_foreground;
     colors.overlay = tokens.dialog_scrim;
-    colors.scrollbar = tokens.background;
-    colors.scrollbar_thumb = tokens.subtle;
-    colors.scrollbar_thumb_hover = tokens.muted;
+    // 滚动条轨道透明不遮挡面板或壁纸；thumb 常态克制、悬停提升不透明度以提供明确反馈，
+    // 避免 subtle 与 muted 同色导致滚动条悬停无变化。
+    colors.scrollbar = tokens.background.opacity(0.);
+    colors.scrollbar_thumb = tokens.muted.opacity(if dark { 0.42 } else { 0.36 });
+    colors.scrollbar_thumb_hover = tokens.muted.opacity(if dark { 0.72 } else { 0.64 });
     colors.title_bar = tokens.background;
     colors.title_bar_border = tokens.border;
     colors.status_bar = tokens.panel;

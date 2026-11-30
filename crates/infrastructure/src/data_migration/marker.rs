@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 
 pub(super) const MARKER_FILE_NAME: &str = ".kerminal-format.toml";
 pub(super) const CURRENT_DATA_FORMAT: u32 = 4;
-pub(super) const CURRENT_MIGRATION_CONTRACT: u32 = 4;
+pub(super) const CURRENT_MIGRATION_CONTRACT: u32 = 5;
+/// 契约 4 为旧版 Git CLI 同步时代的最后契约，升级到契约 5 时自动检测老 `.git/` 并写入一次性过渡提示。
+pub(super) const LEGACY_GIT_SYNC_MIGRATION_CONTRACT: u32 = 4;
 /// 契约 3 首次完成 Profile 与独立本地主机的拆分，后续升级不得重新创建已删除的快照。
 pub(super) const PROFILE_HOST_SPLIT_CONTRACT: u32 = 3;
 /// 契约 3 已发布的独立文件标签仍需保留精确 journal 摘要，再进入聚合迁移。
@@ -87,7 +89,10 @@ pub(super) fn classify_marker_bytes(bytes: &[u8]) -> AppResult<MarkerRead> {
     }
     if matches!(
         marker.migration_contract,
-        EARLIEST_MIGRATION_CONTRACT | PREVIOUS_MIGRATION_CONTRACT | FILE_TABS_MIGRATION_CONTRACT
+        EARLIEST_MIGRATION_CONTRACT
+            | PREVIOUS_MIGRATION_CONTRACT
+            | FILE_TABS_MIGRATION_CONTRACT
+            | LEGACY_GIT_SYNC_MIGRATION_CONTRACT
     ) {
         return Ok(MarkerRead::PreviousSupported(marker.migration_contract));
     }
@@ -130,6 +135,15 @@ pub(super) fn earliest_marker_bytes() -> Vec<u8> {
 pub(super) fn file_tabs_marker_bytes() -> Vec<u8> {
     format!(
         "data_format = {CURRENT_DATA_FORMAT}\nmigration_contract = {FILE_TABS_MIGRATION_CONTRACT}\n"
+    )
+    .into_bytes()
+}
+
+/// 固定契约 4 的原始 marker，避免升级到端到端同步契约 5 后把仍在前滚的契约 4 journal 判成损坏。
+/// @author kongweiguang
+pub(super) fn legacy_git_sync_marker_bytes() -> Vec<u8> {
+    format!(
+        "data_format = {CURRENT_DATA_FORMAT}\nmigration_contract = {LEGACY_GIT_SYNC_MIGRATION_CONTRACT}\n"
     )
     .into_bytes()
 }

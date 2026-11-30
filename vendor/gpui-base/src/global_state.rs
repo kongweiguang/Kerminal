@@ -1,42 +1,34 @@
-// @author kongweiguang
-
 #[cfg(not(target_family = "wasm"))]
 use std::time::Instant;
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     rc::{Rc, Weak},
 };
 #[cfg(target_family = "wasm")]
 use web_time::Instant;
 
-use gpui::{App, Entity, Global, OwnedMenu, WindowId};
+use gpui::{App, Bounds, Entity, Global, OwnedMenu, Pixels, Point};
 
 use crate::text::TextViewState;
 
 /// Holds the deferred interaction context open for as long as it is alive.
 ///
 /// Handed out by [`GlobalState::register_deferred_popover`]; drop it to close
-/// the context again. The registry only ever weighs the token's liveness, so
-/// there is nothing inside to read.
-pub struct DeferredPopover(#[allow(dead_code)] Rc<()>);
-
-struct DeferredPopoverRegistration {
-    window_id: Option<WindowId>,
-    token: Weak<()>,
-}
+/// the context again. The registry only ever weighs the token's liveness and
+/// its place among the others, so there is nothing inside to read.
+pub struct DeferredPopover(Rc<()>);
 
 /// Application-wide state shared by Base behaviors.
 pub struct GlobalState {
     app_menus: Vec<OwnedMenu>,
-    deferred_popovers: Vec<DeferredPopoverRegistration>,
+    deferred_popovers: Vec<Weak<()>>,
     suppress_text_selection: bool,
     /// The text views being prepainted or painted, innermost last. Kept
     /// apart from what views read of this global: pushing and popping as
     /// they draw is not a change of it.
     text_view_state_stack: RefCell<Vec<Entity<TextViewState>>>,
-    /// The order the next selectable text painted this frame takes, which
-    /// changes as text paints without changing this global.
-    selection_document_order: Cell<u64>,
+    /// The table cells being prepainted or painted, innermost last.
+    table_cell_stack: RefCell<Vec<Bounds<Pixels>>>,
     /// When a finger last went down. A tap reaches controls as a mouse press;
     /// this is how they tell it from one.
     last_touch: Option<Instant>,
@@ -51,7 +43,7 @@ impl GlobalState {
             deferred_popovers: Vec::new(),
             suppress_text_selection: false,
             text_view_state_stack: RefCell::new(Vec::new()),
-            selection_document_order: Cell::new(1),
+            table_cell_stack: RefCell::new(Vec::new()),
             last_touch: None,
         }
     }
@@ -120,16 +112,23 @@ impl GlobalState {
         self.text_view_state_stack.borrow_mut().pop();
     }
 
-    #[doc(hidden)]
-    pub fn begin_selection_frame(&self) {
-        self.selection_document_order.set(1);
+    /// Enters the table cell being prepainted or painted.
+    pub(crate) fn push_table_cell(&self, bounds: Bounds<Pixels>) {
+        self.table_cell_stack.borrow_mut().push(bounds);
     }
 
-    pub(crate) fn next_selection_document_order(&self) -> u64 {
-        let order = self.selection_document_order.get();
-        self.selection_document_order.set(order.wrapping_add(1));
-        order
+    pub(crate) fn pop_table_cell(&self) {
+        self.table_cell_stack.borrow_mut().pop();
     }
+
+    /// The table cell being prepainted or painted, if any.
+    pub(crate) fn table_cell(&self) -> Option<Bounds<Pixels>> {
+        self.table_cell_stack.borrow().last().copied()
+    }
+
+    #[doc(hidden)]
+    // Kept for compatibility; automatic order now belongs to the window's selection state.
+    pub fn begin_selection_frame(&self) {}
 
     /// Returns the application menus.
     pub fn app_menus(&self) -> &[OwnedMenu] {
@@ -143,21 +142,23 @@ impl GlobalState {
 
     /// Returns whether any deferred popup currently owns an open interaction
     /// context.
-    /// 无窗口登记仍参与全局查询，保证旧调用方的交互行为保持一致。
     pub fn is_in_deferred_context(cx: &App) -> bool {
         Self::global(cx)
             .deferred_popovers
             .iter()
-            .any(|popover| popover.token.strong_count() > 0)
+            .any(|popover| popover.strong_count() > 0)
     }
 
-    /// 原生子窗口只避让同一窗口的弹层；尚未初始化时只读返回 false，不创建全局状态。
-    pub fn has_deferred_popover_in_window(window_id: WindowId, cx: &App) -> bool {
-        cx.try_global::<Self>().is_some_and(|state| {
-            state.deferred_popovers.iter().any(|popover| {
-                popover.window_id == Some(window_id) && popover.token.strong_count() > 0
-            })
-        })
+    /// Whether a deferred popup that opened after `popover` is still open,
+    /// which is how a popup opened from inside another one appears here.
+    pub(crate) fn has_deferred_popover_after(popover: &DeferredPopover, cx: &App) -> bool {
+        let token = Rc::downgrade(&popover.0);
+        Self::global(cx)
+            .deferred_popovers
+            .iter()
+            .skip_while(|other| !other.ptr_eq(&token))
+            .skip(1)
+            .any(|other| other.strong_count() > 0)
     }
 
     /// Registers an open deferred popup, which stays registered for as long as
@@ -171,81 +172,105 @@ impl GlobalState {
     /// application believing a popup is open forever, and everything that
     /// steps aside for open popups (the native context menu of a text input,
     /// say) would stay disabled for the rest of the session.
-    /// 无窗口调用保留原有全局交互语义，不影响其他窗口的原生子视图。
     pub fn register_deferred_popover(cx: &mut App) -> DeferredPopover {
-        Self::register_deferred_popover_for(None, cx)
-    }
-
-    /// 将弹层绑定到实际窗口，并继续依赖持有令牌的生命周期自动撤销登记。
-    pub fn register_deferred_popover_in_window(
-        window_id: WindowId,
-        cx: &mut App,
-    ) -> DeferredPopover {
-        Self::register_deferred_popover_for(Some(window_id), cx)
-    }
-
-    /// 共用弱引用表维护全局及窗口查询；每次登记清理失效项，无需后台清理计时器。
-    fn register_deferred_popover_for(window_id: Option<WindowId>, cx: &mut App) -> DeferredPopover {
-        Self::init(cx);
         let token = Rc::new(());
         let state = Self::global_mut(cx);
         state
             .deferred_popovers
-            .retain(|popover| popover.token.strong_count() > 0);
-        state.deferred_popovers.push(DeferredPopoverRegistration {
-            window_id,
-            token: Rc::downgrade(&token),
-        });
+            .retain(|popover| popover.strong_count() > 0);
+        state.deferred_popovers.push(Rc::downgrade(&token));
         DeferredPopover(token)
     }
+}
+
+/// Confines a selection to its anchor cell and excludes text in other cells.
+pub(crate) fn confine_to_cell(
+    anchor_cell: Option<(Point<Pixels>, Bounds<Pixels>)>,
+    painting: Option<Bounds<Pixels>>,
+    anchor: Point<Pixels>,
+    cursor: Point<Pixels>,
+) -> Option<(Point<Pixels>, Point<Pixels>)> {
+    let Some((_, cell)) = anchor_cell.filter(|(cell_anchor, _)| *cell_anchor == anchor) else {
+        return Some((anchor, cursor));
+    };
+    if painting != Some(cell) {
+        return None;
+    }
+    let cursor = gpui::point(
+        cursor.x.clamp(cell.left(), cell.right()),
+        cursor.y.clamp(cell.top(), cell.bottom()),
+    );
+    Some((anchor, cursor))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// 嵌套弹层及旧式登记不能影响其他窗口；释放任一所有者只撤销自己的登记。
-    #[gpui::test]
-    fn deferred_popovers_are_window_scoped_and_drop_safe(cx: &mut gpui::TestAppContext) {
-        let first = cx
-            .add_empty_window()
-            .update(|window, _| window.window_handle().window_id());
-        let second = cx
-            .add_empty_window()
-            .update(|window, _| window.window_handle().window_id());
+    mod table_cell {
+        use gpui::{Bounds, point, px, size};
 
-        cx.update(|cx| {
-            assert!(!GlobalState::has_deferred_popover_in_window(first, cx));
-            assert!(!cx.has_global::<GlobalState>());
+        use super::super::confine_to_cell;
 
-            let legacy = GlobalState::register_deferred_popover(cx);
-            assert!(GlobalState::is_in_deferred_context(cx));
-            assert!(!GlobalState::has_deferred_popover_in_window(first, cx));
-            assert!(!GlobalState::has_deferred_popover_in_window(second, cx));
+        fn cell(x: f32) -> Bounds<gpui::Pixels> {
+            Bounds::new(point(px(x), px(0.)), size(px(100.), px(30.)))
+        }
 
-            let outer = GlobalState::register_deferred_popover_in_window(first, cx);
-            let inner = GlobalState::register_deferred_popover_in_window(first, cx);
-            assert!(GlobalState::has_deferred_popover_in_window(first, cx));
-            assert!(!GlobalState::has_deferred_popover_in_window(second, cx));
-            let other = GlobalState::register_deferred_popover_in_window(second, cx);
+        #[test]
+        fn a_drag_outside_a_cell_is_unchanged() {
+            let (anchor, cursor) = (point(px(5.), px(5.)), point(px(250.), px(80.)));
+            assert_eq!(
+                confine_to_cell(None, Some(cell(0.)), anchor, cursor),
+                Some((anchor, cursor))
+            );
+            // A cell from an older drag does not hold this anchor.
+            let old = Some((point(px(50.), px(10.)), cell(0.)));
+            assert_eq!(
+                confine_to_cell(old, None, anchor, cursor),
+                Some((anchor, cursor))
+            );
+        }
 
-            drop(outer);
-            assert!(GlobalState::has_deferred_popover_in_window(first, cx));
-            drop(inner);
-            assert!(!GlobalState::has_deferred_popover_in_window(first, cx));
-            assert!(GlobalState::has_deferred_popover_in_window(second, cx));
-            drop(other);
-            assert!(!GlobalState::has_deferred_popover_in_window(second, cx));
-            assert!(GlobalState::is_in_deferred_context(cx));
-            drop(legacy);
-            assert!(!GlobalState::is_in_deferred_context(cx));
+        #[test]
+        fn a_drag_from_a_cell_selects_nothing_outside_it() {
+            let anchor = point(px(10.), px(10.));
+            let anchor_cell = Some((anchor, cell(0.)));
+            let cursor = point(px(150.), px(20.));
+            assert_eq!(
+                confine_to_cell(anchor_cell, Some(cell(100.)), anchor, cursor),
+                None
+            );
+            assert_eq!(confine_to_cell(anchor_cell, None, anchor, cursor), None);
+        }
 
-            let reopened = GlobalState::register_deferred_popover_in_window(first, cx);
-            assert_eq!(GlobalState::global(cx).deferred_popovers.len(), 1);
-            assert!(!GlobalState::has_deferred_popover_in_window(second, cx));
-            drop(reopened);
-            assert!(!GlobalState::has_deferred_popover_in_window(first, cx));
-        });
+        #[test]
+        fn a_drag_from_a_cell_is_clamped_to_it() {
+            let anchor = point(px(10.), px(10.));
+            let anchor_cell = Some((anchor, cell(0.)));
+            assert_eq!(
+                confine_to_cell(
+                    anchor_cell,
+                    Some(cell(0.)),
+                    anchor,
+                    point(px(250.), px(80.))
+                ),
+                Some((anchor, point(px(100.), px(30.))))
+            );
+            assert_eq!(
+                confine_to_cell(
+                    anchor_cell,
+                    Some(cell(0.)),
+                    anchor,
+                    point(px(-20.), px(-5.))
+                ),
+                Some((anchor, point(px(0.), px(0.))))
+            );
+            let inside = point(px(60.), px(12.));
+            assert_eq!(
+                confine_to_cell(anchor_cell, Some(cell(0.)), anchor, inside),
+                Some((anchor, inside))
+            );
+        }
     }
 
     #[gpui::test]

@@ -1570,7 +1570,7 @@ fn standard_paste_gestures_dispatch_once_to_the_focused_terminal(app: &mut TestA
     });
 
     // 每种手势复用同一断言，避免条件编译让 Linux 只剩单元素循环。
-    let mut assert_paste_gesture = |gesture: &str, main_key: &str| {
+    let mut assert_paste_gesture = |gesture: &'static str, main_key: &'static str| {
         events.borrow_mut().clear();
         let released_modifiers = Keystroke::parse(main_key).unwrap();
         visual.simulate_event(KeyDownEvent {

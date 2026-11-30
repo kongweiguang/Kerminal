@@ -294,7 +294,7 @@ impl PreferencesPanel {
                 settings_card(theme)
                     .child(div().flex().items_center().gap_2().text_size(theme.text_sm)
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .child(Icon::new(IconName::Route).text_color(theme.accent))
+                        .child(Icon::new(IconName::Route).text_color(theme.muted))
                         .child(crate::locale::text("外部 SSH 启动", "External SSH launch")))
                     .child(div().flex().items_start().gap_2().rounded_md().border_1()
                         .border_color(theme.warning.opacity(0.25))

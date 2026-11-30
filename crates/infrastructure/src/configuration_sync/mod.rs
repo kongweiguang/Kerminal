@@ -1,230 +1,553 @@
-//! 配置 Git 的显式获取、变基、本地提交和推送适配器。
+//! 端到端加密配置同步的基础设施仓储实现。
+//!
+//! 彻底取代旧版外部 Git CLI 同步，提供 WebDAV、S3 兼容存储与同步文件夹三种
+//! 零服务端后端，以及 Argon2id + XChaCha20-Poly1305 全量端到端加密和三方语义合并。
 //!
 //! @author kongweiguang
 
-mod actions;
-mod git;
-// 启动初始化复用同一份托管忽略规则，避免 Git 提交路径与首次启动各维护一套规则。
-pub(crate) mod gitignore;
-mod protected;
-mod runner;
-mod status;
+pub(crate) mod backend;
+pub(crate) mod crypto;
+mod engine;
+pub(crate) mod manifest;
+pub(crate) mod merge;
+pub(crate) mod secrets;
+pub(crate) mod snapshot;
 
-use std::path::PathBuf;
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use async_trait::async_trait;
-use kerminal_application::configuration_sync::{
-    ConfigurationSyncOperationResult, ConfigurationSyncRepository, ConfigurationSyncStatus,
+use kerminal_application::{
+    AppError, AppResult,
+    configuration_sync::{
+        ConfigurationSyncRepository, SyncBackendCredentials, SyncConflictResolution,
+        SyncPreferences, SyncProbeRequest, SyncProbeResult, SyncRunReport, SyncSetupRequest,
+        SyncStatusSnapshot,
+    },
 };
-use kerminal_application::operations::OperationsCommandExecutor;
-use kerminal_application::{AppError, AppResult};
-use kerminal_domain::preferences::{ConfigurationMode, ConfigurationRecoveryState};
+use kerminal_domain::preferences::ConfigurationMode;
 use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use crate::{configuration::ConfigurationStore, vault::VaultStore};
 
-/// Git 操作绑定到桌面配置存储和 vault 事务共用的数据根与存储锁。
+use self::{
+    backend::{PutOutcome, PutPrecondition, build_backend},
+    crypto::{
+        KdfParameters, KeyEnvelope, create_key_envelope, generate_recovery_code, open_key_envelope,
+    },
+    engine::{
+        KEY_ENVELOPE_OBJECT_KEY, MANIFEST_OBJECT_KEY, execute_change_passphrase,
+        execute_resolve_conflict, execute_synchronize, execute_verify_unknown,
+    },
+    manifest::{
+        CONFIG_SCHEMA_VERSION, LocalSyncState, PersistedSyncConfig, dismiss_legacy_git_notice,
+        has_active_legacy_git_notice, read_sync_config, read_sync_state, write_sync_config,
+        write_sync_state,
+    },
+    secrets::{LocalSyncSecretStore, StoredSyncSecrets},
+};
+
+/// 桌面层可选注入的原生同步目录选择回调，避免基础设施层硬编码桌面 UI 依赖。
+pub type SyncFolderPicker = Arc<dyn Fn() -> AppResult<Option<String>> + Send + Sync>;
+
+/// 基于不可变密文块与三方语义合并的全新配置同步仓储。
 #[derive(Clone)]
-pub struct GitConfigurationSyncRepository {
+pub struct EntitySyncRepository {
     configuration: ConfigurationStore,
     vault: VaultStore,
-    root: PathBuf,
-    git_runtime: std::sync::Arc<runner::GitCommandRuntime>,
+    secrets: LocalSyncSecretStore,
+    kdf_params: KdfParameters,
+    folder_picker: Option<SyncFolderPicker>,
 }
 
-impl GitConfigurationSyncRepository {
-    /// 复用桌面已初始化的存储；数据根不一致时在启动 Git 前拒绝装配。
-    pub fn new(
-        configuration: ConfigurationStore,
-        vault: VaultStore,
-        executor: std::sync::Arc<dyn OperationsCommandExecutor>,
-        runtime: tokio::runtime::Handle,
-    ) -> AppResult<Self> {
+impl EntitySyncRepository {
+    /// 生产默认构造：共享配置仓储与 Vault 仓储，启用强 Argon2id 参数与系统钥匙串优先存取。
+    pub fn new(configuration: ConfigurationStore, vault: VaultStore) -> Self {
         let root = configuration.root().to_path_buf();
-        if root != vault.root() {
-            return Err(AppError::invalid("Git 同步与配置存储必须使用同一数据目录"));
-        }
-        Ok(Self {
+        let secrets = LocalSyncSecretStore::new(root, vault.clone());
+        Self {
             configuration,
             vault,
-            root,
-            git_runtime: std::sync::Arc::new(runner::GitCommandRuntime::new(executor, runtime)),
-        })
-    }
-
-    /// 读取启动时确定的恢复状态，避免后续 UI 动作绕过只读模式。
-    pub(super) fn recovery_state(&self) -> ConfigurationRecoveryState {
-        self.configuration.recovery_state()
-    }
-
-    /// 配置以恢复模式启动时拒绝检出、提交和推送等写操作。
-    pub(super) fn ensure_writable(&self) -> AppResult<()> {
-        if self.recovery_state().mode == ConfigurationMode::ReadWrite {
-            Ok(())
-        } else {
-            Err(AppError::conflict(
-                "配置处于只读恢复模式，Git 同步写操作已暂停",
-            ))
+            secrets,
+            kdf_params: KdfParameters::default(),
+            folder_picker: None,
         }
     }
 
-    /// 快照或变更本地 Git 工作树前恢复 vault 并拒绝尚未清理的片段导入事务。
-    pub(super) fn lock_for_local_operation(&self) -> AppResult<crate::storage::StorageLock<'_>> {
-        let lock = self.vault.lock_for_sync().map_err(|source| {
-            AppError::infrastructure_with_source("确认本地配置存储状态失败", source)
-        })?;
-        protected::ensure_no_pending_snippet_import(&self.root)?;
-        Ok(lock)
+    /// 注入桌面原生目录选择器（用于同步文件夹模式的“选择文件夹…”按钮）。
+    pub fn with_folder_picker(mut self, picker: SyncFolderPicker) -> Self {
+        self.folder_picker = Some(picker);
+        self
     }
 
-    /// 以组合根提供的绝对截止时间回收唯一 Git worker；超时会在共享 runtime 中保留 owner。
-    pub async fn shutdown_until(&self, deadline: tokio::time::Instant) -> AppResult<()> {
-        self.git_runtime.shutdown_until(deadline).await
+    /// 隔离集成测试专用构造：禁用宿主机系统钥匙串并使用合法安全下界 KDF 参数加速测试。
+    pub fn for_isolated_tests(configuration: ConfigurationStore, vault: VaultStore) -> Self {
+        let root = configuration.root().to_path_buf();
+        let secrets = LocalSyncSecretStore::file_only_for_tests(root, vault.clone());
+        Self {
+            configuration,
+            vault,
+            secrets,
+            kdf_params: KdfParameters {
+                memory_kib: 8 * 1024,
+                iterations: 1,
+                parallelism: 1,
+            },
+            folder_picker: None,
+        }
     }
 
-    /// 在同一 Git gate 下运行阻塞工作；清理待确认时返回未知状态但让原 blocking owner 继续持锁。
-    pub(super) async fn run_blocking<T, F>(
-        self,
+    /// 读取已配置且处于启用状态的连接配置与对应本机敏感凭据。
+    fn load_enabled_context(&self) -> AppResult<(PersistedSyncConfig, StoredSyncSecrets)> {
+        let config = read_sync_config(self.configuration.root())?
+            .ok_or_else(|| AppError::invalid("尚未配置数据同步"))?;
+        if !config.enabled {
+            return Err(AppError::invalid("数据同步当前处于停用状态"));
+        }
+        let secrets = self
+            .secrets
+            .load()?
+            .ok_or_else(|| AppError::invalid("缺少本机同步口令或认证凭据，请重新编辑连接设置"))?;
+        Ok((config, secrets))
+    }
+
+    /// 用本机保存的同步口令从远端 `key-envelope.json` 解出当前会话密钥对，并确保本机 Vault DEK 一致。
+    async fn unlock_session_keys(
+        &self,
+        backend: &dyn backend::SyncBackend,
+        passphrase: &str,
         cancellation: CancellationToken,
-        context: &'static str,
-        work: F,
-    ) -> AppResult<T>
-    where
-        T: Send + 'static,
-        F: FnOnce(&GitConfigurationSyncRepository, &CancellationToken) -> AppResult<T>
-            + Send
-            + 'static,
-    {
-        let permit = self
-            .git_runtime
-            .begin_operation(cancellation.clone())
-            .await
-            .map_err(|error| match error {
-                runner::GitOperationStartError::Busy => {
-                    AppError::conflict("已有 Git 同步操作正在执行")
-                }
-                runner::GitOperationStartError::PendingCleanup => {
-                    AppError::outcome_unknown("Git 上次操作仍在等待子进程清理确认")
-                }
-                runner::GitOperationStartError::ShuttingDown => {
-                    AppError::cancelled("Git 同步服务正在关闭")
-                }
-                runner::GitOperationStartError::PreviousWorkerFailed(source) => {
-                    AppError::infrastructure_with_source("上一次 Git worker 收尾失败", source)
-                }
-            })?;
-        let repository = self.clone();
-        let (result_sender, mut result_receiver) = tokio::sync::oneshot::channel();
-        let task = tokio::task::spawn_blocking(move || {
-            let result = work(&repository, &cancellation);
-            let _ = result_sender.send(result);
-        });
-        self.git_runtime.track_worker(permit, task);
-        let mut state = self.git_runtime.subscribe_state();
-        loop {
-            if *state.borrow_and_update() == runner::GitWorkerState::PendingCleanup {
-                return Err(AppError::outcome_unknown(
-                    "Git 操作仍在等待原子进程清理确认",
-                ));
-            }
-            tokio::select! {
-                result = &mut result_receiver => {
-                    self.git_runtime
-                        .join_worker_until(tokio::time::Instant::now() + runner::INITIAL_CLEANUP_BUDGET)
-                        .await
-                        .map_err(|error| match error {
-                            runner::GitWorkerJoinError::Pending => {
-                                AppError::outcome_unknown("Git 结果已产生，但 worker 尚未完成退出")
-                            }
-                            runner::GitWorkerJoinError::Failed(source) => {
-                                AppError::infrastructure_with_source(context, source)
-                            }
-                        })?;
-                    return result.unwrap_or_else(|_| Err(AppError::infrastructure(context)));
-                }
-                changed = state.changed() => {
-                    changed.map_err(|_| AppError::infrastructure("Git worker 状态订阅已关闭"))?;
-                    if *state.borrow_and_update() == runner::GitWorkerState::PendingCleanup {
-                        return Err(AppError::outcome_unknown(
-                            "Git 操作仍在等待原子进程清理确认",
-                        ));
-                    }
-                }
-            }
-        }
+    ) -> AppResult<crypto::SyncDerivedKeys> {
+        let Some(envelope_obj) = backend.get(KEY_ENVELOPE_OBJECT_KEY, cancellation).await? else {
+            return Err(AppError::invalid(
+                "远端缺少密钥信封 key-envelope.json，请重新启用同步以初始化远端空间",
+            ));
+        };
+        let envelope: KeyEnvelope = serde_json::from_slice(&envelope_obj.bytes)
+            .map_err(|_| AppError::invalid("远端密钥信封格式损坏"))?;
+        let (dek, keys) = open_key_envelope(passphrase, &envelope)?;
+        self.vault.align_with_remote_dek_sync(&dek)?;
+        Ok(keys)
     }
 }
 
 #[async_trait]
-impl ConfigurationSyncRepository for GitConfigurationSyncRepository {
-    /// 读取仓库与受保护路径状态，不启动网络同步。
-    async fn status(&self) -> AppResult<ConfigurationSyncStatus> {
-        status::status(self.clone()).await
+impl ConfigurationSyncRepository for EntitySyncRepository {
+    async fn status(&self) -> AppResult<SyncStatusSnapshot> {
+        let root = self.configuration.root();
+        let config = read_sync_config(root)?;
+        let device_id = config
+            .as_ref()
+            .map(|c| c.device_id.clone())
+            .unwrap_or_else(default_device_id);
+        let state = read_sync_state(root, &device_id)?;
+        let writable = self.configuration.recovery_state().mode == ConfigurationMode::ReadWrite;
+        let legacy_git_notice = has_active_legacy_git_notice(root);
+        let conflicts = state
+            .pending_conflicts
+            .iter()
+            .map(|record| record.item.clone())
+            .collect();
+
+        Ok(SyncStatusSnapshot {
+            configured: config.is_some(),
+            enabled: config.as_ref().is_some_and(|c| c.enabled),
+            writable,
+            backend: config.as_ref().map(|c| c.backend.clone()),
+            preferences: config
+                .as_ref()
+                .map(|c| c.preferences.clone())
+                .unwrap_or_else(default_sync_preferences),
+            device_id,
+            last_sync_at: state.last_sync_at.clone(),
+            last_revision: state.last_revision,
+            entity_counts: state.entity_counts(),
+            conflicts,
+            outcome_unknown: state.outcome_unknown,
+            legacy_git_notice,
+            encryption_label: "XChaCha20-Poly1305".to_owned(),
+            workspace_root: root.display().to_string(),
+            vault_key_path: self.vault.vault_key_path().display().to_string(),
+        })
     }
 
-    /// 从已装配的 ConfigurationStore 根目录生成真实展示路径，并固定 key 文件相对位置。
-    async fn workspace_info(
+    async fn probe(
         &self,
-    ) -> AppResult<Option<kerminal_application::configuration_sync::ConfigurationWorkspaceInfo>>
+        request: SyncProbeRequest,
+        cancellation: CancellationToken,
+    ) -> AppResult<SyncProbeResult> {
+        ensure_backend_target_safe(self.configuration.root(), &request.backend)?;
+        let stored = self.secrets.load().ok().flatten();
+        let backend = build_backend(
+            &request.backend,
+            Some(&request.credentials),
+            stored.as_ref(),
+        )?;
+        backend.probe(cancellation.clone()).await?;
+
+        let envelope = backend
+            .get(KEY_ENVELOPE_OBJECT_KEY, cancellation.clone())
+            .await?;
+        if envelope.is_some() {
+            let has_manifest = backend
+                .get(MANIFEST_OBJECT_KEY, cancellation)
+                .await?
+                .is_some();
+            let summary = if has_manifest {
+                "连接成功，检测到远端已有加密同步数据，请输入原同步口令解锁。"
+            } else {
+                "连接成功，检测到远端已有密钥信封，请输入原同步口令解锁。"
+            };
+            Ok(SyncProbeResult {
+                reachable: true,
+                remote_initialized: true,
+                remote_revision: None,
+                summary: summary.to_owned(),
+            })
+        } else {
+            Ok(SyncProbeResult {
+                reachable: true,
+                remote_initialized: false,
+                remote_revision: None,
+                summary: "连接成功，远端为空空间，可设置同步口令并启用同步。".to_owned(),
+            })
+        }
+    }
+
+    async fn setup_and_enable(
+        &self,
+        request: SyncSetupRequest,
+        cancellation: CancellationToken,
+    ) -> AppResult<SyncRunReport> {
+        let root = self.configuration.root();
+        ensure_backend_target_safe(root, &request.backend)?;
+        let existing_config = read_sync_config(root)?;
+        let backend_target_changed = existing_config
+            .as_ref()
+            .is_some_and(|cfg| cfg.backend != request.backend);
+        let existing_secrets = self.secrets.load().ok().flatten().unwrap_or_default();
+
+        let next_secrets = merge_stored_secrets(
+            existing_secrets,
+            &request.credentials,
+            request.passphrase.clone(),
+        );
+        let passphrase = next_secrets
+            .passphrase
+            .clone()
+            .ok_or_else(|| AppError::invalid("请提供同步口令或恢复码"))?;
+
+        let backend = build_backend(&request.backend, None, Some(&next_secrets))?;
+        backend.probe(cancellation.clone()).await?;
+        backend.ensure_namespace(cancellation.clone()).await?;
+
+        // 探测远端是否已存在密钥信封：已有则用口令解锁并对齐本机 Vault；空白则用本机 DEK 初始化远端。
+        let session_keys = if let Some(envelope_obj) = backend
+            .get(KEY_ENVELOPE_OBJECT_KEY, cancellation.clone())
+            .await?
+        {
+            let envelope: KeyEnvelope = serde_json::from_slice(&envelope_obj.bytes)
+                .map_err(|_| AppError::invalid("远端密钥信封格式损坏"))?;
+            let (remote_dek, keys) = open_key_envelope(passphrase.as_str(), &envelope)?;
+            self.vault.align_with_remote_dek_sync(&remote_dek)?;
+            keys
+        } else {
+            let local_dek = self.vault.ensure_and_export_dek_sync()?;
+            let (envelope, keys) =
+                create_key_envelope(passphrase.as_str(), &local_dek, self.kdf_params)?;
+            let envelope_bytes = serde_json::to_vec_pretty(&envelope)
+                .map_err(|_| AppError::infrastructure("序列化密钥信封失败"))?;
+            match backend
+                .put(
+                    KEY_ENVELOPE_OBJECT_KEY,
+                    envelope_bytes,
+                    PutPrecondition::IfNoneMatch,
+                    cancellation.clone(),
+                )
+                .await?
+            {
+                PutOutcome::Written { .. } => keys,
+                PutOutcome::PreconditionFailed => {
+                    // 另一台设备刚刚抢先初始化了远端信封，重新读取并用同一口令校验解包。
+                    let latest = backend
+                        .get(KEY_ENVELOPE_OBJECT_KEY, cancellation.clone())
+                        .await?
+                        .ok_or_else(|| AppError::conflict("远端密钥信封状态发生变化，请重试"))?;
+                    let envelope: KeyEnvelope = serde_json::from_slice(&latest.bytes)
+                        .map_err(|_| AppError::invalid("远端密钥信封格式损坏"))?;
+                    let (remote_dek, keys) = open_key_envelope(passphrase.as_str(), &envelope)?;
+                    self.vault.align_with_remote_dek_sync(&remote_dek)?;
+                    keys
+                }
+            }
+        };
+
+        let mut preferences = request.preferences;
+        if preferences.device_name.trim().is_empty() {
+            preferences.device_name = default_device_name();
+        }
+        let device_id = existing_config
+            .as_ref()
+            .map(|c| c.device_id.clone())
+            .unwrap_or_else(default_device_id);
+        let persisted = PersistedSyncConfig {
+            schema_version: CONFIG_SCHEMA_VERSION,
+            enabled: true,
+            device_id,
+            backend: request.backend,
+            preferences,
+        };
+
+        // 先落盘敏感凭据（在 Vault DEK 对齐之后，确保降级加密文件使用对齐后的新 key），再写配置。
+        self.secrets.save(&next_secrets)?;
+        write_sync_config(root, &persisted)?;
+        // 若更换了远端存储目标，必须重置本机基线状态，防止旧目标的 base_entities 误判新空远端为“全部删除”。
+        if backend_target_changed {
+            write_sync_state(root, &LocalSyncState::fresh(&persisted.device_id))?;
+        }
+
+        execute_synchronize(
+            &self.configuration,
+            &self.vault,
+            &persisted,
+            backend.as_ref(),
+            &session_keys,
+            cancellation,
+        )
+        .await
+    }
+
+    async fn update_preferences(
+        &self,
+        mut preferences: SyncPreferences,
+    ) -> AppResult<SyncStatusSnapshot> {
+        let root = self.configuration.root();
+        let mut config =
+            read_sync_config(root)?.ok_or_else(|| AppError::invalid("请先配置并启用同步后端"))?;
+        if preferences.device_name.trim().is_empty() {
+            preferences.device_name = default_device_name();
+        }
+        config.preferences = preferences;
+        write_sync_config(root, &config)?;
+        self.status().await
+    }
+
+    async fn synchronize(&self, cancellation: CancellationToken) -> AppResult<SyncRunReport> {
+        let (config, secrets) = self.load_enabled_context()?;
+        let passphrase = secrets
+            .passphrase
+            .as_ref()
+            .ok_or_else(|| AppError::invalid("缺少本机保存的同步口令，请重新输入"))?;
+        let backend = build_backend(&config.backend, None, Some(&secrets))?;
+        let keys = self
+            .unlock_session_keys(backend.as_ref(), passphrase.as_str(), cancellation.clone())
+            .await?;
+        execute_synchronize(
+            &self.configuration,
+            &self.vault,
+            &config,
+            backend.as_ref(),
+            &keys,
+            cancellation,
+        )
+        .await
+    }
+
+    async fn verify_unknown_outcome(
+        &self,
+        cancellation: CancellationToken,
+    ) -> AppResult<SyncStatusSnapshot> {
+        let (config, secrets) = self.load_enabled_context()?;
+        let passphrase = secrets
+            .passphrase
+            .as_ref()
+            .ok_or_else(|| AppError::invalid("缺少本机保存的同步口令，请重新输入"))?;
+        let backend = build_backend(&config.backend, None, Some(&secrets))?;
+        let keys = self
+            .unlock_session_keys(backend.as_ref(), passphrase.as_str(), cancellation.clone())
+            .await?;
+        execute_verify_unknown(
+            &self.configuration,
+            &config,
+            backend.as_ref(),
+            &keys,
+            cancellation,
+        )
+        .await?;
+        self.status().await
+    }
+
+    async fn resolve_conflict(
+        &self,
+        entity_id: String,
+        resolution: SyncConflictResolution,
+        cancellation: CancellationToken,
+    ) -> AppResult<SyncRunReport> {
+        let (config, secrets) = self.load_enabled_context()?;
+        let passphrase = secrets
+            .passphrase
+            .as_ref()
+            .ok_or_else(|| AppError::invalid("缺少本机保存的同步口令，请重新输入"))?;
+        let backend = build_backend(&config.backend, None, Some(&secrets))?;
+        let keys = self
+            .unlock_session_keys(backend.as_ref(), passphrase.as_str(), cancellation.clone())
+            .await?;
+        execute_resolve_conflict(
+            &self.configuration,
+            &self.vault,
+            &config,
+            backend.as_ref(),
+            &keys,
+            (&entity_id, resolution),
+            cancellation,
+        )
+        .await
+    }
+
+    async fn change_passphrase(
+        &self,
+        current_passphrase: Zeroizing<String>,
+        new_passphrase: Zeroizing<String>,
+        cancellation: CancellationToken,
+    ) -> AppResult<SyncRunReport> {
+        let (config, mut secrets) = self.load_enabled_context()?;
+        let backend = build_backend(&config.backend, None, Some(&secrets))?;
+        let report = execute_change_passphrase(
+            &self.configuration,
+            &config,
+            backend.as_ref(),
+            current_passphrase.as_str(),
+            new_passphrase.as_str(),
+            self.kdf_params,
+            cancellation,
+        )
+        .await?;
+        if report.outcome == kerminal_application::configuration_sync::SyncOutcome::Succeeded {
+            secrets.passphrase = Some(new_passphrase);
+            self.secrets.save(&secrets)?;
+        }
+        Ok(report)
+    }
+
+    async fn disable(&self, clear_credentials: bool) -> AppResult<SyncStatusSnapshot> {
+        let root = self.configuration.root();
+        if let Some(mut config) = read_sync_config(root)? {
+            config.enabled = false;
+            write_sync_config(root, &config)?;
+        }
+        if clear_credentials {
+            self.secrets.clear()?;
+        }
+        self.status().await
+    }
+
+    async fn dismiss_legacy_git_notice(&self) -> AppResult<()> {
+        dismiss_legacy_git_notice(self.configuration.root())
+    }
+
+    async fn generate_recovery_code(&self) -> AppResult<Zeroizing<String>> {
+        generate_recovery_code()
+    }
+
+    async fn pick_sync_folder(&self) -> AppResult<Option<String>> {
+        let Some(picker) = self.folder_picker.clone() else {
+            return Ok(None);
+        };
+        tokio::task::spawn_blocking(move || picker())
+            .await
+            .map_err(|_| AppError::infrastructure("选择同步文件夹任务异常终止"))?
+    }
+}
+
+fn merge_stored_secrets(
+    mut existing: StoredSyncSecrets,
+    credentials: &SyncBackendCredentials,
+    passphrase: Option<Zeroizing<String>>,
+) -> StoredSyncSecrets {
+    if let Some(pass) = passphrase {
+        existing.passphrase = Some(pass);
+    }
+    match credentials {
+        SyncBackendCredentials::WebDav {
+            password: Some(pwd),
+        } => existing.webdav_password = Some(pwd.clone()),
+        SyncBackendCredentials::S3 {
+            secret_access_key: Some(secret),
+        } => existing.s3_secret_access_key = Some(secret.clone()),
+        SyncBackendCredentials::WebDav { password: None }
+        | SyncBackendCredentials::S3 {
+            secret_access_key: None,
+        }
+        | SyncBackendCredentials::Folder => {}
+    }
+    existing
+}
+
+/// 拒绝把同步文件夹指向 Kerminal 自身配置目录（或其父/子目录），防止运行态文件与密文块互踩。
+fn ensure_backend_target_safe(
+    root: &Path,
+    backend: &kerminal_application::configuration_sync::SyncBackendConfig,
+) -> AppResult<()> {
+    let kerminal_application::configuration_sync::SyncBackendConfig::Folder(folder) = backend
+    else {
+        return Ok(());
+    };
+    let normalized_root = normalize_comparable_path(root);
+    let normalized_target = normalize_comparable_path(Path::new(&folder.directory_path));
+    if normalized_root == normalized_target
+        || normalized_target.starts_with(&normalized_root)
+        || normalized_root.starts_with(&normalized_target)
     {
-        Ok(Some(
-            kerminal_application::configuration_sync::ConfigurationWorkspaceInfo {
-                workspace_root: self.root.to_string_lossy().into_owned(),
-                vault_key_path: self
-                    .root
-                    .join("secrets")
-                    .join("vault-key.toml")
-                    .to_string_lossy()
-                    .into_owned(),
-            },
-        ))
+        return Err(AppError::invalid(
+            "同步文件夹不能与 Kerminal 配置目录重叠或互为父子目录",
+        ));
     }
+    Ok(())
+}
 
-    /// 只获取远端引用；fetch 子进程不持共享存储锁。
-    async fn fetch(
-        &self,
-        cancellation: CancellationToken,
-    ) -> AppResult<ConfigurationSyncOperationResult> {
-        actions::fetch(self.clone(), cancellation).await
+/// 尽可能规范化路径以进行父子包含关系比对（兼容尚不存在的新建目录）。
+fn normalize_comparable_path(path: &Path) -> PathBuf {
+    if let Ok(canon) = std::fs::canonicalize(path) {
+        return canon;
     }
-
-    /// 检查本地和远端保护路径后，在共享锁下变基已获取的上游变更。
-    async fn pull(
-        &self,
-        cancellation: CancellationToken,
-    ) -> AppResult<ConfigurationSyncOperationResult> {
-        actions::pull(self.clone(), cancellation).await
+    let mut existing = path.to_path_buf();
+    let mut suffix = Vec::new();
+    while !existing.exists() {
+        let Some(name) = existing.file_name() else {
+            break;
+        };
+        suffix.push(name.to_os_string());
+        if !existing.pop() {
+            break;
+        }
     }
-
-    /// 提交已枚举的可同步变更，并保留无关暂存项和受保护文件。
-    async fn commit(
-        &self,
-        cancellation: CancellationToken,
-    ) -> AppResult<ConfigurationSyncOperationResult> {
-        actions::commit(self.clone(), cancellation).await
+    let mut base = std::fs::canonicalize(&existing).unwrap_or(existing);
+    for seg in suffix.into_iter().rev() {
+        base.push(seg);
     }
+    base
+}
 
-    /// 将预检过的提交推送到配置的上游，网络 I/O 期间不持本地存储锁。
-    async fn push(
-        &self,
-        cancellation: CancellationToken,
-    ) -> AppResult<ConfigurationSyncOperationResult> {
-        actions::push(self.clone(), cancellation).await
-    }
+fn default_device_id() -> String {
+    Uuid::new_v4().to_string()
+}
 
-    /// 只有冲突和受保护路径检查通过后才继续用户处理过的变基。
-    async fn continue_rebase(
-        &self,
-        cancellation: CancellationToken,
-    ) -> AppResult<ConfigurationSyncOperationResult> {
-        actions::continue_rebase(self.clone(), cancellation).await
-    }
+fn default_device_name() -> String {
+    std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .ok()
+        .map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "My Device".to_owned())
+}
 
-    /// 仅在恢复期间没有本地保护文件变更时中止变基。
-    async fn abort_rebase(
-        &self,
-        cancellation: CancellationToken,
-    ) -> AppResult<ConfigurationSyncOperationResult> {
-        actions::abort_rebase(self.clone(), cancellation).await
+fn default_sync_preferences() -> SyncPreferences {
+    SyncPreferences {
+        device_name: default_device_name(),
+        ..SyncPreferences::default()
     }
 }

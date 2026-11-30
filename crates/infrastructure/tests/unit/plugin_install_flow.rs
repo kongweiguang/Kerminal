@@ -61,7 +61,7 @@ async fn catalog_lifecycle() {
     let versions: Vec<_> = ["1.0.0", "1.1.0"].into_iter().map(|version| {
         let bytes = package(version);
         let path = format!("/{version}.kplugin");
-        let sha = format!("{:x}", Sha256::digest(&bytes));
+        let sha = crate::encode_lower_hex(&Sha256::digest(&bytes));
         let asset = serde_json::json!({"platform":"any","url":format!("http://{address}{path}"),"size":bytes.len(),"sha256":sha});
         routes.insert(path, bytes);
         serde_json::json!({"version":version,"api":"^1.0","published_at":"2026-01-01T00:00:00Z","assets":[asset]})
@@ -1019,7 +1019,7 @@ async fn catalog_install_rejects_package_swapped_before_unpack() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let original = package("1.0.0");
-    let sha = format!("{:x}", Sha256::digest(&original));
+    let sha = crate::encode_lower_hex(&Sha256::digest(&original));
     let asset = serde_json::json!({"platform":"any","url":format!("http://{address}/a.kplugin"),"size":original.len(),"sha256":sha});
     let raw = serde_json::json!({"schema":1,"source_id":"fixture","sequence":1,"plugins":[{"id":"acme.notes","name":{"en":"Notes"},"description":{"en":"Notes"},"publisher":"acme","categories":[],"repository":"https://github.com/acme/notes","permissions":[],"versions":[{"version":"1.0.0","api":"^1.0","published_at":"2026-01-01T00:00:00Z","assets":[asset]}]}]}).to_string();
     let mut routes = BTreeMap::new();
@@ -1116,7 +1116,7 @@ async fn catalog_install_rejects_refreshed_identity_before_download() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let bytes = package("1.0.0");
-    let sha = format!("{:x}", Sha256::digest(&bytes));
+    let sha = crate::encode_lower_hex(&Sha256::digest(&bytes));
     let asset = serde_json::json!({"platform":"any","url":format!("http://{address}/a.kplugin"),"size":bytes.len(),"sha256":sha});
     let raw1 = serde_json::json!({"schema":1,"source_id":"fixture","sequence":1,"plugins":[{"id":"acme.notes","name":{"en":"Notes"},"description":{"en":"Notes"},"publisher":"acme","categories":[],"repository":"https://github.com/acme/notes","permissions":[],"versions":[{"version":"1.0.0","api":"^1.0","published_at":"2026-01-01T00:00:00Z","assets":[asset]}]}]}).to_string();
     let raw2 = serde_json::json!({"schema":1,"source_id":"fixture","sequence":2,"plugins":[{"id":"acme.notes","name":{"en":"Notes"},"description":{"en":"Notes v2"},"publisher":"acme","categories":[],"repository":"https://github.com/acme/notes","permissions":[],"versions":[{"version":"1.0.0","api":"^1.0","published_at":"2026-01-01T00:00:00Z","assets":[asset]}]}]}).to_string();
@@ -1245,7 +1245,7 @@ async fn local_install_rejects_package_swapped_after_inspection() {
     assert_eq!(inspection.size, original.len() as u64);
     assert_eq!(
         inspection.sha256,
-        format!("{:x}", Sha256::digest(&original))
+        crate::encode_lower_hex(&Sha256::digest(&original))
     );
     let _hook = swap_stage_archive_before_unpack(&fixture, package_other_version("9.9.9"));
     let (progress, _) = watch::channel(InstallProgress::Preparing);
@@ -1332,7 +1332,7 @@ async fn inspect_file_reports_current_content_of_source_package() {
         .unwrap();
     assert_eq!(
         inspection.sha256,
-        format!("{:x}", Sha256::digest(&replaced))
+        crate::encode_lower_hex(&Sha256::digest(&replaced))
     );
     assert_eq!(inspection.size, replaced.len() as u64);
     assert_eq!(
@@ -1401,7 +1401,7 @@ async fn install_file_rejects_forged_builtin_namespace_before_commit() {
         name: BTreeMap::new(),
         permissions: Vec::new(),
         size: bytes.len() as u64,
-        sha256: format!("{:x}", Sha256::digest(&bytes)),
+        sha256: crate::encode_lower_hex(&Sha256::digest(&bytes)),
     };
     let (progress, _) = watch::channel(InstallProgress::Preparing);
     let error = installer

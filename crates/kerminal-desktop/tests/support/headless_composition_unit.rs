@@ -17,7 +17,7 @@ use kerminal_plugin_protocol::{
 };
 use rmcp::{
     ServiceExt,
-    model::ClientInfo,
+    model::ClientConfig,
     transport::{
         StreamableHttpClientTransport, streamable_http_client::StreamableHttpClientTransportConfig,
     },
@@ -241,7 +241,7 @@ async fn headless_core_composition_builds_with_plugins_and_shuts_down() {
     )
     .await
     .expect("MCP server starts over headless composition");
-    let client = ClientInfo::default()
+    let client = ClientConfig::default()
         .serve(StreamableHttpClientTransport::from_config(
             StreamableHttpClientTransportConfig::with_uri(server.endpoint()),
         ))

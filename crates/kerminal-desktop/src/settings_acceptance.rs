@@ -14,7 +14,7 @@ use std::{
 
 use gpui_kit::{
     AnyWindowHandle, AppContext as _, AsyncApp, Entity, FocusHandle, InputEvent, Keystroke,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ScrollDelta, ScrollWheelEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ScrollDelta, ScrollEvent,
     TitlebarOptions, TouchPhase, WindowBackgroundAppearance, WindowOptions, component::TitleBar,
     point,
 };
@@ -1342,11 +1342,11 @@ fn scroll_keyword_region(
         if clipped.is_empty() {
             return Ok(false);
         }
-        let event = ScrollWheelEvent {
+        let event = ScrollEvent {
             position: clipped.center(),
             delta: ScrollDelta::Pixels(point(px(0.), px(delta))),
             touch_phase: TouchPhase::Moved,
-            ..ScrollWheelEvent::default()
+            ..ScrollEvent::default()
         };
         let _ = window.dispatch_event(event.to_platform_input(), app);
         Ok(true)
@@ -1995,11 +1995,11 @@ async fn reveal_navigation_selector(
             } else {
                 -180.
             };
-            let event = ScrollWheelEvent {
+            let event = ScrollEvent {
                 position: viewport.center(),
                 delta: ScrollDelta::Pixels(point(px(0.), px(delta))),
                 touch_phase: TouchPhase::Moved,
-                ..ScrollWheelEvent::default()
+                ..ScrollEvent::default()
             };
             let _ = window.dispatch_event(event.to_platform_input(), app);
             Ok(false)
@@ -2266,11 +2266,11 @@ fn scroll_settings_content(
         frame.clear(app);
         let viewport = root.update(app, |root, cx| root.settings_acceptance_content_bounds(cx));
         let position = observed_settings_scroll_position(window, page_id, viewport)?;
-        let event = ScrollWheelEvent {
+        let event = ScrollEvent {
             position,
             delta: ScrollDelta::Pixels(point(px(0.), px(delta))),
             touch_phase: TouchPhase::Moved,
-            ..ScrollWheelEvent::default()
+            ..ScrollEvent::default()
         };
         let _ = window.dispatch_event(event.to_platform_input(), app);
         Ok::<_, io::Error>(())
@@ -2434,7 +2434,8 @@ fn click_and_type(
 
 /// Dispatches a named GPUI keystroke to the focused production control.
 fn press_key(cx: &mut AsyncApp, window: AnyWindowHandle, key: &str) -> Result<(), Box<dyn Error>> {
-    let keystroke = Keystroke::parse(key)
+    let os = kerminal_ui::KeybindingPlatform::current().operating_system();
+    let keystroke = Keystroke::parse_with_os(key, os)
         .map_err(|error| io::Error::other(format!("invalid acceptance key {key}: {error}")))?;
     window.update(cx, |_, window, app| {
         ensure_hidden_window(window)?;
@@ -2452,7 +2453,8 @@ fn repeat_then_release_key(
     window: AnyWindowHandle,
     key: &str,
 ) -> Result<(), Box<dyn Error>> {
-    let keystroke = Keystroke::parse(key)
+    let os = kerminal_ui::KeybindingPlatform::current().operating_system();
+    let keystroke = Keystroke::parse_with_os(key, os)
         .map_err(|error| io::Error::other(format!("invalid acceptance key {key}: {error}")))?;
     window.update(cx, |_, window, app| {
         ensure_hidden_window(window)?;
@@ -2518,7 +2520,7 @@ fn save_frame(
                 "native renderer returned a fully transparent image",
             ));
         }
-        let hash = format!("{:x}", Sha256::digest(image.as_raw()));
+        let hash = kerminal_infrastructure::encode_lower_hex(&Sha256::digest(image.as_raw()));
         image.save(&path).map_err(io::Error::other)?;
         Ok::<_, io::Error>((width, height, hash))
     })??;

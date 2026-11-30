@@ -834,9 +834,9 @@ impl ToolRailCustomizer {
                         })
                         .flex_shrink_0()
                         .child(
+                            // 与全仓其余开关统一消费 Kit primary 轨道色，避免深色浅亮 accent 削弱白色圆钮对比度。
                             Switch::new(format!("tool-rail-visible-{tool:?}"))
                                 .checked(visible)
-                                .color(theme.accent)
                                 .disabled(saving || last_visible)
                                 .accessibility_label(crate::locale::text(
                                     format!("{} {label}", if visible { "隐藏" } else { "显示" }),

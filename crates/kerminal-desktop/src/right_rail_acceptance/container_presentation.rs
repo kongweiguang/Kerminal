@@ -319,8 +319,11 @@ async fn toggle_and_wait(
 ///
 /// @author kongweiguang
 fn menu_key(cx: &mut AsyncApp, window: AnyWindowHandle, key: &str) -> Result<(), Box<dyn Error>> {
-    let keystroke = Keystroke::parse(key)
-        .map_err(|error| io::Error::other(format!("菜单按键无效：{error}")))?;
+    let keystroke = Keystroke::parse_with_os(
+        key,
+        kerminal_ui::KeybindingPlatform::current().operating_system(),
+    )
+    .map_err(|error| io::Error::other(format!("菜单按键无效：{error}")))?;
     window.update(cx, |_, window, app| {
         let _ = window.dispatch_event(
             KeyDownEvent {

@@ -5,6 +5,7 @@
 use gpui_kit::{
     ClickEvent, Context, IntoElement, Render, SharedString, Window,
     assets::IconName,
+    base::Selectable as _,
     component::{
         Disableable,
         button::{Button, ButtonVariants},
@@ -222,41 +223,45 @@ impl OperationsView {
     }
 
     /// 将各领域区块作为明确导航项展示，活动状态不影响其共享的请求与连接生命周期。
+    /// 分区导航属于视图切换而非默认提交动作，使用 ghost + selected 柔和选中态避免与面板内提交按钮竞争。
+    ///
+    /// @author kongweiguang
     fn render_section_navigation(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let server_info = Button::new("operations-section-server-info")
-            .compact()
-            .label(crate::locale::text("服务器", "Server"))
-            .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
-                view.select_section(OperationsSection::ServerInfo, cx)
-            }));
         let active_section = self.section_selection.active();
-        let server_info = if active_section == OperationsSection::ServerInfo {
-            server_info.primary()
-        } else {
-            server_info.ghost()
-        };
-        let tmux = Button::new("operations-section-tmux")
-            .compact()
-            .label("tmux")
-            .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
-                view.select_section(OperationsSection::Tmux, cx)
-            }));
-        let tmux = if active_section == OperationsSection::Tmux {
-            tmux.primary()
-        } else {
-            tmux.ghost()
-        };
-        let forwards = Button::new("operations-section-port-forwards")
-            .compact()
-            .label(crate::locale::text("端口转发", "Port forwards"))
-            .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
-                view.select_section(OperationsSection::PortForwards, cx)
-            }));
-        let forwards = if active_section == OperationsSection::PortForwards {
-            forwards.primary()
-        } else {
-            forwards.ghost()
-        };
+        let nav_button =
+            |id: &'static str,
+             label: SharedString,
+             section: OperationsSection,
+             cx: &mut Context<Self>| {
+                let active = active_section == section;
+                Button::new(id)
+                    .compact()
+                    .ghost()
+                    .selected(active)
+                    .toggled(active)
+                    .label(label)
+                    .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
+                        view.select_section(section, cx)
+                    }))
+            };
+        let server_info = nav_button(
+            "operations-section-server-info",
+            crate::locale::text("服务器", "Server"),
+            OperationsSection::ServerInfo,
+            cx,
+        );
+        let tmux = nav_button(
+            "operations-section-tmux",
+            "tmux".into(),
+            OperationsSection::Tmux,
+            cx,
+        );
+        let forwards = nav_button(
+            "operations-section-port-forwards",
+            crate::locale::text("端口转发", "Port forwards"),
+            OperationsSection::PortForwards,
+            cx,
+        );
 
         div()
             .id("operations-section-navigation")
@@ -362,7 +367,7 @@ impl OperationsView {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(gpui_kit::component::Icon::new(icon).text_color(theme.accent))
+                        .child(gpui_kit::component::Icon::new(icon).text_color(theme.muted))
                         .child(if self.section_selection.is_fixed() {
                             title.clone()
                         } else {
@@ -380,7 +385,7 @@ impl OperationsView {
                             .gap_1()
                             .text_size(px(13.))
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .child(gpui_kit::component::Icon::new(icon).text_color(theme.accent))
+                            .child(gpui_kit::component::Icon::new(icon).text_color(theme.muted))
                             .child(title.clone()),
                     )
                 },

@@ -117,6 +117,7 @@ impl HeadlessCoreComposition {
         locale: String,
         storage: StorageCoordinator,
     ) -> AppResult<Self> {
+        kerminal_infrastructure::ensure_rustls_ring_provider();
         crate::plugin_catalogs::validate_host_catalog(&plugins, &host_types)?;
         let config_root = storage.root().to_path_buf();
         let configuration = ConfigurationStore::initialize_with_host_types_and_storage(

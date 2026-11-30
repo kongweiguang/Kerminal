@@ -18,6 +18,7 @@ mod render_save_recovery;
 mod render_settings;
 mod render_sftp;
 mod render_sync;
+mod render_sync_setup;
 mod render_terminal;
 mod theme_import;
 mod validation;

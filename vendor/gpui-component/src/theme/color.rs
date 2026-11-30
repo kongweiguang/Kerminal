@@ -1,4 +1,3 @@
-// @author kongweiguang
 use std::{collections::HashMap, fmt::Display};
 
 use gpui::{
@@ -285,6 +284,9 @@ impl Colorize for Hsla {
 
     /// Round normalized channels to their nearest byte: HSL round trips can land just below
     /// an integer, and truncation would silently change the color on every edit/save cycle.
+    /// Upstream PR: longbridge/gpui-kit#4224 (approved)
+    ///
+    /// @author kongweiguang
     fn to_hex(&self) -> String {
         let rgb = self.to_rgb();
 
@@ -306,12 +308,12 @@ impl Colorize for Hsla {
         )
     }
 
-    /// Validate ASCII before slicing byte pairs; incomplete or IME input must return an
-    /// error rather than panic at a UTF-8 boundary in the live color text field.
     fn parse_hex(hex: &str) -> Result<Self> {
         let hex = hex.strip_prefix('#').unwrap_or(hex);
         let len = hex.len();
-        if (len != 6 && len != 8) || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        // Check the digits before slicing: a non-ASCII character would make
+        // the byte slices below panic, and `from_str_radix` accepts a sign.
+        if (len != 6 && len != 8) || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(anyhow::anyhow!("invalid hex color"));
         }
 
@@ -980,6 +982,15 @@ mod tests {
 
         let color: Hsla = Hsla::parse_hex("#0413FCAA").unwrap();
         assert_eq!(color, rgba(0x0413fcaa).into());
+    }
+
+    #[test]
+    fn test_parse_hex_rejects_non_hex_digits() {
+        assert!(Hsla::parse_hex("#+f+f+f").is_err());
+        assert!(Hsla::parse_hex("#ff00+f").is_err());
+        // Six bytes, but the second character is two bytes wide.
+        assert!(Hsla::parse_hex("#a\u{e9}aaa").is_err());
+        assert!(Hsla::parse_hex("#a\u{e9}aaaaa").is_err());
     }
 
     #[test]

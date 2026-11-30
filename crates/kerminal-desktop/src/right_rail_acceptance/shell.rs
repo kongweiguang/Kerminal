@@ -7,7 +7,7 @@ use std::{error::Error, io, time::Instant};
 use gpui_kit::{
     AnyWindowHandle, AsyncApp, Bounds, ElementId, Entity, InputEvent, KeyDownEvent, KeyUpEvent,
     Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollDelta,
-    ScrollWheelEvent, TouchPhase, point, px,
+    ScrollEvent, TouchPhase, point, px,
 };
 use gpui_pre::size;
 use kerminal_application::preferences::{ToolRailPanelPlacement, ToolRailSettings, ToolRailToolId};
@@ -1560,11 +1560,11 @@ async fn scroll_selector_into_view(
         let position = list.center();
         window.update(cx, |_, window, app| {
             let _ = window.dispatch_event(
-                ScrollWheelEvent {
+                ScrollEvent {
                     position,
                     delta: ScrollDelta::Pixels(point(px(0.), px(delta))),
                     touch_phase: TouchPhase::Moved,
-                    ..ScrollWheelEvent::default()
+                    ..ScrollEvent::default()
                 }
                 .to_platform_input(),
                 app,
@@ -1643,8 +1643,11 @@ fn click_selector(
 ///
 /// @author kongweiguang
 fn press_key(cx: &mut AsyncApp, window: AnyWindowHandle, key: &str) -> Result<(), Box<dyn Error>> {
-    let keystroke = Keystroke::parse(key)
-        .map_err(|error| io::Error::other(format!("invalid acceptance key {key}: {error}")))?;
+    let keystroke = Keystroke::parse_with_os(
+        key,
+        kerminal_ui::KeybindingPlatform::current().operating_system(),
+    )
+    .map_err(|error| io::Error::other(format!("invalid acceptance key {key}: {error}")))?;
     window.update(cx, |_, window, app| {
         let _ = window.dispatch_event(
             KeyDownEvent {

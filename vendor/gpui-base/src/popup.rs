@@ -1,5 +1,3 @@
-// @author kongweiguang
-
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
@@ -9,7 +7,7 @@ use gpui::{
 };
 
 use crate::{
-    Align, Placement, Positioner, ResolvedPosition, StyledExt as _,
+    Align, LayoutDirection, Placement, Positioner, ResolvedPosition, StyledExt as _,
     positioner::{frame_insets, vertical_side_space},
 };
 
@@ -49,7 +47,6 @@ pub struct Popup {
 }
 
 impl Popup {
-    /// 初始化保持 corner 定位；side 翻转只由调用方显式启用。
     pub fn new(id: impl Into<ElementId>, trigger: impl IntoElement) -> Self {
         let id = id.into();
         Self {
@@ -79,18 +76,24 @@ impl Popup {
     }
 
     /// 在首选边空间不足时翻转到触发器另一侧，并保留 anchor 的对齐方式。
+    ///
+    /// @author kongweiguang
     pub fn auto_flip(mut self) -> Self {
         self.auto_flip = true;
         self
     }
 
     /// Constrain content width to the trigger width clamped to `[min, max]`, then the viewport minus 16px.
+    ///
+    /// @author kongweiguang
     pub fn trigger_width(mut self, min: Pixels, max: Pixels) -> Self {
         self.trigger_width = Some((min, max));
         self
     }
 
     /// 在垂直锚点菜单中按触发器所在边计算首帧最大高度，避免内容先溢出再调整。
+    ///
+    /// @author kongweiguang
     pub fn available_height(mut self, minimum_space: Pixels, max_height: Pixels) -> Self {
         self.auto_flip = true;
         self.available_height = Some((minimum_space.max(px(0.)), max_height.max(px(0.))));
@@ -133,6 +136,26 @@ impl Popup {
     }
 }
 
+/// The physical anchor for `anchor` in `direction`.
+///
+/// Anchors are written for left-to-right layout; in RTL the horizontal side
+/// is mirrored, so a `TopLeft` popover that hangs from the trigger's start
+/// edge hangs from its right edge instead.
+pub fn logical_anchor(anchor: Anchor, direction: LayoutDirection) -> Anchor {
+    if !direction.is_rtl() {
+        return anchor;
+    }
+    match anchor {
+        Anchor::TopLeft => Anchor::TopRight,
+        Anchor::TopRight => Anchor::TopLeft,
+        Anchor::BottomLeft => Anchor::BottomRight,
+        Anchor::BottomRight => Anchor::BottomLeft,
+        Anchor::LeftCenter => Anchor::RightCenter,
+        Anchor::RightCenter => Anchor::LeftCenter,
+        Anchor::TopCenter | Anchor::BottomCenter => anchor,
+    }
+}
+
 /// Match the popup's anchor to the opposite edge of the measured trigger.
 fn anchor_position(anchor: Anchor, trigger: Bounds<Pixels>, offset: Pixels) -> Point<Pixels> {
     match anchor {
@@ -147,8 +170,10 @@ fn anchor_position(anchor: Anchor, trigger: Bounds<Pixels>, offset: Pixels) -> P
     }
 }
 
-/// 将 legacy anchor 解释为 side 定位首选边和沿边对齐，不改变默认 corner 路径。
-fn side_preferences(anchor: Anchor) -> (Placement, Align) {
+/// 将逻辑 anchor 解释为 side 定位的首选物理边和逻辑沿边对齐，避免在 RTL 下被 Positioner 双重翻转。
+///
+/// @author kongweiguang
+fn side_preferences(anchor: Anchor, direction: LayoutDirection) -> (Placement, Align) {
     match anchor {
         Anchor::TopLeft => (Placement::Bottom, Align::Start),
         Anchor::TopCenter => (Placement::Bottom, Align::Center),
@@ -156,12 +181,28 @@ fn side_preferences(anchor: Anchor) -> (Placement, Align) {
         Anchor::BottomLeft => (Placement::Top, Align::Start),
         Anchor::BottomCenter => (Placement::Top, Align::Center),
         Anchor::BottomRight => (Placement::Top, Align::End),
-        Anchor::LeftCenter => (Placement::Right, Align::Center),
-        Anchor::RightCenter => (Placement::Left, Align::Center),
+        Anchor::LeftCenter => (
+            if direction.is_rtl() {
+                Placement::Left
+            } else {
+                Placement::Right
+            },
+            Align::Center,
+        ),
+        Anchor::RightCenter => (
+            if direction.is_rtl() {
+                Placement::Right
+            } else {
+                Placement::Left
+            },
+            Align::Center,
+        ),
     }
 }
 
 /// Resolve the opt-in trigger width while letting the viewport cap win for narrow windows.
+///
+/// @author kongweiguang
 fn resolve_trigger_width(
     trigger_width: Pixels,
     viewport_width: Pixels,
@@ -189,10 +230,14 @@ impl StatefulInteractiveElement for Popup {}
 
 impl RenderOnce for Popup {
     /// 在默认角定位和显式 side 翻转间分流，并在首帧按共享边缘规则限制长菜单。
+    ///
+    /// @author kongweiguang
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state =
             window.use_keyed_state((self.id, "anchor"), cx, |_, _| PopupAnchorState::default());
-        let anchor = self.anchor;
+        let direction = LayoutDirection::global(cx);
+        let logical = self.anchor;
+        let anchor = logical_anchor(logical, direction);
         let auto_flip = self.auto_flip;
         let track_trigger_width = self.trigger_width.is_some() && self.content.is_some();
         let available_height = self.available_height;
@@ -204,6 +249,9 @@ impl RenderOnce for Popup {
             offset,
         )));
 
+        // A closed popup places nothing: it notes its trigger's bounds, for when
+        // it opens, without asking for another frame.
+        let has_content = self.content.is_some();
         let root = self
             .base
             .child(self.trigger)
@@ -213,7 +261,6 @@ impl RenderOnce for Popup {
                         let state = state.clone();
                         let position = position.clone();
                         let trigger_bounds = trigger_bounds.clone();
-                        let track_trigger_width = track_trigger_width;
                         move |bounds, window, cx| {
                             trigger_bounds.set(bounds);
                             position.set(anchor_position(anchor, bounds, offset));
@@ -227,7 +274,7 @@ impl RenderOnce for Popup {
                                 state.captured = true;
                                 (first, geometry_changed)
                             });
-                            if first || (track_trigger_width && geometry_changed) {
+                            if (first && has_content) || (track_trigger_width && geometry_changed) {
                                 window.request_animation_frame();
                             }
                         }
@@ -267,7 +314,7 @@ impl RenderOnce for Popup {
                     window.client_inset().unwrap_or(px(0.)),
                 );
                 let margin = frame.map(|inset| *inset + WINDOW_MARGIN);
-                let (preferred, _) = side_preferences(anchor);
+                let (preferred, _) = side_preferences(logical, direction);
                 let (_, available) = vertical_side_space(
                     trigger_bounds.get(),
                     window.viewport_size(),
@@ -293,7 +340,7 @@ impl RenderOnce for Popup {
         };
 
         let positioner = if auto_flip {
-            let (placement, align) = side_preferences(anchor);
+            let (placement, align) = side_preferences(logical, direction);
             let positioner = Positioner::side(trigger_bounds.get())
                 .placement(placement)
                 .align(align)
@@ -331,15 +378,6 @@ mod tests {
     use super::*;
     use gpui::{Context, Render, px};
 
-    /// Height constraints opt into side placement and clamp invalid sizes at the behavior boundary.
-    #[test]
-    fn available_height_enables_side_placement_and_clamps_sizes() {
-        let popup = Popup::new("height", div()).available_height(px(-1.), px(320.));
-
-        assert!(popup.auto_flip);
-        assert_eq!(popup.available_height, Some((px(0.), px(320.))));
-    }
-
     #[test]
     fn resolved_corner_preserves_existing_anchor_math() {
         let bounds = Bounds {
@@ -356,65 +394,16 @@ mod tests {
         );
     }
 
-    /// 锚点映射必须先保留原始 preferred side 与沿边对齐，再交由 side resolver 决定是否翻转。
     #[test]
-    fn side_preferences_preserve_anchor_side_and_alignment() {
+    fn rtl_mirrors_the_horizontal_side_of_the_anchor() {
+        let rtl = LayoutDirection::Rtl;
+        assert_eq!(logical_anchor(Anchor::TopLeft, rtl), Anchor::TopRight);
+        assert_eq!(logical_anchor(Anchor::BottomRight, rtl), Anchor::BottomLeft);
+        assert_eq!(logical_anchor(Anchor::LeftCenter, rtl), Anchor::RightCenter);
+        assert_eq!(logical_anchor(Anchor::TopCenter, rtl), Anchor::TopCenter);
         assert_eq!(
-            side_preferences(Anchor::TopLeft),
-            (Placement::Bottom, Align::Start)
-        );
-        assert_eq!(
-            side_preferences(Anchor::TopCenter),
-            (Placement::Bottom, Align::Center)
-        );
-        assert_eq!(
-            side_preferences(Anchor::TopRight),
-            (Placement::Bottom, Align::End)
-        );
-        assert_eq!(
-            side_preferences(Anchor::BottomLeft),
-            (Placement::Top, Align::Start)
-        );
-        assert_eq!(
-            side_preferences(Anchor::BottomCenter),
-            (Placement::Top, Align::Center)
-        );
-        assert_eq!(
-            side_preferences(Anchor::BottomRight),
-            (Placement::Top, Align::End)
-        );
-        assert_eq!(
-            side_preferences(Anchor::LeftCenter),
-            (Placement::Right, Align::Center)
-        );
-        assert_eq!(
-            side_preferences(Anchor::RightCenter),
-            (Placement::Left, Align::Center)
-        );
-    }
-
-    /// Width follows the trigger within its configured range, while the viewport always wins.
-    #[test]
-    fn trigger_width_clamps_trigger_and_viewport_sizes() {
-        assert_eq!(
-            resolve_trigger_width(px(80.), px(800.), px(240.), px(360.)),
-            px(240.)
-        );
-        assert_eq!(
-            resolve_trigger_width(px(300.), px(800.), px(240.), px(360.)),
-            px(300.)
-        );
-        assert_eq!(
-            resolve_trigger_width(px(500.), px(800.), px(240.), px(360.)),
-            px(360.)
-        );
-        assert_eq!(
-            resolve_trigger_width(px(300.), px(280.), px(240.), px(360.)),
-            px(264.)
-        );
-        assert_eq!(
-            resolve_trigger_width(px(300.), px(800.), px(360.), px(240.)),
-            px(300.)
+            logical_anchor(Anchor::TopLeft, LayoutDirection::Ltr),
+            Anchor::TopLeft
         );
     }
 
@@ -432,44 +421,6 @@ mod tests {
                 div()
                     .debug_selector(|| "popup-content".into())
                     .size(px(20.)),
-            )
-        }
-    }
-
-    struct AutoFlipHarness {
-        origin: Point<Pixels>,
-        trigger_width: Pixels,
-        resolved: Rc<Cell<Option<Placement>>>,
-    }
-
-    impl Render for AutoFlipHarness {
-        /// 固定触发器起点以覆盖边缘翻转，并允许测试在布局重排后移动同一实例。
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let resolved = self.resolved.clone();
-            div().size_full().child(
-                div()
-                    .absolute()
-                    .left(self.origin.x)
-                    .top(self.origin.y)
-                    .child(
-                        Popup::new(
-                            "auto-flip-popup",
-                            div()
-                                .debug_selector(|| "auto-flip-trigger".into())
-                                .w(self.trigger_width)
-                                .h(px(40.)),
-                        )
-                        .anchor(Anchor::BottomLeft)
-                        .auto_flip()
-                        .trigger_width(px(240.), px(360.))
-                        .on_position(move |position, _| resolved.set(position.placement))
-                        .content(
-                            div()
-                                .debug_selector(|| "auto-flip-content".into())
-                                .w_full()
-                                .h(px(20.)),
-                        ),
-                    ),
             )
         }
     }
@@ -542,6 +493,53 @@ mod tests {
         assert!(background_hovered.get());
     }
 
+    /// A popup that may open later.
+    struct ClosedHarness {
+        open: bool,
+    }
+
+    impl Render for ClosedHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let popup = Popup::new(
+                "popup",
+                div()
+                    .debug_selector(|| "popup-trigger".into())
+                    .size(px(100.)),
+            );
+            if self.open {
+                popup.content(
+                    div()
+                        .debug_selector(|| "popup-content".into())
+                        .size(px(20.)),
+                )
+            } else {
+                popup
+            }
+        }
+    }
+
+    /// A closed popup notes its trigger's bounds without asking for another
+    /// frame: a list of rows holding closed popups is not drawn again for
+    /// each row that shows. Opened, it places its content at once.
+    #[gpui::test]
+    fn a_closed_popup_asks_for_no_frame_and_opens_at_once(cx: &mut gpui::TestAppContext) {
+        let (view, window) = cx.add_window_view(|_, _| ClosedHarness { open: false });
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert_eq!(window.simulate_next_frame(cx), 0, "no frame was asked for");
+        });
+
+        view.update(window, |harness, cx| {
+            harness.open = true;
+            cx.notify();
+        });
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(
+            window.debug_bounds("popup-content").unwrap().size,
+            gpui::Size::new(px(20.), px(20.))
+        );
+    }
+
     #[gpui::test]
     fn trigger_capture_enables_deferred_content_on_the_next_frame(cx: &mut gpui::TestAppContext) {
         let (_, window) = cx.add_window_view(|_, _| Harness);
@@ -558,7 +556,125 @@ mod tests {
         );
     }
 
-    /// 验证边缘翻转使用真实可用空间，且 resize/reflow 后定位读取当前帧 bounds。
+    #[test]
+    fn available_height_enables_side_placement_and_clamps_sizes() {
+        let popup = Popup::new("height", div()).available_height(px(-1.), px(320.));
+        assert!(popup.auto_flip);
+        assert_eq!(popup.available_height, Some((px(0.), px(320.))));
+    }
+
+    #[test]
+    fn side_preferences_preserve_anchor_side_and_alignment() {
+        let ltr = LayoutDirection::Ltr;
+        let rtl = LayoutDirection::Rtl;
+        assert_eq!(
+            side_preferences(Anchor::TopLeft, ltr),
+            (Placement::Bottom, Align::Start)
+        );
+        assert_eq!(
+            side_preferences(Anchor::TopCenter, ltr),
+            (Placement::Bottom, Align::Center)
+        );
+        assert_eq!(
+            side_preferences(Anchor::TopRight, ltr),
+            (Placement::Bottom, Align::End)
+        );
+        assert_eq!(
+            side_preferences(Anchor::BottomLeft, ltr),
+            (Placement::Top, Align::Start)
+        );
+        assert_eq!(
+            side_preferences(Anchor::BottomCenter, ltr),
+            (Placement::Top, Align::Center)
+        );
+        assert_eq!(
+            side_preferences(Anchor::BottomRight, ltr),
+            (Placement::Top, Align::End)
+        );
+        assert_eq!(
+            side_preferences(Anchor::LeftCenter, ltr),
+            (Placement::Right, Align::Center)
+        );
+        assert_eq!(
+            side_preferences(Anchor::RightCenter, ltr),
+            (Placement::Left, Align::Center)
+        );
+        // RTL 仅镜像物理左右 side，水平对齐保持逻辑值交由 Positioner::side_origin 解析。
+        assert_eq!(
+            side_preferences(Anchor::TopLeft, rtl),
+            (Placement::Bottom, Align::Start)
+        );
+        assert_eq!(
+            side_preferences(Anchor::LeftCenter, rtl),
+            (Placement::Left, Align::Center)
+        );
+        assert_eq!(
+            side_preferences(Anchor::RightCenter, rtl),
+            (Placement::Right, Align::Center)
+        );
+    }
+
+    #[test]
+    fn trigger_width_clamps_trigger_and_viewport_sizes() {
+        assert_eq!(
+            resolve_trigger_width(px(80.), px(800.), px(240.), px(360.)),
+            px(240.)
+        );
+        assert_eq!(
+            resolve_trigger_width(px(300.), px(800.), px(240.), px(360.)),
+            px(300.)
+        );
+        assert_eq!(
+            resolve_trigger_width(px(500.), px(800.), px(240.), px(360.)),
+            px(360.)
+        );
+        assert_eq!(
+            resolve_trigger_width(px(300.), px(280.), px(240.), px(360.)),
+            px(264.)
+        );
+        assert_eq!(
+            resolve_trigger_width(px(300.), px(800.), px(360.), px(240.)),
+            px(300.)
+        );
+    }
+
+    struct AutoFlipHarness {
+        origin: Point<Pixels>,
+        trigger_width: Pixels,
+        resolved: Rc<Cell<Option<Placement>>>,
+    }
+
+    impl Render for AutoFlipHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let resolved = self.resolved.clone();
+            div().size_full().child(
+                div()
+                    .absolute()
+                    .left(self.origin.x)
+                    .top(self.origin.y)
+                    .child(
+                        Popup::new(
+                            "auto-flip-popup",
+                            div()
+                                .debug_selector(|| "auto-flip-trigger".into())
+                                .w(self.trigger_width)
+                                .h(px(40.)),
+                        )
+                        .anchor(Anchor::BottomLeft)
+                        .auto_flip()
+                        .trigger_width(px(240.), px(360.))
+                        .on_position(move |position, _| resolved.set(position.placement))
+                        .content(
+                            div()
+                                .debug_selector(|| "auto-flip-content".into())
+                                .w_full()
+                                .h(px(20.)),
+                        ),
+                    ),
+            )
+        }
+    }
+
     #[gpui::test]
     fn auto_flip_uses_available_space_and_tracks_trigger_reflow(cx: &mut gpui::TestAppContext) {
         let resolved = Rc::new(Cell::new(None));

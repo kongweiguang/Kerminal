@@ -302,7 +302,7 @@ async fn cancel_and_retry(h: &Harness, remote: &str) {
         digest.update(&block);
     }
     drop(file);
-    let expected_hash = format!("{:x}", digest.finalize());
+    let expected_hash = kerminal_infrastructure::encode_lower_hex(&digest.finalize());
     let destination = format!("{remote}/retry.bin");
     let queued = h
         .call(

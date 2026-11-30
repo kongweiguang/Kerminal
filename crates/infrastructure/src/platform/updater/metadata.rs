@@ -200,6 +200,7 @@ fn build_client_from_builder(
     mut builder: ClientBuilder,
     additional_trust_roots: &[Certificate],
 ) -> AppResult<Client> {
+    crate::ensure_rustls_ring_provider();
     for certificate in additional_trust_roots {
         builder = builder.add_root_certificate(certificate.clone());
     }

@@ -38,7 +38,7 @@ fn settings_failed_save_recovery_stays_visible_across_pages(app: &mut TestAppCon
             let (before, visible) = target_geometry(visual, "preferences-retry-save");
             assert!(visible, "retry must be visible in {section:?}");
             let clip = visual.update(|_, cx| panel.read(cx).content_scroll.bounds());
-            visual.simulate_event(ScrollWheelEvent {
+            visual.simulate_event(ScrollEvent {
                 position: clip.center(),
                 delta: ScrollDelta::Lines(point(0., -40.)),
                 ..Default::default()

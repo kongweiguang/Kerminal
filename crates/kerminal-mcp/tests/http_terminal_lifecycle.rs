@@ -40,7 +40,7 @@ use kerminal_mcp::{McpServer, McpServerConfig, McpServices};
 use rmcp::{
     RoleClient, ServiceExt,
     model::{
-        CallToolRequestParams, ClientInfo, InitializeRequestParams, PaginatedRequestParams, Tool,
+        CallToolRequestParams, ClientConfig, InitializeRequestParams, PaginatedRequestParams, Tool,
     },
     service::RunningService,
     transport::{
@@ -466,7 +466,8 @@ async fn fixed_core_catalog_rejects_every_removed_tool() {
     )
     .await
     .expect("server starts");
-    let client = ClientInfo::default()
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let client = ClientConfig::default()
         .serve(StreamableHttpClientTransport::from_config(
             StreamableHttpClientTransportConfig::with_uri(server.endpoint()),
         ))
@@ -563,10 +564,11 @@ async fn rmcp_http_runs_headless_terminal_lifecycle_and_shutdowns_with_client_op
     )
     .await
     .expect("MCP server starts");
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let transport = StreamableHttpClientTransport::from_config(
         StreamableHttpClientTransportConfig::with_uri(server.endpoint()),
     );
-    let client = ClientInfo::default()
+    let client = ClientConfig::default()
         .serve(transport)
         .await
         .expect("MCP handshake succeeds");
@@ -950,10 +952,11 @@ async fn agent_scoped_resize_and_close_require_matching_scope_id_without_target_
     )
     .await
     .expect("MCP server starts");
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let transport = StreamableHttpClientTransport::from_config(
         StreamableHttpClientTransportConfig::with_uri(server.agent_endpoint(&agent_id)),
     );
-    let client = ClientInfo::default()
+    let client = ClientConfig::default()
         .serve(transport)
         .await
         .expect("Agent-scoped MCP client connects");

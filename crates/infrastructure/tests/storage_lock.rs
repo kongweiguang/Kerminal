@@ -29,7 +29,7 @@ fn write_v1_owner(path: &Path, pid: u32, process_started_at_unix_seconds: u64, n
 
 /// 读取当前测试进程启动时间，用于构造旧版能识别的活跃 owner。
 fn current_process_started_at() -> u64 {
-    let system = System::new_all();
+    let system = System::new_all().expect("read system processes");
     system
         .process(Pid::from_u32(std::process::id()))
         .map(|process| process.start_time())
@@ -39,7 +39,7 @@ fn current_process_started_at() -> u64 {
 
 /// 选择当前平台可表示范围内的高位 PID，避免 Unix 将测试 PID 转换溢出。
 fn unused_process_id() -> u32 {
-    let system = System::new_all();
+    let system = System::new_all().expect("read system processes");
     #[cfg(windows)]
     let mut candidates = (u32::MAX - 1024..=u32::MAX).rev();
     #[cfg(unix)]

@@ -316,7 +316,8 @@ impl RootView {
         } else {
             snapshot.resolution.1.clamp(480, 1000)
         };
-        let bounds = WindowBounds::centered(size(px(f32::from(width)), px(f32::from(height))), cx);
+        let bounds =
+            WindowBounds::centered(None, size(px(f32::from(width)), px(f32::from(height))), cx);
         let options = WindowOptions {
             window_bounds: Some(bounds),
             titlebar: Some(TitlebarOptions {

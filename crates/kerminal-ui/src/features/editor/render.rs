@@ -276,6 +276,7 @@ impl Render for FileEditorWorkspace {
                     .context_menu(move |menu, _, _| {
                         editor_tab_context_menu(
                             menu,
+                            theme,
                             tab_workspace.clone(),
                             action_endpoint.clone(),
                             load_generation,
@@ -1187,6 +1188,7 @@ impl FileEditorWorkspace {
                 .context_menu(move |menu, _, _| {
                     editor_context_menu(
                         menu,
+                        theme,
                         editor_focus.clone(),
                         workspace.clone(),
                         can_edit,

@@ -2,9 +2,9 @@ use crate::{ActiveTheme, Disableable, StyledExt, h_flex};
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement, MouseButton,
     ParentElement, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    StyleRefinement, Styled, Window, prelude::FluentBuilder as _,
+    StyleRefinement, Styled, Window, accesskit::Toggled, prelude::FluentBuilder as _,
 };
-use gpui_base::TestSupportExt as _;
+use gpui_base::{LogicalStyledExt as _, TestSupportExt as _};
 use smallvec::SmallVec;
 
 #[derive(IntoElement)]
@@ -15,24 +15,24 @@ pub(crate) struct MenuItemElement {
     interactive_style: Option<StyleRefinement>,
     disabled: bool,
     selected: bool,
+    checked: Option<bool>,
     on_click: Option<Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>>,
     on_hover: Option<Box<dyn Fn(&bool, &mut Window, &mut App) + 'static>>,
     children: SmallVec<[AnyElement; 2]>,
 }
 
 impl MenuItemElement {
-    /// Create a row whose interactive appearance remains the component default unless its owner opts in.
-    ///
-    /// @author kongweiguang
+    /// Create a new MenuItem with the given ID.
     pub(crate) fn new(id: impl Into<ElementId>) -> Self {
         let id: ElementId = id.into();
         Self {
-            id: id.clone(),
+            id,
             aria_label: None,
             style: StyleRefinement::default(),
             interactive_style: None,
             disabled: false,
             selected: false,
+            checked: None,
             on_click: None,
             on_hover: None,
             children: SmallVec::new(),
@@ -53,6 +53,14 @@ impl MenuItemElement {
     /// @author kongweiguang
     pub(crate) fn interactive_style(mut self, style: StyleRefinement) -> Self {
         self.interactive_style = Some(style);
+        self
+    }
+
+    /// Set whether the menu item is checked, for assistive technology, or
+    /// `None` for an item that is not an option. The check mark itself is
+    /// drawn by the menu.
+    pub(crate) fn checked(mut self, checked: Option<bool>) -> Self {
+        self.checked = checked;
         self
     }
 
@@ -113,11 +121,19 @@ impl RenderOnce for MenuItemElement {
         let selected_style = self.interactive_style;
 
         h_flex()
+            .flex_row_dir(cx)
             .id(self.id)
             .test_support()
             .role(Role::MenuItem)
             .when_some(self.aria_label, |this, label| this.aria_label(label))
             .aria_selected(self.selected)
+            .when_some(self.checked, |this, checked| {
+                this.aria_toggled(if checked {
+                    Toggled::True
+                } else {
+                    Toggled::False
+                })
+            })
             .gap_x_1()
             .py_1()
             .px_2()

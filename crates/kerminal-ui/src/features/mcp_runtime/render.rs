@@ -275,11 +275,13 @@ fn state_label(state: McpRuntimeState) -> gpui_kit::SharedString {
     }
 }
 
-/// 按语义令牌突出错误和活跃状态，确保浅色与深色主题均有足够对比。
+/// 按语义令牌区分错误、运行中与过渡状态，不随应用品牌色板漂移。
+///
+/// @author kongweiguang
 fn state_color(theme: ThemeTokens, state: McpRuntimeState) -> gpui_kit::Hsla {
     match state {
         McpRuntimeState::Unavailable | McpRuntimeState::Failed => theme.error,
-        McpRuntimeState::Running => theme.accent,
+        McpRuntimeState::Running => theme.success,
         _ => theme.muted,
     }
 }

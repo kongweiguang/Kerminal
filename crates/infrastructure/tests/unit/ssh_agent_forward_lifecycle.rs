@@ -23,7 +23,7 @@ impl client::Handler for ForwardClient {
     /// 只在隔离 loopback 测试中接受临时服务端密钥。
     async fn check_server_key(
         &mut self,
-        _: &russh::keys::ssh_key::PublicKey,
+        _: &russh::keys::PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
         Ok(true)
     }

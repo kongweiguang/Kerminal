@@ -66,7 +66,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     // 与 P3/P5 验收一致：预先写入当前格式，避免空根首次迁移和验收日志产生 journal 竞态。
     fs::write(
         config_directory.join(".kerminal-format.toml"),
-        b"data_format = 4\nmigration_contract = 4\n",
+        b"data_format = 4\nmigration_contract = 5\n",
     )?;
     let output = options.output.canonicalize()?;
     let config = config_directory.canonicalize()?;
@@ -192,11 +192,13 @@ fn plugin_digest(
         .get(&platform)
         .ok_or_else(|| io::Error::other("主机表单验收插件未声明当前平台可执行入口"))?;
     digest.update(fs::read(prepared.directory.join(main))?);
-    Ok(format!("{:x}", digest.finalize()))
+    Ok(kerminal_infrastructure::encode_lower_hex(
+        &digest.finalize(),
+    ))
 }
 
 fn digest(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    kerminal_infrastructure::encode_lower_hex(&Sha256::digest(bytes))
 }
 
 /// 隐藏原生窗口只运行在已证明隔离的桌面，退出等待与截图沿用同一窗口句柄。

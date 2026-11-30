@@ -14,6 +14,7 @@ use std::{
 };
 
 use async_trait::async_trait;
+use gpui_kit::AppContext as _;
 use kerminal_application::{
     AppResult,
     sessions::{SessionChange, SessionChangeKind, SessionSubscription, UiSessionBinding},
@@ -343,7 +344,7 @@ fn memory_workspace_accepts_complete_transient_split_without_a_save_request() {
 #[test]
 fn new_window_and_detach_shortcuts_are_unique_and_resolvable() {
     let preferences = SettingsSnapshot::default().keybindings;
-    let mut app = KeyContext::new_with_defaults();
+    let mut app = KeyContext::new_with_defaults(KeybindingPlatform::current().operating_system());
     app.add(KeybindingContext::App.as_gpui_identifier());
     let mut workspace = KeyContext::default();
     workspace.add(KeybindingContext::Workspace.as_gpui_identifier());
@@ -1140,4 +1141,72 @@ fn secondary_sidebar_toggle_is_window_local_and_isolated_from_primary_layout_upd
             .iter()
             .any(|event| matches!(event, RootViewEvent::PreferencesCommitted))
     );
+}
+
+/// 副窗口构造时沿用主窗口快照与全局语言，既不会在首帧闪现错误侧栏/主题，也不会把已选非系统语言冲回系统默认。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn secondary_window_seeds_initial_settings_without_clobbering_global_locale(
+    app: &mut TestAppContext,
+) {
+    use kerminal_application::preferences::{InterfaceLanguage, ThemeMode};
+
+    struct LocaleRestoreGuard(String);
+    impl Drop for LocaleRestoreGuard {
+        fn drop(&mut self) {
+            gpui_kit::component::set_locale(&self.0);
+        }
+    }
+    let _restore_locale = LocaleRestoreGuard(gpui_kit::component::locale().to_string());
+
+    let (_runtime, primary, visual) =
+        crate::root::external_auth::tests::host_file_workspace_fixture(app, |services| {
+            services.with_system_locale("zh-CN".to_owned())
+        });
+
+    let seeded = visual.update(|window, app| {
+        primary.update(app, |root, cx| {
+            let mut snapshot = SettingsSnapshot {
+                theme_mode: ThemeMode::Light,
+                interface_language: InterfaceLanguage::EnUs,
+                ..Default::default()
+            };
+            snapshot.workbench_layout.host_sidebar_collapsed = true;
+            root.apply_settings_snapshot(snapshot, window, cx);
+            let services = root.services.clone();
+            let initial_theme = Some(root.window_theme_mode());
+            let initial_settings = root.window_settings_snapshot();
+            (services, initial_theme, initial_settings)
+        })
+    });
+    let (services, initial_theme, initial_settings) = seeded;
+    assert_eq!(
+        crate::locale::current_language(),
+        crate::locale::UiLanguage::EnUs
+    );
+
+    let secondary = visual.update(|window, app| {
+        app.new(|cx| {
+            RootView::new_for_window(
+                services,
+                WindowRole::Secondary { window_id: 22 },
+                initial_theme,
+                initial_settings,
+                window,
+                cx,
+            )
+        })
+    });
+    assert_eq!(
+        crate::locale::current_language(),
+        crate::locale::UiLanguage::EnUs,
+        "opening a secondary window must not reset global locale back to system_locale"
+    );
+    visual.update(|_, app| {
+        let secondary = secondary.read(app);
+        assert!(secondary.host_sidebar_collapsed);
+        assert_eq!(secondary.window_theme_mode(), ThemeMode::Light);
+        assert!(secondary.settings_snapshot.is_some());
+    });
 }

@@ -502,7 +502,11 @@ fn press_terminal_key(
     key: &str,
 ) -> Result<(), Box<dyn Error>> {
     let _ = frame_signature(cx, window)?;
-    let keystroke = Keystroke::parse(key).map_err(io::Error::other)?;
+    let keystroke = Keystroke::parse_with_os(
+        key,
+        kerminal_ui::KeybindingPlatform::current().operating_system(),
+    )
+    .map_err(io::Error::other)?;
     window.update(cx, |_, window, app| {
         let _ = window.dispatch_event(
             KeyDownEvent {
