@@ -85,6 +85,7 @@ struct QuickOpenInteractionHarness {
     delivered_events: Vec<QuickOpenEvent>,
     owner_open_at_delivery: Vec<bool>,
     canvas_mouse_downs: usize,
+    canvas_mouse_ups: usize,
     canvas_mouse_moves: usize,
     canvas_scrolls: usize,
     nc_control_hits: usize,
@@ -105,6 +106,7 @@ impl QuickOpenInteractionHarness {
             delivered_events: Vec::new(),
             owner_open_at_delivery: Vec::new(),
             canvas_mouse_downs: 0,
+            canvas_mouse_ups: 0,
             canvas_mouse_moves: 0,
             canvas_scrolls: 0,
             nc_control_hits: 0,
@@ -119,6 +121,9 @@ impl Render for QuickOpenInteractionHarness {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let canvas_mouse_down = cx.listener(|root, _, _, _| {
             root.canvas_mouse_downs += 1;
+        });
+        let canvas_mouse_up = cx.listener(|root, _, _, _| {
+            root.canvas_mouse_ups += 1;
         });
         let canvas_mouse_move = cx.listener(|root, _: &MouseMoveEvent, _, _| {
             root.canvas_mouse_moves += 1;
@@ -139,6 +144,7 @@ impl Render for QuickOpenInteractionHarness {
                     .id("quick-open-canvas-probe")
                     .size_full()
                     .on_mouse_down(MouseButton::Left, canvas_mouse_down)
+                    .on_mouse_up(MouseButton::Left, canvas_mouse_up)
                     .on_mouse_move(canvas_mouse_move)
                     .on_scroll(canvas_scroll)
                     .child(
@@ -198,18 +204,23 @@ impl Render for QuickOpenInteractionHarness {
                     cancel_owner.update(app, |owner, cx| owner.close(None, window, cx));
                 });
             });
+        let dismiss_owner = self.owner.clone();
         surface = surface.child(
-            super::view::quick_open_overlay_surface(crate::theme::ThemeTokens::current(window, cx))
-                .child(
-                    div()
-                        .id("quick-open-modal")
-                        .debug_selector(|| "quick-open-command-frame".to_owned())
-                        .mt(px(54.))
-                        .w(px(720.))
-                        .max_w_full()
-                        .max_h(px(560.))
-                        .child(command),
-                ),
+            super::view::quick_open_overlay_surface(
+                crate::theme::ThemeTokens::current(window, cx),
+                move |_, window, app| {
+                    dismiss_owner.update(app, |owner, cx| owner.close(None, window, cx));
+                },
+            )
+            .child(
+                super::view::quick_open_modal_surface()
+                    .debug_selector(|| "quick-open-command-frame".to_owned())
+                    .mt(px(54.))
+                    .w(px(720.))
+                    .max_w_full()
+                    .max_h(px(560.))
+                    .child(command),
+            ),
         );
         surface
     }
@@ -364,23 +375,21 @@ fn focused_input_query_and_enter_confirmation_follow_kit_effect_order(app: &mut 
         .debug_bounds("quick-open-interaction-root")
         .expect("Quick Open root was drawn");
     let blank_position = root_bounds.origin + point(px(8.), px(8.));
-    simulate_click_at(visual, blank_position);
     scroll_empty_overlay(visual);
-    click_nc_close_area(visual);
-    let (canvas_mouse_downs, canvas_mouse_moves, canvas_scrolls, nc_control_hits, is_open) = visual
-        .update(|_, app| {
+    let (canvas_mouse_downs, canvas_mouse_ups, canvas_mouse_moves, canvas_scrolls, is_open) =
+        visual.update(|_, app| {
             (
                 root.read_with(app, |root, _| root.canvas_mouse_downs),
+                root.read_with(app, |root, _| root.canvas_mouse_ups),
                 root.read_with(app, |root, _| root.canvas_mouse_moves),
                 root.read_with(app, |root, _| root.canvas_scrolls),
-                root.read_with(app, |root, _| root.nc_control_hits),
                 owner.read_with(app, |owner, _| owner.is_open),
             )
         });
     assert_eq!(canvas_mouse_downs, 0);
+    assert_eq!(canvas_mouse_ups, 0);
     assert_eq!(canvas_mouse_moves, 0);
     assert_eq!(canvas_scrolls, 0);
-    assert_eq!(nc_control_hits, 0);
     assert!(is_open);
 
     visual.simulate_input("!");
@@ -498,4 +507,101 @@ fn escape_clears_then_defers_close_and_reopen_has_no_old_event(app: &mut TestApp
     assert!(state.0);
     assert_eq!(state.1, "MCP");
     assert_eq!(event_count, 1);
+}
+
+/// 点击遮罩空白区和标题栏覆盖区都应关闭面板且不把按下/抬起泄漏给底层；
+/// 框内点击或框内拖选到外部松手、外部按下拖入框内松手都不应误关。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn clicking_outside_dismisses_without_leaking_and_in_modal_drags_stay_open(
+    app: &mut TestAppContext,
+) {
+    let (root, owner, visual) = fixture(app);
+    settle(visual);
+
+    let root_bounds = visual
+        .debug_bounds("quick-open-interaction-root")
+        .expect("Quick Open root was drawn");
+    let command_bounds = visual
+        .debug_bounds("quick-open-command-frame")
+        .expect("Quick Open command frame was drawn");
+    let blank_position = root_bounds.origin + point(px(8.), px(8.));
+    let query_position = command_bounds.origin + point(px(180.), px(18.));
+
+    // 1. 框内点击并输入，再从输入框拖拽到遮罩外部松手，不应误关面板。
+    simulate_click_at(visual, query_position);
+    visual.simulate_input("MCP");
+    settle(visual);
+    visual.simulate_mouse_down(query_position, MouseButton::Left, Default::default());
+    render_visual_frame(visual);
+    visual.simulate_mouse_move(blank_position, None, Default::default());
+    render_visual_frame(visual);
+    visual.simulate_mouse_up(blank_position, MouseButton::Left, Default::default());
+    settle(visual);
+    assert!(
+        visual.update(|_, app| owner.read(app).is_open),
+        "从搜索框内拖选到遮罩外松手不得误关面板"
+    );
+
+    // 2. 遮罩外按下再拖入框内松手，同样不应关闭面板。
+    visual.simulate_mouse_move(blank_position, None, Default::default());
+    render_visual_frame(visual);
+    visual.simulate_mouse_down(blank_position, MouseButton::Left, Default::default());
+    render_visual_frame(visual);
+    visual.simulate_mouse_move(query_position, None, Default::default());
+    render_visual_frame(visual);
+    visual.simulate_mouse_up(query_position, MouseButton::Left, Default::default());
+    settle(visual);
+    assert!(
+        visual.update(|_, app| owner.read(app).is_open),
+        "遮罩按下后移入面板松手不得关闭面板"
+    );
+
+    // 3. 在遮罩空白处完成点击，应关闭面板、清空查询并发出 Dismissed，且底层收不到按下或抬起。
+    simulate_click_at(visual, blank_position);
+    settle(visual);
+    let (is_open, query, events, open_at_delivery, downs, ups) = visual.update(|_, app| {
+        (
+            owner.read(app).is_open,
+            owner.read_with(app, |owner, app| {
+                owner.command_state.read(app).query(app).to_string()
+            }),
+            root.read(app).delivered_events.clone(),
+            root.read(app).owner_open_at_delivery.clone(),
+            root.read(app).canvas_mouse_downs,
+            root.read(app).canvas_mouse_ups,
+        )
+    });
+    assert!(!is_open, "点击遮罩空白区应关闭 Quick Open");
+    assert!(query.is_empty(), "外部点击关闭后应清空残留查询");
+    assert!(matches!(
+        events.as_slice(),
+        [QuickOpenEvent::Dismissed { .. }]
+    ));
+    assert_eq!(open_at_delivery, [false]);
+    assert_eq!(downs, 0, "关闭前的遮罩点击不得穿透按下到底层 Canvas");
+    assert_eq!(ups, 0, "关闭前的遮罩点击不得把松手事件漏到底层 Canvas");
+
+    // 4. 重开后点击右上角窗口控制区覆盖位，同样只关闭面板而不命中底层关闭按钮。
+    visual.update(|window, app| {
+        owner.update(app, |owner, cx| owner.open(window, cx));
+    });
+    settle(visual);
+    click_nc_close_area(visual);
+    settle(visual);
+    let (is_open, nc_hits, event_count) = visual.update(|_, app| {
+        (
+            owner.read(app).is_open,
+            root.read(app).nc_control_hits,
+            root.read(app).delivered_events.len(),
+        )
+    });
+    assert!(!is_open, "点击遮罩覆盖的标题栏区域应关闭 Quick Open");
+    assert_eq!(nc_hits, 0, "遮罩关闭点击不得穿透到底层窗口控制区");
+    assert_eq!(event_count, 2);
+
+    // 5. 关闭后再点击同一位置，底层探针正常收到事件，确认探针有效。
+    simulate_click_at(visual, blank_position);
+    assert_eq!(visual.update(|_, app| root.read(app).canvas_mouse_downs), 1);
 }

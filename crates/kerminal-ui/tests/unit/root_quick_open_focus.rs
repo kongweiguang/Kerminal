@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use gpui_kit::{TestAppContext, base::active_focus_trap};
+use gpui_kit::{MouseButton, TestAppContext, base::active_focus_trap, point, px};
 
 use std::sync::Arc;
 
@@ -119,4 +119,87 @@ fn quick_open_host_selection_restores_trigger_without_connecting(app: &mut TestA
         sessions.creates.lock().unwrap().is_empty(),
         "选择主机不能自动连接"
     );
+}
+
+/// 真实 Root 与 QuickOpenView 链路下，点击面板内部保持打开，点击遮罩外部关闭并归还原焦点。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn quick_open_outside_click_dismisses_and_restores_trigger_focus(app: &mut TestAppContext) {
+    let (runtime, root, _, _, visual) = fixture(app);
+    settle(&runtime, visual);
+    let origin = visual.update(|window, app| {
+        window.draw(app).clear(app);
+        window.focus_next(app);
+        let origin = window.focused(app).expect("工作台存在真实可聚焦控件");
+        assert_ne!(origin, root.read(app).focus_handle);
+        origin
+    });
+
+    for mode in [QuickOpenMode::CommandPalette, QuickOpenMode::QuickOpen] {
+        visual.update(|window, app| {
+            root.update(app, |root, cx| root.open_quick_open(mode, window, cx));
+        });
+        settle(&runtime, visual);
+        visual.update(|window, app| window.draw(app).clear(app));
+
+        let modal_bounds = visual
+            .debug_bounds("quick-open-modal")
+            .expect("Quick Open 模态面板应已渲染");
+        let inside_position = modal_bounds.origin + point(px(120.), px(18.));
+        visual.simulate_mouse_move(inside_position, None, Default::default());
+        visual.update(|window, app| window.draw(app).clear(app));
+        visual.simulate_mouse_down(inside_position, MouseButton::Left, Default::default());
+        visual.update(|window, app| window.draw(app).clear(app));
+        visual.simulate_mouse_up(inside_position, MouseButton::Left, Default::default());
+        settle(&runtime, visual);
+        visual.update(|window, app| {
+            window.draw(app).clear(app);
+            assert!(
+                root.read(app).quick_open_modal_open,
+                "点击搜索面板内部不得关闭面板"
+            );
+            assert!(
+                root.read(app)
+                    .quick_open_view
+                    .as_ref()
+                    .is_some_and(|view| view.read(app).is_open()),
+                "点击面板内部后 QuickOpenView 应保持打开"
+            );
+        });
+
+        let outside_position = point(px(8.), px(8.));
+        assert!(
+            !modal_bounds.contains(&outside_position),
+            "测试外部点击坐标必须落在模态面板之外"
+        );
+        visual.simulate_mouse_move(outside_position, None, Default::default());
+        visual.update(|window, app| window.draw(app).clear(app));
+        visual.simulate_mouse_down(outside_position, MouseButton::Left, Default::default());
+        visual.update(|window, app| window.draw(app).clear(app));
+        visual.simulate_mouse_up(outside_position, MouseButton::Left, Default::default());
+        settle(&runtime, visual);
+        visual.update(|window, app| {
+            window.draw(app).clear(app);
+            assert!(
+                !root.read(app).quick_open_modal_open,
+                "点击遮罩空白区后 Root 模态标志应清除"
+            );
+            assert!(
+                root.read(app)
+                    .quick_open_view
+                    .as_ref()
+                    .is_some_and(|view| !view.read(app).is_open()),
+                "点击遮罩空白区后 QuickOpenView 应关闭"
+            );
+            assert!(
+                active_focus_trap(window, app).is_none(),
+                "点击外部关闭后应释放模态焦点陷阱"
+            );
+            assert!(
+                origin.is_focused(window),
+                "点击外部关闭后应恢复发起控件焦点"
+            );
+        });
+    }
 }

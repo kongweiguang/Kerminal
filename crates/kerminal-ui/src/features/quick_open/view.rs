@@ -5,8 +5,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use gpui_kit::{
-    AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, IntoElement, Render,
-    Stateful, Window,
+    App, AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, IntoElement,
+    MouseButton, Render, Stateful, Window,
     component::{
         Disableable as _, FocusTrapElement as _,
         command::{Command, CommandItem, CommandState},
@@ -101,10 +101,13 @@ impl QuickOpenView {
         cx.notify();
     }
 
-    /// 关闭时取消 provider 代次并立即清除短期命令文本与目标快照。
+    /// 关闭时取消 provider 代次并立即清除短期命令文本与目标快照；重复关闭保持幂等。
     ///
     /// @author kongweiguang
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mode.is_none() {
+            return;
+        }
         let origin_binding = self
             .context
             .as_ref()
@@ -436,9 +439,14 @@ impl Render for QuickOpenView {
                 });
             });
 
-        quick_open_overlay_surface(theme).child(
-            div()
-                .id("quick-open-modal")
+        quick_open_overlay_surface(
+            theme,
+            cx.listener(|view, _: &ClickEvent, window, cx| {
+                view.close(window, cx);
+            }),
+        )
+        .child(
+            quick_open_modal_surface()
                 .debug_selector(|| "quick-open-modal".to_owned())
                 .key_context("Modal")
                 .mt(layout.top)
@@ -488,11 +496,15 @@ pub(super) struct QuickOpenLayout {
 }
 
 /// 遮罩必须阻挡鼠标和滚动命中；单纯绘制半透明背景不会在 GPUI 中遮蔽后方 Canvas 或标题栏。
+/// 点击遮罩空白区应关闭面板并截断事件冒泡，且使用 `on_click` 而非 `on_mouse_down` 避免松手事件落到底层终端的鼠标追踪模式。
 /// 保持面板子控件正常接收输入，不用全窗捕获事件吞掉 Input 自己的聚焦、选中或组合输入。
 /// 颜色由调用帧的活动主题提供，已打开的搜索面板换色时也不会残留旧遮罩。
 ///
 /// @author kongweiguang
-pub(super) fn quick_open_overlay_surface(theme: ThemeTokens) -> Stateful<Div> {
+pub(super) fn quick_open_overlay_surface(
+    theme: ThemeTokens,
+    on_dismiss: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
     div()
         .id("quick-open-overlay")
         .absolute()
@@ -502,6 +514,21 @@ pub(super) fn quick_open_overlay_surface(theme: ThemeTokens) -> Stateful<Div> {
         .justify_center()
         .items_start()
         .bg(theme.scrim)
+        .on_click(move |event, window, cx| {
+            cx.stop_propagation();
+            on_dismiss(event, window, cx);
+        })
+}
+
+/// 面板容器阻挡遮罩命中并截断左键按下与点击冒泡，防止框内点击、禁用项点击及输入框拖选到遮罩松手时误关面板。
+///
+/// @author kongweiguang
+pub(super) fn quick_open_modal_surface() -> Stateful<Div> {
+    div()
+        .id("quick-open-modal")
+        .occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(|_, _, cx| cx.stop_propagation())
 }
 
 /// 仅展示当前被查询的数据源；插件命令保留打开时捕获的身份和目标，Root 通过精确 ID 再次校验声明。
