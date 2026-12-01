@@ -26,11 +26,20 @@ fn descriptors() -> Vec<FileDescriptor> {
     ]
 }
 
+/// 规范化测试临时目录根，消除 macOS `/var -> /private/var` 系统级符号链接干扰，同时保留批次内防链接逃逸校验。
+///
+/// @author kongweiguang
+fn canonical_temp_root() -> (tempfile::TempDir, std::path::PathBuf) {
+    let temp = tempfile::tempdir().expect("temporary root");
+    let canonical = fs::canonicalize(temp.path()).unwrap_or_else(|_| temp.path().to_path_buf());
+    (temp, canonical)
+}
+
 /// SIZE 后按 64 KiB 流式写入，全部完成后才替换旧批次和返回顶层路径。
 #[test]
 fn rdp_cliprdr_download_streams_and_replaces_previous_batch() {
-    let temp = tempfile::tempdir().expect("temporary root");
-    let root = temp.path().join("cache");
+    let (_temp, base) = canonical_temp_root();
+    let root = base.join("cache");
     let session = Uuid::new_v4();
     let previous_id = Uuid::new_v4();
     let mut previous =
@@ -98,8 +107,8 @@ fn rdp_cliprdr_download_streams_and_replaces_previous_batch() {
 /// 超大 SIZE 或取消只移除新批次，之前成功的批次保持可粘贴。
 #[test]
 fn rdp_cliprdr_download_rejects_oversize_and_cleans_incomplete_batch() {
-    let temp = tempfile::tempdir().expect("temporary root");
-    let root = temp.path().join("cache");
+    let (_temp, base) = canonical_temp_root();
+    let root = base.join("cache");
     let session = Uuid::new_v4();
     let mut old = ClipboardBatchDirectory::create(&root, session, Uuid::new_v4()).expect("old");
     old.commit().expect("commit");
@@ -173,8 +182,8 @@ fn rdp_cliprdr_download_rejects_oversize_and_cleans_incomplete_batch() {
 /// 没有完整批次时关闭可删除空会话；已完成批次必须保留至工厂关闭。
 #[test]
 fn rdp_cliprdr_cache_removes_empty_session_but_keeps_published_batch() {
-    let temp = tempfile::tempdir().expect("temporary root");
-    let root = temp.path().join("cache");
+    let (_temp, base) = canonical_temp_root();
+    let root = base.join("cache");
     let empty_session = Uuid::new_v4();
     let mut incomplete =
         ClipboardBatchDirectory::create(&root, empty_session, Uuid::new_v4()).expect("batch");
@@ -192,9 +201,9 @@ fn rdp_cliprdr_cache_removes_empty_session_but_keeps_published_batch() {
 /// 已存在的重解析点不能将远端文件创建到批次之外。
 #[test]
 fn rdp_cliprdr_download_rejects_linked_parent_directory() {
-    let temp = tempfile::tempdir().expect("temporary root");
-    let root = temp.path().join("cache");
-    let outside = temp.path().join("outside");
+    let (_temp, base) = canonical_temp_root();
+    let root = base.join("cache");
+    let outside = base.join("outside");
     fs::create_dir(&outside).expect("outside");
     let session = Uuid::new_v4();
     let batch = Uuid::new_v4();

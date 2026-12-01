@@ -2,23 +2,66 @@
 # 此文件在原 .bashrc 之后读取，只包裹 prompt/命令边界，不接管用户命令本身。
 
 if [[ ${__kerminal_shell_integration_active-0} != 1 ]]; then
-    # 不覆盖用户 DEBUG trap、只读提示符或无序的关联数组；它们无法透明串接。
+    # 只读或关联数组型 PROMPT_COMMAND 无法透明串接，直接放弃安装。
     # declare 的标志可能组合为 -ar/-arx，只检查标志部分而不匹配变量正文。
-    [[ -z $(trap -p DEBUG) ]] || return 0
     __kerminal_prompt_declaration=$(declare -p PROMPT_COMMAND 2>/dev/null) || __kerminal_prompt_declaration=
     __kerminal_prompt_flags=${__kerminal_prompt_declaration#declare -}
     __kerminal_prompt_flags=${__kerminal_prompt_flags%% *}
     case $__kerminal_prompt_flags in
         *r*|*A*) return 0 ;;
     esac
+
+    # 按 UTF8 原始字节编码 URI；只用 shell builtin，目录中的控制字节不会成为终端协议。
+    # @author kongweiguang
+    __kerminal_report_directory() {
+        local __kerminal_dir_status=$?
+        local LC_ALL=C
+        local __kerminal_directory=$PWD __kerminal_uri= __kerminal_char __kerminal_encoded __kerminal_index
+        for ((__kerminal_index=0; __kerminal_index<${#__kerminal_directory}; __kerminal_index++)); do
+            __kerminal_char=${__kerminal_directory:__kerminal_index:1}
+            case $__kerminal_char in
+                [a-zA-Z0-9/._~-]) __kerminal_uri+=$__kerminal_char ;;
+                *)
+                    # 同 __kerminal_edit_encode：bash 3.2 对非 ASCII 字节做符号扩展，只取低字节两位。
+                    builtin printf -v __kerminal_encoded '%02X' "'$__kerminal_char"
+                    __kerminal_uri+=%${__kerminal_encoded: -2}
+                    ;;
+            esac
+        done
+        builtin printf '\e]7;file://%s\a' "$__kerminal_uri"
+        return "$__kerminal_dir_status"
+    }
+
+    __kerminal_return_status() {
+        return "$1"
+    }
+
+    # 不覆盖用户已有 DEBUG trap 或只读 PS1；此时降级为仅通过 PROMPT_COMMAND 上报 OSC 7 目录，
+    # 避免破坏 starship/atuin/bash-preexec 等框架，同时保持 SFTP 跟随终端目录可用。
     __kerminal_prompt_string_declaration=$(declare -p PS1 2>/dev/null) || __kerminal_prompt_string_declaration=
     __kerminal_prompt_string_flags=${__kerminal_prompt_string_declaration#declare -}
     __kerminal_prompt_string_flags=${__kerminal_prompt_string_flags%% *}
+    __kerminal_can_install_osc133=1
+    if [[ -n $(trap -p DEBUG) ]]; then
+        __kerminal_can_install_osc133=0
+    fi
     case $__kerminal_prompt_string_flags in
-        *r*) return 0 ;;
+        *r*) __kerminal_can_install_osc133=0 ;;
     esac
 
-    __kerminal_shell_integration_active=1
+    if [[ $__kerminal_can_install_osc133 != 1 ]]; then
+        __kerminal_shell_integration_active=1
+        case $__kerminal_prompt_flags in
+            *a*)
+                PROMPT_COMMAND=("${PROMPT_COMMAND[@]}" __kerminal_report_directory)
+                ;;
+            *)
+                __kerminal_user_prompt_command=${PROMPT_COMMAND-}
+                PROMPT_COMMAND='__kerminal_dir_cmd_status=$?; if [[ -n ${__kerminal_user_prompt_command-} ]]; then __kerminal_return_status "$__kerminal_dir_cmd_status"; eval "$__kerminal_user_prompt_command"; fi; __kerminal_report_directory; __kerminal_return_status "$__kerminal_dir_cmd_status"'
+                ;;
+        esac
+    else
+        __kerminal_shell_integration_active=1
     __kerminal_prompt_ready=0
     __kerminal_command_active=0
     __kerminal_command_status=0
@@ -100,25 +143,6 @@ if [[ ${__kerminal_shell_integration_active-0} != 1 ]]; then
     __kerminal_edit_encode "$BASH_VERSION"
     builtin printf '\e]6977;Kerminal;1;H;%s;bash;%s;%s\a' "$__kerminal_edit_nonce" "$__kerminal_edit_installed" "$__kerminal_edit_encoded"
 
-    # 按 UTF8 原始字节编码 URI；只用 shell builtin，目录中的控制字节不会成为终端协议。
-    # @author kongweiguang
-    __kerminal_report_directory() {
-        local LC_ALL=C
-        local __kerminal_directory=$PWD __kerminal_uri= __kerminal_char __kerminal_encoded __kerminal_index
-        for ((__kerminal_index=0; __kerminal_index<${#__kerminal_directory}; __kerminal_index++)); do
-            __kerminal_char=${__kerminal_directory:__kerminal_index:1}
-            case $__kerminal_char in
-                [a-zA-Z0-9/._~-]) __kerminal_uri+=$__kerminal_char ;;
-                *)
-                    # 同 __kerminal_edit_encode：bash 3.2 对非 ASCII 字节做符号扩展，只取低字节两位。
-                    builtin printf -v __kerminal_encoded '%02X' "'$__kerminal_char"
-                    __kerminal_uri+=%${__kerminal_encoded: -2}
-                    ;;
-            esac
-        done
-        builtin printf '\e]7;file://%s\a' "$__kerminal_uri"
-    }
-
     __kerminal_capture_status() {
         __kerminal_command_status=$?
         __kerminal_prompt_ready=0
@@ -167,4 +191,5 @@ if [[ ${__kerminal_shell_integration_active-0} != 1 ]]; then
             trap '__kerminal_debug' DEBUG
             ;;
     esac
+    fi
 fi

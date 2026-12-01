@@ -155,13 +155,25 @@ struct PackagedUnixMigrationWrapper {
 
 #[cfg(unix)]
 impl PackagedUnixMigrationWrapper {
-    /// 复制真实产物布局并补齐可执行位，验证包装脚本能启动同目录 helper。
+    /// 在 helper 所在同文件系统创建临时发布目录并优先硬链接真实 helper（零额外磁盘复制），
+    /// 保持常规非符号链接文件语义同时避免 CI 并发复制大体积 debug 二进制触发 ENOSPC。
     ///
     /// @author kongweiguang
     fn new() -> Self {
         use std::os::unix::fs::PermissionsExt;
 
-        let fixture = tempfile::tempdir().expect("isolated packaged Unix wrapper fixture");
+        let source_helper = PathBuf::from(env!("CARGO_BIN_EXE_kerminal-migrate"));
+        let fixture = source_helper
+            .parent()
+            .and_then(|parent| {
+                tempfile::Builder::new()
+                    .prefix("kerminal-migrate-wrapper-")
+                    .tempdir_in(parent)
+                    .ok()
+            })
+            .unwrap_or_else(|| {
+                tempfile::tempdir().expect("isolated packaged Unix wrapper fixture")
+            });
         let packaging_script = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("..")
             .join("..")
@@ -170,16 +182,20 @@ impl PackagedUnixMigrationWrapper {
         let script_path = fixture.path().join("kerminal-migrate.sh");
         let helper_path = fixture.path().join("kerminal-migrate");
         fs::copy(&packaging_script, &script_path).expect("copy packaged Unix migration script");
-        fs::copy(env!("CARGO_BIN_EXE_kerminal-migrate"), &helper_path)
-            .expect("copy real Unix migration helper beside script");
+        if fs::hard_link(&source_helper, &helper_path).is_err() {
+            fs::copy(&source_helper, &helper_path)
+                .expect("copy real Unix migration helper beside script");
+        }
 
         for packaged_path in [&script_path, &helper_path] {
             let mut permissions = fs::metadata(packaged_path)
                 .expect("read packaged file permissions")
                 .permissions();
-            permissions.set_mode(permissions.mode() | 0o111);
-            fs::set_permissions(packaged_path, permissions)
-                .expect("preserve executable packaged file permissions");
+            if permissions.mode() & 0o111 != 0o111 {
+                permissions.set_mode(permissions.mode() | 0o111);
+                fs::set_permissions(packaged_path, permissions)
+                    .expect("preserve executable packaged file permissions");
+            }
         }
 
         Self {

@@ -252,6 +252,82 @@ fn bash_hook_reports_uri_encoded_directory() {
     assert_eq!(output.stdout, expected.as_bytes());
 }
 
+/// 用户已有 DEBUG trap 时不得覆盖它，但仍须通过 PROMPT_COMMAND 上报 OSC 7 目录并保留原退出码。
+///
+/// @author kongweiguang
+#[cfg(unix)]
+#[test]
+fn bash_hook_falls_back_to_osc7_directory_reporting_when_debug_trap_exists() {
+    use std::{fmt::Write, process::Command};
+
+    let fixture = tempfile::tempdir().expect("create private Bash fallback cwd fixture");
+    let directory = fixture.path().join("fallback dir");
+    std::fs::create_dir(&directory).expect("create fallback directory");
+    let directory = directory
+        .canonicalize()
+        .expect("canonicalize fallback directory");
+    let mut expected_osc7 = String::from("\x1b]7;file://");
+    for byte in directory.to_str().expect("UTF-8 fixture path").bytes() {
+        if byte.is_ascii_alphanumeric() || b"/._~-".contains(&byte) {
+            expected_osc7.push(char::from(byte));
+        } else {
+            write!(&mut expected_osc7, "%{byte:02X}").expect("write to String");
+        }
+    }
+    expected_osc7.push('\x07');
+
+    let hook = include_str!("../src/shell_integration/scripts/bash.sh");
+    let output = Command::new("bash")
+        .args(["--noprofile", "--norc", "-c"])
+        .arg(format!(
+            "trap 'user_debug_marker=1' DEBUG\n\
+             PROMPT_COMMAND='user_seen_status=$?'\n\
+             {{\n{hook}\n}} >/dev/null\n\
+             (exit 42)\n\
+             eval \"$PROMPT_COMMAND\"\n\
+             final_status=$?\n\
+             printf '|TRAP=%s|USER_STATUS=%s|FINAL_STATUS=%s' \"$(trap -p DEBUG)\" \"$user_seen_status\" \"$final_status\"\n"
+        ))
+        .current_dir(&directory)
+        .output()
+        .expect("run isolated Bash fallback hook");
+
+    assert!(output.status.success(), "Bash fallback hook failed");
+    assert!(
+        output.stderr.is_empty(),
+        "Bash fallback hook emitted stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).expect("UTF-8 stdout");
+    assert!(
+        stdout.starts_with(&expected_osc7),
+        "fallback PROMPT_COMMAND must still emit OSC 7: {stdout:?}"
+    );
+    assert!(
+        !stdout.contains("\x1b]133;"),
+        "fallback mode must not emit partial OSC 133 markers: {stdout:?}"
+    );
+    assert!(
+        stdout.contains("user_debug_marker=1"),
+        "existing user DEBUG trap must be preserved: {stdout:?}"
+    );
+    assert!(
+        stdout.contains("|USER_STATUS=42|FINAL_STATUS=42"),
+        "fallback PROMPT_COMMAND must preserve last command exit status: {stdout:?}"
+    );
+}
+
+/// 跨平台校验 Bash 脚本在检测到已有 DEBUG trap 时仍保留 OSC 7 降级路径且不覆写用户 trap。
+///
+/// @author kongweiguang
+#[test]
+fn bash_hook_script_contains_osc7_fallback_when_osc133_is_unavailable() {
+    let hook = include_str!("../src/shell_integration/scripts/bash.sh");
+    assert!(hook.contains("__kerminal_can_install_osc133"));
+    assert!(hook.contains("__kerminal_report_directory"));
+    assert!(hook.contains(r"\e]7;file://%s\a"));
+}
+
 /// 用户 Fish prompt 可在打印过程中 cd；保留原输出顺序，并只在完成后报告最终目录。
 /// 新提示符事件发布 A，纯重绘不发布 A，二者均须保留用户正文与末尾 B。
 ///
