@@ -1316,7 +1316,13 @@ impl Render for NativeRenderer {
         let theme = crate::theme::ThemeTokens::current(window, cx).for_workbench();
         let root = self.projection.view().root.clone();
         let content = self.render_node(&root, "root".to_owned(), window, cx);
-        let mut container = div().size_full().flex().flex_col().gap(theme.metrics.gap);
+        let mut container = div()
+            .size_full()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .gap(theme.metrics.gap);
         if let OpenStatus::Failed(message) = &self.status {
             let retry = Button::new("external-view-retry")
                 .small()
@@ -1351,7 +1357,15 @@ impl Render for NativeRenderer {
                 theme,
             ));
         }
-        let mut body = div().relative().flex_1().min_h_0().w_full().child(content);
+        let mut body = div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .child(content);
         if matches!(self.status, OpenStatus::Opening | OpenStatus::Recovering) {
             let status_label = match self.status {
                 OpenStatus::Opening => crate::locale::text("正在启动…", "Starting…"),

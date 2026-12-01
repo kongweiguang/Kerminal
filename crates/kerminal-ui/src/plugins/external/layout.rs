@@ -28,6 +28,7 @@ use gpui_kit::{
         menu::{DropdownMenu as _, PopupMenuItem},
         progress::Progress as KitProgress,
         resizable::{ResizableState, h_resizable, resizable_panel},
+        scroll::ScrollableElement as _,
         switch::Switch as KitSwitch,
         tab::{Tab, TabBar},
         tooltip::Tooltip,
@@ -532,10 +533,16 @@ impl NativeRenderer {
             Stack { gap, .. } | Section { gap, .. } | Row { gap, .. } | Toolbar { gap, .. } => *gap,
             _ => None,
         };
+        let align_bottom = stretch_first
+            && children
+                .iter()
+                .find(|child| self.is_node_visible(child))
+                .is_some_and(node_has_field_label);
         let mut box_ = div()
             .flex()
             .when(!horizontal, |d| d.flex_col())
-            .when(horizontal, |d| d.items_center())
+            .when(horizontal && !align_bottom, |d| d.items_center())
+            .when(horizontal && align_bottom, |d| d.items_end())
             .when(between, |d| d.justify_between())
             .when(header, |d| d.flex_wrap())
             .min_w_0()
@@ -602,7 +609,7 @@ impl NativeRenderer {
         }
     }
 
-    /// 渲染可滚动视口容器。
+    /// 渲染可滚动视口容器：按视图实例与节点路径隔离滚动句柄，并统一挂载原生滚动条。
     ///
     /// @author kongweiguang
     #[inline(never)]
@@ -615,14 +622,17 @@ impl NativeRenderer {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let content = self.render_node(child, format!("{path}.0"), window, cx);
+        let scroll_id = format!("external-scroll-{}-{path}", self.identity.instance);
         div()
-            .id(format!("external-scroll-{path}"))
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
+            .w_full()
+            .overflow_y_scrollbar()
+            .id(scroll_id)
             .child(if has_appearance(node, Appearance::Inset) {
                 // 滚动条贴面板边缘；内容限宽，避免右栏放大后表单和按钮相距过远。
                 div()
+                    .w_full()
                     .flex()
                     .justify_center()
                     .px_4()
@@ -673,13 +683,19 @@ impl NativeRenderer {
             let label = self.projection.text(&tab.title);
             bar = bar.child(Tab::new().aria_label(label.clone()).label(label));
         }
-        let mut content = div().flex().flex_col().gap(theme.metrics.gap).child(
-            div()
-                .w_full()
-                .border_b_1()
-                .border_color(theme.border)
-                .child(bar),
-        );
+        let mut content = div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(theme.metrics.gap)
+            .child(
+                div()
+                    .w_full()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(bar),
+            );
         if let Some((index, tab)) = tabs.iter().enumerate().find(|(_, tab)| tab.id == selected) {
             content = content.child(self.render_node(
                 &tab.content,
@@ -1540,7 +1556,7 @@ impl NativeRenderer {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = crate::theme::ThemeTokens::current(window, cx).for_workbench();
-        let mut field = div().flex().flex_col().gap_1().w_full();
+        let mut field = div().flex().flex_col().gap_1().w_full().min_w_0();
         let label = label.map(|text| self.projection.text(text));
         if let Some(label) = &label {
             field = field.child(div().text_sm().font_semibold().child(label.clone()));
@@ -2112,4 +2128,20 @@ fn resolve_icon(prepared: &PreparedPlugin, name: &str) -> Option<Icon> {
         PluginIconSource::Builtin(icon) => Some(Icon::new(icon)),
         PluginIconSource::Package(bytes) => Some(Icon::default().data(bytes)),
     }
+}
+
+/// 判断节点是否自带顶部字段标签，供 `Row(stretch-first)` 自动按底边对齐输入框与右侧动作按钮。
+///
+/// @author kongweiguang
+fn node_has_field_label(node: &NativeNode) -> bool {
+    let label = match &node.kind {
+        NativeNodeKind::Input { label, .. }
+        | NativeNodeKind::Textarea { label, .. }
+        | NativeNodeKind::Number { label, .. }
+        | NativeNodeKind::Select { label, .. }
+        | NativeNodeKind::Path { label, .. }
+        | NativeNodeKind::Secret { label, .. } => label.as_deref(),
+        _ => None,
+    };
+    label.is_some_and(|text| !text.trim().is_empty())
 }
