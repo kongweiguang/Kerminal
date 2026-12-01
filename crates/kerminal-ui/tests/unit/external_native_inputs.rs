@@ -97,3 +97,30 @@ fn runtime_choices_are_bounded() {
     let choices = super::runtime_select_choices(Some(&json!(rows)));
     assert_eq!(choices.len(), super::MAX_RUNTIME_SELECT_OPTIONS);
 }
+
+/// 运行时下拉选项支持按空白分词搜索名称、IP、分组与协议值；静态选项不匹配数字位置索引。
+///
+/// @author kongweiguang
+#[test]
+fn native_choice_matches_multi_term_queries_without_static_index_leak() {
+    use gpui_kit::component::searchable_list::SearchableListItem as _;
+
+    let runtime_choice = super::NativeChoice {
+        index: "ssh:prod-gw-01".into(),
+        label: "生产网关 · root@10.0.1.5:22 [生产]".into(),
+        match_value: true,
+    };
+    assert!(runtime_choice.matches(""));
+    assert!(runtime_choice.matches("prod-gw"));
+    assert!(runtime_choice.matches("生产 10.0.1.5"));
+    assert!(runtime_choice.matches("ROOT 22"));
+    assert!(!runtime_choice.matches("生产 192.168"));
+
+    let static_choice = super::NativeChoice {
+        index: "0".into(),
+        label: "Ed25519（推荐）".into(),
+        match_value: false,
+    };
+    assert!(static_choice.matches("ed25519"));
+    assert!(!static_choice.matches("0"));
+}

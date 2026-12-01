@@ -28,7 +28,6 @@ use gpui_kit::{
         menu::{DropdownMenu as _, PopupMenuItem},
         progress::Progress as KitProgress,
         resizable::{ResizableState, h_resizable, resizable_panel},
-        select::Select,
         switch::Switch as KitSwitch,
         tab::{Tab, TabBar},
         tooltip::Tooltip,
@@ -1612,11 +1611,12 @@ impl NativeRenderer {
                     field
                 }
                 FieldControl::Textarea { state, .. } => field.child(Textarea::new(state).w_full()),
-                FieldControl::Select { state, .. } => {
+                FieldControl::Select {
+                    state, searchable, ..
+                } => {
                     // 名称和当前值分开声明，验收探针可以按本地化字段标签定位控件，
                     // 不需要猜测像素坐标；普通输入节点升级为下拉时仍沿用原 placeholder。
-                    let select = Select::new(state)
-                        .w_full()
+                    let select = crate::ui_popup::searchable_select(state, *searchable)
                         .when_some(label.clone(), |select, label| {
                             select.accessibility_label(label)
                         });

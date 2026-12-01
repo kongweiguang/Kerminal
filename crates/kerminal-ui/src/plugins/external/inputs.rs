@@ -11,7 +11,7 @@ use gpui_kit::{
     AppContext as _, Context, Entity, SharedString, Window,
     component::{
         input::{EditorState, InputEvent, InputState, TextareaState},
-        searchable_list::SearchableListItem,
+        searchable_list::{SearchableListItem, SearchableVec},
         select::{SelectEvent, SelectState},
     },
 };
@@ -43,6 +43,8 @@ pub(super) struct NativeChoice {
     // 确认事件因此无需再按可能已经更新的选项表回查，避免使用过期的捕获索引。
     index: String,
     label: SharedString,
+    // 静态选项的 index 是位置序号，不参与搜索匹配；运行时选项的 index 是协议值（如 IP/主机 ID），参与搜索。
+    match_value: bool,
 }
 
 impl SearchableListItem for NativeChoice {
@@ -56,6 +58,17 @@ impl SearchableListItem for NativeChoice {
     /// 标题只负责展示，协议 JSON 值由宿主保留。
     fn title(&self) -> SharedString {
         self.label.clone()
+    }
+
+    /// 支持多关键词不区分大小写搜索；运行时选项同时匹配展示文案与底层值（如主机名、IP、分组）。
+    ///
+    /// @author kongweiguang
+    fn matches(&self, query: &str) -> bool {
+        crate::ui_popup::matches_multi_term_query(
+            query,
+            self.label.as_ref(),
+            self.match_value.then_some(self.index.as_str()),
+        )
     }
 }
 
@@ -116,9 +129,10 @@ pub(super) enum FieldControl {
         placeholder: Option<String>,
     },
     Select {
-        state: Entity<SelectState<Vec<NativeChoice>>>,
+        state: Entity<SelectState<SearchableVec<NativeChoice>>>,
         bind: String,
         source: SelectSource,
+        searchable: bool,
     },
 }
 
@@ -168,6 +182,7 @@ fn runtime_select_choices(value: Option<&Value>) -> Vec<NativeChoice> {
             Some(NativeChoice {
                 index: value.to_owned(),
                 label: label.into(),
+                match_value: true,
             })
         })
         .collect()
@@ -444,8 +459,10 @@ impl NativeRenderer {
         }
     }
 
-    /// 静态和运行时选项共用 Select 实体；运行时源只保存绑定路径和当前投影，
+    /// 静态和运行时选项共用可搜索 Select 实体；运行时源默认启用搜索，长静态列表自动启用搜索，
     /// 确认事件直接携带真实值，避免补丁替换列表后仍按旧索引写回表单；只有成功更改才触发动作。
+    ///
+    /// @author kongweiguang
     fn add_select(
         &mut self,
         key: String,
@@ -455,12 +472,15 @@ impl NativeRenderer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let choices = match &source {
-            SelectSource::Static(options) => self.static_choices(options),
-            SelectSource::Runtime { choices, .. } => choices.clone(),
+        let (choices, searchable) = match &source {
+            SelectSource::Static(options) => (
+                self.static_choices(options),
+                options.len() >= crate::ui_popup::SEARCHABLE_STATIC_SELECT_THRESHOLD,
+            ),
+            SelectSource::Runtime { choices, .. } => (choices.clone(), true),
         };
         let selected = self.select_selection(&source, bind);
-        let state = cx.new(|cx| SelectState::new(choices, None, window, cx));
+        let state = cx.new(|cx| crate::ui_popup::select_state(choices, searchable, window, cx));
         if let Some(selected) = selected {
             state.update(cx, |state, cx| {
                 state.set_selected_value(&selected, window, cx)
@@ -481,7 +501,7 @@ impl NativeRenderer {
         };
         let subscription = cx.subscribe(
             &state,
-            move |renderer, _, event: &SelectEvent<Vec<NativeChoice>>, cx| {
+            move |renderer, _, event: &SelectEvent<SearchableVec<NativeChoice>>, cx| {
                 let SelectEvent::Confirm(Some(choice)) = event else {
                     return;
                 };
@@ -529,6 +549,7 @@ impl NativeRenderer {
                 state,
                 bind: bind.to_owned(),
                 source,
+                searchable,
             },
         );
     }
@@ -541,6 +562,7 @@ impl NativeRenderer {
             .map(|(index, option)| NativeChoice {
                 index: index.to_string(),
                 label: self.projection.text(&option.label).into(),
+                match_value: false,
             })
             .collect()
     }
@@ -829,6 +851,7 @@ impl NativeRenderer {
                     state,
                     bind,
                     source,
+                    ..
                 } => match source {
                     SelectSource::Static(options) => {
                         let current = bound_value(&self.projection, bind.as_str());
@@ -869,7 +892,7 @@ impl NativeRenderer {
                             // 已被移除时只清空下拉显示，不丢弃用户尚未提交的草稿。
                             *choices = next.clone();
                             state.update(cx, |state, cx| {
-                                state.set_items(next, window, cx);
+                                state.set_items(SearchableVec::new(next), window, cx);
                                 match &current {
                                     Some(value) => state.set_selected_value(value, window, cx),
                                     None => state.set_selected_index(None, window, cx),
@@ -927,7 +950,7 @@ impl NativeRenderer {
                     let choices = self.static_choices(options);
                     let selected = state.read(cx).selected_value().cloned();
                     state.update(cx, |state, cx| {
-                        state.set_items(choices, window, cx);
+                        state.set_items(SearchableVec::new(choices), window, cx);
                         if let Some(selected) = selected {
                             state.set_selected_value(&selected, window, cx);
                         }

@@ -3,9 +3,14 @@
 //! @author kongweiguang
 
 use gpui_kit::{
-    Hsla, Pixels, StyleRefinement,
+    Context, Entity, Hsla, Pixels, StyleRefinement, Window,
     base::StyledExt as _,
-    component::{Side, menu::PopupMenu},
+    component::{
+        Side,
+        menu::PopupMenu,
+        searchable_list::{SearchableListItem, SearchableVec},
+        select::{Select, SelectState},
+    },
     div,
     prelude::*,
     px,
@@ -276,6 +281,68 @@ fn context_hover_style(theme: ThemeTokens) -> StyleRefinement {
         .text_color(theme.foreground)
         .style()
         .clone()
+}
+
+/// 静态下拉选项达到该阈值时默认开启搜索，避免短列表多出搜索栏而长列表翻找困难。
+///
+/// @author kongweiguang
+pub(crate) const SEARCHABLE_STATIC_SELECT_THRESHOLD: usize = 6;
+
+/// 构造统一的可搜索下拉状态；动态数据（如主机、网卡、密钥）和长静态列表共享同一组件体验。
+///
+/// @author kongweiguang
+pub(crate) fn select_state<T>(
+    items: Vec<T>,
+    searchable: bool,
+    window: &mut Window,
+    cx: &mut Context<SelectState<SearchableVec<T>>>,
+) -> SelectState<SearchableVec<T>>
+where
+    T: SearchableListItem + 'static,
+    T::Value: PartialEq + Clone,
+{
+    SelectState::new(SearchableVec::new(items), None, window, cx).searchable(searchable)
+}
+
+/// 统一渲染下拉选择器：开启搜索时自动注入本地化搜索占位符与关键字高亮，单一来源控制交互规范。
+///
+/// @author kongweiguang
+pub(crate) fn searchable_select<T>(
+    state: &Entity<SelectState<SearchableVec<T>>>,
+    searchable: bool,
+) -> Select<SearchableVec<T>>
+where
+    T: SearchableListItem + 'static,
+    T::Value: PartialEq + Clone,
+{
+    Select::new(state).w_full().when(searchable, |select| {
+        select
+            .search_placeholder(crate::locale::text("搜索…", "Search…"))
+            .highlight_matches(true)
+    })
+}
+
+/// 按空白分词执行不区分大小写的“全部词项命中”匹配，支持同时搜索名称、IP、分组或值字段。
+///
+/// @author kongweiguang
+pub(crate) fn matches_multi_term_query(
+    query: &str,
+    primary: &str,
+    secondary: Option<&str>,
+) -> bool {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let primary_lower = primary.to_lowercase();
+    let secondary_lower = secondary.map(str::to_lowercase);
+    trimmed.split_whitespace().all(|term| {
+        let term = term.to_lowercase();
+        primary_lower.contains(&term)
+            || secondary_lower
+                .as_deref()
+                .is_some_and(|extra| extra.contains(&term))
+    })
 }
 
 /// 分隔线沿用 main 的细边界和 4px 上下间距。
