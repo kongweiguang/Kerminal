@@ -220,9 +220,13 @@ async fn composed_provider_config_and_context_share_scoped_endpoint() {
         .parse::<DocumentMut>()
         .expect("组合后的 Codex 配置仍是有效 TOML");
     assert_eq!(
-        codex["mcp_servers"]["kerminal"]["url"].as_str(),
+        codex["mcp_servers"]["kerminal_session"]["url"].as_str(),
         Some(expected.as_str()),
         "provider 配置必须使用与 HTTP server 相同的 scoped 路径"
+    );
+    assert!(
+        codex["mcp_servers"].get("kerminal").is_none(),
+        "受管 Codex 配置不能占用全局 stdio 使用的 kerminal 键"
     );
 
     let context = documents
@@ -252,7 +256,7 @@ args = ["--keep"]
 vendor_option = "keep-other"
 
 # Kerminal section comment remains present
-[mcp_servers.kerminal]
+[mcp_servers.kerminal_session]
 url = "http://127.0.0.1:3000/old"
 default_tools_approval_mode = "manual"
 tool_timeout_sec = 17
@@ -304,28 +308,102 @@ vendor_option = "keep-kerminal"
         Some("keep-other")
     );
     assert_eq!(
-        document["mcp_servers"]["kerminal"]["url"].as_str(),
+        document["mcp_servers"]["kerminal_session"]["url"].as_str(),
         Some("http://127.0.0.1:40137/mcp")
     );
     assert_eq!(
-        document["mcp_servers"]["kerminal"]["default_tools_approval_mode"].as_str(),
+        document["mcp_servers"]["kerminal_session"]["default_tools_approval_mode"].as_str(),
         Some("prompt")
     );
     assert_eq!(
-        document["mcp_servers"]["kerminal"]["tool_timeout_sec"].as_integer(),
+        document["mcp_servers"]["kerminal_session"]["tool_timeout_sec"].as_integer(),
         Some(60)
     );
     assert_eq!(
-        document["mcp_servers"]["kerminal"]["enabled"].as_bool(),
+        document["mcp_servers"]["kerminal_session"]["enabled"].as_bool(),
         Some(true)
     );
     assert_eq!(
-        document["mcp_servers"]["kerminal"]["type"].as_str(),
+        document["mcp_servers"]["kerminal_session"]["type"].as_str(),
         Some("stdio")
     );
     assert_eq!(
-        document["mcp_servers"]["kerminal"]["vendor_option"].as_str(),
+        document["mcp_servers"]["kerminal_session"]["vendor_option"].as_str(),
         Some("keep-kerminal")
+    );
+}
+
+/// 历史会话里的 Kerminal 回环 HTTP `[mcp_servers.kerminal]` 应迁至 `kerminal_session` 并移除旧键，
+/// 避免继续恢复时与用户全局 `~/.codex/config.toml` 的 stdio `[mcp_servers.kerminal]` 冲突。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn codex_config_migrates_legacy_kerminal_http_server_without_touching_user_stdio() {
+    let session = codex_session();
+    let legacy_source = format!(
+        "# legacy comment stays\n[mcp_servers.kerminal]\nurl = \"http://127.0.0.1:37659/mcp/agents/{}\"\ndefault_tools_approval_mode = \"prompt\"\ntool_timeout_sec = 60\nenabled = true\n",
+        session.agent_session_id.as_str()
+    );
+    let repository = CodexConfigRepository {
+        session_id: session.agent_session_id.clone(),
+        snapshot: AgentWorkspaceDocumentSnapshot {
+            contents: Some(legacy_source),
+            revision: AgentWorkspaceRevision::Sha256("legacy-rev".to_owned()),
+        },
+    };
+    let endpoint = format!(
+        "http://127.0.0.1:40137/mcp/agents/{}",
+        session.agent_session_id.as_str()
+    );
+
+    let patched = codex_config(&repository, &session, &endpoint, CancellationToken::new())
+        .await
+        .expect("旧版 Kerminal HTTP 配置应平滑迁移");
+    let AgentWorkspaceDocumentContent::Text(contents) = patched.content else {
+        panic!("Codex configuration must remain a text document");
+    };
+    assert!(contents.contains("# legacy comment stays"));
+    let document = contents
+        .parse::<DocumentMut>()
+        .expect("迁移后的 Codex 配置应为有效 TOML");
+    assert!(
+        document["mcp_servers"].get("kerminal").is_none(),
+        "旧版回环 HTTP kerminal 表必须移除，防止与全局 stdio 配置深合并冲突"
+    );
+    assert_eq!(
+        document["mcp_servers"]["kerminal_session"]["url"].as_str(),
+        Some(endpoint.as_str())
+    );
+
+    let user_stdio_source = "[mcp_servers.kerminal]\ncommand = \"kerminal-mcp.exe\"\nargs = []\n";
+    let user_repo = CodexConfigRepository {
+        session_id: session.agent_session_id.clone(),
+        snapshot: AgentWorkspaceDocumentSnapshot {
+            contents: Some(user_stdio_source.to_owned()),
+            revision: AgentWorkspaceRevision::Sha256("stdio-rev".to_owned()),
+        },
+    };
+    let preserved = codex_config(&user_repo, &session, &endpoint, CancellationToken::new())
+        .await
+        .expect("用户手工配置的 stdio kerminal 应原样保留");
+    let AgentWorkspaceDocumentContent::Text(preserved_contents) = preserved.content else {
+        panic!("Codex configuration must remain a text document");
+    };
+    let preserved_doc = preserved_contents
+        .parse::<DocumentMut>()
+        .expect("保留用户 stdio 后仍是有效 TOML");
+    assert_eq!(
+        preserved_doc["mcp_servers"]["kerminal"]["command"].as_str(),
+        Some("kerminal-mcp.exe")
+    );
+    assert!(
+        preserved_doc["mcp_servers"]["kerminal"]
+            .get("url")
+            .is_none()
+    );
+    assert_eq!(
+        preserved_doc["mcp_servers"]["kerminal_session"]["url"].as_str(),
+        Some(endpoint.as_str())
     );
 }
 

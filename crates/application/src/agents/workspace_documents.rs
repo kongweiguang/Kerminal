@@ -23,6 +23,8 @@ use super::{
 const SCHEMA_VERSION: u32 = 1;
 const BLOCK_START: &str = "<!-- KERMINAL_EXTERNAL_AGENT_START -->";
 const BLOCK_END: &str = "<!-- KERMINAL_EXTERNAL_AGENT_END -->";
+const CODEX_SESSION_MCP_SERVER_KEY: &str = "kerminal_session";
+const LEGACY_CODEX_MCP_SERVER_KEY: &str = "kerminal";
 
 /// 将聚合与原始 CAS 基线绑定；借用正文，不在组合文档时重读版本或复制整个聚合。
 ///
@@ -355,7 +357,14 @@ async fn json_mcp_config(
     })
 }
 
-/// 为 Codex 设置 Kerminal MCP endpoint，同时用 TOML 编辑器保留注释及其他配置。
+/// 为 Codex 设置 Kerminal 会话级 MCP endpoint，同时用 TOML 编辑器保留注释及其他配置。
+///
+/// Codex 会将项目级 `.codex/config.toml` 与全局 `~/.codex/config.toml` 的同键表做深合并；
+/// 若受管会话继续使用 `[mcp_servers.kerminal]`，用户全局配置了 stdio 版 `kerminal-mcp` 时会触发
+/// `url is not supported for stdio`。因此受管会话固定使用独立键 `[mcp_servers.kerminal_session]`，
+/// 并在刷新历史会话时原地迁移旧的 Kerminal 回环 HTTP `[mcp_servers.kerminal]` 表。
+///
+/// @author kongweiguang
 async fn codex_config(
     repository: &dyn AgentWorkspaceRepository,
     session: &AgentSession,
@@ -375,7 +384,8 @@ async fn codex_config(
         _ => DocumentMut::new(),
     };
     let servers = ensure_toml_table(document.as_table_mut(), "mcp_servers")?;
-    let server = ensure_toml_table(servers, "kerminal")?;
+    migrate_legacy_kerminal_codex_server(servers);
+    let server = ensure_toml_table(servers, CODEX_SESSION_MCP_SERVER_KEY)?;
     server.insert("url", value(endpoint));
     server.insert("default_tools_approval_mode", value("prompt"));
     server.insert("tool_timeout_sec", value(60));
@@ -385,6 +395,69 @@ async fn codex_config(
         content: AgentWorkspaceDocumentContent::Text(document.to_string()),
         expected_revision: snapshot.revision,
     })
+}
+
+/// 将旧版 Kerminal 写入的 `[mcp_servers.kerminal]` 回环 HTTP 表迁至 `kerminal_session`。
+///
+/// 仅当旧表不含 `command` 且 `url` 指向本机回环 `/mcp` 或 `/mcp/agents/...` 时才移除/迁移，
+/// 保留原有前置注释与扩展字段；用户手工写入的 stdio 或非 Kerminal 服务原样保留。
+///
+/// @author kongweiguang
+fn migrate_legacy_kerminal_codex_server(servers: &mut Table) {
+    let should_migrate = servers
+        .get(LEGACY_CODEX_MCP_SERVER_KEY)
+        .and_then(Item::as_table)
+        .is_some_and(is_kerminal_managed_http_table);
+    if !should_migrate {
+        return;
+    }
+    let Some(Item::Table(legacy)) = servers.remove(LEGACY_CODEX_MCP_SERVER_KEY) else {
+        return;
+    };
+    if !servers.contains_key(CODEX_SESSION_MCP_SERVER_KEY) {
+        servers.insert(CODEX_SESSION_MCP_SERVER_KEY, Item::Table(legacy));
+    } else if let Some(prefix) = legacy
+        .decor()
+        .prefix()
+        .and_then(|raw| raw.as_str())
+        .filter(|text| !text.trim().is_empty())
+        && let Some(target) = servers
+            .get_mut(CODEX_SESSION_MCP_SERVER_KEY)
+            .and_then(Item::as_table_mut)
+    {
+        let existing = target
+            .decor()
+            .prefix()
+            .and_then(|raw| raw.as_str())
+            .unwrap_or_default();
+        let combined = format!("{prefix}{existing}");
+        target.decor_mut().set_prefix(combined);
+    }
+}
+
+/// 判定表是否为旧版 Kerminal 生成的本机回环 HTTP MCP 配置，避免误伤用户自建服务。
+///
+/// @author kongweiguang
+fn is_kerminal_managed_http_table(table: &Table) -> bool {
+    if table.get("command").is_some() {
+        return false;
+    }
+    let Some(url) = table.get("url").and_then(Item::as_str) else {
+        return false;
+    };
+    let Some(rest) = url
+        .strip_prefix("http://127.0.0.1:")
+        .or_else(|| url.strip_prefix("http://localhost:"))
+        .or_else(|| url.strip_prefix("http://[::1]:"))
+    else {
+        return false;
+    };
+    let Some((port, path)) = rest.split_once('/') else {
+        return false;
+    };
+    !port.is_empty()
+        && port.bytes().all(|byte| byte.is_ascii_digit())
+        && (path == "mcp" || path.starts_with("mcp/agents/"))
 }
 
 /// 确保 MCP JSON 的既有层级仍是 object；错误类型结构不能被默认值覆盖。
@@ -415,6 +488,15 @@ fn ensure_toml_table<'a>(parent: &'a mut Table, key: &str) -> AppResult<&'a mut 
 /// @author kongweiguang
 fn agent_instructions_with(session: &AgentSession, endpoint: &str) -> String {
     let id = session.agent_session_id.as_str();
+    let endpoint_bullet = if session.agent_id == AgentProvider::Codex {
+        format!(
+            "- The session endpoint is `{endpoint}` (configured as MCP server `{CODEX_SESSION_MCP_SERVER_KEY}` in `.codex/config.toml`). Use `{CODEX_SESSION_MCP_SERVER_KEY}` MCP tools directly rather than any global headless `kerminal` server; the MCP host owns approval and audit policy."
+        )
+    } else {
+        format!(
+            "- The session endpoint is `{endpoint}`. Use its MCP tools directly; the MCP host owns approval and audit policy."
+        )
+    };
     let bullets = [
         "- This session has global Kerminal runtime access. Its preferred terminal is context only, not an authorization boundary.".to_owned(),
         "- Before using Kerminal, read `session.toml` and `context/mcp-endpoint.json`, `context/target-binding.json`, `context/terminal-snapshot.json`, and `context/workspace-snapshot.json`.".to_owned(),
@@ -422,9 +504,7 @@ fn agent_instructions_with(session: &AgentSession, endpoint: &str) -> String {
             "- Refresh live state with `kerminal.agent.target_context`, passing `agentSessionId = \"{id}\"`."
         ),
         "- Use `kerminal.help` for tool discovery; `topic = \"config\"` returns configuration rules.".to_owned(),
-        format!(
-            "- The session endpoint is `{endpoint}`. Use its MCP tools directly; the MCP host owns approval and audit policy."
-        ),
+        endpoint_bullet,
         "- Read `nextHints` from the live target context before running commands. In visible mode, use `terminal.write` for commands on the bound terminal, ending `data` with a carriage return (`\\r`). Omit `sessionId` and pass `targetBinding.generation` as `bindingGeneration`. Check completion with `terminal.snapshot` on the same `targetTerminalSessionId`. If the binding is stale or missing, ask the user to confirm the target. Switching Tabs preserves the binding.".to_owned(),
         "- Use `ssh.command` for one-shot server commands in background mode or on an explicitly requested different host. Apply the same routing to shell commands for containers and tmux.".to_owned(),
         "- For local/remote file transfers use `sftp.transfer.enqueue`, then query `sftp.transfer.list` until completion.".to_owned(),

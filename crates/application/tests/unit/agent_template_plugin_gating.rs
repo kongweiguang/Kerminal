@@ -62,6 +62,7 @@ fn instructions_preserve_bound_routing_and_core_runtime_tools() {
         .expect("SSH advice respects bound terminal routing");
     assert!(bound_pos < server_pos);
     assert!(instructions.contains("`bindingGeneration`"));
+    assert!(instructions.contains("`kerminal_session`"));
     assert!(!instructions.contains("Run non-interactive server commands with `ssh.command`."));
     assert!(!instructions.contains("\n\n\n"));
     assert!(!instructions.contains("\n- \n"));

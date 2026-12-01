@@ -1180,8 +1180,12 @@ async fn resume_refreshes_legacy_runtime_documents_before_cli_start() {
         .parse::<DocumentMut>()
         .expect("refreshed Codex config remains valid TOML");
     assert_eq!(
-        codex["mcp_servers"]["kerminal"]["url"].as_str(),
+        codex["mcp_servers"]["kerminal_session"]["url"].as_str(),
         Some(expected.as_str())
+    );
+    assert!(
+        codex["mcp_servers"].get("kerminal").is_none(),
+        "resume must remove legacy loopback HTTP kerminal entry to avoid global stdio merge conflict"
     );
     assert!(
         codex.to_string().contains("# user comment stays"),
