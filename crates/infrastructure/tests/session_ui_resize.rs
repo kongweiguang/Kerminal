@@ -315,6 +315,7 @@ fn selection_viewport_for_line(snapshot: &RenderSnapshot, line: i64) -> Selectio
         scroll_origin: snapshot.scroll_origin,
         grid_epoch: snapshot.grid_epoch,
         endpoint_row_witness: Some(endpoint_row_witness),
+        endpoint_side: None,
     }
 }
 

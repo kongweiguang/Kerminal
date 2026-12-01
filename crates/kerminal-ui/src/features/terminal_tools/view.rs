@@ -18,7 +18,7 @@ use kerminal_application::sessions::{
 use kerminal_domain::identity::{AgentSessionId, SessionId};
 use kerminal_terminal::snapshot::{
     RenderSnapshot, SelectionViewport, TerminalPoint, TerminalRow, TerminalSearchRequest,
-    TerminalSearchResult, TerminalSelection, TerminalSelectionKind,
+    TerminalSearchResult, TerminalSelection, TerminalSelectionKind, TerminalSelectionSide,
 };
 
 use crate::terminal_canvas::{
@@ -1068,16 +1068,19 @@ impl TerminalToolsView {
         self.selection_drag_generation = self.selection_drag_generation.wrapping_add(1);
         let generation = self.selection_drag_generation;
         let token = TerminalSelectionGestureToken::for_canvas_gesture(binding.clone(), generation);
-        self.selection_drag = Some(ViewportSelectionDrag::for_canvas_gesture(
-            binding.clone(),
-            generation,
-            token.gesture_id(),
-            start,
-            cell,
-            selection_kind,
-            open_link_on_click,
-            clear_selection_on_click,
-        ));
+        self.selection_drag = Some(
+            ViewportSelectionDrag::for_canvas_gesture(
+                binding.clone(),
+                generation,
+                token.gesture_id(),
+                start,
+                cell,
+                selection_kind,
+                open_link_on_click,
+                clear_selection_on_click,
+            )
+            .with_start_viewport(&viewport),
+        );
         cx.emit(TerminalToolsEvent::SetSelection {
             session_id: binding.session_id,
             selection: Some(TerminalSelection {
@@ -1129,13 +1132,14 @@ impl TerminalToolsView {
         true
     }
 
-    /// 滚动请求在新 offset 快照提交前只更新鼠标 cell/边缘态，不伪造选择行号。
+    /// 滚动请求在新 offset 快照提交前只更新鼠标 cell、半区与边缘态，不伪造选择行号。
     ///
     /// @author kongweiguang
     pub(crate) fn update_canvas_selection_pointer(
         &mut self,
         token: &TerminalSelectionGestureToken,
         cell: ViewportCell,
+        side: Option<TerminalSelectionSide>,
         edge_direction: i8,
     ) -> bool {
         if self.session_id.as_ref() != Some(&token.binding().session_id) {
@@ -1150,7 +1154,7 @@ impl TerminalToolsView {
         {
             return false;
         }
-        drag.update_pointer(cell, edge_direction);
+        drag.update_pointer(cell, side, edge_direction);
         true
     }
 
@@ -1214,13 +1218,14 @@ impl TerminalToolsView {
         true
     }
 
-    /// release 撞上在途滚动时保留 release 信息，待新 offset 快照后再提交最终绝对行。
+    /// release 撞上在途滚动时保留 release 信息，待新 offset 快照后再提交最终绝对行与半区。
     ///
     /// @author kongweiguang
     pub(crate) fn defer_canvas_selection_release(
         &mut self,
         token: &TerminalSelectionGestureToken,
         cell: ViewportCell,
+        side: Option<TerminalSelectionSide>,
         plain_unmodified_release: bool,
         modifier_is_held: bool,
         click_count: usize,
@@ -1236,6 +1241,7 @@ impl TerminalToolsView {
         }
         drag.defer_release_until_scroll_ack(
             cell,
+            side,
             plain_unmodified_release,
             modifier_is_held,
             click_count,
@@ -1417,8 +1423,12 @@ impl TerminalToolsView {
         self.selection_autoscroll_last = None;
         self.selection_autoscroll_scheduled = None;
         let drag = self.selection_drag.take()?;
-        let completed =
-            drag.finish_after_release(&token.binding().session_id, end, plain_unmodified_release)?;
+        let completed = drag.finish_after_release_in_viewport(
+            &token.binding().session_id,
+            end,
+            &viewport,
+            plain_unmodified_release,
+        )?;
         cx.emit(TerminalToolsEvent::SetSelection {
             session_id: token.binding().session_id.clone(),
             selection: completed.selection,
@@ -1525,6 +1535,17 @@ impl TerminalToolsView {
             thumb_travel,
         });
         true
+    }
+
+    /// 窗口级拖出画布监听据此只放行当前绑定持有的滚动条拖拽，不干扰其他 pane。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn has_active_scrollbar_drag(&self, binding: &UiSessionBinding) -> bool {
+        self.session_id.as_ref() == Some(&binding.session_id)
+            && self
+                .scrollbar_drag
+                .as_ref()
+                .is_some_and(|drag| &drag.binding == binding)
     }
 
     /// 拖动期间按 owner 核验并把像素位移换算为 offset；恶意 NaN 或零行程不改变视口。

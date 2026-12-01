@@ -44,7 +44,7 @@ use kerminal_terminal::input::{
 };
 use kerminal_terminal::snapshot::{
     MouseTrackingMode, RenderSnapshot, TerminalColor, TerminalCursorShape, TerminalPalette,
-    TerminalPoint, TerminalRun, TerminalSelectionKind,
+    TerminalPoint, TerminalRun, TerminalSelectionKind, TerminalSelectionSide,
 };
 
 #[cfg(feature = "acceptance-metrics")]
@@ -54,7 +54,8 @@ use crate::acceptance_metrics::{
 use crate::features::terminal_tools::{
     TerminalToolsView,
     selection::{
-        TerminalSelectionGestureToken, ViewportCell, terminal_point_and_viewport_from_cell,
+        TerminalSelectionGestureToken, ViewportCell,
+        terminal_point_and_viewport_from_cell_with_side,
     },
 };
 use crate::features::workspace_panes::{
@@ -79,7 +80,9 @@ pub(crate) use self::geometry::scrollbar_drag_offset;
 pub(crate) use self::geometry::{
     CanvasResizeRequest, binding_matches_current, terminal_size_for_canvas,
 };
-use self::geometry::{canvas_pointer_to_cell, terminal_scrollbar_geometry};
+use self::geometry::{
+    canvas_pointer_to_cell, canvas_pointer_to_cell_and_side, terminal_scrollbar_geometry,
+};
 use self::interaction::{allows_osc8_click, should_defer_selection_clear_on_mouse_down};
 use self::links::link_at_point;
 use self::overlay::{
@@ -899,6 +902,13 @@ pub(crate) fn terminal_canvas(
     let paint_scroll_chrome_enabled = view_binding.is_some();
     let paint_cursor_blink_phase_visible = cursor_blink_phase_visible;
     let paint_theme = theme;
+    let paint_drag_snapshot = snapshot.clone();
+    let paint_drag_view_binding = view_binding.clone();
+    let paint_drag_bounds = pointer_bounds.clone();
+    let paint_drag_metrics = metrics.clone();
+    let paint_drag_tools = tools.clone();
+    let paint_drag_input_handler = input_handler.clone();
+    let paint_drag_view = view.clone();
     let canvas = canvas(
         move |bounds, window, cx| {
             let metrics = &paint_metrics;
@@ -1664,6 +1674,48 @@ pub(crate) fn terminal_canvas(
                     );
                 }
             });
+            // 元素级 on_mouse_move 仅在鼠标悬停于画布 hitbox 内触发；拖选或滚动条拖拽越过
+            // 左/右/上/下边框（如快速扫过首字符进入侧栏）时，由窗口级监听继续夹紧坐标与自动滚动。
+            let drag_move_snapshot = paint_drag_snapshot.clone();
+            let drag_move_view_binding = paint_drag_view_binding.clone();
+            let drag_move_bounds = paint_drag_bounds.clone();
+            let drag_move_metrics = paint_drag_metrics.clone();
+            let drag_move_tools = paint_drag_tools.clone();
+            let drag_move_input_handler = paint_drag_input_handler.clone();
+            let drag_move_view = paint_drag_view.clone();
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                if !phase.bubble() || point_in_bounds(bounds, event.position) {
+                    return;
+                }
+                let pointer = TerminalPointerContext {
+                    view_binding: drag_move_view_binding.as_ref(),
+                    snapshot: drag_move_snapshot.as_ref(),
+                    bounds: &drag_move_bounds,
+                    metrics: &drag_move_metrics,
+                    input_handler: drag_move_input_handler.as_ref(),
+                };
+                let Some(binding) = pointer_binding(&pointer, cx) else {
+                    return;
+                };
+                let active_drag = {
+                    let tools_state = drag_move_tools.read(cx);
+                    tools_state
+                        .active_canvas_selection_gesture(&binding)
+                        .is_some()
+                        || tools_state.has_active_scrollbar_drag(&binding)
+                };
+                if !active_drag {
+                    return;
+                }
+                handle_mouse_move(
+                    &pointer,
+                    &drag_move_tools,
+                    &drag_move_view,
+                    event,
+                    window,
+                    cx,
+                );
+            });
         },
     )
     .size_full();
@@ -2018,6 +2070,26 @@ fn pointer_cell(
     cell_width: Pixels,
 ) -> Option<ViewportCell> {
     canvas_pointer_to_cell(
+        &snapshot.rows,
+        snapshot.size.columns(),
+        bounds,
+        metrics,
+        position,
+        cell_width,
+    )
+}
+
+/// 同步换算终端视口 cell 与水平半区，供文本框选把准确边界交给 Alacritty 选择模型。
+///
+/// @author kongweiguang
+fn pointer_cell_and_side(
+    snapshot: &RenderSnapshot,
+    bounds: Bounds<Pixels>,
+    metrics: &TerminalMetrics,
+    position: Point<Pixels>,
+    cell_width: Pixels,
+) -> Option<(ViewportCell, TerminalSelectionSide)> {
+    canvas_pointer_to_cell_and_side(
         &snapshot.rows,
         snapshot.size.columns(),
         bounds,
@@ -2414,10 +2486,14 @@ fn handle_mouse_down(
     else {
         return;
     };
-    let Some(cell) = pointer_cell(snapshot, bounds, metrics, event.position, cell_width) else {
+    let Some((cell, side)) =
+        pointer_cell_and_side(snapshot, bounds, metrics, event.position, cell_width)
+    else {
         return;
     };
-    let Some((start, viewport)) = terminal_point_and_viewport_from_cell(snapshot, cell) else {
+    let Some((start, viewport)) =
+        terminal_point_and_viewport_from_cell_with_side(snapshot, cell, Some(side))
+    else {
         return;
     };
     let plain_single_left_click = event.button == MouseButton::Left
@@ -2518,7 +2594,8 @@ fn handle_mouse_up(
                 });
                 return None;
             };
-            let Some(cell) = pointer_cell(&snapshot, bounds, metrics, event.position, cell_width)
+            let Some((cell, side)) =
+                pointer_cell_and_side(&snapshot, bounds, metrics, event.position, cell_width)
             else {
                 tools.update(cx, |tools, tools_cx| {
                     tools.cancel_canvas_selection_gesture(tools_cx)
@@ -2535,6 +2612,7 @@ fn handle_mouse_up(
                     tools.defer_canvas_selection_release(
                         &token,
                         cell,
+                        Some(side),
                         plain_unmodified_release,
                         event.modifiers.secondary(tools_cx),
                         event.click_count,
@@ -2542,7 +2620,8 @@ fn handle_mouse_up(
                 });
                 return None;
             }
-            let Some((end, viewport)) = terminal_point_and_viewport_from_cell(&snapshot, cell)
+            let Some((end, viewport)) =
+                terminal_point_and_viewport_from_cell_with_side(&snapshot, cell, Some(side))
             else {
                 tools.update(cx, |tools, tools_cx| {
                     tools.cancel_canvas_selection_gesture(tools_cx)
@@ -2676,7 +2755,8 @@ fn handle_mouse_move(
                 });
                 return false;
             };
-            let Some(cell) = pointer_cell(&snapshot, bounds, metrics, event.position, cell_width)
+            let Some((cell, side)) =
+                pointer_cell_and_side(&snapshot, bounds, metrics, event.position, cell_width)
             else {
                 tools.update(cx, |tools, tools_cx| {
                     tools.cancel_canvas_selection_gesture(tools_cx)
@@ -2703,13 +2783,13 @@ fn handle_mouse_move(
             }
             tools.update(cx, |tools, cx| {
                 let pointer_updated = if scroll_unresolved {
-                    tools.update_canvas_selection_pointer(&token, cell, edge_direction)
+                    tools.update_canvas_selection_pointer(&token, cell, Some(side), edge_direction)
                 } else {
                     if pending_scroll.is_some() {
                         tools.clear_canvas_pending_scroll(&token);
                     }
                     if let Some((end, viewport)) =
-                        terminal_point_and_viewport_from_cell(&snapshot, cell)
+                        terminal_point_and_viewport_from_cell_with_side(&snapshot, cell, Some(side))
                     {
                         tools.update_canvas_selection_gesture(
                             &token,
@@ -2830,9 +2910,11 @@ fn run_selection_autoscroll_frame(
             tools.update(cx, |tools, _| tools.clear_canvas_pending_scroll(&token));
         }
         if let Some(release) = frame.pending_release {
-            let Some((end, viewport)) =
-                terminal_point_and_viewport_from_cell(&snapshot, release.cell)
-            else {
+            let Some((end, viewport)) = terminal_point_and_viewport_from_cell_with_side(
+                &snapshot,
+                release.cell,
+                release.side,
+            ) else {
                 tools.update(cx, |tools, tools_cx| {
                     tools.cancel_canvas_selection_gesture(tools_cx)
                 });
@@ -2860,7 +2942,8 @@ fn run_selection_autoscroll_frame(
             }
             return false;
         }
-        let Some((end, viewport)) = terminal_point_and_viewport_from_cell(&snapshot, frame.cell)
+        let Some((end, viewport)) =
+            terminal_point_and_viewport_from_cell_with_side(&snapshot, frame.cell, frame.side)
         else {
             tools.update(cx, |tools, tools_cx| {
                 tools.cancel_canvas_selection_gesture(tools_cx)

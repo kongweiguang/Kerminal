@@ -5,7 +5,7 @@
 use gpui_kit::{Bounds, Pixels, Point, point, px};
 use kerminal_application::sessions::UiSessionBinding;
 use kerminal_domain::sessions::TerminalSize;
-use kerminal_terminal::snapshot::TerminalRow;
+use kerminal_terminal::snapshot::{TerminalRow, TerminalSelectionSide};
 
 use crate::features::terminal_tools::selection::ViewportCell;
 use crate::terminal_metrics::TerminalMetrics;
@@ -67,6 +67,39 @@ pub(crate) fn canvas_pointer_to_cell(
     );
     let cell = metrics.point_to_cell(bounds.origin, clamped, cell_width)?;
     crate::terminal_canvas::interaction::clamp_viewport_cell(rows, columns, cell)
+}
+
+/// 在 `canvas_pointer_to_cell` 基础上同步返回指针命中的单元格水平半区（Left/Right）。
+///
+/// 指针落在左内边距或画布左侧时夹到第 0 列 `Left`，落在末列右边界之外时夹到末列 `Right`，
+/// 格内以水平中点切分，使正反向框选首尾字符与单字符拖选和主流终端手感一致。
+///
+/// @author kongweiguang
+pub(crate) fn canvas_pointer_to_cell_and_side(
+    rows: &[TerminalRow],
+    columns: u16,
+    bounds: Bounds<Pixels>,
+    metrics: &TerminalMetrics,
+    position: Point<Pixels>,
+    cell_width: Pixels,
+) -> Option<(ViewportCell, TerminalSelectionSide)> {
+    let cell = canvas_pointer_to_cell(rows, columns, bounds, metrics, position, cell_width)?;
+    let left = bounds.origin.x.as_f32() + metrics.inset;
+    let cell_width_f32 = cell_width.as_f32();
+    let local_x = position.x.as_f32() - left;
+    let side = if local_x <= 0.0 {
+        TerminalSelectionSide::Left
+    } else if local_x >= cell_width_f32 * f32::from(columns) {
+        TerminalSelectionSide::Right
+    } else {
+        let cell_left = cell_width_f32 * f32::from(cell.column);
+        if local_x - cell_left < cell_width_f32 * 0.5 {
+            TerminalSelectionSide::Left
+        } else {
+            TerminalSelectionSide::Right
+        }
+    };
+    Some((cell, side))
 }
 
 /// 依照总历史和视口行数计算可拖 thumb；offset=0 锚定底部，最大 offset 锚定顶部。

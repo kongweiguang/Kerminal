@@ -34,7 +34,8 @@ use crate::snapshot::{
     TerminalPoint, TerminalPromptMarker, TerminalRgb, TerminalRow, TerminalRowWitness, TerminalRun,
     TerminalSearchLogicalLineWitness, TerminalSearchMatch, TerminalSearchProjection,
     TerminalSearchRequest, TerminalSearchResult, TerminalSearchRowWitness, TerminalSelection,
-    TerminalSelectionKind, TerminalStyle, TerminalTextCellSpan, UnderlineStyle,
+    TerminalSelectionKind, TerminalSelectionSide, TerminalStyle, TerminalTextCellSpan,
+    UnderlineStyle,
 };
 
 /// 根据真实 transport 选择终端扩行契约；默认行为继续兼容既有构造器。
@@ -342,10 +343,8 @@ pub struct TerminalEngine {
     selection_gesture_id: Option<u64>,
     /// resize 或普通选择操作会结束当前 id，但保留它作为迟到 UI 事件的拒绝水位。
     selection_gesture_ended: bool,
-    /// 记录该拖选曾否形成有效范围，以区分尚未移动的零长度选择与已被历史裁掉的选择。
-    selection_gesture_had_range: bool,
-    /// 记录 MouseDown 空锚点的坐标水位，避免 Alacritty 在历史满后把已裁掉的锚点夹到新行。
-    selection_gesture_empty_anchor: Option<EmptySelectionGestureAnchor>,
+    /// 记录活动拖选锚点的坐标与滚动水位，用于校验零宽回拖时锚点是否仍留在有效历史中。
+    selection_gesture_anchor: Option<SelectionGestureAnchor>,
     /// 所有 VT 消费者共享同一有界输入，避免解析器累积未闭合的 OSC。
     osc_filter: OscInputFilter,
     shell_integration_scanner: Osc133Scanner,
@@ -356,12 +355,13 @@ pub struct TerminalEngine {
     cursor_style_tracker: CursorStyleTracker,
 }
 
-/// 空手势锚点在建立时的行坐标水位；全屏滚动可映射，拓扑变化与历史裁剪则拒绝续接。
+/// 活动拖选锚点在建立时的网格坐标与滚动水位；全屏滚动可映射，拓扑变化与历史裁剪则拒绝续接。
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy)]
-struct EmptySelectionGestureAnchor {
+struct SelectionGestureAnchor {
     line: i64,
+    column: u16,
     scroll_origin: u64,
     grid_epoch: u64,
 }
@@ -500,8 +500,7 @@ impl TerminalEngine {
             selection: None,
             selection_gesture_id: None,
             selection_gesture_ended: false,
-            selection_gesture_had_range: false,
-            selection_gesture_empty_anchor: None,
+            selection_gesture_anchor: None,
             osc_filter: OscInputFilter::default(),
             shell_integration_scanner: Osc133Scanner::default(),
             prompt_history: PromptHistory::default(),
@@ -824,8 +823,7 @@ impl TerminalEngine {
         self.term.selection = None;
         self.selection = None;
         self.selection_gesture_ended = self.selection_gesture_id.is_some();
-        self.selection_gesture_had_range = false;
-        self.selection_gesture_empty_anchor = None;
+        self.selection_gesture_anchor = None;
         self.prompt_history.clear();
         self.last_completed_capture = None;
         self.grid_epoch = self.grid_epoch.wrapping_add(1);
@@ -879,8 +877,7 @@ impl TerminalEngine {
         self.term.resize_with_strategy(dimensions, strategy);
         self.sync_term_grid_epoch();
         self.selection_gesture_ended = self.selection_gesture_id.is_some();
-        self.selection_gesture_had_range = false;
-        self.selection_gesture_empty_anchor = None;
+        self.selection_gesture_anchor = None;
         self.size = size;
         self.scrollback_limit = scrollback;
         self.render_row_cache = (0..size.rows()).map(|_| None).collect();
@@ -978,25 +975,23 @@ impl TerminalEngine {
 
     /// 用仿真器选择模型保存 typed 坐标，保证复制按 wrap 与宽字符规则生成；普通点击会替换旧选择并结束当前 token。
     ///
+    /// `TerminalSelection` 的 `start`/`end` 均为包含式单元格坐标，调用 Alacritty `include_all`
+    /// 统一对齐两端 `Side`，保证反向字符选区与四向矩形选区均完整包含首尾字符。
+    ///
     /// @author kongweiguang
     pub fn set_selection(&mut self, selection: Option<TerminalSelection>) {
         if self.selection_gesture_id.is_some() {
             self.selection_gesture_ended = true;
         }
-        self.selection_gesture_had_range = false;
-        self.selection_gesture_empty_anchor = None;
+        self.selection_gesture_anchor = None;
         self.selection = selection;
         self.term.selection = self.selection.map(|selection| {
-            let kind = match selection.kind {
-                TerminalSelectionKind::Character => SelectionType::Simple,
-                TerminalSelectionKind::Line => SelectionType::Lines,
-                TerminalSelectionKind::Block => SelectionType::Block,
-                TerminalSelectionKind::Word => SelectionType::Semantic,
-            };
+            let kind = alacritty_selection_type(selection.kind);
             let start = point(selection.start);
             let end = point(selection.end);
             let mut result = Selection::new(kind, start, Side::Left);
             result.update(end, Side::Right);
+            result.include_all();
             result
         });
         self.revision = self.revision.wrapping_add(1);
@@ -1063,7 +1058,7 @@ impl TerminalEngine {
             end,
             kind: selection.kind,
         };
-        self.update_selection_gesture_at_revision(gesture_id, mapped, None)
+        self.update_selection_gesture_with_side(gesture_id, mapped, None, viewport.endpoint_side)
     }
 
     /// 仅在创建新 anchor 时校验快照是否跨过网格坐标变更水位；选择和 viewport 更新不使绝对坐标失效。
@@ -1077,6 +1072,22 @@ impl TerminalEngine {
         gesture_id: u64,
         selection: TerminalSelection,
         expected_revision: Option<OutputRevision>,
+    ) -> bool {
+        self.update_selection_gesture_with_side(gesture_id, selection, expected_revision, None)
+    }
+
+    /// 统一处理带子格 `Side`（来自 Canvas 真实鼠标）与无 `Side`（包含式旧路径）的拖选手势状态机。
+    ///
+    /// Canvas 路径把真实半格左右边界交给 Alacritty 原生 `Selection`，支持正反向、单字符与四向矩形
+    /// 且允许拖回锚点再反向越过；旧路径通过 `include_all` 保持两端包含语义而不丢首尾字符。
+    ///
+    /// @author kongweiguang
+    fn update_selection_gesture_with_side(
+        &mut self,
+        gesture_id: u64,
+        selection: TerminalSelection,
+        expected_revision: Option<OutputRevision>,
+        endpoint_side: Option<TerminalSelectionSide>,
     ) -> bool {
         let Some(starts_new_gesture) = self.selection_gesture_start_state(gesture_id) else {
             return false;
@@ -1092,90 +1103,98 @@ impl TerminalEngine {
 
             // 普通 setter 会结束上一个 token；下面显式安装递增的新 id 作为当前手势。
             self.set_selection(Some(selection));
-            if selection.kind == TerminalSelectionKind::Character
-                && selection.start == selection.end
-            {
-                // MouseDown 需要先在 Alacritty 建立 SideLeft anchor，输出在首个 Move 前滚屏时它才能随行旋转。
-                // 普通点击会替换旧选择；不更新 end 的 SideRight，避免同点 press 被解释成已选中一个字符。
-                self.term.selection = Some(Selection::new(
-                    SelectionType::Simple,
-                    point(selection.start),
-                    Side::Left,
-                ));
-                self.selection_gesture_had_range = false;
-                let grid = self.term.grid();
-                self.selection_gesture_empty_anchor = Some(EmptySelectionGestureAnchor {
-                    line: selection.start.line,
-                    scroll_origin: grid.scroll_origin(),
-                    grid_epoch: self.grid_epoch,
-                });
+            if selection.start == selection.end {
+                if let Some(side) = endpoint_side {
+                    // Canvas 指针按下时以真实半格 Side 建立原生 Alacritty 锚点：Simple/Block
+                    // 为零宽度锚点，Semantic/Lines 立即扩展为词/行，并随后续滚屏自动旋转。
+                    self.term.selection = Some(Selection::new(
+                        alacritty_selection_type(selection.kind),
+                        point(selection.start),
+                        alacritty_side(side),
+                    ));
+                } else if selection.kind == TerminalSelectionKind::Character {
+                    // 无半格信息的旧入口在 Character 同点 press 时保留空锚点，避免单击选出 1 字符。
+                    self.term.selection = Some(Selection::new(
+                        SelectionType::Simple,
+                        point(selection.start),
+                        Side::Left,
+                    ));
+                }
             }
+            let grid = self.term.grid();
+            self.selection_gesture_anchor = Some(SelectionGestureAnchor {
+                line: selection.start.line,
+                column: selection.start.column,
+                scroll_origin: grid.scroll_origin(),
+                grid_epoch: self.grid_epoch,
+            });
             self.selection_gesture_id = Some(gesture_id);
             self.selection_gesture_ended = false;
-            if selection.kind != TerminalSelectionKind::Character
-                || selection.start != selection.end
-            {
-                self.selection_gesture_had_range = self
-                    .term
-                    .selection
-                    .as_ref()
-                    .and_then(|current| current.to_range(&self.term))
-                    .is_some();
-            }
             return true;
         }
 
-        let effective_range_exists = self
-            .term
-            .selection
-            .as_ref()
-            .and_then(|current| current.to_range(&self.term))
-            .is_some();
-        if self
-            .selection_gesture_empty_anchor
-            .is_some_and(|anchor| !self.empty_selection_anchor_is_valid(anchor))
+        let Some(active_ref) = self.term.selection.as_ref() else {
+            // Alacritty 已因滚屏旋转清除选择，保留当前 token 作为 tombstone，禁止后续 move 重建锚点。
+            self.selection = None;
+            self.tombstone_selection_gesture(gesture_id);
+            return false;
+        };
+        let active_is_empty = active_ref.is_empty();
+        let effective_range_exists = active_ref.to_range(&self.term).is_some();
+        if active_is_empty
+            && self
+                .selection_gesture_anchor
+                .is_some_and(|anchor| !self.selection_anchor_is_valid(anchor))
         {
-            // 空锚点没有 effective range 可供现有裁剪门禁识别；失效时结束 token，禁止 Alacritty clamp 到新行。
+            // 零宽锚点无法通过 effective range 识别裁剪；失效时结束 token，禁止 Alacritty clamp 到新行。
             self.term.selection = None;
             self.selection = None;
             self.tombstone_selection_gesture(gesture_id);
             return false;
         }
-        if self.term.selection.is_none()
-            || (self.selection_gesture_had_range && !effective_range_exists)
-        {
-            // Alacritty 已因 trim 清除选择，保留当前 token 作为 tombstone，后续 move 不能重建旧 anchor。
+        if !active_is_empty && !effective_range_exists {
+            // 非空选区失去有效范围说明两端都已越出 scrollback 裁剪边界；禁止复活旧手势。
             self.term.selection = None;
             self.selection = None;
-            self.selection_gesture_had_range = true;
-            self.selection_gesture_ended = true;
-            self.selection_gesture_empty_anchor = None;
+            self.tombstone_selection_gesture(gesture_id);
             return false;
         }
 
         let Some(current) = self.selection else {
             self.term.selection = None;
-            self.selection_gesture_had_range = true;
-            self.selection_gesture_ended = true;
-            self.selection_gesture_empty_anchor = None;
+            self.tombstone_selection_gesture(gesture_id);
             return false;
         };
+        let end_point = point(selection.end);
+        let anchor_matches_end = self
+            .selection_gesture_anchor
+            .and_then(|anchor| self.current_anchor_point(anchor))
+            .is_some_and(|anchor_point| anchor_point == selection.end);
         let Some(active) = self.term.selection.as_mut() else {
             return false;
         };
 
-        active.update(point(selection.end), Side::Right);
+        match endpoint_side {
+            Some(side) => {
+                active.update(end_point, alacritty_side(side));
+            }
+            None => {
+                if current.kind == TerminalSelectionKind::Character
+                    && active_is_empty
+                    && anchor_matches_end
+                {
+                    active.update(end_point, Side::Left);
+                } else {
+                    active.update(end_point, Side::Right);
+                    active.include_all();
+                }
+            }
+        }
         self.selection = Some(TerminalSelection {
             start: current.start,
             end: selection.end,
             kind: current.kind,
         });
-        self.selection_gesture_had_range |= self
-            .term
-            .selection
-            .as_ref()
-            .and_then(|current| current.to_range(&self.term))
-            .is_some();
         self.revision = self.revision.wrapping_add(1);
         self.record_damage((0..self.size.rows()).collect());
         true
@@ -1315,25 +1334,37 @@ impl TerminalEngine {
     fn tombstone_selection_gesture(&mut self, gesture_id: u64) {
         self.selection_gesture_id = Some(gesture_id);
         self.selection_gesture_ended = true;
-        self.selection_gesture_had_range = false;
-        self.selection_gesture_empty_anchor = None;
+        self.selection_gesture_anchor = None;
     }
 
-    /// 验证尚未形成范围的 MouseDown 锚点仍位于同一网格代次与可读历史内。
+    /// 把建立手势时的锚点按当前累计滚屏量平移到最新网格，越界或跨代返回 None。
     ///
-    /// 全屏上滚通过累计 origin 平移旧行；历史容量饱和后若锚点越过 topmost，必须拒绝首个 Move，
+    /// 全屏上滚通过累计 origin 平移旧行；历史容量饱和后若锚点越过 topmost，必须拒绝续接，
     /// 因为 Alacritty 的 range 投影会把过期起点 clamp 到当前最老行。普通 append 不改变 epoch，
     /// 因此仍可保留有效锚点并继续拖选。
     ///
     /// @author kongweiguang
-    fn empty_selection_anchor_is_valid(&self, anchor: EmptySelectionGestureAnchor) -> bool {
+    fn current_anchor_point(&self, anchor: SelectionGestureAnchor) -> Option<TerminalPoint> {
         if anchor.grid_epoch != self.grid_epoch {
-            return false;
+            return None;
         }
         let grid = self.term.grid();
         let line = i128::from(anchor.line) + i128::from(anchor.scroll_origin)
             - i128::from(grid.scroll_origin());
-        line >= i128::from(grid.topmost_line().0) && line <= i128::from(grid.bottommost_line().0)
+        if line < i128::from(grid.topmost_line().0) || line > i128::from(grid.bottommost_line().0) {
+            return None;
+        }
+        Some(TerminalPoint {
+            line: line as i64,
+            column: anchor.column,
+        })
+    }
+
+    /// 验证零宽度拖选锚点仍位于同一网格代次与可读历史内。
+    ///
+    /// @author kongweiguang
+    fn selection_anchor_is_valid(&self, anchor: SelectionGestureAnchor) -> bool {
+        self.current_anchor_point(anchor).is_some()
     }
 
     /// 判断快照 revision 到当前状态之间是否没有网格坐标重排，允许中间仅发生 selection 或 viewport 变化。
@@ -2062,6 +2093,28 @@ fn point(point: TerminalPoint) -> Point {
         Line(point.line.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32),
         Column(usize::from(point.column)),
     )
+}
+
+/// 将领域选区类型映射到 Alacritty 原生选区类型，保持 setter 与手势路径一致。
+///
+/// @author kongweiguang
+fn alacritty_selection_type(kind: TerminalSelectionKind) -> SelectionType {
+    match kind {
+        TerminalSelectionKind::Character => SelectionType::Simple,
+        TerminalSelectionKind::Line => SelectionType::Lines,
+        TerminalSelectionKind::Block => SelectionType::Block,
+        TerminalSelectionKind::Word => SelectionType::Semantic,
+    }
+}
+
+/// 将领域水平半区映射到 Alacritty `Side`，保持鼠标命中边界与引擎语义一一对应。
+///
+/// @author kongweiguang
+fn alacritty_side(side: TerminalSelectionSide) -> Side {
+    match side {
+        TerminalSelectionSide::Left => Side::Left,
+        TerminalSelectionSide::Right => Side::Right,
+    }
 }
 
 /// 从 UTF-8 边界保留文本尾部，使 MCP 字节预算不会生成无效 UTF-8。

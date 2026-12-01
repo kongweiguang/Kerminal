@@ -11,7 +11,7 @@ use kerminal_application::sessions::UiSessionBinding;
 use kerminal_domain::identity::SessionId;
 use kerminal_terminal::snapshot::{
     RenderSnapshot, SelectionViewport, TerminalPoint, TerminalRow, TerminalSelection,
-    TerminalSelectionKind,
+    TerminalSelectionKind, TerminalSelectionSide,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
@@ -37,10 +37,13 @@ pub struct ViewportSelectionDrag {
     gesture_id: u64,
     next_scroll_request_id: u64,
     start: TerminalPoint,
+    start_side: Option<TerminalSelectionSide>,
+    start_scroll_origin: Option<u64>,
     last_end: TerminalPoint,
     last_viewport: Option<SelectionViewport>,
     selection_kind: TerminalSelectionKind,
     last_cell: Option<ViewportCell>,
+    last_side: Option<TerminalSelectionSide>,
     edge_direction: i8,
     pending_scroll: Option<PendingSelectionScroll>,
     pending_release: Option<PendingSelectionRelease>,
@@ -98,6 +101,7 @@ impl TerminalSelectionGestureToken {
 pub(crate) struct TerminalSelectionGestureFrame {
     pub start: TerminalPoint,
     pub cell: ViewportCell,
+    pub side: Option<TerminalSelectionSide>,
     pub selection_kind: TerminalSelectionKind,
     pub edge_direction: i8,
     pub gesture_id: u64,
@@ -128,6 +132,7 @@ impl PendingSelectionScroll {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct PendingSelectionRelease {
     pub cell: ViewportCell,
+    pub side: Option<TerminalSelectionSide>,
     pub plain_unmodified_release: bool,
     pub modifier_is_held: bool,
     pub click_count: usize,
@@ -157,10 +162,13 @@ impl ViewportSelectionDrag {
             gesture_id: 0,
             next_scroll_request_id: 1,
             start,
+            start_side: None,
+            start_scroll_origin: None,
             last_end: start,
             last_viewport: None,
             selection_kind: TerminalSelectionKind::Character,
             last_cell: None,
+            last_side: None,
             edge_direction: 0,
             pending_scroll: None,
             pending_release: None,
@@ -191,16 +199,29 @@ impl ViewportSelectionDrag {
             gesture_id,
             next_scroll_request_id: 1,
             start,
+            start_side: None,
+            start_scroll_origin: None,
             last_end: start,
             last_viewport: None,
             selection_kind,
             last_cell: Some(cell),
+            last_side: None,
             edge_direction: 0,
             pending_scroll: None,
             pending_release: None,
             open_link_on_click,
             clear_selection_on_click,
         }
+    }
+
+    /// 绑定按下瞬间的半格边界与累计滚屏水位，使单字符框选、跨格抖动判空与持续输出结算保持精确。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn with_start_viewport(mut self, viewport: &SelectionViewport) -> Self {
+        self.start_side = viewport.endpoint_side;
+        self.start_scroll_origin = Some(viewport.scroll_origin);
+        self.last_side = viewport.endpoint_side;
+        self
     }
 
     /// 端点或其投影视口变化时才提交；保留单行 Arc 证据可识别同 cell 的持续输出而不复制历史。
@@ -214,9 +235,10 @@ impl ViewportSelectionDrag {
         viewport: &SelectionViewport,
     ) -> Option<TerminalSelection> {
         self.last_cell = Some(cell);
+        self.last_side = viewport.endpoint_side;
         self.edge_direction = edge_direction.signum();
         // Arc clone 只增加当前端点行证据的引用计数；PartialEq 比较证据内容，避免每帧重发，
-        // 同时覆盖 scroll origin、grid epoch、offset 或同一坐标下行内容改变的投影失效。
+        // 同时覆盖 scroll origin、grid epoch、offset、半格 Side 或同一坐标下行内容改变的投影失效。
         let viewport_changed = self.last_viewport.as_ref() != Some(viewport);
         self.last_viewport = Some(viewport.clone());
         let changed = self.last_end != end || viewport_changed;
@@ -224,15 +246,10 @@ impl ViewportSelectionDrag {
         if !changed {
             return None;
         }
-        self.selection_for(end).or_else(|| {
-            // 空字符范围仍是有效 Canvas anchor 更新：输出可使同一屏幕 cell 投影到新绝对行，
-            // 必须让 engine 按最新 viewport 重定位端点；MouseUp 仍按零长度点击规则处理。
-            (self.start == end && self.selection_kind == TerminalSelectionKind::Character)
-                .then_some(TerminalSelection {
-                    start: self.start,
-                    end,
-                    kind: self.selection_kind,
-                })
+        Some(TerminalSelection {
+            start: self.start,
+            end,
+            kind: self.selection_kind,
         })
     }
 
@@ -250,6 +267,7 @@ impl ViewportSelectionDrag {
         Some(TerminalSelectionGestureFrame {
             start: self.start,
             cell: self.last_cell?,
+            side: self.last_side,
             selection_kind: self.selection_kind,
             edge_direction: self.edge_direction,
             gesture_id: self.gesture_id,
@@ -261,8 +279,14 @@ impl ViewportSelectionDrag {
     /// 只更新指针和边缘位置，不在滚动 ACK 前把旧 viewport 的端点投影到引擎选择。
     ///
     /// @author kongweiguang
-    pub(crate) fn update_pointer(&mut self, cell: ViewportCell, edge_direction: i8) {
+    pub(crate) fn update_pointer(
+        &mut self,
+        cell: ViewportCell,
+        side: Option<TerminalSelectionSide>,
+        edge_direction: i8,
+    ) {
         self.last_cell = Some(cell);
+        self.last_side = side;
         self.edge_direction = edge_direction.signum();
     }
 
@@ -272,13 +296,15 @@ impl ViewportSelectionDrag {
     pub(crate) fn defer_release_until_scroll_ack(
         &mut self,
         cell: ViewportCell,
+        side: Option<TerminalSelectionSide>,
         plain_unmodified_release: bool,
         modifier_is_held: bool,
         click_count: usize,
     ) {
-        self.update_pointer(cell, 0);
+        self.update_pointer(cell, side, 0);
         self.pending_release = Some(PendingSelectionRelease {
             cell,
+            side,
             plain_unmodified_release,
             modifier_is_held,
             click_count,
@@ -372,17 +398,38 @@ impl ViewportSelectionDrag {
             .map(|binding| (binding.session_id.clone(), self.gesture_id))
     }
 
-    /// 生成与实时预览相同的绝对选择，确保 MouseUp 的最终回执与最后一帧一致。
+    /// 生成与实时预览一致的绝对选择；带半格边界与累计滚屏水位时与 Alacritty 判空完全对齐。
     ///
     /// @author kongweiguang
-    fn selection_for(&self, end: TerminalPoint) -> Option<TerminalSelection> {
-        (self.start != end || self.selection_kind != TerminalSelectionKind::Character).then_some(
-            TerminalSelection {
-                start: self.start,
-                end,
-                kind: self.selection_kind,
-            },
-        )
+    fn selection_for_in_viewport(
+        &self,
+        end: TerminalPoint,
+        viewport: Option<&SelectionViewport>,
+    ) -> Option<TerminalSelection> {
+        let effective_start = match (self.start_scroll_origin, viewport) {
+            (Some(start_origin), Some(viewport)) => {
+                let shifted_line = i128::from(self.start.line) + i128::from(start_origin)
+                    - i128::from(viewport.scroll_origin);
+                TerminalPoint {
+                    line: shifted_line.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64,
+                    column: self.start.column,
+                }
+            }
+            _ => self.start,
+        };
+        let end_side = viewport.and_then(|viewport| viewport.endpoint_side);
+        let empty = selection_endpoints_are_empty(
+            effective_start,
+            self.start_side,
+            end,
+            end_side,
+            self.selection_kind,
+        );
+        (!empty).then_some(TerminalSelection {
+            start: self.start,
+            end,
+            kind: self.selection_kind,
+        })
     }
 
     /// 保留原有结束 API；调用方未核验 release 时不允许通过它触发点击清理。
@@ -405,11 +452,42 @@ impl ViewportSelectionDrag {
         end: TerminalPoint,
         plain_unmodified_release: bool,
     ) -> Option<CompletedViewportSelectionDrag> {
+        self.finish_after_release_with_viewport(session_id, end, None, plain_unmodified_release)
+    }
+
+    /// 使用释放瞬间的视口半区与滚屏水位结算手势，让单字符框选、跨格抖动点击与持续输出保持一致。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn finish_after_release_in_viewport(
+        self,
+        session_id: &SessionId,
+        end: TerminalPoint,
+        viewport: &SelectionViewport,
+        plain_unmodified_release: bool,
+    ) -> Option<CompletedViewportSelectionDrag> {
+        self.finish_after_release_with_viewport(
+            session_id,
+            end,
+            Some(viewport),
+            plain_unmodified_release,
+        )
+    }
+
+    /// 汇总同会话核验、半格判空与点击清理决定，确保新旧结束入口共用单一规则。
+    ///
+    /// @author kongweiguang
+    fn finish_after_release_with_viewport(
+        self,
+        session_id: &SessionId,
+        end: TerminalPoint,
+        viewport: Option<&SelectionViewport>,
+        plain_unmodified_release: bool,
+    ) -> Option<CompletedViewportSelectionDrag> {
         if &self.session_id != session_id {
             return None;
         }
 
-        let selection = self.selection_for(end);
+        let selection = self.selection_for_in_viewport(end, viewport);
         let clear_selection =
             self.clear_selection_on_click && plain_unmodified_release && selection.is_none();
         Some(CompletedViewportSelectionDrag {
@@ -418,6 +496,51 @@ impl ViewportSelectionDrag {
             selection,
             clear_selection,
         })
+    }
+}
+
+/// 按与 Alacritty `Selection::is_empty` 一致的半格边界规则判断手势最终选区是否为空。
+///
+/// 词与行选择始终非空；缺失半格信息时退回原有兼容判空规则（仅 Character 同点为空）。
+///
+/// @author kongweiguang
+fn selection_endpoints_are_empty(
+    start: TerminalPoint,
+    start_side: Option<TerminalSelectionSide>,
+    end: TerminalPoint,
+    end_side: Option<TerminalSelectionSide>,
+    kind: TerminalSelectionKind,
+) -> bool {
+    match kind {
+        TerminalSelectionKind::Word | TerminalSelectionKind::Line => false,
+        TerminalSelectionKind::Character => match (start_side, end_side) {
+            (Some(start_side), Some(end_side)) => {
+                let ((first, first_side), (second, second_side)) =
+                    if (start.line, start.column) > (end.line, end.column) {
+                        ((end, end_side), (start, start_side))
+                    } else {
+                        ((start, start_side), (end, end_side))
+                    };
+                (first == second && first_side == second_side)
+                    || (first.line == second.line
+                        && first.column.checked_add(1) == Some(second.column)
+                        && first_side == TerminalSelectionSide::Right
+                        && second_side == TerminalSelectionSide::Left)
+            }
+            _ => start == end,
+        },
+        TerminalSelectionKind::Block => match (start_side, end_side) {
+            (Some(start_side), Some(end_side)) => {
+                (start.column == end.column && start_side == end_side)
+                    || (start.column.checked_add(1) == Some(end.column)
+                        && start_side == TerminalSelectionSide::Right
+                        && end_side == TerminalSelectionSide::Left)
+                    || (end.column.checked_add(1) == Some(start.column)
+                        && start_side == TerminalSelectionSide::Left
+                        && end_side == TerminalSelectionSide::Right)
+            }
+            _ => false,
+        },
     }
 }
 
@@ -567,9 +690,21 @@ pub fn terminal_point_from_cell(
 /// 从同一快照映射 endpoint、viewport 代次和行证据，避免异步选择把旧坐标配给新内容。
 ///
 /// @author kongweiguang
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn terminal_point_and_viewport_from_cell(
     snapshot: &RenderSnapshot,
     cell: ViewportCell,
+) -> Option<(TerminalPoint, SelectionViewport)> {
+    terminal_point_and_viewport_from_cell_with_side(snapshot, cell, None)
+}
+
+/// 从同一快照映射 endpoint、viewport 代次、行证据及指针水平半区，供 Canvas 框选传入引擎。
+///
+/// @author kongweiguang
+pub(crate) fn terminal_point_and_viewport_from_cell_with_side(
+    snapshot: &RenderSnapshot,
+    cell: ViewportCell,
+    endpoint_side: Option<TerminalSelectionSide>,
 ) -> Option<(TerminalPoint, SelectionViewport)> {
     let point = terminal_point_from_cell(&snapshot.rows, snapshot.size.columns(), cell)?;
     // absolute_line 随 viewport offset 平移；还原该快照中的 viewport 行后，才能把证据
@@ -593,6 +728,7 @@ pub(crate) fn terminal_point_and_viewport_from_cell(
             scroll_origin: snapshot.scroll_origin,
             grid_epoch: snapshot.grid_epoch,
             endpoint_row_witness,
+            endpoint_side,
         },
     ))
 }

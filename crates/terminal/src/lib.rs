@@ -34,4 +34,5 @@ pub use snapshot::{
     PlainTextSnapshot, PlainTextSnapshotRequest, RenderSnapshot, RenderSnapshotRequest,
     TerminalColor, TerminalCursorCell, TerminalModes, TerminalPalette, TerminalPromptMarker,
     TerminalRgb, TerminalSearchRequest, TerminalSearchResult, TerminalSelection,
+    TerminalSelectionSide,
 };

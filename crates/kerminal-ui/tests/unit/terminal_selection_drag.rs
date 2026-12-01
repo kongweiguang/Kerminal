@@ -68,6 +68,7 @@ fn fixture_selection_viewport(
         scroll_origin,
         grid_epoch,
         endpoint_row_witness: Some(Arc::new(TerminalRowWitness::from_runs(false, &[run]))),
+        endpoint_side: None,
     }
 }
 
@@ -469,7 +470,7 @@ fn pending_scroll_keeps_latest_pointer_without_rewriting_absolute_anchor() {
     assert!(!drag.acknowledge_pending_scroll(&stale_generation_binding, 501, request_id, 42));
     assert!(drag.acknowledge_pending_scroll(&binding, 501, request_id, 42));
     let moved_cell = ViewportCell { row: 0, column: 9 };
-    drag.update_pointer(moved_cell, -1);
+    drag.update_pointer(moved_cell, Some(TerminalSelectionSide::Right), -1);
 
     let frame = drag
         .frame_state(&binding, 21)
@@ -477,6 +478,7 @@ fn pending_scroll_keeps_latest_pointer_without_rewriting_absolute_anchor() {
 
     assert_eq!(frame.start, start);
     assert_eq!(frame.cell, moved_cell);
+    assert_eq!(frame.side, Some(TerminalSelectionSide::Right));
     assert_eq!(frame.pending_scroll.unwrap().offset, 18);
     assert_eq!(frame.pending_scroll.unwrap().requested_at, requested_at);
     let pending = frame.pending_scroll.unwrap();
@@ -493,14 +495,156 @@ fn pending_scroll_keeps_latest_pointer_without_rewriting_absolute_anchor() {
         "request ids increase within one gesture after the prior ACK is consumed"
     );
 
-    drag.defer_release_until_scroll_ack(moved_cell, true, false, 1);
+    drag.defer_release_until_scroll_ack(
+        moved_cell,
+        Some(TerminalSelectionSide::Left),
+        true,
+        false,
+        1,
+    );
     let released_frame = drag
         .frame_state(&binding, 21)
         .expect("release remains attached to the same gesture");
     let release = released_frame.pending_release.unwrap();
     assert_eq!(release.cell, moved_cell);
+    assert_eq!(release.side, Some(TerminalSelectionSide::Left));
     assert!(release.plain_unmodified_release);
     assert!(!release.modifier_is_held);
     assert_eq!(release.click_count, 1);
     assert_eq!(released_frame.edge_direction, 0);
+}
+
+/// 半格 Side 结算支持单字符正反框选、过滤跨格边 1px 点击抖动并识别持续输出后的非空选区。
+///
+/// @author kongweiguang
+#[test]
+fn subcell_side_release_supports_single_char_filters_jitter_and_tracks_scroll_origin() {
+    let session = fixture_session();
+    let binding = fixture_binding(session.clone(), 42);
+    let cell = ViewportCell { row: 0, column: 0 };
+    let col0 = TerminalPoint { line: 0, column: 0 };
+    let col1 = TerminalPoint { line: 0, column: 1 };
+
+    let viewport_with_side = |scroll_origin: u64, side: TerminalSelectionSide| SelectionViewport {
+        endpoint_side: Some(side),
+        ..fixture_selection_viewport(0, scroll_origin, 1, "root")
+    };
+
+    // 1) 单字符 Left -> Right 形成有效选区，不触发点击清除。
+    let single_char_drag = ViewportSelectionDrag::for_canvas_gesture(
+        binding.clone(),
+        1,
+        1001,
+        col0,
+        cell,
+        TerminalSelectionKind::Character,
+        false,
+        true,
+    )
+    .with_start_viewport(&viewport_with_side(10, TerminalSelectionSide::Left));
+    let completed = single_char_drag
+        .finish_after_release_in_viewport(
+            &session,
+            col0,
+            &viewport_with_side(10, TerminalSelectionSide::Right),
+            true,
+        )
+        .expect("single-char drag completes");
+    assert!(completed.selection.is_some());
+    assert!(!completed.clear_selection);
+
+    // 2) 相邻格边 1px 抖动（col 0 Right -> col 1 Left）判空，普通单击触发清理。
+    let jitter_click = ViewportSelectionDrag::for_canvas_gesture(
+        binding.clone(),
+        2,
+        1002,
+        col0,
+        cell,
+        TerminalSelectionKind::Character,
+        false,
+        true,
+    )
+    .with_start_viewport(&viewport_with_side(10, TerminalSelectionSide::Right));
+    let jitter_completed = jitter_click
+        .finish_after_release_in_viewport(
+            &session,
+            col1,
+            &viewport_with_side(10, TerminalSelectionSide::Left),
+            true,
+        )
+        .expect("adjacent-edge jitter completes as click");
+    assert!(jitter_completed.selection.is_none());
+    assert!(jitter_completed.clear_selection);
+
+    // 3) 持续输出推进 scroll_origin 后，即便停在同一视口格同侧释放也代表已跨行选中。
+    let output_scrolled = ViewportSelectionDrag::for_canvas_gesture(
+        binding.clone(),
+        3,
+        1003,
+        col0,
+        cell,
+        TerminalSelectionKind::Character,
+        false,
+        true,
+    )
+    .with_start_viewport(&viewport_with_side(10, TerminalSelectionSide::Left));
+    let scrolled_completed = output_scrolled
+        .finish_after_release_in_viewport(
+            &session,
+            col0,
+            &viewport_with_side(12, TerminalSelectionSide::Left),
+            true,
+        )
+        .expect("scrolled same-cell release completes as selection");
+    assert!(scrolled_completed.selection.is_some());
+    assert!(!scrolled_completed.clear_selection);
+
+    // 4) Block 模式同列同侧为零宽点击，同列 Left -> Right 为有效单列块选区。
+    let empty_block = ViewportSelectionDrag::for_canvas_gesture(
+        binding.clone(),
+        4,
+        1004,
+        col0,
+        cell,
+        TerminalSelectionKind::Block,
+        false,
+        true,
+    )
+    .with_start_viewport(&viewport_with_side(10, TerminalSelectionSide::Left));
+    assert!(
+        empty_block
+            .finish_after_release_in_viewport(
+                &session,
+                TerminalPoint { line: 2, column: 0 },
+                &viewport_with_side(10, TerminalSelectionSide::Left),
+                false,
+            )
+            .expect("empty block completes")
+            .selection
+            .is_none()
+    );
+
+    let single_col_block = ViewportSelectionDrag::for_canvas_gesture(
+        binding,
+        5,
+        1005,
+        col0,
+        cell,
+        TerminalSelectionKind::Block,
+        false,
+        true,
+    )
+    .with_start_viewport(&viewport_with_side(10, TerminalSelectionSide::Left));
+    assert!(
+        single_col_block
+            .finish_after_release_in_viewport(
+                &session,
+                TerminalPoint { line: 2, column: 0 },
+                &viewport_with_side(10, TerminalSelectionSide::Right),
+                false,
+            )
+            .expect("single-column block completes")
+            .selection
+            .is_some()
+    );
 }

@@ -150,6 +150,58 @@ fn pointer_cell_inverse_matches_ime_cell_origin_and_clamps_at_grid_edges() {
     );
 }
 
+/// 指针水平半区在左外边距夹为第 0 列 Left，末列右外夹为末列 Right，格内按中点切分。
+///
+/// @author kongweiguang
+#[test]
+fn pointer_cell_and_side_maps_margins_midpoints_and_last_column_right_edge() {
+    let settings = kerminal_application::preferences::TerminalSettings::default();
+    let metrics = TerminalMetrics::from_settings(&settings, &[]);
+    let origin = gpui_kit::point(gpui_kit::px(100.0), gpui_kit::px(50.0));
+    let bounds = gpui_kit::bounds(
+        origin,
+        gpui_kit::size(gpui_kit::px(400.0), gpui_kit::px(200.0)),
+    );
+    let cell_width = gpui_kit::px(8.0);
+    let rows = [viewport_row(0), viewport_row(1)];
+    // 内容左边界 = 100 + 12 = 112，5 列覆盖 [112, 152)；行 0 中心 y = 50 + 12 + 4 = 66。
+    let y = gpui_kit::px(66.0);
+    let cases = [
+        (40.0, 0, TerminalSelectionSide::Left),
+        (106.0, 0, TerminalSelectionSide::Left),
+        (112.0, 0, TerminalSelectionSide::Left),
+        (115.9, 0, TerminalSelectionSide::Left),
+        (116.0, 0, TerminalSelectionSide::Right),
+        (119.9, 0, TerminalSelectionSide::Right),
+        (120.0, 1, TerminalSelectionSide::Left),
+        (144.0, 4, TerminalSelectionSide::Left),
+        (147.9, 4, TerminalSelectionSide::Left),
+        (148.0, 4, TerminalSelectionSide::Right),
+        (152.0, 4, TerminalSelectionSide::Right),
+        (300.0, 4, TerminalSelectionSide::Right),
+    ];
+    for (x, expected_col, expected_side) in cases {
+        assert_eq!(
+            canvas_pointer_to_cell_and_side(
+                &rows,
+                5,
+                bounds,
+                &metrics,
+                gpui_kit::point(gpui_kit::px(x), y),
+                cell_width,
+            ),
+            Some((
+                ViewportCell {
+                    row: 0,
+                    column: expected_col,
+                },
+                expected_side,
+            )),
+            "x={x}"
+        );
+    }
+}
+
 /// 滚动条按总历史与 viewport 比例缩放，底部/顶部锚点和拖动反向关系保持一致。
 ///
 /// @author kongweiguang

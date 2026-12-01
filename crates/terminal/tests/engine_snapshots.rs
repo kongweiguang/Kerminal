@@ -8,7 +8,7 @@ use kerminal_terminal::engine::{TerminalEngine, TerminalLimits, TerminalResizePo
 use kerminal_terminal::snapshot::{
     PlainTextSnapshotRequest, RenderSnapshot, RenderSnapshotRequest, SelectionViewport,
     TerminalColor, TerminalPalette, TerminalPoint, TerminalRgb, TerminalRowWitness,
-    TerminalSearchRequest, TerminalSelection, TerminalSelectionKind,
+    TerminalSearchRequest, TerminalSelection, TerminalSelectionKind, TerminalSelectionSide,
 };
 
 /// 创建小网格以让 scrollback、换行和字节预算行为能在固定断言中观察。
@@ -41,6 +41,17 @@ fn engine_with_resize_policy(
 ///
 /// @author kongweiguang
 fn selection_viewport(snapshot: &RenderSnapshot, point: TerminalPoint) -> SelectionViewport {
+    selection_viewport_with_side(snapshot, point, None)
+}
+
+/// 携带可选单元格水平半区构造快照视口，覆盖真实 Canvas 半格框选语义。
+///
+/// @author kongweiguang
+fn selection_viewport_with_side(
+    snapshot: &RenderSnapshot,
+    point: TerminalPoint,
+    endpoint_side: Option<TerminalSelectionSide>,
+) -> SelectionViewport {
     let viewport_row = i128::from(point.line) + snapshot.scrollback_offset as i128;
     let endpoint_row_witness = usize::try_from(viewport_row)
         .ok()
@@ -52,6 +63,7 @@ fn selection_viewport(snapshot: &RenderSnapshot, point: TerminalPoint) -> Select
         scroll_origin: snapshot.scroll_origin,
         grid_epoch: snapshot.grid_epoch,
         endpoint_row_witness,
+        endpoint_side,
     }
 }
 
@@ -1591,4 +1603,262 @@ fn reconnect_discards_incomplete_shell_integration_marker() {
         engine.process_output(b"\x1b]133;A\x07").shell_integration,
         vec![ShellIntegrationMarker::PromptStart],
     );
+}
+
+/// 反向框选到第 0 列（含单行与跨行）必须包含首字符与锚点字符，不要求拖到上一行。
+///
+/// @author kongweiguang
+#[test]
+fn reverse_character_selection_includes_first_column_and_anchor() {
+    let mut terminal = engine(32, 3);
+    terminal.process_output(b"root@pkuai01:~# sudo ufw status\r\nStatus: inactive");
+    let painted = terminal.render_snapshot(RenderSnapshotRequest::default());
+
+    // 模拟从第二行末尾反向拖到首行第 0 列 'r'。
+    let press_point = TerminalPoint {
+        line: 1,
+        column: 15,
+    };
+    let press = TerminalSelection {
+        start: press_point,
+        end: press_point,
+        kind: TerminalSelectionKind::Character,
+    };
+    assert!(terminal.update_selection_gesture_in_viewport(
+        901,
+        press,
+        selection_viewport(&painted, press_point),
+    ));
+
+    let end_point = TerminalPoint { line: 0, column: 0 };
+    assert!(terminal.update_selection_gesture_in_viewport(
+        901,
+        TerminalSelection {
+            start: press_point,
+            end: end_point,
+            kind: TerminalSelectionKind::Character,
+        },
+        selection_viewport(&painted, end_point),
+    ));
+
+    assert_eq!(
+        terminal.selected_text().as_deref(),
+        Some("root@pkuai01:~# sudo ufw status\nStatus: inactive")
+    );
+    let snapshot = terminal.render_snapshot(RenderSnapshotRequest::default());
+    let range = snapshot
+        .selection
+        .expect("reverse drag must produce a range");
+    assert_eq!(range.start, TerminalPoint { line: 0, column: 0 });
+    assert_eq!(
+        range.end,
+        TerminalPoint {
+            line: 1,
+            column: 15
+        }
+    );
+
+    // 单行反向拖拽 1 个单元格也必须选中两个端点而非退化为空。
+    let mut single_line = engine(16, 2);
+    single_line.process_output(b"root@host");
+    let single_view = single_line.render_snapshot(RenderSnapshotRequest::default());
+    let start_col1 = TerminalPoint { line: 0, column: 1 };
+    assert!(single_line.update_selection_gesture_in_viewport(
+        902,
+        TerminalSelection {
+            start: start_col1,
+            end: start_col1,
+            kind: TerminalSelectionKind::Character,
+        },
+        selection_viewport(&single_view, start_col1),
+    ));
+    let end_col0 = TerminalPoint { line: 0, column: 0 };
+    assert!(single_line.update_selection_gesture_in_viewport(
+        902,
+        TerminalSelection {
+            start: start_col1,
+            end: end_col0,
+            kind: TerminalSelectionKind::Character,
+        },
+        selection_viewport(&single_view, end_col0),
+    ));
+    assert_eq!(single_line.selected_text().as_deref(), Some("ro"));
+}
+
+/// 编程式/CopyMode 反向字符选区与四向矩形选区必须按包含式端点保留全部列。
+///
+/// @author kongweiguang
+#[test]
+fn inclusive_set_selection_supports_reverse_character_and_all_block_diagonals() {
+    let mut terminal = engine(12, 3);
+    terminal.process_output(b"abcd\r\nefgh\r\nijkl");
+
+    // 反向字符选区（如 Vi CopyMode 按 v 后向左/向上移动）。
+    terminal.set_selection(Some(TerminalSelection {
+        start: TerminalPoint { line: 0, column: 3 },
+        end: TerminalPoint { line: 0, column: 0 },
+        kind: TerminalSelectionKind::Character,
+    }));
+    assert_eq!(terminal.selected_text().as_deref(), Some("abcd"));
+
+    // 四种对角方向的 Block 选区都必须稳定选中第 0..=2 列。
+    let diagonals = [
+        (
+            TerminalPoint { line: 0, column: 0 },
+            TerminalPoint { line: 2, column: 2 },
+        ),
+        (
+            TerminalPoint { line: 0, column: 2 },
+            TerminalPoint { line: 2, column: 0 },
+        ),
+        (
+            TerminalPoint { line: 2, column: 0 },
+            TerminalPoint { line: 0, column: 2 },
+        ),
+        (
+            TerminalPoint { line: 2, column: 2 },
+            TerminalPoint { line: 0, column: 0 },
+        ),
+    ];
+    for (start, end) in diagonals {
+        terminal.set_selection(Some(TerminalSelection {
+            start,
+            end,
+            kind: TerminalSelectionKind::Block,
+        }));
+        assert_eq!(
+            terminal.selected_text().as_deref(),
+            Some("abc\nefg\nijk"),
+            "block selection {start:?} -> {end:?}"
+        );
+    }
+}
+
+/// 子格半区（Left/Right）支持单字符框选、反向选到第 0 列、来回越过锚点与宽字符边界。
+///
+/// @author kongweiguang
+#[test]
+fn subcell_side_selection_handles_single_char_reverse_crossing_and_wide_chars() {
+    let mut terminal = engine(32, 3);
+    terminal.process_output("root@pkuai01:~#\r\n中文ab".as_bytes());
+    let view = terminal.render_snapshot(RenderSnapshotRequest::default());
+
+    // 1) 单字符正向与反向框选：第 0 列 Left -> Right 恰好选中 'r'。
+    let col0 = TerminalPoint { line: 0, column: 0 };
+    assert!(terminal.update_selection_gesture_in_viewport(
+        911,
+        TerminalSelection {
+            start: col0,
+            end: col0,
+            kind: TerminalSelectionKind::Character,
+        },
+        selection_viewport_with_side(&view, col0, Some(TerminalSelectionSide::Left)),
+    ));
+    assert_eq!(
+        terminal.selected_text(),
+        None,
+        "MouseDown alone must stay empty"
+    );
+    assert!(terminal.update_selection_gesture_in_viewport(
+        911,
+        TerminalSelection {
+            start: col0,
+            end: col0,
+            kind: TerminalSelectionKind::Character,
+        },
+        selection_viewport_with_side(&view, col0, Some(TerminalSelectionSide::Right)),
+    ));
+    assert_eq!(terminal.selected_text().as_deref(), Some("r"));
+
+    // 2) 同一次手势拖回锚点（变为空选区）再反向越过，不能误判为历史裁剪而中止手势。
+    let anchor = TerminalPoint { line: 0, column: 4 }; // '@'
+    assert!(terminal.update_selection_gesture_in_viewport(
+        912,
+        TerminalSelection {
+            start: anchor,
+            end: anchor,
+            kind: TerminalSelectionKind::Character,
+        },
+        selection_viewport_with_side(&view, anchor, Some(TerminalSelectionSide::Left)),
+    ));
+    let right_end = TerminalPoint { line: 0, column: 8 }; // 'i'
+    assert!(terminal.update_selection_gesture_in_viewport(
+        912,
+        TerminalSelection {
+            start: anchor,
+            end: right_end,
+            kind: TerminalSelectionKind::Character,
+        },
+        selection_viewport_with_side(&view, right_end, Some(TerminalSelectionSide::Right)),
+    ));
+    assert_eq!(terminal.selected_text().as_deref(), Some("@pkua"));
+
+    // 拖回锚点同侧：选区暂时归零，但手势必须存活。
+    assert!(terminal.update_selection_gesture_in_viewport(
+        912,
+        TerminalSelection {
+            start: anchor,
+            end: anchor,
+            kind: TerminalSelectionKind::Character,
+        },
+        selection_viewport_with_side(&view, anchor, Some(TerminalSelectionSide::Left)),
+    ));
+    assert_eq!(terminal.selected_text(), None);
+
+    // 继续反向拖到首字符 'r' 的左半区：完整选中 "root"。
+    assert!(terminal.update_selection_gesture_in_viewport(
+        912,
+        TerminalSelection {
+            start: anchor,
+            end: col0,
+            kind: TerminalSelectionKind::Character,
+        },
+        selection_viewport_with_side(&view, col0, Some(TerminalSelectionSide::Left)),
+    ));
+    assert_eq!(terminal.selected_text().as_deref(), Some("root"));
+
+    // 3) 跨格边 1px 抖动（col 3 Right -> col 4 Left）保持空选区。
+    let col3 = TerminalPoint { line: 0, column: 3 };
+    assert!(terminal.update_selection_gesture_in_viewport(
+        913,
+        TerminalSelection {
+            start: col3,
+            end: col3,
+            kind: TerminalSelectionKind::Character,
+        },
+        selection_viewport_with_side(&view, col3, Some(TerminalSelectionSide::Right)),
+    ));
+    assert!(terminal.update_selection_gesture_in_viewport(
+        913,
+        TerminalSelection {
+            start: col3,
+            end: anchor,
+            kind: TerminalSelectionKind::Character,
+        },
+        selection_viewport_with_side(&view, anchor, Some(TerminalSelectionSide::Left)),
+    ));
+    assert_eq!(terminal.selected_text(), None);
+
+    // 4) 宽字符反向拖选到第 0 列左半区完整包含 '中'。
+    let wide_end = TerminalPoint { line: 1, column: 4 }; // 'a'
+    let wide_start = TerminalPoint { line: 1, column: 0 }; // '中'
+    assert!(terminal.update_selection_gesture_in_viewport(
+        914,
+        TerminalSelection {
+            start: wide_end,
+            end: wide_end,
+            kind: TerminalSelectionKind::Character,
+        },
+        selection_viewport_with_side(&view, wide_end, Some(TerminalSelectionSide::Right)),
+    ));
+    assert!(terminal.update_selection_gesture_in_viewport(
+        914,
+        TerminalSelection {
+            start: wide_end,
+            end: wide_start,
+            kind: TerminalSelectionKind::Character,
+        },
+        selection_viewport_with_side(&view, wide_start, Some(TerminalSelectionSide::Left)),
+    ));
+    assert_eq!(terminal.selected_text().as_deref(), Some("中文a"));
 }

@@ -996,11 +996,7 @@ impl RootView {
             return;
         };
         let copy_on_selection = finalized
-            && selection.is_some_and(|selection| {
-                selection.start != selection.end
-                    || selection.kind
-                        != kerminal_terminal::snapshot::TerminalSelectionKind::Character
-            })
+            && selection.is_some()
             && super::preferences::interaction_policy(self)
                 .is_some_and(|policy| policy.copy_on_selection());
         let started_selection_kind = selection.map(|selection| selection.kind);
@@ -1145,12 +1141,16 @@ impl RootView {
                 match result {
                     Ok(text) => {
                         if started {
-                            // The accepted anchor clears an old character range; word/line starts can already select content.
+                            // The accepted anchor clears an old character/block range; word/line starts immediately select content.
                             root.terminal_tools_runtime
                                 .set_confirmed_selection_present(
                                     &callback_owner,
                                     started_selection_kind.is_some_and(|kind| {
-                                        kind != kerminal_terminal::snapshot::TerminalSelectionKind::Character
+                                        matches!(
+                                            kind,
+                                            kerminal_terminal::snapshot::TerminalSelectionKind::Word
+                                                | kerminal_terminal::snapshot::TerminalSelectionKind::Line
+                                        )
                                     }),
                                 );
                         } else if finalized {

@@ -435,6 +435,15 @@ pub enum TerminalSelectionKind {
     Word,
 }
 
+/// 鼠标指针在单个终端单元格内的水平半区，供 Alacritty 选择模型区分单元格左右边界。
+///
+/// @author kongweiguang
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum TerminalSelectionSide {
+    Left,
+    Right,
+}
+
 /// 终端文本选择的逻辑端点。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TerminalSelection {
@@ -456,6 +465,8 @@ pub struct SelectionViewport {
     pub grid_epoch: u64,
     /// endpoint 所属快照行的精确文字/宽度/wrap 证据；缺失时引擎拒绝猜测坐标。
     pub endpoint_row_witness: Option<Arc<TerminalRowWitness>>,
+    /// Canvas 指针命中的单元格水平半区；None 表示按包含式单元格端点解释（兼容旧调用路径）。
+    pub endpoint_side: Option<TerminalSelectionSide>,
 }
 
 /// 搜索命中在终端网格中的坐标范围。
