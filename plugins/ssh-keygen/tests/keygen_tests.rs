@@ -12,7 +12,8 @@ use kerminal_plugin_ssh_keygen::{
         KeyAlgorithm, KeygenError, generate_keypair, inspect_private_key, reencrypt_private_key,
     },
     storage::{
-        read_private_key_file, validate_key_filename, write_key_pair, write_public_key_only,
+        StorageError, normalize_user_path, read_private_key_file, validate_key_filename,
+        write_key_pair, write_public_key_only,
     },
 };
 use serde_json::{Value, json};
@@ -732,4 +733,178 @@ where
             .await;
         }
     }
+}
+
+/// 验证路径规范化（`~` 展开、Windows 引号清理）、结构化冲突错误与常见误选私钥格式的精准提示。
+///
+/// @author kongweiguang
+#[test]
+fn path_normalization_format_diagnostics_and_deploy_script_hardening() {
+    let quoted = normalize_user_path("  \"/tmp/demo\"  ").expect("strip quotes");
+    assert_eq!(quoted, std::path::PathBuf::from("/tmp/demo"));
+    assert!(normalize_user_path("   ").is_err());
+    assert!(normalize_user_path("bad\0path").is_err());
+
+    if let Some(home) = dirs::home_dir() {
+        assert_eq!(normalize_user_path("~").unwrap(), home);
+        assert_eq!(normalize_user_path("~/.ssh").unwrap(), home.join(".ssh"));
+    }
+
+    // 结构化已存在冲突区分保存场景与快捷导出场景文案
+    let dir = tempdir().expect("tempdir");
+    let key = generate_keypair(KeyAlgorithm::Ed25519, "diag@host", None).unwrap();
+    write_public_key_only(dir.path(), "dup", &key.public_key_openssh, false).unwrap();
+    let conflict = write_public_key_only(dir.path(), "dup", &key.public_key_openssh, false)
+        .expect_err("duplicate should fail");
+    assert!(matches!(conflict, StorageError::AlreadyExists(_)));
+    assert!(conflict.message_with_overwrite_hint().contains("允许覆盖"));
+    assert!(
+        conflict
+            .message_for_export()
+            .contains("修改口令或注释并另存")
+    );
+
+    // 误选 .pub 公钥、PuTTY .ppk、传统 PEM 均给出针对性提示
+    let pub_err = inspect_private_key(key.public_key_openssh.as_bytes(), None)
+        .err()
+        .expect("public key should fail");
+    assert!(pub_err.message().contains("公钥文件"));
+
+    let ppk_err = inspect_private_key(b"PuTTY-User-Key-File-3: ssh-ed25519\n", None)
+        .err()
+        .expect("ppk should fail");
+    assert!(ppk_err.message().contains("PuTTY"));
+
+    let pem_err = inspect_private_key(
+        b"-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END RSA PRIVATE KEY-----\n",
+        None,
+    )
+    .err()
+    .expect("legacy pem should fail");
+    assert!(pem_err.message().contains("ssh-keygen -p -o"));
+
+    // 远端部署脚本兼顾 BSD base64 -D 回退与缺尾换行符修复
+    let script = build_authorized_keys_script(&key.public_key_openssh).expect("script");
+    assert!(script.contains("base64 -D"));
+    assert!(script.contains("tail -c 1 ~/.ssh/authorized_keys"));
+}
+
+/// 验证读取已加密私钥但未开启口令开关时，插件自动推送 `view.update` 展开口令输入区。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn inspect_encrypted_key_auto_reveals_passphrase_field() {
+    let (mut host_write, plugin_read) = tokio::io::duplex(64 * 1024);
+    let (plugin_write, host_read) = tokio::io::duplex(64 * 1024);
+    let mut host_reader = BufReader::new(host_read);
+
+    let router = build_router().expect("build router");
+    let server = tokio::spawn(async move { router.run_with_io(plugin_read, plugin_write).await });
+
+    send_frame(
+        &mut host_write,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": "h:1",
+            "method": "initialize",
+            "params": {
+                "protocol": 1,
+                "plugin": { "id": PLUGIN_ID, "version": PLUGIN_VERSION },
+                "host_api": "1.1.0",
+                "locale": "zh-CN",
+                "theme": "dark",
+                "data_dir": "/tmp/test",
+                "generation": 1
+            }
+        }),
+    )
+    .await;
+    let _ = read_frame(&mut host_reader).await;
+    send_frame(
+        &mut host_write,
+        &json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}),
+    )
+    .await;
+
+    send_frame(
+        &mut host_write,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": "h:2",
+            "method": "view.open",
+            "params": {
+                "view": "keygen.panel",
+                "instance": "inst-auto",
+                "scope": { "kind": "tool", "tool": "keygen", "tab": null, "host": null }
+            }
+        }),
+    )
+    .await;
+    let _ = drive_until_response(
+        &mut host_reader,
+        &mut host_write,
+        "h:2",
+        |_, _| json!({"hosts": []}),
+    )
+    .await;
+
+    let dir = tempdir().expect("tempdir");
+    let enc = generate_keypair(KeyAlgorithm::Ed25519, "auto@host", Some("secret-1")).unwrap();
+    let saved = write_key_pair(
+        dir.path(),
+        "id_enc",
+        &enc.private_key_openssh,
+        &enc.public_key_openssh,
+        false,
+    )
+    .unwrap();
+    let priv_path = saved.private_path.unwrap();
+
+    // 刻意不开启 inspectUsePassphrase，观察插件是否通过 view.update 自动展开
+    let mut auto_revealed = false;
+    send_frame(
+        &mut host_write,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": "h:3",
+            "method": "view.action",
+            "params": {
+                "instance": "inst-auto",
+                "action": "inspect_load",
+                "data": {
+                    "inspectPath": format!("\"{}\"", priv_path.display()),
+                    "inspectUsePassphrase": false,
+                    "inspectPassphrase": ""
+                }
+            }
+        }),
+    )
+    .await;
+    let resp = drive_until_response(
+        &mut host_reader,
+        &mut host_write,
+        "h:3",
+        |method, params| {
+            if method == "view.update"
+                && params.pointer("/patch/inspectUsePassphrase") == Some(&Value::Bool(true))
+            {
+                auto_revealed = true;
+            }
+            json!({})
+        },
+    )
+    .await;
+    assert!(
+        auto_revealed,
+        "expected plugin to auto-reveal passphrase switch"
+    );
+    assert_eq!(resp["error"]["code"], -32100);
+
+    send_frame(
+        &mut host_write,
+        &json!({ "jsonrpc": "2.0", "id": "h:4", "method": "shutdown", "params": {} }),
+    )
+    .await;
+    let _ = read_frame(&mut host_reader).await;
+    server.await.expect("join").expect("clean exit");
 }

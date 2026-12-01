@@ -1,7 +1,7 @@
 //! 跨平台 SSH 密钥安全落盘、读取与文件权限收紧模块。
 //!
-//! 写入流程严格校验文件名与符号链接，默认禁止静默覆盖已有密钥；
-//! 私钥文件在 Unix 下以 `0600` 权限创建，在 Windows 下立即应用当前用户独占 DACL，
+//! 写入流程严格校验文件名与符号链接，支持 `~` 家目录展开与 Windows 引号清理，默认禁止静默覆盖已有密钥；
+//! 私钥文件在 Unix 下以 `0600` 权限创建，在 Windows 下通过 `MoveFileExW` 单步原子替换并应用当前用户独占 DACL，
 //! 满足 OpenSSH 客户端对私钥权限的严格检查。
 //!
 //! @author kongweiguang
@@ -20,22 +20,51 @@ const MAX_PRIVATE_KEY_FILE_BYTES: usize = 256 * 1024;
 /// 单次进程内生成临时文件名的递增序号，避免并发保存冲突。
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(1);
 
-/// 存储操作错误类型；返回面向用户的清晰说明。
+/// 存储操作的结构化错误；区分已存在冲突与普通错误，便于界面按上下文给出准确指引。
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct StorageError(pub String);
+pub enum StorageError {
+    AlreadyExists(PathBuf),
+    Message(String),
+}
 
 impl StorageError {
     /// 构造带固定提示前缀的 I/O 错误说明。
     ///
     /// @author kongweiguang
     fn io(action: &str, error: std::io::Error) -> Self {
-        Self(format!("{action}：{error}"))
+        Self::Message(format!("{action}：{error}"))
+    }
+
+    /// 渲染面向有「允许覆盖」复选框的保存场景的用户提示。
+    ///
+    /// @author kongweiguang
+    pub fn message_with_overwrite_hint(&self) -> String {
+        match self {
+            Self::AlreadyExists(path) => format!(
+                "文件已存在：{}（如需替换请勾选“允许覆盖已存在的文件”）",
+                path.display()
+            ),
+            Self::Message(msg) => msg.clone(),
+        }
+    }
+
+    /// 渲染面向无覆盖开关的快捷导出场景（如 Tab 2 直接导出 `.pub`）的用户提示。
+    ///
+    /// @author kongweiguang
+    pub fn message_for_export(&self) -> String {
+        match self {
+            Self::AlreadyExists(path) => format!(
+                "公钥文件已存在：{}（如需替换或另存，请使用下方“修改口令或注释并另存”）",
+                path.display()
+            ),
+            Self::Message(msg) => msg.clone(),
+        }
     }
 }
 
-/// 密钥文件保存结果，返回最终写入的绝对或规范路径供界面反馈。
+/// 密钥文件保存结果，返回最终写入路径供界面反馈。
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -76,16 +105,46 @@ pub fn default_comment() -> String {
     }
 }
 
+/// 规范化用户输入路径：清理首尾空白与 Windows「复制文件地址」带入的成对引号，并展开前导 `~`。
+///
+/// 若用户输入 `~` 但无法确定家目录，显式报错而非在当前工作目录创建字面量 `~` 目录。
+///
+/// @author kongweiguang
+pub fn normalize_user_path(raw: &str) -> Result<PathBuf, StorageError> {
+    let mut text = raw.trim();
+    if text.len() >= 2 && text.starts_with('"') && text.ends_with('"') {
+        text = text[1..text.len() - 1].trim();
+    }
+    if text.is_empty() {
+        return Err(StorageError::Message("路径不能为空".into()));
+    }
+    if text.contains('\0') {
+        return Err(StorageError::Message("路径不能包含空字符".into()));
+    }
+    if text == "~" {
+        return dirs::home_dir()
+            .ok_or_else(|| StorageError::Message("无法解析用户主目录（~）".into()));
+    }
+    if let Some(rest) = text.strip_prefix("~/").or_else(|| text.strip_prefix("~\\")) {
+        let home = dirs::home_dir()
+            .ok_or_else(|| StorageError::Message("无法解析用户主目录（~）".into()))?;
+        return Ok(home.join(rest));
+    }
+    Ok(PathBuf::from(text))
+}
+
 /// 校验私钥基准文件名，拒绝路径穿越、分隔符、控制字符、尾随 `.pub` 及 Windows 保留设备名。
 ///
 /// @author kongweiguang
 pub fn validate_key_filename(raw: &str) -> Result<String, StorageError> {
     let name = raw.trim();
     if name.is_empty() {
-        return Err(StorageError("文件名不能为空".into()));
+        return Err(StorageError::Message("文件名不能为空".into()));
     }
     if name.len() > 128 {
-        return Err(StorageError("文件名长度不能超过 128 个字符".into()));
+        return Err(StorageError::Message(
+            "文件名长度不能超过 128 个字符".into(),
+        ));
     }
     if name == "."
         || name == ".."
@@ -98,12 +157,12 @@ pub fn validate_key_filename(raw: &str) -> Result<String, StorageError> {
             .chars()
             .any(|ch| ch.is_control() || matches!(ch, '<' | '>' | '"' | '|' | '?' | '*'))
     {
-        return Err(StorageError(
+        return Err(StorageError::Message(
             "文件名包含非法字符，请仅输入纯文件名（不含路径分隔符）".into(),
         ));
     }
     if name.to_ascii_lowercase().ends_with(".pub") {
-        return Err(StorageError(
+        return Err(StorageError::Message(
             "请填写私钥基础文件名（无需带 .pub 后缀，公钥会自动加 .pub）".into(),
         ));
     }
@@ -133,14 +192,14 @@ pub fn validate_key_filename(raw: &str) -> Result<String, StorageError> {
             | "lpt8"
             | "lpt9"
     ) {
-        return Err(StorageError("文件名不能使用系统保留设备名".into()));
+        return Err(StorageError::Message("文件名不能使用系统保留设备名".into()));
     }
     Ok(name.to_owned())
 }
 
-/// 同时保存私钥与 `.pub` 公钥，保证权限收紧与防覆盖前置检查原子一致。
+/// 同时保存私钥与 `.pub` 公钥，保证权限收紧与防覆盖前置检查一致。
 ///
-/// 若任一目标文件已存在且未勾选覆盖，在写入任何字节前直接拒绝，避免产生半套残留文件。
+/// 若为新建场景且公钥写入失败，自动回滚删除刚创建的私钥文件，避免残留孤儿私钥。
 ///
 /// @author kongweiguang
 pub fn write_key_pair(
@@ -155,13 +214,18 @@ pub fn write_key_pair(
     let private_path = dir.join(&base_name);
     let public_path = dir.join(format!("{base_name}.pub"));
 
-    check_target_writable(&private_path, allow_overwrite)?;
-    check_target_writable(&public_path, allow_overwrite)?;
+    let private_existed = check_target_writable(&private_path, allow_overwrite)?;
+    let _public_existed = check_target_writable(&public_path, allow_overwrite)?;
 
     write_file_atomically(&private_path, private_pem.as_bytes(), true)?;
     let mut public_line = public_openssh.trim_end_matches(['\r', '\n']).to_owned();
     public_line.push('\n');
-    write_file_atomically(&public_path, public_line.as_bytes(), false)?;
+    if let Err(err) = write_file_atomically(&public_path, public_line.as_bytes(), false) {
+        if !private_existed {
+            let _ = fs::remove_file(&private_path);
+        }
+        return Err(err);
+    }
 
     Ok(SavedKeyPaths {
         private_path: Some(private_path),
@@ -181,7 +245,7 @@ pub fn write_public_key_only(
     let base_name = validate_key_filename(file_name)?;
     let dir = ensure_safe_directory(directory)?;
     let public_path = dir.join(format!("{base_name}.pub"));
-    check_target_writable(&public_path, allow_overwrite)?;
+    let _ = check_target_writable(&public_path, allow_overwrite)?;
 
     let mut public_line = public_openssh.trim_end_matches(['\r', '\n']).to_owned();
     public_line.push('\n');
@@ -198,14 +262,14 @@ pub fn write_public_key_only(
 /// @author kongweiguang
 pub fn read_private_key_file(path: &Path) -> Result<Zeroizing<Vec<u8>>, StorageError> {
     if path.as_os_str().is_empty() {
-        return Err(StorageError("请先选择私钥文件".into()));
+        return Err(StorageError::Message("请先选择私钥文件".into()));
     }
     let metadata = fs::metadata(path).map_err(|err| StorageError::io("无法访问私钥文件", err))?;
     if !metadata.is_file() {
-        return Err(StorageError("所选路径不是普通文件".into()));
+        return Err(StorageError::Message("所选路径不是普通文件".into()));
     }
     if metadata.len() as usize > MAX_PRIVATE_KEY_FILE_BYTES {
-        return Err(StorageError(
+        return Err(StorageError::Message(
             "文件体积超过 256 KiB，不像是有效的 SSH 私钥".into(),
         ));
     }
@@ -218,15 +282,17 @@ pub fn read_private_key_file(path: &Path) -> Result<Zeroizing<Vec<u8>>, StorageE
 /// @author kongweiguang
 fn ensure_safe_directory(directory: &Path) -> Result<PathBuf, StorageError> {
     if directory.as_os_str().is_empty() {
-        return Err(StorageError("请先选择或填写保存目录".into()));
+        return Err(StorageError::Message("请先选择或填写保存目录".into()));
     }
     match fs::symlink_metadata(directory) {
         Ok(metadata) => {
             if metadata.file_type().is_symlink() {
-                return Err(StorageError("拒绝写入符号链接目录，请选择真实目录".into()));
+                return Err(StorageError::Message(
+                    "拒绝写入符号链接目录，请选择真实目录".into(),
+                ));
             }
             if !metadata.is_dir() {
-                return Err(StorageError("保存路径不是目录".into()));
+                return Err(StorageError::Message("保存路径不是目录".into()));
             }
         }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
@@ -243,38 +309,35 @@ fn ensure_safe_directory(directory: &Path) -> Result<PathBuf, StorageError> {
     Ok(directory.to_path_buf())
 }
 
-/// 落盘前检查目标路径：拒绝符号链接与目录，未显式允许覆盖时拒绝已有文件。
+/// 落盘前检查目标路径：拒绝符号链接与目录，未显式允许覆盖时返回 `AlreadyExists`；返回值表示原文件是否存在。
 ///
 /// @author kongweiguang
-fn check_target_writable(path: &Path, allow_overwrite: bool) -> Result<(), StorageError> {
+fn check_target_writable(path: &Path, allow_overwrite: bool) -> Result<bool, StorageError> {
     match fs::symlink_metadata(path) {
         Ok(metadata) => {
             if metadata.file_type().is_symlink() {
-                return Err(StorageError(format!(
+                return Err(StorageError::Message(format!(
                     "目标路径是符号链接，拒绝写入：{}",
                     path.display()
                 )));
             }
             if metadata.is_dir() {
-                return Err(StorageError(format!(
+                return Err(StorageError::Message(format!(
                     "目标路径是目录，无法覆盖：{}",
                     path.display()
                 )));
             }
             if !allow_overwrite {
-                return Err(StorageError(format!(
-                    "文件已存在：{}（如需替换请勾选“允许覆盖已存在的文件”）",
-                    path.display()
-                )));
+                return Err(StorageError::AlreadyExists(path.to_path_buf()));
             }
-            Ok(())
+            Ok(true)
         }
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(err) => Err(StorageError::io("检查目标文件失败", err)),
     }
 }
 
-/// 在同目录创建受控临时文件，完成写入、刷盘与权限收紧后再替换目标文件。
+/// 在同目录创建受控临时文件，完成写入、刷盘与权限收紧后再原子替换目标文件。
 ///
 /// 任何中途失败均立即尝试删除临时文件，防止残留损坏的密钥片段。
 ///
@@ -286,7 +349,7 @@ fn write_file_atomically(
 ) -> Result<(), StorageError> {
     let parent = target
         .parent()
-        .ok_or_else(|| StorageError("无法解析目标文件的父目录".into()))?;
+        .ok_or_else(|| StorageError::Message("无法解析目标文件的父目录".into()))?;
     let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let pid = std::process::id();
     let temp_path = parent.join(format!(".kerminal-keygen-{pid}-{seq}.tmp"));
@@ -315,7 +378,7 @@ fn write_file_atomically(
         replace_file(&temp_path, target)?;
 
         if restrict_private {
-            // Windows 替换文件后再次确认目标路径上的受保护 DACL，防止目标目录继承覆盖权限。
+            // 替换后再次确认受保护 DACL，避免目标目录继承覆写权限。
             apply_private_key_permissions(target)?;
         }
         Ok(())
@@ -327,20 +390,37 @@ fn write_file_atomically(
     write_result
 }
 
-/// 将临时文件替换为最终路径；Windows 在目标已存在时使用 `rename` 失败回退为安全替换。
+/// 单步原子替换目标文件：Unix 使用 `rename`，Windows 使用 `MoveFileExW(REPLACE_EXISTING | WRITE_THROUGH)` 避免先删后移的丢失窗口。
 ///
 /// @author kongweiguang
 fn replace_file(temp_path: &Path, target: &Path) -> Result<(), StorageError> {
-    match fs::rename(temp_path, target) {
-        Ok(()) => Ok(()),
-        #[cfg(windows)]
-        Err(_) if target.exists() => {
-            // Windows 上 std::fs::rename 在已存在目标上可能因只读/ACL 失败，
-            // 先移除旧目标再重命名（前序已验证 allow_overwrite 且非符号链接）。
-            fs::remove_file(target).map_err(|e| StorageError::io("替换旧文件失败", e))?;
-            fs::rename(temp_path, target).map_err(|e| StorageError::io("提交新文件失败", e))
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+        };
+
+        let src: Vec<u16> = temp_path.as_os_str().encode_wide().chain(Some(0)).collect();
+        let dst: Vec<u16> = target.as_os_str().encode_wide().chain(Some(0)).collect();
+        let ok = unsafe {
+            MoveFileExW(
+                src.as_ptr(),
+                dst.as_ptr(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        };
+        if ok == 0 {
+            return Err(StorageError::io(
+                "原子提交密钥文件失败",
+                std::io::Error::last_os_error(),
+            ));
         }
-        Err(err) => Err(StorageError::io("提交密钥文件失败", err)),
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        fs::rename(temp_path, target).map_err(|err| StorageError::io("提交密钥文件失败", err))
     }
 }
 

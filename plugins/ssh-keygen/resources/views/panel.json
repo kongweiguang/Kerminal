@@ -297,15 +297,13 @@
                     "children": [
                       {
                         "type": "row",
-                        "appearance": "stretch-first",
+                        "appearance": "between",
                         "gap": "sm",
                         "children": [
                           {
-                            "type": "input",
-                            "bind": "deployHostId",
-                            "label": "%deploy.host.label%",
-                            "placeholder": "%deploy.host.placeholder%",
-                            "select_options": "$sshHostOptions"
+                            "type": "text",
+                            "text": "%deploy.host.label%",
+                            "appearance": "label"
                           },
                           {
                             "type": "button",
@@ -315,6 +313,12 @@
                             "busy": "$hostsBusy"
                           }
                         ]
+                      },
+                      {
+                        "type": "input",
+                        "bind": "deployHostId",
+                        "placeholder": "%deploy.host.placeholder%",
+                        "select_options": "$sshHostOptions"
                       },
                       {
                         "type": "notice",

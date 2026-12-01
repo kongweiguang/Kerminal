@@ -5,7 +5,7 @@
 //!
 //! @author kongweiguang
 
-use std::{collections::HashMap, path::Path, sync::Arc};
+use std::{collections::HashMap, sync::Arc};
 
 use kerminal_plugin_sdk::{Context, Error, Result, Router};
 use serde_json::{Value, json};
@@ -22,7 +22,10 @@ use crate::{
         ssh_host_options_from_response,
     },
     keygen::{KeyAlgorithm, KeyMaterial, generate_keypair},
-    storage::{default_comment, default_ssh_dir, write_key_pair, write_public_key_only},
+    storage::{
+        default_comment, default_ssh_dir, normalize_user_path, write_key_pair,
+        write_public_key_only,
+    },
 };
 
 /// 协议约定的插件业务错误码（位于 `-32199..=-32100`，支持宿主内联 `action_error` 去重）。
@@ -203,7 +206,7 @@ impl KeygenService {
                     .await
             }
             "inspect_load" => {
-                self.action_inspect_load(&instance, &data, cancel.clone())
+                self.action_inspect_load(&cx, &instance, &data, cancel.clone())
                     .await
             }
             "inspect_clear" => self.action_inspect_clear(&instance).await,
@@ -415,10 +418,11 @@ impl KeygenService {
         let allow_overwrite = field_bool(data, "allowOverwrite");
 
         let join = tokio::task::spawn_blocking(move || {
-            let dir = Path::new(&dir_raw);
-            if include_private {
+            let dir =
+                normalize_user_path(&dir_raw).map_err(|err| err.message_with_overwrite_hint())?;
+            let result = if include_private {
                 write_key_pair(
-                    dir,
+                    &dir,
                     &file_name,
                     &material.private_key_openssh,
                     &material.public_key_openssh,
@@ -426,19 +430,20 @@ impl KeygenService {
                 )
             } else {
                 write_public_key_only(
-                    dir,
+                    &dir,
                     &file_name,
                     &material.public_key_openssh,
                     allow_overwrite,
                 )
-            }
+            };
+            result.map_err(|err| err.message_with_overwrite_hint())
         });
         let saved = tokio::select! {
             biased;
             _ = cancel.cancelled() => return Err(Error::new(CANCELLED_CODE, "cancelled")),
             joined = join => match joined {
                 Ok(Ok(paths)) => paths,
-                Ok(Err(error)) => return Err(business_error(error.0)),
+                Ok(Err(message)) => return Err(business_error(message)),
                 Err(_) => return Err(business_error("保存密钥任务意外中止")),
             }
         };

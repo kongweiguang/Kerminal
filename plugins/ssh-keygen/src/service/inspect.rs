@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use std::path::Path;
+use std::path::PathBuf;
 
 use kerminal_plugin_sdk::{Context, Error, Result};
 use serde_json::{Value, json};
@@ -10,8 +10,11 @@ use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
 use crate::{
-    keygen::{inspect_private_key, reencrypt_private_key},
-    storage::{default_ssh_dir, read_private_key_file, write_key_pair, write_public_key_only},
+    keygen::{KeygenError, inspect_private_key, reencrypt_private_key},
+    storage::{
+        default_ssh_dir, normalize_user_path, read_private_key_file, write_key_pair,
+        write_public_key_only,
+    },
 };
 
 use super::{
@@ -22,9 +25,12 @@ use super::{
 impl KeygenService {
     /// 读取并解析本地 OpenSSH 私钥文件，支持口令解密并预填改密/另存默认目录与文件名。
     ///
+    /// 若检测到私钥已加密而用户尚未开启口令保护开关，自动展开口令输入区，减少一次手动切换。
+    ///
     /// @author kongweiguang
     pub(super) async fn action_inspect_load(
         &self,
+        cx: &Context,
         instance: &str,
         data: &Value,
         cancel: CancellationToken,
@@ -39,28 +45,48 @@ impl KeygenService {
 
         let path_for_io = path_raw.clone();
         let join = tokio::task::spawn_blocking(move || {
-            let bytes = read_private_key_file(Path::new(&path_for_io)).map_err(|err| err.0)?;
+            let resolved =
+                normalize_user_path(&path_for_io).map_err(|err| err.message_for_export())?;
+            let bytes = read_private_key_file(&resolved).map_err(|err| err.message_for_export())?;
             inspect_private_key(&bytes, passphrase.as_deref().map(String::as_str))
-                .map_err(|err| err.message().to_owned())
+                .map(|(key, mat)| (resolved, key, mat))
+                .map_err(|err| match err {
+                    KeygenError::PassphraseRequired => "__PASSPHRASE_REQUIRED__".to_owned(),
+                    other => other.message().to_owned(),
+                })
         });
-        let (decrypted_key, material) = tokio::select! {
+        let (resolved_path, decrypted_key, material) = tokio::select! {
             biased;
             _ = cancel.cancelled() => return Err(Error::new(CANCELLED_CODE, "cancelled")),
             joined = join => match joined {
-                Ok(Ok(pair)) => pair,
+                Ok(Ok(triple)) => triple,
+                Ok(Err(message)) if message == "__PASSPHRASE_REQUIRED__" => {
+                    if !use_passphrase {
+                        let _ = cx
+                            .request(
+                                "view.update",
+                                json!({
+                                    "instance": instance,
+                                    "patch": { "inspectUsePassphrase": true }
+                                }),
+                                CancellationToken::new(),
+                            )
+                            .await;
+                    }
+                    return Err(business_error(KeygenError::PassphraseRequired.message()));
+                }
                 Ok(Err(message)) => return Err(business_error(message)),
                 Err(_) => return Err(business_error("读取私钥任务意外中止")),
             }
         };
 
-        let source_path = Path::new(&path_raw);
-        let default_dir = source_path
+        let default_dir = resolved_path
             .parent()
             .and_then(|p| p.to_str())
             .filter(|s| !s.is_empty())
             .map(str::to_owned)
             .unwrap_or_else(default_ssh_dir);
-        let suggested_name = source_path
+        let suggested_name = resolved_path
             .file_name()
             .and_then(|n| n.to_str())
             .map(|n| format!("{n}_updated"))
@@ -94,7 +120,7 @@ impl KeygenService {
         session.inspected = Some(InspectedSession {
             decrypted_key,
             material,
-            source_path: path_raw,
+            source_path: resolved_path.to_string_lossy().into_owned(),
         });
 
         Ok(json!({ "patch": patch }))
@@ -179,7 +205,7 @@ impl KeygenService {
         .ok_or_else(|| business_error("请先读取本地私钥"))?;
 
         let join = tokio::task::spawn_blocking(move || {
-            let src = Path::new(&source_path);
+            let src = PathBuf::from(&source_path);
             let dir = src
                 .parent()
                 .ok_or_else(|| "无法解析原私钥所在目录".to_owned())?;
@@ -187,7 +213,8 @@ impl KeygenService {
                 .file_name()
                 .and_then(|n| n.to_str())
                 .ok_or_else(|| "无法解析原私钥文件名".to_owned())?;
-            write_public_key_only(dir, file_name, &public_key, false).map_err(|err| err.0)
+            write_public_key_only(dir, file_name, &public_key, false)
+                .map_err(|err| err.message_for_export())
         });
         let saved = tokio::select! {
             biased;
@@ -244,6 +271,8 @@ impl KeygenService {
         let allow_overwrite = field_bool(data, "reencryptOverwrite");
 
         let join = tokio::task::spawn_blocking(move || {
+            let dir =
+                normalize_user_path(&dir_raw).map_err(|err| err.message_with_overwrite_hint())?;
             let updated = reencrypt_private_key(
                 &decrypted,
                 &new_comment,
@@ -251,13 +280,13 @@ impl KeygenService {
             )
             .map_err(|err| err.message().to_owned())?;
             let saved = write_key_pair(
-                Path::new(&dir_raw),
+                &dir,
                 &file_name,
                 &updated.private_key_openssh,
                 &updated.public_key_openssh,
                 allow_overwrite,
             )
-            .map_err(|err| err.0)?;
+            .map_err(|err| err.message_with_overwrite_hint())?;
             Ok::<_, String>((updated, saved))
         });
         let (updated, saved) = tokio::select! {

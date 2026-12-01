@@ -170,17 +170,17 @@ pub fn generate_keypair(
 
 /// 读取并解析 OpenSSH PEM 私钥，支持受口令保护的私钥解密与公钥派生。
 ///
-/// 返回的 `KeyMaterial` 同时保留解密后的原始未加密私钥对象（或原 PEM）以便后续修改口令/注释，
-/// 当私钥已加密而未提供口令时返回 `PassphraseRequired` 提示用户开启口令输入。
+/// 返回的 `KeyMaterial` 同时保留解密后的原始未加密私钥对象以便后续修改口令/注释；
+/// 解析失败时按常见文件头精准识别 `.pub` 公钥、PuTTY `.ppk` 与传统 PEM/PKCS#8 格式，
+/// 给出直接可操作的指引，而非笼统报错。
 ///
 /// @author kongweiguang
 pub fn inspect_private_key(
     pem_bytes: &[u8],
     passphrase: Option<&str>,
 ) -> Result<(PrivateKey, KeyMaterial), KeygenError> {
-    let parsed = PrivateKey::from_openssh(pem_bytes).map_err(|_| {
-        KeygenError::ParseFailed("无法解析该文件：仅支持标准 OpenSSH 格式私钥".into())
-    })?;
+    let parsed = PrivateKey::from_openssh(pem_bytes)
+        .map_err(|_| classify_unrecognized_key_format(pem_bytes))?;
 
     let originally_encrypted = parsed.is_encrypted();
     let decrypted = if originally_encrypted {
@@ -199,6 +199,35 @@ pub fn inspect_private_key(
         .map_err(|_| KeygenError::CryptoFailed("编码私钥失败".into()))?;
     let material = summarize_key(&decrypted, private_pem, originally_encrypted)?;
     Ok((decrypted, material))
+}
+
+/// 在 OpenSSH 私钥解析失败时识别常见误选文件格式，提供针对性操作建议。
+///
+/// @author kongweiguang
+fn classify_unrecognized_key_format(raw: &[u8]) -> KeygenError {
+    let text = std::str::from_utf8(raw).unwrap_or_default().trim();
+    if ssh_key::PublicKey::from_openssh(text).is_ok() {
+        return KeygenError::ParseFailed(
+            "检测到这是 OpenSSH 公钥文件（.pub），请选择对应的私钥文件".into(),
+        );
+    }
+    if text.starts_with("PuTTY-User-Key-File") {
+        return KeygenError::ParseFailed(
+            "检测到 PuTTY (.ppk) 格式，请先导出为 OpenSSH 格式私钥后再读取".into(),
+        );
+    }
+    if text.contains("-----BEGIN RSA PRIVATE KEY-----")
+        || text.contains("-----BEGIN EC PRIVATE KEY-----")
+        || text.contains("-----BEGIN DSA PRIVATE KEY-----")
+        || text.contains("-----BEGIN PRIVATE KEY-----")
+        || text.contains("-----BEGIN ENCRYPTED PRIVATE KEY-----")
+    {
+        return KeygenError::ParseFailed(
+            "检测到传统 PEM/PKCS#8 格式私钥；可使用 `ssh-keygen -p -o -f <文件>` 转为 OpenSSH 格式"
+                .into(),
+        );
+    }
+    KeygenError::ParseFailed("无法解析该文件：仅支持标准 OpenSSH 格式私钥".into())
 }
 
 /// 基于已解密私钥更新注释及口令保护（可设置新口令或传 `None` 移除口令）并重新编码。

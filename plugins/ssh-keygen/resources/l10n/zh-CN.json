@@ -31,7 +31,7 @@
   "save.fileName.placeholder": "例如 id_ed25519",
   "save.overwrite.label": "允许覆盖已存在的文件",
   "save.action.savePair": "保存密钥对",
-  "save.action.savePublic": "仅保存公钥",
+  "save.action.savePublic": "仅存公钥",
   "deploy.toggle.label": "部署公钥到已保存 SSH 主机",
   "deploy.host.label": "目标 SSH 主机",
   "deploy.host.placeholder": "选择已保存的 SSH 主机",

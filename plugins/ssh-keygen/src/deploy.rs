@@ -66,12 +66,15 @@ pub fn build_authorized_keys_script(public_key_openssh: &str) -> Result<String, 
     let encoded = BASE64_STANDARD.encode(normalized.as_bytes());
     Ok(format!(
         "umask 077 && mkdir -p ~/.ssh && chmod 700 ~/.ssh && \
-         key=$(printf '%s' '{encoded}' | base64 -d) && \
+         key=$(printf '%s' '{encoded}' | (base64 -d 2>/dev/null || base64 -D 2>/dev/null)) && \
          test -n \"$key\" && \
          touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && \
          if grep -Fxq \"$key\" ~/.ssh/authorized_keys; then \
            printf 'KERMINAL_KEY_ALREADY_EXISTS\\n'; \
          else \
+           if [ -s ~/.ssh/authorized_keys ] && [ \"$(tail -c 1 ~/.ssh/authorized_keys | wc -l)\" -eq 0 ]; then \
+             printf '\\n' >> ~/.ssh/authorized_keys; \
+           fi && \
            printf '%s\\n' \"$key\" >> ~/.ssh/authorized_keys && printf 'KERMINAL_KEY_ADDED\\n'; \
          fi"
     ))
