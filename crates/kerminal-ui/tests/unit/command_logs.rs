@@ -4031,3 +4031,208 @@ fn recordings_stop_busy_guard_delete_confirm_and_save_snippet_event(app: &mut Te
         );
     });
 }
+
+/// 录制列表的格式/导出徽标与右侧操作按钮在整行垂直中轴上齐平，且跨行格式徽标保持固定纵列车道。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn recordings_rows_vertically_align_badges_with_actions_and_keep_column_lane(
+    app: &mut TestAppContext,
+) {
+    use kerminal_application::sessions::logging::{
+        SessionLogFormat, SessionLogRecord, SessionLogService,
+    };
+
+    app.update(gpui_kit::init);
+    let runtime = Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test runtime");
+    let executor = ApplicationTaskExecutor::new(runtime.handle().clone());
+    let pane = PaneId::parse("pane-logs-rec-layout").expect("valid pane identity");
+    let history = Arc::new(ScriptedMutationHistory {
+        list_calls: Arc::new(AtomicUsize::new(0)),
+        delete_calls: Arc::new(AtomicUsize::new(0)),
+        clear_calls: Arc::new(AtomicUsize::new(0)),
+        gate_list_call: None,
+        gate: None,
+        fail_list_call: None,
+        delete_gate: None,
+        entries: mutation_entries(&pane),
+        delete_result: Ok(true),
+        clear_result: Ok(0),
+    });
+    let (commands, _catalog_calls) = root_commands_service::commands_service_with_history(
+        history,
+        Arc::new(EmptySessionService),
+    );
+    let (view, visual) = mount_logs_view(app, Arc::new(commands), executor);
+
+    let active_session_id = SessionId::parse("session-rec-layout").expect("valid session id");
+    let repo = Arc::new(ScriptedSessionLogRepository {
+        records: std::sync::Mutex::new(vec![
+            SessionLogRecord {
+                file_name: "active-cast.cast".to_owned(),
+                path: "/tmp/active-cast.cast".to_owned(),
+                format: SessionLogFormat::AsciicastV2,
+                bytes: 5900,
+                modified_unix_secs: 1_800_000_000,
+                active: true,
+                active_session_id: Some(active_session_id),
+                exported: false,
+                title: Some("8237e7a11b19".to_owned()),
+            },
+            SessionLogRecord {
+                file_name: "exported-log.log".to_owned(),
+                path: "/tmp/exported-log.log".to_owned(),
+                format: SessionLogFormat::PlainText,
+                bytes: 38200,
+                modified_unix_secs: 1_800_000_000,
+                active: false,
+                active_session_id: None,
+                exported: true,
+                title: Some("PowerShell 7".to_owned()),
+            },
+            SessionLogRecord {
+                file_name: "long-title.log".to_owned(),
+                path: "/tmp/long-title.log".to_owned(),
+                format: SessionLogFormat::PlainText,
+                bytes: 188,
+                modified_unix_secs: 1_800_000_000,
+                active: false,
+                active_session_id: None,
+                exported: false,
+                title: Some(
+                    "very-long-production-host-name-that-must-truncate-cleanly-without-pushing-badges"
+                        .to_owned(),
+                ),
+            },
+        ]),
+        list_calls: Arc::new(AtomicUsize::new(0)),
+        delete_calls: Arc::new(AtomicUsize::new(0)),
+    });
+
+    let target = local_logs_target("session-logs-rec-layout", "pane-logs-rec-layout");
+    visual.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.set_session_logs_service(Some(SessionLogService::new(repo.clone())), cx);
+            view.set_active(true, cx);
+            view.set_target(Some(target), cx);
+            view.select_tab(LogsPanelTab::Recordings, cx);
+        });
+    });
+    wait_until(&runtime, visual, "recordings layout loaded", |visual| {
+        visual.update(|_, app| {
+            let logs = view.read(app);
+            !logs.recordings.loading && logs.recordings.records.len() == 3
+        })
+    });
+    draw_logs(visual);
+
+    let center_y = |bounds: gpui_kit::Bounds<gpui_kit::Pixels>| -> f32 {
+        f32::from(bounds.origin.y) + f32::from(bounds.size.height) / 2.0
+    };
+    let right_x = |bounds: gpui_kit::Bounds<gpui_kit::Pixels>| -> f32 {
+        f32::from(bounds.origin.x) + f32::from(bounds.size.width)
+    };
+
+    let mut format_lanes = Vec::new();
+    let mut primary_lanes = Vec::new();
+    let mut more_lanes = Vec::new();
+    for (file_name, row_sel, format_sel, export_sel, primary_sel, more_sel, expect_export) in [
+        (
+            "active-cast.cast",
+            "rr-logs-recording-row-active-cast.cast",
+            "rr-logs-recording-format-active-cast.cast",
+            "rr-logs-recording-export-active-cast.cast",
+            "rr-logs-recording-primary-active-cast.cast",
+            "rr-logs-recording-more-active-cast.cast",
+            false,
+        ),
+        (
+            "exported-log.log",
+            "rr-logs-recording-row-exported-log.log",
+            "rr-logs-recording-format-exported-log.log",
+            "rr-logs-recording-export-exported-log.log",
+            "rr-logs-recording-primary-exported-log.log",
+            "rr-logs-recording-more-exported-log.log",
+            true,
+        ),
+        (
+            "long-title.log",
+            "rr-logs-recording-row-long-title.log",
+            "rr-logs-recording-format-long-title.log",
+            "rr-logs-recording-export-long-title.log",
+            "rr-logs-recording-primary-long-title.log",
+            "rr-logs-recording-more-long-title.log",
+            false,
+        ),
+    ] {
+        let row = visual.debug_bounds(row_sel).expect("recording row bounds");
+        let format_badge = visual
+            .debug_bounds(format_sel)
+            .expect("format badge bounds");
+        let primary = visual
+            .debug_bounds(primary_sel)
+            .expect("primary action bounds");
+        let more = visual.debug_bounds(more_sel).expect("more menu bounds");
+
+        assert!(
+            (center_y(format_badge) - center_y(primary)).abs() <= 1.0,
+            "{file_name}: format badge center_y ({}) must align with primary button center_y ({})",
+            center_y(format_badge),
+            center_y(primary),
+        );
+        assert!(
+            (center_y(primary) - center_y(more)).abs() <= 1.0,
+            "{file_name}: primary and more buttons must share vertical center"
+        );
+        assert!(
+            right_x(format_badge) <= f32::from(primary.origin.x),
+            "{file_name}: format badge must sit cleanly left of primary button"
+        );
+        assert!(
+            right_x(primary) <= f32::from(more.origin.x),
+            "{file_name}: primary button must sit cleanly left of more button"
+        );
+        assert!(
+            right_x(more) <= right_x(row),
+            "{file_name}: trailing controls must stay within row bounds"
+        );
+
+        let export_bounds = visual.debug_bounds(export_sel);
+        if expect_export {
+            let export_badge = export_bounds.expect("export badge bounds");
+            assert!(
+                (center_y(export_badge) - center_y(format_badge)).abs() <= 1.0,
+                "{file_name}: export badge must align vertically with format badge"
+            );
+            assert!(
+                right_x(export_badge) <= f32::from(format_badge.origin.x),
+                "{file_name}: export badge must stay left of the fixed format badge column"
+            );
+        } else {
+            assert!(export_bounds.is_none());
+        }
+
+        format_lanes.push((f32::from(format_badge.origin.x), right_x(format_badge)));
+        primary_lanes.push(f32::from(primary.origin.x));
+        more_lanes.push(f32::from(more.origin.x));
+    }
+
+    for (index, &(left, right)) in format_lanes.iter().enumerate().skip(1) {
+        assert!(
+            (left - format_lanes[0].0).abs() <= 1.0 && (right - format_lanes[0].1).abs() <= 1.0,
+            "row {index} format badge lane ({left}..{right}) must match row 0 ({:?})",
+            format_lanes[0],
+        );
+        assert!(
+            (primary_lanes[index] - primary_lanes[0]).abs() <= 1.0,
+            "row {index} primary action x must align with row 0"
+        );
+        assert!(
+            (more_lanes[index] - more_lanes[0]).abs() <= 1.0,
+            "row {index} more menu x must align with row 0"
+        );
+    }
+}

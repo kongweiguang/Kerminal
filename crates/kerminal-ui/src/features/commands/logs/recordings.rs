@@ -5,8 +5,8 @@
 use std::{collections::HashSet, path::PathBuf};
 
 use gpui_kit::{
-    AnyElement, ClickEvent, ClipboardItem, Context, IntoElement, ParentElement as _, SharedString,
-    Styled as _, Window,
+    AnyElement, ClickEvent, ClipboardItem, Context, Div, Hsla, IntoElement, ParentElement as _,
+    Rems, SharedString, Styled as _, Window,
     assets::IconName,
     component::{
         ActiveTheme as _, Disableable as _, WindowExt as _,
@@ -16,7 +16,7 @@ use gpui_kit::{
     },
     div,
     prelude::*,
-    px,
+    px, relative, rems,
 };
 use kerminal_application::sessions::logging::{
     SessionLogFormat, SessionLogRecord, SessionLogService,
@@ -30,6 +30,9 @@ use tokio_util::sync::CancellationToken;
 use crate::{theme::ThemeTokens, ui_button::icon_button};
 
 use super::{HistoryGeometry, LogsView};
+
+/// 格式徽标（`.log` / `.cast`）共享固定最小宽度，保证多行纵列对齐且在三种密度与字号缩放下都能容纳 `.cast`。
+const RECORDING_FORMAT_BADGE_MIN_WIDTH: Rems = rems(3.25);
 
 /// 右侧日志面板顶部两栏切换；默认保持“命令历史”以兼容既有交互和自动化验收。
 ///
@@ -762,11 +765,17 @@ impl LogsView {
                 let file_for_delete = record.file_name.clone();
                 let active_session = record.active_session_id.clone();
                 let is_active = record.active;
+                let any_deleting = deleting.is_some();
                 let is_deleting = deleting.as_deref() == Some(record.file_name.as_str());
                 let is_copied = copied_file.as_deref() == Some(record.file_name.as_str());
                 let is_stopping = active_session.as_ref().is_some_and(|session_id| {
                     self.recordings.stopping_sessions.contains(session_id)
                 });
+                let row_selector = format!("rr-logs-recording-row-{file_name}");
+                let export_selector = format!("rr-logs-recording-export-{file_name}");
+                let format_selector = format!("rr-logs-recording-format-{file_name}");
+                let primary_selector = format!("rr-logs-recording-primary-{file_name}");
+                let more_selector = format!("rr-logs-recording-more-{file_name}");
                 let tooltip_name: SharedString = record.file_name.clone().into();
                 let display_name = recording_display_name(record);
                 let open_tooltip = recording_open_tooltip(record.format);
@@ -787,6 +796,7 @@ impl LogsView {
                         IconName::CircleStop,
                         crate::locale::text("停止录制", "Stop recording"),
                     )
+                    .debug_selector(move || primary_selector)
                     .text_color(theme.error)
                     .loading(is_stopping)
                     .disabled(is_stopping)
@@ -801,6 +811,8 @@ impl LogsView {
                         IconName::FileText,
                         open_tooltip.clone(),
                     )
+                    .debug_selector(move || primary_selector)
+                    .disabled(is_deleting)
                     .tooltip(open_tooltip.clone())
                     .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                         cx.emit(LogsRecordingEvent::OpenInEditor {
@@ -815,6 +827,9 @@ impl LogsView {
                     IconName::Ellipsis,
                     crate::locale::text("更多录制操作", "More recording actions"),
                 )
+                .debug_selector(move || more_selector)
+                .loading(is_deleting)
+                .disabled(is_deleting)
                 .tooltip(crate::locale::text("更多操作", "More actions"))
                 .dropdown_menu(move |menu, _, _| {
                     let mut menu = crate::ui_popup::dropdown_menu(menu, theme);
@@ -876,7 +891,9 @@ impl LogsView {
                             PopupMenuItem::new(crate::locale::text("删除记录", "Delete recording"))
                                 .danger()
                                 .icon(IconName::Trash)
-                                .disabled(is_active || is_deleting)
+                                // 与 `arm_delete_recording_confirmation` 保持同一串行删除门禁，
+                                // 避免其他行删除进行中时仍显示可点却静默无效。
+                                .disabled(is_active || any_deleting)
                                 .on_click(move |_, window, app| {
                                     entity_delete.update(app, |view, cx| {
                                         view.request_delete_recording_confirmation(
@@ -890,12 +907,43 @@ impl LogsView {
                     menu
                 });
 
+                let (format_bg, format_fg) = if record.format == SessionLogFormat::AsciicastV2 {
+                    (theme.surface_selected(), theme.accent)
+                } else {
+                    (theme.secondary, theme.muted)
+                };
+
+                let badges = div()
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap(theme.metrics.gap / 2.)
+                    .when(!is_active && record.exported, |badges| {
+                        badges.child(
+                            render_recording_badge(
+                                crate::locale::text("导出", "Export"),
+                                theme.secondary,
+                                theme.muted,
+                                theme,
+                            )
+                            .debug_selector(move || export_selector),
+                        )
+                    })
+                    .child(
+                        render_recording_badge(format_tag.into(), format_bg, format_fg, theme)
+                            .min_w(RECORDING_FORMAT_BADGE_MIN_WIDTH)
+                            .font_family(mono_font.clone())
+                            .debug_selector(move || format_selector),
+                    );
+
                 div()
                     .id(format!("logs-recording-row-{}", record.file_name))
+                    .debug_selector(move || row_selector)
                     .w_full()
+                    .min_h(geometry.row_height)
                     .flex_shrink_0()
                     .px(theme.metrics.panel_padding)
-                    .py(theme.metrics.gap)
+                    .py(theme.metrics.panel_padding / 2.)
                     .when(index + 1 < row_count, |row| {
                         row.border_b_1().border_color(theme.border)
                     })
@@ -935,44 +983,12 @@ impl LogsView {
                                             .min_w(px(0.))
                                             .truncate()
                                             .text_size(theme.text_sm)
+                                            .line_height(theme.text_sm * (20. / 14.))
                                             .text_color(theme.foreground)
                                             .tooltip(move |window, cx| {
                                                 Tooltip::new(tooltip_name.clone()).build(window, cx)
                                             })
                                             .child(display_name),
-                                    )
-                                    .when(!is_active && record.exported, |row| {
-                                        row.child(
-                                            div()
-                                                .flex_shrink_0()
-                                                .px(theme.metrics.gap / 2.)
-                                                .rounded(theme.radius_sm)
-                                                .bg(theme.secondary)
-                                                .text_color(theme.muted)
-                                                .text_size(theme.text_xs)
-                                                .child(crate::locale::text("导出", "Export")),
-                                        )
-                                    })
-                                    .child(
-                                        div()
-                                            .flex_shrink_0()
-                                            .px(theme.metrics.gap / 2.)
-                                            .rounded(theme.radius_sm)
-                                            .bg(if record.format == SessionLogFormat::AsciicastV2 {
-                                                theme.surface_selected()
-                                            } else {
-                                                theme.secondary
-                                            })
-                                            .text_color(
-                                                if record.format == SessionLogFormat::AsciicastV2 {
-                                                    theme.accent
-                                                } else {
-                                                    theme.muted
-                                                },
-                                            )
-                                            .text_size(theme.text_xs)
-                                            .font_family(mono_font.clone())
-                                            .child(format_tag),
                                     ),
                             )
                             .child(
@@ -987,6 +1003,7 @@ impl LogsView {
                                             .min_w(px(0.))
                                             .truncate()
                                             .text_size(theme.text_xs)
+                                            .line_height(theme.text_xs * 1.5)
                                             .text_color(if is_active {
                                                 theme.error
                                             } else {
@@ -1006,6 +1023,7 @@ impl LogsView {
                                             div()
                                                 .flex_shrink_0()
                                                 .text_size(theme.text_xs)
+                                                .line_height(theme.text_xs * 1.5)
                                                 .text_color(theme.success)
                                                 .child(crate::locale::text(
                                                     "· 已复制路径",
@@ -1015,6 +1033,7 @@ impl LogsView {
                                     }),
                             ),
                     )
+                    .child(badges)
                     .child(
                         div()
                             .flex()
@@ -1138,6 +1157,31 @@ impl LogsView {
             .child(body)
             .into_any_element()
     }
+}
+
+/// 统一录制行的“导出”与格式徽标几何：使用显式光学行高与居中布局，保证与右侧操作按钮在行中轴上齐平。
+///
+/// @author kongweiguang
+fn render_recording_badge(
+    label: SharedString,
+    background: Hsla,
+    foreground: Hsla,
+    theme: ThemeTokens,
+) -> Div {
+    div()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .px(theme.metrics.gap / 2.)
+        .py_0p5()
+        .rounded(theme.radius_sm)
+        .bg(background)
+        .text_color(foreground)
+        .text_size(theme.text_xs)
+        .line_height(relative(1.2))
+        .whitespace_nowrap()
+        .child(label)
 }
 
 /// 明确区分 `.log` 文本日志与 `.cast` 原始 asciicast v2 文件在编辑器中的查看说明。
