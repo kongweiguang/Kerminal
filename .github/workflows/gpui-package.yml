@@ -181,6 +181,17 @@ jobs:
               --version "$PACKAGE_VERSION" \
               --attestation "target/updater-attestations/$PACKAGE_TARGET.json"
           fi
+          if [[ "$PACKAGE_TARGET" == "x86_64-unknown-linux-gnu" ]]; then
+            # cargo-packager 0.11.8 下载 AppRun 时设为 0764（经 umask 0022 变成 0744），
+            # 新版 appimagetool 强制要求 AppRun 具备 0755 可执行权限；提前就位 0755 缓存即可根治。
+            APPIMAGE_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/.cargo-packager/AppImage"
+            mkdir -p "$APPIMAGE_CACHE"
+            if [[ ! -f "$APPIMAGE_CACHE/AppRun-x86_64" ]]; then
+              curl -fsSL -o "$APPIMAGE_CACHE/AppRun-x86_64" \
+                "https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64"
+            fi
+            chmod 0755 "$APPIMAGE_CACHE/AppRun-x86_64"
+          fi
           cargo --locked xtask package --target "$PACKAGE_TARGET"
 
       - name: Upload trust-root build attestation
