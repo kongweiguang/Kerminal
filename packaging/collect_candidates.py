@@ -168,7 +168,12 @@ def _stale_archive_patterns(layout: PackageLayout) -> dict[str, str]:
     if layout.target == "x86_64-unknown-linux-gnu":
         return {"AppImage updater archive": f"{prefix}*.AppImage.tar.gz"}
     if layout.target in ("x86_64-apple-darwin", "aarch64-apple-darwin"):
-        return {"APP updater archive": f"{layout.product_name}.app.tar.gz"}
+        return {
+            "APP updater archive": f"{layout.product_name}.app.tar.gz",
+            # create-dmg 在 hdiutil 中途失败时会残留 rw.<pid>.<product>_<version>_*.dmg，
+            # 下次打包或重试前必须清理，避免残留临时镜像阻塞或污染输出目录。
+            "Temporary DMG": f"rw.*.{layout.product_name}_{layout.version}_*.dmg",
+        }
     return {}
 
 

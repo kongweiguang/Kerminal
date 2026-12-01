@@ -9,11 +9,16 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
     process::{Command, ExitStatus, Output},
-    time::{SystemTime, UNIX_EPOCH},
+    thread,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 const CARGO_ABOUT_VERSION: &str = "cargo-about 0.9.2";
 const THIRD_PARTY_REPORT: &str = "licenses/THIRD_PARTY_DEPENDENCIES.html";
+/// macOS runner 上 create-dmg 调用 hdiutil 偶发遭遇卷/索引占用（Resource busy），
+/// 最多尝试 3 次（含 2 次退避重试），每次重试前由 prepare 清理残留 DMG/App。
+const MACOS_PACKAGER_MAX_ATTEMPTS: usize = 3;
+const MACOS_PACKAGER_RETRY_BASE_DELAY_SECS: u64 = 5;
 
 /// 性能探针复用私有桌面启动器；显式候选与输出目录使原始数据对应可核对的构建。
 /// 不在此入口隐式构建或占用当前桌面，便于主任务统一排队重型工作。
@@ -210,21 +215,100 @@ pub fn package(root: &Path, target: &str) -> Result<(), Box<dyn Error>> {
     cargo(root, &mcp_helper_build_arguments(target)?)
         .map_err(|error| format!("build stdio MCP helper for {target}: {error}"))?;
     let temporary_config = prepare_packager_config(root, target, config)?;
-    let target_directory = root.join("crates").join("kerminal-desktop");
-    let invocation = Command::new("cargo")
-        .current_dir(&target_directory)
-        .args(["--locked", "packager", "--config"])
-        .arg(&temporary_config.path)
-        .args(["--release", "--target", target])
-        .env_remove("CARGO_PACKAGER_SIGN_PRIVATE_KEY")
-        .env_remove("CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD")
-        .env_remove("TAURI_SIGNING_PRIVATE_KEY")
-        .env_remove("TAURI_SIGNING_PRIVATE_KEY_PASSWORD")
-        .status()?;
+    let packager_result = run_cargo_packager(root, target, &temporary_config.path);
     temporary_config.remove()?;
-    let status = invocation;
-    require_success("cargo packager", status)?;
+    packager_result?;
     run_package_candidate_collector(root, target, "collect")
+}
+
+/// 统一执行 cargo-packager；macOS 目标仅在命中瞬时 hdiutil/create-dmg 资源占用时退避重试，
+/// 其余平台或非瞬时错误立即失败，避免掩盖真实打包缺陷。
+///
+/// @author kongweiguang
+fn run_cargo_packager(
+    root: &Path,
+    target: &str,
+    temporary_config_path: &Path,
+) -> Result<(), Box<dyn Error>> {
+    let target_directory = root.join("crates").join("kerminal-desktop");
+    let build_command = || {
+        let mut command = Command::new("cargo");
+        command
+            .current_dir(&target_directory)
+            .args(["--locked", "packager", "--config"])
+            .arg(temporary_config_path)
+            .args(["--release", "--target", target])
+            .env_remove("CARGO_PACKAGER_SIGN_PRIVATE_KEY")
+            .env_remove("CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD")
+            .env_remove("TAURI_SIGNING_PRIVATE_KEY")
+            .env_remove("TAURI_SIGNING_PRIVATE_KEY_PASSWORD");
+        command
+    };
+
+    if !is_macos_target(target) {
+        let status = build_command().status()?;
+        return require_success("cargo packager", status);
+    }
+
+    for attempt in 1..=MACOS_PACKAGER_MAX_ATTEMPTS {
+        let output = build_command().output()?;
+        io::stdout().write_all(&output.stdout)?;
+        io::stderr().write_all(&output.stderr)?;
+        if output.status.success() {
+            return Ok(());
+        }
+
+        let combined = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        if attempt < MACOS_PACKAGER_MAX_ATTEMPTS
+            && is_transient_macos_dmg_failure(target, &combined)
+        {
+            let delay = Duration::from_secs(MACOS_PACKAGER_RETRY_BASE_DELAY_SECS * attempt as u64);
+            eprintln!(
+                "cargo packager hit transient macOS DMG/hdiutil busy error on attempt {attempt}/{MACOS_PACKAGER_MAX_ATTEMPTS}; cleaning output and retrying in {}s...",
+                delay.as_secs()
+            );
+            run_package_candidate_collector(root, target, "prepare")?;
+            thread::sleep(delay);
+            continue;
+        }
+
+        return require_success("cargo packager", output.status);
+    }
+
+    unreachable!("MACOS_PACKAGER_MAX_ATTEMPTS must be at least 1")
+}
+
+/// 判断目标是否为需要创建 DMG 的 macOS 交付 triple。
+///
+/// @author kongweiguang
+fn is_macos_target(target: &str) -> bool {
+    matches!(target, "x86_64-apple-darwin" | "aarch64-apple-darwin")
+}
+
+/// 识别 macOS CI 上 create-dmg / hdiutil 常见的瞬时挂载与卷锁错误，避免无限重试或吞掉真实失败。
+///
+/// @author kongweiguang
+pub(super) fn is_transient_macos_dmg_failure(target: &str, output: &str) -> bool {
+    if !is_macos_target(target) {
+        return false;
+    }
+    let lowered = output.to_ascii_lowercase();
+    let from_dmg_tool = lowered.contains("hdiutil") || lowered.contains("create-dmg");
+    if !from_dmg_tool {
+        return false;
+    }
+    [
+        "resource busy",
+        "temporarily unavailable",
+        "could not detach",
+        "attach failed",
+    ]
+    .iter()
+    .any(|pattern| lowered.contains(pattern))
 }
 
 /// 让本地 xtask 与手动 CI 使用同一候选收集器，避免打包后漏掉 updater tar 或旧产物。

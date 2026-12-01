@@ -198,19 +198,24 @@ jobs:
         if: inputs.signed_candidate == true
         uses: actions/upload-artifact@v7
         with:
-          name: updater-attestation-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+          # 中间产物按 run_id 命名并允许覆盖，确保 rerun --failed 仅重跑单个失败平台时，
+          # 下游仍能汇总同一次 run 中其余平台已完成 attempt 的产物，且全量重跑不会混入旧产物。
+          name: updater-attestation-${{ matrix.target }}-${{ github.run_id }}
           path: target/updater-attestations/${{ matrix.target }}.json
           if-no-files-found: error
           retention-days: 7
+          overwrite: true
 
       - name: Upload unsigned candidate packages
         uses: actions/upload-artifact@v7
         with:
-          name: unsigned-candidate-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+          # 使用独立前缀 unsigned-candidate-target-，避免与汇总产物 unsigned-candidate-set- 通配重叠。
+          name: unsigned-candidate-target-${{ matrix.target }}-${{ github.run_id }}
           path: target/package-candidates/
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
+          overwrite: true
 
   validate-candidate-set:
     name: Validate and aggregate unsigned candidate matrix
@@ -229,7 +234,7 @@ jobs:
       - name: Download all target candidates without flattening target paths
         uses: actions/download-artifact@v7
         with:
-          pattern: unsigned-candidate-*-${{ github.run_id }}-${{ github.run_attempt }}
+          pattern: unsigned-candidate-target-*-${{ github.run_id }}
           path: target/candidate-set
           merge-multiple: true
 
@@ -248,11 +253,12 @@ jobs:
       - name: Upload validated unsigned candidate set
         uses: actions/upload-artifact@v7
         with:
-          name: unsigned-candidate-set-${{ github.run_id }}-${{ github.run_attempt }}
+          name: unsigned-candidate-set-${{ github.run_id }}
           path: target/candidate-set/
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
+          overwrite: true
 
   signed-candidate:
     name: Sign and verify GPUI and legacy update contracts
@@ -273,13 +279,13 @@ jobs:
       - name: Download candidate matrix
         uses: actions/download-artifact@v7
         with:
-          name: unsigned-candidate-set-${{ github.run_id }}-${{ github.run_attempt }}
+          name: unsigned-candidate-set-${{ github.run_id }}
           path: target/candidate-set
 
       - name: Download platform trust-root attestations
         uses: actions/download-artifact@v7
         with:
-          pattern: updater-attestation-*-${{ github.run_id }}-${{ github.run_attempt }}
+          pattern: updater-attestation-*-${{ github.run_id }}
           path: target/updater-attestations
           merge-multiple: true
 

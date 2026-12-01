@@ -657,3 +657,37 @@ role = "viewer"
         "missing helper should be diagnosed at its exact release path"
     );
 }
+
+/// 仅对 macOS 目标上由 hdiutil/create-dmg 引发的瞬时卷锁与挂载失败触发重试，
+/// 其余平台或真实配置/签名错误必须立即暴露，不进入重试。
+///
+/// @author kongweiguang
+#[test]
+fn macos_dmg_retry_predicate_only_matches_transient_hdiutil_failures() {
+    let busy_log =
+        "ERROR Error running create-dmg script\nstderr: hdiutil: create failed - Resource busy\n";
+    assert!(command::is_transient_macos_dmg_failure(
+        "x86_64-apple-darwin",
+        busy_log
+    ));
+    assert!(command::is_transient_macos_dmg_failure(
+        "aarch64-apple-darwin",
+        "hdiutil: attach failed - Resource temporarily unavailable"
+    ));
+    assert!(command::is_transient_macos_dmg_failure(
+        "x86_64-apple-darwin",
+        "create-dmg: could not detach /Volumes/Kerminal"
+    ));
+    assert!(!command::is_transient_macos_dmg_failure(
+        "x86_64-apple-darwin",
+        "ERROR missing icon.icns while running cargo packager"
+    ));
+    assert!(!command::is_transient_macos_dmg_failure(
+        "x86_64-unknown-linux-gnu",
+        busy_log
+    ));
+    assert!(!command::is_transient_macos_dmg_failure(
+        "x86_64-pc-windows-msvc",
+        busy_log
+    ));
+}

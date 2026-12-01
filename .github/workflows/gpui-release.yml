@@ -242,11 +242,13 @@ jobs:
       - name: Upload beta candidate
         uses: actions/upload-artifact@v7
         with:
-          name: gpui-beta-candidate-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+          # 按 run_id 命名并允许覆盖，支持 rerun --failed 跨 attempt 汇总四平台测试版产物。
+          name: gpui-beta-candidate-${{ matrix.target }}-${{ github.run_id }}
           path: target/package-candidates/
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
+          overwrite: true
 
   publish:
     name: Publish beta prerelease
@@ -278,7 +280,7 @@ jobs:
       - name: Download beta candidates
         uses: actions/download-artifact@v7
         with:
-          pattern: gpui-beta-candidate-*-${{ github.run_id }}-${{ github.run_attempt }}
+          pattern: gpui-beta-candidate-*-${{ github.run_id }}
           path: dist
           merge-multiple: true
 

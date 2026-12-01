@@ -171,6 +171,22 @@ class CandidateCollectorTests(unittest.TestCase):
             sentinel.unlink(missing_ok=True)
             outside.rmdir()
 
+    def test_prepare_removes_stale_macos_temporary_dmg_files(self) -> None:
+        """macOS create-dmg 失败残留的 rw.<pid>.<product>_<version>_*.dmg 应在重试前清理。"""
+        stale_rw = self._write(
+            "target/package-output/rw.4242.Kerminal_1.2.3-rc.1_x64.dmg", b"partial dmg"
+        )
+        stale_dmg = self._write(
+            "target/package-output/Kerminal_1.2.3-rc.1_x64.dmg", b"old dmg"
+        )
+        unrelated = self._write("target/package-output/keep.txt", b"keep")
+
+        collect_candidates.prepare_candidates(self.workspace, "x86_64-apple-darwin")
+
+        self.assertFalse(stale_rw.exists())
+        self.assertFalse(stale_dmg.exists())
+        self.assertTrue(unrelated.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
