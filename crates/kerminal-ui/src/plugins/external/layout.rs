@@ -505,8 +505,18 @@ impl NativeRenderer {
         }
         for (index, child) in children.iter().enumerate() {
             let content = self.render_node(child, format!("{path}.{index}"), window, cx);
-            group =
-                group.child(resizable_panel().child(div().size_full().min_w_0().child(content)));
+            group = group.child(
+                resizable_panel().child(
+                    div()
+                        .size_full()
+                        .min_w_0()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .overflow_hidden()
+                        .child(content),
+                ),
+            );
         }
         group.into_any_element()
     }
@@ -537,10 +547,22 @@ impl NativeRenderer {
             && children
                 .iter()
                 .find(|child| self.is_node_visible(child))
-                .is_some_and(node_has_field_label);
+                .is_some_and(|child| self.node_has_field_label(child));
+        // 分组外观由节点自身声明决定，不以“是否声明了标题”为条件：
+        // 无标题的分组也要渲染卡片，否则插件无法只靠间距分组而不占用标题槽。
+        let grouped =
+            matches!(&node.kind, Section { .. }) && has_appearance(node, Appearance::Grouped);
+        // 纵向非卡片容器内部若包含 Scroll/Split/虚拟列表等视口填充子树，必须向下传递
+        // `flex_1().min_h_0().overflow_hidden()`，避免外层 `body` 直接裁切内容导致无法滚动。
+        let fills_viewport = !horizontal
+            && !grouped
+            && children
+                .iter()
+                .any(|child| self.is_node_visible(child) && self.node_fills_viewport(child));
         let mut box_ = div()
             .flex()
             .when(!horizontal, |d| d.flex_col())
+            .when(fills_viewport, |d| d.flex_1().min_h_0().overflow_hidden())
             .when(horizontal && !align_bottom, |d| d.items_center())
             .when(horizontal && align_bottom, |d| d.items_end())
             .when(between, |d| d.justify_between())
@@ -556,10 +578,6 @@ impl NativeRenderer {
             Section { title, .. } => Some(self.projection.text(title)),
             _ => None,
         };
-        // 分组外观由节点自身声明决定，不以“是否声明了标题”为条件：
-        // 无标题的分组也要渲染卡片，否则插件无法只靠间距分组而不占用标题槽。
-        let grouped =
-            matches!(&node.kind, Section { .. }) && has_appearance(node, Appearance::Grouped);
         if let Some(title) = section_title.as_ref().filter(|_| !grouped) {
             box_ = box_.child(div().font_medium().child(title.clone()));
         }
@@ -683,20 +701,26 @@ impl NativeRenderer {
             let label = self.projection.text(&tab.title);
             bar = bar.child(Tab::new().aria_label(label.clone()).label(label));
         }
+        let active_tab = tabs.iter().enumerate().find(|(_, tab)| tab.id == selected);
+        let fills_viewport = active_tab
+            .as_ref()
+            .is_some_and(|(_, tab)| self.node_fills_viewport(&tab.content));
         let mut content = div()
             .w_full()
             .min_w_0()
             .flex()
             .flex_col()
+            .when(fills_viewport, |d| d.flex_1().min_h_0().overflow_hidden())
             .gap(theme.metrics.gap)
             .child(
                 div()
                     .w_full()
+                    .flex_shrink_0()
                     .border_b_1()
                     .border_color(theme.border)
                     .child(bar),
             );
-        if let Some((index, tab)) = tabs.iter().enumerate().find(|(_, tab)| tab.id == selected) {
+        if let Some((index, tab)) = active_tab {
             content = content.child(self.render_node(
                 &tab.content,
                 format!("{path}.{index}"),
@@ -2130,18 +2154,50 @@ fn resolve_icon(prepared: &PreparedPlugin, name: &str) -> Option<Icon> {
     }
 }
 
-/// 判断节点是否自带顶部字段标签，供 `Row(stretch-first)` 自动按底边对齐输入框与右侧动作按钮。
-///
-/// @author kongweiguang
-fn node_has_field_label(node: &NativeNode) -> bool {
-    let label = match &node.kind {
-        NativeNodeKind::Input { label, .. }
-        | NativeNodeKind::Textarea { label, .. }
-        | NativeNodeKind::Number { label, .. }
-        | NativeNodeKind::Select { label, .. }
-        | NativeNodeKind::Path { label, .. }
-        | NativeNodeKind::Secret { label, .. } => label.as_deref(),
-        _ => None,
-    };
-    label.is_some_and(|text| !text.trim().is_empty())
+impl NativeRenderer {
+    /// 判断节点在解析本地化文案后是否带有非空顶部字段标签，供 `Row(stretch-first)` 自动底边对齐。
+    ///
+    /// @author kongweiguang
+    fn node_has_field_label(&self, node: &NativeNode) -> bool {
+        let label = match &node.kind {
+            NativeNodeKind::Input { label, .. }
+            | NativeNodeKind::Textarea { label, .. }
+            | NativeNodeKind::Number { label, .. }
+            | NativeNodeKind::Select { label, .. }
+            | NativeNodeKind::Path { label, .. }
+            | NativeNodeKind::Secret { label, .. } => label.as_deref(),
+            _ => None,
+        };
+        label.is_some_and(|text| !self.projection.text(text).trim().is_empty())
+    }
+
+    /// 判断节点子树是否需要受限于父级视口高度（如嵌套在 Stack/Tabs 内的 Scroll、Split 或虚拟集合）。
+    ///
+    /// 外层已有 `Scroll` 包裹的普通 `Stack`/`Tabs` 返回 `false`，保持自然内容高度不被压扁。
+    ///
+    /// @author kongweiguang
+    fn node_fills_viewport(&self, node: &NativeNode) -> bool {
+        if !self.is_node_visible(node) {
+            return false;
+        }
+        match &node.kind {
+            NativeNodeKind::Scroll { .. }
+            | NativeNodeKind::Split { .. }
+            | NativeNodeKind::Table { .. }
+            | NativeNodeKind::Tree { .. } => true,
+            NativeNodeKind::List { .. } => !has_appearance(node, Appearance::FlatCopyList),
+            NativeNodeKind::Stack { children, .. } => {
+                children.iter().any(|child| self.node_fills_viewport(child))
+            }
+            NativeNodeKind::Section { children, .. }
+                if !has_appearance(node, Appearance::Grouped) =>
+            {
+                children.iter().any(|child| self.node_fills_viewport(child))
+            }
+            NativeNodeKind::Tabs { tabs, .. } => tabs
+                .iter()
+                .any(|tab| self.node_fills_viewport(&tab.content)),
+            _ => false,
+        }
+    }
 }
