@@ -6,7 +6,8 @@ use super::super::add_container_detail_soft_breaks;
 use super::{
     ComposeProjectDisplayMetadata, ContainerRowActivation, ContainerStatsDisplay,
     compose_project_display_metadata, compose_project_element_key, container_row_activation,
-    container_stats_display, format_container_stats_raw,
+    container_row_titles, container_stats_display, container_summary, filter_compose_projects,
+    format_container_stats_raw,
 };
 use gpui_kit::{ClickEvent, KeyboardButton, KeyboardClickEvent, MouseClickEvent};
 use kerminal_domain::{
@@ -301,6 +302,169 @@ fn compose_project_display_warns_for_relative_yaml_without_working_directory() {
     assert_eq!(metadata.config_paths, vec!["compose.yaml".to_owned()]);
     assert_eq!(
         metadata.warnings,
-        vec!["Compose YAML 包含相对路径但缺少 workingDir".to_owned()]
+        vec![
+            crate::locale::text(
+                "Compose YAML 包含相对路径但缺少 workingDir",
+                "Compose YAML contains relative paths without workingDir",
+            )
+            .to_string()
+        ]
+    );
+}
+
+/// 摘要统计直接基于权威容器快照与 Compose 项目，不随 Status/Flat 分组退化为 0 Compose。
+///
+/// @author kongweiguang
+#[test]
+fn container_summary_counts_compose_projects_independent_of_grouping_and_tracks_matches() {
+    let host_id = HostId::new();
+    let compose_container = ContainerSummary {
+        target: ContainerTarget {
+            host_id: Some(host_id.clone()),
+            runtime: ContainerRuntime::Docker,
+            container_id: "c-compose".to_owned(),
+        },
+        short_id: "c-compose".to_owned(),
+        name: "web-nginx-1".to_owned(),
+        image: "nginx:latest".to_owned(),
+        status: ContainerStatus::Running,
+        status_text: "Up 1m".to_owned(),
+        ports: Vec::new(),
+        labels: Vec::new(),
+        compose: Some(ComposeMetadata {
+            project: Some("web".to_owned()),
+            service: Some("nginx".to_owned()),
+            working_dir: Some("/srv/web".to_owned()),
+            config_files: vec!["/srv/web/compose.yaml".to_owned()],
+            config_paths: Vec::new(),
+            ..ComposeMetadata::default()
+        }),
+    };
+    let standalone_container = ContainerSummary {
+        target: ContainerTarget {
+            host_id: Some(host_id.clone()),
+            runtime: ContainerRuntime::Docker,
+            container_id: "c-standalone".to_owned(),
+        },
+        short_id: "c-standalone".to_owned(),
+        name: "redis".to_owned(),
+        image: "redis:7".to_owned(),
+        status: ContainerStatus::Exited,
+        status_text: "Exited (0)".to_owned(),
+        ports: Vec::new(),
+        labels: Vec::new(),
+        compose: None,
+    };
+    let retained_project = ComposeProjectTarget {
+        host_id: Some(host_id),
+        runtime: ContainerRuntime::Docker,
+        project: "worker".to_owned(),
+        working_dir: "/srv/worker".to_owned(),
+        config_files: vec!["/srv/worker/compose.yaml".to_owned()],
+    };
+
+    let full_summary = container_summary(
+        &[compose_container.clone(), standalone_container.clone()],
+        std::slice::from_ref(&retained_project),
+        None,
+        false,
+        false,
+    );
+    assert!(full_summary.contains("2 Compose"));
+    assert!(full_summary.contains(&format!("1 {}", crate::locale::text("独立", "standalone"))));
+    assert!(full_summary.contains(&format!("1 {}", crate::locale::text("运行", "running"))));
+    assert!(full_summary.contains(&format!("1 {}", crate::locale::text("停止", "stopped"))));
+
+    let filtered_summary = container_summary(
+        &[compose_container, standalone_container],
+        std::slice::from_ref(&retained_project),
+        Some(1),
+        false,
+        false,
+    );
+    assert!(
+        filtered_summary
+            .starts_with(crate::locale::text("匹配 1 / 共 2", "1 / 2 matched").as_ref())
+    );
+    assert!(filtered_summary.contains("2 Compose"));
+}
+
+/// 搜索同步匹配已保留 Compose 项目的名称、工作目录和配置文件路径，关闭停止容器时隐藏空项目。
+///
+/// @author kongweiguang
+#[test]
+fn filter_compose_projects_matches_name_dir_and_config_paths() {
+    let host_id = HostId::new();
+    let projects = vec![
+        ComposeProjectTarget {
+            host_id: Some(host_id.clone()),
+            runtime: ContainerRuntime::Docker,
+            project: "billing".to_owned(),
+            working_dir: "/srv/apps/billing".to_owned(),
+            config_files: vec!["/srv/apps/billing/docker-compose.yml".to_owned()],
+        },
+        ComposeProjectTarget {
+            host_id: Some(host_id),
+            runtime: ContainerRuntime::Docker,
+            project: "analytics".to_owned(),
+            working_dir: "/opt/metrics".to_owned(),
+            config_files: vec!["/opt/metrics/override.yaml".to_owned()],
+        },
+    ];
+
+    assert_eq!(filter_compose_projects(&projects, "BILL", true).len(), 1);
+    assert_eq!(filter_compose_projects(&projects, "metrics", true).len(), 1);
+    assert_eq!(
+        filter_compose_projects(&projects, "override.yaml", true).len(),
+        1
+    );
+    assert!(filter_compose_projects(&projects, "billing", false).is_empty());
+}
+
+/// Compose 项目内容器行优先展示 service 名并在副标题去重，避免容器名重复出现。
+///
+/// @author kongweiguang
+#[test]
+fn project_detail_container_row_titles_prefer_service_without_duplicating_name() {
+    let mut container = ContainerSummary {
+        target: container_target(),
+        short_id: "abc123".to_owned(),
+        name: "web-api-1".to_owned(),
+        image: "ghcr.io/acme/api:1.0".to_owned(),
+        status: ContainerStatus::Running,
+        status_text: "Up".to_owned(),
+        ports: Vec::new(),
+        labels: Vec::new(),
+        compose: Some(ComposeMetadata {
+            project: Some("web".to_owned()),
+            service: Some("api".to_owned()),
+            ..ComposeMetadata::default()
+        }),
+    };
+
+    assert_eq!(
+        container_row_titles(&container, true, true),
+        (
+            "api".to_owned(),
+            Some("web-api-1 · ghcr.io/acme/api:1.0".to_owned())
+        )
+    );
+
+    container.compose.as_mut().unwrap().service = Some("web-api-1".to_owned());
+    assert_eq!(
+        container_row_titles(&container, true, true),
+        (
+            "web-api-1".to_owned(),
+            Some("ghcr.io/acme/api:1.0".to_owned())
+        )
+    );
+
+    container.compose = None;
+    assert_eq!(
+        container_row_titles(&container, true, true),
+        (
+            "web-api-1".to_owned(),
+            Some("ghcr.io/acme/api:1.0".to_owned())
+        )
     );
 }

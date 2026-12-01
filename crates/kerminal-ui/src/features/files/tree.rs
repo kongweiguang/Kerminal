@@ -287,22 +287,17 @@ impl FileTreeBrowser {
         self.root_generation = generation;
     }
 
-    /// 根目录请求开始时取消旧代次的子目录读取，避免迟到结果写入新路径。
+    /// 根目录请求开始时取消旧代次的子目录读取并推进代次，同根刷新保留既有展开与缓存避免闪烁折叠。
     ///
     /// @author kongweiguang
-    pub(super) fn begin_root_request(&mut self, endpoint: &FileEndpoint, generation: u64) {
+    pub(super) fn begin_root_request(&mut self, _endpoint: &FileEndpoint, generation: u64) {
         self.cancel_pending_requests();
-        if self.root.as_ref() == Some(endpoint) {
-            self.directories
-                .retain(|directory, _| directory == endpoint);
-            self.expanded.clear();
-            self.prune_selection_to_root();
-        }
         self.root_generation = generation;
         self.touch();
     }
 
-    /// 用已验证的根目录结果更新缓存；同根刷新保留仍可见的根项选择。
+    /// 用已验证的根目录结果更新缓存；同根刷新保留仍存在的展开集合与待重读子树选择，
+    /// 并移除旧子目录缓存以便调用方按需增量重读已展开目录。
     /// 返回因根刷新而失效的选择数，由调用方给出可见反馈。
     ///
     /// @author kongweiguang
@@ -323,38 +318,67 @@ impl FileTreeBrowser {
             self.clear_cached_tree();
             self.root = Some(directory.clone());
         } else {
-            self.directories
-                .retain(|cached_directory, _| cached_directory == &directory);
-            self.expanded.clear();
-            let available = entries
+            let root_directories = entries
                 .iter()
+                .filter(|entry| entry.kind == FileEntryKind::Directory)
                 .map(|entry| entry.endpoint.clone())
                 .collect::<HashSet<_>>();
-            self.selected
-                .retain(|endpoint| available.contains(endpoint));
-            if self
-                .anchor
-                .as_ref()
-                .is_some_and(|anchor| !available.contains(anchor))
-            {
-                self.anchor = None;
-            }
-            if self
-                .focused
-                .as_ref()
-                .is_some_and(|focused| !available.contains(focused))
-            {
-                self.focused = None;
-            }
+            self.expanded.retain(|expanded| {
+                root_directories.contains(expanded)
+                    || root_directories
+                        .iter()
+                        .any(|root_dir| is_descendant_endpoint(expanded, root_dir))
+            });
+            self.directories
+                .retain(|cached_directory, _| cached_directory == &directory);
         }
 
         self.root = Some(directory.clone());
         self.root_generation = generation;
         self.directories
             .insert(directory, TreeDirectoryState::Loaded(entries));
-        self.prune_selection_to_loaded_visible(show_hidden);
+        self.prune_selection_preserving_pending_expanded(show_hidden);
         self.touch();
         selected_before.saturating_sub(self.selected.len())
+    }
+
+    /// 标记单个已展开子目录需要重新读取，供子目录内重命名、删除与权限修改后局部刷新而不折叠整树。
+    ///
+    /// @author kongweiguang
+    pub(super) fn invalidate_directory_for_refresh(&mut self, endpoint: &FileEndpoint) -> bool {
+        if self.root.as_ref() == Some(endpoint) || !self.is_directory_entry(endpoint) {
+            return false;
+        }
+        if let Some(TreeDirectoryState::Loading { cancellation, .. }) =
+            self.directories.get(endpoint)
+        {
+            cancellation.cancel();
+        }
+        self.directories
+            .insert(endpoint.clone(), TreeDirectoryState::Unloaded);
+        self.touch();
+        true
+    }
+
+    /// 返回指定父目录下已处于展开态但尚未加载的直接子目录，供根或父目录加载完成后增量重读。
+    ///
+    /// @author kongweiguang
+    pub(super) fn expanded_unloaded_children(&self, parent: &FileEndpoint) -> Vec<FileEndpoint> {
+        let Some(TreeDirectoryState::Loaded(entries)) = self.directories.get(parent) else {
+            return Vec::new();
+        };
+        entries
+            .iter()
+            .filter(|entry| {
+                entry.kind == FileEntryKind::Directory
+                    && self.expanded.contains(&entry.endpoint)
+                    && matches!(
+                        self.directories.get(&entry.endpoint),
+                        None | Some(TreeDirectoryState::Unloaded)
+                    )
+            })
+            .map(|entry| entry.endpoint.clone())
+            .collect()
     }
 
     /// 读取指定代次下的惰性目录；同一目录在加载或已缓存期间不会重复发请求。
@@ -421,6 +445,38 @@ impl FileTreeBrowser {
                                 == Some(entry.name.as_str())
                     }) =>
             {
+                let child_directories = listing
+                    .entries
+                    .iter()
+                    .filter(|entry| entry.kind == FileEntryKind::Directory)
+                    .map(|entry| entry.endpoint.clone())
+                    .collect::<HashSet<_>>();
+                self.expanded.retain(|expanded| {
+                    !is_descendant_endpoint(expanded, endpoint)
+                        || child_directories.contains(expanded)
+                        || child_directories
+                            .iter()
+                            .any(|child| is_descendant_endpoint(expanded, child))
+                });
+                let stale_directories = self
+                    .directories
+                    .keys()
+                    .filter(|cached| {
+                        is_descendant_endpoint(cached, endpoint)
+                            && !child_directories.contains(*cached)
+                            && !child_directories
+                                .iter()
+                                .any(|child| is_descendant_endpoint(cached, child))
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>();
+                for stale in stale_directories {
+                    if let Some(TreeDirectoryState::Loading { cancellation, .. }) =
+                        self.directories.remove(&stale)
+                    {
+                        cancellation.cancel();
+                    }
+                }
                 TreeDirectoryState::Loaded(listing.entries)
             }
             Ok(_) => TreeDirectoryState::Failed(
@@ -433,7 +489,7 @@ impl FileTreeBrowser {
             Err(message) => TreeDirectoryState::Failed(message),
         };
         self.directories.insert(endpoint.clone(), state);
-        self.prune_selection_to_loaded_visible(show_hidden);
+        self.prune_selection_preserving_pending_expanded(show_hidden);
         self.touch();
         true
     }
@@ -916,27 +972,37 @@ impl FileTreeBrowser {
         })
     }
 
-    /// 接收目录响应后删除不再可见选择，批量操作不会落到折叠或隐藏的旧节点。
+    /// 接收目录响应后删除不再可见选择，同时暂留处于待重读已展开子树中的选择，
+    /// 等对应子目录重读完成或失败后再做最终裁剪；未加载子树仍不进入 `selected_entries`。
     ///
     /// @author kongweiguang
-    fn prune_selection_to_loaded_visible(&mut self, show_hidden: bool) {
+    fn prune_selection_preserving_pending_expanded(&mut self, show_hidden: bool) {
         let visible = self
             .visible_endpoints(show_hidden)
             .into_iter()
             .collect::<HashSet<_>>();
-        self.selected.retain(|endpoint| visible.contains(endpoint));
-        if self
-            .anchor
-            .as_ref()
-            .is_some_and(|anchor| !visible.contains(anchor))
-        {
+        let pending_expanded = self
+            .expanded
+            .iter()
+            .filter(|dir| {
+                matches!(
+                    self.directories.get(*dir),
+                    None | Some(TreeDirectoryState::Unloaded | TreeDirectoryState::Loading { .. })
+                )
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        let keep = |endpoint: &FileEndpoint| {
+            visible.contains(endpoint)
+                || pending_expanded
+                    .iter()
+                    .any(|dir| is_descendant_endpoint(endpoint, dir))
+        };
+        self.selected.retain(keep);
+        if self.anchor.as_ref().is_some_and(|anchor| !keep(anchor)) {
             self.anchor = None;
         }
-        if self
-            .focused
-            .as_ref()
-            .is_some_and(|focused| !visible.contains(focused))
-        {
+        if self.focused.as_ref().is_some_and(|focused| !keep(focused)) {
             self.focused = None;
         }
     }
@@ -961,32 +1027,6 @@ impl FileTreeBrowser {
     /// @author kongweiguang
     fn touch(&mut self) {
         self.revision = self.revision.wrapping_add(1);
-    }
-
-    /// 根目录刷新时只保留第一层有效选择，避免旧子树节点隐藏在加载状态中。
-    ///
-    /// @author kongweiguang
-    fn prune_selection_to_root(&mut self) {
-        let visible = self
-            .root_entries(true)
-            .into_iter()
-            .map(|entry| entry.endpoint)
-            .collect::<HashSet<_>>();
-        self.selected.retain(|endpoint| visible.contains(endpoint));
-        if self
-            .anchor
-            .as_ref()
-            .is_some_and(|anchor| !visible.contains(anchor))
-        {
-            self.anchor = None;
-        }
-        if self
-            .focused
-            .as_ref()
-            .is_some_and(|focused| !visible.contains(focused))
-        {
-            self.focused = None;
-        }
     }
 }
 

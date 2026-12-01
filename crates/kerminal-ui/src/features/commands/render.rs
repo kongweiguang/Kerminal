@@ -28,12 +28,14 @@ pub(super) use history::history_unavailable_message;
 mod snippet_advanced;
 #[path = "render/snippets.rs"]
 mod snippets;
+#[cfg(test)]
+pub(in crate::features::commands) use snippets::should_render_snippet_delete_confirmation;
 #[path = "render/workflows.rs"]
 mod workflows;
 
 impl Render for CommandsView {
-    /// 右栏片段把分类导航收进列表，只保留一次任务标题；其它紧凑页面仍使用共享导航，避免丢失工作区入口。
-    /// 根层与状态条沿用统一材质；右栏使用局部中性色阶，避免影响同实体的中央工作区呈现。
+    /// 右栏在片段与工作流间通过页头分段开关双向切换，既保留完整工作流入口又避免额外导航条占高；
+    /// 根层与状态条沿用统一材质与语义令牌，右栏使用局部中性色阶避免影响同实体的中央工作区呈现。
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -43,7 +45,12 @@ impl Render for CommandsView {
         } else {
             theme
         };
-        let show_navigation = !(self.compact_layout && self.section == CommandsSection::Snippets);
+        let compact_snippets_or_workflows = self.compact_layout
+            && matches!(
+                self.section,
+                CommandsSection::Snippets | CommandsSection::Workflows
+            );
+        let show_navigation = !compact_snippets_or_workflows;
         let navigation =
             show_navigation.then(|| self.render_navigation(theme, cx).into_any_element());
         let content = match self.section {
@@ -60,13 +67,11 @@ impl Render for CommandsView {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .bg(
-                if self.compact_layout && self.section == CommandsSection::Snippets {
-                    theme.tool_panel_surface
-                } else {
-                    theme.materials.shell
-                },
-            )
+            .bg(if compact_snippets_or_workflows {
+                theme.tool_panel_surface
+            } else {
+                theme.materials.shell
+            })
             .text_color(theme.foreground)
             .child(self.render_header(theme, cx))
             .when_some(navigation, |view, navigation| view.child(navigation))
@@ -93,11 +98,12 @@ impl Render for CommandsView {
                     div()
                         .id("commands-status")
                         .w_full()
-                        .when(self.compact_layout, |status| status.px_2())
-                        .when(!self.compact_layout, |status| status.px_4())
-                        .py_2()
+                        .px(theme.metrics.panel_padding)
+                        .py(theme.metrics.gap / 2.)
+                        .border_t_1()
+                        .border_color(theme.border)
                         .bg(theme.materials.chrome)
-                        .text_size(px(12.))
+                        .text_size(theme.text_xs)
                         .text_color(theme.muted)
                         .child(status),
                 )
@@ -118,12 +124,16 @@ impl CommandsView {
         }
     }
 
-    /// 片段刷新固定在标题栏，用同尺寸旋转图标反馈请求，避免临时文字改变内容区几何。
-    /// 其它命令页维持原有目标和反馈，不扩大本次片段面板的改动范围。
-    /// 宿主切换按钮只发送方向，Root 必须复核实际挂载，不能把可能延迟的布局投影当成事实。
+    /// 紧凑右栏把「片段 | 工作流」分段开关集成在统一 panel_header 内，避免单向陷落且节省纵向空间；
+    /// 片段刷新固定在标题栏用同尺寸旋转图标反馈，宿主切换按钮只发意图由 Root 复核实际挂载。
     ///
     /// @author kongweiguang
-    fn render_header(&self, theme: ThemeTokens, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_header(&mut self, theme: ThemeTokens, cx: &mut Context<Self>) -> impl IntoElement {
+        let compact_snippets_or_workflows = self.compact_layout
+            && matches!(
+                self.section,
+                CommandsSection::Snippets | CommandsSection::Workflows
+            );
         let session = self
             .session_info
             .as_ref()
@@ -145,103 +155,177 @@ impl CommandsView {
             .unwrap_or_else(|| {
                 crate::locale::text("未选择终端", "No terminal selected").to_string()
             });
-        let mut header = div().w_full().flex().items_center().gap_2().bg(
-            if self.compact_layout && self.section == CommandsSection::Snippets {
+
+        let leading = if compact_snippets_or_workflows {
+            crate::ui_surface::segmented_tab_bar(theme)
+                .id("commands-compact-section-tabs")
+                .flex_1()
+                .child(self.compact_segmented_tab(
+                    crate::locale::text("片段", "Snippets"),
+                    CommandsSection::Snippets,
+                    theme,
+                    cx,
+                ))
+                .child(self.compact_segmented_tab(
+                    crate::locale::text("工作流", "Workflows"),
+                    CommandsSection::Workflows,
+                    theme,
+                    cx,
+                ))
+                .into_any_element()
+        } else {
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                .text_size(if self.compact_layout {
+                    theme.text_sm
+                } else {
+                    theme.text_heading
+                })
+                .child(if self.compact_layout {
+                    match self.section {
+                        CommandsSection::History => crate::locale::text("历史", "History"),
+                        CommandsSection::Snippets => crate::locale::text("片段", "Snippets"),
+                        CommandsSection::Workflows => crate::locale::text("工作流", "Workflows"),
+                    }
+                } else {
+                    crate::locale::text("命令工作区", "Commands")
+                })
+                .into_any_element()
+        };
+
+        let header = crate::ui_surface::panel_header(theme)
+            .w_full()
+            .min_h(theme.metrics.toolbar_height)
+            .bg(if compact_snippets_or_workflows {
                 theme.tool_panel_surface
             } else {
                 theme.materials.chrome
-            },
-        );
-        header = if self.compact_layout && self.section == CommandsSection::Snippets {
-            header.h(px(52.)).px_3()
-        } else if self.compact_layout {
-            header.h(px(40.)).px_2()
-        } else {
-            header.h(px(52.)).px_4()
-        };
+            });
+
         header
-            .child(
-                div()
-                    .flex_1()
-                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .text_size(
-                        if self.compact_layout && self.section == CommandsSection::Snippets {
-                            px(18.)
-                        } else if self.compact_layout {
-                            theme.text_title
-                        } else {
-                            theme.text_heading
-                        },
+            .child(leading)
+            .when(
+                !compact_snippets_or_workflows && self.section != CommandsSection::Snippets,
+                |header| {
+                    header.child(
+                        div()
+                            .max_w(px(if self.compact_layout { 150. } else { 340. }))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_size(theme.text_xs)
+                            .text_color(theme.muted)
+                            .child(session),
                     )
-                    .child(if self.compact_layout {
-                        match self.section {
-                            CommandsSection::History => crate::locale::text("历史", "History"),
-                            CommandsSection::Snippets => crate::locale::text("片段", "Snippets"),
-                            CommandsSection::Workflows => {
-                                crate::locale::text("工作流", "Workflows")
-                            }
-                        }
-                    } else {
-                        crate::locale::text("命令工作区", "Commands")
-                    }),
+                },
             )
-            .when(self.section != CommandsSection::Snippets, |header| {
-                header.child(
-                    div()
-                        .max_w(px(if self.compact_layout { 150. } else { 340. }))
-                        .text_size(theme.text_xs)
-                        .text_color(theme.muted)
-                        .child(session),
-                )
-            })
-            .when(self.section == CommandsSection::Snippets, |bar| {
-                let (id, icon, label, target) = if self.compact_layout {
-                    (
-                        "commands-move-to-center",
-                        IconName::Maximize2,
-                        crate::locale::text("移到工作区", "Move to workspace"),
-                        SnippetHostMoveRequested::Center,
+            .when(
+                self.section == CommandsSection::Snippets || compact_snippets_or_workflows,
+                |bar| {
+                    let (id, icon, label, target) = if self.compact_layout {
+                        (
+                            "commands-move-to-center",
+                            IconName::Maximize2,
+                            crate::locale::text("移到工作区", "Move to workspace"),
+                            SnippetHostMoveRequested::Center,
+                        )
+                    } else {
+                        (
+                            "commands-move-to-rail",
+                            IconName::PanelRight,
+                            crate::locale::text("移到工具栏", "Move to tool rail"),
+                            SnippetHostMoveRequested::ToolRail,
+                        )
+                    };
+                    let (refresh_id, refresh_label, refresh_loading) =
+                        if self.section == CommandsSection::Workflows {
+                            (
+                                "workflow-catalog-refresh",
+                                crate::locale::text("刷新工作流", "Refresh workflows"),
+                                self.loading && self.loading_includes_workflows,
+                            )
+                        } else {
+                            (
+                                "snippet-catalog-refresh",
+                                crate::locale::text("刷新片段", "Refresh snippets"),
+                                self.snippet_page_loading,
+                            )
+                        };
+                    let refresh_section = self.section;
+                    bar.child(
+                        crate::ui_button::icon_button(id, icon, label.clone())
+                            .compact()
+                            .tooltip(label)
+                            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| cx.emit(target))),
                     )
-                } else {
-                    (
-                        "commands-move-to-rail",
-                        IconName::PanelRight,
-                        crate::locale::text("移到工具栏", "Move to tool rail"),
-                        SnippetHostMoveRequested::ToolRail,
-                    )
-                };
-                bar.child(
-                    Button::new(id)
+                    .child(
+                        crate::ui_button::icon_button(
+                            refresh_id,
+                            IconName::RefreshCw,
+                            refresh_label.clone(),
+                        )
                         .compact()
-                        .ghost()
-                        .icon(icon)
-                        .accessibility_label(label.clone())
-                        .tooltip(label)
-                        .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| cx.emit(target))),
-                )
-                .child(
-                    Button::new("snippet-catalog-refresh")
-                        .compact()
-                        .ghost()
-                        .icon(IconName::RefreshCw)
                         .loading_icon(IconName::RefreshCw)
-                        .loading(self.snippet_page_loading)
-                        .disabled(self.snippet_page_loading)
-                        .accessibility_label(crate::locale::text("刷新片段", "Refresh snippets"))
-                        .tooltip(crate::locale::text("刷新片段", "Refresh snippets"))
-                        .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
-                            view.retry_snippet_page(window, cx);
-                        })),
-                )
+                        .loading(refresh_loading)
+                        .disabled(refresh_loading)
+                        .tooltip(refresh_label)
+                        .on_click(cx.listener(
+                            move |view, _: &ClickEvent, window, cx| match refresh_section {
+                                CommandsSection::Workflows => {
+                                    view.reload_panel(super::PanelReload::Catalogs, cx);
+                                }
+                                CommandsSection::Snippets | CommandsSection::History => {
+                                    view.retry_snippet_page(window, cx);
+                                }
+                            },
+                        )),
+                    )
+                },
+            )
+            .when(
+                !compact_snippets_or_workflows && self.panel_reload_indicator_visible(),
+                |bar| {
+                    bar.child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(theme.text_xs)
+                            .text_color(theme.muted)
+                            .child(crate::locale::text("同步中…", "Refreshing…")),
+                    )
+                },
+            )
+    }
+
+    /// 紧凑右栏分段项遵循同心圆角与中性选中表面，不滥用 `.primary()`。
+    ///
+    /// @author kongweiguang
+    fn compact_segmented_tab(
+        &mut self,
+        label: gpui_kit::SharedString,
+        section: CommandsSection,
+        theme: ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let active = self.section == section;
+        Button::new(format!("commands-section-{section:?}"))
+            .compact()
+            .flex_1()
+            .min_w(px(0.))
+            .rounded(theme.radius_sm)
+            .text_size(theme.text_xs)
+            .when(active, |button| {
+                button
+                    .secondary()
+                    .bg(theme.panel)
+                    .text_color(theme.foreground)
             })
-            .when(self.panel_reload_indicator_visible(), |bar| {
-                bar.child(
-                    div()
-                        .text_size(theme.text_xs)
-                        .text_color(theme.muted)
-                        .child(crate::locale::text("同步中…", "Refreshing…")),
-                )
-            })
+            .when(!active, |button| button.ghost().text_color(theme.muted))
+            .label(label)
+            .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
+                view.select_section(section, cx);
+            }))
     }
 
     /// 导航使用 chrome 材质区分工作区标题层与内部卡片，并在紧凑槽位换行保留操作空间。
@@ -256,32 +340,43 @@ impl CommandsView {
             .w_full()
             .flex()
             .items_center()
-            .gap_2()
-            .bg(theme.materials.chrome);
+            .gap(theme.metrics.gap)
+            .bg(theme.materials.chrome)
+            .border_b_1()
+            .border_color(theme.border);
         let navigation = if self.compact_layout {
-            navigation.flex_wrap().px_2().py_1()
+            navigation
+                .flex_wrap()
+                .px(theme.metrics.panel_padding)
+                .py(theme.metrics.gap / 2.)
         } else {
-            navigation.h(px(44.)).px_3()
+            navigation
+                .min_h(theme.metrics.toolbar_height)
+                .px(theme.metrics.panel_padding)
+                .py(theme.metrics.gap / 2.)
         };
-        navigation
-            .child(self.section_button(
-                crate::locale::text("历史", "History"),
-                CommandsSection::History,
-                theme,
-                cx,
-            ))
-            .child(self.section_button(
-                crate::locale::text("片段", "Snippets"),
-                CommandsSection::Snippets,
-                theme,
-                cx,
-            ))
-            .child(self.section_button(
-                crate::locale::text("工作流", "Workflows"),
-                CommandsSection::Workflows,
-                theme,
-                cx,
-            ))
+        navigation.child(
+            crate::ui_surface::segmented_tab_bar(theme)
+                .when(self.compact_layout, |bar| bar.w_full())
+                .child(self.section_button(
+                    crate::locale::text("历史", "History"),
+                    CommandsSection::History,
+                    theme,
+                    cx,
+                ))
+                .child(self.section_button(
+                    crate::locale::text("片段", "Snippets"),
+                    CommandsSection::Snippets,
+                    theme,
+                    cx,
+                ))
+                .child(self.section_button(
+                    crate::locale::text("工作流", "Workflows"),
+                    CommandsSection::Workflows,
+                    theme,
+                    cx,
+                )),
+        )
     }
 
     /// 任务切换使用中性选中表面，把强调色留给保存、运行等明确提交操作。
@@ -291,15 +386,22 @@ impl CommandsView {
         &mut self,
         label: gpui_kit::SharedString,
         section: CommandsSection,
-        _theme: ThemeTokens,
+        theme: ThemeTokens,
         cx: &mut Context<Self>,
     ) -> Button {
         let active = self.section == section;
         Button::new(format!("commands-section-{section:?}"))
             .compact()
+            .rounded(theme.radius_sm)
+            .text_size(theme.text_sm)
             .label(label)
-            .when(active, Button::secondary)
-            .when(!active, Button::ghost)
+            .when(active, |button| {
+                button
+                    .secondary()
+                    .bg(theme.panel)
+                    .text_color(theme.foreground)
+            })
+            .when(!active, |button| button.ghost().text_color(theme.muted))
             .when(self.compact_layout, |button| button.flex_1())
             .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
                 view.select_section(section, cx);

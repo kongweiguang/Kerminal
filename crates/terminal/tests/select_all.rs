@@ -91,3 +91,31 @@ fn empty_grid_clears_selection_and_alternate_screen_is_isolated() {
     let restored = engine.render_snapshot(RenderSnapshotRequest::default());
     assert!(!restored.modes.alternate_screen);
 }
+
+/// 只读导出保留滚屏历史与当前屏幕内容、剔除尾部空白行、遵守字节上限且不破坏现有选区。
+///
+/// @author kongweiguang
+#[test]
+fn export_text_preserves_selection_trims_trailing_blanks_and_respects_budget() {
+    let empty = engine(16, 4);
+    assert!(empty.export_text(1024).is_empty());
+
+    let mut term = engine(20, 4);
+    term.process_output(b"line-1\r\nline-2\r\nline-3\r\nline-4\r\nline-5");
+    term.set_selection(Some(TerminalSelection {
+        start: TerminalPoint { line: 0, column: 0 },
+        end: TerminalPoint { line: 0, column: 3 },
+        kind: TerminalSelectionKind::Character,
+    }));
+    let before_selection = term.selected_text();
+
+    let exported = term.export_text(4096);
+    assert_eq!(term.selected_text(), before_selection);
+    assert!(exported.contains("line-1"));
+    assert!(exported.contains("line-5"));
+    assert!(!exported.ends_with('\n'));
+
+    let bounded = term.export_text(14);
+    assert!(bounded.len() <= 14);
+    assert!(bounded.contains("line-5"));
+}

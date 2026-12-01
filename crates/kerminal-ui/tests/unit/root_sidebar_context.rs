@@ -227,7 +227,7 @@ fn activate_commands_surface(root: &Entity<RootView>, visual: &mut VisualTestCon
                 !root.tool_panel_overlay_focus_is_blocked(window, cx),
                 "command fixture must own input: active={}, preferences={}, connections={}, confirmation={}, prompt={}",
                 window.is_window_active(),
-                root.preferences_modal_open,
+                root.preferences_tab_is_selected(),
                 root.connections_modal_open,
                 root.root_confirmation_owner.is_some(),
                 root.connection_prompt_modal_open,
@@ -440,7 +440,10 @@ fn snippet_host_buttons_preserve_view_and_respect_modal(app: &mut TestAppContext
     }
 
     visual.update(|window, app| {
-        root.update(app, |root, cx| root.open_preferences_modal(window, cx));
+        root.update(app, |root, cx| {
+            root.connections_modal_open = true;
+            window.focus(&root.connections_modal_focus_handle, cx);
+        });
         window.draw(app).clear(app);
         root.update(app, |root, cx| {
             let modal_focus = window.focused(cx);
@@ -468,7 +471,8 @@ fn snippets_settings_remap_preserves_modal_focus(app: &mut TestAppContext) {
     visual.update(|window, app| {
         root.update(app, |root, cx| {
             root.open_plugin_page("commands", window, cx).unwrap();
-            root.open_preferences_modal(window, cx);
+            root.connections_modal_open = true;
+            window.focus(&root.connections_modal_focus_handle, cx);
         });
         window.draw(app).clear(app);
     });
@@ -486,7 +490,7 @@ fn snippets_settings_remap_preserves_modal_focus(app: &mut TestAppContext) {
                 .toggle(&settings.tool_rail, ToolRailToolId::Snippets);
             root.apply_settings_snapshot(settings, window, cx);
             assert_eq!(root.center_panel, CenterPanel::Terminal);
-            assert!(root.preferences_modal_open);
+            assert!(root.connections_modal_open);
             assert_eq!(window.focused(cx), focused);
             assert_eq!(root.commands_view.as_ref().unwrap().entity_id(), entity_id);
         });
@@ -779,6 +783,113 @@ fn sftp_listing_survives_host_sidebar_toggle(app: &mut TestAppContext) {
         );
         assert!(visual.debug_bounds("files-row-1-retained.txt").is_some());
     }
+    drop(file_runtime);
+}
+
+/// 同一 SSH 会话保持在原 Tab/Pane 与同一 SFTP 面板上时，OSC 7 推进目录后不改变 ToolProjection；
+/// apply_tool_projection 仍必须把新目录同步给开启跟随的 SFTP 面板，避免被 needs_attempt 门禁跳过。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn sftp_follow_tracks_same_session_osc7_cwd_change_without_reopening_panel(
+    app: &mut TestAppContext,
+) {
+    let configuration = Arc::new(SidebarConfiguration::default());
+    let (runtime, root, sessions, _, visual) =
+        fixture_with_configuration(app, configuration.clone());
+    settle(&runtime, visual);
+    visual.simulate_resize(size(px(1500.), px(900.)));
+    visual.update(|window, _| window.activate_window());
+    let host_id = HostId::new();
+    let initial_endpoint = FileEndpoint::remote(host_id.clone(), "/bxy/app").unwrap();
+    let next_endpoint = FileEndpoint::remote(host_id.clone(), "/bxy/app/lingzhen").unwrap();
+    let target = SessionTarget::Ssh(SshSessionTarget {
+        host_id,
+        working_directory: Some("/bxy/app".into()),
+        command: None,
+    });
+    let mut live = LiveSession::new(target.clone());
+    live.engine
+        .process_output(b"\x1b]7;file://fixture/bxy/app\x07");
+    *sessions.live.lock().unwrap() = Some(live);
+    let _pane_id = open_live_terminal(&root, visual, target);
+    settle(&runtime, visual);
+    let (file_runtime, files, transfers, _, calls) = file_support::services();
+    *calls.directory_listing.lock().unwrap() = Some(DirectoryListing {
+        directory: initial_endpoint.clone(),
+        entries: vec![file_support::remote_entry(
+            &initial_endpoint,
+            "app-file.txt",
+            FileEntryKind::File,
+        )],
+    });
+    visual.update(|window, app| {
+        root.update(app, |root, cx| {
+            root.services.files = Some(files);
+            root.services.transfers = Some(transfers);
+            root.services.initial_file_endpoint = Some(FileEndpoint::Local {
+                path: "C:/fixture".into(),
+            });
+            root.toggle_tool_rail_panel(ToolRailToolId::Sftp, window, cx);
+        })
+    });
+    settle(&runtime, visual);
+    file_support::draw(visual);
+    settle(&runtime, visual);
+    let sftp = visual.update(|_, app| {
+        root.read(app)
+            .sftp_panel
+            .clone()
+            .expect("SFTP panel created")
+    });
+    assert_eq!(
+        visual.update(|_, app| file_support::panel_endpoint(sftp.read(app), FilePaneSide::Right)),
+        initial_endpoint
+    );
+    assert!(visual.debug_bounds("files-row-1-app-file.txt").is_some());
+
+    // 开启跟随并先完成一帧稳定绘制，确保后续不再触发 needs_attempt 的新投影。
+    visual.update(|_, app| {
+        sftp.update(app, |files, cx| {
+            files.set_follow_terminal_directory(true, cx)
+        })
+    });
+    settle(&runtime, visual);
+    file_support::draw(visual);
+    settle(&runtime, visual);
+
+    // 同一 SSH 会话执行 cd 后仅经 OSC 7 推送快照更新，不切换 Tab/Host，也不重开 SFTP 面板。
+    *calls.directory_listing.lock().unwrap() = Some(DirectoryListing {
+        directory: next_endpoint.clone(),
+        entries: vec![file_support::remote_entry(
+            &next_endpoint,
+            "lingzhen.txt",
+            FileEntryKind::File,
+        )],
+    });
+    {
+        let mut guard = sessions.live.lock().unwrap();
+        let live = guard.as_mut().expect("live SSH session");
+        live.engine
+            .process_output(b"\x1b]7;file://fixture/bxy/app/lingzhen\x07");
+        let revision = live.engine.revision();
+        live.changes.send_replace(SessionChange {
+            revision,
+            kind: SessionChangeKind::Output,
+        });
+    }
+    settle(&runtime, visual);
+    file_support::draw(visual);
+    settle(&runtime, visual);
+    file_support::draw(visual);
+    settle(&runtime, visual);
+
+    assert_eq!(
+        visual.update(|_, app| file_support::panel_endpoint(sftp.read(app), FilePaneSide::Right)),
+        next_endpoint,
+        "SFTP 面板开启跟随后必须随同会话 OSC 7 目录变化自动切换"
+    );
+    assert!(visual.debug_bounds("files-row-1-lingzhen.txt").is_some());
     drop(file_runtime);
 }
 
@@ -1411,11 +1522,11 @@ fn ssh_import_navigation_event_respects_modal_guard_drawer_and_catalog_selection
     visual.simulate_resize(size(px(800.), px(640.)));
     settle(&runtime, visual);
 
-    // 1. 设置模态打开时，迟到的导入事件不得叠开弹框，也不得误关已打开的紧凑抽屉。
+    // 1. 真实模态（如主机编辑器）打开时，迟到的导入事件不得叠开弹框，也不得误关已打开的紧凑抽屉。
     click_root_button(visual, "workbench-toggle-host-sidebar");
     settle(&runtime, visual);
-    visual.update(|window, app| {
-        root.update(app, |root, cx| root.open_preferences_modal(window, cx));
+    visual.update(|_, app| {
+        root.update(app, |root, _| root.connections_modal_open = true);
         let navigation = root.read(app).host_navigation.clone().unwrap();
         navigation.update(app, |_, cx| {
             cx.emit(crate::features::connections::HostNavigationEvent::ImportSshConfigRequested);
@@ -1426,7 +1537,7 @@ fn ssh_import_navigation_event_respects_modal_guard_drawer_and_catalog_selection
         window.draw(app).clear(app);
         assert!(
             window.debug_selector_bounds("ssh-config-import").is_none(),
-            "设置模态激活时不得叠开 SSH Config 导入弹框"
+            "模态激活时不得叠开 SSH Config 导入弹框"
         );
         assert!(
             root.read(app).compact_host_drawer_open,
@@ -1434,8 +1545,10 @@ fn ssh_import_navigation_event_respects_modal_guard_drawer_and_catalog_selection
         );
     });
 
-    // 2. 关闭设置模态后，再次触发导入事件：先收起紧凑抽屉，再打开导入弹框。
-    visual.simulate_keystrokes("escape");
+    // 2. 关闭模态后，再次触发导入事件：先收起紧凑抽屉，再打开导入弹框。
+    visual.update(|_, app| {
+        root.update(app, |root, _| root.connections_modal_open = false);
+    });
     settle(&runtime, visual);
     visual.update(|_, app| {
         let navigation = root.read(app).host_navigation.clone().unwrap();

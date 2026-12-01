@@ -15,7 +15,7 @@ use crate::features::preferences::{
 use gpui_kit::{Context, PathPromptOptions, Window};
 use kerminal_application::{
     AppError, PublicErrorCode,
-    preferences::{SettingsSnapshot, VersionedSettings},
+    preferences::{SettingsSnapshot, ToolRailSettings, VersionedSettings},
 };
 use kerminal_domain::preferences::ConfigurationMode;
 
@@ -49,9 +49,11 @@ impl PreferencesPanel {
                             "所选路径无法保存为当前配置支持的文本路径。",
                             "The selected path cannot be represented by this configuration format.",
                         ).to_string());
+                        panel.status_is_error = true;
                         cx.notify();
                         return;
                     };
+                    panel.status_is_error = false;
                     set_input(
                         &panel.settings_inputs.background_path,
                         path.clone(),
@@ -72,6 +74,7 @@ impl PreferencesPanel {
                         "系统文件选择器暂不可用，请检查桌面文件选择服务。",
                         "The system file picker is unavailable. Check the desktop file picker service.",
                     ).to_string());
+                    panel.status_is_error = true;
                     cx.notify();
                 }
                 Err(_) => {
@@ -79,6 +82,7 @@ impl PreferencesPanel {
                         "图片选择器未返回结果，请重试。",
                         "The image picker returned no result. Try again.",
                     ).to_string());
+                    panel.status_is_error = true;
                     cx.notify();
                 }
             });
@@ -266,6 +270,48 @@ impl PreferencesPanel {
             self.publish_settings_preview(cx);
             cx.notify();
         }
+    }
+
+    /// 查询工具栏配置当前是否处于锁定态（只读恢复、加载中、MCP 占用或保存冲突/未知结果）。
+    ///
+    /// 供工作台实景拖拽与设置页共享同一只读门禁，避免只读或冲突态下启动无效拖拽。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn toolbar_controls_locked(&self) -> bool {
+        self.settings_controls_locked()
+    }
+
+    /// 工作台直接拖拽图标与设置页“工具栏”分类共用此入口，确保单写者预览与防抖 CAS 一致。
+    ///
+    /// 仅当 `mutate` 返回 `true`（配置确有变化）时才推进草稿、发出 `SettingsPreview` 并调度自动保存；
+    /// 只读恢复、冲突或未知写入状态下直接拒绝。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn edit_toolbar_settings(
+        &mut self,
+        mutate: impl FnOnce(&mut ToolRailSettings) -> bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.settings_controls_locked() {
+            return false;
+        }
+        let Some(mut candidate) = self
+            .settings
+            .as_ref()
+            .map(|draft| draft.value().tool_rail.clone())
+        else {
+            return false;
+        };
+        if !mutate(&mut candidate) {
+            return false;
+        }
+        self.edit_settings(
+            |settings| {
+                settings.tool_rail = candidate;
+            },
+            cx,
+        );
+        true
     }
 
     /// 设置输入在保存中可以前进，但其它状态继续服从草稿的 revision 与读回门禁。
@@ -700,6 +746,7 @@ impl PreferencesPanel {
         })
         .detach();
         self.status = Some(crate::locale::text("正在保存设置…", "Saving settings…").to_string());
+        self.status_is_error = false;
         cx.notify();
         true
     }
@@ -719,7 +766,6 @@ impl PreferencesPanel {
         if !self.settings_autosave.is_active(ticket) {
             return;
         }
-        let tool_rail_save = std::mem::take(&mut self.pending_tool_rail_save);
         let (saved_successfully, allow_follow_up) = match &result {
             Ok(_) => (true, true),
             Err(error) => (
@@ -797,9 +843,6 @@ impl PreferencesPanel {
                 {
                     self.extensions
                         .fail_catalog_source_save(message.clone(), cx);
-                }
-                if tool_rail_save {
-                    cx.emit(PreferencesEvent::ToolRailSaveFailed { message });
                 }
                 save_generation != self.settings_load_generation
                     && error.public_code() != PublicErrorCode::OutcomeUnknown

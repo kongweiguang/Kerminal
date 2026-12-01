@@ -1166,6 +1166,19 @@ pub trait SessionService: Send + Sync {
         self.selected_text(binding.session_id).await
     }
 
+    /// 按可见 view binding 只读导出当前终端屏幕与 scrollback 文本，不改动用户选区。
+    ///
+    /// @author kongweiguang
+    async fn export_terminal_text_ui(
+        &self,
+        _binding: UiSessionBinding,
+        _max_bytes: usize,
+    ) -> AppResult<String> {
+        Err(AppError::unsupported(
+            "当前会话服务不支持按可见终端绑定导出输出",
+        ))
+    }
+
     /// 在 scrollback 与当前屏幕内执行显式请求的搜索。
     ///
     /// @author kongweiguang

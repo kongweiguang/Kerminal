@@ -271,6 +271,7 @@ fn workspace_quit_preparation_failure(
 
 impl RootView {
     /// 拒绝本次退出而不是取消原写入：草稿、CAS 与未知结果仍由连接面板持有，处理后须由用户重新退出。
+    /// 若主机编辑弹框当前因跳转设置页而被挂起，立即解除挂起、隐藏返回条并聚焦恢复弹框，绝不让阻断退出的草稿停在不可见状态。
     /// 不创建自动续跑的退出事务，防止迟到保存回执突然关闭用户正在操作的窗口。
     ///
     /// @author kongweiguang
@@ -282,6 +283,28 @@ impl RootView {
         let Some(reason) = reason else {
             return false;
         };
+        if self.connections_modal_suspended_for_preferences {
+            self.connections_modal_suspended_for_preferences = false;
+            self.preferences_panel
+                .update(cx, |panel, cx| panel.set_return_to_host_editor(false, cx));
+            if self.connections_modal_open {
+                let window_handle = self.window_handle;
+                cx.spawn(async move |this, cx| {
+                    let _ = cx.update_window(window_handle, |_, window, app| {
+                        let _ = this.update(app, |root, cx| {
+                            if root.connections_modal_is_active()
+                                && !root.connection_prompt_modal_open
+                            {
+                                let modal = root.connections_modal_focus_handle.clone();
+                                window.focus(&modal, cx);
+                                root.focus_connection_editor(window, cx);
+                            }
+                        });
+                    });
+                })
+                .detach();
+            }
+        }
         self.cancel_pending_update_install(cx);
         self.pending_quit_intent = None;
         self.status = Some(reason.into());
@@ -967,6 +990,7 @@ impl RootView {
                     self.cancel_pending_update_install(cx);
                 }
                 self.quit_preparation_failure = Some(message.clone());
+                self.workspace_persistence_notice_dismissed = false;
                 self.status = Some(message);
                 self.cancel_secondary_close(cx);
                 cx.notify();
@@ -1077,16 +1101,12 @@ impl RootView {
         {
             return;
         }
-        if self.connections_modal_open
+        if self.connections_modal_is_active()
             || self.connection_prompt_modal_open
             || self.root_confirmation_owner.is_some()
             || self.snippet_editor_modal_open
             || self.quick_open_modal_open
             || self.custom_agent_manager.is_some()
-            || self
-                .tool_rail_customizer
-                .as_ref()
-                .is_some_and(|dialog| dialog.read(cx).is_open())
             || self.split_target_picker.read(cx).is_open()
             || self
                 .workspace_tabs_view
@@ -1102,7 +1122,7 @@ impl RootView {
             cx.notify();
             return;
         }
-        self.open_preferences_modal(window, cx);
+        self.open_preferences_tab(window, cx);
     }
 
     /// 丢稿决定只在宿主派发前继续门禁；迟到的取消回执不能撤销已经发生的资源收尾。
@@ -1156,8 +1176,57 @@ impl RootView {
         let _ = self.request_quit(QuitIntent::Exit, cx);
     }
 
-    /// 准备失败保留普通工作台以处理原关闭/保存错误；仅显式重试或继续使用可改变退出意图。
-    /// 提示不挂模态、不重用 host lifecycle，避免失败前就停止服务或迟到回执自动退出。
+    /// 仅在退出准备工作区保存已明确失败时，由用户显式放弃工作区持久化并继续正常资源收尾；
+    /// 绝不跳过内容宿主、会话或桌面服务的停机流程，避免工作区保存异常导致应用永久无法退出。
+    ///
+    /// @author kongweiguang
+    pub(super) fn quit_without_saving_workspace(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.quit_preparation_failure.is_none()
+            || self.host_shutdown_requested
+            || self.quit_ready_emitted
+            || self.pending_quit_intent.is_some()
+        {
+            return false;
+        }
+        if self.window_transfer_preparing.is_some() || self.pending_window_transfer.is_some() {
+            self.status = Some("正在转移终端标签，请稍候再退出。".into());
+            cx.notify();
+            return false;
+        }
+        if self.host_lifecycle != RootHostLifecycle::Running {
+            return self.request_quit(QuitIntent::Exit, cx);
+        }
+        if matches!(self.window_role, super::WindowRole::Secondary { .. })
+            && self.secondary_close.is_none()
+        {
+            cx.emit(RootViewEvent::CoordinateGlobalQuit {
+                intent: QuitIntent::Exit,
+                update_id: None,
+            });
+            return true;
+        }
+        if self.window_role == super::WindowRole::Primary
+            && self
+                .window_coordinator
+                .as_ref()
+                .is_some_and(|coordinator| coordinator.borrow().has_secondaries())
+        {
+            cx.emit(RootViewEvent::CoordinateGlobalQuit {
+                intent: QuitIntent::Exit,
+                update_id: None,
+            });
+            return true;
+        }
+        self.cancel_pending_update_install(cx);
+        self.quit_preparation_failure = None;
+        self.failed_quit_intent = None;
+        self.pending_quit_intent = None;
+        self.begin_content_shutdown(QuitIntent::Exit, Instant::now() + HOST_SHUTDOWN_BUDGET, cx);
+        true
+    }
+
+    /// 准备失败保留普通工作台以处理原关闭/保存错误；提供重试、放弃保存并退出和继续使用三条出口。
+    /// 提示挂载于标题栏下方（不与 macOS 交通灯或窗口控制重叠），不挂模态也不重用 host lifecycle。
     ///
     /// @author kongweiguang
     pub(super) fn render_quit_preparation_failure(
@@ -1167,6 +1236,7 @@ impl RootView {
     ) -> Option<AnyElement> {
         let message = self.quit_preparation_failure.clone()?;
         let theme = crate::theme::ThemeTokens::current(window, cx);
+        let actions_disabled = self.pending_quit_intent.is_some();
         Some(
             div()
                 .id("quit-preparation-failure")
@@ -1175,30 +1245,56 @@ impl RootView {
                 .border_b_1()
                 .border_color(theme.border)
                 .w_full()
-                .px_3()
-                .py_2()
+                .px(theme.metrics.panel_padding)
+                .py(theme.metrics.gap)
                 .flex()
+                .flex_wrap()
                 .items_center()
-                .gap_3()
-                .child(div().flex_1().text_color(theme.error).child(message))
+                .gap(theme.metrics.gap)
                 .child(
-                    Button::new("quit-preparation-retry")
-                        .compact()
-                        .label(crate::locale::text("重试退出", "Retry quitting"))
-                        .disabled(self.pending_quit_intent.is_some())
-                        .on_click(cx.listener(|root, _: &ClickEvent, _, cx| {
-                            root.request_quit(QuitIntent::Exit, cx);
-                        })),
+                    div()
+                        .flex_1()
+                        .min_w(px(160.))
+                        .text_size(theme.text_sm)
+                        .text_color(theme.error)
+                        .child(message),
                 )
                 .child(
-                    Button::new("quit-preparation-cancel")
-                        .compact()
-                        .label(crate::locale::text("继续使用", "Keep working"))
-                        .disabled(self.pending_quit_intent.is_some())
-                        .on_click(cx.listener(|root, _: &ClickEvent, _, cx| {
-                            root.quit_preparation_failure = None;
-                            cx.notify();
-                        })),
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(theme.metrics.gap)
+                        .child(
+                            Button::new("quit-preparation-retry")
+                                .compact()
+                                .label(crate::locale::text("重试退出", "Retry quitting"))
+                                .disabled(actions_disabled)
+                                .on_click(cx.listener(|root, _: &ClickEvent, _, cx| {
+                                    root.request_quit(QuitIntent::Exit, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("quit-preparation-force-exit")
+                                .compact()
+                                .danger()
+                                .label(crate::locale::text("放弃保存并退出", "Quit without saving"))
+                                .disabled(actions_disabled)
+                                .on_click(cx.listener(|root, _: &ClickEvent, _, cx| {
+                                    root.quit_without_saving_workspace(cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("quit-preparation-cancel")
+                                .compact()
+                                .ghost()
+                                .label(crate::locale::text("继续使用", "Keep working"))
+                                .disabled(actions_disabled)
+                                .on_click(cx.listener(|root, _: &ClickEvent, _, cx| {
+                                    root.quit_preparation_failure = None;
+                                    cx.notify();
+                                })),
+                        ),
                 )
                 .into_any_element(),
         )
@@ -1253,6 +1349,7 @@ impl RootView {
         #[cfg(target_os = "windows")]
         let title_bar = super::windows_title_bar::windows_workbench_title_bar(
             title_content,
+            None,
             theme.materials.chrome,
             theme,
             window,

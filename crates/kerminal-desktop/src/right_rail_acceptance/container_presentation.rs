@@ -725,5 +725,21 @@ pub(super) async fn capture_compose(
     menus::click_selector(cx, window, &list_yaml)?;
     wait_yaml(cx, root, window, host, &target, tabs_before).await?;
     check_yaml_editor_layout(cx, root, window, host, &target).await?;
-    back_to_list(cx, root, window, host, &target).await
+    // 从列表直达 YAML 时记住进入来源，单次返回直接回到列表。
+    menus::click_selector(cx, window, "rr-compose-back")?;
+    poll_root(
+        cx,
+        root,
+        window,
+        "列表直达 YAML 一次返回容器列表",
+        |root, _, cx| {
+            let Some((list, _, _, _, _)) =
+                root.right_rail_acceptance_compose_presentation(host, &target, cx)?
+            else {
+                return Ok(None);
+            };
+            Ok(list.then_some(()))
+        },
+    )
+    .await
 }

@@ -218,6 +218,27 @@ impl FileBrowserLayout {
     }
 }
 
+/// 文件浏览动作栏图标按钮的共享尺寸，随密度和 `rem` 等比缩放，防止窄栏折行或硬编码像素。
+///
+/// @author kongweiguang
+fn toolbar_button_size(theme: ThemeTokens) -> Pixels {
+    theme.metrics.icon_size + theme.metrics.gap
+}
+
+/// 列表行与树形行共用的复选框槽宽，保证列表表头「名称」与文件名左缘精确对齐。
+///
+/// @author kongweiguang
+fn entry_checkbox_width(theme: ThemeTokens) -> Pixels {
+    theme.metrics.icon_size * (18. / 16.)
+}
+
+/// 轻量化工具栏图标按钮：采用无重描边方框的 `ghost` 形态，仅在禁用时柔和降透明。
+///
+/// @author kongweiguang
+fn toolbar_icon_button(button: Button, disabled: bool) -> Button {
+    button.ghost().when(disabled, |button| button.opacity(0.45))
+}
+
 /// 视图、类型筛选和窄栏次要动作共享菜单，保证目录栏缩窄时命令仍可访问。
 /// 在途删除只禁用对应菜单动作，保留导航、刷新与其它工具的可用性。
 ///
@@ -226,7 +247,7 @@ fn render_file_more_menu(
     view: FileActionsView<'_>,
     theme: ThemeTokens,
     cx: &mut Context<FilesPane>,
-) -> impl IntoElement {
+) -> AnyElement {
     use super::super::view_mode::{FileEntryFilter, FilesViewMode};
 
     let FileActionsView {
@@ -244,6 +265,7 @@ fn render_file_more_menu(
         endpoint,
         has_remote_selection,
         transfer_submission_busy,
+        compact_layout,
         ..
     } = view;
     let has_file =
@@ -251,18 +273,6 @@ fn render_file_more_menu(
     let has_selection = selected_count > 0;
     let can_upload = !matches!(endpoint, FileEndpoint::Local { .. });
     let entity = cx.entity().clone();
-    let modes = [
-        (
-            super::super::view_mode::FilesViewMode::List,
-            AssetIconName::List,
-            locale::text("列表视图", "List view"),
-        ),
-        (
-            super::super::view_mode::FilesViewMode::Tree,
-            AssetIconName::ListTree,
-            locale::text("树形视图", "Tree view"),
-        ),
-    ];
     let policies = [
         (
             ConflictPolicy::Rename,
@@ -277,13 +287,12 @@ fn render_file_more_menu(
             locale::text("覆盖文件；合并目录", "Overwrite files; merge folders"),
         ),
     ];
-    compact_toolbar_button(
+    let button_size = toolbar_button_size(theme);
+    toolbar_icon_button(
         Button::new(format!("files-more-menu-{side}")).compact(),
-        theme,
         false,
     )
-    .w(px(32.))
-    .h(px(32.))
+    .size(button_size)
     .flex_shrink_0()
     .debug_selector(move || format!("rr-files-more-menu-{side}"))
     .icon(IconName::Ellipsis)
@@ -293,24 +302,7 @@ fn render_file_more_menu(
         gpui_kit::Anchor::TopRight,
         move |mut menu, window, menu_cx| {
             menu = crate::ui_popup::dropdown_menu(menu, theme);
-            menu = menu
-                .item(PopupMenuItem::label(locale::text("文件视图", "File view")).disabled(true));
-            for (target, icon, label) in &modes {
-                let target = *target;
-                let icon = *icon;
-                let entity = entity.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(label.clone())
-                        .icon(icon)
-                        .checked(view_mode == target)
-                        .on_click(move |_, _, app| {
-                            entity.update(app, |pane, cx| {
-                                pane.activate_side(side, cx);
-                                pane.set_file_view_mode(target, cx);
-                            });
-                        }),
-                );
-            }
+            let mut has_leading_section = false;
             if view_mode != FilesViewMode::Tree {
                 let filter_name = match entry_filter {
                     FileEntryFilter::All => locale::text("全部", "All"),
@@ -322,85 +314,92 @@ fn render_file_more_menu(
                     format!("File type: {filter_name}"),
                 );
                 let filter_entity = entity.clone();
-                menu =
-                    menu.separator()
-                        .submenu(filter_label, window, menu_cx, move |menu, _, _| {
-                            let mut menu = crate::ui_popup::dropdown_menu(menu, theme);
-                            for (filter, label) in [
-                                (
-                                    FileEntryFilter::All,
-                                    locale::text(
-                                        format!("全部 {total_entry_count}"),
-                                        format!("All {total_entry_count}"),
-                                    ),
-                                ),
-                                (
-                                    FileEntryFilter::Files,
-                                    locale::text(
-                                        format!("文件 {file_count}"),
-                                        format!("Files {file_count}"),
-                                    ),
-                                ),
-                                (
-                                    FileEntryFilter::Directories,
-                                    locale::text(
-                                        format!("目录 {directory_count}"),
-                                        format!("Folders {directory_count}"),
-                                    ),
-                                ),
-                            ] {
-                                let filter_entity = filter_entity.clone();
-                                menu = menu.item(
-                                    PopupMenuItem::new(label)
-                                        .checked(entry_filter == filter)
-                                        .on_click(move |_, _, app| {
-                                            filter_entity.update(app, |pane, cx| {
-                                                pane.set_file_entry_filter(side, filter, cx)
-                                            });
-                                        }),
-                                );
-                            }
-                            menu
-                        });
+                menu = menu.submenu(filter_label, window, menu_cx, move |menu, _, _| {
+                    let mut menu = crate::ui_popup::dropdown_menu(menu, theme);
+                    for (filter, label) in [
+                        (
+                            FileEntryFilter::All,
+                            locale::text(
+                                format!("全部 {total_entry_count}"),
+                                format!("All {total_entry_count}"),
+                            ),
+                        ),
+                        (
+                            FileEntryFilter::Files,
+                            locale::text(
+                                format!("文件 {file_count}"),
+                                format!("Files {file_count}"),
+                            ),
+                        ),
+                        (
+                            FileEntryFilter::Directories,
+                            locale::text(
+                                format!("目录 {directory_count}"),
+                                format!("Folders {directory_count}"),
+                            ),
+                        ),
+                    ] {
+                        let filter_entity = filter_entity.clone();
+                        menu = menu.item(
+                            PopupMenuItem::new(label)
+                                .checked(entry_filter == filter)
+                                .on_click(move |_, _, app| {
+                                    filter_entity.update(app, |pane, cx| {
+                                        pane.set_file_entry_filter(side, filter, cx)
+                                    });
+                                }),
+                        );
+                    }
+                    menu
+                });
+                has_leading_section = true;
             }
-            menu = menu.separator();
-            let action = entity.clone();
-            menu = menu.item(
-                PopupMenuItem::new(if delete_action_busy {
-                    locale::text("删除中…", "Deleting…")
-                } else if delete_confirmation {
-                    locale::text("确认删除所选项目", "Confirm deletion")
-                } else {
-                    locale::text("删除所选项目", "Delete selected items")
-                })
-                .danger()
-                .icon(Icon::new(AssetIconName::Trash))
-                .disabled(delete_action_busy || !has_selection)
-                .on_click(move |_, _, app| {
-                    action.update(app, |pane, cx| {
-                        pane.activate_side(side, cx);
-                        pane.delete_selected(cx);
-                    })
-                }),
-            );
-            if can_upload {
+            if !compact_layout {
+                if has_leading_section {
+                    menu = menu.separator();
+                }
                 let action = entity.clone();
                 menu = menu.item(
-                    PopupMenuItem::new(locale::text("下载所选项目", "Download selected items"))
-                        .icon(Icon::new(AssetIconName::Download))
-                        .disabled(transfer_submission_busy || !has_remote_selection)
-                        .on_click(move |_, _, app| {
-                            action.update(app, |pane, cx| {
-                                pane.activate_side(side, cx);
-                                pane.prompt_download(cx);
-                            })
-                        }),
+                    PopupMenuItem::new(if delete_action_busy {
+                        locale::text("删除中…", "Deleting…")
+                    } else if delete_confirmation {
+                        locale::text("确认删除所选项目", "Confirm deletion")
+                    } else {
+                        locale::text("删除所选项目", "Delete selected items")
+                    })
+                    .danger()
+                    .icon(Icon::new(AssetIconName::Trash))
+                    .disabled(delete_action_busy || !has_selection)
+                    .on_click(move |_, _, app| {
+                        action.update(app, |pane, cx| {
+                            pane.activate_side(side, cx);
+                            pane.delete_selected(cx);
+                        })
+                    }),
                 );
+                if can_upload {
+                    let action = entity.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(locale::text("下载所选项目", "Download selected items"))
+                            .icon(Icon::new(AssetIconName::Download))
+                            .disabled(transfer_submission_busy || !has_remote_selection)
+                            .on_click(move |_, _, app| {
+                                action.update(app, |pane, cx| {
+                                    pane.activate_side(side, cx);
+                                    pane.prompt_download(cx);
+                                })
+                            }),
+                    );
+                }
+                has_leading_section = true;
             }
-            menu = menu.item(PopupMenuItem::separator()).item(
+            if has_leading_section {
+                menu = menu.item(PopupMenuItem::separator());
+            }
+            menu = menu.item(
                 PopupMenuItem::label(locale::text(
-                    "以下设置只影响之后加入的任务",
-                    "These settings apply only to newly queued tasks",
+                    "默认冲突策略（作用于后续传输）",
+                    "Default conflict policy (new transfers)",
                 ))
                 .disabled(true),
             );
@@ -436,6 +435,7 @@ fn render_file_more_menu(
         },
     )
     .offset(px(6.))
+    .into_any_element()
 }
 
 /// 路径和操作统一为两排；紧凑模式仅显示当前终端目标，工具栏和列按当前面板实际 bounds 分档。
@@ -745,27 +745,36 @@ pub(super) fn render_browser(
         }))
         .child(column_measurement)
         .child(endpoint_heading);
-    let path_bar = render_path_bar(
-        FilePathBarView {
-            endpoint: &endpoint,
-            path_input: &path_input,
-            side,
-            compact_layout: pane.compact_layout || pane.file_workspace_layout,
-            // 文件工作区是单栏文件管理器，不显示 SFTP 协议前缀；工作台宽栏仍按列密度决定。
-            show_scheme: !pane.file_workspace_layout && (!pane.compact_layout || columns.size),
-            show_terminal_follow: toolbar_projection.show_terminal_follow
-                && pane.current_terminal_binding.is_some(),
-            bookmarks: path_bookmarks,
-            bookmarks_loading,
-            bookmark_error,
-            current_path_bookmarkable,
-            current_path_is_bookmarked,
-            follow_terminal_directory: pane.follow_terminal_directory,
-            theme,
-        },
-        cx,
-    )
-    .into_any_element();
+    let path_bar = div()
+        .w_full()
+        .when(!pane.compact_layout && !pane.file_workspace_layout, |bar| {
+            bar.capture_any_mouse_down(cx.listener(
+                move |pane, _: &gpui_kit::MouseDownEvent, _, cx| {
+                    pane.activate_side(side, cx);
+                },
+            ))
+        })
+        .child(render_path_bar(
+            FilePathBarView {
+                endpoint: &endpoint,
+                path_input: &path_input,
+                side,
+                compact_layout: pane.compact_layout || pane.file_workspace_layout,
+                // 紧凑右栏与文件工作区均不硬塞冗余协议前缀，保持路径输入最大化；宽传输工作台保留协议标识。
+                show_scheme: !pane.file_workspace_layout && !pane.compact_layout,
+                show_terminal_follow: toolbar_projection.show_terminal_follow
+                    && pane.current_terminal_binding.is_some(),
+                bookmarks: path_bookmarks,
+                bookmarks_loading,
+                bookmark_error,
+                current_path_bookmarkable,
+                current_path_is_bookmarked,
+                follow_terminal_directory: pane.follow_terminal_directory,
+                theme,
+            },
+            cx,
+        ))
+        .into_any_element();
     let actions_bar = render_file_actions(
         FileActionsView {
             side,
@@ -809,26 +818,8 @@ pub(super) fn render_browser(
             ),
         };
     }
-    let table_heading = render_table_heading(
-        side,
-        panel.sort,
-        theme,
-        if tree_mode {
-            FileTableColumns {
-                size: false,
-                modified: false,
-                permissions: false,
-            }
-        } else {
-            columns
-        },
-        pane.compact_layout,
-        !tree_mode,
-        cx,
-    )
-    .into_any_element();
-
     // 根目录读取失败时树没有可展示节点；沿用列表内联错误卡，保持同一错误文案与唯一重试入口。
+    // 树形模式不渲染无交互的纯文字「名称」表头，节省垂直空间并与列表平铺分隔线风格保持统一。
     if tree_mode && (listing.is_some() || panel.directory_error.is_none()) {
         let background_entity = cx.entity().clone();
         let background_snapshot = FileMenuSnapshot {
@@ -844,6 +835,16 @@ pub(super) fn render_browser(
             .min_h(px(0.))
             .flex()
             .flex_col()
+            .when(
+                !pane.compact_layout && !pane.file_workspace_layout,
+                |tree| {
+                    tree.capture_any_mouse_down(cx.listener(
+                        move |pane, _: &gpui_kit::MouseDownEvent, _, cx| {
+                            pane.activate_side(side, cx);
+                        },
+                    ))
+                },
+            )
             .child(super::tree::render_tree_content(
                 pane,
                 side,
@@ -865,8 +866,11 @@ pub(super) fn render_browser(
         // 树与列表共用同一数据入场：渲染路径不因视图模式分叉透明度，
         // 否则树模式下动画照跑、屏幕却无变化，只是空转请求帧。
         let tree = tree.when(data_opacity < 1.0, |tree| tree.opacity(data_opacity));
-        return panel_view.child(table_heading).child(tree);
+        return panel_view.child(tree);
     }
+
+    let table_heading =
+        render_table_heading(side, panel.sort, theme, columns, true, cx).into_any_element();
 
     let keyboard_names = Arc::clone(&ordered_names);
     let keyboard_directory = endpoint.clone();
@@ -1095,6 +1099,16 @@ pub(super) fn render_browser(
     };
     // 只让目录数据层参与入场；路径、工具栏、传输和书签保持完整，不随目标切换一起淡化。
     let list = list
+        .when(
+            !pane.compact_layout && !pane.file_workspace_layout,
+            |list| {
+                list.capture_any_mouse_down(cx.listener(
+                    move |pane, _: &gpui_kit::MouseDownEvent, _, cx| {
+                        pane.activate_side(side, cx);
+                    },
+                ))
+            },
+        )
         .when(data_opacity < 1.0, |list| list.opacity(data_opacity))
         .context_menu(move |menu, _, app| {
             build_file_context_menu(
@@ -1106,28 +1120,7 @@ pub(super) fn render_browser(
             )
         });
 
-    if pane.compact_layout {
-        panel_view.child(
-            div()
-                .id(format!("files-browser-entry-card-{side}"))
-                .debug_selector(move || format!("files-browser-entry-card-{side}"))
-                .mx_2()
-                .mt_2()
-                .mb_2()
-                .flex_1()
-                .min_h(px(0.))
-                .flex()
-                .flex_col()
-                .overflow_hidden()
-                .rounded_md()
-                .border_1()
-                .border_color(theme.border)
-                .child(table_heading)
-                .child(list),
-        )
-    } else {
-        panel_view.child(table_heading).child(list)
-    }
+    panel_view.child(table_heading).child(list)
 }
 
 /// 端点身份留在面板标题，当前路径另放路径栏；标题透出根阅读面，侧栏序号提供稳定无障碍名称。
@@ -1148,11 +1141,12 @@ fn render_endpoint_heading(
     div()
         .id(format!("files-endpoint-heading-{side}"))
         .w_full()
-        .h(px(32.))
-        .px_3()
+        .h(theme.metrics.row_height)
+        .flex_shrink_0()
+        .px(theme.metrics.panel_padding)
         .flex()
         .items_center()
-        .gap_2()
+        .gap(theme.metrics.gap)
         .border_b_1()
         .border_color(theme.border)
         .aria_label(accessibility_label)
@@ -1284,58 +1278,59 @@ fn render_path_bar(view: FilePathBarView<'_>, cx: &mut Context<FilesPane>) -> im
                 .when(show_scheme, |group| {
                     group.addon(
                         InputGroupAddon::new(format!("files-path-scheme-{side}"))
-                            .child(InputGroupText::new().text_color(theme.accent).child(scheme)),
+                            .child(InputGroupText::new().text_color(theme.muted).child(scheme)),
                     )
                 }),
         );
 
-    let jump = Button::new(format!("files-path-jump-{side}"))
-        .compact()
-        .w_8()
-        .when(compact_layout, |button| button.w_6())
-        .h(theme.metrics.control_height)
-        .flex_shrink_0()
-        .ghost()
-        .when(compact_layout, Button::outline)
-        .icon(IconName::ArrowRight)
-        .tooltip(locale::text(
-            "跳转到输入路径（Enter）",
-            "Go to entered path (Enter)",
-        ))
-        .accessibility_label(locale::text("跳转到输入路径", "Go to entered path"))
-        .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| pane.commit_path_edit(side, cx)));
-    let bookmark_toggle = Button::new(format!("files-bookmark-toggle-{side}"))
-        .compact()
-        .w_8()
-        .when(compact_layout, |button| button.w_6())
-        .h(theme.metrics.control_height)
-        .when(current_path_is_bookmarked, Button::primary)
-        .when(!current_path_is_bookmarked, Button::ghost)
-        .icon(AssetIconName::Bookmark)
-        .tooltip(locale::text(
-            if current_path_is_bookmarked {
-                "取消收藏当前路径"
-            } else {
-                "收藏当前路径"
-            },
-            if current_path_is_bookmarked {
-                "Remove bookmark for this path"
-            } else {
-                "Bookmark this path"
-            },
-        ))
-        .accessibility_label(locale::text("收藏当前路径", "Bookmark current path"))
-        .disabled(!current_path_bookmarkable)
-        .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| {
-            pane.toggle_bookmark(side, cx);
-        }));
+    let btn_size = toolbar_button_size(theme);
+    let jump = toolbar_icon_button(
+        Button::new(format!("files-path-jump-{side}")).compact(),
+        false,
+    )
+    .size(btn_size)
+    .flex_shrink_0()
+    .icon(IconName::ArrowRight)
+    .tooltip(locale::text(
+        "跳转到输入路径（Enter）",
+        "Go to entered path (Enter)",
+    ))
+    .accessibility_label(locale::text("跳转到输入路径", "Go to entered path"))
+    .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| pane.commit_path_edit(side, cx)));
+    let bookmark_toggle = toolbar_icon_button(
+        Button::new(format!("files-bookmark-toggle-{side}")).compact(),
+        !current_path_bookmarkable,
+    )
+    .size(btn_size)
+    .flex_shrink_0()
+    .when(current_path_is_bookmarked, |button| {
+        button.bg(theme.surface_selected()).text_color(theme.accent)
+    })
+    .icon(AssetIconName::Bookmark)
+    .tooltip(locale::text(
+        if current_path_is_bookmarked {
+            "取消收藏当前路径"
+        } else {
+            "收藏当前路径"
+        },
+        if current_path_is_bookmarked {
+            "Remove bookmark for this path"
+        } else {
+            "Bookmark this path"
+        },
+    ))
+    .accessibility_label(locale::text("收藏当前路径", "Bookmark current path"))
+    .disabled(!current_path_bookmarkable)
+    .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| {
+        pane.toggle_bookmark(side, cx);
+    }));
     let current_endpoint = endpoint.clone();
     let entity = cx.entity().clone();
     let bookmark_menu_button = Button::new(format!("files-bookmark-menu-{side}"))
         .debug_selector(move || format!("rr-files-bookmarks-{side}"))
         .compact()
-        .w(theme.metrics.icon_size + theme.metrics.gap)
-        .h(theme.metrics.control_height)
+        .size(btn_size)
+        .flex_shrink_0()
         .ghost()
         .icon(IconName::ChevronDown)
         .tooltip(locale::text("路径书签", "Path bookmarks"))
@@ -1405,8 +1400,7 @@ fn render_path_bar(view: FilePathBarView<'_>, cx: &mut Context<FilesPane>) -> im
                                                     .hover(theme.error.opacity(0.1))
                                                     .active(theme.error.opacity(0.16)),
                                             )
-                                            .w(px(28.))
-                                            .h(px(28.))
+                                            .size(btn_size)
                                             .flex_shrink_0()
                                             .icon(Icon::new(AssetIconName::Trash))
                                             .tooltip(locale::text("删除书签", "Remove bookmark"))
@@ -1440,85 +1434,65 @@ fn render_path_bar(view: FilePathBarView<'_>, cx: &mut Context<FilesPane>) -> im
         .offset(px(6.));
 
     let follow = show_terminal_follow.then(|| {
-        Button::new(format!("files-follow-terminal-{side}"))
-            .compact()
-            .w_8()
-            .when(compact_layout, |button| button.w_6())
-            .h(theme.metrics.control_height)
-            .outline()
-            .when(follow_terminal_directory, Button::primary)
-            .when(!follow_terminal_directory, Button::ghost)
-            .toggled(follow_terminal_directory)
-            .icon(IconName::SquareTerminal)
-            .tooltip(locale::text(
-                "跟随当前 SSH 终端目录",
-                "Follow the current SSH terminal directory",
-            ))
-            .accessibility_label(locale::text("跟随终端目录", "Follow terminal directory"))
-            .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| {
-                pane.set_follow_terminal_directory(!follow_terminal_directory, cx);
-            }))
+        toolbar_icon_button(
+            Button::new(format!("files-follow-terminal-{side}")).compact(),
+            false,
+        )
+        .size(btn_size)
+        .flex_shrink_0()
+        .when(follow_terminal_directory, |button| {
+            button.bg(theme.surface_selected()).text_color(theme.accent)
+        })
+        .icon(IconName::SquareTerminal)
+        .tooltip(locale::text(
+            if follow_terminal_directory {
+                "正在跟随当前 SSH 终端目录（点击关闭）"
+            } else {
+                "跟随当前 SSH 终端目录"
+            },
+            if follow_terminal_directory {
+                "Following current SSH terminal directory (click to pause)"
+            } else {
+                "Follow the current SSH terminal directory"
+            },
+        ))
+        .accessibility_label(locale::text("跟随终端目录", "Follow terminal directory"))
+        .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| {
+            pane.set_follow_terminal_directory(!follow_terminal_directory, cx);
+        }))
     });
     let bookmark_control = div()
-        .h(theme.metrics.control_height)
         .flex()
+        .flex_shrink_0()
         .items_center()
-        .rounded_md()
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.secondary)
+        .gap_0()
         .child(bookmark_toggle)
-        .child(div().w(px(1.)).h(px(20.)).bg(theme.border))
         .child(bookmark_menu_button);
 
     let path_controls = div()
         .w_full()
         .min_w_0()
-        .min_h(theme.metrics.toolbar_height)
+        .min_h(theme.metrics.control_height)
         .flex()
         .flex_nowrap()
         .items_center()
-        .gap_1()
-        .when(compact_layout, |bar| {
-            bar.px_2()
-                .rounded_md()
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.tool_panel_surface)
-        })
+        .gap(theme.metrics.gap / 2.)
         .child(path_field.flex_1())
         .child(jump)
-        .child(bookmark_control.flex_shrink_0())
-        .when_some(follow, |bar, follow| bar.child(follow.flex_shrink_0()));
+        .child(bookmark_control)
+        .when_some(follow, |bar, follow| bar.child(follow));
 
     div()
         .id(format!("files-path-bar-{side}"))
         .w_full()
-        .min_h(theme.metrics.toolbar_height + theme.metrics.gap)
+        .min_h(theme.metrics.control_height + theme.metrics.gap / 2.)
         .flex_shrink_0()
-        .px(if compact_layout {
-            theme.metrics.gap
-        } else {
-            theme.metrics.panel_padding
-        })
+        .px(theme.metrics.panel_padding)
+        .pt(theme.metrics.gap / 2.)
         .flex()
         .items_center()
-        .when(!compact_layout, |bar| {
-            bar.border_b_1().border_color(theme.border)
-        })
         .child(path_controls)
         .into_any_element()
-}
-
-/// GPUI Kit 的 ghost+outline 默认背景和边框透明；工具条透出浏览器根表面，按钮本身仍有中性底色与禁用态。
-/// @author kongweiguang
-fn compact_toolbar_button(button: Button, theme: ThemeTokens, disabled: bool) -> Button {
-    button
-        .secondary()
-        .outline()
-        .bg(theme.muted_surface())
-        .border_color(theme.tool_panel_border)
-        .when(disabled, |button| button.opacity(0.45))
 }
 
 /// 目录工具栏右侧只在筛选时展示比例；未筛选列表和树形直接显示当前项数，
@@ -1643,76 +1617,99 @@ fn render_file_actions(
     let can_upload = !matches!(endpoint, FileEndpoint::Local { .. });
 
     let more_view = view;
-    let more: AnyElement = if !compact_layout {
-        render_file_more_menu(more_view, theme, cx).into_any_element()
-    } else {
-        let mode_entity = cx.entity().clone();
-        compact_toolbar_button(
-            Button::new(format!("files-view-mode-{side}")).compact(),
-            theme,
-            false,
-        )
-        .size(theme.metrics.control_height)
-        .flex_shrink_0()
-        .icon(IconName::Ellipsis)
-        .tooltip(locale::text("切换文件视图", "Switch file view"))
-        .accessibility_label(locale::text("切换文件视图", "Switch file view"))
-        .debug_selector(|| "rr-files-view-menu".into())
-        .dropdown_menu_with_anchor(gpui_kit::Anchor::TopRight, move |mut menu, _, _| {
-            menu = crate::ui_popup::file_view_menu(menu, theme);
-            for (mode, label) in [
-                (
-                    super::super::view_mode::FilesViewMode::List,
-                    locale::text("列表模式", "List mode"),
-                ),
-                (
-                    super::super::view_mode::FilesViewMode::Tree,
-                    locale::text("树形模式", "Tree mode"),
-                ),
-            ] {
-                let action_entity = mode_entity.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(label)
-                        .icon(match mode {
-                            super::super::view_mode::FilesViewMode::List => AssetIconName::List,
-                            super::super::view_mode::FilesViewMode::Tree => AssetIconName::ListTree,
-                        })
-                        .checked(view_mode == mode)
-                        .on_click(move |_, _, app| {
-                            action_entity.update(app, |pane, cx| pane.set_file_view_mode(mode, cx));
-                        }),
-                );
-            }
-            menu
-        })
-        .offset(px(6.))
-        .into_any_element()
+    let button_size = toolbar_button_size(theme);
+    let divider_height = theme.metrics.icon_size;
+    let mode_entity = cx.entity().clone();
+    let view_mode_icon = match view_mode {
+        super::super::view_mode::FilesViewMode::List => AssetIconName::List,
+        super::super::view_mode::FilesViewMode::Tree => AssetIconName::ListTree,
     };
+    let view_switcher = toolbar_icon_button(
+        Button::new(format!("files-view-mode-{side}")).compact(),
+        false,
+    )
+    .size(button_size)
+    .flex_shrink_0()
+    .icon(Icon::new(view_mode_icon))
+    .tooltip(match view_mode {
+        super::super::view_mode::FilesViewMode::List => locale::text(
+            "切换文件视图（当前：列表）",
+            "Switch file view (current: List)",
+        ),
+        super::super::view_mode::FilesViewMode::Tree => locale::text(
+            "切换文件视图（当前：树形）",
+            "Switch file view (current: Tree)",
+        ),
+    })
+    .accessibility_label(locale::text("切换文件视图", "Switch file view"))
+    .debug_selector(move || {
+        if compact_layout {
+            "rr-files-view-menu".into()
+        } else {
+            format!("rr-files-view-menu-{side}")
+        }
+    })
+    .dropdown_menu_with_anchor(gpui_kit::Anchor::TopRight, move |mut menu, _, _| {
+        menu = crate::ui_popup::file_view_menu(menu, theme);
+        for (mode, label) in [
+            (
+                super::super::view_mode::FilesViewMode::List,
+                locale::text("列表模式", "List mode"),
+            ),
+            (
+                super::super::view_mode::FilesViewMode::Tree,
+                locale::text("树形模式", "Tree mode"),
+            ),
+        ] {
+            let action_entity = mode_entity.clone();
+            menu = menu.item(
+                PopupMenuItem::new(label)
+                    .icon(match mode {
+                        super::super::view_mode::FilesViewMode::List => AssetIconName::List,
+                        super::super::view_mode::FilesViewMode::Tree => AssetIconName::ListTree,
+                    })
+                    .checked(view_mode == mode)
+                    .on_click(move |_, _, app| {
+                        action_entity.update(app, |pane, cx| {
+                            pane.activate_side(side, cx);
+                            pane.set_file_view_mode(mode, cx);
+                        });
+                    }),
+            );
+        }
+        menu
+    })
+    .offset(px(6.));
+    let more = render_file_more_menu(more_view, theme, cx);
 
     let parent_disabled = super::super::parent_endpoint(endpoint).is_none();
-    let parent = icon_button(
-        format!("files-parent-{side}"),
-        IconName::ArrowUp,
-        locale::text("上级目录", "Parent directory"),
+    let parent = toolbar_icon_button(
+        icon_button(
+            format!("files-parent-{side}"),
+            IconName::ArrowUp,
+            locale::text("上级目录", "Parent directory"),
+            parent_disabled,
+        ),
         parent_disabled,
-    );
-    let parent = compact_toolbar_button(parent, theme, parent_disabled)
-        .size(theme.metrics.control_height)
-        .flex_shrink_0()
-        .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| pane.navigate_parent(side, cx)));
+    )
+    .size(button_size)
+    .flex_shrink_0()
+    .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| pane.navigate_parent(side, cx)));
     let refresh_disabled = loading;
-    let refresh = icon_button(
-        format!("files-refresh-{side}"),
-        IconName::RefreshCw,
-        locale::text("刷新目录", "Refresh directory"),
-        refresh_disabled,
-    );
-    let refresh = compact_toolbar_button(refresh, theme, false)
-        .size(theme.metrics.control_height)
-        .flex_shrink_0()
-        .loading(refresh_disabled)
-        .loading_icon(IconName::RefreshCw)
-        .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| pane.refresh_panel(side, cx)));
+    let refresh = toolbar_icon_button(
+        icon_button(
+            format!("files-refresh-{side}"),
+            IconName::RefreshCw,
+            locale::text("刷新目录", "Refresh directory"),
+            refresh_disabled,
+        ),
+        false,
+    )
+    .size(button_size)
+    .flex_shrink_0()
+    .loading(refresh_disabled)
+    .loading_icon(IconName::RefreshCw)
+    .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| pane.refresh_panel(side, cx)));
 
     let count_label =
         file_toolbar_count_label(view_mode, visible_count, total_entry_count, compact_layout);
@@ -1730,9 +1727,9 @@ fn render_file_actions(
         .id(format!("files-actions-{side}"))
         .debug_selector(move || format!("rr-files-actions-{side}"))
         .w_full()
-        .min_h(theme.metrics.toolbar_height)
+        .min_h(theme.metrics.row_height)
         .flex_shrink_0()
-        .px(theme.metrics.gap)
+        .px(theme.metrics.panel_padding)
         .py(theme.metrics.gap / 2.)
         .flex()
         .flex_wrap()
@@ -1744,7 +1741,7 @@ fn render_file_actions(
         .child(refresh);
     actions = actions
         .child(
-            compact_toolbar_button(
+            toolbar_icon_button(
                 icon_button(
                     format!("files-toggle-hidden-{side}"),
                     if show_hidden_files {
@@ -1759,16 +1756,12 @@ fn render_file_actions(
                     },
                     false,
                 ),
-                theme,
                 false,
             )
-            .size(theme.metrics.control_height)
+            .size(button_size)
             .flex_shrink_0()
             .when(show_hidden_files, |button| {
-                button
-                    .border_color(theme.accent.opacity(0.45))
-                    .bg(theme.surface_selected())
-                    .text_color(theme.accent)
+                button.bg(theme.surface_selected()).text_color(theme.accent)
             })
             .on_click(cx.listener(|pane, _: &ClickEvent, _, cx| pane.toggle_hidden_files(cx))),
         )
@@ -1777,7 +1770,7 @@ fn render_file_actions(
                 .id(format!("files-navigation-divider-{side}"))
                 .debug_selector(move || format!("files-navigation-divider-{side}"))
                 .w(px(1.))
-                .h(theme.metrics.control_height * 0.625)
+                .h(divider_height)
                 .mx(px(2.))
                 .flex_shrink_0()
                 .bg(theme.border),
@@ -1786,17 +1779,16 @@ fn render_file_actions(
         let upload_files_entity = cx.entity().clone();
         let upload_directories_entity = cx.entity().clone();
         actions = actions.child(
-            compact_toolbar_button(
+            toolbar_icon_button(
                 asset_icon_button(
                     format!("files-upload-{side}"),
                     AssetIconName::Upload,
                     locale::text("从本机选择并上传", "Choose local files and upload"),
                     transfer_submission_busy,
                 ),
-                theme,
                 transfer_submission_busy,
             )
-            .size(theme.metrics.control_height)
+            .size(button_size)
             .flex_shrink_0()
             .debug_selector(|| "rr-files-upload-menu".into())
             .dropdown_menu(move |menu, _, _| {
@@ -1832,17 +1824,16 @@ fn render_file_actions(
         );
     }
     actions = actions.child(
-        compact_toolbar_button(
+        toolbar_icon_button(
             asset_icon_button(
                 format!("files-new-folder-{side}"),
                 AssetIconName::FolderPlus,
                 locale::text("在当前目录新建文件夹", "Create a folder in this directory"),
                 false,
             ),
-            theme,
             false,
         )
-        .size(theme.metrics.control_height)
+        .size(button_size)
         .flex_shrink_0()
         .debug_selector(move || format!("files-new-folder-{side}"))
         .on_click(cx.listener(move |pane, _: &ClickEvent, window, cx| {
@@ -1850,7 +1841,7 @@ fn render_file_actions(
             pane.prepare_create_directory(window, cx);
         })),
     );
-    // 删除必须与新建同级可见；紧凑右栏没有宽栏的更多菜单，只有右键和 Delete 键会让选中项无从发现删除入口。
+    // 删除必须与新建同级可见；窄栏中作为轻量化 ghost 图标按钮呈现。
     let delete_label = if delete_action_busy {
         locale::text("删除中…", "Deleting…")
     } else if delete_confirmation {
@@ -1860,17 +1851,16 @@ fn render_file_actions(
     };
     let delete_disabled = delete_action_busy || selected_count == 0;
     actions = actions.child(
-        compact_toolbar_button(
+        toolbar_icon_button(
             asset_icon_button(
                 format!("files-delete-{side}"),
                 AssetIconName::Trash,
                 delete_label,
                 delete_disabled,
             ),
-            theme,
             delete_disabled,
         )
-        .size(theme.metrics.control_height)
+        .size(button_size)
         .flex_shrink_0()
         .debug_selector(move || format!("rr-files-delete-{side}"))
         .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| {
@@ -1885,23 +1875,22 @@ fn render_file_actions(
                     .id(format!("files-download-divider-{side}"))
                     .debug_selector(move || format!("files-download-divider-{side}"))
                     .w(px(1.))
-                    .h(theme.metrics.control_height * 0.625)
+                    .h(divider_height)
                     .mx(px(2.))
                     .flex_shrink_0()
                     .bg(theme.border),
             );
             actions = actions.child(
-                compact_toolbar_button(
+                toolbar_icon_button(
                     icon_button(
                         format!("files-download-{side}"),
                         IconName::ArrowDown,
                         locale::text("下载所选项目", "Download selected items"),
                         transfer_submission_busy || !has_remote_selection,
                     ),
-                    theme,
                     transfer_submission_busy || !has_remote_selection,
                 )
-                .size(theme.metrics.control_height)
+                .size(button_size)
                 .flex_shrink_0()
                 .debug_selector(move || format!("files-download-{side}"))
                 .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| {
@@ -1933,13 +1922,13 @@ fn render_file_actions(
                 .id(format!("files-transfer-divider-{side}"))
                 .debug_selector(move || format!("files-transfer-divider-{side}"))
                 .w(px(1.))
-                .h(theme.metrics.control_height * 0.625)
+                .h(divider_height)
                 .mx(px(2.))
                 .flex_shrink_0()
                 .bg(theme.border),
         );
         actions = actions.child(
-            compact_toolbar_button(
+            toolbar_icon_button(
                 icon_button(
                     format!("files-copy-to-other-{side}"),
                     if side == 0 {
@@ -1954,10 +1943,9 @@ fn render_file_actions(
                     },
                     copy_disabled,
                 ),
-                theme,
                 copy_disabled,
             )
-            .size(theme.metrics.control_height)
+            .size(button_size)
             .flex_shrink_0()
             .debug_selector(move || format!("files-copy-to-other-{side}"))
             .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| {
@@ -1967,8 +1955,7 @@ fn render_file_actions(
         );
     }
     // 右侧统计使用可压缩文本而非胶囊：目录比例与已选数量分区，
-    // 计数增长只挤占自身左侧的空白，“…”入口和动作组保持原位。
-    // 选中数和菜单之间保留最小呼吸空间，紧凑栏优先压缩目录计数而不是把操作挤成一团。
+    // 计数增长只挤占自身左侧的空白，视图切换与「更多」菜单保持原位。
     let summary_gap = theme.metrics.gap / 2.;
     let count_summary = div()
         .id(format!("files-toolbar-count-{side}"))
@@ -2011,13 +1998,21 @@ fn render_file_actions(
         .child(
             div()
                 .flex_1()
-                .min_w(theme.metrics.control_height + theme.metrics.gap / 2.)
+                .min_w(button_size * 2. + theme.metrics.gap / 2.)
                 .flex()
                 .items_center()
                 .justify_end()
                 .gap(summary_gap)
                 .child(count_summary)
-                .child(more),
+                .child(
+                    div()
+                        .flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .gap(theme.metrics.gap / 4.)
+                        .child(view_switcher)
+                        .child(more),
+                ),
         )
         .into_any_element()
 }
@@ -2065,8 +2060,8 @@ fn upload_menu_item(
     .on_click(on_click)
 }
 
-/// 表头与目录行共享固定元数据宽度；标题行透出浏览器根表面，避免遮住宿主材质。
-/// 紧凑右栏跟随 main 的本机时间格式，中央工作区保留 UTC 标示。
+/// 表头与目录行共享固定元数据宽度与左缘导线；标题行透出浏览器根表面，避免遮住宿主材质。
+/// 紧凑右栏与中央传输台统一展示本机时区与跨年年份格式，消除两处 SFTP 浏览的时间口径割裂。
 ///
 /// @author kongweiguang
 fn render_table_heading(
@@ -2074,7 +2069,6 @@ fn render_table_heading(
     sort: FileSort,
     theme: ThemeTokens,
     columns: FileTableColumns,
-    compact_layout: bool,
     sortable: bool,
     cx: &mut Context<FilesPane>,
 ) -> impl IntoElement {
@@ -2099,24 +2093,26 @@ fn render_table_heading(
             .child(locale::text("名称", "Name"))
             .into_any_element()
     };
-    let mut name_heading = div().flex().items_center().gap_1().child(
-        div()
-            .when(sortable, |label| label.pl(px(24.)))
-            .child(name_label),
-    );
-    name_heading = name_heading.flex_1().min_w(px(0.));
-    let mut heading = div()
-        .w_full()
-        .h(px(28.))
-        .flex_shrink_0()
-        .px(px(10.))
+    let name_heading = div()
+        .flex_1()
+        .min_w(px(0.))
         .flex()
         .items_center()
-        .gap_2()
+        .child(name_label);
+    let mut heading = div()
+        .w_full()
+        .h(toolbar_button_size(theme))
+        .flex_shrink_0()
+        .px(theme.metrics.panel_padding)
+        .flex()
+        .items_center()
+        .gap(theme.metrics.gap)
         .border_b_1()
         .border_color(theme.border)
-        .text_size(px(12.))
+        .text_size(theme.text_xs)
         .text_color(theme.subtle)
+        .child(div().w(entry_checkbox_width(theme)).flex_shrink_0())
+        .child(div().w(theme.metrics.icon_size).flex_shrink_0())
         .child(name_heading);
     if columns.permissions {
         heading = heading.child(
@@ -2124,7 +2120,7 @@ fn render_table_heading(
                 .w(px(76.))
                 .flex_shrink_0()
                 .text_right()
-                .text_size(px(12.))
+                .text_size(theme.text_xs)
                 .child(locale::text("权限", "Permissions")),
         );
     }
@@ -2147,11 +2143,7 @@ fn render_table_heading(
             SortableHeadingView {
                 side,
                 column: FileSortColumn::Modified,
-                label: if compact_layout {
-                    locale::text("时间", "Time")
-                } else {
-                    locale::text("时间 · UTC", "Time · UTC")
-                },
+                label: locale::text("时间", "Time"),
                 sort,
                 width: Some(px(92.)),
                 right_aligned: true,
@@ -2164,6 +2156,7 @@ fn render_table_heading(
 }
 
 /// 可排序表头提供鼠标与键盘入口，并用方向符号说明当前顺序；悬停叠层不覆盖阅读底色。
+/// 左对齐表头通过负左外距抵消悬停内距，保证表头文字与下方文件名共享同一左缘导线。
 ///
 /// @author kongweiguang
 fn sortable_heading(view: SortableHeadingView, cx: &mut Context<FilesPane>) -> impl IntoElement {
@@ -2186,6 +2179,7 @@ fn sortable_heading(view: SortableHeadingView, cx: &mut Context<FilesPane>) -> i
         format!("按{label_text}排序"),
         format!("Sort by {label_text}"),
     );
+    let hover_pad = theme.metrics.gap / 2.;
     div()
         .id(format!("files-sort-{side}-{:?}", column))
         .when(width.is_none(), |this| this.flex_1().min_w(px(0.)))
@@ -2193,8 +2187,9 @@ fn sortable_heading(view: SortableHeadingView, cx: &mut Context<FilesPane>) -> i
         .flex()
         .items_center()
         .when(right_aligned, |this| this.justify_end())
-        .px_1()
-        .rounded_sm()
+        .when(!right_aligned, |this| this.ml(-hover_pad))
+        .px(hover_pad)
+        .rounded(theme.radius_sm)
         .cursor_pointer()
         .role(gpui_kit::Role::Button)
         .tab_index(0)
@@ -2269,17 +2264,24 @@ fn render_entry(view: FileEntryRowView, cx: &mut Context<FilesPane>) -> AnyEleme
         FileEntryKind::Other => locale::text("特殊项目", "special item"),
     };
     let size = super::format_size(entry.size);
-    let mode = if crate::features::files::permissions::supports_posix_mode_endpoint(&entry.endpoint)
-    {
+    let supports_posix_mode =
+        crate::features::files::permissions::supports_posix_mode_endpoint(&entry.endpoint);
+    let mode = if supports_posix_mode {
         entry
             .permissions
             .map(|mode| super::super::permissions::format_posix_mode(entry.kind, mode))
             .unwrap_or_else(|| "—".to_owned())
     } else {
-        locale::text("Windows ACL", "Windows ACL").to_string()
+        "—".to_owned()
     };
-    let modified = format_file_modified(&entry, compact_layout);
-    let modified_tooltip = format_file_modified_tooltip(&entry, compact_layout);
+    let mode_tooltip = (!supports_posix_mode).then(|| {
+        locale::text(
+            "Windows ACL（不支持 POSIX 权限编辑）",
+            "Windows ACL (POSIX permissions not supported)",
+        )
+    });
+    let modified = format_file_modified(&entry);
+    let modified_tooltip = format_file_modified_tooltip(&entry);
     let name = entry.name.clone();
     let name_tooltip = name.clone();
     let context_entity = cx.entity().clone();
@@ -2302,6 +2304,7 @@ fn render_entry(view: FileEntryRowView, cx: &mut Context<FilesPane>) -> AnyEleme
     } else {
         format!("central-files-row-{side}-{name}")
     };
+    let mono_font_family = cx.theme().mono_font_family.clone();
     let click_entry = entry.clone();
     let toggle_entry = entry.clone();
     let double_click_entry = entry.clone();
@@ -2314,17 +2317,16 @@ fn render_entry(view: FileEntryRowView, cx: &mut Context<FilesPane>) -> AnyEleme
         .w_full()
         .h(px(row_height))
         .flex_shrink_0()
-        .px(px(10.))
+        .px(theme.metrics.panel_padding)
         .flex()
         .items_center()
-        .gap_2()
+        .gap(theme.metrics.gap)
         .border_b_1()
         .border_color(if keyboard_active {
             theme.accent
         } else {
             theme.border
         })
-        .rounded_sm()
         .bg(file_entry_surface(theme, selected, false))
         .hover(|style| style.bg(file_entry_surface(theme, selected, true)))
         .cursor_pointer()
@@ -2365,7 +2367,7 @@ fn render_entry(view: FileEntryRowView, cx: &mut Context<FilesPane>) -> AnyEleme
             // 复选框必须只切换本行；整行 Replace 手势会把用户的多选静默清空。
             div()
                 .id(format!("files-entry-toggle-{name}"))
-                .w(px(24.))
+                .w(entry_checkbox_width(theme))
                 .h_full()
                 .flex_shrink_0()
                 .flex()
@@ -2400,8 +2402,11 @@ fn render_entry(view: FileEntryRowView, cx: &mut Context<FilesPane>) -> AnyEleme
         })
         .child(
             div()
-                .w(px(16.))
-                .mr(px(2.))
+                .w(theme.metrics.icon_size)
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
                 .text_color(theme.accent)
                 .child(kind_icon),
         )
@@ -2454,16 +2459,19 @@ fn render_entry(view: FileEntryRowView, cx: &mut Context<FilesPane>) -> AnyEleme
         }
     }
     if columns.permissions {
-        row = row.child(
-            div()
-                .w(px(76.))
-                .flex_shrink_0()
-                .text_right()
-                .text_size(px(11.))
-                .text_color(theme.subtle)
-                .font_family("monospace")
-                .child(mode),
-        );
+        let mut cell = div()
+            .id(format!("files-permissions-{side}-{index}"))
+            .w(px(76.))
+            .flex_shrink_0()
+            .text_right()
+            .text_size(theme.text_xs)
+            .text_color(theme.subtle)
+            .font_family(mono_font_family.clone())
+            .child(mode);
+        if let Some(tooltip) = mode_tooltip {
+            cell = cell.tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx));
+        }
+        row = row.child(cell);
     }
     if columns.size {
         row = row.child(
@@ -2471,8 +2479,8 @@ fn render_entry(view: FileEntryRowView, cx: &mut Context<FilesPane>) -> AnyEleme
                 .w(px(68.))
                 .flex_shrink_0()
                 .text_right()
-                .text_size(px(11.))
-                .font_family("monospace")
+                .text_size(theme.text_xs)
+                .font_family(mono_font_family.clone())
                 .text_color(theme.subtle)
                 .child(size),
         );
@@ -2485,8 +2493,8 @@ fn render_entry(view: FileEntryRowView, cx: &mut Context<FilesPane>) -> AnyEleme
                 .flex_shrink_0()
                 .overflow_hidden()
                 .text_right()
-                .text_size(px(11.))
-                .font_family("monospace")
+                .text_size(theme.text_xs)
+                .font_family(mono_font_family)
                 .text_color(theme.subtle)
                 .whitespace_nowrap()
                 .text_ellipsis()
@@ -2528,46 +2536,37 @@ fn file_modified_timestamp(entry: &FileEntry) -> Option<DateTime<Utc>> {
         .filter(|timestamp| (1..=9999).contains(&timestamp.year()))
 }
 
-/// 紧凑右栏采用 main 的本机时区及当前年格式；中央工作区保留既有 UTC 值。
+/// 右栏与传输台统一按本机时区展示：当年省略年份，往年显示完整年月日，避免跨年文件丢年份。
 ///
 /// @author kongweiguang
-fn format_file_modified(entry: &FileEntry, compact_layout: bool) -> String {
+fn format_file_modified(entry: &FileEntry) -> String {
     file_modified_timestamp(entry)
         .map(|timestamp| {
-            if compact_layout {
-                let local = timestamp.with_timezone(&Local);
-                if local.year() == Local::now().year() {
-                    local.format("%m-%d %H:%M").to_string()
-                } else {
-                    local.format("%Y-%m-%d").to_string()
-                }
+            let local = timestamp.with_timezone(&Local);
+            if local.year() == Local::now().year() {
+                local.format("%m-%d %H:%M").to_string()
             } else {
-                timestamp.format("%m-%d %H:%M").to_string()
+                local.format("%Y-%m-%d").to_string()
             }
         })
         .unwrap_or_else(|| "—".to_owned())
 }
 
-/// 紧凑右栏悬浮详情使用完整本地时间；中央工作区保留显式 UTC 标记。
+/// 悬浮详情在右栏与传输台统一展示完整本地时间（年-月-日 时:分）。
 ///
 /// @author kongweiguang
-fn format_file_modified_tooltip(entry: &FileEntry, compact_layout: bool) -> String {
+fn format_file_modified_tooltip(entry: &FileEntry) -> String {
     file_modified_timestamp(entry)
         .map(|timestamp| {
-            if compact_layout {
-                timestamp
-                    .with_timezone(&Local)
-                    .format("%Y-%m-%d %H:%M")
-                    .to_string()
-            } else {
-                timestamp.format("%Y-%m-%d %H:%M UTC").to_string()
-            }
+            timestamp
+                .with_timezone(&Local)
+                .format("%Y-%m-%d %H:%M")
+                .to_string()
         })
         .unwrap_or_else(|| locale::text("修改时间不可用", "Modified time unavailable").to_string())
 }
 
-/// 空目录的新建入口保留图标与对象文字，让首次使用者无需悬停即可理解；仍复用既有创建动作。
-/// 引导短句限定在面板宽度内并居中，窄栏不因长句留下独立标点或越过列表边界。
+/// 空目录的新建入口保留图标与对象文字，去掉与按钮文案重复的次级小字说明。
 ///
 /// @author kongweiguang
 pub(super) fn render_empty_directory(
@@ -2583,21 +2582,13 @@ pub(super) fn render_empty_directory(
         .flex_col()
         .items_center()
         .justify_center()
-        .gap_1()
+        .gap(theme.metrics.gap)
+        .px(theme.metrics.panel_padding)
         .text_color(theme.subtle)
         .child(
-            div()
-                .w(px(34.))
-                .h(px(34.))
-                .mb_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_md()
-                .bg(theme.secondary)
-                .text_size(theme.text_heading)
-                .text_color(theme.accent)
-                .child(IconName::FolderOpen),
+            Icon::new(IconName::FolderOpen)
+                .size(theme.metrics.icon_size)
+                .text_color(theme.muted),
         )
         .child(
             div()
@@ -2605,29 +2596,9 @@ pub(super) fn render_empty_directory(
                 .font_weight(gpui_kit::FontWeight::MEDIUM)
                 .text_color(theme.foreground)
                 .child(if hidden_only {
-                    locale::text("当前没有可见项目", "No visible items")
+                    locale::text("仅包含隐藏项目", "Only hidden items")
                 } else {
                     locale::text("此目录为空", "This directory is empty")
-                }),
-        )
-        .child(
-            div()
-                .w_full()
-                .min_w(px(0.))
-                .px_2()
-                .text_center()
-                .text_size(theme.text_xs)
-                .text_color(theme.subtle)
-                .child(if hidden_only {
-                    locale::text(
-                        "此目录包含隐藏项目。",
-                        "This directory contains hidden items.",
-                    )
-                } else {
-                    locale::text(
-                        "新建文件夹或复制文件到这里",
-                        "Create a folder or copy files here.",
-                    )
                 }),
         )
         .child(if hidden_only {
@@ -2654,8 +2625,7 @@ pub(super) fn render_empty_directory(
 }
 
 /// 未读取状态不伪装为空目录，提示用户从路径栏刷新重试。
-/// 说明与恢复动作同属一张居中状态卡：动作保持在状态卡中心轴上并保留原有
-/// 8px 间距；说明限定在面板宽度内，窄栏长句换行后仍居中。
+/// 说明与恢复动作同属一张居中状态卡，使用共享图标尺寸与面板留白，避免散落固定像素块。
 ///
 /// @author kongweiguang
 pub(super) fn render_directory_state(
@@ -2673,25 +2643,17 @@ pub(super) fn render_directory_state(
         .flex_col()
         .items_center()
         .justify_center()
-        .gap_1()
+        .gap(theme.metrics.gap)
+        .px(theme.metrics.panel_padding)
         .text_color(theme.subtle)
         .child(
-            div()
-                .w(px(32.))
-                .h(px(32.))
-                .mb_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_md()
-                .bg(theme.secondary)
-                .text_size(theme.text_sm)
+            Icon::new(icon)
+                .size(theme.metrics.icon_size)
                 .text_color(if accent_icon {
                     theme.accent
                 } else {
-                    theme.subtle
-                })
-                .child(icon),
+                    theme.muted
+                }),
         )
         .child(
             div()
@@ -2704,14 +2666,13 @@ pub(super) fn render_directory_state(
             div()
                 .w_full()
                 .min_w(px(0.))
-                .px_2()
                 .text_center()
                 .text_size(theme.text_xs)
                 .text_color(theme.subtle)
                 .child(detail),
         )
         .when_some(action, |state, action| {
-            state.child(div().pt_2().child(action))
+            state.child(div().pt(theme.metrics.gap / 2.).child(action))
         })
 }
 

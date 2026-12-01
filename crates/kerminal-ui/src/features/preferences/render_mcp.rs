@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{
-    ClickEvent, Context, IntoElement,
+    ClickEvent, Context, FontWeight, Hsla, IntoElement, SharedString,
     assets::IconName,
     base::TestSupportExt as _,
     component::{
@@ -12,12 +12,20 @@ use gpui_kit::{
     },
     div,
     prelude::*,
-    px,
+    px, rems,
 };
 use kerminal_application::{mcp_runtime::McpRuntimeState, preferences::settings::McpBindMode};
 
-use super::panel::{
-    McpAccessMode, McpConfigTarget, McpStdioClient, PreferencesPanel, render_stdio_client_config,
+use super::{
+    layout::{
+        settings_block, settings_disclosure, settings_group, settings_group_body,
+        settings_inline_notice, settings_page_header, settings_row, settings_scroll_page,
+        settings_section_heading,
+    },
+    panel::{
+        McpAccessMode, McpConfigTarget, McpStdioClient, PreferencesPanel,
+        render_stdio_client_config,
+    },
 };
 use crate::theme::ThemeTokens;
 
@@ -154,7 +162,7 @@ impl PreferencesPanel {
             .disabled(locked || self.mcp_settings.outcome_unknown)
             .when(invalid_port, |input| input.border_color(theme.error))
             .aria_label(crate::locale::text("监听端口", "Listening port"));
-        let port = gpui_kit::Styled::w(port, gpui_kit::rems(7.));
+        let port = gpui_kit::Styled::w(port, rems(7.));
 
         let access_button = |mode, id, label| {
             Button::new(id)
@@ -179,225 +187,255 @@ impl PreferencesPanel {
                     panel.select_mcp_bind_mode(mode, cx)
                 }))
         };
-        let heading = div()
-            .w_full()
-            .min_h(theme.metrics.toolbar_height)
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap_3()
-            .child(
+
+        let mode_description = if is_stdio {
+            crate::locale::text(
+                "无需打开 Kerminal 桌面，由 AI 客户端自动拉起。",
+                "No Kerminal window required. Launched automatically by your AI client.",
+            )
+        } else {
+            crate::locale::text(
+                "用于操作已打开的终端标签页、内置助手或局域网连接。",
+                "For open terminal tabs, the built-in agent, or LAN clients.",
+            )
+        };
+        let mode_switcher = ButtonGroup::new("mcp-access-mode")
+            .child(access_button(
+                McpAccessMode::Stdio,
+                "mcp-access-mode-stdio",
+                crate::locale::text("本地 stdio", "Local stdio"),
+            ))
+            .child(access_button(
+                McpAccessMode::Http,
+                "mcp-access-mode-http",
+                crate::locale::text("HTTP 服务", "HTTP server"),
+            ));
+
+        let header_block = settings_block().child(settings_page_header(
+            "MCP",
+            Some(mode_description),
+            Some(mode_switcher.into_any_element()),
+            theme,
+        ));
+
+        if is_stdio {
+            return settings_scroll_page("preferences-mcp-settings", &self.content_scroll, theme)
+                .child(header_block)
+                .child(self.render_mcp_stdio_section(theme, cx));
+        }
+
+        let (state_label, state_tone) = mcp_runtime_status_badge(state, theme);
+        let status_summary = if running {
+            SharedString::from(listen_endpoint.clone())
+        } else if state == McpRuntimeState::Failed {
+            crate::locale::text(
+                "上次启动未成功，请检查端口或下方错误信息后重试。",
+                "Last startup failed. Check the port or error below and retry.",
+            )
+        } else if state == McpRuntimeState::Unavailable {
+            crate::locale::text(
+                "当前运行环境未装配 MCP HTTP 服务。",
+                "MCP HTTP server is unavailable in this environment.",
+            )
+        } else {
+            crate::locale::text(
+                "启动后将开放本机或局域网 MCP HTTP 端点。",
+                "Start to expose the local or LAN MCP HTTP endpoint.",
+            )
+        };
+
+        let mut toggle_button = Button::new("mcp-settings-toggle")
+            .compact()
+            .icon(
+                Icon::new(if running || stopping {
+                    IconName::PowerOff
+                } else {
+                    IconName::Power
+                })
+                .size(theme.metrics.icon_size),
+            )
+            .label(toggle_label)
+            .loading(busy)
+            .disabled(
+                !toggle_available
+                    || locked
+                    || self.mcp_settings.outcome_unknown
+                    || (!running && !stopping && (invalid_port || self.mcp_settings.conflict)),
+            )
+            .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| panel.toggle_mcp_settings(cx)));
+        toggle_button = if running || stopping {
+            toggle_button.outline()
+        } else {
+            toggle_button.primary()
+        };
+
+        let status_card = settings_block().child(
+            settings_group(theme).child(
                 div()
+                    .w_full()
+                    .min_w(px(0.))
+                    .px(theme.metrics.panel_padding)
+                    .py(theme.metrics.gap * 1.25)
                     .flex()
+                    .flex_wrap()
                     .items_center()
-                    .gap_2()
+                    .justify_between()
+                    .gap(theme.metrics.gap)
                     .child(
-                        Icon::new(IconName::Server)
-                            .size(theme.metrics.icon_size)
-                            .text_color(theme.accent),
+                        div()
+                            .flex_1()
+                            .min_w(rems(12.))
+                            .flex()
+                            .items_center()
+                            .gap(theme.metrics.gap)
+                            .child(
+                                Icon::new(IconName::Server)
+                                    .size(theme.metrics.icon_size)
+                                    .text_color(if running { theme.accent } else { theme.muted })
+                                    .flex_shrink_0(),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_wrap()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .text_size(theme.text_sm)
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(theme.foreground)
+                                                    .child(crate::locale::text(
+                                                        "HTTP 服务状态",
+                                                        "HTTP server status",
+                                                    )),
+                                            )
+                                            .child(mcp_status_pill(state_label, state_tone, theme)),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(theme.text_xs)
+                                            .text_color(theme.muted)
+                                            .when(running, |el| el.font_family("monospace"))
+                                            .child(status_summary),
+                                    ),
+                            ),
                     )
                     .child(
                         div()
-                            .text_size(theme.text_sm)
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .child("MCP"),
+                            .flex_shrink_0()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .when(auto_start_abandonable, |row| {
+                                // 启动失败后偏好仍为 true 时，用同一手动停止入口关闭它；
+                                // 该动作不依赖端口草稿或 endpoint，便于端口冲突时恢复。
+                                row.child(
+                                    Button::new("mcp-auto-start-disable")
+                                        .compact()
+                                        .custom(super::render_settings::settings_ghost_variant(
+                                            theme, cx,
+                                        ))
+                                        .label(crate::locale::text(
+                                            "关闭自动启动",
+                                            "Turn off auto start",
+                                        ))
+                                        .disabled(locked || self.mcp_settings.outcome_unknown)
+                                        .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
+                                            panel.disable_mcp_auto_start(cx)
+                                        })),
+                                )
+                            })
+                            .child(toggle_button),
                     ),
-            )
-            .when(!is_stdio, |header| {
-                header.child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .when(auto_start_abandonable, |row| {
-                            // 启动失败后偏好仍为 true 时，用同一手动停止入口关闭它；
-                            // 该动作不依赖端口草稿或 endpoint，便于端口冲突时恢复。
-                            row.child(
-                                Button::new("mcp-auto-start-disable")
-                                    .compact()
-                                    .ghost()
-                                    .label(crate::locale::text(
-                                        "关闭自动启动",
-                                        "Turn off auto start",
-                                    ))
-                                    .disabled(locked || self.mcp_settings.outcome_unknown)
-                                    .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
-                                        panel.disable_mcp_auto_start(cx)
-                                    })),
-                            )
-                        })
-                        .child(
-                            Button::new("mcp-settings-toggle")
-                                .compact()
-                                .outline()
-                                .ghost()
-                                .icon(
-                                    Icon::new(if running || stopping {
-                                        IconName::PowerOff
-                                    } else {
-                                        IconName::Power
-                                    })
-                                    .size(theme.metrics.icon_size),
-                                )
-                                .label(toggle_label)
-                                .loading(busy)
-                                .disabled(
-                                    !toggle_available
-                                        || locked
-                                        || self.mcp_settings.outcome_unknown
-                                        || (!running
-                                            && !stopping
-                                            && (invalid_port || self.mcp_settings.conflict)),
-                                )
-                                .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
-                                    panel.toggle_mcp_settings(cx)
-                                })),
-                        ),
-                )
-            });
+            ),
+        );
 
-        let access_selector = div()
-            .w_full()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap_3()
-            .child(setting_label(
-                crate::locale::text("接入方式", "Connection mode"),
-                if is_stdio {
-                    crate::locale::text(
-                        "无需打开 Kerminal 桌面，由 AI 客户端自动拉起。",
-                        "No Kerminal window required. Launched automatically by your AI client.",
-                    )
-                } else {
-                    crate::locale::text(
-                        "用于操作已打开的终端标签页、内置助手或局域网连接。",
-                        "For open terminal tabs, the built-in agent, or LAN clients.",
-                    )
-                },
+        let listening_section = settings_block()
+            .gap(theme.metrics.gap)
+            .child(settings_section_heading(
+                crate::locale::text("监听设置", "Listening settings"),
+                None,
                 theme,
             ))
             .child(
-                ButtonGroup::new("mcp-access-mode")
-                    .child(access_button(
-                        McpAccessMode::Stdio,
-                        "mcp-access-mode-stdio",
-                        crate::locale::text("本地 stdio", "Local stdio"),
+                settings_group(theme)
+                    .child(settings_row(
+                        None,
+                        crate::locale::text("监听端口", "Listening port"),
+                        Some(crate::locale::text(
+                            "1–65535，下次启动时生效",
+                            "1–65535. Used on next start.",
+                        )),
+                        div()
+                            .flex()
+                            .flex_col()
+                            .items_end()
+                            .gap_1()
+                            .child(div().id("mcp-settings-port").child(port))
+                            .when(invalid_port, |field| {
+                                field.child(
+                                    div()
+                                        .id("mcp-port-validation")
+                                        .text_size(theme.text_xs)
+                                        .text_color(theme.error)
+                                        .child(crate::locale::text(
+                                            "请输入 1–65535",
+                                            "Enter 1–65535",
+                                        )),
+                                )
+                            }),
+                        false,
+                        theme,
                     ))
-                    .child(access_button(
-                        McpAccessMode::Http,
-                        "mcp-access-mode-http",
-                        crate::locale::text("HTTP 服务", "HTTP server"),
-                    )),
-            );
-
-        let stdio_body = self.render_mcp_stdio_section(theme, cx);
-
-        let settings = div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(
-                div()
-                    .text_size(theme.text_xs)
-                    .text_color(theme.muted)
-                    .child(crate::locale::text("监听设置", "Listening settings")),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(theme.border)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
-                            .p_3()
-                            .child(setting_label(
-                                crate::locale::text("监听端口", "Listening port"),
-                                crate::locale::text(
-                                    "1–65535，下次启动时生效",
-                                    "1–65535. Used on next start.",
-                                ),
-                                theme,
+                    .child(settings_row(
+                        None,
+                        crate::locale::text("监听范围", "Listening scope"),
+                        Some(if draft_lan {
+                            crate::locale::text(
+                                "需令牌连接，仅在可信网络使用。",
+                                "Token required. Use on trusted networks only.",
+                            )
+                        } else {
+                            crate::locale::text(
+                                "仅允许此电脑上的客户端连接。",
+                                "Only clients on this computer can connect.",
+                            )
+                        }),
+                        ButtonGroup::new("mcp-bind-mode")
+                            .disabled(locked || self.mcp_settings.outcome_unknown)
+                            .child(mode_button(
+                                McpBindMode::Loopback,
+                                "mcp-bind-loopback",
+                                crate::locale::text("仅本机", "Local only"),
                             ))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_1()
-                                    .child(div().id("mcp-settings-port").child(port))
-                                    .when(invalid_port, |field| {
-                                        field.child(
-                                            div()
-                                                .id("mcp-port-validation")
-                                                .text_size(theme.text_xs)
-                                                .text_color(theme.error)
-                                                .child(crate::locale::text(
-                                                    "请输入 1–65535",
-                                                    "Enter 1–65535",
-                                                )),
-                                        )
-                                    }),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
-                            .p_3()
-                            .border_t_1()
-                            .border_color(theme.border)
-                            .child(setting_label(
-                                crate::locale::text("监听范围", "Listening scope"),
-                                if draft_lan {
-                                    crate::locale::text(
-                                        "需令牌连接，仅在可信网络使用。",
-                                        "Token required. Use on trusted networks only.",
-                                    )
-                                } else {
-                                    crate::locale::text(
-                                        "仅允许此电脑上的客户端连接。",
-                                        "Only clients on this computer can connect.",
-                                    )
-                                },
-                                theme,
-                            ))
-                            .child(
-                                ButtonGroup::new("mcp-bind-mode")
-                                    .disabled(locked || self.mcp_settings.outcome_unknown)
-                                    .child(mode_button(
-                                        McpBindMode::Loopback,
-                                        "mcp-bind-loopback",
-                                        crate::locale::text("仅本机", "Local only"),
-                                    ))
-                                    .child(mode_button(
-                                        McpBindMode::Lan,
-                                        "mcp-bind-lan",
-                                        crate::locale::text("局域网", "Local network"),
-                                    )),
-                            ),
-                    )
-                    .when(restart_pending, |settings| {
-                        settings.child(
+                            .child(mode_button(
+                                McpBindMode::Lan,
+                                "mcp-bind-lan",
+                                crate::locale::text("局域网", "Local network"),
+                            )),
+                        true,
+                        theme,
+                    ))
+                    .when(restart_pending, |group| {
+                        group.child(
                             div()
                                 .id("mcp-settings-restart-hint")
                                 .w_full()
-                                .px_3()
-                                .pb_3()
+                                .border_t_1()
+                                .border_color(theme.border)
+                                .px(theme.metrics.panel_padding)
+                                .py(theme.metrics.gap)
                                 .text_size(theme.text_xs)
-                                .text_color(theme.muted)
+                                .text_color(theme.warning)
                                 .child(crate::locale::text(
                                     "监听范围或端口与当前运行服务不一致，停止后重新启动生效。",
                                     "Listening scope or port differs from the running server. Stop and start again to apply.",
@@ -408,341 +446,344 @@ impl PreferencesPanel {
             )
             .when(
                 self.mcp_settings.conflict || self.mcp_settings.outcome_unknown,
-                |settings| {
-                    settings.child(
+                |section| {
+                    let tone = if self.mcp_settings.outcome_unknown {
+                        theme.warning
+                    } else {
+                        theme.error
+                    };
+                    section.child(
                         div()
+                            .w_full()
+                            .rounded(theme.control_radius)
+                            .border_1()
+                            .border_color(tone.opacity(0.24))
+                            .bg(tone.opacity(0.08))
+                            .px(theme.metrics.panel_padding)
+                            .py(theme.metrics.gap)
                             .flex()
                             .flex_wrap()
                             .items_center()
-                            .gap_2()
-                            .when(!self.mcp_settings.outcome_unknown, |row| {
-                                row.child(
-                                    Button::new("mcp-settings-reset")
-                                        .compact()
-                                        .ghost()
-                                        .label(crate::locale::text("重新读取", "Reload"))
-                                        .disabled(locked)
-                                        .on_click(cx.listener(
-                                            |panel, _: &ClickEvent, window, cx| {
-                                                panel.reset_mcp_settings(window, cx)
-                                            },
-                                        )),
-                                )
-                            })
-                            .when(self.mcp_settings.outcome_unknown, |row| {
-                                row.child(
-                                    Button::new("mcp-settings-check")
-                                        .compact()
-                                        .outline()
-                                        .label(crate::locale::text("核对结果", "Check result"))
-                                        .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
-                                            panel.check_mcp_settings(cx)
-                                        })),
-                                )
-                            })
-                            .when(
-                                self.mcp_settings.conflict && !self.mcp_settings.outcome_unknown,
-                                |row| {
-                                    row.child(
+                            .justify_between()
+                            .gap(theme.metrics.gap)
+                            .child(
                                 div()
+                                    .flex_1()
+                                    .min_w(rems(10.))
                                     .text_size(theme.text_xs)
-                                    .text_color(theme.error)
-                                    .child(crate::locale::text(
-                                        "设置已在其他位置更改，请先重新读取。",
-                                        "Settings changed elsewhere. Reload before starting.",
-                                    )),
+                                    .text_color(tone)
+                                    .child(if self.mcp_settings.outcome_unknown {
+                                        crate::locale::text(
+                                            "上次设置写入结果未确认，请先核对当前配置。",
+                                            "The previous settings update outcome is unknown. Check the current state first.",
+                                        )
+                                    } else {
+                                        crate::locale::text(
+                                            "设置已在其他位置更改，请先重新读取。",
+                                            "Settings changed elsewhere. Reload before starting.",
+                                        )
+                                    }),
                             )
-                                },
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .when(!self.mcp_settings.outcome_unknown, |row| {
+                                        row.child(
+                                            Button::new("mcp-settings-reset")
+                                                .compact()
+                                                .custom(
+                                                    super::render_settings::settings_ghost_variant(
+                                                        theme, cx,
+                                                    ),
+                                                )
+                                                .label(crate::locale::text("重新读取", "Reload"))
+                                                .disabled(locked)
+                                                .on_click(cx.listener(
+                                                    |panel, _: &ClickEvent, window, cx| {
+                                                        panel.reset_mcp_settings(window, cx)
+                                                    },
+                                                )),
+                                        )
+                                    })
+                                    .when(self.mcp_settings.outcome_unknown, |row| {
+                                        row.child(
+                                            Button::new("mcp-settings-check")
+                                                .compact()
+                                                .outline()
+                                                .label(crate::locale::text(
+                                                    "核对结果",
+                                                    "Check result",
+                                                ))
+                                                .on_click(cx.listener(
+                                                    |panel, _: &ClickEvent, _, cx| {
+                                                        panel.check_mcp_settings(cx)
+                                                    },
+                                                )),
+                                        )
+                                    }),
                             ),
                     )
                 },
-            );
-
-        let disclosure = div()
-            .w_full()
-            .border_t_1()
-            .border_color(theme.border)
-            .child(
-                Button::new("mcp-connection-info-toggle")
-                    .custom(super::render_settings::settings_ghost_variant(theme, cx))
-                    .w_full()
-                    .h(theme.metrics.toolbar_height)
-                    .toggled(self.connectivity.mcp_connection_expanded)
-                    .accessibility_label(crate::locale::text("连接信息", "Connection information"))
-                    .child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                Icon::new(if self.connectivity.mcp_connection_expanded {
-                                    IconName::ChevronDown
-                                } else {
-                                    IconName::ChevronRight
-                                })
-                                .size(theme.metrics.icon_size)
-                                .text_color(theme.muted),
-                            )
-                            .child(crate::locale::text("连接信息", "Connection information")),
-                    )
-                    .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
-                        panel.connectivity.mcp_connection_expanded =
-                            !panel.connectivity.mcp_connection_expanded;
-                        if panel.connectivity.mcp_connection_expanded {
-                            panel.refresh_mcp_addresses(cx);
-                        }
-                        cx.notify();
-                    })),
             )
-            .when(self.connectivity.mcp_connection_expanded, |section| {
-                section.child(
+            .when_some(self.mcp_settings.message.clone(), |section, status| {
+                section.child(if self.mcp_settings.is_error {
+                    settings_inline_notice(IconName::CircleAlert, status, theme.error, theme)
+                } else {
+                    settings_inline_notice(IconName::Info, status, theme.muted, theme)
+                })
+            });
+
+        let connection_body = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(theme.metrics.gap * 1.25)
+            .child(info_row(
+                "mcp-listen-address",
+                crate::locale::text("监听地址", "Listen address"),
+                &listen_endpoint,
+                theme,
+            ))
+            .when(current_lan && running, |body| {
+                body.child(
                     div()
                         .w_full()
                         .flex()
                         .flex_col()
-                        .gap_3()
-                        .child(info_row(
-                            "mcp-listen-address",
-                            crate::locale::text("监听地址", "Listen address"),
-                            &listen_endpoint,
-                            theme,
-                        ))
-                        .when(current_lan && running, |body| {
-                            body.child(
-                                div()
-                                    .text_size(theme.text_xs)
-                                    .text_color(theme.muted)
-                                    .child(crate::locale::text("连接配置", "Connection")),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(
-                                        Button::new("mcp-config-local")
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_size(theme.text_xs)
+                                .text_color(theme.field_label)
+                                .child(crate::locale::text("连接配置", "Connection")),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    Button::new("mcp-config-local")
+                                        .compact()
+                                        .outline()
+                                        .selected(!lan_target)
+                                        .toggled(!lan_target)
+                                        .when(!lan_target, |button| {
+                                            button.icon(Icon::new(IconName::Check).size(px(12.)))
+                                        })
+                                        .label(crate::locale::text("本机", "Local"))
+                                        .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
+                                            panel.select_mcp_config_target(
+                                                McpConfigTarget::Local,
+                                                None,
+                                                cx,
+                                            )
+                                        })),
+                                )
+                                .children(self.mcp_settings.addresses.iter().copied().map(
+                                    |address| {
+                                        let selected =
+                                            lan_target_ready && selected_address == Some(address);
+                                        Button::new(format!("mcp-lan-address-{address}"))
                                             .compact()
                                             .outline()
-                                            .selected(!lan_target)
-                                            .toggled(!lan_target)
-                                            .when(!lan_target, |button| {
+                                            .selected(selected)
+                                            .toggled(selected)
+                                            .when(selected, |button| {
                                                 button.icon(
                                                     Icon::new(IconName::Check).size(px(12.)),
                                                 )
                                             })
-                                            .label(crate::locale::text("本机", "Local"))
+                                            .label(address.to_string())
                                             .on_click(cx.listener(
-                                                |panel, _: &ClickEvent, _, cx| {
+                                                move |panel, _: &ClickEvent, _, cx| {
                                                     panel.select_mcp_config_target(
-                                                        McpConfigTarget::Local,
-                                                        None,
+                                                        McpConfigTarget::Lan,
+                                                        Some(address),
                                                         cx,
                                                     )
                                                 },
-                                            )),
-                                    )
-                                    .children(self.mcp_settings.addresses.iter().copied().map(
-                                        |address| {
-                                            let selected = lan_target_ready
-                                                && selected_address == Some(address);
-                                            Button::new(format!("mcp-lan-address-{address}"))
-                                                .compact()
-                                                .outline()
-                                                .selected(selected)
-                                                .toggled(selected)
-                                                .when(selected, |button| {
-                                                    button.icon(
-                                                        Icon::new(IconName::Check).size(px(12.)),
-                                                    )
-                                                })
-                                                .label(address.to_string())
-                                                .on_click(cx.listener(
-                                                    move |panel, _: &ClickEvent, _, cx| {
-                                                        panel.select_mcp_config_target(
-                                                            McpConfigTarget::Lan,
-                                                            Some(address),
-                                                            cx,
-                                                        )
-                                                    },
-                                                ))
-                                        },
-                                    ))
-                                    .child(
-                                        Button::new("mcp-lan-refresh")
-                                            .compact()
-                                            .ghost()
-                                            .icon(IconName::RefreshCw)
-                                            .loading(self.mcp_settings.addresses_loading)
-                                            .disabled(self.mcp_settings.addresses_loading)
-                                            .label(crate::locale::text("重新读取", "Reload"))
-                                            .on_click(cx.listener(
-                                                |panel, _: &ClickEvent, _, cx| {
-                                                    panel.refresh_mcp_addresses(cx)
-                                                },
-                                            )),
-                                    ),
-                            )
-                            .when(self.mcp_settings.addresses.is_empty(), |body| {
-                                body.child(
-                                    div()
-                                        .id("mcp-lan-addresses-empty")
-                                        .text_size(theme.text_xs)
-                                        .text_color(theme.muted)
-                                        .child(
-                                            if lan_target_loading
-                                                || self.mcp_settings.addresses_loading
-                                            {
-                                                crate::locale::text(
-                                                    "正在读取可用网卡地址…",
-                                                    "Loading network addresses…",
-                                                )
-                                            } else {
-                                                crate::locale::text(
-                                                    "未发现可用的局域网地址",
-                                                    "No local network address found",
-                                                )
-                                            },
-                                        )
-                                        .test_support(),
-                                )
-                            })
-                        })
-                        .when(current_lan && running, |body| {
-                            body.child(info_row(
-                                "mcp-connect-address",
-                                crate::locale::text("连接地址", "Connect address"),
-                                &connect_display,
-                                theme,
-                            ))
-                        })
-                        .child(
-                            Button::new("mcp-settings-copy-json")
-                                .compact()
-                                .outline()
-                                .icon(
-                                    Icon::new(if self.connectivity.mcp_copied {
-                                        IconName::Check
-                                    } else {
-                                        IconName::Copy
-                                    })
-                                    .size(theme.metrics.icon_size),
-                                )
-                                .label(if self.connectivity.mcp_copied {
-                                    crate::locale::text("已复制", "Copied")
-                                } else if copy_is_lan {
-                                    crate::locale::text("复制局域网配置", "Copy LAN config")
-                                } else {
-                                    crate::locale::text("复制 JSON", "Copy JSON")
-                                })
-                                .disabled(!copy_enabled)
-                                .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
-                                    panel.copy_mcp_config(cx)
-                                })),
+                                            ))
+                                    },
+                                ))
+                                .child(
+                                    Button::new("mcp-lan-refresh")
+                                        .compact()
+                                        .custom(super::render_settings::settings_ghost_variant(
+                                            theme, cx,
+                                        ))
+                                        .icon(IconName::RefreshCw)
+                                        .loading(self.mcp_settings.addresses_loading)
+                                        .disabled(self.mcp_settings.addresses_loading)
+                                        .label(crate::locale::text("重新读取", "Reload"))
+                                        .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
+                                            panel.refresh_mcp_addresses(cx)
+                                        })),
+                                ),
                         )
-                        .when_some(self.connectivity.mcp_copy_error.clone(), |body, error| {
-                            body.child(
+                        .when(self.mcp_settings.addresses.is_empty(), |section| {
+                            section.child(
                                 div()
-                                    .text_size(theme.text_xs)
-                                    .text_color(theme.error)
-                                    .child(error),
-                            )
-                        })
-                        .when(lan_target_ready, |body| {
-                            body.child(
-                                div()
+                                    .id("mcp-lan-addresses-empty")
                                     .text_size(theme.text_xs)
                                     .text_color(theme.muted)
-                                    .child(crate::locale::text(
-                                        "访问令牌仅在复制时填入，不会显示在页面中。",
-                                        "The access token is only added when copying and is never shown here.",
-                                    )),
+                                    .child(
+                                        if lan_target_loading || self.mcp_settings.addresses_loading
+                                        {
+                                            crate::locale::text(
+                                                "正在读取可用网卡地址…",
+                                                "Loading network addresses…",
+                                            )
+                                        } else {
+                                            crate::locale::text(
+                                                "未发现可用的局域网地址",
+                                                "No local network address found",
+                                            )
+                                        },
+                                    )
+                                    .test_support(),
                             )
-                        })
-                        .child(
-                            div()
-                                .text_size(theme.text_xs)
-                                .text_color(theme.muted)
-                                .child("JSON"),
-                        )
-                        .child(
-                            div()
-                                .id("mcp-json-preview")
-                                .w_full()
-                                .max_h(px(176.))
-                                .overflow_y_scroll()
-                                .overflow_x_scroll()
-                                .p_3()
-                                .rounded_md()
-                                .border_1()
-                                .border_color(theme.border)
-                                .bg(theme.background)
-                                .font_family("monospace")
-                                .text_size(px(11.))
-                                .child(json_display),
-                        )
+                        }),
                 )
-            });
-
-        div()
-            .id("preferences-mcp-settings")
-            .flex_1()
-            .min_h(px(0.))
-            .overflow_y_scroll()
-            .track_scroll(&self.content_scroll)
-            .flex()
-            .flex_col()
-            .gap_4()
+                .child(info_row(
+                    "mcp-connect-address",
+                    crate::locale::text("连接地址", "Connect address"),
+                    &connect_display,
+                    theme,
+                ))
+            })
             .child(
                 div()
                     .w_full()
-                    .p(theme.metrics.panel_padding)
                     .flex()
                     .flex_col()
-                    .gap_4()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.panel)
-                    .child(heading)
-                    .child(access_selector)
-                    .when(is_stdio, |card| card.child(stdio_body))
-                    .when(!is_stdio, |card| {
-                        card.child(settings)
-                            .when_some(self.mcp_settings.message.clone(), |card, status| {
-                                card.child(
-                                    div()
-                                        .text_size(theme.text_xs)
-                                        .text_color(if self.mcp_settings.is_error {
-                                            theme.error
-                                        } else {
-                                            theme.muted
-                                        })
-                                        .child(status),
-                                )
-                            })
-                            .child(disclosure)
-                            .when_some(
-                                self.connectivity
-                                    .mcp_status
-                                    .clone()
-                                    .filter(|_| self.connectivity.mcp_status_is_error),
-                                |card, status| {
-                                    card.child(
-                                        div()
-                                            .text_size(theme.text_xs)
-                                            .text_color(if self.connectivity.mcp_status_is_error {
-                                                theme.error
-                                            } else {
-                                                theme.muted
-                                            })
-                                            .child(status),
-                                    )
-                                },
+                    .gap_2()
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_size(theme.text_xs)
+                                    .text_color(theme.field_label)
+                                    .child("JSON"),
                             )
-                    }),
-            )
+                            .child(
+                                Button::new("mcp-settings-copy-json")
+                                    .compact()
+                                    .outline()
+                                    .icon(
+                                        Icon::new(if self.connectivity.mcp_copied {
+                                            IconName::Check
+                                        } else {
+                                            IconName::Copy
+                                        })
+                                        .size(theme.metrics.icon_size),
+                                    )
+                                    .label(if self.connectivity.mcp_copied {
+                                        crate::locale::text("已复制", "Copied")
+                                    } else if copy_is_lan {
+                                        crate::locale::text("复制局域网配置", "Copy LAN config")
+                                    } else {
+                                        crate::locale::text("复制 JSON", "Copy JSON")
+                                    })
+                                    .disabled(!copy_enabled)
+                                    .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
+                                        panel.copy_mcp_config(cx)
+                                    })),
+                            ),
+                    )
+                    .when_some(self.connectivity.mcp_copy_error.clone(), |body, error| {
+                        body.child(settings_inline_notice(
+                            IconName::CircleAlert,
+                            error,
+                            theme.error,
+                            theme,
+                        ))
+                    })
+                    .when(lan_target_ready, |body| {
+                        body.child(
+                            div()
+                                .text_size(theme.text_xs)
+                                .text_color(theme.muted)
+                                .child(crate::locale::text(
+                                    "访问令牌仅在复制时填入，不会显示在页面中。",
+                                    "The access token is only added when copying and is never shown here.",
+                                )),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id("mcp-json-preview")
+                            .w_full()
+                            .max_h(rems(12.))
+                            .overflow_y_scroll()
+                            .overflow_x_scroll()
+                            .p_3()
+                            .rounded(theme.control_radius)
+                            .border_1()
+                            .border_color(theme.border)
+                            .bg(theme.code_surface())
+                            .font_family("monospace")
+                            .text_size(theme.text_xs)
+                            .child(json_display),
+                    ),
+            );
+
+        let connection_summary: SharedString = if running {
+            listen_endpoint.into()
+        } else {
+            crate::locale::text("启动后显示", "Available after startup")
+        };
+
+        let disclosure = settings_block().child(settings_disclosure(
+            super::layout::SettingsDisclosureSpec {
+                button_id: "mcp-connection-info-toggle".into(),
+                title: crate::locale::text("连接信息", "Connection information"),
+                summary: Some(connection_summary),
+                expanded: self.connectivity.mcp_connection_expanded,
+                disabled: false,
+            },
+            cx.listener(|panel, _: &ClickEvent, _, cx| {
+                panel.connectivity.mcp_connection_expanded =
+                    !panel.connectivity.mcp_connection_expanded;
+                if panel.connectivity.mcp_connection_expanded {
+                    panel.refresh_mcp_addresses(cx);
+                }
+                cx.notify();
+            }),
+            Some(connection_body.into_any_element()),
+            theme,
+            cx,
+        ));
+
+        let runtime_error = self
+            .connectivity
+            .mcp_status
+            .clone()
+            .filter(|_| self.connectivity.mcp_status_is_error);
+
+        settings_scroll_page("preferences-mcp-settings", &self.content_scroll, theme)
+            .child(header_block)
+            .child(status_card)
+            .child(listening_section)
+            .child(disclosure)
+            .when_some(runtime_error, |page, status| {
+                page.child(settings_block().child(settings_inline_notice(
+                    IconName::CircleAlert,
+                    status,
+                    theme.error,
+                    theme,
+                )))
+            })
     }
 
     /// 渲染本地 stdio MCP 极简视图：命令路径 + Claude / Codex / Pi 三模板 + 一键复制。
@@ -804,182 +845,215 @@ impl PreferencesPanel {
                 }))
         };
 
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .border_t_1()
-            .border_color(theme.border)
-            .pt_3()
+        settings_block()
+            .gap(theme.metrics.section_gap)
             .child(
-                div()
-                    .w_full()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(theme.border)
-                    .p_3()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .child(div().flex_1().min_w(px(0.)).child(info_row(
-                        "mcp-stdio-command",
-                        crate::locale::text("命令路径", "Command path"),
-                        &command_display,
-                        theme,
-                    )))
-                    .child(
-                        Button::new("mcp-stdio-copy-command")
-                            .compact()
-                            .outline()
-                            .icon(
-                                Icon::new(if self.mcp_settings.stdio_path_copied {
-                                    IconName::Check
-                                } else {
-                                    IconName::Copy
-                                })
-                                .size(theme.metrics.icon_size),
-                            )
-                            .label(if self.mcp_settings.stdio_path_copied {
-                                crate::locale::text("已复制", "Copied")
-                            } else {
-                                crate::locale::text("复制路径", "Copy path")
-                            })
-                            .disabled(!copy_available)
-                            .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
-                                panel.copy_mcp_stdio_command(cx)
-                            })),
-                    ),
-            )
-            .when(executable_missing, |section| {
-                section.child(
-                    div()
-                        .id("mcp-stdio-executable-missing")
-                        .text_size(theme.text_xs)
-                        .text_color(theme.muted)
-                        .child(crate::locale::text(
-                            "未在程序目录找到 kerminal-mcp，请先构建或重新安装。",
-                            "kerminal-mcp was not found next to Kerminal. Build or reinstall it first.",
-                        ))
-                        .test_support(),
-                )
-            })
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
+                settings_group(theme)
                     .child(
                         div()
                             .w_full()
+                            .min_w(px(0.))
+                            .px(theme.metrics.panel_padding)
+                            .py(theme.metrics.gap * 1.25)
                             .flex()
                             .flex_wrap()
                             .items_center()
                             .justify_between()
-                            .gap_2()
+                            .gap(theme.metrics.gap)
+                            .child(div().flex_1().min_w(rems(12.)).child(info_row(
+                                "mcp-stdio-command",
+                                crate::locale::text("命令路径", "Command path"),
+                                &command_display,
+                                theme,
+                            )))
                             .child(
-                                ButtonGroup::new("mcp-stdio-client")
-                                    .child(client_button(
-                                        McpStdioClient::Claude,
-                                        "mcp-stdio-client-claude",
-                                        "Claude",
-                                    ))
-                                    .child(client_button(
-                                        McpStdioClient::Codex,
-                                        "mcp-stdio-client-codex",
-                                        "Codex",
-                                    ))
-                                    .child(client_button(
-                                        McpStdioClient::Pi,
-                                        "mcp-stdio-client-pi",
-                                        "Pi",
-                                    )),
-                            )
-                            .child(
-                                Button::new("mcp-stdio-copy-config")
+                                Button::new("mcp-stdio-copy-command")
                                     .compact()
                                     .outline()
                                     .icon(
-                                        Icon::new(if self.mcp_settings.stdio_copied {
+                                        Icon::new(if self.mcp_settings.stdio_path_copied {
                                             IconName::Check
                                         } else {
                                             IconName::Copy
                                         })
                                         .size(theme.metrics.icon_size),
                                     )
-                                    .label(if self.mcp_settings.stdio_copied {
+                                    .label(if self.mcp_settings.stdio_path_copied {
                                         crate::locale::text("已复制", "Copied")
                                     } else {
-                                        crate::locale::text("复制配置", "Copy config")
+                                        crate::locale::text("复制路径", "Copy path")
                                     })
                                     .disabled(!copy_available)
                                     .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
-                                        panel.copy_mcp_stdio_config(cx)
+                                        panel.copy_mcp_stdio_command(cx)
                                     })),
                             ),
                     )
-                    .child(
-                        div()
-                            .text_size(theme.text_xs)
-                            .text_color(theme.muted)
-                            .child(client_hint),
-                    )
-                    .when_some(self.mcp_settings.stdio_copy_error.clone(), |body, error| {
-                        body.child(
+                    .when(executable_missing, |group| {
+                        group.child(
                             div()
+                                .id("mcp-stdio-executable-missing")
+                                .w_full()
+                                .border_t_1()
+                                .border_color(theme.border)
+                                .px(theme.metrics.panel_padding)
+                                .py(theme.metrics.gap)
                                 .text_size(theme.text_xs)
-                                .text_color(theme.error)
-                                .child(error),
+                                .text_color(theme.warning)
+                                .child(crate::locale::text(
+                                    "未在程序目录找到 kerminal-mcp，请先构建或重新安装。",
+                                    "kerminal-mcp was not found next to Kerminal. Build or reinstall it first.",
+                                ))
+                                .test_support(),
                         )
-                    })
+                    }),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(theme.metrics.gap)
+                    .child(settings_section_heading(
+                        crate::locale::text("客户端配置", "Client configuration"),
+                        None,
+                        theme,
+                    ))
                     .child(
-                        div()
-                            .id("mcp-stdio-config-preview")
-                            .aria_label(config_display.clone())
-                            .w_full()
-                            .max_h(px(176.))
-                            .overflow_y_scroll()
-                            .overflow_x_scroll()
-                            .p_3()
-                            .rounded_md()
-                            .border_1()
-                            .border_color(theme.border)
-                            .bg(theme.background)
-                            .font_family("monospace")
-                            .text_size(px(11.))
-                            .child(config_display)
-                            .test_support(),
+                        settings_group(theme).child(
+                            settings_group_body(theme)
+                                .gap(theme.metrics.gap)
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .flex()
+                                        .flex_wrap()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_2()
+                                        .child(
+                                            ButtonGroup::new("mcp-stdio-client")
+                                                .child(client_button(
+                                                    McpStdioClient::Claude,
+                                                    "mcp-stdio-client-claude",
+                                                    "Claude",
+                                                ))
+                                                .child(client_button(
+                                                    McpStdioClient::Codex,
+                                                    "mcp-stdio-client-codex",
+                                                    "Codex",
+                                                ))
+                                                .child(client_button(
+                                                    McpStdioClient::Pi,
+                                                    "mcp-stdio-client-pi",
+                                                    "Pi",
+                                                )),
+                                        )
+                                        .child(
+                                            Button::new("mcp-stdio-copy-config")
+                                                .compact()
+                                                .outline()
+                                                .icon(
+                                                    Icon::new(if self.mcp_settings.stdio_copied {
+                                                        IconName::Check
+                                                    } else {
+                                                        IconName::Copy
+                                                    })
+                                                    .size(theme.metrics.icon_size),
+                                                )
+                                                .label(if self.mcp_settings.stdio_copied {
+                                                    crate::locale::text("已复制", "Copied")
+                                                } else {
+                                                    crate::locale::text("复制配置", "Copy config")
+                                                })
+                                                .disabled(!copy_available)
+                                                .on_click(cx.listener(
+                                                    |panel, _: &ClickEvent, _, cx| {
+                                                        panel.copy_mcp_stdio_config(cx)
+                                                    },
+                                                )),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(theme.text_xs)
+                                        .text_color(theme.muted)
+                                        .child(client_hint),
+                                )
+                                .when_some(
+                                    self.mcp_settings.stdio_copy_error.clone(),
+                                    |body, error| {
+                                        body.child(settings_inline_notice(
+                                            IconName::CircleAlert,
+                                            error,
+                                            theme.error,
+                                            theme,
+                                        ))
+                                    },
+                                )
+                                .child(
+                                    div()
+                                        .id("mcp-stdio-config-preview")
+                                        .aria_label(config_display.clone())
+                                        .w_full()
+                                        .max_h(rems(12.))
+                                        .overflow_y_scroll()
+                                        .overflow_x_scroll()
+                                        .p_3()
+                                        .rounded(theme.control_radius)
+                                        .border_1()
+                                        .border_color(theme.border)
+                                        .bg(theme.code_surface())
+                                        .font_family("monospace")
+                                        .text_size(theme.text_xs)
+                                        .child(config_display)
+                                        .test_support(),
+                                ),
+                        ),
                     ),
             )
     }
 }
 
-/// 两条设置行共享文字层级，描述随可用宽度换行，不给每个字段建立新的状态实体。
-fn setting_label(
-    label: gpui_kit::SharedString,
-    description: gpui_kit::SharedString,
-    theme: ThemeTokens,
-) -> impl IntoElement {
+/// 将 MCP 运行态快照映射为简短状态文案与语义色，供服务状态栏胶囊消费。
+///
+/// @author kongweiguang
+fn mcp_runtime_status_badge(state: McpRuntimeState, theme: ThemeTokens) -> (SharedString, Hsla) {
+    match state {
+        McpRuntimeState::Running => (crate::locale::text("运行中", "Running"), theme.success),
+        McpRuntimeState::Starting => (crate::locale::text("启动中…", "Starting…"), theme.accent),
+        McpRuntimeState::Stopping => (crate::locale::text("停止中…", "Stopping…"), theme.warning),
+        McpRuntimeState::Synchronizing => {
+            (crate::locale::text("同步中…", "Syncing…"), theme.accent)
+        }
+        McpRuntimeState::Failed => (crate::locale::text("启动失败", "Failed"), theme.error),
+        McpRuntimeState::Stopped => (crate::locale::text("已停止", "Stopped"), theme.muted),
+        McpRuntimeState::Unavailable => (crate::locale::text("不可用", "Unavailable"), theme.muted),
+    }
+}
+
+/// 与关于/同步页保持一致的状态胶囊样式，克制表达服务实时健康态。
+///
+/// @author kongweiguang
+fn mcp_status_pill(label: SharedString, tone: Hsla, theme: ThemeTokens) -> impl IntoElement {
     div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(div().text_size(theme.text_sm).child(label))
-        .child(
-            div()
-                .text_size(theme.text_xs)
-                .text_color(theme.muted)
-                .child(description),
-        )
+        .px_2()
+        .py(px(2.))
+        .rounded_full()
+        .border_1()
+        .border_color(tone.opacity(0.25))
+        .bg(tone.opacity(0.1))
+        .text_size(theme.text_xs)
+        .text_color(tone)
+        .child(label)
 }
 
 /// 长地址保留独立行，避免压缩端口和操作按钮；文本同时作为可观察的无障碍标签。
+///
+/// @author kongweiguang
 fn info_row(
     id: &'static str,
-    label: gpui_kit::SharedString,
+    label: SharedString,
     value: &str,
     theme: ThemeTokens,
 ) -> impl IntoElement {
@@ -991,7 +1065,7 @@ fn info_row(
         .child(
             div()
                 .text_size(theme.text_xs)
-                .text_color(theme.muted)
+                .text_color(theme.field_label)
                 .child(label),
         )
         .child(
@@ -1001,7 +1075,8 @@ fn info_row(
                 .w_full()
                 .min_w(px(0.))
                 .font_family("monospace")
-                .text_size(px(11.))
+                .text_size(theme.text_xs)
+                .text_color(theme.foreground)
                 .child(value.to_owned())
                 .test_support(),
         )

@@ -21,8 +21,9 @@ use kerminal_application::{
     AppError, AppResult,
     sessions::logging::{
         AsciicastEvent, AsciicastHeader, AsciicastRecording, OutputRecordResult,
-        SessionLogFailureReason, SessionLogFormat, SessionLogRepository, SessionLogStartRequest,
-        SessionLogState, SessionOutputRecorder, redact_terminal_text,
+        SessionLogExportRequest, SessionLogFailureReason, SessionLogFormat, SessionLogRecord,
+        SessionLogRepository, SessionLogStartRequest, SessionLogState, SessionOutputRecorder,
+        redact_terminal_text,
     },
 };
 use kerminal_domain::identity::SessionId;
@@ -131,6 +132,27 @@ impl CompletedStates {
     fn remove(&mut self, session_id: &SessionId) {
         self.states.remove(session_id);
         self.order.retain(|(existing, _)| existing != session_id);
+    }
+
+    /// 文件删除后清理指向同一路径的已完成终态缓存，避免 UI 回读到已删路径。
+    ///
+    /// @author kongweiguang
+    fn remove_by_path(&mut self, target_path: &Path) {
+        let removed_sessions = self
+            .states
+            .iter()
+            .filter(|(_, completed)| {
+                completed
+                    .state
+                    .path
+                    .as_deref()
+                    .is_some_and(|path| Path::new(path) == target_path)
+            })
+            .map(|(session_id, _)| session_id.clone())
+            .collect::<Vec<_>>();
+        for session_id in removed_sessions {
+            self.remove(&session_id);
+        }
     }
 }
 
@@ -587,6 +609,386 @@ impl SessionLogRepository for SessionLogStore {
         }
         Ok(completed.unwrap_or_else(SessionLogState::inactive))
     }
+
+    /// 扫描固定 `logs/sessions` 目录并合并当前活动录制状态，供右侧录制管理列表展示。
+    ///
+    /// @author kongweiguang
+    async fn list_records(
+        &self,
+        cancellation: CancellationToken,
+    ) -> AppResult<Vec<SessionLogRecord>> {
+        if cancellation.is_cancelled() {
+            return Err(AppError::cancelled("读取终端录制列表已取消"));
+        }
+        let store = self.clone();
+        task::spawn_blocking(move || store.list_records_sync(cancellation))
+            .await
+            .map_err(|source| {
+                AppError::infrastructure_with_source("读取终端录制列表任务失败", source)
+            })?
+    }
+
+    /// 在操作锁内安全删除单个非活动录制或导出文件，并同步清理过期终态缓存。
+    ///
+    /// @author kongweiguang
+    async fn delete_record(
+        &self,
+        cancellation: CancellationToken,
+        file_name: String,
+    ) -> AppResult<()> {
+        if cancellation.is_cancelled() {
+            return Err(AppError::cancelled("删除终端录制文件已取消"));
+        }
+        let store = self.clone();
+        task::spawn_blocking(move || store.delete_record_sync(cancellation, file_name))
+            .await
+            .map_err(|source| {
+                AppError::infrastructure_with_source("删除终端录制文件任务失败", source)
+            })?
+    }
+
+    /// 将当前终端输出脱敏后一次性落盘为 `export-*.log`，与实时录制共享目录与权限约束。
+    ///
+    /// @author kongweiguang
+    async fn export_snapshot(
+        &self,
+        cancellation: CancellationToken,
+        request: SessionLogExportRequest,
+    ) -> AppResult<SessionLogRecord> {
+        if cancellation.is_cancelled() {
+            return Err(AppError::cancelled("导出终端输出已取消"));
+        }
+        let store = self.clone();
+        task::spawn_blocking(move || store.export_snapshot_sync(cancellation, request))
+            .await
+            .map_err(|source| {
+                AppError::infrastructure_with_source("导出终端输出任务失败", source)
+            })?
+    }
+}
+
+impl SessionLogStore {
+    /// 只读取 `log_root` 下第一层非符号链接常规 `.log`/`.cast` 文件，按活动置顶与时间倒序返回。
+    ///
+    /// @author kongweiguang
+    fn list_records_sync(
+        &self,
+        cancellation: CancellationToken,
+    ) -> AppResult<Vec<SessionLogRecord>> {
+        if cancellation.is_cancelled() {
+            return Err(AppError::cancelled("读取终端录制列表已取消"));
+        }
+        let mut active_by_file_name: HashMap<String, (SessionId, u64)> = HashMap::new();
+        {
+            let recordings = self
+                .inner
+                .recordings
+                .lock()
+                .map_err(|_| AppError::infrastructure("终端日志状态锁不可用"))?;
+            for (session_id, recording) in recordings.iter() {
+                if let Ok(state) = recording_state(recording)
+                    && state.active
+                    && let Some(path) = state.path.as_deref()
+                    && let Some(file_name) = Path::new(path).file_name().and_then(|n| n.to_str())
+                {
+                    active_by_file_name.insert(
+                        file_name.to_owned(),
+                        (session_id.clone(), state.bytes_written),
+                    );
+                }
+            }
+        }
+
+        let entries = match fs::read_dir(&self.inner.log_root) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(source) => {
+                return Err(AppError::infrastructure_with_source(
+                    "读取终端录制目录失败",
+                    source,
+                ));
+            }
+        };
+
+        let mut records = Vec::new();
+        for entry in entries {
+            if cancellation.is_cancelled() {
+                return Err(AppError::cancelled("读取终端录制列表已取消"));
+            }
+            let Ok(entry) = entry else {
+                continue;
+            };
+            let file_name = entry.file_name();
+            let Some(file_name) = file_name.to_str() else {
+                continue;
+            };
+            let Ok(format) = validate_record_file_name(file_name) else {
+                continue;
+            };
+            let path = entry.path();
+            let Ok(metadata) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if metadata.file_type().is_symlink() || !metadata.is_file() {
+                continue;
+            }
+            let modified_unix_secs = metadata
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                .map_or(0, |duration| duration.as_secs());
+            let active_entry = active_by_file_name.get(file_name);
+            let bytes = active_entry
+                .map(|(_, written)| metadata.len().max(*written))
+                .unwrap_or_else(|| metadata.len());
+            records.push(SessionLogRecord {
+                file_name: file_name.to_owned(),
+                title: read_record_title(&path, format),
+                path: path.to_string_lossy().into_owned(),
+                format,
+                exported: file_name.starts_with("export-"),
+                active: active_entry.is_some(),
+                active_session_id: active_entry.map(|(sid, _)| sid.clone()),
+                bytes,
+                modified_unix_secs,
+            });
+        }
+
+        records.sort_by(|left, right| {
+            right
+                .active
+                .cmp(&left.active)
+                .then_with(|| right.modified_unix_secs.cmp(&left.modified_unix_secs))
+                .then_with(|| right.file_name.cmp(&left.file_name))
+        });
+        Ok(records)
+    }
+
+    /// 拒绝路径穿越与活动录制文件，确保删除只落在 `log_root` 内的常规文件。
+    ///
+    /// @author kongweiguang
+    fn delete_record_sync(
+        &self,
+        cancellation: CancellationToken,
+        file_name: String,
+    ) -> AppResult<()> {
+        let _guard = self
+            .inner
+            .operation_lock
+            .lock()
+            .map_err(|_| AppError::infrastructure("终端日志操作锁不可用"))?;
+        if cancellation.is_cancelled() {
+            return Err(AppError::cancelled("删除终端录制文件已取消"));
+        }
+        let _format = validate_record_file_name(&file_name)?;
+        {
+            let recordings = self
+                .inner
+                .recordings
+                .lock()
+                .map_err(|_| AppError::infrastructure("终端日志状态锁不可用"))?;
+            for recording in recordings.values() {
+                if let Ok(state) = recording_state(recording)
+                    && state.active
+                    && state
+                        .path
+                        .as_deref()
+                        .and_then(|path| Path::new(path).file_name())
+                        .and_then(|name| name.to_str())
+                        == Some(file_name.as_str())
+                {
+                    return Err(AppError::conflict("该文件正在录制中，请先停止录制后再删除"));
+                }
+            }
+        }
+        let path = self.inner.log_root.join(&file_name);
+        let metadata = fs::symlink_metadata(&path).map_err(|error| {
+            if error.kind() == io::ErrorKind::NotFound {
+                AppError::not_found("终端录制文件不存在")
+            } else {
+                AppError::infrastructure_with_source("无法检查终端录制文件", error)
+            }
+        })?;
+        if metadata.file_type().is_symlink() || !metadata.is_file() {
+            return Err(AppError::invalid("目标不是有效的终端录制文件"));
+        }
+        fs::remove_file(&path).map_err(|source| {
+            AppError::infrastructure_with_source("删除终端录制文件失败", source)
+        })?;
+        if let Ok(mut completed) = self.inner.completed_states.lock() {
+            completed.remove_by_path(&path);
+        }
+        Ok(())
+    }
+
+    /// 以脱敏纯文本落盘当前终端内容，复用私有文件权限与文件名碰撞重试策略。
+    ///
+    /// @author kongweiguang
+    fn export_snapshot_sync(
+        &self,
+        cancellation: CancellationToken,
+        request: SessionLogExportRequest,
+    ) -> AppResult<SessionLogRecord> {
+        let _guard = self
+            .inner
+            .operation_lock
+            .lock()
+            .map_err(|_| AppError::infrastructure("终端日志操作锁不可用"))?;
+        if cancellation.is_cancelled() {
+            return Err(AppError::cancelled("导出终端输出已取消"));
+        }
+        let exported_at = unix_timestamp();
+        let suffix = safe_session_suffix(request.session_id.as_str());
+        let safe_title = safe_header_value(&request.title);
+        let safe_shell = safe_header_value(&request.shell);
+        let safe_cwd = safe_header_value(request.cwd.as_deref().unwrap_or("-"));
+        let header = format!(
+            "Kerminal terminal export\ntitle: {}\nsession_id: {}\nshell: {}\ncwd: {}\nexported_at: {}\n\n",
+            safe_title,
+            request.session_id.as_str(),
+            safe_shell,
+            safe_cwd,
+            exported_at
+        );
+        let (redacted_header, _) = redact_terminal_text(&header);
+        let (redacted_body, _) = redact_terminal_text(&request.content);
+        let mut payload = Zeroizing::new(Vec::with_capacity(
+            redacted_header.len() + redacted_body.len() + 1,
+        ));
+        payload.extend_from_slice(redacted_header.as_bytes());
+        payload.extend_from_slice(redacted_body.as_bytes());
+        if !redacted_body.is_empty() && !redacted_body.ends_with('\n') {
+            payload.push(b'\n');
+        }
+
+        let mut created_path = None;
+        for collision in 0..100_u32 {
+            let timestamp = if collision == 0 {
+                exported_at.clone()
+            } else {
+                format!("{exported_at}-{collision}")
+            };
+            let file_name = format!("export-{timestamp}-{suffix}.log");
+            let path = self.inner.log_root.join(&file_name);
+            let mut options = OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            let mut file = match options.open(&path) {
+                Ok(file) => file,
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(source) => {
+                    return Err(AppError::infrastructure_with_source(
+                        "创建终端导出文件失败",
+                        source,
+                    ));
+                }
+            };
+            if let Err(source) = set_private_file_permissions(&path)
+                .and_then(|()| file.write_all(&payload))
+                .and_then(|()| file.sync_all())
+            {
+                drop(file);
+                let _ = fs::remove_file(&path);
+                return Err(AppError::infrastructure_with_source(
+                    "写入终端导出文件失败",
+                    source,
+                ));
+            }
+            created_path = Some((file_name, path));
+            break;
+        }
+        let Some((file_name, path)) = created_path else {
+            return Err(AppError::infrastructure("终端导出文件名碰撞次数超出上限"));
+        };
+        let metadata = fs::metadata(&path).map_err(|source| {
+            AppError::infrastructure_with_source("读取终端导出文件状态失败", source)
+        })?;
+        let modified_unix_secs = metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+            .map_or(0, |duration| duration.as_secs());
+        let display_title = (!safe_title.trim().is_empty()).then_some(safe_title);
+        Ok(SessionLogRecord {
+            file_name,
+            title: display_title,
+            path: path.to_string_lossy().into_owned(),
+            format: SessionLogFormat::PlainText,
+            exported: true,
+            active: false,
+            active_session_id: None,
+            bytes: metadata.len(),
+            modified_unix_secs,
+        })
+    }
+}
+
+/// 仅读取文件头前 512 字节提取脱敏标题（`.log` 的 `title:`/`shell:` 或 `.cast` 的 JSON `title`），
+/// 避免枚举大量历史录制时把大文件正文读进内存。
+///
+/// @author kongweiguang
+fn read_record_title(path: &Path, format: SessionLogFormat) -> Option<String> {
+    const MAX_HEADER_PEEK_BYTES: u64 = 512;
+    let file = File::open(path).ok()?;
+    let mut header = String::new();
+    file.take(MAX_HEADER_PEEK_BYTES)
+        .read_to_string(&mut header)
+        .ok()?;
+    match format {
+        SessionLogFormat::AsciicastV2 => {
+            let first_line = header.lines().next()?;
+            let parsed: AsciicastHeader = serde_json::from_str(first_line).ok()?;
+            parsed
+                .title
+                .map(|title| title.trim().to_owned())
+                .filter(|title| !title.is_empty())
+        }
+        SessionLogFormat::PlainText => {
+            let mut shell_fallback = None;
+            for line in header.lines().take(8) {
+                if line.trim().is_empty() {
+                    break;
+                }
+                if let Some(value) = line.strip_prefix("title:") {
+                    let trimmed = value.trim();
+                    if !trimmed.is_empty() {
+                        return Some(trimmed.to_owned());
+                    }
+                } else if let Some(value) = line.strip_prefix("shell:") {
+                    let trimmed = value.trim();
+                    if !trimmed.is_empty() {
+                        shell_fallback = Some(trimmed.to_owned());
+                    }
+                }
+            }
+            shell_fallback
+        }
+    }
+}
+
+/// 仅接受单段 `.log`/`.cast` 文件名，拒绝路径分隔符、相对段落与空名称。
+///
+/// @author kongweiguang
+fn validate_record_file_name(file_name: &str) -> AppResult<SessionLogFormat> {
+    let mut components = Path::new(file_name).components();
+    let is_single_normal = matches!(
+        (components.next(), components.next()),
+        (Some(std::path::Component::Normal(_)), None)
+    );
+    if !is_single_normal {
+        return Err(AppError::invalid("无效的终端录制文件名"));
+    }
+    if file_name.ends_with(".log") {
+        Ok(SessionLogFormat::PlainText)
+    } else if file_name.ends_with(".cast") {
+        Ok(SessionLogFormat::AsciicastV2)
+    } else {
+        Err(AppError::invalid("仅支持 .log 与 .cast 终端录制文件"))
+    }
 }
 
 #[async_trait]
@@ -935,12 +1337,22 @@ fn create_log_file(
     started_at: &str,
 ) -> io::Result<PathBuf> {
     let suffix = safe_session_suffix(request.session_id.as_str());
+    let sanitized_title = request
+        .title
+        .as_deref()
+        .map(safe_header_value)
+        .filter(|value| !value.trim().is_empty())
+        .map(|value| redact_terminal_text(&value).0.to_string());
     let (extension, header) = match request.format {
         SessionLogFormat::PlainText => {
             let safe_shell = safe_header_value(&request.shell);
             let safe_cwd = safe_header_value(request.cwd.as_deref().unwrap_or("-"));
+            let title_line = sanitized_title
+                .as_deref()
+                .map(|title| format!("title: {title}\n"))
+                .unwrap_or_default();
             let header = format!(
-                "Kerminal session log\nsession_id: {}\nshell: {}\ncwd: {}\nstarted_at: {}\n\n",
+                "Kerminal session log\n{title_line}session_id: {}\nshell: {}\ncwd: {}\nstarted_at: {}\n\n",
                 request.session_id.as_str(),
                 safe_shell,
                 safe_cwd,
@@ -956,7 +1368,7 @@ fn create_log_file(
                 width: size.columns(),
                 height: size.rows(),
                 timestamp: Some(started_at.parse::<i64>().map_err(io::Error::other)?),
-                title: None,
+                title: sanitized_title,
             };
             let mut header = serde_json::to_vec(&header).map_err(io::Error::other)?;
             header.push(b'\n');

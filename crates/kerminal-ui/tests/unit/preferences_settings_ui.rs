@@ -1822,22 +1822,33 @@ fn terminal_failed_save_retains_draft_and_retry_persists(app: &mut TestAppContex
     assert_not_rendered(visual, "terminal-retry-save");
 }
 
-/// 生产视图密度项必须对应 main 的纵向全宽选项，避免退化为水平分段按钮。
+/// 生产视图密度项在宽屏横向三列均分对齐、在窄屏自动纵向堆叠，并保持稳定顺序。
+///
 /// @author kongweiguang
 #[gpui_kit::test]
 fn appearance_density_options_stack_full_width_in_main_order(app: &mut TestAppContext) {
     let (_runtime, _panel, _repository, visual) = fixture(app);
-    let bounds = ["density-compact", "density-comfortable", "density-spacious"]
+    // 默认宽屏视口下横向三列齐平且等宽，顺序为 紧凑 → 舒适 → 宽松。
+    let wide_bounds = ["density-compact", "density-comfortable", "density-spacious"]
         .map(|selector| observed_element(visual, selector).bounds());
+    assert!((wide_bounds[0].origin.y - wide_bounds[1].origin.y).abs() <= px(1.0));
+    assert!((wide_bounds[1].origin.y - wide_bounds[2].origin.y).abs() <= px(1.0));
+    assert!((wide_bounds[0].size.width - wide_bounds[1].size.width).abs() <= px(1.5));
+    assert!((wide_bounds[1].size.width - wide_bounds[2].size.width).abs() <= px(1.5));
+    assert!(wide_bounds[0].right() <= wide_bounds[1].left());
+    assert!(wide_bounds[1].right() <= wide_bounds[2].left());
 
-    assert_eq!(bounds[0].origin.x, bounds[1].origin.x);
-    assert_eq!(bounds[1].origin.x, bounds[2].origin.x);
-    assert_eq!(bounds[0].size.width, bounds[1].size.width);
-    assert_eq!(bounds[1].size.width, bounds[2].size.width);
-    assert!(bounds[0].origin.y < bounds[1].origin.y);
-    assert!(bounds[1].origin.y < bounds[2].origin.y);
-    assert!(bounds[0].origin.y + bounds[0].size.height <= bounds[1].origin.y);
-    assert!(bounds[1].origin.y + bounds[1].size.height <= bounds[2].origin.y);
+    // 窄窗视口下自动折成单列全宽纵向堆叠，不发生裁切或重叠。
+    visual.simulate_resize(size(px(640.), px(600.)));
+    draw(visual);
+    let narrow_bounds = ["density-compact", "density-comfortable", "density-spacious"]
+        .map(|selector| observed_element(visual, selector).bounds());
+    assert!((narrow_bounds[0].origin.x - narrow_bounds[1].origin.x).abs() <= px(1.0));
+    assert!((narrow_bounds[1].origin.x - narrow_bounds[2].origin.x).abs() <= px(1.0));
+    assert!((narrow_bounds[0].size.width - narrow_bounds[1].size.width).abs() <= px(1.5));
+    assert!((narrow_bounds[1].size.width - narrow_bounds[2].size.width).abs() <= px(1.5));
+    assert!(narrow_bounds[0].bottom() <= narrow_bounds[1].top());
+    assert!(narrow_bounds[1].bottom() <= narrow_bounds[2].top());
 }
 
 /// 外观主题按钮先更新生产面板，再由 application CAS 保存，仓储回读必须得到同一值。
@@ -1992,8 +2003,11 @@ fn app_color_scheme_choices_fit_the_settings_content_width(app: &mut TestAppCont
         visual.simulate_resize(window_size);
         draw(visual);
         let clip = visual.update(|_, cx| panel.read(cx).content_scroll.bounds());
-        // 同一表单里整行控件（语言选择框）的右边界即该列应有边界。
-        let column = target_geometry(visual, "settings-interface-language-select").0;
+        // 表单整行左边界取首列控件（语言选择框）左缘，右边界取末列控件（跟随系统主题卡）右缘。
+        let leading = target_geometry(visual, "settings-interface-language-select").0;
+        let trailing = target_geometry(visual, "theme-system").0;
+        let row_left = leading.left().to_f64();
+        let row_right = trailing.right().to_f64();
         let mut widest_right = f64::MIN;
         let mut leftmost = f64::MAX;
         let mut widths = Vec::new();
@@ -2020,12 +2034,11 @@ fn app_color_scheme_choices_fit_the_settings_content_width(app: &mut TestAppCont
                 rows.push(top);
             }
         }
-        // 三列按行均分剩余宽度：最右列必须贴住整行容器的右边界，否则会出现俗称的
+        // 三列按行均分剩余宽度：最右列必须贴住整行容器的右边界，否则会出现
         // “配色卡片右侧留白”，与上方整行控件错位。
         assert!(
-            (leftmost - column.left().to_f64()).abs() <= 0.75
-                && (widest_right - column.right().to_f64()).abs() <= 0.75,
-            "palette columns do not fill the row at {window_size:?}: left {leftmost}, right {widest_right}, column {column:?}"
+            (leftmost - row_left).abs() <= 0.75 && (widest_right - row_right).abs() <= 0.75,
+            "palette columns do not fill the row at {window_size:?}: left {leftmost} (expected {row_left}), right {widest_right} (expected {row_right})"
         );
         // 六个色板固定排成三列两行；列宽一致才不会再出现末列被挤窄的观感。
         let narrowest = widths.iter().copied().fold(f64::MAX, f64::min);

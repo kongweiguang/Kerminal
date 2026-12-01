@@ -8,7 +8,11 @@ use kerminal_domain::operations::{
 };
 
 use super::super::ServerInfoRefreshInterval;
-use super::{merge_server_info_snapshot, sampled_tier_expired, server_sample_is_immediate};
+use super::{
+    merge_server_info_snapshot, plan_server_monitor_tiers, sampled_tier_expired,
+    server_monitor_backoff_delay, server_sample_is_immediate,
+};
+use kerminal_application::operations::ServerInfoTier;
 use tokio_util::sync::CancellationToken;
 
 /// 隐藏时不再唤起采样，保留用户周期供重显后恢复；手动模式始终无周期。
@@ -68,6 +72,8 @@ fn reactivation_revision_forces_immediate_sample_after_missed_hide_edge() {
         revision: 8,
         server_generation: 3,
         immediate_revision: 5,
+        manual_refresh_revision: 0,
+        consecutive_failures: 0,
         panel_active: true,
         server_section_visible: true,
         interval: ServerInfoRefreshInterval::ThreeSeconds,
@@ -91,6 +97,8 @@ fn interval_revision_does_not_force_an_extra_sample() {
         revision: 9,
         server_generation: 3,
         immediate_revision: 5,
+        manual_refresh_revision: 0,
+        consecutive_failures: 0,
         panel_active: true,
         server_section_visible: true,
         interval: ServerInfoRefreshInterval::FiveSeconds,
@@ -114,6 +122,8 @@ fn missing_sample_requests_one_immediate_sample_in_manual_mode() {
         revision: 9,
         server_generation: 3,
         immediate_revision: 5,
+        manual_refresh_revision: 0,
+        consecutive_failures: 0,
         panel_active: true,
         server_section_visible: true,
         interval: ServerInfoRefreshInterval::Manual,
@@ -138,6 +148,8 @@ fn sampled_manual_configuration_does_not_request_another_sample() {
         revision: 9,
         server_generation: 3,
         immediate_revision: 5,
+        manual_refresh_revision: 0,
+        consecutive_failures: 0,
         panel_active: true,
         server_section_visible: true,
         interval: ServerInfoRefreshInterval::Manual,
@@ -232,6 +244,174 @@ fn section_cancellation_invalidates_the_old_request_ticket() {
 
     assert_eq!(section.phase(), SectionPhase::Cancelled);
     assert!(!section.is_current(&ticket));
+}
+
+/// 首次无快照合并为单次 Full 采集，已有快照时仅采 Fast 及已过期的 Slow/Static。
+///
+/// @author kongweiguang
+#[test]
+fn initial_server_monitor_uses_single_full_tier_and_incremental_tiers_thereafter() {
+    assert_eq!(
+        plan_server_monitor_tiers(None, 100_000),
+        vec![ServerInfoTier::Full]
+    );
+
+    let mut fresh = snapshot(100_000);
+    fresh.sample_times.fast_at_unix_ms = Some(100_000);
+    fresh.sample_times.slow_at_unix_ms = Some(95_000);
+    fresh.sample_times.static_info_at_unix_ms = Some(50_000);
+    assert_eq!(
+        plan_server_monitor_tiers(Some(&fresh), 100_000),
+        vec![ServerInfoTier::Fast]
+    );
+
+    fresh.sample_times.slow_at_unix_ms = Some(80_000);
+    assert_eq!(
+        plan_server_monitor_tiers(Some(&fresh), 100_000),
+        vec![ServerInfoTier::Fast, ServerInfoTier::Slow]
+    );
+}
+
+/// 连续采样失败按 3s→6s→12s→30s 上限退避，成功归零恢复基准间隔且不短于基准间隔。
+///
+/// @author kongweiguang
+#[test]
+fn server_monitor_backoff_escalates_and_resets_to_base_interval() {
+    use std::time::Duration;
+
+    assert_eq!(
+        server_monitor_backoff_delay(Duration::from_secs(1), 0),
+        Duration::from_secs(1)
+    );
+    assert_eq!(
+        server_monitor_backoff_delay(Duration::from_secs(1), 1),
+        Duration::from_secs(3)
+    );
+    assert_eq!(
+        server_monitor_backoff_delay(Duration::from_secs(1), 2),
+        Duration::from_secs(6)
+    );
+    assert_eq!(
+        server_monitor_backoff_delay(Duration::from_secs(1), 3),
+        Duration::from_secs(12)
+    );
+    assert_eq!(
+        server_monitor_backoff_delay(Duration::from_secs(1), 4),
+        Duration::from_secs(30)
+    );
+    assert_eq!(
+        server_monitor_backoff_delay(Duration::from_secs(1), 9),
+        Duration::from_secs(30)
+    );
+    assert_eq!(
+        server_monitor_backoff_delay(Duration::from_secs(60), 2),
+        Duration::from_secs(60)
+    );
+}
+
+/// 已有快照时后台静默轮询保持 Ready 阶段不闪烁，取消与完成都能正确收敛。
+///
+/// @author kongweiguang
+#[test]
+fn background_section_polling_keeps_ready_phase_without_flicker() {
+    use super::super::state::{SectionPhase, SectionState};
+
+    let mut section = SectionState::<u8>::new();
+    let initial = section.begin_background(1);
+    assert_eq!(section.phase(), SectionPhase::Loading);
+    assert!(!section.is_background_loading());
+    assert!(section.complete(&initial, Ok(10)));
+    assert_eq!(section.phase(), SectionPhase::Ready);
+
+    let bg = section.begin_background(1);
+    assert_eq!(section.phase(), SectionPhase::Ready);
+    assert!(section.is_loading());
+    assert!(section.is_background_loading());
+    assert!(section.is_current(&bg));
+    assert!(section.cancel(&bg));
+    assert_eq!(section.phase(), SectionPhase::Ready);
+    assert!(!section.is_background_loading());
+    assert_eq!(section.data(), Some(&10));
+
+    let bg2 = section.begin_background(1);
+    assert!(section.complete(&bg2, Ok(20)));
+    assert_eq!(section.phase(), SectionPhase::Ready);
+    assert!(!section.is_background_loading());
+    assert_eq!(section.data(), Some(&20));
+}
+
+/// 目标切换清空历史曲线，且磁盘默认主筛选过滤 tmpfs/devtmpfs/overlay/squashfs/loop。
+///
+/// @author kongweiguang
+#[test]
+fn server_history_clear_and_disk_filter_behave_cleanly() {
+    use super::super::state::{ServerDiskFilter, ServerInfoHistory, filtered_disks};
+
+    let mut history = ServerInfoHistory::default();
+    let mut sample = snapshot(1_000);
+    sample.sample_times.fast_at_unix_ms = Some(1_000);
+    sample.sample_times.slow_at_unix_ms = Some(1_000);
+    sample.sample_times.gpu_at_unix_ms = Some(1_000);
+    sample.cpu.usage_percent = Some(25.0);
+    sample.disk_probe_status = ServerInfoProbeStatus::Available;
+    sample.disks.push(DiskSnapshot {
+        filesystem: "/dev/nvme0n1p1".to_owned(),
+        mount: "/".to_owned(),
+        total_bytes: Some(1_000),
+        used_bytes: Some(400),
+        available_bytes: Some(600),
+    });
+    assert!(history.record(&sample));
+    assert_eq!(history.samples().len(), 1);
+    assert_eq!(history.disk_samples().len(), 1);
+    assert_eq!(history.gpu_samples().len(), 1);
+    assert_eq!(history.disk_mount(), Some("/"));
+    assert_eq!(history.last_disk_at_unix_ms(), Some(1_000));
+    assert_eq!(history.last_gpu_at_unix_ms(), Some(1_000));
+
+    history.clear();
+    assert!(history.samples().is_empty());
+    assert!(history.disk_samples().is_empty());
+    assert!(history.gpu_samples().is_empty());
+    assert_eq!(history.disk_mount(), None);
+    assert_eq!(history.last_disk_at_unix_ms(), None);
+    assert_eq!(history.last_gpu_at_unix_ms(), None);
+
+    let disks = vec![
+        DiskSnapshot {
+            filesystem: "/dev/sda1".to_owned(),
+            mount: "/".to_owned(),
+            total_bytes: Some(100),
+            used_bytes: Some(50),
+            available_bytes: Some(50),
+        },
+        DiskSnapshot {
+            filesystem: "tmpfs".to_owned(),
+            mount: "/run".to_owned(),
+            total_bytes: Some(100),
+            used_bytes: Some(1),
+            available_bytes: Some(99),
+        },
+        DiskSnapshot {
+            filesystem: "overlay".to_owned(),
+            mount: "/var/lib/docker/overlay2".to_owned(),
+            total_bytes: Some(100),
+            used_bytes: Some(10),
+            available_bytes: Some(90),
+        },
+        DiskSnapshot {
+            filesystem: "/dev/loop0".to_owned(),
+            mount: "/snap/core/1".to_owned(),
+            total_bytes: Some(100),
+            used_bytes: Some(100),
+            available_bytes: Some(0),
+        },
+    ];
+    let primary = filtered_disks(&disks, ServerDiskFilter::Primary);
+    assert_eq!(primary.len(), 1);
+    assert_eq!(primary[0].mount, "/");
+    let all = filtered_disks(&disks, ServerDiskFilter::All);
+    assert_eq!(all.len(), 4);
 }
 
 /// 为字段合并契约测试构造没有虚假采样时间的最小快照。

@@ -255,7 +255,7 @@ use crate::features::{
     workspace_tabs::{
         WorkspaceCloseBatchIntent, WorkspaceTabCloseConfirmationFocusPhase,
         WorkspaceTabCloseConfirmationFocusTarget, WorkspaceTabEvent,
-        partition_shared_sftp_workbench_close_batch, workspace_tab_event_targets,
+        partition_transient_tabs_close_batch, workspace_tab_event_targets,
     },
 };
 
@@ -1085,8 +1085,7 @@ impl RootView {
             || self.connection_prompt_modal_open
             || self.split_target_picker.read(cx).is_open()
             || logical_input_modal_blocked(
-                self.preferences_modal_open,
-                self.connections_modal_open,
+                self.connections_modal_is_active(),
                 self.snippet_editor_modal_open,
                 self.root_confirmation_owner.is_some(),
                 self.pending_quit_intent.is_some() || self.quit_ready_intent.is_some(),
@@ -1199,8 +1198,7 @@ impl RootView {
                                         == Some(&handoff.focus.pane_id)
                             })
                         && !logical_input_modal_blocked(
-                            root.preferences_modal_open,
-                            root.connections_modal_open,
+                            root.connections_modal_is_active(),
                             root.snippet_editor_modal_open,
                             root.root_confirmation_owner.is_some(),
                             root.pending_quit_intent.is_some() || root.quit_ready_intent.is_some(),
@@ -1260,8 +1258,7 @@ impl RootView {
                     let root_modal_open = window.has_active_prompt()
                         || root.connection_prompt_modal_open
                         || root.split_target_picker.read(cx).is_open()
-                        || root.preferences_modal_open
-                        || root.connections_modal_open
+                        || root.connections_modal_is_active()
                         || root.snippet_editor_modal_open
                         || root.root_confirmation_owner.is_some()
                         || root.pending_quit_intent.is_some()
@@ -1284,8 +1281,7 @@ impl RootView {
                         || root.center_panel != CenterPanel::Terminal
                         || root.focused_agent_terminal
                         || logical_input_modal_blocked(
-                            root.preferences_modal_open,
-                            root.connections_modal_open,
+                            root.connections_modal_is_active(),
                             root.snippet_editor_modal_open,
                             root.root_confirmation_owner.is_some(),
                             root.pending_quit_intent.is_some() || root.quit_ready_intent.is_some(),
@@ -1413,8 +1409,7 @@ impl RootView {
             || self.connection_prompt_modal_open
             || self.split_target_picker.read(cx).is_open()
             || logical_input_modal_blocked(
-                self.preferences_modal_open,
-                self.connections_modal_open,
+                self.connections_modal_is_active(),
                 self.snippet_editor_modal_open,
                 self.root_confirmation_owner.is_some(),
                 self.pending_quit_intent.is_some() || self.quit_ready_intent.is_some(),
@@ -2206,7 +2201,9 @@ impl RootView {
             .and_then(|controller| controller.pending_close_batch_remaining_count())
             .is_some();
         let workbench_tab_id = self.sftp_workbench_tab_id.clone();
+        let preferences_tab_id = self.preferences_tab_id.clone();
         let targets_workbench = workspace_tab_event_targets(event, &workbench_tab_id);
+        let targets_preferences = workspace_tab_event_targets(event, &preferences_tab_id);
         if targets_workbench && !self.sftp_workbench_tab_open {
             self.status = Some(crate::locale::text(
                 "SFTP 工作台标签已关闭，此操作已忽略。",
@@ -2215,7 +2212,15 @@ impl RootView {
             cx.notify();
             return false;
         }
-        if targets_workbench {
+        if targets_preferences && !self.preferences_tab_open {
+            self.status = Some(crate::locale::text(
+                "设置标签已关闭，此操作已忽略。",
+                "The Settings tab is closed; this action was ignored.",
+            ));
+            cx.notify();
+            return false;
+        }
+        if targets_workbench && !matches!(event, WorkspaceTabEvent::CloseBatch(_)) {
             match event {
                 WorkspaceTabEvent::Activate(_) => {
                     return self.open_shared_sftp_workbench(window, cx);
@@ -2225,11 +2230,30 @@ impl RootView {
                     self.maybe_close_empty_secondary(cx);
                     return false;
                 }
-                WorkspaceTabEvent::CloseBatch(_) => {}
                 _ => {
                     self.status = Some(crate::locale::text(
                         "SFTP 工作台只支持激活或关闭，不能重命名、分组或拖动。",
                         "The SFTP workbench can only be activated or closed; it cannot be renamed, grouped, or dragged.",
+                    ));
+                    cx.notify();
+                    return false;
+                }
+            }
+        }
+        if targets_preferences && !matches!(event, WorkspaceTabEvent::CloseBatch(_)) {
+            match event {
+                WorkspaceTabEvent::Activate(_) => {
+                    self.open_preferences_tab(window, cx);
+                    return self.preferences_tab_is_selected();
+                }
+                WorkspaceTabEvent::Close(_) => {
+                    self.request_close_preferences_tab(window, cx);
+                    return false;
+                }
+                _ => {
+                    self.status = Some(crate::locale::text(
+                        "设置标签只支持激活或关闭，不能重命名、分组或拖动。",
+                        "The Settings tab can only be activated or closed; it cannot be renamed, grouped, or dragged.",
                     ));
                     cx.notify();
                     return false;
@@ -2242,29 +2266,45 @@ impl RootView {
         }
         let mut effective_event = event.clone();
         let mut close_workbench_after_batch = false;
+        let mut close_preferences_after_batch = false;
         let mut close_after_batch_targets = None;
         if let WorkspaceTabEvent::CloseBatch(intent) = event
-            && targets_workbench
+            && (targets_workbench || targets_preferences)
         {
-            let Some((includes_workbench, filtered_intent)) =
-                partition_shared_sftp_workbench_close_batch(intent, &workbench_tab_id)
+            let mut transient_ids = Vec::with_capacity(2);
+            if self.sftp_workbench_tab_open {
+                transient_ids.push(&workbench_tab_id);
+            }
+            if self.preferences_tab_open {
+                transient_ids.push(&preferences_tab_id);
+            }
+            let Some((removed_transient_ids, filtered_intent)) =
+                partition_transient_tabs_close_batch(intent, &transient_ids)
             else {
                 self.status = Some(crate::locale::text(
-                    "SFTP 工作台不能作为批量关闭的保留锚点或分组成员。",
-                    "The SFTP workbench cannot be a batch-close anchor or group member.",
+                    "临时标签不能作为批量关闭的保留锚点或分组成员。",
+                    "Transient tabs cannot be a batch-close anchor or group member.",
                 ));
                 cx.notify();
                 return false;
             };
-            close_workbench_after_batch = includes_workbench;
+            close_workbench_after_batch = removed_transient_ids.contains(&workbench_tab_id);
+            close_preferences_after_batch = removed_transient_ids.contains(&preferences_tab_id);
             if filtered_intent.tab_ids().is_empty() {
-                self.close_shared_sftp_workbench(window, cx);
+                if close_workbench_after_batch {
+                    self.close_shared_sftp_workbench(window, cx);
+                    self.maybe_close_empty_secondary(cx);
+                }
+                if close_preferences_after_batch {
+                    self.request_close_preferences_tab(window, cx);
+                }
                 return false;
             }
             close_after_batch_targets = Some(filtered_intent.tab_ids().to_vec());
             effective_event = WorkspaceTabEvent::CloseBatch(filtered_intent);
         } else if matches!(event, WorkspaceTabEvent::CloseBatch(_)) {
             self.sftp_workbench_close_after_batch = None;
+            self.preferences_close_after_batch = None;
         }
         let mut close_batch_focus_override = match (&effective_event, confirmed_batch_focus) {
             (WorkspaceTabEvent::CloseBatch(intent), Some((target_tab_id, focus))) => Some(
@@ -2315,6 +2355,9 @@ impl RootView {
             if let Some(operation) = retry {
                 if close_workbench_after_batch {
                     self.sftp_workbench_close_after_batch = close_after_batch_targets.clone();
+                }
+                if close_preferences_after_batch {
+                    self.preferences_close_after_batch = close_after_batch_targets.clone();
                 }
                 // 批次重试同样立即进入等待回执态，Retry/Keep 不能对在途关闭继续显示。
                 if let Some(controller) = self.workspace_controller.as_mut() {
@@ -2381,6 +2424,7 @@ impl RootView {
         if activation_accepted {
             // 只有持久标签切换已提交后，才撤销旧关闭批次留下的临时视图意图。
             self.sftp_workbench_close_after_batch = None;
+            self.preferences_close_after_batch = None;
         }
         match result {
             Some(Ok(WorkspaceControllerEffect::Unchanged)) => {}
@@ -2393,7 +2437,10 @@ impl RootView {
             }
             Some(Ok(WorkspaceControllerEffect::ResourceOperation(operation))) => {
                 if close_workbench_after_batch {
-                    self.sftp_workbench_close_after_batch = close_after_batch_targets;
+                    self.sftp_workbench_close_after_batch = close_after_batch_targets.clone();
+                }
+                if close_preferences_after_batch {
+                    self.preferences_close_after_batch = close_after_batch_targets;
                 }
                 if let Some(ticket) = close_batch_focus_override.take() {
                     self.retain_close_batch_focus(ticket, !batch_was_pending_at_event_start);
@@ -2490,6 +2537,34 @@ impl RootView {
         let workbench_tab_id = self.sftp_workbench_tab_id.clone();
         self.workspace_tabs_view.update(cx, |_, cx| {
             cx.emit(WorkspaceTabEvent::Close(workbench_tab_id));
+            cx.notify();
+        });
+    }
+
+    /// 批量关闭包含设置标签时，待全部持久目标提交成功后再经统一关闭门禁收起设置（保留脏稿确认）。
+    ///
+    /// @author kongweiguang
+    fn close_preferences_tab_after_successful_batch(&mut self, cx: &mut Context<RootView>) {
+        let Some(targets) = self.preferences_close_after_batch.as_ref() else {
+            return;
+        };
+        let Some(controller) = self.workspace_controller.as_ref() else {
+            return;
+        };
+        let snapshot = controller.snapshot();
+        let targets_remain = targets
+            .iter()
+            .any(|target| snapshot.terminal_tabs.iter().any(|tab| tab.id() == target));
+        if controller.pending_close_batch_remaining_count().is_some() || targets_remain {
+            return;
+        }
+        self.preferences_close_after_batch = None;
+        if !self.preferences_tab_open {
+            return;
+        }
+        let preferences_tab_id = self.preferences_tab_id.clone();
+        self.workspace_tabs_view.update(cx, |_, cx| {
+            cx.emit(WorkspaceTabEvent::Close(preferences_tab_id));
             cx.notify();
         });
     }
@@ -3005,6 +3080,7 @@ impl RootView {
                                     root.terminal_tools_runtime.cancel_source(tools.entity_id());
                                 }
                                 root.workspace_tool_subscriptions.remove(&session_id);
+                                root.refresh_recordings_panel(cx);
                             } else {
                                 failures.push(crate::locale::text(
                                     "终端已关闭，但 pane 运行态无法清理。",
@@ -3380,6 +3456,7 @@ impl RootView {
             }
             self.pending_close_batch_focus = None;
             self.sftp_workbench_close_after_batch = None;
+            self.preferences_close_after_batch = None;
             self.status = Some(crate::locale::text(
                 "文件标签关闭已取消或未完成；工作区仍保留原标签。",
                 "File tab close was cancelled or did not complete; the workspace tab was kept.",
@@ -3429,6 +3506,7 @@ impl RootView {
             }
             self.pending_close_batch_focus = None;
             self.sftp_workbench_close_after_batch = None;
+            self.preferences_close_after_batch = None;
             self.status = Some(crate::locale::text(
                 "文件工作区关闭已取消或未完成，内容仍保留。",
                 "Closing the file workspace was cancelled or did not complete. Its contents were kept.",
@@ -3856,9 +3934,12 @@ impl RootView {
                 self.restore_kept_workspace_pane_input(tab_id, &retained_pane, cx);
             }
         }
-        // 失败关闭的确认/批次焦点票据已无对应操作，继续保留会让后续关闭错误复用旧焦点。
+        // 失败关闭的确认/批次焦点票据与临时标签延迟收起标记已无对应操作，
+        // 继续保留会让后续无关关闭错误复用旧焦点或顺带关掉 SFTP 工作台与设置标签。
         self.pending_close_tab_confirmation_focus = None;
         self.pending_close_batch_focus = None;
+        self.sftp_workbench_close_after_batch = None;
+        self.preferences_close_after_batch = None;
         self.status = Some(if keep_tab {
             crate::locale::text(
                 "已保留标签与其中的终端；关闭操作已放弃。",
@@ -4650,6 +4731,7 @@ impl RootView {
             }
             Some(Ok(None)) => {
                 self.close_shared_sftp_workbench_after_successful_batch(cx);
+                self.close_preferences_tab_after_successful_batch(cx);
                 let batch_finished = batch_was_pending
                     && self
                         .workspace_controller

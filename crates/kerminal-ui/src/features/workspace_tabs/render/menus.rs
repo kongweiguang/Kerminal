@@ -5,12 +5,20 @@
 use gpui_kit::{
     Context, Entity, SharedString, Window,
     component::menu::{PopupMenu, PopupMenuItem},
+    div, linear_color_stop, linear_gradient,
+    prelude::*,
+    px, rgb,
 };
+use kerminal_application::workspace::WorkspaceTabGroupColor;
 
 use super::super::{
     GroupTabMoveDirection, WorkspaceNameEditTarget, WorkspaceTabEvent, WorkspaceTabKind,
-    WorkspaceTabs, group_color_actions, workspace_file_context_action_events,
+    WorkspaceTabs, group_color_presets, tab_group_color_tint, workspace_file_context_action_events,
 };
+use super::color_dialog::open_custom_group_color_dialog;
+use crate::theme::ThemeTokens;
+
+const GROUP_COLOR_DOT_SIZE: f32 = 10.;
 
 /// 菜单项捕获稳定 View Entity 与完整事件，弹层关闭后仍只向原视图发布意图。
 pub(super) fn event_item(
@@ -24,8 +32,52 @@ pub(super) fn event_item(
     })
 }
 
-/// 组操作菜单同时服务右键和标题下拉，批量关闭冻结目标并 defer 到 PopupMenu 恢复原焦点后再请求确认。
-/// 非空约束仍避免为 v3 无法表达的空组重排伪造成功；颜色项使用可测试的类型化映射。
+/// 生成统一尺寸的颜色圆点；“默认”采用中性描边圆环与“灰”区分，实际色值附带细边保证浅深主题清晰可辨。
+///
+/// @author kongweiguang
+fn group_color_dot(color: Option<&WorkspaceTabGroupColor>, theme: ThemeTokens) -> gpui_kit::Div {
+    let dot = div()
+        .flex_none()
+        .size(px(GROUP_COLOR_DOT_SIZE))
+        .rounded_full();
+    match color {
+        None => dot
+            .border_1()
+            .border_color(theme.muted)
+            .bg(theme.muted.opacity(0.22)),
+        Some(_) => dot
+            .border_1()
+            .border_color(theme.border)
+            .bg(tab_group_color_tint(color, theme)),
+    }
+}
+
+/// 生成“自定义颜色…”菜单项的前置圆点：已设自定义色时直接预览该色，否则显示多色渐变色点表达可自由取色。
+///
+/// @author kongweiguang
+fn custom_color_dot(
+    current_custom: Option<&WorkspaceTabGroupColor>,
+    theme: ThemeTokens,
+) -> gpui_kit::Div {
+    if let Some(custom) = current_custom {
+        group_color_dot(Some(custom), theme)
+    } else {
+        div()
+            .flex_none()
+            .size(px(GROUP_COLOR_DOT_SIZE))
+            .rounded_full()
+            .border_1()
+            .border_color(theme.border)
+            .bg(linear_gradient(
+                135.,
+                linear_color_stop(rgb(0x3b82f6), 0.),
+                linear_color_stop(rgb(0xec4899), 1.),
+            ))
+    }
+}
+
+/// 组操作菜单同时服务右键和标题下拉，统一复用共享右键表面样式；
+/// 颜色子菜单带真实颜色圆点、当前勾选与“自定义颜色…”入口，移动项沿用横向顶层块语义。
 ///
 /// @author kongweiguang
 pub(super) fn group_action_menu(
@@ -34,8 +86,10 @@ pub(super) fn group_action_menu(
 ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
     let entity_for_menu = entity.clone();
     let menu_group_id = group_id.clone();
-    move |mut menu, window, app| {
-        let (group, populated, close_intent, close_outside_intent) = {
+    move |menu, window, app| {
+        let theme = ThemeTokens::current(window, app).for_workbench();
+        let mut menu = crate::ui_popup::context_menu(menu, theme, None);
+        let (group, can_move_left, can_move_right, close_intent, close_outside_intent) = {
             let view = entity_for_menu.read(app);
             let Some(group) = view
                 .groups
@@ -45,46 +99,25 @@ pub(super) fn group_action_menu(
             else {
                 return menu;
             };
-            let mut populated = view
-                .groups
-                .iter()
-                .filter(|candidate| {
-                    view.projection
-                        .iter()
-                        .any(|tab| tab.group_id.as_deref() == Some(candidate.id.as_str()))
-                })
-                .cloned()
-                .collect::<Vec<_>>();
+            let (can_move_left, can_move_right) = view.can_move_group_step(&menu_group_id);
             let close_intent = view
                 .close_group_intent(&menu_group_id)
                 .filter(|intent| !intent.tab_ids().is_empty());
             let close_outside_intent = view
                 .close_outside_group_intent(&menu_group_id)
                 .filter(|intent| !intent.tab_ids().is_empty());
-            populated.sort_by_key(|group| group.order);
-            (group, populated, close_intent, close_outside_intent)
+            (
+                group,
+                can_move_left,
+                can_move_right,
+                close_intent,
+                close_outside_intent,
+            )
         };
         let has_members = close_intent
             .as_ref()
             .is_some_and(|intent| !intent.tab_ids().is_empty());
-        let position = populated
-            .iter()
-            .position(|candidate| candidate.id == group.id);
-        let move_up = position
-            .and_then(|index| index.checked_sub(1))
-            .and_then(|index| populated.get(index))
-            .map(|before| WorkspaceTabEvent::MoveGroup {
-                group_id: group.id.clone(),
-                before_group_id: Some(before.id.clone()),
-            });
-        let move_down = position.and_then(|index| {
-            populated
-                .get(index + 1)
-                .map(|_| WorkspaceTabEvent::MoveGroup {
-                    group_id: group.id.clone(),
-                    before_group_id: populated.get(index + 2).map(|next| next.id.clone()),
-                })
-        });
+
         menu = menu.item(event_item(
             entity.clone(),
             if group.collapsed {
@@ -97,37 +130,7 @@ pub(super) fn group_action_menu(
                 collapsed: !group.collapsed,
             },
         ));
-        let color_group_id = group.id.clone();
-        let color_entity = entity.clone();
-        menu = menu.separator().submenu(
-            crate::locale::text("分组颜色", "Group color"),
-            window,
-            app,
-            move |mut submenu, _, _| {
-                for (label_zh, label_en, event) in group_color_actions(&color_group_id) {
-                    submenu = submenu.item(event_item(
-                        color_entity.clone(),
-                        crate::locale::text(label_zh, label_en),
-                        event,
-                    ));
-                }
-                submenu
-            },
-        );
-        if let Some(event) = move_up.clone() {
-            menu = menu.item(event_item(
-                entity.clone(),
-                crate::locale::text("分组上移", "Move group earlier"),
-                event,
-            ));
-        }
-        if let Some(event) = move_down.clone() {
-            menu = menu.item(event_item(
-                entity.clone(),
-                crate::locale::text("分组下移", "Move group later"),
-                event,
-            ));
-        }
+
         let rename_entity = entity.clone();
         let rename_id = group.id.clone();
         menu = menu.item(
@@ -140,6 +143,135 @@ pub(super) fn group_action_menu(
                 },
             ),
         );
+
+        let color_group_id = group.id.clone();
+        let current_color = group.color.clone();
+        let color_entity = entity.clone();
+        menu = menu.separator().submenu(
+            crate::locale::text("分组颜色", "Group color"),
+            window,
+            app,
+            move |submenu, window, app| {
+                let submenu_theme = ThemeTokens::current(window, app).for_workbench();
+                let mut submenu =
+                    crate::ui_popup::context_menu(submenu, submenu_theme, Some(px(176.)));
+                for (label_zh, label_en, preset_color) in group_color_presets() {
+                    let is_selected = current_color == preset_color;
+                    let label = crate::locale::text(label_zh, label_en);
+                    let dot_color = preset_color.clone();
+                    let click_entity = color_entity.clone();
+                    let event = WorkspaceTabEvent::SetGroupColor {
+                        group_id: color_group_id.clone(),
+                        color: preset_color,
+                    };
+                    submenu = submenu.item(
+                        PopupMenuItem::element(move |window, cx| {
+                            let item_theme = ThemeTokens::current(window, cx).for_workbench();
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(group_color_dot(dot_color.as_ref(), item_theme))
+                                .child(label.clone())
+                        })
+                        .checked(is_selected)
+                        .on_click(move |_, _, app| {
+                            let event = event.clone();
+                            click_entity.update(app, |_, cx| cx.emit(event));
+                        }),
+                    );
+                }
+
+                let current_custom = current_color
+                    .as_ref()
+                    .filter(|color| matches!(color, WorkspaceTabGroupColor::Custom(_)))
+                    .cloned();
+                let custom_hex_hint = current_custom.as_ref().and_then(|color| match color {
+                    WorkspaceTabGroupColor::Custom(hex) => Some(hex.to_ascii_uppercase()),
+                    _ => None,
+                });
+                let custom_selected = current_custom.is_some();
+                let custom_entity = color_entity.clone();
+                let custom_group_id = color_group_id.clone();
+                submenu = submenu.separator().item(
+                    PopupMenuItem::element(move |window, cx| {
+                        let item_theme = ThemeTokens::current(window, cx).for_workbench();
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(custom_color_dot(current_custom.as_ref(), item_theme))
+                                    .child(crate::locale::text("自定义颜色…", "Custom color…")),
+                            )
+                            .when_some(custom_hex_hint.clone(), |row, hex| {
+                                row.child(
+                                    div()
+                                        .flex_none()
+                                        .text_size(item_theme.text_xs)
+                                        .text_color(item_theme.muted)
+                                        .child(hex),
+                                )
+                            })
+                    })
+                    .checked(custom_selected)
+                    .on_click(move |_, window, app| {
+                        let entity = custom_entity.clone();
+                        let group_id = custom_group_id.clone();
+                        window.defer(app, move |window, app| {
+                            open_custom_group_color_dialog(entity, group_id, window, app);
+                        });
+                    }),
+                );
+                submenu
+            },
+        );
+
+        if can_move_left {
+            menu = menu.item(event_item(
+                entity.clone(),
+                crate::locale::text("向左移动分组", "Move group left"),
+                WorkspaceTabEvent::MoveGroupStep {
+                    group_id: group.id.clone(),
+                    direction: GroupTabMoveDirection::Earlier,
+                },
+            ));
+        }
+        if can_move_right {
+            menu = menu.item(event_item(
+                entity.clone(),
+                crate::locale::text("向右移动分组", "Move group right"),
+                WorkspaceTabEvent::MoveGroupStep {
+                    group_id: group.id.clone(),
+                    direction: GroupTabMoveDirection::Later,
+                },
+            ));
+        }
+
+        menu = menu.separator();
+
+        // 解散分组保留标签，属于可逆整理；删除空分组才真正移除对象，按危险命令着色。
+        let ungroup = event_item(
+            entity.clone(),
+            if has_members {
+                crate::locale::text("解散分组", "Ungroup tabs")
+            } else {
+                crate::locale::text("删除空分组", "Delete empty group")
+            },
+            WorkspaceTabEvent::Ungroup(group.id.clone()),
+        );
+        menu = menu.item(if has_members {
+            ungroup
+        } else {
+            ungroup.danger()
+        });
+
         if let Some(close_intent) = close_intent {
             let close_entity = entity.clone();
             menu = menu.item(
@@ -175,25 +307,11 @@ pub(super) fn group_action_menu(
                 }),
             );
         }
-        // 解散分组保留标签，属于可逆整理；删除空分组才真正移除对象，按危险命令着色。
-        let ungroup = event_item(
-            entity.clone(),
-            if has_members {
-                crate::locale::text("解散分组", "Ungroup tabs")
-            } else {
-                crate::locale::text("删除空分组", "Delete empty group")
-            },
-            WorkspaceTabEvent::Ungroup(group.id.clone()),
-        );
-        menu.item(if has_members {
-            ungroup
-        } else {
-            ungroup.danger()
-        })
+        menu
     }
 }
 
-/// 标签右键菜单保留全部操作；TabId 与批量关闭目标在菜单打开时固定，关闭请求延至原焦点恢复后派发。
+/// 标签右键菜单统一采用共享右键样式并按动作语义分组；移入既有分组收拢为带色点子菜单，避免顶层菜单过长。
 ///
 /// @author kongweiguang
 pub(super) fn tab_action_menu(
@@ -202,10 +320,12 @@ pub(super) fn tab_action_menu(
 ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
     let view = entity.clone();
     let tab_for_rename = tab_id.clone();
-    move |mut menu, _, app| {
+    move |menu, window, app| {
+        let theme = ThemeTokens::current(window, app).for_workbench();
+        let mut menu = crate::ui_popup::context_menu(menu, theme, None);
         let (
             current_group_id,
-            groups,
+            target_groups,
             right_intent,
             others_intent,
             group_others_intent,
@@ -233,9 +353,16 @@ pub(super) fn tab_action_menu(
             let group_tab_position = group_tab_ids
                 .iter()
                 .position(|candidate| candidate == &tab_for_rename);
+            let mut target_groups = tabs
+                .groups
+                .iter()
+                .filter(|group| current_group_id.as_deref() != Some(group.id.as_str()))
+                .cloned()
+                .collect::<Vec<_>>();
+            target_groups.sort_by_key(|group| group.order);
             (
                 current_group_id,
-                tabs.groups.clone(),
+                target_groups,
                 tabs.close_right_intent(&tab_for_rename)
                     .filter(|intent| !intent.tab_ids().is_empty()),
                 tabs.close_others_intent(&tab_for_rename)
@@ -252,22 +379,27 @@ pub(super) fn tab_action_menu(
         if !exists {
             return menu;
         }
-        if tab_kind == Some(WorkspaceTabKind::SftpWorkbench) {
+        if let Some(kind) = tab_kind.as_ref().filter(|kind| kind.is_transient()) {
+            let close_label = match kind {
+                WorkspaceTabKind::SftpWorkbench => {
+                    crate::locale::text("关闭工作台", "Close workbench")
+                }
+                WorkspaceTabKind::Preferences => crate::locale::text("关闭设置", "Close settings"),
+                _ => crate::locale::text("关闭", "Close"),
+            };
             let close_entity = view.clone();
             let close_id = tab_for_rename.clone();
-            return menu.item(
-                PopupMenuItem::new(crate::locale::text("关闭工作台", "Close workbench"))
-                    .danger()
-                    .on_click(move |_, window, app| {
-                        let tab_id = close_id.clone();
-                        let close_entity = close_entity.clone();
-                        window.defer(app, move |window, app| {
-                            close_entity.update(app, |tabs, cx| {
-                                tabs.request_close_tab(tab_id, window, cx);
-                            });
+            return menu.item(PopupMenuItem::new(close_label).danger().on_click(
+                move |_, window, app| {
+                    let tab_id = close_id.clone();
+                    let close_entity = close_entity.clone();
+                    window.defer(app, move |window, app| {
+                        close_entity.update(app, |tabs, cx| {
+                            tabs.request_close_tab(tab_id, window, cx);
                         });
-                    }),
-            );
+                    });
+                },
+            ));
         }
         if tab_kind == Some(WorkspaceTabKind::Terminal) {
             let label = if secondary_window {
@@ -312,6 +444,8 @@ pub(super) fn tab_action_menu(
             ),
         );
 
+        menu = menu.separator();
+
         let create_entity = view.clone();
         let create_tab_id = tab_for_rename.clone();
         menu = menu.item(
@@ -343,21 +477,43 @@ pub(super) fn tab_action_menu(
                 },
             ));
         }
-        for group in &groups {
-            if current_group_id.as_deref() == Some(group.id.as_str()) {
-                continue;
-            }
-            menu = menu.item(event_item(
-                view.clone(),
-                crate::locale::text(
-                    format!("移入分组：{}", group.title),
-                    format!("Move to group: {}", group.title),
-                ),
-                WorkspaceTabEvent::MoveToGroup {
-                    tab_id: tab_for_rename.clone(),
-                    group_id: Some(group.id.clone()),
+        if !target_groups.is_empty() {
+            let move_entity = view.clone();
+            let move_tab_id = tab_for_rename.clone();
+            menu = menu.submenu(
+                crate::locale::text("移入分组", "Move to group"),
+                window,
+                app,
+                move |submenu, window, app| {
+                    let submenu_theme = ThemeTokens::current(window, app).for_workbench();
+                    let mut submenu = crate::ui_popup::context_menu(submenu, submenu_theme, None);
+                    for group in &target_groups {
+                        let dot_color = group.color.clone();
+                        let title = group.title.clone();
+                        let click_entity = move_entity.clone();
+                        let event = WorkspaceTabEvent::MoveToGroup {
+                            tab_id: move_tab_id.clone(),
+                            group_id: Some(group.id.clone()),
+                        };
+                        submenu = submenu.item(
+                            PopupMenuItem::element(move |window, cx| {
+                                let item_theme = ThemeTokens::current(window, cx).for_workbench();
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(group_color_dot(dot_color.as_ref(), item_theme))
+                                    .child(title.clone())
+                            })
+                            .on_click(move |_, _, app| {
+                                let event = event.clone();
+                                click_entity.update(app, |_, cx| cx.emit(event));
+                            }),
+                        );
+                    }
+                    submenu
                 },
-            ));
+            );
         }
 
         if let Some(group_id) = current_group_id.as_ref() {
@@ -384,6 +540,8 @@ pub(super) fn tab_action_menu(
                 ));
             }
         }
+
+        menu = menu.separator();
 
         let close_entity = view.clone();
         let close_id = tab_for_rename.clone();
@@ -461,6 +619,7 @@ pub(super) fn tab_action_menu(
 }
 
 /// 插件标签和不可用类型分别标识，避免把已注册内容误称为不支持。
+///
 /// @author kongweiguang
 pub(super) fn tab_kind_label(kind: &WorkspaceTabKind) -> SharedString {
     match kind {
@@ -469,6 +628,7 @@ pub(super) fn tab_kind_label(kind: &WorkspaceTabKind) -> SharedString {
         WorkspaceTabKind::SftpWorkbench => crate::locale::text("SFTP", "SFTP"),
         WorkspaceTabKind::FileWorkspace => crate::locale::text("文件工作区", "File workspace"),
         WorkspaceTabKind::WorkspaceFile => crate::locale::text("文件", "File"),
+        WorkspaceTabKind::Preferences => crate::locale::text("设置", "Settings"),
         WorkspaceTabKind::Extension(name) => {
             crate::locale::text(format!("扩展：{name}"), format!("Extension: {name}"))
         }

@@ -389,16 +389,8 @@ fn target_presentation_tracks_tab_rename_and_merges_identical_names() {
 /// @author kongweiguang
 #[test]
 fn snippet_editor_modal_blocks_logical_pane_input_routing() {
-    assert!(logical_input_modal_blocked(
-        false, false, true, false, false
-    ));
-    assert!(!logical_input_modal_blocked(
-        false, false, false, false, false
-    ));
-    assert!(logical_input_modal_blocked(
-        false, false, false, true, false
-    ));
-    assert!(logical_input_modal_blocked(
-        false, false, false, false, true
-    ));
+    assert!(logical_input_modal_blocked(false, true, false, false));
+    assert!(!logical_input_modal_blocked(false, false, false, false));
+    assert!(logical_input_modal_blocked(false, false, true, false));
+    assert!(logical_input_modal_blocked(false, false, false, true));
 }

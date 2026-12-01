@@ -926,7 +926,14 @@ fn compose_metadata(labels: &[(String, String)]) -> Option<ComposeMetadata> {
     }
     let config_files = get("com.docker.compose.project.config_files")
         .or_else(|| get("com.docker.compose.config_files"))
-        .map(|value| value.split(',').map(str::to_owned).collect::<Vec<String>>())
+        .map(|value| {
+            value
+                .split(',')
+                .map(str::trim)
+                .filter(|path| !path.is_empty())
+                .map(str::to_owned)
+                .collect::<Vec<String>>()
+        })
         .unwrap_or_default();
     let config_paths = config_files.clone();
     Some(ComposeMetadata {

@@ -300,3 +300,23 @@ fn interrupted_preview_reenables_refresh_with_a_recoverable_error() {
     assert!(state.error().is_some());
     assert_eq!(state.selected_path(), Some(path.as_str()));
 }
+
+/// 多文件选择器只显示文件名，兼容 POSIX/Windows 路径及尾随分隔符。
+///
+/// @author kongweiguang
+#[test]
+fn compose_yaml_display_name_extracts_basename_for_posix_and_windows_paths() {
+    assert_eq!(
+        compose_yaml_display_name("/srv/web/compose.override.yaml"),
+        "compose.override.yaml"
+    );
+    assert_eq!(
+        compose_yaml_display_name(r"C:\srv\web\docker-compose.yml"),
+        "docker-compose.yml"
+    );
+    assert_eq!(
+        compose_yaml_display_name("/srv/web/compose.yaml/"),
+        "compose.yaml"
+    );
+    assert_eq!(compose_yaml_display_name("compose.yaml"), "compose.yaml");
+}

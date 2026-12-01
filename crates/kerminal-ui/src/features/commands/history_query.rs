@@ -2,6 +2,7 @@
 //!
 //! @author kongweiguang
 
+use gpui_kit::SharedString;
 use kerminal_application::commands::CommandHistoryClearRequest;
 use kerminal_domain::{
     commands::{
@@ -154,4 +155,71 @@ pub(super) fn page_window(page: usize, total: usize, page_size: usize) -> (usize
     let page = page.clamp(1, page_count);
     let start = (page - 1) * page_size;
     (page, start, (start + page_size).min(total))
+}
+
+/// 命令历史以 Unix 秒存储并用本机月日时分展示；非数字和非法时间原样保留，避免伪造日期。
+///
+/// @author kongweiguang
+pub(super) fn history_timestamp(value: &str) -> String {
+    value
+        .parse::<i64>()
+        .ok()
+        .filter(|seconds| *seconds > 0)
+        .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
+        .map(|timestamp| {
+            timestamp
+                .with_timezone(&chrono::Local)
+                .format("%m/%d %H:%M")
+                .to_string()
+        })
+        .unwrap_or_else(|| value.to_owned())
+}
+
+/// 历史来源的 UI 标签与领域枚举一一对应，避免直接打印原始 Debug 名称。
+///
+/// @author kongweiguang
+pub(super) fn source_label(source: CommandHistorySource) -> SharedString {
+    match source {
+        CommandHistorySource::User => crate::locale::text("用户", "User"),
+        CommandHistorySource::Broadcast => crate::locale::text("批量", "Broadcast"),
+        CommandHistorySource::Snippet => crate::locale::text("片段", "Snippet"),
+        CommandHistorySource::Workflow => crate::locale::text("工作流", "Workflow"),
+        CommandHistorySource::Tool => crate::locale::text("工具", "Tool"),
+    }
+}
+
+/// 历史目标类型的本地化短标签，供右栏历史与命令工作区共用。
+///
+/// @author kongweiguang
+pub(super) fn target_label(target: CommandHistoryTarget) -> SharedString {
+    match target {
+        CommandHistoryTarget::Local => crate::locale::text("本地", "Local"),
+        CommandHistoryTarget::Ssh => crate::locale::text("SSH", "SSH"),
+        CommandHistoryTarget::Telnet => crate::locale::text("Telnet", "Telnet"),
+        CommandHistoryTarget::Serial => crate::locale::text("串口", "Serial"),
+        CommandHistoryTarget::Container => crate::locale::text("容器", "Container"),
+    }
+}
+
+/// 组装命令工作区历史行的可读元信息，统一本地化来源/目标/工作目录与本机时间戳格式。
+///
+/// @author kongweiguang
+pub(super) fn history_workspace_metadata(entry: &CommandHistoryEntry) -> String {
+    let source = source_label(entry.source);
+    let target = target_label(entry.target);
+    let cwd = entry
+        .cwd
+        .as_deref()
+        .map(str::trim)
+        .filter(|cwd| !cwd.is_empty())
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(|| {
+            crate::locale::text("工作目录未知", "Working directory unknown").to_string()
+        });
+    let created_at = history_timestamp(&entry.created_at);
+    if created_at.trim().is_empty() {
+        format!("{source} · {target} · {cwd}")
+    } else {
+        format!("{source} · {target} · {cwd} · {created_at}")
+    }
 }

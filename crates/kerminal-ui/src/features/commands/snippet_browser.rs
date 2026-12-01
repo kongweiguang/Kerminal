@@ -431,6 +431,7 @@ impl CommandsView {
     /// @author kongweiguang
     pub(super) fn refresh_snippet_page(&mut self, cx: &mut Context<Self>) {
         self.snippet_inline_preview = SnippetInlinePreview::Collapsed;
+        self.snippet_focused_index = None;
         self.snippet_query_generation = self.snippet_query_generation.wrapping_add(1).max(1);
         self.snippet_next_cursor = None;
         self.snippet_page_retry_cursor = None;
@@ -449,6 +450,7 @@ impl CommandsView {
             return;
         }
         self.snippet_inline_preview = SnippetInlinePreview::Collapsed;
+        self.snippet_focused_index = None;
         self.snippet_query_generation = self.snippet_query_generation.wrapping_add(1).max(1);
         self.snippet_next_cursor = None;
         self.snippet_page_retry_cursor = None;
@@ -488,6 +490,7 @@ impl CommandsView {
         }
         self.cancel_pending_snippet_command_request(cx);
         self.snippet_inline_preview = SnippetInlinePreview::Collapsed;
+        self.snippet_focused_index = None;
         self.snippet_query_generation = self.snippet_query_generation.wrapping_add(1).max(1);
         self.snippet_catalog_section = section;
         self.snippet_next_cursor = None;
@@ -697,6 +700,7 @@ impl CommandsView {
     }
 
     /// 复制已显示的精确定义模板；读回时复核 revision，避免把后台新版本当成当前行内容。
+    /// 常规成功保持安静，不再向底部状态条写常驻提示。
     ///
     /// @author kongweiguang
     pub(super) fn copy_snippet(&mut self, key: SnippetPreferenceKey, cx: &mut Context<Self>) {
@@ -726,10 +730,6 @@ impl CommandsView {
         let (generation, cancellation) = self.begin_snippet_copy();
         let commands = self.commands.clone();
         let executor = self.executor.clone();
-        self.status = Some(command_message(
-            "正在复制片段模板…",
-            "Copying snippet template…",
-        ));
         cx.spawn(async move |this, cx| {
             let result = executor
                 .run_cancellable(cancellation.clone(), move |operation_cancel| async move {
@@ -770,10 +770,6 @@ impl CommandsView {
                 match result {
                     Ok(template) => {
                         cx.write_to_clipboard(ClipboardItem::new_string(template));
-                        view.status = Some(command_message(
-                            "片段模板已交给系统剪贴板",
-                            "Snippet template was sent to the system clipboard",
-                        ));
                     }
                     Err(error) => view.status = Some(error.public_message().to_owned()),
                 }
@@ -795,7 +791,8 @@ impl CommandsView {
         self.copy_snippet(key, cx);
     }
 
-    /// 复制只展开当前表单中的非敏感命令；处理函数复核敏感状态，避免 UI 禁用之外的调用绕过限制。
+    /// 复制只展开当前表单中的非敏感命令；处理函数复核变量校验与敏感状态，避免绕过限制。
+    /// 常规成功保持安静，错误仅写当前可见表面。
     ///
     /// @author kongweiguang
     pub(super) fn copy_snippet_preview(
@@ -809,38 +806,45 @@ impl CommandsView {
                 && selected.revision.is_some() == (key.origin == SnippetCatalogOrigin::User)
         });
         if !selected_matches {
-            self.status = Some(command_message(
-                "片段详情已变化，未复制命令",
-                "The selected snippet changed; no command was copied",
-            ));
-            cx.notify();
+            self.set_snippet_feedback(
+                command_message(
+                    "片段详情已变化，未复制命令",
+                    "The selected snippet changed; no command was copied",
+                ),
+                cx,
+            );
+            return;
+        }
+        if !self.ensure_snippet_variables_valid(cx) {
             return;
         }
         let Some(mut rendered) = super::snippet_fill::render_selected_snippet_direct(self, cx)
         else {
-            self.status = Some(command_message("请先选择片段", "Select a snippet first"));
-            cx.notify();
+            self.set_snippet_feedback(
+                command_message("请先选择片段", "Select a snippet first"),
+                cx,
+            );
             return;
         };
         if rendered.command.trim().is_empty() {
-            self.status = Some(command_message(
-                "命令片段内容为空",
-                "Snippet command is empty",
-            ));
-            cx.notify();
+            self.set_snippet_feedback(
+                command_message("命令片段内容为空", "Snippet command is empty"),
+                cx,
+            );
             return;
         }
         if !snippet_preview_copy_is_allowed(rendered.sensitive) {
             rendered.command.zeroize();
-            self.status = Some(command_message(
-                "含敏感值的命令不能复制",
-                "Commands with sensitive values cannot be copied",
-            ));
-            cx.notify();
+            self.set_snippet_feedback(
+                command_message(
+                    "含敏感值的命令不能复制",
+                    "Commands with sensitive values cannot be copied",
+                ),
+                cx,
+            );
             return;
         }
         cx.write_to_clipboard(ClipboardItem::new_string(rendered.command));
-        self.status = Some(command_message("命令已复制", "Command copied"));
         cx.notify();
     }
     /// 将当前只读内置定义另存为新的用户定义；创建 CAS 与精确读回避免覆盖或盲目重试。
@@ -855,27 +859,33 @@ impl CommandsView {
             || self.confirm_snippet_delete
             || self.pending_snippet_transition.is_some()
         {
-            self.status = Some(command_message(
-                "请先完成当前片段操作，再保存到我的",
-                "Finish the current snippet operation before saving a copy",
-            ));
-            cx.notify();
+            self.set_snippet_feedback(
+                command_message(
+                    "请先完成当前片段操作，再保存到我的",
+                    "Finish the current snippet operation before saving a copy",
+                ),
+                cx,
+            );
             return;
         }
         let Some(selected) = self.selected_snippet.as_ref() else {
-            self.status = Some(command_message(
-                "请先打开内置片段详情",
-                "Open a built-in snippet before saving a copy",
-            ));
-            cx.notify();
+            self.set_snippet_feedback(
+                command_message(
+                    "请先打开内置片段详情",
+                    "Open a built-in snippet before saving a copy",
+                ),
+                cx,
+            );
             return;
         };
         if self.snippet_is_new || selected.revision.is_some() {
-            self.status = Some(command_message(
-                "只有内置片段可以另存到我的",
-                "Only a built-in snippet can be saved as a user copy",
-            ));
-            cx.notify();
+            self.set_snippet_feedback(
+                command_message(
+                    "只有内置片段可以另存到我的",
+                    "Only a built-in snippet can be saved as a user copy",
+                ),
+                cx,
+            );
             return;
         }
         let source = selected.definition.clone();
@@ -885,11 +895,13 @@ impl CommandsView {
         };
         if let Some(pending) = self.pending_builtin_copy.clone() {
             if !pending_builtin_copy_matches_source(&pending, &source_key) {
-                self.status = Some(command_message(
-                    "另一个内置片段的保存结果仍待核对；请先打开原片段再核对，不会重新创建",
-                    "A copy of another built-in snippet still needs reconciliation; reopen that source to check it. No new copy will be created",
-                ));
-                cx.notify();
+                self.set_snippet_feedback(
+                    command_message(
+                        "另一个内置片段的保存结果仍待核对；请先打开原片段再核对，不会重新创建",
+                        "A copy of another built-in snippet still needs reconciliation; reopen that source to check it. No new copy will be created",
+                    ),
+                    cx,
+                );
                 return;
             }
             self.reconcile_builtin_snippet_copy(pending, window, cx);
@@ -898,8 +910,7 @@ impl CommandsView {
         let values = match self.collect_snippet_draft_values(cx) {
             Ok(values) => values,
             Err(message) => {
-                self.status = Some(message);
-                cx.notify();
+                self.set_snippet_feedback(message, cx);
                 return;
             }
         };
@@ -918,10 +929,7 @@ impl CommandsView {
         let generation = self.snippet_generation;
         self.pending_builtin_copy = Some(pending_copy);
         self.snippet_saving = true;
-        self.status = Some(command_message(
-            "正在将内置片段另存到我的…",
-            "Saving a user copy of the built-in snippet…",
-        ));
+        self.snippet_editor_status = None;
         cx.spawn_in(window, async move |this, cx| {
             let save_definition = expected_definition.clone();
             let save_result = executor
@@ -998,10 +1006,7 @@ impl CommandsView {
         self.snippet_generation = self.snippet_generation.wrapping_add(1).max(1);
         let generation = self.snippet_generation;
         self.snippet_saving = true;
-        self.status = Some(command_message(
-            "正在核对原片段副本的固定 ID…",
-            "Checking the original snippet copy ID…",
-        ));
+        self.snippet_editor_status = None;
         cx.spawn_in(window, async move |this, cx| {
             let result = executor
                 .run(move |cancellation| async move {
@@ -1032,10 +1037,13 @@ impl CommandsView {
                     match result {
                         Ok(_) => {
                             view.pending_builtin_copy = None;
-                            view.status = Some(command_message(
-                                "已确认用户副本存在；当前内置详情和运行变量保持不变",
-                                "The user copy is confirmed. The current built-in detail and runtime variables were kept",
-                            ));
+                            view.set_snippet_feedback(
+                                command_message(
+                                    "已确认用户副本存在；当前内置详情和运行变量保持不变",
+                                    "The user copy is confirmed. The current built-in detail and runtime variables were kept",
+                                ),
+                                cx,
+                            );
                             view.reload_panel(PanelReload::Session, cx);
                             // 用户副本已确认，目录条目发生变化；整页重读不再覆盖片段页。
                             view.refresh_snippet_page(cx);
@@ -1046,7 +1054,7 @@ impl CommandsView {
                                 view.refresh_snippet_page(cx);
                             }
                             // 读回失败或暂未出现都不能证明原提交失败，因此继续保留 ID。
-                            view.status = Some(error.public_message().to_owned());
+                            view.set_snippet_feedback(error.public_message().to_owned(), cx);
                         }
                     }
                     cx.notify();
@@ -1081,33 +1089,36 @@ impl CommandsView {
             }
             Ok(_) => {
                 self.snippet_saving = false;
-                self.status = Some(command_message(
-                    "保存回执与预留的副本不一致；原 ID 已保留待核对",
-                    "The save receipt does not match the reserved copy; its original ID is retained for reconciliation",
-                ));
+                self.set_snippet_feedback(
+                    command_message(
+                        "保存回执与预留的副本不一致；原 ID 已保留待核对",
+                        "The save receipt does not match the reserved copy; its original ID is retained for reconciliation",
+                    ),
+                    cx,
+                );
                 // 回执表明已存在一个副本，目录以真实状态为准。
                 self.refresh_snippet_page(cx);
-                cx.notify();
             }
             Err(error) if error.public_code() == PublicErrorCode::OutcomeUnknown => {
                 self.snippet_saving = false;
-                self.status = Some(command_message(
-                    "另存结果未知。再次点击“查询保存结果”只核对原 ID，不会重新创建",
-                    "The copy result is unknown. Clicking “Check save result” again only checks the original ID and will not create another copy",
-                ));
+                self.set_snippet_feedback(
+                    command_message(
+                        "另存结果未知。再次点击“查询保存结果”只核对原 ID，不会重新创建",
+                        "The copy result is unknown. Clicking “Check save result” again only checks the original ID and will not create another copy",
+                    ),
+                    cx,
+                );
                 // 结果未知时副本可能已写入，目录需回读真实状态。
                 self.refresh_snippet_page(cx);
-                cx.notify();
             }
             Err(error) => {
                 self.pending_builtin_copy = None;
                 self.snippet_saving = false;
-                self.status = Some(error.public_message().to_owned());
+                self.set_snippet_feedback(error.public_message().to_owned(), cx);
                 if builtin_copy_failure_may_have_created_item(error.public_code()) {
                     // 基础设施/超时同样可能已写入副本；只回读目录，不重放创建。
                     self.refresh_snippet_page(cx);
                 }
-                cx.notify();
             }
         }
     }
@@ -1469,6 +1480,7 @@ impl CommandsView {
             return;
         }
         self.snippet_editor_open = open;
+        self.snippet_editor_status = None;
         self.snippet_editor_generation = self.snippet_editor_generation.wrapping_add(1).max(1);
         cx.emit(SnippetEditorVisibilityChanged {
             open: self.snippet_overlay_open(),
@@ -1569,11 +1581,12 @@ impl CommandsView {
         focus_command_draft: bool,
         cx: &mut Context<Self>,
     ) {
-        if self.snippet_saving
-            || self.confirm_snippet_delete
-            || self.pending_snippet_transition.is_some()
-        {
-            self.status = Some(command_message(
+        if snippet_editor_close_blocked(
+            self.snippet_saving,
+            self.confirm_snippet_delete,
+            self.pending_snippet_transition.is_some(),
+        ) {
+            self.snippet_editor_status = Some(command_message(
                 "请先完成当前片段确认，再关闭编辑器",
                 "Finish the pending snippet decision before closing the editor",
             ));
@@ -1583,12 +1596,96 @@ impl CommandsView {
         self.set_snippet_editor_open_with_focus(false, focus_command_draft, cx);
     }
 
+    /// 键盘上下移动目录列表选中行；列表为空时清除聚焦索引。
+    ///
+    /// @author kongweiguang
+    pub(super) fn move_snippet_list_focus(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let len = self.snippet_page_items.len();
+        if len == 0 {
+            if self.snippet_focused_index.take().is_some() {
+                cx.notify();
+            }
+            return;
+        }
+        let next = match self.snippet_focused_index {
+            Some(current) => {
+                let current = current.min(len - 1) as isize;
+                (current + delta).rem_euclid(len as isize) as usize
+            }
+            None => {
+                if delta < 0 {
+                    len - 1
+                } else {
+                    0
+                }
+            }
+        };
+        self.snippet_focused_index = Some(next);
+        cx.notify();
+    }
+
+    /// 键盘 Enter 激活当前聚焦列表行：切换行内预览，不跳过过期筛选检查。
+    ///
+    /// @author kongweiguang
+    pub(super) fn activate_focused_snippet(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(index) = self.snippet_focused_index else {
+            return false;
+        };
+        let Some(item) = self.snippet_page_items.get(index) else {
+            return false;
+        };
+        let query = self.snippet_query.read(cx).value().to_string();
+        if snippet_page_is_stale(
+            self.snippet_page_loaded_section,
+            self.snippet_page_loaded_query.as_deref(),
+            self.snippet_catalog_section,
+            &query,
+            self.snippet_page_error.is_some(),
+            self.snippet_page_retry_cursor.is_some(),
+        ) {
+            return false;
+        }
+        let key = SnippetPreferenceKey {
+            origin: item.origin,
+            snippet_id: item.id.clone(),
+        };
+        self.toggle_snippet_preview(key, window, cx);
+        true
+    }
+
+    /// 按当前打开表面归属写入片段反馈，避免编辑弹层错误污染主面板底栏。
+    ///
+    /// @author kongweiguang
+    pub(super) fn set_snippet_feedback(&mut self, message: String, cx: &mut Context<Self>) {
+        if self.snippet_editor_open {
+            self.snippet_editor_status = Some(message);
+        } else {
+            self.status = Some(message);
+        }
+        cx.notify();
+    }
+
     /// modal 子视图仅委托 C 的同一表单 renderer，避免工具栏槽与根弹层双挂输入实体。
     ///
     /// @author kongweiguang
     pub fn handle_snippet_editor_modal_escape(&mut self, cx: &mut Context<Self>) {
         self.handle_snippet_editor_escape(cx);
     }
+}
+
+/// 编辑器关闭门禁与顶部关闭按钮共享同一判定，确保紧凑态与宽态不会因隐藏确认条形成死锁。
+///
+/// @author kongweiguang
+pub(super) fn snippet_editor_close_blocked(
+    saving: bool,
+    confirm_delete: bool,
+    pending_transition: bool,
+) -> bool {
+    saving || confirm_delete || pending_transition
 }
 
 #[cfg(test)]

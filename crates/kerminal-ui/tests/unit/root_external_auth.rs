@@ -1398,79 +1398,6 @@ fn click_root_button(visual: &mut VisualTestContext, selector: &str) {
     visual.update(|window, app| window.draw(app).clear(app));
 }
 
-/// 自定义器的末行必须能滚入真实命中区，且滚动不能移动页脚；覆盖曾只采集静态图的两种尺寸。
-///
-/// @author kongweiguang
-#[gpui_kit::test]
-fn tool_customizer_last_controls_scroll_into_view_without_moving_footer(app: &mut TestAppContext) {
-    use gpui_kit::{ScrollDelta, ScrollEvent, point, px, size};
-
-    let (runtime, root, _, _, visual) = fixture(app);
-    settle(&runtime, visual);
-    visual.update(|window, _| window.activate_window());
-    visual.run_until_parked();
-    for (width, height) in [(800., 600.), (1440., 900.)] {
-        visual.simulate_resize(size(px(width), px(height)));
-        visual.update(|window, app| {
-            root.update(app, |root, cx| root.open_tool_rail_customizer(window, cx));
-        });
-        for _ in 0..2 {
-            visual.run_until_parked();
-            visual.update(|window, app| window.draw(app).clear(app));
-        }
-        let (footer, first) = visual.update(|window, app| {
-            assert!(
-                root.read(app)
-                    .tool_rail_customizer
-                    .as_ref()
-                    .is_some_and(|customizer| customizer.read(app).is_open())
-            );
-            let button = |id: &str| {
-                gpui_kit::base::test_support::snapshots(window)
-                    .into_iter()
-                    .filter(|node| node.visible() && node.path().contains(&id.to_owned().into()))
-                    .min_by_key(|node| node.path().len())
-                    .unwrap_or_else(|| panic!("customizer control {id} is mounted"))
-                    .bounds()
-            };
-            (
-                button("tool-rail-customizer-cancel"),
-                button("tool-rail-placement-AgentLauncher"),
-            )
-        });
-        assert!(footer.top() >= px(0.) && footer.bottom() <= px(height));
-        visual.simulate_mouse_move(first.center(), None, Default::default());
-        visual.simulate_event(ScrollEvent {
-            position: first.center(),
-            delta: ScrollDelta::Pixels(point(px(0.), px(-5_000.))),
-            ..Default::default()
-        });
-        visual.run_until_parked();
-        visual.update(|window, app| {
-            window.draw(app).clear(app);
-            let last =
-                gpui_kit::base::test_support::find(window, &[], &"tool-rail-placement-Logs".into())
-                    .expect("last tool placement is mounted");
-            assert!(last.visible());
-            assert!(last.bounds().top() >= px(0.));
-            assert!(
-                last.bounds().bottom() <= footer.top(),
-                "{width} × {height}: {:?}",
-                last.bounds()
-            );
-            let after = gpui_kit::base::test_support::find(
-                window,
-                &[],
-                &"tool-rail-customizer-cancel".into(),
-            )
-            .expect("footer remains mounted")
-            .bounds();
-            assert_eq!(after, footer, "scrolling must keep footer actions stable");
-        });
-        click_root_button(visual, "tool-rail-customizer-cancel");
-    }
-}
-
 /// 点击真实标签的正文命中区域，避免把关闭按钮或直接发事件当作导航验收。
 ///
 /// @author kongweiguang
@@ -1587,7 +1514,7 @@ fn compact_transfer_tab_inherited_drawer_does_not_block_host_search(app: &mut Te
     let (_runtime, _file_runtime, root, _, transfer_id, visual) =
         compact_transfer_fixture(app, true);
     click_root_button(visual, "workbench-toggle-host-sidebar");
-    click_root_button(visual, "host-navigation-sftp-workbench");
+    click_root_button(visual, "workbench-sftp-workbench");
     assert!(root.read_with(visual, |root, _| !root.compact_tool_drawer_open));
     click_root_tab(visual, &transfer_id);
     visual.update(|_, app| {
@@ -1730,17 +1657,18 @@ fn compact_transfer_tab_modal_does_not_take_drawer_focus(app: &mut TestAppContex
         compact_transfer_fixture(app, true);
     visual.update(|window, app| {
         root.update(app, |root, cx| {
-            root.open_preferences_modal(window, cx);
+            root.connections_modal_open = true;
+            window.focus(&root.connections_modal_focus_handle, cx);
             let event = WorkspaceTabEvent::Activate(transfer_id.clone());
             assert!(root.handle_workspace_tab_event(&event, window, cx));
             root.activate_workspace_tab_surface(&transfer_id, true, window, cx);
         });
         window.draw(app).clear(app);
         let root = root.read(app);
-        assert!(root.preferences_modal_open);
+        assert!(root.connections_modal_open);
         assert!(root.compact_tool_drawer_open);
         assert!(
-            root.preferences_modal_focus_handle
+            root.connections_modal_focus_handle
                 .contains_focused(window, app)
         );
     });
@@ -1756,7 +1684,7 @@ fn compact_transfer_tab_background_activation_does_not_steal_focus(app: &mut Tes
     let (_runtime, _file_runtime, root, _, transfer_id, visual) =
         compact_transfer_fixture(app, true);
     click_root_button(visual, "workbench-toggle-host-sidebar");
-    click_root_button(visual, "host-navigation-sftp-workbench");
+    click_root_button(visual, "workbench-sftp-workbench");
     visual.update(|window, app| {
         root.update(app, |root, cx| {
             window.focus(&root.focus_handle, cx);
@@ -1786,7 +1714,7 @@ fn compact_host_sftp_workbench_reveals_center_and_can_reopen_tool(app: &mut Test
         assert!(root.compact_host_drawer_open);
         assert!(!root.compact_tool_drawer_open);
     });
-    click_root_button(visual, "host-navigation-sftp-workbench");
+    click_root_button(visual, "workbench-sftp-workbench");
     visual.update(|window, app| {
         let root = root.read(app);
         assert!(root.shared_sftp_workbench_is_selected());
@@ -1820,7 +1748,7 @@ fn compact_existing_sftp_workbench_tab_reveals_center(app: &mut TestAppContext) 
             .unwrap()
     });
     click_root_button(visual, "workbench-toggle-host-sidebar");
-    click_root_button(visual, "host-navigation-sftp-workbench");
+    click_root_button(visual, "workbench-sftp-workbench");
     let workbench_tab = root.read_with(visual, |root, _| root.sftp_workbench_tab_id.clone());
     click_root_tab(visual, &editor_tab);
     assert!(root.read_with(visual, |root, _| root.center_panel == CenterPanel::Editor));
@@ -1882,7 +1810,7 @@ fn assert_compact_host_workbench_without_active_tab(app: &mut TestAppContext, co
     assert!(root.read_with(visual, |root, _| root.compact_tool_drawer_open));
     click_root_button(visual, "workbench-toggle-host-sidebar");
     assert!(root.read_with(visual, |root, _| root.compact_host_drawer_open));
-    click_root_button(visual, "host-navigation-sftp-workbench");
+    click_root_button(visual, "workbench-sftp-workbench");
     visual.update(|window, app| {
         let root = root.read(app);
         assert!(root.shared_sftp_workbench_is_selected());
@@ -1953,15 +1881,22 @@ fn compact_host_sftp_workbench_with_empty_controller(app: &mut TestAppContext) {
     assert_compact_host_workbench_without_active_tab(app, true);
 }
 
-/// 文件服务缺失时实际按钮给出错误并保留主机抽屉，避免失败后丢失原操作位置。
+/// 文件服务缺失时工具栏自动隐藏 SFTP 工作台入口，迟到打开请求给出错误并保留主机抽屉，避免失败后丢失原操作位置。
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
 fn compact_host_sftp_workbench_unavailable_keeps_host_drawer(app: &mut TestAppContext) {
     let (_runtime, _file_runtime, root, _, _, _, visual) = compact_editor_fixture(app);
     click_root_button(visual, "workbench-toggle-host-sidebar");
-    click_root_button(visual, "host-navigation-sftp-workbench");
     visual.update(|window, app| {
+        window.draw(app).clear(app);
+        assert!(
+            window
+                .debug_selector_bounds("workbench-sftp-workbench")
+                .is_none(),
+            "文件服务缺失时工具栏不得渲染 SFTP 工作台按钮"
+        );
+        assert!(!root.update(app, |root, cx| root.open_shared_sftp_workbench(window, cx)));
         let root = root.read(app);
         assert_eq!(root.center_panel, CenterPanel::Editor);
         assert!(root.status.is_some());
@@ -1985,7 +1920,10 @@ fn compact_host_sftp_workbench_modal_rejection_keeps_host_drawer(app: &mut TestA
     attach_fixture_shared_files(&root, visual);
     click_root_button(visual, "workbench-toggle-host-sidebar");
     visual.update(|window, app| {
-        root.update(app, |root, cx| root.open_preferences_modal(window, cx));
+        root.update(app, |root, cx| {
+            root.connections_modal_open = true;
+            window.focus(&root.connections_modal_focus_handle, cx);
+        });
         let navigation = root.read(app).host_navigation.clone().unwrap();
         navigation.update(app, |_, cx| {
             cx.emit(HostNavigationEvent::OpenSftpWorkbenchRequested);
@@ -1996,11 +1934,11 @@ fn compact_host_sftp_workbench_modal_rejection_keeps_host_drawer(app: &mut TestA
         window.draw(app).clear(app);
         let root = root.read(app);
         assert_eq!(root.center_panel, CenterPanel::Editor);
-        assert!(root.preferences_modal_open);
+        assert!(root.connections_modal_open);
         assert!(root.compact_host_drawer_open);
         assert!(!root.compact_tool_drawer_open);
         assert!(
-            root.preferences_modal_focus_handle
+            root.connections_modal_focus_handle
                 .contains_focused(window, app)
         );
     });
@@ -2022,7 +1960,7 @@ fn wide_host_sftp_workbench_preserves_docked_tool(app: &mut TestAppContext) {
         window.draw(app).clear(app);
         root.read(app).right_dock_collapsed
     });
-    click_root_button(visual, "host-navigation-sftp-workbench");
+    click_root_button(visual, "workbench-sftp-workbench");
     visual.update(|_, app| {
         root.update(app, |root, _| {
             assert!(root.shared_sftp_workbench_is_selected());
@@ -3282,12 +3220,9 @@ fn assert_compact_files_placement_keeps_rows(
         row.origin.y >= list.origin.y && row.bottom() <= list.bottom(),
         "file row escaped the list in {placement:?}: row={row:?}, list={list:?}"
     );
-    let transfer_header = visual
-        .debug_bounds("rr-files-transfer-history")
-        .expect("transfer header stays mounted");
     assert!(
-        transfer_header.origin.y >= list.bottom(),
-        "transfer header must follow the file list in {placement:?}: header={transfer_header:?}, list={list:?}"
+        visual.debug_bounds("rr-files-transfer-history").is_none(),
+        "empty local files browser should hide the idle transfer bar in {placement:?}"
     );
     let _runtime = runtime;
 }

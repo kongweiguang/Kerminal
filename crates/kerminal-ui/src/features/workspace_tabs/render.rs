@@ -9,11 +9,12 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, Render, SharedString,
     StatefulInteractiveElement as _, StyleRefinement, TestSupportExt as _, Window,
     WindowControlArea,
-    base::ElementExt as _,
+    assets::IconName as AssetIconName,
+    base::{ElementExt as _, StyledExt as _},
     component::button::{Button, ButtonVariants as _},
     component::tooltip::Tooltip,
     component::{
-        FocusableExt as _, IconName,
+        FocusableExt as _, Icon, IconName,
         menu::{ContextMenuExt as _, DropdownMenu as _},
     },
     div,
@@ -26,8 +27,7 @@ use super::{
     TabId, WorkspaceTabEvent, WorkspaceTabGroupProjection, WorkspaceTabKind,
     WorkspaceTabTrackSection, WorkspaceTabs, WorkspaceTabsCreateEvent,
     should_enable_ungrouped_drop_target, should_show_workspace_group_header, tab_drop_event,
-    tab_group_color_tint, trailing_tab_drop_event, ungrouped_tab_drop_event,
-    workspace_tab_track_width_budget,
+    tab_group_color_tint, trailing_tab_drop_event, workspace_tab_track_width_budget,
 };
 use crate::features::host_picker::{
     HostPickerGroup, HostPickerList, HostPickerListMessage, HostPickerOption,
@@ -35,6 +35,7 @@ use crate::features::host_picker::{
 };
 use crate::theme::ThemeTokens;
 
+mod color_dialog;
 pub(super) mod menus;
 
 /// 一帧内共享真实标签边界；只保存视图测量，不持有会话或覆盖用户滚动。
@@ -46,7 +47,6 @@ struct TabRevealMeasurement {
 /// 把同一组的绘制决策放在一起，避免多个布尔参数和异步测量目标发生错配。
 struct WorkspaceTabGroupRenderOptions {
     show_header: bool,
-    is_ungrouped_drop_target: bool,
     tab_reveal: Option<TabRevealMeasurement>,
 }
 
@@ -277,7 +277,7 @@ pub(super) fn workspace_tabs_scroll_viewport() -> gpui_kit::Stateful<gpui_kit::D
 }
 
 impl WorkspaceTabs {
-    /// 焦点句柄按稳定 TabId 保留；新标签才分配句柄，关闭后删除以避免悬空焦点。
+    /// 焦点句柄按稳定 TabId 与组 ID 保留；新项才分配句柄，关闭或解组后删除以避免悬空焦点。
     ///
     /// @author kongweiguang
     fn reconcile_tab_focus_handles(&mut self, cx: &mut Context<Self>) {
@@ -286,6 +286,13 @@ impl WorkspaceTabs {
         for tab in &self.projection {
             self.tab_focus_handles
                 .entry(tab.id.clone())
+                .or_insert_with(|| cx.focus_handle());
+        }
+        self.group_focus_handles
+            .retain(|group_id, _| self.groups.iter().any(|group| &group.id == group_id));
+        for group in &self.groups {
+            self.group_focus_handles
+                .entry(group.id.clone())
                 .or_insert_with(|| cx.focus_handle());
         }
     }
@@ -413,13 +420,13 @@ impl WorkspaceTabs {
     }
 
     /// 固定标签宽度避免内容长短造成抖动；溢出菜单按真实 viewport 测量显隐，新建按钮跟随尾部布局。
-    /// 右键菜单捕获稳定身份；持久标签可拖动，共享 SFTP 临时视图固定在自己的工作台入口中。
+    /// 右键菜单捕获稳定身份；持久标签可拖动，临时标签（共享 SFTP 工作台、设置）不参与拖拽重排与落点。
     /// 标题用可聚焦 Tab 语义承载切换和拖动；未修饰的键盘激活复用同一事件，组合键交给 Root/系统。
     /// 每个 Tab 使用稳定焦点句柄；每次裸方向键/Home/End都用真实边界最小滚动，包括焦点已在目标的情况。
     /// 外框统一使用 main 的高度、圆角和内距，关闭命中区独立保留 22px，末项不会贴右缘。
     /// 拖放边界绑定到完整标签外框，关闭按钮仍独立接收点击。
     /// 标签本身不叠加组内横向留白；分隔线到首项的距离由工作台唯一外层提供。
-    /// 插件内容沿用提供方给出的对象标题，不让内部类型身份挤占窄标签的阅读空间；终端提示点固定占位避免抖动。
+    /// 插件内容沿用提供方给出的对象标题，设置标签用前置 Settings 图标标识，不让内部类型身份挤占窄标签的阅读空间；终端提示点固定占位避免抖动。
     ///
     /// @author kongweiguang
     fn render_tab(
@@ -436,6 +443,8 @@ impl WorkspaceTabs {
         let drag_id = tab_id.clone();
         let drop_id = tab_id.clone();
         let drag_over_drop_id = drop_id.clone();
+        let group_drag_over_drop_id = drop_id.clone();
+        let group_drop_id = drop_id.clone();
         let tab_for_hover = tab_id.clone();
         let tab_for_hover_exit = tab_id.clone();
         let title = self.display_title(index);
@@ -446,6 +455,7 @@ impl WorkspaceTabs {
         let tab_kind = tab.kind.clone();
         let view = cx.entity().clone();
         let drag_validity_view = view.clone();
+        let group_drag_validity_view = view.clone();
         let drag_start_view = view.clone();
         let drag_scroll_view = view.clone();
         let action_menu = tab_action_menu(view, tab_id.clone());
@@ -461,6 +471,8 @@ impl WorkspaceTabs {
         let drop_bounds = Rc::new(RefCell::new(None));
         let drag_over_bounds = drop_bounds.clone();
         let on_drop_bounds = drop_bounds.clone();
+        let group_drag_over_bounds = drop_bounds.clone();
+        let group_on_drop_bounds = drop_bounds.clone();
 
         // 重启验收通过原生快照核对 Tab 语义与真实布局；test_support 在生产构建是零成本包装。
         let label = div()
@@ -518,7 +530,7 @@ impl WorkspaceTabs {
                     cx.stop_propagation();
                 }
             }));
-        let label = if tab_kind != WorkspaceTabKind::SftpWorkbench {
+        let label = if !tab_kind.is_transient() {
             label
                 .on_drag(drag_id, move |dragged_tab_id, _, window, app| {
                     let source = super::WorkspaceTabDragSource::Tab(dragged_tab_id.clone());
@@ -540,6 +552,18 @@ impl WorkspaceTabs {
         };
         let label = label
             .tooltip(move |window, cx| Tooltip::new(full_title.clone()).build(window, cx))
+            .when(tab_kind == WorkspaceTabKind::Preferences, |label| {
+                label.child(
+                    Icon::new(AssetIconName::Settings)
+                        .size(theme.text_sm)
+                        .flex_none()
+                        .text_color(if active {
+                            theme.foreground
+                        } else {
+                            theme.muted
+                        }),
+                )
+            })
             .child(
                 div()
                     .flex_1()
@@ -567,7 +591,9 @@ impl WorkspaceTabs {
             .when(
                 !matches!(
                     tab_kind,
-                    WorkspaceTabKind::Terminal | WorkspaceTabKind::Extension(_)
+                    WorkspaceTabKind::Terminal
+                        | WorkspaceTabKind::Preferences
+                        | WorkspaceTabKind::Extension(_)
                 ),
                 |label| {
                     label.child(
@@ -629,11 +655,14 @@ impl WorkspaceTabs {
                     return style;
                 }
                 let tabs = drag_validity_view.read(app);
-                if !tabs.projection.iter().any(|tab| &tab.id == dragged)
+                if !tabs
+                    .projection
+                    .iter()
+                    .any(|tab| &tab.id == dragged && !tab.kind.is_transient())
                     || !tabs
                         .projection
                         .iter()
-                        .any(|tab| tab.id == drag_over_drop_id)
+                        .any(|tab| tab.id == drag_over_drop_id && !tab.kind.is_transient())
                 {
                     return style;
                 }
@@ -650,10 +679,16 @@ impl WorkspaceTabs {
             .on_drop(cx.listener(
                 move |tabs, dragged: &kerminal_domain::identity::TabId, window, cx| {
                     tabs.stop_drag_edge_scroll();
-                    // 异步关闭可能先于最后一次滚动 tick；释放时重新核对双方，过期拖动静默收尾。
+                    // 异步关闭可能先于最后一次滚动 tick；释放时重新核对双方并排除临时标签，过期拖动静默收尾。
                     if dragged == &drop_id
-                        || !tabs.projection.iter().any(|tab| &tab.id == dragged)
-                        || !tabs.projection.iter().any(|tab| tab.id == drop_id)
+                        || !tabs
+                            .projection
+                            .iter()
+                            .any(|tab| &tab.id == dragged && !tab.kind.is_transient())
+                        || !tabs
+                            .projection
+                            .iter()
+                            .any(|tab| tab.id == drop_id && !tab.kind.is_transient())
                     {
                         return;
                     }
@@ -667,6 +702,55 @@ impl WorkspaceTabs {
                     ));
                 },
             ))
+            .drag_over::<GroupDragPayload>(move |style, dragged, window, app| {
+                let tabs = group_drag_validity_view.read(app);
+                let Some(target_tab) = tabs
+                    .projection
+                    .iter()
+                    .find(|tab| tab.id == group_drag_over_drop_id && !tab.kind.is_transient())
+                else {
+                    return style;
+                };
+                if !tabs.groups.iter().any(|group| group.id == dragged.0)
+                    || target_tab.group_id.as_deref() == Some(dragged.0.as_str())
+                {
+                    return style;
+                }
+                let Some(bounds) = *group_drag_over_bounds.borrow() else {
+                    return style;
+                };
+                match super::tab_drop_placement(window.mouse_position(), bounds) {
+                    super::TabDropPlacement::Before => {
+                        style.border_l_2().border_color(theme.accent)
+                    }
+                    super::TabDropPlacement::After => style.border_r_2().border_color(theme.accent),
+                }
+            })
+            .on_drop(
+                cx.listener(move |tabs, dragged: &GroupDragPayload, window, cx| {
+                    tabs.stop_drag_edge_scroll();
+                    let Some(target_tab) = tabs
+                        .projection
+                        .iter()
+                        .find(|tab| tab.id == group_drop_id && !tab.kind.is_transient())
+                    else {
+                        return;
+                    };
+                    if !tabs.groups.iter().any(|group| group.id == dragged.0)
+                        || target_tab.group_id.as_deref() == Some(dragged.0.as_str())
+                    {
+                        return;
+                    }
+                    let Some(bounds) = *group_on_drop_bounds.borrow() else {
+                        return;
+                    };
+                    cx.emit(WorkspaceTabEvent::DropGroupOnTab {
+                        group_id: dragged.0.clone(),
+                        target_tab_id: group_drop_id.clone(),
+                        placement: super::tab_drop_placement(window.mouse_position(), bounds),
+                    });
+                }),
+            )
             .on_mouse_move(cx.listener(move |tabs, _, _, cx| {
                 if tabs.hovered_tab_id.as_ref() != Some(&tab_for_hover) {
                     tabs.hovered_tab_id = Some(tab_for_hover.clone());
@@ -719,7 +803,6 @@ impl WorkspaceTabs {
     ) -> gpui_kit::AnyElement {
         let WorkspaceTabGroupRenderOptions {
             show_header,
-            is_ungrouped_drop_target,
             tab_reveal,
         } = options;
         let group = group_id
@@ -734,11 +817,23 @@ impl WorkspaceTabs {
         let entity = cx.entity().clone();
         let tint = tab_group_color_tint(group.and_then(|group| group.color.as_ref()), theme);
         let group_member_count = indices.len();
+        let group_first_tab_id = indices
+            .first()
+            .map(|index| self.projection[*index].id.clone());
         let group_last_tab_id = indices
             .last()
             .map(|index| self.projection[*index].id.clone());
 
         if !show_header {
+            let region_id = indices
+                .first()
+                .map(|index| {
+                    format!(
+                        "workspace-tab-ungrouped-region-{}",
+                        self.projection[*index].id.as_str()
+                    )
+                })
+                .unwrap_or_else(|| "workspace-tab-ungrouped-region-empty".to_owned());
             let mut tabs = Vec::with_capacity(indices.len().saturating_mul(2));
             let mut reveal_index = None;
             let mut previous_index = None;
@@ -760,7 +855,7 @@ impl WorkspaceTabs {
                 tabs.push(self.render_tab(index, theme, keyboard_targets.clone(), cx));
                 previous_index = Some(index);
             }
-            let region = div().flex().items_center().gap_0().children(tabs);
+            let region = div().h_full().flex().items_center().gap_0().children(tabs);
             let region = match (reveal_index, tab_reveal) {
                 (Some(index), Some(TabRevealMeasurement { bounds, .. })) => region
                     .on_children_prepainted(move |children, _, _| {
@@ -768,12 +863,7 @@ impl WorkspaceTabs {
                     }),
                 _ => region,
             };
-            return region
-                .id(format!(
-                    "workspace-tab-group-region-{}",
-                    id.as_deref().unwrap_or("ungrouped")
-                ))
-                .into_any_element();
+            return region.id(region_id).into_any_element();
         }
 
         let mut header = div()
@@ -781,12 +871,12 @@ impl WorkspaceTabs {
                 "workspace-tab-group-{}",
                 group_id.as_deref().unwrap_or("ungrouped")
             ))
-            .h(px(30.))
+            .h(px(28.))
             .px_2()
             .flex()
             .items_center()
-            .gap_1()
-            .rounded_lg()
+            .gap_1p5()
+            .rounded(theme.control_radius)
             .bg(if group_id.is_some() {
                 tint.opacity(0.14)
             } else {
@@ -804,12 +894,8 @@ impl WorkspaceTabs {
             let drag_start_view = entity.clone();
             let drag_scroll_view = entity.clone();
             let drag_validity_view = entity.clone();
-            let ordered_group_ids = self
-                .groups
-                .iter()
-                .map(|group| group.id.clone())
-                .collect::<Vec<_>>();
-            let drop_ordered_group_ids = ordered_group_ids.clone();
+            let drop_first_tab_id = group_first_tab_id.clone();
+            let drop_last_tab_id = group_last_tab_id.clone();
             header = header
                 .on_prepaint(move |bounds, _, _| {
                     *group_header_bounds.borrow_mut() = Some(bounds);
@@ -857,29 +943,35 @@ impl WorkspaceTabs {
                 .on_drop(
                     cx.listener(move |tabs, dragged: &GroupDragPayload, window, cx| {
                         tabs.stop_drag_edge_scroll();
-                        if dragged.0 != drop_group_id
-                            && let Some(bounds) = *on_drop_bounds.borrow()
-                            && let Some(before_group_id) = super::group_drop_before_id(
-                                &drop_ordered_group_ids,
+                        if let Some(bounds) = *on_drop_bounds.borrow()
+                            && let Some(event) = super::group_header_drop_event(
+                                &dragged.0,
                                 &drop_group_id,
+                                drop_first_tab_id.as_ref(),
+                                drop_last_tab_id.as_ref(),
                                 super::tab_drop_placement(window.mouse_position(), bounds),
                             )
                         {
-                            cx.emit(WorkspaceTabEvent::MoveGroup {
-                                group_id: dragged.0.clone(),
-                                before_group_id,
-                            });
+                            cx.emit(event);
                         }
                     }),
                 );
         }
-        header = header.child(div().w(px(3.)).h(px(18.)).rounded_full().bg(tint));
+        header = header.child(
+            div()
+                .w(px(3.))
+                .h(px(14.))
+                .flex_none()
+                .rounded_full()
+                .bg(tint),
+        );
 
         let header = if let Some(group) = group {
             let target_group_id = group.id.clone();
             let drag_target_group_id = target_group_id.clone();
             let target_group_last_tab_id = group_last_tab_id.clone();
             let toggle_group_id = group.id.clone();
+            let keyboard_toggle_group_id = group.id.clone();
             let title_hint = crate::locale::text(
                 "单击折叠或展开；右键打开分组操作",
                 "Click to collapse or expand; right-click for group actions",
@@ -915,46 +1007,83 @@ impl WorkspaceTabs {
                     ),
                 )
             };
-            let title = Button::new(format!("workspace-group-title-{}", group.id))
-                .compact()
-                .ghost()
-                .label(group.title.clone())
-                .accessibility_label(group_accessible_name)
-                .tooltip(title_hint)
+            let group_focus_handle = self
+                .group_focus_handles
+                .get(&group.id)
+                .cloned()
+                .unwrap_or_else(|| cx.focus_handle())
+                .tab_stop(true);
+            let header = header
+                .test_support()
+                .track_focus(&group_focus_handle)
+                .role(gpui_kit::Role::Button)
+                .aria_label(group_accessible_name)
+                .aria_keyshortcuts("Enter Space")
+                .cursor_pointer()
+                .hover(move |style| style.bg(tint.opacity(0.22)))
+                .focus_visible(move |style| style.border_1().border_color(theme.accent))
+                .tooltip(move |window, cx| Tooltip::new(title_hint.clone()).build(window, cx))
                 .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                     cx.emit(WorkspaceTabEvent::SetGroupCollapsed {
                         group_id: toggle_group_id.clone(),
                         collapsed: !collapsed,
                     });
-                }));
-            let header = header.child(title).when(collapsed, |header| {
-                let header = if group_has_active_tab {
+                }))
+                .on_key_down(cx.listener(move |_, event: &KeyDownEvent, _, cx| {
+                    if event.keystroke.modifiers.modified() {
+                        return;
+                    }
+                    if matches!(
+                        event.keystroke.key.to_ascii_lowercase().as_str(),
+                        "enter" | "space" | " "
+                    ) {
+                        cx.emit(WorkspaceTabEvent::SetGroupCollapsed {
+                            group_id: keyboard_toggle_group_id.clone(),
+                            collapsed: !collapsed,
+                        });
+                        cx.stop_propagation();
+                    }
+                }))
+                .child(
+                    div()
+                        .max_w(px(140.))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_size(theme.text_sm)
+                        .font_medium()
+                        .child(group.title.clone()),
+                )
+                .when(collapsed, |header| {
+                    let header = if group_has_active_tab {
+                        header.child(
+                            div()
+                                .w(px(6.))
+                                .h(px(6.))
+                                .flex_none()
+                                .rounded_full()
+                                .bg(theme.accent),
+                        )
+                    } else {
+                        header
+                    };
                     header.child(
                         div()
-                            .w(px(6.))
-                            .h(px(6.))
+                            .text_size(theme.text_xs)
+                            .text_color(theme.muted)
                             .flex_none()
-                            .rounded_full()
-                            .bg(theme.accent),
+                            .child(group_member_count.to_string()),
                     )
-                } else {
-                    header
-                };
-                header.child(
-                    div()
-                        .px_1()
-                        .text_size(theme.text_xs)
-                        .text_color(theme.muted)
-                        .flex_none()
-                        .child(group_member_count.to_string()),
-                )
-            });
+                });
 
             let drag_validity_view = entity.clone();
             let header = header
                 .drag_over::<kerminal_domain::identity::TabId>(move |style, dragged, _, app| {
                     let tabs = drag_validity_view.read(app);
-                    if tabs.projection.iter().any(|tab| &tab.id == dragged)
+                    if tabs
+                        .projection
+                        .iter()
+                        .any(|tab| &tab.id == dragged && !tab.kind.is_transient())
                         && tabs
                             .groups
                             .iter()
@@ -968,6 +1097,13 @@ impl WorkspaceTabs {
                 .on_drop(cx.listener(
                     move |tabs, dragged: &kerminal_domain::identity::TabId, _, cx| {
                         tabs.stop_drag_edge_scroll();
+                        if !tabs
+                            .projection
+                            .iter()
+                            .any(|tab| &tab.id == dragged && !tab.kind.is_transient())
+                        {
+                            return;
+                        }
                         if let Some(last_tab_id) = target_group_last_tab_id.as_ref() {
                             if dragged != last_tab_id {
                                 cx.emit(tab_drop_event(
@@ -990,7 +1126,7 @@ impl WorkspaceTabs {
                 .into_any_element()
         } else {
             header
-                .child(div().flex_1().child(group_name))
+                .child(div().flex_1().text_size(theme.text_sm).child(group_name))
                 .into_any_element()
         };
 
@@ -1015,7 +1151,12 @@ impl WorkspaceTabs {
             tab_row.push(self.render_tab(index, theme, keyboard_targets.clone(), cx));
             previous_index = Some(index);
         }
-        let tab_row = div().flex().items_center().gap_0().children(tab_row);
+        let tab_row = div()
+            .h_full()
+            .flex()
+            .items_center()
+            .gap_0()
+            .children(tab_row);
         let tab_row = match (reveal_index, tab_reveal) {
             (Some(index), Some(TabRevealMeasurement { bounds, .. })) => tab_row
                 .on_children_prepainted(move |children, _, _| {
@@ -1023,46 +1164,32 @@ impl WorkspaceTabs {
                 }),
             _ => tab_row,
         };
-        let mut region = div()
+        let region = div()
             .id(format!(
                 "workspace-tab-group-region-{}",
                 id.as_deref().unwrap_or("ungrouped")
             ))
-            .when(group_id.is_some(), |region| {
-                region.border_b_2().border_color(tint)
-            })
+            .relative()
+            .h_full()
             .flex()
             .items_center()
             .gap_1();
-        if is_ungrouped_drop_target {
-            // Header 和 tab 可有自己的点击/重排行为；未分组移出意图只在本父区域兜底一次。
-            let drag_validity_view = entity.clone();
-            region = region
-                .flex_1()
-                .min_w(px(72.))
-                .h_full()
-                .drag_over::<kerminal_domain::identity::TabId>(move |style, dragged, _, app| {
-                    if drag_validity_view
-                        .read(app)
-                        .projection
-                        .iter()
-                        .any(|tab| &tab.id == dragged)
-                    {
-                        style.border_1().border_color(theme.accent)
-                    } else {
-                        style
-                    }
-                })
-                .on_drop(cx.listener(
-                    move |tabs, dragged: &kerminal_domain::identity::TabId, _, cx| {
-                        tabs.stop_drag_edge_scroll();
-                        cx.emit(ungrouped_tab_drop_event(dragged.clone()));
-                    },
-                ));
-        }
         region
             .child(header)
             .when(!collapsed, |container| container.child(tab_row))
+            .when(group_id.is_some(), |container| {
+                // 使用绝对定位的 2px 底边色带，避免挤压 36px 标签高度，并让折叠与展开态保持完全齐平。
+                container.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .h(px(2.))
+                        .rounded_full()
+                        .bg(tint),
+                )
+            })
             .into_any_element()
     }
 }
@@ -1251,10 +1378,10 @@ impl Render for WorkspaceTabs {
         );
         let has_groups = !self.groups.is_empty();
         let has_active_drag = cx.has_active_drag();
-        let has_ungrouped_drop_target =
-            should_enable_ungrouped_drop_target(has_groups, has_active_drag);
+        let has_overflow_ungrouped_drop_target = self.show_tab_picker
+            && should_enable_ungrouped_drop_target(has_groups, has_active_drag);
         let mut sections = Vec::with_capacity(groups.len());
-        let mut track_sections = Vec::with_capacity(groups.len());
+        let mut track_sections = Vec::with_capacity(groups.len() + 1);
         for (group_id, indices) in groups {
             let group = group_id
                 .as_ref()
@@ -1266,7 +1393,6 @@ impl Render for WorkspaceTabs {
                 !indices.is_empty(),
                 has_active_drag,
             );
-            let is_ungrouped_drop_target = group_id.is_none() && has_ungrouped_drop_target;
             track_sections.push(WorkspaceTabTrackSection {
                 header_text_units: show_header.then(|| {
                     workspace_group_title(group_id.as_deref(), group)
@@ -1275,7 +1401,7 @@ impl Render for WorkspaceTabs {
                 }),
                 collapsed_header: show_header && collapsed,
                 visible_tab_count: if collapsed { 0 } else { indices.len() },
-                is_ungrouped_drop_target,
+                is_ungrouped_drop_target: false,
             });
             let tab_reveal = pending_tab_reveal
                 .as_ref()
@@ -1295,11 +1421,18 @@ impl Render for WorkspaceTabs {
                 keyboard_targets.clone(),
                 WorkspaceTabGroupRenderOptions {
                     show_header,
-                    is_ungrouped_drop_target,
                     tab_reveal,
                 },
                 cx,
             ));
+        }
+        if has_overflow_ungrouped_drop_target {
+            track_sections.push(WorkspaceTabTrackSection {
+                header_text_units: None,
+                collapsed_header: false,
+                visible_tab_count: 0,
+                is_ungrouped_drop_target: true,
+            });
         }
         let track_width = workspace_tab_track_width_budget(&track_sections);
         let tab_bar = if let Some(input) = self.name_input.as_ref() {
@@ -1500,7 +1633,7 @@ impl Render for WorkspaceTabs {
                 }));
             let tab_bar = if self.show_tab_picker {
                 let tab_list_label = crate::locale::text("标签列表", "Tab list");
-                let picker_entity = tabs_entity;
+                let picker_entity = tabs_entity.clone();
                 let picker = Button::new("workspace-tabs-picker")
                     .compact()
                     .ghost()
@@ -1511,19 +1644,89 @@ impl Render for WorkspaceTabs {
                     .accessibility_label(tab_list_label.clone())
                     .tooltip(tab_list_label)
                     .tab_stop(true)
-                    .dropdown_menu(move |mut menu, _, app| {
-                        for (id, title, active) in picker_entity.read(app).tab_picker_entries() {
-                            menu = menu.item(
-                                event_item(
-                                    picker_entity.clone(),
-                                    title,
-                                    WorkspaceTabEvent::Activate(id),
-                                )
-                                .checked(active),
-                            );
+                    .dropdown_menu(move |menu, window, app| {
+                        let menu_theme = ThemeTokens::current(window, app).for_workbench();
+                        let mut menu = crate::ui_popup::dropdown_menu(menu, menu_theme);
+                        let entries = picker_entity.read(app).tab_picker_entries_with_groups();
+                        let any_grouped = entries
+                            .iter()
+                            .any(|(_, _, _, group_color)| group_color.is_some());
+                        for (id, title, active, group_color) in entries {
+                            if any_grouped {
+                                let click_entity = picker_entity.clone();
+                                let event = WorkspaceTabEvent::Activate(id);
+                                menu = menu.item(
+                                    gpui_kit::component::menu::PopupMenuItem::element(
+                                        move |window, cx| {
+                                            let item_theme =
+                                                ThemeTokens::current(window, cx).for_workbench();
+                                            let dot = match &group_color {
+                                                Some(color) => div()
+                                                    .flex_none()
+                                                    .size(px(8.))
+                                                    .rounded_full()
+                                                    .bg(tab_group_color_tint(
+                                                        color.as_ref(),
+                                                        item_theme,
+                                                    )),
+                                                None => div().flex_none().size(px(8.)),
+                                            };
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_2()
+                                                .child(dot)
+                                                .child(title.clone())
+                                        },
+                                    )
+                                    .checked(active)
+                                    .on_click(
+                                        move |_, _, app| {
+                                            let event = event.clone();
+                                            click_entity.update(app, |_, cx| cx.emit(event));
+                                        },
+                                    ),
+                                );
+                            } else {
+                                menu = menu.item(
+                                    event_item(
+                                        picker_entity.clone(),
+                                        title,
+                                        WorkspaceTabEvent::Activate(id),
+                                    )
+                                    .checked(active),
+                                );
+                            }
                         }
-                        menu.scrollable(true)
+                        menu
                     });
+                let overflow_drop_view = tabs_entity.clone();
+                let overflow_ungrouped_drop_slot = has_overflow_ungrouped_drop_target.then(|| {
+                    div()
+                        .id("workspace-tabs-overflow-ungrouped-drop")
+                        .w(px(72.))
+                        .flex_none()
+                        .h_full()
+                        .drag_over::<TabId>(move |style, dragged, _, app| {
+                            if overflow_drop_view
+                                .read(app)
+                                .projection
+                                .iter()
+                                .any(|tab| &tab.id == dragged && !tab.kind.is_transient())
+                            {
+                                style.border_l_2().border_color(theme.accent)
+                            } else {
+                                style
+                            }
+                        })
+                        .on_drop(cx.listener(move |tabs, dragged: &TabId, _, cx| {
+                            tabs.stop_drag_edge_scroll();
+                            if let Some(event) = trailing_tab_drop_event(dragged, &tabs.projection)
+                            {
+                                cx.emit(event);
+                            }
+                        }))
+                });
                 let track = div()
                     .flex()
                     .h_full()
@@ -1531,7 +1734,10 @@ impl Render for WorkspaceTabs {
                     .gap_1()
                     .min_w_full()
                     .w(px(track_width))
-                    .children(sections);
+                    .children(sections)
+                    .when_some(overflow_ungrouped_drop_slot, |track, slot| {
+                        track.child(slot)
+                    });
                 div()
                     .w_full()
                     .min_w(px(0.))
@@ -1554,6 +1760,7 @@ impl Render for WorkspaceTabs {
                         WORKSPACE_TAB_GAP
                     };
                 let trailing_drop_view = tabs_entity.clone();
+                let trailing_group_drop_view = tabs_entity.clone();
                 let trailing_drag_space = div()
                     .id("workspace-tabs-trailing-drag-space")
                     .debug_selector(|| "workspace-tabs-trailing-drag-space".to_owned())
@@ -1568,7 +1775,7 @@ impl Render for WorkspaceTabs {
                             .read(app)
                             .projection
                             .iter()
-                            .any(|tab| &tab.id == dragged)
+                            .any(|tab| &tab.id == dragged && !tab.kind.is_transient())
                         {
                             style.border_l_2().border_color(theme.accent)
                         } else {
@@ -1580,6 +1787,42 @@ impl Render for WorkspaceTabs {
                         tabs.stop_drag_edge_scroll();
                         if let Some(event) = trailing_tab_drop_event(dragged, &tabs.projection) {
                             cx.emit(event);
+                        }
+                    }))
+                    .drag_over::<GroupDragPayload>(move |style, dragged, _, app| {
+                        let tabs = trailing_group_drop_view.read(app);
+                        let valid_group = tabs.groups.iter().any(|group| group.id == dragged.0);
+                        let has_other_trailing_target = tabs
+                            .projection
+                            .iter()
+                            .rev()
+                            .find(|tab| !tab.kind.is_transient())
+                            .is_some_and(|last| {
+                                last.group_id.as_deref() != Some(dragged.0.as_str())
+                            });
+                        if valid_group && has_other_trailing_target {
+                            style.border_l_2().border_color(theme.accent)
+                        } else {
+                            style
+                        }
+                    })
+                    .on_drop(cx.listener(move |tabs, dragged: &GroupDragPayload, _, cx| {
+                        tabs.stop_drag_edge_scroll();
+                        if !tabs.groups.iter().any(|group| group.id == dragged.0) {
+                            return;
+                        }
+                        if let Some(last_tab) = tabs
+                            .projection
+                            .iter()
+                            .rev()
+                            .find(|tab| !tab.kind.is_transient())
+                            && last_tab.group_id.as_deref() != Some(dragged.0.as_str())
+                        {
+                            cx.emit(WorkspaceTabEvent::DropGroupOnTab {
+                                group_id: dragged.0.clone(),
+                                target_tab_id: last_tab.id.clone(),
+                                placement: super::TabDropPlacement::After,
+                            });
                         }
                     }));
                 let track = div()

@@ -3,11 +3,11 @@
 //! @author kongweiguang
 
 use gpui_kit::{
-    ClickEvent, Context, IntoElement, StatefulInteractiveElement, Window,
+    ClickEvent, ClipboardItem, Context, IntoElement, StatefulInteractiveElement, Window,
     assets::IconName,
     component::{
-        Disableable, Icon,
-        button::{Button, ButtonVariants},
+        Disableable, FocusableExt as _,
+        button::{Button, ButtonCustomVariant, ButtonVariants},
         switch::Switch,
     },
     div,
@@ -18,7 +18,15 @@ use kerminal_application::preferences::ExternalLaunchToolSetting;
 
 use crate::theme::ThemeTokens;
 
-use super::panel::PreferencesPanel;
+use super::{
+    layout::{
+        settings_block, settings_disclosure, settings_group, settings_group_body,
+        settings_group_inner_radius, settings_inline_notice, settings_page_header,
+        settings_readable_width, settings_row, settings_scroll_page, settings_section_heading,
+    },
+    panel::PreferencesPanel,
+    render_settings::{settings_choice_variant_fill, settings_ghost_variant},
+};
 
 const LAUNCH_COMMANDS: [(&str, &str); 9] = [
     ("PuTTY 参数", "kerminal.exe -ssh ${USER}@${HOST} -P ${PORT}"),
@@ -92,8 +100,9 @@ const LAUNCH_SOURCES: [(ExternalLaunchToolSetting, &str, &str); 7] = [
 ];
 
 impl PreferencesPanel {
-    /// 来源卡整卡承载 switch 语义；网格断点读取窗口逻辑视口，避免窄窗中控件相互挤压。
-    /// 滚动根继承设置弹框表面，命令示例仍保留独立底色。
+    /// 外部启动页采用统一限宽表单原语：顶部说明与安全提示、扁平分组开关与协议注册、
+    /// 紧凑来源切换网格以及可折叠的一键复制命令示例，断点按真实可读宽度决策。
+    ///
     /// @author kongweiguang
     pub(super) fn render_external_launch(
         &mut self,
@@ -124,11 +133,11 @@ impl PreferencesPanel {
                 .child(message);
         };
         let launch = settings.external_launch;
-        let viewport_width = window.viewport_size().width;
-        let launch_columns = if viewport_width < px(1024.) { 1 } else { 2 };
-        let source_columns = if viewport_width < px(768.) {
+        let rem = window.rem_size().as_f32().max(12.0);
+        let readable_width = settings_readable_width(&self.content_scroll, window);
+        let source_columns = if readable_width < rem * 28.0 {
             1
-        } else if viewport_width < px(1280.) {
+        } else if readable_width < rem * 44.0 {
             2
         } else {
             3
@@ -140,6 +149,8 @@ impl PreferencesPanel {
             self.external_protocol_loading,
             self.external_protocol_requires_refresh,
         );
+        let show_protocol_refresh = self.external_protocol.is_some()
+            && (self.external_protocol_requires_refresh || self.external_protocol_error.is_some());
         let protocol_status = if self.external_protocol_loading {
             crate::locale::text("正在读取协议状态…", "Reading protocol status…")
         } else if let Some(status) = self.external_protocol_status {
@@ -172,6 +183,28 @@ impl PreferencesPanel {
             .map(|(tool, label, description)| {
                 let enabled = !launch.disabled_tools.contains(tool);
                 let selected = *tool;
+                let fill = if enabled {
+                    theme.surface_selected()
+                } else {
+                    theme.muted_surface()
+                };
+                let border = if enabled {
+                    theme.accent.opacity(0.45)
+                } else {
+                    theme.border
+                };
+                let hover = if enabled {
+                    theme.surface_selected()
+                } else {
+                    theme.surface_hover()
+                };
+                let active = if enabled {
+                    theme.surface_selected()
+                } else {
+                    theme.muted_surface()
+                };
+                let fg = theme.settings_choice_foreground(enabled);
+
                 Button::new(format!("external-source-{selected:?}"))
                     .role(gpui_kit::Role::Switch)
                     .toggled(enabled)
@@ -179,26 +212,26 @@ impl PreferencesPanel {
                         format!("允许 {label}"),
                         format!("Allow {label}"),
                     ))
-                    .ghost()
+                    .tab_stop(true)
+                    .tab_index(0)
+                    .focus_ring(true)
                     .outline()
                     .w_full()
                     .min_w(px(0.))
-                    .min_h(px(80.))
                     .h_auto()
-                    .p_3()
-                    .flex()
-                    .flex_col()
-                    .items_start()
-                    .justify_start()
-                    .gap_2()
-                    .rounded_md()
-                    .border_color(if enabled {
-                        theme.accent.opacity(0.35)
-                    } else {
-                        theme.border
-                    })
-                    .bg(if enabled { theme.selected } else { theme.panel })
+                    .px(theme.metrics.gap * 1.25)
+                    .py(theme.metrics.gap)
+                    .rounded(theme.control_radius)
+                    .border_1()
+                    .border_color(border)
                     .disabled(locked)
+                    .custom(
+                        ButtonCustomVariant::new(cx)
+                            .color(settings_choice_variant_fill(fill))
+                            .foreground(fg)
+                            .hover(hover)
+                            .active(active),
+                    )
                     .child(
                         div()
                             .w_full()
@@ -206,7 +239,7 @@ impl PreferencesPanel {
                             .flex()
                             .flex_col()
                             .items_start()
-                            .gap_2()
+                            .gap(px(4.))
                             .whitespace_normal()
                             .child(
                                 div()
@@ -215,21 +248,28 @@ impl PreferencesPanel {
                                     .flex()
                                     .items_center()
                                     .justify_between()
-                                    .gap_2()
+                                    .gap(theme.metrics.gap)
                                     .child(
                                         div()
                                             .min_w(px(0.))
                                             .flex_1()
+                                            .text_left()
                                             .whitespace_normal()
                                             .text_size(theme.text_sm)
+                                            .font_weight(if enabled {
+                                                gpui_kit::FontWeight::SEMIBOLD
+                                            } else {
+                                                theme.settings_medium_font_weight()
+                                            })
+                                            .text_color(fg)
                                             .child(*label),
                                     )
                                     .child(
                                         div()
                                             .flex_shrink_0()
-                                            .px_2p5()
-                                            .py_1()
-                                            .rounded_full()
+                                            .px(px(6.))
+                                            .py(px(1.))
+                                            .rounded(theme.radius_sm)
                                             .border_1()
                                             .border_color(if enabled {
                                                 theme.accent.opacity(0.35)
@@ -237,9 +277,9 @@ impl PreferencesPanel {
                                                 theme.border
                                             })
                                             .bg(if enabled {
-                                                theme.accent.opacity(0.15)
+                                                theme.accent.opacity(0.14)
                                             } else {
-                                                theme.hover
+                                                theme.muted_surface()
                                             })
                                             .text_size(px(11.))
                                             .text_color(if enabled {
@@ -257,6 +297,7 @@ impl PreferencesPanel {
                             .child(
                                 div()
                                     .w_full()
+                                    .text_left()
                                     .whitespace_normal()
                                     .text_size(theme.text_xs)
                                     .text_color(theme.muted)
@@ -281,446 +322,298 @@ impl PreferencesPanel {
             })
             .collect::<Vec<_>>();
 
-        let page = div()
-            .id("preferences-external-launch")
-            .flex_1()
-            .min_h(px(0.))
-            .overflow_y_scroll()
-            .track_scroll(&self.content_scroll)
+        let inner_radius = settings_group_inner_radius(theme);
+        let enabled_row = settings_row(
+            Some(IconName::Power),
+            crate::locale::text("启用外部 SSH 启动", "Enable external SSH launch"),
+            Some(crate::locale::text(
+                "允许外部命令行或协议链接直接拉起 SSH 会话。",
+                "Allow external commands or protocol links to open SSH sessions.",
+            )),
+            Switch::new("external-launch-enabled")
+                .track_size(px(40.), px(24.))
+                .checked(launch.enabled)
+                .disabled(locked)
+                .accessibility_label(crate::locale::text(
+                    "启用外部 SSH 启动",
+                    "Enable external SSH launch",
+                ))
+                .on_change(cx.listener(|panel, value: &bool, _, cx| {
+                    cx.stop_propagation();
+                    panel.edit_settings(
+                        |settings| {
+                            settings.external_launch.enabled = *value;
+                        },
+                        cx,
+                    );
+                })),
+            false,
+            theme,
+        )
+        .id("external-launch-enabled-row")
+        .rounded_t(inner_radius)
+        .when(!locked, |row| {
+            row.hover(|style| style.bg(theme.surface_hover()))
+                .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
+                    panel.edit_settings(
+                        |settings| {
+                            settings.external_launch.enabled = !settings.external_launch.enabled;
+                        },
+                        cx,
+                    );
+                }))
+        });
+
+        let vendor_args_row = settings_row(
+            Some(IconName::Terminal),
+            crate::locale::text("接受常见终端参数", "Accept common terminal arguments"),
+            Some(crate::locale::text(
+                "兼容 PuTTY、MobaXterm、Xshell、SecureCRT 与 OpenSSH 参数格式。",
+                "Accept PuTTY, MobaXterm, Xshell, SecureCRT, and OpenSSH argument formats.",
+            )),
+            Switch::new("external-launch-vendor-args")
+                .track_size(px(40.), px(24.))
+                .checked(launch.accept_vendor_args)
+                .disabled(locked)
+                .accessibility_label(crate::locale::text(
+                    "接受常见终端参数",
+                    "Accept common terminal arguments",
+                ))
+                .on_change(cx.listener(|panel, value: &bool, _, cx| {
+                    cx.stop_propagation();
+                    panel.edit_settings(
+                        |settings| {
+                            settings.external_launch.accept_vendor_args = *value;
+                        },
+                        cx,
+                    );
+                })),
+            true,
+            theme,
+        )
+        .id("external-launch-vendor-args-row")
+        .when(!locked, |row| {
+            row.hover(|style| style.bg(theme.surface_hover()))
+                .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
+                    panel.edit_settings(
+                        |settings| {
+                            settings.external_launch.accept_vendor_args =
+                                !settings.external_launch.accept_vendor_args;
+                        },
+                        cx,
+                    );
+                }))
+        });
+
+        let auto_sftp_row = settings_row(
+            Some(IconName::FolderOpen),
+            crate::locale::text("连接后自动打开 SFTP", "Open SFTP after connecting"),
+            Some(crate::locale::text(
+                "通过外部 SSH 入口建立终端会话后自动展开 SFTP 面板。",
+                "Automatically open the SFTP panel after an external SSH launch connects.",
+            )),
+            Switch::new("external-launch-auto-sftp")
+                .track_size(px(40.), px(24.))
+                .checked(launch.auto_open_sftp)
+                .disabled(locked)
+                .accessibility_label(crate::locale::text(
+                    "连接后自动打开 SFTP",
+                    "Open SFTP after connecting",
+                ))
+                .on_change(cx.listener(|panel, value: &bool, _, cx| {
+                    cx.stop_propagation();
+                    panel.edit_settings(
+                        |settings| {
+                            settings.external_launch.auto_open_sftp = *value;
+                        },
+                        cx,
+                    );
+                })),
+            true,
+            theme,
+        )
+        .id("external-launch-auto-sftp-row")
+        .when(!locked, |row| {
+            row.hover(|style| style.bg(theme.surface_hover()))
+                .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
+                    panel.edit_settings(
+                        |settings| {
+                            settings.external_launch.auto_open_sftp =
+                                !settings.external_launch.auto_open_sftp;
+                        },
+                        cx,
+                    );
+                }))
+        });
+
+        let protocol_controls = div()
             .flex()
-            .flex_col()
-            .gap_4()
+            .items_center()
+            .gap(theme.metrics.gap / 2.)
+            .when(show_protocol_refresh, |row| {
+                row.child(
+                    Button::new("external-protocol-refresh")
+                        .compact()
+                        .custom(settings_ghost_variant(theme, cx))
+                        .icon(IconName::RefreshCw)
+                        .loading(self.external_protocol_loading)
+                        .disabled(self.external_protocol_loading)
+                        .tooltip(crate::locale::text(
+                            "刷新协议状态",
+                            "Refresh protocol status",
+                        ))
+                        .accessibility_label(crate::locale::text(
+                            "刷新协议状态",
+                            "Refresh protocol status",
+                        ))
+                        .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
+                            panel.refresh_external_protocol(cx);
+                        })),
+                )
+            })
+            .when_some(protocol_action, |row, action| {
+                row.child(
+                    Button::new("external-protocol-registration")
+                        .compact()
+                        .outline()
+                        .label(match action {
+                            super::panel::protocol::ExternalProtocolAction::Register => {
+                                crate::locale::text("注册协议", "Register protocol")
+                            }
+                            super::panel::protocol::ExternalProtocolAction::Unregister => {
+                                crate::locale::text("注销协议", "Unregister protocol")
+                            }
+                        })
+                        .disabled(self.external_protocol_loading)
+                        .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
+                            panel.change_external_protocol(action, cx);
+                        })),
+                )
+            });
+
+        let protocol_row = settings_row(
+            Some(IconName::Link2),
+            crate::locale::text("kerminal:// 协议注册", "kerminal:// protocol registration"),
+            Some(protocol_status),
+            protocol_controls,
+            true,
+            theme,
+        );
+
+        let command_examples = launch_command_rows(theme, cx).into_any_element();
+
+        settings_scroll_page("preferences-external-launch", &self.content_scroll, theme)
             .child(
-                settings_card(theme)
-                    .child(div().flex().items_center().gap_2().text_size(theme.text_sm)
-                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .child(Icon::new(IconName::Route).text_color(theme.muted))
-                        .child(crate::locale::text("外部 SSH 启动", "External SSH launch")))
-                    .child(div().flex().items_start().gap_2().rounded_md().border_1()
-                        .border_color(theme.warning.opacity(0.25))
-                        .bg(theme.warning.opacity(0.10)).px_3().py_2()
-                        .child(Icon::new(IconName::ShieldAlert).size(px(16.)).text_color(theme.warning))
-                        .child(div().text_size(theme.text_xs).text_color(theme.warning)
-                            .child(crate::locale::text(
-                                "外部启动参数不接受密码和密钥口令。",
-                                "External launch arguments cannot contain passwords or key passphrases.",
-                            ))))
+                settings_block()
+                    .gap(theme.metrics.gap * 1.5)
+                    .child(settings_page_header(
+                        crate::locale::text("外部启动", "External launch"),
+                        Some(crate::locale::text(
+                            "配置堡垒机、第三方 SSH 工具参数与 kerminal:// 协议唤起行为。",
+                            "Configure jump hosts, external SSH client arguments, and kerminal:// protocol handling.",
+                        )),
+                        None,
+                        theme,
+                    ))
+                    .child(settings_inline_notice(
+                        IconName::ShieldAlert,
+                        crate::locale::text(
+                            "外部启动参数不接受密码和密钥口令。",
+                            "External launch arguments cannot contain passwords or key passphrases.",
+                        ),
+                        theme.warning,
+                        theme,
+                    )),
+            )
+            .child(
+                settings_block()
+                    .gap(theme.metrics.gap)
+                    .child(settings_section_heading(
+                        crate::locale::text("启动与协议注册", "Launch & protocol registration"),
+                        None,
+                        theme,
+                    ))
                     .child(
-                        div()
-                            .grid()
-                            .grid_cols(launch_columns)
-                            .gap_3()
-                            .child(
+                        settings_group(theme)
+                            .overflow_hidden()
+                            .child(enabled_row)
+                            .child(vendor_args_row)
+                            .child(auto_sftp_row)
+                            .child(protocol_row),
+                    )
+                    .when_some(self.external_protocol_error.clone(), |block, error| {
+                        block.child(settings_inline_notice(
+                            IconName::TriangleAlert,
+                            error,
+                            theme.error,
+                            theme,
+                        ))
+                    }),
+            )
+            .child(
+                settings_block()
+                    .gap(theme.metrics.gap)
+                    .child(settings_section_heading(
+                        crate::locale::text("允许的来源格式", "Allowed source formats"),
+                        Some(
+                            div()
+                                .text_size(theme.text_xs)
+                                .text_color(theme.muted)
+                                .child(crate::locale::text(
+                                    format!(
+                                        "{allowed_source_count} / {} 已允许",
+                                        LAUNCH_SOURCES.len()
+                                    ),
+                                    format!(
+                                        "{allowed_source_count} / {} allowed",
+                                        LAUNCH_SOURCES.len()
+                                    ),
+                                ))
+                                .into_any_element(),
+                        ),
+                        theme,
+                    ))
+                    .child(
+                        settings_group(theme).child(
+                            settings_group_body(theme).child(
                                 div()
-                                    .id("external-launch-enabled-row")
                                     .w_full()
-                                    .min_h(px(44.))
-                                    .p_3()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_3()
-                                    .rounded_md()
-                                    .border_1()
-                                    .border_color(if launch.enabled {
-                                        theme.accent.opacity(0.30)
-                                    } else {
-                                        theme.border
-                                    })
-                                    .bg(if launch.enabled {
-                                        theme.selected
-                                    } else {
-                                        theme.panel
-                                    })
-                                    .child(
-                                        div()
-                                            .min_w(px(0.))
-                                            .flex()
-                                            .items_center()
-                                            .gap_2()
-                                            .child(
-                                                Icon::new(IconName::Power)
-                                                    .size(px(16.))
-                                                    .text_color(theme.muted),
-                                            )
-                                            .child(
-                                                div()
-                                                    .min_w(px(0.))
-                                                    .text_size(theme.text_sm)
-                                                    .child(crate::locale::text(
-                                                        "启用外部 SSH 启动",
-                                                        "Enable external SSH launch",
-                                                    )),
-                                            ),
-                                    )
-                                    .child(
-                                        Switch::new("external-launch-enabled")
-                                            .track_size(px(40.), px(24.))
-                                            .checked(launch.enabled)
-                                            .disabled(locked)
-                                            .accessibility_label(crate::locale::text(
-                                                "启用外部 SSH 启动",
-                                                "Enable external SSH launch",
-                                            ))
-                                            .on_change(cx.listener(
-                                                |panel, value: &bool, _, cx| {
-                                                    cx.stop_propagation();
-                                                    panel.edit_settings(
-                                                        |settings| {
-                                                            settings.external_launch.enabled =
-                                                                *value;
-                                                        },
-                                                        cx,
-                                                    );
-                                                },
-                                            )),
-                                    )
-                                    .when(!locked, |row| {
-                                        row.cursor_pointer()
-                                            .hover(|style| style.bg(theme.hover))
-                                            .on_click(cx.listener(
-                                                |panel, _: &ClickEvent, _, cx| {
-                                                    panel.edit_settings(
-                                                        |settings| {
-                                                            settings.external_launch.enabled =
-                                                                !settings.external_launch.enabled;
-                                                        },
-                                                        cx,
-                                                    );
-                                                },
-                                            ))
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .id("external-launch-vendor-args-row")
-                                    .w_full()
-                                    .min_h(px(44.))
-                                    .p_3()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_3()
-                                    .rounded_md()
-                                    .border_1()
-                                    .border_color(if launch.accept_vendor_args {
-                                        theme.accent.opacity(0.30)
-                                    } else {
-                                        theme.border
-                                    })
-                                    .bg(if launch.accept_vendor_args {
-                                        theme.selected
-                                    } else {
-                                        theme.panel
-                                    })
-                                    .child(
-                                        div()
-                                            .min_w(px(0.))
-                                            .flex()
-                                            .items_center()
-                                            .gap_2()
-                                            .child(
-                                                Icon::new(IconName::Terminal)
-                                                    .size(px(16.))
-                                                    .text_color(theme.muted),
-                                            )
-                                            .child(
-                                                div()
-                                                    .min_w(px(0.))
-                                                    .text_size(theme.text_sm)
-                                                    .child(crate::locale::text(
-                                                        "接受常见终端参数",
-                                                        "Accept common terminal arguments",
-                                                    )),
-                                            ),
-                                    )
-                                    .child(
-                                        Switch::new("external-launch-vendor-args")
-                                            .track_size(px(40.), px(24.))
-                                            .checked(launch.accept_vendor_args)
-                                            .disabled(locked)
-                                            .accessibility_label(crate::locale::text(
-                                                "接受常见终端参数",
-                                                "Accept common terminal arguments",
-                                            ))
-                                            .on_change(cx.listener(
-                                                |panel, value: &bool, _, cx| {
-                                                    cx.stop_propagation();
-                                                    panel.edit_settings(
-                                                        |settings| {
-                                                            settings.external_launch
-                                                                .accept_vendor_args = *value;
-                                                        },
-                                                        cx,
-                                                    );
-                                                },
-                                            )),
-                                    )
-                                    .when(!locked, |row| {
-                                        row.cursor_pointer()
-                                            .hover(|style| style.bg(theme.hover))
-                                            .on_click(cx.listener(
-                                                |panel, _: &ClickEvent, _, cx| {
-                                                    panel.edit_settings(
-                                                        |settings| {
-                                                            settings.external_launch
-                                                                .accept_vendor_args = !settings
-                                                                .external_launch
-                                                                .accept_vendor_args;
-                                                        },
-                                                        cx,
-                                                    );
-                                                },
-                                            ))
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .id("external-launch-auto-sftp-row")
-                                    .w_full()
-                                    .min_h(px(44.))
-                                    .p_3()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_3()
-                                    .rounded_md()
-                                    .border_1()
-                                    .border_color(if launch.auto_open_sftp {
-                                        theme.accent.opacity(0.30)
-                                    } else {
-                                        theme.border
-                                    })
-                                    .bg(if launch.auto_open_sftp {
-                                        theme.selected
-                                    } else {
-                                        theme.panel
-                                    })
-                                    .child(
-                                        div()
-                                            .min_w(px(0.))
-                                            .flex()
-                                            .items_center()
-                                            .gap_2()
-                                            .child(
-                                                Icon::new(IconName::FolderOpen)
-                                                    .size(px(16.))
-                                                    .text_color(theme.muted),
-                                            )
-                                            .child(
-                                                div()
-                                                    .min_w(px(0.))
-                                                    .text_size(theme.text_sm)
-                                                    .child(crate::locale::text(
-                                                        "连接后自动打开 SFTP",
-                                                        "Open SFTP after connecting",
-                                                    )),
-                                            ),
-                                    )
-                                    .child(
-                                        Switch::new("external-launch-auto-sftp")
-                                            .track_size(px(40.), px(24.))
-                                            .checked(launch.auto_open_sftp)
-                                            .disabled(locked)
-                                            .accessibility_label(crate::locale::text(
-                                                "连接后自动打开 SFTP",
-                                                "Open SFTP after connecting",
-                                            ))
-                                            .on_change(cx.listener(
-                                                |panel, value: &bool, _, cx| {
-                                                    cx.stop_propagation();
-                                                    panel.edit_settings(
-                                                        |settings| {
-                                                            settings.external_launch
-                                                                .auto_open_sftp = *value;
-                                                        },
-                                                        cx,
-                                                    );
-                                                },
-                                            )),
-                                    )
-                                    .when(!locked, |row| {
-                                        row.cursor_pointer()
-                                            .hover(|style| style.bg(theme.hover))
-                                            .on_click(cx.listener(
-                                                |panel, _: &ClickEvent, _, cx| {
-                                                    panel.edit_settings(
-                                                        |settings| {
-                                                            settings.external_launch
-                                                                .auto_open_sftp = !settings
-                                                                .external_launch
-                                                                .auto_open_sftp;
-                                                        },
-                                                        cx,
-                                                    );
-                                                },
-                                            ))
-                                    }),
+                                    .min_w(px(0.))
+                                    .grid()
+                                    .grid_cols(source_columns)
+                                    .gap(theme.metrics.gap)
+                                    .children(source_cards),
                             ),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .mt_2()
-                            .py_3()
-                            .border_y_1()
-                            .border_color(theme.border)
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
-                            .child(div().flex_1().min_w(px(0.)).flex().flex_col().gap_1()
-                                .child(div().flex().items_center().gap_2().text_size(theme.text_sm)
-                                    .child(Icon::new(IconName::Link2).size(px(14.)).text_color(theme.muted))
-                                    .child("kerminal:// 系统协议"))
-                                .child(div().text_size(theme.text_xs).text_color(theme.muted).child(protocol_status)))
-                            .when_some(protocol_action, |row, action| {
-                                row.child(Button::new("external-protocol-registration")
-                                    .compact()
-                                    .label(match action {
-                                        super::panel::protocol::ExternalProtocolAction::Register => crate::locale::text("注册协议", "Register protocol"),
-                                        super::panel::protocol::ExternalProtocolAction::Unregister => crate::locale::text("注销协议", "Unregister protocol"),
-                                    })
-                                    .disabled(self.external_protocol_loading)
-                                    .when(action == super::panel::protocol::ExternalProtocolAction::Register, Button::primary)
-                                    .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
-                                        panel.change_external_protocol(action, cx);
-                                    })))
-                            })
-                            .when(self.external_protocol_error.is_some(), |row| {
-                                row.child(div().text_size(theme.text_xs).text_color(theme.error)
-                                    .child(self.external_protocol_error.clone().unwrap_or_default()))
-                            }),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .rounded_md()
-                            .border_1()
-                            .border_color(theme.border)
-                            .bg(theme.panel)
-                            .child(
-                                Button::new("external-launch-compatibility-toggle")
-                                    .custom(super::render_settings::settings_ghost_variant(theme, cx))
-                                    .w_full()
-                                    .h(px(44.))
-                                    .px_0()
-                                    .py_0()
-                                    .toggled(self.connectivity.external_compatibility_expanded)
-                                    .accessibility_label(crate::locale::text(
-                                        "参数兼容性",
-                                        "Parameter compatibility",
-                                    ))
-                                    .child(
-                                        div()
-                                            .w_full()
-                                            .min_h(px(44.))
-                                            .px_3()
-                                            .py_2()
-                                            .flex()
-                                            .items_center()
-                                            .gap_3()
-                                            .child(
-                                                Icon::new(if self
-                                                    .connectivity
-                                                    .external_compatibility_expanded
-                                                {
-                                                    IconName::ChevronDown
-                                                } else {
-                                                    IconName::ChevronRight
-                                                })
-                                                .size(px(16.))
-                                                .text_color(theme.muted),
-                                            )
-                                            .child(
-                                                div()
-                                                    .min_w(px(0.))
-                                                    .flex_1()
-                                                    .text_size(theme.text_sm)
-                                                    .child(crate::locale::text(
-                                                        "参数兼容性",
-                                                        "Parameter compatibility",
-                                                    )),
-                                            )
-                                            .child(
-                                                div()
-                                                    .min_w(px(0.))
-                                                    .max_w(px(240.))
-                                                    .truncate()
-                                                    .text_size(theme.text_xs)
-                                                    .text_color(theme.muted)
-                                                    .child(crate::locale::text(
-                                                        format!("{allowed_source_count} 个来源"),
-                                                        format!("{allowed_source_count} sources"),
-                                                    )),
-                                            ),
-                                    )
-                                    .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
-                                        panel.connectivity.external_compatibility_expanded = !panel
-                                            .connectivity
-                                            .external_compatibility_expanded;
-                                        cx.notify();
-                                    })),
-                            )
-                            .when(self.connectivity.external_compatibility_expanded, |section| {
-                                section.child(
-                                    div()
-                                        .border_t_1()
-                                        .border_color(theme.border)
-                                        .p_3()
-                                        .flex()
-                                        .flex_col()
-                                        .gap_3()
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .gap_2()
-                                                .text_size(theme.text_sm)
-                                                .child(
-                                                    Icon::new(IconName::Ban)
-                                                        .size(px(14.))
-                                                        .text_color(theme.muted),
-                                                )
-                                                .child(crate::locale::text(
-                                                    "允许来源",
-                                                    "Allowed sources",
-                                                )),
-                                        )
-                                        .child(
-                                            div()
-                                                .grid()
-                                                .grid_cols(source_columns)
-                                                .gap_2()
-                                                .children(source_cards),
-                                        )
-                                        .child(
-                                            div()
-                                                .pt_2()
-                                                .flex()
-                                                .items_center()
-                                                .gap_2()
-                                                .text_size(theme.text_sm)
-                                                .child(
-                                                    Icon::new(IconName::Terminal)
-                                                        .size(px(14.))
-                                                        .text_color(theme.muted),
-                                                )
-                                                .child(crate::locale::text(
-                                                    "命令模板",
-                                                    "Command templates",
-                                                )),
-                                        )
-                                        .child(launch_command_rows(theme)),
-                                )
-                            }),
+                        ),
                     ),
-            );
-        page.child(self.render_save_notice(theme))
+            )
+            .child(settings_block().child(settings_disclosure(
+                super::layout::SettingsDisclosureSpec {
+                    button_id: "external-launch-compatibility-toggle".into(),
+                    title: crate::locale::text("命令与参数示例", "Command & argument examples"),
+                    summary: Some(crate::locale::text(
+                        format!("{} 种工具模板", LAUNCH_COMMANDS.len()),
+                        format!("{} tool templates", LAUNCH_COMMANDS.len()),
+                    )),
+                    expanded: self.connectivity.external_compatibility_expanded,
+                    disabled: false,
+                },
+                cx.listener(|panel, _: &ClickEvent, _, cx| {
+                    panel.connectivity.external_compatibility_expanded =
+                        !panel.connectivity.external_compatibility_expanded;
+                    cx.notify();
+                }),
+                Some(command_examples),
+                theme,
+                cx,
+            )))
+            .child(settings_block().child(self.render_save_notice(theme)))
     }
 
     /// 搜索定位应展开命中的原生 disclosure，而密钥编辑区始终可见，不维护重复展开状态。
+    /// 展开 MCP 连接信息时同步触发网卡地址刷新，确保搜索直达局域网配置时能立即列出可用地址。
+    ///
+    /// @author kongweiguang
     pub(in crate::features::preferences) fn reveal_connectivity_target(
         &mut self,
         target: &str,
@@ -735,6 +628,7 @@ impl PreferencesPanel {
             "mcp-connection" => {
                 let changed = !self.connectivity.mcp_connection_expanded;
                 self.connectivity.mcp_connection_expanded = true;
+                self.refresh_mcp_addresses(cx);
                 changed
             }
             "sync-vault-key" => false,
@@ -746,25 +640,31 @@ impl PreferencesPanel {
     }
 }
 
-/// 命令模板保持纯展示，匹配 main 不额外提供逐项复制动作。
-fn launch_command_rows(theme: ThemeTokens) -> impl IntoElement {
-    div()
-        .flex()
-        .flex_col()
-        .children(LAUNCH_COMMANDS.iter().map(|(label, command)| {
+/// 命令模板以紧凑等宽代码行呈现，每行提供一键复制入口并在页尾安静回显复制状态。
+///
+/// @author kongweiguang
+fn launch_command_rows(theme: ThemeTokens, cx: &Context<PreferencesPanel>) -> impl IntoElement {
+    let rows = LAUNCH_COMMANDS
+        .iter()
+        .enumerate()
+        .map(|(index, (label, command))| {
+            let label_copy = *label;
+            let command_copy = *command;
             div()
                 .w_full()
+                .min_w(px(0.))
+                .when(index > 0, |row| row.border_t_1().border_color(theme.border))
+                .py(theme.metrics.gap)
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .gap_2()
-                .py_2()
-                .border_b_1()
-                .border_color(theme.border)
+                .gap(theme.metrics.gap)
                 .child(
                     div()
-                        .w(px(112.))
+                        .w(px(140.))
+                        .flex_shrink_0()
                         .text_size(theme.text_xs)
+                        .font_weight(theme.settings_medium_font_weight())
                         .text_color(theme.muted)
                         .child(*label),
                 )
@@ -773,27 +673,50 @@ fn launch_command_rows(theme: ThemeTokens) -> impl IntoElement {
                         .id(format!("external-command-template-{label}"))
                         .flex_1()
                         .min_w(px(0.))
-                        .p_2()
-                        .rounded_md()
-                        .bg(theme.background)
+                        .px(theme.metrics.gap)
+                        .py(px(6.))
+                        .rounded(theme.control_radius)
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(theme.code_surface())
                         .overflow_x_scroll()
                         .font_family("monospace")
                         .text_size(theme.text_xs)
+                        .text_color(theme.foreground)
                         .child(*command),
                 )
-        }))
-}
+                .child(
+                    Button::new(format!("external-command-copy-{index}"))
+                        .compact()
+                        .custom(settings_ghost_variant(theme, cx))
+                        .icon(IconName::Copy)
+                        .tooltip(crate::locale::text("复制命令模板", "Copy command template"))
+                        .accessibility_label(crate::locale::text(
+                            format!("复制 {label} 模板"),
+                            format!("Copy {label} template"),
+                        ))
+                        .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(
+                                command_copy.to_owned(),
+                            ));
+                            panel.status = Some(
+                                crate::locale::text(
+                                    format!("已复制 {label_copy} 模板。"),
+                                    format!("Copied {label_copy} template."),
+                                )
+                                .to_string(),
+                            );
+                            panel.status_is_error = false;
+                            cx.notify();
+                        })),
+                )
+        })
+        .collect::<Vec<_>>();
 
-/// 卡片只提供共享表面；各页可按 main 将标题与状态组合在同一行。
-fn settings_card(theme: ThemeTokens) -> gpui_kit::Div {
     div()
         .w_full()
-        .p_4()
+        .min_w(px(0.))
         .flex()
         .flex_col()
-        .gap_4()
-        .rounded_md()
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.panel)
+        .children(rows)
 }

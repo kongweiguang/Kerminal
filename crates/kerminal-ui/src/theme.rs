@@ -52,8 +52,6 @@ pub(crate) struct ThemeTokens {
     pub primary: Hsla,
     pub primary_hover: Hsla,
     pub primary_foreground: Hsla,
-    pub tunnel_action: Hsla,
-    pub tunnel_action_hover: Hsla,
     /// 健康点沿用当前色板的成功、警告与错误语义色。
     pub monitor_live: Hsla,
     pub monitor_paused: Hsla,
@@ -112,6 +110,20 @@ impl ThemeTokens {
     /// @author kongweiguang
     pub(crate) fn ready_connection_indicator(self) -> Hsla {
         self.success
+    }
+
+    /// 系统监控百分比进度条按通用资源水位映射语义色，避免各面板散落硬编码阈值色值。
+    /// 正常水位保持克制强调色，75% 起预警，90% 起标红告警。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn monitor_usage_color(self, percent: f64) -> Hsla {
+        if !percent.is_finite() || percent < 75.0 {
+            self.accent
+        } else if percent < 90.0 {
+            self.warning
+        } else {
+            self.error
+        }
     }
 
     /// 工具宿主独占大面积材质；内容层不再叠加底色，避免透明度随内部容器数量变深。
@@ -377,8 +389,6 @@ impl ThemeTokens {
             primary: colors.primary,
             primary_hover: colors.primary_hover,
             primary_foreground: colors.primary_foreground,
-            tunnel_action: colors.accent,
-            tunnel_action_hover: colors.accent,
             monitor_live: colors.success,
             monitor_paused: colors.warning,
             monitor_error: colors.error,

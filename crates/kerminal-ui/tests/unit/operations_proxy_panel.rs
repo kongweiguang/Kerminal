@@ -700,3 +700,53 @@ fn only_proxy_failures_are_promoted_to_toasts() {
     assert!(proxy_status_error(&ProxyOperationStatus::Applied).is_none());
     assert!(proxy_status_error(&ProxyOperationStatus::Cancelled).is_none());
 }
+
+/// 行状态准确投影已应用当前终端、Shell 方言脚本资格与可取消在途状态，供右栏渲染消费。
+///
+/// @author kongweiguang
+#[test]
+fn action_state_projects_current_applied_profile_script_and_cancellable_status() {
+    let host_id = host("host-a");
+    let forward = forward_snapshot(
+        "forward-a",
+        host_id.clone(),
+        ForwardKind::RemoteDynamic,
+        ForwardState::Active,
+        Some("socks5h://127.0.0.1:1080"),
+    );
+    let mut snapshot = projection(host_id.clone(), vec![forward]);
+    let mut current = ui_session(host_id.clone(), RemoteShellDialect::Posix);
+    current.application = ProxyCurrentApplication::Applied;
+    current.availability = ProxyCurrentAvailability::PromptNotReady;
+    snapshot.current_session = Some(current.clone());
+    let mut panel = ProxyApplicationPanel::new(snapshot);
+    panel.recovery_forward_id = Some("forward-a".to_owned());
+
+    let state = panel.action_state_for_forward("forward-a");
+    assert!(state.current_applied);
+    assert!(!state.restore_current);
+    assert!(state.profile_script_enabled);
+    assert!(!state.can_cancel);
+    assert!(!state.cancel_requested);
+
+    panel.pending = Some(PendingProxyOperation {
+        request_id: 9,
+        kind: ProxyOperationKind::ApplyCurrent,
+        host_id: Some(host_id),
+        forward_name: "forward-a".to_owned(),
+        forward_id: Some("forward-a".to_owned()),
+        binding: Some(current.binding),
+        expected_revision: None,
+        desired_future_forward: None,
+        cancellable: true,
+    });
+    let busy_state = panel.action_state_for_forward("forward-a");
+    assert!(busy_state.busy);
+    assert!(busy_state.can_cancel);
+    assert!(!busy_state.profile_script_enabled);
+    assert!(!busy_state.cancel_requested);
+
+    panel.last_status = Some(ProxyOperationStatus::CancelRequested);
+    let cancelling_state = panel.action_state_for_forward("forward-a");
+    assert!(cancelling_state.cancel_requested);
+}

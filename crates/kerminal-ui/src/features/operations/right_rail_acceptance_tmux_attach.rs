@@ -66,7 +66,11 @@ impl OperationsView {
         }
 
         self.request_tmux_attach(session_id.to_owned(), session_name.to_owned(), cx);
-        Ok(self.tmux_details.session_id.as_deref() == Some(session_id))
+        Ok(self.tmux_pending_attach.as_ref().is_some_and(|pending| {
+            pending.session_id == session_id
+                && pending.terminal.binding == *binding
+                && pending.terminal.target.host_id() == Some(host_id)
+        }))
     }
 
     /// 只在 tmux 读取未完成且无其它写操作时启动生产刷新，避免验收轮询取消上一轮请求。
@@ -135,10 +139,10 @@ impl OperationsView {
         if !session.attached && session.clients == 0 {
             return Err("生产快照尚未确认本轮 session 有 attached client".to_owned());
         }
-        if self.tmux_details.session_id.as_deref() != Some(session_id) {
-            return Err("tmux header 当前选择不是本轮唯一 session".to_owned());
+        if !self.tmux_panel_session_is_current(session) {
+            return Err("当前终端附着的 tmux 会话不是本轮唯一 session".to_owned());
         }
-        if self.current_tmux_attach_intent().is_none() || self.tmux_detach_pending.is_some() {
+        if !self.tmux_detach_ready() || self.tmux_detach_pending.is_some() {
             return Err("生产 tmux header 分离按钮当前不可用".to_owned());
         }
 

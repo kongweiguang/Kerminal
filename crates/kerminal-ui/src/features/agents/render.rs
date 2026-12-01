@@ -1,18 +1,16 @@
-//! Agent 右栏的紧凑会话栏、历史列表与状态提示。
+//! Agent 右栏的紧凑入口页、历史列表、待发送预览与状态反馈。
 //!
 //! @author kongweiguang
 
 use chrono::{DateTime, Local};
 use gpui_kit::{
-    AppContext as _, ClickEvent, Context, Entity, InteractiveElement as _, IntoElement, Pixels,
-    Render, StatefulInteractiveElement as _, Subscription, Window,
+    ClickEvent, Context, InteractiveElement as _, IntoElement, KeyDownEvent, Pixels, Render,
+    StatefulInteractiveElement as _, Window,
     assets::IconName,
-    component::WindowExt as _,
     component::{
-        Disableable, Theme as KitTheme,
-        button::{Button, ButtonCustomVariant, ButtonRounded, ButtonVariants},
-        dialog::{DialogDescription, DialogEntrance, DialogFooter, DialogTitle},
-        input::Input,
+        Disableable, Icon,
+        button::{Button, ButtonCustomVariant, ButtonVariants},
+        input::{Escape, Input},
         menu::{DropdownMenu as _, PopupMenuItem},
         scroll::ScrollableElement as _,
         tooltip::Tooltip,
@@ -36,10 +34,15 @@ use kerminal_domain::{
 use crate::locale::UiLanguage;
 use crate::theme::ThemeTokens;
 
+#[cfg(test)]
+use super::header::{
+    TerminalExitProjection, TerminalStatusTone, should_render_continue, terminal_exit_message,
+    terminal_exit_projection, terminal_header_status, terminal_header_status_row,
+};
 use super::{
     AgentArchiveConfirmationOwner, AgentPanelEvent, AgentPendingSendPreview, AgentRenameTarget,
     AgentSendHistoryMetadata, AgentSendOutcome, AgentTerminalFeedback, AgentTerminalFeedbackSource,
-    AgentsPanel,
+    AgentsPanel, header::header_session_title,
 };
 
 /// 一项历史筛选按钮的稳定身份、双语文案和实时计数；theme 与 GPUI 上下文仍显式传入。
@@ -70,9 +73,9 @@ fn history_row_height(theme: ThemeTokens, rem: Pixels) -> Pixels {
     // 上下 p_2 合计 1rem；两行之间保留 gap_1，让标题行和身份行不互相挤压。
     let padding = rem * 1.0;
     let row_gap = rem * 0.25;
-    // 管理按钮为 Kit 默认 2rem 图标按钮；rename 输入使用产品控件高度，两者取较大者。
+    // 管理按钮为 Kit 默认 2rem 图标按钮；标题升至 text_sm 后仍落入同一行高预算。
     let first_row = (rem * 2.)
-        .max(theme.text_xs * 1.618_034)
+        .max(theme.text_sm * 1.5)
         .max(theme.metrics.control_height);
     // 第二行文字固定 1.25 行高；14px 下限保证小字号下仍有可读的点击行。
     let second_row = (theme.text_xs * 1.25).max(px(14.));
@@ -136,404 +139,17 @@ fn history_metadata_text(
     (display, full)
 }
 
-impl AgentsPanel {
-    /// 冻结历史行上下文并复用 Kit 的焦点与关闭语义；短淡入不改变已确认的操作目标。
-    ///
-    /// @author kongweiguang
-    pub(super) fn open_archive_confirmation(
-        &mut self,
-        mut owner: AgentArchiveConfirmationOwner,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.busy || self.archive_confirmation_owner.is_some() {
-            return;
-        }
-        self.archive_confirmation_generation =
-            self.archive_confirmation_generation.wrapping_add(1).max(1);
-        owner.generation = self.archive_confirmation_generation;
-        self.archive_confirmation_owner = Some(owner.clone());
-        self.archive_confirmation_error = None;
-        let entity = cx.entity().clone();
-        let runtime_active = self.sessions.iter().any(|view| {
-            view.session.agent_session_id == owner.id
-                && view.session.title == owner.expected_title
-                && has_running_agent_terminal(view)
-        });
-        let runtime_description = if runtime_active {
-            crate::locale::text(
-                "该会话当前仍在 Kerminal 中运行，删除记录后会同时关闭这里的 Agent 终端。",
-                "This chat is still running in Kerminal. Deleting the record also closes its Agent terminal here.",
-            )
-        } else {
-            crate::locale::text(
-                "删除后，这条会话将不再出现在 Kerminal 的历史列表中。",
-                "This chat will no longer appear in Kerminal's history list.",
-            )
-        };
-        let footer_entity =
-            cx.new(|cx| AgentArchiveConfirmationFooter::new(entity.clone(), owner.clone(), cx));
-        let content_entity = cx.new(|cx| {
-            AgentArchiveConfirmationContent::new(
-                entity.clone(),
-                owner.clone(),
-                runtime_description.to_string(),
-                footer_entity.clone(),
-                cx,
-            )
-        });
-        window.open_dialog(cx, move |dialog, window, app| {
-            let theme = entity.update(app, |_, cx| {
-                ThemeTokens::current(window, cx).for_tool_panel()
-            });
-            let confirm_entity = entity.clone();
-            let confirm_owner = owner.clone();
-            let cancel_entity = entity.clone();
-            let cancel_owner = owner.clone();
-            let dialog_content = content_entity.clone();
-            dialog
-                .centered()
-                .entrance(DialogEntrance::Fade)
-                .p_0()
-                .gap_0()
-                .min_h(px(0.))
-                .close_button(false)
-                .backdrop_blur(theme.modal_blur_radius)
-                .surface_backdrop_filter(theme.floating_blur_radius, theme.floating_saturation)
-                .bg(theme.floating_surface)
-                .border_color(theme.tool_panel_border)
-                .rounded(theme.radius_dialog)
-                .child(dialog_content)
-                .on_ok(move |_, window, app| {
-                    let owner = confirm_owner.clone();
-                    let window_handle = window.window_handle();
-                    confirm_entity.update(app, |panel, cx| {
-                        panel.confirm_archive_confirmation(&owner, window_handle, cx);
-                    });
-                    false
-                })
-                .on_cancel(move |_, _, app| {
-                    cancel_entity.update(app, |panel, cx| {
-                        panel.cancel_archive_confirmation(&cancel_owner, cx)
-                    })
-                })
-        });
-        cx.notify();
-    }
-}
-
-/// 确认弹框观察 panel 的 owner、busy 与错误状态，避免异步失败被 modal 遮挡。
-///
-/// @author kongweiguang
-struct AgentArchiveConfirmationContent {
-    panel: Entity<AgentsPanel>,
-    owner: AgentArchiveConfirmationOwner,
-    runtime_description: String,
-    footer: Entity<AgentArchiveConfirmationFooter>,
-    _panel_subscription: Subscription,
-}
-
-impl AgentArchiveConfirmationContent {
-    /// 订阅唯一 panel 状态源，使失败可重试、提交中按钮禁用并显示加载态。
-    ///
-    /// @author kongweiguang
-    fn new(
-        panel: Entity<AgentsPanel>,
-        owner: AgentArchiveConfirmationOwner,
-        runtime_description: String,
-        footer: Entity<AgentArchiveConfirmationFooter>,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let _panel_subscription = cx.observe(&panel, |_, _, cx| cx.notify());
-        Self {
-            panel,
-            owner,
-            runtime_description,
-            footer,
-            _panel_subscription,
-        }
-    }
-}
-
-impl Render for AgentArchiveConfirmationContent {
-    /// 保留固定头尾与有界正文滚动；状态说明只出现一次，已打开弹框随活动主题同步刷新。
-    ///
-    /// @author kongweiguang
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (busy, _, error) = self
-            .panel
-            .read(cx)
-            .archive_confirmation_feedback(&self.owner);
-        let theme = ThemeTokens::current(window, cx).for_tool_panel();
-        let foreground = theme.foreground;
-        let title = self.owner.expected_title.clone();
-        let runtime_description = self.runtime_description.clone();
-        let cancel_parent = self.panel.clone();
-        let cancel_owner = self.owner.clone();
-        let max_height = (theme.metrics.control_height * 9.)
-            .min((window.viewport_size().height - theme.metrics.dialog_padding * 2.).max(px(0.)));
-
-        let mut body = div()
-            .id("agent-archive-confirmation-content")
-            .w_full()
-            .min_h(px(0.))
-            .flex_1()
-            .flex()
-            .flex_col()
-            .gap(theme.metrics.panel_padding)
-            .px(theme.metrics.dialog_padding)
-            .py(theme.metrics.section_gap)
-            .overflow_y_scroll()
-            .child(
-                div()
-                    .w_full()
-                    .min_w(px(0.))
-                    .flex()
-                    .items_center()
-                    .gap(theme.metrics.panel_padding)
-                    .p(theme.metrics.panel_padding)
-                    .rounded(theme.radius)
-                    .border_1()
-                    .border_color(theme.tool_panel_border)
-                    .bg(theme.muted_surface())
-                    .child(
-                        div()
-                            .size(theme.metrics.control_height)
-                            .flex_none()
-                            .rounded(theme.control_radius)
-                            .bg(theme.tool_panel_surface)
-                            .text_color(theme.muted)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(IconName::MessageSquare),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .text_size(theme.text_sm)
-                            .text_color(foreground)
-                            .line_height(relative(1.5))
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .child(title),
-                    ),
-            )
-            .child(
-                div()
-                    .text_size(theme.text_xs)
-                    .line_height(relative(1.5))
-                    .text_color(theme.muted)
-                    .child(crate::locale::text(
-                        "Codex、Claude 或其他 Agent 服务商自身保存的历史不会被删除。",
-                        "History saved by Codex, Claude, or another Agent provider is not deleted.",
-                    )),
-            );
-        if let Some(error) = error {
-            body = body.child(
-                div()
-                    .id("agent-archive-confirmation-error")
-                    .text_size(theme.text_xs)
-                    .text_color(theme.error)
-                    .child(error),
-            );
-        }
-        div()
-            .id("agent-archive-confirmation-surface")
-            .w_full()
-            .max_h(max_height)
-            .min_h(px(0.))
-            .text_color(foreground)
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .w_full()
-                    .flex_shrink_0()
-                    .flex()
-                    .items_start()
-                    .justify_between()
-                    .gap(theme.metrics.section_gap)
-                    .px(theme.metrics.dialog_padding)
-                    .py(theme.metrics.section_gap)
-                    .border_b_1()
-                    .border_color(theme.tool_panel_border)
-                    .child(
-                        div()
-                            .min_w(px(0.))
-                            .flex_1()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(
-                                DialogTitle::new()
-                                    .text_size(theme.text_heading)
-                                    .line_height(relative(1.25))
-                                    .child(crate::locale::text(
-                                        "删除会话记录？",
-                                        "Delete chat record?",
-                                    )),
-                            )
-                            .child(
-                                DialogDescription::new()
-                                    .text_size(theme.text_xs)
-                                    .line_height(relative(1.5))
-                                    .text_color(theme.muted)
-                                    .child(runtime_description),
-                            ),
-                    )
-                    .child(
-                        Button::new("agent-archive-close")
-                            .ghost()
-                            .icon(IconName::Close)
-                            .size(theme.metrics.control_height)
-                            .accessibility_label(crate::locale::text("关闭弹窗", "Close dialog"))
-                            .disabled(busy)
-                            .on_click(move |_, window, app| {
-                                cancel_parent.update(app, |panel, cx| {
-                                    if panel.cancel_archive_confirmation(&cancel_owner, cx) {
-                                        window.close_dialog(cx);
-                                    }
-                                });
-                            }),
-                    ),
-            )
-            .child(body)
-            .child(self.footer.clone())
-    }
-}
-
-/// 确认按钮订阅与正文相同的 panel owner，避免弹框忙碌状态下重复归档或取消。
-///
-/// @author kongweiguang
-struct AgentArchiveConfirmationFooter {
-    panel: Entity<AgentsPanel>,
-    owner: AgentArchiveConfirmationOwner,
-    _panel_subscription: Subscription,
-}
-
-impl AgentArchiveConfirmationFooter {
-    /// footer 独立投影禁用和忙碌文案，与正文共享 panel；外框和焦点仍由 Kit Dialog 持有。
-    ///
-    /// @author kongweiguang
-    fn new(
-        panel: Entity<AgentsPanel>,
-        owner: AgentArchiveConfirmationOwner,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let _panel_subscription = cx.observe(&panel, |_, _, cx| cx.notify());
-        Self {
-            panel,
-            owner,
-            _panel_subscription,
-        }
-    }
-}
-
-impl Render for AgentArchiveConfirmationFooter {
-    /// 失败保持原 owner 以供重试；危险提交与取消共用主题字号，并明确区分不可撤销结果。
-    ///
-    /// @author kongweiguang
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (busy, owner_is_current, _) = self
-            .panel
-            .read(cx)
-            .archive_confirmation_feedback(&self.owner);
-        let parent = self.panel.clone();
-        let owner = self.owner.clone();
-        let cancel_parent = parent.clone();
-        let cancel_owner = owner.clone();
-        let theme = ThemeTokens::current(window, cx).for_tool_panel();
-        DialogFooter::new()
-            .w_full()
-            .flex_shrink_0()
-            .justify_end()
-            .flex_wrap()
-            .gap(theme.metrics.gap)
-            .px(theme.metrics.dialog_padding)
-            .py(theme.metrics.section_gap)
-            .border_t_1()
-            .border_color(theme.tool_panel_border)
-            .child(
-                Button::new("agent-archive-cancel")
-                    .ghost()
-                    .h(theme.metrics.control_height)
-                    .px_3()
-                    .text_size(theme.text_sm)
-                    .line_height(relative(1.25))
-                    .font_weight(gpui_kit::FontWeight::NORMAL)
-                    .label(crate::locale::text("取消", "Cancel"))
-                    .disabled(busy)
-                    .on_click(move |_, window, cx| {
-                        cancel_parent.update(cx, |panel, cx| {
-                            if panel.cancel_archive_confirmation(&cancel_owner, cx) {
-                                window.close_dialog(cx);
-                            }
-                        });
-                    }),
-            )
-            .child(
-                Button::new("agent-archive-confirm")
-                    .danger()
-                    .h(theme.metrics.control_height)
-                    .px_3()
-                    .text_size(theme.text_sm)
-                    .line_height(relative(1.25))
-                    .font_weight(gpui_kit::FontWeight::NORMAL)
-                    .icon(IconName::Trash)
-                    .label(if busy {
-                        crate::locale::text("正在删除", "Deleting")
-                    } else {
-                        crate::locale::text("删除记录", "Delete record")
-                    })
-                    .disabled(busy || !owner_is_current)
-                    .on_click(move |_, window, cx| {
-                        let window_handle = window.window_handle();
-                        parent.update(cx, |panel, cx| {
-                            panel.confirm_archive_confirmation(&owner, window_handle, cx);
-                        });
-                    }),
-            )
-    }
-}
-
-/// 历史 terminal 的退出分类只从 typed 生命周期与回执导出，不解析错误文案。
-///
-/// @author kongweiguang
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum TerminalExitProjection {
-    Normal,
-    Failure,
-    Unknown,
-    Closed,
-    Failed,
-}
-
-/// 顶栏摘要保持短小，详细错误留在右栏反馈条和 tooltip 中。
-///
-/// @author kongweiguang
-struct TerminalHeaderStatus {
-    message: String,
-    tone: TerminalStatusTone,
-}
-
-/// 终端成功退出、待核对与真实故障分别使用中性、警示和错误语义色。
-///
-/// @author kongweiguang
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum TerminalStatusTone {
-    Neutral,
-    Warning,
-    Error,
-}
-
 impl Render for AgentsPanel {
     /// 根容器透出唯一工具宿主的材质，Agent 终端及卡片继续使用各自的内容表面。
+    /// 运行态终端故障由顶栏状态行独占呈现，不再在底部重复绘制；入口页的错误或可取消忙态
+    /// 采用底部覆层条，绝不推挤上方居中入口基线。
+    ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = ThemeTokens::current(window, cx).for_tool_panel();
         let terminal_attached = has_selected_agent_terminal_surface(self.selected_view());
+        let has_send_section =
+            self.pending_send.is_some() || !self.visible_send_history().is_empty();
 
         let mut panel = div()
             .id("agents-panel")
@@ -552,6 +168,7 @@ impl Render for AgentsPanel {
         {
             panel = panel.child(self.render_recovery_banner(
                 view.session.agent_session_id.clone(),
+                header_session_title(view),
                 recovery.status,
                 theme,
                 cx,
@@ -560,15 +177,17 @@ impl Render for AgentsPanel {
 
         if !terminal_attached {
             panel = panel
+                .relative()
                 .h_full()
                 .min_h(px(0.))
                 .child(self.render_landing_content(theme, window.rem_size(), cx));
         }
 
-        if self.pending_send.is_some() || !self.send_history.is_empty() {
+        if has_send_section {
             panel = panel.child(self.render_pending_send(theme, cx));
         }
-        if let Some(feedback) = self.visible_terminal_feedback() {
+        // 运行态终端故障已由顶栏 #agents-terminal-status-row 唯一呈现，此处仅作非运行态兜底。
+        if !terminal_attached && let Some(feedback) = self.visible_terminal_feedback() {
             panel = panel.child(render_terminal_feedback(theme, feedback.message.clone()));
         }
         if let Some(status) = self
@@ -618,6 +237,7 @@ impl Render for AgentsPanel {
                 status,
                 cancel_button,
                 launcher_settings_button,
+                !terminal_attached,
             ));
         }
         panel
@@ -625,12 +245,13 @@ impl Render for AgentsPanel {
 }
 
 impl AgentsPanel {
-    /// 将 Pending/Unknown 的下一步直接呈现；未核对前只保留原事务，不误导用户归档。
+    /// 将 Pending/Unknown 的下一步直接呈现，并标明所属会话标题，避免在多会话场景下误判对象。
     ///
     /// @author kongweiguang
     fn render_recovery_banner(
         &self,
         id: AgentSessionId,
+        session_title: String,
         status: AgentResumeRecoveryStatus,
         theme: ThemeTokens,
         cx: &mut Context<Self>,
@@ -639,30 +260,58 @@ impl AgentsPanel {
             AgentResumeRecoveryStatus::Pending => ("恢复待核对", "Recovery needs readback"),
             AgentResumeRecoveryStatus::Unknown => ("恢复结果未知", "Recovery result unknown"),
         };
+        let session_tooltip = session_title.clone();
         div()
             .id("agents-recovery-banner")
             .flex_shrink_0()
-            .mx_2()
-            .mt_1()
-            .p_2()
-            .rounded_md()
-            .bg(theme.secondary)
+            .mx(theme.metrics.gap)
+            .mt(theme.metrics.gap / 2.)
+            .p(theme.metrics.gap)
+            .rounded(theme.radius)
+            .border_1()
+            .border_color(theme.warning.opacity(0.35))
+            .bg(theme.content_surface())
             .flex()
             .flex_col()
-            .gap_1()
+            .gap(theme.metrics.gap / 2.)
             .child(
                 div()
-                    .text_size(theme.text_xs)
-                    .text_color(theme.warning)
-                    .child(crate::locale::text(title_zh, title_en)),
+                    .w_full()
+                    .min_w(px(0.))
+                    .flex()
+                    .items_center()
+                    .gap(theme.metrics.gap / 2.)
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(theme.text_xs)
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .text_color(theme.warning)
+                            .child(crate::locale::text(title_zh, title_en)),
+                    )
+                    .child(
+                        div()
+                            .id("agents-recovery-session-title")
+                            .flex_1()
+                            .min_w(px(0.))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_size(theme.text_xs)
+                            .text_color(theme.foreground)
+                            .child(session_title)
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(session_tooltip.clone()).build(window, cx)
+                            }),
+                    ),
             )
             .child(
                 div()
                     .text_size(theme.text_xs)
                     .text_color(theme.muted)
                     .child(crate::locale::text(
-                        "核对仅处理原恢复事务，不启动新的 CLI。待核对期间不能改名或归档；可保留记录并先执行“核对恢复”。",
-                        "Check only the original recovery without starting another CLI. Rename and archiving stay locked until verified; keep the record and reconcile first.",
+                        "核对仅处理原恢复事务，不启动新的 CLI。待核对期间不能改名或删除记录；可保留记录并先执行“核对恢复”。",
+                        "Check only the original recovery without starting another CLI. Rename and deletion stay locked until verified; keep the record and reconcile first.",
                     )),
             )
             .child(
@@ -672,7 +321,8 @@ impl AgentsPanel {
                     .label(crate::locale::text("核对恢复", "Reconcile recovery"))
                     .disabled(self.busy || self.loading || !self.sessions_verified)
                     .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
-                        if panel.ensure_recovery_selection(&id, cx) && panel.can_reconcile_selected() {
+                        if panel.ensure_recovery_selection(&id, cx) && panel.can_reconcile_selected()
+                        {
                             panel.reconcile_agent(id.clone(), cx);
                         }
                     })),
@@ -731,6 +381,7 @@ impl AgentsPanel {
     /// 居中容器只保证最小高度，不会裁掉超出部分。
     /// 内容层必须禁止 flex 收缩：panel_content 是 flex_col，默认 shrink 会把高内容压回
     /// 视口高，justify_center 随即在负空间里把列顶裁出滚动范围，外层也拿不到真实内容高度。
+    ///
     /// @author kongweiguang
     fn render_landing_content(
         &self,
@@ -773,123 +424,8 @@ impl AgentsPanel {
             )
     }
 
-    /// 已进入的 Agent 只展示返回、身份和真实状态；页头随共享密度缩放，返回不终止原 CLI。
-    ///
-    /// @author kongweiguang
-    fn render_header(
-        &mut self,
-        theme: ThemeTokens,
-        terminal_attached: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let selected = self.selected_view();
-        let title = selected.map_or_else(String::new, |view| session_picker_label(view, true));
-        let icon = selected.map_or(IconName::Bot, |view| launcher_icon(view.session.agent_id));
-        let command = selected.map_or_else(String::new, |view| {
-            format!(
-                "{} · {}",
-                view.session.launch.command_label, view.session.launch.cwd
-            )
-        });
-        let status = terminal_header_status_row(
-            selected,
-            terminal_attached,
-            self.visible_terminal_feedback(),
-            should_render_continue(selected),
-        );
-        let mut header = div()
-            .id("agents-header")
-            .w_full()
-            .flex()
-            .flex_col()
-            .flex_shrink_0()
-            .bg(theme.panel)
-            .border_b_1()
-            .border_color(theme.border)
-            .child(
-                div()
-                    .id("agents-header-toolbar")
-                    .w_full()
-                    .min_h(theme.metrics.toolbar_height)
-                    .flex_shrink_0()
-                    .px(theme.metrics.panel_padding)
-                    .py(theme.metrics.gap / 2.)
-                    .flex()
-                    .items_center()
-                    .gap(theme.metrics.gap)
-                    .child(
-                        Button::new("agents-back")
-                            .compact()
-                            .ghost()
-                            .icon(IconName::ChevronLeft)
-                            .accessibility_label(crate::locale::text(
-                                "返回对话列表",
-                                "Back to chats",
-                            ))
-                            .tooltip(crate::locale::text("返回对话列表", "Back to chats"))
-                            .disabled(self.busy || self.launcher_selection_busy)
-                            .on_click(
-                                cx.listener(|panel, _: &ClickEvent, _, cx| panel.show_new_chat(cx)),
-                            ),
-                    )
-                    .child(icon)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .text_size(theme.text_sm)
-                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    .child(title),
-                            )
-                            .child(
-                                div()
-                                    .text_size(theme.text_xs)
-                                    .text_color(theme.muted)
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    .child(command),
-                            ),
-                    ),
-            );
-
-        if let Some(status) = status {
-            let tooltip_status = status.message.clone();
-            let (icon, color) = match status.tone {
-                TerminalStatusTone::Neutral => (IconName::CircleCheck, theme.muted),
-                TerminalStatusTone::Warning => (IconName::CircleAlert, theme.warning),
-                TerminalStatusTone::Error => (IconName::CircleAlert, theme.error),
-            };
-            header = header.child(
-                div()
-                    .id("agents-terminal-status-row")
-                    .debug_selector(|| "rr-agent-terminal-status-row".into())
-                    .w_full()
-                    .min_h(px(28.))
-                    .flex_shrink_0()
-                    .px_2()
-                    .py_1()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .text_size(theme.text_xs)
-                    .text_color(color)
-                    .child(icon)
-                    .child(div().flex_1().min_w(px(0.)).child(status.message))
-                    .tooltip(move |window, cx| {
-                        Tooltip::new(tooltip_status.clone()).build(window, cx)
-                    }),
-            );
-        }
-        header
-    }
-
     /// 恢复提示可能在异步刷新期间保持可见；执行前复核原会话身份和当前列表/操作状态。
+    ///
     /// @author kongweiguang
     fn ensure_recovery_selection(
         &mut self,
@@ -920,8 +456,8 @@ impl AgentsPanel {
             match self.selected_view() {
                 Some(view) if view.session.status != AgentSessionStatus::Archived => None,
                 Some(_) => Some((
-                    "归档会话不能执行此操作。",
-                    "Archived chats cannot use this action.",
+                    "已删除记录不能执行此操作。",
+                    "Deleted records cannot use this action.",
                 )),
                 None => Some((
                     "所选 Agent 已不存在，请刷新列表。",
@@ -945,13 +481,14 @@ impl AgentsPanel {
     }
 
     /// 过期操作不静默失效也不自动选新目标，把具体原因留在面板状态区。
+    ///
     /// @author kongweiguang
     pub(super) fn show_action_notice(&mut self, zh: &str, en: &str, cx: &mut Context<Self>) {
         self.status = Some(crate::locale::text(zh, en).to_string());
         cx.notify();
     }
 
-    /// 选择器与启动动作从同一密度投影计算双行高度，双语和无障碍名称保留真实启动范围。
+    /// 选择器与启动动作以共享 `theme.metrics.gap` 分离，各自保持完整圆角与一致双行高度；
     /// 空目录仍通过选择菜单进入自定义定义管理。
     ///
     /// @author kongweiguang
@@ -961,14 +498,14 @@ impl AgentsPanel {
             .w_full()
             .flex()
             .flex_col()
-            .gap_1()
+            .gap(theme.metrics.gap / 2.)
             .child(self.render_new_chat_target(theme))
             .child(
                 div()
                     .w_full()
                     .flex()
                     .items_center()
-                    .px(theme.metrics.gap / 4.)
+                    .gap(theme.metrics.gap)
                     .child(
                         div()
                             .flex_1()
@@ -982,6 +519,7 @@ impl AgentsPanel {
                             .compact()
                             .primary()
                             .flex_none()
+                            .rounded(theme.control_radius)
                             .min_w(theme.metrics.control_height * 1.75)
                             .h(theme.metrics.control_height + theme.metrics.gap * 1.5)
                             .accessibility_label(crate::locale::text("启动 Agent", "Start Agent"))
@@ -1099,9 +637,9 @@ impl AgentsPanel {
             }))
     }
 
-    /// 沿用目录顺序与安装快照；选择器和菜单共用主题字号，避免双语及放大时出现独立的小字层级。
-    /// 外层裁切补足 Kit Button 不公开的单侧圆角，同时保留其焦点与键盘行为。
-    /// 菜单继续由 Kit 管理状态；所有图标由内容绘制，避免尾项的 Plus 让 Kit 为整列额外预留图标槽。
+    /// 沿用目录顺序与安装快照；图标统一从 `ThemeTokens::accent` 取色并去除多余不透明方盒，
+    /// 保持完整 `theme.control_radius` 与左侧对齐线。
+    ///
     /// @author kongweiguang
     fn render_launcher_selector(
         &self,
@@ -1173,23 +711,28 @@ impl AgentsPanel {
             format!("选择 Agent · {label}{accessibility_detail}"),
             format!("Select an Agent · {label}{accessibility_detail}"),
         );
+        let tooltip_text = format!(
+            "{}\n{}",
+            accessibility_label,
+            self.launcher_technical_detail()
+        );
         let entity = cx.entity().clone();
         let disabled = self.busy || self.launcher_selection_busy || self.launcher_catalog_loading;
-        let accent = cx.read_global::<KitTheme, _>(|theme, _| theme.colors.primary);
+        let scale = theme.text_body.as_f32() / 14.;
 
-        let picker = Button::new("agents-launcher-selector")
+        Button::new("agents-launcher-selector")
             .compact()
             .secondary()
             .outline()
-            .rounded(ButtonRounded::None)
-            .px_3()
+            .rounded(theme.control_radius)
+            .px(theme.metrics.panel_padding)
             .w_full()
             .min_w(px(0.))
             .h(theme.metrics.control_height + theme.metrics.gap * 1.5)
             .dropdown_caret(true)
             .debug_selector(|| "rr-agent-picker".into())
-            .accessibility_label(accessibility_label.clone())
-            .tooltip(accessibility_label)
+            .accessibility_label(accessibility_label)
+            .tooltip(tooltip_text)
             .child(
                 div()
                     .flex_1()
@@ -1200,14 +743,13 @@ impl AgentsPanel {
                     .child(
                         div()
                             .debug_selector(|| "rr-agent-launcher-icon".into())
-                            .size(theme.metrics.control_height - theme.metrics.gap / 2.)
-                            .rounded(theme.control_radius)
-                            .bg(theme.panel)
-                            .text_color(accent)
+                            .size(theme.metrics.icon_size)
+                            .flex_none()
+                            .text_color(theme.accent)
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(selected_icon),
+                            .child(Icon::new(selected_icon).size(theme.metrics.icon_size)),
                     )
                     .child(
                         div()
@@ -1270,21 +812,19 @@ impl AgentsPanel {
                                 .flex_1()
                                 .min_w(px(0.))
                                 .min_h(theme.metrics.control_height)
-                                .py(theme.metrics.gap)
+                                .py(theme.metrics.gap / 2.)
                                 .flex()
                                 .items_center()
-                                .gap_1p5()
+                                .gap(theme.metrics.gap)
                                 .child(
                                     div()
-                                        .size(theme.metrics.control_height)
+                                        .size(theme.metrics.icon_size)
                                         .flex_none()
-                                        .rounded(theme.control_radius)
-                                        .bg(theme.panel)
-                                        .text_color(accent)
+                                        .text_color(theme.accent)
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .child(icon),
+                                        .child(Icon::new(icon).size(theme.metrics.icon_size)),
                                 )
                                 .child(
                                     div()
@@ -1332,13 +872,20 @@ impl AgentsPanel {
                 let manage_entity = entity.clone();
                 menu = menu.item(PopupMenuItem::separator());
                 menu.item(
-                    PopupMenuItem::element(|_, _| {
+                    PopupMenuItem::element(move |_, _| {
                         div()
                             .flex()
                             .items_center()
-                            .gap_2()
-                            .child(IconName::Plus)
-                            .child(crate::locale::text("添加自定义 Agent", "Add custom Agent"))
+                            .gap(theme.metrics.gap)
+                            .child(
+                                Icon::new(IconName::Settings2)
+                                    .size(theme.metrics.icon_size)
+                                    .text_color(theme.muted),
+                            )
+                            .child(crate::locale::text(
+                                "管理自定义 Agent…",
+                                "Manage custom Agents…",
+                            ))
                     })
                     .on_click(move |_, _, app| {
                         manage_entity.update(app, |_panel, cx| {
@@ -1347,19 +894,12 @@ impl AgentsPanel {
                     }),
                 )
             })
-            .available_height(px(152.), px(320.))
+            .available_height(px(152. * scale), px(320. * scale))
             .offset(px(6.))
-            .trigger_width(px(240.), px(360.));
-
-        div()
-            .w_full()
-            .rounded_tl(theme.control_radius)
-            .rounded_bl(theme.control_radius)
-            .overflow_hidden()
-            .child(picker)
+            .trigger_width(px(220. * scale), px(320. * scale))
     }
 
-    /// 目标与 Info 保持辅助层级；字号继承主题，长目标保留省略和信息入口。
+    /// 目标与启动命令详情保持辅助层级；去掉无点击动作的假按钮，用非交互图标与 Tooltip 呈现。
     ///
     /// @author kongweiguang
     fn render_new_chat_target(&self, theme: ThemeTokens) -> impl IntoElement {
@@ -1372,14 +912,14 @@ impl AgentsPanel {
             .map(str::to_owned)
             .unwrap_or_else(|| crate::locale::text("未绑定终端", "Unbound").to_string());
         let target_tooltip = target_label.clone();
+        let detail_tooltip = self.launcher_technical_detail();
         div()
             .w_full()
             .px_1()
-            .mb_1()
             .flex()
             .items_center()
             .justify_between()
-            .gap_2()
+            .gap(theme.metrics.gap)
             .child(
                 div()
                     .flex_1()
@@ -1408,22 +948,23 @@ impl AgentsPanel {
                     ),
             )
             .child(
-                Button::new("agents-launcher-details")
-                    .compact()
-                    .ghost()
-                    .text_color(theme.muted)
+                div()
+                    .id("agents-launcher-details")
                     .flex_none()
-                    .size(theme.metrics.icon_size + theme.metrics.gap)
-                    .icon(IconName::Info)
-                    .accessibility_label(crate::locale::text(
-                        "启动器与目标详情",
-                        "Launcher and target details",
-                    ))
-                    .tooltip(self.launcher_technical_detail()),
+                    .size(theme.metrics.icon_size)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(theme.muted)
+                    .child(Icon::new(IconName::Info).size(theme.text_xs))
+                    .tooltip(move |window, cx| {
+                        Tooltip::new(detail_tooltip.clone()).build(window, cx)
+                    }),
             )
     }
 
-    /// Info 只显示原始自定义命令或内置启动参数，避免把目标身份混入启动命令提示。
+    /// 详情提示只显示原始自定义命令或内置启动参数，避免把目标身份混入启动命令提示。
+    ///
     /// @author kongweiguang
     fn launcher_technical_detail(&self) -> String {
         self.launcher_catalog
@@ -1455,8 +996,9 @@ impl AgentsPanel {
     }
 
     /// 只有目录中的当前 key 才能启动，避免保存失败或配置外部变更后回退到另一 Agent。
+    ///
     /// @author kongweiguang
-    fn can_create_with_selected_launcher(&self) -> bool {
+    pub(super) fn can_create_with_selected_launcher(&self) -> bool {
         !self.busy
             && !self.launcher_selection_busy
             && !self.launcher_catalog_loading
@@ -1469,7 +1011,8 @@ impl AgentsPanel {
             })
     }
 
-    /// 两段筛选共享紧凑文字和等宽槽位；长文案可截断并提供完整提示，窄栏不挤压相邻标题。
+    /// 两段筛选复用共享 `segmented_tab_bar` 同心圆角且不附加阴影；长文案可截断并提供完整提示。
+    ///
     /// @author kongweiguang
     fn render_history_filter(
         &self,
@@ -1500,23 +1043,22 @@ impl AgentsPanel {
         Button::new(id)
             .compact()
             .ghost()
-            .flex_1()
+            .flex_shrink_1()
             .min_w(px(0.))
-            .h(theme.metrics.control_height - theme.metrics.gap / 2.)
+            .h(theme.metrics.control_height - px(4.))
             .p_0()
             .accessibility_label(accessibility_label)
             .tooltip(description)
             .child(
                 div()
-                    .w_full()
                     .h_full()
                     .min_w(px(0.))
-                    .rounded(theme.control_radius)
+                    .rounded(theme.radius_sm)
                     .flex()
                     .items_center()
                     .justify_center()
-                    .px(theme.metrics.gap)
-                    .when(selected, |element| element.bg(theme.panel).shadow_sm())
+                    .px(theme.metrics.gap * 0.75)
+                    .when(selected, |element| element.bg(theme.panel))
                     .child(
                         div()
                             .min_w(px(0.))
@@ -1525,7 +1067,11 @@ impl AgentsPanel {
                             .text_ellipsis()
                             .text_size(theme.text_xs)
                             .line_height(relative(1.25))
-                            .font_weight(gpui_kit::FontWeight::NORMAL)
+                            .font_weight(if selected {
+                                gpui_kit::FontWeight::MEDIUM
+                            } else {
+                                gpui_kit::FontWeight::NORMAL
+                            })
                             .text_color(foreground)
                             .child(label),
                     ),
@@ -1535,8 +1081,9 @@ impl AgentsPanel {
             )
     }
 
-    /// 历史区将标题、刷新和筛选保持在同一对齐行；窄栏允许筛选收缩并保留完整可访问名称。
+    /// 历史区将标题、刷新和分段筛选保持在同一对齐行；窄栏允许筛选收缩并保留完整可访问名称。
     /// 刷新进度留在标题按钮中，保留原列表几何；错误栏以稳定 ID 持有滚动状态，成功重试后收起。
+    ///
     /// @author kongweiguang
     fn render_session_history(
         &self,
@@ -1565,7 +1112,7 @@ impl AgentsPanel {
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap_2()
+                .gap(theme.metrics.gap)
                 .child(
                     div()
                         .flex_1()
@@ -1576,7 +1123,7 @@ impl AgentsPanel {
                         .text_ellipsis()
                         .flex()
                         .items_center()
-                        .text_size(theme.text_xs)
+                        .text_size(theme.text_sm)
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .text_color(theme.foreground)
                         .child(crate::locale::text("对话", "Chats")),
@@ -1595,16 +1142,9 @@ impl AgentsPanel {
                         .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| panel.reload_all(cx))),
                 )
                 .child(
-                    div()
+                    crate::ui_surface::segmented_tab_bar(theme)
                         .id("agents-history-filter")
-                        .flex()
-                        .items_center()
-                        .w(theme.metrics.control_height * 6.)
-                        .min_w(px(0.))
                         .flex_shrink_1()
-                        .p(theme.metrics.gap / 4.)
-                        .rounded(theme.radius)
-                        .bg(theme.secondary)
                         .child(self.render_history_filter(
                             HistoryFilterOption {
                                 id: "agents-history-current",
@@ -1623,8 +1163,8 @@ impl AgentsPanel {
                                 id: "agents-history-all",
                                 label_zh: "全部",
                                 label_en: "All",
-                                description_zh: "全部未归档会话",
-                                description_en: "All non-archived chats",
+                                description_zh: "全部未删除会话",
+                                description_en: "All active chats",
                                 count: self.all_count,
                                 mode: AgentHistoryMode::All,
                             },
@@ -1653,13 +1193,13 @@ impl AgentsPanel {
                     .flex_shrink_0()
                     .max_h(px(96.))
                     .overflow_y_scroll()
-                    .p_2()
-                    .rounded_md()
+                    .p(theme.metrics.gap)
+                    .rounded(theme.control_radius)
                     .bg(theme.content_surface())
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap_2()
+                    .gap(theme.metrics.gap)
                     .text_size(theme.text_xs)
                     .text_color(theme.warning)
                     .child(
@@ -1734,11 +1274,8 @@ impl AgentsPanel {
     }
 
     /// 主按钮继续原会话；改名和删除均捕获稳定身份，避免动作落到后来选中的记录。
-    /// 两行行式布局：第一行标题与固定操作槽，第二行身份与状态；主按钮覆盖整行但使用
-    /// 透明自定义变体，悬停只由外行中性表面表达，避免底层 ghost 把整行刷成强调色。
-    /// 管理按钮阻挡底层命中；单行改名通过 Styled 指定高度，Input 自带的 h 仅控制多行编辑器。
-    /// 选中态和可选择性由 self 与 view 在同一渲染帧内唯一决定，行内计算即可，避免调用方
-    /// 重复传入可推导的布尔值；分隔线仍由可见列表位置决定，保留为参数。
+    /// 两行行式布局：第一行标题与固定操作槽，第二行身份与状态；改名态拦截非 IME 组合态的
+    /// 无修饰 Escape 取消编辑并阻止冒泡，避免误关整个右侧工具面板。
     ///
     /// @author kongweiguang
     fn render_session_row(
@@ -1791,6 +1328,8 @@ impl AgentsPanel {
             let rename_title_valid =
                 super::can_save_agent_session_title(self.rename_title.read(cx).value().as_ref());
             let rename_row_debug = format!("rr-agent-history-row-{}", id.as_str());
+            let escape_input = self.rename_title.clone();
+            let key_input = self.rename_title.clone();
             return div()
                 .id(format!("agent-session-rename-{}", id.as_str()))
                 .debug_selector(move || rename_row_debug.clone())
@@ -1803,6 +1342,32 @@ impl AgentsPanel {
                 .flex()
                 .flex_col()
                 .gap_1()
+                .capture_action(move |_: &Escape, window, cx| {
+                    crate::features::input_composition::cancel_input_composition(
+                        &escape_input,
+                        window,
+                        cx,
+                    );
+                })
+                .on_action(cx.listener(|panel, _: &Escape, _, cx| {
+                    if !panel.busy {
+                        panel.cancel_agent_rename(cx);
+                    }
+                    cx.stop_propagation();
+                }))
+                .on_key_down(cx.listener(move |panel, event: &KeyDownEvent, _, cx| {
+                    if key_input.read(cx).is_composing() {
+                        return;
+                    }
+                    if !event.keystroke.modifiers.modified()
+                        && event.keystroke.key.eq_ignore_ascii_case("escape")
+                    {
+                        if !panel.busy {
+                            panel.cancel_agent_rename(cx);
+                        }
+                        cx.stop_propagation();
+                    }
+                }))
                 .child(
                     div()
                         .w_full()
@@ -1971,10 +1536,10 @@ impl AgentsPanel {
             .ghost()
             .icon(IconName::Trash)
             .accessibility_label(crate::locale::text(
-                format!("删除 {title}"),
-                format!("Delete {title}"),
+                format!("删除记录 {title}"),
+                format!("Delete record {title}"),
             ))
-            .tooltip(crate::locale::text("删除记录", "Delete chat record"))
+            .tooltip(crate::locale::text("删除记录", "Delete record"))
             .disabled(self.busy || !selectable || !can_archive)
             .on_click(cx.listener(move |panel, _: &ClickEvent, window, cx| {
                 panel.open_archive_confirmation(confirmation_owner.clone(), window, cx);
@@ -2008,8 +1573,8 @@ impl AgentsPanel {
                     .items_center()
                     .gap_1()
                     .child(
-                        // 标题与操作同处第一行：操作槽固定宽度，标题只占剩余空间并截断；
-                        // 完整标题仍在主按钮的可访问名称与 tooltip 中，不靠缩小字体硬塞。
+                        // 标题与操作同处第一行：操作槽固定宽度，标题占剩余空间并单行省略；
+                        // 完整标题仍在主按钮的可访问名称与 tooltip 中。
                         div()
                             .debug_selector(|| "rr-agent-history-title".into())
                             .flex_1()
@@ -2017,7 +1582,8 @@ impl AgentsPanel {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .text_size(theme.text_xs)
+                            .text_size(theme.text_sm)
+                            .line_height(relative(1.25))
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .text_color(theme.foreground)
                             .child(title),
@@ -2058,10 +1624,10 @@ impl AgentsPanel {
             })
     }
 
-    /// 空列表保留 main 的描边卡片；正常加载使用中性文字，读取故障由列表的唯一重试提示表达。
+    /// 空态与加载态统一填满固定三行视口，取消固定 16px 文字盒高以防 200% 缩放裁切。
+    ///
     /// @author kongweiguang
     fn render_empty_state(&self, theme: ThemeTokens) -> impl IntoElement {
-        let show_loading_detail = self.loading;
         let (title, body) = if self.loading {
             (
                 crate::locale::text("正在读取会话", "Loading chats"),
@@ -2084,57 +1650,47 @@ impl AgentsPanel {
                 crate::locale::text("新建后的会话会显示在这里。", "New chats will appear here."),
             )
         };
-        let mut empty_state = div()
+        div()
             .id("agents-empty-state")
             .debug_selector(|| "rr-agent-empty-state".into())
-            .w_full();
-        if show_loading_detail {
-            empty_state = empty_state
-                .min_h(px(96.))
-                .p_3()
-                .rounded_md()
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.content_surface())
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap_1();
-        } else {
-            empty_state = empty_state
-                .px_3()
-                .py(px(28.))
-                .text_center()
-                .rounded_lg()
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.content_surface());
-        }
-        empty_state = empty_state.child(
-            div()
-                .h(px(16.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(theme.text_xs)
-                .text_color(theme.muted)
-                .child(title),
-        );
-        if show_loading_detail {
-            empty_state = empty_state.child(
+            .w_full()
+            .flex_1()
+            .min_h(px(0.))
+            .px(theme.metrics.panel_padding)
+            .py(theme.metrics.gap)
+            .rounded(theme.radius)
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.content_surface())
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(theme.metrics.gap / 2.)
+            .text_center()
+            .child(
                 div()
-                    .max_w(px(260.))
-                    .text_size(theme.text_xs)
+                    .w_full()
+                    .min_w(px(0.))
+                    .text_size(theme.text_sm)
+                    .line_height(relative(1.4))
+                    .font_weight(gpui_kit::FontWeight::MEDIUM)
                     .text_color(theme.muted)
-                    .text_center()
+                    .child(title),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .min_w(px(0.))
+                    .text_size(theme.text_xs)
+                    .line_height(relative(1.4))
+                    .text_color(theme.subtle)
                     .child(body),
-            );
-        }
-        empty_state
+            )
     }
 
-    /// 显示 Root 提供的短期发送预览与无正文历史；确认事件只携带 opaque IDs。
+    /// 显示 Root 提供的短期发送预览与可折叠/清空的无正文历史；确认事件只携带 opaque IDs。
+    /// 代码预览消费实色 `theme.code_surface()`，容器消费 `theme.content_surface()` 防止透底。
     ///
     /// @author kongweiguang
     fn render_pending_send(
@@ -2144,8 +1700,10 @@ impl AgentsPanel {
     ) -> impl IntoElement {
         let pending = self.pending_send.clone();
         let preview = self.pending_send_preview.clone();
-        let history = self.send_history.clone();
+        let history: Vec<AgentSendHistoryMetadata> =
+            self.visible_send_history().into_iter().cloned().collect();
         let selected_agent = self.selected_agent.clone();
+        let history_expanded = self.send_history_expanded;
         let mut content = div()
             .id("agents-pending-send")
             .w_full()
@@ -2155,21 +1713,26 @@ impl AgentsPanel {
             .flex_col()
             .border_t_1()
             .border_color(theme.border)
-            .bg(theme.materials.chrome);
+            .bg(theme.content_surface());
 
         if let Some(pending) = pending {
             let preview = preview.filter(|preview| preview.request_id == pending.request_id);
             content = content.child(
                 div()
                     .w_full()
-                    .px_3()
-                    .py_2()
+                    .px(theme.metrics.panel_padding)
+                    .py(theme.metrics.gap)
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap(theme.metrics.gap)
                     .border_b_1()
                     .border_color(theme.border)
-                    .child(IconName::Send)
+                    .child(
+                        Icon::new(IconName::Send)
+                            .size(theme.metrics.icon_size)
+                            .text_color(theme.accent)
+                            .flex_shrink_0(),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -2204,14 +1767,19 @@ impl AgentsPanel {
                     .id("agents-pending-send-body")
                     .min_h(px(0.))
                     .max_h(px(136.))
-                    .mx_3()
-                    .mt_2()
+                    .mx(theme.metrics.panel_padding)
+                    .mt(theme.metrics.gap)
                     .overflow_y_scroll()
-                    .rounded_md()
+                    .rounded(theme.control_radius)
                     .border_1()
                     .border_color(theme.border)
-                    .bg(theme.materials.shell)
-                    .p_2()
+                    .bg(theme.code_surface())
+                    .p(theme.metrics.gap)
+                    .font_family(
+                        gpui_kit::component::ActiveTheme::theme(&**cx)
+                            .mono_font_family
+                            .clone(),
+                    )
                     .text_size(theme.text_xs)
                     .text_color(theme.foreground)
                     .child(gpui_kit::text!(
@@ -2240,8 +1808,8 @@ impl AgentsPanel {
                     preview_body = preview_body.text_color(theme.warning);
                     content = content.child(
                         div()
-                            .mx_3()
-                            .mt_2()
+                            .mx(theme.metrics.panel_padding)
+                            .mt(theme.metrics.gap)
                             .text_size(theme.text_xs)
                             .text_color(theme.warning)
                             .child(warning),
@@ -2262,13 +1830,10 @@ impl AgentsPanel {
                     ),
                 );
                 content = content.child(preview_body).child(
-                    div()
+                    crate::ui_surface::dialog_actions(theme)
                         .w_full()
-                        .px_3()
-                        .py_2()
-                        .flex()
-                        .justify_end()
-                        .gap_2()
+                        .px(theme.metrics.panel_padding)
+                        .py(theme.metrics.gap)
                         .child(
                             Button::new("agents-pending-send-cancel")
                                 .compact()
@@ -2316,8 +1881,8 @@ impl AgentsPanel {
                 content = content.child(
                     div()
                         .w_full()
-                        .px_3()
-                        .py_2()
+                        .px(theme.metrics.panel_padding)
+                        .py(theme.metrics.gap)
                         .text_size(theme.text_xs)
                         .text_color(theme.muted)
                         .child(crate::locale::text(
@@ -2329,7 +1894,59 @@ impl AgentsPanel {
         }
 
         if !history.is_empty() {
-            content = content.child(render_send_history(&history, theme));
+            let count = history.len();
+            let toggle_icon = if history_expanded {
+                IconName::ChevronDown
+            } else {
+                IconName::ChevronRight
+            };
+            let toggle_label = crate::locale::text(
+                format!("最近发送 ({count})"),
+                format!("Recent sends ({count})"),
+            );
+            content = content.child(
+                div()
+                    .id("agents-send-history-bar")
+                    .w_full()
+                    .px(theme.metrics.panel_padding)
+                    .py(theme.metrics.gap / 2.)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(theme.metrics.gap)
+                    .when(self.pending_send.is_some(), |row| {
+                        row.border_t_1().border_color(theme.border)
+                    })
+                    .child(
+                        Button::new("agents-send-history-toggle")
+                            .compact()
+                            .ghost()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .justify_start()
+                            .icon(Icon::new(toggle_icon).size(theme.text_xs))
+                            .label(toggle_label)
+                            .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
+                                panel.toggle_send_history(cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("agents-send-history-clear")
+                            .compact()
+                            .ghost()
+                            .label(crate::locale::text("清空", "Clear"))
+                            .accessibility_label(crate::locale::text(
+                                "清空最近发送记录",
+                                "Clear recent sends",
+                            ))
+                            .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
+                                panel.clear_send_history(cx);
+                            })),
+                    ),
+            );
+            if history_expanded {
+                content = content.child(render_send_history(&history, theme));
+            }
         }
         content
     }
@@ -2387,11 +2004,11 @@ fn render_send_history(
             div()
                 .id(format!("agents-send-history-{}", item.request_id))
                 .w_full()
-                .px_3()
-                .py_2()
+                .px(theme.metrics.panel_padding)
+                .py(theme.metrics.gap / 2.)
                 .flex()
                 .items_center()
-                .gap_2()
+                .gap(theme.metrics.gap)
                 .border_b_1()
                 .border_color(theme.border)
                 .child(
@@ -2540,7 +2157,7 @@ fn session_scope_label(view: &AgentSessionView, is_current_target: bool) -> Stri
 /// Provider 标签与 main 历史卡片的词汇保持一致，不把自定义启动命令内容展开到列表。
 ///
 /// @author kongweiguang
-fn session_provider_label(provider: AgentProvider) -> String {
+pub(super) fn session_provider_label(provider: AgentProvider) -> String {
     let (zh, en) = match provider {
         AgentProvider::Codex => ("Codex", "Codex"),
         AgentProvider::Claude => ("Claude", "Claude"),
@@ -2583,8 +2200,9 @@ fn format_session_time_for_language(view: &AgentSessionView, language: UiLanguag
 }
 
 /// 将图标身份与安全的短命令提示统一映射，菜单和当前选择不会出现相互矛盾的说明。
+///
 /// @author kongweiguang
-fn launcher_icon(provider: AgentProvider) -> IconName {
+pub(super) fn launcher_icon(provider: AgentProvider) -> IconName {
     match provider {
         AgentProvider::Codex => IconName::Terminal,
         AgentProvider::Claude => IconName::Sparkles,
@@ -2594,6 +2212,7 @@ fn launcher_icon(provider: AgentProvider) -> IconName {
 }
 
 /// 优先呈现本次目录探测结果；未探测或 Custom 时继续显示来源状态，不推断命令可运行。
+///
 /// @author kongweiguang
 fn launcher_status_descriptor(provider: AgentProvider, installation: Option<bool>) -> String {
     if let Some(descriptor) = launcher_installation_descriptor(provider, installation) {
@@ -2655,6 +2274,7 @@ fn launcher_installation_descriptor(
 }
 
 /// 技术提示里的默认命令与应用层首次启动 argv 保持一致；可运行状态仍不由静态目录推断。
+///
 /// @author kongweiguang
 fn launcher_command_detail(provider: AgentProvider) -> String {
     kerminal_application::agents::builtin_launch_command_line(provider).unwrap_or_else(|| {
@@ -2685,13 +2305,16 @@ fn history_filter_display_text(label: &str, count: usize) -> String {
     format!("{label} {count}")
 }
 
-/// 只在有业务回执时展开有限高度；长错误允许换行并提供完整提示，不能藏掉核对后再试的指引。
+/// 只在错误或可取消忙态时展开有限高度；入口页采用底部覆层定位，绝不推挤上方居中基线。
+/// 背景消费实色 `theme.panel`，避免 `for_tool_panel()` 透明化导致透底。
+///
 /// @author kongweiguang
 fn render_status(
     theme: ThemeTokens,
     status: String,
     cancel_button: Option<Button>,
     launcher_settings_button: Option<Button>,
+    overlay_on_landing: bool,
 ) -> impl IntoElement {
     let tooltip_status = status.clone();
     let mut row = div()
@@ -2701,13 +2324,16 @@ fn render_status(
         .flex_shrink_0()
         .flex()
         .items_center()
-        .gap_1()
-        .px_2()
-        .py_1()
+        .gap(theme.metrics.gap / 2.)
+        .px(theme.metrics.panel_padding)
+        .py(theme.metrics.gap / 2.)
         .overflow_y_scroll()
-        .bg(theme.materials.chrome)
+        .bg(theme.panel)
         .border_t_1()
         .border_color(theme.border);
+    if overlay_on_landing {
+        row = row.absolute().left_0().right_0().bottom_0();
+    }
     if let Some(button) = cancel_button {
         row = row.child(button);
     }
@@ -2726,7 +2352,7 @@ fn render_status(
     )
 }
 
-/// 故障与业务回执分别保留；有限换行和完整提示兼顾终端空间与失败恢复指引的可读性。
+/// 非运行态兜底终端故障条；运行态已由顶栏 `#agents-terminal-status-row` 唯一呈现。
 ///
 /// @author kongweiguang
 fn render_terminal_feedback(theme: ThemeTokens, message: String) -> impl IntoElement {
@@ -2738,14 +2364,19 @@ fn render_terminal_feedback(theme: ThemeTokens, message: String) -> impl IntoEle
         .flex_shrink_0()
         .flex()
         .items_center()
-        .gap_1()
-        .px_2()
-        .py_1()
+        .gap(theme.metrics.gap / 2.)
+        .px(theme.metrics.panel_padding)
+        .py(theme.metrics.gap / 2.)
         .overflow_y_scroll()
-        .bg(theme.materials.chrome)
+        .bg(theme.panel)
         .border_t_1()
         .border_color(theme.border)
-        .child(IconName::CircleAlert)
+        .child(
+            Icon::new(IconName::CircleAlert)
+                .size(theme.text_sm)
+                .text_color(theme.error)
+                .flex_shrink_0(),
+        )
         .child(
             div()
                 .id("agents-terminal-feedback-message")
@@ -2759,6 +2390,7 @@ fn render_terminal_feedback(theme: ThemeTokens, message: String) -> impl IntoEle
 }
 
 /// Agent 启动确认已由终端画布证明，避免在右栏顶栏重复显示并挤压会话名称。
+///
 /// @author kongweiguang
 fn is_terminal_success_notice(status: &str) -> bool {
     matches!(
@@ -2775,8 +2407,9 @@ fn is_terminal_success_notice(status: &str) -> bool {
 }
 
 /// 保留活跃 Agent 的终端投影，包括 Exited 快照；归档与待核对恢复状态回到入口。
+///
 /// @author kongweiguang
-fn has_agent_terminal_surface(view: &AgentSessionView) -> bool {
+pub(super) fn has_agent_terminal_surface(view: &AgentSessionView) -> bool {
     view.session.status != AgentSessionStatus::Archived
         && view.resume_recovery.is_none()
         && view.terminal.is_some()
@@ -2790,8 +2423,9 @@ fn has_selected_agent_terminal_surface(selected: Option<&AgentSessionView>) -> b
 }
 
 /// 状态文案同时出现在会话标题和历史行，统一判定避免两处界面给出不同生命周期。
+///
 /// @author kongweiguang
-fn lifecycle_label(view: &AgentSessionView) -> String {
+pub(super) fn lifecycle_label(view: &AgentSessionView) -> String {
     if let Some(recovery) = &view.resume_recovery {
         let (zh, en) = match recovery.status {
             AgentResumeRecoveryStatus::Pending => ("待核对", "Needs readback"),
@@ -2800,20 +2434,24 @@ fn lifecycle_label(view: &AgentSessionView) -> String {
         return crate::locale::text(zh, en).to_string();
     }
     if view.session.status == AgentSessionStatus::Archived {
-        return crate::locale::text("已归档", "Archived").to_string();
+        return crate::locale::text("已删除", "Deleted").to_string();
     }
     if has_running_agent_terminal(view) {
         return crate::locale::text("运行中", "Running").to_string();
     }
     if let Some(terminal) = view.terminal.as_ref() {
-        let label = match terminal_exit_projection(view) {
-            Some(TerminalExitProjection::Normal) => Some(("已正常退出", "Exited normally")),
-            Some(TerminalExitProjection::Failure) => Some(("异常退出", "Exited with an error")),
-            Some(TerminalExitProjection::Unknown) => {
+        let label = match super::header::terminal_exit_projection(view) {
+            Some(super::header::TerminalExitProjection::Normal) => {
+                Some(("已正常退出", "Exited normally"))
+            }
+            Some(super::header::TerminalExitProjection::Failure) => {
+                Some(("异常退出", "Exited with an error"))
+            }
+            Some(super::header::TerminalExitProjection::Unknown) => {
                 Some(("退出结果待确认", "Exit result unconfirmed"))
             }
-            Some(TerminalExitProjection::Closed) => Some(("已关闭", "Closed")),
-            Some(TerminalExitProjection::Failed) => Some(("运行失败", "Failed")),
+            Some(super::header::TerminalExitProjection::Closed) => Some(("已关闭", "Closed")),
+            Some(super::header::TerminalExitProjection::Failed) => Some(("运行失败", "Failed")),
             None => match terminal.lifecycle {
                 SessionLifecycle::Starting => Some(("启动中", "Starting")),
                 SessionLifecycle::Closing => Some(("正在关闭", "Closing")),
@@ -2834,145 +2472,8 @@ fn lifecycle_label(view: &AgentSessionView) -> String {
     crate::locale::text(zh, en).to_string()
 }
 
-/// ExitStatus 成功位不能替代明确零码；缺码/矛盾回执保持待确认，真实非零或 signal 显示失败。
-///
-/// @author kongweiguang
-fn terminal_exit_projection(view: &AgentSessionView) -> Option<TerminalExitProjection> {
-    let terminal = view.terminal.as_ref()?;
-    match terminal.lifecycle {
-        SessionLifecycle::Exited => match terminal.exit_status.as_ref() {
-            Some(status) if status.success && status.code == Some(0) && status.signal.is_none() => {
-                Some(TerminalExitProjection::Normal)
-            }
-            Some(status)
-                if !status.success
-                    || status.code.is_some_and(|code| code != 0)
-                    || status.signal.is_some() =>
-            {
-                Some(TerminalExitProjection::Failure)
-            }
-            _ => Some(TerminalExitProjection::Unknown),
-        },
-        SessionLifecycle::Closed => Some(TerminalExitProjection::Closed),
-        SessionLifecycle::Failed => Some(TerminalExitProjection::Failed),
-        SessionLifecycle::Starting | SessionLifecycle::Running | SessionLifecycle::Closing => None,
-    }
-}
-
-/// 将 typed 退出分类映射为短状态；非零细节保留退出码或 signal，不隐藏真实失败。
-///
-/// @author kongweiguang
-fn terminal_exit_message(view: &AgentSessionView) -> Option<(String, TerminalStatusTone)> {
-    let projection = terminal_exit_projection(view)?;
-    let terminal = view.terminal.as_ref()?;
-    let message = match projection {
-        TerminalExitProjection::Normal => {
-            crate::locale::text("已正常退出", "Exited normally").to_string()
-        }
-        TerminalExitProjection::Failure | TerminalExitProjection::Failed => {
-            let detail = terminal.exit_status.as_ref().and_then(|status| {
-                status
-                    .code
-                    .map(|code| {
-                        crate::locale::text(format!("退出码 {code}"), format!("exit code {code}"))
-                            .to_string()
-                    })
-                    .or_else(|| {
-                        status.signal.as_ref().map(|signal| {
-                            crate::locale::text(
-                                format!("信号 {signal}"),
-                                format!("signal {signal}"),
-                            )
-                            .to_string()
-                        })
-                    })
-            });
-            detail.map_or_else(
-                || crate::locale::text("终端运行失败", "Terminal failed").to_string(),
-                |detail| {
-                    crate::locale::text(
-                        format!("终端异常退出（{detail}）"),
-                        format!("Terminal exited unsuccessfully ({detail})"),
-                    )
-                    .to_string()
-                },
-            )
-        }
-        TerminalExitProjection::Unknown => {
-            crate::locale::text("已结束，退出结果待确认", "Exited; result unconfirmed").to_string()
-        }
-        TerminalExitProjection::Closed => {
-            crate::locale::text("终端已关闭", "Terminal closed").to_string()
-        }
-    };
-    let tone = match projection {
-        TerminalExitProjection::Normal | TerminalExitProjection::Closed => {
-            TerminalStatusTone::Neutral
-        }
-        TerminalExitProjection::Unknown => TerminalStatusTone::Warning,
-        TerminalExitProjection::Failure | TerminalExitProjection::Failed => {
-            TerminalStatusTone::Error
-        }
-    };
-    Some((message, tone))
-}
-
-/// 真实 runtime 错误优先于派生退出提示；只有无 runtime 反馈时才呈现生命周期摘要。
-///
-/// @author kongweiguang
-fn terminal_header_status(
-    selected_view: Option<&AgentSessionView>,
-    feedback: Option<&AgentTerminalFeedback>,
-) -> Option<TerminalHeaderStatus> {
-    if let Some(feedback) = feedback {
-        return Some(TerminalHeaderStatus {
-            message: feedback.message.clone(),
-            tone: TerminalStatusTone::Error,
-        });
-    }
-    let (message, tone) = terminal_exit_message(selected_view?)?;
-    Some(TerminalHeaderStatus { message, tone })
-}
-
-/// 正常运行由终端画布表达，不再占据额外状态行；退出、故障及待恢复状态仍保留明确提示。
-///
-/// @author kongweiguang
-fn terminal_header_status_row(
-    selected_view: Option<&AgentSessionView>,
-    terminal_attached: bool,
-    feedback: Option<&AgentTerminalFeedback>,
-    continue_visible: bool,
-) -> Option<TerminalHeaderStatus> {
-    let status = terminal_header_status(
-        if terminal_attached {
-            selected_view
-        } else {
-            None
-        },
-        feedback,
-    );
-    status.or_else(|| {
-        if terminal_attached || continue_visible {
-            selected_view
-                .filter(|view| !has_running_agent_terminal(view))
-                .map(|view| TerminalHeaderStatus {
-                    message: lifecycle_label(view),
-                    tone: TerminalStatusTone::Neutral,
-                })
-        } else {
-            None
-        }
-    })
-}
-
-/// Continue 只在现有恢复门禁开放时出现；Pending/Unknown 仍只能核对原事务。
-///
-/// @author kongweiguang
-fn should_render_continue(view: Option<&AgentSessionView>) -> bool {
-    view.is_some_and(agent_can_resume)
-}
-
 /// 只把实际处于 Running 的 CLI 当作活动终端，Exited 的历史句柄不能占据运行布局。
+///
 /// @author kongweiguang
 pub(super) fn has_running_agent_terminal(view: &AgentSessionView) -> bool {
     view.session.status == AgentSessionStatus::Active
@@ -2984,6 +2485,7 @@ pub(super) fn has_running_agent_terminal(view: &AgentSessionView) -> bool {
 }
 
 /// 允许复用已退出的终端记录继续会话，但阻止 Starting、Running 或 Closing 时重复启动 CLI。
+///
 /// @author kongweiguang
 fn terminal_can_be_resumed(terminal: Option<&kerminal_domain::sessions::SessionInfo>) -> bool {
     terminal.is_none_or(|terminal| {
@@ -3010,32 +2512,18 @@ pub(super) fn agent_can_resume(view: &AgentSessionView) -> bool {
 pub(super) fn agent_can_reconcile(view: &AgentSessionView) -> bool {
     view.session.status != AgentSessionStatus::Archived && view.resume_recovery.is_some()
 }
-/// 归档会改变 Agent 生命周期并与未完成恢复事务冲突，因此只允许归档已核对记录。
+
+/// 删除会改变 Agent 生命周期并与未完成恢复事务冲突，因此只允许删除已核对记录。
 ///
 /// @author kongweiguang
 pub(super) fn agent_can_archive(view: &AgentSessionView) -> bool {
     view.session.status != AgentSessionStatus::Archived && view.resume_recovery.is_none()
 }
 
-/// 下拉框只缩短视觉标签、不修改持久 title，避免历史记录占满右栏宽度。
-/// @author kongweiguang
-fn compact_title(title: &str) -> String {
-    const MAX_CHARS: usize = 18;
-    let mut chars = title.chars();
-    let compact = chars.by_ref().take(MAX_CHARS).collect::<String>();
-    if chars.next().is_some() {
-        format!("{compact}…")
-    } else if compact.is_empty() {
-        crate::locale::text("未命名会话", "Untitled chat").to_string()
-    } else {
-        compact
-    }
-}
-
 /// Custom 未命名会话用保存的启动器标签替代通用 provider 标题，同时保留用户填写的会话标题。
 ///
 /// @author kongweiguang
-fn session_picker_title(view: &AgentSessionView) -> &str {
+pub(super) fn session_picker_title(view: &AgentSessionView) -> &str {
     let title = view.session.title.as_str();
     let launcher_label = view.session.launch.command_label.trim();
     if view.session.agent_id == AgentProvider::Custom
@@ -3045,18 +2533,6 @@ fn session_picker_title(view: &AgentSessionView) -> &str {
         launcher_label
     } else {
         title
-    }
-}
-
-/// 状态已单列时保留完整可读的会话名，避免将标题和退出回执竞争同一窄行。
-///
-/// @author kongweiguang
-fn session_picker_label(view: &AgentSessionView, status_is_separate: bool) -> String {
-    let title = compact_title(session_picker_title(view));
-    if status_is_separate {
-        title
-    } else {
-        format!("{title} · {}", lifecycle_label(view))
     }
 }
 

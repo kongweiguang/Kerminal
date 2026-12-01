@@ -68,10 +68,13 @@ mod workflow_editor;
 
 use send_state::{SendOperationKind, SendOperationState, SendOperationToken};
 
-pub(crate) use logs::LogsTerminalFillCompleted;
 #[cfg(feature = "right-rail-acceptance")]
 pub use logs::right_rail_acceptance::{
     RightRailAcceptanceLogsEntry, RightRailAcceptanceLogsSnapshot,
+};
+pub(crate) use logs::{
+    LogsPanelTab, LogsRecordingEvent, LogsTerminalFillCompleted,
+    format_byte_size as format_byte_size_label,
 };
 pub use logs::{LogsTarget, LogsView};
 
@@ -129,6 +132,7 @@ pub(super) struct SnippetVariableInput {
     pub render_strategy_select: Entity<SelectState<Vec<SnippetVariableRenderStrategyOption>>>,
     _kind_subscription: Subscription,
     _render_strategy_subscription: Subscription,
+    _input_subscription: Subscription,
 }
 
 /// 变量类型下拉保存稳定领域枚举，显示文字仅用于本地化搜索与选择。
@@ -526,6 +530,16 @@ pub struct CommandsView {
     snippet_favorite_errors: Vec<(SnippetPreferenceKey, String)>,
     /// 列表原位预览只保存精确目录键和加载反馈，片段定义仍由 selected_snippet 唯一持有。
     snippet_inline_preview: snippet_browser::SnippetInlinePreview,
+    /// 键盘方向键在片段目录中游走时的当前聚焦行索引；筛选或刷新时重置。
+    pub(super) snippet_focused_index: Option<usize>,
+    /// 用户尝试提交 Fill/Run/预览复制后开启必填项标红；切换或重置片段时清零。
+    pub(super) snippet_validation_attempted: bool,
+    /// 编辑器弹层专属状态/错误提示，与主面板底栏隔离避免跨弹框污染。
+    pub(super) snippet_editor_status: Option<String>,
+    /// 片段库管理弹层专属状态/错误提示，与主面板底栏隔离避免跨弹框污染。
+    pub(super) snippet_manager_status: Option<String>,
+    /// 列表行快捷运行工作流时暂存的目标 ID；仅在对应工作流读取成功且无冲突时自动启动。
+    pub(super) pending_workflow_quick_run: Option<String>,
     /// 只保留最近一次显式复制请求，避免较慢的旧结果覆盖用户后续剪贴板选择。
     pub(super) snippet_copy_generation: u64,
     pub(super) snippet_copy_cancellation: Option<CancellationToken>,
@@ -727,6 +741,7 @@ impl CommandsView {
             || self.snippet_editor_open
             || self.snippet_saving
             || self.workflow_saving
+            || self.confirm_workflow_delete
             || self.workflow_loading
             || self.workflow_deleting
             || self.workflow_running
@@ -899,6 +914,11 @@ impl CommandsView {
             snippet_favorite_pending: HashSet::new(),
             snippet_favorite_errors: Vec::new(),
             snippet_inline_preview: snippet_browser::SnippetInlinePreview::Collapsed,
+            snippet_focused_index: None,
+            snippet_validation_attempted: false,
+            snippet_editor_status: None,
+            snippet_manager_status: None,
+            pending_workflow_quick_run: None,
             snippet_copy_generation: 0,
             snippet_copy_cancellation: None,
             pending_builtin_copy: None,
@@ -1033,13 +1053,24 @@ impl CommandsView {
             ),
         ];
         let query_entity = view.snippet_query.clone();
-        view.snippet_query_subscription = Some(cx.subscribe(
+        view.snippet_query_subscription = Some(cx.subscribe_in(
             &query_entity,
-            |view, input, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change) {
+            window,
+            |view, input, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => {
                     let query = input.read(cx).value().to_string();
                     view.schedule_snippet_query(query, cx);
                 }
+                InputEvent::PressEnter {
+                    secondary: false,
+                    shift: false,
+                } => {
+                    if view.snippet_focused_index.is_none() && !view.snippet_page_items.is_empty() {
+                        view.snippet_focused_index = Some(0);
+                    }
+                    view.activate_focused_snippet(window, cx);
+                }
+                _ => {}
             },
         ));
         let snippet_command_entity = view.snippet_command.clone();
@@ -1172,6 +1203,13 @@ impl CommandsView {
             variable.description.update(cx, |input, cx| {
                 input.set_placeholder(
                     crate::locale::text("描述这个变量的用途", "Describe what this variable is for"),
+                    window,
+                    cx,
+                )
+            });
+            variable.default_value.update(cx, |input, cx| {
+                input.set_placeholder(
+                    crate::locale::text("默认值（可选）", "Default value (optional)"),
                     window,
                     cx,
                 )
@@ -2242,27 +2280,33 @@ impl CommandsView {
             || self.confirm_snippet_delete
             || self.pending_snippet_transition.is_some()
         {
-            self.status = Some(command_message(
-                "请先完成当前片段保存、删除或切换确认",
-                "Finish the pending snippet save, deletion, or transition first",
-            ));
-            cx.notify();
+            self.set_snippet_feedback(
+                command_message(
+                    "请先完成当前片段保存、删除或切换确认",
+                    "Finish the pending snippet save, deletion, or transition first",
+                ),
+                cx,
+            );
+            return;
+        }
+        if !self.ensure_snippet_variables_valid(cx) {
             return;
         }
         let Some(mut rendered) = snippet_fill::render_selected_snippet_direct(self, cx) else {
-            self.status = Some(command_message("请先选择片段", "Select a snippet first"));
-            cx.notify();
+            self.set_snippet_feedback(
+                command_message("请先选择片段", "Select a snippet first"),
+                cx,
+            );
             return;
         };
         if rendered.command.trim().is_empty() {
             if rendered.sensitive {
                 rendered.command.zeroize();
             }
-            self.status = Some(command_message(
-                "命令片段内容为空",
-                "Snippet command is empty",
-            ));
-            cx.notify();
+            self.set_snippet_feedback(
+                command_message("命令片段内容为空", "Snippet command is empty"),
+                cx,
+            );
             return;
         }
 
@@ -2271,18 +2315,12 @@ impl CommandsView {
             input.set_value(rendered.command, window, cx)
         });
         self.record_command = !rendered.sensitive;
-        self.status = Some(command_message(
-            if rendered.sensitive {
-                "敏感片段已填入命令草稿，不会写入历史"
-            } else {
-                "已填入命令草稿"
-            },
-            if rendered.sensitive {
-                "Sensitive snippet added to the command draft; it will not be recorded"
-            } else {
-                "Snippet added to the command draft"
-            },
-        ));
+        if rendered.sensitive {
+            self.status = Some(command_message(
+                "敏感片段已填入命令草稿，不会写入历史",
+                "Sensitive snippet added to the command draft; it will not be recorded",
+            ));
+        }
         if self.snippet_editor_open {
             self.close_snippet_editor_for_fill(cx);
         }
@@ -2889,7 +2927,8 @@ impl CommandsView {
     }
 
     /// 只有过渡决策已确认后才重置状态，并只填入该过渡冻结的命令快照；compact 还要显式派生参数，因为 set_value 不发 Change。
-    /// 右栏新增弹框沿用 main 的空白初态；变量语法提示仅留在完整工作台，避免额外提示挤压命令字段。
+    /// 宽工作台与右栏统一使用同一空白基线（category=""、sort_order="0"、risk=Unknown），
+    /// 避免在宿主间移动面板时破坏空白新建草稿的干净判定。
     ///
     /// @author kongweiguang
     fn install_new_snippet(
@@ -2898,12 +2937,13 @@ impl CommandsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let compact_layout = self.compact_layout;
         self.snippet_new_from_command = command
             .as_deref()
             .is_some_and(|command| !command.trim().is_empty());
         self.snippet_generation = self.snippet_generation.wrapping_add(1).max(1);
         self.snippet_inline_preview = snippet_browser::SnippetInlinePreview::Collapsed;
+        self.snippet_validation_attempted = false;
+        self.snippet_editor_status = None;
         self.selected_snippet = None;
         self.configuration_conflict = None;
         self.selected_snippet_sensitive = false;
@@ -2921,23 +2961,17 @@ impl CommandsView {
         self.snippet_is_new = true;
         self.set_snippet_editor_open(true, cx);
         self.snippet_scope = SnippetScope::Any;
-        self.snippet_risk = if compact_layout {
-            SnippetRisk::Change
-        } else {
-            SnippetRisk::Unknown
-        };
+        self.snippet_risk = SnippetRisk::Unknown;
         self.snippet_default_action = SnippetDefaultAction::Insert;
         self.sync_snippet_editor_selects(window, cx);
         self.snippet_description
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.snippet_tags
             .update(cx, |input, cx| input.set_value("", window, cx));
-        self.snippet_category.update(cx, |input, cx| {
-            input.set_value(if compact_layout { "custom" } else { "" }, window, cx)
-        });
-        self.snippet_sort_order.update(cx, |input, cx| {
-            input.set_value(if compact_layout { "10" } else { "0" }, window, cx)
-        });
+        self.snippet_category
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.snippet_sort_order
+            .update(cx, |input, cx| input.set_value("0", window, cx));
         self.snippet_title
             .update(cx, |input, cx| input.set_value("", window, cx));
         let command = command.unwrap_or_default();
@@ -2946,12 +2980,6 @@ impl CommandsView {
         if self.compact_layout {
             self.sync_snippet_template_variables(&command, window, cx);
         }
-        self.status = (!compact_layout).then(|| {
-            command_message(
-                "新建片段：命令变量使用 {{name}} 语法",
-                "New snippet: reference variables with {{name}}",
-            )
-        });
         cx.notify();
     }
 
@@ -2978,13 +3006,14 @@ impl CommandsView {
                 self.load_snippet_key(key, false, true, window, cx);
             }
             EditorTransition::Delete => {
-                if let Some(saved) = self.selected_snippet.clone() {
+                if let Some(saved) = self
+                    .selected_snippet
+                    .clone()
+                    .filter(|saved| saved.revision.is_some())
+                {
                     self.install_snippet(saved, window, cx);
                     self.confirm_snippet_delete = true;
-                    self.status = Some(command_message(
-                        "草稿已丢弃；请再次确认删除保存的片段",
-                        "Draft discarded. Confirm deletion of the saved snippet",
-                    ));
+                    self.snippet_editor_status = None;
                 }
                 cx.notify();
             }
@@ -2994,11 +3023,11 @@ impl CommandsView {
     /// 取消过渡时只清除 intent，当前定义、revision 和运行时变量输入均保留。
     pub(super) fn cancel_snippet_transition(&mut self, cx: &mut Context<Self>) {
         self.pending_snippet_transition = None;
-        self.status = None;
+        self.snippet_editor_status = None;
         cx.notify();
     }
 
-    /// 把保存/丢弃之后的意图继续执行，删除必须再经过独立确认按钮。
+    /// 把保存/丢弃之后的意图继续执行，删除必须再经过独立确认按钮且仅限有 revision 的用户片段。
     fn apply_snippet_transition(
         &mut self,
         transition: EditorTransition,
@@ -3019,11 +3048,22 @@ impl CommandsView {
                 self.load_snippet_key(key, false, true, window, cx);
             }
             EditorTransition::Delete => {
-                self.confirm_snippet_delete = true;
-                self.status = Some(command_message(
-                    "保存完成；再次确认后删除片段",
-                    "Saved. Confirm once more to delete the snippet",
-                ));
+                if self
+                    .selected_snippet
+                    .as_ref()
+                    .is_some_and(|saved| saved.revision.is_some())
+                {
+                    self.confirm_snippet_delete = true;
+                    self.snippet_editor_status = None;
+                } else {
+                    self.set_snippet_feedback(
+                        command_message(
+                            "仅支持删除已保存的用户片段",
+                            "Only saved user snippets can be deleted",
+                        ),
+                        cx,
+                    );
+                }
                 cx.notify();
             }
         }
@@ -3031,14 +3071,13 @@ impl CommandsView {
 
     /// 按打开时的 revision 保存片段；冲突结果保留本地草稿并提示重新加载。
     pub(super) fn save_snippet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.snippet_saving {
+        if self.snippet_saving || self.confirm_snippet_delete {
             return;
         }
         let values = match self.collect_snippet_draft_values(cx) {
             Ok(values) => values,
             Err(message) => {
-                self.status = Some(message);
-                cx.notify();
+                self.set_snippet_feedback(message, cx);
                 return;
             }
         };
@@ -3047,11 +3086,13 @@ impl CommandsView {
             .as_ref()
             .is_some_and(|saved| saved.revision.is_none())
         {
-            self.status = Some(command_message(
-                "内置片段只读，不能保存覆盖",
-                "Built-in snippets are read-only",
-            ));
-            cx.notify();
+            self.set_snippet_feedback(
+                command_message(
+                    "内置片段只读，不能保存覆盖",
+                    "Built-in snippets are read-only",
+                ),
+                cx,
+            );
             return;
         }
         let (definition, revision) = match existing {
@@ -3094,7 +3135,7 @@ impl CommandsView {
         self.snippet_generation = self.snippet_generation.wrapping_add(1).max(1);
         let generation = self.snippet_generation;
         self.snippet_saving = true;
-        self.status = Some(command_message("正在保存片段…", "Saving snippet…"));
+        self.snippet_editor_status = None;
         cx.spawn_in(window, async move |this, cx| {
             let result = executor
                 .run(move |cancellation| async move {
@@ -3118,7 +3159,7 @@ impl CommandsView {
     }
 
     /// 接受已保存定义并回显版本化草稿，同时重建变量输入而不写回默认值。
-    /// 保存成功后目录内容已变化，而整页重读不再覆盖片段页，因此需显式重读。
+    /// 保存成功后保持安静，目录内容已变化时显式重读片段页。
     fn finish_snippet_save(
         &mut self,
         generation: u64,
@@ -3132,65 +3173,77 @@ impl CommandsView {
         self.snippet_saving = false;
         match result {
             Ok(saved) => {
-                let definition = saved.definition.clone();
                 self.install_snippet(saved, window, cx);
                 self.snippet_is_new = false;
-                self.status = Some(command_message(
-                    format!("已保存片段：{}", definition.title),
-                    format!("Saved snippet: {}", definition.title),
-                ));
+                self.snippet_editor_status = None;
                 self.reload_panel(PanelReload::Session, cx);
                 self.refresh_snippet_page(cx);
                 if let Some(transition) = self.pending_snippet_transition.take() {
                     self.apply_snippet_transition(transition, window, cx);
                 }
             }
-            Err(error) => self.status = Some(error.public_message().to_owned()),
+            Err(error) => self.set_snippet_feedback(error.public_message().to_owned(), cx),
         }
         cx.notify();
     }
 
-    /// 删除前再次使用读取时 revision 做 CAS；内置项没有版本化用户定义，不能进入删除路径。
+    /// 删除前再次使用读取时 revision 做 CAS；内置项或未保存草稿没有版本化用户定义，拒绝进入删除确认态。
+    ///
+    /// @author kongweiguang
     pub(super) fn delete_snippet(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         if self.snippet_saving || self.confirm_snippet_delete {
             return;
         }
+        if !self
+            .selected_snippet
+            .as_ref()
+            .is_some_and(|saved| saved.revision.is_some())
+        {
+            self.set_snippet_feedback(
+                command_message(
+                    "仅支持删除已保存的用户片段",
+                    "Only saved user snippets can be deleted",
+                ),
+                cx,
+            );
+            return;
+        }
         if self.snippet_draft_is_dirty(cx) {
             self.pending_snippet_transition = Some(EditorTransition::Delete);
-            self.status = Some(command_message(
-                "片段草稿尚未保存，请先选择保存、丢弃或取消删除",
-                "The snippet draft has unsaved changes. Save, discard, or cancel deletion",
-            ));
+            self.snippet_editor_status = None;
             cx.notify();
             return;
         }
         self.confirm_snippet_delete = true;
-        self.status = Some(command_message(
-            "请确认删除此片段；删除使用当前 revision，不会删除内置内容",
-            "Confirm deletion. The current revision is checked and built-in content is never removed",
-        ));
+        self.snippet_editor_status = None;
         cx.notify();
     }
 
-    /// 只有用户在确认条再次选择删除后才调用 CAS 删除端口。
+    /// 只有用户在确认条再次选择删除后才调用 CAS 删除端口；删除收敛后关闭编辑弹层并清空所有表单输入，
+    /// 避免遗留已删除片段的僵尸表单或误触发脏稿保护。
+    ///
+    /// @author kongweiguang
     pub(super) fn confirm_delete_snippet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.confirm_snippet_delete || self.snippet_saving {
             return;
         }
         let Some(current) = self.selected_snippet.clone() else {
-            self.status = Some(command_message(
-                "请选择可编辑的用户片段",
-                "Select an editable user snippet",
-            ));
-            cx.notify();
+            self.confirm_snippet_delete = false;
+            self.set_snippet_feedback(
+                command_message("请选择可编辑的用户片段", "Select an editable user snippet"),
+                cx,
+            );
             return;
         };
         let Some(revision) = current.revision else {
-            self.status = Some(command_message(
-                "片段缺少 revision，已阻止不安全删除",
-                "Snippet has no revision; unsafe deletion was blocked",
-            ));
-            cx.notify();
+            self.confirm_snippet_delete = false;
+            self.set_snippet_feedback(
+                command_message(
+                    "片段缺少 revision，已阻止不安全删除",
+                    "Snippet has no revision; unsafe deletion was blocked",
+                ),
+                cx,
+            );
             return;
         };
         let service = self.commands.clone();
@@ -3199,6 +3252,7 @@ impl CommandsView {
         let generation = self.snippet_generation.wrapping_add(1).max(1);
         self.snippet_generation = generation;
         self.snippet_saving = true;
+        self.snippet_editor_status = None;
         cx.spawn_in(window, async move |this, cx| {
             let result = executor
                 .run(move |cancellation| async move {
@@ -3212,49 +3266,85 @@ impl CommandsView {
                     Ok(removed)
                 })
                 .await;
-            let _ = this.update(cx, |view, cx| {
-                if view.snippet_generation != generation {
-                    return;
-                }
-                view.snippet_saving = false;
-                view.confirm_snippet_delete = false;
-                match result {
-                    Ok(true) => {
-                        view.snippet_inline_preview =
-                            snippet_browser::SnippetInlinePreview::Collapsed;
-                        view.selected_snippet = None;
-                        view.snippet_variables.clear();
-                        view.snippet_context_bindings.clear();
-                        view.snippet_is_new = false;
-                        view.status = Some(command_message("片段已删除", "Snippet deleted"));
-                        view.reload_panel(PanelReload::Session, cx);
-                        // 删除改变了目录内容，整页重读已不含片段页，必须显式重读。
-                        view.refresh_snippet_page(cx);
+            let _ = cx.update(|window, app| {
+                let _ = this.update(app, |view, cx| {
+                    if view.snippet_generation != generation {
+                        return;
                     }
-                    Ok(false) => {
-                        view.snippet_inline_preview =
-                            snippet_browser::SnippetInlinePreview::Collapsed;
-                        view.selected_snippet = None;
-                        view.snippet_variables.clear();
-                        view.snippet_context_bindings.clear();
-                        view.snippet_is_new = false;
-                        view.status =
-                            Some(command_message("片段已不存在", "Snippet no longer exists"));
-                        // 目录与详情都要收敛到“已不存在”；保留失效详情会允许继续 Fill/Copy。
-                        view.refresh_snippet_page(cx);
+                    view.snippet_saving = false;
+                    view.confirm_snippet_delete = false;
+                    match result {
+                        Ok(true) => {
+                            view.reset_snippet_editor_draft(window, cx);
+                            view.reload_panel(PanelReload::Session, cx);
+                            // 删除改变了目录内容，整页重读已不含片段页，必须显式重读。
+                            view.refresh_snippet_page(cx);
+                        }
+                        Ok(false) => {
+                            view.reset_snippet_editor_draft(window, cx);
+                            view.status =
+                                Some(command_message("片段已不存在", "Snippet no longer exists"));
+                            // 目录与详情都要收敛到“已不存在”；保留失效详情会允许继续 Fill/Copy。
+                            view.refresh_snippet_page(cx);
+                        }
+                        Err(error) => {
+                            view.set_snippet_feedback(error.public_message().to_owned(), cx);
+                        }
                     }
-                    Err(error) => view.status = Some(error.public_message().to_owned()),
-                }
-                cx.notify();
+                    cx.notify();
+                });
             });
         })
         .detach();
     }
 
+    /// 删除收敛后彻底关闭编辑模态窗并重置所有关联 InputState/TextareaState 草稿到干净空基线，
+    /// 防止残留已删除片段文本被误判为脏稿。
+    ///
+    /// @author kongweiguang
+    pub(super) fn reset_snippet_editor_draft(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.snippet_inline_preview = snippet_browser::SnippetInlinePreview::Collapsed;
+        self.selected_snippet = None;
+        self.selected_snippet_sensitive = false;
+        self.snippet_variables.clear();
+        self.snippet_context_bindings.clear();
+        self.snippet_is_new = false;
+        self.snippet_new_from_command = false;
+        self.confirm_snippet_delete = false;
+        self.pending_snippet_transition = None;
+        self.configuration_conflict = None;
+        self.snippet_validation_attempted = false;
+        self.snippet_editor_status = None;
+        self.snippet_scope = SnippetScope::Any;
+        self.snippet_risk = SnippetRisk::Unknown;
+        self.snippet_default_action = SnippetDefaultAction::Insert;
+        self.snippet_title
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.snippet_command
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.snippet_description
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.snippet_tags
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.snippet_category
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.snippet_sort_order
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.sync_snippet_editor_selects(window, cx);
+        if self.compact_detail == Some(CommandsSection::Snippets) {
+            self.compact_detail = None;
+        }
+        self.set_snippet_editor_open(false, cx);
+    }
+
     /// 用户取消二次删除确认时保留表单与原 revision，之后可以继续保存。
     pub(super) fn cancel_snippet_delete(&mut self, cx: &mut Context<Self>) {
         self.confirm_snippet_delete = false;
-        self.status = None;
+        self.snippet_editor_status = None;
         cx.notify();
     }
 
@@ -3919,16 +4009,9 @@ impl CommandsView {
         self.snippet_tags.update(cx, |input, cx| {
             input.set_value(definition.tags.join(", "), window, cx)
         });
-        let fallback_category = if self.compact_layout { "custom" } else { "" };
+        // category 为 None 时统一填空字符串，绝不写入 "custom" 篡改已保存草稿触发误判脏稿。
         self.snippet_category.update(cx, |input, cx| {
-            input.set_value(
-                definition
-                    .category
-                    .clone()
-                    .unwrap_or_else(|| fallback_category.to_owned()),
-                window,
-                cx,
-            )
+            input.set_value(definition.category.clone().unwrap_or_default(), window, cx)
         });
         self.snippet_sort_order.update(cx, |input, cx| {
             input.set_value(definition.sort_order.to_string(), window, cx)
@@ -3972,6 +4055,8 @@ impl CommandsView {
         self.selected_snippet = Some(saved);
         self.snippet_is_new = false;
         self.snippet_new_from_command = false;
+        self.snippet_validation_attempted = false;
+        self.snippet_editor_status = None;
         self.configuration_conflict = None;
         self.status = None;
         cx.notify();
@@ -4474,6 +4559,10 @@ fn new_snippet_variable_input(
     });
     let default_value = cx.new(|cx| {
         InputState::new(window, cx)
+            .placeholder(crate::locale::text(
+                "默认值（可选）",
+                "Default value (optional)",
+            ))
             .default_value(variable.default_value.clone().unwrap_or_default())
     });
     let suggestions = cx.new(|cx| {
@@ -4497,6 +4586,22 @@ fn new_snippet_variable_input(
             .default_value(initial)
             .placeholder(crate::locale::text("运行时变量值", "Runtime value"))
     });
+    let input_subscription = cx.subscribe_in(
+        &input,
+        window,
+        |view, _, event: &InputEvent, window, cx| match event {
+            InputEvent::Change => {
+                cx.notify();
+            }
+            InputEvent::PressEnter {
+                secondary: false,
+                shift: false,
+            } => {
+                view.submit_selected_snippet_default_action(window, cx);
+            }
+            _ => {}
+        },
+    );
     SnippetVariableInput {
         id,
         variable,
@@ -4511,6 +4616,7 @@ fn new_snippet_variable_input(
         render_strategy_select,
         _kind_subscription: kind_subscription,
         _render_strategy_subscription: render_strategy_subscription,
+        _input_subscription: input_subscription,
     }
 }
 

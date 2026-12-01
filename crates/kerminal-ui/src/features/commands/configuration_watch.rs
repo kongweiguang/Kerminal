@@ -125,10 +125,10 @@ fn snippet_configuration_refresh_action(
 }
 
 impl SnippetDraftSnapshot {
-    /// 按布局识别构造空表单与新建默认值，避免默认元数据触发切换确认或掩盖真实输入。
+    /// 统一识别空表单与新建默认基线，避免宿主在右栏与中央工作区切换时把空白新稿误判为脏稿。
     ///
     /// @author kongweiguang
-    fn matches_empty_baseline(&self, is_new: bool, compact_layout: bool) -> bool {
+    fn matches_empty_baseline(&self, is_new: bool) -> bool {
         let context_bindings_match = match (is_new, self.context_bindings.as_slice()) {
             (false, []) => true,
             (true, [(binding, target)]) => {
@@ -138,20 +138,16 @@ impl SnippetDraftSnapshot {
             }
             _ => false,
         };
-        let (category, sort_order, risk) = match (is_new, compact_layout) {
-            (true, true) => ("custom", "10", SnippetRisk::Change),
-            (true, false) => ("", "0", SnippetRisk::Unknown),
-            (false, _) => ("", "", SnippetRisk::Unknown),
-        };
+        let sort_order = if is_new { "0" } else { "" };
 
         self.title.is_empty()
             && self.command.is_empty()
             && self.description.is_empty()
             && self.tags.is_empty()
-            && self.category == category
+            && self.category.is_empty()
             && self.sort_order == sort_order
             && self.scope == SnippetScope::Any
-            && self.risk == risk
+            && self.risk == SnippetRisk::Unknown
             && self.default_action == SnippetDefaultAction::Insert
             && self.variable_count == 0
             && context_bindings_match
@@ -319,7 +315,7 @@ impl CommandsView {
             return !self.snippet_draft_matches_saved(cx);
         }
         let snapshot = self.snippet_draft_snapshot(cx);
-        if snapshot.matches_empty_baseline(self.snippet_is_new, self.compact_layout) {
+        if snapshot.matches_empty_baseline(self.snippet_is_new) {
             return false;
         }
         let Ok(values) = self.collect_snippet_draft_values(cx) else {

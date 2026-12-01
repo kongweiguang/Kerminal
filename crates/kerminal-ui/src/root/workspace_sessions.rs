@@ -281,8 +281,7 @@ impl RootView {
                 window.on_next_frame(move |window, app| {
                     let _ = this.update(app, |root, cx| {
                         let focus = window.focused(cx);
-                        let modal_open = root.preferences_modal_open
-                            || root.connections_modal_open
+                        let modal_open = root.connections_modal_is_active()
                             || root.connection_prompt_modal_open
                             || root.snippet_editor_modal_open
                             || root.root_confirmation_owner.is_some()

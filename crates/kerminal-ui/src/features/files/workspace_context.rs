@@ -156,6 +156,7 @@ impl FilesPane {
         {
             return false;
         }
+        let tree_mode = snapshot.tree_context.is_some();
         let names = snapshot
             .listing
             .entries
@@ -164,17 +165,16 @@ impl FilesPane {
             .collect::<Vec<_>>();
         let mut selection = snapshot.selection.clone();
         selection.retain_visible(&names);
-        if selection != snapshot.selection {
+        if !tree_mode && selection != snapshot.selection {
             return false;
         }
-        let tree_mode = snapshot.tree_context.is_some();
         let mut panel = BrowserPanel::new(snapshot.endpoint.clone());
         if let Some(tree_context) = snapshot.tree_context {
             panel.tree = FileTreeBrowser::from_context(tree_context, panel.generation);
         }
         panel.listing = Some(snapshot.listing);
         panel.selected = snapshot.selected;
-        panel.selection = snapshot.selection;
+        panel.selection = selection;
         panel.keyboard_focus = snapshot.keyboard_focus;
         panel.navigation_history = snapshot.navigation_history;
         panel.sort = snapshot.sort;
@@ -201,6 +201,8 @@ impl FilesPane {
         self.all_transfer_rows = snapshot.observed_transfer_rows;
         self.initialized = true;
         self.restored_file_browser_endpoint = Some(snapshot.endpoint);
+        self.sync_target_name_requests(cx);
+        self.load_bookmarks(1, cx);
         cx.notify();
         true
     }
@@ -359,6 +361,7 @@ impl FilesPane {
             || self.delete_confirmation.is_some()
             || self.pending_transfer_conflict.is_some()
             || self.queue.has_pending_retry()
+            || self.queue.has_pending_discard()
             || self.queue.has_pending_recovery_dismissal()
             || self.queue.is_clearing_history()
     }
@@ -395,6 +398,9 @@ impl FilesPane {
 
     /// 查询切换只失效队列投影代次，不导航目录、不撤销入队准备，也不改创建来源。
     /// 精确来源集合同时作为“当前来源”的别名集合；全部视图不覆盖该集合。
+    /// 共享传输台内部切换「全部 / 当前来源」保留视觉稳定性：切到全部直接复用内存全局快照，
+    /// 切到当前来源先按范围裁剪恢复项、待权威回读原子替换活队列，避免列表先塌缩再撑开；
+    /// 跨来源重绑仍立即清空两份缓存以守住不同主机/标签的隔离边界。
     ///
     /// @author kongweiguang
     pub(crate) fn set_transfer_query_scope(
@@ -406,6 +412,8 @@ impl FilesPane {
             TransferQueryScope::Origins(origins) => TransferQueryScope::origins(origins),
             TransferQueryScope::All => TransferQueryScope::All,
         };
+        let same_workbench_toggle = self.has_transfer_scope_selector()
+            && (matches!(&scope, TransferQueryScope::All) || scope == self.current_source_scope);
         if matches!(scope, TransferQueryScope::Origins(_)) {
             self.current_source_scope = scope.clone();
         }
@@ -414,12 +422,32 @@ impl FilesPane {
         }
         self.transfer_query_scope = scope;
         self.transfer_query_generation = self.transfer_query_generation.wrapping_add(1);
-        self.transfer_rows.clear();
-        self.transfer_recovery_rows.clear();
-        let generation = self.queue.begin_transfer_refresh();
-        self.queue.finish_recovery_refresh(generation, Ok(()));
+        if same_workbench_toggle {
+            if matches!(self.transfer_query_scope, TransferQueryScope::All) {
+                self.transfer_rows = self.all_transfer_rows.clone();
+                self.transfer_rows_stale_for_scope = false;
+            } else {
+                self.transfer_rows_stale_for_scope = !self.transfer_rows.is_empty();
+            }
+            let active_scope = self.transfer_query_scope.clone();
+            self.transfer_recovery_rows
+                .retain(|record| match &active_scope {
+                    TransferQueryScope::All => true,
+                    TransferQueryScope::Origins(origins) => record
+                        .origin
+                        .as_ref()
+                        .is_some_and(|origin| origins.contains(origin)),
+                });
+        } else {
+            self.transfer_rows.clear();
+            self.transfer_rows_stale_for_scope = false;
+            self.transfer_recovery_rows.clear();
+        }
         if self.initialized {
             self.reload_transfers(cx);
+        } else {
+            let generation = self.queue.begin_transfer_refresh();
+            self.queue.finish_recovery_refresh(generation, Ok(()));
         }
         cx.notify();
     }

@@ -16,6 +16,8 @@ pub enum ConfigurationDirectoryKind {
     Root,
     /// 用户维护的命令片段目录。
     Snippets,
+    /// 终端录制与导出输出目录（logs/sessions）。
+    SessionLogs,
 }
 
 /// 操作系统接受了打开目录的启动请求；该结果不证明文件管理器已实际显示目录。
@@ -33,6 +35,17 @@ pub trait ConfigurationDirectoryPort: Send + Sync + 'static {
         kind: ConfigurationDirectoryKind,
         cancellation: CancellationToken,
     ) -> AppResult<()>;
+
+    /// 在系统文件管理器中定位固定录制目录下的单个录制/导出文件，拒绝任何路径穿越。
+    ///
+    /// @author kongweiguang
+    async fn request_reveal_session_log(
+        &self,
+        _file_name: String,
+        _cancellation: CancellationToken,
+    ) -> AppResult<()> {
+        Err(AppError::unsupported("当前构建未启用定位录制文件能力"))
+    }
 }
 
 /// 配置目录打开用例；UI 与外部入口共享固定目录白名单和结果语义。
@@ -59,5 +72,22 @@ impl ConfigurationDirectoryService {
 
         self.port.request_open(kind, cancellation).await?;
         Ok(OpenConfigurationDirectoryResult::RequestAccepted { kind })
+    }
+
+    /// 请求在系统文件管理器中定位固定录制目录下的单个文件；仅接受单段文件名。
+    ///
+    /// @author kongweiguang
+    pub async fn reveal_session_log(
+        &self,
+        file_name: String,
+        cancellation: CancellationToken,
+    ) -> AppResult<()> {
+        if cancellation.is_cancelled() {
+            return Err(AppError::cancelled("定位录制文件请求已取消"));
+        }
+
+        self.port
+            .request_reveal_session_log(file_name, cancellation)
+            .await
     }
 }

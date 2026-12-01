@@ -152,7 +152,11 @@ fn workbench_layout_changes_and_save_echoes_do_not_reapply_runtime_settings() {
     next.terminal.font_size += 1;
     assert!(!workbench_layout_only_update(Some(&baseline), &next));
     next.terminal = baseline.terminal.clone();
-    next.tool_rail.hidden.push(ToolRailToolId::Sftp);
+    next.tool_rail
+        .hidden
+        .push(kerminal_application::preferences::ToolbarItemId::Tool(
+            ToolRailToolId::Sftp,
+        ));
     assert!(!workbench_layout_only_update(Some(&baseline), &next));
 }
 

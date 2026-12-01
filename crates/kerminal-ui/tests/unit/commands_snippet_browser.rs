@@ -781,3 +781,20 @@ fn builtin_copy_failure_refreshes_only_when_copy_may_exist() {
         );
     }
 }
+
+/// 编辑器关闭门禁在保存、删除确认或切换待决时阻塞关闭；删除确认条不得因紧凑布局而被屏蔽导致死锁。
+///
+/// @author kongweiguang
+#[test]
+fn snippet_delete_confirmation_and_close_gate_stay_consistent_across_layouts() {
+    use super::snippet_editor_close_blocked;
+
+    assert!(!snippet_editor_close_blocked(false, false, false));
+    assert!(snippet_editor_close_blocked(true, false, false));
+    assert!(snippet_editor_close_blocked(false, true, false));
+    assert!(snippet_editor_close_blocked(false, false, true));
+
+    // 删除确认展示仅取决于 confirm_snippet_delete，与 compact_layout 解耦。
+    assert!(crate::features::commands::render::should_render_snippet_delete_confirmation(true));
+    assert!(!crate::features::commands::render::should_render_snippet_delete_confirmation(false));
+}

@@ -418,8 +418,7 @@ fn advance_request(
         || !request_pin_is_current(root, &request)
         || !host_is_available(root, &request.host_id, cx)
         || root.host_shutdown_requested
-        || root.preferences_modal_open
-        || root.connections_modal_open
+        || root.connections_modal_is_active()
         || root.connection_prompt_modal_open
         || window.has_active_prompt()
     {

@@ -11,7 +11,7 @@ use gpui_kit::{
     div,
     prelude::*,
 };
-use kerminal_domain::operations::ComposeAction;
+use kerminal_domain::operations::{ComposeAction, ContainerRuntime, ForwardKind};
 
 use super::forms::{ForwardFormTransition, next_forward_form_open};
 use super::{ContainerPanelContext, OperationsEvent, OperationsView};
@@ -54,12 +54,7 @@ impl OperationsView {
         let target_label = target
             .host_id
             .as_ref()
-            .map(|host_id| {
-                self.host_display_names
-                    .get(host_id)
-                    .map(|name| name.to_string())
-                    .unwrap_or_else(|| host_id.as_str().to_owned())
-            })
+            .map(|host_id| self.host_display_label(host_id))
             .unwrap_or_else(|| crate::locale::text("本机", "Local").to_string());
         let existing_names = self
             .tmux
@@ -292,7 +287,7 @@ impl OperationsView {
                 .is_some_and(|inputs| inputs.forward_form_open)
     }
 
-    /// 表单直接聚焦首字段；结束 tmux 保留 Root trap 焦点，避免焦点落到未挂载的叶子句柄。
+    /// 表单直接聚焦首字段；结束 tmux 与非删除类容器确认保留 Root trap 焦点，避免焦点落到未挂载的叶子句柄。
     /// @author kongweiguang
     pub(crate) fn focus_root_confirmation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.focus_container_delete(window, cx) {
@@ -313,7 +308,7 @@ impl OperationsView {
             input.update(cx, |input, cx| input.focus(window, cx));
             return;
         }
-        if self.tmux_dialog_context.is_some() {
+        if self.tmux_dialog_context.is_some() || self.container_delete_confirmation.is_some() {
             return;
         }
         let focus = self
@@ -358,13 +353,17 @@ impl OperationsView {
         self.forward_pending_delete = None;
         self.clear_tmux_dialog();
         if let Some(inputs) = self.inputs.as_mut() {
+            inputs.reset_forward_drafts();
             inputs.forward_form_open =
                 next_forward_form_open(inputs.forward_form_open, ForwardFormTransition::Cancel);
         }
         self.forward_edit_expected = None;
+        self.forward_edit_was_active = false;
         self.forward_edit_transient_id = None;
         self.forward_add_host_expected = None;
+        self.forward_form_error = None;
         self.status = None;
+        self.status_is_success = false;
         cx.emit(OperationsEvent::RootConfirmationChanged);
         cx.notify();
     }
@@ -384,7 +383,7 @@ impl OperationsView {
             return;
         }
         if self.is_forward_form_open() {
-            self.save_forward(true, cx);
+            self.save_forward(self.default_start_after_forward_save(), cx);
             return;
         }
         if self.container_delete_confirmation.is_some() {
@@ -478,67 +477,73 @@ impl OperationsView {
                 cx,
             ));
         }
-        let (title, message, confirm_label) = if let Some(target) =
+        let (title, summary_rows, warning_note, confirm_label) = if let Some(target) =
             self.compose_pending_down.as_ref()
         {
             let host = target.host_id.as_ref().map_or_else(
                 || crate::locale::text("本机", "Local").to_string(),
-                |host_id| format!("SSH · {}", host_id.as_str()),
+                |host_id| self.host_display_label(host_id),
             );
+            let runtime = runtime_display_label(target.runtime);
+            let rows = vec![
+                (
+                    crate::locale::text("目标环境", "Target"),
+                    format!("{host} · {runtime}"),
+                ),
+                (
+                    crate::locale::text("Compose 项目", "Compose project"),
+                    target.project.clone(),
+                ),
+                (
+                    crate::locale::text("工作目录", "Directory"),
+                    target.working_dir.clone(),
+                ),
+                (
+                    crate::locale::text("配置文件", "Config files"),
+                    target.config_files.join(" → "),
+                ),
+            ];
             (
                 crate::locale::text("拆除 Compose 项目", "Remove Compose project"),
+                rows,
                 crate::locale::text(
-                    format!(
-                        "目标：{host} · {:?}\n项目：{}\n目录：{}\n配置（按序）：{}\n\n会移除容器及项目网络；不删除数据卷。完成后仍可从此处重新启动。",
-                        target.runtime,
-                        target.project,
-                        target.working_dir,
-                        target.config_files.join(" → "),
-                    ),
-                    format!(
-                        "Target: {host} · {:?}\nProject: {}\nDirectory: {}\nConfig (ordered): {}\n\nContainers and project networks will be removed; volumes are retained. You can start it again here.",
-                        target.runtime,
-                        target.project,
-                        target.working_dir,
-                        target.config_files.join(" → "),
-                    ),
+                    "会移除项目容器及关联网络，不会删除持久化数据卷；完成后仍可在此处重新启动。",
+                    "Containers and project networks will be removed while persistent volumes are preserved. You can start the project again here.",
                 ),
                 crate::locale::text("确认拆除", "Confirm down"),
             )
         } else {
             let (expected, _) = self.forward_pending_delete.as_ref()?;
+            let host = self.host_display_label(&expected.config.host_id);
+            let kind = forward_kind_display_label(expected.config.kind);
+            let destination = expected.config.destination.as_ref().map_or_else(
+                || crate::locale::text("SOCKS5 动态目标", "SOCKS5 dynamic destination").to_string(),
+                ToString::to_string,
+            );
+            let rows = vec![
+                (
+                    crate::locale::text("隧道名称", "Tunnel name"),
+                    expected.config.name.clone(),
+                ),
+                (crate::locale::text("SSH 主机", "SSH host"), host),
+                (crate::locale::text("转发类型", "Type"), kind.to_string()),
+                (
+                    crate::locale::text("监听端点", "Listen"),
+                    expected.config.bind.to_string(),
+                ),
+                (crate::locale::text("目标端点", "Destination"), destination),
+            ];
             (
-                crate::locale::text("删除转发定义", "Delete forward definition"),
+                crate::locale::text("删除端口转发", "Delete port forward"),
+                rows,
                 crate::locale::text(
-                    format!(
-                        "名称：{}\nID：{}\nSSH 主机：{}\n类型：{:?}\n监听：{}\n目标：{}\n\n若此隧道正在运行，将先停止，再删除此定义。",
-                        expected.config.name,
-                        expected.id,
-                        expected.config.host_id,
-                        expected.config.kind,
-                        expected.config.bind,
-                        expected
-                            .config
-                            .destination
-                            .as_ref()
-                            .map_or_else(|| "SOCKS5 动态目标".to_owned(), ToString::to_string,),
-                    ),
-                    format!(
-                        "Name: {}\nID: {}\nSSH host: {}\nType: {:?}\nBind: {}\nDestination: {}\n\nIf this tunnel is running, it will be stopped before its definition is deleted.",
-                        expected.config.name,
-                        expected.id,
-                        expected.config.host_id,
-                        expected.config.kind,
-                        expected.config.bind,
-                        expected.config.destination.as_ref().map_or_else(
-                            || "SOCKS5 dynamic destination".to_owned(),
-                            ToString::to_string,
-                        ),
-                    ),
+                    "若此隧道当前正在运行，将先停止连接，再删除该持久定义；此操作无法撤销。",
+                    "If this tunnel is currently running, it will be stopped before its saved definition is deleted. This cannot be undone.",
                 ),
                 crate::locale::text("确认删除", "Confirm delete"),
             )
         };
+        let cancel_mutation_requested = self.mutation_cancel_requested();
         Some(
             div()
                 .id("operations-root-confirmation")
@@ -559,13 +564,68 @@ impl OperationsView {
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .child(title),
                 )
-                .child(div().text_size(theme.text_sm).child(message))
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .p_3()
+                        .rounded(theme.radius)
+                        .bg(theme.secondary)
+                        .children(summary_rows.into_iter().map(|(label, value)| {
+                            div()
+                                .w_full()
+                                .min_w_0()
+                                .flex()
+                                .items_start()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .w_24()
+                                        .flex_shrink_0()
+                                        .text_size(theme.text_xs)
+                                        .text_color(theme.muted)
+                                        .child(label),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_size(theme.text_sm)
+                                        .text_color(theme.foreground)
+                                        .child(value),
+                                )
+                        })),
+                )
+                .child(
+                    div()
+                        .text_size(theme.text_xs)
+                        .text_color(theme.muted)
+                        .child(warning_note),
+                )
                 .child(
                     div()
                         .flex()
                         .flex_wrap()
                         .justify_end()
                         .gap_2()
+                        .when(self.busy && self.can_cancel_mutation(), |actions| {
+                            actions.child(
+                                Button::new("operations-root-confirm-cancel-mutation")
+                                    .compact()
+                                    .ghost()
+                                    .label(if cancel_mutation_requested {
+                                        crate::locale::text("正在取消…", "Cancelling…")
+                                    } else {
+                                        crate::locale::text("取消操作", "Cancel operation")
+                                    })
+                                    .disabled(cancel_mutation_requested)
+                                    .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+                                        view.cancel_operation_mutation(cx)
+                                    })),
+                            )
+                        })
                         .child(
                             Button::new("operations-root-confirm-cancel")
                                 .compact()
@@ -579,7 +639,7 @@ impl OperationsView {
                         .child(
                             Button::new("operations-root-confirm-submit")
                                 .compact()
-                                .primary()
+                                .danger()
                                 .label(confirm_label)
                                 .disabled(self.busy)
                                 .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
@@ -589,5 +649,31 @@ impl OperationsView {
                 )
                 .into_any_element(),
         )
+    }
+}
+
+/// 将容器运行时枚举格式化为面向用户的产品名称，避免在确认弹窗暴露 Debug 枚举名。
+///
+/// @author kongweiguang
+fn runtime_display_label(runtime: ContainerRuntime) -> &'static str {
+    match runtime {
+        ContainerRuntime::Docker => "Docker",
+        ContainerRuntime::Podman => "Podman",
+    }
+}
+
+/// 将端口转发类型枚举格式化为可读中英文标签，避免在确认弹窗暴露 `{:?}` 枚举名。
+///
+/// @author kongweiguang
+fn forward_kind_display_label(kind: ForwardKind) -> gpui_kit::SharedString {
+    match kind {
+        ForwardKind::Local => crate::locale::text("本地转发 (-L)", "Local forward (-L)"),
+        ForwardKind::Remote => crate::locale::text("远程转发 (-R)", "Remote forward (-R)"),
+        ForwardKind::Dynamic => {
+            crate::locale::text("本地 SOCKS5 代理 (-D)", "Local SOCKS5 proxy (-D)")
+        }
+        ForwardKind::RemoteDynamic => {
+            crate::locale::text("远程 SOCKS5 代理 (-R)", "Remote SOCKS5 proxy (-R)")
+        }
     }
 }

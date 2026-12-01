@@ -1975,3 +1975,168 @@ fn async_overflow_loss_is_reported_explicitly_once(app: &mut TestAppContext) {
         assert_eq!(script.detach_calls(), 1);
     });
 }
+
+/// 未附着 tmux 会话时禁止误发 `Ctrl-b d`；仅当 Root 投影到明确会话绑定时才放行分离。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn unattached_terminal_blocks_tmux_detach_intent(app: &mut TestAppContext) {
+    app.update(gpui_kit::init);
+    let (_runtime, view) = panel(app);
+    let tab_id = TabId::new();
+    let attach = binding(&tab_id, None, None, PaneId::new());
+
+    view.update(app, |view, cx| {
+        view.active = true;
+        view.initialized = true;
+        view.tool_rail_target = Some(ToolRailOperationTarget::Local);
+        view.tmux_attach_binding = Some(attach.clone());
+
+        assert!(!view.tmux_detach_ready());
+        assert!(view.current_tmux_attach_intent().is_none());
+        view.request_tmux_detach_current(cx);
+        assert!(view.tmux_detach_pending.is_none());
+
+        view.set_tmux_current_session_id(Some("$1".to_owned()), cx);
+        assert!(view.tmux_detach_ready());
+        assert!(view.current_tmux_attach_intent().is_some());
+        view.request_tmux_detach_current(cx);
+        assert!(view.tmux_detach_pending.is_some());
+
+        // 终端在按键送达前脱离 tmux，TOCTOU 复核也必须拒绝发键。
+        view.set_tmux_current_session_id(None, cx);
+        assert!(!view.tmux_detach_request_is_current(&view.tmux_target(), &attach));
+    });
+}
+
+/// 固定右栏点击 Attach 使用独立瞬时票据，不再顺带触发 `list_windows` RPC，
+/// 且 Root 拒绝回流会清空瞬时票据并写入可见状态。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn tmux_attach_uses_transient_ticket_without_list_windows_rpc(app: &mut TestAppContext) {
+    app.update(gpui_kit::init);
+    let (_runtime, view) = panel(app);
+    let tab_id = TabId::new();
+    let attach = binding(&tab_id, None, None, PaneId::new());
+
+    view.update(app, |view, cx| {
+        view.active = true;
+        view.initialized = true;
+        view.tool_rail_target = Some(ToolRailOperationTarget::Local);
+        view.tmux_attach_binding = Some(attach.clone());
+        let ready = view.tmux.begin(view.target_generation);
+        assert!(
+            view.tmux
+                .complete(&ready, Ok(tmux_snapshot("$1", "work", "local")))
+        );
+        view.status = Some("stale warning".to_owned());
+
+        view.request_tmux_attach("$1".to_owned(), "work".to_owned(), cx);
+
+        assert!(!view.tmux_details.windows_loading);
+        assert!(view.tmux_details.session_id.is_none());
+        assert!(view.tmux_pending_attach.is_some());
+
+        let target = view.tmux_target();
+        view.report_tmux_attach_queued(&target, "$1", "work", &attach, cx);
+        assert!(view.tmux_pending_attach.is_none());
+        assert!(view.status.is_none());
+
+        // 再次发起后若被 Root 拒绝，来源视图应收到可读错误并释放瞬时票据。
+        view.request_tmux_attach("$1".to_owned(), "work".to_owned(), cx);
+        assert!(view.tmux_pending_attach.is_some());
+        view.report_tmux_action_rejected(&target, "shell dialect unknown".to_owned(), cx);
+        assert!(view.tmux_pending_attach.is_none());
+        assert_eq!(view.status.as_deref(), Some("shell dialect unknown"));
+    });
+}
+
+/// 切换目标清空 tmux 展开集；同目标权威刷新后自动裁剪已删除会话的展开状态。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn tmux_expanded_sessions_clear_on_target_switch_and_prune_on_refresh(app: &mut TestAppContext) {
+    app.update(gpui_kit::init);
+    let script = ports::TmuxCommandScript::new(ports::TmuxProbeReply::Available)
+        .with_list_replies([ports::TmuxListReply::Success]);
+    let (runtime, view, tab_id, _attach) = prepared_local_panel(app, script, None);
+
+    view.update(app, |view, cx| {
+        assert!(view.tmux_panel.toggle_session_details("$1"));
+        assert!(view.tmux_panel.toggle_session_details("$2"));
+
+        // 权威空列表刷新应剪掉已消失的 $1 / $2，再次展开将从空状态开始。
+        view.load_tmux(cx);
+    });
+    pump_until(app, &runtime, &view, |view| {
+        view.tmux.phase() == SectionPhase::Ready
+    });
+    view.update(app, |view, cx| {
+        assert!(
+            view.tmux_panel.toggle_session_details("$1"),
+            "$1 should have been pruned by the empty authoritative refresh"
+        );
+        // 切换目标必须清空展开状态。
+        let next = binding(&tab_id, None, Some("other-profile"), PaneId::new());
+        view.set_tmux_attach_binding(Some(next), cx);
+        assert!(
+            view.tmux_panel.toggle_session_details("$1"),
+            "$1 should have been cleared on target switch"
+        );
+    });
+}
+
+/// 隐藏期暂存的容器反馈在重显或权威核对完成后必须被清理，不再永久锁死窗口迁移。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn deferred_container_feedback_unblocks_window_transfer_on_reactivate_and_reconcile(
+    app: &mut TestAppContext,
+) {
+    app.update(gpui_kit::init);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("container feedback test runtime");
+    let executor = ApplicationTaskExecutor::new(runtime.handle().clone());
+    let operations = ports::operations_service();
+    let host_id = HostId::new();
+    let context = super::ContainerPanelContext::WorkspaceHost {
+        tab_id: TabId::new(),
+        host_id: host_id.clone(),
+    };
+    let view = app.new(|_| {
+        OperationsView::new_panel(operations, executor, OperationsSection::Containers)
+            .with_initial_container_panel_context(context.clone())
+    });
+
+    view.update(app, |view, cx| {
+        view.remember_container_feedback(
+            Some(host_id.clone()),
+            kerminal_domain::operations::ContainerRuntime::Docker,
+            "deferred container notice".to_owned(),
+        );
+        assert!(view.window_transfer_blocked(cx));
+
+        // 激活同宿主容器面板应消费暂存反馈并解除迁移阻塞。
+        view.set_active(true, cx);
+        assert_eq!(view.status.as_deref(), Some("deferred container notice"));
+        assert!(view.deferred_container_feedback.is_empty());
+        assert!(!view.window_transfer_blocked(cx));
+
+        // 权威回读核对也必须清理对应暂存条目。
+        view.remember_container_feedback(
+            Some(host_id.clone()),
+            kerminal_domain::operations::ContainerRuntime::Docker,
+            "stale notice".to_owned(),
+        );
+        assert!(view.window_transfer_blocked(cx));
+        view.clear_deferred_container_feedback(
+            &Some(host_id),
+            kerminal_domain::operations::ContainerRuntime::Docker,
+        );
+        assert!(view.deferred_container_feedback.is_empty());
+        assert!(!view.window_transfer_blocked(cx));
+    });
+}

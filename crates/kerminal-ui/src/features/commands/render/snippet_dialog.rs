@@ -20,8 +20,21 @@ use kerminal_domain::commands::{SnippetCatalogOrigin, SnippetDefaultAction, Snip
 
 use crate::theme::ThemeTokens;
 
-use super::super::super::snippet_browser::snippet_preview_copy_is_allowed;
+use super::super::super::snippet_browser::{
+    snippet_editor_close_blocked, snippet_preview_copy_is_allowed,
+};
+use super::super::super::snippet_fill::validate_selected_snippet_variables;
 use super::super::CommandsView;
+
+/// 删除确认条与布局无关：只要进入 `confirm_snippet_delete`，宽态与紧凑态都必须渲染确认与取消入口，
+/// 防止关闭门禁与隐藏确认条形成模态死锁。
+///
+/// @author kongweiguang
+pub(in crate::features::commands) fn should_render_snippet_delete_confirmation(
+    confirm_snippet_delete: bool,
+) -> bool {
+    confirm_snippet_delete
+}
 
 impl CommandsView {
     /// 调用方统一传入 Window；布局只依赖 Context，窗口操作由各事件回调持有自己的 Window。
@@ -124,17 +137,28 @@ impl CommandsView {
         let copy_preview_disabled =
             self.snippet_saving || !snippet_preview_copy_is_allowed(copy_preview_sensitive);
         let pending_transition = self.pending_snippet_transition.is_some();
-        let locked = self.snippet_saving || self.confirm_snippet_delete || pending_transition;
-        let terminal_feedback =
-            (!compact_layout && self.snippet_terminal_fill_blocked()).then(|| {
+        let locked = snippet_editor_close_blocked(
+            self.snippet_saving,
+            self.confirm_snippet_delete,
+            pending_transition,
+        );
+        let save_disabled = save_disabled || self.confirm_snippet_delete;
+        let builtin_reconciling = !writable && self.builtin_copy_requires_reconciliation();
+        let terminal_feedback = (!compact_layout && self.snippet_terminal_fill_feedback_visible())
+            .then(|| {
                 self.render_snippet_fill_feedback(theme, cx)
                     .into_any_element()
             });
         let fixed_feedback = if pending_transition {
             Some(self.render_snippet_transition(theme, cx).into_any_element())
+        } else if should_render_snippet_delete_confirmation(self.confirm_snippet_delete) {
+            Some(
+                self.render_snippet_delete_confirmation(theme, can_delete, cx)
+                    .into_any_element(),
+            )
         } else {
             let conflict = self.configuration_conflict.clone();
-            let status = self.status.clone();
+            let status = self.snippet_editor_status.clone();
             (conflict.is_some() || status.is_some()).then(|| {
                 div()
                     .id("snippet-editor-status-fixed")
@@ -142,18 +166,19 @@ impl CommandsView {
                     .flex_shrink_0()
                     .max_h(px(96.))
                     .overflow_y_scroll()
-                    .px_4()
-                    .py_2()
+                    .px(theme.metrics.panel_padding)
+                    .py(theme.metrics.gap / 2.)
                     .flex()
                     .flex_col()
-                    .gap_1()
+                    .gap(theme.metrics.gap / 2.)
                     .when_some(conflict, |feedback, conflict| {
                         feedback.child(
                             div()
                                 .w_full()
-                                .p_2()
-                                .rounded_sm()
+                                .p(theme.metrics.gap)
+                                .rounded(theme.radius_sm)
                                 .bg(theme.warning.opacity(0.12))
+                                .text_size(theme.text_xs)
                                 .text_color(theme.warning)
                                 .child(conflict),
                         )
@@ -162,11 +187,11 @@ impl CommandsView {
                         feedback.child(
                             div()
                                 .w_full()
-                                .p_2()
-                                .rounded_sm()
-                                .bg(theme.materials.panel)
+                                .p(theme.metrics.gap)
+                                .rounded(theme.radius_sm)
+                                .bg(theme.error.opacity(0.10))
                                 .text_size(theme.text_xs)
-                                .text_color(theme.foreground)
+                                .text_color(theme.error)
                                 .child(status),
                         )
                     })
@@ -188,39 +213,38 @@ impl CommandsView {
                     .id("snippet-editor-header")
                     .w_full()
                     .flex_shrink_0()
-                    .px_5()
-                    .py_4()
+                    .px(theme.metrics.dialog_padding)
+                    .py(theme.metrics.panel_padding)
                     .flex()
-                    .items_start()
-                    .gap_4()
+                    .items_center()
+                    .gap(theme.metrics.gap)
                     .border_b_1()
                     .border_color(theme.border)
                     .child(
                         div()
                             .flex_1()
                             .min_w(px(0.))
-                            .text_size(px(17.))
-                            .line_height(px(24.))
+                            .text_size(theme.text_heading)
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .child(selected_title),
                     )
                     .child(
-                        Button::new("snippet-editor-close")
-                            .compact()
-                            .ghost()
-                            .w(px(36.))
-                            .h(px(36.))
-                            .rounded(theme.control_radius)
-                            .icon(IconName::X)
-                            .accessibility_label(crate::locale::text(
-                                "关闭片段编辑器",
-                                "Close snippet editor",
-                            ))
-                            .tooltip(crate::locale::text("关闭", "Close"))
-                            .disabled(locked)
-                            .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+                        crate::ui_button::icon_button(
+                            "snippet-editor-close",
+                            IconName::X,
+                            crate::locale::text("关闭片段编辑器", "Close snippet editor"),
+                        )
+                        .compact()
+                        .w(theme.metrics.control_height)
+                        .h(theme.metrics.control_height)
+                        .rounded(theme.control_radius)
+                        .tooltip(crate::locale::text("关闭", "Close"))
+                        .disabled(locked)
+                        .on_click(cx.listener(
+                            |view, _: &ClickEvent, _, cx| {
                                 view.close_snippet_editor(cx);
-                            })),
+                            },
+                        )),
                     ),
             )
             .child(
@@ -229,18 +253,18 @@ impl CommandsView {
                     .flex_auto()
                     .min_h(px(0.))
                     .overflow_y_scroll()
-                    .px_5()
-                    .py_4()
+                    .px(theme.metrics.dialog_padding)
+                    .py(theme.metrics.panel_padding)
                     .flex()
                     .flex_col()
-                    .gap_4()
+                    .gap(theme.metrics.section_gap)
                     .when_some(terminal_feedback, |body, feedback| body.child(feedback))
                     .child(
                         div()
                             .w_full()
                             .flex()
                             .flex_wrap()
-                            .gap_3()
+                            .gap(theme.metrics.gap)
                             .child(
                                 div().flex_1().min_w(px(0.)).child(field_label(
                                     crate::locale::text("标题", "Title"),
@@ -286,7 +310,7 @@ impl CommandsView {
                                 .w_full()
                                 .flex()
                                 .flex_col()
-                                .gap_2()
+                                .gap(theme.metrics.gap)
                                 .child(section_title(
                                     crate::locale::text("运行时变量", "Runtime values"),
                                     theme,
@@ -300,7 +324,7 @@ impl CommandsView {
                                 .w_full()
                                 .flex()
                                 .items_center()
-                                .gap_2()
+                                .gap(theme.metrics.gap)
                                 .child(div().flex_1().min_w(px(0.)).child(section_title(
                                     if compact_layout {
                                         crate::locale::text("参数", "Parameters")
@@ -335,41 +359,67 @@ impl CommandsView {
                         ))
                     })
                     .child(text_details)
-                    .when(!compact_layout && self.confirm_snippet_delete, |body| {
-                        body.child(self.render_snippet_delete_confirmation(theme, can_delete, cx))
-                    })
                     .into_any_element(),
             )
             .when_some(fixed_feedback, |dialog, feedback| dialog.child(feedback))
             .child(
-                div()
+                crate::ui_surface::dialog_actions(theme)
                     .id("snippet-editor-footer")
                     .w_full()
-                    .flex_shrink_0()
-                    .px_5()
-                    .py_4()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_end()
-                    .gap_2()
+                    .px(theme.metrics.dialog_padding)
+                    .py(theme.metrics.panel_padding)
                     .border_t_1()
                     .border_color(theme.border)
                     .bg(theme.materials.chrome)
                     .rounded_b(theme.radius_dialog)
                     .when(compact_layout, |footer| {
+                        let save_label = if self.snippet_saving {
+                            if builtin_reconciling {
+                                crate::locale::text("核对中…", "Checking…")
+                            } else {
+                                crate::locale::text("保存中…", "Saving…")
+                            }
+                        } else if !writable {
+                            if builtin_reconciling {
+                                crate::locale::text("查询保存结果", "Check save result")
+                            } else {
+                                crate::locale::text("保存到我的", "Save to My")
+                            }
+                        } else {
+                            crate::locale::text("保存", "Save")
+                        };
+                        let save_icon = if builtin_reconciling {
+                            IconName::RefreshCw
+                        } else {
+                            IconName::Save
+                        };
                         footer
+                            .when(can_delete && !self.confirm_snippet_delete, |footer| {
+                                footer.child(
+                                    Button::new("snippet-delete")
+                                        .compact()
+                                        .ghost()
+                                        .mr_auto()
+                                        .h(theme.metrics.control_height)
+                                        .text_color(theme.error)
+                                        .icon(IconName::Trash)
+                                        .label(crate::locale::text("删除", "Delete"))
+                                        .disabled(locked || send_in_flight)
+                                        .on_click(cx.listener(
+                                            |view, _: &ClickEvent, window, cx| {
+                                                view.delete_snippet(window, cx);
+                                            },
+                                        )),
+                                )
+                            })
                             .child(
                                 Button::new("snippet-cancel")
                                     .ghost()
-                                    .h(px(36.))
-                                    .px(px(14.))
-                                    .text_size(px(16.))
-                                    .line_height(px(24.))
-                                    .font_weight(gpui_kit::FontWeight::NORMAL)
+                                    .h(theme.metrics.control_height)
+                                    .text_size(theme.text_sm)
                                     .text_color(theme.muted)
                                     .label(crate::locale::text("取消", "Cancel"))
-                                    .disabled(self.snippet_saving)
+                                    .disabled(locked)
                                     .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
                                         view.close_snippet_editor(cx);
                                     })),
@@ -377,11 +427,8 @@ impl CommandsView {
                             .child(
                                 Button::new("snippet-save")
                                     .primary()
-                                    .h(px(36.))
-                                    .px(px(14.))
-                                    .text_size(px(16.))
-                                    .line_height(px(24.))
-                                    .font_weight(gpui_kit::FontWeight::NORMAL)
+                                    .h(theme.metrics.control_height)
+                                    .text_size(theme.text_sm)
                                     .when(save_disabled, |button| {
                                         button
                                             .bg(primary_background)
@@ -389,12 +436,9 @@ impl CommandsView {
                                             .text_color(primary_foreground)
                                             .opacity(0.5)
                                     })
-                                    .icon(IconName::Save)
-                                    .label(if self.snippet_saving {
-                                        crate::locale::text("保存中...", "Saving...")
-                                    } else {
-                                        crate::locale::text("保存", "Save")
-                                    })
+                                    .loading(self.snippet_saving)
+                                    .icon(save_icon)
+                                    .label(save_label)
                                     .disabled(save_disabled)
                                     .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
                                         if view
@@ -488,6 +532,7 @@ impl CommandsView {
                                     .label(crate::locale::text("保存", "Save"))
                                     .disabled(
                                         self.snippet_saving
+                                            || self.confirm_snippet_delete
                                             || self.pending_snippet_transition.is_some()
                                             || send_in_flight,
                                     )
@@ -517,6 +562,7 @@ impl CommandsView {
     }
 
     /// 编辑器与列表预览共用同一组运行输入实体，避免重复控件状态或丢失焦点/IME。
+    /// 去掉多余套框和“可选”冗余标签，展示变量说明、枚举/建议快捷选，并在缺失或非法时就近标红。
     ///
     /// @author kongweiguang
     pub(super) fn render_snippet_runtime_variables(
@@ -525,6 +571,8 @@ impl CommandsView {
         cx: &mut Context<Self>,
     ) -> Vec<gpui_kit::AnyElement> {
         let send_in_flight = self.snippet_terminal_fill_in_flight();
+        let validation_errors =
+            validate_selected_snippet_variables(self, self.snippet_validation_attempted, cx);
         self.snippet_variables
             .iter()
             .enumerate()
@@ -542,52 +590,141 @@ impl CommandsView {
                 } else {
                     edited_label
                 };
+                let description = field.description.read(cx).value().trim().to_owned();
+                let current_value = field.input.read(cx).value().to_string();
+                let suggestions = if sensitive {
+                    Vec::new()
+                } else {
+                    let edited = field
+                        .suggestions
+                        .read(cx)
+                        .value()
+                        .split([',', '，', '\n'])
+                        .map(str::trim)
+                        .filter(|item| !item.is_empty())
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>();
+                    if edited.is_empty() {
+                        field.variable.suggestions.clone()
+                    } else {
+                        edited
+                    }
+                };
+                let error_message = validation_errors
+                    .iter()
+                    .find(|(id, _)| *id == field.id)
+                    .map(|(_, message)| message.clone());
+                let has_error = error_message.is_some();
+                let input_entity = field.input.clone();
+                let disabled = self.snippet_saving || send_in_flight;
+                let suggestion_chips =
+                    (!suggestions.is_empty()).then(|| {
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(theme.metrics.gap / 2.)
+                            .children(suggestions.into_iter().enumerate().map(
+                                |(opt_idx, option)| {
+                                    let is_active = current_value == option;
+                                    let target_input = input_entity.clone();
+                                    let value_to_set = option.clone();
+                                    Button::new(format!(
+                                        "snippet-runtime-var-{index}-opt-{opt_idx}"
+                                    ))
+                                    .compact()
+                                    .when(is_active, Button::secondary)
+                                    .when(!is_active, Button::ghost)
+                                    .text_size(theme.text_xs)
+                                    .disabled(disabled)
+                                    .label(option)
+                                    .on_click(cx.listener(
+                                        move |_, _: &ClickEvent, window, cx| {
+                                            target_input.update(cx, |input, cx| {
+                                                input.set_value(value_to_set.clone(), window, cx);
+                                            });
+                                            cx.notify();
+                                        },
+                                    ))
+                                },
+                            ))
+                    });
+
                 div()
                     .id(format!("snippet-runtime-variable-{index}"))
                     .w_full()
-                    .p_3()
                     .flex()
                     .flex_col()
-                    .gap_2()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(theme.border)
+                    .gap(theme.metrics.gap / 2.)
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap_2()
+                            .gap(theme.metrics.gap / 2.)
                             .child(
                                 div()
                                     .flex_1()
-                                    .text_color(theme.foreground)
+                                    .min_w(px(0.))
+                                    .text_size(theme.text_xs)
+                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                    .text_color(if has_error {
+                                        theme.error
+                                    } else {
+                                        theme.field_label
+                                    })
                                     .child(runtime_label),
                             )
-                            .child(
-                                div()
-                                    .text_size(theme.text_xs)
-                                    .text_color(theme.muted)
-                                    .child(if required {
-                                        crate::locale::text("必填", "Required")
-                                    } else {
-                                        crate::locale::text("可选", "Optional")
-                                    }),
-                            ),
+                            .when(required, |row| {
+                                row.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .text_size(theme.text_xs)
+                                        .text_color(if has_error {
+                                            theme.error
+                                        } else {
+                                            theme.warning
+                                        })
+                                        .child(crate::locale::text("必填", "Required")),
+                                )
+                            }),
                     )
+                    .when(!description.is_empty(), |group| {
+                        group.child(
+                            div()
+                                .w_full()
+                                .text_size(theme.text_xs)
+                                .text_color(theme.muted)
+                                .child(description),
+                        )
+                    })
                     .child(
                         Input::new(&field.input)
-                            .disabled(self.snippet_saving || send_in_flight)
+                            .disabled(disabled)
                             .when(sensitive, |input| {
                                 input.content_type(InputContentType::Password).mask_toggle()
                             })
+                            .when(has_error, |input| input.border_color(theme.error))
                             .w_full(),
                     )
+                    .when_some(suggestion_chips, |group, chips| group.child(chips))
+                    .when_some(error_message, |group, message| {
+                        group.child(
+                            div()
+                                .id(format!("snippet-runtime-variable-error-{index}"))
+                                .w_full()
+                                .text_size(theme.text_xs)
+                                .text_color(theme.error)
+                                .child(message),
+                        )
+                    })
                     .into_any_element()
             })
             .collect()
     }
 
     /// compact 参数名称由模板推导并复用 main 的元数据字段；宽工作台保留名称与变量管理能力。
+    /// 非敏感变量统一提供默认值输入，与 `collect_snippet_draft_values` 形成完整往返闭环。
     ///
     /// @author kongweiguang
     pub(in crate::features::commands::render) fn render_snippet_variable_definitions(
@@ -644,7 +781,7 @@ impl CommandsView {
                 let kind_selector = if compact_layout {
                     compact_snippet_field(kind_selector, theme)
                 } else {
-                    kind_selector.h(px(34.))
+                    kind_selector.h(theme.metrics.control_height)
                 };
                 let strategy_selector = Select::new(&field.render_strategy_select)
                     .w_full()
@@ -656,8 +793,20 @@ impl CommandsView {
                 let strategy_selector = if compact_layout {
                     compact_snippet_field(strategy_selector, theme)
                 } else {
-                    strategy_selector.h(px(34.))
+                    strategy_selector.h(theme.metrics.control_height)
                 };
+                let default_value_field = (!sensitive).then(|| {
+                    field_label(
+                        crate::locale::text("默认值", "Default value"),
+                        Input::new(&field.default_value)
+                            .disabled(!writable)
+                            .w_full()
+                            .when(compact_layout, |input| compact_snippet_field(input, theme)),
+                        theme,
+                        compact_layout,
+                    )
+                    .into_any_element()
+                });
                 let suggestions = (!sensitive).then(|| {
                     field_label(
                         crate::locale::text(
@@ -676,20 +825,19 @@ impl CommandsView {
                 let mut card = div()
                     .id(format!("snippet-variable-definition-{index}"))
                     .w_full()
-                    .p_3()
+                    .p(theme.metrics.panel_padding)
                     .flex()
                     .flex_col()
-                    .gap_2()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(theme.border)
+                    .gap(theme.metrics.gap)
+                    .rounded(theme.control_radius)
+                    .bg(theme.subtle_background())
                     .children(identity_fields)
                     .child(
                         div()
                             .w_full()
                             .flex()
                             .flex_wrap()
-                            .gap_3()
+                            .gap(theme.metrics.gap)
                             .child(div().flex_1().min_w(px(220.)).child(field_label(
                                 crate::locale::text("类型", "Kind"),
                                 kind_selector,
@@ -703,6 +851,7 @@ impl CommandsView {
                                 compact_layout,
                             ))),
                     )
+                    .when_some(default_value_field, |card, field| card.child(field))
                     .child(field_label(
                         crate::locale::text("变量说明", "Variable description"),
                         Input::new(&field.description)
@@ -876,7 +1025,7 @@ impl CommandsView {
             )
     }
 
-    /// 删除沿用已保存 revision 的二次确认；只读内置项不会出现可执行按钮。
+    /// 删除沿用已保存 revision 的二次确认；宽态与紧凑态共用固定决策区，避免长表单遮挡或死锁。
     ///
     /// @author kongweiguang
     fn render_snippet_delete_confirmation(
@@ -888,40 +1037,56 @@ impl CommandsView {
         div()
             .id("snippet-delete-confirmation")
             .w_full()
-            .p_3()
+            .flex_shrink_0()
+            .px(theme.metrics.dialog_padding)
+            .py(theme.metrics.panel_padding)
+            .border_t_1()
+            .border_color(theme.border)
+            .bg(theme.error.opacity(0.08))
             .flex()
             .flex_wrap()
             .items_center()
-            .gap_2()
-            .rounded_md()
-            .bg(theme.materials.chrome)
-            .child(crate::locale::text(
-                "确认删除此用户片段？此操作不会删除内置片段。",
-                "Delete this user snippet? Built-in snippets cannot be deleted.",
-            ))
+            .justify_between()
+            .gap(theme.metrics.gap)
             .child(
-                Button::new("snippet-delete-confirm")
-                    .compact()
-                    .danger()
-                    .label(crate::locale::text("确认删除", "Delete"))
-                    .disabled(!can_delete || self.snippet_saving)
-                    .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
-                        view.confirm_delete_snippet(window, cx);
-                    })),
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .text_size(theme.text_xs)
+                    .text_color(theme.foreground)
+                    .child(crate::locale::text(
+                        "确认删除此用户片段？此操作不会删除内置片段。",
+                        "Delete this user snippet? Built-in snippets cannot be deleted.",
+                    )),
             )
             .child(
-                Button::new("snippet-delete-cancel")
-                    .compact()
-                    .label(crate::locale::text("保留", "Keep"))
-                    .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
-                        view.cancel_snippet_delete(cx);
-                    })),
+                crate::ui_surface::dialog_actions(theme)
+                    .child(
+                        Button::new("snippet-delete-cancel")
+                            .compact()
+                            .ghost()
+                            .label(crate::locale::text("取消", "Cancel"))
+                            .disabled(self.snippet_saving)
+                            .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+                                view.cancel_snippet_delete(cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("snippet-delete-confirm")
+                            .compact()
+                            .danger()
+                            .loading(self.snippet_saving)
+                            .label(crate::locale::text("确认删除", "Delete"))
+                            .disabled(!can_delete || self.snippet_saving)
+                            .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
+                                view.confirm_delete_snippet(window, cx);
+                            })),
+                    ),
             )
     }
 }
 
 /// 显式标签保持字段含义可见，输入值不会只依赖 placeholder 才能辨认。
-/// 紧凑表单复刻 main 的 24px 父行盒；中文 Medium 在浏览器实际选中常规字形，原生也显式使用常规字重。
 ///
 /// @author kongweiguang
 fn field_label(
@@ -934,14 +1099,12 @@ fn field_label(
         .w_full()
         .flex()
         .flex_col()
-        .when(!compact_layout, |label| label.gap_1())
+        .gap(theme.metrics.gap / 2.)
         .child(
             div()
                 .text_size(theme.text_xs)
                 .when(compact_layout, |label| {
-                    label
-                        .line_height(px(24.))
-                        .font_weight(gpui_kit::FontWeight::NORMAL)
+                    label.font_weight(gpui_kit::FontWeight::NORMAL)
                 })
                 .text_color(theme.field_label)
                 .child(label),
@@ -949,13 +1112,12 @@ fn field_label(
         .child(input)
 }
 
-/// 紧凑右栏字段沿用 main 的 16/24 文本节奏与主题化字段表面；中央表单继续使用 Kit 默认控件样式。
+/// 紧凑右栏字段统一使用主题字号与稳定实色表面，避免在浅深主题或透明窗口中字形漂移。
 ///
 /// @author kongweiguang
 pub(super) fn compact_snippet_control<T: gpui_kit::Styled>(control: T, theme: ThemeTokens) -> T {
     control
-        .text_size(px(16.))
-        .line_height(px(24.))
+        .text_size(theme.text_body)
         .font_weight(gpui_kit::FontWeight::NORMAL)
         .bg(theme.field_surface())
         .border_color(theme.strong_border())
@@ -968,7 +1130,10 @@ pub(in crate::features::commands::render) fn compact_snippet_field<T: gpui_kit::
     control: T,
     theme: ThemeTokens,
 ) -> T {
-    gpui_kit::Styled::h(compact_snippet_control(control, theme), px(36.))
+    gpui_kit::Styled::h(
+        compact_snippet_control(control, theme),
+        theme.metrics.control_height,
+    )
 }
 
 /// 弹层的小节标题沿用当前主题的常规字号，不扩展成高对比卡片。

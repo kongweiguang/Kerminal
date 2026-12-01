@@ -24,6 +24,7 @@ fn initial_and_reopened_settings_keep_first_field_visible(app: &mut TestAppConte
         size(px(800.), px(600.)),
         size(px(1020.), px(760.)),
         size(px(1440.), px(900.)),
+        size(px(1920.), px(1080.)),
     ] {
         let runtime = Builder::new_current_thread().enable_all().build().unwrap();
         let repository = MemorySettingsRepository::new();
@@ -57,6 +58,17 @@ fn initial_and_reopened_settings_keep_first_field_visible(app: &mut TestAppConte
                 (scroll.bounds(), scroll.offset())
             });
             let language = target_geometry(visual, "settings-interface-language-select").0;
+            let sidebar = visual
+                .debug_bounds("preferences-sidebar")
+                .expect("preferences sidebar laid out");
+            assert!(
+                (sidebar.bottom().as_f32() - clip.bottom().as_f32()).abs() <= 1.5,
+                "sidebar divider must span full height to bottom: {window_size:?}, sidebar={sidebar:?}, clip={clip:?}"
+            );
+            assert!(
+                (sidebar.top().as_f32() - clip.top().as_f32()).abs() <= 1.5,
+                "sidebar divider must align cleanly with content top: {window_size:?}, sidebar={sidebar:?}, clip={clip:?}"
+            );
             assert!(
                 offset.y.abs() <= px(0.75),
                 "settings must open at top: {window_size:?}, reopened={reopened}, {offset:?}"

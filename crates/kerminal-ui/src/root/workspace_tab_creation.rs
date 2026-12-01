@@ -20,8 +20,7 @@ impl RootView {
             || self.pending_quit_intent.is_some()
             || self.quit_ready_intent.is_some()
             || window.has_active_prompt()
-            || self.preferences_modal_open
-            || self.connections_modal_open
+            || self.connections_modal_is_active()
             || self.connection_prompt_modal_open
             || self.snippet_editor_modal_open
             || self.root_confirmation_owner.is_some()

@@ -33,6 +33,7 @@ fn navigation_exposes_profile_and_existing_pages_in_order() {
         pages,
         [
             "appearance",
+            "toolbar",
             "terminal",
             "profiles",
             "keywords",
@@ -49,7 +50,7 @@ fn navigation_exposes_profile_and_existing_pages_in_order() {
     );
 }
 
-/// 搜索目录跟随现有设置面板；不再暴露已移除的渲染选项，基础外观设置仍可定位。
+/// 搜索目录跟随现有设置面板；不再暴露已移除的渲染选项，基础外观与工具栏设置仍可定位。
 /// @author kongweiguang
 #[test]
 fn main_search_targets_cover_each_settings_page() {
@@ -59,7 +60,7 @@ fn main_search_targets_cover_each_settings_page() {
         .filter(|target| !target.category)
         .collect::<Vec<_>>();
 
-    assert_eq!(entries.len(), 20);
+    assert_eq!(entries.len(), 21);
     for (id, section) in [
         (
             "settings-interface-appearance-panel",
@@ -70,6 +71,7 @@ fn main_search_targets_cover_each_settings_page() {
             PreferencesSection::Appearance,
         ),
         ("settings-background-panel", PreferencesSection::Appearance),
+        ("settings-toolbar-panel", PreferencesSection::Toolbar),
         (
             "settings-terminal-theme-panel",
             PreferencesSection::Terminal,
@@ -258,11 +260,18 @@ fn clearing_search_restores_page_navigation_with_profiles() {
         .into_iter()
         .filter(|target| target.category)
         .collect::<Vec<_>>();
-    assert_eq!(categories.len(), 13);
+    assert_eq!(categories.len(), 14);
     assert_eq!(
         categories
             .iter()
             .filter(|target| target.id == "profiles")
+            .count(),
+        1
+    );
+    assert_eq!(
+        categories
+            .iter()
+            .filter(|target| target.id == "toolbar")
             .count(),
         1
     );
@@ -277,4 +286,27 @@ fn clearing_search_restores_page_navigation_with_profiles() {
     assert!(cleared.has_matches);
     assert_eq!(cleared.section, PreferencesSection::Terminal);
     assert_eq!(cleared.selected_target, None);
+}
+
+/// 工具栏独立设置页可由中英文关键词准确检索并定位。
+///
+/// @author kongweiguang
+#[test]
+fn toolbar_search_locates_the_toolbar_settings_page() {
+    for query in ["工具栏", "toolbar", "上边", "悬浮框", "隐藏"] {
+        let selection = resolve_navigation_search_selection(
+            query,
+            PreferencesSection::Appearance,
+            None,
+            None,
+            false,
+        );
+        assert!(selection.has_matches, "{query}");
+        assert_eq!(selection.section, PreferencesSection::Toolbar, "{query}");
+        assert_eq!(
+            selection.selected_target.as_deref(),
+            Some("settings-toolbar-panel"),
+            "{query}"
+        );
+    }
 }

@@ -692,13 +692,16 @@ pub(super) fn handle_connections_event(
     match event {
         ConnectionsEvent::OpenProfileSettings => {
             if root.connections_modal_open
+                && !root.connections_modal_suspended_for_preferences
                 && !root.connection_prompt_modal_open
                 && root.root_confirmation_owner.is_none()
-                && !root.preferences_modal_open
             {
-                root.open_preferences_surface(window, cx);
-                root.preferences_panel
-                    .update(cx, |panel, cx| panel.show_profiles(cx));
+                root.connections_modal_suspended_for_preferences = true;
+                root.open_preferences_tab(window, cx);
+                root.preferences_panel.update(cx, |panel, cx| {
+                    panel.set_return_to_host_editor(true, cx);
+                    panel.show_profiles(cx);
+                });
             }
             true
         }
@@ -2386,8 +2389,7 @@ pub(super) fn handle_host_navigation_event(
         HostNavigationEvent::ImportSshConfigRequested => {
             // 空白处右键与底栏 `+` 共用同一导入入口；存在任一更高优先级模态或无法拉起导入框时
             // 保留紧凑主机抽屉不丢失原位置，确认可打开后再收起抽屉并归还前置焦点。
-            if root.preferences_modal_open
-                || root.connections_modal_open
+            if root.connections_modal_is_active()
                 || root.connection_prompt_modal_open
                 || root.root_confirmation_owner.is_some()
                 || root.snippet_editor_modal_open

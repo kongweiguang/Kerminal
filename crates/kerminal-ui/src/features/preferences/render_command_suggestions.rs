@@ -1,11 +1,11 @@
-//! main 命令建议策略页的单卡片、双栏设置视图。
+//! 终端命令提示设置页：使用统一限宽流式布局呈现提示策略与数据来源开关。
 //!
 //! @author kongweiguang
 
 use gpui_kit::{
-    Context, Entity, IntoElement, Window,
+    Context, Entity, IntoElement, SharedString, Window,
     assets::IconName,
-    component::{Disableable, Icon, select::Select, switch::Switch},
+    component::{Disableable as _, Sizable as _, select::Select, switch::Switch},
     div,
     prelude::*,
     px,
@@ -16,7 +16,14 @@ use kerminal_application::preferences::{
 
 use crate::theme::ThemeTokens;
 
-use super::{panel::PreferencesPanel, panel::terminal::SuggestionSelectOption};
+use super::{
+    layout::{
+        settings_block, settings_field, settings_group, settings_group_body, settings_page_header,
+        settings_readable_width, settings_row, settings_scroll_page, settings_section_heading,
+    },
+    panel::{PreferencesPanel, terminal::SuggestionSelectOption},
+    render_settings::{SettingsGridGap, settings_grid_rows},
+};
 
 #[derive(Clone, Copy)]
 enum SuggestionProvider {
@@ -27,19 +34,23 @@ enum SuggestionProvider {
     Spec,
 }
 
-/// Provider metadata and enablement travel together so the shared row helper has one semantic input.
+/// 数据来源（Provider）行的语义元信息与状态成组传递，避免开关与图标文案错位。
+///
+/// @author kongweiguang
 struct ProviderToggleConfig {
     provider: SuggestionProvider,
     id: &'static str,
     icon: IconName,
-    label: gpui_kit::SharedString,
+    label: SharedString,
+    description: SharedString,
     checked: bool,
     disabled: bool,
 }
 
 impl PreferencesPanel {
-    /// 策略区按 main 的双列网格排列，右侧 Provider 仅分配 0.72 份宽度，避免挤压接受策略。
-    /// 使用 main 的视口媒体断点；窄窗移除零 basis，防止纵向堆叠时卡片高度塌缩。
+    /// 按统一限宽滚动画布渲染命令提示页：直接子项 0 为提示策略、子项 1 为数据来源，
+    /// 与导航搜索的 `scroll_index` 严格对齐，并按当前可读列宽自适应 3/2/1 列选择网格；
+    /// 设置快照尚未就绪或加载失败时复用统一加载/错误视图，避免失败态卡在“正在读取…”。
     ///
     /// @author kongweiguang
     pub(in crate::features::preferences) fn render_command_suggestions(
@@ -49,357 +60,259 @@ impl PreferencesPanel {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let Some(settings) = self.settings.as_ref().map(|draft| draft.value().clone()) else {
-            return div()
-                .id("settings-suggestions-panel")
-                .w_full()
-                .flex_1()
-                .min_h(px(0.))
-                .flex()
-                .flex_col()
-                .overflow_y_scroll()
-                .track_scroll(&self.content_scroll)
-                .child(
-                    div()
-                        .id("command-suggestions-loading")
-                        .text_color(theme.muted)
-                        .child(crate::locale::text(
-                            "正在读取命令提示设置…",
-                            "Loading command suggestion settings…",
-                        )),
-                )
-                .child(self.render_save_notice(theme));
+            return self.render_settings_loading(theme);
         };
 
-        let wide = window.viewport_size().width >= px(1280.);
-        let medium = window.viewport_size().width >= px(768.);
-        // main 的 auto-fit 以 150px 列和 8px 间距填充卡片；壳宽、侧栏和留白沿用同一固定几何。
-        let provider_width =
-            (window.viewport_size().width.as_f32() - 48.).min(1152.) - 40. - 190. - 16. - 32.;
-        let provider_columns = if wide {
-            1
+        let rem = window.rem_size().as_f32().max(12.0);
+        let readable_width = settings_readable_width(&self.content_scroll, window);
+        let select_columns: &[f32] = if readable_width >= rem * 36.0 {
+            &[1.0, 1.0, 1.0]
+        } else if readable_width >= rem * 24.0 {
+            &[1.0, 1.0]
         } else {
-            ((provider_width + 8.) / 158.).floor().clamp(1., 5.) as u16
+            &[1.0]
         };
         let suggestion = settings.terminal.inline_suggestion;
         let locked = self.settings_controls_locked();
-        let header = div()
-            .w_full()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap_3()
-            .pb_4()
-            .border_b_1()
-            .border_color(theme.border)
+
+        let master_switch = Switch::new("suggestions-enabled")
+            .small()
+            .checked(suggestion.enabled)
+            .disabled(locked)
+            .accessibility_label(crate::locale::text(
+                "启用灰色提示",
+                "Enable command suggestions",
+            ))
+            .flex_shrink_0()
+            .on_change(cx.listener(|panel, enabled: &bool, window, cx| {
+                panel.edit_settings(
+                    |settings| {
+                        let suggestion = &mut settings.terminal.inline_suggestion;
+                        suggestion.enabled = *enabled;
+                        suggestion.presentation = if *enabled {
+                            TerminalCommandSuggestionPresentation::InlineAndMenu
+                        } else {
+                            TerminalCommandSuggestionPresentation::Off
+                        };
+                    },
+                    cx,
+                );
+                if let Some(settings) = panel.settings.as_ref().map(|draft| draft.value().clone()) {
+                    panel
+                        .suggestion_selects
+                        .sync_from_settings(&settings, window, cx);
+                }
+            }));
+
+        let select_grid = settings_grid_rows(
+            vec![
+                suggestion_select_field(
+                    crate::locale::text("展示方式", "Display mode"),
+                    crate::locale::text("命令建议展示方式", "Command suggestion display mode"),
+                    "suggestion-presentation",
+                    &self.suggestion_selects.presentation,
+                    locked,
+                    theme,
+                )
+                .into_any_element(),
+                suggestion_select_field(
+                    crate::locale::text("接受按键", "Accept key"),
+                    crate::locale::text("灰色提示接受按键", "Command suggestion accept key"),
+                    "suggestion-accept-key",
+                    &self.suggestion_selects.accept_key,
+                    locked,
+                    theme,
+                )
+                .into_any_element(),
+                suggestion_select_field(
+                    crate::locale::text("远端刷新", "Remote refresh"),
+                    crate::locale::text("命令建议远端刷新", "Command suggestion remote refresh"),
+                    "suggestion-remote-refresh",
+                    &self.suggestion_selects.remote_refresh,
+                    locked,
+                    theme,
+                )
+                .into_any_element(),
+            ],
+            select_columns,
+            SettingsGridGap::Standard,
+            false,
+        );
+
+        let policy_block = settings_block()
+            .id("settings-command-suggestions-policy-panel")
+            .gap(theme.metrics.gap * 1.5)
+            .child(settings_page_header(
+                crate::locale::text("命令提示", "Command suggestions"),
+                Some(crate::locale::text(
+                    "配置终端灰色补全、接受方式、候选列表与远端刷新策略。",
+                    "Configure inline ghost suggestions, acceptance keys, candidate menus, and remote refresh behavior.",
+                )),
+                None,
+                theme,
+            ))
             .child(
                 div()
+                    .w_full()
                     .min_w(px(0.))
-                    .flex_1()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        Icon::new(IconName::Terminal)
-                            .size(px(16.))
-                            .text_color(theme.muted),
-                    )
-                    .child(
-                        div()
-                            .text_size(theme.text_sm)
-                            .font_weight(theme.settings_medium_font_weight())
-                            .text_color(theme.foreground)
-                            .child(crate::locale::text("命令灰色提示", "Command suggestions")),
-                    ),
-            )
-            .child(
-                div()
-                    .min_w(px(220.))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(if suggestion.enabled {
-                        theme.accent.opacity(0.3)
-                    } else {
-                        theme.strong_border()
-                    })
-                    .bg(if suggestion.enabled {
-                        theme.surface_selected()
-                    } else {
-                        theme.field_surface()
-                    })
-                    .px_3()
-                    .py_2()
-                    .child(
-                        div()
-                            .text_size(theme.text_xs)
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .text_color(if suggestion.enabled {
-                                theme.accent
-                            } else {
-                                theme.muted
-                            })
-                            .child(crate::locale::text(
-                                if suggestion.enabled {
-                                    "已启用"
-                                } else {
-                                    "已暂停"
-                                },
-                                if suggestion.enabled {
-                                    "Enabled"
-                                } else {
-                                    "Paused"
-                                },
-                            )),
-                    )
-                    .child(
-                        Switch::new("suggestions-enabled")
-                            .track_size(px(40.), px(24.))
-                            .checked(suggestion.enabled)
-                            .disabled(locked)
-                            .accessibility_label(crate::locale::text(
-                                "启用灰色提示",
-                                "Enable command suggestions",
-                            ))
-                            .on_change(cx.listener(|panel, enabled: &bool, window, cx| {
-                                panel.edit_settings(
-                                    |settings| {
-                                        let suggestion = &mut settings.terminal.inline_suggestion;
-                                        suggestion.enabled = *enabled;
-                                        suggestion.presentation = if *enabled {
-                                            TerminalCommandSuggestionPresentation::InlineAndMenu
-                                        } else {
-                                            TerminalCommandSuggestionPresentation::Off
-                                        };
-                                    },
-                                    cx,
-                                );
-                                if let Some(settings) =
-                                    panel.settings.as_ref().map(|draft| draft.value().clone())
-                                {
-                                    panel
-                                        .suggestion_selects
-                                        .sync_from_settings(&settings, window, cx);
-                                }
-                            })),
-                    ),
-            );
-
-        let policy_controls = div()
-            .w_full()
-            .grid()
-            .grid_cols(if medium { 2 } else { 1 })
-            .gap_2()
-            .child(select_field(
-                crate::locale::text("展示方式", "Display mode"),
-                crate::locale::text("命令建议展示方式", "Command suggestion display mode"),
-                "suggestion-presentation",
-                &self.suggestion_selects.presentation,
-                locked,
-                theme,
-            ))
-            .child(select_field(
-                crate::locale::text("接受按键", "Accept key"),
-                crate::locale::text("灰色提示接受按键", "Command suggestion accept key"),
-                "suggestion-accept-key",
-                &self.suggestion_selects.accept_key,
-                locked,
-                theme,
-            ))
-            .child(select_field(
-                crate::locale::text("远端刷新", "Remote refresh"),
-                crate::locale::text("命令建议远端刷新", "Command suggestion remote refresh"),
-                "suggestion-remote-refresh",
-                &self.suggestion_selects.remote_refresh,
-                locked,
-                theme,
-            ))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(190.))
-                    .min_h(px(40.))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(theme.strong_border())
-                    .bg(theme.field_surface())
-                    .px_3()
-                    .py_2()
-                    .text_size(theme.text_xs)
-                    .text_color(theme.foreground)
-                    .child(crate::locale::text(
-                        "允许 Alt+Right 分段接受",
-                        "Allow partial acceptance with Alt+Right",
-                    ))
-                    .child(
-                        Switch::new("suggestion-partial-accept")
-                            .track_size(px(40.), px(24.))
-                            .checked(suggestion.partial_accept)
-                            .disabled(locked)
-                            .accessibility_label(crate::locale::text(
-                                "允许分段接受命令建议",
-                                "Allow partial command suggestion acceptance",
-                            ))
-                            .on_change(cx.listener(|panel, enabled: &bool, _, cx| {
-                                panel.edit_settings(
-                                    |settings| {
-                                        settings.terminal.inline_suggestion.partial_accept =
-                                            *enabled;
-                                    },
-                                    cx,
-                                );
-                            })),
-                    ),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(190.))
-                    .min_h(px(40.))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(theme.strong_border())
-                    .bg(theme.field_surface())
-                    .px_3()
-                    .py_2()
-                    .text_size(theme.text_xs)
-                    .text_color(theme.foreground)
-                    .child(crate::locale::text(
-                        "允许 Tab 打开候选列表",
-                        "Allow Tab to open the suggestion list",
-                    ))
-                    .child(
-                        Switch::new("suggestion-tab-opens-menu")
-                            .track_size(px(40.), px(24.))
-                            .checked(suggestion.tab_opens_menu)
-                            .disabled(locked)
-                            .accessibility_label(crate::locale::text(
-                                "允许 Tab 打开命令建议列表",
-                                "Allow Tab to open command suggestions",
-                            ))
-                            .on_change(cx.listener(|panel, enabled: &bool, _, cx| {
-                                panel.edit_settings(
-                                    |settings| {
-                                        settings.terminal.inline_suggestion.tab_opens_menu =
-                                            *enabled;
-                                    },
-                                    cx,
-                                );
-                            })),
-                    ),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .col_span_full()
-                    .min_h(px(40.))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(theme.strong_border())
-                    .bg(theme.field_surface())
-                    .px_3()
-                    .py_2()
-                    .text_size(theme.text_xs)
-                    .text_color(theme.foreground)
-                    .child(
-                        div()
-                            .min_w(px(0.))
-                            .flex_1()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                Icon::new(IconName::Network)
-                                    .size(px(16.))
-                                    .text_color(theme.muted),
-                            )
-                            .child(crate::locale::text(
-                                "允许远端只读探测",
-                                "Allow read-only remote probes",
-                            )),
-                    )
-                    .child(
-                        Switch::new("suggestion-remote-probe")
-                            .track_size(px(40.), px(24.))
-                            .checked(suggestion.remote_probe_enabled)
-                            .disabled(locked)
-                            .accessibility_label(crate::locale::text(
-                                "允许远端只读探测",
-                                "Allow read-only remote probes",
-                            ))
-                            .on_change(cx.listener(|panel, enabled: &bool, window, cx| {
-                                panel.edit_settings(
-                                    |settings| {
-                                        let suggestion = &mut settings.terminal.inline_suggestion;
-                                        suggestion.remote_probe_enabled = *enabled;
-                                        suggestion.remote_refresh = if *enabled {
-                                            TerminalCommandSuggestionRemoteRefresh::Safe
-                                        } else {
-                                            TerminalCommandSuggestionRemoteRefresh::Off
-                                        };
-                                    },
-                                    cx,
-                                );
-                                if let Some(settings) =
-                                    panel.settings.as_ref().map(|draft| draft.value().clone())
-                                {
-                                    panel
-                                        .suggestion_selects
-                                        .sync_from_settings(&settings, window, cx);
-                                }
-                            })),
-                    ),
-            );
-
-        let policy = div()
-            .when(wide, |policy| {
-                policy.flex_basis(px(0.)).flex_grow(1.).min_w(px(340.))
-            })
-            .when(!wide, |policy| policy.w_full().min_w(px(0.)))
-            .child(section_heading(
-                IconName::ShieldCheck,
-                crate::locale::text("策略与接受", "Policy and acceptance"),
-                theme,
-            ))
-            .child(
-                div()
-                    .w_full()
                     .flex()
                     .flex_col()
-                    .gap_2()
-                    .mt_3()
-                    .child(policy_controls),
+                    .gap(theme.metrics.gap)
+                    .child(settings_section_heading(
+                        crate::locale::text("提示策略", "Suggestion policy"),
+                        None,
+                        theme,
+                    ))
+                    .child(
+                        settings_group(theme)
+                            .child(settings_row(
+                                Some(IconName::Sparkles),
+                                crate::locale::text(
+                                    "启用命令灰色提示",
+                                    "Enable command suggestions",
+                                ),
+                                Some(crate::locale::text(
+                                    "在终端输入时显示行内灰色补全与候选建议。",
+                                    "Show inline ghost completions and candidate suggestions while typing.",
+                                )),
+                                master_switch,
+                                false,
+                                theme,
+                            ))
+                            .child(
+                                settings_group_body(theme)
+                                    .border_t_1()
+                                    .border_color(theme.border)
+                                    .child(select_grid),
+                            )
+                            .child(settings_row(
+                                None,
+                                crate::locale::text(
+                                    "允许 Alt+Right 分段接受",
+                                    "Allow partial acceptance with Alt+Right",
+                                ),
+                                None,
+                                Switch::new("suggestion-partial-accept")
+                                    .small()
+                                    .checked(suggestion.partial_accept)
+                                    .disabled(locked)
+                                    .accessibility_label(crate::locale::text(
+                                        "允许分段接受命令建议",
+                                        "Allow partial command suggestion acceptance",
+                                    ))
+                                    .flex_shrink_0()
+                                    .on_change(cx.listener(|panel, enabled: &bool, _, cx| {
+                                        panel.edit_settings(
+                                            |settings| {
+                                                settings
+                                                    .terminal
+                                                    .inline_suggestion
+                                                    .partial_accept = *enabled;
+                                            },
+                                            cx,
+                                        );
+                                    })),
+                                true,
+                                theme,
+                            ))
+                            .child(settings_row(
+                                None,
+                                crate::locale::text(
+                                    "允许 Tab 打开候选列表",
+                                    "Allow Tab to open the suggestion list",
+                                ),
+                                None,
+                                Switch::new("suggestion-tab-opens-menu")
+                                    .small()
+                                    .checked(suggestion.tab_opens_menu)
+                                    .disabled(locked)
+                                    .accessibility_label(crate::locale::text(
+                                        "允许 Tab 打开命令建议列表",
+                                        "Allow Tab to open command suggestions",
+                                    ))
+                                    .flex_shrink_0()
+                                    .on_change(cx.listener(|panel, enabled: &bool, _, cx| {
+                                        panel.edit_settings(
+                                            |settings| {
+                                                settings
+                                                    .terminal
+                                                    .inline_suggestion
+                                                    .tab_opens_menu = *enabled;
+                                            },
+                                            cx,
+                                        );
+                                    })),
+                                true,
+                                theme,
+                            ))
+                            .child(settings_row(
+                                Some(IconName::Network),
+                                crate::locale::text(
+                                    "允许远端只读探测",
+                                    "Allow read-only remote probes",
+                                ),
+                                None,
+                                Switch::new("suggestion-remote-probe")
+                                    .small()
+                                    .checked(suggestion.remote_probe_enabled)
+                                    .disabled(locked)
+                                    .accessibility_label(crate::locale::text(
+                                        "允许远端只读探测",
+                                        "Allow read-only remote probes",
+                                    ))
+                                    .flex_shrink_0()
+                                    .on_change(cx.listener(|panel, enabled: &bool, window, cx| {
+                                        panel.edit_settings(
+                                            |settings| {
+                                                let suggestion =
+                                                    &mut settings.terminal.inline_suggestion;
+                                                suggestion.remote_probe_enabled = *enabled;
+                                                suggestion.remote_refresh = if *enabled {
+                                                    TerminalCommandSuggestionRemoteRefresh::Safe
+                                                } else {
+                                                    TerminalCommandSuggestionRemoteRefresh::Off
+                                                };
+                                            },
+                                            cx,
+                                        );
+                                        if let Some(settings) = panel
+                                            .settings
+                                            .as_ref()
+                                            .map(|draft| draft.value().clone())
+                                        {
+                                            panel
+                                                .suggestion_selects
+                                                .sync_from_settings(&settings, window, cx);
+                                        }
+                                    })),
+                                true,
+                                theme,
+                            )),
+                    ),
             );
 
         let provider_specs = [
             ProviderToggleConfig {
                 provider: SuggestionProvider::History,
                 id: "suggestion-provider-history",
-                icon: IconName::Clipboard,
+                icon: IconName::RotateCcwClock,
                 label: crate::locale::text("历史", "History"),
+                description: crate::locale::text(
+                    "从已执行命令历史中匹配高频命令。",
+                    "Suggest frequent commands from command history.",
+                ),
                 checked: suggestion.providers.history,
                 disabled: locked,
             },
             ProviderToggleConfig {
                 provider: SuggestionProvider::RemotePath,
                 id: "suggestion-provider-remote-path",
-                icon: IconName::Route,
+                icon: IconName::FolderTree,
                 label: crate::locale::text("远端路径", "Remote paths"),
+                description: crate::locale::text(
+                    "基于远端工作目录补全文件与目录路径。",
+                    "Complete file and directory paths from the remote working directory.",
+                ),
                 checked: suggestion.providers.remote_path,
                 disabled: locked,
             },
@@ -408,6 +321,10 @@ impl PreferencesPanel {
                 id: "suggestion-provider-remote-command",
                 icon: IconName::Terminal,
                 label: crate::locale::text("远端命令", "Remote commands"),
+                description: crate::locale::text(
+                    "补全远端主机上可用的可执行命令。",
+                    "Suggest available executables on the remote host.",
+                ),
                 checked: suggestion.providers.remote_command,
                 disabled: locked,
             },
@@ -416,136 +333,83 @@ impl PreferencesPanel {
                 id: "suggestion-provider-git",
                 icon: IconName::GitBranch,
                 label: crate::locale::text("Git", "Git"),
+                description: crate::locale::text(
+                    "提供分支、子命令与常用 Git 参数提示。",
+                    "Suggest Git subcommands, branches, and common options.",
+                ),
                 checked: suggestion.providers.git,
                 disabled: locked,
             },
             ProviderToggleConfig {
                 provider: SuggestionProvider::Spec,
                 id: "suggestion-provider-spec",
-                icon: IconName::Wrench,
+                icon: IconName::BookOpen,
                 label: crate::locale::text("CLI Spec", "CLI Spec"),
+                description: crate::locale::text(
+                    "基于内置命令规格提供子命令与选项提示。",
+                    "Suggest subcommands and flags from built-in CLI specs.",
+                ),
                 checked: suggestion.providers.spec,
                 disabled: locked,
             },
         ];
-        let mut provider_rows = div().w_full().grid().grid_cols(provider_columns).gap_2();
-        for provider in provider_specs {
-            provider_rows = provider_rows.child(provider_toggle(provider, theme, cx));
+
+        let mut providers_group = settings_group(theme);
+        for (index, provider) in provider_specs.into_iter().enumerate() {
+            providers_group =
+                providers_group.child(provider_toggle(provider, index > 0, theme, cx));
         }
-        let providers = div()
+
+        let providers_block = settings_block()
             .id("settings-command-suggestions-providers-panel")
-            .when(wide, |providers| {
-                providers.min_w(px(260.)).flex_basis(px(0.)).flex_grow(0.72)
-            })
-            .when(!wide, |providers| providers.w_full().min_w(px(0.)))
-            .child(section_heading(
-                IconName::Puzzle,
-                crate::locale::text("Provider 开关", "Provider toggles"),
+            .gap(theme.metrics.gap)
+            .child(settings_section_heading(
+                crate::locale::text("数据来源", "Data sources"),
+                None,
                 theme,
             ))
-            .child(provider_rows.mt_3());
+            .child(providers_group);
 
-        div()
-            .id("settings-suggestions-panel")
-            .w_full()
-            .flex_1()
-            .min_h(px(0.))
-            .flex()
-            .flex_col()
-            .gap_4()
-            .overflow_y_scroll()
-            .track_scroll(&self.content_scroll)
-            .child(
-                div()
-                    .id("settings-command-suggestions-policy-panel")
-                    .w_full()
-                    .p_4()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .bg(theme.panel)
-                    .border_1()
-                    .border_color(theme.border)
-                    .rounded_md()
-                    .child(header)
-                    .child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .when(!wide, |row| row.flex_col())
-                            .items_start()
-                            .gap_4()
-                            .child(policy)
-                            .child(providers),
-                    ),
-            )
-            .child(self.render_save_notice(theme))
+        settings_scroll_page("settings-suggestions-panel", &self.content_scroll, theme)
+            .child(policy_block)
+            .child(providers_block)
+            .child(settings_block().child(self.render_save_notice(theme)))
     }
 }
 
-/// Select 字段使用 main 的紧凑标签在上、当前值在下布局。
+/// 复用统一 `settings_field` 渲染命令提示下拉选择器，消除原先双层边框套盒。
 ///
 /// @author kongweiguang
-fn select_field(
-    label: gpui_kit::SharedString,
-    accessibility_label: gpui_kit::SharedString,
+fn suggestion_select_field(
+    label: SharedString,
+    accessibility_label: SharedString,
     id: &'static str,
     state: &Entity<gpui_kit::component::select::SelectState<Vec<SuggestionSelectOption>>>,
     disabled: bool,
     theme: ThemeTokens,
 ) -> impl IntoElement {
-    div()
-        .flex_1()
-        .min_w(px(190.))
-        .rounded_md()
-        .border_1()
-        .border_color(theme.strong_border())
-        .bg(theme.field_surface())
-        .px_3()
-        .py_2()
-        .child(
-            div()
-                .text_size(theme.text_xs)
-                .font_weight(theme.settings_medium_font_weight())
-                .text_color(theme.muted)
-                .child(label),
-        )
-        .child(
-            Select::new(state)
-                .bg(theme.field_surface())
-                .border_color(theme.strong_border())
-                .rounded(theme.control_radius)
-                .id(id)
-                .accessibility_label(accessibility_label)
-                .disabled(disabled)
-                .w_full(),
-        )
+    settings_field(
+        label,
+        Select::new(state)
+            .id(id)
+            .h(theme.metrics.control_height)
+            .bg(theme.field_surface())
+            .border_color(theme.strong_border())
+            .rounded(theme.control_radius)
+            .accessibility_label(accessibility_label)
+            .disabled(disabled)
+            .w_full(),
+        None,
+        theme,
+    )
 }
 
-/// 小标题和图标与 main 的策略/provider 分区保持同一层级。
-///
-/// @author kongweiguang
-fn section_heading(
-    icon: IconName,
-    label: gpui_kit::SharedString,
-    theme: ThemeTokens,
-) -> impl IntoElement {
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .text_size(theme.text_xs)
-        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-        .text_color(theme.field_label)
-        .child(Icon::new(icon).size(px(14.)).text_color(theme.muted))
-        .child(label)
-}
-
-/// Provider 开关按 main 的图标、来源名和受控 Switch 行呈现。
+/// 单条数据来源（Provider）开关行：复用标准细线分隔设置行，包含图标、来源名、说明与受控开关。
 ///
 /// @author kongweiguang
 fn provider_toggle(
     config: ProviderToggleConfig,
+    divider: bool,
     theme: ThemeTokens,
     cx: &mut Context<PreferencesPanel>,
 ) -> impl IntoElement {
@@ -554,56 +418,39 @@ fn provider_toggle(
         id,
         icon,
         label,
+        description,
         checked,
         disabled,
     } = config;
     let accessibility_label = label.clone();
-    div()
-        .min_h(px(40.))
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_3()
-        .rounded_md()
-        .border_1()
-        .border_color(theme.strong_border())
-        .bg(theme.field_surface())
-        .px_3()
-        .py_2()
-        .text_size(theme.text_sm)
-        .text_color(theme.field_label)
-        .child(
-            div()
-                .min_w(px(0.))
-                .flex_1()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(Icon::new(icon).size(px(16.)).text_color(theme.muted))
-                .child(label),
-        )
-        .child(
-            Switch::new(id)
-                .track_size(px(40.), px(24.))
-                .checked(checked)
-                .disabled(disabled)
-                .accessibility_label(accessibility_label)
-                .on_change(cx.listener(move |panel, enabled: &bool, _, cx| {
-                    panel.edit_settings(
-                        |settings| {
-                            let providers = &mut settings.terminal.inline_suggestion.providers;
-                            match provider {
-                                SuggestionProvider::History => providers.history = *enabled,
-                                SuggestionProvider::RemotePath => providers.remote_path = *enabled,
-                                SuggestionProvider::RemoteCommand => {
-                                    providers.remote_command = *enabled
-                                }
-                                SuggestionProvider::Git => providers.git = *enabled,
-                                SuggestionProvider::Spec => providers.spec = *enabled,
+    settings_row(
+        Some(icon),
+        label,
+        Some(description),
+        Switch::new(id)
+            .small()
+            .checked(checked)
+            .disabled(disabled)
+            .accessibility_label(accessibility_label)
+            .flex_shrink_0()
+            .on_change(cx.listener(move |panel, enabled: &bool, _, cx| {
+                panel.edit_settings(
+                    |settings| {
+                        let providers = &mut settings.terminal.inline_suggestion.providers;
+                        match provider {
+                            SuggestionProvider::History => providers.history = *enabled,
+                            SuggestionProvider::RemotePath => providers.remote_path = *enabled,
+                            SuggestionProvider::RemoteCommand => {
+                                providers.remote_command = *enabled
                             }
-                        },
-                        cx,
-                    );
-                })),
-        )
+                            SuggestionProvider::Git => providers.git = *enabled,
+                            SuggestionProvider::Spec => providers.spec = *enabled,
+                        }
+                    },
+                    cx,
+                );
+            })),
+        divider,
+        theme,
+    )
 }

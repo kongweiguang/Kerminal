@@ -12,7 +12,8 @@ use kerminal_application::{
         ConfigurationValidationDiagnostic, ConfigurationValidationReport,
         ConfigurationValidationScope, ConfigurationValidationSeverity, KeybindingScope,
         PreferencesService, SettingsRepository, SettingsSnapshot, TerminalColorScheme, ThemeMode,
-        ToolRailPanelPlacement, ToolRailSettings, ToolRailToolId, VersionedSettings,
+        ToolRailPanelPlacement, ToolRailSettings, ToolRailToolId, ToolbarItemId, ToolbarZone,
+        VersionedSettings, WorkbenchActionItemId,
     },
 };
 
@@ -110,7 +111,7 @@ fn validation_report_records_typed_error_and_warning_fields() {
     assert_eq!(report.diagnostics, vec![error, warning]);
 }
 
-/// 所有工具遵循 main 的独立停靠设置；读取旧配置保留原值，未配置的工具仍默认贴靠右栏。
+/// 所有工具遵循五方向独立停靠设置；读取旧配置保留原值，未配置的工具仍默认贴靠右栏。
 ///
 /// @author kongweiguang
 #[test]
@@ -122,6 +123,9 @@ fn effective_tool_rail_placement_preserves_each_tools_stored_choice() {
     settings
         .panel_placements
         .insert(ToolRailToolId::Containers, ToolRailPanelPlacement::Left);
+    settings
+        .panel_placements
+        .insert(ToolRailToolId::Ports, ToolRailPanelPlacement::Top);
     settings
         .panel_placements
         .insert(ToolRailToolId::Logs, ToolRailPanelPlacement::Bottom);
@@ -136,6 +140,10 @@ fn effective_tool_rail_placement_preserves_each_tools_stored_choice() {
         ToolRailPanelPlacement::Left
     );
     assert_eq!(
+        settings.effective_panel_placement(ToolRailToolId::Ports),
+        ToolRailPanelPlacement::Top
+    );
+    assert_eq!(
         settings.effective_panel_placement(ToolRailToolId::Logs),
         ToolRailPanelPlacement::Bottom
     );
@@ -145,26 +153,36 @@ fn effective_tool_rail_placement_preserves_each_tools_stored_choice() {
     );
     assert_eq!(settings.panel_placements, stored_placements);
     assert_eq!(
-        settings.panel_placements.get(&ToolRailToolId::Sftp),
-        Some(&ToolRailPanelPlacement::Center)
+        serde_json::to_string(&ToolRailPanelPlacement::Top).expect("top placement serializes"),
+        "\"top\""
     );
     assert_eq!(
-        settings.panel_placements.get(&ToolRailToolId::Containers),
-        Some(&ToolRailPanelPlacement::Left)
+        serde_json::from_str::<ToolRailPanelPlacement>("\"top\"")
+            .expect("top placement deserializes"),
+        ToolRailPanelPlacement::Top
     );
 }
 
-/// 未安装的合法工具身份必须跨 TOML 和设置校验保留，重新安装后才能恢复用户偏好。
+/// 未安装的合法工具身份与动作标识必须跨 TOML 和设置校验保留，重新安装后才能恢复用户偏好。
 ///
 /// @author kongweiguang
 #[test]
 fn unknown_tool_ids_survive_toml_round_trip_and_settings_validation() -> AppResult<()> {
     let present = ToolRailToolId::from_id("vendor.weather/panel").expect("valid tool id");
     let absent = ToolRailToolId::from_id("vendor.missing/panel").expect("valid tool id");
+    let present_item = ToolbarItemId::Tool(present);
+    let absent_item = ToolbarItemId::Tool(absent);
     let mut snapshot = SettingsSnapshot::default();
-    snapshot.tool_rail.order.insert(1, present);
-    snapshot.tool_rail.hidden.extend([present, absent]);
+    snapshot.tool_rail.order.insert(1, present_item);
+    snapshot
+        .tool_rail
+        .hidden
+        .extend([present_item, absent_item]);
     snapshot.tool_rail.bottom.extend([present, absent]);
+    snapshot
+        .tool_rail
+        .zones
+        .insert(present_item, ToolbarZone::TopRight);
     snapshot
         .tool_rail
         .panel_placements
@@ -172,20 +190,29 @@ fn unknown_tool_ids_survive_toml_round_trip_and_settings_validation() -> AppResu
     snapshot
         .tool_rail
         .panel_placements
-        .insert(absent, ToolRailPanelPlacement::Center);
+        .insert(absent, ToolRailPanelPlacement::Top);
     let encoded = toml::to_string(&snapshot).expect("encode settings");
     let decoded: SettingsSnapshot = toml::from_str(&encoded).expect("decode settings");
     let restored = decoded.validated()?;
-    assert_eq!(restored.tool_rail.order[1], present);
-    for tool in [present, absent] {
-        assert!(restored.tool_rail.hidden.contains(&tool));
-        assert!(restored.tool_rail.bottom.contains(&tool));
+    assert_eq!(restored.tool_rail.order[1], present_item);
+    assert!(restored.tool_rail.bottom.is_empty());
+    assert_eq!(
+        restored.tool_rail.effective_zone(present_item),
+        ToolbarZone::TopRight
+    );
+    assert_eq!(
+        restored.tool_rail.effective_zone(absent_item),
+        ToolbarZone::RightBottom
+    );
+    for (tool, item) in [(present, present_item), (absent, absent_item)] {
+        assert!(restored.tool_rail.is_hidden(item));
         assert_eq!(
             restored.tool_rail.panel_placements.get(&tool),
             snapshot.tool_rail.panel_placements.get(&tool)
         );
     }
     let encoded_again = toml::to_string(&restored).expect("encode normalized settings");
+    assert!(!encoded_again.contains("bottom ="));
     let round_trip: SettingsSnapshot =
         toml::from_str(&encoded_again).expect("decode normalized settings");
     assert_eq!(round_trip.tool_rail, restored.tool_rail);
@@ -197,11 +224,12 @@ fn unknown_tool_ids_survive_toml_round_trip_and_settings_validation() -> AppResu
         "vendor.weather/panel/extra",
     ] {
         assert!(ToolRailToolId::from_id(invalid).is_err(), "{invalid}");
+        assert!(ToolbarItemId::from_id(invalid).is_err(), "{invalid}");
     }
     Ok(())
 }
 
-/// 默认顺序与底部 Logs 分区共同决定主区容器末尾的显示位置；旧布局补齐仍保留原顺序。
+/// 默认 13 项顺序、六区归属及旧配置补齐稳定；支持动作项与历史 Context 无损往返。
 ///
 /// @author kongweiguang
 #[test]
@@ -210,17 +238,65 @@ fn tool_rail_default_order_and_legacy_completion_are_stable() -> AppResult<()> {
     assert_eq!(
         default.order,
         vec![
-            ToolRailToolId::AgentLauncher,
-            ToolRailToolId::Sftp,
-            ToolRailToolId::Snippets,
-            ToolRailToolId::Tmux,
-            ToolRailToolId::Ports,
-            ToolRailToolId::System,
-            ToolRailToolId::Logs,
-            ToolRailToolId::Containers,
+            ToolbarItemId::Action(WorkbenchActionItemId::ToggleHostSidebar),
+            ToolbarItemId::Action(WorkbenchActionItemId::SftpWorkbench),
+            ToolbarItemId::Action(WorkbenchActionItemId::CommandPalette),
+            ToolbarItemId::Action(WorkbenchActionItemId::Settings),
+            ToolbarItemId::Action(WorkbenchActionItemId::CreateHost),
+            ToolbarItemId::Tool(ToolRailToolId::AgentLauncher),
+            ToolbarItemId::Tool(ToolRailToolId::Sftp),
+            ToolbarItemId::Tool(ToolRailToolId::Snippets),
+            ToolbarItemId::Tool(ToolRailToolId::Tmux),
+            ToolbarItemId::Tool(ToolRailToolId::Ports),
+            ToolbarItemId::Tool(ToolRailToolId::System),
+            ToolbarItemId::Tool(ToolRailToolId::Logs),
+            ToolbarItemId::Tool(ToolRailToolId::Containers),
         ]
     );
-    assert_eq!(default.bottom, vec![ToolRailToolId::Logs]);
+    assert!(default.hidden.is_empty());
+    assert!(default.bottom.is_empty());
+    assert_eq!(default.zones.len(), 13);
+    assert_eq!(
+        default.effective_zone(ToolbarItemId::Action(
+            WorkbenchActionItemId::ToggleHostSidebar
+        )),
+        ToolbarZone::TopLeft
+    );
+    for action in [
+        WorkbenchActionItemId::SftpWorkbench,
+        WorkbenchActionItemId::CommandPalette,
+    ] {
+        assert_eq!(
+            default.effective_zone(ToolbarItemId::Action(action)),
+            ToolbarZone::TopRight
+        );
+    }
+    assert_eq!(
+        default.effective_zone(ToolbarItemId::Action(WorkbenchActionItemId::Settings)),
+        ToolbarZone::LeftBottom
+    );
+    assert_eq!(
+        default.effective_zone(ToolbarItemId::Action(WorkbenchActionItemId::CreateHost)),
+        ToolbarZone::LeftBottomRight
+    );
+    assert_eq!(
+        default.effective_zone(ToolbarItemId::Tool(ToolRailToolId::Logs)),
+        ToolbarZone::RightBottom
+    );
+    for tool in [
+        ToolRailToolId::AgentLauncher,
+        ToolRailToolId::Sftp,
+        ToolRailToolId::Snippets,
+        ToolRailToolId::Tmux,
+        ToolRailToolId::Ports,
+        ToolRailToolId::System,
+        ToolRailToolId::Containers,
+    ] {
+        assert_eq!(
+            default.effective_zone(ToolbarItemId::Tool(tool)),
+            ToolbarZone::RightMain
+        );
+    }
     assert_eq!(
         serde_json::to_string(&ToolRailToolId::Containers).expect("container tool serializes"),
         "\"containers\""
@@ -230,18 +306,50 @@ fn tool_rail_default_order_and_legacy_completion_are_stable() -> AppResult<()> {
             .expect("container tool deserializes"),
         ToolRailToolId::Containers
     );
+    for (zone, wire) in [
+        (ToolbarZone::TopLeft, "\"topLeft\""),
+        (ToolbarZone::TopRight, "\"topRight\""),
+        (ToolbarZone::LeftBottom, "\"leftBottom\""),
+        (ToolbarZone::LeftBottomRight, "\"leftBottomRight\""),
+        (ToolbarZone::RightMain, "\"rightMain\""),
+        (ToolbarZone::RightBottom, "\"rightBottom\""),
+    ] {
+        assert_eq!(serde_json::to_string(&zone).expect("zone serializes"), wire);
+        assert_eq!(
+            serde_json::from_str::<ToolbarZone>(wire).expect("zone deserializes"),
+            zone
+        );
+    }
+    for (action, wire) in [
+        (
+            WorkbenchActionItemId::ToggleHostSidebar,
+            "toggleHostSidebar",
+        ),
+        (WorkbenchActionItemId::CommandPalette, "commandPalette"),
+        (WorkbenchActionItemId::Settings, "settings"),
+        (WorkbenchActionItemId::CreateHost, "createHost"),
+        (WorkbenchActionItemId::SftpWorkbench, "sftpWorkbench"),
+    ] {
+        let item = ToolbarItemId::Action(action);
+        assert_eq!(ToolbarItemId::from_id(wire).expect("valid action id"), item);
+        assert_eq!(item.as_str(), wire);
+    }
 
     let mut legacy = SettingsSnapshot::default();
     legacy
         .tool_rail
         .order
-        .retain(|tool| *tool != ToolRailToolId::Containers);
+        .retain(|item| *item != ToolbarItemId::Tool(ToolRailToolId::Containers));
     legacy
         .tool_rail
         .panel_placements
         .remove(&ToolRailToolId::Containers);
+    legacy
+        .tool_rail
+        .panel_placements
+        .insert(ToolRailToolId::Context, ToolRailPanelPlacement::Bottom);
     let mut expected_order = legacy.tool_rail.order.clone();
-    expected_order.push(ToolRailToolId::Containers);
+    expected_order.push(ToolbarItemId::Tool(ToolRailToolId::Containers));
 
     let validated = legacy.validated()?;
     assert_eq!(validated.tool_rail.order, expected_order);
@@ -250,6 +358,326 @@ fn tool_rail_default_order_and_legacy_completion_are_stable() -> AppResult<()> {
             .tool_rail
             .effective_panel_placement(ToolRailToolId::Containers),
         ToolRailPanelPlacement::Attached
+    );
+    assert_eq!(
+        validated
+            .tool_rail
+            .effective_panel_placement(ToolRailToolId::Context),
+        ToolRailPanelPlacement::Bottom
+    );
+    Ok(())
+}
+
+/// 主机栏开关禁止放入左底左右两区以防自锁，归一化与查询入口都会自动纠正回顶左区；全部隐藏被允许。
+///
+/// @author kongweiguang
+#[test]
+fn tool_rail_enforces_toggle_sidebar_zone_guard_and_allows_hiding_all_items() -> AppResult<()> {
+    let toggle = ToolbarItemId::Action(WorkbenchActionItemId::ToggleHostSidebar);
+    for forbidden in [ToolbarZone::LeftBottom, ToolbarZone::LeftBottomRight] {
+        assert!(!toggle.allows_zone(forbidden));
+        assert!(ToolbarItemId::Action(WorkbenchActionItemId::Settings).allows_zone(forbidden));
+        assert!(ToolbarItemId::Tool(ToolRailToolId::Sftp).allows_zone(forbidden));
+    }
+    for zone in [
+        ToolbarZone::TopLeft,
+        ToolbarZone::TopRight,
+        ToolbarZone::RightMain,
+        ToolbarZone::RightBottom,
+    ] {
+        assert!(toggle.allows_zone(zone));
+    }
+
+    for forbidden in [ToolbarZone::LeftBottom, ToolbarZone::LeftBottomRight] {
+        let mut snapshot = SettingsSnapshot::default();
+        snapshot.tool_rail.zones.insert(toggle, forbidden);
+        assert_eq!(
+            snapshot.tool_rail.effective_zone(toggle),
+            ToolbarZone::TopLeft
+        );
+        snapshot.tool_rail.hidden = ToolbarItemId::default_toolbar_order();
+
+        let validated = snapshot.validated()?;
+        assert_eq!(
+            validated.tool_rail.zones.get(&toggle),
+            Some(&ToolbarZone::TopLeft)
+        );
+        assert_eq!(
+            validated.tool_rail.hidden,
+            ToolbarItemId::default_toolbar_order()
+        );
+        for item in ToolbarItemId::default_toolbar_order() {
+            assert!(validated.tool_rail.is_hidden(item));
+        }
+    }
+    Ok(())
+}
+
+/// 共享 `reorder_drop_onto` 支持同区向前/向后互换、跨区投放、隐藏项恢复与防自锁拒绝。
+///
+/// @author kongweiguang
+#[test]
+fn tool_rail_reorder_drop_onto_supports_same_zone_swap_and_cross_zone_drop() {
+    let toggle = ToolbarItemId::Action(WorkbenchActionItemId::ToggleHostSidebar);
+    let sftp_wb = ToolbarItemId::Action(WorkbenchActionItemId::SftpWorkbench);
+    let palette = ToolbarItemId::Action(WorkbenchActionItemId::CommandPalette);
+    let settings_btn = ToolbarItemId::Action(WorkbenchActionItemId::Settings);
+    let create_host = ToolbarItemId::Action(WorkbenchActionItemId::CreateHost);
+    let sftp = ToolbarItemId::Tool(ToolRailToolId::Sftp);
+    let snippets = ToolbarItemId::Tool(ToolRailToolId::Snippets);
+    let tmux = ToolbarItemId::Tool(ToolRailToolId::Tmux);
+    let context = ToolbarItemId::Tool(ToolRailToolId::Context);
+    let plugin = ToolbarItemId::Tool(
+        ToolRailToolId::from_id("vendor.weather/panel").expect("valid plugin tool id"),
+    );
+
+    let zone_items = |rail: &ToolRailSettings, zone: ToolbarZone| -> Vec<ToolbarItemId> {
+        rail.order
+            .iter()
+            .copied()
+            .filter(|item| !rail.is_hidden(*item) && rail.effective_zone(*item) == zone)
+            .collect()
+    };
+
+    let mut rail = ToolRailSettings::default();
+    assert_eq!(
+        zone_items(&rail, ToolbarZone::TopRight),
+        vec![sftp_wb, palette]
+    );
+
+    // 1. 同区两项向后拖（0 -> 1）：插到目标之后实现稳定互换。
+    assert!(rail.reorder_drop_onto(sftp_wb, palette, ToolbarZone::TopRight));
+    assert_eq!(
+        zone_items(&rail, ToolbarZone::TopRight),
+        vec![palette, sftp_wb]
+    );
+
+    // 2. 同区向前拖（1 -> 0）：插到目标之前还原位置。
+    assert!(rail.reorder_drop_onto(sftp_wb, palette, ToolbarZone::TopRight));
+    assert_eq!(
+        zone_items(&rail, ToolbarZone::TopRight),
+        vec![sftp_wb, palette]
+    );
+
+    // 3. 同区多项向后拖（Sftp -> Tmux）：Sftp 应落到 Tmux 之后。
+    assert!(rail.reorder_drop_onto(sftp, tmux, ToolbarZone::RightMain));
+    let right_main = zone_items(&rail, ToolbarZone::RightMain);
+    let snippets_pos = right_main
+        .iter()
+        .position(|item| *item == snippets)
+        .expect("snippets visible");
+    let tmux_pos = right_main
+        .iter()
+        .position(|item| *item == tmux)
+        .expect("tmux visible");
+    let sftp_pos = right_main
+        .iter()
+        .position(|item| *item == sftp)
+        .expect("sftp visible");
+    assert!(snippets_pos < tmux_pos && tmux_pos < sftp_pos);
+
+    // 4. 跨区投放（源项在全局 order 中位于目标之后）：落到目标之前并切换分区。
+    assert!(rail.reorder_drop_onto(settings_btn, palette, ToolbarZone::TopRight));
+    assert_eq!(rail.effective_zone(settings_btn), ToolbarZone::TopRight);
+    assert_eq!(
+        zone_items(&rail, ToolbarZone::TopRight),
+        vec![sftp_wb, settings_btn, palette]
+    );
+
+    // 5. 跨区投放（源项在全局 order 中位于目标之前）：仍插到目标之前。
+    assert!(rail.reorder_drop_onto(sftp_wb, create_host, ToolbarZone::LeftBottomRight));
+    assert_eq!(rail.effective_zone(sftp_wb), ToolbarZone::LeftBottomRight);
+    assert_eq!(
+        zone_items(&rail, ToolbarZone::LeftBottomRight),
+        vec![sftp_wb, create_host]
+    );
+
+    // 6. 隐藏项拖放到目标上：取消隐藏并插到目标之前。
+    rail.hidden.push(settings_btn);
+    assert!(rail.is_hidden(settings_btn));
+    assert!(rail.reorder_drop_onto(settings_btn, palette, ToolbarZone::TopRight));
+    assert!(!rail.is_hidden(settings_btn));
+    assert_eq!(
+        zone_items(&rail, ToolbarZone::TopRight),
+        vec![settings_btn, palette]
+    );
+
+    // 7. 尚未进入 order 的插件项拖放到目标上时会自动补入并归入目标区。
+    assert!(rail.reorder_drop_onto(plugin, create_host, ToolbarZone::LeftBottomRight));
+    assert_eq!(
+        zone_items(&rail, ToolbarZone::LeftBottomRight),
+        vec![sftp_wb, plugin, create_host]
+    );
+
+    // 8. 非法投放（自身、退役 Context、主机栏开关落入左底双区）全部拒绝且不改状态。
+    let snapshot = rail.clone();
+    assert!(!rail.reorder_drop_onto(palette, palette, ToolbarZone::TopRight));
+    assert!(!rail.reorder_drop_onto(context, palette, ToolbarZone::TopRight));
+    assert!(!rail.reorder_drop_onto(toggle, settings_btn, ToolbarZone::LeftBottom));
+    assert!(!rail.reorder_drop_onto(toggle, create_host, ToolbarZone::LeftBottomRight));
+    assert_eq!(rail, snapshot);
+}
+
+/// 共享 `reorder_drop_at_zone_end` 支持非空区尾插、空区追加、幂等无变更判断与防自锁拒绝。
+///
+/// @author kongweiguang
+#[test]
+fn tool_rail_reorder_drop_at_zone_end_appends_to_empty_and_non_empty_zones() {
+    let toggle = ToolbarItemId::Action(WorkbenchActionItemId::ToggleHostSidebar);
+    let sftp_wb = ToolbarItemId::Action(WorkbenchActionItemId::SftpWorkbench);
+    let palette = ToolbarItemId::Action(WorkbenchActionItemId::CommandPalette);
+    let create_host = ToolbarItemId::Action(WorkbenchActionItemId::CreateHost);
+    let logs = ToolbarItemId::Tool(ToolRailToolId::Logs);
+    let ports = ToolbarItemId::Tool(ToolRailToolId::Ports);
+    let context = ToolbarItemId::Tool(ToolRailToolId::Context);
+
+    let zone_items = |rail: &ToolRailSettings, zone: ToolbarZone| -> Vec<ToolbarItemId> {
+        rail.order
+            .iter()
+            .copied()
+            .filter(|item| !rail.is_hidden(*item) && rail.effective_zone(*item) == zone)
+            .collect()
+    };
+
+    let mut rail = ToolRailSettings::default();
+
+    // 1. 非空区同区前项拖到末尾：移至当前末项之后。
+    assert!(rail.reorder_drop_at_zone_end(sftp_wb, ToolbarZone::TopRight));
+    assert_eq!(
+        zone_items(&rail, ToolbarZone::TopRight),
+        vec![palette, sftp_wb]
+    );
+
+    // 2. 已是目标区最后可见项再拖到同区末尾：无变更返回 false。
+    let before_noop = rail.clone();
+    assert!(!rail.reorder_drop_at_zone_end(sftp_wb, ToolbarZone::TopRight));
+    assert!(!rail.reorder_drop_at_zone_end(toggle, ToolbarZone::TopLeft));
+    assert_eq!(rail, before_noop);
+
+    // 3. 跨区拖入非空区末尾：插到该区最后一个可见项之后。
+    assert!(rail.reorder_drop_at_zone_end(logs, ToolbarZone::LeftBottomRight));
+    assert_eq!(rail.effective_zone(logs), ToolbarZone::LeftBottomRight);
+    assert_eq!(
+        zone_items(&rail, ToolbarZone::LeftBottomRight),
+        vec![create_host, logs]
+    );
+
+    // 4. 拖入空区末尾（RightBottom 此时为空）：追加到 order 末尾并归入目标区。
+    assert!(zone_items(&rail, ToolbarZone::RightBottom).is_empty());
+    assert!(rail.reorder_drop_at_zone_end(ports, ToolbarZone::RightBottom));
+    assert_eq!(rail.effective_zone(ports), ToolbarZone::RightBottom);
+    assert_eq!(zone_items(&rail, ToolbarZone::RightBottom), vec![ports]);
+    assert_eq!(rail.order.last(), Some(&ports));
+
+    // 5. 隐藏项拖到末尾：取消隐藏并落入目标区。
+    rail.hidden.push(ports);
+    assert!(rail.reorder_drop_at_zone_end(ports, ToolbarZone::RightBottom));
+    assert!(!rail.is_hidden(ports));
+    assert_eq!(zone_items(&rail, ToolbarZone::RightBottom), vec![ports]);
+
+    // 6. 拒绝 Context 与主机栏开关落入左底双区。
+    let snapshot = rail.clone();
+    assert!(!rail.reorder_drop_at_zone_end(context, ToolbarZone::RightMain));
+    assert!(!rail.reorder_drop_at_zone_end(toggle, ToolbarZone::LeftBottom));
+    assert!(!rail.reorder_drop_at_zone_end(toggle, ToolbarZone::LeftBottomRight));
+    assert_eq!(rail, snapshot);
+}
+
+/// 遗留 TOML 中的 `bottom = ["ports"]` 在缺少显式 `zones` 时完整接管右底区并清空 `bottom`。
+///
+/// @author kongweiguang
+#[test]
+fn legacy_tool_rail_bottom_maps_into_zones_and_clears_bottom_field() -> AppResult<()> {
+    let decoded: ToolRailSettings = toml::from_str(
+        r#"
+        order = ["sftp", "ports", "logs"]
+        bottom = ["ports"]
+        "#,
+    )
+    .expect("legacy toolRail TOML decodes");
+    let snapshot = SettingsSnapshot {
+        tool_rail: decoded,
+        ..SettingsSnapshot::default()
+    };
+    let validated = snapshot.validated()?;
+
+    assert!(validated.tool_rail.bottom.is_empty());
+    assert_eq!(
+        validated
+            .tool_rail
+            .effective_zone(ToolbarItemId::Tool(ToolRailToolId::Ports)),
+        ToolbarZone::RightBottom
+    );
+    assert_eq!(
+        validated
+            .tool_rail
+            .effective_zone(ToolbarItemId::Tool(ToolRailToolId::Logs)),
+        ToolbarZone::RightMain
+    );
+    assert_eq!(
+        validated
+            .tool_rail
+            .effective_zone(ToolbarItemId::Tool(ToolRailToolId::Sftp)),
+        ToolbarZone::RightMain
+    );
+    let encoded = toml::to_string(&validated.tool_rail).expect("encode normalized toolRail");
+    assert!(!encoded.contains("bottom ="));
+    Ok(())
+}
+
+/// 仅有 `bottom = ["sftp"]`（无 `zones`）的旧配置不会把 `logs` 强行拉回右底区；全新缺省配置保持 `logs` 默认在右底区。
+///
+/// @author kongweiguang
+#[test]
+fn legacy_tool_rail_bottom_replaces_default_right_bottom_without_pulling_logs_back() -> AppResult<()>
+{
+    let decoded: ToolRailSettings = toml::from_str(
+        r#"
+        bottom = ["sftp"]
+        "#,
+    )
+    .expect("legacy bottom-only toolRail TOML decodes");
+    assert!(decoded.zones.is_empty());
+    let snapshot = SettingsSnapshot {
+        tool_rail: decoded,
+        ..SettingsSnapshot::default()
+    };
+    let validated = snapshot.validated()?;
+
+    assert!(validated.tool_rail.bottom.is_empty());
+    assert_eq!(
+        validated
+            .tool_rail
+            .effective_zone(ToolbarItemId::Tool(ToolRailToolId::Sftp)),
+        ToolbarZone::RightBottom
+    );
+    assert_eq!(
+        validated
+            .tool_rail
+            .effective_zone(ToolbarItemId::Tool(ToolRailToolId::Logs)),
+        ToolbarZone::RightMain
+    );
+
+    let fresh_empty: ToolRailSettings = toml::from_str("").expect("empty toolRail TOML decodes");
+    assert!(fresh_empty.zones.is_empty());
+    assert!(fresh_empty.bottom.is_empty());
+    let fresh_snapshot = SettingsSnapshot {
+        tool_rail: fresh_empty,
+        ..SettingsSnapshot::default()
+    };
+    let fresh_validated = fresh_snapshot.validated()?;
+    assert!(fresh_validated.tool_rail.bottom.is_empty());
+    assert_eq!(
+        fresh_validated
+            .tool_rail
+            .effective_zone(ToolbarItemId::Tool(ToolRailToolId::Logs)),
+        ToolbarZone::RightBottom
+    );
+    assert_eq!(
+        fresh_validated
+            .tool_rail
+            .effective_zone(ToolbarItemId::Tool(ToolRailToolId::Sftp)),
+        ToolbarZone::RightMain
     );
     Ok(())
 }
@@ -410,6 +838,8 @@ fn optional_platform_bindings_obey_the_existing_length_limit() {
 #[test]
 fn validated_workbench_layout_bounds_logical_content_dimensions() {
     let mut settings = SettingsSnapshot::default();
+    assert_eq!(settings.workbench_layout.top_panel_height, 240);
+    assert_eq!(settings.workbench_layout.bottom_panel_height, 240);
     settings.workbench_layout.host_sidebar_width = 1;
     settings
         .workbench_layout
@@ -419,6 +849,7 @@ fn validated_workbench_layout_bounds_logical_content_dimensions() {
         .workbench_layout
         .dock_panel_widths
         .insert(ToolRailToolId::Containers, 1);
+    settings.workbench_layout.top_panel_height = u16::MAX;
     settings.workbench_layout.bottom_panel_height = 0;
 
     let validated = settings.validated().expect("布局偏好保持可用");
@@ -431,6 +862,7 @@ fn validated_workbench_layout_bounds_logical_content_dimensions() {
         validated.workbench_layout.dock_panel_widths[&ToolRailToolId::Containers],
         130
     );
+    assert_eq!(validated.workbench_layout.top_panel_height, 4_000);
     assert_eq!(validated.workbench_layout.bottom_panel_height, 180);
     assert!(!validated.workbench_layout.host_sidebar_collapsed);
 }

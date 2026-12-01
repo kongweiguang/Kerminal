@@ -732,3 +732,263 @@ fn missing_terminal_binding_is_not_a_file_workspace(app: &mut TestAppContext) {
         })
     });
 }
+
+/// 树形模式打开子目录文件只更新树选区、不污染根列表 selection，且即使根选区含陈旧名称也不拒收树快照。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn tree_open_entry_avoids_root_selection_pollution_and_restores_tree_snapshot(
+    app: &mut TestAppContext,
+) {
+    let host = HostId::new();
+    let directory = support::remote_endpoint(&host, "/manual");
+    let folder = support::remote_entry(
+        &directory,
+        "sub",
+        kerminal_domain::files::FileEntryKind::Directory,
+    );
+    let root_file = support::remote_entry(
+        &directory,
+        "root.txt",
+        kerminal_domain::files::FileEntryKind::File,
+    );
+    let nested_file = support::remote_entry(
+        &folder.endpoint,
+        "nested.txt",
+        kerminal_domain::files::FileEntryKind::File,
+    );
+    let seeded_entries = vec![folder.clone(), root_file.clone()];
+    let source = support::entity_fixture(app, directory.clone(), move |pane| {
+        pane.compact_layout = true;
+        pane.view_mode = FilesViewMode::Tree;
+        pane.current_terminal_endpoint = Some(pane.panels[1].endpoint.clone());
+        support::seed_listing(pane, 1, 9, seeded_entries.clone());
+        pane.panels[1].tree.rebind_generation(9);
+        let root = pane.panels[1].endpoint.clone();
+        pane.panels[1]
+            .tree
+            .set_root_listing(root, 9, seeded_entries, true);
+    });
+    let mut snapshot = app.update(|cx| {
+        source.pane.update(cx, |pane, cx| {
+            let (request_id, _) = pane.panels[1]
+                .tree
+                .begin_directory_request(&folder.endpoint, 9)
+                .unwrap();
+            assert!(pane.panels[1].tree.complete_directory_request(
+                &folder.endpoint,
+                9,
+                request_id,
+                true,
+                Ok(kerminal_domain::files::DirectoryListing {
+                    directory: folder.endpoint.clone(),
+                    entries: vec![nested_file.clone()],
+                }),
+            ));
+            pane.panels[1].tree.expand(&folder.endpoint);
+            pane.open_entry(1, nested_file.clone(), cx);
+            assert!(
+                !pane.panels[1].selection.contains("nested.txt"),
+                "树形模式打开子目录文件不得污染根列表 selection"
+            );
+            assert_eq!(
+                pane.panels[1].tree.selected_entries(true),
+                vec![nested_file.clone()]
+            );
+            pane.capture_file_browser_context(cx)
+                .expect("树形打开子目录文件后应能捕获完整树快照")
+        })
+    });
+    // 即使快照携带旧版遗留的非根 selection 项，树模式恢复也不应因此整包拒收。
+    snapshot.selection.select_only("nested.txt");
+    let destination =
+        support::entity_fixture(app, directory.clone(), |pane| pane.compact_layout = true);
+    app.update(|cx| {
+        destination.pane.update(cx, |pane, cx| {
+            assert!(pane.restore_file_browser_context(snapshot, cx));
+            assert_eq!(pane.view_mode, FilesViewMode::Tree);
+            assert!(
+                !pane.panels[1].selection.contains("nested.txt"),
+                "非根 selection 项应在恢复时被清理"
+            );
+            assert_eq!(
+                pane.panels[1].tree.selected_entries(true),
+                vec![nested_file]
+            );
+        })
+    });
+}
+
+/// 空队列下点击共享传输台「全部 / 当前来源」或后台刷新时，绝不能闪出折叠按钮，
+/// 且分段按钮必须稳定落在传输底栏内部并保有上下留白，不再顶边裁切。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn scope_toggle_on_empty_queue_never_flashes_disclosure_or_overflows_header(
+    app: &mut TestAppContext,
+) {
+    let directory = support::remote_endpoint(&HostId::new(), "/srv/empty-scope");
+    let (_runtime, pane, _, visual) = support::window_fixture(app, directory, |pane| {
+        pane.queue_watch_started = true;
+        support::seed_listing(pane, 0, 2, Vec::new());
+        support::seed_listing(pane, 1, 3, Vec::new());
+    });
+    visual.simulate_resize(size(px(1200.), px(800.)));
+    support::draw(visual);
+    let baseline_queue = visual
+        .debug_bounds("files-transfer-queue")
+        .expect("transfer queue header is rendered");
+    assert!(
+        visual.debug_bounds("rr-files-transfer-history").is_none(),
+        "空队列不应显示可展开折叠按钮"
+    );
+
+    for selector in ["files-transfer-scope-current", "files-transfer-scope-all"] {
+        let button = visual
+            .debug_bounds(selector)
+            .expect("scope button is rendered");
+        assert!(
+            button.top() > baseline_queue.top() && button.bottom() < baseline_queue.bottom(),
+            "分段按钮上下应有留白而不贴死底栏边框: button={button:?} queue={baseline_queue:?}"
+        );
+        visual.simulate_mouse_move(button.center(), None, Default::default());
+        visual.simulate_mouse_down(button.center(), MouseButton::Left, Default::default());
+        visual.simulate_mouse_up(button.center(), MouseButton::Left, Default::default());
+        // 紧跟点击后立刻绘制：即使 reload_transfers 仍在途（recovery_list_loading = true），
+        // 也不得闪出折叠箭头或改变底栏高度。
+        support::draw(visual);
+        assert!(
+            visual.debug_bounds("rr-files-transfer-history").is_none(),
+            "切换范围刷新期间空队列不得闪出折叠按钮"
+        );
+        assert_eq!(
+            visual
+                .debug_bounds("files-transfer-queue")
+                .expect("transfer queue remains rendered")
+                .size
+                .height,
+            baseline_queue.size.height
+        );
+    }
+
+    // 显式模拟 recovery_list_loading = true，确保后台事件回读也不会触发空队列闪烁。
+    visual.update(|_, cx| {
+        pane.update(cx, |pane, cx| {
+            pane.queue.recovery_list_loading = true;
+            cx.notify();
+        });
+    });
+    support::draw(visual);
+    assert!(
+        visual.debug_bounds("rr-files-transfer-history").is_none(),
+        "后台队列加载期间空队列不得闪出折叠按钮"
+    );
+}
+
+/// 传输台新建目录与重命名统一走 Root 模态弹框，与右栏 SFTP 共享同一套表单与焦点闭环。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn workbench_name_actions_use_global_dialog(app: &mut TestAppContext) {
+    let directory = support::remote_endpoint(&HostId::new(), "/srv/workbench-dialog");
+    let entry = support::remote_entry(
+        &directory,
+        "report.txt",
+        kerminal_domain::files::FileEntryKind::File,
+    );
+    let (_runtime, pane, _, visual) = support::window_fixture(app, directory, move |pane| {
+        pane.queue_watch_started = true;
+        pane.compact_layout = false;
+        support::seed_listing(pane, 1, 5, vec![entry.clone()]);
+        pane.panels[1].selected = Some(entry);
+        pane.active_side = 1;
+    });
+    visual.update(|window, cx| {
+        pane.update(cx, |pane, cx| {
+            pane.prepare_create_directory(window, cx);
+            assert!(
+                pane.pending_global_dialog(),
+                "传输台新建目录必须激活统一 Root 弹框"
+            );
+            pane.cancel_global_dialog(cx);
+            assert!(!pane.pending_global_dialog());
+
+            pane.prepare_rename(window, cx);
+            assert!(
+                pane.pending_global_dialog(),
+                "传输台重命名必须激活统一 Root 弹框"
+            );
+            pane.cancel_global_dialog(cx);
+            assert!(!pane.pending_global_dialog());
+        });
+    });
+}
+
+/// 从「全部」切到「当前来源」在途时，旧全局已结束记录绝不能短暂触发清理垃圾桶按钮闪烁。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn switching_from_all_to_current_never_flashes_clear_button_for_foreign_rows(
+    app: &mut TestAppContext,
+) {
+    let directory = support::remote_endpoint(&HostId::new(), "/srv/scope-clear-guard");
+    let mut completed = kerminal_domain::files::TransferTask::queued(
+        TransferId::new(),
+        TransferRequest {
+            source: FileEndpoint::Local {
+                path: "source.txt".into(),
+            },
+            destination: FileEndpoint::Local {
+                path: "destination.txt".into(),
+            },
+            kind: TransferKind::File,
+            conflict_policy: ConflictPolicy::Rename,
+            idle_timeout_seconds: None,
+        },
+    )
+    .expect("distinct test endpoints")
+    .summary();
+    completed.status = kerminal_domain::files::TransferStatus::Succeeded;
+
+    let (_runtime, pane, _, visual) = support::window_fixture(app, directory, move |pane| {
+        pane.queue_watch_started = true;
+        pane.transfer_query_scope = TransferQueryScope::All;
+        pane.all_transfer_rows = vec![completed.clone()];
+        pane.transfer_rows = vec![completed];
+        support::seed_listing(pane, 0, 2, Vec::new());
+        support::seed_listing(pane, 1, 3, Vec::new());
+    });
+    visual.simulate_resize(size(px(1200.), px(800.)));
+    support::draw(visual);
+    assert!(
+        visual.debug_bounds("rr-files-transfer-clear").is_none(),
+        "全部视图不显示批量清理按钮"
+    );
+
+    let current_button = visual
+        .debug_bounds("files-transfer-scope-current")
+        .expect("current source scope button is rendered");
+    visual.simulate_mouse_move(current_button.center(), None, Default::default());
+    visual.simulate_mouse_down(
+        current_button.center(),
+        MouseButton::Left,
+        Default::default(),
+    );
+    visual.simulate_mouse_up(
+        current_button.center(),
+        MouseButton::Left,
+        Default::default(),
+    );
+    // 切换瞬间（回读完成前）transfer_rows 仍为旧 All 快照，但 transfer_rows_scope != transfer_query_scope，
+    // 绝不能短暂闪现清理按钮。
+    support::draw(visual);
+    visual.update(|_, cx| {
+        let pane_ref = pane.read(cx);
+        assert_eq!(pane_ref.transfer_query_scope, pane_ref.current_source_scope);
+        assert!(pane_ref.transfer_rows_stale_for_scope);
+    });
+    assert!(
+        visual.debug_bounds("rr-files-transfer-clear").is_none(),
+        "切到当前来源的异步窗口内不得用全局记录闪出清理按钮"
+    );
+}

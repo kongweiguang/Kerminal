@@ -421,8 +421,7 @@ impl RootView {
                         && !root.quick_open_modal_open
                         && !root.split_target_picker.read(cx).is_open()
                         && !logical_input_modal_blocked(
-                            root.preferences_modal_open,
-                            root.connections_modal_open,
+                            root.connections_modal_is_active(),
                             root.snippet_editor_modal_open,
                             root.root_confirmation_owner.is_some(),
                             root.pending_quit_intent.is_some(),
@@ -798,8 +797,7 @@ impl RootView {
         }
         if terminal_input_modal_blocked(
             logical_input_modal_blocked(
-                self.preferences_modal_open,
-                self.connections_modal_open,
+                self.connections_modal_is_active(),
                 self.snippet_editor_modal_open,
                 self.root_confirmation_owner.is_some(),
                 self.pending_quit_intent.is_some(),

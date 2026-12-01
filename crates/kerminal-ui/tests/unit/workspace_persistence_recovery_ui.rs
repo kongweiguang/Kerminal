@@ -640,3 +640,126 @@ fn conflict_overwrite_confirmation_preserves_draft_on_cancel_and_failure(app: &m
     drop(state);
     assert_retained(&root, visual, &snapshot, editor_id, &draft);
 }
+
+/// 持久化恢复浮层可收起以让出终端视野；退出遇工作区阻断时重新展示真实原因，
+/// 顶栏退出失败提示必须位于标题栏下方且提供显式“放弃保存并退出”出口，防止卡死退出。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn persistence_recovery_dismisses_and_quit_failure_offers_escape_below_titlebar(
+    app: &mut TestAppContext,
+) {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use crate::root::{QuitIntent, RootViewEvent};
+
+    let (runtime, root, visual) = fixture(app);
+    let repository = Arc::new(MemoryWorkspaceRepository(Mutex::new(
+        MemoryRepositoryState {
+            current: WorkspaceSessionLoad::Missing,
+            reads: VecDeque::from([ReadResult::Current]),
+            saves: VecDeque::new(),
+            read_count: 0,
+            attempts: Vec::new(),
+        },
+    )));
+    let (snapshot, editor_id, draft) = install_recovery(
+        &root,
+        visual,
+        repository.clone(),
+        WorkspaceSessionSaveOutcome::OutcomeUnknown,
+    );
+    settle(&runtime, visual);
+
+    // 先完成一次核对，进入 ReadbackConfirmedUncommitted（复现用户截图中的状态）。
+    click(visual, "workspace-persistence-readback", None);
+    settle(&runtime, visual);
+    assert!(button_visible(
+        visual,
+        "workspace-persistence-retry-uncommitted"
+    ));
+    assert!(button_visible(visual, "workspace-persistence-dismiss"));
+
+    // 点击收起后浮层立即消失，但底层真实持久化状态与编辑器草稿不被篡改。
+    click(visual, "workspace-persistence-dismiss", None);
+    settle(&runtime, visual);
+    assert!(
+        !button_visible(visual, "workspace-persistence-retry-uncommitted"),
+        "收起恢复浮层后不应继续遮挡工作台"
+    );
+    root.read_with(visual, |root, _| {
+        assert!(matches!(
+            root.workspace_controller
+                .as_ref()
+                .unwrap()
+                .persistence_state(),
+            WorkspacePersistenceState::ReadbackConfirmedUncommitted { .. }
+        ));
+    });
+    assert_retained(&root, visual, &snapshot, editor_id, &draft);
+
+    // 尝试退出：由于编辑器有脏稿先关闭编辑器脏稿检查以直达工作区保存门禁；
+    // 这里直接订阅 RootViewEvent，并通过退出准备失败路径验证顶栏位置与强退出口。
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let _subscription = visual.update(|_, app| {
+        let events = events.clone();
+        app.subscribe(&root, move |_, event: &RootViewEvent, _| {
+            events.borrow_mut().push(event.clone());
+        })
+    });
+    visual.update(|_, app| {
+        root.update(app, |root, cx| {
+            root.pending_quit_intent = Some(QuitIntent::Exit);
+            root.emit_quit_ready(cx);
+        });
+    });
+    settle(&runtime, visual);
+
+    // 退出准备失败应按真实 ReadbackConfirmedUncommitted 文案提示，且重新展开恢复浮层。
+    root.read_with(visual, |root, _| {
+        let failure = root
+            .quit_preparation_failure
+            .as_deref()
+            .expect("工作区未提交必须阻断普通退出并给出提示");
+        assert!(
+            failure.contains("工作区写入尚未提交") || failure.contains("not committed"),
+            "应准确反映 ReadbackConfirmedUncommitted 而非误报 Busy: {failure}"
+        );
+    });
+    assert!(
+        button_visible(visual, "workspace-persistence-retry-uncommitted"),
+        "退出失败后恢复浮层应自动重新可见"
+    );
+    assert!(button_visible(visual, "quit-preparation-retry"));
+    assert!(button_visible(visual, "quit-preparation-force-exit"));
+    assert!(button_visible(visual, "quit-preparation-cancel"));
+
+    // 退出失败提示栏按钮必须位于 36px 标题栏下方，避免与 macOS 交通灯或窗口控制重叠。
+    let force_exit_bounds = visual.update(|window, app| {
+        window.draw(app).clear(app);
+        gpui_kit::base::test_support::find(window, &[], &"quit-preparation-force-exit".into())
+            .expect("quit-preparation-force-exit button must be visible")
+            .bounds()
+    });
+    assert!(
+        force_exit_bounds.origin.y >= px(36.),
+        "退出准备失败栏必须渲染在 36px 标题栏下方，实际 y={:?}",
+        force_exit_bounds.origin.y
+    );
+
+    // 点击“放弃保存并退出”应跳过失败的工作区落盘，经正常宿主收尾派发 QuitReady。
+    click(visual, "quit-preparation-force-exit", None);
+    settle(&runtime, visual);
+    assert!(
+        matches!(
+            events.borrow().as_slice(),
+            [RootViewEvent::QuitReady {
+                intent: QuitIntent::Exit,
+                ..
+            }]
+        ),
+        "点击放弃保存并退出必须正常派发 QuitReady: {:?}",
+        events.borrow()
+    );
+}

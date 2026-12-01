@@ -58,28 +58,40 @@ impl PreferencesPanel {
         Some(
             div()
                 .id("preferences-save-recovery")
+                .w_full()
                 .flex_shrink_0()
-                .mt_2()
-                .pt_2()
                 .border_t_1()
                 .border_color(theme.border)
+                .bg(theme.content_surface())
+                .px(gpui_kit::rems(super::layout::SETTINGS_PAGE_PAD_X_REMS))
+                .py(theme.metrics.gap)
                 .flex()
-                .items_start()
-                .gap_2()
-                .text_size(theme.text_xs)
-                .text_color(theme.error)
+                .justify_center()
                 .child(
                     div()
-                        .id("preferences-save-recovery-message")
-                        .flex_1()
-                        .min_w_0()
-                        .max_h(px(96.))
-                        .overflow_y_scroll()
-                        .child(message),
+                        .w_full()
+                        .max_w(gpui_kit::rems(
+                            super::layout::SETTINGS_CONTENT_MAX_WIDTH_REMS,
+                        ))
+                        .min_w(px(0.))
+                        .flex()
+                        .items_center()
+                        .gap(theme.metrics.gap)
+                        .text_size(theme.text_xs)
+                        .text_color(theme.error)
+                        .child(
+                            div()
+                                .id("preferences-save-recovery-message")
+                                .flex_1()
+                                .min_w_0()
+                                .max_h(px(96.))
+                                .overflow_y_scroll()
+                                .child(message),
+                        )
+                        .when_some(self.render_save_recovery_action(cx), |row, action| {
+                            row.child(action)
+                        }),
                 )
-                .when_some(self.render_save_recovery_action(cx), |row, action| {
-                    row.child(action)
-                })
                 .into_any_element(),
         )
     }

@@ -164,9 +164,9 @@ impl super::RootView {
         window: &mut Window,
         cx: &mut gpui_kit::Context<Self>,
     ) -> AppResult<()> {
-        self.open_preferences_modal(window, cx);
-        if !self.preferences_modal_open {
-            return Err(AppError::conflict("设置窗口未能打开"));
+        self.open_preferences_tab(window, cx);
+        if !self.preferences_tab_is_selected() {
+            return Err(AppError::conflict("设置标签页未能打开"));
         }
         self.preferences_panel
             .update(cx, |panel, cx| panel.open_extensions_section(window, cx));

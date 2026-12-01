@@ -24,7 +24,9 @@ use tokio_util::sync::CancellationToken;
 use kerminal_domain::agents::AgentTargetLiveStatus;
 
 mod actions;
+mod archive_dialog;
 mod custom_launcher_manager;
+mod header;
 mod render;
 #[cfg(feature = "right-rail-acceptance")]
 mod right_rail_acceptance;
@@ -240,7 +242,7 @@ struct AgentLifecycleOperation {
     select_after_success: bool,
     terminal_feedback_reset: AgentTerminalFeedbackReset,
     pending: (&'static str, &'static str),
-    success: (&'static str, &'static str),
+    success: Option<(&'static str, &'static str)>,
     cancellable: bool,
 }
 
@@ -329,6 +331,8 @@ pub struct AgentsPanel {
     pending_send: Option<AgentPendingSend>,
     pending_send_preview: Option<AgentPendingSendPreview>,
     send_history: Vec<AgentSendHistoryMetadata>,
+    send_history_expanded: bool,
+    dismissed_send_history_ids: Vec<String>,
 }
 
 impl EventEmitter<AgentPanelEvent> for AgentsPanel {}
@@ -414,7 +418,7 @@ impl AgentsPanel {
             &rename_title,
             window,
             |panel, input_state, event, window, cx| {
-                if should_submit_agent_rename(event) {
+                if should_submit_agent_rename(event) && !input_state.read(cx).is_composing() {
                     panel.save_agent_title(cx);
                 } else if matches!(event, InputEvent::Change) {
                     let value = input_state.read(cx).value();
@@ -470,6 +474,8 @@ impl AgentsPanel {
             pending_send: None,
             pending_send_preview: None,
             send_history: Vec::new(),
+            send_history_expanded: false,
+            dismissed_send_history_ids: Vec::new(),
         };
         panel.reload(cx);
         panel.reload_launcher_catalog(cx);
@@ -510,7 +516,44 @@ impl AgentsPanel {
         }
         self.pending_send = pending;
         self.pending_send_preview = preview;
+        self.dismissed_send_history_ids
+            .retain(|id| history.iter().any(|item| &item.request_id == id));
         self.send_history = history;
+        if self.visible_send_history().is_empty() {
+            self.send_history_expanded = false;
+        }
+        cx.notify();
+    }
+
+    /// 过滤已被用户清空的历史发送条目，新到达的发送记录仍会正常显示。
+    ///
+    /// @author kongweiguang
+    pub(super) fn visible_send_history(&self) -> Vec<&AgentSendHistoryMetadata> {
+        self.send_history
+            .iter()
+            .filter(|item| !self.dismissed_send_history_ids.contains(&item.request_id))
+            .collect()
+    }
+
+    /// 折叠或展开无待确认预览时的历史发送列表，避免历史条目常驻挤压主画布或入口。
+    ///
+    /// @author kongweiguang
+    pub(super) fn toggle_send_history(&mut self, cx: &mut Context<Self>) {
+        self.send_history_expanded = !self.send_history_expanded;
+        cx.notify();
+    }
+
+    /// 清空当前可见的历史发送记录，只隐藏已投影的条目 ID，不影响 Root 的审计边界。
+    ///
+    /// @author kongweiguang
+    pub(super) fn clear_send_history(&mut self, cx: &mut Context<Self>) {
+        for item in &self.send_history {
+            if !self.dismissed_send_history_ids.contains(&item.request_id) {
+                self.dismissed_send_history_ids
+                    .push(item.request_id.clone());
+            }
+        }
+        self.send_history_expanded = false;
         cx.notify();
     }
 

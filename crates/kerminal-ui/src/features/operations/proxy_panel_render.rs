@@ -7,7 +7,7 @@ use gpui_kit::{
     ClickEvent, Context, IntoElement, Render, Window,
     base::Selectable as _,
     component::{
-        Disableable,
+        ActiveTheme as _, Disableable,
         button::{Button, ButtonVariants},
         scroll::ScrollableElement as _,
     },
@@ -159,18 +159,18 @@ impl Render for ProxyApplicationPanel {
             .flex_col()
             .gap_2()
             .p_3()
-            .rounded_md()
+            .rounded(theme.radius)
             .bg(theme.content_surface())
             .text_color(theme.foreground)
             .child(
                 div()
-                    .text_size(px(14.))
+                    .text_size(theme.text_sm)
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                     .child(crate::locale::text("SOCKS 代理应用", "SOCKS proxy application")),
             )
             .child(
                 div()
-                    .text_size(px(11.))
+                    .text_size(theme.text_xs)
                     .text_color(theme.muted)
                     .child(crate::locale::text(
                         "隧道需另行应用到指定终端。后续策略仅本次运行有效，停止转发或退出即清除；重新启用需选活动转发。不改用户配置。",
@@ -182,7 +182,7 @@ impl Render for ProxyApplicationPanel {
             root = root.child(
                 div()
                     .id("operations-proxy-empty")
-                    .text_size(px(12.))
+                    .text_size(theme.text_xs)
                     .text_color(theme.muted)
                     .child(crate::locale::text(
                         "当前没有可用的活动 SOCKS5 转发。添加并启动动态转发后即可应用代理。",
@@ -315,7 +315,7 @@ impl Render for ProxyApplicationPanel {
             root = root.child(
                 div()
                     .id("proxy-current-unavailable")
-                    .text_size(px(11.))
+                    .text_size(theme.text_xs)
                     .text_color(theme.muted)
                     .child(unavailable_reason_text(reason)),
             );
@@ -324,7 +324,7 @@ impl Render for ProxyApplicationPanel {
             root = root.child(
                 div()
                     .id("proxy-future-unknown")
-                    .text_size(px(11.))
+                    .text_size(theme.text_xs)
                     .text_color(theme.error)
                     .child(crate::locale::text(
                         "未来终端策略结果未知；请先重新读取策略，不要重复提交。",
@@ -335,7 +335,7 @@ impl Render for ProxyApplicationPanel {
             root = root.child(
                 div()
                     .id("proxy-future-unavailable")
-                    .text_size(px(11.))
+                    .text_size(theme.text_xs)
                     .text_color(theme.muted)
                     .child(if future_unavailable_without_host {
                         crate::locale::text(
@@ -358,7 +358,7 @@ impl Render for ProxyApplicationPanel {
             root = root.child(
                 div()
                     .id("proxy-future-scope")
-                    .text_size(px(11.))
+                    .text_size(theme.text_xs)
                     .text_color(theme.muted)
                     .child(if future_enabled {
                         crate::locale::text(
@@ -475,9 +475,9 @@ impl ProxyApplicationPanel {
                 .id("proxy-operation-status")
                 .w_full()
                 .p_2()
-                .rounded_md()
+                .rounded(theme.control_radius)
                 .bg(theme.sidebar)
-                .text_size(px(11.))
+                .text_size(theme.text_xs)
                 .text_color(color)
                 .child(if target.is_empty() {
                     label
@@ -532,7 +532,7 @@ impl ProxyApplicationPanel {
         Some(
             div()
                 .id("proxy-command-history-result")
-                .text_size(px(10.))
+                .text_size(theme.text_xs)
                 .text_color(color)
                 .child(label),
         )
@@ -552,14 +552,14 @@ impl ProxyApplicationPanel {
             .flex_col()
             .gap_1()
             .p_2()
-            .rounded_md()
+            .rounded(theme.control_radius)
             .bg(theme.sidebar)
             .child(
                 div()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(div().text_size(px(12.)).child(crate::locale::text(
+                    .child(div().text_size(theme.text_xs).child(crate::locale::text(
                         format!("配置脚本 · {:?}", script.shell_dialect),
                         format!("Profile script · {:?}", script.shell_dialect),
                     ))),
@@ -568,7 +568,7 @@ impl ProxyApplicationPanel {
             .child(self.render_script_action("restore", "恢复环境脚本", "Restore environment script", &script.restore, theme, cx))
             .child(
                 div()
-                    .text_size(px(10.))
+                    .text_size(theme.text_xs)
                     .text_color(theme.muted)
                     .child(crate::locale::text(
                         "内容仅供审阅和手动复制；应用不会编辑或覆盖远端 profile。",
@@ -590,6 +590,7 @@ impl ProxyApplicationPanel {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let script = text.to_owned();
+        let mono_font = cx.theme().mono_font_family.clone();
         div()
             .w_full()
             .flex()
@@ -602,7 +603,7 @@ impl ProxyApplicationPanel {
                     .justify_between()
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(theme.text_xs)
                             .child(crate::locale::text(title_zh, title_en)),
                     )
                     .child(
@@ -634,9 +635,10 @@ impl ProxyApplicationPanel {
                     .max_h(px(120.))
                     .overflow_y_scrollbar()
                     .p_2()
-                    .rounded_sm()
-                    .bg(theme.background)
-                    .text_size(px(11.))
+                    .rounded(theme.radius_sm)
+                    .bg(theme.code_surface())
+                    .font_family(mono_font)
+                    .text_size(theme.text_xs)
                     .child(text.to_owned()),
             )
     }

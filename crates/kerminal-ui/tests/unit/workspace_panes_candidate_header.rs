@@ -18,8 +18,9 @@ use kerminal_domain::{
 };
 
 use super::{
-    PaneBroadcastProjection, PaneHeaderProjection, SplitCandidatePreview,
-    SplitCandidateProbeContext, WorkspacePaneEvent, WorkspacePanes,
+    PaneBroadcastProjection, PaneHeaderProjection, PaneRecordingAction, PaneRecordingProjection,
+    SplitCandidatePreview, SplitCandidateProbeContext, WorkspacePaneEvent,
+    WorkspacePaneRecordingEvent, WorkspacePanes,
 };
 
 /// 测试用终端画布不创建会话，只占住叶子内容区。
@@ -40,6 +41,7 @@ fn pane_header(pane: &PaneId) -> PaneHeaderProjection {
         session_action: None,
         host_picker: None,
         broadcast: PaneBroadcastProjection::default(),
+        recording: Default::default(),
         session_disconnected: false,
         candidate_failed: false,
     }
@@ -175,4 +177,113 @@ fn pending_split_keeps_header_controls_and_closes_candidate(app: &mut TestAppCon
         )),
         "candidate close must reach Root as the normal close intent"
     );
+}
+
+/// 分屏页头录制按钮在未录制、切换中与录制中三种状态都必须通过真实 Kit Button 渲染，
+/// 不得在 Button 上重复注册 GPUI hover 槽导致点击开始录制后 panic，且点击能发出启停意图。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn recording_button_renders_and_toggles_across_states(app: &mut TestAppContext) {
+    use kerminal_application::sessions::logging::SessionLogFormat;
+
+    let pane = PaneId::new();
+    app.update(crate::init);
+
+    let recording_state = Rc::new(RefCell::new(PaneRecordingProjection {
+        available: true,
+        active: false,
+        pending: false,
+        format: None,
+    }));
+    let mounted: Rc<RefCell<Option<Entity<WorkspacePanes>>>> = Rc::new(RefCell::new(None));
+    let events: Rc<RefCell<Vec<WorkspacePaneRecordingEvent>>> = Rc::new(RefCell::new(Vec::new()));
+    let subscription: Rc<RefCell<Option<Subscription>>> = Rc::new(RefCell::new(None));
+
+    let mounted_for_view = Rc::clone(&mounted);
+    let events_for_view = Rc::clone(&events);
+    let subscription_for_view = Rc::clone(&subscription);
+    let recording_for_header = Rc::clone(&recording_state);
+    let pane_for_view = pane.clone();
+    let (_, visual) = app.add_window_view(move |window, cx| {
+        let panes = cx.new(|_| {
+            WorkspacePanes::new(
+                TerminalLayoutNode::Pane {
+                    pane_id: pane_for_view.clone(),
+                },
+                pane_for_view,
+                render_terminal,
+                move |pane_id| PaneHeaderProjection {
+                    title: pane_id.as_str().into(),
+                    split_enabled: true,
+                    session_action: None,
+                    host_picker: None,
+                    broadcast: PaneBroadcastProjection::default(),
+                    recording: *recording_for_header.borrow(),
+                    session_disconnected: false,
+                    candidate_failed: false,
+                },
+            )
+        });
+        *mounted_for_view.borrow_mut() = Some(panes.clone());
+        *subscription_for_view.borrow_mut() = Some(cx.subscribe(
+            &panes,
+            move |_, _: Entity<WorkspacePanes>, event: &WorkspacePaneRecordingEvent, _| {
+                events_for_view.borrow_mut().push(event.clone());
+            },
+        ));
+        gpui_kit::base::Root::new(panes, window, cx)
+    });
+    visual.simulate_resize(size(px(960.), px(600.)));
+    visual.run_until_parked();
+
+    let panes = mounted
+        .borrow()
+        .clone()
+        .expect("WorkspacePanes mounted into the test window");
+    let button_id = format!("pane-recording-{}", pane.as_str());
+
+    // 1. 未录制态：渲染正常并可左键发起默认录制。
+    let idle_bounds = button_bounds(visual, &button_id);
+    visual.simulate_click(idle_bounds.center(), Default::default());
+    visual.run_until_parked();
+    assert_eq!(
+        events.borrow().as_slice(),
+        &[WorkspacePaneRecordingEvent {
+            pane_id: pane.clone(),
+            action: PaneRecordingAction::ToggleDefault,
+        }]
+    );
+
+    // 2. 切换忙碌态（pending）：显示 Spinner 且渲染不崩溃。
+    *recording_state.borrow_mut() = PaneRecordingProjection {
+        available: true,
+        active: false,
+        pending: true,
+        format: None,
+    };
+    visual.update(|_, app| panes.update(app, |_, cx| cx.notify()));
+    let _ = button_bounds(visual, &button_id);
+
+    // 3. 录制中态（active）：走红点胶囊自定义样式，渲染不得触发 hover style already set panic。
+    for format in [SessionLogFormat::PlainText, SessionLogFormat::AsciicastV2] {
+        *recording_state.borrow_mut() = PaneRecordingProjection {
+            available: true,
+            active: true,
+            pending: false,
+            format: Some(format),
+        };
+        visual.update(|_, app| panes.update(app, |_, cx| cx.notify()));
+        let active_bounds = button_bounds(visual, &button_id);
+        events.borrow_mut().clear();
+        visual.simulate_click(active_bounds.center(), Default::default());
+        visual.run_until_parked();
+        assert_eq!(
+            events.borrow().as_slice(),
+            &[WorkspacePaneRecordingEvent {
+                pane_id: pane.clone(),
+                action: PaneRecordingAction::Stop,
+            }]
+        );
+    }
 }

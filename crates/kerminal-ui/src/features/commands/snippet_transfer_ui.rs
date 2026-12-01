@@ -440,10 +440,6 @@ impl CommandsView {
         }
         let selected = cx.prompt_for_new_path(Path::new("."), Some("kerminal-snippets.json"));
         let (generation, cancellation) = self.begin_snippet_transfer();
-        self.status = Some(transfer_message(
-            "请选择导出文件位置…",
-            "Choose where to save the export…",
-        ));
         let cancellation_for_picker = cancellation.clone();
         let executor = self.executor.clone();
         let commands = self.commands.clone();
@@ -463,7 +459,6 @@ impl CommandsView {
                 Ok(Ok(None)) => {
                     let _ = this.update(cx, |view, cx| {
                         if view.finish_snippet_transfer(generation) {
-                            view.status = None;
                             cx.notify();
                         }
                     });
@@ -499,12 +494,7 @@ impl CommandsView {
                     return;
                 }
                 match result {
-                    Ok(receipt) => {
-                        view.status = Some(transfer_message(
-                            format!("已导出 {} 字节。", receipt.bytes_written),
-                            format!("Exported {} bytes.", receipt.bytes_written),
-                        ));
-                    }
+                    Ok(_) => {}
                     Err(error) if error.public_code() == PublicErrorCode::OutcomeUnknown => {
                         view.status = Some(transfer_message(
                             "导出结果未知；未自动重试，请检查目标文件后再操作。",
@@ -565,7 +555,7 @@ impl CommandsView {
         self.snippet_usage_clear_confirm = false;
         self.snippet_history_entries.clear();
         self.snippet_history_loaded = false;
-        self.status = None;
+        self.snippet_manager_status = None;
         cx.emit(super::SnippetEditorVisibilityChanged {
             open: self.snippet_overlay_open(),
             focus_command_draft: false,
@@ -601,10 +591,7 @@ impl CommandsView {
         self.snippet_history_entries.clear();
         self.snippet_history_loaded = false;
         self.snippet_history_loading = true;
-        self.status = Some(transfer_message(
-            "正在读取当前分屏的命令历史…",
-            "Loading command history for this pane…",
-        ));
+        self.snippet_manager_status = None;
         cx.spawn(async move |this, cx| {
             let result = executor
                 .run_cancellable(cancellation.clone(), move |_| async move {
@@ -627,17 +614,12 @@ impl CommandsView {
                             .filter(|entry| !entry.command.trim().is_empty())
                             .collect();
                         view.snippet_history_loaded = true;
-                        view.status = view.snippet_history_entries.is_empty().then(|| {
-                            transfer_message(
-                                "当前没有可保存的命令历史。",
-                                "There is no command history to save.",
-                            )
-                        });
+                        view.snippet_manager_status = None;
                     }
                     Err(_) => {
                         view.snippet_history_entries.clear();
                         view.snippet_history_loaded = false;
-                        view.status = Some(transfer_message(
+                        view.snippet_manager_status = Some(transfer_message(
                             "命令历史暂时无法读取，请稍后重试。",
                             "Command history could not be loaded. Try again later.",
                         ));
@@ -664,7 +646,7 @@ impl CommandsView {
             || !self.snippet_history_loaded
             || self.snippet_history_target.as_ref() != target
         {
-            self.status = Some(transfer_message(
+            self.snippet_manager_status = Some(transfer_message(
                 "终端分屏已变化，请重新读取命令历史。",
                 "The terminal pane changed. Reload command history.",
             ));
@@ -677,7 +659,7 @@ impl CommandsView {
             .find(|entry| entry.id == entry_id)
             .map(|entry| entry.command.clone())
         else {
-            self.status = Some(transfer_message(
+            self.snippet_manager_status = Some(transfer_message(
                 "这条命令历史已过期，请重新读取。",
                 "This command history entry is stale. Reload the list.",
             ));
@@ -698,7 +680,7 @@ impl CommandsView {
             return;
         }
         self.snippet_usage_clear_confirm = true;
-        self.status = None;
+        self.snippet_manager_status = None;
         cx.notify();
     }
 
@@ -710,7 +692,7 @@ impl CommandsView {
             return;
         }
         self.snippet_usage_clear_confirm = false;
-        self.status = None;
+        self.snippet_manager_status = None;
         cx.notify();
     }
 
@@ -727,10 +709,7 @@ impl CommandsView {
         let service = self.commands.clone();
         let executor = self.executor.clone();
         self.snippet_usage_clear_running = true;
-        self.status = Some(transfer_message(
-            "正在清除最近使用和次数…",
-            "Clearing recent usage and counts…",
-        ));
+        self.snippet_manager_status = None;
         cx.spawn(async move |this, cx| {
             let result = executor
                 .run(move |_| async move { service.clear_snippet_usage().await })
@@ -744,12 +723,14 @@ impl CommandsView {
                     Ok(_) => {
                         view.snippet_usage_clear_confirm = false;
                         view.refresh_snippet_page(cx);
-                        view.status = Some(transfer_message(
+                        view.snippet_manager_status = Some(transfer_message(
                             "最近使用和次数已清除，收藏保持不变。",
                             "Recent usage and counts were cleared. Favorites were kept.",
                         ));
                     }
-                    Err(error) => view.status = Some(error.public_message().to_owned()),
+                    Err(error) => {
+                        view.snippet_manager_status = Some(error.public_message().to_owned())
+                    }
                 }
                 cx.notify();
             });
@@ -827,6 +808,7 @@ impl CommandsView {
         self.snippet_validation_running = false;
         self.snippet_directory_request_pending = false;
         self.snippet_library_manager_open = false;
+        self.snippet_manager_status = None;
         true
     }
 
@@ -835,7 +817,7 @@ impl CommandsView {
     /// @author kongweiguang
     pub fn validate_snippet_configuration(&mut self, cx: &mut Context<Self>) {
         let Some(validation) = self.configuration_validation.clone() else {
-            self.status = Some(transfer_message(
+            self.snippet_manager_status = Some(transfer_message(
                 "片段配置校验服务尚未装配。",
                 "Snippet configuration validation is unavailable.",
             ));
@@ -844,10 +826,7 @@ impl CommandsView {
         };
         let (generation, cancellation) = self.begin_snippet_manager_operation();
         self.snippet_validation_running = true;
-        self.status = Some(transfer_message(
-            "正在校验片段配置…",
-            "Validating snippet configuration…",
-        ));
+        self.snippet_manager_status = None;
         let executor = self.executor.clone();
         cx.spawn(async move |this, cx| {
             let result = executor
@@ -865,7 +844,7 @@ impl CommandsView {
                 match result {
                     Ok(report) => {
                         let count = report.checked.len();
-                        view.status = Some(transfer_message(
+                        view.snippet_manager_status = Some(transfer_message(
                             format!(
                                 "校验完成：检查 {count} 项，{} 个错误，{} 个警告。",
                                 report.error_count, report.warning_count
@@ -876,7 +855,9 @@ impl CommandsView {
                             ),
                         ));
                     }
-                    Err(error) => view.status = Some(error.public_message().to_owned()),
+                    Err(error) => {
+                        view.snippet_manager_status = Some(error.public_message().to_owned())
+                    }
                 }
                 cx.notify();
             });
@@ -890,7 +871,7 @@ impl CommandsView {
     /// @author kongweiguang
     pub fn open_snippet_configuration_directory(&mut self, cx: &mut Context<Self>) {
         let Some(directory) = self.configuration_directory.clone() else {
-            self.status = Some(transfer_message(
+            self.snippet_manager_status = Some(transfer_message(
                 "配置目录打开服务尚未装配。",
                 "The configuration directory service is unavailable.",
             ));
@@ -899,10 +880,7 @@ impl CommandsView {
         };
         let (generation, cancellation) = self.begin_snippet_manager_operation();
         self.snippet_directory_request_pending = true;
-        self.status = Some(transfer_message(
-            "正在请求打开片段配置目录…",
-            "Requesting the snippets configuration directory…",
-        ));
+        self.snippet_manager_status = None;
         let executor = self.executor.clone();
         cx.spawn(async move |this, cx| {
             let result = executor
@@ -917,7 +895,7 @@ impl CommandsView {
                     return;
                 }
                 view.snippet_directory_request_pending = false;
-                view.status = match result {
+                view.snippet_manager_status = match result {
                     Ok(_) => Some(transfer_message(
                         "系统已接受打开目录的请求；这不代表文件管理器已显示。",
                         "The OS accepted the directory request; this does not confirm a file manager window is visible.",
@@ -1093,15 +1071,11 @@ impl CommandsView {
                 }
             }
         }
-        if let Some(count) = imported_count {
+        if imported_count.is_some() {
             self.snippet_import_review = None;
             self.snippet_catalog_section =
                 kerminal_application::commands::SnippetCatalogSection::Mine;
             self.refresh_snippet_page(cx);
-            self.status = Some(transfer_message(
-                format!("已导入 {count} 个片段。"),
-                format!("Imported {count} snippets."),
-            ));
             cx.emit(super::SnippetEditorVisibilityChanged {
                 open: self.snippet_overlay_open(),
                 focus_command_draft: false,

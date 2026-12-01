@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use std::ffi::OsStr;
+use std::{collections::HashMap, ffi::OsStr, time::Duration};
 
 use gpui_kit::{Context, Entity, Window};
 use kerminal_application::sessions::UiSessionBinding;
@@ -13,7 +13,8 @@ use kerminal_application::workspace::{
 use kerminal_domain::{
     connections::{RemoteProtocol, RemoteShellDialect},
     files::{ContainerRuntime, FileEndpoint, FilePathError, RemotePath},
-    operations::{ContainerTarget, TmuxTarget},
+    identity::{PaneId, SessionId},
+    operations::{ContainerTarget, TmuxSession, TmuxTarget},
     sessions::{SessionOwner, SessionTarget, TerminalSize},
 };
 use kerminal_terminal::input::TerminalKeyEvent;
@@ -27,6 +28,23 @@ use crate::features::operations::{
     ContainerPanelContext, OperationsEvent, OperationsView, TmuxAttachTarget,
     TmuxAttachTerminalBinding, TmuxQuickrefKind, TmuxQuickrefTerminalBinding,
 };
+
+/// 终端排入 attach/detach 后自动刷新 tmux 列表的延迟时长，给远端 shell 留出执行切换的窗口。
+const TMUX_POST_ACTION_REFRESH_DELAY: Duration = Duration::from_millis(500);
+
+/// 运行期通过 tmux 面板附加到普通终端 pane 的会话记录；不写入持久工作区快照。
+///
+/// 绑定精确的 `(session_id, session_generation)` 与附加时的列表刷新代次：
+/// 终端重连或更换会话后自动失效；后续权威 `list_sessions` 显示该会话已无客户端或已销毁时自动清除。
+///
+/// @author kongweiguang
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct RuntimeTmuxAttachment {
+    pub(super) session_id: SessionId,
+    pub(super) session_generation: u64,
+    pub(super) observed_tmux_snapshot_generation: u64,
+    pub(super) binding: WorkspaceTmuxBinding,
+}
 
 /// 携带 Operations 点击时捕获的完整 tmux 目标，避免发送前重读当前选择。
 ///
@@ -180,6 +198,7 @@ pub(super) fn handle_operations_event(
                 text,
                 kind: *kind,
             },
+            operations_view,
             cx,
         ),
         OperationsEvent::ContainerExecRequested {
@@ -250,6 +269,13 @@ pub(super) fn handle_operations_event(
         }
         OperationsEvent::TmuxDetachCurrentRequested { target, terminal } => {
             detach_tmux_in_current_terminal(root, target, terminal, operations_view, window, cx);
+        }
+        OperationsEvent::TmuxSnapshotUpdated {
+            target,
+            snapshot_generation,
+            sessions,
+        } => {
+            reconcile_runtime_tmux_attachments(root, target, *snapshot_generation, sessions, cx);
         }
     }
 }
@@ -326,7 +352,10 @@ fn read_compose_yaml_preview(
     cx: &mut Context<RootView>,
 ) {
     let failure = if !is_host_file_endpoint(&endpoint) {
-        Some("Compose 配置必须来自本机或 SSH 主机文件。")
+        Some(crate::locale::text(
+            "Compose 配置必须来自本机或 SSH 主机文件。",
+            "Compose configuration must come from a local or SSH host file.",
+        ))
     } else {
         match (source.read(cx).container_panel_context(), &endpoint) {
             (
@@ -347,7 +376,10 @@ fn read_compose_yaml_preview(
                 }),
                 FileEndpoint::Remote { host_id, .. },
             ) if expected == host_id => None,
-            _ => Some("Compose 配置目标已变化，请重新选择项目。"),
+            _ => Some(crate::locale::text(
+                "Compose 配置目标已变化，请重新选择项目。",
+                "The Compose configuration target changed. Select the project again.",
+            )),
         }
     };
     if let Some(message) = failure {
@@ -355,7 +387,7 @@ fn read_compose_yaml_preview(
             view.report_compose_yaml_preview(
                 request_id,
                 endpoint,
-                Err(message.to_owned()),
+                Err(message.to_string()),
                 window,
                 cx,
             );
@@ -367,7 +399,11 @@ fn read_compose_yaml_preview(
             view.report_compose_yaml_preview(
                 request_id,
                 endpoint,
-                Err("文件与传输服务尚未装配。".to_owned()),
+                Err(crate::locale::text(
+                    "文件与传输服务尚未装配。",
+                    "The file and transfer service is unavailable.",
+                )
+                .to_string()),
                 window,
                 cx,
             );
@@ -485,12 +521,31 @@ fn is_host_file_endpoint(endpoint: &FileEndpoint) -> bool {
     )
 }
 
+/// Root 拒绝 tmux 连接或速查发送时同步更新全局状态并回流来源运维面板，避免用户无可见反馈。
+///
+/// @author kongweiguang
+fn report_tmux_rejection(
+    root: &mut RootView,
+    operations_view: &Entity<OperationsView>,
+    target: &TmuxTarget,
+    message: gpui_kit::SharedString,
+    cx: &mut Context<RootView>,
+) {
+    let feedback = message.to_string();
+    root.status = Some(message);
+    operations_view.update(cx, |view, view_cx| {
+        view.report_tmux_action_rejected(target, feedback, view_cx);
+    });
+    cx.notify();
+}
+
 /// 将 tmux 快捷内容转成精确 pane binding 的 UI 输入事件，不绕过 session FIFO 或终端协议编码。
 ///
 /// @author kongweiguang
 fn send_tmux_quickref(
     root: &mut RootView,
     request: TmuxQuickrefRequest<'_>,
+    operations_view: &Entity<OperationsView>,
     cx: &mut Context<RootView>,
 ) {
     let TmuxQuickrefRequest {
@@ -502,19 +557,29 @@ fn send_tmux_quickref(
         kind,
     } = request;
     if !tmux_quickref_is_current(root, pane_id, binding, target, session_id) {
-        root.status = Some(crate::locale::text(
-            "tmux 终端目标已变化；快捷内容未发送，请重新选择。",
-            "The tmux terminal target changed; nothing was sent. Select it again.",
-        ));
-        cx.notify();
+        report_tmux_rejection(
+            root,
+            operations_view,
+            target,
+            crate::locale::text(
+                "tmux 终端目标已变化；快捷内容未发送，请重新选择。",
+                "The tmux terminal target changed; nothing was sent. Select it again.",
+            ),
+            cx,
+        );
         return;
     }
     if target.validate().is_err() || !valid_quickref_text(text, kind) {
-        root.status = Some(crate::locale::text(
-            "tmux 快捷内容无效，未发送。",
-            "The tmux quickref payload is invalid and was not sent.",
-        ));
-        cx.notify();
+        report_tmux_rejection(
+            root,
+            operations_view,
+            target,
+            crate::locale::text(
+                "tmux 快捷内容无效，未发送。",
+                "The tmux quickref payload is invalid and was not sent.",
+            ),
+            cx,
+        );
         return;
     }
 
@@ -530,11 +595,16 @@ fn send_tmux_quickref(
         }),
     };
     if !enqueue_tmux_event(root, binding, first_event, cx) {
-        root.status = Some(crate::locale::text(
-            "终端输入队列已拒绝此 Quickref，内容未发送。",
-            "The terminal input queue rejected this quickref; nothing was sent.",
-        ));
-        cx.notify();
+        report_tmux_rejection(
+            root,
+            operations_view,
+            target,
+            crate::locale::text(
+                "终端输入队列已拒绝此 Quickref，内容未发送。",
+                "The terminal input queue rejected this quickref; nothing was sent.",
+            ),
+            cx,
+        );
         return;
     }
 
@@ -550,11 +620,16 @@ fn send_tmux_quickref(
                 }),
                 cx,
             ) {
-                root.status = Some(crate::locale::text(
-                    "命令已粘贴，但提交键未能排队；请检查终端后再操作。",
-                    "The command was pasted, but Enter could not be queued. Check the terminal before continuing.",
-                ));
-                cx.notify();
+                report_tmux_rejection(
+                    root,
+                    operations_view,
+                    target,
+                    crate::locale::text(
+                        "命令已粘贴，但提交键未能排队；请检查终端后再操作。",
+                        "The command was pasted, but Enter could not be queued. Check the terminal before continuing.",
+                    ),
+                    cx,
+                );
             }
         }
         TmuxQuickrefKind::Shortcut => {
@@ -562,10 +637,22 @@ fn send_tmux_quickref(
                 return;
             };
             if !enqueue_tmux_event(root, binding, tmux_shortcut_key_event(key), cx) {
-                root.status = Some(crate::locale::text(
-                    "tmux 前缀已发送，但后续按键未能排队。",
-                    "The tmux prefix was sent, but the following key could not be queued.",
-                ));
+                report_tmux_rejection(
+                    root,
+                    operations_view,
+                    target,
+                    crate::locale::text(
+                        "tmux 前缀已发送，但后续按键未能排队。",
+                        "The tmux prefix was sent, but the following key could not be queued.",
+                    ),
+                    cx,
+                );
+            } else if key == 'd' {
+                // 快捷命令触发 Ctrl-b d 脱离时，同步清理运行期附着态并触发温和刷新，与顶栏退出按钮闭环一致。
+                if root.runtime_tmux_attachments.remove(pane_id).is_some() {
+                    root.refresh_operations_panel_targets(cx);
+                }
+                schedule_tmux_panel_refresh(operations_view, cx);
                 cx.notify();
             }
         }
@@ -759,12 +846,32 @@ pub(super) fn focused_tmux_quickref_binding(
     })
 }
 
-/// 当前会话标记只接受精确 focused pane 的 tmux 持久绑定，不从面板最近点击的行猜测。
+/// 返回当前聚焦终端生效的 tmux 会话绑定：持久 tmux pane 优先，否则回退同会话代次的运行期附加记录。
+///
+/// @author kongweiguang
+fn active_tmux_binding_for_terminal<'a>(
+    root: &'a RootView,
+    terminal: &TmuxAttachTerminalBinding,
+) -> Option<&'a WorkspaceTmuxBinding> {
+    let pane = root.workspace_runtime.pane(&terminal.pane_id)?;
+    if let Some(persisted) = pane.persisted.tmux_binding.as_ref() {
+        return Some(persisted);
+    }
+    root.runtime_tmux_attachments
+        .get(&terminal.pane_id)
+        .filter(|entry| {
+            entry.session_id == terminal.binding.session_id
+                && entry.session_generation == terminal.binding.session_generation
+        })
+        .map(|entry| &entry.binding)
+}
+
+/// 当前会话标记优先读取精确 focused pane 的持久绑定，其次读取同会话代次的运行期附加记录，不从点击历史猜测。
+///
 /// @author kongweiguang
 pub(super) fn focused_tmux_current_session_id(root: &RootView) -> Option<String> {
     let terminal = focused_tmux_attach_binding(root)?;
-    let pane = root.workspace_runtime.pane(&terminal.pane_id)?;
-    let binding = pane.persisted.tmux_binding.as_ref()?;
+    let binding = active_tmux_binding_for_terminal(root, &terminal)?;
     tmux_binding_matches_request(
         binding,
         &terminal.target.to_tmux_target(),
@@ -773,13 +880,12 @@ pub(super) fn focused_tmux_current_session_id(root: &RootView) -> Option<String>
     .then(|| binding.session_id.clone())
 }
 
-/// 名称仅用于 main 的当前行显示回退；沿用精确 pane/host 校验，命令执行仍使用快照中的会话 ID。
+/// 名称仅用于当前行显示回退；沿用精确 pane/host 与会话代次校验，命令执行仍使用快照中的会话 ID。
 ///
 /// @author kongweiguang
 pub(super) fn focused_tmux_current_session_name(root: &RootView) -> Option<String> {
     let terminal = focused_tmux_attach_binding(root)?;
-    let pane = root.workspace_runtime.pane(&terminal.pane_id)?;
-    let binding = pane.persisted.tmux_binding.as_ref()?;
+    let binding = active_tmux_binding_for_terminal(root, &terminal)?;
     let name = binding.session_name.trim();
     (tmux_binding_matches_request(
         binding,
@@ -1070,78 +1176,122 @@ fn attach_tmux_in_current_terminal(
         .read(cx)
         .tmux_session_attach_allowed(target, session_id)
     {
+        report_tmux_rejection(
+            root,
+            operations_view,
+            target,
+            crate::locale::text(
+                "tmux 会话状态已变化，请刷新会话列表后重试。",
+                "The tmux session state changed; refresh the session list and retry.",
+            ),
+            cx,
+        );
         return None;
     }
     if target.validate().is_err() || !valid_tmux_session_id(session_id) {
-        root.status = Some(crate::locale::text(
-            "tmux 会话目标无效，未发送连接命令。",
-            "Invalid tmux session target; no command was sent.",
-        ));
-        cx.notify();
+        report_tmux_rejection(
+            root,
+            operations_view,
+            target,
+            crate::locale::text(
+                "tmux 会话目标无效，未发送连接命令。",
+                "Invalid tmux session target; no command was sent.",
+            ),
+            cx,
+        );
         return None;
     }
     let Some(terminal) = terminal else {
-        root.status = Some(crate::locale::text(
-            "请先聚焦一个已就绪的本机或 SSH 终端，再连接 tmux 会话。",
-            "Focus a ready local or SSH terminal before attaching to a tmux session.",
-        ));
-        cx.notify();
+        report_tmux_rejection(
+            root,
+            operations_view,
+            target,
+            crate::locale::text(
+                "请先聚焦一个已就绪的本机或 SSH 终端，再连接 tmux 会话。",
+                "Focus a ready local or SSH terminal before attaching to a tmux session.",
+            ),
+            cx,
+        );
         return None;
     };
     let Some(binding) = current_tmux_terminal_binding(root, target, terminal) else {
-        root.status = Some(crate::locale::text(
-            "当前终端或目标已变化；tmux 命令未发送，请切回对应终端后重试。",
-            "The focused terminal or target changed; tmux was not sent. Return to the matching terminal and retry.",
-        ));
-        cx.notify();
+        report_tmux_rejection(
+            root,
+            operations_view,
+            target,
+            crate::locale::text(
+                "当前终端或目标已变化；tmux 命令未发送，请切回对应终端后重试。",
+                "The focused terminal or target changed; tmux was not sent. Return to the matching terminal and retry.",
+            ),
+            cx,
+        );
         return None;
     };
     let Some(shell_dialect) = tmux_shell_dialect_for_binding(root, &binding) else {
-        root.status = Some(crate::locale::text(
-            "无法确认当前终端的 shell 方言，不能安全生成 tmux 命令；未发送。",
-            "The focused terminal shell is not confirmed, so no tmux command was sent.",
-        ));
-        cx.notify();
+        report_tmux_rejection(
+            root,
+            operations_view,
+            target,
+            crate::locale::text(
+                "无法确认当前终端的 shell 方言，不能安全生成 tmux 命令；未发送。",
+                "The focused terminal shell is not confirmed, so no tmux command was sent.",
+            ),
+            cx,
+        );
         return None;
     };
     if shell_dialect == RemoteShellDialect::Unknown {
-        root.status = Some(crate::locale::text(
-            "无法确认当前终端的 shell 方言，不能安全生成 tmux 命令；未发送。",
-            "The focused terminal shell is not confirmed, so no tmux command was sent.",
-        ));
-        cx.notify();
+        report_tmux_rejection(
+            root,
+            operations_view,
+            target,
+            crate::locale::text(
+                "无法确认当前终端的 shell 方言，不能安全生成 tmux 命令；未发送。",
+                "The focused terminal shell is not confirmed, so no tmux command was sent.",
+            ),
+            cx,
+        );
         return None;
     }
     let Some(command) = tmux_attach_command(target, session_id, shell_dialect) else {
-        root.status = Some(crate::locale::text(
-            "无法为当前终端安全编码 tmux 命令；未发送。",
-            "The tmux command could not be encoded safely for this terminal; nothing was sent.",
-        ));
-        cx.notify();
+        report_tmux_rejection(
+            root,
+            operations_view,
+            target,
+            crate::locale::text(
+                "无法为当前终端安全编码 tmux 命令；未发送。",
+                "The tmux command could not be encoded safely for this terminal; nothing was sent.",
+            ),
+            cx,
+        );
         return None;
     };
-    let pane = root.workspace_runtime.pane(&terminal.pane_id);
-    if let Some(current_tmux) = pane.and_then(|pane| pane.persisted.tmux_binding.as_ref()) {
-        if tmux_binding_matches_request(current_tmux, target, session_id) {
-            root.status = Some(crate::locale::text(
-                "当前终端已经连接此 tmux 会话。",
-                "This terminal is already attached to that tmux session.",
-            ));
+    if let Some(current_tmux) = active_tmux_binding_for_terminal(root, terminal) {
+        let message = if tmux_binding_matches_request(current_tmux, target, session_id) {
+            crate::locale::text(
+                "当前终端已经连接此 tmux 会话；如需退出请点击顶部或行右侧的退出按钮。",
+                "This terminal is already attached to that tmux session; use the Exit/Detach button to leave.",
+            )
         } else {
-            root.status = Some(crate::locale::text(
-                "当前终端已连接其他 tmux 会话，请先在终端中分离后再切换。",
-                "This terminal is attached to another tmux session. Detach there before switching.",
-            ));
-        }
-        cx.notify();
+            crate::locale::text(
+                "当前终端已连接其他 tmux 会话，请先退出当前 tmux 会话后再切换。",
+                "This terminal is attached to another tmux session. Exit or detach before switching.",
+            )
+        };
+        report_tmux_rejection(root, operations_view, target, message, cx);
         return None;
     }
     if !enqueue_tmux_event(root, &binding, TerminalInputEvent::Paste(command), cx) {
-        root.status = Some(crate::locale::text(
-            "当前终端暂时不能接收输入，连接命令未发送。",
-            "The focused terminal cannot accept input; the attach command was not sent.",
-        ));
-        cx.notify();
+        report_tmux_rejection(
+            root,
+            operations_view,
+            target,
+            crate::locale::text(
+                "当前终端暂时不能接收输入，连接命令未发送。",
+                "The focused terminal cannot accept input; the attach command was not sent.",
+            ),
+            cx,
+        );
         return None;
     }
     if !enqueue_tmux_event(
@@ -1154,16 +1304,42 @@ fn attach_tmux_in_current_terminal(
         }),
         cx,
     ) {
-        root.status = Some(crate::locale::text(
-            "连接命令已写入，但提交键未能排队；请检查终端后再操作。",
-            "The attach command was written, but Enter could not be queued. Check the terminal before continuing.",
-        ));
-        cx.notify();
+        report_tmux_rejection(
+            root,
+            operations_view,
+            target,
+            crate::locale::text(
+                "连接命令已写入，但提交键未能排队；请检查终端后再操作。",
+                "The attach command was written, but Enter could not be queued. Check the terminal before continuing.",
+            ),
+            cx,
+        );
         return None;
+    }
+    if let Some(target_ref) = tmux_binding_target_ref(target) {
+        let observed_tmux_snapshot_generation = operations_view.read(cx).tmux_snapshot_generation();
+        root.runtime_tmux_attachments.insert(
+            terminal.pane_id.clone(),
+            RuntimeTmuxAttachment {
+                session_id: binding.session_id.clone(),
+                session_generation: binding.session_generation,
+                observed_tmux_snapshot_generation,
+                binding: WorkspaceTmuxBinding {
+                    target_ref,
+                    session_id: session_id.to_owned(),
+                    session_name: session_name.to_owned(),
+                    attached_at: String::new(),
+                    socket_name: target.socket_name.clone(),
+                    socket_path: target.socket_path.clone(),
+                },
+            },
+        );
     }
     operations_view.update(cx, |view, view_cx| {
         view.report_tmux_attach_queued(target, session_id, session_name, terminal, view_cx);
     });
+    root.refresh_operations_panel_targets(cx);
+    schedule_tmux_panel_refresh(operations_view, cx);
     cx.notify();
     Some(binding)
 }
@@ -1211,14 +1387,103 @@ fn detach_tmux_in_current_terminal(
             return;
         }
     }
+    root.runtime_tmux_attachments.remove(&terminal.pane_id);
     operations_view.update(cx, |view, cx| {
         view.report_tmux_detach_current_result(target, terminal, true, cx);
     });
+    root.refresh_operations_panel_targets(cx);
+    schedule_tmux_panel_refresh(operations_view, cx);
     if let SessionOwner::Ui { tab_id, pane_id } = &binding.owner {
         root.focused_agent_terminal = false;
         root.request_workspace_pane_focus(tab_id.clone(), pane_id.clone(), window, cx);
     }
     cx.notify();
+}
+
+/// 在终端排入 attach/detach 后延迟温和刷新一次 tmux 列表，使客户端数与附着状态自动同步到面板。
+///
+/// @author kongweiguang
+fn schedule_tmux_panel_refresh(
+    operations_view: &Entity<OperationsView>,
+    cx: &mut Context<RootView>,
+) {
+    let view = operations_view.downgrade();
+    cx.spawn(async move |_, cx| {
+        cx.background_executor()
+            .timer(TMUX_POST_ACTION_REFRESH_DELAY)
+            .await;
+        let _ = view.update(cx, |view, cx| {
+            view.refresh_tmux_if_idle(cx);
+        });
+    })
+    .detach();
+}
+
+/// 用权威 `list_sessions` 快照核对运行期附加记录，自动清除已手动脱离/销毁或失效 pane 的附着态。
+///
+/// @author kongweiguang
+fn reconcile_runtime_tmux_attachments(
+    root: &mut RootView,
+    target: &TmuxTarget,
+    snapshot_generation: u64,
+    sessions: &[TmuxSession],
+    cx: &mut Context<RootView>,
+) {
+    let before_len = root.runtime_tmux_attachments.len();
+    root.runtime_tmux_attachments
+        .retain(|pane_id, _| root.workspace_runtime.pane(pane_id).is_some());
+    let pruned = root.runtime_tmux_attachments.len() != before_len;
+    let reconciled = reconcile_runtime_tmux_attachments_map(
+        &mut root.runtime_tmux_attachments,
+        target,
+        snapshot_generation,
+        sessions,
+    );
+    if pruned || reconciled {
+        root.refresh_operations_panel_targets(cx);
+        cx.notify();
+    }
+}
+
+/// 按目标和刷新代次收敛运行期 tmux 附加表；仅消费晚于附加时刻的新快照，避免旧列表误清刚建立的附着态。
+///
+/// @author kongweiguang
+fn reconcile_runtime_tmux_attachments_map(
+    attachments: &mut HashMap<PaneId, RuntimeTmuxAttachment>,
+    target: &TmuxTarget,
+    snapshot_generation: u64,
+    sessions: &[TmuxSession],
+) -> bool {
+    let Some(target_ref) = tmux_binding_target_ref(target) else {
+        return false;
+    };
+    let mut changed = false;
+    attachments.retain(|_, entry| {
+        if snapshot_generation <= entry.observed_tmux_snapshot_generation
+            || entry.binding.target_ref != target_ref
+            || entry.binding.socket_name != target.socket_name
+            || entry.binding.socket_path != target.socket_path
+        {
+            return true;
+        }
+        let Some(live) = sessions
+            .iter()
+            .find(|session| session.id == entry.binding.session_id)
+        else {
+            changed = true;
+            return false;
+        };
+        if !live.attached || live.clients == 0 {
+            changed = true;
+            return false;
+        }
+        if entry.binding.session_name != live.name {
+            entry.binding.session_name = live.name.clone();
+            changed = true;
+        }
+        true
+    });
+    changed
 }
 
 /// 按 main 的分离行为生成同一 FIFO 中的 Ctrl-B 与 d 两个按键事件，不发送 shell 命令。

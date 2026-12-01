@@ -634,6 +634,19 @@ impl TerminalToolsView {
         });
     }
 
+    /// 返回当前会话录制可用性、活动态、忙碌态与格式，供页头录制按钮只读投影。
+    ///
+    /// @author kongweiguang
+    pub fn log_status_projection(&self, cx: &App) -> (bool, bool, bool, Option<SessionLogFormat>) {
+        let logs = self.logs.read(cx);
+        (
+            self.log_available && self.session_id.is_some(),
+            logs.is_active(),
+            logs.is_pending(),
+            logs.active_format(),
+        )
+    }
+
     /// 命令块只接收实际 OSC/shell integration 投影；空列表在界面中隐藏。
     pub fn set_command_blocks(
         &mut self,

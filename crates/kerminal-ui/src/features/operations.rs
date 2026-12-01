@@ -261,6 +261,12 @@ pub enum OperationsEvent {
         target: TmuxTarget,
         terminal: TmuxAttachTerminalBinding,
     },
+    /// 权威 `list_sessions` 刷新完成后通知 Root 核对运行期附加状态，自动清除已手动脱离或销毁的会话。
+    TmuxSnapshotUpdated {
+        target: TmuxTarget,
+        snapshot_generation: u64,
+        sessions: Vec<TmuxSession>,
+    },
 }
 
 /// Root 路由区分 tmux 快捷键和 shell 命令，避免把控制字节当普通文本处理。
@@ -402,6 +408,44 @@ struct TmuxDetachIntent {
     terminal: TmuxAttachTerminalBinding,
 }
 
+/// 瞬时 attach 票据只绑定本次连接的目标、会话 ID 与终端身份，解除对详情列表 RPC 的耦合。
+///
+/// @author kongweiguang
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct TmuxPendingAttachTicket {
+    target: TmuxTarget,
+    session_id: String,
+    terminal: TmuxAttachTerminalBinding,
+}
+
+/// 优先展示已保存主机名称，其次副标题，缺省回退通用标签，避免暴露裸 UUID `HostId`。
+///
+/// @author kongweiguang
+pub(super) fn desensitized_host_label(
+    display_name: Option<&str>,
+    subtitle: Option<&str>,
+) -> String {
+    if let Some(name) = display_name.map(str::trim).filter(|name| !name.is_empty()) {
+        return name.to_owned();
+    }
+    if let Some(subtitle) = subtitle.map(str::trim).filter(|sub| !sub.is_empty()) {
+        return subtitle.to_owned();
+    }
+    crate::locale::text("SSH 主机", "SSH host").to_string()
+}
+
+/// 切回固定容器面板时，仅在未加载、存在待核对写入或目标脏标记时才重新拉取列表。
+///
+/// @author kongweiguang
+fn should_reload_containers_on_activate(
+    phase: SectionPhase,
+    needs_mutation_refresh: bool,
+    is_dirty: bool,
+) -> bool {
+    phase == SectionPhase::NotLoaded
+        || (phase != SectionPhase::Loading && (needs_mutation_refresh || is_dirty))
+}
+
 /// detach 只绑定 pane、transport 和完整 UI session binding；工作目录不是写入身份。
 ///
 /// @author kongweiguang
@@ -519,6 +563,8 @@ struct ServerMonitorConfiguration {
     revision: u64,
     server_generation: u64,
     immediate_revision: u64,
+    manual_refresh_revision: u64,
+    consecutive_failures: u32,
     panel_active: bool,
     server_section_visible: bool,
     interval: ServerInfoRefreshInterval,
@@ -805,9 +851,24 @@ pub struct OperationsView {
     server_history: ServerInfoHistory,
     server_network_filter: render::server::ServerNetworkFilter,
     server_process_sort: render::server::ServerProcessSort,
+    /// 系统监控面板默认折叠的明细区域与磁盘筛选状态，供渲染层直接消费。
+    #[allow(dead_code, reason = "供 Wave 3-A 系统监控折叠与筛选状态消费")]
+    pub(in crate::features::operations) server_cpu_cores_expanded: bool,
+    #[allow(dead_code, reason = "供 Wave 3-A 系统监控折叠与筛选状态消费")]
+    pub(in crate::features::operations) server_system_details_expanded: bool,
+    #[allow(dead_code, reason = "供 Wave 3-A 系统监控折叠与筛选状态消费")]
+    pub(in crate::features::operations) server_disk_filter: state::ServerDiskFilter,
+    #[allow(dead_code, reason = "供 Wave 3-A 系统监控折叠与筛选状态消费")]
+    pub(in crate::features::operations) server_net_expanded: bool,
+    #[allow(dead_code, reason = "供 Wave 3-A 系统监控折叠与筛选状态消费")]
+    pub(in crate::features::operations) server_processes_expanded: bool,
     server_refresh_interval: ServerInfoRefreshInterval,
     server_monitor_revision: u64,
     server_monitor_immediate_revision: u64,
+    /// 用户手动刷新完成后递增，用于重置后台 driver 计时节奏避免立刻撞上周期 tick。
+    server_monitor_manual_refresh_revision: u64,
+    /// 连续采样失败次数，用于计算监控 driver 的指数退避时长。
+    server_consecutive_failures: u32,
     server_monitor_started: bool,
     server_monitor_cancellation: CancellationToken,
     server_monitor_wake: CancellationToken,
@@ -822,6 +883,8 @@ pub struct OperationsView {
     operations_scroll: ScrollHandle,
     /// 页内预览固定请求端点，避免跨项目或宿主的迟到内容覆盖当前 YAML。
     compose_yaml: compose_yaml::ComposeYamlPreviewState,
+    /// Compose YAML 页内预览进入来源，用于返回按钮与 Escape 一次回到来源页/页签。
+    compose_yaml_origin: state::ComposeYamlOrigin,
     /// 保留完整 Compose 执行范围，拆除后仍显示再次启动入口，不依据同名容器补猜路径。
     compose_projects: Vec<ComposeProjectTarget>,
     /// 拆除确认固定原 host/runtime/目录/配置序列，切目标时撤销确认。
@@ -832,10 +895,10 @@ pub struct OperationsView {
     confirmed_compose_down: Option<(ContainerPanelContext, ComposeProjectTarget)>,
     /// 命令回执与同宿主列表刷新分开记录，未核对前禁止重复写入。
     container_mutations: container_mutation::ContainerMutationTracker,
-    /// 容器操作的确定结果与错误分开呈现，避免成功提示误用危险色。
-    container_success_notice: Option<String>,
     /// 确认内容拥有独立焦点句柄，根层负责保存及恢复原工作区焦点。
     confirmation_focus: Option<gpui_kit::FocusHandle>,
+    /// 视图自身弱引用，供紧凑错误条关闭按钮清除状态而无需改动调用方签名。
+    self_entity: Option<gpui_kit::WeakEntity<Self>>,
     tmux: SectionState<TmuxSnapshot>,
     forwards: SectionState<Vec<kerminal_application::operations::ManagedPortForwardSnapshot>>,
     /// 未显示目标的写操作回执要求返回时重新读取权威状态。
@@ -854,6 +917,8 @@ pub struct OperationsView {
     /// 写操作使用独立取消令牌；只有拿到真实回执才可报告成功或失败。
     mutation_cancellation: Option<CancellationToken>,
     status: Option<String>,
+    /// 区分常规成功提示与错误/待核验提示，避免完整工作台在底部渲染常驻成功卡片。
+    status_is_success: bool,
     /// 隐藏期间已提交写入的最新回执按 Host/runtime 暂存，回来时反馈并回读，不触碰当前其它目标。
     deferred_container_feedback: VecDeque<(Option<HostId>, ContainerRuntime, String)>,
     /// 离开原 tmux 目标后才到达的写回执按完整目标和操作身份有界暂存；返回该目标时
@@ -876,12 +941,16 @@ pub struct OperationsView {
     tmux_details: TmuxDetailState,
     /// 展开与快捷命令是呈现状态，不改变 tmux 服务的选中对象或连接身份。
     tmux_panel: render::tmux::TmuxPanelPresentation,
+    /// 每次权威 `list_sessions` 刷新成功后递增，用于防旧快照误清刚建立的运行期 tmux 附加状态。
+    tmux_snapshot_generation: u64,
     tmux_current_session_id: Option<String>,
     tmux_current_session_name: Option<String>,
     /// 快捷内容仅能发到 Root 明确投影的当前 tmux pane，不从选中主机推断写入目标。
     tmux_quickref_binding: Option<TmuxQuickrefTerminalBinding>,
     /// tmux attach 只写入 Root 显式投影的当前同目标本机/SSH pane。
     tmux_attach_binding: Option<TmuxAttachTerminalBinding>,
+    /// 本次发出的瞬时 attach 票据，用于回执核对而不强耦合详情窗口查询。
+    tmux_pending_attach: Option<TmuxPendingAttachTicket>,
     /// Root 正校验并排队分离按键时挡住重复点击；失败回执解除 pending 后可重试。
     tmux_detach_pending: Option<TmuxDetachIntent>,
     tmux_pending_kill: Option<String>,
@@ -897,10 +966,14 @@ pub struct OperationsView {
     forward_kind: ForwardKind,
     /// 编辑保留原定义作为 CAS 基线；表单不提供主机改绑操作。
     forward_edit_expected: Option<PortForwardDefinition>,
+    /// 编辑打开时记录原隧道是否处于活动/启动中，避免编辑已停止项时默认强行启动。
+    forward_edit_was_active: bool,
     /// 临时运行实例编辑后成为可管理的新定义，原 ID 只用于精确停止旧实例。
     forward_edit_transient_id: Option<String>,
     /// Add 表单打开时冻结 SSH 主机，目标栏后续变化不得改变本次定义的归属。
     forward_add_host_expected: Option<HostId>,
+    /// 表单级内联错误（如端点校验失败或保存后启动端口冲突），随表单保留以便直接修正重提。
+    pub(super) forward_form_error: Option<String>,
     /// 未知保存保留原事务 ID 与期望内容，核对前不允许再次写入。
     forward_save_pending: Option<PortForwardDefinition>,
     /// 删除确认冻结定义和目标代次，过期确认不能删除后来切换或修改的对象。
@@ -972,9 +1045,16 @@ impl OperationsView {
             server_history: ServerInfoHistory::default(),
             server_network_filter: Default::default(),
             server_process_sort: Default::default(),
+            server_cpu_cores_expanded: false,
+            server_system_details_expanded: false,
+            server_disk_filter: state::ServerDiskFilter::default(),
+            server_net_expanded: false,
+            server_processes_expanded: false,
             server_refresh_interval: ServerInfoRefreshInterval::ThreeSeconds,
             server_monitor_revision: 1,
             server_monitor_immediate_revision: 1,
+            server_monitor_manual_refresh_revision: 0,
+            server_consecutive_failures: 0,
             server_monitor_started: false,
             server_monitor_cancellation: CancellationToken::new(),
             server_monitor_wake: CancellationToken::new(),
@@ -984,13 +1064,14 @@ impl OperationsView {
             container_project_scroll: None,
             operations_scroll: ScrollHandle::new(),
             compose_yaml: Default::default(),
+            compose_yaml_origin: state::ComposeYamlOrigin::default(),
             compose_projects: Vec::new(),
             compose_pending_down: None,
             compose_pending_context: None,
             confirmed_compose_down: None,
             container_mutations: Default::default(),
-            container_success_notice: None,
             confirmation_focus: None,
+            self_entity: None,
             tmux: SectionState::new(),
             forwards: SectionState::new(),
             dirty_targets: DirtyOperationTargets::default(),
@@ -1004,6 +1085,7 @@ impl OperationsView {
             busy: false,
             mutation_cancellation: None,
             status: None,
+            status_is_success: false,
             deferred_container_feedback: VecDeque::new(),
             deferred_tmux_feedback: VecDeque::new(),
             deferred_tmux_feedback_losses: 0,
@@ -1018,10 +1100,12 @@ impl OperationsView {
             container_output_target_label: None,
             tmux_details: TmuxDetailState::default(),
             tmux_panel: Default::default(),
+            tmux_snapshot_generation: 0,
             tmux_current_session_id: None,
             tmux_current_session_name: None,
             tmux_quickref_binding: None,
             tmux_attach_binding: None,
+            tmux_pending_attach: None,
             tmux_detach_pending: None,
             tmux_pending_kill: None,
             tmux_rename_target: None,
@@ -1032,8 +1116,10 @@ impl OperationsView {
             tmux_create_form_open: false,
             forward_kind: ForwardKind::Local,
             forward_edit_expected: None,
+            forward_edit_was_active: false,
             forward_edit_transient_id: None,
             forward_add_host_expected: None,
+            forward_form_error: None,
             forward_save_pending: None,
             forward_pending_delete: None,
             theme_mode: ThemeMode::System,
@@ -1046,7 +1132,187 @@ impl OperationsView {
         }
     }
 
+    /// 清除当前面板反馈文案，供紧凑错误条关闭按钮或显式复位调用。
+    ///
+    /// @author kongweiguang
+    pub(super) fn clear_status(&mut self, cx: &mut Context<Self>) {
+        if self.status.is_none() && !self.status_is_success {
+            return;
+        }
+        self.status = None;
+        self.status_is_success = false;
+        cx.notify();
+    }
+
+    /// 获取脱敏后的主机显示名，依次使用已保存名称、副标题与通用标签，不暴露裸 UUID。
+    ///
+    /// @author kongweiguang
+    pub(super) fn host_display_label(&self, host_id: &HostId) -> String {
+        desensitized_host_label(
+            self.host_display_names
+                .get(host_id)
+                .map(|name| name.as_ref()),
+            self.host_subtitles.get(host_id).map(|sub| sub.as_ref()),
+        )
+    }
+
+    /// 查询服务器监控是否正处于后台静默刷新中，已有快照时不将页头状态点闪灰。
+    ///
+    /// @author kongweiguang
+    #[allow(dead_code, reason = "供 Wave 3-A 系统监控页头静默状态消费")]
+    pub(in crate::features::operations) fn server_background_refreshing(&self) -> bool {
+        self.server.is_background_loading()
+    }
+
+    /// 切换系统监控 CPU 每核占用明细展开状态。
+    ///
+    /// @author kongweiguang
+    #[allow(dead_code, reason = "供 Wave 3-A 系统监控折叠控制消费")]
+    pub(in crate::features::operations) fn toggle_server_cpu_cores_expanded(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
+        self.server_cpu_cores_expanded = !self.server_cpu_cores_expanded;
+        cx.notify();
+    }
+
+    /// 切换系统监控系统详情折叠状态。
+    ///
+    /// @author kongweiguang
+    #[allow(dead_code, reason = "供 Wave 3-A 系统监控折叠控制消费")]
+    pub(in crate::features::operations) fn toggle_server_system_details_expanded(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
+        self.server_system_details_expanded = !self.server_system_details_expanded;
+        cx.notify();
+    }
+
+    /// 切换系统监控磁盘筛选范围（主卷 / 全部挂载）。
+    ///
+    /// @author kongweiguang
+    #[allow(dead_code, reason = "供 Wave 3-A 系统监控磁盘筛选消费")]
+    pub(in crate::features::operations) fn set_server_disk_filter(
+        &mut self,
+        filter: state::ServerDiskFilter,
+        cx: &mut Context<Self>,
+    ) {
+        if self.server_disk_filter == filter {
+            return;
+        }
+        self.server_disk_filter = filter;
+        cx.notify();
+    }
+
+    /// 切换系统监控网络接口详情展开状态。
+    ///
+    /// @author kongweiguang
+    #[allow(dead_code, reason = "供 Wave 3-A 系统监控折叠控制消费")]
+    pub(in crate::features::operations) fn toggle_server_net_expanded(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
+        self.server_net_expanded = !self.server_net_expanded;
+        cx.notify();
+    }
+
+    /// 切换系统监控进程列表展开状态。
+    ///
+    /// @author kongweiguang
+    #[allow(dead_code, reason = "供 Wave 3-A 系统监控折叠控制消费")]
+    pub(in crate::features::operations) fn toggle_server_processes_expanded(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
+        self.server_processes_expanded = !self.server_processes_expanded;
+        cx.notify();
+    }
+
+    /// 记录 Compose YAML 页内预览的进入来源，支持返回按钮与 Escape 一次回到来源位置。
+    ///
+    /// @author kongweiguang
+    #[allow(dead_code, reason = "供 Wave 3-D Compose YAML 导航来源记录消费")]
+    pub(in crate::features::operations) fn set_compose_yaml_origin(
+        &mut self,
+        origin: state::ComposeYamlOrigin,
+    ) {
+        self.compose_yaml_origin = origin;
+    }
+
+    /// 读取当前 Compose YAML 预览的进入来源。
+    ///
+    /// @author kongweiguang
+    #[allow(dead_code, reason = "供 Wave 3-D Compose YAML 导航来源展示消费")]
+    pub(in crate::features::operations) fn compose_yaml_origin(&self) -> state::ComposeYamlOrigin {
+        self.compose_yaml_origin
+    }
+
+    /// 从 Compose YAML 预览返回进入来源页或原项目页签，并同步恢复滚动位置。
+    ///
+    /// @author kongweiguang
+    pub(in crate::features::operations) fn return_from_compose_yaml(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
+        match self.compose_yaml_origin {
+            state::ComposeYamlOrigin::List => {
+                self.back_to_container_list();
+            }
+            state::ComposeYamlOrigin::Overview => {
+                self.container_host
+                    .set_project_tab(render::container_panel::ComposeProjectTab::Overview);
+                self.scroll_operations_to_top();
+            }
+            state::ComposeYamlOrigin::Containers => {
+                self.container_host
+                    .set_project_tab(render::container_panel::ComposeProjectTab::Containers);
+                self.restore_container_project_scroll();
+            }
+        }
+        self.compose_yaml_origin = state::ComposeYamlOrigin::Overview;
+        cx.notify();
+    }
+
+    /// 新建隧道默认保存并启动；编辑仅对原本运行中的隧道默认启动，已停止或失败项默认仅保存。
+    ///
+    /// @author kongweiguang
+    pub(super) fn default_start_after_forward_save(&self) -> bool {
+        self.forward_edit_expected.is_none() || self.forward_edit_was_active
+    }
+
+    /// 读取当前转发表单的可见内联错误信息。
+    ///
+    /// @author kongweiguang
+    #[allow(dead_code, reason = "供 Wave 3-C 转发表单错误展示消费")]
+    pub(in crate::features::operations) fn forward_form_error(&self) -> Option<&str> {
+        self.forward_form_error.as_deref()
+    }
+
+    /// 判断当前是否存在可协作取消的在途写操作。
+    ///
+    /// @author kongweiguang
+    pub(super) fn can_cancel_mutation(&self) -> bool {
+        self.mutation_cancellation.is_some()
+    }
+
+    /// 判断当前在途写操作是否已发出取消请求，避免重复点击。
+    ///
+    /// @author kongweiguang
+    pub(super) fn mutation_cancel_requested(&self) -> bool {
+        self.mutation_cancellation
+            .as_ref()
+            .is_some_and(CancellationToken::is_cancelled)
+    }
+
     /// 只在 Root 已把 attach 命令与回车排进精确终端 FIFO 后登记瞬时意图；
+    /// 校验绑定独立瞬时 attach 票据而非详情列表选择，固定栏不再白发 `list_windows`。
+    /// 读取最近一次权威 `list_sessions` 刷新的单调代次，供 Root 附加记录防旧快照竞态。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn tmux_snapshot_generation(&self) -> u64 {
+        self.tmux_snapshot_generation
+    }
+
     /// 固定栏以终端回显反馈受理，不插入成功提示挤动正文，也不把排队当作连接完成。
     ///
     /// @author kongweiguang
@@ -1058,14 +1324,21 @@ impl OperationsView {
         terminal: &TmuxAttachTerminalBinding,
         cx: &mut Context<Self>,
     ) {
+        let pending = self.tmux_pending_attach.take();
         let current_target = self.tmux_target();
+        let matches_pending = pending.as_ref().is_some_and(|ticket| {
+            &ticket.target == target
+                && ticket.session_id == session_id
+                && &ticket.terminal == terminal
+        });
         let current_context = target == &current_target
             && self.tmux_attach_binding.as_ref() == Some(terminal)
-            && self.tmux_details.session_id.as_deref() == Some(session_id)
             && !session_id.trim().is_empty()
-            && terminal.target.matches_tmux_target(target);
+            && terminal.target.matches_tmux_target(target)
+            && (matches_pending || self.tmux_details.session_id.as_deref() == Some(session_id));
         if current_context && self.is_fixed_tmux_view() {
             self.status = None;
+            self.status_is_success = false;
         } else if current_context {
             self.status = Some(
                 crate::locale::text(
@@ -1076,15 +1349,44 @@ impl OperationsView {
                 )
                 .to_string(),
             );
+            self.status_is_success = true;
         }
         cx.notify();
     }
 
-    /// Header 只依赖当前服务目标和 Root 投影的终端身份，不要求 tmux session 已 attached。
+    /// Root 拒绝 tmux 连接或速查发送时，将可读原因同步回流到来源面板，不再只写不可见全局状态。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn report_tmux_action_rejected(
+        &mut self,
+        target: &TmuxTarget,
+        message: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.tmux_pending_attach = None;
+        if self.active && &self.tmux_target() == target {
+            self.status = Some(message);
+            self.status_is_success = false;
+            cx.notify();
+        }
+    }
+
+    /// 当前聚焦终端确实已附着到 tmux 会话且可接收分离按键时才允许发送 `Ctrl-b d`。
+    ///
+    /// @author kongweiguang
+    #[allow(dead_code, reason = "供 Wave 3-B tmux 页头分离按钮消费")]
+    pub(in crate::features::operations) fn tmux_detach_ready(&self) -> bool {
+        self.current_tmux_attach_intent().is_some()
+    }
+
+    /// 只有当前终端明确附着在 tmux 会话上且目标/pane 绑定匹配时才放行发送 `Ctrl-b d`。
     ///
     /// @author kongweiguang
     fn current_tmux_attach_intent(&self) -> Option<TmuxDetachIntent> {
-        if !self.tmux_target_available() || self.busy {
+        if !self.tmux_target_available()
+            || self.busy
+            || (self.tmux_current_session_id.is_none() && self.tmux_current_session_name.is_none())
+        {
             return None;
         }
         let target = self.tmux_target();
@@ -1118,7 +1420,7 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// Root 发键前复核 pending intent、当前目标及原始 pane 代次，拒绝延迟事件改投新目标。
+    /// Root 发键前复核 pending intent、当前附着状态、目标及原始 pane 代次，拒绝延迟事件改投新目标。
     ///
     /// @author kongweiguang
     pub(crate) fn tmux_detach_request_is_current(
@@ -1135,6 +1437,7 @@ impl OperationsView {
         };
         if !self.tmux_target_available()
             || self.busy
+            || (self.tmux_current_session_id.is_none() && self.tmux_current_session_name.is_none())
             || target != &self.tmux_target()
             || !self
                 .tmux_attach_binding
@@ -1174,23 +1477,28 @@ impl OperationsView {
             cx.notify();
             return;
         }
-        self.status = if queued && self.is_fixed_tmux_view() {
-            None
+        if queued && self.is_fixed_tmux_view() {
+            self.status = None;
+            self.status_is_success = false;
+        } else if queued {
+            self.status = Some(
+                crate::locale::text(
+                    "已发送默认 tmux 分离快捷键 Ctrl+B,d；核对回显后请刷新会话。自定义 prefix 请在快捷键参考中查看。",
+                    "Sent the default tmux detach shortcut Ctrl+B,d; verify the terminal output, then refresh sessions. For a custom prefix, use the shortcut reference.",
+                )
+                .to_string(),
+            );
+            self.status_is_success = true;
         } else {
-            Some(if queued {
+            self.status = Some(
                 crate::locale::text(
-                "已发送默认 tmux 分离快捷键 Ctrl+B,d；核对回显后请刷新会话。自定义 prefix 请在快捷键参考中查看。",
-                "Sent the default tmux detach shortcut Ctrl+B,d; verify the terminal output, then refresh sessions. For a custom prefix, use the shortcut reference.",
-            )
-            .to_string()
-            } else {
-                crate::locale::text(
-                "未能向当前终端发送 tmux 分离快捷键；检查目标绑定后重试。",
-                "Could not send the tmux detach shortcut to the current terminal; check the target binding and retry.",
-            )
-            .to_string()
-            })
-        };
+                    "未能向当前终端发送 tmux 分离快捷键；检查目标绑定后重试。",
+                    "Could not send the tmux detach shortcut to the current terminal; check the target binding and retry.",
+                )
+                .to_string(),
+            );
+            self.status_is_success = false;
+        }
         cx.notify();
     }
 
@@ -1302,6 +1610,7 @@ impl OperationsView {
         self.container_inspect_request.cancel_pending();
         self.container_output_request.cancel_pending();
         if scope_changed {
+            self.compose_yaml_origin = state::ComposeYamlOrigin::Overview;
             self.compose_yaml.invalidate();
             self.containers.reset(self.container_generation);
             self.container_inspect.reset();
@@ -1332,7 +1641,7 @@ impl OperationsView {
         self.confirmed_compose_down = None;
         self.container_delete_confirmation = None;
         self.status = None;
-        self.container_success_notice = None;
+        self.status_is_success = false;
         self.restore_deferred_container_feedback(&context);
         if !previous_was_unavailable {
             self.arm_container_data_entrance_if_changed(&previous_container_scope, cx);
@@ -1384,8 +1693,9 @@ impl OperationsView {
     }
 
     /// 返回宿主容器列表并恢复离开前的位置。
-    fn back_to_container_list(&mut self) {
+    pub(super) fn back_to_container_list(&mut self) {
         self.container_host.navigate_to_list();
+        self.compose_yaml_origin = state::ComposeYamlOrigin::Overview;
         self.container_project_scroll = None;
         self.restore_container_list_scroll();
     }
@@ -1524,7 +1834,58 @@ impl OperationsView {
             && let Some((_, _, message)) = self.deferred_container_feedback.remove(index)
         {
             self.status = Some(message);
+            self.status_is_success = false;
         }
+    }
+
+    /// 权威回读核对完容器目标后清理对应的暂存反馈，防止残留条目永久阻塞窗口迁移。
+    ///
+    /// @author kongweiguang
+    pub(super) fn clear_deferred_container_feedback(
+        &mut self,
+        host_id: &Option<HostId>,
+        runtime: ContainerRuntime,
+    ) {
+        self.deferred_container_feedback
+            .retain(|(stored_host, stored_runtime, _)| {
+                stored_host != host_id || *stored_runtime != runtime
+            });
+    }
+
+    /// 统一重置 Docker/Podman 运行时切换状态，确保滚动、反馈、预览、确认与暂存回执一致收敛。
+    ///
+    /// @author kongweiguang
+    pub(super) fn reset_container_runtime_state(
+        &mut self,
+        runtime: ContainerRuntime,
+        cx: &mut Context<Self>,
+    ) {
+        let previous_container_scope = (self.host_target.clone(), self.runtime);
+        self.runtime = runtime;
+        self.container_host
+            .reset_for_target(self.host_target.as_ref(), runtime);
+        self.compose_yaml_origin = state::ComposeYamlOrigin::Overview;
+        self.compose_yaml.invalidate();
+        self.reset_operations_scroll();
+        self.container_generation = self.container_generation.wrapping_add(1).max(1);
+        self.containers.reset(self.container_generation);
+        self.compose_projects.clear();
+        self.compose_pending_down = None;
+        self.compose_pending_context = None;
+        self.confirmed_compose_down = None;
+        self.container_delete_confirmation = None;
+        self.container_inspect_request.cancel_pending();
+        self.container_output_request.cancel_pending();
+        self.container_inspect.reset();
+        self.container_output.reset();
+        self.container_output_target_label = None;
+        self.status = None;
+        self.status_is_success = false;
+        if let Some(context) = self.container_panel_context.clone() {
+            self.restore_deferred_container_feedback(&context);
+        }
+        self.arm_container_data_entrance_if_changed(&previous_container_scope, cx);
+        cx.emit(OperationsEvent::RootConfirmationChanged);
     }
 
     /// 返回当前目标时消费该目标的待投递写回执；拼接后清空，避免返回时重复播放，
@@ -1950,25 +2311,7 @@ impl OperationsView {
             return;
         }
         if self.runtime != runtime {
-            let previous_container_scope = (self.host_target.clone(), self.runtime);
-            self.runtime = runtime;
-            self.container_host
-                .reset_for_target(self.host_target.as_ref(), runtime);
-            self.compose_yaml.invalidate();
-            self.container_generation = self.container_generation.wrapping_add(1).max(1);
-            self.containers.reset(self.container_generation);
-            self.compose_projects.clear();
-            self.compose_pending_down = None;
-            self.compose_pending_context = None;
-            self.confirmed_compose_down = None;
-            self.container_delete_confirmation = None;
-            self.container_inspect_request.cancel_pending();
-            self.container_output_request.cancel_pending();
-            self.container_inspect.reset();
-            self.container_output.reset();
-            self.container_output_target_label = None;
-            self.arm_container_data_entrance_if_changed(&previous_container_scope, cx);
-            cx.emit(OperationsEvent::RootConfirmationChanged);
+            self.reset_container_runtime_state(runtime, cx);
         }
         self.load_containers(cx);
     }
@@ -2164,17 +2507,27 @@ impl OperationsView {
             self.request_immediate_server_sample();
             // 隐藏期间到达的写回执在这里显示一次；同一目标重显不重放写操作。
             self.restore_deferred_tmux_feedback();
+            if (self.is_fixed_containers_view() || !self.section_selection.is_fixed())
+                && let Some(context) = self.container_panel_context.clone()
+            {
+                self.restore_deferred_container_feedback(&context);
+            }
         }
         self.publish_server_monitor_configuration();
         if !active {
             self.stop_forward_watch();
         } else if self.initialized {
             self.start_visible_services(cx);
-            if !self.is_fixed_tmux_view()
-                || self.tmux.phase() == state::SectionPhase::NotLoaded
-                || (self.tmux.phase() != state::SectionPhase::Loading
-                    && self.dirty_targets.tmux_is_dirty(&self.tmux_target()))
-            {
+            let should_reload_non_server = if self.is_fixed_tmux_view() {
+                self.tmux.phase() == state::SectionPhase::NotLoaded
+                    || (self.tmux.phase() != state::SectionPhase::Loading
+                        && self.dirty_targets.tmux_is_dirty(&self.tmux_target()))
+            } else if self.is_fixed_containers_view() {
+                self.container_panel_needs_reload_on_activate()
+            } else {
+                true
+            };
+            if should_reload_non_server {
                 self.reload_non_server(cx);
             }
         }
@@ -2418,7 +2771,10 @@ impl OperationsView {
         self.tmux_view_generation = self.tmux_view_generation.wrapping_add(1).max(1);
         self.container_generation = self.container_generation.wrapping_add(1).max(1);
         self.server.reset(self.server_generation);
+        self.server_history.clear();
+        self.server_consecutive_failures = 0;
         self.containers.reset(self.container_generation);
+        self.compose_yaml_origin = state::ComposeYamlOrigin::Overview;
         self.compose_projects.clear();
         self.compose_pending_down = None;
         self.forward_pending_delete = None;
@@ -2703,6 +3059,7 @@ impl OperationsView {
         );
         if transition.owner_changed {
             self.tmux_detach_pending = None;
+            self.tmux_pending_attach = None;
         }
         if self.is_fixed_tmux_view() && transition.owner_changed {
             self.tmux_view_generation = self.tmux_view_generation.wrapping_add(1).max(1);
@@ -2719,9 +3076,11 @@ impl OperationsView {
                     generation,
                     ..TmuxDetailState::default()
                 };
+                self.clear_expanded_tmux_sessions();
             }
             self.clear_tmux_dialog();
             self.status = None;
+            self.status_is_success = false;
             cx.emit(OperationsEvent::RootConfirmationChanged);
             // 可用性恢复（例如同目标 Local 从无 pane 变为 Ready）不重置读取，但旧画面
             // 曾是“目标不可用”状态；仍应把首个新成功结果当作一次内容替换。首次挂载由
@@ -2763,6 +3122,39 @@ impl OperationsView {
     fn is_fixed_tmux_view(&self) -> bool {
         self.section_selection.is_fixed()
             && self.section_selection.active() == OperationsSection::Tmux
+    }
+
+    /// 判断实例是否为只展示容器管理的固定工具栏面板。
+    ///
+    /// @author kongweiguang
+    fn is_fixed_containers_view(&self) -> bool {
+        self.section_selection.is_fixed()
+            && self.section_selection.active() == OperationsSection::Containers
+    }
+
+    /// 固定容器面板重显时仅在尚未加载、有待核对写入或存在脏标记时才发起拉取，
+    /// 避免每次开关右栏都闪烁 Loading 并禁用所有按钮。
+    ///
+    /// @author kongweiguang
+    fn container_panel_needs_reload_on_activate(&self) -> bool {
+        match self.container_panel_context.as_ref() {
+            Some(ContainerPanelContext::ContainerInfo { .. }) => match self.container_info_tab {
+                ContainerReadKind::Inspect => {
+                    self.container_inspect.phase() == DetailReadPhase::Idle
+                }
+                ContainerReadKind::Stats | ContainerReadKind::Logs => {
+                    self.container_output.phase() == DetailReadPhase::Idle
+                }
+            },
+            Some(ContainerPanelContext::Unavailable { .. }) => false,
+            _ => should_reload_containers_on_activate(
+                self.containers.phase(),
+                self.container_mutations
+                    .needs_refresh(&self.host_target, self.runtime),
+                self.dirty_targets
+                    .container_is_dirty(&self.host_target, self.runtime),
+            ),
+        }
     }
 
     /// 固定面板只刷新自己的可取消 section；完整工作台并行刷新所有能力且不互相遮蔽。
@@ -2811,6 +3203,17 @@ impl OperationsView {
             .max(1);
     }
 
+    /// 手动刷新完成后同步重置后台定时 driver 节奏，避免刚手动刷新就立刻撞上周期 tick。
+    ///
+    /// @author kongweiguang
+    pub(super) fn notify_server_manual_refresh_completed(&mut self) {
+        self.server_monitor_manual_refresh_revision = self
+            .server_monitor_manual_refresh_revision
+            .wrapping_add(1)
+            .max(1);
+        self.publish_server_monitor_configuration();
+    }
+
     /// dashboard 离开服务器分区时暂停采集；固定面板永远展示自己的服务器分区。
     fn server_section_visible(&self) -> bool {
         self.operation_target_available()
@@ -2823,6 +3226,8 @@ impl OperationsView {
             revision: self.server_monitor_revision,
             server_generation: self.server_generation,
             immediate_revision: self.server_monitor_immediate_revision,
+            manual_refresh_revision: self.server_monitor_manual_refresh_revision,
+            consecutive_failures: self.server_consecutive_failures,
             panel_active: self.active,
             server_section_visible: self.server_section_visible(),
             interval: self.server_refresh_interval,
@@ -2850,7 +3255,9 @@ impl OperationsView {
     /// @author kongweiguang
     fn clear_target_details(&mut self) {
         self.tmux_detach_pending = None;
+        self.tmux_pending_attach = None;
         self.tmux_details.cancel_pending_reads();
+        self.clear_expanded_tmux_sessions();
         self.container_inspect_request.cancel_pending();
         self.container_output_request.cancel_pending();
         self.container_inspect.reset();
@@ -2858,6 +3265,7 @@ impl OperationsView {
         self.container_delete_confirmation = None;
         self.container_output_target_label = None;
         self.status = None;
+        self.status_is_success = false;
         let generation = self.tmux_details.generation.wrapping_add(1).max(1);
         self.tmux_details = TmuxDetailState {
             generation,

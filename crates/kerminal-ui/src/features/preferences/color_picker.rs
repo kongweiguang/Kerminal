@@ -77,10 +77,14 @@ enum DragTarget {
     Hue,
 }
 
-/// 设置专用色盘视图；业务颜色仍由调用方持有的 ColorPickerState 唯一写入。
-pub(super) struct ColorPickerView {
+/// 共享原生 HSV 色盘视图；业务颜色仍由调用方持有的 ColorPickerState 唯一写入。
+/// 设置页使用触发器弹层模式，标签组自定义颜色弹框复用其内联模式避免重复维护色盘逻辑。
+///
+/// @author kongweiguang
+pub(crate) struct ColorPickerView {
     picker: Entity<ColorPickerState>,
     on_pick_screen_color: Option<ScreenColorPickerCallback>,
+    inline: bool,
     numeric_inputs: Vec<Entity<InputState>>,
     focused_input: Option<usize>,
     drag_target: Rc<Cell<Option<DragTarget>>>,
@@ -92,6 +96,30 @@ impl ColorPickerView {
     pub(super) fn new(
         picker: Entity<ColorPickerState>,
         on_pick_screen_color: Option<ScreenColorPickerCallback>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::new_with_mode(picker, on_pick_screen_color, false, window, cx)
+    }
+
+    /// 内联模式直接渲染色域、色相条与数值输入，供独立决策弹框复用而不额外套一层 Popover。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn new_inline(
+        picker: Entity<ColorPickerState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::new_with_mode(picker, None, true, window, cx)
+    }
+
+    /// 弹层与内联模式共用同一套输入订阅与通道同步，避免两条分支在焦点或格式切换上漂移。
+    ///
+    /// @author kongweiguang
+    fn new_with_mode(
+        picker: Entity<ColorPickerState>,
+        on_pick_screen_color: Option<ScreenColorPickerCallback>,
+        inline: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -139,6 +167,7 @@ impl ColorPickerView {
         let mut view = Self {
             picker,
             on_pick_screen_color,
+            inline,
             numeric_inputs,
             focused_input: None,
             drag_target: Rc::new(Cell::new(None)),
@@ -303,9 +332,8 @@ impl ColorPickerView {
             .child(plane_marker)
             .child(plane_view);
 
-        div()
+        let container = div()
             .id("settings-color-picker-popup")
-            .w(px(POPUP_WIDTH))
             .h(px(POPUP_HEIGHT))
             .flex()
             .flex_col()
@@ -314,8 +342,13 @@ impl ColorPickerView {
             .border_1()
             .border_color(popup_border)
             .bg(popup_background)
-            .text_color(popup_foreground)
-            .shadow_lg()
+            .text_color(popup_foreground);
+        let container = if self.inline {
+            container.w_full()
+        } else {
+            container.w(px(POPUP_WIDTH)).shadow_lg()
+        };
+        container
             .child(plane)
             .child(self.render_controls_row(color, window, cx))
             .child(self.render_value_fields(cx.entity().downgrade(), cx))
@@ -441,29 +474,46 @@ impl ColorPickerView {
             })
             .unwrap_or_else(|| div().w(px(18.)).h(px(20.)).into_any_element());
 
-        div()
+        let controls = div()
             .w_full()
             .h(px(46.))
             .flex_none()
             .flex()
             .items_center()
             .gap(px(10.))
-            .px(px(12.))
-            .child(eyedropper)
-            .child(
-                div()
-                    .size(px(32.))
-                    .flex_none()
-                    .rounded_full()
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .bg(color),
-            )
-            .child(hue_track)
-            .child(div().w(px(8.)).flex_none())
+            .px(px(12.));
+        if self.inline && self.on_pick_screen_color.is_none() {
+            controls
+                .child(
+                    div()
+                        .size(px(30.))
+                        .flex_none()
+                        .rounded_full()
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .bg(color),
+                )
+                .child(hue_track)
+        } else {
+            controls
+                .child(eyedropper)
+                .child(
+                    div()
+                        .size(px(32.))
+                        .flex_none()
+                        .rounded_full()
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .bg(color),
+                )
+                .child(hue_track)
+                .child(div().w(px(8.)).flex_none())
+        }
     }
 
-    /// 渲染 Main 原生色盘中的三个数值框或单个 HEX 框，并保留原格式下拉菜单。
+    /// 渲染 Main 原生色盘中的三个数值框或单个 HEX 框，并保留原格式下拉菜单；内联模式使用对称留白自适应弹框宽度。
+    ///
+    /// @author kongweiguang
     fn render_value_fields(
         &self,
         view: gpui_kit::WeakEntity<Self>,
@@ -471,6 +521,7 @@ impl ColorPickerView {
     ) -> impl IntoElement {
         let format = self.format(cx);
         let labels = format.labels();
+        let inline = self.inline;
         let fields = if format == PickerFormat::Hex {
             div()
                 .id("settings-color-picker-hex-field")
@@ -483,20 +534,28 @@ impl ColorPickerView {
                 .into_any_element()
         } else {
             div()
+                .when(inline, |row| row.flex_1().min_w(px(0.)))
                 .flex()
                 .gap(px(6.))
                 .children(self.numeric_inputs.iter().map(|input| {
-                    gpui_kit::Styled::h(
-                        Input::new(input)
-                            .small()
-                            .w(px(52.))
-                            .text_align(gpui_kit::TextAlign::Center),
-                        px(32.),
-                    )
+                    let field = Input::new(input)
+                        .small()
+                        .text_align(gpui_kit::TextAlign::Center);
+                    let field = if inline {
+                        field.flex_1().min_w(px(0.))
+                    } else {
+                        field.w(px(52.))
+                    };
+                    gpui_kit::Styled::h(field, px(32.))
                 }))
                 .into_any_element()
         };
         let menu = self.render_format_menu(format, view);
+        let (pad_left, pad_right) = if inline {
+            (px(12.), px(12.))
+        } else {
+            (px(24.), px(16.))
+        };
 
         div()
             .w_full()
@@ -514,8 +573,8 @@ impl ColorPickerView {
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .pl(px(24.))
-                    .pr(px(16.))
+                    .pl(pad_left)
+                    .pr(pad_right)
                     .child(fields)
                     .child(menu),
             )
@@ -526,22 +585,22 @@ impl ColorPickerView {
                     .flex_none()
                     .flex()
                     .gap(px(6.))
-                    .pl(px(24.))
-                    .pr(px(16.))
+                    .pl(pad_left)
+                    .pr(pad_right)
                     .children(
                         labels
                             .into_iter()
                             .filter(|label| !label.is_empty())
                             .map(|label| {
-                                let width = if format == PickerFormat::Hex {
-                                    px(170.)
+                                let cell = div().text_size(px(12.)).text_center().child(label);
+                                if format == PickerFormat::Hex || inline {
+                                    cell.flex_1().min_w(px(0.))
                                 } else {
-                                    px(52.)
-                                };
-                                div().w(width).text_size(px(12.)).text_center().child(label)
+                                    cell.w(px(52.))
+                                }
                             }),
                     )
-                    .child(div().w(px(18.))),
+                    .child(div().w(px(18.)).flex_none()),
             )
     }
 
@@ -589,10 +648,13 @@ impl ColorPickerView {
 }
 
 impl Render for ColorPickerView {
-    /// 保留共享 picker 的键盘、焦点与 open 状态，让自绘 UI 不另造弹层行为。
+    /// 保留共享 picker 的键盘、焦点与 open 状态，让自绘 UI 不另造弹层行为；内联模式直接渲染色盘表面。
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.picker
             .update(cx, |picker, cx| picker.sync_pending_value(window, cx));
+        if self.inline {
+            return self.render_popup(window, cx).into_any_element();
+        }
         let picker_state = self.picker.read(cx);
         let open = picker_state.is_open();
         let color = picker_state.value();
@@ -632,6 +694,7 @@ impl Render for ColorPickerView {
                     )
                     .when(open, |popover| popover.child(self.render_popup(window, cx))),
             )
+            .into_any_element()
     }
 }
 

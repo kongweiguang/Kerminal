@@ -322,9 +322,22 @@ impl super::FilesPane {
                             }
                             pane.status = None;
                             pane.permissions.reset_selection();
-                            pane.panels[side].pending_selection =
-                                Some(super::PendingSelection::Required(selected_name));
-                            pane.load_panel(side, cx);
+                            let parent = super::parent_endpoint(&endpoint);
+                            if parent.as_ref() == Some(&pane.panels[side].endpoint) {
+                                pane.panels[side].pending_selection =
+                                    Some(super::PendingSelection::Required(selected_name));
+                                pane.load_panel(side, cx);
+                            } else if pane.view_mode == super::view_mode::FilesViewMode::Tree
+                                && let Some(parent) = parent
+                            {
+                                pane.panels[side].pending_tree_selection = Some(endpoint.clone());
+                                if !pane.refresh_tree_directory(side, parent, cx) {
+                                    pane.panels[side].pending_tree_selection = None;
+                                    pane.load_panel(side, cx);
+                                }
+                            } else {
+                                pane.load_panel(side, cx);
+                            }
                         }
                         Err(error) => {
                             if matches!(

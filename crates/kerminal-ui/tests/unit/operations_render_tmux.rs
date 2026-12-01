@@ -8,14 +8,15 @@ use super::{
     SectionPhase,
     tmux::{
         TmuxHeaderTone, TmuxPanelPresentation, default_tmux_session_name, sort_tmux_panel_sessions,
-        tmux_data_entrance_applies, tmux_detach_shortcut, tmux_header_status, tmux_header_tone,
-        tmux_panel_session_matches_current, tmux_quickref_copy_text, tmux_ssh_host_display_label,
-        tmux_tool_rail_feedback_visible, tmux_tool_rail_header_status,
+        tmux_data_entrance_applies, tmux_header_status, tmux_header_tone, tmux_pane_summary,
+        tmux_panel_dialog_needs_recheck, tmux_panel_session_matches_current,
+        tmux_quickref_can_direct_send, tmux_quickref_copy_text, tmux_ssh_host_display_label,
+        tmux_tool_rail_feedback_visible, tmux_tool_rail_header_version,
         tmux_tool_rail_quickref_toggle, tmux_tool_rail_session_status,
     },
 };
 use kerminal_application::operations::TmuxCapability;
-use kerminal_domain::operations::TmuxSession;
+use kerminal_domain::operations::{TmuxPane, TmuxSession};
 
 /// 用生产按钮检查全宽命中与独立子操作，避免仅测试布尔状态而漏掉实际 hitbox。
 ///
@@ -373,7 +374,11 @@ fn tmux_tool_rail_feedback_visibility_omits_loading_but_keeps_errors() {
 /// @author kongweiguang
 #[test]
 fn tmux_tool_rail_shortcut_copy_uses_display_text() {
-    let detach = tmux_detach_shortcut().expect("the exit action has a fixed Ctrl-B+d entry");
+    let detach = crate::features::operations::quickref::shortcuts()
+        .iter()
+        .copied()
+        .find(|item| item.display == "Ctrl-b d" && item.payload == "\u{2}d")
+        .expect("the exit action has a fixed Ctrl-B+d entry");
 
     assert_eq!(tmux_quickref_copy_text(detach), "Ctrl-b d");
     assert_eq!(detach.payload, "\u{2}d");
@@ -419,43 +424,147 @@ fn tmux_create_working_directory_uses_frozen_snapshot_even_when_empty() {
     );
 }
 
-/// 加载沿用已知版本，首载不添加状态行；失败信息继续保留重试语义。
+/// 右栏页头版本号紧凑去掉重复的 `tmux ` 前缀；不可用或空白版本不占标题行空间。
 ///
 /// @author kongweiguang
 #[test]
-fn tmux_tool_rail_header_shows_capability_and_recovery_state() {
+fn tmux_tool_rail_header_version_compacts_available_version() {
     let available = TmuxCapability {
         target_ref: "local".to_owned(),
         available: true,
         version: Some("tmux 3.2a".to_owned()),
         reason: None,
     };
+    let bare_version = TmuxCapability {
+        target_ref: "local".to_owned(),
+        available: true,
+        version: Some("3.4".to_owned()),
+        reason: None,
+    };
     let unavailable = TmuxCapability {
         target_ref: "local".to_owned(),
         available: false,
-        version: None,
+        version: Some("tmux 3.2a".to_owned()),
         reason: Some("tmux command was not found".to_owned()),
+    };
+    let blank_version = TmuxCapability {
+        target_ref: "local".to_owned(),
+        available: true,
+        version: Some("   ".to_owned()),
+        reason: None,
     };
 
     assert_eq!(
-        tmux_tool_rail_header_status(SectionPhase::Ready, Some(&available), true),
-        "tmux 3.2a"
+        tmux_tool_rail_header_version(Some(&available)).as_deref(),
+        Some("3.2a")
     );
     assert_eq!(
-        tmux_tool_rail_header_status(SectionPhase::Ready, Some(&unavailable), true),
-        "tmux command was not found"
+        tmux_tool_rail_header_version(Some(&bare_version)).as_deref(),
+        Some("3.4")
     );
-    assert_eq!(
-        tmux_tool_rail_header_status(SectionPhase::Loading, Some(&available), true),
-        "tmux 3.2a"
-    );
-    assert!(tmux_tool_rail_header_status(SectionPhase::Loading, None, true).is_empty());
-    let unavailable_target =
-        tmux_tool_rail_header_status(SectionPhase::Ready, Some(&available), false);
-    assert!(matches!(
-        unavailable_target.as_str(),
-        "目标不可用" | "Target unavailable"
+    assert_eq!(tmux_tool_rail_header_version(Some(&unavailable)), None);
+    assert_eq!(tmux_tool_rail_header_version(Some(&blank_version)), None);
+    assert_eq!(tmux_tool_rail_header_version(None), None);
+}
+
+/// 固定栏弹窗在正常就绪无错误时不干扰底部动作；非就绪、有反馈或门禁受阻时显式提供重新核对。
+///
+/// @author kongweiguang
+#[test]
+fn tmux_panel_dialog_needs_recheck_exposes_escape_hatch_when_blocked() {
+    assert!(!tmux_panel_dialog_needs_recheck(
+        SectionPhase::Ready,
+        false,
+        true,
+        false
     ));
+    assert!(tmux_panel_dialog_needs_recheck(
+        SectionPhase::Failed,
+        false,
+        false,
+        false
+    ));
+    assert!(tmux_panel_dialog_needs_recheck(
+        SectionPhase::Cancelled,
+        false,
+        false,
+        false
+    ));
+    assert!(tmux_panel_dialog_needs_recheck(
+        SectionPhase::Loading,
+        false,
+        false,
+        false
+    ));
+    assert!(tmux_panel_dialog_needs_recheck(
+        SectionPhase::Ready,
+        true,
+        true,
+        false
+    ));
+    assert!(tmux_panel_dialog_needs_recheck(
+        SectionPhase::Ready,
+        false,
+        false,
+        false
+    ));
+    assert!(!tmux_panel_dialog_needs_recheck(
+        SectionPhase::Ready,
+        false,
+        false,
+        true
+    ));
+}
+
+/// 模板命令仍可复制可读命令文本，但禁止一键直接回车执行。
+///
+/// @author kongweiguang
+#[test]
+fn tmux_quickref_template_commands_disallow_direct_send() {
+    let create_work = super::super::quickref::commands()
+        .iter()
+        .copied()
+        .find(|item| item.display == "tmux new -s work")
+        .expect("template command exists");
+    let list_sessions = super::super::quickref::commands()
+        .iter()
+        .copied()
+        .find(|item| item.display == "tmux ls")
+        .expect("list command exists");
+
+    assert!(!tmux_quickref_can_direct_send(create_work));
+    assert_eq!(tmux_quickref_copy_text(create_work), "tmux new -s work");
+    assert!(tmux_quickref_can_direct_send(list_sessions));
+    assert_eq!(tmux_quickref_copy_text(list_sessions), "tmux ls");
+}
+
+/// 分屏摘要按命令与差异化标题组织，空白字段回退稳定 pane ID。
+///
+/// @author kongweiguang
+#[test]
+fn tmux_pane_summary_prefers_command_and_distinct_title() {
+    let mut pane = TmuxPane {
+        id: "%1".to_owned(),
+        index: 0,
+        session_id: "$1".to_owned(),
+        window_id: "@1".to_owned(),
+        title: "bash".to_owned(),
+        current_command: "bash".to_owned(),
+        current_path: None,
+        width: 120,
+        height: 40,
+        active: true,
+        dead: false,
+        target_ref: "local".to_owned(),
+    };
+    assert_eq!(tmux_pane_summary(&pane), "#0 bash");
+
+    pane.title = "api-server".to_owned();
+    assert_eq!(tmux_pane_summary(&pane), "#0 bash (api-server)");
+
+    pane.current_command.clear();
+    pane.title.clear();
+    assert_eq!(tmux_pane_summary(&pane), "#0 %1");
 }
 
 /// 固定栏标题使用 Main 的目标别名，不把 SSH 传输类型拼进主机名称。

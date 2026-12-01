@@ -19,11 +19,11 @@ use crate::theme::ThemeTokens;
 
 use super::panel::PreferencesPanel;
 
-/// 每列基准占整行 30%：三列加两个间隙仍能换行在同一行，四列必定换行，
-/// 因此在设置正文宽度变化时始终稳定为三列。
+/// 常规宽度下每列基准占 30%（稳定三列两行）；极窄视口下放宽到 46%（两列三行），避免名称被挤扁。
 ///
 /// @author kongweiguang
-const PALETTE_COLUMN_BASIS: f32 = 0.30;
+const PALETTE_COLUMN_BASIS_THREE: f32 = 0.30;
+const PALETTE_COLUMN_BASIS_TWO: f32 = 0.46;
 
 /// 使用稳定的内置色板顺序和 Kit 单选语义，所有选择都进入现有草稿及保存流程。
 /// 横向组按列基准换行后均分本行剩余宽度，三列与应用外观选项卡同列，末列不再留白。
@@ -34,9 +34,15 @@ pub(super) fn app_color_scheme_choices(
     mode: ThemeMode,
     appearance: WindowAppearance,
     disabled: bool,
+    narrow_two_column: bool,
     theme: ThemeTokens,
     cx: &mut Context<PreferencesPanel>,
 ) -> RadioGroup {
+    let column_basis = if narrow_two_column {
+        PALETTE_COLUMN_BASIS_TWO
+    } else {
+        PALETTE_COLUMN_BASIS_THREE
+    };
     let radios = AppColorScheme::ALL
         .into_iter()
         .enumerate()
@@ -46,14 +52,20 @@ pub(super) fn app_color_scheme_choices(
             let selected_here = scheme == selected;
             Radio::new(scheme.as_str())
                 .debug_selector(move || format!("app-color-{}", scheme.as_str()))
-                // 基准宽度保证每行稳定为三列（与应用外观的三个选项卡同列），本行剩余
-                // 宽度再按列均分，使最右列与同一表单内的整行控件共用一条右边界。
-                .flex_basis(relative(PALETTE_COLUMN_BASIS))
+                // 基准宽度保证常规视口稳定三列、极窄视口稳定两列，本行剩余宽度再按列均分，
+                // 使最右列与同一表单内的整行控件共用一条右边界。
+                .flex_basis(relative(column_basis))
                 .flex_grow(1.)
                 .max_w(relative(1.))
                 .min_w(rems(0.))
                 .p_2()
                 .rounded(theme.control_radius)
+                .border_1()
+                .border_color(if selected_here {
+                    theme.accent.opacity(0.45)
+                } else {
+                    theme.border
+                })
                 .bg(if selected_here {
                     theme.surface_selected()
                 } else {

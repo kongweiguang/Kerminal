@@ -115,6 +115,7 @@ impl OperationsView {
     /// @author kongweiguang
     fn begin_operation_mutation(&mut self) -> CancellationToken {
         self.status = None;
+        self.status_is_success = false;
         let cancellation = CancellationToken::new();
         self.mutation_cancellation = Some(cancellation.clone());
         cancellation
@@ -128,11 +129,12 @@ impl OperationsView {
         self.busy = false;
     }
 
-    /// 紧凑隧道的成功状态由行自身表达；宽工作区继续复用原结果区。
+    /// 常规成功由列表行状态直接体现，不再在底部或正文插入常驻成功卡片挤动布局。
     ///
     /// @author kongweiguang
-    fn set_forward_success_notice(&mut self, message: String) {
-        self.status = (!self.compact_layout).then_some(message);
+    fn set_forward_success_notice(&mut self, _message: String) {
+        self.status = None;
+        self.status_is_success = false;
     }
 
     /// 取消仅发出协作请求；命令结果无回执时仍需读取原目标确认实际状态。
@@ -150,10 +152,14 @@ impl OperationsView {
             )
             .to_string(),
         );
+        self.status_is_success = false;
         cx.notify();
     }
 
     /// 保持单一串行后台 driver；把真实 `Option<Instant>` 交给判定器，避免布尔取反让已采样状态永久立即触发。
+    /// 连续失败按 3s→6s→12s→30s 指数退避；用户手动刷新完成后重置采样计时，避免立刻撞上周期 tick。
+    ///
+    /// @author kongweiguang
     pub(super) fn start_server_monitor(&mut self, cx: &mut Context<Self>) {
         if self.server_monitor_started || !self.active || !self.server_section_visible() {
             return;
@@ -164,6 +170,7 @@ impl OperationsView {
             let mut observed_revision = None;
             let mut observed_generation = None;
             let mut observed_immediate_revision = None;
+            let mut observed_manual_refresh_revision = None;
             let mut observed_panel_active = false;
             let mut observed_section_visible = false;
             let mut last_sampled: Option<Instant> = None;
@@ -177,7 +184,18 @@ impl OperationsView {
                 if cancellation.is_cancelled() {
                     break;
                 }
-                if observed_revision != Some(configuration.revision) {
+                if configuration.manual_refresh_revision != 0
+                    && observed_manual_refresh_revision
+                        != Some(configuration.manual_refresh_revision)
+                {
+                    observed_manual_refresh_revision = Some(configuration.manual_refresh_revision);
+                    observed_revision = Some(configuration.revision);
+                    observed_generation = Some(configuration.server_generation);
+                    observed_immediate_revision = Some(configuration.immediate_revision);
+                    observed_panel_active = configuration.panel_active;
+                    observed_section_visible = configuration.server_section_visible;
+                    last_sampled = Some(Instant::now());
+                } else if observed_revision != Some(configuration.revision) {
                     observed_revision = Some(configuration.revision);
                     if last_sampled.is_some() {
                         last_sampled = Some(Instant::now());
@@ -191,7 +209,12 @@ impl OperationsView {
                     observed_section_visible,
                     last_sampled,
                 );
-                let interval = configuration.interval.period(configuration.panel_active);
+                let interval = configuration
+                    .interval
+                    .period(configuration.panel_active)
+                    .map(|base| {
+                        server_monitor_backoff_delay(base, configuration.consecutive_failures)
+                    });
                 let due = immediate
                     || interval.is_some_and(|interval| {
                         last_sampled.map_or(configuration.panel_active, |sampled| {
@@ -273,36 +296,23 @@ impl OperationsView {
         .detach();
     }
 
-    /// 目标切换和自动采样按独立 server 世代处理，不借用容器、tmux 或端口请求世代。
+    /// 目标切换和自动采样按独立 server 世代处理；首次无快照时合并为单次 Full 采集，避免 3 次串行建连。
+    ///
+    /// @author kongweiguang
     fn server_monitor_tiers(&self, generation: u64, revision: u64) -> Option<Vec<ServerInfoTier>> {
         if self.server_monitor_revision != revision
             || !self.server_section_visible()
             || self.server_generation != generation
-            || self.server.phase() == super::state::SectionPhase::Loading
+            || self.server.is_loading()
         {
             return None;
         }
-        let current = self.server.data();
-        let now = unix_now_ms();
-        let mut tiers = vec![ServerInfoTier::Fast];
-        if sampled_tier_expired(
-            current.and_then(|snapshot| snapshot.sample_times.slow_at_unix_ms),
-            now,
-            Duration::from_secs(15),
-        ) {
-            tiers.push(ServerInfoTier::Slow);
-        }
-        if sampled_tier_expired(
-            current.and_then(|snapshot| snapshot.sample_times.static_info_at_unix_ms),
-            now,
-            Duration::from_secs(300),
-        ) {
-            tiers.push(ServerInfoTier::Static);
-        }
-        Some(tiers)
+        Some(plan_server_monitor_tiers(self.server.data(), unix_now_ms()))
     }
 
-    /// 每个层级开始前复核目标和 Loading 状态，避免自动 tick 抢占显式刷新。
+    /// 每个层级开始前复核目标和在途状态；已有快照时使用后台静默刷新，不把状态点闪成 Loading。
+    ///
+    /// @author kongweiguang
     fn begin_server_monitor_tier(
         &mut self,
         generation: u64,
@@ -312,12 +322,12 @@ impl OperationsView {
         if self.server_monitor_revision != revision
             || !self.server_section_visible()
             || self.server_generation != generation
-            || self.server.phase() == super::state::SectionPhase::Loading
+            || self.server.is_loading()
         {
             return None;
         }
         Some(ServerMonitorTierRequest {
-            ticket: self.server.begin(generation),
+            ticket: self.server.begin_background(generation),
             target: self.server_info_target.clone(),
             tier,
             operations: self.operations.clone(),
@@ -325,7 +335,9 @@ impl OperationsView {
         })
     }
 
-    /// 合并真实采样层级并只接受当前 server 目标票据的结果。
+    /// 合并真实采样层级并只接受当前 server 目标票据的结果；成功时清零退避计数，失败时递增。
+    ///
+    /// @author kongweiguang
     fn apply_server_tier_result(
         &mut self,
         ticket: LoadTicket,
@@ -344,12 +356,15 @@ impl OperationsView {
                 {
                     return;
                 }
+                self.server_consecutive_failures = 0;
                 self.complete_fixed_data_entrance(OperationsSection::ServerInfo, cx);
             }
             Ok(None) => {
                 self.server.cancel(&ticket);
             }
             Err(error) => {
+                self.server_consecutive_failures =
+                    self.server_consecutive_failures.saturating_add(1);
                 self.server
                     .complete(&ticket, Err(error.public_message().to_owned()));
             }
@@ -357,7 +372,9 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 用户主动刷新失效所有层级缓存；后台自动刷新则由分层 driver 使用 TTL。
+    /// 用户主动刷新失效所有层级缓存并显式进入加载态；完成后同步重置定时 driver 节奏。
+    ///
+    /// @author kongweiguang
     pub(super) fn load_server(&mut self, cx: &mut Context<Self>) {
         if !self.active || !self.server_section_visible() {
             return;
@@ -397,6 +414,8 @@ impl OperationsView {
                             ) {
                                 return;
                             }
+                            view.server_consecutive_failures = 0;
+                            view.notify_server_manual_refresh_completed();
                             view.complete_fixed_data_entrance(OperationsSection::ServerInfo, cx);
                         }
                         Ok(None) => {
@@ -405,8 +424,11 @@ impl OperationsView {
                             return;
                         }
                         Err(error) => {
+                            view.server_consecutive_failures =
+                                view.server_consecutive_failures.saturating_add(1);
                             view.server
                                 .complete(&ticket, Err(error.public_message().to_owned()));
+                            view.notify_server_manual_refresh_completed();
                         }
                     }
                     cx.notify();
@@ -590,6 +612,7 @@ impl OperationsView {
     }
 
     /// 成功回读才解除写入门禁；失败和未知结果保留原始语义及单独刷新入口。
+    /// 核对完成后清理对应暂存反馈，不再写入常驻绿色成功条。
     ///
     /// @author kongweiguang
     fn finish_container_mutation_refresh(
@@ -604,13 +627,14 @@ impl OperationsView {
         else {
             return;
         };
+        self.clear_deferred_container_feedback(host_id, runtime);
         let (message, is_error) = container_operation_refresh_feedback(outcome, refreshed);
         if is_error {
             self.status = Some(message);
-            self.container_success_notice = None;
+            self.status_is_success = false;
         } else {
             self.status = None;
-            self.container_success_notice = Some(message);
+            self.status_is_success = false;
         }
     }
 
@@ -621,6 +645,19 @@ impl OperationsView {
     /// @author kongweiguang
     pub(super) fn tmux_snapshot_confirms_refresh(snapshot: &super::TmuxSnapshot) -> bool {
         snapshot.capability.available
+    }
+
+    /// Root 在终端排队 attach/detach 后请求一次温和刷新；忙碌或加载中直接跳过，不打断其它变更。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn refresh_tmux_if_idle(&mut self, cx: &mut Context<Self>) {
+        if self.busy
+            || !self.tmux_target_available()
+            || self.tmux.phase() == super::state::SectionPhase::Loading
+        {
+            return;
+        }
+        self.load_tmux(cx);
     }
 
     /// tmux 的探测和 session 查询只影响 tmux 区域；未安装时显示能力原因而非伪装空成功。
@@ -690,6 +727,17 @@ impl OperationsView {
                                     };
                                 }
                                 if list_confirmed {
+                                    view.tmux_snapshot_generation =
+                                        view.tmux_snapshot_generation.wrapping_add(1).max(1);
+                                    if let Some(latest) = view.tmux.data() {
+                                        let sessions = latest.sessions.clone();
+                                        view.retain_expanded_tmux_sessions(&sessions);
+                                        cx.emit(OperationsEvent::TmuxSnapshotUpdated {
+                                            target: refreshed_target.clone(),
+                                            snapshot_generation: view.tmux_snapshot_generation,
+                                            sessions,
+                                        });
+                                    }
                                     view.dirty_targets.tmux_refreshed(&refreshed_target);
                                     // 只有真实会话列表成功才消费目标入场；probe-only 不可用
                                     // 或失败仍等待能力恢复后的首个有效结果。
@@ -878,6 +926,9 @@ impl OperationsView {
     }
 
     /// Runtime 只影响容器 section；tmux、服务器信息和转发保留各自的快照与请求。
+    /// 复用统一运行时重置逻辑，与 `submit_container_refresh_for_context` 保持完全一致。
+    ///
+    /// @author kongweiguang
     pub(super) fn select_runtime(&mut self, runtime: ContainerRuntime, cx: &mut Context<Self>) {
         if !self.active
             || matches!(
@@ -889,26 +940,7 @@ impl OperationsView {
         {
             return;
         }
-        let previous_container_scope = (self.host_target.clone(), self.runtime);
-        self.runtime = runtime;
-        self.container_host
-            .reset_for_target(self.host_target.as_ref(), runtime);
-        self.reset_operations_scroll();
-        self.container_generation = self.container_generation.wrapping_add(1).max(1);
-        self.containers.reset(self.container_generation);
-        self.compose_projects.clear();
-        self.compose_pending_down = None;
-        self.compose_pending_context = None;
-        self.confirmed_compose_down = None;
-        cx.emit(OperationsEvent::RootConfirmationChanged);
-        self.container_inspect_request.cancel_pending();
-        self.container_output_request.cancel_pending();
-        self.container_inspect.reset();
-        self.container_output.reset();
-        self.container_output_target_label = None;
-        self.status = None;
-        self.container_delete_confirmation = None;
-        self.arm_container_data_entrance_if_changed(&previous_container_scope, cx);
+        self.reset_container_runtime_state(runtime, cx);
         self.load_containers(cx);
     }
 
@@ -950,7 +982,6 @@ impl OperationsView {
         {
             return;
         }
-        self.container_success_notice = None;
         self.status = None;
         if action == ComposeAction::Down {
             self.compose_pending_down = Some(target);
@@ -1031,7 +1062,6 @@ impl OperationsView {
             return;
         }
         self.busy = true;
-        self.container_success_notice = None;
         let request_cancellation = self.begin_operation_mutation();
         let cancellation_status = request_cancellation.clone();
         let target_host = target.host_id.clone();
@@ -1312,7 +1342,6 @@ impl OperationsView {
             return;
         }
         self.busy = true;
-        self.container_success_notice = None;
         let request_cancellation = self.begin_operation_mutation();
         let cancellation_status = request_cancellation.clone();
         let target_host = target.host_id.clone();
@@ -1359,10 +1388,10 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 仅保留旧文件工作区的身份验收桥；产品入口改走侧栏预览，避免导航改变活动中央 Tab。
+    /// 在中央只读文件标签页中打开 Compose 配置文件；Root 保持 `WorkspaceFileAccess::Readonly` 策略。
     ///
     /// @author kongweiguang
-    #[cfg(feature = "right-rail-acceptance")]
+    #[allow(dead_code, reason = "供 Wave 3-D Compose YAML 只读标签页入口消费")]
     pub(super) fn request_compose_config(
         &mut self,
         host_id: Option<kerminal_domain::identity::HostId>,
@@ -1391,6 +1420,7 @@ impl OperationsView {
                 )
                 .to_string(),
             );
+            self.status_is_success = false;
             cx.notify();
             return;
         };
@@ -1399,6 +1429,32 @@ impl OperationsView {
             endpoint,
             selection_name,
             root_path: working_directory.filter(|path| !path.is_empty()),
+        });
+    }
+
+    /// 请求在共享文件面板中打开指定容器文件系统目录；仅对当前有效且可读的容器目标放行。
+    ///
+    /// @author kongweiguang
+    #[allow(dead_code, reason = "供 Wave 3-D 容器面板文件入口消费")]
+    pub(super) fn request_open_container_files(
+        &mut self,
+        target: ContainerTarget,
+        path: impl Into<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.active || !self.container_read_allowed(&target) {
+            return;
+        }
+        let path = path.into();
+        let path = if path.trim().is_empty() {
+            "/".to_owned()
+        } else {
+            path
+        };
+        cx.emit(OperationsEvent::OpenContainerFilesRequested {
+            container_panel_context: self.container_panel_context.clone(),
+            target,
+            path,
         });
     }
 
@@ -1412,6 +1468,17 @@ impl OperationsView {
         cx: &mut Context<Self>,
     ) {
         if !self.tmux_target_available() {
+            return;
+        }
+        if item.kind == super::TmuxQuickrefKind::Shortcut && !self.tmux_detach_ready() {
+            self.status = Some(
+                crate::locale::text(
+                    "当前终端未连接 tmux 会话，不能发送 tmux 快捷键。",
+                    "The active terminal is not attached to a tmux session; tmux shortcuts cannot be sent.",
+                )
+                .to_string(),
+            );
+            cx.notify();
             return;
         }
         let session_id = self.tmux_current_session_id.clone().unwrap_or_default();
@@ -1470,7 +1537,8 @@ impl OperationsView {
         }
     }
 
-    /// 容器 exec 输入先形成程序和逐行 argv，再由 Root 分配共享 SessionService 的 UI owner。
+    /// 容器 exec 默认以结构化 `sh` 进入容器终端，由 Root 分配共享 SessionService 的 UI owner。
+    ///
     /// @author kongweiguang
     pub(super) fn request_container_exec(
         &mut self,
@@ -1494,32 +1562,20 @@ impl OperationsView {
         {
             return;
         }
-        let Some(inputs) = self.inputs.as_ref() else {
-            return;
-        };
-        let program = self.input_value(&inputs.exec_program, cx);
-        let arguments = self.argument_values(cx);
-        let command = if program.trim().is_empty()
-            && matches!(
-                self.container_panel_context,
-                Some(ContainerPanelContext::Host { .. })
-                    | Some(ContainerPanelContext::WorkspaceHost { .. })
-            ) {
-            // 宿主紧凑行提供常用 shell 入口；显式填写程序时仍保留原 argv 校验。
-            Ok(vec!["sh".to_owned()])
-        } else {
-            container_command(&program, arguments)
-        };
-        match command {
+        match container_command("sh", Vec::new()) {
             Ok(command) => {
                 self.status = None;
+                self.status_is_success = false;
                 cx.emit(OperationsEvent::ContainerExecRequested {
                     container_panel_context: self.container_panel_context.clone(),
                     target,
                     command,
                 });
             }
-            Err(error) => self.status = Some(error.message().to_owned()),
+            Err(error) => {
+                self.status = Some(error.message().to_owned());
+                self.status_is_success = false;
+            }
         }
         cx.notify();
     }
@@ -2120,6 +2176,7 @@ impl OperationsView {
     }
 
     /// 历史行只供浏览；入口再次核对当前就绪快照，避免刷新期间旧点击仍排入连接命令。
+    /// 登记独立的瞬时 attach 票据，不再顺带触发 `list_windows` 详情查询；
     /// Root 仍按原 pane owner 和当前选择复核，异步期间改选不会被迟到回执覆盖。
     ///
     /// @author kongweiguang
@@ -2129,37 +2186,46 @@ impl OperationsView {
         session_name: String,
         cx: &mut Context<Self>,
     ) {
-        if !self.tmux_session_attach_allowed(&self.tmux_target(), &session_id)
-            || !self.tmux_attach_ready()
-        {
+        let target = self.tmux_target();
+        if !self.tmux_session_attach_allowed(&target, &session_id) || !self.tmux_attach_ready() {
             return;
         }
-        self.select_tmux_session(session_id.clone(), session_name.clone(), cx);
+        let terminal = self.tmux_attach_binding.clone();
+        self.tmux_pending_attach =
+            terminal
+                .as_ref()
+                .map(|terminal| super::TmuxPendingAttachTicket {
+                    target: target.clone(),
+                    session_id: session_id.clone(),
+                    terminal: terminal.clone(),
+                });
         cx.emit(OperationsEvent::TmuxAttachRequested {
-            target: self.tmux_target(),
+            target,
             session_id,
             session_name,
-            terminal: self.tmux_attach_binding.clone(),
+            terminal,
         });
     }
 
     /// 保存定义后可选启动；目标取表单冻结的 HostId，未知保存保留快照并只核对原事务。
+    /// 若保存落盘但启动失败（如端口冲突），保留弹窗并将已保存定义写回编辑基线，避免重提产生重复定义。
     ///
     /// @author kongweiguang
     pub(super) fn save_forward(&mut self, start_after_save: bool, cx: &mut Context<Self>) {
         if self.busy || self.forward_save_pending.is_some() {
             return;
         }
+        self.forward_form_error = None;
         if !self.can_save_forward() {
-            self.status = Some(crate::locale::text(
+            let message = crate::locale::text(
                 "转发表单没有固定的 SSH 主机；请取消后从明确的 SSH 主机重新打开。",
                 "The forward form has no frozen SSH host. Cancel it and reopen from an explicit SSH host.",
-            ).to_string());
-            self.notify_forward_error(
-                self.status.clone().unwrap_or_default(),
-                self.target_generation,
-                cx,
-            );
+            )
+            .to_string();
+            self.forward_form_error = Some(message.clone());
+            self.status = Some(message.clone());
+            self.status_is_success = false;
+            self.notify_forward_error(message, self.target_generation, cx);
             cx.notify();
             return;
         }
@@ -2186,9 +2252,12 @@ impl OperationsView {
         ) {
             Ok(config) => config,
             Err(error) => {
-                self.status = Some(error.message().to_owned());
+                let message = error.message();
+                self.forward_form_error = Some(message.clone());
+                self.status = Some(message.clone());
+                self.status_is_success = false;
                 self.notify_forward_save_error(
-                    error.message().to_owned(),
+                    message,
                     self.target_generation,
                     form_identity.is_some(),
                     cx,
@@ -2264,9 +2333,12 @@ impl OperationsView {
                     match result {
                         Ok((definition, None)) => {
                             view.forward_edit_expected = None;
+                            view.forward_edit_was_active = false;
                             view.forward_edit_transient_id = None;
                             view.forward_add_host_expected = None;
+                            view.forward_form_error = None;
                             if let Some(inputs) = view.inputs.as_mut() {
+                                inputs.reset_forward_drafts();
                                 inputs.forward_form_open = next_forward_form_open(
                                     inputs.forward_form_open,
                                     ForwardFormTransition::CreateSucceeded,
@@ -2279,9 +2351,12 @@ impl OperationsView {
                         }
                         Ok((definition, Some(Ok(snapshot)))) => {
                             view.forward_edit_expected = None;
+                            view.forward_edit_was_active = false;
                             view.forward_edit_transient_id = None;
                             view.forward_add_host_expected = None;
+                            view.forward_form_error = None;
                             if let Some(inputs) = view.inputs.as_mut() {
+                                inputs.reset_forward_drafts();
                                 inputs.forward_form_open = next_forward_form_open(
                                     inputs.forward_form_open,
                                     ForwardFormTransition::CreateSucceeded,
@@ -2292,18 +2367,26 @@ impl OperationsView {
                                 format!("Started {}: {}", definition.config.name, snapshot.actual_bind),
                             ).to_string());
                         }
-                        Ok((_definition, Some(Err(error)))) => {
-                            view.forward_edit_expected = None;
+                        Ok((definition, Some(Err(error)))) => {
+                            // 定义已落盘但启动失败：保留弹窗并把刚保存的 definition 写回编辑基线，
+                            // 让用户修改冲突端口后直接更新原定义而不会重复创建。
+                            view.forward_edit_expected = Some(definition);
+                            view.forward_edit_was_active = false;
                             view.forward_edit_transient_id = None;
                             view.forward_add_host_expected = None;
                             if let Some(inputs) = view.inputs.as_mut() {
-                                inputs.forward_form_open = false;
+                                inputs.forward_form_open = next_forward_form_open(
+                                    inputs.forward_form_open,
+                                    ForwardFormTransition::CreateFailed,
+                                );
                             }
                             let message = crate::locale::text(
-                                format!("定义已保存，但启动未完成：{}。请核对清单；清理失败时先点停止。", error.public_message()),
-                                format!("Definition saved, but start did not complete: {}. Review the list; stop any entry whose cleanup failed.", error.public_message()),
+                                format!("定义已保存，但启动未完成：{}。可直接修改配置重试，或关闭后在列表中手动启动。", error.public_message()),
+                                format!("Definition saved, but start did not complete: {}. Adjust settings and retry here, or close and start it from the list.", error.public_message()),
                             ).to_string();
+                            view.forward_form_error = Some(message.clone());
                             view.status = Some(message.clone());
+                            view.status_is_success = false;
                             failure_message = Some(message);
                         }
                         Err(error) => {
@@ -2323,7 +2406,9 @@ impl OperationsView {
                             } else {
                                 error.public_message().to_owned()
                             };
+                            view.forward_form_error = Some(message.clone());
                             view.status = Some(message.clone());
+                            view.status_is_success = false;
                             if report_forward_save_error_immediately(error_code) {
                                 failure_message = Some(message);
                             }
@@ -2394,37 +2479,51 @@ impl OperationsView {
                     Ok(Some(actual)) if actual == expected => {
                         view.forward_save_pending = None;
                         view.forward_edit_expected = None;
-                            view.forward_edit_transient_id = None;
+                        view.forward_edit_was_active = false;
+                        view.forward_edit_transient_id = None;
                         view.forward_add_host_expected = None;
+                        view.forward_form_error = None;
                         if let Some(inputs) = view.inputs.as_mut() {
+                            inputs.reset_forward_drafts();
                             inputs.forward_form_open = false;
                         }
                         view.status = Some(crate::locale::text(
                             "已核对：定义已保存。尚未自动启动，可在列表中显式启动。",
                             "Verified: the definition was saved. It was not started automatically; start it from the list.",
                         ).to_string());
+                        view.status_is_success = true;
                     }
                     Ok(None) => {
                         view.forward_save_pending = None;
-                        view.status = Some(crate::locale::text(
+                        let message = crate::locale::text(
                             "已核对：原 ID 未保存。草稿已保留，可明确再次保存；未自动重试。",
                             "Verified: the original ID was not saved. The draft is retained; save again explicitly if needed. No automatic retry was made.",
-                        ).to_string());
-                        failure_message = view.status.clone();
+                        )
+                        .to_string();
+                        view.forward_form_error = Some(message.clone());
+                        view.status = Some(message.clone());
+                        view.status_is_success = false;
+                        failure_message = Some(message);
                     }
                     Ok(Some(_)) => {
-                        view.status = Some(crate::locale::text(
+                        let message = crate::locale::text(
                             "原 ID 的配置与提交内容不同。请返回列表核对并重新编辑，不要重复保存。",
                             "The saved content differs from this submission. Return to the list and review the current definition before editing again.",
-                        ).to_string());
-                        failure_message = view.status.clone();
+                        )
+                        .to_string();
+                        view.forward_form_error = Some(message.clone());
+                        view.status = Some(message.clone());
+                        view.status_is_success = false;
+                        failure_message = Some(message);
                     }
                     Err(error) => {
                         let message = crate::locale::text(
                             format!("保存结果尚未确认，核对失败：{}", error.public_message()),
                             format!("The save result is still unknown; verification failed: {}", error.public_message()),
                         ).to_string();
+                        view.forward_form_error = Some(message.clone());
                         view.status = Some(message.clone());
+                        view.status_is_success = false;
                         failure_message = Some(message);
                     }
                 }
@@ -2452,6 +2551,8 @@ impl OperationsView {
     }
 
     /// 人工结束核对只归档此次草稿，不把未知保存标为成功，也不覆盖当前磁盘定义。
+    /// 归档同时重置草稿，避免残留草稿永久锁死窗口迁移。
+    ///
     /// @author kongweiguang
     pub(super) fn archive_forward_save_review(&mut self, cx: &mut Context<Self>) {
         if self.busy || self.forward_save_pending.is_none() {
@@ -2459,13 +2560,16 @@ impl OperationsView {
         }
         self.forward_save_pending = None;
         self.forward_edit_expected = None;
+        self.forward_edit_was_active = false;
         self.forward_edit_transient_id = None;
         self.forward_add_host_expected = None;
+        self.forward_form_error = None;
         let forward_form_was_open = self
             .inputs
             .as_ref()
             .is_some_and(|inputs| inputs.forward_form_open);
         if let Some(inputs) = self.inputs.as_mut() {
+            inputs.reset_forward_drafts();
             inputs.forward_form_open = false;
         }
         if forward_form_was_open {
@@ -2475,7 +2579,84 @@ impl OperationsView {
             "已结束本次草稿核对，未确认保存成功；现有磁盘定义保持不变。",
             "The draft review was archived without confirming a successful save; current definitions were not modified.",
         ).to_string());
+        self.status_is_success = false;
         self.load_forwards(cx);
+        cx.notify();
+    }
+
+    /// 对处于 `Failed` 或 `Stopped` 状态的转发提供明确重试入口；
+    /// 若运行表中仍残留失败记录，先停止清理后再按原定义或配置重新启动，避免冲突报错。
+    ///
+    /// @author kongweiguang
+    #[allow(dead_code, reason = "供 Wave 3-C 端口转发 Failed 态重试入口消费")]
+    pub(super) fn retry_forward(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let matched = self
+            .forwards
+            .data()
+            .and_then(|rows| rows.iter().find(|row| row.forward.id == id))
+            .cloned();
+        let (persistent, transient_config, needs_stop) = match matched {
+            Some(row) => (
+                row.persistent,
+                (!row.persistent).then_some(row.forward.config),
+                row.forward.state == ForwardState::Failed,
+            ),
+            None => (true, None, true),
+        };
+        self.busy = true;
+        let cancellation = self.begin_operation_mutation();
+        let target_generation = self.target_generation;
+        let cancellation_status = cancellation.clone();
+        let operations = self.operations.clone();
+        let executor = self.executor.clone();
+        cx.spawn(async move |this, cx| {
+            let result = executor
+                .run_cancellable(cancellation, move |cancel| async move {
+                    if needs_stop
+                        && let Err(error) = operations.port_forwards.stop(&id).await
+                        && error.public_code() != PublicErrorCode::NotFound
+                    {
+                        return Err(error);
+                    }
+                    if cancel.is_cancelled() {
+                        return Err(AppError::cancelled("重试端口转发已取消"));
+                    }
+                    if persistent {
+                        operations.port_forwards.start_definition(&id, cancel).await
+                    } else if let Some(config) = transient_config {
+                        operations.port_forwards.start(config, cancel).await
+                    } else {
+                        Err(AppError::not_found("端口转发定义不存在"))
+                    }
+                })
+                .await;
+            let cancellation_requested = cancellation_status.is_cancelled();
+            cx.update(|app| {
+                let _ = this.update(app, |view, cx| {
+                    view.finish_operation_mutation();
+                    match result {
+                        Ok(snapshot) => view.set_forward_success_notice(
+                            crate::locale::text(
+                                format!("转发已重新启动：{}", snapshot.actual_bind),
+                                format!("Forward restarted: {}", snapshot.actual_bind),
+                            )
+                            .to_string(),
+                        ),
+                        Err(error) => {
+                            let message = mutation_error_message(error, cancellation_requested);
+                            view.status = Some(message.clone());
+                            view.status_is_success = false;
+                            view.notify_forward_error(message, target_generation, cx);
+                        }
+                    }
+                    view.load_forwards(cx);
+                });
+            });
+        })
+        .detach();
         cx.notify();
     }
 
@@ -2787,6 +2968,55 @@ fn server_sample_is_immediate(
             || last_sampled.is_none())
 }
 
+/// 规划本轮服务器监控需要请求的层级；首次无快照直接请求单次 `Full`，
+/// 已有快照时默认采 `Fast` 并按 TTL 补采过期的 `Slow` 与 `Static`。
+///
+/// @author kongweiguang
+pub(super) fn plan_server_monitor_tiers(
+    current: Option<&ServerInfoSnapshot>,
+    now_unix_ms: u64,
+) -> Vec<ServerInfoTier> {
+    let Some(current) = current else {
+        return vec![ServerInfoTier::Full];
+    };
+    let mut tiers = vec![ServerInfoTier::Fast];
+    if sampled_tier_expired(
+        current.sample_times.slow_at_unix_ms,
+        now_unix_ms,
+        Duration::from_secs(15),
+    ) {
+        tiers.push(ServerInfoTier::Slow);
+    }
+    if sampled_tier_expired(
+        current.sample_times.static_info_at_unix_ms,
+        now_unix_ms,
+        Duration::from_secs(300),
+    ) {
+        tiers.push(ServerInfoTier::Static);
+    }
+    tiers
+}
+
+/// 连续采样失败按指数退避（3s → 6s → 12s → 30s 上限），且不短于用户配置的基准周期；
+/// 任意一次采样成功即归零退避计数。
+///
+/// @author kongweiguang
+pub(super) fn server_monitor_backoff_delay(
+    base_interval: Duration,
+    consecutive_failures: u32,
+) -> Duration {
+    if consecutive_failures == 0 {
+        return base_interval;
+    }
+    let backoff_secs = match consecutive_failures {
+        1 => 3,
+        2 => 6,
+        3 => 12,
+        _ => 30,
+    };
+    base_interval.max(Duration::from_secs(backoff_secs))
+}
+
 /// 缺失或未来时间戳按过期处理，防止时钟差异让某一层长期停止刷新。
 fn sampled_tier_expired(sampled_at_unix_ms: Option<u64>, now_unix_ms: u64, ttl: Duration) -> bool {
     let Some(sampled_at_unix_ms) = sampled_at_unix_ms else {
@@ -3039,9 +3269,13 @@ pub(super) fn compose_config_endpoint(
     source_path: &str,
     working_directory: Option<&str>,
 ) -> Option<(FileEndpoint, String)> {
-    if source_path.trim().is_empty() || source_path.chars().any(char::is_control) {
+    let source_path = source_path.trim();
+    if source_path.is_empty() || source_path.chars().any(char::is_control) {
         return None;
     }
+    let working_directory = working_directory
+        .map(str::trim)
+        .filter(|dir| !dir.is_empty());
     match host_id {
         None => {
             let source = PathBuf::from(source_path);

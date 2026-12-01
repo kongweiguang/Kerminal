@@ -644,7 +644,8 @@ fn keyword_close_confirmation_preserves_or_discards_draft(app: &mut TestAppConte
         8.,
         "close-draft",
     );
-    click(visual, "preferences-close");
+    visual.update(|_, cx| panel.update(cx, |panel, cx| panel.request_close(cx)));
+    draw(visual);
     assert_rendered(visual, "preferences-close-cancel");
     click(visual, "preferences-close-cancel");
     assert_eq!(
@@ -659,7 +660,8 @@ fn keyword_close_confirmation_preserves_or_discards_draft(app: &mut TestAppConte
             .clone()),
         "close-draft"
     );
-    click(visual, "preferences-close");
+    visual.update(|_, cx| panel.update(cx, |panel, cx| panel.request_close(cx)));
+    draw(visual);
     click(visual, "preferences-close-discard");
     assert!(visual.update(|_, cx| panel.read(cx).keyword_editor.session.is_none()));
     assert!(
@@ -870,7 +872,8 @@ fn keyword_dense_list_keeps_close_and_quit_confirmation_focus(app: &mut TestAppC
         "dense focus fixture has only {observed_targets} targets"
     );
 
-    click(visual, "preferences-close");
+    visual.update(|_, cx| panel.update(cx, |panel, cx| panel.request_close(cx)));
+    draw(visual);
     deliver_confirmation_frame(visual);
     let (keep, discard) = visual.update(|_, cx| {
         let focus = &panel.read(cx).close_confirmation_focus;
@@ -1450,7 +1453,8 @@ fn keyword_submitted_save_survives_close_without_discard_prompt(app: &mut TestAp
     );
     click(visual, "keyword-save");
     assert!(visual.update(|_, cx| panel.read(cx).keyword_editor.save_pending.is_some()));
-    click(visual, "preferences-close");
+    visual.update(|_, cx| panel.update(cx, |panel, cx| panel.request_close(cx)));
+    draw(visual);
     assert!(!visual.update(|_, cx| panel.read(cx).close_confirmation));
     assert!(visual.update(|_, cx| panel.read(cx).keyword_editor.session.is_some()));
     pump_runtime(&runtime, visual);
@@ -1494,7 +1498,8 @@ fn keyword_close_discards_other_drafts_but_retains_pending_failure(app: &mut Tes
     fail_next.store(true, Ordering::SeqCst);
     click(visual, "keyword-save");
     assert!(visual.update(|_, cx| panel.read(cx).keyword_editor.save_pending.is_some()));
-    click(visual, "preferences-close");
+    visual.update(|_, cx| panel.update(cx, |panel, cx| panel.request_close(cx)));
+    draw(visual);
     assert!(
         visual.update(|_, cx| panel.read(cx).close_confirmation),
         "the other unsaved keyword draft must require confirmation"

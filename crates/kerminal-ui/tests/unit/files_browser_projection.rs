@@ -222,14 +222,14 @@ fn directory_creation_resolves_full_paths_and_rejects_roots() {
     );
 }
 
-/// 文件行高与 main 的 Compact、Comfortable、Spacious 设置映射一致。
+/// 文件行高与统一密度度量 UiMetrics::row_height（Compact 32 / Comfortable 36 / Spacious 40）保持一致。
 ///
 /// @author kongweiguang
 #[test]
 fn file_rows_follow_interface_density() {
-    assert_eq!(file_list_row_height(InterfaceDensity::Compact), 36.0);
-    assert_eq!(file_list_row_height(InterfaceDensity::Comfortable), 44.0);
-    assert_eq!(file_list_row_height(InterfaceDensity::Spacious), 48.0);
+    assert_eq!(file_list_row_height(InterfaceDensity::Compact), 32.0);
+    assert_eq!(file_list_row_height(InterfaceDensity::Comfortable), 36.0);
+    assert_eq!(file_list_row_height(InterfaceDensity::Spacious), 40.0);
 }
 
 /// 路径输入必须保留 endpoint 身份，并按当前主机的原生路径规则解析相对段。

@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, Div, Entity, FocusHandle, IntoElement, Keystroke,
+    AnyElement, ClickEvent, Context, Div, Entity, FocusHandle, FontWeight, IntoElement, Keystroke,
     SharedString,
     assets::IconName,
     base::Selectable,
@@ -17,7 +17,7 @@ use gpui_kit::{
     },
     div,
     prelude::*,
-    px, relative,
+    px, relative, rems,
 };
 use kerminal_application::preferences::{KeybindingPreference, KeybindingScope, SettingsSnapshot};
 
@@ -28,6 +28,10 @@ use crate::{
 
 use super::{
     KeyboardPlatform,
+    layout::{
+        settings_block, settings_disclosure, settings_group, settings_group_inner_radius,
+        settings_page_header, settings_scroll_page, settings_section_heading,
+    },
     panel::{PreferencesPanel, ShortcutBindingField, keyboard_platform},
     validate_settings,
     validation::{binding_for_platform, binding_is_customized, missing_default_keybindings},
@@ -467,7 +471,7 @@ pub(super) fn shortcut_display_scope(
     configured_scope
 }
 
-/// 将通知开关的稳定身份与当前设置投影放在同一组，避免行构造器依赖多组位置参数。
+/// 将通知开关的稳定身份、圆角位置与当前设置投影放在同一组，避免行构造器依赖多组位置参数。
 ///
 /// @author kongweiguang
 struct PolicyToggleConfig {
@@ -476,10 +480,13 @@ struct PolicyToggleConfig {
     label: SharedString,
     checked: bool,
     disabled: bool,
+    divider: bool,
+    first: bool,
+    last: bool,
 }
 
-/// 行与 Switch 共用受控回调；只用开关表达选中，避免设置列表被大面积强调色干扰。
-/// Switch 停止冒泡以免一次点击重复提交，禁用时不注册行点击。
+/// 行与 Switch 共用受控回调；以单层扁平细线行呈现，首尾行沿用容器同心圆角防止悬停底色溢出。
+/// Switch 停止冒泡以免一次点击重复提交，禁用时不注册行点击，且遵循桌面端默认指针光标约定。
 ///
 /// @author kongweiguang
 fn policy_toggle(
@@ -494,36 +501,42 @@ fn policy_toggle(
         label,
         checked,
         disabled,
+        divider,
+        first,
+        last,
     } = config;
     let on_change = Rc::new(on_change);
     let switch_change = Rc::clone(&on_change);
     let row_change = Rc::clone(&on_change);
     let switch_accessible_label = label.clone();
     let row_id = format!("desktop-policy-row-{id}");
+    let inner_radius = settings_group_inner_radius(theme);
     let mut row = div()
         .id(row_id)
         .w_full()
         .min_w(px(0.))
+        .when(divider, |row| row.border_t_1().border_color(theme.border))
+        .when(first, |row| row.rounded_t(inner_radius))
+        .when(last, |row| row.rounded_b(inner_radius))
+        .px(theme.metrics.panel_padding)
+        .py(theme.metrics.gap * 1.25)
+        .min_h(theme.metrics.toolbar_height)
         .flex()
         .items_center()
         .gap(theme.metrics.gap)
-        .px(theme.metrics.gap)
-        .py_2()
-        .min_h(theme.metrics.toolbar_height)
-        .rounded(theme.control_radius)
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.panel)
         .child(
             Icon::new(icon)
                 .size(theme.metrics.icon_size)
-                .text_color(theme.muted),
+                .text_color(theme.muted)
+                .flex_shrink_0(),
         )
         .child(
             div()
                 .flex_1()
                 .min_w(px(0.))
                 .text_size(theme.text_sm)
+                .font_weight(theme.settings_medium_font_weight())
+                .text_color(theme.foreground)
                 .child(label),
         )
         .child(
@@ -538,9 +551,11 @@ fn policy_toggle(
                 })),
         );
     if !disabled {
-        row = row.cursor_pointer().on_click(
-            cx.listener(move |panel, _: &ClickEvent, _, cx| row_change(panel, !checked, cx)),
-        );
+        row = row
+            .hover(move |style| style.bg(theme.surface_hover()))
+            .on_click(
+                cx.listener(move |panel, _: &ClickEvent, _, cx| row_change(panel, !checked, cx)),
+            );
     }
     row
 }
@@ -554,7 +569,11 @@ impl PreferencesPanel {
         }
     }
 
-    /// 秒输入仍统一换算为毫秒，折叠摘要按 main 规则四舍五入显示整秒；滚动根保持透明，避免覆盖弹框底色。
+    /// 秒输入仍统一换算为毫秒，折叠摘要按 main 规则四舍五入显示整秒；
+    /// 三个策略开关以扁平细线行放入单一分组，折叠区沿用统一圆角与表面令牌，
+    /// 并就近展示数值字段解析错误及页尾剩余校验问题，确保保存受阻原因始终可见。
+    ///
+    /// @author kongweiguang
     pub(super) fn render_desktop_settings(
         &mut self,
         theme: ThemeTokens,
@@ -567,23 +586,33 @@ impl PreferencesPanel {
         let advanced_expanded = self.desktop_about.advanced_expanded;
         let controls_locked = self.settings_controls_locked();
         let summary_seconds = notifications.min_duration_ms.saturating_add(500) / 1000;
+        let min_duration_error = self
+            .settings_input_errors
+            .get("notification_min_duration")
+            .map(String::as_str);
+        let throttle_error = self
+            .settings_input_errors
+            .get("notification_throttle")
+            .map(String::as_str);
+        let issue_rows = self
+            .settings_issues
+            .iter()
+            .map(|issue| super::render_settings::settings_issue_row(issue, theme))
+            .collect::<Vec<_>>();
+        let remaining_input_errors = self
+            .settings_input_errors
+            .iter()
+            .filter(|&(&key, _)| {
+                !advanced_expanded
+                    || !matches!(key, "notification_min_duration" | "notification_throttle")
+            })
+            .map(|(_, message)| super::render_settings::issue_row(message, theme))
+            .collect::<Vec<_>>();
+        let has_issues = !issue_rows.is_empty() || !remaining_input_errors.is_empty();
 
-        let notification_card = div()
+        let notification_card = settings_group(theme)
             .id("settings-desktop-notifications")
-            .w_full()
-            .p_4()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .rounded(theme.radius_panel)
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.panel)
-            .child(card_heading(
-                IconName::BellRing,
-                crate::locale::text("桌面通知", "Desktop notifications"),
-                theme,
-            ))
+            .overflow_hidden()
             .child(policy_toggle(
                 PolicyToggleConfig {
                     id: "desktop-notifications-enabled".into(),
@@ -591,6 +620,9 @@ impl PreferencesPanel {
                     label: crate::locale::text("启用桌面通知", "Enable desktop notifications"),
                     checked: notifications.enabled,
                     disabled: controls_locked,
+                    divider: false,
+                    first: true,
+                    last: false,
                 },
                 theme,
                 cx,
@@ -608,6 +640,9 @@ impl PreferencesPanel {
                     label: crate::locale::text("仅在后台通知", "Notify only in the background"),
                     checked: notifications.background_only,
                     disabled: controls_locked,
+                    divider: true,
+                    first: false,
+                    last: false,
                 },
                 theme,
                 cx,
@@ -625,6 +660,9 @@ impl PreferencesPanel {
                     label: crate::locale::text("只通知重要事件", "Notify important events only"),
                     checked: notifications.important_only,
                     disabled: controls_locked,
+                    divider: true,
+                    first: false,
+                    last: true,
                 },
                 theme,
                 cx,
@@ -636,132 +674,86 @@ impl PreferencesPanel {
                 },
             ));
 
-        // Keep the disclosure as one semantic button, but own its content layout so the title stays left and the summary stays right.
-        let advanced_button = Button::new("desktop-notifications-advanced-toggle")
+        let advanced_body = div()
             .w_full()
-            .min_h(px(44.))
-            .px_0()
-            .py_0()
-            .rounded(theme.radius_sm)
-            .accessibility_label(crate::locale::text(
-                "高级通知设置",
-                "Advanced notification settings",
-            ))
-            .custom(
-                ButtonCustomVariant::new(cx)
-                    .color(theme.panel)
-                    .foreground(theme.foreground)
-                    .hover(theme.hover)
-                    .active(theme.panel),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .px_3()
-                    .py_2()
-                    .child(
-                        Icon::new(if advanced_expanded {
-                            IconName::ChevronDown
-                        } else {
-                            IconName::ChevronRight
-                        })
-                        .text_color(theme.muted),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .text_size(theme.text_sm)
-                            .text_color(theme.foreground)
-                            .child(crate::locale::text(
-                                "高级通知设置",
-                                "Advanced notification settings",
-                            )),
-                    )
-                    .child(
-                        div()
-                            .text_size(theme.text_xs)
-                            .text_color(theme.muted)
-                            .child(crate::locale::text(
-                                format!("{summary_seconds} 秒"),
-                                format!("{summary_seconds} sec"),
-                            )),
-                    ),
-            )
-            .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
+            .flex()
+            .flex_wrap()
+            .gap(theme.metrics.gap * 1.5)
+            .child(notification_number_field(NotificationNumberFieldConfig {
+                id: "desktop-duration-threshold",
+                label: crate::locale::text("耗时阈值", "Duration threshold"),
+                help: crate::locale::text(
+                    "前台任务低于该时长不发通知。",
+                    "Foreground tasks below this duration do not notify.",
+                ),
+                input: &self.settings_inputs.notification_min_duration,
+                range: crate::locale::text("1–120", "1–120"),
+                error: min_duration_error,
+                disabled: controls_locked,
+                theme,
+            }))
+            .child(notification_number_field(NotificationNumberFieldConfig {
+                id: "desktop-event-throttle",
+                label: crate::locale::text("同类事件节流", "Same-event throttling"),
+                help: crate::locale::text(
+                    "同类事件在该时间内只发一次。",
+                    "Send each event type at most once during this interval.",
+                ),
+                input: &self.settings_inputs.notification_throttle,
+                range: crate::locale::text("0–600", "0–600"),
+                error: throttle_error,
+                disabled: controls_locked,
+                theme,
+            }));
+
+        let advanced = settings_disclosure(
+            super::layout::SettingsDisclosureSpec {
+                button_id: "desktop-notifications-advanced-toggle".into(),
+                title: crate::locale::text("高级通知设置", "Advanced notification settings"),
+                summary: Some(crate::locale::text(
+                    format!("{summary_seconds} 秒"),
+                    format!("{summary_seconds} sec"),
+                )),
+                expanded: advanced_expanded,
+                disabled: false,
+            },
+            cx.listener(|panel, _: &ClickEvent, _, cx| {
                 panel.desktop_about.advanced_expanded = !panel.desktop_about.advanced_expanded;
                 cx.notify();
-            }));
-        let mut advanced = div()
-            .id("desktop-notifications-advanced")
-            .w_full()
-            .overflow_hidden()
-            .flex()
-            .flex_col()
-            .rounded(theme.radius_sm)
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.panel)
-            .child(advanced_button);
-        if advanced_expanded {
-            advanced = advanced.child(
-                div()
-                    .w_full()
-                    .border_t_1()
-                    .border_color(theme.border)
-                    .p_3()
-                    .child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .flex_wrap()
-                            .gap_3()
-                            .child(notification_number_field(
-                                "desktop-duration-threshold",
-                                crate::locale::text("耗时阈值", "Duration threshold"),
-                                crate::locale::text(
-                                    "前台任务低于该时长不发通知。",
-                                    "Foreground tasks below this duration do not notify.",
-                                ),
-                                &self.settings_inputs.notification_min_duration,
-                                crate::locale::text("1–120", "1–120"),
-                                controls_locked,
-                                theme,
-                            ))
-                            .child(notification_number_field(
-                                "desktop-event-throttle",
-                                crate::locale::text("同类事件节流", "Same-event throttling"),
-                                crate::locale::text(
-                                    "同类事件在该时间内只发一次。",
-                                    "Send each event type at most once during this interval.",
-                                ),
-                                &self.settings_inputs.notification_throttle,
-                                crate::locale::text("0–600", "0–600"),
-                                controls_locked,
-                                theme,
-                            )),
-                    ),
-            );
-        }
+            }),
+            Some(advanced_body.into_any_element()),
+            theme,
+            cx,
+        )
+        .id("desktop-notifications-advanced")
+        .overflow_hidden();
 
-        div()
-            .id("settings-desktop-page")
-            .flex_1()
-            .min_h(px(0.))
-            .overflow_y_scroll()
-            .track_scroll(&self.content_scroll)
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(notification_card)
-            .child(advanced)
-            .child(self.render_save_notice(theme))
+        settings_scroll_page("settings-desktop-page", &self.content_scroll, theme)
+            .child(settings_block().child(settings_page_header(
+                crate::locale::text("通知", "Notifications"),
+                Some(crate::locale::text(
+                    "控制后台任务与终端事件的系统桌面通知行为。",
+                    "Control system desktop notifications for background tasks and terminal events.",
+                )),
+                None,
+                theme,
+            )))
+            .child(settings_block().child(notification_card))
+            .child(settings_block().child(advanced))
+            .when(has_issues, |page| {
+                page.child(
+                    settings_block()
+                        .gap(theme.metrics.gap / 2.)
+                        .children(issue_rows)
+                        .children(remaining_input_errors),
+                )
+            })
+            .child(settings_block().child(self.render_save_notice(theme)))
     }
 
-    /// 关于页按当前事务提供取消动作，沿用行布局与按钮忙态避免误操作。
+    /// 关于页在限宽画布内呈现产品身份摘要与细线信息行，操作按钮只保留在对应行内避免重复 ID。
+    ///
+    /// @author kongweiguang
     pub(super) fn render_about_settings(
         &mut self,
         theme: ThemeTokens,
@@ -855,33 +847,103 @@ impl PreferencesPanel {
         } else {
             theme.muted
         };
-        let about_card = div()
-            .id("settings-about-card")
+
+        let identity_header = div()
             .w_full()
-            .p(theme.metrics.panel_padding)
+            .px(theme.metrics.panel_padding)
+            .py(theme.metrics.panel_padding * 1.1)
             .flex()
-            .flex_col()
-            .gap_4()
-            .rounded(theme.radius_panel)
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.panel)
-            .child(card_heading(
-                IconName::Info,
-                crate::locale::text("关于 Kerminal", "About Kerminal"),
-                theme,
-            ))
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(theme.metrics.gap)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(rems(12.))
+                    .flex()
+                    .items_center()
+                    .gap(theme.metrics.gap * 1.25)
+                    .child(
+                        div()
+                            .w(rems(2.75))
+                            .h(rems(2.75))
+                            .rounded(theme.radius)
+                            .bg(theme.surface_selected())
+                            .border_1()
+                            .border_color(theme.accent.opacity(0.28))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                Icon::new(IconName::Terminal)
+                                    .size(rems(1.35))
+                                    .text_color(theme.accent),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_size(theme.text_heading)
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(theme.foreground)
+                                            .child("Kerminal"),
+                                    )
+                                    .child(
+                                        div()
+                                            .px_2()
+                                            .py(px(2.))
+                                            .rounded_full()
+                                            .border_1()
+                                            .border_color(theme.border)
+                                            .bg(theme.muted_surface())
+                                            .font_family("monospace")
+                                            .text_size(theme.text_xs)
+                                            .text_color(theme.muted)
+                                            .child(version.clone()),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_size(theme.text_xs)
+                                    .text_color(theme.muted)
+                                    .child(crate::locale::text(
+                                        "原生桌面终端与远程工作台",
+                                        "Native desktop terminal and remote workbench",
+                                    )),
+                            ),
+                    ),
+            );
+
+        let about_card = settings_group(theme)
+            .id("settings-about-card")
+            .child(identity_header)
             .child(
                 div()
                     .id("settings-about-list")
                     .w_full()
+                    .border_t_1()
+                    .border_color(theme.border)
                     .child(about_row(
                         IconName::Hash,
                         crate::locale::text("版本", "Version"),
                         version,
                         None,
                         None,
-                        true,
+                        false,
                         theme,
                     ))
                     .child(about_row(
@@ -908,25 +970,28 @@ impl PreferencesPanel {
                         update_status,
                         Some(about_status_badge(update_label, update_tone, theme)),
                         update.as_ref().map(|_| actions.into_any_element()),
-                        false,
+                        true,
                         theme,
                     )),
             );
 
-        div()
-            .id("settings-about-page")
-            .flex_1()
-            .min_h(px(0.))
-            .overflow_y_scroll()
-            .track_scroll(&self.content_scroll)
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(about_card)
-            .child(self.render_save_notice(theme))
+        settings_scroll_page("settings-about-page", &self.content_scroll, theme)
+            .child(settings_block().child(settings_page_header(
+                crate::locale::text("关于", "About"),
+                Some(crate::locale::text(
+                    "应用版本、开源许可与自动更新状态。",
+                    "Application version, license, and update status.",
+                )),
+                None,
+                theme,
+            )))
+            .child(settings_block().child(about_card))
+            .child(settings_block().child(self.render_save_notice(theme)))
     }
 
-    /// 三平台分段选择只改变当前投影，保存时仅修改所选平台字段。
+    /// 三平台分段选择只改变当前投影，保存时仅修改所选平台字段；
+    /// 滚动根不画外框，各作用域以独立标题 + 单层扁平分组呈现。
+    ///
     /// @author kongweiguang
     pub(super) fn render_keybindings_settings(
         &mut self,
@@ -956,75 +1021,54 @@ impl PreferencesPanel {
             .enumerate()
             .filter(|(_, binding)| main_settings_shortcut_visible(&binding.action))
             .collect::<Vec<_>>();
-        let mut body = div()
-            .id("settings-shortcuts-page")
-            .flex_1()
-            .min_h(px(0.))
-            .overflow_y_scroll()
-            .track_scroll(&self.content_scroll)
-            .flex()
-            .flex_col()
-            .gap_4()
-            .p_4()
-            .rounded(theme.radius_panel)
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.panel);
 
         let platform_picker = div()
-            .id("settings-shortcut-header")
-            .w_full()
+            .id("settings-shortcut-platform")
             .flex()
-            .flex_wrap()
             .items_center()
-            .gap_3()
+            .gap_1()
+            .p(px(2.))
+            .rounded(theme.control_radius)
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.muted_surface())
+            .flex_shrink_0()
+            .child(platform_button(
+                KeyboardPlatform::Windows,
+                platform,
+                disabled,
+                theme,
+                cx,
+            ))
+            .child(platform_button(
+                KeyboardPlatform::Linux,
+                platform,
+                disabled,
+                theme,
+                cx,
+            ))
+            .child(platform_button(
+                KeyboardPlatform::Mac,
+                platform,
+                disabled,
+                theme,
+                cx,
+            ));
+
+        let mut body = settings_scroll_page("settings-shortcuts-page", &self.content_scroll, theme)
             .child(
-                div()
-                    .flex_1()
-                    .min_w(px(160.))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .text_size(theme.text_sm)
-                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .child(Icon::new(IconName::Keyboard).text_color(theme.muted))
-                    .child(crate::locale::text("快捷键", "Keyboard shortcuts")),
-            )
-            .child(
-                div()
-                    .id("settings-shortcut-platform")
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .p(px(2.))
-                    .rounded(theme.control_radius)
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.background)
-                    .flex_shrink_0()
-                    .child(platform_button(
-                        KeyboardPlatform::Windows,
-                        platform,
-                        disabled,
+                settings_block()
+                    .id("settings-shortcut-header")
+                    .child(settings_page_header(
+                        crate::locale::text("快捷键", "Keyboard shortcuts"),
+                        Some(crate::locale::text(
+                            "按平台查看与录制快捷键；点击铅笔录制组合键，按 Escape 取消。",
+                            "View and record shortcuts by platform. Click the pencil to record, or press Escape to cancel.",
+                        )),
+                        Some(platform_picker.into_any_element()),
                         theme,
-                        cx,
-                    ))
-                    .child(platform_button(
-                        KeyboardPlatform::Linux,
-                        platform,
-                        disabled,
-                        theme,
-                        cx,
-                    ))
-                    .child(platform_button(
-                        KeyboardPlatform::Mac,
-                        platform,
-                        disabled,
-                        theme,
-                        cx,
                     )),
             );
-        body = body.child(platform_picker);
 
         for scope in groups {
             let mut bindings = visible_bindings
@@ -1043,43 +1087,7 @@ impl PreferencesPanel {
             if bindings.is_empty() {
                 continue;
             }
-            let mut group = div()
-                .id(format!("settings-shortcut-group-{}", scope_key(scope)))
-                .w_full()
-                .border_t_1()
-                .border_color(theme.border)
-                .pt_3()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .px_1()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(160.))
-                                .text_size(theme.text_xs)
-                                .font_weight(theme.settings_medium_font_weight())
-                                .child(scope_heading(scope)),
-                        )
-                        .child(count_badge(bindings.len(), theme)),
-                );
-
-            let mut rows = div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .overflow_hidden()
-                .rounded(theme.radius_sm)
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.panel);
+            let mut rows = settings_group(theme).overflow_hidden();
             for (row_index, (_, binding)) in bindings.iter().enumerate() {
                 let binding = *binding;
                 let capture = self
@@ -1143,14 +1151,22 @@ impl PreferencesPanel {
                         platform,
                         customized,
                         disabled,
-                        last_in_group: row_index + 1 == bindings.len(),
+                        divider: row_index > 0,
                         theme,
                         issues,
                     },
                     cx,
                 ));
             }
-            group = group.child(rows);
+            let group = settings_block()
+                .id(format!("settings-shortcut-group-{}", scope_key(scope)))
+                .gap(theme.metrics.gap)
+                .child(settings_section_heading(
+                    scope_heading(scope),
+                    Some(count_badge(bindings.len(), theme).into_any_element()),
+                    theme,
+                ))
+                .child(rows);
             body = body.child(group);
         }
 
@@ -1166,86 +1182,88 @@ impl PreferencesPanel {
             )
         };
         body.child(
-            div()
-                .w_full()
-                .border_t_1()
-                .border_color(theme.border)
-                .px_1()
-                .pt_3()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_3()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(160.))
-                        .text_size(theme.text_xs)
-                        .text_color(theme.muted)
-                        .child(footer_hint),
-                )
-                .when(missing_shortcut_count > 0, |footer| {
-                    footer.child(
-                        Button::new("settings-shortcut-restore-missing")
-                            .compact()
-                            .ghost()
-                            .icon(IconName::RotateCcw)
-                            .label(crate::locale::text(
-                                "恢复缺失动作",
-                                "Restore missing actions",
-                            ))
-                            .tooltip(crate::locale::text(
-                                "新增默认快捷键已在运行期自动生效；点击将缺失动作写入配置以便查看或自定义，保留已有自定义行",
-                                "New default shortcuts are already active at runtime; click to write missing actions into settings while keeping existing rows.",
-                            ))
-                            .accessibility_label(crate::locale::text(
-                                "恢复缺失动作",
-                                "Restore missing actions",
-                            ))
-                            .disabled(disabled)
-                            .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
-                                panel.restore_missing_shortcuts(cx)
-                            })),
+            settings_block().child(
+                div()
+                    .w_full()
+                    .border_t_1()
+                    .border_color(theme.border)
+                    .pt(theme.metrics.gap * 1.25)
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap(theme.metrics.gap)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(rems(12.))
+                            .text_size(theme.text_xs)
+                            .text_color(theme.muted)
+                            .child(footer_hint),
                     )
-                }),
+                    .when(missing_shortcut_count > 0, |footer| {
+                        footer.child(
+                            Button::new("settings-shortcut-restore-missing")
+                                .compact()
+                                .outline()
+                                .icon(IconName::RotateCcw)
+                                .label(crate::locale::text(
+                                    "恢复缺失动作",
+                                    "Restore missing actions",
+                                ))
+                                .tooltip(crate::locale::text(
+                                    "新增默认快捷键已在运行期自动生效；点击将缺失动作写入配置以便查看或自定义，保留已有自定义行",
+                                    "New default shortcuts are already active at runtime; click to write missing actions into settings while keeping existing rows.",
+                                ))
+                                .accessibility_label(crate::locale::text(
+                                    "恢复缺失动作",
+                                    "Restore missing actions",
+                                ))
+                                .disabled(disabled)
+                                .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
+                                    panel.restore_missing_shortcuts(cx)
+                                })),
+                        )
+                    }),
+            ),
         )
-        .child(self.render_save_notice(theme))
+        .child(settings_block().child(self.render_save_notice(theme)))
     }
 }
 
-/// 卡片静态标题图标统一使用次要中性色，与外观设置页保持一致，不把品牌强调色散落到装饰图标上。
+/// 桌面通知数值字段的标签、范围、输入实体与就近校验错误参数组，避免长参数列表。
 ///
 /// @author kongweiguang
-fn card_heading(
-    icon: IconName,
-    title: impl Into<SharedString>,
-    theme: ThemeTokens,
-) -> impl IntoElement {
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .text_size(theme.text_sm)
-        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-        .child(Icon::new(icon).text_color(theme.muted))
-        .child(title.into())
-}
-
-/// 提供秒单位提示，但输入实体沿用设置表单统一的解析和错误保留语义。
-/// @author kongweiguang
-fn notification_number_field(
+struct NotificationNumberFieldConfig<'a> {
     id: &'static str,
-    label: impl Into<SharedString>,
-    help: impl Into<SharedString>,
-    input: &Entity<InputState>,
-    range: impl Into<SharedString>,
+    label: SharedString,
+    help: SharedString,
+    input: &'a Entity<InputState>,
+    range: SharedString,
+    error: Option<&'a str>,
     disabled: bool,
     theme: ThemeTokens,
-) -> impl IntoElement {
+}
+
+/// 提供秒单位提示与就近解析错误反馈，输入实体沿用设置表单统一的解析和错误保留语义。
+///
+/// @author kongweiguang
+fn notification_number_field(config: NotificationNumberFieldConfig<'_>) -> impl IntoElement {
+    let NotificationNumberFieldConfig {
+        id,
+        label,
+        help,
+        input,
+        range,
+        error,
+        disabled,
+        theme,
+    } = config;
+    let error_text = error.map(str::to_owned);
     div()
         .id(id)
         .flex_1()
-        .min_w(px(220.))
+        .min_w(rems(13.))
         .flex()
         .flex_col()
         .gap_1()
@@ -1253,13 +1271,8 @@ fn notification_number_field(
             div()
                 .text_size(theme.text_xs)
                 .font_weight(theme.settings_medium_font_weight())
-                .child(label.into()),
-        )
-        .child(
-            div()
-                .text_size(theme.text_xs)
-                .text_color(theme.muted)
-                .child(help.into()),
+                .text_color(theme.field_label)
+                .child(label),
         )
         .child(
             div()
@@ -1269,7 +1282,10 @@ fn notification_number_field(
                 .child(
                     super::render_settings::settings_input(input, theme)
                         .disabled(disabled)
-                        .w(px(120.)),
+                        .when(error_text.is_some(), |field| {
+                            field.border_color(theme.error)
+                        })
+                        .w(rems(7.5)),
                 )
                 .child(
                     div()
@@ -1281,32 +1297,51 @@ fn notification_number_field(
                     div()
                         .text_size(theme.text_xs)
                         .text_color(theme.muted)
-                        .child(range.into()),
+                        .child(range),
                 ),
         )
+        .child(
+            div()
+                .text_size(theme.text_xs)
+                .text_color(theme.muted)
+                .child(help),
+        )
+        .when_some(error_text, |col, message| {
+            col.child(
+                div()
+                    .id(format!("{id}-error"))
+                    .text_size(theme.text_xs)
+                    .text_color(theme.error)
+                    .child(message),
+            )
+        })
 }
 
-/// 将图标与标题放在同一横排，避免状态徽标或多行说明改变对齐基准。
-/// 右侧操作以整行内容为基准居中，窄窗口至少留出半行给正文，让按钮组优先换行。
+/// 将图标与标题放在同一横排，避免状态徽标或多行说明改变对齐基准；
+/// 使用顶部 1px 细线与标准分组内边距，和全站设置行保持一致。
+///
+/// @author kongweiguang
 fn about_row(
     icon: IconName,
     label: impl Into<SharedString>,
     detail: impl Into<SharedString>,
     status: Option<Div>,
     actions: Option<AnyElement>,
-    divided: bool,
+    divider: bool,
     theme: ThemeTokens,
 ) -> impl IntoElement {
     let icon_size = theme.metrics.icon_size;
     let gap = theme.metrics.gap;
     div()
         .w_full()
+        .min_w(px(0.))
+        .when(divider, |row| row.border_t_1().border_color(theme.border))
+        .px(theme.metrics.panel_padding)
+        .py(gap * 1.25)
         .flex()
         .flex_wrap()
         .items_center()
         .gap(gap)
-        .when(divided, |row| row.border_b_1().border_color(theme.border))
-        .py(gap)
         .child(
             div()
                 .flex_1()
@@ -1335,6 +1370,7 @@ fn about_row(
                                     div()
                                         .text_size(theme.text_sm)
                                         .font_weight(theme.settings_medium_font_weight())
+                                        .text_color(theme.foreground)
                                         .child(label.into()),
                                 )
                                 .children(status),
@@ -1396,9 +1432,7 @@ fn platform_button(
                 .active(theme.surface_selected()),
         );
     } else {
-        button = button
-            .ghost()
-            .custom(super::render_settings::settings_ghost_variant(theme, cx));
+        button = button.custom(super::render_settings::settings_ghost_variant(theme, cx));
     }
     button.on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
         panel.cancel_shortcut_capture(cx);
@@ -1494,7 +1528,7 @@ fn shortcut_control(
                     .child(
                         Button::new(format!("shortcut-add-stroke-{suffix}"))
                             .compact()
-                            .ghost()
+                            .custom(super::render_settings::settings_ghost_variant(theme, cx))
                             .icon(IconName::Plus)
                             .tooltip(crate::locale::text("添加下一段", "Add next stroke"))
                             .accessibility_label(crate::locale::text(
@@ -1509,7 +1543,7 @@ fn shortcut_control(
                     .child(
                         Button::new(format!("shortcut-confirm-{suffix}"))
                             .compact()
-                            .ghost()
+                            .custom(super::render_settings::settings_ghost_variant(theme, cx))
                             .icon(IconName::Check)
                             .tooltip(crate::locale::text("确认快捷键", "Confirm shortcut"))
                             .accessibility_label(crate::locale::text(
@@ -1524,7 +1558,7 @@ fn shortcut_control(
                     .child(
                         Button::new(format!("shortcut-cancel-{suffix}"))
                             .compact()
-                            .ghost()
+                            .custom(super::render_settings::settings_ghost_variant(theme, cx))
                             .icon(IconName::X)
                             .tooltip(crate::locale::text("取消录制", "Cancel recording"))
                             .accessibility_label(crate::locale::text(
@@ -1574,9 +1608,10 @@ fn shortcut_control(
                 .truncate()
                 .px_2()
                 .py_1()
-                .rounded(theme.radius_sm)
+                .rounded(theme.control_radius)
                 .border_1()
                 .border_color(theme.border)
+                .bg(theme.field_surface())
                 .text_size(theme.text_xs)
                 .text_color(if unassigned {
                     theme.muted
@@ -1589,7 +1624,7 @@ fn shortcut_control(
         .child(
             Button::new(format!("shortcut-record-{suffix}"))
                 .compact()
-                .ghost()
+                .custom(super::render_settings::settings_ghost_variant(theme, cx))
                 .icon(IconName::Pencil)
                 .tooltip(crate::locale::text("录制快捷键", "Record shortcut"))
                 .accessibility_label(crate::locale::text("录制快捷键", "Record shortcut"))
@@ -1707,7 +1742,7 @@ struct ShortcutRowConfig<'a> {
     platform: KeyboardPlatform,
     customized: bool,
     disabled: bool,
-    last_in_group: bool,
+    divider: bool,
     theme: ThemeTokens,
     issues: Vec<String>,
 }
@@ -1728,7 +1763,7 @@ fn shortcut_row(
         platform,
         customized,
         disabled,
-        last_in_group,
+        divider,
         theme,
         issues,
     } = config;
@@ -1738,7 +1773,7 @@ fn shortcut_row(
         && crate::keybindings::KeybindingAction::from_id(&binding.action).is_some();
     let reset = Button::new(format!("shortcut-reset-{}", binding.action))
         .compact()
-        .ghost()
+        .custom(super::render_settings::settings_ghost_variant(theme, cx))
         .icon(IconName::RotateCcw)
         .disabled(!editable || !customized)
         .tooltip(crate::locale::text("恢复默认", "Restore default"))
@@ -1763,19 +1798,17 @@ fn shortcut_row(
         .id(format!("shortcut-row-{}", binding.action))
         .w_full()
         .min_w(px(0.))
+        .when(divider, |row| row.border_t_1().border_color(theme.border))
+        .px(theme.metrics.panel_padding)
+        .py(theme.metrics.gap * 1.25)
         .flex()
         .flex_wrap()
         .items_start()
-        .gap_3()
-        .px_3()
-        .py_3()
-        .when(!last_in_group, |row| {
-            row.border_b_1().border_color(theme.border)
-        })
+        .gap(theme.metrics.gap)
         .child(
             div()
                 .flex_1()
-                .min_w(px(240.))
+                .min_w(rems(14.))
                 .flex()
                 .flex_col()
                 .gap_1()
@@ -1783,6 +1816,7 @@ fn shortcut_row(
                     div()
                         .text_size(theme.text_sm)
                         .font_weight(theme.settings_medium_font_weight())
+                        .text_color(theme.foreground)
                         .child(label),
                 )
                 .child(
@@ -1810,9 +1844,9 @@ fn shortcut_row(
         )
         .child(
             div()
-                .w(px(205.))
-                .max_w(px(320.))
-                .min_w(px(160.))
+                .w(rems(13.))
+                .max_w(rems(20.))
+                .min_w(rems(10.))
                 .flex()
                 .flex_col()
                 .gap_1()
@@ -1906,7 +1940,7 @@ fn shortcut_metadata_badge(
         .rounded_full()
         .border_1()
         .border_color(theme.border)
-        .bg(theme.background)
+        .bg(theme.muted_surface())
         .text_size(theme.text_xs)
         .text_color(theme.muted);
     if monospace {

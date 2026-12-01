@@ -371,8 +371,8 @@ fn render_entry_row(view: TreeEntryRowView<'_>) -> AnyElement {
             .child(disclosure)
             .on_click(|_, _, cx| cx.stop_propagation());
     }
-    let indent =
-        theme.metrics.gap + theme.metrics.icon_size * (tree_entry.depth() as f32 * 14. / 16.);
+    let indent = theme.metrics.panel_padding
+        + theme.metrics.icon_size * (tree_entry.depth() as f32 * 14. / 16.);
     let click_entity = pane_entity.clone();
     let click_entry = entry.clone();
     let checkbox_entity = pane_entity.clone();
@@ -430,13 +430,12 @@ fn render_entry_row(view: TreeEntryRowView<'_>) -> AnyElement {
         .h(theme.metrics.row_height)
         .flex_shrink_0()
         .pl(indent)
-        .pr_2()
+        .pr(theme.metrics.panel_padding)
         .flex()
         .items_center()
-        .gap_2()
+        .gap(theme.metrics.gap)
         .border_b_1()
         .border_color(theme.border)
-        .rounded_sm()
         .bg(browser::file_entry_surface(
             theme,
             selected,
@@ -552,11 +551,12 @@ fn render_retry_row(
         .w_full()
         .h(theme.metrics.row_height)
         .flex_shrink_0()
-        .pl(theme.metrics.gap + theme.metrics.icon_size * (tree_entry.depth() as f32 * 14. / 16.))
-        .pr_2()
+        .pl(theme.metrics.panel_padding
+            + theme.metrics.icon_size * (tree_entry.depth() as f32 * 14. / 16.))
+        .pr(theme.metrics.panel_padding)
         .flex()
         .items_center()
-        .gap_2()
+        .gap(theme.metrics.gap)
         .cursor_pointer()
         .hover(|style| style.bg(theme.surface_hover()))
         .text_size(theme.text_sm)
@@ -597,11 +597,12 @@ fn render_placeholder_row(tree_entry: &TreeEntry, theme: ThemeTokens) -> AnyElem
         .w_full()
         .h(theme.metrics.row_height)
         .flex_shrink_0()
-        .pl(theme.metrics.gap + theme.metrics.icon_size * (tree_entry.depth() as f32 * 14. / 16.))
-        .pr_2()
+        .pl(theme.metrics.panel_padding
+            + theme.metrics.icon_size * (tree_entry.depth() as f32 * 14. / 16.))
+        .pr(theme.metrics.panel_padding)
         .flex()
         .items_center()
-        .gap_2()
+        .gap(theme.metrics.gap)
         .text_size(theme.text_sm)
         .text_color(theme.subtle)
         .child(icon)

@@ -42,7 +42,7 @@ pub(super) struct HostDrawerLayout {
 /// @author kongweiguang
 pub(super) fn render_compact_host_drawer(
     host_navigation: Option<Entity<HostNavigation>>,
-    footer: AnyElement,
+    footer: Option<AnyElement>,
     layout: HostDrawerLayout,
     theme: ThemeTokens,
     panel_background: gpui_kit::Hsla,
@@ -133,7 +133,7 @@ pub(super) fn render_compact_host_drawer(
                         ),
                 )
                 .child(navigation)
-                .child(footer)
+                .children(footer)
                 .focus_trap("workbench-compact-host-drawer-focus-trap", focus_handle),
         )
         .into_any_element()

@@ -414,9 +414,9 @@ impl RootView {
                     }
                 }
                 BuiltinPageRoute::Preferences => {
-                    self.set_center_panel(CenterPanel::Preferences, window, cx);
-                    if !self.preferences_modal_open {
-                        return Err(AppError::conflict("设置窗口未能打开"));
+                    self.open_preferences_tab(window, cx);
+                    if !self.preferences_tab_is_selected() {
+                        return Err(AppError::conflict("设置标签页未能打开"));
                     }
                 }
                 BuiltinPageRoute::Commands => {

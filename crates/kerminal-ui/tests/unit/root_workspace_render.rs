@@ -75,6 +75,7 @@ fn projection(pane_id: PaneId, session_id: SessionId) -> WorkspacePaneProjection
         session_action: None,
         session_disconnected: false,
         broadcast: Default::default(),
+        recording: Default::default(),
     }
 }
 

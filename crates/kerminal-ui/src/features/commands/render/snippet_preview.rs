@@ -6,7 +6,7 @@ use gpui_kit::{
     ClickEvent, Context, InteractiveElement as _, IntoElement, StatefulInteractiveElement as _,
     assets::IconName,
     component::{
-        Disableable as _,
+        ActiveTheme as _, Disableable as _,
         button::{Button, ButtonVariants},
     },
     div,
@@ -18,7 +18,13 @@ use zeroize::Zeroize;
 
 use crate::theme::ThemeTokens;
 
-use super::super::super::{CommandsView, snippet_browser::SnippetInlinePreview};
+use super::super::super::{
+    CommandsView,
+    snippet_browser::{SnippetInlinePreview, snippet_preview_copy_is_allowed},
+    snippet_fill::{
+        TerminalFillAction, render_selected_snippet_direct, render_selected_snippet_preview,
+    },
+};
 
 impl CommandsView {
     /// 预览从表单实体读取模板，与发送共享同一未保存正文，避免编辑器关闭后展示旧定义。
@@ -101,11 +107,14 @@ impl CommandsView {
                     );
                 }
 
-                let command = self
-                    .snippet_command
-                    .update(cx, |input, _| input.text().to_string());
-                let rendered_for_fill =
-                    super::super::super::snippet_fill::render_selected_snippet_direct(self, cx);
+                let (preview_command, preview_sensitive) =
+                    render_selected_snippet_preview(self, cx).unwrap_or_else(|| {
+                        (
+                            self.snippet_command.read(cx).text().to_string(),
+                            self.selected_snippet_sensitive,
+                        )
+                    });
+                let rendered_for_fill = render_selected_snippet_direct(self, cx);
                 let terminal_fill_multiline = rendered_for_fill
                     .as_ref()
                     .is_some_and(|rendered| terminal_fill_command_is_multiline(&rendered.command));
@@ -115,20 +124,37 @@ impl CommandsView {
                 if let Some(mut rendered) = rendered_for_fill {
                     rendered.command.zeroize();
                 }
-                let command_label = crate::locale::text("命令模板", "Command template");
-                let copy_label = crate::locale::text("复制片段模板", "Copy snippet template");
+                let has_variables = !self.snippet_variables.is_empty();
+                let copy_allowed = snippet_preview_copy_is_allowed(preview_sensitive);
+                let copy_label = if !copy_allowed {
+                    crate::locale::text(
+                        "含敏感值的命令不能复制",
+                        "Commands with sensitive values cannot be copied",
+                    )
+                } else if has_variables {
+                    crate::locale::text("复制展开命令", "Copy rendered command")
+                } else {
+                    crate::locale::text("复制命令", "Copy command")
+                };
+                let mono_font = cx.theme().mono_font_family.clone();
                 let variables = self.render_snippet_runtime_variables(theme, cx);
                 let fill_primary = self.snippet_default_action == SnippetDefaultAction::Insert;
                 let run_primary = self.snippet_default_action == SnippetDefaultAction::Run;
                 let fill_blocked = self.snippet_terminal_fill_blocked();
+                let fill_loading =
+                    self.snippet_terminal_fill_action_in_flight(TerminalFillAction::Fill);
+                let run_loading =
+                    self.snippet_terminal_fill_action_in_flight(TerminalFillAction::Run);
+                let builtin_reconciling = self.builtin_copy_requires_reconciliation();
                 let has_target = self.ui_session_binding.is_some() && self.session_id.is_some();
                 let can_edit = !self.snippet_saving
                     && !self.confirm_snippet_delete
                     && self.pending_snippet_transition.is_none()
                     && !self.snippet_terminal_fill_in_flight();
                 let can_fill = !self.snippet_saving
+                    && !self.confirm_snippet_delete
                     && self.pending_snippet_transition.is_none()
-                    && !self.snippet_terminal_fill_in_flight();
+                    && !fill_blocked;
                 let can_fill_terminal = can_fill
                     && has_target
                     && self.snippet_execution.is_some()
@@ -145,11 +171,11 @@ impl CommandsView {
                     div()
                         .id("snippet-preview-runtime-variables")
                         .w_full()
-                        .max_h(px(144.))
+                        .max_h(px(180.))
                         .overflow_y_scroll()
                         .flex()
                         .flex_col()
-                        .gap_1()
+                        .gap(theme.metrics.gap)
                         .children(variables)
                 });
 
@@ -162,38 +188,26 @@ impl CommandsView {
                         ))
                         .w_full()
                         .min_w(px(0.))
-                        .px_3()
-                        .pb_3()
+                        .px(theme.metrics.panel_padding)
+                        .pb(theme.metrics.panel_padding)
                         .flex()
                         .flex_col()
-                        .gap_3()
+                        .gap(theme.metrics.gap)
                         .child(
                             div()
+                                .id("snippet-preview-command-template")
                                 .w_full()
-                                .min_w(px(0.))
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .text_size(theme.text_xs)
-                                        .text_color(theme.muted)
-                                        .child(command_label),
-                                )
-                                .child(
-                                    div()
-                                        .id("snippet-preview-command-template")
-                                        .w_full()
-                                        .max_h(px(88.))
-                                        .overflow_x_scroll()
-                                        .overflow_y_scroll()
-                                        .p_3()
-                                        .rounded_md()
-                                        .bg(theme.materials.panel)
-                                        .text_size(theme.text_xs)
-                                        .text_color(theme.foreground)
-                                        .child(command),
-                                ),
+                                .max_h(px(96.))
+                                .overflow_x_scroll()
+                                .overflow_y_scroll()
+                                .px(theme.metrics.gap)
+                                .py(theme.metrics.gap)
+                                .rounded(theme.control_radius)
+                                .bg(theme.code_surface())
+                                .font_family(mono_font)
+                                .text_size(theme.text_xs)
+                                .text_color(theme.foreground)
+                                .child(preview_command),
                         )
                         .when_some(variable_body, |panel, variables| panel.child(variables))
                         .when(terminal_fill_multiline, |panel| {
@@ -214,32 +228,37 @@ impl CommandsView {
                                 .flex()
                                 .flex_wrap()
                                 .items_center()
-                                .gap_2()
-                                .border_t_1()
-                                .border_color(theme.border)
-                                .pt_2()
+                                .gap(theme.metrics.gap / 2.)
+                                .pt(theme.metrics.gap / 2.)
                                 .child(
                                     div()
                                         .flex()
                                         .items_center()
-                                        .gap_1()
+                                        .gap(theme.metrics.gap / 2.)
                                         .child(
-                                            Button::new(format!(
-                                                "snippet-preview-copy-{}-{}",
-                                                preview_origin(key),
-                                                key.snippet_id
-                                            ))
+                                            crate::ui_button::icon_button(
+                                                format!(
+                                                    "snippet-preview-copy-{}-{}",
+                                                    preview_origin(key),
+                                                    key.snippet_id
+                                                ),
+                                                IconName::Copy,
+                                                copy_label.clone(),
+                                            )
                                             .compact()
-                                            .ghost()
-                                            .w(px(32.))
-                                            .h(px(32.))
-                                            .icon(IconName::Copy)
-                                            .accessibility_label(copy_label.clone())
                                             .tooltip(copy_label)
+                                            .disabled(!copy_allowed)
                                             .on_click(cx.listener({
                                                 let key = key.clone();
                                                 move |view, _: &ClickEvent, _, cx| {
-                                                    view.copy_snippet_inline_preview(key.clone(), cx);
+                                                    if has_variables {
+                                                        view.copy_snippet_preview(key.clone(), cx);
+                                                    } else {
+                                                        view.copy_snippet_inline_preview(
+                                                            key.clone(),
+                                                            cx,
+                                                        );
+                                                    }
                                                 }
                                             })),
                                         )
@@ -247,31 +266,61 @@ impl CommandsView {
                                             key.origin
                                                 == kerminal_domain::commands::SnippetCatalogOrigin::Builtin,
                                             |actions| {
-                                                actions.child(
-                                                    Button::new(format!(
-                                                        "snippet-preview-save-to-mine-{}",
-                                                        key.snippet_id
-                                                    ))
-                                                    .compact()
-                                                    .ghost()
-                                                    .w(px(32.))
-                                                    .h(px(32.))
-                                                    .icon(IconName::Plus)
-                                                    .accessibility_label(crate::locale::text(
+                                                let save_label = if builtin_reconciling {
+                                                    crate::locale::text(
+                                                        "查询保存结果",
+                                                        "Check save result",
+                                                    )
+                                                } else {
+                                                    crate::locale::text(
                                                         "保存到我的片段",
                                                         "Save to my snippets",
-                                                    ))
-                                                    .tooltip(crate::locale::text(
-                                                        "保存到我的片段",
-                                                        "Save to my snippets",
-                                                    ))
-                                                    .disabled(!can_edit)
-                                                    .on_click(cx.listener(
-                                                        |view, _: &ClickEvent, window, cx| {
-                                                            view.save_builtin_snippet_as_user(window, cx);
-                                                        },
-                                                    )),
-                                                )
+                                                    )
+                                                };
+                                                if builtin_reconciling {
+                                                    actions.child(
+                                                        Button::new(format!(
+                                                            "snippet-preview-save-to-mine-{}",
+                                                            key.snippet_id
+                                                        ))
+                                                        .compact()
+                                                        .secondary()
+                                                        .icon(IconName::RefreshCw)
+                                                        .label(save_label.clone())
+                                                        .tooltip(save_label)
+                                                        .loading(self.snippet_saving)
+                                                        .disabled(!can_edit)
+                                                        .on_click(cx.listener(
+                                                            |view, _: &ClickEvent, window, cx| {
+                                                                view.save_builtin_snippet_as_user(
+                                                                    window, cx,
+                                                                );
+                                                            },
+                                                        )),
+                                                    )
+                                                } else {
+                                                    actions.child(
+                                                        crate::ui_button::icon_button(
+                                                            format!(
+                                                                "snippet-preview-save-to-mine-{}",
+                                                                key.snippet_id
+                                                            ),
+                                                            IconName::Plus,
+                                                            save_label.clone(),
+                                                        )
+                                                        .compact()
+                                                        .tooltip(save_label)
+                                                        .loading(self.snippet_saving)
+                                                        .disabled(!can_edit)
+                                                        .on_click(cx.listener(
+                                                            |view, _: &ClickEvent, window, cx| {
+                                                                view.save_builtin_snippet_as_user(
+                                                                    window, cx,
+                                                                );
+                                                            },
+                                                        )),
+                                                    )
+                                                }
                                             },
                                         )
                                         .when(
@@ -286,8 +335,7 @@ impl CommandsView {
                                                             key.snippet_id
                                                         ))
                                                         .compact()
-                                                        .h(px(32.))
-                                                        .secondary()
+                                                        .ghost()
                                                         .label(crate::locale::text("编辑", "Edit"))
                                                         .disabled(!can_edit)
                                                         .on_click(cx.listener({
@@ -302,20 +350,20 @@ impl CommandsView {
                                                         })),
                                                     )
                                                     .child(
-                                                        Button::new(format!(
-                                                            "snippet-preview-delete-{}-{}",
-                                                            preview_origin(key),
-                                                            key.snippet_id
-                                                        ))
+                                                        crate::ui_button::icon_button(
+                                                            format!(
+                                                                "snippet-preview-delete-{}-{}",
+                                                                preview_origin(key),
+                                                                key.snippet_id
+                                                            ),
+                                                            IconName::Trash,
+                                                            crate::locale::text(
+                                                                "删除我的片段",
+                                                                "Delete my snippet",
+                                                            ),
+                                                        )
                                                         .compact()
-                                                        .danger()
-                                                        .w(px(32.))
-                                                        .h(px(32.))
-                                                        .icon(IconName::Trash)
-                                                        .accessibility_label(crate::locale::text(
-                                                            "删除我的片段",
-                                                            "Delete my snippet",
-                                                        ))
+                                                        .text_color(theme.error)
                                                         .tooltip(crate::locale::text(
                                                             "删除我的片段",
                                                             "Delete my snippet",
@@ -336,14 +384,14 @@ impl CommandsView {
                                                         })),
                                                     )
                                             },
-                                        )
+                                        ),
                                 )
                                 .child(
                                     div()
                                         .ml_auto()
                                         .flex()
                                         .items_center()
-                                        .gap_1()
+                                        .gap(theme.metrics.gap / 2.)
                                         .when(!self.compact_layout, |actions| {
                                             actions.child(
                                                 Button::new(format!(
@@ -352,7 +400,6 @@ impl CommandsView {
                                                     key.snippet_id
                                                 ))
                                                 .compact()
-                                                .h(px(32.))
                                                 .when(fill_primary, Button::primary)
                                                 .when(!fill_primary, Button::secondary)
                                                 .label(crate::locale::text("填入草稿", "Fill draft"))
@@ -376,9 +423,9 @@ impl CommandsView {
                                                     key.snippet_id
                                                 ))
                                                 .compact()
-                                                .h(px(32.))
                                                 .when(fill_primary, Button::primary)
                                                 .when(!fill_primary, Button::secondary)
+                                                .loading(fill_loading)
                                                 .label(crate::locale::text("填入", "Fill"))
                                                 .tooltip(crate::locale::text(
                                                     "填入当前终端输入行，不提交命令",
@@ -399,9 +446,9 @@ impl CommandsView {
                                                 key.snippet_id
                                             ))
                                             .compact()
-                                            .h(px(32.))
                                             .when(run_primary, Button::primary)
                                             .when(!run_primary, Button::secondary)
+                                            .loading(run_loading)
                                             .label(if self.compact_layout {
                                                 crate::locale::text("运行", "Run")
                                             } else {
@@ -421,7 +468,7 @@ impl CommandsView {
                                                     }
                                                 },
                                             )),
-                                        )
+                                        ),
                                 ),
                         )
                         .into_any_element(),

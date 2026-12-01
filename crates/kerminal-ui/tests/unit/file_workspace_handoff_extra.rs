@@ -431,3 +431,176 @@ fn mismatched_source_cannot_handoff_to_another_host(app: &mut TestAppContext) {
         );
     });
 }
+
+/// 真实打开右栏 SFTP 并处于树形视图时，从展开子目录打开文件后，
+/// 切换至文件宿主标签的右栏仍保持树形视图，且跨标签新建 SFTP 面板继承该视图偏好。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn tree_view_open_file_preserves_tree_mode_in_activated_host_workspace(app: &mut TestAppContext) {
+    use crate::features::files::FilesViewMode;
+    use kerminal_application::preferences::ToolRailToolId;
+    use kerminal_domain::files::FileEntryKind;
+
+    let host = HostId::new();
+    let source_tab = TabId::new();
+    let source_pane = PaneId::new();
+    let directory = support::remote_endpoint(&host, "/manual");
+    let sub_dir = support::remote_entry(&directory, "sub", FileEntryKind::Directory);
+    let nested_file = support::remote_entry(&sub_dir.endpoint, "nested.txt", FileEntryKind::File);
+    let second_file = support::remote_entry(&sub_dir.endpoint, "second.txt", FileEntryKind::File);
+    let (_file_runtime, files, transfers, executor, _) = support::services();
+    let files_for_editor = files.clone();
+    let initial_endpoint = directory.clone();
+    let (_root_runtime, root, visual) =
+        crate::root::external_auth::tests::host_file_workspace_fixture(app, move |mut services| {
+            services.files = Some(files);
+            services.transfers = Some(transfers);
+            services.initial_file_endpoint = Some(initial_endpoint);
+            services.executor = executor;
+            services.file_editor = Some(FileEditorService::new(files_for_editor));
+            services
+        });
+
+    visual.update(|window, app| {
+        root.update(app, |root, cx| {
+            let mut controller = WorkspaceController::from_missing().expect("空工作区");
+            let mut snapshot = controller.snapshot().clone();
+            snapshot.active_tab_id = Some(source_tab.clone());
+            snapshot.focused_pane_id = Some(source_pane.clone());
+            snapshot.selected_machine_id = Some(host.as_str().to_owned());
+            snapshot.terminal_tabs.push(WorkspaceSessionTab::Terminal {
+                id: source_tab.clone(),
+                tab_group_id: None,
+                title: "source".into(),
+                machine_id: host.as_str().to_owned(),
+                layout: TerminalLayoutNode::pane(source_pane.clone()),
+            });
+            snapshot.terminal_panes.push(WorkspaceSessionPane {
+                id: source_pane.clone(),
+                title: "source".into(),
+                machine_id: host.as_str().to_owned(),
+                mode: WorkspacePaneMode::Ssh,
+                target: Some(WorkspaceTargetRef::Ssh {
+                    host_id: host.clone(),
+                }),
+                remote_host_id: Some(host.clone()),
+                container_id: None,
+                profile_id: None,
+                shell: None,
+                args: None,
+                cwd: None,
+                current_cwd: None,
+                env: None,
+                remote_command: None,
+                tmux_binding: None,
+                prompt: String::new(),
+                status: WorkspaceMachineStatus::Offline,
+                latency_ms: None,
+                local_machine_scope: None,
+                output_history: None,
+            });
+            controller
+                .synchronize_snapshot(snapshot)
+                .expect("来源标签有效");
+            root.workspace_files = WorkspaceFileRuntime::from_snapshot(controller.snapshot());
+            root.workspace_controller = Some(controller);
+            root.workspace_load_pending = false;
+            root.center_panel = CenterPanel::Terminal;
+            root.reconcile_tab_tool_contents(window, cx);
+            // 真实打开右栏 SFTP 工具面板并渲染同步，复现用户真实交互链路。
+            root.toggle_tool_rail_panel(ToolRailToolId::Sftp, window, cx);
+            root.ensure_sftp_panel(window, cx);
+        });
+    });
+
+    let source_sftp = root.read_with(visual, |root, _| {
+        root.sftp_panel
+            .clone()
+            .expect("来源终端标签已创建真实右栏 SFTP 面板")
+    });
+
+    // 切换到树形视图、展开子目录并点开子目录文件。
+    visual.update(|_, app| {
+        source_sftp.update(app, |pane, cx| {
+            pane.set_compact_layout(true, cx);
+            support::seed_compact_listing(pane, directory.clone(), vec![sub_dir.clone()]);
+            pane.toggle_tree_view_for_test(cx);
+            assert_eq!(pane.view_mode(), FilesViewMode::Tree);
+            pane.seed_expanded_tree_subdirectory_for_test(
+                directory.clone(),
+                vec![sub_dir.clone()],
+                sub_dir.endpoint.clone(),
+                vec![nested_file.clone(), second_file.clone()],
+            );
+            assert!(pane.capture_file_browser_context(cx).is_some());
+            pane.open_entry_for_test(1, nested_file.clone(), cx);
+        });
+    });
+
+    // 根因 A/B/C 验证：激活文件宿主标签后，右栏 SFTP 面板保持 Tree 且未退回 List。
+    let host_sftp = root.read_with(visual, |root, cx| {
+        assert_eq!(root.preferred_files_view_mode, FilesViewMode::Tree);
+        let owner = root
+            .workspace_files
+            .host_workspace_for_endpoint(&nested_file.endpoint)
+            .expect("已创建文件宿主标签");
+        assert_eq!(
+            root.workspace_controller
+                .as_ref()
+                .and_then(|controller| controller.snapshot().active_tab_id.clone()),
+            Some(owner)
+        );
+        let active_sftp = root
+            .sftp_panel
+            .clone()
+            .expect("文件宿主标签在首帧同步前已创建右栏 SFTP 面板");
+        let pane = active_sftp.read(cx);
+        assert_eq!(
+            pane.view_mode(),
+            FilesViewMode::Tree,
+            "树形视图打开子目录文件后右栏必须保持 Tree，不得退回 List"
+        );
+        assert!(
+            pane.tree_visible_endpoints_for_test()
+                .contains(&nested_file.endpoint),
+            "树形展开的子目录文件应在文件宿主右栏中保留"
+        );
+        active_sftp
+    });
+
+    // 根因 A 补充验证：若宿主标签已有运行中的 sftp_panel（即便被切成 List），从树形源再次打开文件也应同步沿用 Tree。
+    visual.update(|window, app| {
+        host_sftp.update(app, |pane, cx| {
+            pane.set_file_view_mode(FilesViewMode::List, cx);
+        });
+        root.update(app, |root, cx| {
+            let event = WorkspaceTabEvent::Activate(source_tab.clone());
+            assert!(root.handle_workspace_tab_event(&event, window, cx));
+            root.activate_workspace_tab(&source_tab, window, cx);
+            root.reconcile_tab_tool_contents(window, cx);
+        });
+        source_sftp.update(app, |pane, cx| {
+            assert_eq!(pane.view_mode(), FilesViewMode::Tree);
+            pane.open_entry_for_test(1, second_file.clone(), cx);
+        });
+    });
+    root.read_with(visual, |root, cx| {
+        let active_sftp = root.sftp_panel.as_ref().expect("宿主 SFTP 面板仍在运行");
+        assert_eq!(
+            active_sftp.read(cx).view_mode(),
+            FilesViewMode::Tree,
+            "复用既有宿主 SFTP 面板时也应沿用来源树形视图模式"
+        );
+    });
+
+    // 根因 C 验证：新创建的 SFTP 面板默认继承 preferred_files_view_mode（Tree）。
+    visual.update(|window, app| {
+        root.update(app, |root, cx| {
+            root.sftp_panel = None;
+            root.ensure_sftp_panel(window, cx);
+            let created = root.sftp_panel.as_ref().expect("重新创建的 SFTP 面板");
+            assert_eq!(created.read(cx).view_mode(), FilesViewMode::Tree);
+        });
+    });
+}

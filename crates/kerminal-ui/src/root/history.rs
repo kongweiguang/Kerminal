@@ -1,18 +1,25 @@
-//! 历史填入复用可见终端 writer，焦点返回由 Root 核对当前标签、目标和用户焦点意图。
+//! 历史填入与终端录制管理复用统一应用服务；焦点返回、目录打开与内置编辑器打开由 Root 核对。
 //!
 //! @author kongweiguang
 
 use std::sync::Arc;
 
-use gpui_kit::{AppContext as _, Context, Entity, Subscription, Window};
-use kerminal_application::{commands::SnippetExecutionService, preferences::ToolRailToolId};
+use gpui_kit::{AppContext as _, Context, Entity, Subscription, WeakEntity, Window};
+use kerminal_application::{
+    commands::SnippetExecutionService, configuration_directory::ConfigurationDirectoryKind,
+    preferences::ToolRailToolId,
+};
+use kerminal_domain::{files::FileEndpoint, identity::SessionId};
 
-use crate::features::commands::{LogsTerminalFillCompleted, LogsView};
+use crate::features::{
+    commands::{LogsPanelTab, LogsRecordingEvent, LogsTerminalFillCompleted, LogsView},
+    workspace_panes::PaneRecordingAction,
+};
 
 use super::{AppServices, CenterPanel, RootView};
 
 impl RootView {
-    /// 每个标签独立保留历史展示状态，但填入仍使用同一应用服务与 session writer。
+    /// 每个标签独立保留历史与录制列表状态，但填入和录制管理均使用共享应用服务。
     ///
     /// @author kongweiguang
     pub(super) fn create_logs_view(
@@ -26,23 +33,27 @@ impl RootView {
             services.sessions.clone(),
         ));
         let executor = services.executor.clone();
+        let session_logs = services.session_logs.clone();
         Some(cx.new(|cx| {
             let mut view = LogsView::new(commands, executor, window, cx);
             view.set_terminal_fill_service(Some(fill), cx);
+            view.set_session_logs_service(session_logs, cx);
             view
         }))
     }
 
-    /// 订阅随历史 Entity 在标签缓存间转移，旧面板回执不能抢当前终端的焦点。
+    /// 订阅随历史 Entity 在标签缓存间转移，同时承接历史填入焦点归还与录制文件动作。
     ///
     /// @author kongweiguang
     pub(super) fn subscribe_logs_view(
         view: Option<&Entity<LogsView>>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<Subscription> {
-        let view = view?;
-        Some(cx.subscribe_in(
+    ) -> Vec<Subscription> {
+        let Some(view) = view else {
+            return Vec::new();
+        };
+        let fill_sub = cx.subscribe_in(
             view,
             window,
             |root, source, event: &LogsTerminalFillCompleted, window, cx| {
@@ -85,6 +96,239 @@ impl RootView {
                 };
                 root.focus_terminal_canvas_target(&event.binding, handler, tools, window, cx);
             },
-        ))
+        );
+        let recording_sub = cx.subscribe_in(
+            view,
+            window,
+            |root, source, event: &LogsRecordingEvent, window, cx| {
+                if root
+                    .logs_view
+                    .as_ref()
+                    .is_none_or(|view| view.entity_id() != source.entity_id())
+                {
+                    return;
+                }
+                match event.clone() {
+                    LogsRecordingEvent::OpenInEditor { path } => {
+                        let opened = root.open_file_endpoint_with_lease(
+                            FileEndpoint::Local { path },
+                            None,
+                            window,
+                            cx,
+                        );
+                        if !opened {
+                            root.set_action_status(
+                                "当前无法在编辑器中打开该录制文件。",
+                                "Could not open the recording in the editor right now.",
+                                cx,
+                            );
+                        }
+                    }
+                    LogsRecordingEvent::RevealInFolder { file_name } => {
+                        root.reveal_session_log_file(file_name, cx);
+                    }
+                    LogsRecordingEvent::OpenDirectory => {
+                        root.open_session_logs_directory(cx);
+                    }
+                    LogsRecordingEvent::StopActiveRecording { session_id } => {
+                        root.stop_recording_for_session_from_logs(
+                            session_id,
+                            Some(source.downgrade()),
+                            cx,
+                        );
+                    }
+                    LogsRecordingEvent::StartActiveRecording {
+                        tab_id,
+                        pane_id,
+                        format,
+                    } => {
+                        root.handle_pane_recording_action(
+                            tab_id,
+                            pane_id,
+                            PaneRecordingAction::Start(format),
+                            window,
+                            cx,
+                        );
+                    }
+                    LogsRecordingEvent::ExportActiveTerminal { tab_id, pane_id } => {
+                        root.export_pane_terminal_output(tab_id, pane_id, window, cx);
+                    }
+                    LogsRecordingEvent::SaveCommandAsSnippet { command } => {
+                        root.open_new_snippet_from_history(command, window, cx);
+                    }
+                }
+            },
+        );
+        vec![fill_sub, recording_sub]
+    }
+
+    /// 响应右栏历史行“保存为片段…”菜单：校验片段能力可用后打开片段编辑器并预填命令。
+    ///
+    /// @author kongweiguang
+    fn open_new_snippet_from_history(
+        &mut self,
+        command: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.commands_content_enabled() {
+            self.set_action_status(
+                "命令片段功能已禁用，未打开编辑器。",
+                "Snippets are disabled; the editor was not opened.",
+                cx,
+            );
+            return;
+        }
+        self.ensure_tool_panel_visible(ToolRailToolId::Snippets, window, cx);
+        let Some(commands) = self.commands_view.clone() else {
+            self.set_action_status(
+                "命令片段服务尚未装配。",
+                "The snippet editor is unavailable.",
+                cx,
+            );
+            return;
+        };
+        commands.update(cx, |view, cx| {
+            view.open_new_snippet_from_command(command, window, cx);
+        });
+    }
+
+    /// 把停止录制的完成或失败回执同步回发起方与当前可见的 `LogsView`，避免忙态永久挂死。
+    ///
+    /// @author kongweiguang
+    pub(super) fn finish_recording_stop_for_logs(
+        &mut self,
+        logs_source: Option<WeakEntity<LogsView>>,
+        session_id: &SessionId,
+        error: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut notified_entity = None;
+        if let Some(source) = logs_source.and_then(|weak| weak.upgrade()) {
+            notified_entity = Some(source.entity_id());
+            source.update(cx, |view, cx| {
+                view.finish_stop_recording(session_id, error.clone(), cx);
+            });
+        }
+        if let Some(current) = self.logs_view.clone()
+            && notified_entity != Some(current.entity_id())
+        {
+            current.update(cx, |view, cx| {
+                view.finish_stop_recording(session_id, error, cx);
+            });
+        }
+    }
+
+    /// 确保右侧“命令历史 / 终端录制”面板处于可见状态并切到“终端录制”页；已打开时不误关闭。
+    ///
+    /// @author kongweiguang
+    pub(super) fn open_recordings_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.services.session_logs.is_none() {
+            self.set_action_status(
+                "终端录制能力尚未装配。",
+                "Terminal recording is unavailable.",
+                cx,
+            );
+            return;
+        }
+        let tool = ToolRailToolId::Logs;
+        if !self.tool_rail_tool_enabled(tool) {
+            self.set_action_status(
+                "右侧「命令历史」工具已隐藏，请先在工具栏设置中启用，或直接打开录制目录。",
+                "The Command History rail tool is hidden; enable it in toolbar settings or open the recordings folder.",
+                cx,
+            );
+            return;
+        }
+        let panels = self
+            .tool_rail_state
+            .clone()
+            .project(&self.current_tool_rail_settings())
+            .panels;
+        let already_visible = [panels.attached, panels.left, panels.bottom, panels.center]
+            .contains(&Some(tool))
+            || self.tool_rail_rendered_compact == (true, Some(tool));
+        if !already_visible {
+            self.activate_tool_rail_panel_from_shortcut(tool, window, cx);
+        }
+        if let Some(view) = self.logs_view.clone() {
+            view.update(cx, |view, cx| {
+                view.select_tab(LogsPanelTab::Recordings, cx);
+            });
+        }
+        cx.notify();
+    }
+
+    /// 录制启停或终端导出完成后通知右侧录制管理列表异步刷新，保持红点与文件列表同步。
+    ///
+    /// @author kongweiguang
+    pub(super) fn refresh_recordings_panel(&mut self, cx: &mut Context<Self>) {
+        if let Some(view) = self.logs_view.clone() {
+            view.update(cx, |view, cx| {
+                view.refresh_recordings(cx);
+            });
+        }
+    }
+
+    /// 经固定配置目录端口在系统文件管理器中打开 `logs/sessions` 目录。
+    ///
+    /// @author kongweiguang
+    pub(super) fn open_session_logs_directory(&mut self, cx: &mut Context<Self>) {
+        let Some(directory_service) = self.services.configuration_directory.clone() else {
+            self.set_action_status(
+                "当前构建未启用打开目录能力。",
+                "Opening directories is unavailable in this build.",
+                cx,
+            );
+            return;
+        };
+        let executor = self.services.executor.clone();
+        cx.spawn(async move |root, cx| {
+            let result = executor
+                .run(move |cancel| async move {
+                    directory_service
+                        .open(ConfigurationDirectoryKind::SessionLogs, cancel)
+                        .await
+                })
+                .await;
+            let _ = root.update(cx, |root, cx| {
+                if let Err(error) = result {
+                    root.status = Some(error.public_message().to_owned().into());
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// 经固定目录端口在系统文件管理器中定位单条录制/导出文件，仅传递单段文件名。
+    ///
+    /// @author kongweiguang
+    pub(super) fn reveal_session_log_file(&mut self, file_name: String, cx: &mut Context<Self>) {
+        let Some(directory_service) = self.services.configuration_directory.clone() else {
+            self.set_action_status(
+                "当前构建未启用定位文件能力。",
+                "Revealing files is unavailable in this build.",
+                cx,
+            );
+            return;
+        };
+        let executor = self.services.executor.clone();
+        cx.spawn(async move |root, cx| {
+            let result = executor
+                .run(move |cancel| async move {
+                    directory_service
+                        .reveal_session_log(file_name, cancel)
+                        .await
+                })
+                .await;
+            let _ = root.update(cx, |root, cx| {
+                if let Err(error) = result {
+                    root.status = Some(error.public_message().to_owned().into());
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 }

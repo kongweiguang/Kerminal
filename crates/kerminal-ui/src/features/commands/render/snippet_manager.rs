@@ -8,7 +8,7 @@ use gpui_kit::{
     Window,
     assets::IconName,
     component::{
-        Disableable, Icon,
+        ActiveTheme as _, Disableable, Icon,
         button::{Button, ButtonVariants},
     },
     div,
@@ -66,7 +66,8 @@ impl CommandsView {
         let history_loaded = self.snippet_history_loaded;
         let history_is_empty = self.snippet_history_entries.is_empty();
         let clear_confirm = self.snippet_usage_clear_confirm;
-        let manager_status = self.status.clone();
+        let manager_status = self.snippet_manager_status.clone();
+        let mono_font = cx.theme().mono_font_family.clone();
         let history_rows = self
             .snippet_history_entries
             .iter()
@@ -78,11 +79,11 @@ impl CommandsView {
                     .compact()
                     .ghost()
                     .w_full()
-                    .h(px(32.))
+                    .h(theme.metrics.row_height)
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .font_family("monospace")
+                    .font_family(mono_font.clone())
                     .tooltip(command.clone())
                     .label(command)
                     .on_click(cx.listener(move |view, _: &ClickEvent, window, cx| {
@@ -104,43 +105,43 @@ impl CommandsView {
                     .id("snippet-library-manager-header")
                     .w_full()
                     .flex()
-                    .items_start()
-                    .gap_4()
-                    .px_5()
-                    .py_4()
+                    .items_center()
+                    .gap(theme.metrics.gap)
+                    .px(theme.metrics.dialog_padding)
+                    .py(theme.metrics.panel_padding)
                     .border_b_1()
                     .border_color(theme.border)
                     .child(
                         div()
                             .flex_1()
                             .min_w(px(0.))
-                            .text_size(px(17.))
-                            .line_height(px(24.))
+                            .text_size(theme.text_heading)
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .child(crate::locale::text("片段库管理", "Snippet library")),
                     )
                     .child(
-                        Button::new("snippet-manager-close")
-                            .compact()
-                            .ghost()
-                            .w(px(36.))
-                            .h(px(36.))
-                            .rounded(theme.control_radius)
-                            .disabled(manager_busy)
-                            .icon(IconName::X)
-                            .accessibility_label(crate::locale::text(
+                        crate::ui_button::icon_button(
+                            "snippet-manager-close",
+                            IconName::X,
+                            crate::locale::text(
                                 "关闭片段库管理",
                                 "Close snippet library manager",
-                            ))
-                            .tooltip(crate::locale::text("关闭", "Close"))
-                            .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
-                                if view.snippet_validation_running
-                                    || view.snippet_directory_request_pending
-                                {
-                                    view.status = None;
-                                }
-                                view.close_snippet_library_manager(cx);
-                            })),
+                            ),
+                        )
+                        .compact()
+                        .w(theme.metrics.control_height)
+                        .h(theme.metrics.control_height)
+                        .rounded(theme.control_radius)
+                        .disabled(manager_busy)
+                        .tooltip(crate::locale::text("关闭", "Close"))
+                        .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+                            if view.snippet_validation_running
+                                || view.snippet_directory_request_pending
+                            {
+                                view.snippet_manager_status = None;
+                            }
+                            view.close_snippet_library_manager(cx);
+                        })),
                     ),
             )
             .child(
@@ -155,8 +156,8 @@ impl CommandsView {
                             .w_full()
                             .flex()
                             .flex_col()
-                            .px_5()
-                            .py_4()
+                            .px(theme.metrics.dialog_padding)
+                            .py(theme.metrics.panel_padding)
                             .child(
                                 snippet_manager_action_row(
                                     "snippet-manager-config-row",
@@ -172,45 +173,37 @@ impl CommandsView {
                                     div()
                                         .flex()
                                         .items_center()
-                                        .gap_2()
+                                        .gap(theme.metrics.gap)
                                         .child(
-                                            Button::new("snippet-manager-copy-directory")
-                                                .compact()
-                                                .ghost()
-                                                .w(px(32.))
-                                                .h(px(32.))
-                                                .icon(IconName::Copy)
-                                                .accessibility_label(crate::locale::text(
+                                            crate::ui_button::icon_button(
+                                                "snippet-manager-copy-directory",
+                                                IconName::Copy,
+                                                crate::locale::text(
                                                     "复制片段配置路径",
                                                     "Copy snippet configuration path",
-                                                ))
-                                                .tooltip(crate::locale::text(
-                                                    "复制路径",
-                                                    "Copy path",
-                                                ))
-                                                .disabled(configuration_directory.is_none())
-                                                .on_click(cx.listener(
-                                                    |view, _: &ClickEvent, _, cx| {
-                                                        let Some(directory) = view
-                                                            .configuration_actions
-                                                            .directory
-                                                            .clone()
-                                                        else {
-                                                            return;
-                                                        };
-                                                        cx.write_to_clipboard(
-                                                            ClipboardItem::new_string(directory),
-                                                        );
-                                                        view.status = Some(
-                                                            crate::locale::text(
-                                                                "片段配置路径已复制。",
-                                                                "Snippet configuration path copied.",
-                                                            )
-                                                            .to_string(),
-                                                        );
-                                                        cx.notify();
-                                                    },
-                                                )),
+                                                ),
+                                            )
+                                            .compact()
+                                            .tooltip(crate::locale::text(
+                                                "复制路径",
+                                                "Copy path",
+                                            ))
+                                            .disabled(configuration_directory.is_none())
+                                            .on_click(cx.listener(
+                                                |view, _: &ClickEvent, _, cx| {
+                                                    let Some(directory) = view
+                                                        .configuration_actions
+                                                        .directory
+                                                        .clone()
+                                                    else {
+                                                        return;
+                                                    };
+                                                    cx.write_to_clipboard(
+                                                        ClipboardItem::new_string(directory),
+                                                    );
+                                                    cx.notify();
+                                                },
+                                            )),
                                         )
                                         .child(
                                             Button::new("snippet-manager-open-directory")
@@ -254,45 +247,37 @@ impl CommandsView {
                                     div()
                                         .flex()
                                         .items_center()
-                                        .gap_2()
+                                        .gap(theme.metrics.gap)
                                         .when(validator_command.is_some(), |actions| {
                                             actions.child(
-                                                Button::new("snippet-manager-copy-validator")
-                                                    .compact()
-                                                    .ghost()
-                                                    .w(px(32.))
-                                                    .h(px(32.))
-                                                    .icon(IconName::Copy)
-                                                    .accessibility_label(crate::locale::text(
+                                                crate::ui_button::icon_button(
+                                                    "snippet-manager-copy-validator",
+                                                    IconName::Copy,
+                                                    crate::locale::text(
                                                         "复制配置校验命令",
                                                         "Copy configuration validator command",
-                                                    ))
-                                                    .tooltip(crate::locale::text(
-                                                        "复制校验命令",
-                                                        "Copy validator command",
-                                                    ))
-                                                    .on_click(cx.listener(
-                                                        |view, _: &ClickEvent, _, cx| {
-                                                            let Some(command) = view
-                                                                .configuration_actions
-                                                                .validator_command
-                                                                .clone()
-                                                            else {
-                                                                return;
-                                                            };
-                                                            cx.write_to_clipboard(
-                                                                ClipboardItem::new_string(command),
-                                                            );
-                                                            view.status = Some(
-                                                                crate::locale::text(
-                                                                    "配置校验命令已复制。",
-                                                                    "Configuration validator command copied.",
-                                                                )
-                                                                .to_string(),
-                                                            );
-                                                            cx.notify();
-                                                        },
-                                                    )),
+                                                    ),
+                                                )
+                                                .compact()
+                                                .tooltip(crate::locale::text(
+                                                    "复制校验命令",
+                                                    "Copy validator command",
+                                                ))
+                                                .on_click(cx.listener(
+                                                    |view, _: &ClickEvent, _, cx| {
+                                                        let Some(command) = view
+                                                            .configuration_actions
+                                                            .validator_command
+                                                            .clone()
+                                                        else {
+                                                            return;
+                                                        };
+                                                        cx.write_to_clipboard(
+                                                            ClipboardItem::new_string(command),
+                                                        );
+                                                        cx.notify();
+                                                    },
+                                                )),
                                             )
                                         })
                                         .child(
@@ -449,28 +434,25 @@ impl CommandsView {
                     ),
             )
             .child(
-                div()
+                crate::ui_surface::dialog_actions(theme)
                     .id("snippet-library-manager-footer")
                     .w_full()
-                    .flex_shrink_0()
-                    .px_5()
-                    .py_4()
-                    .flex()
-                    .items_center()
-                    .justify_end()
+                    .px(theme.metrics.dialog_padding)
+                    .py(theme.metrics.panel_padding)
                     .border_t_1()
                     .border_color(theme.border)
                     .bg(theme.materials.chrome)
                     .rounded_b(theme.radius_dialog)
                     .child(
                         Button::new("snippet-manager-done")
-                            .primary()
+                            .compact()
+                            .secondary()
                             .label(crate::locale::text("完成", "Done"))
                             .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
                                 if view.snippet_validation_running
                                     || view.snippet_directory_request_pending
                                 {
-                                    view.status = None;
+                                    view.snippet_manager_status = None;
                                 }
                                 view.finish_snippet_library_manager(cx);
                             })),
@@ -497,11 +479,15 @@ fn snippet_manager_action_row(
         .min_w(px(0.))
         .flex()
         .items_center()
-        .gap_3()
-        .py_3()
+        .gap(theme.metrics.gap)
+        .py(theme.metrics.panel_padding)
         .border_b_1()
         .border_color(theme.border)
-        .child(Icon::new(icon).size(px(16.)).text_color(theme.muted))
+        .child(
+            Icon::new(icon)
+                .size(theme.metrics.icon_size)
+                .text_color(theme.muted),
+        )
         .child(
             div()
                 .flex_1()
@@ -510,7 +496,7 @@ fn snippet_manager_action_row(
                 .flex_col()
                 .child(
                     div()
-                        .text_size(theme.text_xs)
+                        .text_size(theme.text_sm)
                         .font_weight(gpui_kit::FontWeight::MEDIUM)
                         .text_color(theme.foreground)
                         .child(title),
@@ -522,8 +508,7 @@ fn snippet_manager_action_row(
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .text_size(px(11.))
-                        .line_height(px(16.))
+                        .text_size(theme.text_xs)
                         .text_color(theme.muted)
                         .child(detail),
                 ),

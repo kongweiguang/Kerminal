@@ -11,7 +11,8 @@ use kerminal_application::{
         ConfigurationGuideStatus, ConfigurationRepository, ConfigurationValidationRepository,
         ConfigurationValidationScope, ConfigurationValidationService,
         ConfigurationValidationSeverity, DefaultLocalShellProvider, InterfaceLanguage,
-        ProfileRepository, ProfileService, SettingsSnapshot, ThemeMode, ToolRailToolId,
+        ProfileRepository, ProfileService, SettingsSnapshot, ThemeMode, ToolRailPanelPlacement,
+        ToolRailToolId, ToolbarItemId, ToolbarZone, WorkbenchActionItemId,
     },
 };
 use kerminal_domain::{
@@ -681,10 +682,32 @@ async fn settings_guide_example_decodes_appearance_and_workbench_layout_fields()
             .expect("工具宽度是稀疏表")
             .is_empty()
     );
+    assert_eq!(workbench_layout["topPanelHeight"].as_integer(), Some(240));
     assert_eq!(
         workbench_layout["bottomPanelHeight"].as_integer(),
         Some(240)
     );
+    let tool_rail = root
+        .get("toolRail")
+        .and_then(toml::Value::as_table)
+        .expect("工具栏配置位于 toolRail 表");
+    assert!(!tool_rail.contains_key("bottom"));
+    let tool_rail_zones = tool_rail
+        .get("zones")
+        .and_then(toml::Value::as_table)
+        .expect("工具栏分区位于 toolRail.zones 表");
+    assert_eq!(
+        tool_rail_zones["toggleHostSidebar"].as_str(),
+        Some("topLeft")
+    );
+    assert_eq!(tool_rail_zones["sftpWorkbench"].as_str(), Some("topRight"));
+    assert_eq!(tool_rail_zones["commandPalette"].as_str(), Some("topRight"));
+    assert_eq!(tool_rail_zones["settings"].as_str(), Some("leftBottom"));
+    assert_eq!(
+        tool_rail_zones["createHost"].as_str(),
+        Some("leftBottomRight")
+    );
+    assert_eq!(tool_rail_zones["logs"].as_str(), Some("rightBottom"));
     let appearance = root
         .get("appearance")
         .and_then(toml::Value::as_table)
@@ -777,6 +800,7 @@ async fn settings_guide_example_decodes_appearance_and_workbench_layout_fields()
             .dock_panel_widths
             .is_empty()
     );
+    assert_eq!(loaded.settings.workbench_layout.top_panel_height, 240);
     assert_eq!(loaded.settings.workbench_layout.bottom_panel_height, 240);
 }
 
@@ -939,21 +963,168 @@ async fn configuration_validator_accepts_unregistered_workbench_tool_id_without_
         .expect("读取含未注册 ToolId 的设置")
         .settings;
     let tool = ToolRailToolId::from_id("vendor.weather/panel").expect("插件 ToolId 合法");
+    let item = ToolbarItemId::Tool(tool);
     assert_eq!(
         settings.workbench_layout.dock_panel_widths.get(&tool),
         Some(&320)
     );
-    assert!(settings.tool_rail.order.contains(&tool));
-    assert!(settings.tool_rail.hidden.contains(&tool));
-    assert!(settings.tool_rail.bottom.contains(&tool));
+    assert!(settings.tool_rail.order.contains(&item));
+    assert!(settings.tool_rail.is_hidden(item));
+    assert_eq!(
+        settings.tool_rail.effective_zone(item),
+        ToolbarZone::RightBottom
+    );
+    assert!(settings.tool_rail.bottom.is_empty());
     assert_eq!(
         settings.tool_rail.panel_placements.get(&tool),
-        Some(&kerminal_application::preferences::ToolRailPanelPlacement::Left)
+        Some(&ToolRailPanelPlacement::Left)
     );
     assert_eq!(
         fs::read(temp.0.join("settings.toml")).expect("读取保留的原件"),
         original.as_bytes()
     );
+}
+
+/// 遗留 `bottom` 与新六区/五方向/顶部面板高度经真实配置仓储往返，保存后清除 `bottom` 并纠偏非法分区。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn unified_toolbar_zones_and_top_panel_roundtrip_through_configuration_store() {
+    let temp = TemporaryConfigRoot::new();
+    let original = concat!(
+        "schema_version = 1\n",
+        "[workbenchLayout]\n",
+        "bottomPanelHeight = 280\n",
+        "[toolRail]\n",
+        "order = [\"sftp\", \"ports\", \"toggleHostSidebar\"]\n",
+        "hidden = [\"sftp\", \"ports\"]\n",
+        "bottom = [\"ports\"]\n",
+        "[toolRail.zones]\n",
+        "toggleHostSidebar = \"leftBottomRight\"\n",
+        "commandPalette = \"topLeft\"\n",
+        "sftp = \"leftBottomRight\"\n",
+        "[toolRail.panelPlacements]\n",
+        "sftp = \"top\"\n",
+        "context = \"center\"\n",
+    );
+    fs::write(temp.0.join("settings.toml"), original).expect("写入遗留与六区混合设置");
+    let store = ConfigurationStore::initialize(&temp.0).expect("初始化隔离配置仓储");
+    let service = PreferencesService::new(Arc::new(store.clone()));
+
+    let loaded = service.load_settings().await.expect("加载设置");
+    assert_eq!(loaded.settings.workbench_layout.top_panel_height, 240);
+    assert_eq!(loaded.settings.workbench_layout.bottom_panel_height, 280);
+    assert!(loaded.settings.tool_rail.bottom.is_empty());
+    assert_eq!(
+        loaded
+            .settings
+            .tool_rail
+            .effective_zone(ToolbarItemId::Tool(ToolRailToolId::Ports)),
+        ToolbarZone::RightBottom
+    );
+    assert_eq!(
+        loaded
+            .settings
+            .tool_rail
+            .effective_zone(ToolbarItemId::Action(
+                WorkbenchActionItemId::ToggleHostSidebar
+            )),
+        ToolbarZone::TopLeft
+    );
+    assert_eq!(
+        loaded
+            .settings
+            .tool_rail
+            .effective_zone(ToolbarItemId::Action(WorkbenchActionItemId::CommandPalette)),
+        ToolbarZone::TopLeft
+    );
+    assert_eq!(
+        loaded
+            .settings
+            .tool_rail
+            .effective_zone(ToolbarItemId::Action(WorkbenchActionItemId::SftpWorkbench)),
+        ToolbarZone::TopRight
+    );
+    assert_eq!(
+        loaded
+            .settings
+            .tool_rail
+            .effective_zone(ToolbarItemId::Action(WorkbenchActionItemId::CreateHost)),
+        ToolbarZone::LeftBottomRight
+    );
+    assert_eq!(
+        loaded
+            .settings
+            .tool_rail
+            .effective_zone(ToolbarItemId::Tool(ToolRailToolId::Sftp)),
+        ToolbarZone::LeftBottomRight
+    );
+    assert_eq!(
+        loaded
+            .settings
+            .tool_rail
+            .effective_panel_placement(ToolRailToolId::Sftp),
+        ToolRailPanelPlacement::Top
+    );
+    assert_eq!(
+        loaded
+            .settings
+            .tool_rail
+            .effective_panel_placement(ToolRailToolId::Context),
+        ToolRailPanelPlacement::Center
+    );
+
+    let mut changed = loaded.settings.clone();
+    changed.workbench_layout.top_panel_height = 320;
+    changed.tool_rail.hidden = ToolbarItemId::default_toolbar_order();
+    service
+        .save_settings(changed.clone(), loaded.revision)
+        .await
+        .expect("保存归一化后的统一工具栏设置");
+
+    let raw = fs::read_to_string(temp.0.join("settings.toml")).expect("读取保存后的设置");
+    let parsed: toml::Value = toml::from_str(&raw).expect("保存结果必须是有效 TOML");
+    assert_eq!(
+        parsed["workbenchLayout"]["topPanelHeight"].as_integer(),
+        Some(320)
+    );
+    let saved_tool_rail = parsed["toolRail"].as_table().expect("toolRail 表存在");
+    assert!(
+        !saved_tool_rail.contains_key("bottom"),
+        "保存后不应再重复写出遗留 bottom 字段: {raw}"
+    );
+    assert_eq!(
+        saved_tool_rail["zones"]["ports"].as_str(),
+        Some("rightBottom")
+    );
+    assert_eq!(
+        saved_tool_rail["zones"]["toggleHostSidebar"].as_str(),
+        Some("topLeft")
+    );
+    assert_eq!(
+        saved_tool_rail["zones"]["sftpWorkbench"].as_str(),
+        Some("topRight")
+    );
+    assert_eq!(
+        saved_tool_rail["zones"]["createHost"].as_str(),
+        Some("leftBottomRight")
+    );
+    assert_eq!(
+        saved_tool_rail["zones"]["sftp"].as_str(),
+        Some("leftBottomRight")
+    );
+    assert_eq!(
+        saved_tool_rail["panelPlacements"]["sftp"].as_str(),
+        Some("top")
+    );
+    assert_eq!(
+        saved_tool_rail["panelPlacements"]["context"].as_str(),
+        Some("center")
+    );
+
+    let reloaded = service.load_settings().await.expect("重新读取保存结果");
+    assert_eq!(reloaded.settings.workbench_layout.top_panel_height, 320);
+    assert_eq!(reloaded.settings.tool_rail, changed.tool_rail);
 }
 
 /// 非法工具 ID 不能混入任一布局字段；校验失败时保留用户原始文件以便修复。
@@ -977,6 +1148,10 @@ async fn configuration_validator_rejects_invalid_workbench_tool_id_without_rewri
         (
             "bottom",
             "schema_version = 1\n[toolRail]\nbottom = [\"vendor/\"] # preserve\n",
+        ),
+        (
+            "zones",
+            "schema_version = 1\n[toolRail]\nzones = { \"vendor/invalid\" = \"topLeft\" } # preserve\n",
         ),
         (
             "panelPlacements",
@@ -1177,6 +1352,7 @@ async fn typed_settings_roundtrip_preserves_supported_fields_and_unknown_fields(
         .workbench_layout
         .dock_panel_widths
         .insert(ToolRailToolId::Logs, 296);
+    changed.workbench_layout.top_panel_height = 296;
     changed.workbench_layout.bottom_panel_height = 312;
     changed
         .keybindings
@@ -1216,6 +1392,7 @@ async fn typed_settings_roundtrip_preserves_supported_fields_and_unknown_fields(
         .expect("布局偏好以当前 settings 表保存");
     assert_eq!(layout["hostSidebarCollapsed"].as_bool(), Some(true));
     assert_eq!(layout["hostSidebarWidth"].as_integer(), Some(304));
+    assert_eq!(layout["topPanelHeight"].as_integer(), Some(296));
     assert_eq!(layout["bottomPanelHeight"].as_integer(), Some(312));
     let dock_widths = layout["dockPanelWidths"]
         .as_table()

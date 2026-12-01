@@ -44,6 +44,10 @@ use tokio_util::sync::CancellationToken;
 use crate::features::workspace_controller::WorkspaceSplitTargetOption;
 use crate::theme::{ThemeTokens, UiMetrics};
 
+use super::host_icons::{
+    HostIconKind, host_icon, local_host_icon_name, plugin_host_icon_name, remote_protocol_icon_name,
+};
+
 const DUPLICATE_OPEN_GUARD: Duration = Duration::from_millis(650);
 
 /// 导航保留双行主机的专用几何；输入控件与全局密度共用尺度。
@@ -2474,7 +2478,7 @@ impl Render for HostNavigation {
                                 "新建本地主机…",
                                 "New local host…",
                             ))
-                            .icon(gpui_kit::assets::IconName::Terminal)
+                            .icon(local_host_icon_name())
                             .on_click(move |_, _, app| {
                                 create_local_entity.update(app, |navigation, cx| {
                                     navigation.request_create_local_profile(None, cx);
@@ -2903,8 +2907,8 @@ fn host_primary_action_label(protocol: RemoteProtocol) -> gpui_kit::SharedString
 }
 
 /// 搜索框取得按钮组以外的全部宽度；窄图标槽位保留控件高度，避免搜索被工具按钮挤压。
-/// 顶部仅保留高频浏览与工作台动作，新增与 SSH Config 导入统一收拢到底部 `+` 菜单和空白处右键。
-/// 刷新沿用同一异步加载门禁，按钮组按实际可见按钮数精确计算宽度并保留小间距。
+/// 顶部仅保留搜索、刷新与分组折叠/展开动作，SFTP 工作台与新增/导入均由统一工具栏和右键菜单承接。
+/// 刷新沿用同一异步加载门禁，按钮组按固定的两个操作按钮精确计算宽度并保留小间距。
 /// 搜索悬停与普通工具动作使用中性色，强调色保留给真实焦点或选中状态。
 /// 搜索外框统一控制两侧留白，避免输入组件为后缀叠加右侧内边距；清除后焦点回到输入框。
 /// @author kongweiguang
@@ -2918,8 +2922,7 @@ fn render_navigation_header(
 ) -> impl IntoElement {
     let group_ids = navigation.visible_group_ids();
     let all_collapsed = all_groups_are_collapsed(&group_ids, navigation.active_collapsed_groups());
-    let sftp_enabled = navigation.hosts.protocol_enabled(RemoteProtocol::Sftp);
-    let action_count = if sftp_enabled { 3. } else { 2. };
+    let action_count = 2.0;
     let action_gaps = (action_count - 1.) * 2.;
     let search = div()
         .id("host-navigation-search-frame")
@@ -3010,36 +3013,6 @@ fn render_navigation_header(
             .tooltip(crate::locale::text("刷新主机列表", "Refresh hosts"))
             .on_click(cx.listener(|navigation, _: &ClickEvent, _, cx| navigation.reload(cx))),
     );
-    // SFTP 单元禁用时整个工作台入口没有可用目标；这里只做条件显示，按钮样式和
-    // 槽位度量保持不变，旧帧点击仍由 Root 事件门禁兜底。
-    let actions = if sftp_enabled {
-        actions.child(
-            Button::new("host-navigation-sftp-workbench")
-                .debug_selector(|| "host-navigation-sftp-workbench".into())
-                .compact()
-                .ghost()
-                .w(px(metrics.action_width))
-                .h(px(metrics.control_height))
-                .icon(gpui_kit::assets::IconName::ArrowLeftRight)
-                .custom(
-                    ButtonCustomVariant::new(cx)
-                        .color(theme.sidebar.opacity(0.))
-                        .foreground(theme.muted)
-                        .hover(theme.hover)
-                        .active(theme.selected),
-                )
-                .accessibility_label(crate::locale::text(
-                    "打开 SFTP 工作台",
-                    "Open SFTP workbench",
-                ))
-                .tooltip(crate::locale::text("SFTP 工作台", "SFTP workbench"))
-                .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
-                    cx.emit(HostNavigationEvent::OpenSftpWorkbenchRequested)
-                })),
-        )
-    } else {
-        actions
-    };
     let actions = actions.child(
         Button::new("host-navigation-toggle-groups")
             .compact()
@@ -3641,7 +3614,7 @@ fn local_profile_row(
     .track_focus(&focus_handle)
     .child(
         host_row_icon_container(selected, true, theme, metrics)
-            .child(Icon::new(IconName::SquareTerminal).size(px(15.))),
+            .child(host_icon(HostIconKind::Local).size(theme.metrics.icon_size)),
     )
     .child(
         div()
@@ -3706,7 +3679,7 @@ fn local_profile_row(
         let open_id = id.clone();
         let mut menu = menu.item(
             PopupMenuItem::new(crate::locale::text("打开本地主机", "Open local host"))
-                .icon(IconName::SquareTerminal)
+                .icon(local_host_icon_name())
                 .on_click(move |_, _, app| {
                     open_entity.update(app, |navigation, cx| {
                         navigation.request_local_profile(open_id.clone(), cx)
@@ -3799,7 +3772,7 @@ fn local_profile_row(
                 });
                 app.new(|_| HostDragPreview {
                     title: preview_title.clone(),
-                    icon: Icon::new(IconName::SquareTerminal),
+                    icon: host_icon(HostIconKind::Local),
                     cursor_offset,
                 })
             })
@@ -3890,7 +3863,7 @@ fn plugin_host_row(
     )
     .child(
         host_row_icon_container(selected, openable, theme, metrics)
-            .child(Icon::new(gpui_kit::assets::IconName::Box).size(px(15.))),
+            .child(host_icon(HostIconKind::Plugin).size(theme.metrics.icon_size)),
     )
     .child(
         div()
@@ -3959,13 +3932,13 @@ fn plugin_host_row(
             let open_entity = menu_entity.clone();
             let open_id = menu_id.clone();
             menu = menu.item(
-                PopupMenuItem::new(crate::locale::text("打开", "Open")).on_click(
-                    move |_, _, app| {
+                PopupMenuItem::new(crate::locale::text("打开", "Open"))
+                    .icon(plugin_host_icon_name())
+                    .on_click(move |_, _, app| {
                         open_entity.update(app, |navigation, cx| {
                             navigation.request_plugin_host_open(open_id.clone(), cx)
                         });
-                    },
-                ),
+                    }),
             );
         }
         if editable {
@@ -4005,7 +3978,7 @@ fn plugin_host_row(
                 });
                 app.new(|_| HostDragPreview {
                     title: preview_title.clone(),
-                    icon: Icon::new(gpui_kit::assets::IconName::Box),
+                    icon: host_icon(HostIconKind::Plugin),
                     cursor_offset,
                 })
             })
@@ -4114,7 +4087,7 @@ fn group_context_menu(
             "新建本地主机到此分组…",
             "New local host in this group…",
         ))
-        .icon(gpui_kit::assets::IconName::Terminal)
+        .icon(local_host_icon_name())
         .on_click(move |_, _, app| {
             profile_entity.update(app, |navigation, cx| {
                 navigation.request_create_local_profile(Some(profile_group_id.clone()), cx)
@@ -4223,7 +4196,7 @@ fn pinned_container_row(
     .track_focus(&focus_handle)
     .child(
         host_row_icon_container(selected, true, theme, metrics)
-            .child(Icon::new(gpui_kit::assets::IconName::Box).size(px(14.))),
+            .child(Icon::new(gpui_kit::assets::IconName::Box).size(theme.metrics.icon_size)),
     )
     .child(
         div()
@@ -4463,7 +4436,7 @@ fn host_row(
     .child(
         host_row_icon_container(selected, protocol_enabled, theme, metrics)
             .relative()
-            .child(protocol_icon(protocol))
+            .child(host_icon(HostIconKind::Remote(protocol)).size(theme.metrics.icon_size))
             .child(session_status_dot(session_status, selected, theme)),
     )
     .child(
@@ -4558,10 +4531,7 @@ fn host_row(
             let action_label = menu_open_label.clone();
             menu = menu.item(
                 PopupMenuItem::new(action_label)
-                    .icon(match primary_action {
-                        HostPrimaryAction::Connect => gpui_kit::assets::IconName::SquareTerminal,
-                        HostPrimaryAction::OpenSftp => gpui_kit::assets::IconName::FolderOpen,
-                    })
+                    .icon(remote_protocol_icon_name(protocol))
                     .on_click(move |_, _, app| {
                         action_entity.update(app, |navigation, cx| match primary_action {
                             HostPrimaryAction::Connect => {
@@ -4587,11 +4557,19 @@ fn host_row(
                     crate::locale::text("使用内置客户端打开", "Open with built-in client")
                 }
             };
-            menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, app| {
-                action_entity.update(app, |navigation, cx| {
-                    navigation.request_rdp_client_override(action_id.clone(), mode, cx);
-                });
-            }));
+            let icon = match mode {
+                RdpClientMode::External => gpui_kit::assets::IconName::ExternalLink,
+                RdpClientMode::Embedded => remote_protocol_icon_name(RemoteProtocol::Rdp),
+            };
+            menu = menu.item(
+                PopupMenuItem::new(label)
+                    .icon(icon)
+                    .on_click(move |_, _, app| {
+                        action_entity.update(app, |navigation, cx| {
+                            navigation.request_rdp_client_override(action_id.clone(), mode, cx);
+                        });
+                    }),
+            );
         }
         if menu_actions.show_open_files {
             let files_entity = menu_entity.clone();
@@ -4738,7 +4716,7 @@ fn host_row(
                 });
                 app.new(|_| HostDragPreview {
                     title: preview_title.clone(),
-                    icon: protocol_icon(protocol),
+                    icon: host_icon(HostIconKind::Remote(protocol)),
                     cursor_offset,
                 })
             })
@@ -4769,9 +4747,9 @@ fn empty_state(is_first_empty: bool, read_only: bool, theme: ThemeTokens) -> imp
                 .bg(theme.secondary)
                 .text_color(theme.accent)
                 .child(if is_first_empty {
-                    IconName::Network
+                    gpui_kit::assets::IconName::Server
                 } else {
-                    IconName::Search
+                    gpui_kit::assets::IconName::Search
                 }),
         )
         .child(
@@ -4828,17 +4806,6 @@ fn next_host_drag_scroll_offset(
     }
     next.y = next.y.clamp(-max_offset.y, px(0.));
     (next != current_offset).then_some(next)
-}
-
-/// SSH 使用 Kit 完整图标集中的服务器图标，Telnet 则保留终端语义。
-fn protocol_icon(protocol: RemoteProtocol) -> Icon {
-    match protocol {
-        RemoteProtocol::Ssh => Icon::new(gpui_kit::assets::IconName::Server),
-        RemoteProtocol::Telnet => Icon::new(IconName::SquareTerminal),
-        RemoteProtocol::Sftp => Icon::new(IconName::FolderOpen),
-        RemoteProtocol::Serial => Icon::new(IconName::Network),
-        RemoteProtocol::Rdp => Icon::new(IconName::WindowMaximize),
-    }
 }
 
 /// 紧凑预览只显示主机身份；主题在每帧读取，抵消抓取偏移避免遮住落点。

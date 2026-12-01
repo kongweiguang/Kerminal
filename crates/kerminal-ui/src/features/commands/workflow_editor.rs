@@ -43,6 +43,7 @@ impl CommandsView {
         self.workflow_control = None;
         self.workflow_running = false;
         self.pending_workflow_transition = None;
+        self.pending_workflow_quick_run = None;
         self.confirm_workflow_delete = false;
         self.workflow_title
             .update(cx, |input, cx| input.set_value("", window, cx));
@@ -200,8 +201,40 @@ impl CommandsView {
     /// 取消导航保留当前字段和 revision，用户可以继续编辑而不丢失输入。
     pub(super) fn cancel_workflow_transition(&mut self, cx: &mut Context<Self>) {
         self.pending_workflow_transition = None;
+        self.pending_workflow_quick_run = None;
         self.status = None;
         cx.notify();
+    }
+
+    /// 列表行快捷运行入口：保留脏稿保护与未知核对门禁，进入详情后立即运行对应已保存工作流。
+    ///
+    /// @author kongweiguang
+    pub(super) fn quick_run_workflow(
+        &mut self,
+        id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.workflow_editor_locked() {
+            self.status = Some(super::command_message(
+                "请先完成或取消当前工作流运行与编辑操作",
+                "Finish or cancel the current workflow run or editor operation first",
+            ));
+            cx.notify();
+            return;
+        }
+        self.show_compact_detail(super::CommandsSection::Workflows, cx);
+        if self
+            .selected_workflow
+            .as_ref()
+            .is_some_and(|saved| saved.definition.id == id)
+        {
+            self.pending_workflow_quick_run = None;
+            self.run_workflow(cx);
+            return;
+        }
+        self.pending_workflow_quick_run = Some(id.clone());
+        self.request_workflow_transition(EditorTransition::Open(id), window, cx);
     }
 
     /// 已保存项按唯一 ID 异步读取；请求代次保证较早响应不会覆盖后来编辑器。
@@ -211,10 +244,6 @@ impl CommandsView {
         let service = self.commands.clone();
         let executor = self.executor.clone();
         self.workflow_loading = true;
-        self.status = Some(super::command_message(
-            "正在读取工作流…",
-            "Loading workflow…",
-        ));
         cx.spawn_in(window, async move |this, cx| {
             let loaded = executor
                 .run(move |cancel| async move {
@@ -239,8 +268,19 @@ impl CommandsView {
                     }
                     view.workflow_loading = false;
                     match loaded {
-                        Ok(saved) => view.install_workflow(saved, window, cx),
+                        Ok(saved) => {
+                            let loaded_id = saved.definition.id.clone();
+                            let auto_run = view
+                                .pending_workflow_quick_run
+                                .take()
+                                .is_some_and(|pending_id| pending_id == loaded_id);
+                            view.install_workflow(saved, window, cx);
+                            if auto_run {
+                                view.run_workflow(cx);
+                            }
+                        }
                         Err(error) => {
+                            view.pending_workflow_quick_run = None;
                             view.status = Some(error.public_message().to_owned());
                             cx.notify();
                         }
@@ -338,6 +378,7 @@ impl CommandsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.pending_workflow_quick_run = None;
         self.show_compact_detail(super::CommandsSection::Workflows, cx);
         if self
             .selected_workflow
@@ -527,8 +568,10 @@ impl CommandsView {
                     match result {
                         Ok(true) => {
                             view.install_new_workflow(window, cx);
-                            view.status =
-                                Some(super::command_message("工作流已删除", "Workflow deleted"));
+                            if view.compact_layout {
+                                view.compact_detail = None;
+                            }
+                            view.status = None;
                             view.reload_panel(PanelReload::Catalogs, cx);
                         }
                         Ok(false) => {
@@ -669,7 +712,6 @@ impl CommandsView {
         self.workflow_saving = false;
         match result {
             Ok(saved) => {
-                let title = saved.definition.title.clone();
                 let transition = self.pending_workflow_transition.take();
                 self.install_workflow(saved, window, cx);
                 self.workflow_is_new = false;
@@ -677,10 +719,7 @@ impl CommandsView {
                 if let Some(transition) = transition {
                     self.apply_workflow_transition(transition, window, cx);
                 } else {
-                    self.status = Some(super::command_message(
-                        format!("已保存工作流：{title}"),
-                        format!("Saved workflow: {title}"),
-                    ));
+                    self.status = None;
                 }
             }
             Err(error) => {
@@ -728,6 +767,7 @@ impl CommandsView {
         self.selected_workflow = Some(saved);
         self.workflow_is_new = false;
         self.pending_workflow_transition = None;
+        self.pending_workflow_quick_run = None;
         self.confirm_workflow_delete = false;
         self.configuration_conflict = None;
         self.status = None;

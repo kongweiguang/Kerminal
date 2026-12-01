@@ -110,7 +110,7 @@ mod terminal_tools_runtime;
 mod terminal_viewport;
 pub(crate) mod terminal_wheel;
 mod tool_panels;
-mod tool_rail_customizer;
+pub(crate) mod toolbar_chrome;
 #[cfg(feature = "right-rail-acceptance")]
 pub(crate) mod transfer_workspace_acceptance;
 mod update_host_recovery;
@@ -236,20 +236,34 @@ const RECOVERY_ISSUE_ROW_HEIGHT: f32 = 16.0;
 const KEY_TEXT_COMMIT_WINDOW: Duration = Duration::from_millis(120);
 
 /// 模态编辑器拥有按键输入时，终端迟到的 plain/IME 事件不能再路由到 pane。
+/// 设置页已迁移为工作区标签，切换到设置标签时中心区不再是终端，自然隔离终端输入而无需作为全屏模态阻塞。
 ///
 /// @author kongweiguang
 fn logical_input_modal_blocked(
-    preferences_modal_open: bool,
     connections_modal_open: bool,
     snippet_editor_modal_open: bool,
     root_confirmation_open: bool,
     quit_pending: bool,
 ) -> bool {
-    preferences_modal_open
-        || connections_modal_open
-        || snippet_editor_modal_open
-        || root_confirmation_open
-        || quit_pending
+    connections_modal_open || snippet_editor_modal_open || root_confirmation_open || quit_pending
+}
+
+/// 提取当前窗口已注册的外部插件工具展示元数据，供设置工具栏配置页渲染名称、说明与图标。
+///
+/// @author kongweiguang
+fn registered_plugin_tool_presentations(
+    plugin_tools: &crate::plugins::tools::PluginTools,
+) -> Vec<(ToolRailToolId, crate::plugins::tools::ToolPresentation)> {
+    plugin_tools
+        .registered_tools()
+        .into_iter()
+        .filter(|tool| matches!(tool, ToolRailToolId::Plugin(_)))
+        .filter_map(|tool| {
+            plugin_tools
+                .presentation(tool)
+                .map(|presentation| (tool, presentation))
+        })
+        .collect()
 }
 
 /// Root 合并既有逻辑模态与常驻 Quick Open 的镜像状态，避免为输入门禁重入读取面板 Entity。
@@ -792,14 +806,19 @@ pub struct RootView {
     compact_host_drawer_open: bool,
     compact_tool_drawer_open: bool,
     /// 短窗中焦点终端工具的临时抽屉态，不修改用户手动折叠偏好。
-    /// 设置弹层有独立焦点边界；打开时保留原焦点，以便关闭后回到原工作区控件。
-    preferences_modal_focus_handle: FocusHandle,
-    preferences_modal_open: bool,
-    preferences_modal_return_focus: Option<FocusHandle>,
-    preferences_modal_generation: u64,
-    /// 主机编辑器和设置互斥使用独立焦点边界；关闭只恢复焦点，不切换工作区或重建会话。
+    /// 当前窗口单例设置临时标签身份；与共享 SFTP 工作台标签对称，不持久化到工作区快照。
+    preferences_tab_id: TabId,
+    preferences_tab_open: bool,
+    preferences_tab_generation: u64,
+    /// 批量关闭包含设置标签时记录待完成的持久批次，待持久标签全部关闭后再触发设置关闭门禁。
+    preferences_close_after_batch: Option<Vec<TabId>>,
+    /// 打开或切入设置标签前是否正处于共享 SFTP 工作台，关闭设置时据此优先回退到原工作台而不是误切回终端。
+    preferences_return_to_sftp_workbench: bool,
+    /// 主机编辑器独立使用模态焦点边界；关闭只恢复焦点，不切换工作区或重建会话。
     connections_modal_focus_handle: FocusHandle,
     connections_modal_open: bool,
+    /// 从主机编辑弹框跳转至设置（如 Profile 管理）时临时挂起弹框，保留表单草稿并在返回/关闭设置后恢复。
+    connections_modal_suspended_for_preferences: bool,
     /// 外部认证提示和主机编辑共用单一 Root 遮罩与焦点边界，不留在左栏子树里。
     connection_prompt_modal_open: bool,
     connections_modal_return_focus: Option<FocusHandle>,
@@ -808,7 +827,6 @@ pub struct RootView {
     group_rename_return_surface: Option<CenterPanel>,
     /// 操作/文件危险确认只保存当前 feature owner；表单基线与提交仍由该 Entity 持有。
     root_confirmation_owner: Option<RootConfirmationOwner>,
-    tool_rail_customizer: Option<Entity<tool_rail_customizer::ToolRailCustomizer>>,
     root_confirmation_operations_view: Option<Entity<crate::features::operations::OperationsView>>,
     root_confirmation_file_pane: Option<Entity<crate::features::files::FilesPane>>,
     root_confirmation_editor: Option<Entity<FileEditorWorkspace>>,
@@ -835,6 +853,8 @@ pub struct RootView {
     terminal_scrollback: usize,
     files_pane: Option<Entity<crate::features::files::FilesPane>>,
     sftp_panel: Option<Entity<crate::features::files::FilesPane>>,
+    /// 跨标签记忆用户偏好的右栏文件视图模式（列表或树形），避免新建 SFTP 面板总是回退到列表。
+    preferred_files_view_mode: crate::features::files::FilesViewMode,
     preferences_panel: Entity<PreferencesPanel>,
     file_editor_workspace: Option<Entity<FileEditorWorkspace>>,
     _editor_confirmation_observer: Option<gpui_kit::Subscription>,
@@ -922,6 +942,8 @@ pub struct RootView {
     workspace_session_error: Option<SharedString>,
     /// 保留保存或只读核对失败，避免普通短时提示消失后失去恢复入口。
     workspace_persistence_error: Option<SharedString>,
+    /// 用户显式收起当前保存恢复浮层；新的保存故障或退出阻断会自动重新展开。
+    workspace_persistence_notice_dismissed: bool,
     /// 只允许一笔只读核对；回执仍须匹配发起时的持久化状态。
     workspace_persistence_readback_in_flight: bool,
     /// 已验证的 v3 typed reducer 与运行态 pane 映射共同决定恢复、布局和持久化。
@@ -979,6 +1001,9 @@ pub struct RootView {
     workbench_layout_intent: Option<workbench::PendingWorkbenchLayout>,
     /// 独立保留旧请求失败；普通状态消息与 watcher 不能隐藏未解决的布局写入。
     workbench_layout_save_error: Option<SharedString>,
+    /// 上边恢复保留逻辑高度，窄窗有效高度不替换目标；隐藏时等重新挂载。
+    workbench_top_restore_height: Option<gpui_kit::Pixels>,
+    workbench_top_restore_pending: bool,
     /// 底部恢复保留逻辑高度，窄窗有效高度不替换目标；隐藏时等重新挂载。
     workbench_bottom_restore_height: Option<gpui_kit::Pixels>,
     workbench_bottom_restore_pending: bool,
@@ -990,14 +1015,25 @@ pub struct RootView {
     workbench_dock_resizable_state: Entity<ResizableState>,
     /// 左侧工具与终端共享一组可恢复尺寸，偏好只在真实 resize 回调中提交。
     workbench_left_tool_resizable_state: Entity<ResizableState>,
+    /// 上边工具拖动高度归 Root 持有，窗口变矮时临时夹紧不替换用户原始尺寸。
+    workbench_top_resizable_state: Entity<ResizableState>,
     /// 底部工具拖动高度归 Root 持有，窗口变矮时临时夹紧不替换用户原始尺寸。
     workbench_bottom_resizable_state: Entity<ResizableState>,
     /// 每个宿主的工具状态由同一 Root 持有，停靠变化不会复制/重建 feature Entity。
     tool_rail_state: workbench::ToolRailPanelState,
+    /// 工作台 `+` 新建/导入菜单的受控开关与活跃弹出菜单实例，兼容实景拖拽与点击展开。
+    create_host_menu_open: bool,
+    suppress_next_create_host_click: bool,
+    create_host_menu: Option<Entity<gpui_kit::component::menu::PopupMenu>>,
+    /// 实景工具栏拖拽中的源项、预览实体弱引用与释放订阅；
+    /// 拖拽正常结束或被取消时立即随预览实体释放回收，避免污染后续标签、主机或分屏拖拽。
+    active_toolbar_drag: Option<workbench::ActiveToolbarDrag>,
     context_panel: Option<Entity<crate::features::context::ContextPanel>>,
     _context_panel_event_subscription: Option<gpui_kit::Subscription>,
     logs_view: Option<Entity<crate::features::commands::LogsView>>,
-    _logs_fill_subscription: Option<gpui_kit::Subscription>,
+    _logs_fill_subscription: Vec<gpui_kit::Subscription>,
+    /// 记录正在异步导出输出的 pane，防止快速连点写出重复快照文件。
+    export_in_flight: HashSet<PaneId>,
     /// 无头首绘回归只读记录实际交给 LogsView 的目标，不参与调度或生产行为。
     /// 常驻字段配合 `cfg!(test)` 写入，避免 `src` 出现测试专属属性；生产不读取该记录。
     #[cfg_attr(not(test), allow(dead_code))]
@@ -1005,6 +1041,8 @@ pub struct RootView {
     tool_rail_operations_views:
         BTreeMap<ToolRailToolId, Entity<crate::features::operations::OperationsView>>,
     _tool_rail_operations_subscriptions: BTreeMap<ToolRailToolId, gpui_kit::Subscription>,
+    /// 运行期经由 tmux 面板附加到普通终端 pane 的会话记录；不写入持久工作区快照。
+    runtime_tmux_attachments: HashMap<PaneId, operations::RuntimeTmuxAttachment>,
     /// 固定 Ports 面板持有独立代理投影，避免与完整运维页共享选择和操作回执。
     tool_rail_proxy_panels: BTreeMap<
         ToolRailToolId,
@@ -1202,14 +1240,8 @@ impl RootView {
         if self.host_shutdown_requested
             || self.center_panel != CenterPanel::Terminal
             || logical_input_modal_blocked(
-                self.preferences_modal_open,
-                self.connections_modal_open,
-                self.snippet_editor_modal_open
-                    || (self.custom_agent_manager.is_some()
-                        || self
-                            .tool_rail_customizer
-                            .as_ref()
-                            .is_some_and(|dialog| dialog.read(cx).is_open())),
+                self.connections_modal_is_active(),
+                self.snippet_editor_modal_open || self.custom_agent_manager.is_some(),
                 self.root_confirmation_owner.is_some(),
                 self.pending_quit_intent.is_some() || self.quit_ready_intent.is_some(),
             )
@@ -1924,6 +1956,7 @@ impl RootView {
                             )
                         })
                         .unwrap_or_default(),
+                    recording: self.pane_recording_projection(&pane_id, cx),
                 }
             })
             .collect()
@@ -3281,21 +3314,65 @@ impl RootView {
                 {
                     return;
                 }
-                if !self.focus_workspace_pane(tab_id.clone(), pane_id.clone(), window, cx) {
+                match action {
+                    crate::features::workspace_panes::PaneMoreAction::OpenRecordings => {
+                        self.open_recordings_panel(window, cx);
+                    }
+                    crate::features::workspace_panes::PaneMoreAction::ExportOutput => {
+                        self.export_pane_terminal_output(tab_id, pane_id, window, cx);
+                    }
+                    crate::features::workspace_panes::PaneMoreAction::Reconnect => {
+                        if let Some(projection) = self.session_action_projection(&pane_id)
+                            && !projection.busy
+                            && projection.attempt_id.is_none()
+                        {
+                            self.reconnect_workspace_pane(
+                                tab_id,
+                                pane_id,
+                                projection.binding,
+                                window,
+                                cx,
+                            );
+                        }
+                    }
+                    crate::features::workspace_panes::PaneMoreAction::Keybinding(action) => {
+                        if !self.focus_workspace_pane(tab_id.clone(), pane_id.clone(), window, cx) {
+                            return;
+                        }
+                        let focused_matches =
+                            self.workspace_controller
+                                .as_ref()
+                                .is_some_and(|controller| {
+                                    let snapshot = controller.snapshot();
+                                    snapshot.active_tab_id.as_ref() == Some(&tab_id)
+                                        && snapshot.focused_pane_id.as_ref() == Some(&pane_id)
+                                });
+                        if !focused_matches {
+                            return;
+                        }
+                        self.dispatch_keybinding_action(action, window, cx);
+                    }
+                }
+            }
+            workspace_render::WorkspaceRenderEvent::RecordingAction {
+                tab_id,
+                pane_id,
+                action,
+            } => {
+                if self.workspace_modal_active(window, cx)
+                    || self.quit_ready_intent.is_some()
+                    || gpui_kit::component::WindowExt::has_active_dialog(window, cx)
+                    || window.has_active_prompt()
+                    || self.center_panel != CenterPanel::Terminal
+                    || self.visible_workspace_tab_id().as_ref() != Some(&tab_id)
+                    || !self
+                        .workspace_runtime
+                        .pane(&pane_id)
+                        .is_some_and(|pane| pane.tab_id == tab_id)
+                {
                     return;
                 }
-                let focused_matches =
-                    self.workspace_controller
-                        .as_ref()
-                        .is_some_and(|controller| {
-                            let snapshot = controller.snapshot();
-                            snapshot.active_tab_id.as_ref() == Some(&tab_id)
-                                && snapshot.focused_pane_id.as_ref() == Some(&pane_id)
-                        });
-                if !focused_matches {
-                    return;
-                }
-                self.dispatch_keybinding_action(action, window, cx);
+                self.handle_pane_recording_action(tab_id, pane_id, action, window, cx);
             }
             workspace_render::WorkspaceRenderEvent::Pane { tab_id, event } => {
                 // 失败且没有 session/orphan 的候选只剩占位；其它 pane 的关闭或分屏
@@ -3639,7 +3716,6 @@ impl RootView {
         });
         let focus_handle = cx.focus_handle();
         let compact_drawer_focus_handle = cx.focus_handle();
-        let preferences_modal_focus_handle = cx.focus_handle();
         let connections_modal_focus_handle = cx.focus_handle();
         let snippet_editor_modal_focus_handle = cx.focus_handle();
         let focus_in_subscription = cx.on_focus(&focus_handle, window, |view, _, cx| {
@@ -3666,6 +3742,7 @@ impl RootView {
         );
         let workbench_dock_resizable_state = cx.new(|_| ResizableState::default());
         let workbench_left_tool_resizable_state = cx.new(|_| ResizableState::default());
+        let workbench_top_resizable_state = cx.new(|_| ResizableState::default());
         let workbench_bottom_resizable_state = cx.new(|_| ResizableState::default());
         // 仅主窗口在首次配置加载前按系统语言初始化全局 locale；副窗口直接沿用当前全局语言，
         // 避免弹出窗口把用户已选定的非系统语言暂时冲回系统语言并闪烁主窗口文案。
@@ -3736,6 +3813,12 @@ impl RootView {
                 }
             })
         };
+        let initial_plugin_tools = registered_plugin_tool_presentations(&plugin_tools);
+        if !initial_plugin_tools.is_empty() {
+            preferences_panel.update(cx, |panel, cx| {
+                panel.set_registered_plugin_tools(initial_plugin_tools, cx);
+            });
+        }
         let preferences_event_subscription = cx.subscribe_in(
             &preferences_panel,
             window,
@@ -3750,7 +3833,6 @@ impl RootView {
                 }
                 PreferencesEvent::SettingsSaved(settings) => {
                     root.apply_settings_snapshot(settings.clone(), window, cx);
-                    root.finish_tool_rail_customizer_save(Ok(()), window, cx);
                     root.complete_tool_rail_placement_focus(window, cx);
                     cx.emit(RootViewEvent::PreferencesCommitted);
                 }
@@ -3758,7 +3840,10 @@ impl RootView {
                     root.apply_settings_snapshot(settings.clone(), window, cx);
                 }
                 PreferencesEvent::CloseRequested => {
-                    root.close_preferences_modal(window, cx);
+                    root.close_preferences_tab(window, cx);
+                }
+                PreferencesEvent::ReturnToHostEditorRequested => {
+                    root.request_close_preferences_tab(window, cx);
                 }
                 PreferencesEvent::ExtensionsRestartRequested => {
                     root.begin_extensions_restart(window, cx);
@@ -3786,7 +3871,7 @@ impl RootView {
                     // 旧 A 失败仍阻断末 B；不能按 request_id 不同而忽略 owner 的失败 fence。
                     root.workbench_layout_save_error = Some(message.clone().into());
                     root.pending_quit_intent = None;
-                    root.open_preferences_modal(window, cx);
+                    root.open_preferences_tab(window, cx);
                     cx.notify();
                 }
                 PreferencesEvent::AgentLauncherSaved(settings) => {
@@ -3842,15 +3927,6 @@ impl RootView {
                         window,
                         cx,
                     );
-                }
-                PreferencesEvent::ToolRailSaveFailed { message } => {
-                    root.pending_tool_rail_placement_focus = None;
-                    if root.finish_tool_rail_customizer_save(Err(message.clone()), window, cx) {
-                        return;
-                    }
-                    root.status = Some(message.clone().into());
-                    root.open_preferences_modal(window, cx);
-                    cx.notify();
                 }
             },
         );
@@ -4415,18 +4491,19 @@ impl RootView {
             compact_drawer_return_focus: None,
             compact_host_drawer_open: false,
             compact_tool_drawer_open: false,
-            preferences_modal_focus_handle,
-            preferences_modal_open: false,
-            preferences_modal_return_focus: None,
-            preferences_modal_generation: 0,
+            preferences_tab_id: TabId::new(),
+            preferences_tab_open: false,
+            preferences_tab_generation: 0,
+            preferences_close_after_batch: None,
+            preferences_return_to_sftp_workbench: false,
             connections_modal_focus_handle,
             connections_modal_open: false,
+            connections_modal_suspended_for_preferences: false,
             connection_prompt_modal_open: false,
             connections_modal_return_focus: None,
             connections_modal_generation: 0,
             group_rename_return_surface: None,
             root_confirmation_owner: None,
-            tool_rail_customizer: None,
             root_confirmation_operations_view: None,
             root_confirmation_file_pane: None,
             root_confirmation_editor: None,
@@ -4453,6 +4530,7 @@ impl RootView {
                 .unwrap_or(5_000),
             files_pane,
             sftp_panel,
+            preferred_files_view_mode: crate::features::files::FilesViewMode::default(),
             preferences_panel,
             file_editor_workspace,
             _editor_confirmation_observer: editor_confirmation_observer,
@@ -4518,6 +4596,7 @@ impl RootView {
             workspace_session_state: None,
             workspace_session_error: None,
             workspace_persistence_error: None,
+            workspace_persistence_notice_dismissed: false,
             workspace_persistence_readback_in_flight: false,
             rdp_fullscreen: None,
             rdp_fullscreen_generation: 0,
@@ -4555,21 +4634,30 @@ impl RootView {
             workbench_layout_restore_generation: 0,
             workbench_layout_intent: None,
             workbench_layout_save_error: None,
+            workbench_top_restore_height: None,
+            workbench_top_restore_pending: false,
             workbench_bottom_restore_height: None,
             workbench_bottom_restore_pending: false,
             host_sidebar_collapsed: false,
             secondary_workbench_layout_customized: false,
             workbench_dock_resizable_state,
             workbench_left_tool_resizable_state,
+            workbench_top_resizable_state,
             workbench_bottom_resizable_state,
             tool_rail_state: workbench::ToolRailPanelState::default(),
+            create_host_menu_open: false,
+            suppress_next_create_host_click: false,
+            create_host_menu: None,
+            active_toolbar_drag: None,
             context_panel,
             _context_panel_event_subscription: context_panel_event_subscription,
             logs_view,
             _logs_fill_subscription: logs_fill_subscription,
+            export_in_flight: HashSet::new(),
             projected_logs_target_for_test: None,
             tool_rail_operations_views: BTreeMap::new(),
             _tool_rail_operations_subscriptions: BTreeMap::new(),
+            runtime_tmux_attachments: HashMap::new(),
             tool_rail_proxy_panels: BTreeMap::new(),
             _tool_rail_proxy_panel_subscriptions: BTreeMap::new(),
             tab_tool_contents_tab_id: None,
@@ -5272,15 +5360,6 @@ impl RootView {
     /// 显式折叠只持久化折叠意图；临时抽屉不走此入口，尺寸仍来自先前用户拖动而非窄窗测量。
     ///
     /// @author kongweiguang
-    pub(super) fn toggle_host_sidebar(
-        &mut self,
-        _event: &ClickEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.set_host_sidebar_collapsed(!self.host_sidebar_collapsed, cx);
-    }
-
     /// 标题栏和主机栏共用显式折叠入口；重复收起不反向展开，也不丢失用户先前拖动宽度。
     ///
     /// @author kongweiguang
@@ -5353,13 +5432,12 @@ impl RootView {
         cx: &mut Context<Self>,
     ) {
         self.group_rename_return_surface = None;
-        // Preferences is a modal surface: preserving center_panel keeps its Entity mounted and
-        // prevents settings navigation from resetting terminal focus, tabs, or running sessions.
+        // 设置页作为单例临时工作区标签承载，统一走 open_preferences_tab 维护标签投影与焦点交接。
         if panel == CenterPanel::Preferences {
-            self.open_preferences_modal(window, cx);
+            self.open_preferences_tab(window, cx);
             return;
         }
-        if self.preferences_modal_open || self.connections_modal_open {
+        if self.connections_modal_is_active() {
             return;
         }
         if panel == CenterPanel::Commands {
@@ -5450,6 +5528,30 @@ impl RootView {
         cx.notify();
     }
 
+    /// 单例设置标签只有实际显示设置页时才占用顶栏与工具栏选中态。
+    ///
+    /// @author kongweiguang
+    pub(super) fn preferences_tab_is_selected(&self) -> bool {
+        self.preferences_tab_open && self.center_panel == CenterPanel::Preferences
+    }
+
+    /// 主机编辑模态被挂起以查看设置页（如 Profile 管理）期间不阻塞设置交互与快捷键。
+    ///
+    /// @author kongweiguang
+    pub(super) fn connections_modal_is_active(&self) -> bool {
+        self.connections_modal_open && !self.connections_modal_suspended_for_preferences
+    }
+
+    /// 将当前窗口已注册的外部插件工具元数据同步给设置面板，供工具栏配置页渲染名称、说明与图标。
+    ///
+    /// @author kongweiguang
+    pub(super) fn sync_registered_plugin_tools_to_preferences(&self, cx: &mut Context<Self>) {
+        let tools = registered_plugin_tool_presentations(&self.plugin_tools);
+        self.preferences_panel.update(cx, |panel, cx| {
+            panel.set_registered_plugin_tools(tools, cx);
+        });
+    }
+
     /// 临时工作台只有实际显示共享 Files pane 时才占用顶栏选中态。
     ///
     /// @author kongweiguang
@@ -5506,7 +5608,7 @@ impl RootView {
             cx.notify();
             return false;
         }
-        if self.preferences_modal_open || self.connections_modal_open {
+        if self.connections_modal_is_active() {
             return false;
         }
         // 显式重新进入工作台会撤销旧批次的延迟关闭，避免后续无关 ACK 收起刚打开的视图。
@@ -5533,10 +5635,13 @@ impl RootView {
         true
     }
 
-    /// 顶栏快捷键和关闭确认共用可见 Tab 身份，避免共享工作台借用 controller 的后台 active。
+    /// 顶栏快捷键和关闭确认共用可见 Tab 身份，避免临时工作台/设置标签借用 controller 的后台 active。
     ///
     /// @author kongweiguang
     pub(super) fn visible_workspace_tab_id(&self) -> Option<TabId> {
+        if self.preferences_tab_is_selected() {
+            return Some(self.preferences_tab_id.clone());
+        }
         if self.shared_sftp_workbench_is_selected() {
             return Some(self.sftp_workbench_tab_id.clone());
         }
@@ -5548,41 +5653,71 @@ impl RootView {
     }
 
     /// 让设置面板常驻于 RootView，保存与关闭确认状态不会因切换终端而丢失。
-    fn open_preferences(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
-        self.set_center_panel(CenterPanel::Preferences, window, cx);
-    }
-
-    /// 普通设置入口不替换正在编辑的主机；表单内的 Profile 跳转使用同一设置表面。
     ///
     /// @author kongweiguang
-    fn open_preferences_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.preferences_modal_open && !self.connections_modal_open {
-            self.open_preferences_surface(window, cx);
-        }
+    fn open_preferences(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_preferences_tab(window, cx);
     }
 
-    /// 建立设置的焦点边界，记住发起入口并保留底层主机草稿。
+    /// 打开并激活当前窗口的单例设置临时标签；若已打开仅切回激活态，不丢失用户当前分类或滚动位置。
+    ///
+    /// 主机编辑模态处于激活态（未挂起）时不越过模态抢占设置；收起窄窗抽屉并下一帧聚焦设置页首控件。
+    ///
     /// @author kongweiguang
-    fn open_preferences_surface(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.preferences_panel
-            .update(cx, |panel, cx| panel.begin_modal_session(window, cx));
+    pub(super) fn open_preferences_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.connections_modal_is_active() {
+            return;
+        }
+        // 显式打开或激活设置标签会撤销旧批量关闭对设置标签的延迟收起。
+        self.preferences_close_after_batch = None;
+        if self.center_panel != CenterPanel::Preferences {
+            self.preferences_return_to_sftp_workbench = self.shared_sftp_workbench_is_selected();
+        }
+        let was_open = self.preferences_tab_open;
+        if !was_open {
+            self.preferences_panel
+                .update(cx, |panel, cx| panel.begin_modal_session(window, cx));
+        }
+        self.sync_registered_plugin_tools_to_preferences(cx);
+        self.cancel_visible_transfer_preparation(cx);
+        self.cancel_file_sftp_selections(cx);
+        self.cancel_plugin_host_open();
+        self.surface_navigation_generation = self.surface_navigation_generation.wrapping_add(1);
         self.clear_pending_pane_focus();
-        self.preferences_modal_return_focus = window.focused(cx);
-        self.preferences_modal_open = true;
-        self.preferences_modal_generation = self.preferences_modal_generation.wrapping_add(1);
         self.clear_keybinding_chord();
         self.pending_key_commits.clear();
-        let generation = self.preferences_modal_generation;
-        let focus_handle = self.preferences_modal_focus_handle.clone();
-        window.focus(&focus_handle, cx);
+        self.focused_agent_terminal = false;
+        self.set_reported_focus_session(None, cx);
+        self.preferences_tab_open = true;
+        self.preferences_tab_generation = self.preferences_tab_generation.wrapping_add(1);
+        self.center_panel = CenterPanel::Preferences;
+        self.refresh_commands_session(cx);
+        self.refresh_workspace_views(cx);
+        self.refresh_proxy_panel(cx);
+        self.refresh_active_suggestion_context(cx);
         self.cancel_unfocused_pane_compositions(window, cx);
+        if self.compact_host_drawer_open || self.compact_tool_drawer_open {
+            if self.tool_rail_rendered_compact.0 && self.tool_rail_rendered_compact.1.is_some() {
+                let active_tab_id = self
+                    .workspace_controller
+                    .as_ref()
+                    .and_then(|controller| controller.snapshot().active_tab_id.clone());
+                self.tool_rail_state
+                    .hide_compact_drawer_for_tab(active_tab_id.as_ref());
+            }
+            self.close_compact_drawer_for_center_navigation(window, cx);
+        }
         cx.notify();
 
+        let generation = self.preferences_tab_generation;
         let root_entity = cx.entity();
         let preferences_panel = self.preferences_panel.clone();
         window.on_next_frame(move |window, app| {
             root_entity.update(app, |root, cx| {
-                if !root.preferences_modal_open || root.preferences_modal_generation != generation {
+                if !root.preferences_tab_is_selected()
+                    || root.preferences_tab_generation != generation
+                    || window.has_active_prompt()
+                {
                     return;
                 }
                 preferences_panel.update(cx, |panel, cx| {
@@ -5592,82 +5727,140 @@ impl RootView {
         });
     }
 
-    /// 通过原 dirty-close gate 后可 flush 独立布局队列；撤下弹层不销毁 owner，也不把未落盘布局视作成功。
-    /// 延迟恢复时返回仍打开的主机表单，其它模态和系统提示继续遵循原有焦点顺序。
+    /// 经脏稿守卫请求关闭设置标签；若产生未保存确认卡且当前不在设置标签，则自动切回设置展示确认卡。
     ///
     /// @author kongweiguang
-    fn close_preferences_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.preferences_modal_open {
+    pub(super) fn request_close_preferences_tab(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.preferences_tab_open {
             return;
         }
         self.preferences_panel
-            .update(cx, |panel, cx| panel.flush_pending_workbench_layout(cx));
-        self.preferences_modal_open = false;
-        self.preferences_modal_generation = self.preferences_modal_generation.wrapping_add(1);
-        let return_focus = self.preferences_modal_return_focus.take();
-        let generation = self.preferences_modal_generation;
-        let root_entity = cx.entity();
-        cx.notify();
-        window.on_next_frame(move |window, app| {
-            root_entity.update(app, |root, cx| {
-                if root.preferences_modal_generation != generation || window.has_active_prompt() {
-                    return;
-                }
-                if let Some(manager) = root.custom_agent_manager.clone() {
-                    let focus = manager.read(cx).focus_handle(cx);
-                    window.focus(&focus, cx);
-                    manager.update(cx, |manager, cx| manager.request_readback_from_root(cx));
-                    return;
-                }
-                if root.connection_prompt_modal_open {
-                    root.focus_connection_prompt(window, cx);
-                    return;
-                }
-                if root.root_confirmation_owner.is_some() {
-                    root.focus_root_confirmation(window, cx);
-                    return;
-                }
-                if root.connections_modal_open && !root.preferences_modal_open {
-                    let modal = &root.connections_modal_focus_handle;
-                    let focus = return_focus
-                        .as_ref()
-                        .filter(|focus| modal.contains(focus, window))
-                        .unwrap_or(modal);
-                    window.focus(focus, cx);
-                    return;
-                }
-                if terminal_input_modal_blocked(
-                    logical_input_modal_blocked(
-                        root.preferences_modal_open,
-                        root.connections_modal_open,
-                        root.snippet_editor_modal_open
-                            || (root.custom_agent_manager.is_some()
-                                || root
-                                    .tool_rail_customizer
-                                    .as_ref()
-                                    .is_some_and(|dialog| dialog.read(cx).is_open())),
-                        false,
-                        root.pending_quit_intent.is_some(),
-                    ),
-                    root.quick_open_modal_open,
-                ) {
-                    return;
-                }
-                if let Some(focus_handle) = return_focus {
-                    if root.focus_handle.contains(&focus_handle, window) {
-                        window.focus(&focus_handle, cx);
-                    } else {
-                        window.focus(&root.focus_handle, cx);
-                    }
-                } else {
-                    window.focus(&root.focus_handle, cx);
-                }
-                root.cancel_unfocused_pane_compositions(window, cx);
-            });
+            .update(cx, |panel, cx| panel.request_close(cx));
+        if self.preferences_tab_open
+            && !self.preferences_tab_is_selected()
+            && self.preferences_panel.read(cx).has_leave_confirmation()
+        {
+            self.open_preferences_tab(window, cx);
+        }
+    }
+
+    /// 关闭当前激活的设置标签后恢复离开前的中心面板：优先回到之前展示的共享 SFTP 工作台，
+    /// 否则按活动持久 Tab 类型还原 `Terminal`/`Editor`/`Files`/`Contributed`，缺省回退空白终端。
+    ///
+    /// @author kongweiguang
+    fn restore_center_panel_after_preferences_close(
+        &mut self,
+        return_to_sftp_workbench: bool,
+        request_focus: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if return_to_sftp_workbench && self.sftp_workbench_tab_open && self.files_pane.is_some() {
+            self.files_workspace_selection = workspace_files::FilesWorkspaceSelection::Workbench;
+            self.set_center_panel(CenterPanel::Files, window, cx);
+            return;
+        }
+        let fallback_tab_id = self.workspace_controller.as_ref().and_then(|controller| {
+            let snapshot = controller.snapshot();
+            let active_tab_id = snapshot.active_tab_id.as_ref()?;
+            snapshot
+                .terminal_tabs
+                .iter()
+                .any(|tab| tab.id() == active_tab_id)
+                .then(|| active_tab_id.clone())
         });
+        if let Some(tab_id) = fallback_tab_id {
+            self.activate_workspace_tab_surface(&tab_id, request_focus, window, cx);
+        } else if self.sftp_workbench_tab_open && self.files_pane.is_some() {
+            self.files_workspace_selection = workspace_files::FilesWorkspaceSelection::Workbench;
+            self.set_center_panel(CenterPanel::Files, window, cx);
+        } else {
+            self.set_center_panel(CenterPanel::Terminal, window, cx);
+        }
+    }
+
+    /// 通过原 dirty-close gate 后 flush 布局队列并收起设置标签；若因主机编辑跳转而挂起则恢复主机弹框。
+    ///
+    /// @author kongweiguang
+    pub(super) fn close_preferences_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.preferences_tab_open {
+            return;
+        }
+        self.preferences_panel.update(cx, |panel, cx| {
+            panel.flush_pending_workbench_layout(cx);
+            panel.set_return_to_host_editor(false, cx);
+        });
+        let was_selected = self.preferences_tab_is_selected();
+        let return_to_sftp_workbench =
+            std::mem::take(&mut self.preferences_return_to_sftp_workbench);
+        self.preferences_tab_open = false;
+        self.preferences_close_after_batch = None;
+        self.preferences_tab_generation = self.preferences_tab_generation.wrapping_add(1);
+        let resume_connections_modal =
+            std::mem::take(&mut self.connections_modal_suspended_for_preferences);
+        let generation = self.preferences_tab_generation;
+
+        if resume_connections_modal && self.connections_modal_open {
+            if was_selected {
+                self.restore_center_panel_after_preferences_close(
+                    return_to_sftp_workbench,
+                    false,
+                    window,
+                    cx,
+                );
+            }
+            self.clear_pending_pane_focus();
+            self.refresh_workspace_views(cx);
+            let modal = self.connections_modal_focus_handle.clone();
+            window.focus(&modal, cx);
+            self.focus_connection_editor(window, cx);
+            cx.notify();
+            return;
+        }
+
+        if was_selected {
+            self.restore_center_panel_after_preferences_close(
+                return_to_sftp_workbench,
+                true,
+                window,
+                cx,
+            );
+        }
+        self.refresh_workspace_views(cx);
+        self.maybe_close_empty_secondary(cx);
+        cx.notify();
+
+        if self.custom_agent_manager.is_some()
+            || self.connection_prompt_modal_open
+            || self.root_confirmation_owner.is_some()
+        {
+            let root_entity = cx.entity();
+            window.on_next_frame(move |window, app| {
+                root_entity.update(app, |root, cx| {
+                    if root.preferences_tab_generation != generation || window.has_active_prompt() {
+                        return;
+                    }
+                    if let Some(manager) = root.custom_agent_manager.clone() {
+                        let focus = manager.read(cx).focus_handle(cx);
+                        window.focus(&focus, cx);
+                        manager.update(cx, |manager, cx| manager.request_readback_from_root(cx));
+                    } else if root.connection_prompt_modal_open {
+                        root.focus_connection_prompt(window, cx);
+                    } else if root.root_confirmation_owner.is_some() {
+                        root.focus_root_confirmation(window, cx);
+                    }
+                });
+            });
+        }
     }
 
     /// 在同一 Connections Entity 内打开主机草稿；焦点先离开终端，失败或取消都保留原中心页。
+    /// 若此前已有主机编辑弹框因跳转设置页而被挂起，则主动恢复展示原挂起弹框并给出状态提示，
+    /// 避免静默吞掉用户点击或覆盖未保存的主机表单草稿。
     ///
     /// @author kongweiguang
     pub(super) fn prepare_connection_editor_modal(
@@ -5678,8 +5871,32 @@ impl RootView {
         let Some(panel) = self.connections_panel.clone() else {
             return false;
         };
-        if self.preferences_modal_open
-            || self.connections_modal_open
+        if self.connections_modal_open
+            && self.connections_modal_suspended_for_preferences
+            && !self.connection_prompt_modal_open
+            && self.root_confirmation_owner.is_none()
+        {
+            if self.compact_host_drawer_open {
+                self.close_compact_drawer(window, cx);
+            }
+            self.connections_modal_suspended_for_preferences = false;
+            self.preferences_panel
+                .update(cx, |panel, cx| panel.set_return_to_host_editor(false, cx));
+            self.clear_pending_pane_focus();
+            self.clear_keybinding_chord();
+            self.pending_key_commits.clear();
+            let focus_handle = self.connections_modal_focus_handle.clone();
+            window.focus(&focus_handle, cx);
+            self.cancel_unfocused_pane_compositions(window, cx);
+            self.focus_connection_editor(window, cx);
+            self.status = Some(crate::locale::text(
+                "已恢复此前未保存的主机编辑表单。",
+                "Restored the previously suspended host editor form.",
+            ));
+            cx.notify();
+            return false;
+        }
+        if self.connections_modal_open
             || self.connection_prompt_modal_open
             || self.root_confirmation_owner.is_some()
         {
@@ -5707,6 +5924,7 @@ impl RootView {
         window.on_next_frame(move |window, app| {
             root_entity.update(app, |root, cx| {
                 if !root.connections_modal_open
+                    || root.connections_modal_suspended_for_preferences
                     || root.connection_prompt_modal_open
                     || root.connections_modal_generation != generation
                 {
@@ -5738,10 +5956,15 @@ impl RootView {
         let prompt_was_open = self.connection_prompt_modal_open;
         self.connection_prompt_modal_open = prompt_open;
         if editor_open {
-            let _ = self.prepare_connection_editor_modal(window, cx);
+            if !self.connections_modal_suspended_for_preferences {
+                let _ = self.prepare_connection_editor_modal(window, cx);
+            }
             if prompt_open && !prompt_was_open {
                 self.focus_connection_prompt(window, cx);
-            } else if !prompt_open && prompt_was_open {
+            } else if !prompt_open
+                && prompt_was_open
+                && !self.connections_modal_suspended_for_preferences
+            {
                 self.focus_connection_editor(window, cx);
             }
         } else if prompt_open {
@@ -5953,11 +6176,7 @@ impl RootView {
                     root.focus_connection_prompt(window, cx);
                     return;
                 }
-                if root.preferences_modal_open {
-                    window.focus(&root.preferences_modal_focus_handle, cx);
-                    return;
-                }
-                if root.connections_modal_open {
+                if root.connections_modal_is_active() {
                     root.focus_connection_editor(window, cx);
                     return;
                 }
@@ -6080,10 +6299,7 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.preferences_modal_open
-            || self.root_confirmation_owner.is_some()
-            || self.host_shutdown_requested
-        {
+        if self.root_confirmation_owner.is_some() || self.host_shutdown_requested {
             return false;
         }
         if !self.connections_modal_open {
@@ -6138,6 +6354,7 @@ impl RootView {
         window.on_next_frame(move |window, app| {
             root_entity.update(app, |root, cx| {
                 if !root.connections_modal_open
+                    || root.connections_modal_suspended_for_preferences
                     || root.connection_prompt_modal_open
                     || root.connections_modal_generation != generation
                 {
@@ -6178,6 +6395,9 @@ impl RootView {
             return;
         }
         self.connections_modal_open = false;
+        self.connections_modal_suspended_for_preferences = false;
+        self.preferences_panel
+            .update(cx, |panel, cx| panel.set_return_to_host_editor(false, cx));
         self.connections_modal_generation = self.connections_modal_generation.wrapping_add(1);
         let return_focus = self.connections_modal_return_focus.take();
         let generation = self.connections_modal_generation;
@@ -6192,22 +6412,10 @@ impl RootView {
                     root.focus_root_confirmation(window, cx);
                     return;
                 }
-                if root.preferences_modal_open {
-                    if let Some(focus_handle) = return_focus.as_ref() {
-                        window.focus(focus_handle, cx);
-                    }
-                    return;
-                }
                 if terminal_input_modal_blocked(
                     logical_input_modal_blocked(
-                        root.preferences_modal_open,
-                        root.connections_modal_open,
-                        root.snippet_editor_modal_open
-                            || (root.custom_agent_manager.is_some()
-                                || root
-                                    .tool_rail_customizer
-                                    .as_ref()
-                                    .is_some_and(|dialog| dialog.read(cx).is_open())),
+                        root.connections_modal_is_active(),
+                        root.snippet_editor_modal_open || root.custom_agent_manager.is_some(),
                         false,
                         root.pending_quit_intent.is_some(),
                     ),
@@ -6227,17 +6435,6 @@ impl RootView {
                 root.cancel_unfocused_pane_compositions(window, cx);
             });
         });
-    }
-
-    /// 设置遮罩的关闭请求只委托面板脏状态守卫，不直接撤下 Root modal 状态。
-    ///
-    /// @author kongweiguang
-    pub(super) fn request_close_preferences_modal(&mut self, cx: &mut Context<Self>) {
-        if !self.preferences_modal_open {
-            return;
-        }
-        self.preferences_panel
-            .update(cx, |panel, cx| panel.request_close(cx));
     }
 
     /// 仅在用户明确新建终端时调用创建用例，并在首快照前订阅合并通知。
@@ -6552,18 +6749,12 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let tool_rail_customizer_open = self
-            .tool_rail_customizer
-            .as_ref()
-            .is_some_and(|dialog| dialog.read(cx).is_open());
         let root_modal_open = terminal_input_modal_blocked(
-            self.preferences_modal_open
-                || self.connections_modal_open
+            self.connections_modal_is_active()
                 || self.connection_prompt_modal_open
                 || self.root_confirmation_owner.is_some()
                 || self.snippet_editor_modal_open
                 || self.custom_agent_manager.is_some()
-                || tool_rail_customizer_open
                 || self.split_target_picker.read(cx).is_open()
                 || self
                     .workspace_tabs_view
@@ -6615,8 +6806,8 @@ impl RootView {
             return;
         }
         if self.custom_agent_manager.is_some()
-            && !self.preferences_modal_open
-            && !self.connections_modal_open
+            && !self.preferences_tab_is_selected()
+            && !self.connections_modal_is_active()
         {
             if event.keystroke.key.eq_ignore_ascii_case("escape") {
                 self.request_close_custom_agent_manager(cx);
@@ -6624,30 +6815,28 @@ impl RootView {
             cx.stop_propagation();
             return;
         }
-        if tool_rail_customizer_open {
-            // Kit Dialog owns Escape, focus restoration, and closing; Root only blocks underlying shortcuts.
-            cx.stop_propagation();
-            return;
-        }
-        if self.preferences_modal_open || self.connections_modal_open {
-            let key = event.keystroke.key.to_ascii_lowercase();
-            if key == "escape" {
-                if self.preferences_modal_open {
-                    let panel = self.preferences_panel.clone();
-                    panel.update(cx, |panel, cx| panel.handle_escape(window, cx));
-                } else {
-                    self.request_close_connection_editor(window, cx);
-                }
-            } else if self.preferences_modal_open
-                && key == "f"
-                && event.keystroke.modifiers.secondary(cx)
-            {
-                let panel = self.preferences_panel.clone();
-                panel.update(cx, |panel, cx| panel.focus_navigation_search(window, cx));
+        if self.connections_modal_is_active() {
+            if event.keystroke.key.eq_ignore_ascii_case("escape") {
+                self.request_close_connection_editor(window, cx);
             }
             // 子输入框先处理编辑按键；Root 到达时统一阻止快捷键、Tab 切换和终端输入穿透。
             cx.stop_propagation();
             return;
+        }
+        if self.preferences_tab_is_selected() {
+            let key = event.keystroke.key.to_ascii_lowercase();
+            if key == "escape" {
+                let panel = self.preferences_panel.clone();
+                panel.update(cx, |panel, cx| panel.handle_escape(window, cx));
+                cx.stop_propagation();
+                return;
+            }
+            if key == "f" && event.keystroke.modifiers.secondary(cx) {
+                let panel = self.preferences_panel.clone();
+                panel.update(cx, |panel, cx| panel.focus_navigation_search(window, cx));
+                cx.stop_propagation();
+                return;
+            }
         }
         // 删除确认不是模态弹层，焦点可能仍在侧栏；Escape 必须先归还给最上层确认，再交给下层。
         if event.keystroke.key.eq_ignore_ascii_case("escape")
@@ -6711,16 +6900,11 @@ impl RootView {
         terminal_input_modal_blocked(
             window.has_active_prompt()
                 || self.pending_quit_intent.is_some()
-                || self.preferences_modal_open
-                || self.connections_modal_open
+                || self.connections_modal_is_active()
                 || self.connection_prompt_modal_open
                 || self.root_confirmation_owner.is_some()
                 || self.snippet_editor_modal_open
-                || (self.custom_agent_manager.is_some()
-                    || self
-                        .tool_rail_customizer
-                        .as_ref()
-                        .is_some_and(|dialog| dialog.read(cx).is_open()))
+                || self.custom_agent_manager.is_some()
                 || self.split_target_picker.read(cx).is_open()
                 || self
                     .workspace_tabs_view
@@ -7680,15 +7864,60 @@ impl Render for RootView {
             });
 
         let tool_panels = self.workbench_tool_panels(window, cx);
+        let top_banners = if self.rdp_fullscreen_visible() {
+            Vec::new()
+        } else {
+            let mut banners = Vec::new();
+            if let Some(notice) = self.render_quit_preparation_failure(window, cx) {
+                banners.push(notice);
+            }
+            if let Some(panel) = self
+                .workspace_orphan_cleanup_panel
+                .as_ref()
+                .filter(|panel| !panel.read(cx).is_empty())
+            {
+                banners.push(panel.clone().into_any_element());
+            }
+            if let Some(notice) = self.initial_proxy_notice.as_ref() {
+                let message = notice.message.clone();
+                let retryable = notice.retry_intent.is_some()
+                    && !notice.retrying
+                    && self.initial_proxy_binding_is_current(&notice.binding);
+                let mut notice_row = div()
+                    .id("initial-ssh-proxy-result")
+                    .w_full()
+                    .px(theme.metrics.panel_padding)
+                    .py(theme.metrics.gap)
+                    .flex()
+                    .items_center()
+                    .gap(theme.metrics.gap)
+                    .bg(theme.materials.panel)
+                    .border_b_1()
+                    .border_color(theme.sidebar)
+                    .child(div().flex_1().text_color(theme.muted).child(message));
+                if retryable {
+                    notice_row = notice_row.child(
+                        Button::new("initial-ssh-proxy-retry")
+                            .compact()
+                            .label(crate::locale::text("重试代理", "Retry proxy"))
+                            .on_click(cx.listener(|root, _: &ClickEvent, _, cx| {
+                                root.retry_initial_proxy_policy(cx);
+                            })),
+                    );
+                }
+                banners.push(notice_row.into_any_element());
+            }
+            banners
+        };
         let workbench = if self.rdp_fullscreen_visible() {
             center_content
         } else {
             workbench::render_workbench(
                 self,
-                self.host_navigation.clone(),
                 center_content,
                 agent_terminal_content,
                 tool_panels,
+                top_banners,
                 window,
                 cx,
             )
@@ -7767,49 +7996,6 @@ impl Render for RootView {
             .flex()
             .flex_col()
             .relative();
-        if !self.rdp_fullscreen_visible()
-            && let Some(notice) = self.render_quit_preparation_failure(window, cx)
-        {
-            workbench_shell = workbench_shell.child(notice);
-        }
-        if let Some(panel) = self
-            .workspace_orphan_cleanup_panel
-            .as_ref()
-            .filter(|panel| !self.rdp_fullscreen_visible() && !panel.read(cx).is_empty())
-        {
-            workbench_shell = workbench_shell.child(panel.clone());
-        }
-        if !self.rdp_fullscreen_visible()
-            && let Some(notice) = self.initial_proxy_notice.as_ref()
-        {
-            let message = notice.message.clone();
-            let retryable = notice.retry_intent.is_some()
-                && !notice.retrying
-                && self.initial_proxy_binding_is_current(&notice.binding);
-            let mut notice_row = div()
-                .id("initial-ssh-proxy-result")
-                .w_full()
-                .px_3()
-                .py_2()
-                .flex()
-                .items_center()
-                .gap_3()
-                .bg(theme.materials.panel)
-                .border_b_1()
-                .border_color(theme.sidebar)
-                .child(div().flex_1().text_color(theme.muted).child(message));
-            if retryable {
-                notice_row = notice_row.child(
-                    Button::new("initial-ssh-proxy-retry")
-                        .compact()
-                        .label(crate::locale::text("重试代理", "Retry proxy"))
-                        .on_click(cx.listener(|root, _: &ClickEvent, _, cx| {
-                            root.retry_initial_proxy_policy(cx);
-                        })),
-                );
-            }
-            workbench_shell = workbench_shell.child(notice_row);
-        }
         workbench_shell = workbench_shell.child(
             div()
                 .id("workbench-interactive-content")
@@ -7822,8 +8008,7 @@ impl Render for RootView {
         {
             workbench_shell = workbench_shell.child(recovery);
         }
-        if !self.preferences_modal_open
-            && !self.connections_modal_open
+        if !self.connections_modal_is_active()
             && let Some(quick_open) = self.quick_open_view.clone()
         {
             workbench_shell = workbench_shell.child(quick_open);
@@ -7832,14 +8017,12 @@ impl Render for RootView {
             preferences::background_settings(self),
             theme,
         );
-        let background_status = if self.preferences_modal_open
-            || self.connections_modal_open
-            || self.rdp_fullscreen_visible()
-        {
-            None
-        } else {
-            background.status
-        };
+        let background_status =
+            if self.connections_modal_is_active() || self.rdp_fullscreen_visible() {
+                None
+            } else {
+                background.status
+            };
         div()
             .id("workbench-background-composition")
             .size_full()

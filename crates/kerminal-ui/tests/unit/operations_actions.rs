@@ -330,3 +330,69 @@ fn forward_delete_confirmation_rejects_stale_target_and_definition() {
         Some(&[changed])
     ));
 }
+
+/// 脱敏主机名依次回退已保存名称、副标题与通用标签，绝不暴露裸 UUID。
+///
+/// @author kongweiguang
+#[test]
+fn desensitized_host_label_never_exposes_raw_uuid() {
+    use super::super::desensitized_host_label;
+
+    assert_eq!(
+        desensitized_host_label(Some("Prod Web"), Some("root@10.0.0.1:22")),
+        "Prod Web"
+    );
+    assert_eq!(
+        desensitized_host_label(Some("  "), Some("root@10.0.0.1:22")),
+        "root@10.0.0.1:22"
+    );
+    let fallback = desensitized_host_label(None, None);
+    assert!(fallback == "SSH 主机" || fallback == "SSH host");
+}
+
+/// 容器右栏重显门禁仅在未加载、存在待核对写入或存在脏标记时才触发重拉。
+///
+/// @author kongweiguang
+#[test]
+fn container_activate_reload_gate_honors_dirty_and_pending_mutation() {
+    use super::super::{
+        should_reload_containers_on_activate,
+        state::{DirtyOperationTargets, SectionPhase},
+    };
+    use kerminal_domain::operations::ContainerRuntime;
+
+    assert!(should_reload_containers_on_activate(
+        SectionPhase::NotLoaded,
+        false,
+        false
+    ));
+    assert!(!should_reload_containers_on_activate(
+        SectionPhase::Ready,
+        false,
+        false
+    ));
+    assert!(should_reload_containers_on_activate(
+        SectionPhase::Ready,
+        true,
+        false
+    ));
+    assert!(should_reload_containers_on_activate(
+        SectionPhase::Ready,
+        false,
+        true
+    ));
+    assert!(!should_reload_containers_on_activate(
+        SectionPhase::Loading,
+        true,
+        true
+    ));
+
+    let host = Some(HostId::parse("container-dirty-host").expect("valid host id"));
+    let mut dirty = DirtyOperationTargets::default();
+    assert!(!dirty.container_is_dirty(&host, ContainerRuntime::Docker));
+    dirty.mark_container_dirty(host.clone(), ContainerRuntime::Docker);
+    assert!(dirty.container_is_dirty(&host, ContainerRuntime::Docker));
+    assert!(!dirty.container_is_dirty(&host, ContainerRuntime::Podman));
+    dirty.container_refreshed(&host, ContainerRuntime::Docker);
+    assert!(!dirty.container_is_dirty(&host, ContainerRuntime::Docker));
+}

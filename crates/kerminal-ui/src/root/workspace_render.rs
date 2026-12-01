@@ -28,11 +28,11 @@ use crate::{
     features::workspace_broadcast::PaneBroadcastProjection,
     features::workspace_controller::WorkspaceResourceOperation,
     features::workspace_panes::{
-        PaneHeaderProjection, PaneSessionActionKind, PaneSessionActionProjection,
-        SplitCandidatePreview, SplitCandidateProbeContext, WorkspacePaneEvent,
+        PaneHeaderProjection, PaneMoreAction, PaneRecordingAction, PaneRecordingProjection,
+        PaneSessionActionKind, PaneSessionActionProjection, SplitCandidatePreview,
+        SplitCandidateProbeContext, WorkspacePaneEvent, WorkspacePaneRecordingEvent,
         WorkspacePaneSessionActionEvent, WorkspacePaneTerminalActionEvent, WorkspacePanes,
     },
-    keybindings::KeybindingAction,
     theme::ThemeTokens,
 };
 
@@ -59,6 +59,7 @@ pub(super) struct WorkspacePaneProjection {
     /// 服务观察确认会话已退出或失败；正文只读，标题栏必须给出可见的重连入口。
     pub session_disconnected: bool,
     pub broadcast: PaneBroadcastProjection,
+    pub recording: PaneRecordingProjection,
 }
 
 /// 失败关闭的精确范围决定占位动作：pane 级保留终端，tab 级保留整个标签。
@@ -108,7 +109,13 @@ pub(super) enum WorkspaceRenderEvent {
     TerminalAction {
         tab_id: TabId,
         pane_id: PaneId,
-        action: KeybindingAction,
+        action: PaneMoreAction,
+    },
+    /// 页头录制按钮发出的启停/格式/目录/记录面板动作，固定触发时的 tab 与 pane。
+    RecordingAction {
+        tab_id: TabId,
+        pane_id: PaneId,
+        action: PaneRecordingAction,
     },
 }
 
@@ -153,6 +160,7 @@ pub(super) struct WorkspaceRender {
     _pane_subscription: Subscription,
     _pane_session_action_subscription: Subscription,
     _pane_terminal_action_subscription: Subscription,
+    _pane_recording_subscription: Subscription,
 }
 
 impl EventEmitter<WorkspaceRenderEvent> for WorkspaceRender {}
@@ -233,6 +241,7 @@ impl WorkspaceRender {
                                 && picker.request.pane_id == *pane_id
                         }),
                         broadcast: projection.broadcast,
+                        recording: projection.recording,
                         session_disconnected: projection.session_disconnected,
                         candidate_failed: pane_surface_state(&projection)
                             == PaneSurfaceState::Failed,
@@ -243,6 +252,7 @@ impl WorkspaceRender {
                         session_action: None,
                         host_picker: None,
                         broadcast: PaneBroadcastProjection::default(),
+                        recording: PaneRecordingProjection::default(),
                         session_disconnected: false,
                         candidate_failed: false,
                     },
@@ -308,6 +318,25 @@ impl WorkspaceRender {
                 });
             },
         );
+        let recording_tab_id = tab_id.clone();
+        let recording_projection = Rc::clone(&projection_index);
+        let pane_recording_subscription = cx.subscribe(
+            &panes,
+            move |_, _, event: &WorkspacePaneRecordingEvent, cx| {
+                if recording_projection
+                    .borrow()
+                    .lookup(&event.pane_id)
+                    .is_err()
+                {
+                    return;
+                }
+                cx.emit(WorkspaceRenderEvent::RecordingAction {
+                    tab_id: recording_tab_id.clone(),
+                    pane_id: event.pane_id.clone(),
+                    action: event.action,
+                });
+            },
+        );
         panes.update(cx, |panes, cx| {
             panes.set_projection(
                 initial_layout,
@@ -327,6 +356,7 @@ impl WorkspaceRender {
             _pane_subscription: pane_subscription,
             _pane_session_action_subscription: pane_session_action_subscription,
             _pane_terminal_action_subscription: pane_terminal_action_subscription,
+            _pane_recording_subscription: pane_recording_subscription,
         }
     }
 

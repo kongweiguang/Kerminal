@@ -8,8 +8,9 @@ use gpui_kit::{
     AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement, SharedString,
     StatefulInteractiveElement as _,
     component::{
-        Disableable as _, IconName, Selectable as _, Sizable as _,
+        Disableable as _, IconName,
         button::{Button, ButtonVariants as _},
+        scroll::ScrollableElement as _,
         tooltip::Tooltip,
     },
     div,
@@ -78,9 +79,11 @@ pub(super) fn render_transfers(
     let clearing_history = pane
         .queue
         .is_clearing_for_origin(pane.transfer_origin.as_ref());
-    let empty_queue = !pane.queue.recovery_list_loading
-        && pane.queue.recovery_list_error.is_none()
-        && !clearing_history
+    let has_scope_selector = pane.has_transfer_scope_selector();
+    let action_btn_size = theme.metrics.icon_size + theme.metrics.gap;
+    let detail_indent = theme.metrics.icon_size + theme.metrics.gap;
+    // 空态只由真实可渲染内容决定；后台刷新或清理中绝不伪造可展开态，避免箭头、底边框与列表闪烁。
+    let empty_queue = pane.queue.recovery_list_error.is_none()
         && pane.transfer_rows.is_empty()
         && !pane
             .transfer_recovery_rows
@@ -88,6 +91,7 @@ pub(super) fn render_transfers(
             .any(recovery_needs_attention)
         && projection.active_or_attention_count == 0
         && projection.clearable_history_count == 0;
+    let list_scroll = pane.queue.list_scroll.clone();
     let mut list = div()
         .id("files-transfer-list")
         .debug_selector(|| "rr-files-transfer-list".into())
@@ -95,7 +99,8 @@ pub(super) fn render_transfers(
         .min_h(px(0.))
         .flex()
         .flex_col()
-        .overflow_y_scroll();
+        .overflow_y_scroll()
+        .track_scroll(&list_scroll);
     let title = locale::text("传输", "Transfers");
     let queue_counts = transfer_queue_count_label(&pane.transfer_rows);
     let recovery_attention = pane
@@ -109,10 +114,11 @@ pub(super) fn render_transfers(
             .flex_1()
             .min_w(px(0.))
             .overflow_hidden()
+            .whitespace_nowrap()
             .text_ellipsis()
             .font_weight(gpui_kit::FontWeight::NORMAL)
             .text_color(tone)
-            .text_right()
+            .when(!has_scope_selector, |el| el.text_right())
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             .child(label)
     };
@@ -121,7 +127,7 @@ pub(super) fn render_transfers(
         .min_w(px(0.))
         .flex()
         .items_center()
-        .gap_2()
+        .gap(theme.metrics.gap)
         .text_size(theme.text_xs)
         .font_weight(gpui_kit::FontWeight::SEMIBOLD);
     // 空队列没有可展开内容，不能保留会翻转却不打开任何内容的箭头承诺。
@@ -135,7 +141,7 @@ pub(super) fn render_transfers(
                 },
             ));
     }
-    history_content = history_content.child(title);
+    history_content = history_content.child(div().flex_shrink_0().child(title));
     history_content = if empty_queue {
         history_content.child(meta(locale::text("暂无任务", "No tasks"), theme.muted))
     } else if !pane.queue.history_expanded && pane.queue.recovery_list_error.is_some() {
@@ -174,11 +180,11 @@ pub(super) fn render_transfers(
         Button::new("files-transfer-history")
             .compact()
             .ghost()
+            .px_0()
             .flex_1()
             .min_w(px(0.))
             .h_full()
             .debug_selector(|| "rr-files-transfer-history".into())
-            .toggled(pane.queue.history_expanded)
             .accessibility_label(if pane.queue.history_expanded {
                 locale::text("收起传输列表", "Collapse transfers")
             } else {
@@ -188,61 +194,54 @@ pub(super) fn render_transfers(
             .on_click(cx.listener(|pane, _: &ClickEvent, _, cx| pane.toggle_transfer_history(cx)))
             .into_any_element()
     };
+    let expanded_with_content = pane.queue.history_expanded && !empty_queue;
     let mut header = div()
         .id("files-transfer-queue-header")
         .w_full()
-        .h(px(28.))
-        .pr_1()
+        .h(theme.metrics.row_height)
+        .flex_shrink_0()
+        .px(theme.metrics.panel_padding)
+        .gap(theme.metrics.gap)
         .flex()
         .items_center()
-        .border_b_1()
-        .border_color(theme.border)
+        .when(expanded_with_content, |header| {
+            header.border_b_1().border_color(theme.border)
+        })
         .child(history_control);
-    if pane.has_transfer_scope_selector() {
+    if has_scope_selector {
         let all = matches!(
             pane.transfer_query_scope,
             kerminal_application::transfers::TransferQueryScope::All
         );
         header = header.child(
-            div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .child(
-                    Button::new("files-transfer-scope-all")
-                        .compact()
-                        .ghost()
-                        .label(locale::text("全部", "All"))
-                        .accessibility_label(locale::text(
-                            "显示全部来源的传输",
-                            "Show transfers from all sources",
-                        ))
-                        .debug_selector(|| "files-transfer-scope-all".into())
-                        .toggled(all)
-                        .selected(all)
-                        .on_click(cx.listener(|pane, _: &ClickEvent, _, cx| {
-                            pane.set_transfer_query_scope(
-                                kerminal_application::transfers::TransferQueryScope::All,
-                                cx,
-                            );
-                        })),
-                )
-                .child(
-                    Button::new("files-transfer-scope-current")
-                        .compact()
-                        .ghost()
-                        .label(locale::text("当前来源", "Current source"))
-                        .accessibility_label(locale::text(
-                            "仅显示当前来源的传输",
-                            "Show transfers from the current source",
-                        ))
-                        .debug_selector(|| "files-transfer-scope-current".into())
-                        .toggled(!all)
-                        .selected(!all)
-                        .on_click(cx.listener(|pane, _: &ClickEvent, _, cx| {
-                            pane.set_transfer_query_scope(pane.current_source_scope.clone(), cx);
-                        })),
-                ),
+            crate::ui_surface::segmented_tab_bar(theme)
+                .id("files-transfer-scope-tabs")
+                .child(render_transfer_scope_button(
+                    "files-transfer-scope-all",
+                    locale::text("全部", "All"),
+                    locale::text("显示全部来源的传输", "Show transfers from all sources"),
+                    all,
+                    theme,
+                    cx.listener(|pane, _: &ClickEvent, _, cx| {
+                        pane.set_transfer_query_scope(
+                            kerminal_application::transfers::TransferQueryScope::All,
+                            cx,
+                        );
+                    }),
+                ))
+                .child(render_transfer_scope_button(
+                    "files-transfer-scope-current",
+                    locale::text("当前来源", "Current source"),
+                    locale::text(
+                        "仅显示当前传输台的传输",
+                        "Show transfers from this transfer workbench",
+                    ),
+                    !all,
+                    theme,
+                    cx.listener(|pane, _: &ClickEvent, _, cx| {
+                        pane.set_transfer_query_scope(pane.current_source_scope.clone(), cx);
+                    }),
+                )),
         );
     }
     if clearing_history {
@@ -250,6 +249,8 @@ pub(super) fn render_transfers(
             Button::new("files-transfer-clear-completed-cancel")
                 .compact()
                 .ghost()
+                .size(action_btn_size)
+                .flex_shrink_0()
                 .icon(IconName::Close)
                 .tooltip(locale::text(
                     "正在清理，点击取消",
@@ -263,22 +264,34 @@ pub(super) fn render_transfers(
     } else if !matches!(
         pane.transfer_query_scope,
         kerminal_application::transfers::TransferQueryScope::All
-    ) && (projection.clearable_history_count > 0 || has_clearable_recovery)
+    ) && !pane.transfer_rows_stale_for_scope
+        && (projection.clearable_history_count > 0 || has_clearable_recovery)
     {
+        let clear_label = locale::text(
+            "清理已结束记录（保留暂停与待核对项）",
+            "Clear finished transfers (keeps paused and pending items)",
+        );
         header = header.child(
             Button::new("files-transfer-clear-completed")
                 .compact()
                 .ghost()
+                .size(action_btn_size)
+                .flex_shrink_0()
                 .debug_selector(|| "rr-files-transfer-clear".into())
                 .icon(gpui_kit::assets::IconName::Trash)
-                .tooltip(locale::text("清理已结束的传输", "Clear finished transfers"))
-                .accessibility_label(locale::text("清理已结束的传输", "Clear finished transfers"))
-                .disabled(pane.queue.has_pending_retry() || pane.queue.is_clearing_history())
+                .tooltip(clear_label.clone())
+                .accessibility_label(clear_label)
+                .disabled(
+                    pane.queue.has_pending_retry()
+                        || pane.queue.has_pending_discard()
+                        || pane.queue.is_clearing_history(),
+                )
                 .on_click(cx.listener(|pane, _: &ClickEvent, _, cx| {
                     pane.clear_completed_transfer_history(cx)
                 })),
         );
     }
+    let mut rendered_item_count = 0usize;
     if let Some(error) = &pane.queue.recovery_list_error {
         let message = locale::text(
             format!("恢复材料列表读取失败：{error}"),
@@ -298,12 +311,13 @@ pub(super) fn render_transfers(
             div()
                 .id("files-transfer-recovery-list-error")
                 .w_full()
-                .px_3()
-                .py_2()
+                .px(theme.metrics.panel_padding)
+                .py(theme.metrics.gap)
                 .flex()
                 .flex_col()
                 .items_start()
-                .gap_2()
+                .gap(theme.metrics.gap)
+                .text_size(theme.text_xs)
                 .child(div().w_full().text_color(theme.warning).child(message))
                 .child(retry_button)
         } else {
@@ -311,11 +325,12 @@ pub(super) fn render_transfers(
             div()
                 .id("files-transfer-recovery-list-error")
                 .w_full()
-                .px_3()
-                .py_2()
+                .px(theme.metrics.panel_padding)
+                .py(theme.metrics.gap)
                 .flex()
                 .items_center()
-                .gap_2()
+                .gap(theme.metrics.gap)
+                .text_size(theme.text_xs)
                 .child(
                     div()
                         .id("files-transfer-recovery-list-error-message")
@@ -331,12 +346,14 @@ pub(super) fn render_transfers(
                 )
                 .child(retry_button)
         };
+        rendered_item_count += 1;
         list = list.child(error_row);
     }
 
     for summary in rows {
         let id = summary.id.clone();
         let retry_id = id.clone();
+        let discard_id = id.clone();
         let locate_id = id.clone();
         let recovery = recovery_by_id.get(&id).copied();
         let drag_staging = pane.transfers.is_drag_staging(&id);
@@ -363,40 +380,8 @@ pub(super) fn render_transfers(
         // 恢复记录已确认提交未知时以它为准，避免同一张卡片既写“失败”又写“结论未知”。
         let commit_unknown = summary.failure_kind == Some(TransferFailureKind::CommitUnknown)
             || recovery.is_some_and(|recovery| recovery.commit_unknown);
-        let result_status = if commit_unknown {
-            locale::text(
-                "提交结果未知，请手动核对目标",
-                "Commit result unknown; inspect the destination manually",
-            )
-            .to_string()
-        } else if is_paused(summary) {
-            locale::text("已暂停", "Paused").to_string()
-        } else if drag_staging && summary.status == TransferStatus::Succeeded {
-            locale::text("已就绪", "Ready").to_string()
-        } else {
-            transfer_status(summary.status).to_string()
-        };
-        let result_status = format!("{direction} · {result_status}");
-        let status = match summary.phase {
-            Some(phase) => format!(
-                "{result_status} · {}",
-                transfer_phase_label(phase, summary.bytes_transferred)
-            ),
-            None => result_status,
-        };
-        let status = if summary.cleanup_pending
-            && !matches!(
-                summary.status,
-                TransferStatus::Failed | TransferStatus::Cancelled
-            ) {
-            format!(
-                "{} · {}",
-                status,
-                locale::text("资源清理待处理", "resource cleanup pending")
-            )
-        } else {
-            status
-        };
+        let status =
+            transfer_status_phase_label(direction.as_ref(), summary, drag_staging, commit_unknown);
         let safe_error = summary.safe_error.clone().unwrap_or_default();
         let source_name = super::endpoint_name(&summary.request.source)
             .unwrap_or_else(|| locale::text("文件", "File").to_string());
@@ -427,20 +412,40 @@ pub(super) fn render_transfers(
             })
             .unwrap_or_else(|| format_size(Some(summary.bytes_transferred)));
         let percent = transfer_percent(summary);
+        let paused = is_paused(summary);
+        let show_progress_bar = (!is_terminal(summary.status) || paused) && percent.is_some();
+        let compact_terminal_row = matches!(
+            summary.status,
+            TransferStatus::Succeeded
+                | TransferStatus::Unchanged
+                | TransferStatus::Skipped
+                | TransferStatus::Cancelled
+        ) && !paused
+            && !summary.cleanup_pending
+            && !summary.partial_commit
+            && safe_error.is_empty()
+            && !commit_unknown;
+        let has_top_border = rendered_item_count > 0;
+        rendered_item_count += 1;
         let transfer_selector = format!("rr-files-transfer-{}", summary.id);
         let mut item = div()
             .id(format!("files-transfer-{}", summary.id))
             .debug_selector(move || transfer_selector.clone())
             .w_full()
-            .px_3()
-            .py_2()
+            .px(theme.metrics.panel_padding)
+            .py(if compact_terminal_row {
+                theme.metrics.gap / 2.
+            } else {
+                theme.metrics.gap
+            })
             .flex()
             .flex_col()
-            .gap_1()
-            .border_t_1()
-            .border_color(theme.border);
+            .gap(theme.metrics.gap / 2.)
+            .when(has_top_border, |row| {
+                row.border_t_1().border_color(theme.border)
+            });
         let status_icon = match summary.status {
-            TransferStatus::Cancelled if is_paused(summary) => IconName::Pause,
+            TransferStatus::Cancelled if paused => IconName::Pause,
             TransferStatus::Succeeded | TransferStatus::Unchanged | TransferStatus::Skipped => {
                 IconName::CircleCheck
             }
@@ -451,7 +456,7 @@ pub(super) fn render_transfers(
             theme.warning
         } else {
             match summary.status {
-                TransferStatus::Cancelled if is_paused(summary) => theme.muted,
+                TransferStatus::Cancelled if paused => theme.muted,
                 TransferStatus::Succeeded | TransferStatus::Unchanged | TransferStatus::Skipped => {
                     theme.success
                 }
@@ -463,9 +468,14 @@ pub(super) fn render_transfers(
             .w_full()
             .flex()
             .items_center()
-            .gap_2()
+            .gap(theme.metrics.gap)
             .text_size(theme.text_xs)
-            .child(div().text_color(status_tone).child(status_icon))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_color(status_tone)
+                    .child(status_icon),
+            )
             .child(
                 div()
                     .flex_1()
@@ -504,6 +514,33 @@ pub(super) fn render_transfers(
                             )
                     }),
             );
+        if compact_terminal_row {
+            let compact_meta_label = match summary.status {
+                TransferStatus::Succeeded => {
+                    let size_label =
+                        format_size(summary.total_bytes.or(Some(summary.bytes_transferred)));
+                    if size_label.is_empty() {
+                        transfer_status(summary.status).to_string()
+                    } else {
+                        format!("{} · {size_label}", transfer_status(summary.status))
+                    }
+                }
+                _ => transfer_status(summary.status).to_string(),
+            };
+            let compact_meta_tooltip = status.clone();
+            let percent_selector = format!("rr-files-transfer-percent-{}", summary.id);
+            title = title.child(
+                div()
+                    .id(format!("files-transfer-status-{}", summary.id))
+                    .debug_selector(move || percent_selector.clone())
+                    .flex_shrink_0()
+                    .text_color(status_tone)
+                    .tooltip(move |window, cx| {
+                        Tooltip::new(compact_meta_tooltip.clone()).build(window, cx)
+                    })
+                    .child(compact_meta_label),
+            );
+        }
         if !drag_staging
             && !matches!(
                 summary.status,
@@ -517,9 +554,7 @@ pub(super) fn render_transfers(
                 gpui_kit::assets::IconName::Locate,
                 locate_label.clone(),
             )
-            .with_size(gpui_kit::component::Size::Medium)
-            .w(px(28.))
-            .h(px(26.))
+            .size(action_btn_size)
             .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| {
                 if pane.transfer_rows.iter().any(|row| row.id == locate_id) {
                     pane.locate_transfer_destination(destination_for_location.clone(), cx)
@@ -528,8 +563,7 @@ pub(super) fn render_transfers(
             title = title.child(
                 div()
                     .id(format!("files-locate-tooltip-{}", summary.id))
-                    .w(px(28.))
-                    .h(px(26.))
+                    .size(action_btn_size)
                     .flex_shrink_0()
                     .flex()
                     .items_center()
@@ -544,6 +578,8 @@ pub(super) fn render_transfers(
             .then(|| format!("{}/s", format_size(Some(summary.speed_bytes_per_second))));
         let resume_label =
             can_resume_transfer(summary).then(|| locale::text("可续传", "Resumable"));
+        let retrying = pane.queue.is_retrying_transfer(&summary.id);
+        let discarding = pane.queue.is_discarding_transfer(&summary.id);
 
         if (summary.retryable || can_resume_transfer(summary))
             && summary.retry_successor.is_none()
@@ -555,7 +591,6 @@ pub(super) fn render_transfers(
             && !commit_unknown
         {
             let resume = can_resume_transfer(summary);
-            let retrying = pane.queue.is_retrying_transfer(&summary.id);
             let retry_label = if resume {
                 locale::text("继续传输", "Resume transfer")
             } else {
@@ -565,6 +600,7 @@ pub(super) fn render_transfers(
                 Button::new(format!("files-retry-{}", summary.id))
                     .compact()
                     .ghost()
+                    .size(action_btn_size)
                     .flex_shrink_0()
                     .icon(if resume {
                         IconName::Play
@@ -574,14 +610,50 @@ pub(super) fn render_transfers(
                     .tooltip(retry_label.clone())
                     .accessibility_label(retry_label)
                     .loading(retrying)
-                    .disabled(retrying || pane.queue.is_clearing_history())
+                    .disabled(retrying || discarding || pane.queue.is_clearing_history())
                     .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| {
                         pane.retry_transfer(retry_id.clone(), resume, cx)
                     })),
             );
         }
+        if paused && summary.retry_successor.is_none() && !drag_staging && !commit_unknown {
+            let discard_label = if discarding {
+                locale::text("正在放弃暂停任务…", "Discarding paused transfer…")
+            } else {
+                locale::text(
+                    "放弃并移除此暂停任务（同时清理断点）",
+                    "Discard paused transfer (clears checkpoint)",
+                )
+            };
+            let discard_selector = format!("rr-files-transfer-discard-{}", summary.id);
+            title = title.child(
+                Button::new(format!("files-discard-{}", summary.id))
+                    .compact()
+                    .ghost()
+                    .size(action_btn_size)
+                    .flex_shrink_0()
+                    .debug_selector(move || discard_selector.clone())
+                    .icon(gpui_kit::assets::IconName::Trash)
+                    .tooltip(discard_label.clone())
+                    .accessibility_label(discard_label)
+                    .loading(discarding)
+                    .disabled(discarding || retrying || pane.queue.is_clearing_history())
+                    .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| {
+                        pane.discard_paused_transfer(discard_id.clone(), cx)
+                    })),
+            );
+        }
         if !is_terminal(summary.status) {
             let pause = !drag_staging && can_pause_transfer(summary);
+            let cancelling = summary.status == TransferStatus::Cancelling
+                || pane.queue.is_cancelling_transfer(&summary.id);
+            let cancel_label = if cancelling {
+                locale::text("正在取消传输…", "Cancelling transfer…")
+            } else if pause {
+                locale::text("暂停传输", "Pause transfer")
+            } else {
+                locale::text("取消传输", "Cancel transfer")
+            };
             title = title.child(
                 icon_button(
                     format!("files-cancel-{}", summary.id),
@@ -590,84 +662,84 @@ pub(super) fn render_transfers(
                     } else {
                         IconName::Close
                     },
-                    if pause {
-                        locale::text("暂停传输", "Pause transfer")
-                    } else {
-                        locale::text("取消传输", "Cancel transfer")
-                    },
-                    false,
+                    cancel_label,
+                    cancelling,
                 )
+                .size(action_btn_size)
+                .loading(cancelling)
                 .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| {
                     pane.cancel_transfer(id.clone(), cx)
                 })),
             );
         }
         item = item.child(title);
-        let speed_selector = format!("rr-files-transfer-speed-{}", summary.id);
-        let status_tooltip = status.clone();
-        item = item.child(
-            div()
-                .ml(px(22.))
-                .min_w(px(0.))
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
-                .text_size(theme.text_xs)
-                .child(
-                    div()
-                        .id(format!("files-transfer-status-{}", summary.id))
-                        .flex_1()
-                        .min_w_16()
-                        .overflow_hidden()
-                        .text_color(status_tone)
-                        .text_ellipsis()
-                        .tooltip(move |window, cx| {
-                            Tooltip::new(status_tooltip.clone()).build(window, cx)
-                        })
-                        .child(status),
-                )
-                .child(
-                    div()
-                        .debug_selector({
-                            let selector = format!("rr-files-transfer-percent-{}", summary.id);
-                            move || selector.clone()
-                        })
-                        .flex_shrink_0()
-                        .text_color(theme.foreground)
-                        .child(
-                            percent
-                                .map(|value| format!("{value}%"))
-                                .unwrap_or_else(|| "—".into()),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .text_color(theme.subtle)
-                        .child(progress),
-                )
-                .when_some(speed, |row, speed| {
-                    row.child(
+        if !compact_terminal_row {
+            let speed_selector = format!("rr-files-transfer-speed-{}", summary.id);
+            let status_tooltip = status.clone();
+            item = item.child(
+                div()
+                    .ml(detail_indent)
+                    .min_w(px(0.))
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(theme.metrics.gap)
+                    .text_size(theme.text_xs)
+                    .child(
                         div()
-                            .id(speed_selector.clone())
-                            .debug_selector(move || speed_selector)
+                            .id(format!("files-transfer-status-{}", summary.id))
+                            .flex_1()
+                            .min_w_16()
+                            .overflow_hidden()
+                            .text_color(status_tone)
+                            .text_ellipsis()
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(status_tooltip.clone()).build(window, cx)
+                            })
+                            .child(status),
+                    )
+                    .child(
+                        div()
+                            .debug_selector({
+                                let selector = format!("rr-files-transfer-percent-{}", summary.id);
+                                move || selector.clone()
+                            })
+                            .flex_shrink_0()
+                            .text_color(theme.foreground)
+                            .child(
+                                percent
+                                    .map(|value| format!("{value}%"))
+                                    .unwrap_or_else(|| "—".into()),
+                            ),
+                    )
+                    .child(
+                        div()
                             .flex_shrink_0()
                             .text_color(theme.subtle)
-                            .child(speed),
+                            .child(progress),
                     )
-                })
-                .when_some(resume_label, |row, resume| {
-                    row.child(div().flex_shrink_0().text_color(theme.accent).child(resume))
-                }),
-        );
-        if let Some(percent) = percent {
+                    .when_some(speed, |row, speed| {
+                        row.child(
+                            div()
+                                .id(speed_selector.clone())
+                                .debug_selector(move || speed_selector)
+                                .flex_shrink_0()
+                                .text_color(theme.subtle)
+                                .child(speed),
+                        )
+                    })
+                    .when_some(resume_label, |row, resume| {
+                        row.child(div().flex_shrink_0().text_color(theme.accent).child(resume))
+                    }),
+            );
+        }
+        if show_progress_bar && let Some(percent) = percent {
             item = item.child(
                 div()
                     .w_full()
                     .min_w(px(0.))
                     .flex()
-                    .child(div().w(px(22.)).flex_shrink_0())
+                    .child(div().w(detail_indent).flex_shrink_0())
                     .child(
                         div()
                             .flex_1()
@@ -688,7 +760,7 @@ pub(super) fn render_transfers(
         if summary.partial_commit {
             item = item.child(
                 div()
-                    .ml(px(22.))
+                    .ml(detail_indent)
                     .text_size(theme.text_xs)
                     .text_color(theme.warning)
                     .child(format!(
@@ -702,7 +774,7 @@ pub(super) fn render_transfers(
         if !safe_error.is_empty() {
             item = item.child(
                 div()
-                    .ml(px(22.))
+                    .ml(detail_indent)
                     .text_size(theme.text_xs)
                     .text_color(theme.error)
                     .child(safe_error),
@@ -717,7 +789,7 @@ pub(super) fn render_transfers(
         {
             item = item.child(
                 div()
-                    .ml(px(22.))
+                    .ml(detail_indent)
                     .text_size(theme.text_xs)
                     .text_color(theme.warning)
                     .child(locale::text(
@@ -763,6 +835,7 @@ pub(super) fn render_transfers(
         let dismiss_button = Button::new(format!("files-transfer-dismiss-{id}"))
             .compact()
             .ghost()
+            .size(action_btn_size)
             .flex_shrink_0()
             .debug_selector({
                 let selector = format!("rr-files-transfer-dismiss-{id}");
@@ -776,15 +849,18 @@ pub(super) fn render_transfers(
             .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| {
                 pane.dismiss_transfer_recovery(dismiss_id.clone(), cx)
             }));
+        let has_top_border = rendered_item_count > 0;
+        rendered_item_count += 1;
         list = list.child(
             div()
-                .px_3()
-                .py_2()
-                .border_t_1()
-                .border_color(theme.border)
+                .px(theme.metrics.panel_padding)
+                .py(theme.metrics.gap)
+                .when(has_top_border, |row| {
+                    row.border_t_1().border_color(theme.border)
+                })
                 .flex()
                 .flex_col()
-                .gap_1()
+                .gap(theme.metrics.gap / 2.)
                 .text_size(theme.text_xs)
                 .child(
                     div()
@@ -792,7 +868,7 @@ pub(super) fn render_transfers(
                         .min_w(px(0.))
                         .flex()
                         .items_center()
-                        .gap_2()
+                        .gap(theme.metrics.gap)
                         .child(
                             div()
                                 .flex_shrink_0()
@@ -813,23 +889,31 @@ pub(super) fn render_transfers(
                         )
                         .child(dismiss_button),
                 )
-                .child(
-                    div()
-                        .text_color(theme.warning)
-                        .child(if recovery.commit_unknown {
-                            locale::text(
-                                "提交结果未知，请手动核对目标。",
-                                "Commit result unknown; inspect the destination manually.",
-                            )
-                        } else {
-                            locale::text(
-                                "上次传输的结果不可用。",
-                                "The previous transfer result is unavailable.",
-                            )
-                        }),
-                ),
+                .child(div().ml(detail_indent).text_color(theme.warning).child(
+                    if recovery.commit_unknown {
+                        locale::text(
+                            "提交结果未知，请手动核对目标。",
+                            "Commit result unknown; inspect the destination manually.",
+                        )
+                    } else {
+                        locale::text(
+                            "上次传输的结果不可用。",
+                            "The previous transfer result is unavailable.",
+                        )
+                    },
+                )),
         );
     }
+
+    let scrollable_list = div()
+        .relative()
+        .flex_1()
+        .w_full()
+        .min_h(px(0.))
+        .flex()
+        .overflow_hidden()
+        .child(list)
+        .vertical_scrollbar(&list_scroll);
 
     div()
         .id("files-transfer-queue")
@@ -843,10 +927,61 @@ pub(super) fn render_transfers(
         .border_t_1()
         .border_color(theme.border)
         .child(header)
-        .when(pane.queue.history_expanded && !empty_queue, |queue| {
-            queue.child(list)
-        })
+        .when(expanded_with_content, |queue| queue.child(scrollable_list))
         .into_any_element()
+}
+
+/// 共享传输台的范围切换按钮，配合 `ui_surface::segmented_tab_bar` 实现同心圆角、居中留白与统一字号。
+/// 按钮高度随密度 `row_height` 同步缩放，避免在紧凑底栏顶边裁切或借用突兀的整块选中底色。
+///
+/// @author kongweiguang
+fn render_transfer_scope_button(
+    id: &'static str,
+    label: SharedString,
+    description: SharedString,
+    selected: bool,
+    theme: ThemeTokens,
+    on_click: impl Fn(&ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
+) -> Button {
+    // 光学微调：配合 segmented_tab_bar 的 2px 内距与 32/36/40px 标题栏高度，上下各保留 3px 呼吸空间。
+    let segment_height = (theme.metrics.row_height - px(10.)).max(theme.metrics.icon_size);
+    Button::new(id)
+        .compact()
+        .ghost()
+        .tab_stop(true)
+        .flex_shrink_0()
+        .h(segment_height)
+        .p_0()
+        .rounded(theme.radius_sm)
+        .toggled(selected)
+        .debug_selector(move || id.into())
+        .accessibility_label(description.clone())
+        .tooltip(description)
+        .child(
+            div()
+                .h_full()
+                .rounded(theme.radius_sm)
+                .flex()
+                .items_center()
+                .justify_center()
+                .px(theme.metrics.gap * 0.75)
+                .when(selected, |element| element.bg(theme.panel))
+                .text_size(theme.text_xs)
+                .line_height(relative(1.25))
+                .font_weight(if selected {
+                    gpui_kit::FontWeight::MEDIUM
+                } else {
+                    gpui_kit::FontWeight::NORMAL
+                })
+                .text_color(if selected {
+                    theme.foreground
+                } else {
+                    theme.muted
+                })
+                .whitespace_nowrap()
+                .child(label),
+        )
+        .on_click(on_click)
 }
 
 /// 标题右侧把每个任务只归入进行中、失败、暂停、取消或完成之一；
@@ -989,7 +1124,7 @@ fn hidden_attention_count(
 /// 归档浏览已移除，但旧记录仍有待清理材料时必须继续可见，避免隐藏无法收尾的恢复项。
 ///
 /// @author kongweiguang
-fn recovery_needs_attention(
+pub(super) fn recovery_needs_attention(
     record: &kerminal_application::transfers::TransferRecoveryRecord,
 ) -> bool {
     !record.archived
@@ -1069,6 +1204,63 @@ fn transfer_percent(summary: &TransferSummary) -> Option<u8> {
     let total = summary.total_bytes.filter(|total| *total > 0)?;
     let percent = (u128::from(summary.bytes_transferred) * 100 / u128::from(total)).min(99);
     Some(percent as u8)
+}
+
+/// 合并方向、状态与阶段文案，省略同义重复阶段（如「传输中 · 传输数据」「提交中 · 提交目标文件」），
+/// 保留有区分度的阶段（如断点核对、源文件校验、准备传输）。
+///
+/// @author kongweiguang
+fn transfer_status_phase_label(
+    direction: &str,
+    summary: &TransferSummary,
+    drag_staging: bool,
+    commit_unknown: bool,
+) -> String {
+    let result_status = if commit_unknown {
+        locale::text(
+            "提交结果未知，请手动核对目标",
+            "Commit result unknown; inspect the destination manually",
+        )
+        .to_string()
+    } else if is_paused(summary) {
+        locale::text("已暂停", "Paused").to_string()
+    } else if drag_staging && summary.status == TransferStatus::Succeeded {
+        locale::text("已就绪", "Ready").to_string()
+    } else {
+        transfer_status(summary.status).to_string()
+    };
+    let base = format!("{direction} · {result_status}");
+    let distinct_phase = (!commit_unknown && !is_terminal(summary.status))
+        .then_some(summary.phase)
+        .flatten()
+        .filter(|phase| {
+            !matches!(
+                (summary.status, phase),
+                (TransferStatus::Transferring, TransferPhase::Transferring)
+                    | (TransferStatus::Committing, TransferPhase::Committing)
+            )
+        });
+    let status = match distinct_phase {
+        Some(phase) => format!(
+            "{base} · {}",
+            transfer_phase_label(phase, summary.bytes_transferred)
+        ),
+        None => base,
+    };
+    if summary.cleanup_pending
+        && !matches!(
+            summary.status,
+            TransferStatus::Failed | TransferStatus::Cancelled
+        )
+    {
+        format!(
+            "{} · {}",
+            status,
+            locale::text("资源清理待处理", "resource cleanup pending")
+        )
+    } else {
+        status
+    }
 }
 
 /// 有确认前缀时明确区分续传断点核对与首次源文件校验。

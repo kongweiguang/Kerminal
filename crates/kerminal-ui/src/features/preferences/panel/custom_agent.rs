@@ -451,9 +451,8 @@ impl PreferencesPanel {
                         && draft.status() == context.status
                         && draft.is_dirty() == context.dirty
                 });
-                let no_pending_write = self.agent_launcher_manager.pending_save.is_none()
-                    && !self.pending_tool_rail_save
-                    && !self.loading_settings;
+                let no_pending_write =
+                    self.agent_launcher_manager.pending_save.is_none() && !self.loading_settings;
                 let clean_ready_unchanged = no_pending_write
                     && current_unchanged
                     && context.status == DraftStatus::Ready

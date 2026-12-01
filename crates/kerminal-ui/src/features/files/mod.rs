@@ -61,6 +61,7 @@ use kerminal_domain::files::{
 };
 use kerminal_domain::identity::HostId;
 use tokio_util::sync::CancellationToken;
+pub(crate) use view_mode::FilesViewMode;
 use workspace_context::CompactFilesContext;
 pub(crate) use workspace_context::FileBrowserContextSnapshot;
 pub use workspace_context::{FileWorkspaceDirectoryChanged, OpenDirectoryInWorkspaceRequested};
@@ -103,6 +104,7 @@ pub(crate) enum FilesPaneEvent {
         side: FilePaneSide,
         generation: u64,
     },
+    ViewModeChanged(FilesViewMode),
 }
 
 /// 恢复与权限回读要求目标仍存在，传输目标则可能尚未发布到父目录。
@@ -127,6 +129,8 @@ struct BrowserPanel {
     list_focus_handle: Option<gpui_kit::FocusHandle>,
     keyboard_focus: FileListKeyboardFocus,
     pending_selection: Option<PendingSelection>,
+    /// 树子目录写操作（如 chmod）回读后按完整 endpoint 恢复选择，不借用根列表名称匹配。
+    pending_tree_selection: Option<FileEndpoint>,
     path_input: Option<Entity<InputState>>,
     path_input_endpoint: Option<String>,
     _path_subscription: Option<Subscription>,
@@ -170,15 +174,13 @@ struct FileListNavigation<'a> {
     row_height: f32,
 }
 
-/// 将文件列表行高映射到 main 与全局界面偏好共用的三个密度等级。
+/// 将文件列表行高统一映射到共享 `UiMetrics::row_height`，使列表与树形模式行高完全一致。
 ///
 /// @author kongweiguang
 pub(super) fn file_list_row_height(density: InterfaceDensity) -> f32 {
-    match density {
-        InterfaceDensity::Compact => 36.0,
-        InterfaceDensity::Comfortable => 44.0,
-        InterfaceDensity::Spacious => 48.0,
-    }
+    crate::theme::UiMetrics::resolve(density, gpui_kit::px(16.))
+        .row_height
+        .as_f32()
 }
 
 /// 支持相邻、按视口翻页与首尾定位；翻页留一行上下文并在列表边界钳制。
@@ -475,6 +477,8 @@ pub struct FilesPane {
     current_source_scope: TransferQueryScope,
     all_transfer_rows: Vec<TransferSummary>,
     transfer_rows: Vec<TransferSummary>,
+    /// 仅在同工作台由「全部」切往「当前来源」且回读尚未返回时置位，避免旧全局终态行误闪清理按钮。
+    transfer_rows_stale_for_scope: bool,
     transfer_recovery_rows: Vec<TransferRecoveryRecord>,
     queue: transfer_queue::TransferQueueUi,
     host_picker: host_picker::HostPickerState,
@@ -871,6 +875,7 @@ impl FilesPane {
             || self.permissions.busy
             || self.queue.has_pending_recovery_dismissal()
             || self.queue.has_pending_retry()
+            || self.queue.has_pending_discard()
             || self
                 .host_picker
                 .target_pending
@@ -928,6 +933,7 @@ impl FilesPane {
             current_source_scope: TransferQueryScope::origins([TransferOrigin::SharedWorkbench]),
             all_transfer_rows: Vec::new(),
             transfer_rows: Vec::new(),
+            transfer_rows_stale_for_scope: false,
             transfer_recovery_rows: Vec::new(),
             queue: transfer_queue::TransferQueueUi::default(),
             host_picker: host_picker::HostPickerState::default(),
@@ -1054,7 +1060,7 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 文件类型筛选只改变当前侧可见列表，不重新读取目录或移除原选择。
+    /// 文件类型筛选切换时同步裁剪不可见选择与键盘焦点，防止筛选隐藏项仍进入删除或传输批次。
     ///
     /// @author kongweiguang
     fn set_file_entry_filter(
@@ -1070,6 +1076,20 @@ impl FilesPane {
             return;
         }
         panel.entry_filter = filter;
+        let visible_names = self.visible_names(side);
+        let directory = self.panels[side].endpoint.clone();
+        self.panels[side].selection.retain_visible(&visible_names);
+        self.panels[side]
+            .keyboard_focus
+            .retain_visible(&directory, &visible_names);
+        if self.panels[side]
+            .selected
+            .as_ref()
+            .is_some_and(|selected| !visible_names.iter().any(|name| name == &selected.name))
+        {
+            self.panels[side].selected = self.selected_entries(side).into_iter().next();
+        }
+        self.delete_confirmation = None;
         cx.notify();
     }
 
@@ -1651,11 +1671,13 @@ impl FilesPane {
     }
 
     /// 切换列表与惰性树只同步可见选择，不触发额外 IO 或选择裁剪提示；计数直接反映结果。
+    /// 切回树形模式时如存在同根刷新后尚未重读的已展开子目录，按需发起增量读取并通知 Root 记忆偏好。
     ///
     /// @author kongweiguang
     pub(super) fn toggle_tree_view(&mut self, cx: &mut Context<Self>) {
         let side = self.active_side;
         if self.view_mode == view_mode::FilesViewMode::List {
+            let entry_filter = self.panels[side].entry_filter;
             let endpoints = self.panels[side]
                 .listing
                 .as_ref()
@@ -1667,6 +1689,7 @@ impl FilesPane {
                             self.panels[side].selection.contains(&entry.name)
                                 && (self.show_hidden_files
                                     || !render::browser::is_hidden_entry(entry))
+                                && entry_filter.matches(entry.kind)
                         })
                         .map(|entry| entry.endpoint.clone())
                         .collect::<Vec<_>>()
@@ -1674,14 +1697,19 @@ impl FilesPane {
                 .unwrap_or_default();
             self.panels[side].tree.select_endpoints(endpoints);
             self.view_mode = view_mode::FilesViewMode::Tree;
+            self.load_expanded_tree_directories(side, cx);
         } else {
             let root = self.panels[side].endpoint.clone();
+            let entry_filter = self.panels[side].entry_filter;
             let selected = self.panels[side]
                 .tree
                 .selected_entries(self.show_hidden_files);
             let root_selected = selected
                 .iter()
-                .filter(|entry| parent_endpoint(&entry.endpoint).as_ref() == Some(&root))
+                .filter(|entry| {
+                    parent_endpoint(&entry.endpoint).as_ref() == Some(&root)
+                        && entry_filter.matches(entry.kind)
+                })
                 .cloned()
                 .collect::<Vec<_>>();
             let selected_names = root_selected
@@ -1694,13 +1722,21 @@ impl FilesPane {
             self.view_mode = view_mode::FilesViewMode::List;
         }
         self.delete_confirmation = None;
+        cx.emit(FilesPaneEvent::ViewModeChanged(self.view_mode));
         cx.notify();
+    }
+
+    /// 返回当前面板使用的文件视图模式，供 Root 跨标签记忆与继承。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn view_mode(&self) -> FilesViewMode {
+        self.view_mode
     }
 
     /// 将视图菜单项映射到列表与惰性树切换。
     ///
     /// @author kongweiguang
-    fn set_file_view_mode(&mut self, target: view_mode::FilesViewMode, cx: &mut Context<Self>) {
+    pub(crate) fn set_file_view_mode(&mut self, target: FilesViewMode, cx: &mut Context<Self>) {
         if self.view_mode != target {
             self.toggle_tree_view(cx);
         }
@@ -1845,6 +1881,57 @@ impl FilesPane {
         cx.notify();
     }
 
+    /// 仅刷新树形视图下的单个已展开子目录，保留整树展开状态而不触发根目录重载。
+    ///
+    /// @author kongweiguang
+    pub(super) fn refresh_tree_directory(
+        &mut self,
+        side: usize,
+        directory: FileEndpoint,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.view_mode != view_mode::FilesViewMode::Tree
+            || self.panels[side].endpoint == directory
+            || self.panels[side].loading
+        {
+            return false;
+        }
+        if !self.panels[side]
+            .tree
+            .invalidate_directory_for_refresh(&directory)
+        {
+            return false;
+        }
+        self.load_tree_directory(side, directory, cx);
+        true
+    }
+
+    /// 根或父目录刷新完成后，按需增量重读当前仍处于展开态且未加载的直接子目录。
+    ///
+    /// @author kongweiguang
+    fn load_expanded_tree_directories_under(
+        &mut self,
+        side: usize,
+        parent: &FileEndpoint,
+        cx: &mut Context<Self>,
+    ) {
+        if self.view_mode != view_mode::FilesViewMode::Tree || self.panels[side].loading {
+            return;
+        }
+        let children = self.panels[side].tree.expanded_unloaded_children(parent);
+        for child in children {
+            self.load_tree_directory(side, child, cx);
+        }
+    }
+
+    /// 根目录加载完成后增量重读已展开的第一层子目录，并在各子目录完成时继续级联恢复更深层级。
+    ///
+    /// @author kongweiguang
+    fn load_expanded_tree_directories(&mut self, side: usize, cx: &mut Context<Self>) {
+        let root = self.panels[side].endpoint.clone();
+        self.load_expanded_tree_directories_under(side, &root, cx);
+    }
+
     /// 子目录读取受 executor 监督，token、完整 endpoint、面板代次和请求 id 必须同时匹配。
     ///
     /// @author kongweiguang
@@ -1929,8 +2016,54 @@ impl FilesPane {
                         result,
                     );
                     if completed {
+                        if let Some(pending) = pane.panels[side]
+                            .pending_tree_selection
+                            .as_ref()
+                            .filter(|target| parent_endpoint(target).as_ref() == Some(&endpoint))
+                            .cloned()
+                        {
+                            pane.panels[side].pending_tree_selection = None;
+                            if let Some(updated) = pane.panels[side].tree.entry(&pending) {
+                                pane.panels[side].tree.select_only(&pending);
+                                pane.panels[side].selected = Some(updated);
+                            } else {
+                                pane.status = Some(
+                                    locale::text(
+                                        "恢复的选择项当前不可用。",
+                                        "The restored selection is no longer available.",
+                                    )
+                                    .to_string(),
+                                );
+                            }
+                        } else if let Some(selected_endpoint) = pane.panels[side]
+                            .selected
+                            .as_ref()
+                            .filter(|entry| {
+                                parent_endpoint(&entry.endpoint).as_ref() == Some(&endpoint)
+                            })
+                            .map(|entry| entry.endpoint.clone())
+                        {
+                            pane.panels[side].selected =
+                                pane.panels[side].tree.entry(&selected_endpoint);
+                        } else if pane.view_mode == view_mode::FilesViewMode::Tree
+                            && pane.panels[side].selected.is_none()
+                        {
+                            pane.panels[side].selected = pane.panels[side]
+                                .tree
+                                .selected_entries(pane.show_hidden_files)
+                                .into_iter()
+                                .next();
+                        }
                         if let Some(issue) = issue {
-                            pane.emit_host_key_challenge(side, generation, endpoint, issue, cx);
+                            pane.emit_host_key_challenge(
+                                side,
+                                generation,
+                                endpoint.clone(),
+                                issue,
+                                cx,
+                            );
+                        } else {
+                            pane.load_expanded_tree_directories_under(side, &endpoint, cx);
                         }
                         cx.notify();
                     }
@@ -2268,17 +2401,21 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// 按当前可见且已排序的目录投影返回名称，范围选择与绘制共享同一顺序。
+    /// 按当前可见且已排序的目录投影返回名称，范围选择、筛选与绘制共享同一顺序。
     ///
     /// @author kongweiguang
     fn visible_names(&self, side: usize) -> Vec<String> {
         let Some(listing) = self.panels[side].listing.as_ref() else {
             return Vec::new();
         };
+        let entry_filter = self.panels[side].entry_filter;
         let mut entries = listing
             .entries
             .iter()
-            .filter(|entry| self.show_hidden_files || !render::browser::is_hidden_entry(entry))
+            .filter(|entry| {
+                (self.show_hidden_files || !render::browser::is_hidden_entry(entry))
+                    && entry_filter.matches(entry.kind)
+            })
             .collect::<Vec<_>>();
         entries.sort_by(|left, right| {
             render::browser::compare_entries(left, right, self.panels[side].sort)
@@ -2289,7 +2426,7 @@ impl FilesPane {
             .collect()
     }
 
-    /// 从当前列表投影出仍然存在的多选项；旧恢复入口的单项选择保留兼容回退。
+    /// 从当前列表投影出仍然存在且符合当前类型筛选的多选项；旧恢复入口的单项选择保留兼容回退。
     ///
     /// @author kongweiguang
     fn selected_entries(&self, side: usize) -> Vec<FileEntry> {
@@ -2305,6 +2442,7 @@ impl FilesPane {
             .iter()
             .filter(|entry| {
                 (self.show_hidden_files || !render::browser::is_hidden_entry(entry))
+                    && panel.entry_filter.matches(entry.kind)
                     && panel.selection.contains(&entry.name)
             })
             .cloned()
@@ -2356,10 +2494,12 @@ impl FilesPane {
                 .listing
                 .as_ref()
                 .and_then(|listing| {
+                    let entry_filter = self.panels[side].entry_filter;
                     listing.entries.iter().find(|candidate| {
                         self.panels[side].selection.contains(&candidate.name)
                             && (self.show_hidden_files
                                 || !render::browser::is_hidden_entry(candidate))
+                            && entry_filter.matches(candidate.kind)
                     })
                 })
                 .cloned()
@@ -2547,9 +2687,11 @@ impl FilesPane {
                 .listing
                 .as_ref()
                 .and_then(|listing| {
+                    let entry_filter = self.panels[side].entry_filter;
                     listing.entries.iter().find(|entry| {
                         self.panels[side].selection.contains(&entry.name)
                             && (self.show_hidden_files || !render::browser::is_hidden_entry(entry))
+                            && entry_filter.matches(entry.kind)
                     })
                 })
                 .cloned()
@@ -2561,6 +2703,7 @@ impl FilesPane {
     }
 
     /// Enter 与双击共用文件打开门禁，临时目标必须在离开源面板前取得独立租约。
+    /// 树形模式下仅更新端点级树选区，不向根列表 `selection` 写入子目录文件名，避免跨标签交接误拒树快照。
     ///
     /// @author kongweiguang
     fn open_entry(&mut self, side: usize, entry: FileEntry, cx: &mut Context<Self>) {
@@ -2580,13 +2723,14 @@ impl FilesPane {
             return;
         }
         self.activate_side(side, cx);
-        self.panels[side].selection.select_only(
-            endpoint_name(&entry.endpoint)
-                .as_deref()
-                .unwrap_or(entry.name.as_str()),
-        );
         if self.view_mode == view_mode::FilesViewMode::Tree {
             self.panels[side].tree.select_only(&entry.endpoint);
+        } else {
+            self.panels[side].selection.select_only(
+                endpoint_name(&entry.endpoint)
+                    .as_deref()
+                    .unwrap_or(entry.name.as_str()),
+            );
         }
         self.panels[side].selected = Some(entry.clone());
         self.request_open_file(entry.endpoint, cx);
@@ -2881,6 +3025,7 @@ impl FilesPane {
     }
 
     /// 开始创建目录并冻结目的目录；紧凑栏通过 Root 弹框提交，宽工作台保留原内联编辑。
+    /// 页头已展示当前父目录，输入框默认预填短名称（仍支持相对子路径或绝对路径），减少重复长路径噪音。
     /// 名称和权限操作共用表单槽；原请求回执收尾前不能替换草稿或清除它的 busy 所有权。
     ///
     /// @author kongweiguang
@@ -2891,13 +3036,17 @@ impl FilesPane {
         self.ensure_name_input(window, cx);
         let side = self.active_side.min(1);
         let target = self.panels[side].endpoint.clone();
-        let default_path = child_endpoint(&target, "new-folder")
-            .map(|endpoint| render::browser::endpoint_path(&endpoint))
-            .unwrap_or_default();
         if let Some(input) = &self.name_input {
             input.update(cx, |state, cx| {
-                state.set_placeholder(locale::text("新目录路径", "New directory path"), window, cx);
-                state.set_value(default_path, window, cx);
+                state.set_placeholder(
+                    locale::text(
+                        "文件夹名称（支持子路径）",
+                        "Folder name (relative or full path)",
+                    ),
+                    window,
+                    cx,
+                );
+                state.set_value("new-folder", window, cx);
             });
         }
         self.name_action = Some(NameAction::CreateDirectory);
@@ -3003,6 +3152,7 @@ impl FilesPane {
                 self.name_action_busy = true;
                 cx.notify();
                 let request_target = target.clone();
+                let created_parent = parent_endpoint(&destination);
                 cx.spawn(async move |this, cx| {
                     let result = executor
                         .run(move |cancel| async move {
@@ -3039,7 +3189,15 @@ impl FilesPane {
                                 Err(error) => pane.status = Some(localized_error(&error)),
                             }
                             if succeeded {
-                                pane.load_panel(side, cx);
+                                let refreshed_tree = created_parent
+                                    .as_ref()
+                                    .filter(|parent| *parent != &pane.panels[side].endpoint)
+                                    .is_some_and(|parent| {
+                                        pane.refresh_tree_directory(side, parent.clone(), cx)
+                                    });
+                                if !refreshed_tree {
+                                    pane.load_panel(side, cx);
+                                }
                             }
                             cx.notify();
                         });
@@ -3072,6 +3230,7 @@ impl FilesPane {
                 self.name_action_busy = true;
                 cx.notify();
                 let request_target = source.clone();
+                let rename_parent = parent;
                 cx.spawn(async move |this, cx| {
                     let result = executor
                         .run(move |cancel| async move {
@@ -3108,7 +3267,11 @@ impl FilesPane {
                                 Err(error) => pane.status = Some(localized_error(&error)),
                             }
                             if succeeded {
-                                pane.load_panel(side, cx);
+                                let refreshed_tree = rename_parent != pane.panels[side].endpoint
+                                    && pane.refresh_tree_directory(side, rename_parent, cx);
+                                if !refreshed_tree {
+                                    pane.load_panel(side, cx);
+                                }
                             }
                             cx.notify();
                         });
@@ -3120,7 +3283,8 @@ impl FilesPane {
     }
 
     /// 删除批次在真实回执前独占提交；确认后冻结项目与租约，目录是否可删仍由 FileService 判断。
-    /// 回执只刷新原目录代次，避免旧删除打断导航或重新读取已经失效的终端目标。
+    /// 首次触发直接打开模态确认框，不再同时向底部状态栏写入重复提示挤动布局；
+    /// 树形模式下仅删除子目录项时优先局部刷新所属父节点，保留整树展开态。
     ///
     /// @author kongweiguang
     fn delete_selected(&mut self, cx: &mut Context<Self>) {
@@ -3149,17 +3313,7 @@ impl FilesPane {
                     .all(|(left, right)| left.endpoint == right.endpoint)
         });
         if !already_confirmed {
-            self.delete_confirmation = Some(entries.clone());
-            self.status = Some(
-                locale::text(
-                    format!("再次确认删除所选 {} 项。", entries.len()),
-                    format!(
-                        "Click delete again to confirm {} selected items.",
-                        entries.len()
-                    ),
-                )
-                .to_string(),
-            );
+            self.delete_confirmation = Some(entries);
             cx.notify();
             return;
         }
@@ -3167,6 +3321,14 @@ impl FilesPane {
         let total = entries.len();
         let directory = self.panels[side].endpoint.clone();
         let generation = self.directory_navigation_generations[side];
+        let mut affected_parents = Vec::<FileEndpoint>::new();
+        for entry in &entries {
+            if let Some(parent) = parent_endpoint(&entry.endpoint)
+                && !affected_parents.contains(&parent)
+            {
+                affected_parents.push(parent);
+            }
+        }
         let items = entries
             .into_iter()
             .map(|entry| {
@@ -3238,7 +3400,24 @@ impl FilesPane {
                         }
                         Err(error) => Some(localized_error(&error)),
                     };
-                    pane.load_panel(side, cx);
+                    let refresh_subtrees_only = pane.view_mode == view_mode::FilesViewMode::Tree
+                        && !affected_parents.is_empty()
+                        && affected_parents
+                            .iter()
+                            .all(|parent| parent != &pane.panels[side].endpoint);
+                    if refresh_subtrees_only {
+                        let mut fallback_to_root = false;
+                        for parent in affected_parents {
+                            if !pane.refresh_tree_directory(side, parent, cx) {
+                                fallback_to_root = true;
+                            }
+                        }
+                        if fallback_to_root {
+                            pane.load_panel(side, cx);
+                        }
+                    } else {
+                        pane.load_panel(side, cx);
+                    }
                     cx.notify();
                 });
             });
@@ -3921,10 +4100,6 @@ impl FilesPane {
                                         left.name.to_lowercase().cmp(&right.name.to_lowercase())
                                     })
                             });
-                            let visible_names = visible_entries
-                                .iter()
-                                .map(|entry| entry.name.clone())
-                                .collect::<Vec<_>>();
                             let keyboard_visible_names = visible_entries
                                 .iter()
                                 .filter(|entry| pane.panels[side].entry_filter.matches(entry.kind))
@@ -3934,6 +4109,7 @@ impl FilesPane {
                             if panel.endpoint != listing.directory {
                                 panel.selection.clear();
                                 panel.selected = None;
+                                panel.pending_tree_selection = None;
                             }
                             panel.endpoint = listing.directory.clone();
                             let requested_selection = panel.pending_selection.take();
@@ -3954,6 +4130,11 @@ impl FilesPane {
                                         .iter()
                                         .find(|entry| entry.endpoint == previous.endpoint)
                                         .cloned()
+                                        .or_else(|| {
+                                            (pane.view_mode == view_mode::FilesViewMode::Tree
+                                                && panel.tree.is_selected(&previous.endpoint))
+                                            .then(|| previous.clone())
+                                        })
                                 })
                             };
                             if requested_selection.is_some() {
@@ -3962,7 +4143,7 @@ impl FilesPane {
                                     panel.selection.select_only(&entry.name);
                                 }
                             }
-                            panel.selection.retain_visible(&visible_names);
+                            panel.selection.retain_visible(&keyboard_visible_names);
                             panel
                                 .keyboard_focus
                                 .retain_visible(&listing.directory, &keyboard_visible_names);
@@ -3989,6 +4170,7 @@ impl FilesPane {
                                 });
                             }
                             pane.complete_active_host_tab_refresh(side);
+                            pane.load_expanded_tree_directories(side, cx);
                             if side == pane.active_side {
                                 pane.load_bookmarks(side, cx);
                             }
@@ -4892,6 +5074,7 @@ impl FilesPane {
         };
         self.all_transfer_rows = rows;
         self.transfer_rows = visible_rows;
+        self.transfer_rows_stale_for_scope = false;
         self.invalidate_inactive_transfer_directories(&refresh_directories);
         for side in 0..self.panels.len() {
             let should_refresh = {
@@ -5061,7 +5244,7 @@ impl FilesPane {
         .detach();
     }
 
-    /// 固定显示范围后再取消，全部视图也只操作点击的原 ID，目标项回执屏障仍由全局队列负责。
+    /// 固定显示范围后再取消，并在回执返回前记录本地取消防重入状态；全部视图也只操作点击的原 ID，目标项回执屏障仍由全局队列负责。
     ///
     /// @author kongweiguang
     fn cancel_transfer(
@@ -5069,6 +5252,10 @@ impl FilesPane {
         id: kerminal_domain::identity::TransferId,
         cx: &mut Context<Self>,
     ) {
+        if !self.queue.begin_transfer_cancel(id.clone()) {
+            return;
+        }
+        let cancel_id = id.clone();
         let scope = self.transfer_query_scope.clone();
         let result_scope = scope.clone();
         let transfers = self.transfers.clone();
@@ -5083,17 +5270,21 @@ impl FilesPane {
                 .await;
             cx.update(|app| {
                 let _ = this.update(app, |pane, cx| {
+                    pane.queue.finish_transfer_cancel(&cancel_id);
                     if pane.transfer_query_scope != result_scope {
+                        cx.notify();
                         return;
                     }
                     if let Err(error) = result {
                         pane.status = Some(localized_error(&error));
                     }
                     pane.reload_transfers(cx);
+                    cx.notify();
                 });
             });
         })
         .detach();
+        cx.notify();
     }
 
     /// 续传保留原任务，普通重试创建后继；待清理 owner 必须先确认释放才可继续。
@@ -5230,6 +5421,7 @@ impl BrowserPanel {
             list_focus_handle: None,
             keyboard_focus: FileListKeyboardFocus::default(),
             pending_selection: None,
+            pending_tree_selection: None,
             path_input: None,
             path_input_endpoint: None,
             _path_subscription: None,

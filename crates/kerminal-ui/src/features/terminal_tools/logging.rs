@@ -136,6 +136,29 @@ impl TerminalLogControls {
         cx.notify();
     }
 
+    /// 返回当前会话是否处于活动录制态，供页头录制指示灯读取。
+    ///
+    /// @author kongweiguang
+    pub fn is_active(&self) -> bool {
+        self.state.active
+    }
+
+    /// 返回当前会话是否有在途启停请求，避免重复提交。
+    ///
+    /// @author kongweiguang
+    pub fn is_pending(&self) -> bool {
+        self.pending
+    }
+
+    /// 返回活动录制对应的真实格式，未录制时为 None。
+    ///
+    /// @author kongweiguang
+    pub fn active_format(&self) -> Option<SessionLogFormat> {
+        self.state
+            .active
+            .then(|| resolve_state_log_format(&self.state))
+    }
+
     /// 按会话 ID 发布日志操作；启动动作携带当前所选格式，缺少活动目标时不发送请求。
     ///
     /// @author kongweiguang

@@ -296,3 +296,104 @@ fn stale_completion_cannot_replace_new_active_recording() {
             .is_none()
     );
 }
+
+/// 导出终端输出必须脱敏、落盘并出现在录制列表中；活动录制禁止删除且拒绝路径穿越。
+///
+/// @author kongweiguang
+#[test]
+fn export_list_and_delete_records_enforce_active_and_path_guards() {
+    use kerminal_application::sessions::logging::{
+        SessionLogExportRequest, SessionLogFormat, SessionLogStartRequest,
+    };
+    use tokio_util::sync::CancellationToken;
+
+    let root = TestRoot::new();
+    let store = SessionLogStore::open(StorageCoordinator::new(root.path().to_path_buf()))
+        .expect("open isolated store");
+    let session_id = SessionId::parse("session-export-list").expect("parse session id");
+
+    let exported = store
+        .export_snapshot_sync(
+            CancellationToken::new(),
+            SessionLogExportRequest {
+                session_id: session_id.clone(),
+                title: "prod-web".to_owned(),
+                shell: "ssh".to_owned(),
+                cwd: Some("/srv/app".to_owned()),
+                content: "Authorization: Bearer super-secret-token\ndf -h\n".to_owned(),
+            },
+        )
+        .expect("export snapshot");
+    assert!(exported.exported);
+    assert_eq!(exported.title.as_deref(), Some("prod-web"));
+    assert_eq!(exported.format, SessionLogFormat::PlainText);
+    let body = fs::read_to_string(&exported.path).expect("read exported file");
+    assert!(!body.contains("super-secret-token"));
+    assert!(body.contains("df -h"));
+
+    let active_state = store
+        .start_sync(
+            CancellationToken::new(),
+            SessionLogStartRequest {
+                session_id: session_id.clone(),
+                title: Some("172.16.40.21 (root)".to_owned()),
+                shell: "bash".to_owned(),
+                cwd: None,
+                format: SessionLogFormat::AsciicastV2,
+                initial_size: None,
+            },
+        )
+        .expect("start active recording");
+    let active_file_name = PathBuf::from(active_state.path.expect("active path"))
+        .file_name()
+        .expect("active filename")
+        .to_string_lossy()
+        .into_owned();
+
+    let records = store
+        .list_records_sync(CancellationToken::new())
+        .expect("list records");
+    assert_eq!(records.len(), 2);
+    assert!(records[0].active);
+    assert_eq!(records[0].file_name, active_file_name);
+    assert_eq!(records[0].title.as_deref(), Some("172.16.40.21 (root)"));
+    assert_eq!(records[0].active_session_id, Some(session_id.clone()));
+    assert!(!records[1].active);
+    assert_eq!(records[1].file_name, exported.file_name);
+    assert_eq!(records[1].title.as_deref(), Some("prod-web"));
+
+    // 正在录制的文件必须先停止再删，且任何路径穿越都会被拒绝。
+    assert!(
+        store
+            .delete_record_sync(CancellationToken::new(), active_file_name.clone())
+            .is_err()
+    );
+    assert!(
+        store
+            .delete_record_sync(CancellationToken::new(), "../escape.log".to_owned())
+            .is_err()
+    );
+
+    store
+        .delete_record_sync(CancellationToken::new(), exported.file_name.clone())
+        .expect("delete exported snapshot");
+    assert!(!PathBuf::from(&exported.path).exists());
+
+    let _ = store
+        .stop_sync(
+            CancellationToken::new(),
+            session_id,
+            Instant::now() + Duration::from_secs(5),
+            true,
+        )
+        .expect("stop active recording");
+    store
+        .delete_record_sync(CancellationToken::new(), active_file_name)
+        .expect("delete stopped recording");
+    assert!(
+        store
+            .list_records_sync(CancellationToken::new())
+            .expect("list empty records")
+            .is_empty()
+    );
+}

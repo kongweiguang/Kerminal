@@ -148,11 +148,7 @@ impl RootView {
             CenterPanel::Preferences => render_builtin(
                 "preferences",
                 BuiltinContentInput::Preferences {
-                    view: empty_workbench_slot(
-                        "设置当前作为模态窗口显示。",
-                        "Settings are shown in a modal window.",
-                        theme.muted,
-                    ),
+                    view: self.preferences_panel.clone().into_any_element(),
                 },
             ),
             CenterPanel::Commands => self.commands_view.clone().map_or_else(
@@ -172,7 +168,7 @@ impl RootView {
                     )
                 },
             ),
-            CenterPanel::Connections if self.connections_modal_open => render_builtin(
+            CenterPanel::Connections if self.connections_modal_is_active() => render_builtin(
                 "connections",
                 BuiltinContentInput::Connections {
                     view: empty_workbench_slot(

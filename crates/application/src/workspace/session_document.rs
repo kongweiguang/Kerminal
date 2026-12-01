@@ -42,7 +42,9 @@ pub struct WorkspaceTabGroup {
     pub collapsed: bool,
 }
 
-/// 颜色集合对应 v3 已知选项；Unsupported 用于无损往返未来颜色值。
+/// 颜色集合对应 v3 已知预设与标准 `#rrggbb` 自定义色；Unsupported 用于无损往返未来颜色值。
+///
+/// @author kongweiguang
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorkspaceTabGroupColor {
     Blue,
@@ -53,7 +55,41 @@ pub enum WorkspaceTabGroupColor {
     Teal,
     Orange,
     Gray,
+    /// 用户自定义的 6 位十六进制颜色（统一规范为小写 `#rrggbb`）。
+    Custom(String),
     Unsupported(String),
+}
+
+impl WorkspaceTabGroupColor {
+    /// 解析并规范化标准 `#rrggbb` 自定义颜色，拒绝非法格式以保证序列化与渲染稳定。
+    ///
+    /// @author kongweiguang
+    pub fn parse_custom_hex(raw: &str) -> Option<Self> {
+        normalize_custom_group_hex(raw).map(Self::Custom)
+    }
+
+    /// 按 RGB 字节返回当前自定义颜色，便于 UI 映射为原生色值；预设与未知色返回 `None`。
+    ///
+    /// @author kongweiguang
+    pub fn custom_rgb(&self) -> Option<u32> {
+        let Self::Custom(raw) = self else {
+            return None;
+        };
+        let normalized = normalize_custom_group_hex(raw)?;
+        u32::from_str_radix(&normalized[1..], 16).ok()
+    }
+}
+
+/// 仅接受标准 6 位十六进制 `#rrggbb`，统一小写避免等价字面值触发重复持久化。
+///
+/// @author kongweiguang
+fn normalize_custom_group_hex(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let hex = trimmed.strip_prefix('#')?;
+    if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(format!("#{}", hex.to_ascii_lowercase()))
 }
 
 /// 冻结 v3 目标形状；Unavailable 保留原 JSON 并阻止 Root 猜测替代目标。
@@ -907,7 +943,9 @@ fn decode_groups(
         .collect()
 }
 
-/// 未知颜色先保留其稳定字符串，避免会话保存时把用户自定义主题写成默认值。
+/// 已知预设与标准 `#rrggbb` 解析为类型化变体；其余未知字符串原样保留以兼容未来扩展。
+///
+/// @author kongweiguang
 fn decode_group_color(
     value: &Value,
 ) -> Result<WorkspaceTabGroupColor, WorkspaceSessionInvalidReason> {
@@ -923,7 +961,8 @@ fn decode_group_color(
         "teal" => WorkspaceTabGroupColor::Teal,
         "orange" => WorkspaceTabGroupColor::Orange,
         "gray" => WorkspaceTabGroupColor::Gray,
-        unknown => WorkspaceTabGroupColor::Unsupported(unknown.to_owned()),
+        other => WorkspaceTabGroupColor::parse_custom_hex(other)
+            .unwrap_or_else(|| WorkspaceTabGroupColor::Unsupported(other.to_owned())),
     })
 }
 
@@ -2011,7 +2050,9 @@ fn set_tmux_binding(object: &mut Map<String, Value>, binding: Option<&WorkspaceT
     object.insert("tmuxBinding".to_owned(), value);
 }
 
-/// 保存 tab group 时只写冻结版本已知字段，其他颜色字面值原样持有。
+/// 保存 tab group 时写回预设名或规范化 `#rrggbb` 自定义色，未知字面值原样持有。
+///
+/// @author kongweiguang
 fn group_color_str(color: &WorkspaceTabGroupColor) -> &str {
     match color {
         WorkspaceTabGroupColor::Blue => "blue",
@@ -2022,7 +2063,7 @@ fn group_color_str(color: &WorkspaceTabGroupColor) -> &str {
         WorkspaceTabGroupColor::Teal => "teal",
         WorkspaceTabGroupColor::Orange => "orange",
         WorkspaceTabGroupColor::Gray => "gray",
-        WorkspaceTabGroupColor::Unsupported(value) => value,
+        WorkspaceTabGroupColor::Custom(value) | WorkspaceTabGroupColor::Unsupported(value) => value,
     }
 }
 

@@ -12,14 +12,20 @@ use gpui_kit::{
     },
     div,
     prelude::*,
-    px,
+    px, rems,
 };
 use kerminal_domain::preferences::{ConfigurationMode, ConfigurationRecoveryState};
 
 use crate::theme::ThemeTokens;
 use crate::ui_surface::dialog_actions;
 
-use super::panel::{PreferencesPanel, PreferencesSection, recovery_issue_label};
+use super::{
+    layout::{SETTINGS_SIDEBAR_WIDTH_REMS, settings_sidebar_surface},
+    panel::{PreferencesEvent, PreferencesPanel, PreferencesSection, recovery_issue_label},
+};
+
+#[path = "render_toolbar.rs"]
+mod render_toolbar;
 
 /// 搜索结果保存实际页面卡片索引，导航时可定位到对应设置而非只切换大类。
 ///
@@ -141,6 +147,86 @@ struct NavigationTargetSpec<'a> {
     category: bool,
 }
 
+/// 设置页各分类的唯一图标映射；保证所有可见分类图标语义准确且互不碰撞，
+/// Profile 直接复用本地主机单一定义源以与左侧主机树一致。
+///
+/// @author kongweiguang
+const fn preferences_section_icon(section: PreferencesSection) -> IconName {
+    match section {
+        PreferencesSection::Appearance => IconName::Palette,
+        PreferencesSection::Toolbar => IconName::PanelTop,
+        PreferencesSection::Terminal => IconName::Terminal,
+        PreferencesSection::Profiles => {
+            crate::features::connections::host_icons::local_host_icon_name()
+        }
+        PreferencesSection::KeywordHighlights => IconName::Highlighter,
+        PreferencesSection::CommandSuggestions => IconName::Sparkles,
+        PreferencesSection::Extensions => IconName::Puzzle,
+        PreferencesSection::Sftp => IconName::FolderSync,
+        PreferencesSection::ExternalLaunch => IconName::ExternalLink,
+        PreferencesSection::Mcp | PreferencesSection::Integrations => IconName::Plug,
+        PreferencesSection::ConfigurationSync => IconName::CloudSync,
+        PreferencesSection::Desktop => IconName::Bell,
+        PreferencesSection::Shortcuts => IconName::Keyboard,
+        PreferencesSection::About => IconName::Info,
+    }
+}
+
+/// 返回各设置分类的简短显示名称，供搜索结果描述直接拼接，避免每次渲染重建整份导航目录。
+///
+/// @author kongweiguang
+fn section_category_label(section: PreferencesSection) -> gpui_kit::SharedString {
+    match section {
+        PreferencesSection::Appearance => crate::locale::text("界面外观", "Appearance"),
+        PreferencesSection::Toolbar => crate::locale::text("工具栏", "Toolbar"),
+        PreferencesSection::Terminal => crate::locale::text("终端", "Terminal"),
+        PreferencesSection::Profiles => crate::locale::text("Profile", "Profiles"),
+        PreferencesSection::KeywordHighlights => {
+            crate::locale::text("关键词高亮", "Keyword highlights")
+        }
+        PreferencesSection::CommandSuggestions => {
+            crate::locale::text("命令提示", "Command suggestions")
+        }
+        PreferencesSection::Extensions => crate::locale::text("扩展", "Extensions"),
+        PreferencesSection::Sftp => crate::locale::text("SFTP", "SFTP"),
+        PreferencesSection::ExternalLaunch => crate::locale::text("外部启动", "External launch"),
+        PreferencesSection::Mcp | PreferencesSection::Integrations => {
+            crate::locale::text("MCP", "MCP")
+        }
+        PreferencesSection::ConfigurationSync => crate::locale::text("同步", "Sync"),
+        PreferencesSection::Desktop => crate::locale::text("通知", "Notifications"),
+        PreferencesSection::Shortcuts => crate::locale::text("快捷键列表", "Keyboard shortcuts"),
+        PreferencesSection::About => crate::locale::text("关于", "About"),
+    }
+}
+
+/// 将 14 个分类按心智模型分为 4 个静默视觉组（不改变既有分类顺序），提升长导航列表的可扫读性。
+///
+/// @author kongweiguang
+fn navigation_group_heading(section: PreferencesSection) -> (u8, gpui_kit::SharedString) {
+    match section {
+        PreferencesSection::Appearance | PreferencesSection::Toolbar => {
+            (0, crate::locale::text("工作台", "Workbench"))
+        }
+        PreferencesSection::Terminal
+        | PreferencesSection::Profiles
+        | PreferencesSection::KeywordHighlights
+        | PreferencesSection::CommandSuggestions => (1, crate::locale::text("终端", "Terminal")),
+        PreferencesSection::Extensions
+        | PreferencesSection::Sftp
+        | PreferencesSection::ExternalLaunch
+        | PreferencesSection::Mcp
+        | PreferencesSection::Integrations => (
+            2,
+            crate::locale::text("扩展与连接", "Extensions & Connectivity"),
+        ),
+        PreferencesSection::ConfigurationSync
+        | PreferencesSection::Desktop
+        | PreferencesSection::Shortcuts
+        | PreferencesSection::About => (3, crate::locale::text("系统", "System")),
+    }
+}
+
 /// 将设置页的可见卡片映射到同一搜索目录，索引对应各页滚动容器的直接子项。
 /// 固定宽度导航使用简短标题，完整业务名称保留在页内，避免窄栏裁切。
 /// Profile 与左栏本地主机共用同一服务，设置导航只暴露一个管理入口。
@@ -158,7 +244,13 @@ fn navigation_targets(
             "界面外观",
             "Appearance",
             "语言 language 主题 theme 透明度 opacity 密度 density 背景 图片 background",
-            IconName::MonitorCog,
+        ),
+        (
+            "toolbar",
+            PreferencesSection::Toolbar,
+            "工具栏",
+            "Toolbar",
+            "工具栏 toolbar 左上角 顶栏 左下角 左底 右侧 右边栏 面板 上边 下边 左边 右边 悬浮框 排序 拖拽 隐藏",
         ),
         (
             "terminal",
@@ -166,7 +258,6 @@ fn navigation_targets(
             "终端",
             "Terminal",
             "配色 color 字体 font 字号 行高 字重 光标 cursor 右键 滚屏 scrollback",
-            IconName::Terminal,
         ),
         (
             "profiles",
@@ -174,7 +265,6 @@ fn navigation_targets(
             "Profile",
             "Profiles",
             "本地终端 默认 default shell profile powershell cmd wsl 配置 新建",
-            IconName::Terminal,
         ),
         (
             "keywords",
@@ -182,7 +272,6 @@ fn navigation_targets(
             "关键词高亮",
             "Keyword highlights",
             "关键词 高亮 keyword highlight 规则 正则 regex 色板 颜色 预览",
-            IconName::Highlighter,
         ),
         (
             "suggestions",
@@ -190,7 +279,6 @@ fn navigation_targets(
             "命令提示",
             "Command suggestions",
             "命令 提示 suggestion Provider 历史 远端 路径 Git CLI Spec 接受键 Tab",
-            IconName::Clipboard,
         ),
         (
             "extensions",
@@ -198,7 +286,6 @@ fn navigation_targets(
             "扩展",
             "Extensions",
             "扩展 extensions plugins market 插件 市场 安装 更新 启用 禁用 卸载",
-            IconName::Puzzle,
         ),
         (
             "sftp",
@@ -206,7 +293,6 @@ fn navigation_targets(
             "SFTP",
             "SFTP",
             "SFTP 传输 并发 concurrency 流水线 pipeline 包大小 packet 超时 timeout 高级",
-            IconName::Network,
         ),
         (
             "external-launch",
@@ -214,7 +300,6 @@ fn navigation_targets(
             "外部启动",
             "External launch",
             "外部 启动 external launch SSH 协议 注册 URI 参数 来源 模板",
-            IconName::Route,
         ),
         (
             "mcp",
@@ -222,7 +307,6 @@ fn navigation_targets(
             "MCP",
             "MCP",
             "MCP 服务 启动 停止 endpoint JSON 连接信息 复制 端口 监听 本机 局域网 LAN port bind",
-            IconName::Puzzle,
         ),
         (
             "sync",
@@ -230,7 +314,6 @@ fn navigation_targets(
             "同步",
             "Sync",
             "同步 sync Git 工作区 密钥 vault key 保存",
-            IconName::KeyRound,
         ),
         (
             "desktop",
@@ -238,7 +321,6 @@ fn navigation_targets(
             "通知",
             "Notifications",
             "通知 notification 耗时 阈值 节流 高级",
-            IconName::Bell,
         ),
         (
             "shortcuts",
@@ -246,7 +328,6 @@ fn navigation_targets(
             "快捷键列表",
             "Keyboard shortcuts",
             "快捷键 shortcut keyboard Windows macOS 绑定 binding 默认 恢复",
-            IconName::Keyboard,
         ),
         (
             "about",
@@ -254,19 +335,18 @@ fn navigation_targets(
             "关于",
             "About",
             "关于 about 版本 version 协议 license GitHub 更新 update 下载 安装 重启",
-            IconName::Info,
         ),
     ];
     let mut targets: Vec<_> = pages
         .into_iter()
-        .map(|(id, section, zh_label, en_label, keywords, icon)| {
+        .map(|(id, section, zh_label, en_label, keywords)| {
             navigation_target(NavigationTargetSpec {
                 id,
                 section,
                 zh_label,
                 en_label,
                 keywords,
-                icon,
+                icon: preferences_section_icon(section),
                 scroll_index: Some(0),
                 category: true,
             })
@@ -294,6 +374,13 @@ fn navigation_targets(
             "主页面背景",
             "选择工作台背景图、透明度和铺放方式。 background image 壁纸 背景 图片",
             1,
+        ),
+        (
+            "settings-toolbar-panel",
+            PreferencesSection::Toolbar,
+            "工具栏",
+            "统一管理顶部导航栏左右、左边栏底部左右与右边栏的图标位置、顺序、直接拖拽换位及工具面板打开方向。 工具栏 toolbar 左上角 顶栏 左下角 左底 右侧 右边栏 面板 上边 下边 左边 右边 悬浮框 排序 拖拽 隐藏",
+            0,
         ),
         (
             "settings-terminal-theme-panel",
@@ -363,7 +450,7 @@ fn navigation_targets(
             PreferencesSection::ExternalLaunch,
             "外部 SSH 启动",
             "堡垒机、第三方 SSH 参数和 kerminal:// SSH 入口。 external bastion jump ssh putty mobaxterm xshell securecrt kerminal:// 跳板机 堡垒机 外部启动",
-            0,
+            3,
         ),
         (
             "settings-mcp-stdio",
@@ -377,7 +464,7 @@ fn navigation_targets(
             PreferencesSection::Mcp,
             "MCP HTTP 服务",
             "Kerminal MCP HTTP Server 监听端口、局域网连接、endpoint 和工具导航。 mcp server http endpoint lan agent 工具",
-            0,
+            3,
         ),
         (
             "settings-sync-panel",
@@ -421,7 +508,7 @@ fn navigation_targets(
             zh_label: title,
             en_label: title,
             keywords: description,
-            icon: IconName::Search,
+            icon: preferences_section_icon(section),
             scroll_index: Some(index),
             category: false,
         });
@@ -492,6 +579,9 @@ impl Render for PreferencesPanel {
                 PreferencesSection::Appearance => {
                     self.render_appearance(theme, window, cx).into_any_element()
                 }
+                PreferencesSection::Toolbar => {
+                    self.render_toolbar(theme, window, cx).into_any_element()
+                }
                 PreferencesSection::Terminal => {
                     self.render_terminal(theme, window, cx).into_any_element()
                 }
@@ -549,17 +639,23 @@ impl Render for PreferencesPanel {
                     div()
                         .w_full()
                         .flex_shrink_0()
-                        .rounded(theme.control_radius)
-                        .border_1()
-                        .border_color(theme.warning.opacity(0.2))
-                        .bg(theme.warning.opacity(0.1))
-                        .px_3()
-                        .py_2()
-                        .text_size(theme.text_sm)
-                        .text_color(theme.warning)
-                        .child(notice),
+                        .px(rems(super::layout::SETTINGS_PAGE_PAD_X_REMS))
+                        .pt(theme.metrics.gap)
+                        .child(super::layout::settings_inline_notice(
+                            IconName::TriangleAlert,
+                            notice,
+                            theme.warning,
+                            theme,
+                        )),
                 )
-                .child(div().flex_1().min_h(px(0.)).child(content))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h(px(0.))
+                        .flex()
+                        .flex_col()
+                        .child(content),
+                )
                 .into_any_element()
         } else {
             content
@@ -575,21 +671,25 @@ impl Render for PreferencesPanel {
                 .overflow_hidden()
                 .font_weight(gpui_kit::FontWeight::NORMAL)
                 .text_color(theme.foreground)
-                .child(self.render_header(theme, cx))
+                .when(self.return_to_host_editor, |root| {
+                    root.child(self.render_return_to_host_editor_bar(theme, cx))
+                })
                 .child(
                     div()
                         .flex_1()
                         .min_h(px(0.))
+                        .w_full()
                         .flex()
-                        .gap(px(16.))
-                        .px(px(20.))
-                        .py(px(16.))
+                        .flex_row()
                         .overflow_hidden()
                         .child(self.render_sidebar(theme, window, cx))
                         .child(
                             div()
+                                .id("preferences-content-pane")
                                 .flex_1()
+                                .h_full()
                                 .min_w(px(0.))
+                                .min_h(px(0.))
                                 .track_focus(&self.settings_content_focus)
                                 .flex()
                                 .flex_col()
@@ -648,46 +748,56 @@ fn settings_text_font<T: gpui_kit::Styled>(element: T) -> T {
 }
 
 impl PreferencesPanel {
-    /// 标题栏保持 main 的 36px 关闭控件和上下 16px 留白，不随正文的 flex 压缩。
-    /// Root 恢复打开前页面，离开仍执行同一草稿关闭门禁。
+    /// 仅在从主机编辑表单跳转进入设置页时展示一行安静的上下文返回条，不占用常规 Tab 视图高度。
     ///
     /// @author kongweiguang
-    fn render_header(&mut self, theme: ThemeTokens, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_return_to_host_editor_bar(
+        &mut self,
+        theme: ThemeTokens,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         div()
+            .id("preferences-return-to-host-editor-bar")
             .w_full()
-            .h(px(69.))
             .flex_shrink_0()
             .border_b_1()
             .border_color(theme.border)
-            .px_5()
+            .bg(theme.muted_surface())
+            .px(px(20.))
+            .py(theme.metrics.gap)
             .flex()
-            .items_start()
-            .py_4()
-            .gap_3()
+            .items_center()
+            .justify_between()
+            .gap(theme.metrics.gap)
             .child(
                 div()
                     .flex_1()
-                    .text_size(px(17.))
-                    .line_height(px(24.))
-                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .child(crate::locale::text("设置", "Settings")),
+                    .min_w(px(0.))
+                    .text_size(theme.text_sm)
+                    .text_color(theme.muted)
+                    .child(crate::locale::text(
+                        "当前从主机编辑表单跳转",
+                        "Opened from the host editor",
+                    )),
             )
             .child(
-                Button::new("preferences-close")
-                    .track_focus(&self.settings_close_focus)
-                    .size(px(36.))
+                Button::new("preferences-return-to-host-editor")
                     .compact()
                     .custom(super::render_settings::settings_ghost_variant(theme, cx))
-                    .icon(IconName::Close)
-                    .accessibility_label(crate::locale::text("关闭设置", "Close settings"))
-                    .tooltip(crate::locale::text("关闭设置", "Close settings"))
-                    .on_click(cx.listener(|panel, _: &ClickEvent, window, cx| {
-                        panel.close_button(window, cx);
+                    .icon(IconName::ArrowLeft)
+                    .label(crate::locale::text("返回主机编辑", "Return to host editor"))
+                    .accessibility_label(crate::locale::text(
+                        "返回主机编辑",
+                        "Return to host editor",
+                    ))
+                    .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                        cx.emit(PreferencesEvent::ReturnToHostEditorRequested);
                     })),
             )
     }
 
-    /// 分类与搜索结果共用 main 的窄侧栏；暴露裁切边界供验收先滚动再点击，避免误点栏外控件。
+    /// 分类与搜索结果共用全高侧栏，右侧单一细线从顶部 Tab 栏贯通至窗口底边，不再半截悬空。
+    /// 保留 `preferences-navigation-viewport` 裁切边界供验收先滚动再点击，避免误点栏外控件。
     ///
     /// @author kongweiguang
     fn render_sidebar(
@@ -741,71 +851,158 @@ impl PreferencesPanel {
             })
             .collect();
         let mut sidebar = div()
-            .w(px(190.))
+            .id("preferences-sidebar")
+            .debug_selector(|| "preferences-sidebar".into())
+            .w(rems(SETTINGS_SIDEBAR_WIDTH_REMS))
             .flex_shrink_0()
-            .self_start()
-            .max_h_full()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .pr(px(16.))
+            .h_full()
+            .min_h(px(0.))
+            .bg(settings_sidebar_surface(theme))
             .border_r_1()
             .border_color(theme.border)
+            .flex()
+            .flex_col()
+            .overflow_hidden()
             .child(
-                div().id("preferences-search").child(
-                    gpui_kit::Styled::h(
-                        super::render_settings::settings_input(&self.navigation_search, theme),
-                        px(36.),
-                    )
+                div()
                     .w_full()
-                    .prefix(
-                        Icon::new(IconName::Search)
-                            .size(px(16.))
-                            .text_color(theme.muted),
-                    )
-                    .suffix(div().when(
-                        !self.navigation_search_query.is_empty(),
-                        |row| {
-                            row.child(
-                                Button::new("preferences-search-clear")
-                                    .custom(super::render_settings::settings_ghost_variant(
-                                        theme, cx,
-                                    ))
-                                    .size(px(24.))
-                                    .icon(IconName::Close)
-                                    .accessibility_label(crate::locale::text(
-                                        "清除设置搜索",
-                                        "Clear settings search",
-                                    ))
-                                    .on_click(cx.listener(|panel, _: &ClickEvent, window, cx| {
-                                        panel.navigation_search_query.clear();
-                                        panel.navigation_search.update(cx, |input, cx| {
-                                            input.set_value(String::new(), window, cx)
-                                        });
-                                        cx.notify();
-                                    })),
+                    .flex_shrink_0()
+                    .p(theme.metrics.panel_padding)
+                    .pb(theme.metrics.gap)
+                    .child(
+                        div().id("preferences-search").child(
+                            gpui_kit::Styled::h(
+                                super::render_settings::settings_input(
+                                    &self.navigation_search,
+                                    theme,
+                                ),
+                                theme.metrics.control_height,
                             )
-                        },
-                    )),
-                ),
+                            .w_full()
+                            .prefix(
+                                Icon::new(IconName::Search)
+                                    .size(theme.metrics.icon_size)
+                                    .text_color(theme.muted),
+                            )
+                            .suffix(div().when(
+                                !self.navigation_search_query.is_empty(),
+                                |row| {
+                                    row.child(
+                                        Button::new("preferences-search-clear")
+                                            .custom(super::render_settings::settings_ghost_variant(
+                                                theme, cx,
+                                            ))
+                                            .size(px(24.))
+                                            .icon(IconName::Close)
+                                            .accessibility_label(crate::locale::text(
+                                                "清除设置搜索",
+                                                "Clear settings search",
+                                            ))
+                                            .on_click(cx.listener(
+                                                |panel, _: &ClickEvent, window, cx| {
+                                                    panel.navigation_search_query.clear();
+                                                    panel.navigation_search.update(
+                                                        cx,
+                                                        |input, cx| {
+                                                            input.set_value(
+                                                                String::new(),
+                                                                window,
+                                                                cx,
+                                                            )
+                                                        },
+                                                    );
+                                                    cx.notify();
+                                                },
+                                            )),
+                                    )
+                                },
+                            )),
+                        ),
+                    ),
             );
         let no_matches = !query.is_empty() && matches.is_empty() && plugin_matches.is_empty();
-        let mut nav_rows = matches
-            .into_iter()
-            .map(|target| self.nav_button(target, theme, cx).into_any_element())
-            .collect::<Vec<_>>();
+        let mut nav_rows = Vec::with_capacity(matches.len() + plugin_matches.len() + 6);
+        let show_groups = query.is_empty();
+        let mut last_group: Option<u8> = None;
+        for target in matches {
+            if show_groups && target.category {
+                let (group_id, group_label) = navigation_group_heading(target.section);
+                if last_group != Some(group_id) {
+                    let is_first = last_group.is_none();
+                    last_group = Some(group_id);
+                    nav_rows.push(
+                        div()
+                            .w_full()
+                            .px(theme.metrics.gap)
+                            .when(!is_first, |heading| heading.pt(theme.metrics.gap * 1.25))
+                            .when(is_first, |heading| heading.pt(px(2.)))
+                            .pb(px(2.))
+                            .text_size(px(11.))
+                            .font_weight(theme.settings_medium_font_weight())
+                            .text_color(theme.subtle)
+                            .child(group_label)
+                            .into_any_element(),
+                    );
+                }
+            }
+            nav_rows.push(self.nav_button(target, theme, cx));
+        }
+        if !plugin_matches.is_empty() && show_groups {
+            nav_rows.push(
+                div()
+                    .w_full()
+                    .px(theme.metrics.gap)
+                    .pt(theme.metrics.gap * 1.25)
+                    .pb(px(2.))
+                    .text_size(px(11.))
+                    .font_weight(theme.settings_medium_font_weight())
+                    .text_color(theme.subtle)
+                    .child(crate::locale::text("扩展页面", "Extension pages"))
+                    .into_any_element(),
+            );
+        }
         for (id, label) in plugin_matches {
             let selected = self.external_plugins.selected.as_ref() == Some(&id);
             let button_id = format!("preferences-plugin-{id}");
             nav_rows.push(
                 Button::new(button_id)
                     .w_full()
-                    .min_h(px(40.))
+                    .min_h(theme.metrics.row_height)
                     .compact()
+                    .px(theme.metrics.gap)
+                    .rounded(theme.control_radius)
+                    .accessibility_label(label.clone())
                     .custom(super::render_settings::settings_ghost_variant(theme, cx))
                     .selected(selected)
                     .when(selected, |button| button.bg(theme.surface_selected()))
-                    .child(label)
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w(px(0.))
+                            .flex()
+                            .items_center()
+                            .gap(theme.metrics.gap)
+                            .child(
+                                Icon::new(IconName::Puzzle)
+                                    .size(theme.metrics.icon_size)
+                                    .text_color(if selected {
+                                        theme.foreground
+                                    } else {
+                                        theme.muted
+                                    })
+                                    .flex_shrink_0(),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .truncate()
+                                    .text_left()
+                                    .text_size(theme.text_sm)
+                                    .text_color(theme.settings_choice_foreground(selected))
+                                    .child(label),
+                            ),
+                    )
                     .on_click(cx.listener(move |panel, _: &ClickEvent, window, cx| {
                         panel.open_external_plugin(&id, window, cx);
                     }))
@@ -816,7 +1013,8 @@ impl PreferencesPanel {
         if no_matches {
             nav_rows.push(
                 div()
-                    .px_2()
+                    .px(theme.metrics.gap)
+                    .py(theme.metrics.gap)
                     .text_size(theme.text_sm)
                     .text_color(theme.muted)
                     .child(crate::locale::text(
@@ -830,18 +1028,21 @@ impl PreferencesPanel {
             div()
                 .id("preferences-navigation-results")
                 .debug_selector(|| "preferences-navigation-viewport".into())
-                .flex_shrink_1()
+                .flex_1()
                 .min_h(px(0.))
+                .px(theme.metrics.panel_padding)
+                .pb(theme.metrics.panel_padding)
                 .overflow_y_scroll()
                 .flex()
                 .flex_col()
-                .gap_1()
+                .gap(px(2.))
                 .children(nav_rows),
         );
         sidebar
     }
 
-    /// 导航项保持左对齐的扁平 ghost 外观；外部工作区目标经共享离开门禁处理。
+    /// 导航项保持原生桌面轻量化外观（无多余图标方盒），选中态以柔和整行填充表达，
+    /// 外部工作区目标仍经共享离开门禁处理。
     ///
     /// @author kongweiguang
     fn nav_button(
@@ -866,35 +1067,35 @@ impl PreferencesPanel {
                 .split_once('。')
                 .map_or(target.description.as_str(), |(text, _)| text)
                 .to_owned();
-            let category = navigation_targets(None, self.mcp_runtime_available)
-                .into_iter()
-                .find(|entry| entry.category && entry.section == target.section)
-                .map(|entry| entry.label)
-                .unwrap_or_default();
+            let category = section_category_label(target.section);
             let description = format!("{category} · {description}。");
             return Button::new(format!("preferences-nav-{}", target.id))
                 .custom(super::render_settings::settings_ghost_variant(theme, cx))
+                .selected(selected)
+                .when(selected, |button| button.bg(theme.surface_selected()))
                 .w_full()
                 .h_auto()
-                .px(px(10.))
-                .py(px(8.))
+                .px(theme.metrics.gap)
+                .py(theme.metrics.gap)
+                .rounded(theme.control_radius)
                 .accessibility_label(format!("打开设置项：{}", target.label))
                 .child(
                     div()
                         .w_full()
                         .flex()
                         .flex_col()
-                        .gap_1()
+                        .gap(px(2.))
                         .text_left()
                         .child(
                             div()
-                                .text_size(px(13.))
+                                .text_size(theme.text_sm)
                                 .font_weight(theme.settings_medium_font_weight())
+                                .text_color(theme.settings_choice_foreground(selected))
                                 .child(target.label),
                         )
                         .child(
                             div()
-                                .text_size(px(12.))
+                                .text_size(theme.text_xs)
                                 .text_color(theme.muted)
                                 .child(description),
                         ),
@@ -912,14 +1113,15 @@ impl PreferencesPanel {
         }
         let label = target.label.clone();
         let text_color = theme.settings_choice_foreground(selected);
-        let icon_color = if selected { text_color } else { theme.muted };
+        let icon_color = if selected { theme.accent } else { theme.muted };
         let button = Button::new(format!("preferences-nav-{}", target.id))
             .w_full()
-            .min_h(px(40.))
+            .min_h(theme.metrics.row_height)
             .h_auto()
             .compact()
-            .px(px(8.))
-            .py(px(6.))
+            .px(theme.metrics.gap)
+            .py(px(5.))
+            .rounded(theme.control_radius)
             .custom(super::render_settings::settings_ghost_variant(theme, cx))
             .selected(selected)
             .when(selected, |button| button.bg(theme.surface_selected()))
@@ -930,29 +1132,25 @@ impl PreferencesPanel {
                     .min_w(px(0.))
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap(theme.metrics.gap)
                     .child(
-                        div()
-                            .size(px(32.))
-                            .flex_shrink_0()
-                            .rounded(theme.radius_sm)
-                            .bg(if selected {
-                                theme.surface_selected()
-                            } else {
-                                theme.muted_surface()
-                            })
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(Icon::new(target.icon).size(px(16.)).text_color(icon_color)),
+                        Icon::new(target.icon)
+                            .size(theme.metrics.icon_size)
+                            .text_color(icon_color)
+                            .flex_shrink_0(),
                     )
                     .child(
                         div()
                             .flex_1()
                             .min_w(px(0.))
+                            .truncate()
                             .text_left()
-                            .text_size(px(13.))
-                            .font_weight(theme.settings_medium_font_weight())
+                            .text_size(theme.text_sm)
+                            .font_weight(if selected {
+                                gpui_kit::FontWeight::SEMIBOLD
+                            } else {
+                                theme.settings_medium_font_weight()
+                            })
                             .text_color(text_color)
                             .child(label),
                     ),
@@ -966,11 +1164,7 @@ impl PreferencesPanel {
                     cx,
                 );
             }));
-        div()
-            .w_full()
-            .rounded(theme.control_radius)
-            .child(button)
-            .into_any_element()
+        button.into_any_element()
     }
 
     /// 切页保留关键词草稿；延迟聚焦前重新检查确认状态，避免键盘穿透遮罩。
@@ -990,6 +1184,7 @@ impl PreferencesPanel {
         if self.section != section {
             self.cancel_shortcut_capture(cx);
             self.reset_page_disclosures();
+            self.clear_transient_status();
             if self.section == PreferencesSection::Extensions
                 && section != PreferencesSection::Extensions
             {
@@ -1144,7 +1339,12 @@ impl PreferencesPanel {
                     .map(|state| state.message(crate::locale::current_language()).to_owned())
             });
         div().when_some(message, |row, message| {
+            let saving = self
+                .settings
+                .as_ref()
+                .is_some_and(|draft| draft.status() == super::DraftStatus::Saving);
             let failed = self.settings_error.is_some()
+                || self.status_is_error
                 || !self.settings_input_errors.is_empty()
                 || self.settings_issues.iter().any(|issue| issue.blocks_save())
                 || self.settings.as_ref().is_some_and(|draft| {
@@ -1155,29 +1355,45 @@ impl PreferencesPanel {
                             | super::DraftStatus::OutcomeUnknown
                     )
                 });
-            let color = if failed { theme.error } else { theme.success };
+            let is_saved_success = !failed
+                && !saving
+                && self.status.is_none()
+                && self.settings_success_status == Some(super::panel::SettingsSuccessStatus::Saved);
+            let tone = if failed {
+                theme.error
+            } else if is_saved_success {
+                theme.success
+            } else {
+                theme.muted
+            };
             row.rounded(theme.control_radius)
                 .border_1()
-                .border_color(color.opacity(0.2))
-                .bg(color.opacity(0.1))
+                .border_color(tone.opacity(if failed || is_saved_success {
+                    0.24
+                } else {
+                    0.2
+                }))
+                .bg(tone.opacity(if failed || is_saved_success {
+                    0.08
+                } else {
+                    0.06
+                }))
                 .px_3()
                 .py_2()
-                .text_size(px(13.))
+                .text_size(theme.text_xs)
                 .text_color(if failed {
-                    color
-                } else {
+                    theme.error
+                } else if is_saved_success {
                     theme.settings_saved_foreground()
+                } else {
+                    theme.muted
                 })
                 .flex()
                 .items_center()
                 .gap_2()
-                .when(
-                    !failed
-                        && self.status.is_none()
-                        && self.settings_success_status
-                            == Some(super::panel::SettingsSuccessStatus::Saved),
-                    |notice| notice.child(Icon::new(IconName::Check).size(px(16.))),
-                )
+                .when(is_saved_success, |notice| {
+                    notice.child(Icon::new(IconName::Check).size(theme.metrics.icon_size))
+                })
                 .child(message)
         })
     }
@@ -1688,27 +1904,34 @@ pub(super) fn recovery_banner(
             .w_full()
             .px_4()
             .py_3()
+            .border_b_1()
+            .border_color(theme.border)
             .flex()
             .flex_col()
             .gap_1()
-            .bg(theme.panel)
+            .bg(theme.content_surface())
             .child(crate::locale::text("配置处于只读恢复模式。请先备份并修复列出的文件；应用不会用默认值覆盖原内容。", "Configuration is in read-only recovery mode. Back up and repair the listed files; defaults will not overwrite them."))
             .children(rows),
     )
 }
 
 /// 保存错误或重载中的错误通过安全文案显示；调用方从不格式化 AppError source。
+///
+/// @author kongweiguang
 pub(in crate::features::preferences) fn settings_error_banner(
     message: Option<&str>,
     theme: ThemeTokens,
 ) -> Option<impl IntoElement> {
     message.map(|message| {
-        div()
-            .w_full()
-            .px_3()
-            .py_2()
-            .text_color(theme.error)
-            .bg(theme.panel)
-            .child(message.to_owned())
+        super::layout::settings_inline_notice(
+            IconName::TriangleAlert,
+            message.to_owned(),
+            theme.error,
+            theme,
+        )
     })
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/preferences_navigation_icons.rs"]
+mod icon_tests;

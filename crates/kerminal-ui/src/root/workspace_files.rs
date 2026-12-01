@@ -695,6 +695,7 @@ impl RootView {
                     && root.sftp_panel.as_ref().is_some_and(|pane| pane == source);
                 let source_is_right_browser =
                     root.sftp_panel.as_ref().is_some_and(|pane| pane == source);
+                let source_view_mode = source_is_right_browser.then(|| source.read(cx).view_mode());
                 let browser_context = source_is_right_browser
                     .then(|| {
                         let source = source.read(cx);
@@ -705,23 +706,14 @@ impl RootView {
                             .flatten()
                     })
                     .flatten();
-                let accepted = root.open_file_endpoint_with_lease(
+                let accepted = root.open_file_in_host_workspace_with_browser_context(
                     event.endpoint.clone(),
                     event.external_target_lease.clone(),
+                    browser_context,
+                    source_view_mode,
                     window,
                     cx,
                 );
-                if accepted
-                    && let Some(owner) = root
-                        .workspace_files
-                        .host_workspace_for_endpoint(&event.endpoint)
-                {
-                    root.workspace_files.replace_right_browser_context(
-                        &owner,
-                        &event.endpoint,
-                        browser_context,
-                    );
-                }
                 if accepted && from_compact_sftp {
                     root.reveal_file_from_compact_sftp(&event.endpoint, window, cx);
                 }
@@ -802,6 +794,9 @@ impl RootView {
                     }
                     FilesPaneEvent::CancelHostSelection { side, generation } => {
                         root.cancel_file_sftp_selection(source, *side, *generation, cx);
+                    }
+                    FilesPaneEvent::ViewModeChanged(mode) => {
+                        root.preferred_files_view_mode = *mode;
                     }
                 }
             },

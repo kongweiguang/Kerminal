@@ -2,6 +2,7 @@
 //!
 //! @author kongweiguang
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use futures::executor::block_on;
@@ -9,15 +10,19 @@ use kerminal_application::sessions::UiSessionBinding;
 use kerminal_application::{AppError, ApplicationTaskExecutor};
 use kerminal_domain::{
     commands::{
-        SnippetCatalogItem, SnippetCatalogOrigin, SnippetDefaultAction, SnippetRisk, SnippetScope,
+        SnippetCatalogItem, SnippetCatalogOrigin, SnippetDefaultAction, SnippetDefinition,
+        SnippetRisk, SnippetScope, SnippetVariable, SnippetVariableKind,
+        SnippetVariableRenderStrategy,
     },
     identity::{PaneId, SessionId, TabId},
     sessions::SessionOwner,
 };
-use tokio_util::sync::CancellationToken;
 
 use super::snippet_definition_from_catalog;
-use super::snippet_fill::{TerminalFillState, record_snippet_usage_best_effort};
+use super::snippet_fill::{
+    TerminalFillAction, TerminalFillState, record_snippet_usage_best_effort,
+    render_snippet_preview_command, validate_snippet_variable_value,
+};
 
 /// 测试记录独立调用线程、service future 构造及执行阶段的 Tokio runtime 边界。
 #[derive(Clone, Default)]
@@ -87,27 +92,174 @@ fn unknown_send_result_keeps_original_target_and_blocks_replay_until_review() {
         session_generation: 8,
     };
     let mut state = TerminalFillState {
-        cancellation: None,
         unknown_target: Some(binding.clone()),
+        ..Default::default()
     };
 
     assert!(state.blocks_new_send());
+    assert!(state.should_show_feedback_bar());
     assert_eq!(state.unknown_target.as_ref(), Some(&binding));
 
     state.unknown_target = None;
     assert!(!state.blocks_new_send());
+    assert!(!state.should_show_feedback_bar());
 }
 
-/// 活跃发送的取消令牌仍占有唯一请求槽，避免同时提交两份命令。
+/// 活跃发送的取消令牌仍占有唯一请求槽，避免同时提交两份命令；
+/// 旧代次迟到回执不得清空新代次的在途锁，常规瞬时写入也不提前展开取消条避免布局抖动。
 ///
 /// @author kongweiguang
 #[test]
-fn active_send_blocks_a_second_submission() {
-    let state = TerminalFillState {
-        cancellation: Some(CancellationToken::new()),
-        unknown_target: None,
-    };
+fn active_send_blocks_a_second_submission_and_guards_generation_release() {
+    let mut state = TerminalFillState::default();
+    let first_token = state.begin(1, TerminalFillAction::Fill);
     assert!(state.blocks_new_send());
+    assert!(state.is_in_flight_action(TerminalFillAction::Fill));
+    assert!(!state.is_in_flight_action(TerminalFillAction::Run));
+    assert!(!state.should_show_feedback_bar());
+
+    // 超过慢操作阈值后才展示取消条，旧代次调用 mark_slow 无效。
+    assert!(!state.mark_slow(99));
+    assert!(state.mark_slow(1));
+    assert!(state.should_show_feedback_bar());
+
+    // 启动下一代次 Run 请求后，第 1 代次迟到 finish 不得释放第 2 代次的锁。
+    first_token.cancel();
+    let _second_token = state.begin(2, TerminalFillAction::Run);
+    assert!(!state.finish(1));
+    assert!(state.blocks_new_send());
+    assert!(state.is_in_flight_action(TerminalFillAction::Run));
+    assert!(!state.should_show_feedback_bar());
+
+    // 只有当前活跃代次 2 才能释放锁。
+    assert!(state.finish(2));
+    assert!(!state.blocks_new_send());
+    assert!(!state.is_in_flight_action(TerminalFillAction::Run));
+}
+
+/// 运行时变量校验必须拦截空白必填项、类型越界、非枚举候选和正则不匹配，阻止发送坏命令。
+///
+/// @author kongweiguang
+#[test]
+fn snippet_variable_validation_blocks_missing_required_and_invalid_values() {
+    let port_var = SnippetVariable {
+        name: "port".to_owned(),
+        label: "Port".to_owned(),
+        description: String::new(),
+        kind: SnippetVariableKind::Port,
+        required: true,
+        default_value: None,
+        suggestions: Vec::new(),
+        validation: None,
+        render_strategy: SnippetVariableRenderStrategy::ValidatedRaw,
+        sensitive: false,
+    };
+    assert!(validate_snippet_variable_value(&port_var, "").is_some());
+    assert!(validate_snippet_variable_value(&port_var, "   ").is_some());
+    assert!(validate_snippet_variable_value(&port_var, "0").is_some());
+    assert!(validate_snippet_variable_value(&port_var, "abc").is_some());
+    assert!(validate_snippet_variable_value(&port_var, "8080").is_none());
+
+    let enum_var = SnippetVariable {
+        name: "env".to_owned(),
+        label: "Environment".to_owned(),
+        description: String::new(),
+        kind: SnippetVariableKind::Enum,
+        required: true,
+        default_value: None,
+        suggestions: vec!["dev".to_owned(), "prod".to_owned()],
+        validation: None,
+        render_strategy: SnippetVariableRenderStrategy::ShellArg,
+        sensitive: false,
+    };
+    assert!(validate_snippet_variable_value(&enum_var, "staging").is_some());
+    assert!(validate_snippet_variable_value(&enum_var, "prod").is_none());
+
+    let regex_var = SnippetVariable {
+        name: "tag".to_owned(),
+        label: "Tag".to_owned(),
+        description: String::new(),
+        kind: SnippetVariableKind::Text,
+        required: false,
+        default_value: None,
+        suggestions: Vec::new(),
+        validation: Some("^v[0-9]+\\.[0-9]+$".to_owned()),
+        render_strategy: SnippetVariableRenderStrategy::ShellArg,
+        sensitive: false,
+    };
+    assert!(validate_snippet_variable_value(&regex_var, "").is_none());
+    assert!(validate_snippet_variable_value(&regex_var, "latest").is_some());
+    assert!(validate_snippet_variable_value(&regex_var, "v1.2").is_none());
+}
+
+/// 实时预览展开非敏感值、掩码非空敏感值为 `••••••`，并保留未填写变量的占位符。
+///
+/// @author kongweiguang
+#[test]
+fn snippet_preview_renders_values_masks_secrets_and_keeps_missing_placeholders() {
+    let definition = SnippetDefinition {
+        id: "preview-test".to_owned(),
+        title: "Login".to_owned(),
+        command: "curl -H 'Authorization: {{token}}' https://{{host}}:{{port}}".to_owned(),
+        description: None,
+        tags: Vec::new(),
+        sort_order: 0,
+        scope: SnippetScope::Any,
+        category: None,
+        risk: SnippetRisk::Inspect,
+        default_action: SnippetDefaultAction::Insert,
+        variables: vec![
+            SnippetVariable {
+                name: "token".to_owned(),
+                label: "Token".to_owned(),
+                description: String::new(),
+                kind: SnippetVariableKind::Secret,
+                required: true,
+                default_value: None,
+                suggestions: Vec::new(),
+                validation: None,
+                render_strategy: SnippetVariableRenderStrategy::ShellArg,
+                sensitive: true,
+            },
+            SnippetVariable {
+                name: "host".to_owned(),
+                label: "Host".to_owned(),
+                description: String::new(),
+                kind: SnippetVariableKind::Host,
+                required: true,
+                default_value: None,
+                suggestions: Vec::new(),
+                validation: None,
+                render_strategy: SnippetVariableRenderStrategy::ShellArg,
+                sensitive: false,
+            },
+            SnippetVariable {
+                name: "port".to_owned(),
+                label: "Port".to_owned(),
+                description: String::new(),
+                kind: SnippetVariableKind::Port,
+                required: false,
+                default_value: None,
+                suggestions: Vec::new(),
+                validation: None,
+                render_strategy: SnippetVariableRenderStrategy::ValidatedRaw,
+                sensitive: false,
+            },
+        ],
+        context_bindings: Vec::new(),
+        derived_from: None,
+    };
+    let values = BTreeMap::from([
+        ("token".to_owned(), "super-secret-value".to_owned()),
+        ("host".to_owned(), "api.example.com".to_owned()),
+        ("port".to_owned(), String::new()),
+    ]);
+    let preview = render_snippet_preview_command(&definition, &values);
+    assert_eq!(
+        preview,
+        "curl -H 'Authorization: ••••••' https://api.example.com:{{port}}"
+    );
+    assert!(!preview.contains("super-secret-value"));
 }
 
 /// 无 Tokio 的调用线程等待 helper，由应用 runtime 构造并执行 service future；回写失败不影响调用方完成。

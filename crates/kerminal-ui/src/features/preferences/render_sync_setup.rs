@@ -7,16 +7,16 @@
 //! @author kongweiguang
 
 use gpui_kit::{
-    ClickEvent, Context, IntoElement,
+    ClickEvent, Context, FontWeight, IntoElement,
     assets::IconName,
     component::{
         Disableable, Icon, Selectable as _,
         button::{Button, ButtonGroup, ButtonVariants},
-        input::{Input, InputContentType},
+        input::InputContentType,
     },
     div,
     prelude::*,
-    px,
+    px, rems,
 };
 use kerminal_application::configuration_sync::{SyncBackendKind, SyncStatusSnapshot};
 
@@ -24,7 +24,10 @@ use crate::theme::ThemeTokens;
 
 use super::{
     panel::PreferencesPanel,
-    render_sync::{field_label, labeled_input, sync_card, sync_note, toggle_row},
+    render_settings::settings_input,
+    render_sync::{
+        field_label, labeled_input, sync_backend_icon, sync_card, sync_note, toggle_row,
+    },
 };
 
 impl PreferencesPanel {
@@ -81,27 +84,27 @@ impl PreferencesPanel {
                     .flex_wrap()
                     .items_start()
                     .justify_between()
-                    .gap_3()
+                    .gap(theme.metrics.gap)
                     .child(
                         div()
                             .flex_1()
-                            .min_w(px(0.))
+                            .min_w(rems(12.))
                             .flex()
                             .flex_col()
                             .gap_1()
                             .child(
                                 div()
                                     .text_size(theme.text_sm)
-                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.foreground)
                                     .child(if configured_enabled {
                                         crate::locale::text("编辑同步连接", "Edit sync connection")
                                     } else {
-                                        crate::locale::text("数据同步", "Data sync")
+                                        crate::locale::text("连接同步存储", "Connect sync storage")
                                     }),
                             )
                             .child(
                                 div()
-                                    .max_w(px(640.))
                                     .text_size(theme.text_xs)
                                     .text_color(theme.muted)
                                     .child(crate::locale::text(
@@ -145,7 +148,10 @@ impl PreferencesPanel {
                                     .compact()
                                     .selected(selected_kind == SyncBackendKind::WebDav)
                                     .disabled(busy || probing)
-                                    .icon(Icon::new(IconName::Network).size(px(14.)))
+                                    .icon(
+                                        Icon::new(sync_backend_icon(SyncBackendKind::WebDav))
+                                            .size(theme.text_sm),
+                                    )
                                     .label("WebDAV")
                                     .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
                                         panel.select_sync_backend_kind(SyncBackendKind::WebDav, cx);
@@ -156,7 +162,10 @@ impl PreferencesPanel {
                                     .compact()
                                     .selected(selected_kind == SyncBackendKind::S3)
                                     .disabled(busy || probing)
-                                    .icon(Icon::new(IconName::HardDrive).size(px(14.)))
+                                    .icon(
+                                        Icon::new(sync_backend_icon(SyncBackendKind::S3))
+                                            .size(theme.text_sm),
+                                    )
                                     .label(crate::locale::text("S3 存储", "S3 Compatible"))
                                     .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
                                         panel.select_sync_backend_kind(SyncBackendKind::S3, cx);
@@ -167,7 +176,10 @@ impl PreferencesPanel {
                                     .compact()
                                     .selected(selected_kind == SyncBackendKind::Folder)
                                     .disabled(busy || probing)
-                                    .icon(Icon::new(IconName::FolderOpen).size(px(14.)))
+                                    .icon(
+                                        Icon::new(sync_backend_icon(SyncBackendKind::Folder))
+                                            .size(theme.text_sm),
+                                    )
                                     .label(crate::locale::text("同步文件夹", "Sync Folder"))
                                     .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
                                         panel.select_sync_backend_kind(SyncBackendKind::Folder, cx);
@@ -198,10 +210,10 @@ impl PreferencesPanel {
                         .w_full()
                         .flex()
                         .flex_col()
-                        .gap_3()
+                        .gap(theme.metrics.gap * 1.25)
                         .child(labeled_input(
                             crate::locale::text("服务器地址", "Server URL"),
-                            Input::new(&self.sync_panel.webdav_url)
+                            settings_input(&self.sync_panel.webdav_url, theme)
                                 .disabled(busy)
                                 .w_full(),
                             theme,
@@ -211,11 +223,11 @@ impl PreferencesPanel {
                                 .w_full()
                                 .grid()
                                 .grid_cols(cols)
-                                .gap_3()
+                                .gap(theme.metrics.gap * 1.25)
                                 .child(
                                     div().min_w(px(0.)).child(labeled_input(
                                         crate::locale::text("用户名", "Username"),
-                                        Input::new(&self.sync_panel.webdav_username)
+                                        settings_input(&self.sync_panel.webdav_username, theme)
                                             .disabled(busy)
                                             .w_full(),
                                         theme,
@@ -224,7 +236,7 @@ impl PreferencesPanel {
                                 .child(
                                     div().min_w(px(0.)).child(labeled_input(
                                         password_label,
-                                        Input::new(&self.sync_panel.webdav_password)
+                                        settings_input(&self.sync_panel.webdav_password, theme)
                                             .mask_toggle()
                                             .content_type(InputContentType::Password)
                                             .disabled(busy)
@@ -235,7 +247,7 @@ impl PreferencesPanel {
                         )
                         .child(labeled_input(
                             crate::locale::text("远端目录", "Remote folder"),
-                            Input::new(&self.sync_panel.webdav_path)
+                            settings_input(&self.sync_panel.webdav_path, theme)
                                 .disabled(busy)
                                 .w_full(),
                             theme,
@@ -256,10 +268,10 @@ impl PreferencesPanel {
                         .w_full()
                         .flex()
                         .flex_col()
-                        .gap_3()
+                        .gap(theme.metrics.gap * 1.25)
                         .child(labeled_input(
                             crate::locale::text("Endpoint 地址", "Endpoint URL"),
-                            Input::new(&self.sync_panel.s3_endpoint)
+                            settings_input(&self.sync_panel.s3_endpoint, theme)
                                 .disabled(busy)
                                 .w_full(),
                             theme,
@@ -269,17 +281,17 @@ impl PreferencesPanel {
                                 .w_full()
                                 .grid()
                                 .grid_cols(cols)
-                                .gap_3()
+                                .gap(theme.metrics.gap * 1.25)
                                 .child(div().min_w(px(0.)).child(labeled_input(
                                     crate::locale::text("Bucket 名称", "Bucket"),
-                                    Input::new(&self.sync_panel.s3_bucket)
+                                    settings_input(&self.sync_panel.s3_bucket, theme)
                                         .disabled(busy)
                                         .w_full(),
                                     theme,
                                 )))
                                 .child(div().min_w(px(0.)).child(labeled_input(
                                     crate::locale::text("Region", "Region"),
-                                    Input::new(&self.sync_panel.s3_region)
+                                    settings_input(&self.sync_panel.s3_region, theme)
                                         .disabled(busy)
                                         .w_full(),
                                     theme,
@@ -290,17 +302,17 @@ impl PreferencesPanel {
                                 .w_full()
                                 .grid()
                                 .grid_cols(cols)
-                                .gap_3()
+                                .gap(theme.metrics.gap * 1.25)
                                 .child(div().min_w(px(0.)).child(labeled_input(
                                     crate::locale::text("Access Key ID", "Access Key ID"),
-                                    Input::new(&self.sync_panel.s3_access_key)
+                                    settings_input(&self.sync_panel.s3_access_key, theme)
                                         .disabled(busy)
                                         .w_full(),
                                     theme,
                                 )))
                                 .child(div().min_w(px(0.)).child(labeled_input(
                                     secret_label,
-                                    Input::new(&self.sync_panel.s3_secret_key)
+                                    settings_input(&self.sync_panel.s3_secret_key, theme)
                                         .mask_toggle()
                                         .content_type(InputContentType::Password)
                                         .disabled(busy)
@@ -310,17 +322,14 @@ impl PreferencesPanel {
                         )
                         .child(labeled_input(
                             crate::locale::text("路径前缀", "Key prefix"),
-                            Input::new(&self.sync_panel.s3_prefix)
+                            settings_input(&self.sync_panel.s3_prefix, theme)
                                 .disabled(busy)
                                 .w_full(),
                             theme,
                         ))
                         .child(toggle_row(
                             "sync-s3-force-path-style",
-                            crate::locale::text(
-                                "路径风格访问（Path-Style）",
-                                "Path-style access",
-                            ),
+                            crate::locale::text("路径风格访问（Path-Style）", "Path-style access"),
                             crate::locale::text(
                                 "MinIO / Cloudflare R2 建议开启；阿里云 OSS / AWS S3 请关闭以使用虚拟主机域名。",
                                 "Enable for MinIO / Cloudflare R2; disable for Aliyun OSS / AWS S3 virtual-hosted URLs.",
@@ -352,7 +361,7 @@ impl PreferencesPanel {
                             .gap_2()
                             .child(
                                 div().flex_1().min_w(px(0.)).child(
-                                    Input::new(&self.sync_panel.folder_path)
+                                    settings_input(&self.sync_panel.folder_path, theme)
                                         .disabled(busy)
                                         .w_full(),
                                 ),
@@ -394,7 +403,7 @@ impl PreferencesPanel {
             .child(
                 div()
                     .w_full()
-                    .pt_2()
+                    .pt(theme.metrics.gap * 1.25)
                     .border_t_1()
                     .border_color(theme.border)
                     .flex()
@@ -418,7 +427,9 @@ impl PreferencesPanel {
                                 header.child(
                                     Button::new("sync-generate-recovery-code")
                                         .compact()
-                                        .ghost()
+                                        .custom(super::render_settings::settings_ghost_variant(
+                                            theme, cx,
+                                        ))
                                         .icon(Icon::new(IconName::KeyRound).size(px(14.)))
                                         .label(crate::locale::text("生成恢复码", "Generate code"))
                                         .disabled(busy || service_missing)
@@ -429,7 +440,7 @@ impl PreferencesPanel {
                             }),
                     )
                     .child(
-                        Input::new(&self.sync_panel.passphrase)
+                        settings_input(&self.sync_panel.passphrase, theme)
                             .mask_toggle()
                             .content_type(InputContentType::Password)
                             .disabled(busy)
@@ -444,7 +455,7 @@ impl PreferencesPanel {
                                 .rounded(theme.control_radius)
                                 .border_1()
                                 .border_color(theme.border)
-                                .bg(theme.field_surface())
+                                .bg(theme.code_surface())
                                 .flex()
                                 .flex_wrap()
                                 .items_center()
@@ -478,12 +489,14 @@ impl PreferencesPanel {
                                     Button::new("sync-copy-recovery-code")
                                         .compact()
                                         .outline()
-                                        .icon(Icon::new(if copied_code {
-                                            IconName::Check
-                                        } else {
-                                            IconName::Copy
-                                        })
-                                        .size(px(14.)))
+                                        .icon(
+                                            Icon::new(if copied_code {
+                                                IconName::Check
+                                            } else {
+                                                IconName::Copy
+                                            })
+                                            .size(px(14.)),
+                                        )
                                         .label(if copied_code {
                                             crate::locale::text("已复制", "Copied")
                                         } else {

@@ -163,9 +163,7 @@ impl AgentsPanel {
         let generation = self.launcher_generation;
         let agents = self.agents.clone();
         let executor = self.executor.clone();
-        self.status = Some(
-            crate::locale::text("正在保存 Agent 选择…", "Saving Agent selection…").to_string(),
-        );
+        self.status = None;
         cx.spawn(async move |this, cx| {
             let result = executor
                 .run(move |cancel| async move { agents.select_launcher(key, cancel).await })
@@ -180,15 +178,12 @@ impl AgentsPanel {
                         panel.launcher_key = Some(catalog.selected_key.clone());
                         panel.launcher_catalog = Some(catalog);
                         panel.launcher_selection_error = None;
-                        panel.status = Some(
-                            crate::locale::text("Agent 选择已保存。", "Agent selection saved.")
-                                .to_string(),
-                        );
+                        panel.status = None;
                     }
                     Err(error) => {
                         let message = localized_error(&error);
-                        panel.launcher_selection_error = Some(message.clone());
-                        panel.status = Some(message);
+                        panel.launcher_selection_error = Some(message);
+                        panel.status = None;
                     }
                 }
                 cx.notify();
@@ -313,10 +308,6 @@ impl AgentsPanel {
                     binding,
                     true,
                     ("正在更新首选终端…", "Updating the preferred terminal…"),
-                    (
-                        "已切回运行中的 Agent 会话。",
-                        "Returned to the running Agent chat.",
-                    ),
                     cx,
                 );
             } else {
@@ -327,6 +318,93 @@ impl AgentsPanel {
         } else {
             self.resume_agent(id, cx);
         }
+    }
+
+    /// 运行态顶栏发起的快捷切换只切换当前展示的会话投影，不隐式重写其他会话的首选终端绑定。
+    ///
+    /// @author kongweiguang
+    pub(super) fn switch_to_agent_from_header(
+        &mut self,
+        id: AgentSessionId,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy || self.loading || !self.sessions_verified {
+            return;
+        }
+        if self.selected_agent.as_ref() == Some(&id) {
+            return;
+        }
+        let Some(view) = self
+            .sessions
+            .iter()
+            .find(|view| view.session.agent_session_id == id)
+        else {
+            return;
+        };
+        if super::render::has_agent_terminal_surface(view)
+            || super::render::agent_can_reconcile(view)
+        {
+            self.select_agent(id, cx);
+        } else if super::render::agent_can_resume(view) {
+            self.resume_agent(id, cx);
+        } else {
+            self.select_agent(id, cx);
+        }
+    }
+
+    /// 运行态顶栏显式触发“绑定到当前终端”；先校验归属范围与不同活跃候选，再持久化新代次。
+    ///
+    /// @author kongweiguang
+    pub(super) fn rebind_selected_to_candidate(&mut self, cx: &mut Context<Self>) {
+        if self.busy || self.loading || !self.sessions_verified {
+            return;
+        }
+        let Some(view) = self.selected_view() else {
+            return;
+        };
+        let Some(next_binding) =
+            super::header::rebind_target_for_selected(view, &self.scope, self.candidate.as_ref())
+        else {
+            return;
+        };
+        let id = view.session.agent_session_id.clone();
+        self.persist_preferred_target(
+            id,
+            next_binding,
+            false,
+            ("正在更新首选终端…", "Updating the preferred terminal…"),
+            cx,
+        );
+    }
+
+    /// 运行态顶栏“重命名…”复用同一标题 CAS 草稿与输入框，不关闭当前终端画布。
+    ///
+    /// @author kongweiguang
+    pub(super) fn begin_rename_selected_agent(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy || self.loading || !self.sessions_verified {
+            return;
+        }
+        let Some(view) = self.selected_view() else {
+            return;
+        };
+        if view.session.status == kerminal_domain::agents::AgentSessionStatus::Archived
+            || view.resume_recovery.is_some()
+        {
+            return;
+        }
+        let id = view.session.agent_session_id.clone();
+        let expected_title = view.session.title.clone();
+        self.rename_title.update(cx, |input, cx| {
+            input.set_value(expected_title.clone(), window, cx)
+        });
+        let focus_handle = self.rename_title.read(cx).focus_handle(cx);
+        window.focus(&focus_handle, cx);
+        self.rename_target = Some((id, expected_title));
+        cx.notify();
     }
 
     /// 用同一条目与标题基线打开改名草稿；保留原有历史资格校验，失败时不替换草稿。
@@ -386,7 +464,7 @@ impl AgentsPanel {
         let agents = self.agents.clone();
         let executor = self.executor.clone();
         self.busy = true;
-        self.status = Some(crate::locale::text("正在保存标题…", "Saving title…").to_string());
+        self.status = None;
         cx.spawn(async move |this, cx| {
             let result = executor
                 .run(move |cancel| async move { agents.rename_title(request, cancel).await })
@@ -401,8 +479,7 @@ impl AgentsPanel {
                         {
                             panel.rename_target = None;
                         }
-                        panel.status =
-                            Some(crate::locale::text("标题已保存。", "Title saved.").to_string());
+                        panel.status = None;
                     }
                     Err(error) => {
                         panel.show_operation_error("保存标题失败", "Could not save title", error)
@@ -459,6 +536,7 @@ impl AgentsPanel {
             return;
         }
         self.launcher_setup_prompt = false;
+        self.status = None;
         self.selected_agent = Some(id);
         self.publish_selection(cx);
         cx.notify();
@@ -653,7 +731,7 @@ impl AgentsPanel {
                     previous_terminal_session_id,
                 },
                 pending: ("正在继续 Agent…", "Resuming Agent…"),
-                success: ("Agent 已继续运行。", "Agent resumed."),
+                success: None,
                 cancellable: true,
             },
             cx,
@@ -694,10 +772,10 @@ impl AgentsPanel {
                 select_after_success: false,
                 terminal_feedback_reset: super::AgentTerminalFeedbackReset::Never,
                 pending: ("正在核对原恢复事务…", "Reconciling the original recovery…"),
-                success: (
+                success: Some((
                     "恢复状态已核对，可查看结果后再决定是否继续。",
                     "Recovery was checked. Review the result before deciding whether to resume.",
-                ),
+                )),
                 cancellable: true,
             },
             cx,
@@ -818,7 +896,11 @@ impl AgentsPanel {
             return false;
         };
         if view.session.status == kerminal_domain::agents::AgentSessionStatus::Archived {
-            self.show_action_notice("该会话已经归档。", "This chat is already archived.", cx);
+            self.show_action_notice(
+                "该会话记录已删除。",
+                "This chat record is already deleted.",
+                cx,
+            );
             return false;
         }
         let selected_before = self.selected_agent.clone();
@@ -831,10 +913,7 @@ impl AgentsPanel {
                 select_after_success: false,
                 terminal_feedback_reset: super::AgentTerminalFeedbackReset::Never,
                 pending,
-                success: (
-                    "Agent 已归档，历史与上下文已保留。",
-                    "Agent archived; its history and context were preserved.",
-                ),
+                success: None,
                 cancellable: false,
             },
             cx,
@@ -854,7 +933,6 @@ impl AgentsPanel {
         binding: AgentTargetBinding,
         select_after: bool,
         pending: (&'static str, &'static str),
-        success: (&'static str, &'static str),
         cx: &mut Context<Self>,
     ) {
         if self.busy {
@@ -880,17 +958,8 @@ impl AgentsPanel {
                         cx.emit(AgentPanelEvent::TargetBindingChanged);
                         if select_after && panel.selected_agent == selected_before {
                             panel.select_agent(persisted_id, cx);
-                            panel.status =
-                                Some(crate::locale::text(success.0, success.1).to_string());
-                        } else {
-                            panel.status = Some(
-                                crate::locale::text(
-                                    "Agent 首选终端已显式更新。",
-                                    "Agent preferred terminal updated.",
-                                )
-                                .to_string(),
-                            );
                         }
+                        panel.status = None;
                         panel.reload(cx);
                     }
                     Err(error) => {
@@ -972,8 +1041,8 @@ impl AgentsPanel {
                         } else {
                             panel.cancel_creation_focus_intent(request_generation, cx);
                         }
-                        panel.status = Some(if cancel_requested {
-                            if may_select {
+                        panel.status = if cancel_requested {
+                            Some(if may_select {
                                 crate::locale::text(
                                     "Agent 已完成启动；取消请求到达前，新会话已经打开。",
                                     "The Agent finished starting before cancellation completed; its new chat is open.",
@@ -985,10 +1054,12 @@ impl AgentsPanel {
                                     "The Agent finished starting before cancellation completed; the new chat was created and the current selection was kept.",
                                 )
                                 .to_string()
-                            }
+                            })
+                        } else if may_select {
+                            None
                         } else {
-                            crate::locale::text(success.0, success.1).to_string()
-                        });
+                            Some(crate::locale::text(success.0, success.1).to_string())
+                        };
                         panel.reload(cx);
                     }
                     Err(error)
@@ -1120,7 +1191,7 @@ impl AgentsPanel {
         let cancellation = cancellable.then(CancellationToken::new);
         self.operation_cancellation = cancellation.clone();
         self.busy = true;
-        self.status = Some(crate::locale::text(pending.0, pending.1).to_string());
+        self.status = cancellable.then(|| crate::locale::text(pending.0, pending.1).to_string());
         let confirmation_window = confirmation.as_ref().map(|(window, _)| *window);
         cx.spawn(async move |this, cx| {
             let result = match cancellation.clone() {
@@ -1158,8 +1229,8 @@ impl AgentsPanel {
                         panel.archive_confirmation_error = Some(match &result {
                             Err(error) => localized_error(error),
                             Ok(_) => crate::locale::text(
-                                "会话状态已变化，未确认归档完成。请刷新列表后再操作。",
-                                "The chat state changed and archiving was not confirmed. Refresh the list before continuing.",
+                                "会话状态已变化，未确认删除完成。请刷新列表后再操作。",
+                                "The chat state changed and deletion was not confirmed. Refresh the list before continuing.",
                             )
                             .to_string(),
                         });
@@ -1186,18 +1257,16 @@ impl AgentsPanel {
                             select_after_success,
                         );
                         panel.replace_session_view(view);
-                        panel.status = Some(if archived {
-                            crate::locale::text(
-                                "Agent 已归档，历史与上下文已保留。",
-                                "Agent archived; its history and context were preserved.",
-                            )
-                            .to_string()
+                        panel.status = if archived {
+                            None
                         } else if confirmation.is_some() {
-                            crate::locale::text(
-                                "归档未得到确认，请刷新会话列表后重试。",
-                                "Archiving was not confirmed. Refresh the chat list before retrying.",
+                            Some(
+                                crate::locale::text(
+                                    "删除未得到确认，请刷新会话列表后重试。",
+                                    "Deletion was not confirmed. Refresh the chat list before retrying.",
+                                )
+                                .to_string(),
                             )
-                            .to_string()
                         } else if let Some(recovery) = recovery {
                             let (status_zh, status_en) = match recovery.status {
                                 AgentResumeRecoveryStatus::Pending => ("待核对", "needs readback"),
@@ -1205,24 +1274,28 @@ impl AgentsPanel {
                                     ("结果未知", "has an unknown result")
                                 }
                             };
-                            crate::locale::text(
-                                format!(
-                                    "恢复事务{status_zh}，原终端所有权已保留。请使用“核对恢复”，不要重复启动。"
-                                ),
-                                format!(
-                                    "Recovery {status_en}; the original terminal owner is retained. Use Reconcile recovery instead of starting another CLI."
-                                ),
+                            Some(
+                                crate::locale::text(
+                                    format!(
+                                        "恢复事务{status_zh}，原终端所有权已保留。请使用“核对恢复”，不要重复启动。"
+                                    ),
+                                    format!(
+                                        "Recovery {status_en}; the original terminal owner is retained. Use Reconcile recovery instead of starting another CLI."
+                                    ),
+                                )
+                                .to_string(),
                             )
-                            .to_string()
                         } else if cancel_requested {
-                            crate::locale::text(
-                                "操作已完成；取消请求到达时，结果已经提交。",
-                                "The operation completed before the cancellation request took effect.",
+                            Some(
+                                crate::locale::text(
+                                    "操作已完成；取消请求到达时，结果已经提交。",
+                                    "The operation completed before the cancellation request took effect.",
+                                )
+                                .to_string(),
                             )
-                            .to_string()
                         } else {
-                            crate::locale::text(success.0, success.1).to_string()
-                        });
+                            success.map(|(zh, en)| crate::locale::text(zh, en).to_string())
+                        };
                         panel.publish_selection(cx);
                         panel.reload(cx);
                     }

@@ -17,9 +17,9 @@ use gpui_kit::{
     component::resizable::{ResizableState, h_resizable, resizable_panel, v_resizable},
     component::{
         Disableable as _,
-        button::{Button, ButtonVariants as _},
+        button::{Button, ButtonCustomVariant, ButtonVariants as _},
         checkbox::Checkbox,
-        menu::{DropdownMenu as _, PopupMenuItem},
+        menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem},
         spinner::Spinner,
         tooltip::Tooltip,
     },
@@ -27,7 +27,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use kerminal_application::sessions::UiSessionBinding;
+use kerminal_application::sessions::{UiSessionBinding, logging::SessionLogFormat};
 use kerminal_domain::{
     identity::{PaneId, TabId},
     sessions::TerminalSize,
@@ -55,6 +55,17 @@ pub(crate) type PaneRenderer = dyn for<'a> Fn(
 /// Pane 标题与会话操作目标由 Root 统一投影，不在组件中猜测终端来源。
 pub(crate) type PaneTitleRenderer = dyn Fn(&PaneId) -> PaneHeaderProjection + 'static;
 
+/// 标题栏录制按钮的只读投影；活动态、忙碌态与格式均来自 Root 持有的真实日志服务状态。
+///
+/// @author kongweiguang
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct PaneRecordingProjection {
+    pub(crate) available: bool,
+    pub(crate) active: bool,
+    pub(crate) pending: bool,
+    pub(crate) format: Option<SessionLogFormat>,
+}
+
 /// 标题栏仅展示稳定标题和来自 Root 的精确会话操作，不自行推导会话身份。
 ///
 /// @author kongweiguang
@@ -65,6 +76,7 @@ pub(crate) struct PaneHeaderProjection {
     pub(crate) session_action: Option<PaneSessionActionProjection>,
     pub(crate) host_picker: Option<HostPickerPopoverProjection>,
     pub(crate) broadcast: PaneBroadcastProjection,
+    pub(crate) recording: PaneRecordingProjection,
     /// 会话已断开时标题栏显示固定状态标记；正文不插入状态条，连接后自动消失。
     pub(crate) session_disconnected: bool,
     /// 候选分屏已进入失败态；标题徽标必须如实提示，不能继续宣称正在准备。
@@ -204,6 +216,17 @@ pub(crate) struct WorkspacePaneSessionActionEvent {
     pub(crate) attempt_id: Option<u64>,
 }
 
+/// 页头“更多终端操作”菜单的强类型动作；既复用统一快捷键分发，也承载导出和录制入口，不污染持久快捷键表。
+///
+/// @author kongweiguang
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PaneMoreAction {
+    Keybinding(KeybindingAction),
+    Reconnect,
+    ExportOutput,
+    OpenRecordings,
+}
+
 /// 页头“更多终端操作”下拉菜单发出的类型化动作意图；固定触发时的 pane 身份，
 /// 经 `WorkspaceRender` 直达 Root 统一分发，不侵入持久化布局 reducer。
 ///
@@ -211,7 +234,28 @@ pub(crate) struct WorkspacePaneSessionActionEvent {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct WorkspacePaneTerminalActionEvent {
     pub(crate) pane_id: PaneId,
-    pub(crate) action: KeybindingAction,
+    pub(crate) action: PaneMoreAction,
+}
+
+/// 页头录制按钮支持左键一键启停与右键选格式/管理记录，所有动作都绑定当前 pane 身份。
+///
+/// @author kongweiguang
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PaneRecordingAction {
+    ToggleDefault,
+    Start(SessionLogFormat),
+    Stop,
+    OpenRecordings,
+    OpenDirectory,
+}
+
+/// 页头录制按钮发出的类型化事件；由 Root 验证同代 session 绑定后调用日志与目录服务。
+///
+/// @author kongweiguang
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct WorkspacePaneRecordingEvent {
+    pub(crate) pane_id: PaneId,
+    pub(crate) action: PaneRecordingAction,
 }
 
 /// 多级布局组件只保留 Root 发布的结构、焦点投影与 terminal canvas renderer。
@@ -235,6 +279,7 @@ pub struct WorkspacePanes {
 impl EventEmitter<WorkspacePaneEvent> for WorkspacePanes {}
 impl EventEmitter<WorkspacePaneSessionActionEvent> for WorkspacePanes {}
 impl EventEmitter<WorkspacePaneTerminalActionEvent> for WorkspacePanes {}
+impl EventEmitter<WorkspacePaneRecordingEvent> for WorkspacePanes {}
 
 /// 分屏叶子表面样式集中解析，避免激活态在透明或壁纸窗口下重新铺出整块面板蒙版。
 ///
@@ -688,6 +733,14 @@ impl WorkspacePanes {
             );
         }
 
+        let reconnect_enabled = header_projection
+            .session_action
+            .as_ref()
+            .is_some_and(|action| {
+                action.enabled && action.kind == PaneSessionActionKind::Reconnect
+            });
+        let recording = header_projection.recording;
+
         header = header
             .child(pane_session_action_button(
                 pane_id.clone(),
@@ -737,12 +790,17 @@ impl WorkspacePanes {
             ));
 
         if !candidate_pane {
+            if recording.available {
+                header = header.child(pane_recording_button(pane_id.clone(), recording, theme, cx));
+            }
             let zoomed = self.zoomed_pane.as_ref() == Some(pane_id);
             header = header.child(pane_more_actions_button(
                 pane_id.clone(),
                 pane_count,
                 zoomed,
                 preview_locked,
+                reconnect_enabled,
+                recording.available,
                 theme,
                 cx,
             ));
@@ -869,94 +927,85 @@ impl WorkspacePanes {
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct PaneMoreMenuEntry {
-    action: KeybindingAction,
+    action: PaneMoreAction,
     zh_label: &'static str,
     en_label: &'static str,
     enabled: bool,
 }
 
-/// 按“选择与导航 / 视图与缩放 / 录制与清理”三组生成分屏页头菜单项，
-/// 单分屏或候选测量期仅禁用分屏放大项而不增减菜单条目，保持菜单肌肉记忆稳定。
+/// 按“会话与查找 / 分屏与视图 / 保存与清理”三组生成精简且全闭环的分屏页头菜单项；
+/// 单分屏或候选测量期仅禁用多分屏项而不增减菜单条目，保持菜单肌肉记忆稳定。
 ///
 /// @author kongweiguang
 fn pane_more_menu_groups(
     pane_count: usize,
     zoomed: bool,
     preview_locked: bool,
+    reconnect_enabled: bool,
+    recording_available: bool,
 ) -> [Vec<PaneMoreMenuEntry>; 3] {
     let (zoom_zh, zoom_en) = if zoomed {
         ("还原分屏", "Restore panes")
     } else {
         ("放大分屏", "Zoom pane")
     };
+    let multi_pane_enabled = pane_count > 1 && !preview_locked;
     [
         vec![
             PaneMoreMenuEntry {
-                action: KeybindingAction::TerminalQuickSelect,
-                zh_label: "快速选择",
-                en_label: "Quick Select",
+                action: PaneMoreAction::Keybinding(KeybindingAction::TerminalSearch),
+                zh_label: "搜索终端",
+                en_label: "Search terminal",
                 enabled: true,
             },
             PaneMoreMenuEntry {
-                action: KeybindingAction::TerminalToggleCopyMode,
-                zh_label: "Vi 复制模式",
-                en_label: "Vi copy mode",
+                action: PaneMoreAction::Keybinding(KeybindingAction::TerminalDuplicateTab),
+                zh_label: "复制当前会话",
+                en_label: "Duplicate session",
                 enabled: true,
             },
             PaneMoreMenuEntry {
-                action: KeybindingAction::TerminalCopyLastCommandOutput,
-                zh_label: "复制上一条命令输出",
-                en_label: "Copy last command output",
-                enabled: true,
-            },
-            PaneMoreMenuEntry {
-                action: KeybindingAction::TerminalJumpPreviousPrompt,
-                zh_label: "跳到上一个提示符",
-                en_label: "Jump to previous prompt",
-                enabled: true,
-            },
-            PaneMoreMenuEntry {
-                action: KeybindingAction::TerminalJumpNextPrompt,
-                zh_label: "跳到下一个提示符",
-                en_label: "Jump to next prompt",
-                enabled: true,
+                action: PaneMoreAction::Reconnect,
+                zh_label: "重新连接",
+                en_label: "Reconnect",
+                enabled: reconnect_enabled && !preview_locked,
             },
         ],
         vec![
             PaneMoreMenuEntry {
-                action: KeybindingAction::TerminalTogglePaneZoom,
+                action: PaneMoreAction::Keybinding(KeybindingAction::TerminalToggleBroadcast),
+                zh_label: "同步输入",
+                en_label: "Broadcast input",
+                enabled: multi_pane_enabled,
+            },
+            PaneMoreMenuEntry {
+                action: PaneMoreAction::Keybinding(KeybindingAction::TerminalTogglePaneZoom),
                 zh_label: zoom_zh,
                 en_label: zoom_en,
-                enabled: pane_count > 1 && !preview_locked,
+                enabled: multi_pane_enabled,
             },
             PaneMoreMenuEntry {
-                action: KeybindingAction::TerminalZoomIn,
-                zh_label: "放大字号",
-                en_label: "Zoom in",
-                enabled: true,
-            },
-            PaneMoreMenuEntry {
-                action: KeybindingAction::TerminalZoomOut,
-                zh_label: "缩小字号",
-                en_label: "Zoom out",
-                enabled: true,
-            },
-            PaneMoreMenuEntry {
-                action: KeybindingAction::TerminalZoomReset,
+                action: PaneMoreAction::Keybinding(KeybindingAction::TerminalZoomReset),
                 zh_label: "还原字号",
-                en_label: "Reset zoom",
+                en_label: "Reset font size",
                 enabled: true,
             },
         ],
         vec![
             PaneMoreMenuEntry {
-                action: KeybindingAction::TerminalToggleSessionLog,
-                zh_label: "录制终端 (.log / .cast)",
-                en_label: "Record terminal (.log / .cast)",
-                enabled: true,
+                action: PaneMoreAction::ExportOutput,
+                zh_label: "导出终端输出",
+                en_label: "Export terminal output",
+                enabled: recording_available,
             },
             PaneMoreMenuEntry {
-                action: KeybindingAction::TerminalClearScrollback,
+                action: PaneMoreAction::OpenRecordings,
+                zh_label: "查看录制记录",
+                en_label: "View recordings",
+                enabled: recording_available,
+            },
+            PaneMoreMenuEntry {
+                action: PaneMoreAction::Keybinding(KeybindingAction::TerminalClearScrollback),
                 zh_label: "清空终端与历史",
                 en_label: "Clear terminal and scrollback",
                 enabled: true,
@@ -965,21 +1014,232 @@ fn pane_more_menu_groups(
     ]
 }
 
+/// 分屏页头右侧的独立录制控制位：未录制时为安静 22×22 图标按钮，左键一键开始 `.log` 录制；
+/// 录制中切换为醒目红点胶囊，左键一键停止；右键始终提供格式选择、录制记录与目录入口。
+///
+/// @author kongweiguang
+fn pane_recording_button(
+    pane_id: PaneId,
+    recording: PaneRecordingProjection,
+    theme: ThemeTokens,
+    cx: &mut Context<WorkspacePanes>,
+) -> impl IntoElement {
+    let panes_weak = cx.weak_entity();
+    let click_pane_id = pane_id.clone();
+    let menu_pane_id = pane_id.clone();
+    let active_format_ext = match recording.format {
+        Some(SessionLogFormat::AsciicastV2) => ".cast",
+        _ => ".log",
+    };
+    let tooltip = if recording.pending {
+        crate::locale::text("正在切换录制状态…", "Updating recording state…")
+    } else if recording.active {
+        crate::locale::text(
+            format!("正在录制终端 ({active_format_ext}) · 点击停止；右键查看更多"),
+            format!(
+                "Recording terminal ({active_format_ext}) · click to stop; right-click for more"
+            ),
+        )
+    } else {
+        crate::locale::text(
+            "开始录制终端 (.log)；右键选择格式或查看记录",
+            "Start terminal recording (.log); right-click for format or recordings",
+        )
+    };
+    let accessibility_label = if recording.active {
+        crate::locale::text("停止录制终端", "Stop terminal recording")
+    } else {
+        crate::locale::text("开始录制终端", "Start terminal recording")
+    };
+
+    let mut trigger = Button::new(format!("pane-recording-{}", pane_id.as_str()))
+        .compact()
+        .ghost()
+        .h(px(22.))
+        .flex_none()
+        .accessibility_label(accessibility_label)
+        .tooltip(tooltip)
+        .tab_stop(true)
+        .disabled(recording.pending);
+
+    if recording.pending {
+        trigger = trigger.w(px(22.)).icon(Spinner::new());
+    } else if recording.active {
+        // 录制中胶囊通过 ButtonCustomVariant 声明 hover/active 颜色，避免在 Kit Button
+        // 上直接调用 InteractiveElement::hover 占满 GPUI hover 槽，导致渲染期二次设置 panic。
+        let recording_variant = ButtonCustomVariant::new(cx)
+            .color(theme.error.opacity(0.38))
+            .foreground(theme.error)
+            .hover_foreground(theme.error)
+            .hover(theme.error.opacity(0.22))
+            .active(theme.error.opacity(0.28));
+        trigger = trigger
+            .custom(recording_variant)
+            .px(px(6.))
+            .rounded_full()
+            .bg(theme.error.opacity(0.14))
+            .border_1()
+            .border_color(theme.error.opacity(0.38))
+            .text_color(theme.error)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .w(px(6.))
+                            .h(px(6.))
+                            .rounded_full()
+                            .flex_shrink_0()
+                            .bg(theme.error),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                            .child(crate::locale::text("录制中", "REC")),
+                    ),
+            );
+    } else {
+        trigger = trigger.w(px(22.)).icon(IconName::CircleDot);
+    }
+
+    if !recording.pending {
+        let action = if recording.active {
+            PaneRecordingAction::Stop
+        } else {
+            PaneRecordingAction::ToggleDefault
+        };
+        trigger = trigger.on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+            cx.stop_propagation();
+            cx.emit(WorkspacePaneRecordingEvent {
+                pane_id: click_pane_id.clone(),
+                action,
+            });
+        }));
+    }
+
+    let is_active = recording.active;
+    let is_pending = recording.pending;
+    div()
+        .id(format!("pane-recording-slot-{}", pane_id.as_str()))
+        .flex_none()
+        .on_click(|_, _, cx| cx.stop_propagation())
+        .child(trigger)
+        .context_menu(move |menu, _, _| {
+            let mut menu = crate::ui_popup::context_menu(menu, theme, Some(px(196.)));
+            if is_active {
+                let panes = panes_weak.clone();
+                let pane_id = menu_pane_id.clone();
+                let mut stop_item =
+                    PopupMenuItem::new(crate::locale::text("停止录制", "Stop recording"))
+                        .disabled(is_pending);
+                if !is_pending {
+                    stop_item = stop_item.on_click(move |_, _, app| {
+                        let _ = panes.update(app, |_, cx| {
+                            cx.emit(WorkspacePaneRecordingEvent {
+                                pane_id: pane_id.clone(),
+                                action: PaneRecordingAction::Stop,
+                            });
+                        });
+                    });
+                }
+                menu = menu.item(stop_item);
+            } else {
+                let panes_log = panes_weak.clone();
+                let pane_log = menu_pane_id.clone();
+                let mut log_item = PopupMenuItem::new(crate::locale::text(
+                    "录制纯文本 (.log)",
+                    "Record plain text (.log)",
+                ))
+                .disabled(is_pending);
+                if !is_pending {
+                    log_item = log_item.on_click(move |_, _, app| {
+                        let _ = panes_log.update(app, |_, cx| {
+                            cx.emit(WorkspacePaneRecordingEvent {
+                                pane_id: pane_log.clone(),
+                                action: PaneRecordingAction::Start(SessionLogFormat::PlainText),
+                            });
+                        });
+                    });
+                }
+                let panes_cast = panes_weak.clone();
+                let pane_cast = menu_pane_id.clone();
+                let mut cast_item = PopupMenuItem::new(crate::locale::text(
+                    "录制终端回放 (.cast)",
+                    "Record terminal replay (.cast)",
+                ))
+                .disabled(is_pending);
+                if !is_pending {
+                    cast_item = cast_item.on_click(move |_, _, app| {
+                        let _ = panes_cast.update(app, |_, cx| {
+                            cx.emit(WorkspacePaneRecordingEvent {
+                                pane_id: pane_cast.clone(),
+                                action: PaneRecordingAction::Start(SessionLogFormat::AsciicastV2),
+                            });
+                        });
+                    });
+                }
+                menu = menu.item(log_item).item(cast_item);
+            }
+            let panes_history = panes_weak.clone();
+            let pane_history = menu_pane_id.clone();
+            let panes_dir = panes_weak.clone();
+            let pane_dir = menu_pane_id.clone();
+            menu.separator()
+                .item(
+                    PopupMenuItem::new(crate::locale::text("查看录制记录", "View recordings"))
+                        .on_click(move |_, _, app| {
+                            let _ = panes_history.update(app, |_, cx| {
+                                cx.emit(WorkspacePaneRecordingEvent {
+                                    pane_id: pane_history.clone(),
+                                    action: PaneRecordingAction::OpenRecordings,
+                                });
+                            });
+                        }),
+                )
+                .item(
+                    PopupMenuItem::new(crate::locale::text(
+                        "打开录制目录",
+                        "Open recordings folder",
+                    ))
+                    .on_click(move |_, _, app| {
+                        let _ = panes_dir.update(app, |_, cx| {
+                            cx.emit(WorkspacePaneRecordingEvent {
+                                pane_id: pane_dir.clone(),
+                                action: PaneRecordingAction::OpenDirectory,
+                            });
+                        });
+                    }),
+                )
+        })
+}
+
 /// 分屏页头右侧唯一 22×22 `···` 渐进展开菜单，不新增工具栏行也不挤占标题空间；
 /// 点击项发射固定 `PaneId` 的类型化动作事件，由宿主先聚焦确认再复用统一分发入口。
 ///
 /// @author kongweiguang
+#[allow(clippy::too_many_arguments)]
 fn pane_more_actions_button(
     pane_id: PaneId,
     pane_count: usize,
     zoomed: bool,
     preview_locked: bool,
+    reconnect_enabled: bool,
+    recording_available: bool,
     theme: ThemeTokens,
     cx: &mut Context<WorkspacePanes>,
 ) -> impl IntoElement {
     let label = crate::locale::text("更多终端操作", "More terminal actions");
     let panes_weak = cx.weak_entity();
-    let groups = pane_more_menu_groups(pane_count, zoomed, preview_locked);
+    let groups = pane_more_menu_groups(
+        pane_count,
+        zoomed,
+        preview_locked,
+        reconnect_enabled,
+        recording_available,
+    );
     let menu_pane_id = pane_id.clone();
     let trigger = Button::new(format!("pane-more-actions-{}", pane_id.as_str()))
         .compact()
@@ -993,7 +1253,7 @@ fn pane_more_actions_button(
         .tab_stop(true)
         .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
             let mut menu = crate::ui_popup::dropdown_menu(menu, theme)
-                .min_w(px(216.))
+                .min_w(px(204.))
                 .max_h(px(420.));
             for (group_index, group) in groups.iter().enumerate() {
                 if group_index > 0 {

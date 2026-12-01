@@ -123,3 +123,28 @@ fn switching_palette_preserves_interface_zoom(app: &mut TestAppContext) {
         }
     });
 }
+
+/// 监控水位配色与共享空态/分段页签构造器遵循语义令牌，不回落硬编码阈值。
+#[gpui_kit::test]
+fn monitor_usage_color_and_shared_surface_helpers_follow_semantic_tokens(app: &mut TestAppContext) {
+    app.update(crate::init);
+    let (_, visual) = app.add_window_view(|window, cx| SurfaceHarness {
+        input: cx.new(|cx| InputState::new(window, cx)),
+    });
+    visual.update(|window, cx| {
+        let theme = ThemeTokens::current(window, cx);
+        assert_eq!(theme.monitor_usage_color(0.0), theme.accent);
+        assert_eq!(theme.monitor_usage_color(74.9), theme.accent);
+        assert_eq!(theme.monitor_usage_color(75.0), theme.warning);
+        assert_eq!(theme.monitor_usage_color(89.9), theme.warning);
+        assert_eq!(theme.monitor_usage_color(90.0), theme.error);
+        assert_eq!(theme.monitor_usage_color(f64::NAN), theme.accent);
+        let _tabs = super::segmented_tab_bar(theme);
+        let _empty = super::panel_empty_state(
+            theme,
+            gpui_kit::assets::IconName::Inbox,
+            "暂无项目".into(),
+            Some("可稍后重试".into()),
+        );
+    });
+}

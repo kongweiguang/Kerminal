@@ -31,9 +31,6 @@ pub(crate) enum TerminalContextMenuAction {
     CopySelection,
     ClearSelection,
     SelectAll,
-    CopyLastCommandOutput,
-    QuickSelect,
-    ToggleCopyMode,
     Paste,
     Search,
     ClearScrollback,
@@ -86,39 +83,14 @@ pub(crate) fn build_terminal_context_menu(
             .separator();
     }
 
-    menu = menu
-        .item(context_menu_item(
-            crate::locale::text("全选", "Select all"),
-            root.clone(),
-            input_handler.clone(),
-            tools.clone(),
-            binding.clone(),
-            TerminalContextMenuAction::SelectAll,
-        ))
-        .item(context_menu_item(
-            crate::locale::text("复制上一条命令输出", "Copy last command output"),
-            root.clone(),
-            input_handler.clone(),
-            tools.clone(),
-            binding.clone(),
-            TerminalContextMenuAction::CopyLastCommandOutput,
-        ))
-        .item(context_menu_item(
-            crate::locale::text("快速选择", "Quick Select"),
-            root.clone(),
-            input_handler.clone(),
-            tools.clone(),
-            binding.clone(),
-            TerminalContextMenuAction::QuickSelect,
-        ))
-        .item(context_menu_item(
-            crate::locale::text("Vi 复制模式", "Vi copy mode"),
-            root.clone(),
-            input_handler.clone(),
-            tools.clone(),
-            binding.clone(),
-            TerminalContextMenuAction::ToggleCopyMode,
-        ));
+    menu = menu.item(context_menu_item(
+        crate::locale::text("全选", "Select all"),
+        root.clone(),
+        input_handler.clone(),
+        tools.clone(),
+        binding.clone(),
+        TerminalContextMenuAction::SelectAll,
+    ));
     menu = menu.separator();
     if let Some(input_handler) = input_handler.as_ref() {
         menu = menu.item(context_menu_item(
@@ -369,9 +341,6 @@ impl RootView {
             TerminalContextMenuAction::CopySelection
                 | TerminalContextMenuAction::ClearSelection
                 | TerminalContextMenuAction::SelectAll
-                | TerminalContextMenuAction::CopyLastCommandOutput
-                | TerminalContextMenuAction::QuickSelect
-                | TerminalContextMenuAction::ToggleCopyMode
                 | TerminalContextMenuAction::Search
                 | TerminalContextMenuAction::ClearScrollback
                 | TerminalContextMenuAction::Split { .. }
@@ -429,18 +398,6 @@ impl RootView {
             }
             TerminalContextMenuAction::ClearScrollback => {
                 self.clear_scrollback_for_binding(binding, cx);
-                TerminalContextMenuOutcome::Completed
-            }
-            TerminalContextMenuAction::CopyLastCommandOutput => {
-                self.copy_last_command_output(cx);
-                TerminalContextMenuOutcome::Completed
-            }
-            TerminalContextMenuAction::QuickSelect => {
-                self.start_quick_select(cx);
-                TerminalContextMenuOutcome::Completed
-            }
-            TerminalContextMenuAction::ToggleCopyMode => {
-                self.toggle_keyboard_copy_mode(cx);
                 TerminalContextMenuOutcome::Completed
             }
             TerminalContextMenuAction::Search => {
@@ -505,10 +462,7 @@ impl RootView {
                     | TerminalContextMenuAction::Search
                     | TerminalContextMenuAction::ClearScrollback
                     | TerminalContextMenuAction::ClearScreen
-                    | TerminalContextMenuAction::SelectAll
-                    | TerminalContextMenuAction::CopyLastCommandOutput
-                    | TerminalContextMenuAction::QuickSelect
-                    | TerminalContextMenuAction::ToggleCopyMode => {
+                    | TerminalContextMenuAction::SelectAll => {
                         return TerminalContextMenuOutcome::InputRejected;
                     }
                     TerminalContextMenuAction::Split { .. } => {
@@ -874,18 +828,11 @@ fn split_menu_action_requires_terminal_focus(action: TerminalContextMenuAction) 
     matches!(action, TerminalContextMenuAction::Split { .. })
 }
 
-/// 复制上一条输出、快速选择、Vi 复制模式与清空历史都复用 Root 的逻辑终端动作入口，
-/// 执行前必须把焦点精确锚定并校验回原 `UiSessionBinding`，绝不误投到其它终端。
+/// 清空历史复用 Root 的逻辑终端动作入口，执行前必须把焦点精确锚定并校验回原 `UiSessionBinding`。
 ///
 /// @author kongweiguang
 fn terminal_context_menu_requires_target_anchor(action: TerminalContextMenuAction) -> bool {
-    matches!(
-        action,
-        TerminalContextMenuAction::CopyLastCommandOutput
-            | TerminalContextMenuAction::QuickSelect
-            | TerminalContextMenuAction::ToggleCopyMode
-            | TerminalContextMenuAction::ClearScrollback
-    )
+    matches!(action, TerminalContextMenuAction::ClearScrollback)
 }
 
 /// 右键动作在锚定焦点前区分运行态画布、退出后的只读历史以及模态/失配拒绝态。
@@ -922,8 +869,7 @@ fn resolve_context_menu_anchor_mode(
 ///
 /// @author kongweiguang
 fn terminal_context_modal_blocked(root: &RootView, cx: &App) -> bool {
-    root.preferences_modal_open
-        || root.connections_modal_open
+    root.connections_modal_is_active()
         || root.connection_prompt_modal_open
         || root.snippet_editor_modal_open
         || root.root_confirmation_owner.is_some()
@@ -931,10 +877,6 @@ fn terminal_context_modal_blocked(root: &RootView, cx: &App) -> bool {
         || root.quit_ready_intent.is_some()
         || root.quick_open_modal_open
         || root.custom_agent_manager.is_some()
-        || root
-            .tool_rail_customizer
-            .as_ref()
-            .is_some_and(|dialog| dialog.read(cx).is_open())
         || root.split_target_picker.read(cx).is_open()
         || root
             .workspace_tabs_view

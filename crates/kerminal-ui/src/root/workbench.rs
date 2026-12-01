@@ -8,39 +8,31 @@ use std::{
 };
 
 use gpui_kit::{
-    Anchor, AnyElement, App, ClickEvent, Context, Entity, InteractiveElement as _, IntoElement,
+    AnyElement, App, ClickEvent, Context, Entity, InteractiveElement as _, IntoElement,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     StatefulInteractiveElement as _, Window,
     assets::IconName,
-    base::Selectable as _,
     canvas,
     component::{
         Disableable, FocusTrapElement as _, Icon, Sizable as _, WindowExt as _,
         button::{Button, ButtonVariants},
-        menu::{DropdownMenu as _, PopupMenuItem},
         resizable::{h_resizable, resizable_panel, v_resizable},
         tooltip::Tooltip,
     },
     div,
     prelude::*,
-    px, relative,
+    px,
 };
 use kerminal_application::{
     preferences::{
         InterfaceDensity, SettingsSnapshot, ToolRailPanelPlacement, ToolRailSettings,
-        ToolRailToolId, WorkbenchLayoutSettings,
+        ToolRailToolId, ToolbarItemId, ToolbarZone, WorkbenchActionItemId, WorkbenchLayoutSettings,
     },
     workspace::{WorkspaceSessionSnapshot, WorkspaceSessionTab},
 };
-use kerminal_domain::{
-    identity::{PaneId, TabId},
-    preferences::ConfigurationMode,
-};
+use kerminal_domain::identity::{PaneId, TabId};
 
-use crate::{
-    features::connections::{HostNavigation, HostNavigationEvent},
-    theme::ThemeTokens,
-};
+use crate::theme::ThemeTokens;
 
 #[cfg(target_os = "windows")]
 use super::windows_title_bar::windows_workbench_title_bar;
@@ -52,7 +44,6 @@ use super::{
 use gpui_kit::component::TitleBar;
 
 const HOST_NAVIGATION_WIDTH: f32 = 220.0;
-const HOST_NAVIGATION_CONTROL_WIDTH: f32 = 40.0;
 const HOST_NAVIGATION_MIN_WIDTH: f32 = 168.0;
 const HOST_NAVIGATION_MAX_WIDTH: f32 = 360.0;
 const WORKBENCH_MIN_HEIGHT: f32 = 240.0;
@@ -60,6 +51,23 @@ const LEFT_TOOL_PANEL_MIN_WIDTH: f32 = 300.0;
 const ATTACHED_DOCK_MAX_WIDTH: f32 = 1_360.0;
 const WORKBENCH_PANEL_GUTTER: f32 = 4.0;
 const WORKBENCH_TITLE_BAR_HEIGHT: f32 = 36.0;
+/// 顶栏工具栏按钮水平间距（逻辑像素），与 `gap_1()` 保持一致。
+const TOP_BAR_TOOLBAR_ITEM_GAP: f32 = 4.0;
+/// 单个非空顶栏工具栏分区（左右内边距 + 分隔线与留白）占用的固定宽度（逻辑像素）。
+const TOP_BAR_ZONE_CHROME_WIDTH: f32 = 14.0;
+/// 标签轨道左侧前导留白（`pl_1()`，逻辑像素）。
+const TOP_BAR_TABS_LEAD_PADDING: f32 = 4.0;
+/// Windows 标题栏保底窗口拖动区宽度（逻辑像素），与 `windows_title_bar.rs` 保持一致。
+#[cfg(target_os = "windows")]
+const WINDOWS_TITLE_BAR_BASE_CHROME_WIDTH: f32 = 64.0;
+/// Windows 单个窗口控制按钮（最小化/最大化/关闭）占用的逻辑宽度。
+#[cfg(target_os = "windows")]
+const WINDOWS_TITLE_BAR_CONTROL_WIDTH: f32 = 34.0;
+/// 非 Windows 平台标题栏系统按钮与安全留白的合计保留宽度。
+#[cfg(not(target_os = "windows"))]
+const NON_WINDOWS_TITLE_BAR_SYSTEM_CHROME_WIDTH: f32 = 140.0;
+/// 主机侧栏底栏按钮水平间距（逻辑像素），与 `gap_1()` 对齐。
+const SIDEBAR_FOOTER_ITEM_GAP: f32 = 4.0;
 /// 紧凑文件栏含两行工具栏、列头和传输条；低于该高度时正文只剩一行，底部停靠按可用空间夹紧。
 const FILES_BOTTOM_TOOL_MIN_HEIGHT: f32 = 320.0;
 
@@ -158,18 +166,12 @@ fn accept_workbench_layout_baseline(
     accepted
 }
 
-/// 入口主区与贴底区遵循全局顺序；打开的隐藏项仍留在主区以便用户关闭。
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) struct ToolRailEntries {
-    pub(super) main: Vec<ToolRailToolId>,
-    pub(super) bottom: Vec<ToolRailToolId>,
-}
-
 /// 每个停靠方向最多挂载一个面板，Entity 生命周期由 Root 继续持有。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct ToolRailPanelSlots {
     pub(super) attached: Option<ToolRailToolId>,
     pub(super) left: Option<ToolRailToolId>,
+    pub(super) top: Option<ToolRailToolId>,
     pub(super) bottom: Option<ToolRailToolId>,
     pub(super) center: Option<ToolRailToolId>,
 }
@@ -179,6 +181,7 @@ pub(super) struct ToolRailPanelSlots {
 enum AgentTerminalHost {
     Attached,
     Left,
+    Top,
     Bottom,
     Center,
     Drawer,
@@ -204,6 +207,8 @@ fn resolve_agent_terminal_host(
         Some(AgentTerminalHost::Attached)
     } else if panels.left == Some(ToolRailToolId::AgentLauncher) {
         Some(AgentTerminalHost::Left)
+    } else if panels.top == Some(ToolRailToolId::AgentLauncher) {
+        Some(AgentTerminalHost::Top)
     } else if panels.bottom == Some(ToolRailToolId::AgentLauncher) {
         Some(AgentTerminalHost::Bottom)
     } else if panels.center == Some(ToolRailToolId::AgentLauncher) {
@@ -213,10 +218,9 @@ fn resolve_agent_terminal_host(
     }
 }
 
-/// 工作台只消费已归一的入口与面板宿主，不负责创建或销毁业务 Entity。
+/// 工作台只消费已归一的五方向面板宿主，工具栏入口由 `toolbar_chrome::project_toolbar_zones` 统一投影。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct ToolRailLayout {
-    pub(super) entries: ToolRailEntries,
     pub(super) panels: ToolRailPanelSlots,
 }
 
@@ -578,32 +582,20 @@ impl ToolRailPanelState {
         slots
     }
 
-    /// 按当前设置投影可见入口；历史 Context 标识不参与入口与宿主。
-    /// 过滤后没有入口时仅临时露出 Agent 启动器，不回写用户的隐藏偏好。
+    /// 判断指定工具在当前标签会话中是否已打开，供工具栏按钮 `toggled` 状态展示使用。
+    ///
+    /// @author kongweiguang
+    pub(super) fn contains_open_tool(&self, tool: ToolRailToolId) -> bool {
+        self.open_order.contains(&tool)
+    }
+
+    /// 按当前设置投影五方向面板槽位；历史 Context 标识不参与面板宿主。
+    /// 工具栏五区入口统一由 `toolbar_chrome::project_toolbar_zones` 计算。
     ///
     /// @author kongweiguang
     pub(super) fn project(&mut self, settings: &ToolRailSettings) -> ToolRailLayout {
         let panels = self.reproject(settings);
-        let open = &self.open_order;
-        let mut entries = ToolRailEntries::default();
-        for tool in settings.order.iter().copied() {
-            if tool == ToolRailToolId::Context {
-                continue;
-            }
-            if settings.hidden.contains(&tool) && !open.contains(&tool) {
-                continue;
-            }
-            if settings.bottom.contains(&tool) {
-                entries.bottom.push(tool);
-            } else {
-                entries.main.push(tool);
-            }
-        }
-        if entries.main.is_empty() && entries.bottom.is_empty() {
-            // 空入口视图会使用户无法发现面板；临时投影固定工具，不修订配置所有权。
-            entries.main.push(ToolRailToolId::AgentLauncher);
-        }
-        ToolRailLayout { entries, panels }
+        ToolRailLayout { panels }
     }
 
     /// 记录所有右栏工具共用的宽度；回到统一默认值时移除覆盖，保持切换时几何稳定。
@@ -816,6 +808,8 @@ impl RootView {
             f32::from(layout.host_sidebar_width) + RESIZABLE_EDGE_GUTTER
         ));
         self.workbench_sidebar_restore_pending = !self.host_sidebar_collapsed;
+        self.workbench_top_restore_height = Some(px(f32::from(layout.top_panel_height)));
+        self.workbench_top_restore_pending = true;
         self.workbench_bottom_restore_height = Some(px(f32::from(layout.bottom_panel_height)));
         self.workbench_bottom_restore_pending = true;
         self.tool_rail_state
@@ -885,6 +879,37 @@ impl RootView {
         }
     }
 
+    /// 上边没有侧向 resize 槽，直接保存逻辑高度；只在当前上边工具的拖动结束后受理。
+    /// 副窗口只更新本窗运行态高度，不改写全局布局偏好。
+    ///
+    /// @author kongweiguang
+    pub(super) fn record_user_top_height(
+        &mut self,
+        tool: ToolRailToolId,
+        height: gpui_kit::Pixels,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(content) = workbench_content_dimension(height, 0.0, 180, 4_000) else {
+            return;
+        };
+        let settings = self.current_tool_rail_settings();
+        if self.tool_rail_state.project(&settings).panels.top != Some(tool) {
+            return;
+        }
+        self.workbench_layout_restore_generation =
+            self.workbench_layout_restore_generation.wrapping_add(1);
+        self.workbench_top_restore_height = Some(height);
+        self.workbench_top_restore_pending = false;
+        if self.window_role == super::WindowRole::Primary {
+            let mut layout = self.current_workbench_layout_intent();
+            layout.top_panel_height = content;
+            self.request_workbench_layout_intent(layout, cx);
+        } else {
+            self.secondary_workbench_layout_customized = true;
+            cx.notify();
+        }
+    }
+
     /// 底部没有侧向 resize 槽，直接保存逻辑高度；只在当前底部工具的拖动结束后受理。
     /// 副窗口只更新本窗运行态高度，不改写全局布局偏好。
     ///
@@ -940,8 +965,7 @@ impl RootView {
         self.compact_host_drawer_open = false;
         self.compact_tool_drawer_open = false;
         let focus_is_blocked = logical_input_modal_blocked(
-            self.preferences_modal_open,
-            self.connections_modal_open,
+            self.connections_modal_is_active(),
             self.snippet_editor_modal_open || self.custom_agent_manager.is_some(),
             self.root_confirmation_owner.is_some(),
             self.pending_quit_intent.is_some(),
@@ -966,12 +990,7 @@ impl RootView {
     /// 返回位置仍保留最初的工作区焦点，不改变会话或 Agent 绑定。
     ///
     /// @author kongweiguang
-    fn toggle_compact_host_drawer(
-        &mut self,
-        _event: &ClickEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn toggle_compact_host_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.clear_pending_pane_focus();
         self.pending_tool_rail_placement_focus = None;
         if self.compact_host_drawer_open {
@@ -991,6 +1010,183 @@ impl RootView {
         self.compact_host_drawer_open = true;
         window.focus(&self.compact_drawer_focus_handle, cx);
         cx.notify();
+    }
+
+    /// 供工具栏统一路由的“切换主机侧栏”动作入口；窄窗切换临时抽屉，宽窗切换持久化折叠并在展开后复核窄窗预算。
+    ///
+    /// @author kongweiguang
+    pub(super) fn toggle_host_sidebar_from_toolbar(
+        &mut self,
+        compact_width: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if compact_width {
+            self.toggle_compact_host_drawer(window, cx);
+        } else {
+            self.set_host_sidebar_collapsed(!self.host_sidebar_collapsed, cx);
+            let settings = self.current_tool_rail_settings();
+            let panels = self.tool_rail_state.project(&settings).panels;
+            let projected = project_workbench_viewport(self, panels, window, cx);
+            if sidebar_expansion_needs_drawer(
+                self.host_sidebar_collapsed,
+                projected.plan.compact_width,
+            ) {
+                self.toggle_compact_host_drawer(window, cx);
+            }
+        }
+    }
+
+    /// 统一投影六个工具栏分区的当前可见条目；工具按插件适用性与能力开关过滤，SFTP 工作台需文件服务与 SFTP 能力均就绪。
+    /// 已打开但被用户隐藏的工具仍临时投影于所属区域直到关闭，关闭后立即消失并在右栏为空时收起右轨。
+    ///
+    /// @author kongweiguang
+    pub(super) fn project_toolbar_zone_entries(
+        &self,
+        cx: &Context<Self>,
+    ) -> super::toolbar_chrome::ToolbarZoneEntries {
+        let settings = self.current_tool_rail_settings();
+        let plugin_context = self.plugin_tool_context(cx);
+        let sftp_workbench_available =
+            self.files_pane.is_some() && self.tool_rail_tool_enabled(ToolRailToolId::Sftp);
+        super::toolbar_chrome::project_toolbar_zones(
+            &settings,
+            |tool| self.tool_rail_state.contains_open_tool(tool),
+            |item| match item {
+                ToolbarItemId::Tool(tool) => {
+                    self.plugin_tools.is_applicable(tool, &plugin_context)
+                        && self.tool_rail_tool_enabled(tool)
+                }
+                ToolbarItemId::Action(WorkbenchActionItemId::SftpWorkbench) => {
+                    sftp_workbench_available
+                }
+                ToolbarItemId::Action(
+                    WorkbenchActionItemId::ToggleHostSidebar
+                    | WorkbenchActionItemId::CommandPalette
+                    | WorkbenchActionItemId::Settings
+                    | WorkbenchActionItemId::CreateHost,
+                ) => true,
+            },
+        )
+    }
+
+    /// 关闭工作台 `+` 新建/导入下拉菜单并释放缓存实例，避免模态框、退出流程或只读切换后残留。
+    ///
+    /// @author kongweiguang
+    pub(super) fn close_create_host_menu(&mut self) {
+        self.create_host_menu_open = false;
+        self.suppress_next_create_host_click = false;
+        self.create_host_menu = None;
+    }
+}
+
+/// 工作台实景工具栏拖拽的活跃会话句柄：将源项绑定到预览实体生命周期，
+/// 拖拽取消或落空时通过 `observe_release` 与弱引用双重收敛，彻底隔离其它类型拖拽。
+///
+/// @author kongweiguang
+pub(super) struct ActiveToolbarDrag {
+    item: ToolbarItemId,
+    preview_id: gpui_kit::EntityId,
+    preview: gpui_kit::WeakEntity<super::toolbar_chrome::ToolbarChromeDragPreview>,
+    _release_subscription: gpui_kit::Subscription,
+}
+
+impl ActiveToolbarDrag {
+    /// 仅在 GPUI 仍持有活跃拖拽且对应工具栏预览实体未被释放时视作本次工具栏拖拽有效。
+    ///
+    /// @author kongweiguang
+    pub(super) fn is_live(&self, has_active_drag: bool) -> bool {
+        has_active_drag && self.preview.upgrade().is_some()
+    }
+}
+
+impl RootView {
+    /// 开始实景工具栏拖拽：关闭新建菜单并订阅预览实体释放，确保取消拖拽后立刻收敛空区落点。
+    ///
+    /// @author kongweiguang
+    pub(super) fn begin_toolbar_drag(
+        &mut self,
+        item: ToolbarItemId,
+        preview: &Entity<super::toolbar_chrome::ToolbarChromeDragPreview>,
+        cx: &mut Context<Self>,
+    ) {
+        let preview_id = preview.entity_id();
+        let weak_preview = preview.downgrade();
+        let release_subscription = cx.observe_release(preview, move |root, _, cx| {
+            if root
+                .active_toolbar_drag
+                .as_ref()
+                .is_some_and(|active| active.preview_id == preview_id)
+            {
+                root.active_toolbar_drag = None;
+                cx.notify();
+            }
+        });
+        self.active_toolbar_drag = Some(ActiveToolbarDrag {
+            item,
+            preview_id,
+            preview: weak_preview,
+            _release_subscription: release_subscription,
+        });
+        self.close_create_host_menu();
+        cx.notify();
+    }
+
+    /// 校验并返回当前活跃的实景工具栏拖拽项；当底层拖拽结束或预览实体已释放时同步清理残留状态。
+    ///
+    /// @author kongweiguang
+    pub(super) fn reconcile_active_toolbar_drag(&mut self, cx: &App) -> Option<ToolbarItemId> {
+        let still_active = self
+            .active_toolbar_drag
+            .as_ref()
+            .is_some_and(|active| active.is_live(cx.has_active_drag()));
+        if !still_active {
+            self.active_toolbar_drag = None;
+        }
+        self.active_toolbar_drag.as_ref().map(|active| active.item)
+    }
+
+    /// 实景拖拽将源图标投放到目标图标上；统一复用 `PreferencesPanel::edit_toolbar_settings` 预览与防抖 CAS 管线。
+    ///
+    /// @author kongweiguang
+    pub(super) fn reorder_toolbar_item_onto(
+        &mut self,
+        source: ToolbarItemId,
+        target: ToolbarItemId,
+        target_zone: ToolbarZone,
+        cx: &mut Context<Self>,
+    ) {
+        self.active_toolbar_drag = None;
+        let changed = self.preferences_panel.update(cx, |panel, cx| {
+            panel.edit_toolbar_settings(
+                |tool_rail| tool_rail.reorder_drop_onto(source, target, target_zone),
+                cx,
+            )
+        });
+        if changed {
+            cx.notify();
+        }
+    }
+
+    /// 实景拖拽将源图标投放到目标分区末尾（含空区落点）；复用 `PreferencesPanel::edit_toolbar_settings` 单写者管线。
+    ///
+    /// @author kongweiguang
+    pub(super) fn reorder_toolbar_item_to_zone_end(
+        &mut self,
+        source: ToolbarItemId,
+        target_zone: ToolbarZone,
+        cx: &mut Context<Self>,
+    ) {
+        self.active_toolbar_drag = None;
+        let changed = self.preferences_panel.update(cx, |panel, cx| {
+            panel.edit_toolbar_settings(
+                |tool_rail| tool_rail.reorder_drop_at_zone_end(source, target_zone),
+                cx,
+            )
+        });
+        if changed {
+            cx.notify();
+        }
     }
 
     /// 快捷键与图标共用激活入口；缓存投影只决定既有宿主的关闭，首次打开另按新事实复算同一预算。
@@ -1021,7 +1217,7 @@ impl RootView {
     /// 首次打开可能使原宽布局转为 compact，必须按打开后的同一绘制预算挂载抽屉；关闭不重新打开。
     ///
     /// @author kongweiguang
-    fn activate_compact_tool_rail_panel(
+    pub(super) fn activate_compact_tool_rail_panel(
         &mut self,
         tool: ToolRailToolId,
         compact_active_tool: Option<ToolRailToolId>,
@@ -1191,6 +1387,7 @@ pub(super) fn tool_rail_panel_mounted(
     if !plan.compact_panels {
         return (panels.attached == Some(tool) && !root.right_dock_collapsed)
             || panels.left == Some(tool)
+            || panels.top == Some(tool)
             || panels.bottom == Some(tool)
             || panels.center == Some(tool);
     }
@@ -1213,8 +1410,7 @@ fn compact_tool_drawer_projection(
     cx: &mut Context<RootView>,
 ) -> (bool, bool, bool) {
     let blocked = root.custom_agent_manager.is_some()
-        || root.preferences_modal_open
-        || root.connections_modal_open
+        || root.connections_modal_is_active()
         || super::snippet_editor::is_open(root)
         || root.pending_quit_intent.is_some()
         || window.has_active_prompt();
@@ -1278,7 +1474,7 @@ fn sidebar_expansion_needs_drawer(user_collapsed: bool, compact_width: bool) -> 
     !user_collapsed && compact_width
 }
 
-/// 只集中映射四种有限宿主，避免各个 Root 回调分散维护冲突规则。
+/// 只集中映射五种有限宿主，避免各个 Root 回调分散维护冲突规则。
 ///
 /// @author kongweiguang
 fn panel_slot_mut(
@@ -1288,6 +1484,7 @@ fn panel_slot_mut(
     match placement {
         ToolRailPanelPlacement::Attached => &mut slots.attached,
         ToolRailPanelPlacement::Left => &mut slots.left,
+        ToolRailPanelPlacement::Top => &mut slots.top,
         ToolRailPanelPlacement::Bottom => &mut slots.bottom,
         ToolRailPanelPlacement::Center => &mut slots.center,
     }
@@ -1326,13 +1523,14 @@ fn panel_slot_mut(
 /// @author kongweiguang
 pub(super) fn render_workbench(
     root: &mut RootView,
-    host_navigation: Option<Entity<HostNavigation>>,
     center_content: AnyElement,
     agent_terminal_content: Option<AnyElement>,
     tool_panels: WorkbenchToolPanels,
+    top_banners: Vec<AnyElement>,
     window: &mut Window,
     cx: &mut Context<RootView>,
 ) -> impl IntoElement + use<> {
+    let host_navigation = root.host_navigation.clone();
     // 主机行只展示从真实 pane 生命周期汇总的状态，导航叶子按值去重通知。
     super::connections::refresh_host_session_projection(root, cx);
     let higher_priority_modal = root.connection_prompt_modal_open
@@ -1353,8 +1551,7 @@ pub(super) fn render_workbench(
     );
     let feedback_obscured = !forward_form_status_on_top
         && (logical_input_modal_blocked(
-            root.preferences_modal_open,
-            root.connections_modal_open,
+            root.connections_modal_is_active(),
             root.snippet_editor_modal_open || root.custom_agent_manager.is_some(),
             root.root_confirmation_owner.is_some(),
             root.pending_quit_intent.is_some() || root.quit_ready_intent.is_some(),
@@ -1388,7 +1585,9 @@ pub(super) fn render_workbench(
     } else {
         center_content
     };
-    let ToolRailLayout { entries, panels } = layout;
+    let ToolRailLayout { panels } = layout;
+    let zone_entries = root.project_toolbar_zone_entries(cx);
+    let right_rail_visible = !zone_entries.right_rail_is_empty();
 
     let focused_session = (root.center_panel == CenterPanel::Terminal)
         .then(|| {
@@ -1459,28 +1658,9 @@ pub(super) fn render_workbench(
     // 终端内容只能交给唯一宿主；其余分支显式跳过，避免重复挂载同一 Canvas。
     let mut agent_terminal_content = agent_terminal_content;
 
-    let title_brand = div()
-        .id("workbench-title-brand")
-        .occlude()
-        .w(px(HOST_NAVIGATION_CONTROL_WIDTH))
-        .flex_shrink_0()
-        .h_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .relative()
-        .child(
-            div()
-                .absolute()
-                .right_0()
-                .top_0()
-                .h_full()
-                .flex()
-                .items_center()
-                .child(crate::features::navigation_chrome::navigation_separator(
-                    theme.border,
-                )),
-        );
+    let density = super::preferences::interface_density_metrics(root);
+    let rail_button_height =
+        tool_rail_button_height(super::preferences::current_interface_density(root));
     let sidebar_toggle_label = if layout_plan.compact_width {
         if root.compact_host_drawer_open {
             crate::locale::text("关闭主机列表", "Close host list")
@@ -1492,31 +1672,6 @@ pub(super) fn render_workbench(
     } else {
         crate::locale::text("收起主机侧栏", "Hide host sidebar")
     };
-    let title_brand = title_brand.child(
-        Button::new("workbench-toggle-host-sidebar")
-            .compact()
-            .ghost()
-            .icon(IconName::PanelLeft)
-            .accessibility_label(sidebar_toggle_label.clone())
-            .tooltip(sidebar_toggle_label.clone())
-            .tab_stop(true)
-            .on_click(cx.listener(move |root, event, window, cx| {
-                if layout_plan.compact_width {
-                    root.toggle_compact_host_drawer(event, window, cx);
-                } else {
-                    root.toggle_host_sidebar(event, window, cx);
-                    let settings = root.current_tool_rail_settings();
-                    let panels = root.tool_rail_state.project(&settings).panels;
-                    let projected = project_workbench_viewport(root, panels, window, cx);
-                    if sidebar_expansion_needs_drawer(
-                        root.host_sidebar_collapsed,
-                        projected.plan.compact_width,
-                    ) {
-                        root.toggle_compact_host_drawer(event, window, cx);
-                    }
-                }
-            })),
-    );
     let command_palette_shortcut = crate::keybindings::effective_action_shortcut(
         root.settings_snapshot
             .as_ref()
@@ -1527,78 +1682,192 @@ pub(super) fn render_workbench(
     );
     let command_palette_tooltip =
         workbench_command_palette_tooltip(command_palette_shortcut.as_deref());
-    let command_palette_slot = div()
-        .id("workbench-command-palette-slot")
-        .occlude()
-        .flex_shrink_0()
-        .h_full()
-        .pr_1()
-        .flex()
-        .items_center()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(
-            Button::new("workbench-command-palette")
-                .compact()
-                .ghost()
-                .icon(IconName::Search)
-                .w(px(24.))
-                .h(px(24.))
-                .flex_none()
-                .accessibility_label(command_palette_tooltip.clone())
-                .tooltip(command_palette_tooltip)
-                .tab_stop(true)
-                .on_click(cx.listener(|root, _: &ClickEvent, window, cx| {
-                    cx.stop_propagation();
-                    if root.workspace_modal_active(window, cx)
-                        || root.quit_ready_intent.is_some()
-                        || window.has_active_dialog(cx)
-                        || window.has_active_prompt()
-                    {
-                        return;
-                    }
-                    root.open_quick_open(
-                        crate::features::quick_open::QuickOpenMode::CommandPalette,
-                        window,
-                        cx,
-                    );
-                })),
-        );
-    let title_content = div()
+    let toolbar_locked = root.preferences_panel.read(cx).toolbar_controls_locked();
+    let active_toolbar_drag = root.reconcile_active_toolbar_drag(cx);
+    let toolbar_ctx = super::toolbar_chrome::ToolbarRenderContext {
+        compact_width: layout_plan.compact_width,
+        compact_panels,
+        compact_active_tool,
+        panels,
+        preferences_selected: root.preferences_tab_is_selected(),
+        sftp_workbench_selected: root.shared_sftp_workbench_is_selected(),
+        command_palette_tooltip,
+        sidebar_toggle_label,
+        rail_button_height,
+        toolbar_locked,
+        theme,
+    };
+
+    let top_bar_zones_chrome_width = TOP_BAR_TABS_LEAD_PADDING
+        + if zone_entries.top_left.is_empty() {
+            0.0
+        } else {
+            TOP_BAR_ZONE_CHROME_WIDTH
+        }
+        + if zone_entries.top_right.is_empty() {
+            0.0
+        } else {
+            TOP_BAR_ZONE_CHROME_WIDTH
+        };
+    #[cfg(target_os = "windows")]
+    let title_bar_system_chrome_width = {
+        let supported = window.window_controls();
+        let button_count = 1 + usize::from(supported.minimize) + usize::from(supported.maximize);
+        WINDOWS_TITLE_BAR_BASE_CHROME_WIDTH
+            + WINDOWS_TITLE_BAR_CONTROL_WIDTH * button_count as f32
+            + top_bar_zones_chrome_width
+    };
+    #[cfg(not(target_os = "windows"))]
+    let title_bar_system_chrome_width =
+        NON_WINDOWS_TITLE_BAR_SYSTEM_CHROME_WIDTH + top_bar_zones_chrome_width;
+
+    let (top_left_budget, top_right_budget) = workbench_layout::top_bar_toolbar_slot_budgets(
+        viewport.width.as_f32(),
+        title_bar_system_chrome_width,
+        super::toolbar_chrome::TOP_BAR_TOOLBAR_BUTTON_SIZE + TOP_BAR_TOOLBAR_ITEM_GAP,
+        zone_entries.top_left.len(),
+        zone_entries.top_right.len(),
+    );
+    let top_left_elements = super::toolbar_chrome::render_toolbar_zone_elements(
+        root,
+        ToolbarZone::TopLeft,
+        &zone_entries.top_left,
+        top_left_budget,
+        &toolbar_ctx,
+        cx,
+    );
+    let top_right_elements = super::toolbar_chrome::render_toolbar_zone_elements(
+        root,
+        ToolbarZone::TopRight,
+        &zone_entries.top_right,
+        top_right_budget,
+        &toolbar_ctx,
+        cx,
+    );
+    let mut title_content = div()
         .id("workbench-title-content")
         .flex_1()
         .min_w(px(0.))
         .h_full()
         .flex()
-        .items_center()
-        .child(title_brand)
-        .child(
+        .items_center();
+    let show_top_left = !top_left_elements.is_empty()
+        || active_toolbar_drag.is_some_and(|item| item.allows_zone(ToolbarZone::TopLeft));
+    if show_top_left {
+        let top_left_is_empty = top_left_elements.is_empty();
+        let top_left_group = super::toolbar_chrome::attach_toolbar_zone_drop_target(
             div()
-                .id("workbench-tabs-bar")
-                .flex_1()
-                .min_w(px(0.))
+                .id("workbench-title-top-left")
+                .debug_selector(|| "workbench-title-top-left".into())
+                .occlude()
+                .flex_shrink_0()
                 .h_full()
+                .pl_1()
+                .pr_1()
+                .when(top_left_is_empty, |slot| {
+                    slot.min_w(px(super::toolbar_chrome::TOP_BAR_TOOLBAR_BUTTON_SIZE + 8.0))
+                        .child(
+                            div()
+                                .w(px(super::toolbar_chrome::TOP_BAR_TOOLBAR_BUTTON_SIZE))
+                                .h(px(super::toolbar_chrome::TOP_BAR_TOOLBAR_BUTTON_SIZE))
+                                .rounded(theme.control_radius)
+                                .border_1()
+                                .border_color(theme.border)
+                                .bg(theme.subtle_background()),
+                        )
+                })
                 .flex()
                 .items_center()
-                .pl_1()
                 .gap_1()
-                .overflow_hidden()
-                .child(
-                    div()
-                        .id("workbench-tabs-list")
-                        // WorkspaceTabs 始终持有唯一的新建入口，含空态与溢出菜单布局。
-                        .flex_1()
-                        .flex_shrink_1()
-                        .min_w(px(0.))
-                        .h_full()
-                        .overflow_hidden()
-                        .child(root.workspace_tabs_view.clone()),
-                )
-                .child(command_palette_slot),
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .children(top_left_elements)
+                .when(!top_left_is_empty, |slot| {
+                    slot.child(div().pl_1().h_full().flex().items_center().child(
+                        crate::features::navigation_chrome::navigation_separator(theme.border),
+                    ))
+                }),
+            ToolbarZone::TopLeft,
+            toolbar_locked,
+            theme,
+            cx,
         );
-    let title_content = title_content.into_any_element();
+        title_content = title_content.child(top_left_group);
+    }
+    let show_top_right = !top_right_elements.is_empty()
+        || active_toolbar_drag.is_some_and(|item| item.allows_zone(ToolbarZone::TopRight));
+    let top_right_toolbar = show_top_right.then(|| {
+        let top_right_is_empty = top_right_elements.is_empty();
+        let top_right_group = super::toolbar_chrome::attach_toolbar_zone_drop_target(
+            div()
+                .id("workbench-title-top-right")
+                .debug_selector(|| "workbench-title-top-right".into())
+                .occlude()
+                .flex_shrink_0()
+                .h_full()
+                .pl_1()
+                .pr_1()
+                .when(top_right_is_empty, |slot| {
+                    slot.min_w(px(super::toolbar_chrome::TOP_BAR_TOOLBAR_BUTTON_SIZE + 8.0))
+                        .child(
+                            div()
+                                .w(px(super::toolbar_chrome::TOP_BAR_TOOLBAR_BUTTON_SIZE))
+                                .h(px(super::toolbar_chrome::TOP_BAR_TOOLBAR_BUTTON_SIZE))
+                                .rounded(theme.control_radius)
+                                .border_1()
+                                .border_color(theme.border)
+                                .bg(theme.subtle_background()),
+                        )
+                })
+                .flex()
+                .items_center()
+                .gap_1()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .children(top_right_elements)
+                .when(cfg!(target_os = "windows") && !top_right_is_empty, |slot| {
+                    slot.child(div().pl_1().h_full().flex().items_center().child(
+                        crate::features::navigation_chrome::navigation_separator(theme.border),
+                    ))
+                }),
+            ToolbarZone::TopRight,
+            toolbar_locked,
+            theme,
+            cx,
+        );
+        top_right_group.into_any_element()
+    });
+    let tabs_bar = div()
+        .id("workbench-tabs-bar")
+        .flex_1()
+        .min_w(px(0.))
+        .h_full()
+        .flex()
+        .items_center()
+        .pl_1()
+        .gap_1()
+        .overflow_hidden()
+        .child(
+            div()
+                .id("workbench-tabs-list")
+                // WorkspaceTabs 始终持有唯一的新建入口，含空态与溢出菜单布局。
+                .flex_1()
+                .flex_shrink_1()
+                .min_w(px(0.))
+                .h_full()
+                .overflow_hidden()
+                .child(root.workspace_tabs_view.clone()),
+        );
+    #[cfg(not(target_os = "windows"))]
+    let tabs_bar = tabs_bar.when_some(top_right_toolbar, |bar, toolbar| bar.child(toolbar));
+    let title_content = title_content.child(tabs_bar).into_any_element();
 
     #[cfg(target_os = "windows")]
-    let title_bar = windows_workbench_title_bar(title_content, sidebar_background, theme, window);
+    let title_bar = windows_workbench_title_bar(
+        title_content,
+        top_right_toolbar,
+        sidebar_background,
+        theme,
+        window,
+    );
     #[cfg(not(target_os = "windows"))]
     let title_bar = {
         let root_entity = cx.entity();
@@ -1621,6 +1890,16 @@ pub(super) fn render_workbench(
         InterfaceDensity::Comfortable => (14., 3.),
         InterfaceDensity::Spacious => (16., 5.),
     };
+    let expanded_sidebar_width = {
+        let state = root.workbench_sidebar_resizable_state.read(cx);
+        root.workbench_sidebar_restore_width
+            .filter(|_| root.workbench_sidebar_restore_pending)
+            .or_else(|| state.sizes().first().copied())
+            .unwrap_or(px(HOST_NAVIGATION_WIDTH + RESIZABLE_EDGE_GUTTER))
+            .as_f32()
+            - RESIZABLE_EDGE_GUTTER
+    }
+    .max(0.0);
     let left_sidebar = {
         let mut sidebar = div()
             .id("workbench-left-sidebar")
@@ -1652,8 +1931,21 @@ pub(super) fn render_workbench(
                         .child(navigation)
                 },
             ));
-        if !effective_host_sidebar_collapsed {
-            sidebar = sidebar.child(render_sidebar_footer(root, footer_x, footer_y, theme, cx));
+        if !effective_host_sidebar_collapsed
+            && let Some(footer) = render_sidebar_footer(
+                root,
+                &zone_entries.left_bottom,
+                &zone_entries.left_bottom_right,
+                active_toolbar_drag,
+                expanded_sidebar_width,
+                footer_x,
+                footer_y,
+                &toolbar_ctx,
+                theme,
+                cx,
+            )
+        {
+            sidebar = sidebar.child(footer);
         }
         sidebar.into_any_element()
     };
@@ -1923,12 +2215,15 @@ pub(super) fn render_workbench(
         )
         .into_any_element();
 
-    if let Some(tool) = panels.bottom {
-        if compact_panels {
-            center_column = center_column.child(center_content_slot);
-        } else {
-            let content = renderers.take_for(tool);
-            let content = if tool == ToolRailToolId::AgentLauncher
+    let vertical_center_slot = if compact_panels {
+        center_content_slot
+    } else {
+        let mut center_stack = center_content_slot;
+        let mut center_stack_min_height = workbench_layout::CENTER_MIN_HEIGHT;
+
+        if let Some(bottom_tool) = panels.bottom {
+            let content = renderers.take_for(bottom_tool);
+            let content = if bottom_tool == ToolRailToolId::AgentLauncher
                 && agent_terminal_host == Some(AgentTerminalHost::Bottom)
             {
                 agent_launcher_tool_panel(
@@ -1944,7 +2239,7 @@ pub(super) fn render_workbench(
                 .on_key_down(cx.listener(move |root, event, window, cx| {
                     root.handle_docked_tool_panel_key_down(
                         ToolRailPanelPlacement::Bottom,
-                        tool,
+                        bottom_tool,
                         event,
                         window,
                         cx,
@@ -1963,17 +2258,25 @@ pub(super) fn render_workbench(
                 .bottom_panel_max_height
                 .max(workbench_layout::BOTTOM_TOOL_MIN_HEIGHT);
             // 响应式下限只保证当前工具可读，不写回用户持久高度；小窗口仍按真实预算夹紧。
-            let min_height = bottom_tool_min_height(tool).min(max_height);
+            let min_height = vertical_tool_min_height(bottom_tool).min(max_height);
             let preferred_height = root
-                .workbench_bottom_resizable_state
-                .read(cx)
-                .sizes()
-                .get(1)
-                .copied()
-                .unwrap_or(px(240.))
+                .workbench_bottom_restore_height
+                .filter(|_| root.workbench_bottom_restore_pending)
+                .or_else(|| {
+                    root.workbench_bottom_resizable_state
+                        .read(cx)
+                        .sizes()
+                        .get(1)
+                        .copied()
+                })
+                .unwrap_or_else(|| {
+                    px(f32::from(
+                        root.current_workbench_layout_intent().bottom_panel_height,
+                    ))
+                })
                 .as_f32()
                 .clamp(min_height, max_height);
-            let stack = v_resizable("workbench-bottom-tool-split")
+            let bottom_stack = v_resizable("workbench-bottom-tool-split")
                 .with_state(&root.workbench_bottom_resizable_state)
                 .with_handle_appearance(resize_handle_appearance.clone())
                 .on_resize({
@@ -1982,7 +2285,7 @@ pub(super) fn render_workbench(
                         let height = state.read(app).sizes().get(1).copied();
                         if let Some(height) = height {
                             root_entity.update(app, |root, cx| {
-                                root.record_user_bottom_height(tool, height, cx);
+                                root.record_user_bottom_height(bottom_tool, height, cx);
                             });
                         }
                     }
@@ -1990,7 +2293,7 @@ pub(super) fn render_workbench(
                 .child(
                     resizable_panel()
                         .size_range(px(workbench_layout::CENTER_MIN_HEIGHT)..px(4_000.))
-                        .child(center_content_slot),
+                        .child(center_stack),
                 )
                 .child(
                     resizable_panel()
@@ -2001,148 +2304,191 @@ pub(super) fn render_workbench(
                         .flex_none()
                         .child(bottom_panel),
                 );
-            center_column = center_column.child(
-                div()
-                    .id("workbench-bottom-resizable-stack")
-                    .flex_1()
-                    .min_h(px(workbench_layout::CENTER_MIN_HEIGHT))
-                    .child(stack),
-            );
+            center_stack_min_height += min_height;
+            center_stack = div()
+                .id("workbench-bottom-resizable-stack")
+                .size_full()
+                .flex_1()
+                .min_h(px(workbench_layout::CENTER_MIN_HEIGHT))
+                .child(bottom_stack)
+                .into_any_element();
         }
-    } else {
-        center_column = center_column.child(center_content_slot);
-    }
 
-    let density = super::preferences::interface_density_metrics(root);
-    let rail_button_height =
-        tool_rail_button_height(super::preferences::current_interface_density(root));
-    let mut rail_main = div()
-        .id("workbench-tool-rail-main")
-        .w_full()
-        .flex_1()
-        .min_h(px(0.))
-        .flex()
-        .flex_col()
-        .gap(px(density.item_gap / 2.0))
-        .items_center()
-        .overflow_y_scroll();
-    for tool in entries.main.iter().copied() {
-        let selected = if compact_panels {
-            show_compact_tool_drawer && compact_active_tool == Some(tool)
-        } else {
-            tool_is_in_panel_slots(tool, panels)
-        };
-        let toggled = if compact_panels {
-            root.tool_rail_state.open_order.contains(&tool)
-        } else {
-            selected
-        };
-        let Some(presentation) = root.plugin_tools.presentation(tool) else {
-            continue;
-        };
-        let button = workbench_rail_button(
-            tool_rail_button_id(tool),
-            &presentation,
-            rail_button_height,
-            selected,
-            Some(toggled),
-            cx.listener(move |root, _: &ClickEvent, window, cx| {
-                root.activate_compact_tool_rail_panel(
-                    tool,
-                    compact_active_tool,
-                    compact_panels,
-                    window,
-                    cx,
+        if let Some(top_tool) = panels.top {
+            let content = renderers.take_for(top_tool);
+            let content = if top_tool == ToolRailToolId::AgentLauncher
+                && agent_terminal_host == Some(AgentTerminalHost::Top)
+            {
+                agent_launcher_tool_panel(
+                    content,
+                    agent_terminal_content.take(),
+                    terminal_header_background,
+                )
+            } else {
+                content
+            };
+            let top_panel = div()
+                .id("workbench-tool-panel-top-host")
+                .on_key_down(cx.listener(move |root, event, window, cx| {
+                    root.handle_docked_tool_panel_key_down(
+                        ToolRailPanelPlacement::Top,
+                        top_tool,
+                        event,
+                        window,
+                        cx,
+                    );
+                }))
+                .size_full()
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                .bg(sidebar_background)
+                .child(workbench_tool_panel_slot(
+                    "workbench-tool-panel-top",
+                    content,
+                ));
+            let max_height = layout_plan
+                .top_panel_max_height
+                .max(workbench_layout::TOP_TOOL_MIN_HEIGHT);
+            let min_height = vertical_tool_min_height(top_tool).min(max_height);
+            let preferred_height = root
+                .workbench_top_restore_height
+                .filter(|_| root.workbench_top_restore_pending)
+                .or_else(|| {
+                    root.workbench_top_resizable_state
+                        .read(cx)
+                        .sizes()
+                        .first()
+                        .copied()
+                })
+                .unwrap_or_else(|| {
+                    px(f32::from(
+                        root.current_workbench_layout_intent().top_panel_height,
+                    ))
+                })
+                .as_f32()
+                .clamp(min_height, max_height);
+            let top_stack = v_resizable("workbench-top-tool-split")
+                .with_state(&root.workbench_top_resizable_state)
+                .with_handle_appearance(resize_handle_appearance.clone())
+                .on_resize({
+                    let root_entity = cx.entity();
+                    move |state, _, app| {
+                        let height = state.read(app).sizes().first().copied();
+                        if let Some(height) = height {
+                            root_entity.update(app, |root, cx| {
+                                root.record_user_top_height(top_tool, height, cx);
+                            });
+                        }
+                    }
+                })
+                .child(
+                    resizable_panel()
+                        .fixed()
+                        .size(px(preferred_height))
+                        .size_range(px(min_height)..px(4_000.))
+                        .flex_none()
+                        .child(top_panel),
+                )
+                .child(
+                    resizable_panel()
+                        .size_range(px(center_stack_min_height)..px(4_000.))
+                        .child(center_stack),
                 );
-            }),
+            center_stack = div()
+                .id("workbench-top-resizable-stack")
+                .size_full()
+                .flex_1()
+                .min_h(px(workbench_layout::CENTER_MIN_HEIGHT))
+                .child(top_stack)
+                .into_any_element();
+        }
+
+        center_stack
+    };
+    center_column = center_column.child(vertical_center_slot);
+
+    let mut tool_rail: Option<AnyElement> = if right_rail_visible {
+        let body_height = (viewport.height.as_f32() - WORKBENCH_TITLE_BAR_HEIGHT).max(0.0);
+        let rail_gap = density.item_gap / 2.0;
+        let (right_main_budget, right_bottom_budget) =
+            workbench_layout::right_rail_toolbar_slot_budgets(
+                body_height,
+                density.tool_rail_padding_y,
+                rail_button_height,
+                rail_gap,
+                zone_entries.right_main.len(),
+                zone_entries.right_bottom.len(),
+            );
+        let right_main_elements = super::toolbar_chrome::render_toolbar_zone_elements(
+            root,
+            ToolbarZone::RightMain,
+            &zone_entries.right_main,
+            right_main_budget,
+            &toolbar_ctx,
+            cx,
         );
-        rail_main = rail_main.child(button.custom(theme.rail_button_variant(selected, cx)));
-    }
-    let mut rail_bottom = div()
-        .id("workbench-tool-rail-bottom")
-        .w_full()
-        .flex_shrink_0()
-        .min_h(tool_rail_partition_min_height(
-            &entries.bottom,
-            rail_button_height,
-        ))
-        .max_h(relative(0.55))
-        .flex()
-        .flex_col()
-        .gap(px(density.item_gap / 2.0))
-        .items_center()
-        .pt(px(density.item_gap / 2.0))
-        .overflow_y_scroll();
-    for tool in entries.bottom.iter().copied() {
-        let selected = if compact_panels {
-            show_compact_tool_drawer && compact_active_tool == Some(tool)
-        } else {
-            tool_is_in_panel_slots(tool, panels)
-        };
-        let toggled = if compact_panels {
-            root.tool_rail_state.open_order.contains(&tool)
-        } else {
-            selected
-        };
-        let Some(presentation) = root.plugin_tools.presentation(tool) else {
-            continue;
-        };
-        let button = workbench_rail_button(
-            tool_rail_button_id(tool),
-            &presentation,
-            rail_button_height,
-            selected,
-            Some(toggled),
-            cx.listener(move |root, _: &ClickEvent, window, cx| {
-                root.activate_compact_tool_rail_panel(
-                    tool,
-                    compact_active_tool,
-                    compact_panels,
-                    window,
-                    cx,
-                );
-            }),
+        let right_bottom_elements = super::toolbar_chrome::render_toolbar_zone_elements(
+            root,
+            ToolbarZone::RightBottom,
+            &zone_entries.right_bottom,
+            right_bottom_budget,
+            &toolbar_ctx,
+            cx,
         );
-        rail_bottom = rail_bottom.child(button.custom(theme.rail_button_variant(selected, cx)));
-    }
-    let tool_rail = div()
-        .id("workbench-tool-rail")
-        .debug_selector(|| "workbench-tool-rail".into())
-        .w(px(TOOL_RAIL_WIDTH))
-        .h_full()
-        .flex()
-        .flex_col()
-        .items_center()
-        .py(px(density.tool_rail_padding_y))
-        .border_l_1()
-        .border_color(theme.tool_panel_border)
-        .overflow_hidden()
-        .bg(sidebar_background)
-        .text_color(theme.muted)
-        .on_mouse_down(
-            MouseButton::Right,
-            cx.listener(|root, _, window, cx| {
-                window.prevent_default();
-                root.open_tool_rail_customizer(window, cx);
-                cx.stop_propagation();
-            }),
-        )
-        .on_key_down(cx.listener(|root, event: &KeyDownEvent, window, cx| {
-            let opens_menu = event.keystroke.key == "ContextMenu"
-                || (event.keystroke.key.eq_ignore_ascii_case("F10")
-                    && event.keystroke.modifiers.shift);
-            if opens_menu && !event.is_held {
-                window.prevent_default();
-                root.open_tool_rail_customizer(window, cx);
-                cx.stop_propagation();
-            }
-        }))
-        .child(rail_main)
-        // 分区线只占图标列宽，两端留白，避免像边界线一样与 Rail 左右边缘相连；
-        // 底部没有工具时不画线，否则空的底区会在 Rail 底部留下孤立细线。
-        .when(
-            !entries.main.is_empty() && !entries.bottom.is_empty(),
-            |this| {
+        let show_main_drop_cue = right_main_elements.is_empty()
+            && active_toolbar_drag.is_some_and(|item| item.allows_zone(ToolbarZone::RightMain));
+        let rail_main = super::toolbar_chrome::attach_toolbar_zone_drop_target(
+            div()
+                .id("workbench-tool-rail-main")
+                .w_full()
+                .flex_1()
+                .min_h(px(0.))
+                .flex()
+                .flex_col()
+                .gap(px(rail_gap))
+                .items_center()
+                .overflow_hidden()
+                .when(show_main_drop_cue, |slot| {
+                    slot.child(
+                        div()
+                            .w(px(rail_button_height))
+                            .h(px(rail_button_height))
+                            .rounded(theme.control_radius)
+                            .border_1()
+                            .border_color(theme.border)
+                            .bg(theme.subtle_background()),
+                    )
+                })
+                .children(right_main_elements),
+            ToolbarZone::RightMain,
+            toolbar_locked,
+            theme,
+            cx,
+        );
+        let has_both_partitions =
+            !zone_entries.right_main.is_empty() && !zone_entries.right_bottom.is_empty();
+        let has_bottom_partition = !right_bottom_elements.is_empty();
+        let show_bottom_drop_target = has_bottom_partition
+            || active_toolbar_drag.is_some_and(|item| item.allows_zone(ToolbarZone::RightBottom));
+        let rail = div()
+            .id("workbench-tool-rail")
+            .debug_selector(|| "workbench-tool-rail".into())
+            .w(px(TOOL_RAIL_WIDTH))
+            .h_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .py(px(density.tool_rail_padding_y))
+            .border_l_1()
+            .border_color(theme.tool_panel_border)
+            .overflow_hidden()
+            .bg(sidebar_background)
+            .text_color(theme.muted)
+            .child(rail_main)
+            // 分区线只占图标列宽，两端留白，避免像边界线一样与 Rail 左右边缘相连；
+            // 底部没有条目时不画线，否则空的底区会在 Rail 底部留下孤立细线。
+            .when(has_both_partitions, |this| {
                 this.child(
                     div()
                         .w(px(rail_button_height))
@@ -2150,9 +2496,41 @@ pub(super) fn render_workbench(
                         .flex_none()
                         .bg(theme.tool_panel_border),
                 )
-            },
-        )
-        .child(rail_bottom);
+            })
+            .when(show_bottom_drop_target, |this| {
+                this.child(super::toolbar_chrome::attach_toolbar_zone_drop_target(
+                    div()
+                        .id("workbench-tool-rail-bottom")
+                        .w_full()
+                        .flex_shrink_0()
+                        .when(!has_bottom_partition, |slot| {
+                            slot.min_h(px(rail_button_height)).child(
+                                div()
+                                    .w(px(rail_button_height))
+                                    .h(px(rail_button_height))
+                                    .rounded(theme.control_radius)
+                                    .border_1()
+                                    .border_color(theme.border)
+                                    .bg(theme.subtle_background()),
+                            )
+                        })
+                        .flex()
+                        .flex_col()
+                        .gap(px(rail_gap))
+                        .items_center()
+                        .pt(px(rail_gap))
+                        .overflow_hidden()
+                        .children(right_bottom_elements),
+                    ToolbarZone::RightBottom,
+                    toolbar_locked,
+                    theme,
+                    cx,
+                ))
+            });
+        Some(rail.into_any_element())
+    } else {
+        None
+    };
     let mut agent_dock = div()
         .id("workbench-agent-dock")
         .on_key_down(cx.listener({
@@ -2260,20 +2638,43 @@ pub(super) fn render_workbench(
     let restore_sidebar_now =
         root.workbench_sidebar_restore_pending && !effective_host_sidebar_collapsed;
     let restore_dock_now = root.workbench_dock_restore_pending && dock_is_visible;
+    let restore_top_now =
+        root.workbench_top_restore_pending && !compact_panels && panels.top.is_some();
     let restore_bottom_now =
         root.workbench_bottom_restore_pending && !compact_panels && panels.bottom.is_some();
-    if restore_sidebar_now || restore_dock_now || restore_bottom_now {
+    if restore_sidebar_now || restore_dock_now || restore_top_now || restore_bottom_now {
         let generation = root.workbench_layout_restore_generation;
         let sidebar_width = root.workbench_sidebar_restore_width;
         let dock_width = root.workbench_dock_restore_width;
-        let bottom_height = root.workbench_bottom_restore_height;
+        let top_tool = panels.top;
+        let top_height = root.workbench_top_restore_height.map(|height| {
+            let max_height = layout_plan
+                .top_panel_max_height
+                .max(workbench_layout::TOP_TOOL_MIN_HEIGHT);
+            let min_height = top_tool
+                .map(vertical_tool_min_height)
+                .unwrap_or(workbench_layout::TOP_TOOL_MIN_HEIGHT)
+                .min(max_height);
+            px(height.as_f32().clamp(min_height, max_height))
+        });
         let bottom_tool = panels.bottom;
+        let bottom_height = root.workbench_bottom_restore_height.map(|height| {
+            let max_height = layout_plan
+                .bottom_panel_max_height
+                .max(workbench_layout::BOTTOM_TOOL_MIN_HEIGHT);
+            let min_height = bottom_tool
+                .map(vertical_tool_min_height)
+                .unwrap_or(workbench_layout::BOTTOM_TOOL_MIN_HEIGHT)
+                .min(max_height);
+            px(height.as_f32().clamp(min_height, max_height))
+        });
         // 到匹配 generation 的真实回填后才清 pending；其它尺寸手势可能撤销当前帧，
-        // 但不能连同尚未执行的侧栏/底部持久目标一起丢失。
+        // 但不能连同尚未执行的侧栏/上下边持久目标一起丢失。
         // 容器尺寸变化由固定槽策略自行保持像素宽度。
         let root_entity = cx.entity();
         window.on_next_frame(move |window, app| {
             let mut restore_dock_after_sidebar = false;
+            let mut restore_bottom_after_top = false;
             root_entity.update(app, |root, cx| {
                 if root.workbench_layout_restore_generation != generation {
                     return;
@@ -2293,21 +2694,43 @@ pub(super) fn render_workbench(
                             });
                     root.workbench_sidebar_restore_pending = !restored;
                 }
-                if restore_bottom_now && let Some(height) = bottom_height {
+                if restore_top_now && let Some(height) = top_height {
                     let settings = root.current_tool_rail_settings();
-                    if root.tool_rail_state.project(&settings).panels.bottom == bottom_tool {
+                    if root.tool_rail_state.project(&settings).panels.top == top_tool {
                         let restored =
-                            root.workbench_bottom_resizable_state
-                                .update(cx, |state, cx| {
-                                    if state.sizes().len() < 2 {
-                                        return false;
-                                    }
-                                    state.resize_panel(1, height, window, cx);
-                                    true
-                                });
-                        root.workbench_bottom_restore_pending = !restored;
+                            root.workbench_top_resizable_state.update(cx, |state, cx| {
+                                if state.sizes().len() < 2 {
+                                    return false;
+                                }
+                                state.resize_panel(0, height, window, cx);
+                                true
+                            });
+                        root.workbench_top_restore_pending = !restored;
                         if restored {
                             cx.notify();
+                        }
+                    }
+                }
+                if restore_bottom_now {
+                    if restore_top_now {
+                        // 外层上边面板回填会在下一轮布局改变内层下边面板的容器高度，故留到紧随其后的一帧再回填。
+                        restore_bottom_after_top = bottom_height.is_some();
+                    } else if let Some(height) = bottom_height {
+                        let settings = root.current_tool_rail_settings();
+                        if root.tool_rail_state.project(&settings).panels.bottom == bottom_tool {
+                            let restored =
+                                root.workbench_bottom_resizable_state
+                                    .update(cx, |state, cx| {
+                                        if state.sizes().len() < 2 {
+                                            return false;
+                                        }
+                                        state.resize_panel(1, height, window, cx);
+                                        true
+                                    });
+                            root.workbench_bottom_restore_pending = !restored;
+                            if restored {
+                                cx.notify();
+                            }
                         }
                     }
                 }
@@ -2332,6 +2755,34 @@ pub(super) fn render_workbench(
                     }
                 }
             });
+
+            if restore_bottom_after_top && let Some(height) = bottom_height {
+                let root_entity = root_entity.clone();
+                window.on_next_frame(move |window, app| {
+                    root_entity.update(app, |root, cx| {
+                        if root.workbench_layout_restore_generation != generation {
+                            return;
+                        }
+                        let settings = root.current_tool_rail_settings();
+                        if root.tool_rail_state.project(&settings).panels.bottom != bottom_tool {
+                            return;
+                        }
+                        let restored =
+                            root.workbench_bottom_resizable_state
+                                .update(cx, |state, cx| {
+                                    if state.sizes().len() < 2 {
+                                        return false;
+                                    }
+                                    state.resize_panel(1, height, window, cx);
+                                    true
+                                });
+                        root.workbench_bottom_restore_pending = !restored;
+                        if restored {
+                            cx.notify();
+                        }
+                    });
+                });
+            }
 
             if restore_dock_after_sidebar && let Some(width) = dock_width {
                 let root_entity = root_entity.clone();
@@ -2546,7 +2997,6 @@ pub(super) fn render_workbench(
                 .child(main_columns),
         );
 
-    let mut tool_rail = Some(tool_rail);
     if show_compact_tool_drawer && let Some(tool_rail) = tool_rail.take() {
         workbench_body = workbench_body.child(tool_rail);
     }
@@ -2580,14 +3030,14 @@ pub(super) fn render_workbench(
                 .absolute()
                 .top_0()
                 .bottom_0()
-                .right(px(TOOL_RAIL_WIDTH + WORKBENCH_PANEL_GUTTER))
+                .right(px(layout_plan.right_rail_width + WORKBENCH_PANEL_GUTTER))
                 .w(px(width))
                 .bg(sidebar_background)
                 .opacity(motion.dock),
         );
     }
     let host_drawer_width =
-        (viewport.width.as_f32() - TOOL_RAIL_WIDTH - WORKBENCH_PANEL_GUTTER - 16.0)
+        (viewport.width.as_f32() - layout_plan.right_rail_width - WORKBENCH_PANEL_GUTTER - 16.0)
             .clamp(0.0, 360.0);
     if !motion_targets.host_drawer && motion.host_drawer > 0.0 {
         workbench_body = workbench_body.child(
@@ -2618,7 +3068,23 @@ pub(super) fn render_workbench(
     }
 
     if show_compact_host_drawer {
-        let drawer_footer = render_sidebar_footer(root, footer_x, footer_y, theme, cx);
+        let drawer_footer = render_sidebar_footer(
+            root,
+            &zone_entries.left_bottom,
+            &zone_entries.left_bottom_right,
+            active_toolbar_drag,
+            host_drawer_width,
+            footer_x,
+            footer_y,
+            &toolbar_ctx,
+            theme,
+            cx,
+        );
+        let drawer_right_inset = if right_rail_visible {
+            layout_plan.right_rail_width + WORKBENCH_PANEL_GUTTER
+        } else {
+            0.0
+        };
         workbench_body = workbench_body.child(
             div()
                 .absolute()
@@ -2632,7 +3098,7 @@ pub(super) fn render_workbench(
                     drawer_footer,
                     workbench_drawers::HostDrawerLayout {
                         width: host_drawer_width,
-                        right_inset: TOOL_RAIL_WIDTH + WORKBENCH_PANEL_GUTTER,
+                        right_inset: drawer_right_inset,
                     },
                     theme,
                     panel_background,
@@ -2690,6 +3156,87 @@ pub(super) fn render_workbench(
         );
     }
     workbench_body = workbench_body.child(motion_view);
+
+    // 当右工具轨因全部清空而自动收起时，仅在拖拽工具栏图标期间于右边缘挂载零回流浮层投放带，
+    // 让用户可以直接把图标拖回 `RightMain` 或 `RightBottom`，且不触发终端网格宽度抖动。
+    if !right_rail_visible
+        && active_toolbar_drag.is_some_and(|item| {
+            item.allows_zone(ToolbarZone::RightMain) || item.allows_zone(ToolbarZone::RightBottom)
+        })
+    {
+        let rail_gap = density.item_gap / 2.0;
+        let show_main_overlay =
+            active_toolbar_drag.is_some_and(|item| item.allows_zone(ToolbarZone::RightMain));
+        let show_bottom_overlay =
+            active_toolbar_drag.is_some_and(|item| item.allows_zone(ToolbarZone::RightBottom));
+        let empty_rail_overlay = div()
+            .id("workbench-tool-rail-empty-drop-overlay")
+            .debug_selector(|| "workbench-tool-rail-empty-drop-overlay".into())
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .right_0()
+            .w(px(TOOL_RAIL_WIDTH))
+            .flex()
+            .flex_col()
+            .items_center()
+            .py(px(density.tool_rail_padding_y))
+            .border_l_1()
+            .border_color(theme.tool_panel_border)
+            .bg(sidebar_background)
+            .when(show_main_overlay, |overlay| {
+                overlay.child(super::toolbar_chrome::attach_toolbar_zone_drop_target(
+                    div()
+                        .id("workbench-tool-rail-empty-drop-main")
+                        .w_full()
+                        .flex_1()
+                        .min_h(px(rail_button_height))
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .child(
+                            div()
+                                .w(px(rail_button_height))
+                                .h(px(rail_button_height))
+                                .rounded(theme.control_radius)
+                                .border_1()
+                                .border_color(theme.border)
+                                .bg(theme.subtle_background()),
+                        ),
+                    ToolbarZone::RightMain,
+                    toolbar_locked,
+                    theme,
+                    cx,
+                ))
+            })
+            .when(show_bottom_overlay, |overlay| {
+                overlay.child(super::toolbar_chrome::attach_toolbar_zone_drop_target(
+                    div()
+                        .id("workbench-tool-rail-empty-drop-bottom")
+                        .w_full()
+                        .flex_shrink_0()
+                        .min_h(px(rail_button_height))
+                        .pt(px(rail_gap))
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .child(
+                            div()
+                                .w(px(rail_button_height))
+                                .h(px(rail_button_height))
+                                .rounded(theme.control_radius)
+                                .border_1()
+                                .border_color(theme.border)
+                                .bg(theme.subtle_background()),
+                        ),
+                    ToolbarZone::RightBottom,
+                    toolbar_locked,
+                    theme,
+                    cx,
+                ))
+            });
+        workbench_body = workbench_body.child(empty_rail_overlay);
+    }
 
     if let Some(tool) = super::tool_panels::expanded_center_tool_panel(panels, compact_panels) {
         let content = renderers.take_for(tool);
@@ -2921,7 +3468,8 @@ pub(super) fn render_workbench(
         );
     }
 
-    let feedback_max_width = (viewport.width.as_f32() - TOOL_RAIL_WIDTH - 32.0).max(0.0);
+    let feedback_max_width =
+        (viewport.width.as_f32() - layout_plan.right_rail_width - 32.0).max(0.0);
     if let Some(feedback) = render_workbench_feedback(
         root,
         theme,
@@ -2929,6 +3477,7 @@ pub(super) fn render_workbench(
         FeedbackPlacement {
             max_width: feedback_max_width,
             bottom: 12.,
+            right_rail_width: layout_plan.right_rail_width,
         },
         !forward_form_status_on_top,
         true,
@@ -2940,6 +3489,7 @@ pub(super) fn render_workbench(
         workbench_body = workbench_body.child(tool_rail);
     }
 
+    // 标题栏始终固定在窗口最顶部（y=0），避免顶栏提示条在 macOS 下与交通灯重叠或挤下窗口按钮。
     let mut workbench = div()
         .id("kerminal-workbench")
         .relative()
@@ -2951,69 +3501,10 @@ pub(super) fn render_workbench(
         .text_size(theme.text_body)
         .text_color(theme.foreground)
         .child(title_bar)
+        .children(top_banners)
         .child(workbench_body);
-    if root.preferences_modal_open
-        && !root.connection_prompt_modal_open
-        && root.root_confirmation_owner.is_none()
-    {
-        let focus_handle = root.preferences_modal_focus_handle.clone();
-        let preferences_panel = root.preferences_panel.clone();
-        let nested_confirmation = preferences_panel.read(cx).has_leave_confirmation();
-        let surface = div()
-            .id("workbench-preferences-modal-surface")
-            .w_full()
-            .h_full()
-            .max_w(px(1152.))
-            .max_h(px(780.))
-            .min_w(px(0.))
-            .min_h(px(0.))
-            .occlude()
-            .flex()
-            .flex_col()
-            .overflow_hidden()
-            .rounded(theme.radius_dialog)
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.floating_surface)
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(|_, _, cx| cx.stop_propagation())
-            .child(preferences_panel);
-        let surface = if nested_confirmation {
-            surface.into_any_element()
-        } else {
-            surface
-                .focus_trap("workbench-preferences-focus-trap", &focus_handle)
-                .into_any_element()
-        };
-        workbench = workbench.child(crate::ui_backdrop::modal_backdrop(
-            div()
-                .id("workbench-preferences-modal-overlay")
-                .absolute()
-                .inset_0()
-                .occlude()
-                .pl(px(16.))
-                .pr(px(16.))
-                .pt(px(24.))
-                .pb(px(24.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(theme.dialog_scrim)
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|root, _: &MouseDownEvent, _, cx| {
-                        root.request_close_preferences_modal(cx);
-                    }),
-                )
-                .child(crate::ui_backdrop::floating_surface(
-                    surface,
-                    theme,
-                    theme.radius_dialog,
-                )),
-            theme,
-        ));
-    } else if root.connection_prompt_modal_open
-        || root.connections_modal_open && root.root_confirmation_owner.is_none()
+    if root.connection_prompt_modal_open
+        || (root.connections_modal_is_active() && root.root_confirmation_owner.is_none())
     {
         if let Some(connections_panel) = root.connections_panel.clone() {
             let focus_handle = root.connections_modal_focus_handle.clone();
@@ -3159,6 +3650,7 @@ pub(super) fn render_workbench(
                     FeedbackPlacement {
                         max_width: (form_width - 32.).clamp(0., 360.),
                         bottom: forward_form_status_bottom(form_width),
+                        right_rail_width: 0.0,
                     },
                     true,
                     false,
@@ -3378,6 +3870,7 @@ fn project_workbench_viewport(
         super::recovery_banner_height(&root.configuration_recovery).min(recovery_max_height);
     let reserved_vertical_height =
         recovery_height + workspace_notice_height + file_restore_notice_height;
+    let right_rail_visible = !root.project_toolbar_zone_entries(cx).right_rail_is_empty();
     let layout_plan =
         workbench_layout::resolve_workbench_layout(&workbench_layout::WorkbenchLayoutInput {
             viewport_width: viewport.width.as_f32(),
@@ -3389,7 +3882,9 @@ fn project_workbench_viewport(
             left_tool_panel_preferred_width,
             left_tool_open: panels.left.is_some(),
             attached_tool_open: panels.attached.is_some(),
+            top_tool_open: panels.top.is_some(),
             bottom_tool_open: panels.bottom.is_some(),
+            right_rail_visible,
             focused_tools_height: 0.0,
             focused_tools_expanded_height: 0.0,
             status_bar_height: 0.0,
@@ -3451,6 +3946,7 @@ fn track_workbench_status_toast(root: &mut RootView, obscured: bool, cx: &mut Co
 struct FeedbackPlacement {
     max_width: f32,
     bottom: f32,
+    right_rail_width: f32,
 }
 
 /// 用短暂浮层替代常驻状态栏；普通状态可关闭并自动消失，布局保存异常仍带恢复入口。
@@ -3468,7 +3964,11 @@ fn render_workbench_feedback(
     show_layout: bool,
     cx: &mut Context<RootView>,
 ) -> Option<AnyElement> {
-    let FeedbackPlacement { max_width, bottom } = placement;
+    let FeedbackPlacement {
+        max_width,
+        bottom,
+        right_rail_width,
+    } = placement;
     let status = show_status.then(|| root.status.clone()).flatten();
     let layout_error = show_layout
         .then(|| root.workbench_layout_save_error.clone())
@@ -3496,7 +3996,7 @@ fn render_workbench_feedback(
         .absolute()
         .bottom(px(bottom))
         .right(px(if show_layout {
-            TOOL_RAIL_WIDTH + 16.0
+            right_rail_width + 16.0
         } else {
             16.
         }))
@@ -3608,11 +4108,11 @@ fn render_workbench_feedback(
     Some(feedback.into_any_element())
 }
 
-/// 底部宿主最小高度按内容密度区分；文件栏需要完整工具栏和传输条，不能压到单行正文。
+/// 上下停靠宿主最小高度按内容密度区分；文件栏需要完整工具栏和传输条，不能压到单行正文。
 /// 返回值仍由调用方按本次视口的最大可用高度夹紧，不覆盖用户持久高度。
 ///
 /// @author kongweiguang
-fn bottom_tool_min_height(tool: ToolRailToolId) -> f32 {
+fn vertical_tool_min_height(tool: ToolRailToolId) -> f32 {
     if tool == ToolRailToolId::Sftp {
         FILES_BOTTOM_TOOL_MIN_HEIGHT
     } else {
@@ -3637,8 +4137,11 @@ fn agent_launcher_tool_panel(
         .flex_col()
         .overflow_hidden();
     if terminal_attached {
-        // 运行态 chrome 不能与 Canvas 平分宿主；恢复与错误反馈保留内容高度并可滚动。
-        launcher = launcher.min_h(px(40.)).overflow_y_scroll();
+        // 运行态 chrome 不能与 Canvas 平分宿主；限幅保护下方终端画布，超出时内部滚动。
+        launcher = launcher
+            .min_h(px(40.))
+            .max_h(gpui_kit::relative(0.45))
+            .overflow_y_scroll();
     } else {
         launcher = launcher.flex_1().min_h(px(0.));
     }
@@ -3684,7 +4187,7 @@ fn workbench_tool_panel_slot(id: &'static str, content: AnyElement) -> impl Into
 /// 将真实 ToolRail 身份映射成稳定控件 ID，保证重排不会重建面板实体。
 ///
 /// @author kongweiguang
-fn tool_rail_button_id(tool: ToolRailToolId) -> gpui_kit::SharedString {
+pub(super) fn tool_rail_button_id(tool: ToolRailToolId) -> gpui_kit::SharedString {
     match tool {
         ToolRailToolId::Context => "workbench-tool-context",
         ToolRailToolId::AgentLauncher => "workbench-tool-agent-launcher",
@@ -3702,226 +4205,149 @@ fn tool_rail_button_id(tool: ToolRailToolId) -> gpui_kit::SharedString {
     .into()
 }
 
-/// 设置沿用统一的工具命中尺寸；独立提示触发器不改变终端焦点生命周期。
+/// 常驻主机侧栏与紧凑主机抽屉共用统一左底双侧工具栏（左侧 `LeftBottom` + 右侧 `LeftBottomRight`）。
+///
+/// 两侧均为空且无合法拖拽目标时完全卸载底栏和顶部分隔线；单侧为空时另一侧独享整行预算并由空侧承接
+/// 透明拖拽落点，确保用户可直接把图标在底栏左右两侧间拖拽切换而无任何布局抖动。
 ///
 /// @author kongweiguang
-fn render_settings_button(
-    button_id: &'static str,
-    tooltip_id: &'static str,
-    theme: ThemeTokens,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    let label = crate::locale::text("设置", "Settings");
-    let tooltip_label = label.clone();
-    div()
-        .id(tooltip_id)
-        .w(theme.metrics.control_height)
-        .h(theme.metrics.control_height)
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .tooltip(move |window, cx| Tooltip::new(tooltip_label.clone()).build(window, cx))
-        .child(
-            Button::new(button_id)
-                .compact()
-                .ghost()
-                .w(theme.metrics.control_height)
-                .h(theme.metrics.control_height)
-                .icon(IconName::Settings)
-                .accessibility_label(label)
-                .tab_stop(true)
-                .on_click(on_click),
-        )
-}
-
-/// 常驻主机侧栏与紧凑主机抽屉共用同一底栏；两者在单帧中互斥挂载，保持设置与 `+` 入口行为完全一致。
-///
-/// @author kongweiguang
+#[allow(clippy::too_many_arguments)]
 fn render_sidebar_footer(
     root: &RootView,
+    left_items: &[ToolbarItemId],
+    right_items: &[ToolbarItemId],
+    active_toolbar_drag: Option<ToolbarItemId>,
+    sidebar_width: f32,
     footer_x: f32,
     footer_y: f32,
+    toolbar_ctx: &super::toolbar_chrome::ToolbarRenderContext,
     theme: ThemeTokens,
     cx: &mut Context<RootView>,
-) -> AnyElement {
-    div()
-        .id("workbench-sidebar-footer")
-        .w_full()
-        .relative()
-        .flex_shrink_0()
-        .px(px(footer_x))
-        .py(px(footer_y))
-        .flex()
-        .items_center()
-        .gap_1()
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .left(px(footer_x + 8.))
-                .right(px(footer_x + 8.))
-                .h(px(1.))
-                .bg(theme.border),
-        )
-        .child(render_settings_button(
-            "workbench-open-preferences-sidebar",
-            "workbench-open-preferences-sidebar-tooltip",
-            theme,
-            cx.listener(|root, event: &ClickEvent, window, cx| {
-                if root.compact_host_drawer_open {
-                    root.close_compact_drawer(window, cx);
-                }
-                root.open_preferences(event, window, cx);
-            }),
-        ))
-        .child(div().flex_1())
-        .child(render_sidebar_add_button(root, theme, cx))
-        .into_any_element()
-}
-
-/// 延迟派发底栏新建/导入菜单动作；待下拉菜单关闭并归还前置焦点后再进入统一导航路由，
-/// 紧凑主机抽屉由 Root 在目标动作获准打开时按需收起，避免失败时误关抽屉或把焦点滞留在失效抽屉上。
-///
-/// @author kongweiguang
-fn dispatch_sidebar_add_navigation_event(
-    root_entity: Entity<RootView>,
-    event: HostNavigationEvent,
-    window: &mut Window,
-    app: &mut App,
-) {
-    window.defer(app, move |window, app| {
-        root_entity.update(app, |root, cx| {
-            super::connections::handle_host_navigation_event(root, &event, window, cx);
-        });
+) -> Option<AnyElement> {
+    let drag_allows_footer = active_toolbar_drag.is_some_and(|item| {
+        item.allows_zone(ToolbarZone::LeftBottom) || item.allows_zone(ToolbarZone::LeftBottomRight)
     });
-}
-
-/// 底部 `+` 统一承接新建主机、新建本地主机、新建分组与导入 SSH Config，避免低频导入挤占顶栏搜索。
-///
-/// 菜单使用原生 `DropdownMenu` 向上贴右展开并支持键盘导航；点击条目后经 `window.defer`
-/// 待菜单关闭并归还前置焦点后再打开编辑器或导入弹框，确保取消时焦点回到打开菜单前的位置。
-/// 只读恢复或缺少连接服务时直接禁用触发器，防止打开不可操作的空菜单；菜单构建时仍按实时状态兜底。
-///
-/// @author kongweiguang
-fn render_sidebar_add_button(
-    root: &RootView,
-    theme: ThemeTokens,
-    cx: &mut Context<RootView>,
-) -> AnyElement {
-    let readonly = root.configuration_recovery.mode == ConfigurationMode::ReadOnlyRecovery;
-    let has_connections = root.connections_panel.is_some();
-    let can_edit = has_connections && !readonly;
-    let label = if readonly {
-        crate::locale::text(
-            "配置只读恢复中，暂不能新建或导入",
-            "Configuration is read-only",
-        )
-    } else if !has_connections {
-        crate::locale::text(
-            "主机连接服务尚未配置",
-            "Host connection services are unavailable",
-        )
-    } else {
-        crate::locale::text("新建或导入", "New or import")
-    };
-    let button = Button::new("workbench-create-host")
-        .debug_selector(|| "workbench-create-host".into())
-        .compact()
-        .ghost()
-        .w(theme.metrics.control_height)
-        .h(theme.metrics.control_height)
-        .icon(IconName::Plus)
-        .accessibility_label(label.clone())
-        .tooltip(label)
-        .tab_stop(true);
-    if !can_edit {
-        return button.disabled(true).into_any_element();
+    if left_items.is_empty() && right_items.is_empty() && !drag_allows_footer {
+        return None;
+    }
+    let (left_budget, right_budget) = workbench_layout::left_bottom_toolbar_slot_budgets(
+        sidebar_width,
+        footer_x,
+        theme.metrics.control_height.as_f32(),
+        SIDEBAR_FOOTER_ITEM_GAP,
+        left_items.len(),
+        right_items.len(),
+    );
+    let left_elements = super::toolbar_chrome::render_toolbar_zone_elements(
+        root,
+        ToolbarZone::LeftBottom,
+        left_items,
+        left_budget,
+        toolbar_ctx,
+        cx,
+    );
+    let right_elements = super::toolbar_chrome::render_toolbar_zone_elements(
+        root,
+        ToolbarZone::LeftBottomRight,
+        right_items,
+        right_budget,
+        toolbar_ctx,
+        cx,
+    );
+    if left_elements.is_empty() && right_elements.is_empty() && !drag_allows_footer {
+        return None;
     }
 
-    let root_entity = cx.entity();
-    let menu_min_width = px(184. * theme.text_body.as_f32() / 14.);
-    button
-        .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, app| {
-            let live_root = root_entity.read(app);
-            let live_can_edit = live_root.connections_panel.is_some()
-                && live_root.configuration_recovery.mode != ConfigurationMode::ReadOnlyRecovery;
-            let live_import_available = live_can_edit
-                && live_root
-                    .connections_panel
-                    .as_ref()
-                    .is_some_and(|panel| panel.read(app).ssh_config_import_available());
-
-            let create_host_root = root_entity.clone();
-            let create_local_root = root_entity.clone();
-            let create_group_root = root_entity.clone();
-            let mut menu = crate::ui_popup::dropdown_menu(menu, theme)
-                .min_w(menu_min_width)
-                .item(
-                    PopupMenuItem::new(crate::locale::text("新建主机…", "New host…"))
-                        .icon(IconName::Plus)
-                        .disabled(!live_can_edit)
-                        .on_click(move |_, window, app| {
-                            dispatch_sidebar_add_navigation_event(
-                                create_host_root.clone(),
-                                HostNavigationEvent::CreateHostRequested {
-                                    group_id: None,
-                                    group_explicit: false,
-                                },
-                                window,
-                                app,
-                            );
-                        }),
+    let left_empty = left_elements.is_empty();
+    let right_empty = right_elements.is_empty();
+    let show_left_drop_cue = left_empty
+        && active_toolbar_drag.is_some_and(|item| item.allows_zone(ToolbarZone::LeftBottom));
+    let show_right_drop_cue = right_empty
+        && active_toolbar_drag.is_some_and(|item| item.allows_zone(ToolbarZone::LeftBottomRight));
+    let left_group = super::toolbar_chrome::attach_toolbar_zone_drop_target(
+        div()
+            .id("workbench-sidebar-footer-left")
+            .debug_selector(|| "workbench-sidebar-footer-left".into())
+            .min_h(theme.metrics.control_height)
+            .flex()
+            .items_center()
+            .gap(px(SIDEBAR_FOOTER_ITEM_GAP))
+            .when(left_empty, |slot| slot.flex_1().min_w(px(0.)))
+            .when(!left_empty, |slot| slot.flex_shrink_0())
+            .when(show_left_drop_cue, |slot| {
+                slot.child(
+                    div()
+                        .w(theme.metrics.control_height)
+                        .h(theme.metrics.control_height)
+                        .rounded(theme.control_radius)
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(theme.subtle_background()),
                 )
-                .item(
-                    PopupMenuItem::new(crate::locale::text("新建本地主机…", "New local host…"))
-                        .icon(IconName::Terminal)
-                        .disabled(!live_can_edit)
-                        .on_click(move |_, window, app| {
-                            dispatch_sidebar_add_navigation_event(
-                                create_local_root.clone(),
-                                HostNavigationEvent::CreateLocalProfileRequested { group_id: None },
-                                window,
-                                app,
-                            );
-                        }),
+            })
+            .children(left_elements),
+        ToolbarZone::LeftBottom,
+        toolbar_ctx.toolbar_locked,
+        theme,
+        cx,
+    );
+    let right_group = super::toolbar_chrome::attach_toolbar_zone_drop_target(
+        div()
+            .id("workbench-sidebar-footer-right")
+            .debug_selector(|| "workbench-sidebar-footer-right".into())
+            .min_h(theme.metrics.control_height)
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap(px(SIDEBAR_FOOTER_ITEM_GAP))
+            .when(right_empty, |slot| slot.flex_1().min_w(px(0.)))
+            .when(!right_empty, |slot| slot.flex_shrink_0())
+            .when(show_right_drop_cue, |slot| {
+                slot.child(
+                    div()
+                        .w(theme.metrics.control_height)
+                        .h(theme.metrics.control_height)
+                        .rounded(theme.control_radius)
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(theme.subtle_background()),
                 )
-                .item(
-                    PopupMenuItem::new(crate::locale::text("新建分组…", "New group…"))
-                        .icon(IconName::FolderPlus)
-                        .disabled(!live_can_edit)
-                        .on_click(move |_, window, app| {
-                            dispatch_sidebar_add_navigation_event(
-                                create_group_root.clone(),
-                                HostNavigationEvent::CreateGroupRequested,
-                                window,
-                                app,
-                            );
-                        }),
-                );
+            })
+            .children(right_elements),
+        ToolbarZone::LeftBottomRight,
+        toolbar_ctx.toolbar_locked,
+        theme,
+        cx,
+    );
 
-            if live_import_available {
-                let import_root = root_entity.clone();
-                menu = menu.separator().item(
-                    PopupMenuItem::new(crate::locale::text(
-                        "导入 SSH Config…",
-                        "Import SSH Config…",
-                    ))
-                    .icon(IconName::Download)
-                    .on_click(move |_, window, app| {
-                        dispatch_sidebar_add_navigation_event(
-                            import_root.clone(),
-                            HostNavigationEvent::ImportSshConfigRequested,
-                            window,
-                            app,
-                        );
-                    }),
-                );
-            }
-            menu
-        })
-        .auto_flip()
-        .into_any_element()
+    Some(
+        div()
+            .id("workbench-sidebar-footer")
+            .debug_selector(|| "workbench-sidebar-footer".into())
+            .w_full()
+            .relative()
+            .flex_shrink_0()
+            .px(px(footer_x))
+            .py(px(footer_y))
+            .flex()
+            .items_center()
+            .justify_between()
+            .when(!left_empty && !right_empty, |row| {
+                row.gap(px(SIDEBAR_FOOTER_ITEM_GAP))
+            })
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left(px(footer_x + 8.))
+                    .right(px(footer_x + 8.))
+                    .h(px(1.))
+                    .bg(theme.border),
+            )
+            .child(left_group)
+            .child(right_group)
+            .into_any_element(),
+    )
 }
 
 /// Rail 与临时抽屉共用名称投影；传稳定 ToolId 同时约束抽屉 Escape owner，不复制标题或增加参数。
@@ -3959,41 +4385,12 @@ fn repeated_tool_panel_renderer(tool: ToolRailToolId) -> AnyElement {
 /// 活动状态只由唯一挂载槽推导，避免同一工具因 settings 显示在多个方向。
 ///
 /// @author kongweiguang
-fn tool_is_in_panel_slots(tool: ToolRailToolId, slots: ToolRailPanelSlots) -> bool {
+pub(super) fn tool_is_in_panel_slots(tool: ToolRailToolId, slots: ToolRailPanelSlots) -> bool {
     slots.attached == Some(tool)
         || slots.left == Some(tool)
+        || slots.top == Some(tool)
         || slots.bottom == Some(tool)
         || slots.center == Some(tool)
-}
-
-/// 右栏按钮尺寸沿用 main 的 density-control-height，同时保留 Kit 的焦点和可访问名称。
-/// 内置和包内 SVG 都继承按钮变体的前景色，确保正常、悬停、选中与禁用态一致。
-///
-/// @author kongweiguang
-fn workbench_rail_button(
-    id: gpui_kit::SharedString,
-    presentation: &crate::plugins::tools::ToolPresentation,
-    button_height: f32,
-    selected: bool,
-    toggled: Option<bool>,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Button {
-    let label = presentation.label();
-    let mut button = Button::new(id)
-        .compact()
-        .ghost()
-        .icon(presentation.icon().to_icon())
-        .w(px(button_height))
-        .h(px(button_height))
-        .selected(selected)
-        .accessibility_label(label.clone())
-        .tooltip(label)
-        .tab_stop(true)
-        .on_click(on_click);
-    if let Some(toggled) = toggled {
-        button = button.toggled(toggled);
-    }
-    button
 }
 
 /// main 的密度令牌同时控制图标按钮宽高，确保各档工具栏节奏一致。
@@ -4005,16 +4402,6 @@ fn tool_rail_button_height(density: InterfaceDensity) -> f32 {
         InterfaceDensity::Comfortable => 32.0,
         InterfaceDensity::Spacious => 36.0,
     }
-}
-
-/// 非空 Rail 分区至少保留一个完整图标的命中高度；空分区不占用底部空间。
-///
-/// @author kongweiguang
-fn tool_rail_partition_min_height(
-    tools: &[ToolRailToolId],
-    button_height: f32,
-) -> gpui_kit::Pixels {
-    px(if tools.is_empty() { 0.0 } else { button_height })
 }
 
 /// 判断是否已有活动标签；空终端页只在没有活动标签时提供创建 CTA。
@@ -4091,7 +4478,7 @@ fn empty_terminal_workspace_slot(
                 .child(
                     Button::new("workbench-empty-terminal-create-host")
                         .secondary()
-                        .icon(IconName::Network)
+                        .icon(IconName::ServerPlus)
                         .label(host_label.clone())
                         .accessibility_label(host_label.clone())
                         .min_w_24()

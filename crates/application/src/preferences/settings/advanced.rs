@@ -224,6 +224,7 @@ pub struct WorkbenchLayoutSettings {
     pub host_sidebar_width: u16,
     /// 按稳定 ToolId 稀疏保存；缺少项继续使用对应工具的动态默认宽度。
     pub dock_panel_widths: BTreeMap<ToolRailToolId, u16>,
+    pub top_panel_height: u16,
     pub bottom_panel_height: u16,
 }
 
@@ -236,6 +237,7 @@ impl Default for WorkbenchLayoutSettings {
             host_sidebar_collapsed: false,
             host_sidebar_width: 220,
             dock_panel_widths: BTreeMap::new(),
+            top_panel_height: 240,
             bottom_panel_height: 240,
         }
     }
@@ -250,6 +252,7 @@ impl WorkbenchLayoutSettings {
         for width in self.dock_panel_widths.values_mut() {
             *width = (*width).clamp(130, 1_360);
         }
+        self.top_panel_height = self.top_panel_height.clamp(180, 4_000);
         self.bottom_panel_height = self.bottom_panel_height.clamp(180, 4_000);
         self
     }
@@ -349,46 +352,257 @@ impl<'de> Deserialize<'de> for ToolRailToolId {
 }
 
 /// 工具面板在工作区中的停靠方式。
+///
+/// @author kongweiguang
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum ToolRailPanelPlacement {
     #[default]
     Attached,
     Left,
+    Top,
     Bottom,
     Center,
 }
 
-/// 工具顺序、可见性、底部固定分区和每工具的面板位置。
+/// 工作台内置工具栏动作标识；不对应可停靠面板槽位，避免污染工具面板类型。
+///
+/// @author kongweiguang
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WorkbenchActionItemId {
+    ToggleHostSidebar,
+    CommandPalette,
+    Settings,
+    CreateHost,
+    SftpWorkbench,
+}
+
+impl WorkbenchActionItemId {
+    /// 按稳定 camelCase 配置键识别内置动作，未命中时由调用方回退到工具 ID 解析。
+    ///
+    /// @author kongweiguang
+    pub fn from_id(value: &str) -> Option<Self> {
+        match value {
+            "toggleHostSidebar" => Some(Self::ToggleHostSidebar),
+            "commandPalette" => Some(Self::CommandPalette),
+            "settings" => Some(Self::Settings),
+            "createHost" => Some(Self::CreateHost),
+            "sftpWorkbench" => Some(Self::SftpWorkbench),
+            _ => None,
+        }
+    }
+
+    /// 返回与 TOML 键和序列化一致的稳定动作字符串。
+    ///
+    /// @author kongweiguang
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ToggleHostSidebar => "toggleHostSidebar",
+            Self::CommandPalette => "commandPalette",
+            Self::Settings => "settings",
+            Self::CreateHost => "createHost",
+            Self::SftpWorkbench => "sftpWorkbench",
+        }
+    }
+}
+
+/// 工具栏图标在工作台六个锚点分区中的归属位置。
+///
+/// @author kongweiguang
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ToolbarZone {
+    TopLeft,
+    TopRight,
+    LeftBottom,
+    LeftBottomRight,
+    #[default]
+    RightMain,
+    RightBottom,
+}
+
+/// 统一工具栏图标标识：组合工作台内置动作与工具入口（含插件），共享排序、分区与显隐。
+///
+/// @author kongweiguang
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ToolbarItemId {
+    Action(WorkbenchActionItemId),
+    Tool(ToolRailToolId),
+}
+
+impl ToolbarItemId {
+    /// 先匹配五个内置动作 ID，再委托工具 ID 校验，严格沿用插件命名空间规则拒绝非法值。
+    ///
+    /// @author kongweiguang
+    pub fn from_id(value: &str) -> Result<Self, crate::plugins::PluginRegistryError> {
+        if let Some(action) = WorkbenchActionItemId::from_id(value) {
+            return Ok(Self::Action(action));
+        }
+        ToolRailToolId::from_id(value).map(Self::Tool)
+    }
+
+    /// 返回稳定持久化字符串，供 TOML 数组项与表键复用。
+    ///
+    /// @author kongweiguang
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Action(action) => action.as_str(),
+            Self::Tool(tool) => tool.as_str(),
+        }
+    }
+
+    /// 返回新配置与缺项补齐使用的全部 13 个内置工具栏项默认全局顺序。
+    ///
+    /// 顶栏右上默认依次为传输工作台与命令面板，使搜索按钮紧靠窗口控制区；
+    /// 主机侧栏底部左右分别默认承载设置与新建/导入入口。
+    ///
+    /// @author kongweiguang
+    pub fn default_toolbar_order() -> Vec<Self> {
+        vec![
+            Self::Action(WorkbenchActionItemId::ToggleHostSidebar),
+            Self::Action(WorkbenchActionItemId::SftpWorkbench),
+            Self::Action(WorkbenchActionItemId::CommandPalette),
+            Self::Action(WorkbenchActionItemId::Settings),
+            Self::Action(WorkbenchActionItemId::CreateHost),
+            Self::Tool(ToolRailToolId::AgentLauncher),
+            Self::Tool(ToolRailToolId::Sftp),
+            Self::Tool(ToolRailToolId::Snippets),
+            Self::Tool(ToolRailToolId::Tmux),
+            Self::Tool(ToolRailToolId::Ports),
+            Self::Tool(ToolRailToolId::System),
+            Self::Tool(ToolRailToolId::Logs),
+            Self::Tool(ToolRailToolId::Containers),
+        ]
+    }
+
+    /// 返回各工具栏项的默认分区：主机栏开关位于顶左，传输工作台与命令面板位于顶右，
+    /// 设置与新建/导入分列左底左右两侧，日志位于右底，其余工具位于右栏主区。
+    ///
+    /// @author kongweiguang
+    pub fn default_zone(&self) -> ToolbarZone {
+        match self {
+            Self::Action(WorkbenchActionItemId::ToggleHostSidebar) => ToolbarZone::TopLeft,
+            Self::Action(
+                WorkbenchActionItemId::SftpWorkbench | WorkbenchActionItemId::CommandPalette,
+            ) => ToolbarZone::TopRight,
+            Self::Action(WorkbenchActionItemId::Settings) => ToolbarZone::LeftBottom,
+            Self::Action(WorkbenchActionItemId::CreateHost) => ToolbarZone::LeftBottomRight,
+            Self::Tool(ToolRailToolId::Logs) => ToolbarZone::RightBottom,
+            Self::Tool(_) => ToolbarZone::RightMain,
+        }
+    }
+
+    /// 禁止主机栏折叠开关落入主机栏底部的左右两侧分区，防止主机栏收起后无法重新展开。
+    ///
+    /// @author kongweiguang
+    pub fn allows_zone(&self, zone: ToolbarZone) -> bool {
+        !matches!(
+            (self, zone),
+            (
+                Self::Action(WorkbenchActionItemId::ToggleHostSidebar),
+                ToolbarZone::LeftBottom | ToolbarZone::LeftBottomRight
+            )
+        )
+    }
+}
+
+impl From<WorkbenchActionItemId> for ToolbarItemId {
+    /// 便捷包装内置动作标识，避免调用方手写变体匹配。
+    ///
+    /// @author kongweiguang
+    fn from(action: WorkbenchActionItemId) -> Self {
+        Self::Action(action)
+    }
+}
+
+impl From<ToolRailToolId> for ToolbarItemId {
+    /// 便捷包装工具标识，避免调用方手写变体匹配。
+    ///
+    /// @author kongweiguang
+    fn from(tool: ToolRailToolId) -> Self {
+        Self::Tool(tool)
+    }
+}
+
+impl Serialize for ToolbarItemId {
+    /// 与 ToolRailToolId 保持同一扁平字符串编码，兼容既有 settings.toml 数组与映射表。
+    ///
+    /// @author kongweiguang
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for ToolbarItemId {
+    /// 严格解码动作、内置工具和合法插件 ID；非法字符串进入既有校验错误链路。
+    ///
+    /// @author kongweiguang
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = String::deserialize(deserializer)?;
+        Self::from_id(&value).map_err(serde::de::Error::custom)
+    }
+}
+
+/// 统一工具栏顺序、可见性、六区锚点归属与每工具的面板停靠位置。
+///
+/// 字段级默认值确保反序列化遗留配置（仅有 `bottom` 而无 `zones`）时不会用默认 `zones`
+/// 提前覆盖遗留映射；`normalized()` 之后 `zones` 成为唯一真相源并清空 `bottom`。
+///
+/// @author kongweiguang
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(rename_all = "camelCase")]
 pub struct ToolRailSettings {
-    pub order: Vec<ToolRailToolId>,
-    pub hidden: Vec<ToolRailToolId>,
+    #[serde(default = "ToolbarItemId::default_toolbar_order")]
+    pub order: Vec<ToolbarItemId>,
+    #[serde(default)]
+    pub hidden: Vec<ToolbarItemId>,
+    #[serde(default)]
+    pub zones: BTreeMap<ToolbarItemId, ToolbarZone>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bottom: Vec<ToolRailToolId>,
+    #[serde(default = "default_panel_placements")]
     pub panel_placements: BTreeMap<ToolRailToolId, ToolRailPanelPlacement>,
 }
 
 impl Default for ToolRailSettings {
-    /// 新配置只包含当前八个产品入口，并默认只将命令历史固定在底部。
+    /// 新配置包含全部 13 个内置工具栏项、默认六区归属与 8 个工具的贴靠设置，不再写出遗留 bottom。
     ///
     /// @author kongweiguang
     fn default() -> Self {
-        let order = default_tool_rail_order();
         Self {
-            panel_placements: order
-                .iter()
-                .copied()
-                .map(|tool| (tool, ToolRailPanelPlacement::Attached))
-                .collect(),
-            order,
+            order: ToolbarItemId::default_toolbar_order(),
             hidden: Vec::new(),
-            bottom: vec![ToolRailToolId::Logs],
+            zones: default_toolbar_zones(),
+            bottom: Vec::new(),
+            panel_placements: default_panel_placements(),
         }
     }
 }
 
 impl ToolRailSettings {
+    /// 查询工具栏项的生效分区；缺失时回退默认分区，并对禁止区域做安全兜底。
+    ///
+    /// @author kongweiguang
+    pub fn effective_zone(&self, item: ToolbarItemId) -> ToolbarZone {
+        let zone = self
+            .zones
+            .get(&item)
+            .copied()
+            .unwrap_or_else(|| item.default_zone());
+        if item.allows_zone(zone) {
+            zone
+        } else {
+            item.default_zone()
+        }
+    }
+
     /// 停靠位置由每个工具独立决定，旧 Context 键只作为可读配置兼容项。
     ///
     /// @author kongweiguang
@@ -399,64 +613,210 @@ impl ToolRailSettings {
             .unwrap_or_default()
     }
 
-    /// 去重并补齐未来版本新增工具，同时始终保留至少一个可发现入口。
+    /// 判断工具栏项是否被用户隐藏；允许全部工具隐藏以支持右栏自动收起。
+    ///
+    /// @author kongweiguang
+    pub fn is_hidden(&self, item: ToolbarItemId) -> bool {
+        self.hidden.contains(&item)
+    }
+
+    /// 将工具栏项投放到目标项上并归入指定分区；供工作台直接拖拽与设置页复用。
+    ///
+    /// 同区可见重排且源项原在目标项之前时，将源项插到目标项之后，避免两项同区向后拖拽
+    /// 落回原位导致无法互换；跨区投放或从隐藏区拖入时始终插到目标项之前。
+    /// 退役的 `Context` 项与违反 `allows_zone` 防自锁规则的目标分区直接拒绝。
+    ///
+    /// @author kongweiguang
+    pub fn reorder_drop_onto(
+        &mut self,
+        source: ToolbarItemId,
+        target: ToolbarItemId,
+        target_zone: ToolbarZone,
+    ) -> bool {
+        if source == target
+            || matches!(source, ToolbarItemId::Tool(ToolRailToolId::Context))
+            || !source.allows_zone(target_zone)
+        {
+            return false;
+        }
+
+        let before = self.clone();
+        if !self.order.contains(&source) {
+            self.order.push(source);
+        }
+        if !self.order.contains(&target) {
+            self.order.push(target);
+        }
+
+        let same_visible_zone =
+            !self.is_hidden(source) && self.effective_zone(source) == target_zone;
+        let source_was_before_target = match (
+            self.order.iter().position(|item| *item == source),
+            self.order.iter().position(|item| *item == target),
+        ) {
+            (Some(source_idx), Some(target_idx)) => source_idx < target_idx,
+            _ => false,
+        };
+
+        self.hidden.retain(|candidate| *candidate != source);
+        self.zones.insert(source, target_zone);
+        self.order.retain(|candidate| *candidate != source);
+
+        if let Some(target_idx) = self.order.iter().position(|item| *item == target) {
+            let insert_idx = if same_visible_zone && source_was_before_target {
+                target_idx + 1
+            } else {
+                target_idx
+            };
+            self.order.insert(insert_idx, source);
+        } else {
+            self.order.push(source);
+        }
+
+        *self != before
+    }
+
+    /// 将工具栏项投放到目标分区末尾；供空白分区接收与同区拖尾共用。
+    ///
+    /// 若源项已在目标分区可见且本身即为该区最后一个可见项，直接返回 `false` 以避免无意义的
+    /// 全局顺序改写与配置写盘；若目标分区尚无可见项则追加到 `order` 末尾。
+    /// 退役的 `Context` 项与违反 `allows_zone` 防自锁规则的目标分区直接拒绝。
+    ///
+    /// @author kongweiguang
+    pub fn reorder_drop_at_zone_end(
+        &mut self,
+        source: ToolbarItemId,
+        target_zone: ToolbarZone,
+    ) -> bool {
+        if matches!(source, ToolbarItemId::Tool(ToolRailToolId::Context))
+            || !source.allows_zone(target_zone)
+        {
+            return false;
+        }
+
+        let already_last_visible_in_zone =
+            !self.is_hidden(source)
+                && self.effective_zone(source) == target_zone
+                && self.order.contains(&source)
+                && self.order.iter().rev().find(|item| {
+                    !self.is_hidden(**item) && self.effective_zone(**item) == target_zone
+                }) == Some(&source);
+        if already_last_visible_in_zone {
+            return false;
+        }
+
+        let before = self.clone();
+        self.hidden.retain(|candidate| *candidate != source);
+        self.zones.insert(source, target_zone);
+        self.order.retain(|candidate| *candidate != source);
+
+        let last_visible_idx = self
+            .order
+            .iter()
+            .rposition(|item| !self.is_hidden(*item) && self.effective_zone(*item) == target_zone);
+        match last_visible_idx {
+            Some(index) => self.order.insert(index + 1, source),
+            None => self.order.push(source),
+        }
+
+        *self != before
+    }
+
+    /// 归一化顺序、显隐、六区归属与停靠位置：将遗留 `bottom` 无损并入 `zones` 并清空 `bottom`。
+    ///
+    /// 当配置仅含遗留 `bottom` 而缺少 `zones` 时，`bottom` 代表用户完整的右底区列表；
+    /// 需先将默认位于右底区的内置工具回落到右栏主区再应用 `bottom`，避免把用户已移出的
+    /// 日志图标强行拉回；全新缺省配置（`zones` 与 `bottom` 均为空）保持默认归属。
     ///
     /// @author kongweiguang
     pub(super) fn normalized(mut self) -> Self {
         let mut order = Vec::new();
-        for tool in self.order {
-            if !order.contains(&tool) {
-                order.push(tool);
+        for item in self.order {
+            if !order.contains(&item) {
+                order.push(item);
             }
         }
-        for tool in default_tool_rail_order() {
-            if !order.contains(&tool) {
-                order.push(tool);
+        for item in ToolbarItemId::default_toolbar_order() {
+            if !order.contains(&item) {
+                order.push(item);
             }
         }
+
         let mut hidden = Vec::new();
-        for tool in self.hidden {
-            if (order.contains(&tool) || matches!(tool, ToolRailToolId::Plugin(_)))
-                && !hidden.contains(&tool)
+        for item in self.hidden {
+            if (order.contains(&item)
+                || matches!(item, ToolbarItemId::Tool(ToolRailToolId::Plugin(_))))
+                && !hidden.contains(&item)
             {
-                hidden.push(tool);
+                hidden.push(item);
             }
         }
-        let customizable = order
-            .iter()
-            .copied()
-            .filter(|tool| *tool != ToolRailToolId::Context)
-            .collect::<Vec<_>>();
-        if !customizable.is_empty()
-            && customizable.iter().all(|tool| hidden.contains(tool))
-            && let Some(first) = customizable
-                .iter()
-                .find(|tool| !matches!(tool, ToolRailToolId::Plugin(_)))
-        {
-            hidden.retain(|tool| tool != first);
+
+        let mut zones = default_toolbar_zones();
+        if self.zones.is_empty() && !self.bottom.is_empty() {
+            for (item, zone) in &mut zones {
+                if matches!(item, ToolbarItemId::Tool(_)) && *zone == ToolbarZone::RightBottom {
+                    *zone = ToolbarZone::RightMain;
+                }
+            }
         }
-        let mut bottom = order
-            .iter()
-            .copied()
-            .filter(|tool| self.bottom.contains(tool))
-            .collect::<Vec<_>>();
         for tool in self.bottom {
-            if matches!(tool, ToolRailToolId::Plugin(_)) && !bottom.contains(&tool) {
-                bottom.push(tool);
+            let item = ToolbarItemId::Tool(tool);
+            if (order.contains(&item) || matches!(tool, ToolRailToolId::Plugin(_)))
+                && !self.zones.contains_key(&item)
+            {
+                zones.insert(item, ToolbarZone::RightBottom);
             }
         }
-        let mut placements = Self::default().panel_placements;
+        for (item, zone) in self.zones {
+            if order.contains(&item)
+                || matches!(item, ToolbarItemId::Tool(ToolRailToolId::Plugin(_)))
+            {
+                zones.insert(item, zone);
+            }
+        }
+        for (item, zone) in &mut zones {
+            if !item.allows_zone(*zone) {
+                *zone = item.default_zone();
+            }
+        }
+
+        let mut placements = default_panel_placements();
         for (tool, placement) in self.panel_placements {
-            if order.contains(&tool) || matches!(tool, ToolRailToolId::Plugin(_)) {
+            if order.contains(&ToolbarItemId::Tool(tool))
+                || matches!(tool, ToolRailToolId::Context | ToolRailToolId::Plugin(_))
+            {
                 placements.insert(tool, placement);
             }
         }
+
         self.order = order;
         self.hidden = hidden;
-        self.bottom = bottom;
+        self.zones = zones;
+        self.bottom = Vec::new();
         self.panel_placements = placements;
         self
     }
+}
+
+/// 生成全部 13 个内置工具栏项的默认分区映射，确保 `zones` 作为单一真相源完整覆盖。
+///
+/// @author kongweiguang
+fn default_toolbar_zones() -> BTreeMap<ToolbarItemId, ToolbarZone> {
+    ToolbarItemId::default_toolbar_order()
+        .into_iter()
+        .map(|item| (item, item.default_zone()))
+        .collect()
+}
+
+/// 生成当前八个内置工具的默认面板停靠映射，缺省统一贴靠右栏。
+///
+/// @author kongweiguang
+fn default_panel_placements() -> BTreeMap<ToolRailToolId, ToolRailPanelPlacement> {
+    default_tool_rail_order()
+        .into_iter()
+        .map(|tool| (tool, ToolRailPanelPlacement::Attached))
+        .collect()
 }
 
 /// 新安装顺序与 main 右栏一致，容器入口位于八项工具末尾。

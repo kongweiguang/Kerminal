@@ -60,7 +60,7 @@ impl CommandsView {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(11.))
+                            .text_size(theme.text_xs)
                             .text_color(theme.muted)
                             .child(description),
                     )
@@ -81,27 +81,27 @@ impl CommandsView {
         let mut panel = div()
             .id("commands-composer")
             .w_full()
-            .p_3()
+            .p(theme.metrics.panel_padding)
             .flex()
             .flex_col()
-            .gap_2()
+            .gap(theme.metrics.gap)
             .bg(theme.panel)
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap(theme.metrics.gap)
                     .child(
                         Input::new(&self.command_input)
                             .flex_1()
                             .min_w(px(0.))
-                            .h(px(32.)),
+                            .h(theme.metrics.control_height),
                     )
                     .child(
                         Button::new("commands-send")
                             .compact()
                             .w(px(88.))
-                            .h(px(32.))
+                            .h(theme.metrics.control_height)
                             .primary()
                             .label(crate::locale::text(
                                 if self.send_operation.active.is_some() { "发送中…" } else { "提交" },
@@ -123,7 +123,7 @@ impl CommandsView {
                     .flex()
                     .when(self.compact_layout, |row| row.flex_wrap())
                     .items_center()
-                    .gap_2()
+                    .gap(theme.metrics.gap)
                     .child(
                         Button::new("commands-record-toggle")
                             .compact()
@@ -157,7 +157,7 @@ impl CommandsView {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(11.))
+                            .text_size(theme.text_xs)
                             .text_color(theme.muted)
                             .child(crate::locale::text(
                                 "提交会写入当前交互终端；退出码不跟踪",
@@ -203,13 +203,13 @@ impl CommandsView {
             panel = panel.child(
                 div()
                     .id("commands-broadcast-confirm")
-                    .p_3()
+                    .p(theme.metrics.panel_padding)
                     .flex()
                     .flex_col()
-                    .gap_2()
-                    .rounded_md()
+                    .gap(theme.metrics.gap)
+                    .rounded(theme.control_radius)
                     .bg(theme.background)
-                    .text_size(px(12.))
+                    .text_size(theme.text_xs)
                     .child(crate::locale::text(
                         format!("将把以下命令写入 {target_list}："),
                         format!("This command will be sent to {target_list}:"),

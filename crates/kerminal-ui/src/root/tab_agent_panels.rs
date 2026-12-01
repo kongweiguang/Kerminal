@@ -155,7 +155,7 @@ impl RootView {
                     if root.host_shutdown_requested {
                         return;
                     }
-                    root.open_preferences_modal(window, cx);
+                    root.open_preferences_tab(window, cx);
                     root.preferences_panel.update(cx, |panel, cx| {
                         panel.show_agent_launcher_settings(window, cx);
                     });

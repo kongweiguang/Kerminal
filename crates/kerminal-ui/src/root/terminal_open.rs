@@ -7,10 +7,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::{future::Future, sync::Arc};
 
 use gpui_kit::{
-    AnyElement, AppContext as _, ClickEvent, Context, IntoElement, SharedString, Window,
+    AnyElement, AppContext as _, ClickEvent, Context, SharedString, Window,
+    assets::IconName,
     component::{
-        Disableable as _, WindowExt as _,
-        button::{Button, ButtonVariant},
+        Disableable as _, Sizable as _, WindowExt as _,
+        button::{Button, ButtonVariant, ButtonVariants as _},
     },
     div,
     prelude::*,
@@ -41,7 +42,9 @@ use super::{
 use crate::features::workspace_controller::{
     WorkspacePersistenceState, WorkspaceRestoreFailure, WorkspaceRestoreItemId,
 };
-use crate::features::workspace_tabs::append_shared_sftp_workbench_projection;
+use crate::features::workspace_tabs::{
+    append_preferences_tab_projection, append_shared_sftp_workbench_projection,
+};
 
 /// 工作区 CAS 回执供 Root 的退出门控使用，未知提交与回读确认必须保持不同结果。
 pub(super) enum WorkspaceSnapshotSaveCompletion {
@@ -1730,6 +1733,19 @@ impl RootView {
                     self.shared_sftp_workbench_is_selected(),
                 );
             }
+            if self.preferences_tab_open {
+                while tab_projections
+                    .iter()
+                    .any(|tab| tab.id == self.preferences_tab_id)
+                {
+                    self.preferences_tab_id = TabId::new();
+                }
+                append_preferences_tab_projection(
+                    &mut tab_projections,
+                    &self.preferences_tab_id,
+                    self.preferences_tab_is_selected(),
+                );
+            }
             self.workspace_tabs_view.update(cx, |tabs, cx| {
                 tabs.set_groups(Vec::new(), cx);
                 tabs.set_projection(tab_projections, cx);
@@ -1765,6 +1781,19 @@ impl RootView {
                 &mut tab_projections,
                 &self.sftp_workbench_tab_id,
                 self.shared_sftp_workbench_is_selected(),
+            );
+        }
+        if self.preferences_tab_open {
+            while tab_projections
+                .iter()
+                .any(|tab| tab.id == self.preferences_tab_id)
+            {
+                self.preferences_tab_id = TabId::new();
+            }
+            append_preferences_tab_projection(
+                &mut tab_projections,
+                &self.preferences_tab_id,
+                self.preferences_tab_is_selected(),
             );
         }
         let group_projections = controller.tab_group_projections();
@@ -1859,6 +1888,7 @@ impl RootView {
         };
         self.workspace_persistence_readback_in_flight = true;
         self.workspace_persistence_error = None;
+        self.workspace_persistence_notice_dismissed = false;
         let executor = self.services.executor.clone();
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -1964,9 +1994,11 @@ impl RootView {
         };
         if let Err(error) = result {
             self.workspace_persistence_error = Some(error.public_message().to_owned().into());
+            self.workspace_persistence_notice_dismissed = false;
             cx.notify();
             return;
         }
+        self.workspace_persistence_notice_dismissed = false;
         self.persist_workspace_snapshot(cx);
     }
 
@@ -2062,7 +2094,29 @@ impl RootView {
         });
     }
 
+    /// 收起持久化恢复浮层而不篡改底层状态机；若控制器已恢复清洁则一并清空残留错误。
+    /// 后续新的保存失败或退出准备阻断会重新展开浮层，保证既不挡住终端也不丢失恢复入口。
+    ///
+    /// @author kongweiguang
+    fn dismiss_workspace_persistence_notice(&mut self, cx: &mut Context<RootView>) {
+        if self.workspace_persistence_readback_in_flight {
+            return;
+        }
+        let controller_clean_or_missing = self
+            .workspace_controller
+            .as_ref()
+            .is_none_or(|c| matches!(c.persistence_state(), WorkspacePersistenceState::Clean));
+        if controller_clean_or_missing {
+            self.workspace_persistence_error = None;
+            self.workspace_persistence_notice_dismissed = false;
+        } else {
+            self.workspace_persistence_notice_dismissed = true;
+        }
+        cx.notify();
+    }
+
     /// 恢复提示悬浮于工作台而非改变终端网格；状态与按钮均来自现有 controller。
+    /// 允许用户临时收起避免长期遮挡终端，同时使用共享浮层材质与密度令牌保持视觉统一。
     ///
     /// @author kongweiguang
     pub(super) fn render_workspace_persistence_recovery(
@@ -2070,6 +2124,9 @@ impl RootView {
         window: &Window,
         cx: &mut Context<RootView>,
     ) -> Option<AnyElement> {
+        if self.workspace_persistence_notice_dismissed {
+            return None;
+        }
         let state = self
             .workspace_controller
             .as_ref()
@@ -2121,9 +2178,12 @@ impl RootView {
             ),
         };
         let theme = crate::theme::ThemeTokens::current(window, cx);
-        // 位置按窗口实际宽度限界，不改变已有工作台或终端布局。
-        let width = (window.bounds().size.width.as_f32() - 72.0).clamp(1.0, 420.0);
-        let mut buttons = div().flex().flex_wrap().gap_2();
+        // 位置按窗口实际宽度限界，贴于标题栏下方与右栏左侧，不改变已有工作台或终端布局。
+        const TOP_OFFSET: f32 = 48.0;
+        const RIGHT_OFFSET: f32 = 56.0;
+        const MAX_CARD_WIDTH: f32 = 420.0;
+        let width = (window.bounds().size.width.as_f32() - 72.0).clamp(1.0, MAX_CARD_WIDTH);
+        let mut buttons = div().flex().flex_wrap().gap(theme.metrics.gap);
         let disabled =
             self.workspace_persistence_readback_in_flight || self.pending_quit_intent.is_some();
         let resource_pending = self
@@ -2178,35 +2238,82 @@ impl RootView {
                     ),
             );
         }
+        let dismiss_label = crate::locale::text("收起提示", "Dismiss");
+        let header = div()
+            .w_full()
+            .flex()
+            .items_start()
+            .gap(theme.metrics.gap)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .text_size(theme.text_sm)
+                    .text_color(theme.error)
+                    .child(message),
+            )
+            .child(
+                Button::new("workspace-persistence-dismiss")
+                    .compact()
+                    .ghost()
+                    .with_size(px(24.))
+                    .icon(IconName::X)
+                    .disabled(self.workspace_persistence_readback_in_flight)
+                    .accessibility_label(dismiss_label.clone())
+                    .tooltip(dismiss_label)
+                    .on_click(cx.listener(|root, _: &ClickEvent, _, cx| {
+                        root.dismiss_workspace_persistence_notice(cx);
+                    })),
+            );
         let mut panel = div()
             .id("workspace-persistence-recovery")
             .absolute()
-            .top(px(56.0))
-            .right(px(56.0))
+            .top(px(TOP_OFFSET))
+            .right(px(RIGHT_OFFSET))
             .w(px(width))
             .flex()
             .flex_col()
-            .gap_2()
-            .p_3()
+            .gap(theme.metrics.gap)
+            .p(theme.metrics.panel_padding)
             .rounded(theme.radius)
             .border_1()
             .border_color(theme.border)
-            .bg(theme.materials.panel)
+            .bg(theme.floating_surface)
+            .shadow_md()
             .text_color(theme.foreground)
-            .child(div().text_color(theme.error).child(message));
+            .child(header);
         if let Some(error) = &self.workspace_persistence_error {
-            panel = panel.child(div().text_color(theme.muted).child(error.clone()));
+            panel = panel.child(
+                div()
+                    .text_size(theme.text_xs)
+                    .text_color(theme.muted)
+                    .child(error.clone()),
+            );
         }
         if resource_pending {
-            panel = panel.child(crate::locale::text(
-                "请先完成当前工作区资源操作。",
-                "Finish the current workspace resource operation first.",
-            ));
+            panel = panel.child(
+                div()
+                    .text_size(theme.text_xs)
+                    .text_color(theme.muted)
+                    .child(crate::locale::text(
+                        "请先完成当前工作区资源操作。",
+                        "Finish the current workspace resource operation first.",
+                    )),
+            );
         }
         if self.workspace_persistence_readback_in_flight {
-            panel = panel.child(crate::locale::text("正在核对…", "Verifying…"));
+            panel = panel.child(
+                div()
+                    .text_size(theme.text_xs)
+                    .text_color(theme.muted)
+                    .child(crate::locale::text("正在核对…", "Verifying…")),
+            );
         }
-        Some(panel.child(buttons).into_any_element())
+        Some(crate::ui_backdrop::floating_surface(
+            panel.child(buttons),
+            theme,
+            theme.radius,
+        ))
     }
 
     /// CAS 保存唯一 typed snapshot；transient 资源先归一化，再通过同一 application service 落盘。
@@ -2288,6 +2395,7 @@ impl RootView {
             Err(error) => {
                 self.status = Some(error.public_message().into());
                 self.workspace_persistence_error = Some(error.public_message().to_owned().into());
+                self.workspace_persistence_notice_dismissed = false;
                 cx.notify();
                 completion(
                     self,
@@ -2306,23 +2414,35 @@ impl RootView {
         {
             Some(Ok(Some(request))) => request,
             Some(Ok(None)) => {
-                let busy = self
+                let completion_result = match self
                     .workspace_controller
                     .as_ref()
-                    .is_some_and(|controller| controller.has_unsaved_or_pending_work());
-                if !busy {
-                    self.workspace_persistence_error = None;
-                    cx.notify();
-                }
-                completion(
-                    self,
-                    if busy {
+                    .map(|controller| controller.persistence_state())
+                {
+                    Some(WorkspacePersistenceState::Conflict { .. }) => {
+                        WorkspaceSnapshotSaveCompletion::Conflict
+                    }
+                    Some(WorkspacePersistenceState::OutcomeUnknown { .. }) => {
+                        WorkspaceSnapshotSaveCompletion::OutcomeUnknown
+                    }
+                    Some(WorkspacePersistenceState::ReadbackConfirmedUncommitted { .. }) => {
+                        WorkspaceSnapshotSaveCompletion::ReadbackConfirmedUncommitted
+                    }
+                    _ if self
+                        .workspace_controller
+                        .as_ref()
+                        .is_some_and(|controller| controller.has_unsaved_or_pending_work()) =>
+                    {
                         WorkspaceSnapshotSaveCompletion::Busy
-                    } else {
+                    }
+                    _ => {
+                        self.workspace_persistence_error = None;
+                        self.workspace_persistence_notice_dismissed = false;
+                        cx.notify();
                         WorkspaceSnapshotSaveCompletion::NoChanges
-                    },
-                    cx,
-                );
+                    }
+                };
+                completion(self, completion_result, cx);
                 return;
             }
             None => {
@@ -2331,6 +2451,7 @@ impl RootView {
                     "Workspace state became unavailable before saving.",
                 );
                 self.workspace_persistence_error = Some(message.clone());
+                self.workspace_persistence_notice_dismissed = false;
                 cx.notify();
                 completion(self, WorkspaceSnapshotSaveCompletion::Failed(message), cx);
                 return;
@@ -2338,6 +2459,7 @@ impl RootView {
             Some(Err(error)) => {
                 self.status = Some(error.public_message().to_owned().into());
                 self.workspace_persistence_error = Some(error.public_message().to_owned().into());
+                self.workspace_persistence_notice_dismissed = false;
                 cx.notify();
                 completion(
                     self,
@@ -2531,6 +2653,17 @@ impl RootView {
 
                 if let WorkspaceSnapshotSaveCompletion::Failed(message) = &completion_result {
                     root.workspace_persistence_error = Some(message.clone());
+                }
+                match &completion_result {
+                    WorkspaceSnapshotSaveCompletion::Saved
+                    | WorkspaceSnapshotSaveCompletion::NoChanges
+                    | WorkspaceSnapshotSaveCompletion::Conflict
+                    | WorkspaceSnapshotSaveCompletion::ReadbackConfirmedUncommitted
+                    | WorkspaceSnapshotSaveCompletion::OutcomeUnknown
+                    | WorkspaceSnapshotSaveCompletion::Failed(_) => {
+                        root.workspace_persistence_notice_dismissed = false;
+                    }
+                    WorkspaceSnapshotSaveCompletion::Busy => {}
                 }
 
                 // finish_save compares the full source snapshot and leaves later UI edits dirty.

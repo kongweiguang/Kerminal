@@ -3,8 +3,8 @@
 //! @author kongweiguang
 
 use super::{
-    SplitDirectionIntent, WorkspacePaneEvent, pane_more_menu_groups, split_button_icon,
-    split_event, split_target_request_event,
+    PaneMoreAction, SplitDirectionIntent, WorkspacePaneEvent, pane_more_menu_groups,
+    split_button_icon, split_event, split_target_request_event,
 };
 use crate::keybindings::KeybindingAction;
 use gpui_kit::assets::IconName;
@@ -102,24 +102,22 @@ fn split_icons_remain_fixed_for_each_axis() {
     assert_eq!(split_button_icon(SplitDirection::Vertical), IconName::Rows2);
 }
 
-/// 分屏页头“更多终端操作”菜单固定三组动作；仅多分屏且未处于候选锁定时允许放大/还原分屏，
-/// 文案随放大状态切换且不增减条目。
+/// 分屏页头“更多终端操作”菜单固定三组实用动作；单分屏或候选锁定时禁用多分屏动作，
+/// 录制/导出服务未装配时禁用对应项，文案随放大状态切换且不增减条目。
 ///
 /// @author kongweiguang
 #[test]
 fn pane_more_menu_groups_reflect_pane_count_and_zoom_state() {
-    let single = pane_more_menu_groups(1, false, false);
+    let single = pane_more_menu_groups(1, false, false, true, true);
     assert_eq!(
         single[0]
             .iter()
             .map(|entry| entry.action)
             .collect::<Vec<_>>(),
         vec![
-            KeybindingAction::TerminalQuickSelect,
-            KeybindingAction::TerminalToggleCopyMode,
-            KeybindingAction::TerminalCopyLastCommandOutput,
-            KeybindingAction::TerminalJumpPreviousPrompt,
-            KeybindingAction::TerminalJumpNextPrompt,
+            PaneMoreAction::Keybinding(KeybindingAction::TerminalSearch),
+            PaneMoreAction::Keybinding(KeybindingAction::TerminalDuplicateTab),
+            PaneMoreAction::Reconnect,
         ]
     );
     assert_eq!(
@@ -128,10 +126,9 @@ fn pane_more_menu_groups_reflect_pane_count_and_zoom_state() {
             .map(|entry| entry.action)
             .collect::<Vec<_>>(),
         vec![
-            KeybindingAction::TerminalTogglePaneZoom,
-            KeybindingAction::TerminalZoomIn,
-            KeybindingAction::TerminalZoomOut,
-            KeybindingAction::TerminalZoomReset,
+            PaneMoreAction::Keybinding(KeybindingAction::TerminalToggleBroadcast),
+            PaneMoreAction::Keybinding(KeybindingAction::TerminalTogglePaneZoom),
+            PaneMoreAction::Keybinding(KeybindingAction::TerminalZoomReset),
         ]
     );
     assert_eq!(
@@ -140,21 +137,32 @@ fn pane_more_menu_groups_reflect_pane_count_and_zoom_state() {
             .map(|entry| entry.action)
             .collect::<Vec<_>>(),
         vec![
-            KeybindingAction::TerminalToggleSessionLog,
-            KeybindingAction::TerminalClearScrollback,
+            PaneMoreAction::ExportOutput,
+            PaneMoreAction::OpenRecordings,
+            PaneMoreAction::Keybinding(KeybindingAction::TerminalClearScrollback),
         ]
     );
     assert!(!single[1][0].enabled);
-    assert_eq!(single[1][0].zh_label, "放大分屏");
+    assert!(!single[1][1].enabled);
+    assert_eq!(single[1][1].zh_label, "放大分屏");
+    assert!(single[0][2].enabled);
+    assert!(single[2][0].enabled);
+    assert!(single[2][1].enabled);
 
-    let multi = pane_more_menu_groups(2, false, false);
+    let multi = pane_more_menu_groups(2, false, false, false, false);
     assert!(multi[1][0].enabled);
-    assert_eq!(multi[1][0].zh_label, "放大分屏");
+    assert!(multi[1][1].enabled);
+    assert_eq!(multi[1][1].zh_label, "放大分屏");
+    assert!(!multi[0][2].enabled);
+    assert!(!multi[2][0].enabled);
+    assert!(!multi[2][1].enabled);
 
-    let zoomed = pane_more_menu_groups(2, true, false);
-    assert!(zoomed[1][0].enabled);
-    assert_eq!(zoomed[1][0].zh_label, "还原分屏");
+    let zoomed = pane_more_menu_groups(2, true, false, true, true);
+    assert!(zoomed[1][1].enabled);
+    assert_eq!(zoomed[1][1].zh_label, "还原分屏");
 
-    let locked = pane_more_menu_groups(2, false, true);
+    let locked = pane_more_menu_groups(2, false, true, true, true);
+    assert!(!locked[0][2].enabled);
     assert!(!locked[1][0].enabled);
+    assert!(!locked[1][1].enabled);
 }

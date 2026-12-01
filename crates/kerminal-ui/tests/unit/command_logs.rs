@@ -52,11 +52,15 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-use super::super::history_query::{HistoryScope, PAGE_SIZE, page_window};
+use super::super::history_query::{
+    HistoryScope, PAGE_SIZE, history_timestamp, history_workspace_metadata, page_window,
+    source_label, target_label,
+};
 use super::{
-    HistoryFillFeedback, HistoryFillStatus, HistoryReadKey, LogsTarget, LogsTerminalFillCompleted,
-    LogsView, history_count_label, history_fill_command_is_valid, history_fill_completion_matches,
-    operation_matches_target, response_matches_request,
+    HistoryFillFeedback, HistoryFillStatus, HistoryReadKey, LogsPanelTab, LogsRecordingEvent,
+    LogsTarget, LogsTerminalFillCompleted, LogsView, format_history_metadata, history_count_label,
+    history_fill_command_is_valid, history_fill_completion_matches, operation_matches_target,
+    recordings::recording_open_tooltip, response_matches_request,
 };
 
 impl LogsView {
@@ -3341,4 +3345,689 @@ fn late_mutation_receipt_does_not_write_back_into_new_interaction(app: &mut Test
         );
     });
     assert!(visual.debug_bounds("rr-logs-action-status").is_none());
+}
+
+/// 非 User 来源的悬浮说明不得重复拼接工作目录或主机名，并仍保留稳定 HostId 便于核对。
+///
+/// @author kongweiguang
+#[test]
+fn non_user_history_metadata_tooltip_never_duplicates_cwd_or_host() {
+    let host_id = HostId::parse("prod-web-01").expect("valid host identity");
+    let host_display_names = HashMap::from([(host_id.clone(), "Prod Web".into())]);
+
+    for source in [
+        CommandHistorySource::User,
+        CommandHistorySource::Broadcast,
+        CommandHistorySource::Snippet,
+        CommandHistorySource::Workflow,
+        CommandHistorySource::Tool,
+    ] {
+        let mut entry = history_entry();
+        entry.source = source;
+        entry.cwd = Some("/srv/app".to_owned());
+        entry.created_at = "1800000000".to_owned();
+
+        let (visible, tooltip) = format_history_metadata(&entry, None, &host_display_names);
+        assert_eq!(
+            visible.matches("/srv/app").count(),
+            1,
+            "visible metadata must include cwd once for {source:?}: {visible}"
+        );
+        assert_eq!(
+            tooltip.matches("/srv/app").count(),
+            1,
+            "tooltip must not duplicate cwd for {source:?}: {tooltip}"
+        );
+
+        // 无 cwd、有主机显示名时，悬浮说明补出稳定 ID，但不能重复拼接主机名称。
+        entry.cwd = None;
+        entry.remote_host_id = Some(host_id.clone());
+        let (host_visible, host_tooltip) =
+            format_history_metadata(&entry, None, &host_display_names);
+        assert_eq!(
+            host_visible.matches("Prod Web").count(),
+            1,
+            "visible metadata must show host name once for {source:?}: {host_visible}"
+        );
+        assert_eq!(
+            host_tooltip.matches("Prod Web").count(),
+            1,
+            "tooltip must not duplicate host name for {source:?}: {host_tooltip}"
+        );
+        assert!(
+            host_tooltip.contains(host_id.as_str()),
+            "tooltip must preserve stable HostId for {source:?}: {host_tooltip}"
+        );
+    }
+}
+
+/// 命令工作区历史行与录制打开提示使用统一本地化标签与本机时间格式，不泄露原始枚举或 Unix 秒。
+///
+/// @author kongweiguang
+#[test]
+fn workspace_history_metadata_formats_localized_labels_and_local_timestamp() {
+    let mut entry = history_entry();
+    entry.source = CommandHistorySource::Snippet;
+    entry.target = CommandHistoryTarget::Ssh;
+    entry.cwd = Some("/opt/release".to_owned());
+    entry.created_at = "1800000000".to_owned();
+
+    let formatted = history_workspace_metadata(&entry);
+    let expected_time = history_timestamp("1800000000");
+    assert!(formatted.contains(source_label(CommandHistorySource::Snippet).as_ref()));
+    assert!(formatted.contains(target_label(CommandHistoryTarget::Ssh).as_ref()));
+    assert!(formatted.contains("/opt/release"));
+    assert!(formatted.contains(&expected_time));
+    assert!(
+        !formatted.contains("1800000000"),
+        "raw Unix seconds must not leak into workspace history metadata: {formatted}"
+    );
+
+    entry.cwd = Some("   ".to_owned());
+    let fallback = history_workspace_metadata(&entry);
+    assert!(
+        fallback
+            .contains(crate::locale::text("工作目录未知", "Working directory unknown").as_ref()),
+        "blank cwd should fall back to localized unknown label: {fallback}"
+    );
+
+    let cast_tooltip = recording_open_tooltip(
+        kerminal_application::sessions::logging::SessionLogFormat::AsciicastV2,
+    );
+    let log_tooltip = recording_open_tooltip(
+        kerminal_application::sessions::logging::SessionLogFormat::PlainText,
+    );
+    assert!(
+        cast_tooltip.contains(".cast"),
+        "asciicast tooltip should explain opening raw .cast file: {cast_tooltip}"
+    );
+    assert_ne!(cast_tooltip, log_tooltip);
+}
+
+/// 右栏清空命令历史必须经过二次确认，且目标切换后旧目标确认立即失效，不得误清当前终端。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn clear_history_requires_confirmation_and_rejects_stale_target(app: &mut TestAppContext) {
+    app.update(gpui_kit::init);
+    let runtime = Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test runtime");
+    let executor = ApplicationTaskExecutor::new(runtime.handle().clone());
+    let list_calls = Arc::new(AtomicUsize::new(0));
+    let clear_calls = Arc::new(AtomicUsize::new(0));
+    let pane = PaneId::parse("pane-logs-clear-confirm").expect("valid pane identity");
+    let history = Arc::new(ScriptedMutationHistory {
+        list_calls: list_calls.clone(),
+        delete_calls: Arc::new(AtomicUsize::new(0)),
+        clear_calls: clear_calls.clone(),
+        gate_list_call: None,
+        gate: None,
+        fail_list_call: None,
+        delete_gate: None,
+        entries: mutation_entries(&pane),
+        delete_result: Ok(true),
+        clear_result: Ok(2),
+    });
+    let (commands, _catalog_calls) = root_commands_service::commands_service_with_history(
+        history,
+        Arc::new(EmptySessionService),
+    );
+    let (view, visual) = mount_logs_view(app, Arc::new(commands), executor);
+    let target_a = local_logs_target("session-logs-clear-a", "pane-logs-clear-confirm");
+    let target_b = local_logs_target("session-logs-clear-b", "pane-logs-clear-other");
+
+    visual.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.set_active(true, cx);
+            view.set_target(Some(target_a.clone()), cx);
+        });
+    });
+    wait_until(&runtime, visual, "clear confirm baseline", |visual| {
+        visual.update(|_, app| {
+            let logs = view.read(app);
+            !logs.loading && list_calls.load(Ordering::Acquire) >= 1
+        })
+    });
+
+    // 发起确认仅冻结目标，不立即触发清空；取消后保持 0 次清空调用。
+    let armed = visual
+        .update(|_, app| view.update(app, |view, cx| view.arm_clear_history_confirmation(cx)));
+    assert_eq!(armed, Some(target_a.clone()));
+    assert_eq!(clear_calls.load(Ordering::Acquire), 0);
+    visual.update(|_, app| {
+        view.update(app, |view, cx| view.cancel_clear_history_confirmation(cx));
+    });
+    assert_eq!(
+        visual.update(|_, app| view.read(app).pending_clear_confirmation.clone()),
+        None
+    );
+    assert_eq!(clear_calls.load(Ordering::Acquire), 0);
+
+    // 再次发起确认后切换目标：旧目标确认必须自动作废，迟到确认不得误清空新目标。
+    let armed = visual
+        .update(|_, app| view.update(app, |view, cx| view.arm_clear_history_confirmation(cx)));
+    assert_eq!(armed, Some(target_a.clone()));
+    visual.update(|_, app| {
+        view.update(app, |view, cx| view.set_target(Some(target_b), cx));
+    });
+    wait_until(&runtime, visual, "target_b loaded", |visual| {
+        visual.update(|_, app| {
+            let logs = view.read(app);
+            !logs.loading && list_calls.load(Ordering::Acquire) >= 2
+        })
+    });
+    let stale_confirmed = visual
+        .update(|_, app| view.update(app, |view, cx| view.confirm_clear_history(&target_a, cx)));
+    assert!(!stale_confirmed);
+    assert_eq!(clear_calls.load(Ordering::Acquire), 0);
+
+    // 切回原目标后确认清空才会真正调用一次仓储清理。
+    visual.update(|_, app| {
+        view.update(app, |view, cx| view.set_target(Some(target_a.clone()), cx));
+    });
+    wait_until(&runtime, visual, "target_a reloaded", |visual| {
+        visual.update(|_, app| {
+            let logs = view.read(app);
+            !logs.loading && list_calls.load(Ordering::Acquire) >= 3
+        })
+    });
+    assert_eq!(
+        visual
+            .update(|_, app| view.update(app, |view, cx| view.arm_clear_history_confirmation(cx))),
+        Some(target_a.clone())
+    );
+    let confirmed = visual
+        .update(|_, app| view.update(app, |view, cx| view.confirm_clear_history(&target_a, cx)));
+    assert!(confirmed);
+    wait_until(&runtime, visual, "clear confirmed settled", |visual| {
+        visual.update(|_, app| {
+            let logs = view.read(app);
+            !logs.loading && clear_calls.load(Ordering::Acquire) >= 1
+        })
+    });
+    assert_eq!(clear_calls.load(Ordering::Acquire), 1);
+}
+
+/// 常规复制/删除反馈留在固定头部槽位，绝不改变历史卡片或列表容器高度而触发分页重算跳动。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn action_status_keeps_history_card_and_list_bounds_stable(app: &mut TestAppContext) {
+    app.update(gpui_kit::init);
+    let runtime = Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test runtime");
+    let executor = ApplicationTaskExecutor::new(runtime.handle().clone());
+    let list_calls = Arc::new(AtomicUsize::new(0));
+    let pane = PaneId::parse("pane-logs-stable").expect("valid pane identity");
+    let history = Arc::new(ScriptedMutationHistory {
+        list_calls: list_calls.clone(),
+        delete_calls: Arc::new(AtomicUsize::new(0)),
+        clear_calls: Arc::new(AtomicUsize::new(0)),
+        gate_list_call: None,
+        gate: None,
+        fail_list_call: None,
+        delete_gate: None,
+        entries: mutation_entries(&pane),
+        delete_result: Ok(true),
+        clear_result: Ok(2),
+    });
+    let (commands, _catalog_calls) = root_commands_service::commands_service_with_history(
+        history,
+        Arc::new(EmptySessionService),
+    );
+    let (view, visual) = mount_logs_view(app, Arc::new(commands), executor);
+    let target = local_logs_target("session-logs-stable", "pane-logs-stable");
+
+    visual.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.set_active(true, cx);
+            view.set_target(Some(target), cx);
+        });
+    });
+    wait_until(&runtime, visual, "stable bounds baseline", |visual| {
+        visual.update(|_, app| {
+            let logs = view.read(app);
+            !logs.loading && list_calls.load(Ordering::Acquire) >= 1
+        })
+    });
+    draw_logs(visual);
+    let baseline_card = visual
+        .debug_bounds("rr-logs-card")
+        .expect("history card should render");
+    let baseline_list = visual
+        .debug_bounds("rr-logs-list")
+        .expect("history list should render");
+    assert!(visual.debug_bounds("rr-logs-action-status").is_none());
+
+    // 复制成功设置局部图标标记并展示头部反馈，卡片与列表边界必须完全不变。
+    visual.update(|_, app| {
+        view.update(app, |view, cx| view.copy_entry("history-entry-a1", cx));
+    });
+    draw_logs(visual);
+    assert!(visual.debug_bounds("rr-logs-action-status").is_some());
+    assert_eq!(
+        visual.update(|_, app| view.read(app).copied_entry_id.clone()),
+        Some("history-entry-a1".to_owned())
+    );
+    assert_eq!(
+        visual.debug_bounds("rr-logs-card"),
+        Some(baseline_card),
+        "copy feedback must not shrink or shift logs-history-card"
+    );
+    assert_eq!(
+        visual.debug_bounds("rr-logs-list"),
+        Some(baseline_list),
+        "copy feedback must not shift logs-history-list"
+    );
+}
+
+/// 筛选命中 0 条时展示“无匹配”与一键清除筛选按钮，点击后一次重置搜索词与来源并恢复列表。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn no_match_shows_clear_filters_and_resets_query_and_source(app: &mut TestAppContext) {
+    app.update(gpui_kit::init);
+    let runtime = Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test runtime");
+    let executor = ApplicationTaskExecutor::new(runtime.handle().clone());
+    let history_calls = Arc::new(AtomicUsize::new(0));
+    let history = Arc::new(ScriptedHistory {
+        calls: history_calls.clone(),
+        gates: BTreeMap::new(),
+        replies: vec![
+            ScriptedReply::EntriesA,
+            ScriptedReply::Empty,
+            ScriptedReply::Empty,
+            ScriptedReply::EntriesA,
+        ],
+    });
+    let (commands, _catalog_calls) = root_commands_service::commands_service_with_history(
+        history,
+        Arc::new(EmptySessionService),
+    );
+    let (view, visual) = mount_logs_view(app, Arc::new(commands), executor);
+    let target = local_logs_target("session-logs-nomatch", "pane-logs-nomatch");
+
+    visual.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.set_active(true, cx);
+            view.set_target(Some(target), cx);
+        });
+    });
+    wait_until(&runtime, visual, "nomatch baseline", |visual| {
+        visual.update(|_, app| {
+            let logs = view.read(app);
+            !logs.loading && history_calls.load(Ordering::Acquire) >= 1
+        })
+    });
+    draw_logs(visual);
+    assert!(visual.debug_bounds("rr-logs-clear-filters").is_none());
+
+    visual.update(|window, app| {
+        view.update(app, |view, cx| {
+            view.query.update(cx, |input, cx| {
+                input.set_value("nomatch".to_owned(), window, cx)
+            });
+            view.set_query("nomatch".to_owned(), cx);
+        });
+    });
+    wait_until(&runtime, visual, "nomatch query empty reply", |visual| {
+        visual.update(|_, app| {
+            let logs = view.read(app);
+            !logs.loading && history_calls.load(Ordering::Acquire) >= 2
+        })
+    });
+    visual.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.set_source(Some(CommandHistorySource::Tool), cx);
+        });
+    });
+    wait_until(&runtime, visual, "nomatch source empty reply", |visual| {
+        visual.update(|_, app| {
+            let logs = view.read(app);
+            !logs.loading
+                && history_calls.load(Ordering::Acquire) >= 3
+                && logs.history_snapshot_is_current()
+                && logs.entries.is_empty()
+        })
+    });
+    draw_logs(visual);
+    assert!(visual.debug_bounds("rr-logs-empty").is_some());
+    assert!(
+        visual.debug_bounds("rr-logs-clear-filters").is_some(),
+        "filtered empty result must show the one-click clear filters button"
+    );
+
+    let calls_before_clear = history_calls.load(Ordering::Acquire);
+    visual.update(|window, app| {
+        view.update(app, |view, cx| view.clear_filters(window, cx));
+    });
+    wait_until(&runtime, visual, "cleared filters reload", |visual| {
+        visual.update(|_, app| {
+            let logs = view.read(app);
+            !logs.loading && history_calls.load(Ordering::Acquire) > calls_before_clear
+        })
+    });
+    draw_logs(visual);
+    visual.update(|_, app| {
+        let logs = view.read(app);
+        assert!(logs.query_value.is_empty());
+        assert!(logs.query.read(app).value().is_empty());
+        assert_eq!(logs.source, None);
+        assert!(!logs.has_active_filters());
+        assert_eq!(logs.displayed_entries().len(), 2);
+    });
+    assert!(visual.debug_bounds("rr-logs-clear-filters").is_none());
+}
+
+/// 录制管理测试用的内存日志仓储：支持列表读取、删除计数与错误注入，不触碰真实磁盘。
+///
+/// @author kongweiguang
+struct ScriptedSessionLogRepository {
+    records: std::sync::Mutex<Vec<kerminal_application::sessions::logging::SessionLogRecord>>,
+    list_calls: Arc<AtomicUsize>,
+    delete_calls: Arc<AtomicUsize>,
+}
+
+#[async_trait]
+impl kerminal_application::sessions::logging::SessionLogRepository
+    for ScriptedSessionLogRepository
+{
+    async fn start(
+        &self,
+        _cancellation: CancellationToken,
+        _request: kerminal_application::sessions::logging::SessionLogStartRequest,
+    ) -> AppResult<kerminal_application::sessions::logging::SessionLogState> {
+        Err(AppError::unsupported("scripted session log start"))
+    }
+
+    async fn stop(
+        &self,
+        _cancellation: CancellationToken,
+        _session_id: SessionId,
+    ) -> AppResult<kerminal_application::sessions::logging::SessionLogState> {
+        Err(AppError::unsupported("scripted session log stop"))
+    }
+
+    async fn state(
+        &self,
+        _cancellation: CancellationToken,
+        _session_id: SessionId,
+    ) -> AppResult<kerminal_application::sessions::logging::SessionLogState> {
+        Ok(kerminal_application::sessions::logging::SessionLogState::inactive())
+    }
+
+    async fn list_records(
+        &self,
+        _cancellation: CancellationToken,
+    ) -> AppResult<Vec<kerminal_application::sessions::logging::SessionLogRecord>> {
+        self.list_calls.fetch_add(1, Ordering::AcqRel);
+        Ok(self.records.lock().expect("scripted records lock").clone())
+    }
+
+    async fn delete_record(
+        &self,
+        _cancellation: CancellationToken,
+        file_name: String,
+    ) -> AppResult<()> {
+        self.delete_calls.fetch_add(1, Ordering::AcqRel);
+        let mut records = self.records.lock().expect("scripted records lock");
+        records.retain(|record| record.file_name != file_name);
+        Ok(())
+    }
+}
+
+/// 停止录制防重入与回执收敛、删除录制二次确认、切页/隐藏清理瞬态状态与保存片段事件闭环。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn recordings_stop_busy_guard_delete_confirm_and_save_snippet_event(app: &mut TestAppContext) {
+    use kerminal_application::sessions::logging::{
+        SessionLogFormat, SessionLogRecord, SessionLogService,
+    };
+
+    app.update(gpui_kit::init);
+    let runtime = Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test runtime");
+    let executor = ApplicationTaskExecutor::new(runtime.handle().clone());
+    let pane = PaneId::parse("pane-logs-rec").expect("valid pane identity");
+    let history = Arc::new(ScriptedMutationHistory {
+        list_calls: Arc::new(AtomicUsize::new(0)),
+        delete_calls: Arc::new(AtomicUsize::new(0)),
+        clear_calls: Arc::new(AtomicUsize::new(0)),
+        gate_list_call: None,
+        gate: None,
+        fail_list_call: None,
+        delete_gate: None,
+        entries: mutation_entries(&pane),
+        delete_result: Ok(true),
+        clear_result: Ok(0),
+    });
+    let (commands, _catalog_calls) = root_commands_service::commands_service_with_history(
+        history,
+        Arc::new(EmptySessionService),
+    );
+    let (view, visual) = mount_logs_view(app, Arc::new(commands), executor);
+
+    let active_session_id = SessionId::parse("session-rec-active").expect("valid session id");
+    let list_calls = Arc::new(AtomicUsize::new(0));
+    let delete_calls = Arc::new(AtomicUsize::new(0));
+    let repo = Arc::new(ScriptedSessionLogRepository {
+        records: std::sync::Mutex::new(vec![
+            SessionLogRecord {
+                file_name: "active.cast".to_owned(),
+                path: "/tmp/active.cast".to_owned(),
+                format: SessionLogFormat::AsciicastV2,
+                bytes: 512,
+                modified_unix_secs: 1_800_000_000,
+                active: true,
+                active_session_id: Some(active_session_id.clone()),
+                exported: false,
+                title: Some("Active Shell".to_owned()),
+            },
+            SessionLogRecord {
+                file_name: "done.log".to_owned(),
+                path: "/tmp/done.log".to_owned(),
+                format: SessionLogFormat::PlainText,
+                bytes: 2048,
+                modified_unix_secs: 1_800_000_000,
+                active: false,
+                active_session_id: None,
+                exported: true,
+                title: Some("Done Shell".to_owned()),
+            },
+        ]),
+        list_calls: list_calls.clone(),
+        delete_calls: delete_calls.clone(),
+    });
+    let emitted = Rc::new(RefCell::new(Vec::<LogsRecordingEvent>::new()));
+    let emitted_listener = emitted.clone();
+    let _subscription = visual.update(|_, app| {
+        app.subscribe(&view, move |_, event: &LogsRecordingEvent, _| {
+            emitted_listener.borrow_mut().push(event.clone());
+        })
+    });
+
+    let target = local_logs_target("session-logs-rec", "pane-logs-rec");
+    visual.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.set_session_logs_service(Some(SessionLogService::new(repo.clone())), cx);
+            view.set_active(true, cx);
+            view.set_target(Some(target), cx);
+        });
+    });
+    wait_until(
+        &runtime,
+        visual,
+        "history and recordings baseline",
+        |visual| {
+            visual.update(|_, app| {
+                let logs = view.read(app);
+                !logs.loading && logs.history_snapshot_is_current() && logs.recordings.loaded
+            })
+        },
+    );
+
+    // 历史行“保存为片段…”发出类型化事件。
+    let saved = visual.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.save_entry_as_snippet("history-entry-a1", cx)
+        })
+    });
+    assert!(saved);
+    assert_eq!(
+        emitted.borrow().last(),
+        Some(&LogsRecordingEvent::SaveCommandAsSnippet {
+            command: "mutation-command-a1".to_owned(),
+        })
+    );
+
+    // 停止录制防重入：在途期间第二次点击被忽略；失败回执解除忙态并展示错误；成功回执解除忙态并刷新。
+    visual.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.select_tab(LogsPanelTab::Recordings, cx)
+        });
+    });
+    wait_until(&runtime, visual, "recordings tab loaded", |visual| {
+        visual.update(|_, app| !view.read(app).recordings.loading)
+    });
+    assert!(visual.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.request_stop_recording(active_session_id.clone(), cx)
+        })
+    }));
+    assert!(!visual.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.request_stop_recording(active_session_id.clone(), cx)
+        })
+    }));
+    assert!(visual.update(|_, app| {
+        view.read(app)
+            .recordings
+            .stopping_sessions
+            .contains(&active_session_id)
+    }));
+
+    visual.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.finish_stop_recording(&active_session_id, Some("stop failed".to_owned()), cx);
+        });
+    });
+    visual.update(|_, app| {
+        let logs = view.read(app);
+        assert!(
+            !logs
+                .recordings
+                .stopping_sessions
+                .contains(&active_session_id)
+        );
+        assert_eq!(logs.recordings.error.as_deref(), Some("stop failed"));
+    });
+
+    let lists_before_stop_ok = list_calls.load(Ordering::Acquire);
+    assert!(visual.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.request_stop_recording(active_session_id.clone(), cx)
+        })
+    }));
+    visual.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.finish_stop_recording(&active_session_id, None, cx);
+        });
+    });
+    wait_until(
+        &runtime,
+        visual,
+        "recordings refreshed after stop",
+        |visual| {
+            visual.update(|_, app| {
+                !view.read(app).recordings.loading
+                    && list_calls.load(Ordering::Acquire) > lists_before_stop_ok
+            })
+        },
+    );
+    assert!(visual.update(|_, app| view.read(app).recordings.stopping_sessions.is_empty()));
+
+    // 删除录制二次确认：拒绝活动录制；接受已结束录制；切页或隐藏自动清理瞬态状态与待确认态。
+    assert!(!visual.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.arm_delete_recording_confirmation("active.cast".to_owned(), cx)
+        })
+    }));
+    assert!(visual.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.recordings.status = Some("transient".to_owned());
+            view.recordings.copied_file = Some("done.log".to_owned());
+            view.arm_delete_recording_confirmation("done.log".to_owned(), cx)
+        })
+    }));
+    visual.update(|_, app| {
+        view.update(app, |view, cx| view.select_tab(LogsPanelTab::History, cx));
+    });
+    visual.update(|_, app| {
+        let logs = view.read(app);
+        assert!(logs.recordings.status.is_none());
+        assert!(logs.recordings.copied_file.is_none());
+        assert!(logs.recordings.pending_delete_recording.is_none());
+    });
+    assert!(!visual.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.confirm_delete_recording("done.log", cx)
+        })
+    }));
+    assert_eq!(delete_calls.load(Ordering::Acquire), 0);
+
+    // 切回录制页并完成二次确认后才真正删除文件。
+    visual.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.select_tab(LogsPanelTab::Recordings, cx)
+        });
+    });
+    wait_until(
+        &runtime,
+        visual,
+        "recordings reloaded before delete",
+        |visual| visual.update(|_, app| !view.read(app).recordings.loading),
+    );
+    assert!(visual.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.arm_delete_recording_confirmation("done.log".to_owned(), cx)
+        })
+    }));
+    assert!(visual.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.confirm_delete_recording("done.log", cx)
+        })
+    }));
+    wait_until(
+        &runtime,
+        visual,
+        "recording deleted and reloaded",
+        |visual| {
+            visual.update(|_, app| {
+                let logs = view.read(app);
+                logs.recordings.deleting_file.is_none()
+                    && !logs.recordings.loading
+                    && delete_calls.load(Ordering::Acquire) >= 1
+            })
+        },
+    );
+    assert_eq!(delete_calls.load(Ordering::Acquire), 1);
+    visual.update(|_, app| {
+        assert!(
+            view.read(app)
+                .recordings
+                .records
+                .iter()
+                .all(|record| record.file_name != "done.log")
+        );
+    });
 }

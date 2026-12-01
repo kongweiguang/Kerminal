@@ -6,7 +6,7 @@ use kerminal_domain::files::FileEntryKind;
 
 /// 列表与惰性树共享文件端点与传输队列，不复制业务状态。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum FilesViewMode {
+pub(crate) enum FilesViewMode {
     #[default]
     List,
     Tree,

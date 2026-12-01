@@ -13,9 +13,8 @@ use gpui_kit::{
     AnyElement, ClickEvent, Context, ElementId, InteractiveElement as _, IntoElement, Render,
     SharedString, StatefulInteractiveElement as _, Window, canvas,
     component::{
-        Disableable as _, Icon, IconName, Sizable as _,
+        Disableable as _, Icon, IconName,
         button::{Button, ButtonVariants as _},
-        input::Input,
         resizable::{h_resizable, resizable_panel, v_resizable},
         tooltip::Tooltip,
     },
@@ -23,11 +22,11 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use kerminal_domain::files::{ContainerRuntime, FileEndpoint, TransferStatus};
+use kerminal_domain::files::{FileEndpoint, TransferStatus};
 
 use crate::{locale, theme::ThemeTokens};
 
-use super::{FilesPane, NameAction, bookmark_endpoint, endpoint_name};
+use super::{FilesPane, endpoint_name};
 
 const FILES_WORKBENCH_MIN_COLUMN_WIDTH: f32 = 200.;
 const FILES_WORKBENCH_STACK_THRESHOLD: f32 = FILES_WORKBENCH_MIN_COLUMN_WIDTH * 2. + 20.;
@@ -185,6 +184,7 @@ impl Render for FilesPane {
             } else {
                 h_resizable(split_id).child(left_pane).child(right_pane)
             };
+            let area_padding = theme.metrics.gap / 2.;
             div()
                 .id("files-browser-area-wide")
                 .debug_selector(|| "files-browser-area-wide".to_owned())
@@ -192,8 +192,8 @@ impl Render for FilesPane {
                 .min_w(px(0.))
                 .min_h(px(0.))
                 .flex()
-                .px_1()
-                .py_1()
+                .px(area_padding)
+                .py(area_padding)
                 .relative()
                 .overflow_hidden()
                 .child(split)
@@ -212,21 +212,14 @@ impl Render for FilesPane {
                 theme.materials.shell
             })
             .text_color(theme.foreground);
-        // 右栏在浏览状态下省去重复标题；传输台仍保留刷新入口。
+        // 右栏在浏览状态下省去重复标题；传输台保留轻量化总栏承载双端摘要与全刷入口。
         let show_header = self.host_picker.enabled;
         if show_header {
             pane = pane.child(render_header(self, theme, cx));
         }
-        pane = pane
-            .child(browser_area)
-            .child(render_name_action(self, theme, cx));
-        if !self.compact_layout {
-            pane = pane.child(render_bookmarks(self, theme, cx));
-        }
-        // 传输区只展示当前任务和必要恢复操作，不暴露冷档入口。
-        if !self.file_workspace_layout
-            && (!self.compact_layout || self.compact_target_is_available())
-        {
+        pane = pane.child(browser_area);
+        // 传输区只展示当前任务和必要恢复操作，不暴露冷档入口；本机紧凑右栏无任务/恢复项/错误时隐藏空壳。
+        if should_render_transfers(self) {
             pane = pane.child(transfers::render_transfers(self, theme, cx));
         }
         if let Some(details) = render_status_details(self, theme) {
@@ -239,8 +232,36 @@ impl Render for FilesPane {
     }
 }
 
-/// 普通浏览标题留给端点和路径栏；仅传输台操作需要独立总栏。
-/// 工作台刷新复用原图标的忙态并阻止连点，避免短暂文案和重复后台请求。
+/// 紧凑右栏面向本机目标且无任务、恢复项、清理中状态或列表错误时隐藏空传输壳，避免占去浏览空间。
+/// 远端目标与双栏传输台保持传输区可见，以便随时观察即将入队的任务与状态。
+///
+/// @author kongweiguang
+fn should_render_transfers(pane: &FilesPane) -> bool {
+    if pane.file_workspace_layout {
+        return false;
+    }
+    if !pane.compact_layout {
+        return true;
+    }
+    if !pane.compact_target_is_available() {
+        return false;
+    }
+    if matches!(pane.panels[1].endpoint, FileEndpoint::Local { .. }) {
+        return !pane.transfer_rows.is_empty()
+            || pane.queue.recovery_list_error.is_some()
+            || pane
+                .queue
+                .is_clearing_for_origin(pane.transfer_origin.as_ref())
+            || pane
+                .transfer_recovery_rows
+                .iter()
+                .any(transfers::recovery_needs_attention);
+    }
+    true
+}
+
+/// 传输台总栏复用共享 `panel_header` 几何与 `text_sm` 面板头字号，展示当前双端方向摘要与一键全刷入口。
+/// 刷新忙态只绑定面板读取或显式恢复列表错误重读，避免切换传输范围或后台进度广播引起按钮闪烁。
 ///
 /// @author kongweiguang
 fn render_header(
@@ -254,18 +275,16 @@ fn render_header(
     } else {
         locale::text("文件", "Files")
     };
-    let mut header = div()
+    let pair_label = endpoint_pair_label(pane);
+    let pair_tooltip = pair_label.clone();
+    let mut header = crate::ui_surface::panel_header(theme)
         .w_full()
-        .h(px(34.))
-        .px_2()
-        .flex()
-        .items_center()
-        .gap_2()
-        .border_b_1()
-        .border_color(theme.border)
+        .h(theme.metrics.control_height)
+        .py_0()
         .bg(theme.materials.chrome)
         .child(
             div()
+                .flex_shrink_0()
                 .text_color(theme.accent)
                 .text_size(theme.text_sm)
                 .child(if workbench {
@@ -276,14 +295,27 @@ fn render_header(
         )
         .child(
             div()
-                .text_size(theme.text_xs)
+                .flex_shrink_0()
+                .text_size(theme.text_sm)
                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                 .child(title),
+        )
+        .child(
+            div()
+                .id("files-workbench-endpoint-pair")
+                .flex_1()
+                .min_w(px(0.))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .text_size(theme.text_xs)
+                .text_color(theme.muted)
+                .tooltip(move |window, cx| Tooltip::new(pair_tooltip.clone()).build(window, cx))
+                .child(pair_label),
         );
-    header = header.child(div().flex_1());
     if workbench {
-        let refreshing =
-            pane.panels.iter().any(|panel| panel.loading) || pane.queue.recovery_list_loading;
+        let refreshing = pane.panels.iter().any(|panel| panel.loading)
+            || (pane.queue.recovery_list_loading && pane.queue.recovery_list_error.is_some());
         header = header.child(
             icon_button(
                 "files-workbench-refresh",
@@ -294,19 +326,6 @@ fn render_header(
             .loading(refreshing)
             .loading_icon(IconName::RefreshCw)
             .on_click(cx.listener(|pane, _: &ClickEvent, _, cx| pane.refresh_workbench(cx))),
-        );
-    }
-    if !pane.compact_layout && !workbench {
-        header = header.child(
-            div()
-                .min_w(px(0.))
-                .flex_1()
-                .overflow_hidden()
-                .text_size(theme.text_xs)
-                .text_color(theme.muted)
-                .text_right()
-                .text_ellipsis()
-                .child(endpoint_pair_label(pane)),
         );
     }
     header
@@ -324,148 +343,45 @@ fn render_compact_no_terminal_target(theme: ThemeTokens) -> AnyElement {
         .flex_col()
         .items_center()
         .justify_center()
-        .gap_1()
-        .px_3()
-        .text_color(theme.muted)
-        .child(IconName::FolderOpen)
-        .child(
-            div()
-                .text_size(theme.text_sm)
-                .text_color(theme.foreground)
-                .child(locale::text(
-                    "当前终端没有可用的文件目标",
-                    "The current terminal has no available file target",
-                )),
-        )
-        .child(
-            div()
-                .text_size(theme.text_xs)
-                .text_color(theme.subtle)
-                .child(locale::text(
-                    "聚焦已就绪的本机或 SSH 终端即可浏览其文件。",
-                    "Focus a ready local or SSH terminal to browse its files.",
-                )),
-        )
+        .child(crate::ui_surface::panel_empty_state(
+            theme,
+            gpui_kit::assets::IconName::FolderOpen,
+            locale::text(
+                "当前终端没有可用的文件目标",
+                "The current terminal has no available file target",
+            ),
+            Some(locale::text(
+                "聚焦已就绪的本机或 SSH 终端即可浏览其文件。",
+                "Focus a ready local or SSH terminal to browse its files.",
+            )),
+        ))
         .into_any_element()
 }
 
-/// 紧凑右栏的新建和重命名由 Root 弹框承载，避免相同编辑状态在浏览器底部重复显示。
+/// 区分错误与警告/进行中提示，让失败与校验阻断使用明确的错误语义色和告警图标。
 ///
 /// @author kongweiguang
-fn render_name_action(
-    pane: &mut FilesPane,
+fn operation_status_visual(
+    status: &str,
+    has_directory_error: bool,
     theme: ThemeTokens,
-    cx: &mut Context<FilesPane>,
-) -> impl IntoElement {
-    if pane.compact_layout {
-        return div().id("files-name-action").w_full().h(px(0.));
+) -> (IconName, gpui_kit::Hsla) {
+    if has_directory_error {
+        return (IconName::CircleAlert, theme.error);
     }
-
-    let mut row = div()
-        .id("files-name-action")
-        .w_full()
-        .h(px(34.))
-        .px_2()
-        .flex()
-        .items_center()
-        .gap_2()
-        .border_t_1()
-        .border_color(theme.border)
-        .bg(theme.panel);
-    if pane.name_action.is_none() {
-        return row.h(px(0.));
-    }
-    if let Some(input) = pane.name_input.as_ref() {
-        row = row.child(Input::new(input).flex_1());
-    }
-    row.child(
-        Button::new("files-apply-name")
-            .compact()
-            .primary()
-            .label(match pane.name_action {
-                Some(NameAction::CreateDirectory) => locale::text("创建", "Create"),
-                Some(NameAction::Rename) => locale::text("重命名", "Rename"),
-                None => locale::text("应用", "Apply"),
-            })
-            .on_click(cx.listener(|pane, _: &ClickEvent, _, cx| pane.commit_name_action(cx))),
-    )
-    .child(
-        icon_button(
-            "files-cancel-name",
-            IconName::Close,
-            locale::text("取消名称编辑", "Cancel name edit"),
-            false,
-        )
-        .on_click(cx.listener(|pane, _: &ClickEvent, _, cx| {
-            pane.name_action = None;
-            cx.notify();
-        })),
-    )
-}
-
-/// 当前 endpoint 作用域的书签作为快速路径入口显示；12px 标签不被压缩，窄栏通过横向滚动保留入口。
-/// 书签导航留在当前面板，避免恢复后的左侧远端目录被误送到右侧。
-///
-/// @author kongweiguang
-fn render_bookmarks(
-    pane: &mut FilesPane,
-    theme: ThemeTokens,
-    cx: &mut Context<FilesPane>,
-) -> AnyElement {
-    if pane.bookmarks.is_empty() {
-        return div().h(px(0.)).into_any_element();
-    }
-    let side = if pane.compact_layout {
-        1
+    let is_warning_or_progress = status.contains("已取消")
+        || status.contains("cancelled")
+        || status.contains("canceled")
+        || status.contains("正在")
+        || status.contains("Deleting")
+        || status.contains("confirming")
+        || status.contains("正在确认")
+        || status.contains("部分");
+    if is_warning_or_progress {
+        (IconName::CircleAlert, theme.warning)
     } else {
-        pane.active_side
-    };
-    let current_endpoint = pane.panels[side].endpoint.clone();
-    let mut row = div()
-        .id("files-bookmarks")
-        .w_full()
-        .h(px(28.))
-        .px_3()
-        .flex()
-        .items_center()
-        .gap_2()
-        .overflow_x_scroll()
-        .border_t_1()
-        .border_color(theme.border)
-        .bg(theme.secondary);
-    row = row.child(
-        div()
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .gap_1()
-            .text_size(theme.text_xs)
-            .text_color(theme.muted)
-            .child(IconName::Star)
-            .child(locale::text("书签", "Bookmarks")),
-    );
-    for (index, bookmark) in pane.bookmarks.iter().enumerate() {
-        let Some(endpoint) = bookmark_endpoint(&current_endpoint, bookmark) else {
-            continue;
-        };
-        let label = bookmark
-            .label
-            .clone()
-            .unwrap_or_else(|| bookmark.path.clone());
-        row = row.child(
-            Button::new(format!("files-bookmark-path-{index}"))
-                .compact()
-                .flex_shrink_0()
-                .ghost()
-                .text_size(theme.text_xs)
-                .label(label)
-                .tooltip(bookmark.path.clone())
-                .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| {
-                    pane.open_endpoint_on_side(side, endpoint.clone(), cx)
-                })),
-        );
+        (IconName::CircleAlert, theme.error)
     }
-    row.into_any_element()
 }
 
 /// 必要反馈可展开或主动关闭；普通成功由对象状态呈现，不产生额外底栏。
@@ -489,6 +405,8 @@ fn render_status(
     } else {
         pane.panels[side].directory_error.clone()
     };
+    let (status_icon, status_color) =
+        operation_status_visual(&status, directory_retry.is_some(), theme);
     let status_tooltip = status.clone();
     let show_details = pane.visible_operation_status().is_some_and(|status| {
         pane.status_details_expanded
@@ -523,17 +441,19 @@ fn render_status(
     Some(
         div()
             .w_full()
-            .min_h(px(28.))
-            .px_3()
+            .min_h(theme.metrics.row_height)
+            .flex_shrink_0()
+            .px(theme.metrics.panel_padding)
+            .py(theme.metrics.gap / 2.)
             .flex()
             .items_center()
-            .gap_2()
+            .gap(theme.metrics.gap)
             .border_t_1()
             .border_color(theme.border)
             .bg(theme.background)
             .text_size(theme.text_xs)
-            .text_color(theme.subtle)
-            .child(IconName::Info)
+            .text_color(status_color)
+            .child(div().flex_shrink_0().child(status_icon))
             .child(
                 div()
                     .id("files-operation-status-summary")
@@ -592,8 +512,8 @@ fn render_status_details(pane: &FilesPane, theme: ThemeTokens) -> Option<AnyElem
             .id("files-status-details-panel")
             .w_full()
             .max_h(px(144.))
-            .px_3()
-            .py_2()
+            .px(theme.metrics.panel_padding)
+            .py(theme.metrics.gap)
             .overflow_y_scroll()
             .border_t_1()
             .border_color(theme.border)
@@ -619,7 +539,7 @@ pub(super) fn icon_button(
     icon_button_without_tooltip(id, icon, label.clone(), disabled).tooltip(label)
 }
 
-/// 复用通用按钮语义并保留文件区现有几何；立即卸载的触发器仍由调用方管理元素生命周期提示。
+/// 复用通用按钮语义并交由调用方按共享密度缩放尺寸，避免散落硬编码宽高。
 ///
 /// @author kongweiguang
 pub(super) fn icon_button_without_tooltip(
@@ -628,14 +548,10 @@ pub(super) fn icon_button_without_tooltip(
     label: SharedString,
     disabled: bool,
 ) -> Button {
-    crate::ui_button::icon_button(id, icon, label)
-        .with_size(gpui_kit::component::Size::Medium)
-        .w(px(28.))
-        .h(px(26.))
-        .disabled(disabled)
+    crate::ui_button::icon_button(id, icon, label).disabled(disabled)
 }
 
-/// 完整 Kit 图标与兼容图标共用相同构造路径，保留文件区既有尺寸和提示生命周期。
+/// 完整 Kit 图标与兼容图标共用相同构造路径，沿用共享轻量 ghost 图标按钮语义。
 ///
 /// @author kongweiguang
 fn asset_icon_button(
@@ -645,46 +561,39 @@ fn asset_icon_button(
     disabled: bool,
 ) -> Button {
     crate::ui_button::icon_button(id, icon, label.clone())
-        .with_size(gpui_kit::component::Size::Medium)
-        .w(px(28.))
-        .h(px(26.))
         .disabled(disabled)
         .tooltip(label)
 }
 
-/// 顶栏简要说明左右目标类型，容器运行时用产品名称而不是枚举调试格式。
+/// 顶栏简要说明左右已选端点名称，未选择侧明确提示，避免用裸 HostId 或空白占满总栏。
 ///
 /// @author kongweiguang
 fn endpoint_pair_label(pane: &FilesPane) -> String {
     format!(
-        "{}  ↔  {}",
-        endpoint_kind_label(&pane.panels[0].endpoint),
-        endpoint_kind_label(&pane.panels[1].endpoint)
+        "{} ↔ {}",
+        side_endpoint_label(pane, 0),
+        side_endpoint_label(pane, 1)
     )
 }
 
-/// 双语显示 endpoint 类别，不把当前路径或一次性认证细节挤进主标题。
+/// 优先显示已保存主机可读名，未选目标侧明确返回「未选择」而非内部本机占位。
 ///
 /// @author kongweiguang
-fn endpoint_kind_label(endpoint: &FileEndpoint) -> String {
-    match endpoint {
-        FileEndpoint::Local { .. } => locale::text("本机", "Local").to_string(),
-        FileEndpoint::Remote { host_id, .. } => format!("SSH · {host_id}"),
-        FileEndpoint::Container {
-            runtime,
-            container_id,
-            ..
-        } => format!("{} · {}", container_runtime_label(*runtime), container_id),
+fn side_endpoint_label(pane: &FilesPane, side: usize) -> String {
+    if pane.host_picker.enabled && pane.host_picker.target_unselected[side] {
+        return locale::text("未选择", "Not selected").to_string();
     }
-}
-
-/// 显示稳定的产品运行时名称，不让 Rust Debug 表示渗入面向用户的标签。
-///
-/// @author kongweiguang
-fn container_runtime_label(runtime: ContainerRuntime) -> gpui_kit::SharedString {
-    match runtime {
-        ContainerRuntime::Docker => locale::text("Docker", "Docker"),
-        ContainerRuntime::Podman => locale::text("Podman", "Podman"),
+    let endpoint = &pane.panels[side].endpoint;
+    match endpoint {
+        FileEndpoint::Local { .. } => locale::text("本机", "This device").to_string(),
+        FileEndpoint::Remote { host_id, .. } => pane
+            .host_picker
+            .hosts
+            .iter()
+            .find(|host| &host.id == host_id)
+            .map(|host| host.name.clone())
+            .unwrap_or_else(|| pane.target_names.display(endpoint).compact),
+        FileEndpoint::Container { .. } => pane.target_names.display(endpoint).compact,
     }
 }
 

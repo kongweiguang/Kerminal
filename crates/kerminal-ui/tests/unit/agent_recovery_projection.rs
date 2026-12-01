@@ -17,6 +17,34 @@ use kerminal_domain::{
 
 use super::*;
 
+/// 下拉框只缩短视觉标签、不修改持久 title，保留历史投影回归语义。
+///
+/// @author kongweiguang
+fn compact_title(title: &str) -> String {
+    const MAX_CHARS: usize = 18;
+    let mut chars = title.chars();
+    let compact = chars.by_ref().take(MAX_CHARS).collect::<String>();
+    if chars.next().is_some() {
+        format!("{compact}…")
+    } else if compact.is_empty() {
+        crate::locale::text("未命名会话", "Untitled chat").to_string()
+    } else {
+        compact
+    }
+}
+
+/// 状态已单列时保留完整可读的会话名，避免将标题和退出回执竞争同一窄行。
+///
+/// @author kongweiguang
+fn session_picker_label(view: &AgentSessionView, status_is_separate: bool) -> String {
+    let title = compact_title(session_picker_title(view));
+    if status_is_separate {
+        title
+    } else {
+        format!("{title} · {}", lifecycle_label(view))
+    }
+}
+
 /// 同一 Agent 与 terminal 身份用于切换生命周期，避免测试用替换 ID 绕过恢复门禁。
 ///
 /// @author kongweiguang

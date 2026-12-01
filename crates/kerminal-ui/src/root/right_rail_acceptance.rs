@@ -10,7 +10,7 @@ mod shell;
 mod tmux_attach;
 pub use shell::RightRailAcceptanceShellSnapshot;
 
-use gpui_kit::{Context, Entity, Window, component::WindowExt as _};
+use gpui_kit::{Context, Entity, Window};
 use kerminal_application::preferences::{ThemeMode, settings::ToolRailToolId};
 use kerminal_application::sessions::UiSessionBinding;
 use kerminal_domain::{
@@ -516,7 +516,7 @@ impl RootView {
         cx.notify();
     }
 
-    /// Opens the same non-destructive toolbar customizer invoked by the rail's production context action.
+    /// Opens the unified Toolbar settings page inside the singleton Settings workspace tab.
     ///
     /// @author kongweiguang
     pub fn open_right_rail_acceptance_customizer(
@@ -524,13 +524,17 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        self.open_tool_rail_customizer(window, cx);
-        self.tool_rail_customizer
-            .as_ref()
-            .is_some_and(|dialog| dialog.read(cx).is_open())
+        self.open_preferences_tab(window, cx);
+        if self.preferences_tab_is_selected() {
+            self.preferences_panel
+                .update(cx, |panel, cx| panel.show_toolbar(cx));
+            true
+        } else {
+            false
+        }
     }
 
-    /// Closes through the same retained-owner transition as the Cancel button; popping Kit's stack alone leaves the owner open.
+    /// Requests the Settings tab's normal guarded close path when open.
     ///
     /// @author kongweiguang
     pub fn close_right_rail_acceptance_customizer(
@@ -538,14 +542,10 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(customizer) = self.tool_rail_customizer.clone() else {
-            return false;
-        };
-        if !customizer.read(cx).is_open() || customizer.read(cx).is_saving() {
+        if !self.preferences_tab_open {
             return false;
         }
-        customizer.update(cx, |customizer, cx| customizer.mark_closed(cx));
-        window.close_dialog(cx);
+        self.request_close_preferences_tab(window, cx);
         true
     }
 

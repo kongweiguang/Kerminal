@@ -769,16 +769,27 @@ impl OperationsService {
     /// 接受 composition root 提供的共享绝对截止时间，避免各子系统各自延长退出预算。
     pub async fn shutdown_until(&self, deadline: tokio::time::Instant) -> AppResult<()> {
         self.begin_shutdown(deadline);
-        let (forward_result, command_result) = tokio::join!(
+        let (forward_result, command_result, server_info_result) = tokio::join!(
             self.port_forwards.shutdown_until(deadline),
             self.command_executor.shutdown_until(deadline),
+            self.server_info.shutdown_until(deadline),
         );
-        match (forward_result, command_result) {
-            (Ok(()), Ok(())) => Ok(()),
-            (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
-            (Err(forward), Err(command)) => Err(AppError::infrastructure_with_source(
+        let mut failures = Vec::new();
+        if let Err(error) = forward_result {
+            failures.push(("端口转发退出清理失败", error));
+        }
+        if let Err(error) = command_result {
+            failures.push(("运维命令退出清理失败", error));
+        }
+        if let Err(error) = server_info_result {
+            failures.push(("系统监控退出清理失败", error));
+        }
+        match failures.len() {
+            0 => Ok(()),
+            1 => Err(failures.pop().expect("single failure").1),
+            _ => Err(AppError::infrastructure_with_source(
                 "多个运维模块退出清理失败",
-                OperationShutdownFailure { forward, command },
+                OperationShutdownFailure { failures },
             )),
         }
     }
@@ -833,22 +844,22 @@ where
     execution.await.map(|_| ())
 }
 
-/// 同时保留转发与命令两侧清理错误，便于内部诊断继续追踪两个失败源。
+/// 保留所有失败运维子系统的清理错误，便于内部诊断追踪多个失败源。
 #[derive(Debug)]
 struct OperationShutdownFailure {
-    forward: AppError,
-    command: AppError,
+    failures: Vec<(&'static str, AppError)>,
 }
 
 impl fmt::Display for OperationShutdownFailure {
     /// 对外只显示固定摘要；具体子系统错误通过 source 供内部诊断读取。
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "端口转发退出清理失败：{}；运维命令退出清理失败：{}",
-            self.forward.public_message(),
-            self.command.public_message(),
-        )
+        for (index, (label, error)) in self.failures.iter().enumerate() {
+            if index > 0 {
+                formatter.write_str("；")?;
+            }
+            write!(formatter, "{label}：{}", error.public_message())?;
+        }
+        Ok(())
     }
 }
 

@@ -378,3 +378,94 @@ fn tmux_detach_sequence_encodes_ctrl_b_then_d() {
         Some(b"d".to_vec())
     );
 }
+
+/// 运行期 tmux 附加状态只在更新的权威快照到达后收敛：保留活跃会话、同步改名、自动清除已脱离或已结束会话。
+///
+/// @author kongweiguang
+#[test]
+fn runtime_tmux_attachment_reconciles_with_authoritative_snapshots() {
+    use kerminal_domain::identity::{PaneId, SessionId};
+    use kerminal_domain::operations::TmuxSession;
+    use std::collections::HashMap;
+
+    let host_a = HostId::parse("host-a").expect("valid host id");
+    let host_b = HostId::parse("host-b").expect("valid host id");
+    let target_a = TmuxTarget {
+        host_id: Some(host_a.clone()),
+        ..TmuxTarget::default()
+    };
+    let target_b = TmuxTarget {
+        host_id: Some(host_b),
+        ..TmuxTarget::default()
+    };
+    let pane_id = PaneId::new();
+    let mut attachments = HashMap::new();
+    attachments.insert(
+        pane_id.clone(),
+        super::RuntimeTmuxAttachment {
+            session_id: SessionId::new(),
+            session_generation: 2,
+            observed_tmux_snapshot_generation: 3,
+            binding: WorkspaceTmuxBinding {
+                target_ref: "ssh:host-a".to_owned(),
+                session_id: "$0".to_owned(),
+                session_name: "old-name".to_owned(),
+                attached_at: String::new(),
+                socket_name: None,
+                socket_path: None,
+            },
+        },
+    );
+
+    // 1. 等于或早于附加时刻的旧快照不得误清刚建立的附着态。
+    assert!(!super::reconcile_runtime_tmux_attachments_map(
+        &mut attachments,
+        &target_a,
+        3,
+        &[],
+    ));
+    assert!(attachments.contains_key(&pane_id));
+
+    // 2. 其它主机的快照不影响当前主机附着态。
+    assert!(!super::reconcile_runtime_tmux_attachments_map(
+        &mut attachments,
+        &target_b,
+        4,
+        &[],
+    ));
+    assert!(attachments.contains_key(&pane_id));
+
+    // 3. 新快照显示仍附加且已重命名：保留附着态并同步最新名称。
+    let live_attached = TmuxSession {
+        id: "$0".to_owned(),
+        name: "renamed-work".to_owned(),
+        attached: true,
+        clients: 1,
+        windows: 1,
+        current_path: None,
+        created_at: None,
+        activity_at: None,
+        target_ref: "ssh:host-a".to_owned(),
+    };
+    assert!(super::reconcile_runtime_tmux_attachments_map(
+        &mut attachments,
+        &target_a,
+        4,
+        std::slice::from_ref(&live_attached),
+    ));
+    assert_eq!(attachments[&pane_id].binding.session_name, "renamed-work");
+
+    // 4. 新快照显示客户端已脱离（clients == 0）：自动清除附着态，避免退出按钮或防嵌套检查残留。
+    let detached = TmuxSession {
+        attached: false,
+        clients: 0,
+        ..live_attached
+    };
+    assert!(super::reconcile_runtime_tmux_attachments_map(
+        &mut attachments,
+        &target_a,
+        5,
+        &[detached],
+    ));
+    assert!(!attachments.contains_key(&pane_id));
+}

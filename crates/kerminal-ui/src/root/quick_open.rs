@@ -39,16 +39,11 @@ impl RootView {
             || window.has_active_prompt()
             || self.pending_quit_intent.is_some()
             || self.quit_ready_intent.is_some()
-            || self.preferences_modal_open
-            || self.connections_modal_open
+            || self.connections_modal_is_active()
             || self.connection_prompt_modal_open
             || self.root_confirmation_owner.is_some()
             || self.snippet_editor_modal_open
             || self.custom_agent_manager.is_some()
-            || self
-                .tool_rail_customizer
-                .as_ref()
-                .is_some_and(|dialog| dialog.read(cx).is_open())
             || self.split_target_picker.read(cx).is_open()
             || self
                 .workspace_tabs_view
@@ -265,9 +260,9 @@ impl RootView {
                     );
                 }
                 QuickOpenSelection::Extensions => {
-                    // 扩展页已收回设置弹框：命令面板入口必须定位到弹框内的扩展分类。
-                    self.open_preferences_modal(window, cx);
-                    if !self.preferences_modal_open {
+                    // 扩展页作为设置标签内的分类呈现：命令面板入口打开单例设置标签并定位到扩展分类。
+                    self.open_preferences_tab(window, cx);
+                    if !self.preferences_tab_is_selected() {
                         self.status = Some(crate::locale::text(
                             "请先关闭当前对话框，再打开扩展设置。",
                             "Close the current dialog before opening extension settings.",

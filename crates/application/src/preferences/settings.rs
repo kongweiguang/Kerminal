@@ -16,7 +16,8 @@ use self::keybindings::default_keybindings;
 pub use advanced::{
     AgentLauncherSettings, CustomAgentDefinition, DesktopNotificationSettings,
     ExternalLaunchSettings, ExternalLaunchToolSetting, SftpPerformanceSettings,
-    ToolRailPanelPlacement, ToolRailSettings, ToolRailToolId, WorkbenchLayoutSettings,
+    ToolRailPanelPlacement, ToolRailSettings, ToolRailToolId, ToolbarItemId, ToolbarZone,
+    WorkbenchActionItemId, WorkbenchLayoutSettings,
 };
 pub use keybindings::{KeybindingPreference, KeybindingScope};
 pub use mcp::{McpBindMode, McpSettings};

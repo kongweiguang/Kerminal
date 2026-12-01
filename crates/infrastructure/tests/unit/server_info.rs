@@ -2,9 +2,21 @@
 //!
 //! @author kongweiguang
 
-use super::probes::{failure_status, parse_lspci_gpus, parse_npu_smi_info, parse_nvidia_smi_csv};
+use super::probes::{
+    DeviceProbePlan, LinuxProbeScriptOptions, SEC_CPUINFO, SEC_GPU_NVIDIA_RC, SEC_NPU_RC, SEC_OS,
+    build_linux_probe_script, failure_status, parse_lspci_gpus, parse_npu_smi_info,
+    parse_nvidia_smi_csv, parse_script_device_probes, parse_script_sections, probe_exit_status,
+    section_exit_code,
+};
 use super::*;
 use kerminal_domain::operations::ServerInfoProbeFailure;
+
+/// 本机一次性采集薄封装（测试专用，生产路径走持久 `LocalSystemSampler`）。
+///
+/// @author kongweiguang
+fn collect_local_snapshot(tier: ServerInfoTier) -> AppResult<ServerInfoSnapshot> {
+    LocalSystemSampler::default().collect(tier)
+}
 
 /// 本机 uptime 只属于 Fast/Full 采样，避免 Slow/Static 单独请求伪装成新鲜 Fast 值。
 ///
@@ -193,4 +205,250 @@ fn linux_memory_parser_keeps_cached_optional() {
         parse_linux_memory("MemTotal: 2048 kB\nMemFree: 512 kB\nCached: malformed kB\n").unwrap();
     assert_eq!(legacy.cached_bytes, None);
     assert_eq!(legacy.available_bytes, Some(512 * 1024));
+}
+
+/// 合并脚本分段解析应兼容 LF/CRLF、忽略标记前噪音并保留各段内容与退出码。
+///
+/// @author kongweiguang
+#[test]
+fn script_sections_parser_splits_crlf_and_lf_without_bleeding() {
+    let raw = concat!(
+        "noise before header\r\n",
+        "===KERMINAL_SI_OS===\r\n",
+        "Linux\r\n",
+        "===KERMINAL_SI_CPUINFO===\n",
+        "model name\t: AMD EPYC 9654\n",
+        "===KERMINAL_SI_GPU_NVIDIA_RC===\n",
+        "127\n",
+        "===KERMINAL_SI_EMPTY===\n",
+        "===KERMINAL_SI_NPU_RC===\r\n",
+        "124\r\n",
+    );
+    let sections = parse_script_sections(raw);
+    assert_eq!(sections.get(SEC_OS).map(String::as_str), Some("Linux"));
+    assert_eq!(
+        parse_cpu_model(sections.get(SEC_CPUINFO).map(String::as_str).unwrap_or("")).as_deref(),
+        Some("AMD EPYC 9654")
+    );
+    assert_eq!(section_exit_code(&sections, SEC_GPU_NVIDIA_RC), Some(127));
+    assert_eq!(section_exit_code(&sections, SEC_NPU_RC), Some(124));
+    assert_eq!(sections.get("EMPTY").map(String::as_str), Some(""));
+    assert_eq!(
+        probe_exit_status(124),
+        ServerInfoProbeStatus::Unavailable(ServerInfoProbeFailure::TimedOut)
+    );
+    assert_eq!(
+        probe_exit_status(126),
+        ServerInfoProbeStatus::Unavailable(ServerInfoProbeFailure::PermissionDenied)
+    );
+    assert_eq!(
+        probe_exit_status(127),
+        ServerInfoProbeStatus::Unavailable(ServerInfoProbeFailure::NotFound)
+    );
+}
+
+/// 合并脚本构造必须遵守零 sleep 差分、轻量 cpuinfo 与硬件负缓存跳过计划。
+///
+/// @author kongweiguang
+#[test]
+fn linux_probe_script_respects_inline_delta_and_device_plan() {
+    let first_frame = build_linux_probe_script(LinuxProbeScriptOptions {
+        collect_static: true,
+        collect_fast: true,
+        collect_slow: false,
+        inline_cpu_delta: true,
+        device_plan: DeviceProbePlan::default(),
+    });
+    assert!(first_frame.contains("sleep 0.2"));
+    assert!(first_frame.contains("===KERMINAL_SI_STAT_BEFORE==="));
+    assert!(first_frame.contains("===KERMINAL_SI_STAT_AFTER==="));
+    assert!(first_frame.contains("===KERMINAL_SI_NET_DEV_BEFORE==="));
+    assert!(first_frame.contains("===KERMINAL_SI_NET_DEV_AFTER==="));
+    assert!(first_frame.contains("grep -m1 -E"));
+    assert!(!first_frame.contains("cat /proc/cpuinfo"));
+
+    let steady_fast = build_linux_probe_script(LinuxProbeScriptOptions {
+        collect_static: false,
+        collect_fast: true,
+        collect_slow: false,
+        inline_cpu_delta: false,
+        device_plan: DeviceProbePlan::default(),
+    });
+    assert!(!steady_fast.contains("sleep 0.2"));
+    assert!(steady_fast.contains("===KERMINAL_SI_STAT==="));
+    assert!(!steady_fast.contains("===KERMINAL_SI_STAT_BEFORE==="));
+
+    let cached_slow = build_linux_probe_script(LinuxProbeScriptOptions {
+        collect_static: false,
+        collect_fast: false,
+        collect_slow: true,
+        inline_cpu_delta: false,
+        device_plan: DeviceProbePlan {
+            probe_nvidia: false,
+            probe_lspci: false,
+            probe_npu: false,
+        },
+    });
+    assert!(cached_slow.contains("df -Pk"));
+    assert!(!cached_slow.contains("nvidia-smi"));
+    assert!(!cached_slow.contains("lspci"));
+    assert!(!cached_slow.contains("npu-smi"));
+}
+
+/// 跨帧 CPU tick 差分能算出总使用率与各核使用率，并准确识别重启导致的 tick 倒退。
+///
+/// @author kongweiguang
+#[test]
+fn cpu_delta_computes_aggregate_and_per_core_and_detects_regression() {
+    let previous = parse_cpu_counters(
+        "cpu  100 0 100 800 0 0 0 0\ncpu0 50 0 50 400 0 0 0 0\ncpu1 50 0 50 400 0 0 0 0\n",
+    )
+    .unwrap();
+    let current = parse_cpu_counters(
+        "cpu  150 0 150 900 0 0 0 0\ncpu0 90 0 60 450 0 0 0 0\ncpu1 60 0 90 450 0 0 0 0\n",
+    )
+    .unwrap();
+    assert!(!cpu_counters_regressed(&previous, &current));
+
+    let snapshot = compute_linux_cpu(
+        &previous,
+        &current,
+        "0.50 0.40 0.30 1/120 42",
+        "Processor : ARMv8\n",
+    );
+    assert_eq!(snapshot.usage_percent, Some(50.0));
+    assert_eq!(snapshot.per_core_percent, vec![Some(50.0), Some(50.0)]);
+    assert_eq!(snapshot.load_average, vec![0.5, 0.4, 0.3]);
+    assert_eq!(snapshot.model.as_deref(), Some("ARMv8"));
+
+    let rebooted = parse_cpu_counters("cpu  10 0 10 80 0 0 0 0\n").unwrap();
+    assert!(cpu_counters_regressed(&current, &rebooted));
+}
+
+/// 首帧网络速率仅在 `/proc/uptime` 差值形成合理有限窗口时推导，异常窗口保持 None。
+///
+/// @author kongweiguang
+#[test]
+fn first_frame_network_rate_uses_uptime_delta_and_rejects_invalid_window() {
+    let before = vec![NetworkCounterSnapshot {
+        name: "eth0".to_owned(),
+        rx_bytes: 1_000,
+        tx_bytes: 2_000,
+    }];
+    let after = vec![NetworkCounterSnapshot {
+        name: "eth0".to_owned(),
+        rx_bytes: 1_500,
+        tx_bytes: 3_000,
+    }];
+    let rates = derive_first_frame_network_rates(&before, &after, Some(100.0), Some(100.25));
+    assert_eq!(rates[0].rx_bytes_per_second, Some(2_000.0));
+    assert_eq!(rates[0].tx_bytes_per_second, Some(4_000.0));
+
+    let unknown = derive_first_frame_network_rates(&before, &after, Some(100.0), Some(100.01));
+    assert!(unknown[0].rx_bytes_per_second.is_none());
+    assert!(unknown[0].tx_bytes_per_second.is_none());
+}
+
+/// 负探针缓存只记忆确定的 NotFound(127)，绝不把 PermissionDenied/TimedOut 固化进负缓存。
+///
+/// @author kongweiguang
+#[test]
+fn device_probe_cache_skips_not_found_and_does_not_cache_permission_or_timeout() {
+    let cache = DeviceProbeCache::new(Duration::from_secs(300), 8);
+    let target = ServerInfoTarget::Ssh {
+        host_id: HostId::new(),
+    };
+
+    let not_found_sections = parse_script_sections(concat!(
+        "===KERMINAL_SI_GPU_NVIDIA_RC===\n127\n",
+        "===KERMINAL_SI_GPU_LSPCI_RC===\n127\n",
+        "===KERMINAL_SI_NPU_RC===\n127\n",
+    ));
+    let parsed_not_found = parse_script_device_probes(&not_found_sections, cache.plan_for(&target));
+    assert_eq!(
+        parsed_not_found.gpu_status,
+        Some(ServerInfoProbeStatus::Unavailable(
+            ServerInfoProbeFailure::NotFound
+        ))
+    );
+    assert_eq!(
+        parsed_not_found.npu_status,
+        Some(ServerInfoProbeStatus::Unavailable(
+            ServerInfoProbeFailure::NotFound
+        ))
+    );
+    cache.record(&target, &parsed_not_found);
+
+    let next_plan = cache.plan_for(&target);
+    assert_eq!(
+        next_plan,
+        DeviceProbePlan {
+            probe_nvidia: false,
+            probe_lspci: false,
+            probe_npu: false,
+        }
+    );
+    // 命中负缓存跳过脚本探测后，状态仍保持 Unavailable(NotFound) 契约。
+    let cached_parsed = parse_script_device_probes(&HashMap::new(), next_plan);
+    assert_eq!(
+        cached_parsed.gpu_status,
+        Some(ServerInfoProbeStatus::Unavailable(
+            ServerInfoProbeFailure::NotFound
+        ))
+    );
+    assert_eq!(
+        cached_parsed.npu_status,
+        Some(ServerInfoProbeStatus::Unavailable(
+            ServerInfoProbeFailure::NotFound
+        ))
+    );
+
+    // 权限拒绝与超时不能被写入负缓存，确保下次刷新可重试恢复。
+    let target_perm = ServerInfoTarget::Ssh {
+        host_id: HostId::new(),
+    };
+    let perm_sections = parse_script_sections(concat!(
+        "===KERMINAL_SI_GPU_NVIDIA_RC===\n126\n",
+        "===KERMINAL_SI_GPU_LSPCI_RC===\n127\n",
+        "===KERMINAL_SI_NPU_RC===\n124\n",
+    ));
+    let parsed_perm = parse_script_device_probes(&perm_sections, cache.plan_for(&target_perm));
+    assert_eq!(
+        parsed_perm.gpu_status,
+        Some(ServerInfoProbeStatus::Unavailable(
+            ServerInfoProbeFailure::PermissionDenied
+        ))
+    );
+    assert_eq!(
+        parsed_perm.npu_status,
+        Some(ServerInfoProbeStatus::Unavailable(
+            ServerInfoProbeFailure::TimedOut
+        ))
+    );
+    cache.record(&target_perm, &parsed_perm);
+    let retry_plan = cache.plan_for(&target_perm);
+    assert!(retry_plan.probe_nvidia);
+    assert!(!retry_plan.probe_lspci);
+    assert!(retry_plan.probe_npu);
+}
+
+/// 持久本机采样器在第二次 Fast 采样时直接差分 CPU，不再额外 sleep 200ms。
+///
+/// @author kongweiguang
+#[test]
+fn local_sampler_reuses_cpu_baseline_without_sleeping_on_second_fast_sample() {
+    let mut sampler = LocalSystemSampler::default();
+    let first = sampler.collect(ServerInfoTier::Fast).unwrap();
+    assert!(first.uptime_seconds.is_some());
+    assert!(first.cpu.usage_percent.is_some());
+
+    let started = Instant::now();
+    let second = sampler.collect(ServerInfoTier::Fast).unwrap();
+    let elapsed = started.elapsed();
+    assert!(second.uptime_seconds.is_some());
+    assert!(second.cpu.usage_percent.is_some());
+    assert!(
+        elapsed < LOCAL_CPU_INIT_INTERVAL,
+        "second local fast sample should not sleep 200ms, took {elapsed:?}"
+    );
 }

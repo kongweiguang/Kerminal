@@ -463,17 +463,6 @@ impl PreferencesPanel {
     fn has_unadded_inputs(&self) -> bool {
         !self.custom_agent_name.trim().is_empty() || !self.custom_agent_command.trim().is_empty()
     }
-
-    /// 设置模态的 X 统一执行 dirty-close 闭环，不在叶子层假定返回目标。
-    ///
-    /// @author kongweiguang
-    pub(in crate::features::preferences) fn close_button(
-        &mut self,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.request_close(cx);
-    }
 }
 
 #[cfg(test)]

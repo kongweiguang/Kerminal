@@ -662,66 +662,47 @@ impl CustomAgentLauncherManager {
         cx.emit(CustomAgentManagerEvent::Close);
     }
 
-    /// 头部按 main 的 20/16px 留白与 17/24、13/20 文字度量排版；异步写入时仍锁定唯一关闭入口。
+    /// 头部采用共享对话留白与标题字号，去掉冗长常驻副标题；异步写入时仍锁定唯一关闭入口。
     ///
     /// @author kongweiguang
     fn render_header(&self, theme: ThemeTokens, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .w_full()
-            .px_5()
-            .py_4()
+            .px(theme.metrics.dialog_padding)
+            .py(theme.metrics.section_gap)
             .flex()
-            .items_start()
+            .items_center()
             .justify_between()
-            .gap_4()
+            .gap(theme.metrics.section_gap)
             .border_b_1()
             .border_color(theme.border)
             .child(
                 div()
                     .flex_1()
                     .min_w(px(0.))
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_size(px(17.))
-                            .line_height(px(24.))
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .text_color(theme.foreground)
-                            .child(crate::locale::text(
-                                "管理自定义 Agent",
-                                "Manage custom Agents",
-                            )),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .line_height(px(20.))
-                            .text_color(theme.muted)
-                            .child(crate::locale::text(
-                                "保存常用的 Agent CLI 启动命令；下次打开 Kerminal 可继续选择。",
-                                "Save Agent CLI launch commands for the next time you open Kerminal.",
-                            )),
-                    ),
+                    .text_size(theme.text_heading)
+                    .line_height(relative(1.35))
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .text_color(theme.foreground)
+                    .child(crate::locale::text(
+                        "管理自定义 Agent",
+                        "Manage custom Agents",
+                    )),
             )
             .child(
-                Button::new("custom-agent-manager-close")
-                    .compact()
-                    .ghost()
-                    .w(px(36.))
-                    .h(px(36.))
-                    .icon(IconName::X)
-                    .accessibility_label(crate::locale::text("关闭", "Close"))
-                    .tooltip(crate::locale::text("关闭", "Close"))
-                    .disabled(self.busy)
-                    .on_click(
-                        cx.listener(|manager, _: &ClickEvent, _, cx| manager.request_close(cx)),
-                    ),
+                crate::ui_button::icon_button(
+                    "custom-agent-manager-close",
+                    IconName::X,
+                    crate::locale::text("关闭", "Close"),
+                )
+                .tooltip(crate::locale::text("关闭", "Close"))
+                .disabled(self.busy)
+                .on_click(cx.listener(|manager, _: &ClickEvent, _, cx| manager.request_close(cx))),
             )
     }
 
-    /// 侧栏复用 main 的 36% 列宽、16/12px 标题内边距和 8px 列表内缩；名称与命令分级截断，删除仍由确认框保护。
+    /// 侧栏复用共享间距、字号和图标令牌；列表行去掉多余不透明方盒与装饰性铅笔图标，
+    /// 删除确认弹框只呈现一次后果说明，不嵌套多余卡片。
     ///
     /// @author kongweiguang
     fn render_saved_agents(
@@ -740,7 +721,7 @@ impl CustomAgentLauncherManager {
             .w_full()
             .flex()
             .flex_col()
-            .gap_1();
+            .gap(theme.metrics.gap / 2.);
         for definition in &self.initial.custom_agents {
             let id = definition.id.clone();
             let is_selected = self.selected_id.as_deref() == Some(id.as_str());
@@ -754,9 +735,9 @@ impl CustomAgentLauncherManager {
             let row = div()
                 .id(format!("custom-agent-row-{id}"))
                 .w_full()
-                .px_2()
-                .py(px(6.))
-                .rounded_md()
+                .px(theme.metrics.gap)
+                .py(theme.metrics.gap / 2.)
+                .rounded(theme.control_radius)
                 .border_1()
                 .border_color(if is_selected {
                     theme.accent.opacity(0.38)
@@ -764,20 +745,22 @@ impl CustomAgentLauncherManager {
                     theme.border.opacity(0.)
                 })
                 .bg(if is_selected {
-                    theme.selected
+                    theme.surface_selected()
                 } else {
                     theme.panel.opacity(0.)
                 })
                 .flex()
                 .items_center()
-                .gap_2()
-                .when(!is_selected, |row| row.hover(|style| style.bg(theme.hover)))
+                .gap(theme.metrics.gap)
+                .when(!is_selected, |row| {
+                    row.hover(move |style| style.bg(theme.surface_hover()))
+                })
                 .child(
                     Button::new(format!("custom-agent-edit-action-{id}"))
                         .text()
                         .flex_1()
                         .min_w(px(0.))
-                        .h(px(40.))
+                        .min_h(theme.metrics.row_height)
                         .accessibility_label(crate::locale::text(
                             format!("编辑 {action_name}"),
                             format!("Edit {action_name}"),
@@ -790,19 +773,16 @@ impl CustomAgentLauncherManager {
                                 .w_full()
                                 .flex()
                                 .items_center()
-                                .gap_2()
+                                .gap(theme.metrics.gap)
                                 .child(
-                                    div()
-                                        .w(px(28.))
-                                        .h(px(28.))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .flex_shrink_0()
-                                        .rounded_lg()
-                                        .bg(theme.panel)
-                                        .text_color(theme.muted)
-                                        .child(Icon::new(IconName::Terminal).size(px(14.))),
+                                    Icon::new(IconName::Terminal)
+                                        .size(theme.metrics.icon_size)
+                                        .text_color(if is_selected {
+                                            theme.accent
+                                        } else {
+                                            theme.muted
+                                        })
+                                        .flex_shrink_0(),
                                 )
                                 .child(
                                     div()
@@ -814,7 +794,8 @@ impl CustomAgentLauncherManager {
                                         .child(
                                             div()
                                                 .w_full()
-                                                .text_size(theme.text_xs)
+                                                .text_size(theme.text_sm)
+                                                .line_height(relative(1.3))
                                                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                                 .text_color(theme.foreground)
                                                 .whitespace_nowrap()
@@ -824,18 +805,18 @@ impl CustomAgentLauncherManager {
                                         .child(
                                             div()
                                                 .w_full()
-                                                .font_family("monospace")
-                                                .text_size(px(10.))
+                                                .font_family(
+                                                    gpui_kit::component::ActiveTheme::theme(&**cx)
+                                                        .mono_font_family
+                                                        .clone(),
+                                                )
+                                                .text_size(theme.text_xs)
+                                                .line_height(relative(1.3))
                                                 .text_color(theme.muted)
                                                 .whitespace_nowrap()
                                                 .text_ellipsis()
                                                 .child(command_name),
                                         ),
-                                )
-                                .child(
-                                    Icon::new(IconName::Pencil)
-                                        .size(px(14.))
-                                        .text_color(theme.muted.opacity(0.7)),
                                 ),
                         )
                         .on_click(cx.listener(move |manager, _: &ClickEvent, window, cx| {
@@ -843,126 +824,68 @@ impl CustomAgentLauncherManager {
                         })),
                 )
                 .child(
-                    Button::new(format!("custom-agent-delete-{id}"))
-                        .compact()
-                        .ghost()
-                        .w(px(28.))
-                        .h(px(28.))
-                        .icon(Icon::new(IconName::Trash).size(px(14.)))
-                        .accessibility_label(crate::locale::text(
+                    crate::ui_button::icon_button(
+                        format!("custom-agent-delete-{id}"),
+                        IconName::Trash,
+                        crate::locale::text(
                             format!("删除 {delete_name}"),
                             format!("Delete {delete_name}"),
-                        ))
-                        .tooltip(crate::locale::text("删除", "Delete"))
-                        .disabled(
-                            self.busy || self.readback_required || self.preferences_review_required,
-                        )
-                        .on_click(cx.listener(move |_, _: &ClickEvent, window, cx| {
-                            let confirm_entity = delete_entity.clone();
-                            let confirm_id = delete_id.clone();
-                            let confirm_name = delete_name.clone();
-                                            let theme = ThemeTokens::current(window, cx).for_tool_panel();
-                            window.open_alert_dialog(cx, move |alert, _, _| {
-                                let action_entity = confirm_entity.clone();
-                                let action_id = confirm_id.clone();
-                                alert
-                                    .backdrop_blur(theme.modal_blur_radius)
-                                    .surface_backdrop_filter(theme.floating_blur_radius, theme.floating_saturation)
-                                    .bg(theme.floating_surface)
-                                    .rounded(theme.radius_dialog)
-                                    .title(crate::locale::text(
-                                        "删除自定义 Agent？",
-                                        "Delete custom Agent?",
-                                    ))
-                                    .description(crate::locale::text(
-                                        "只会移除下拉框中的定义，已经创建的历史会话仍会保留。",
-                                        "Only the definition in the launcher menu will be removed. Existing session history will remain.",
-                                    ))
-                                    .child(
-                                        div()
-                                            .w_full()
-                                            .p_3()
-                                            .rounded_md()
-                                            .border_1()
-                                            .border_color(theme.border)
-                                            .bg(theme.secondary)
-                                            .flex()
-                                            .items_center()
-                                            .gap_3()
-                                            .child(
-                                                div()
-                                                    .w(px(32.))
-                                                    .h(px(32.))
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .flex_shrink_0()
-                                                    .rounded_md()
-                                                    .bg(theme.panel)
-                                                    .text_color(theme.muted)
-                                                    .child(IconName::Wrench),
-                                            )
-                                            .child(
-                                                div()
-                                                    .min_w(px(0.))
-                                                    .text_size(theme.text_sm)
-                                                    .text_color(theme.foreground)
-                                                    .text_ellipsis()
-                                                    .child(confirm_name.clone()),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(theme.text_xs)
-                                            .text_color(theme.muted)
-                                            .child(crate::locale::text(
-                                                "删除后无法从下拉框继续选择该定义；历史会话不会被删除。",
-                                                "After deletion, this definition cannot be selected from the launcher menu; existing sessions will remain.",
-                                            )),
-                                    )
-                                    .confirm()
-                                    .cancel_text(crate::locale::text("取消", "Cancel"))
-                                    .ok_text(crate::locale::text("删除定义", "Delete definition"))
-                                    .ok_variant(ButtonVariant::Danger)
-                                    .on_ok(move |_, _, app| {
-                                        action_entity.update(app, |manager, cx| {
-                                            manager.delete_agent(&action_id, cx);
-                                        });
-                                        true
-                                    })
-                            });
-                        })),
+                        ),
+                    )
+                    .tooltip(crate::locale::text("删除", "Delete"))
+                    .disabled(
+                        self.busy || self.readback_required || self.preferences_review_required,
+                    )
+                    .on_click(cx.listener(move |_, _: &ClickEvent, window, cx| {
+                        let confirm_entity = delete_entity.clone();
+                        let confirm_id = delete_id.clone();
+                        let confirm_name = delete_name.clone();
+                        let theme = ThemeTokens::current(window, cx).for_tool_panel();
+                        window.open_alert_dialog(cx, move |alert, _, _| {
+                            let action_entity = confirm_entity.clone();
+                            let action_id = confirm_id.clone();
+                            alert
+                                .backdrop_blur(theme.modal_blur_radius)
+                                .surface_backdrop_filter(
+                                    theme.floating_blur_radius,
+                                    theme.floating_saturation,
+                                )
+                                .bg(theme.floating_surface)
+                                .rounded(theme.radius_dialog)
+                                .title(crate::locale::text(
+                                    "删除自定义 Agent？",
+                                    "Delete custom Agent?",
+                                ))
+                                .description(crate::locale::text(
+                                    format!(
+                                        "将从启动器菜单中移除“{confirm_name}”；已创建的历史会话仍会保留。"
+                                    ),
+                                    format!(
+                                        "Remove \"{confirm_name}\" from the launcher menu. Existing session history will remain."
+                                    ),
+                                ))
+                                .confirm()
+                                .cancel_text(crate::locale::text("取消", "Cancel"))
+                                .ok_text(crate::locale::text("删除定义", "Delete definition"))
+                                .ok_variant(ButtonVariant::Danger)
+                                .on_ok(move |_, _, app| {
+                                    action_entity.update(app, |manager, cx| {
+                                        manager.delete_agent(&action_id, cx);
+                                    });
+                                    true
+                                })
+                        });
+                    })),
                 );
             list = list.child(row);
         }
         if self.initial.custom_agents.is_empty() {
-            list = list.child(
-                div()
-                    .min_h(px(96.))
-                    .mx_2()
-                    .px_4()
-                    .rounded_lg()
-                    .border_1()
-                    .border_dashed()
-                    .border_color(theme.border)
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap_2()
-                    .text_size(theme.text_xs)
-                    .font_weight(gpui_kit::FontWeight::MEDIUM)
-                    .text_color(theme.muted)
-                    .child(
-                        Icon::new(IconName::Wrench)
-                            .size(px(20.))
-                            .text_color(theme.muted),
-                    )
-                    .child(crate::locale::text(
-                        "还没有自定义 Agent",
-                        "No custom Agents yet",
-                    )),
-            );
+            list = list.child(crate::ui_surface::panel_empty_state(
+                theme,
+                IconName::Wrench,
+                crate::locale::text("还没有自定义 Agent", "No custom Agents yet"),
+                None,
+            ));
         }
         let mut sidebar = div()
             .id("custom-agent-manager-sidebar")
@@ -974,39 +897,39 @@ impl CustomAgentLauncherManager {
             .child(
                 div()
                     .w_full()
-                    .px_4()
-                    .py_3()
+                    .px(theme.metrics.panel_padding)
+                    .py(theme.metrics.gap)
                     .flex()
-                    .items_start()
+                    .items_center()
                     .justify_between()
-                    .gap_2()
+                    .gap(theme.metrics.gap)
                     .child(
                         div()
                             .min_w(px(0.))
                             .flex()
-                            .flex_col()
-                            .gap_1()
+                            .items_center()
+                            .gap(theme.metrics.gap / 2.)
                             .child(
                                 div()
-                                    .text_size(theme.text_xs)
+                                    .text_size(theme.text_sm)
                                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                     .text_color(theme.foreground)
                                     .child(crate::locale::text("已保存", "Saved")),
                             )
                             .child(
                                 div()
-                                    .text_size(px(10.))
+                                    .text_size(theme.text_xs)
                                     .text_color(theme.muted)
-                                    .child(format!("{} / 32", self.initial.custom_agents.len())),
+                                    .child(format!("{}/32", self.initial.custom_agents.len())),
                             ),
                     )
                     .child(
                         Button::new("custom-agent-manager-add")
                             .compact()
                             .ghost()
-                            .h(px(32.))
-                            .px_3()
-                            .icon(Icon::new(IconName::Plus).size(px(14.)))
+                            .h(theme.metrics.control_height)
+                            .px(theme.metrics.gap)
+                            .icon(Icon::new(IconName::Plus).size(theme.metrics.icon_size))
                             .label(crate::locale::text("新增", "Add"))
                             .disabled(add_disabled)
                             .on_click(cx.listener(move |manager, _: &ClickEvent, window, cx| {
@@ -1020,21 +943,21 @@ impl CustomAgentLauncherManager {
                     .w_full()
                     .flex_1()
                     .min_h(px(0.))
-                    .px_2()
-                    .pb_3()
+                    .px(theme.metrics.gap)
+                    .pb(theme.metrics.panel_padding)
                     .overflow_y_scroll()
                     .child(list),
             );
         if narrow {
             sidebar = sidebar
-                .h(relative(0.4))
+                .h(relative(0.38))
                 .flex_shrink_0()
                 .border_b_1()
                 .border_color(theme.border);
         } else {
             sidebar = sidebar
                 .w(relative(0.36))
-                .min_w(px(180.))
+                .min_w(theme.metrics.control_height * 5.5)
                 .flex_shrink_0()
                 .border_r_1()
                 .border_color(theme.border);
@@ -1042,13 +965,15 @@ impl CustomAgentLauncherManager {
         sidebar
     }
 
-    /// 表单按 main 的 16px 外边距、14px 字段节奏和 96px 命令框排版；自适应宽度仍由右侧列负责。
-    /// 单行名称使用 Styled 高度，避免 Input 的多行专用 h 忽略 main 的 36px 规格。
+    /// 表单全面消费共享令牌与 `theme.field_surface()`，窄窗移除残留最小宽度避免水平裁切；
+    /// 字符计数仅在接近或超过上限时提示，动作底栏复用 `ui_surface::dialog_actions`。
     ///
     /// @author kongweiguang
     fn render_editor(&self, theme: ThemeTokens, cx: &mut Context<Self>) -> impl IntoElement {
         let name_count = self.name.read(cx).value().chars().count();
         let command_count = self.command.read(cx).value().chars().count();
+        let show_name_count = name_count >= 50;
+        let show_command_count = command_count >= 3500;
         let editing_name = self
             .editing_id
             .as_deref()
@@ -1079,22 +1004,23 @@ impl CustomAgentLauncherManager {
             .id("custom-agent-manager-editor")
             .w_full()
             .flex_1()
-            .min_w(px(260.))
+            .min_w(px(0.))
             .min_h(px(0.))
-            .p_4()
+            .p(theme.metrics.panel_padding)
             .flex()
             .flex_col()
-            .gap(px(14.))
+            .gap(theme.metrics.section_gap)
             .overflow_y_scroll()
             .child(
                 div()
                     .w_full()
                     .flex()
                     .flex_col()
-                    .gap_1()
+                    .gap(theme.metrics.gap / 2.)
                     .child(
                         div()
                             .text_size(theme.text_body)
+                            .line_height(relative(1.35))
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .text_color(theme.foreground)
                             .child(if let Some(name) = editing_name {
@@ -1103,21 +1029,12 @@ impl CustomAgentLauncherManager {
                                 crate::locale::text("添加 Agent", "Add Agent")
                             }),
                     )
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .line_height(px(16.))
-                            .text_color(theme.muted)
-                            .child(crate::locale::text(
-                                "名称用于下拉展示，命令会在独立 Agent 会话目录中运行。",
-                                "The name appears in the launcher menu; the command runs in its own Agent session directory.",
-                            )),
-                    )
                     .when_some(editor_feedback, |element, message| {
                         element.child(
                             div()
                                 .id("custom-agent-manager-validation-feedback")
                                 .text_size(theme.text_xs)
+                                .line_height(relative(1.4))
                                 .text_color(theme.error)
                                 .child(message),
                         )
@@ -1126,106 +1043,118 @@ impl CustomAgentLauncherManager {
             .child(
                 div()
                     .w_full()
-                    .mt(px(2.))
                     .flex()
                     .flex_col()
-                    .gap_1()
+                    .gap(theme.metrics.gap / 2.)
                     .child(manager_field_label("名称", "Name", theme))
                     .child(
-                        gpui_kit::Styled::h(Input::new(&self.name).w_full(), px(36.))
-                            .text_size(px(16.))
-                            .line_height(px(24.))
-                            .bg(theme.panel)
-                            .border_color(theme.border)
-                            .rounded_md()
-                            .disabled(self.busy || self.readback_required),
+                        gpui_kit::Styled::h(
+                            Input::new(&self.name).w_full(),
+                            theme.metrics.control_height,
+                        )
+                        .text_size(theme.text_body)
+                        .line_height(relative(1.4))
+                        .bg(theme.field_surface())
+                        .border_color(theme.border)
+                        .rounded(theme.control_radius)
+                        .disabled(self.busy || self.readback_required),
                     )
-                    .child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .justify_end()
-                            .text_size(px(10.))
-                            .text_color(if name_count > 64 { theme.error } else { theme.muted })
-                            .child(format!("{name_count} / 64")),
-                    ),
+                    .when(show_name_count, |field| {
+                        field.child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .justify_end()
+                                .text_size(theme.text_xs)
+                                .text_color(if name_count > 64 {
+                                    theme.error
+                                } else {
+                                    theme.muted
+                                })
+                                .child(format!("{name_count} / 64")),
+                        )
+                    }),
             )
             .child(
                 div()
                     .w_full()
                     .flex()
                     .flex_col()
-                    .gap_1()
+                    .gap(theme.metrics.gap / 2.)
                     .child(manager_field_label("启动命令", "Launch command", theme))
                     .child(
                         Textarea::new(&self.command)
                             .w_full()
-                            .h(px(96.))
-                            .font_family("monospace")
-                            .text_size(theme.text_xs)
-                            .line_height(px(20.))
-                            .bg(theme.panel)
+                            .h(theme.metrics.control_height * 3.)
+                            .font_family(
+                                gpui_kit::component::ActiveTheme::theme(&**cx)
+                                    .mono_font_family
+                                    .clone(),
+                            )
+                            .text_size(theme.text_sm)
+                            .line_height(relative(1.45))
+                            .bg(theme.field_surface())
                             .border_color(theme.border)
-                            .rounded_md()
+                            .rounded(theme.control_radius)
                             .disabled(self.busy || self.readback_required),
                     )
-                    .child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .justify_end()
-                            .text_size(px(10.))
-                            .text_color(if command_count > 4096 { theme.error } else { theme.muted })
-                            .child(format!("{command_count} / 4096")),
-                    ),
+                    .when(show_command_count, |field| {
+                        field.child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .justify_end()
+                                .text_size(theme.text_xs)
+                                .text_color(if command_count > 4096 {
+                                    theme.error
+                                } else {
+                                    theme.muted
+                                })
+                                .child(format!("{command_count} / 4096")),
+                        )
+                    }),
             )
             .child(
                 div()
                     .w_full()
-                    .px_3()
-                    .py(px(10.))
-                    .rounded_md()
+                    .px(theme.metrics.gap)
+                    .py(theme.metrics.gap * 0.75)
+                    .rounded(theme.control_radius)
                     .border_1()
                     .border_color(theme.warning.opacity(0.35))
                     .bg(theme.warning.opacity(0.08))
                     .flex()
                     .items_start()
-                    .gap_2()
+                    .gap(theme.metrics.gap)
                     .child(
-                        div()
-                            .mt(px(2.))
-                            .flex_shrink_0()
+                        Icon::new(IconName::TriangleAlert)
+                            .size(theme.metrics.icon_size)
                             .text_color(theme.warning)
-                            .child(IconName::TriangleAlert),
+                            .flex_shrink_0(),
                     )
                     .child(
                         div()
                             .flex_1()
                             .min_w(px(0.))
-                            .text_size(px(11.))
-                            .line_height(px(16.))
+                            .text_size(theme.text_xs)
+                            .line_height(relative(1.4))
                             .text_color(theme.warning)
                             .child(crate::locale::text(
-                                "启动命令会以明文保存在 settings.toml。请勿填写 API Key、密码或 token。",
+                                "启动命令会以明文保存在 settings.toml，请勿填写 API Key、密码或 token。",
                                 "Launch commands are stored in plain text in settings.toml. Do not include API keys, passwords, or tokens.",
                             )),
                     ),
             )
             .child(
-                div()
+                crate::ui_surface::dialog_actions(theme)
                     .w_full()
-                    .mt(px(2.))
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .gap_2()
                     .when(self.editing_id.is_some(), |row| {
                         row.child(
                             Button::new("custom-agent-cancel-edit")
                                 .compact()
                                 .ghost()
-                                .h(px(32.))
-                                .px_3()
+                                .h(theme.metrics.control_height)
+                                .px(theme.metrics.panel_padding)
                                 .label(crate::locale::text("取消编辑", "Cancel edit"))
                                 .disabled(self.busy || self.readback_required)
                                 .on_click(cx.listener(
@@ -1239,9 +1168,9 @@ impl CustomAgentLauncherManager {
                         Button::new("custom-agent-manager-save-form")
                             .compact()
                             .primary()
-                            .h(px(32.))
-                            .px_3()
-                            .icon(Icon::new(IconName::Save).size(px(14.)))
+                            .h(theme.metrics.control_height)
+                            .px(theme.metrics.panel_padding)
+                            .icon(Icon::new(IconName::Save).size(theme.metrics.icon_size))
                             .label(save_label)
                             .disabled(save_disabled)
                             .on_click(cx.listener(|manager, _: &ClickEvent, _, cx| {
@@ -1265,28 +1194,26 @@ impl CustomAgentLauncherManager {
         let mut footer = div()
             .id("custom-agent-manager-footer")
             .w_full()
-            .px_3()
-            .py_3()
+            .px(theme.metrics.panel_padding)
+            .py(theme.metrics.gap)
             .flex()
             .items_center()
             .justify_between()
-            .gap_3()
+            .gap(theme.metrics.gap)
             .border_t_1()
             .border_color(theme.border);
-        if narrow {
-            footer = footer.gap_1();
-        }
         footer = footer.child(
             div()
                 .flex_1()
                 .min_w(px(0.))
                 .flex()
                 .flex_col()
-                .gap_1()
+                .gap(theme.metrics.gap / 2.)
                 .when_some(self.status.clone(), |element, message| {
                     element.child(
                         div()
                             .text_size(theme.text_xs)
+                            .line_height(relative(1.4))
                             .text_color(if self.readback_required {
                                 theme.warning
                             } else {
@@ -1301,7 +1228,7 @@ impl CustomAgentLauncherManager {
                 Button::new("custom-agent-open-settings")
                     .compact()
                     .ghost()
-                    .h(px(32.))
+                    .h(theme.metrics.control_height)
                     .label(crate::locale::text("打开设置", "Open Settings"))
                     .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
                         cx.emit(CustomAgentManagerEvent::OpenPreferences);
@@ -1442,7 +1369,8 @@ fn remove_custom_agent(settings: &mut AgentLauncherSettings, id: &str) -> bool {
     true
 }
 
-/// 在独立提交快照中按稳定 ID 新增或替换定义，同时把新定义设为保存时的选择。
+/// 在独立提交快照中按稳定 ID 新增或替换定义；仅新增时把新定义设为当前选择，
+/// 编辑已有定义保留原 `selected_agent_key`，避免维护列表时意外切换当前启动器。
 ///
 /// @author kongweiguang
 fn upsert_custom_agent(
@@ -1473,9 +1401,9 @@ fn upsert_custom_agent(
         let definition = CustomAgentDefinition::new(name, command);
         let id = definition.id.clone();
         settings.custom_agents.push(definition);
+        settings.selected_agent_key = format!("custom:{id}");
         id
     };
-    settings.selected_agent_key = format!("custom:{id}");
     Ok(id)
 }
 
@@ -1529,8 +1457,8 @@ fn custom_agent_executable_name(command: &str) -> String {
     }
     let name = executable.rsplit(['/', '\\']).next();
     name.filter(|name| !name.is_empty())
-        .unwrap_or("自定义命令")
-        .to_owned()
+        .map(str::to_owned)
+        .unwrap_or_else(|| crate::locale::text("自定义命令", "Custom command").to_string())
 }
 
 /// 同步两个输入实体而不把回填误解释成一次用户输入。
@@ -1548,16 +1476,15 @@ fn set_manager_inputs(
     command.update(cx, |input, cx| input.set_value(command_value, window, cx));
 }
 
-/// 字段标题固定为 main 的 12px semibold，并以 2px 补偿配合 4px flex gap 得到 6px 控件间距。
+/// 字段标签消费共享次级文字与相对行高，在 200% 缩放下不发生裁切。
 ///
 /// @author kongweiguang
 fn manager_field_label(zh: &'static str, en: &'static str, theme: ThemeTokens) -> impl IntoElement {
     div()
         .text_size(theme.text_xs)
-        .line_height(px(16.))
-        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-        .mb(px(2.))
-        .text_color(theme.muted)
+        .line_height(relative(1.35))
+        .font_weight(gpui_kit::FontWeight::MEDIUM)
+        .text_color(theme.field_label)
         .child(crate::locale::text(zh, en))
 }
 

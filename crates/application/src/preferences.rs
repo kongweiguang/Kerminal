@@ -36,7 +36,7 @@ pub use settings::{
     TerminalKeywordHighlightMatchMode, TerminalKeywordHighlightRule,
     TerminalKeywordHighlightSettings, TerminalKeywordHighlightStyle, TerminalRightClickBehavior,
     TerminalSettings, ThemeMode, ToolRailPanelPlacement, ToolRailSettings, ToolRailToolId,
-    VersionedSettings, WorkbenchLayoutSettings,
+    ToolbarItemId, ToolbarZone, VersionedSettings, WorkbenchActionItemId, WorkbenchLayoutSettings,
 };
 
 /// 配置根、MCP 配置指南和本地文档共用的规则正文，避免多个入口维护分叉副本。

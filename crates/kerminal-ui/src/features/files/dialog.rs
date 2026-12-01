@@ -39,14 +39,15 @@ impl FilesPane {
         }
     }
 
-    /// 只有紧凑栏的新建/重命名提升到 Root 弹框；权限编辑在所有布局统一走显式弹框。
+    /// 新建目录、重命名、权限编辑、删除确认与传输冲突在右栏与传输台统一走 Root 模态弹框，
+    /// 避免宽工作台残留独立底栏导致双套交互或空态泄漏多余分隔线。
     ///
     /// @author kongweiguang
     pub(crate) fn pending_global_dialog(&self) -> bool {
         self.pending_transfer_conflict_count().is_some()
             || self.delete_confirmation.is_some()
             || self.permission_dialog_target.is_some()
-            || (self.compact_layout && self.name_action.is_some())
+            || self.name_action.is_some()
     }
 
     /// main 默认先聚焦标题栏关闭按钮；显式持有同一句柄，避免依赖 Button 内部嵌套元素键。
@@ -479,17 +480,11 @@ fn render_name_dialog(
 ) -> AnyElement {
     let target = pane.name_action_target.as_ref();
     let busy = pane.name_action_busy;
-    let is_rename = matches!(action, NameAction::Rename);
-    let rename_directory = target
-        .and_then(super::parent_endpoint)
-        .map(|target| endpoint_path_label(&target))
-        .unwrap_or_default();
-    let original_name = target.and_then(super::endpoint_name).unwrap_or_default();
     let (title, detail, field_label, confirm_label) = match action {
         NameAction::CreateDirectory => (
             locale::text("新建目录", "New folder"),
             target.map(endpoint_path_label).unwrap_or_default(),
-            locale::text("新目录路径", "New directory path"),
+            locale::text("文件夹名称", "Folder name"),
             locale::text("创建", "Create"),
         ),
         NameAction::Rename => (
@@ -515,20 +510,6 @@ fn render_name_dialog(
         ))
         .child(
             dialog_body(theme)
-                .when(is_rename, |body| {
-                    body.child(dialog_readonly_field(
-                        "files-global-dialog-parent",
-                        locale::text("所在目录", "Parent directory"),
-                        rename_directory,
-                        theme,
-                    ))
-                    .child(dialog_readonly_field(
-                        "files-global-dialog-original-name",
-                        locale::text("原名称", "Current name"),
-                        original_name,
-                        theme,
-                    ))
-                })
                 .child(
                     div()
                         .flex()
@@ -590,6 +571,7 @@ fn render_permission_dialog(
         .map(super::permissions::format_octal_mode)
         .unwrap_or_default();
     let busy = pane.permissions.busy;
+    let mono_font_family = cx.theme().mono_font_family.clone();
     let input = pane
         .permissions
         .input
@@ -608,12 +590,6 @@ fn render_permission_dialog(
         .child(
             dialog_body(theme)
                 .child(dialog_readonly_field(
-                    "files-global-dialog-path",
-                    locale::text("文件路径", "File path"),
-                    endpoint_path_label(endpoint),
-                    theme,
-                ))
-                .child(dialog_readonly_field(
                     "files-global-dialog-mode",
                     locale::text("当前权限", "Current mode"),
                     if mode.is_empty() {
@@ -622,6 +598,7 @@ fn render_permission_dialog(
                         mode
                     },
                     theme,
+                    mono_font_family,
                 ))
                 .child(
                     div()
@@ -922,7 +899,7 @@ fn dialog_text_input(
     system_font_family: gpui_kit::SharedString,
 ) -> impl IntoElement {
     let input = gpui_kit::Styled::h(Input::new(input).w_full(), theme.metrics.control_height);
-    let input = gpui_kit::Styled::px(input, px(12.));
+    let input = gpui_kit::Styled::px(input, theme.metrics.panel_padding);
     let input = gpui_kit::Styled::text_size(input, theme.text_sm);
     let input = gpui_kit::Styled::line_height(input, relative(1.5));
     let input = gpui_kit::Styled::font_weight(input, gpui_kit::FontWeight::NORMAL);
@@ -944,7 +921,7 @@ fn dialog_field_label(label: impl IntoElement, theme: ThemeTokens) -> impl IntoE
         .child(label)
 }
 
-/// 只读路径用次级表面表达上下文；等宽文字随界面缩放，执行目标仍由冻结的 endpoint 持有。
+/// 只读字段用次级表面表达当前状态；等宽文字从主题令牌取用，执行目标仍由冻结的 endpoint 持有。
 ///
 /// @author kongweiguang
 fn dialog_readonly_field(
@@ -952,6 +929,7 @@ fn dialog_readonly_field(
     label: impl IntoElement,
     value: String,
     theme: ThemeTokens,
+    mono_font_family: gpui_kit::SharedString,
 ) -> impl IntoElement {
     let tooltip_value = value.clone();
     div()
@@ -972,7 +950,7 @@ fn dialog_readonly_field(
                 .bg(theme.secondary)
                 .text_size(theme.text_xs)
                 .line_height(relative(4. / 3.))
-                .font_family("monospace")
+                .font_family(mono_font_family)
                 .overflow_hidden()
                 .text_ellipsis()
                 .tooltip(move |window, cx| {

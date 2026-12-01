@@ -399,6 +399,7 @@ impl RootView {
         if !matches!(self.window_role, WindowRole::Secondary { .. })
             || self.secondary_close.is_some()
             || self.sftp_workbench_tab_open
+            || self.preferences_tab_open
             || self.workspace_controller.as_ref().is_none_or(|controller| {
                 !controller.snapshot().terminal_tabs.is_empty()
                     || controller.pending_resource_operation().is_some()
@@ -412,6 +413,8 @@ impl RootView {
             let _ = cx.update_window(handle, |_, window, app| {
                 let _ = this.update(app, |root, cx| {
                     if root.secondary_close.is_none()
+                        && !root.sftp_workbench_tab_open
+                        && !root.preferences_tab_open
                         && root
                             .workspace_controller
                             .as_ref()
@@ -904,6 +907,7 @@ impl RootView {
                 .as_ref()
                 .is_some_and(|controller| controller.snapshot().terminal_tabs.is_empty())
             && !self.sftp_workbench_tab_open
+            && !self.preferences_tab_open
         {
             self.request_secondary_window_close(None, window, cx);
         }

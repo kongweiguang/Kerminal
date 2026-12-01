@@ -201,7 +201,9 @@ fn compact_tool_shortcut_uses_rendered_active_host_and_preserves_expanded_toggle
             left_tool_panel_preferred_width: 324.0,
             left_tool_open: false,
             attached_tool_open: false,
+            top_tool_open: false,
             bottom_tool_open: false,
+            right_rail_visible: true,
             focused_tools_height: 0.0,
             focused_tools_expanded_height: 0.0,
             status_bar_height: 26.0,
@@ -262,7 +264,9 @@ fn first_agent_open_in_compact_width_projects_its_requested_owner() {
         left_tool_panel_preferred_width: 324.0,
         left_tool_open: false,
         attached_tool_open: false,
+        top_tool_open: false,
         bottom_tool_open: false,
+        right_rail_visible: true,
         focused_tools_height: 0.0,
         focused_tools_expanded_height: 0.0,
         status_bar_height: 26.0,
@@ -303,7 +307,8 @@ fn first_agent_open_in_compact_width_projects_its_requested_owner() {
     );
 }
 
-/// main 仅按窗口宽度进入紧凑抽屉；短窗口的底部面板保持停靠，已关闭工具不能重挂宿主。
+/// 窄窗或极矮窗口（垂直不足以容纳中央终端 + 上/下面板最小高度）降级为紧凑抽屉，
+/// 足够高时保持停靠；已关闭工具在任何停靠方向下都不能重挂宿主。
 ///
 /// @author kongweiguang
 #[test]
@@ -314,7 +319,10 @@ fn first_tool_open_uses_current_placement_geometry_and_never_reopens_a_closed_ow
         (ToolRailPanelPlacement::Attached, 1800.0, 833.0, false),
         (ToolRailPanelPlacement::Center, 832.0, 833.0, true),
         (ToolRailPanelPlacement::Left, 832.0, 833.0, true),
-        (ToolRailPanelPlacement::Bottom, 1800.0, 400.0, false),
+        (ToolRailPanelPlacement::Top, 1800.0, 400.0, true),
+        (ToolRailPanelPlacement::Top, 1800.0, 460.0, false),
+        (ToolRailPanelPlacement::Bottom, 1800.0, 400.0, true),
+        (ToolRailPanelPlacement::Bottom, 1800.0, 460.0, false),
     ] {
         let mut settings = ToolRailSettings::default();
         settings.panel_placements.insert(tool, placement);
@@ -331,7 +339,9 @@ fn first_tool_open_uses_current_placement_geometry_and_never_reopens_a_closed_ow
             left_tool_panel_preferred_width: 324.0,
             left_tool_open: panels.left.is_some(),
             attached_tool_open: panels.attached.is_some(),
+            top_tool_open: panels.top.is_some(),
             bottom_tool_open: panels.bottom.is_some(),
+            right_rail_visible: true,
             focused_tools_height: 0.0,
             focused_tools_expanded_height: 0.0,
             status_bar_height: 26.0,
@@ -378,7 +388,9 @@ fn compact_first_open_keeps_requested_owner_when_another_tool_was_last_open() {
         left_tool_panel_preferred_width: 324.0,
         left_tool_open: false,
         attached_tool_open: true,
+        top_tool_open: false,
         bottom_tool_open: false,
+        right_rail_visible: true,
         focused_tools_height: 0.0,
         focused_tools_expanded_height: 0.0,
         status_bar_height: 26.0,
@@ -489,7 +501,9 @@ fn compact_tool_escape_requires_current_rendered_owner_and_surface() {
         left_tool_panel_preferred_width: 324.0,
         left_tool_open: false,
         attached_tool_open: true,
+        top_tool_open: false,
         bottom_tool_open: false,
+        right_rail_visible: true,
         focused_tools_height: 0.0,
         focused_tools_expanded_height: 0.0,
         status_bar_height: 26.0,
@@ -678,7 +692,9 @@ fn responsive_projection_keeps_open_center_owner_until_explicit_close() {
             left_tool_panel_preferred_width: 324.0,
             left_tool_open: false,
             attached_tool_open: false,
+            top_tool_open: false,
             bottom_tool_open: false,
+            right_rail_visible: true,
             focused_tools_height: 0.0,
             focused_tools_expanded_height: 0.0,
             status_bar_height: 26.0,
@@ -933,7 +949,9 @@ fn center_and_compact_drawers_have_mutually_exclusive_focus_hosts() {
                 left_tool_panel_preferred_width: 324.0,
                 left_tool_open: true,
                 attached_tool_open: true,
+                top_tool_open: false,
                 bottom_tool_open: true,
+                right_rail_visible: true,
                 focused_tools_height: 0.0,
                 focused_tools_expanded_height: 0.0,
                 status_bar_height: 26.0,
@@ -4372,4 +4390,44 @@ fn closing_unfocused_split_pane_search_does_not_steal_active_pane_focus(app: &mu
             "clicking × must still close pane_b's search overlay"
         );
     });
+}
+
+/// 上边停靠面板支持可见性判定与 Escape 精确关闭。
+///
+/// @author kongweiguang
+#[test]
+fn top_panel_escape_and_visibility_match_docked_rules() {
+    let top_panels = ToolRailPanelSlots {
+        top: Some(ToolRailToolId::Logs),
+        ..ToolRailPanelSlots::default()
+    };
+    assert!(tool_rail_panel_is_visible(
+        top_panels,
+        true,
+        ToolRailToolId::Logs
+    ));
+    assert_eq!(
+        docked_tool_panel_escape_target(
+            "escape",
+            ToolRailToolId::Logs,
+            ToolRailPanelPlacement::Top,
+            top_panels,
+            false,
+            false,
+            false,
+        ),
+        Some(ToolRailToolId::Logs)
+    );
+    assert_eq!(
+        docked_tool_panel_escape_target(
+            "escape",
+            ToolRailToolId::Ports,
+            ToolRailPanelPlacement::Top,
+            top_panels,
+            false,
+            false,
+            false,
+        ),
+        None
+    );
 }

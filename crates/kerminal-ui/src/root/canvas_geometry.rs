@@ -96,8 +96,7 @@ impl RootView {
         if self.host_shutdown_requested
             || self.center_panel != CenterPanel::Terminal
             || logical_input_modal_blocked(
-                self.preferences_modal_open,
-                self.connections_modal_open,
+                self.connections_modal_is_active(),
                 self.snippet_editor_modal_open,
                 self.root_confirmation_owner.is_some(),
                 self.pending_quit_intent.is_some() || self.quit_ready_intent.is_some(),
@@ -301,8 +300,7 @@ impl RootView {
         if self.host_shutdown_requested
             || self.center_panel != CenterPanel::Terminal
             || logical_input_modal_blocked(
-                self.preferences_modal_open,
-                self.connections_modal_open,
+                self.connections_modal_is_active(),
                 self.snippet_editor_modal_open,
                 self.root_confirmation_owner.is_some(),
                 self.pending_quit_intent.is_some() || self.quit_ready_intent.is_some(),

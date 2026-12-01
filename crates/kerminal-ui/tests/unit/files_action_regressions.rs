@@ -142,7 +142,7 @@ fn directory_action_snapshot_rejects_old_generation_and_directory(app: &mut Test
     let _runtime = fixture.runtime;
 }
 
-/// 紧凑右栏创建目录时预填当前目录下的完整 new-folder 路径，便于直接改名或跳转。
+/// 紧凑右栏创建目录时预填简短默认目录名 new-folder，避免完整路径前缀干扰输入。
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -160,11 +160,12 @@ fn create_directory_dialog_defaults_to_current_directory_child(app: &mut TestApp
                 .map(|input| input.read(cx).value().to_string())
         })
     });
-    assert_eq!(value.as_deref(), Some("/srv/app/new-folder"));
+    assert_eq!(value.as_deref(), Some("new-folder"));
     let _runtime = runtime;
 }
 
-/// 同一密度值必须驱动虚拟行与真实行容器；显式种入当前终端目标以验证真实紧凑栏工具栏几何。
+/// 同一密度值必须驱动虚拟行与真实行容器；显式种入当前终端目标以验证真实紧凑栏工具栏几何，
+/// 并且紧凑右栏列表去掉外层套卡，行高与 UiMetrics 统一对齐。
 ///
 /// @author kongweiguang
 #[gpui_kit::test]
@@ -192,23 +193,23 @@ fn compact_file_rows_and_toolbar_follow_reference_geometry(app: &mut TestAppCont
     let download = visual
         .debug_bounds("files-download-1")
         .expect("download button follows its divider");
-    let card = visual
-        .debug_bounds("files-browser-entry-card-1")
-        .expect("compact list is enclosed in its own card");
-    assert_eq!(new_folder.size.width.as_f32(), 32.0);
-    assert_eq!(new_folder.size.height.as_f32(), 32.0);
+    assert!(
+        visual.debug_bounds("files-browser-entry-card-1").is_none(),
+        "紧凑右栏列表去掉冗余外层套卡，与树形视图统一为平铺分隔线风格"
+    );
+    assert_eq!(new_folder.size.width.as_f32(), 24.0);
+    assert_eq!(new_folder.size.height.as_f32(), 24.0);
     assert_eq!(navigation_divider.size.width.as_f32(), 1.0);
-    assert_eq!(navigation_divider.size.height.as_f32(), 20.0);
+    assert_eq!(navigation_divider.size.height.as_f32(), 16.0);
     assert!(new_folder.origin.x > navigation_divider.origin.x);
     assert_eq!(divider.size.width.as_f32(), 1.0);
-    assert_eq!(divider.size.height.as_f32(), 20.0);
+    assert_eq!(divider.size.height.as_f32(), 16.0);
     assert!(download.origin.x > divider.origin.x);
-    assert!(card.size.width > download.size.width);
 
     for (density, expected_height) in [
-        (InterfaceDensity::Compact, 36.0),
-        (InterfaceDensity::Comfortable, 44.0),
-        (InterfaceDensity::Spacious, 48.0),
+        (InterfaceDensity::Compact, 32.0),
+        (InterfaceDensity::Comfortable, 36.0),
+        (InterfaceDensity::Spacious, 40.0),
     ] {
         visual.update(|_, cx| {
             pane.update(cx, |pane, cx| pane.set_interface_density(density, cx));
@@ -314,7 +315,7 @@ fn scaled_file_rows_keep_virtual_geometry_and_page_navigation_aligned(app: &mut 
     let row = visual
         .debug_bounds("files-row-1-file-00")
         .expect("first row");
-    assert_eq!(row.size.height, px(36.));
+    assert_eq!(row.size.height, px(32.));
     visual.update(|window, cx| {
         Theme::update(cx, |theme| theme.font_size = px(24.));
         window.set_rem_size(px(24.));
@@ -327,8 +328,8 @@ fn scaled_file_rows_keep_virtual_geometry_and_page_navigation_aligned(app: &mut 
     let second = visual
         .debug_bounds("files-row-1-file-01")
         .expect("second row");
-    assert_eq!(first.size.height, px(54.));
-    assert_eq!(second.origin.y - first.origin.y, px(54.));
+    assert_eq!(first.size.height, px(48.));
+    assert_eq!(second.origin.y - first.origin.y, px(48.));
 
     visual.update(|window, cx| {
         let focus = pane.read(cx).panels[1]
@@ -345,7 +346,7 @@ fn scaled_file_rows_keep_virtual_geometry_and_page_navigation_aligned(app: &mut 
             .size
             .height
             .as_f32()
-            / 54.)
+            / 48.)
             .floor() as usize
     });
     send_key(visual, "pagedown");
@@ -1352,6 +1353,524 @@ fn selecting_a_file_does_not_open_a_preview_panel(app: &mut TestAppContext) {
     assert!(
         visual.debug_bounds("rr-files-preview").is_none(),
         "selecting a file must not open a bottom preview panel"
+    );
+
+    let _runtime = runtime;
+}
+
+/// 树形模式同根刷新保留已展开目录并重读子节点；子目录权限修改后刷新所属父目录且不报“恢复的选择项当前不可用”。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn tree_same_root_refresh_preserves_expanded_and_subdir_chmod_avoids_false_error(
+    app: &mut TestAppContext,
+) {
+    use super::FilesViewMode;
+    use kerminal_application::{
+        AppError, AppResult,
+        files::{FileAccessProvider, FileBookmarkRepository, FileService},
+    };
+    use kerminal_domain::files::{
+        BookmarkTarget, DeleteTargetKind, DirectoryListing, FileBookmark, FilePreview,
+        TextDocument, WriteTextRequest, WriteTextResult,
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio_util::sync::CancellationToken;
+
+    struct TreeChmodFileProvider {
+        listing: DirectoryListing,
+        chmod_calls: Arc<AtomicUsize>,
+        list_calls: Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl FileAccessProvider for TreeChmodFileProvider {
+        fn supports(&self, _: &FileEndpoint) -> bool {
+            true
+        }
+
+        async fn list_directory(
+            &self,
+            _: CancellationToken,
+            endpoint: FileEndpoint,
+        ) -> AppResult<DirectoryListing> {
+            self.list_calls.fetch_add(1, Ordering::AcqRel);
+            if self.listing.directory == endpoint {
+                Ok(self.listing.clone())
+            } else {
+                Err(AppError::unsupported("unexpected directory"))
+            }
+        }
+
+        async fn preview_file(
+            &self,
+            _: CancellationToken,
+            _: FileEndpoint,
+            _: usize,
+        ) -> AppResult<FilePreview> {
+            Err(AppError::unsupported("unused"))
+        }
+
+        async fn read_text_file(
+            &self,
+            _: CancellationToken,
+            _: FileEndpoint,
+            _: usize,
+        ) -> AppResult<TextDocument> {
+            Err(AppError::unsupported("unused"))
+        }
+
+        async fn write_text_file(
+            &self,
+            _: CancellationToken,
+            _: WriteTextRequest,
+        ) -> AppResult<WriteTextResult> {
+            Err(AppError::unsupported("unused"))
+        }
+
+        async fn create_directory(&self, _: CancellationToken, _: FileEndpoint) -> AppResult<()> {
+            Err(AppError::unsupported("unused"))
+        }
+
+        async fn rename(
+            &self,
+            _: CancellationToken,
+            _: FileEndpoint,
+            _: FileEndpoint,
+        ) -> AppResult<()> {
+            Err(AppError::unsupported("unused"))
+        }
+
+        async fn chmod(&self, _: CancellationToken, _: FileEndpoint, _: u32) -> AppResult<()> {
+            self.chmod_calls.fetch_add(1, Ordering::AcqRel);
+            Ok(())
+        }
+
+        async fn delete(
+            &self,
+            _: CancellationToken,
+            _: FileEndpoint,
+            _: DeleteTargetKind,
+        ) -> AppResult<()> {
+            Err(AppError::unsupported("unused"))
+        }
+    }
+
+    struct EmptyBookmarks;
+
+    #[async_trait::async_trait]
+    impl FileBookmarkRepository for EmptyBookmarks {
+        async fn list(
+            &self,
+            _: CancellationToken,
+            _: BookmarkTarget,
+        ) -> AppResult<Vec<FileBookmark>> {
+            Ok(Vec::new())
+        }
+
+        async fn set(
+            &self,
+            _: CancellationToken,
+            _: FileBookmark,
+            _: bool,
+        ) -> AppResult<Vec<FileBookmark>> {
+            Err(AppError::unsupported("unused"))
+        }
+    }
+
+    let host = HostId::new();
+    let directory = support::remote_endpoint(&host, "/srv/app");
+    let sub_dir = support::remote_entry(&directory, "sub", FileEntryKind::Directory);
+    let mut script = support::remote_entry(&sub_dir.endpoint, "deploy.sh", FileEntryKind::File);
+    script.permissions = Some(0o644);
+    let seeded_sub = sub_dir.clone();
+    let seeded_script = script.clone();
+    let (runtime, pane, _, visual) = support::window_fixture(app, directory.clone(), move |pane| {
+        pane.compact_layout = true;
+        pane.view_mode = FilesViewMode::Tree;
+        let root = pane.panels[1].endpoint.clone();
+        support::seed_compact_listing(pane, root.clone(), vec![seeded_sub.clone()]);
+        let generation = pane.panels[1].generation;
+        pane.panels[1].tree.rebind_generation(generation);
+        pane.panels[1]
+            .tree
+            .set_root_listing(root, generation, vec![seeded_sub.clone()], true);
+        let (request_id, _) = pane.panels[1]
+            .tree
+            .begin_directory_request(&seeded_sub.endpoint, generation)
+            .expect("sub dir request");
+        assert!(pane.panels[1].tree.complete_directory_request(
+            &seeded_sub.endpoint,
+            generation,
+            request_id,
+            true,
+            Ok(DirectoryListing {
+                directory: seeded_sub.endpoint.clone(),
+                entries: vec![seeded_script.clone()],
+            }),
+        ));
+        pane.panels[1].tree.expand(&seeded_sub.endpoint);
+        pane.panels[1].tree.select_only(&seeded_script.endpoint);
+        pane.panels[1].selected = Some(seeded_script);
+    });
+
+    // 同根刷新：模拟根目录重新加载，验证 sub 目录仍然保持展开且被纳入增量重载集合。
+    visual.update(|_, cx| {
+        pane.update(cx, |pane, _| {
+            let next_generation = pane.panels[1].generation + 1;
+            pane.panels[1].generation = next_generation;
+            pane.panels[1]
+                .tree
+                .begin_root_request(&directory, next_generation);
+            pane.panels[1].tree.set_root_listing(
+                directory.clone(),
+                next_generation,
+                vec![sub_dir.clone()],
+                true,
+            );
+            assert_eq!(
+                pane.panels[1].tree.expanded_unloaded_children(&directory),
+                vec![sub_dir.endpoint.clone()],
+                "同根刷新后已展开的树子目录必须保留展开态并进入待增量重载队列"
+            );
+        });
+    });
+
+    // 子目录 chmod：注入成功执行的 chmod/list provider，验证只刷新树父目录且无假错提示。
+    let mut updated_script = script.clone();
+    updated_script.permissions = Some(0o755);
+    let chmod_calls = Arc::new(AtomicUsize::new(0));
+    let list_calls = Arc::new(AtomicUsize::new(0));
+    let chmod_service = FileService::new(
+        vec![Arc::new(TreeChmodFileProvider {
+            listing: DirectoryListing {
+                directory: sub_dir.endpoint.clone(),
+                entries: vec![updated_script.clone()],
+            },
+            chmod_calls: chmod_calls.clone(),
+            list_calls: list_calls.clone(),
+        })],
+        Arc::new(EmptyBookmarks),
+    )
+    .expect("chmod test file service");
+    visual.update(|window, cx| {
+        pane.update(cx, |pane, cx| {
+            pane.files = chmod_service;
+            let generation = pane.panels[1].generation;
+            let (request_id, _) = pane.panels[1]
+                .tree
+                .begin_directory_request(&sub_dir.endpoint, generation)
+                .expect("reload sub dir");
+            assert!(pane.panels[1].tree.complete_directory_request(
+                &sub_dir.endpoint,
+                generation,
+                request_id,
+                true,
+                Ok(DirectoryListing {
+                    directory: sub_dir.endpoint.clone(),
+                    entries: vec![script.clone()],
+                }),
+            ));
+            pane.panels[1].tree.select_only(&script.endpoint);
+            pane.panels[1].selected = Some(script.clone());
+            pane.prepare_permissions(1, window, cx);
+            if let Some(input) = pane.permissions.input.clone() {
+                input.update(cx, |input, cx| input.set_value("755", window, cx));
+            }
+            pane.apply_permissions(cx);
+        });
+    });
+    for _ in 0..400 {
+        visual.run_until_parked();
+        runtime.block_on(tokio::task::yield_now());
+        let done = visual.update(|_, cx| {
+            let pane = pane.read(cx);
+            !pane.permissions.busy
+                && list_calls.load(Ordering::SeqCst) > 0
+                && pane.panels[1].pending_tree_selection.is_none()
+        });
+        if done {
+            break;
+        }
+    }
+    visual.update(|_, cx| {
+        let pane = pane.read(cx);
+        assert!(
+            pane.status.is_none(),
+            "树子目录 chmod 成功后不得报假错: {:?}",
+            pane.status
+        );
+        assert_eq!(chmod_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(list_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            pane.panels[1].selected.as_ref().and_then(|e| e.permissions),
+            Some(0o755)
+        );
+    });
+    let _runtime = runtime;
+}
+
+/// 文件类型筛选下 Ctrl+A 仅选中当前可见类型；切换筛选时同步裁剪不可见旧选区，防止误删隐藏项。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn filtered_select_all_and_filter_change_exclude_hidden_kind_entries(app: &mut TestAppContext) {
+    use super::view_mode::FileEntryFilter;
+
+    let host = HostId::new();
+    let directory = support::remote_endpoint(&host, "/srv/filter");
+    let folder = support::remote_entry(&directory, "folder-a", FileEntryKind::Directory);
+    let file_a = support::remote_entry(&directory, "alpha.txt", FileEntryKind::File);
+    let file_b = support::remote_entry(&directory, "beta.txt", FileEntryKind::File);
+    let entries = vec![folder.clone(), file_a.clone(), file_b.clone()];
+    let (runtime, pane, _, visual) = support::window_fixture(app, directory, move |pane| {
+        pane.compact_layout = true;
+        let root = pane.panels[1].endpoint.clone();
+        support::seed_compact_listing(pane, root, entries);
+    });
+
+    visual.update(|_, cx| {
+        pane.update(cx, |pane, cx| {
+            pane.set_file_entry_filter(1, FileEntryFilter::Files, cx);
+            pane.toggle_select_all(1, cx);
+            let selected = pane.selected_entries(1);
+            let names: Vec<_> = selected.iter().map(|entry| entry.name.as_str()).collect();
+            assert_eq!(names, vec!["alpha.txt", "beta.txt"]);
+            assert!(
+                !pane.panels[1].selection.contains("folder-a"),
+                "仅文件筛选下 Ctrl+A 不得选中被隐藏的目录"
+            );
+
+            // 切换到“仅目录”筛选时必须立即裁剪不可见的文件选区。
+            pane.set_file_entry_filter(1, FileEntryFilter::Directories, cx);
+            assert!(
+                !pane.panels[1].selection.contains("alpha.txt")
+                    && !pane.panels[1].selection.contains("beta.txt"),
+                "切换筛选后不可见文件选区必须被裁剪"
+            );
+            assert!(pane.selected_entries(1).is_empty());
+        });
+    });
+
+    let _runtime = runtime;
+}
+
+/// 已暂停传输项展示显式放弃入口且可执行归档移除；取消中与本地在途取消禁用取消按钮防止重入。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn paused_transfer_exposes_discard_and_cancelling_disables_cancel_button(app: &mut TestAppContext) {
+    use gpui_kit::{px, size};
+    use kerminal_application::transfers::{TransferOrigin, TransferQueueOptions, TransferService};
+    use kerminal_domain::files::{
+        ConflictPolicy, TransferKind, TransferRequest, TransferStatus, TransferTask,
+    };
+    use kerminal_domain::identity::TransferId;
+    use std::time::Duration;
+
+    let directory = support::remote_endpoint(&HostId::new(), "/srv/discard");
+    let (runtime, pane, _, visual) = support::window_fixture(app, directory, |pane| {
+        pane.compact_layout = true;
+        pane.current_terminal_endpoint = Some(pane.panels[1].endpoint.clone());
+        pane.queue_watch_started = true;
+        pane.queue.history_expanded = true;
+    });
+    let transfers = TransferService::new(
+        vec![Arc::new(PausableUiBackend)],
+        runtime.handle().clone(),
+        TransferQueueOptions::default(),
+    )
+    .expect("isolated transfer queue");
+    let origin = TransferOrigin::SharedWorkbench;
+    let paused = runtime.block_on(async {
+        let queued = transfers
+            .enqueue_for_origin(
+                TransferRequest {
+                    source: FileEndpoint::Local {
+                        path: "source-discard.bin".into(),
+                    },
+                    destination: FileEndpoint::Local {
+                        path: "dest-discard.bin".into(),
+                    },
+                    kind: TransferKind::File,
+                    conflict_policy: ConflictPolicy::Rename,
+                    idle_timeout_seconds: None,
+                },
+                origin.clone(),
+                None,
+            )
+            .await
+            .expect("enqueue fixture");
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while transfers.get(&queued.id).await.unwrap().bytes_transferred != 5 {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            transfers.cancel(&queued.id).await.unwrap();
+            loop {
+                if let Some(summary) = transfers.get_settled(&queued.id).await.unwrap() {
+                    break summary;
+                }
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .expect("pause settles")
+    });
+    let paused_id = paused.id.clone();
+
+    // 同时构造一条 Cancelling 传输摘要验证取消按钮防重入禁用。
+    let cancelling_id = TransferId::new();
+    let mut cancelling = TransferTask::queued(
+        cancelling_id.clone(),
+        TransferRequest {
+            source: FileEndpoint::Local {
+                path: "cancelling-src.bin".into(),
+            },
+            destination: FileEndpoint::Local {
+                path: "cancelling-dst.bin".into(),
+            },
+            kind: TransferKind::File,
+            conflict_policy: ConflictPolicy::Rename,
+            idle_timeout_seconds: None,
+        },
+    )
+    .expect("valid cancelling task")
+    .summary();
+    cancelling.status = TransferStatus::Cancelling;
+
+    visual.update(|_, cx| {
+        pane.update(cx, |pane, cx| {
+            pane.transfers = transfers.clone();
+            pane.transfer_rows = vec![paused, cancelling];
+            cx.notify();
+        });
+    });
+    visual.simulate_resize(size(px(800.), px(600.)));
+    support::draw(visual);
+    visual.update(|window, _| {
+        assert!(
+            window
+                .debug_selector_bounds(&format!("rr-files-transfer-discard-{paused_id}"))
+                .is_some(),
+            "已暂停传输项必须显示显式放弃/移除按钮"
+        );
+        let find = |id: String| gpui_kit::base::test_support::find(window, &[], &id.into());
+        assert!(
+            find(format!("files-cancel-{cancelling_id}"))
+                .is_some_and(|button| button.disabled() == Some(true)),
+            "取消中状态的取消按钮必须置为禁用以防止重入"
+        );
+    });
+
+    // 执行放弃已暂停项，验证回执后队列不再残留该暂停僵尸项。
+    visual.update(|_, cx| {
+        pane.update(cx, |pane, cx| {
+            pane.discard_paused_transfer(paused_id.clone(), cx);
+        });
+    });
+    for _ in 0..400 {
+        visual.run_until_parked();
+        runtime.block_on(tokio::task::yield_now());
+        let settled =
+            visual.update(|_, cx| !pane.read(cx).queue.is_discarding_transfer(&paused_id));
+        if settled {
+            break;
+        }
+    }
+    assert!(
+        !matches!(
+            runtime.block_on(transfers.get_settled(&paused_id)),
+            Ok(Some(_))
+        ),
+        "放弃已暂停项后其断点记录应从活跃队列移除"
+    );
+    runtime
+        .block_on(transfers.shutdown())
+        .expect("queue shutdown");
+}
+
+/// 紧凑右栏面向本机空队列时隐藏空传输壳；打开模态删除确认时不再向底部写入状态条挤动布局。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn compact_local_target_hides_empty_transfer_shell_and_delete_modal_stays_quiet(
+    app: &mut TestAppContext,
+) {
+    use kerminal_domain::files::{
+        ConflictPolicy, FileEntry, TransferKind, TransferRequest, TransferStatus, TransferTask,
+    };
+    use kerminal_domain::identity::TransferId;
+    use std::path::PathBuf;
+
+    let local_dir = FileEndpoint::Local {
+        path: PathBuf::from("C:\\kerminal-local-empty-shell"),
+    };
+    let local_file = FileEntry {
+        endpoint: FileEndpoint::Local {
+            path: PathBuf::from("C:\\kerminal-local-empty-shell\\notes.txt"),
+        },
+        name: "notes.txt".to_owned(),
+        kind: FileEntryKind::File,
+        size: Some(42),
+        modified: None,
+        permissions: None,
+        is_hidden: false,
+        raw: None,
+    };
+    let seeded_file = local_file.clone();
+    let (runtime, pane, _, visual) = support::window_fixture(app, local_dir.clone(), move |pane| {
+        pane.compact_layout = true;
+        pane.queue_watch_started = true;
+        support::seed_compact_listing(pane, local_dir, vec![seeded_file.clone()]);
+        pane.panels[1].selection.select_only(&seeded_file.name);
+        pane.panels[1].selected = Some(seeded_file);
+    });
+    support::draw(visual);
+    assert!(
+        visual.debug_bounds("files-transfer-queue").is_none(),
+        "紧凑右栏指向本机目标且无任务/恢复项/错误时应隐藏空传输壳"
+    );
+
+    // 打开模态删除确认不得向底部写状态条文案。
+    visual.update(|_, cx| {
+        pane.update(cx, |pane, cx| {
+            pane.active_side = 1;
+            pane.delete_selected(cx);
+            assert!(pane.delete_confirmation.is_some());
+            assert!(
+                pane.status.is_none(),
+                "模态删除确认开启时不得向底部写状态条文案: {:?}",
+                pane.status
+            );
+        });
+    });
+
+    // 本机目标一旦存在传输任务，传输壳立即显现。
+    let mut active = TransferTask::queued(
+        TransferId::new(),
+        TransferRequest {
+            source: local_file.endpoint.clone(),
+            destination: FileEndpoint::Local {
+                path: PathBuf::from("C:\\kerminal-local-empty-shell\\notes-copy.txt"),
+            },
+            kind: TransferKind::File,
+            conflict_policy: ConflictPolicy::Rename,
+            idle_timeout_seconds: None,
+        },
+    )
+    .expect("valid local task")
+    .summary();
+    active.status = TransferStatus::Transferring;
+    visual.update(|_, cx| {
+        pane.update(cx, |pane, cx| {
+            pane.transfer_rows = vec![active];
+            cx.notify();
+        });
+    });
+    support::draw(visual);
+    assert!(
+        visual.debug_bounds("files-transfer-queue").is_some(),
+        "本机目标存在传输任务时应立即展示传输区域"
     );
 
     let _runtime = runtime;

@@ -335,8 +335,9 @@ impl RootView {
             .map(|snapshot| snapshot.tool_rail.clone())
             .unwrap_or_default();
         for tool in self.plugin_tools.registered_tools() {
-            if !settings.order.contains(&tool) {
-                settings.order.push(tool);
+            let item = kerminal_application::preferences::ToolbarItemId::Tool(tool);
+            if !settings.order.contains(&item) {
+                settings.order.push(item);
             }
         }
         settings
@@ -519,8 +520,7 @@ impl RootView {
             || self.connection_prompt_modal_open
             || self.split_target_picker.read(cx).is_open()
             || logical_input_modal_blocked(
-                self.preferences_modal_open,
-                self.connections_modal_open,
+                self.connections_modal_is_active(),
                 (self.snippet_editor_modal_open && !snippet_editor_owns_focus)
                     || self.custom_agent_manager.is_some(),
                 self.root_confirmation_owner.is_some(),
@@ -685,8 +685,7 @@ impl RootView {
     ) {
         if window.has_active_prompt()
             || logical_input_modal_blocked(
-                self.preferences_modal_open,
-                self.connections_modal_open,
+                self.connections_modal_is_active(),
                 self.snippet_editor_modal_open || self.custom_agent_manager.is_some(),
                 self.root_confirmation_owner.is_some(),
                 self.pending_quit_intent.is_some(),
@@ -1020,17 +1019,10 @@ impl RootView {
         let previous_tool = self.tool_rail_state.attached_tool();
         let mut layout = self.tool_rail_state.project(&settings);
         let plugin_context = self.plugin_tool_context(cx);
-        layout.entries.main.retain(|tool| {
-            self.plugin_tools.is_applicable(*tool, &plugin_context)
-                && self.tool_rail_tool_enabled(*tool)
-        });
-        layout.entries.bottom.retain(|tool| {
-            self.plugin_tools.is_applicable(*tool, &plugin_context)
-                && self.tool_rail_tool_enabled(*tool)
-        });
         for slot in [
             &mut layout.panels.attached,
             &mut layout.panels.left,
+            &mut layout.panels.top,
             &mut layout.panels.bottom,
             &mut layout.panels.center,
         ] {
@@ -1073,6 +1065,7 @@ impl RootView {
         let visible = [
             layout.panels.attached,
             layout.panels.left,
+            layout.panels.top,
             layout.panels.bottom,
             layout.panels.center,
         ]
@@ -1249,7 +1242,6 @@ impl RootView {
             }
             if projection.visible.contains(&ToolRailToolId::Sftp) {
                 self.ensure_sftp_panel(window, cx);
-                self.try_bind_files_from_active_terminal(cx);
             }
         }
         let previous_mounts = projection
@@ -1272,6 +1264,11 @@ impl RootView {
                     self.status = Some(format!("工具 {} 无法打开：{error}", tool.as_str()).into());
                 }
             }
+        }
+        // SFTP 面板的当前终端目录会随同一会话的 OSC 7 快照推进而变化，但 ToolProjection
+        // 只追踪 Tab/Host/Session 身份；必须在每次投影同步时复核，避免被 needs_attempt 门禁跳过。
+        if projection.visible.contains(&ToolRailToolId::Sftp) {
+            self.try_bind_files_from_active_terminal(cx);
         }
         self.refresh_operations_panel_targets(cx);
         self.sync_shared_panel_activity(&projection.visible, projection.window_active, window, cx);
@@ -1439,19 +1436,22 @@ impl RootView {
         changed
     }
 
-    /// SFTP 首次出现时先固定为紧凑面板，避免首帧沿用共享工作台的来源和布局。
+    /// SFTP 首次出现时先固定为紧凑面板，避免首帧沿用共享工作台的来源和布局；
+    /// 同时继承窗口记忆的视图模式偏好，防止切换标签后总是退回默认列表视图。
     ///
     /// @author kongweiguang
-    fn ensure_sftp_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn ensure_sftp_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.sftp_panel.is_some() {
             return;
         }
         let panel = Self::new_files_panel(&self.services, cx);
         if let Some(panel) = panel.as_ref() {
             let density = super::preferences::current_interface_density(self);
+            let preferred_view_mode = self.preferred_files_view_mode;
             panel.update(cx, |panel, cx| {
                 panel.set_compact_layout(true, cx);
                 panel.set_interface_density(density, cx);
+                panel.set_file_view_mode(preferred_view_mode, cx);
             });
         }
         let subscriptions = panel
@@ -1553,7 +1553,7 @@ impl RootView {
         if self.center_panel != CenterPanel::Commands {
             return true;
         }
-        if self.preferences_modal_open || self.connections_modal_open {
+        if self.connections_modal_is_active() {
             return false;
         }
         self.restore_workspace_for_snippets_rail(window, cx);
@@ -2198,6 +2198,7 @@ fn ui_binding_matches_pane(
 fn panels_has_tool(panels: ToolRailPanelSlots, tool: ToolRailToolId) -> bool {
     panels.attached == Some(tool)
         || panels.left == Some(tool)
+        || panels.top == Some(tool)
         || panels.bottom == Some(tool)
         || panels.center == Some(tool)
 }
@@ -2220,7 +2221,10 @@ fn tool_rail_panel_is_visible(
     if panels.attached == Some(tool) {
         return !right_dock_collapsed;
     }
-    panels.left == Some(tool) || panels.bottom == Some(tool) || panels.center == Some(tool)
+    panels.left == Some(tool)
+        || panels.top == Some(tool)
+        || panels.bottom == Some(tool)
+        || panels.center == Some(tool)
 }
 
 /// 复用 compact 的临时焦点句柄仅限正常居中宿主；compact_width 必然蕴含 compact_panels，两个抽屉也不会并存。
@@ -2347,6 +2351,7 @@ fn docked_tool_panel_escape_target(
     let current_owner = match placement {
         ToolRailPanelPlacement::Attached => panels.attached,
         ToolRailPanelPlacement::Left => panels.left,
+        ToolRailPanelPlacement::Top => panels.top,
         ToolRailPanelPlacement::Bottom => panels.bottom,
         ToolRailPanelPlacement::Center => panels.center,
     };
@@ -2354,6 +2359,7 @@ fn docked_tool_panel_escape_target(
         placement,
         ToolRailPanelPlacement::Attached
             | ToolRailPanelPlacement::Left
+            | ToolRailPanelPlacement::Top
             | ToolRailPanelPlacement::Bottom
     );
     (key.eq_ignore_ascii_case("escape")

@@ -6,7 +6,7 @@ use gpui_kit::{
     AnyElement, Hsla, IntoElement, StatefulInteractiveElement as _, Window, WindowControlArea,
     component::{Icon, IconName, Sizable as _},
     div,
-    prelude::{InteractiveElement as _, ParentElement as _, Styled as _},
+    prelude::{FluentBuilder as _, InteractiveElement as _, ParentElement as _, Styled as _},
     px,
 };
 
@@ -16,11 +16,13 @@ const TITLE_BAR_HEIGHT: f32 = 36.0;
 const WINDOW_CONTROL_WIDTH: f32 = 34.0;
 const TITLE_BAR_DRAG_WIDTH: f32 = 64.0;
 
-/// 标题栏与 36px Tab 行统一高度；把 64px 保底拖动区和窗口按钮分别交给系统，Tab 内容保持可交互。
+/// 标题栏与 36px Tab 行统一高度；顺序为 `[左侧与标签] [64px 保底拖动区] [顶栏右侧图标] [系统窗口按钮]`，
+/// 既保证 64px 拖动区与系统按钮互不覆盖，又让顶栏右侧图标紧贴最小化按钮左侧排布。
 ///
 /// @author kongweiguang
 pub(super) fn windows_workbench_title_bar(
     content: AnyElement,
+    right_toolbar: Option<AnyElement>,
     background: Hsla,
     theme: ThemeTokens,
     window: &Window,
@@ -46,6 +48,7 @@ pub(super) fn windows_workbench_title_bar(
                 .flex_shrink_0()
                 .window_control_area(WindowControlArea::Drag),
         )
+        .when_some(right_toolbar, |bar, toolbar| bar.child(toolbar))
         .child(windows_window_controls(window, theme))
         .into_any_element()
 }

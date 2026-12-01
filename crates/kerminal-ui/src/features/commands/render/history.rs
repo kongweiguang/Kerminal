@@ -3,10 +3,11 @@
 //! @author kongweiguang
 
 use gpui_kit::{
-    ClickEvent, Context, IntoElement,
+    ClickEvent, Context, IntoElement, Window,
+    assets::IconName,
     component::input::Input,
     component::{
-        Disableable,
+        ActiveTheme as _, Disableable,
         button::{Button, ButtonVariants},
     },
     div,
@@ -18,9 +19,26 @@ use kerminal_application::commands::{CommandHistoryAvailability, CommandHistoryU
 use crate::theme::ThemeTokens;
 use crate::ui_button::icon_button;
 
-use super::super::CommandsView;
+use super::super::history_query::history_workspace_metadata;
+use super::super::{CommandsSection, CommandsView};
 
 impl CommandsView {
+    /// 从右栏命令历史打开新建片段表单并预填命令，沿用既有未保存草稿保护门禁。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn open_new_snippet_from_command(
+        &mut self,
+        command: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if command.trim().is_empty() {
+            return;
+        }
+        self.select_section(CommandsSection::Snippets, cx);
+        self.request_new_snippet(Some(command), window, cx);
+    }
+
     /// 历史搜索显式限定当前会话；一眼可识别的搜索改用图标，其余清理仍标明范围并经过确认。
     /// 搜索等待时保留原槽位并禁用重复提交；失败后仍可重试，点击记录只回填草稿。
     ///
@@ -30,32 +48,35 @@ impl CommandsView {
         theme: ThemeTokens,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let rows = self.history.iter().map(|entry| {
+        let mono_font = cx.theme().mono_font_family.clone();
+        let all_history = self.session_id.is_none();
+        let history_available = self.commands.history_availability();
+        let unavailable_message = match history_available {
+            CommandHistoryAvailability::Available => None,
+            CommandHistoryAvailability::Unavailable { reason } => {
+                Some(history_unavailable_message(reason))
+            }
+        };
+        let available = unavailable_message.is_none();
+        let history_busy = self.loading || self.history_read.is_loading();
+        let row_count = self.history.len();
+        let rows = self.history.iter().enumerate().map(|(index, entry)| {
             let entry_id = entry.id.clone();
             let command = entry.command.clone();
             let display_command = entry.command.clone();
-            let context = format!(
-                "{:?} · {:?} · {}",
-                entry.source,
-                entry.target,
-                entry.cwd.as_deref().unwrap_or(
-                    if crate::locale::current_language() == crate::locale::UiLanguage::ZhCn {
-                        "工作目录未知"
-                    } else {
-                        "Working directory unknown"
-                    }
-                )
-            );
-            let created_at = entry.created_at.clone();
+            let metadata = history_workspace_metadata(entry);
             let delete_id = entry.id.clone();
             div()
                 .id(format!("command-history-row-{entry_id}"))
                 .w_full()
-                .p_3()
+                .px(theme.metrics.panel_padding)
+                .py(theme.metrics.gap)
                 .flex()
                 .items_center()
-                .gap_2()
-                .rounded_md()
+                .gap(theme.metrics.gap)
+                .when(index + 1 < row_count, |row| {
+                    row.border_b_1().border_color(theme.border)
+                })
                 .hover(|style| style.bg(theme.surface_hover()))
                 .cursor_pointer()
                 .on_click(cx.listener(move |view, _: &ClickEvent, window, cx| {
@@ -67,58 +88,79 @@ impl CommandsView {
                         .min_w(px(0.))
                         .flex()
                         .flex_col()
-                        .gap_1()
-                        .child(div().text_size(px(13.)).child(display_command))
+                        .gap(theme.metrics.gap / 2.)
                         .child(
                             div()
                                 .w_full()
+                                .min_w(px(0.))
+                                .truncate()
+                                .font_family(mono_font.clone())
+                                .text_size(theme.text_sm)
+                                .text_color(theme.foreground)
+                                .child(display_command),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .min_w(px(0.))
+                                .truncate()
                                 .text_size(theme.text_xs)
                                 .text_color(theme.muted)
-                                .child(format!("{context} · {created_at}")),
+                                .child(metadata),
                         ),
                 )
                 .child(
                     Button::new(format!("command-history-delete-{delete_id}"))
                         .compact()
+                        .ghost()
+                        .text_color(theme.error)
                         .label(crate::locale::text("删除", "Delete"))
+                        .disabled(!available || history_busy)
                         .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            if view.loading || view.history_read.is_loading() {
+                                return;
+                            }
                             view.delete_history_entry(entry_id.clone(), cx);
                         })),
                 )
         });
-        let all_history = self.session_id.is_none();
-        let history_available = self.commands.history_availability();
-        let unavailable_message = match history_available {
-            CommandHistoryAvailability::Available => None,
-            CommandHistoryAvailability::Unavailable { reason } => {
-                Some(history_unavailable_message(reason))
-            }
-        };
-        let available = unavailable_message.is_none();
+        let search_input = gpui_kit::Styled::h(
+            Input::new(&self.history_query).flex_1().min_w(px(0.)),
+            theme.metrics.control_height,
+        )
+        .bg(theme.field_surface())
+        .border_color(theme.border)
+        .text_color(theme.foreground)
+        .text_size(theme.text_sm);
         let mut content = div()
             .id("command-history-view")
             .size_full()
             .flex()
             .flex_col()
-            .gap_3()
-            .p_4()
+            .gap(theme.metrics.gap)
+            .p(theme.metrics.panel_padding)
             .overflow_hidden()
             .child(
                 div()
+                    .w_full()
                     .flex()
                     .when(self.compact_layout, |row| row.flex_wrap())
                     .items_center()
-                    .gap_2()
-                    .child(Input::new(&self.history_query).w_full())
+                    .gap(theme.metrics.gap)
+                    .child(search_input)
                     .child(
                         icon_button(
                             "command-history-search",
-                            gpui_kit::assets::IconName::Search,
+                            IconName::Search,
                             crate::locale::text("搜索命令历史", "Search command history"),
                         )
-                        .primary()
-                        .loading(self.loading || self.history_read.is_loading())
-                        .disabled(!available || self.loading || self.history_read.is_loading())
+                        .tooltip(crate::locale::text(
+                            "搜索命令历史",
+                            "Search command history",
+                        ))
+                        .loading(history_busy)
+                        .disabled(!available || history_busy)
                         .on_click(cx.listener(
                             |view, _: &ClickEvent, _, cx| {
                                 view.search_history(cx);
@@ -140,7 +182,7 @@ impl CommandsView {
                                     "Clear this session"
                                 },
                             ))
-                            .disabled(!available || self.history.is_empty())
+                            .disabled(!available || self.history.is_empty() || history_busy)
                             .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
                                 view.confirm_clear_history = true;
                                 cx.notify();
@@ -152,20 +194,26 @@ impl CommandsView {
                     .id("command-history-list")
                     .flex_1()
                     .min_h(px(0.))
+                    .w_full()
+                    .rounded(theme.radius)
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.content_surface())
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
-                    .gap_2()
                     .children(rows)
                     .when(
-                        self.history.is_empty() && !self.loading && available,
+                        self.history.is_empty() && !history_busy && available,
                         |list| {
-                            list.child(empty_state(
+                            list.child(crate::ui_surface::panel_empty_state(
+                                theme,
+                                IconName::Clock,
                                 crate::locale::text(
                                     "没有符合条件的命令历史",
                                     "No matching command history",
                                 ),
-                                theme,
+                                None,
                             ))
                         },
                     ),
@@ -176,11 +224,13 @@ impl CommandsView {
                 div()
                     .id("command-history-unavailable")
                     .w_full()
-                    .p_3()
-                    .rounded_md()
+                    .p(theme.metrics.panel_padding)
+                    .rounded(theme.radius)
+                    .border_1()
+                    .border_color(theme.border)
                     .bg(theme.content_surface())
                     .text_color(theme.error)
-                    .text_size(px(12.))
+                    .text_size(theme.text_xs)
                     .child(message),
             );
         }
@@ -193,34 +243,48 @@ impl CommandsView {
             };
             content = content.child(
                 div()
-                    .p_3()
+                    .p(theme.metrics.panel_padding)
                     .flex()
                     .when(self.compact_layout, |row| row.flex_col().items_start())
                     .when(!self.compact_layout, |row| row.items_center())
                     .flex_wrap()
-                    .gap_3()
-                    .rounded_md()
-                    .bg(theme.panel)
-                    .child(crate::locale::text(
-                        format!("确认清理{target}？此操作无法撤销。"),
-                        format!("Clear {target}? This action cannot be undone."),
-                    ))
+                    .gap(theme.metrics.gap)
+                    .rounded(theme.radius)
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.content_surface())
                     .child(
-                        Button::new("command-history-clear-confirm")
-                            .compact()
-                            .danger()
-                            .label(crate::locale::text("确认清理", "Confirm clear"))
-                            .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
-                                view.clear_history(cx);
-                            })),
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .text_size(theme.text_sm)
+                            .text_color(theme.foreground)
+                            .child(crate::locale::text(
+                                format!("确认清理{target}？此操作无法撤销。"),
+                                format!("Clear {target}? This action cannot be undone."),
+                            )),
                     )
                     .child(
                         Button::new("command-history-clear-cancel")
                             .compact()
                             .label(crate::locale::text("取消", "Cancel"))
+                            .disabled(history_busy)
                             .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
                                 view.confirm_clear_history = false;
                                 cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("command-history-clear-confirm")
+                            .compact()
+                            .danger()
+                            .label(crate::locale::text("确认清理", "Confirm clear"))
+                            .disabled(history_busy)
+                            .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+                                if view.loading || view.history_read.is_loading() {
+                                    return;
+                                }
+                                view.clear_history(cx);
                             })),
                     ),
             );
@@ -266,16 +330,4 @@ pub(in crate::features::commands) fn history_unavailable_message(
             "Could not acquire the command history storage lock; history is disabled.",
         ),
     }
-}
-
-/// 空状态告知当前范围，不在列表为空时暗示历史读取已经失败。
-fn empty_state(message: gpui_kit::SharedString, theme: ThemeTokens) -> impl IntoElement {
-    div()
-        .w_full()
-        .flex()
-        .justify_center()
-        .py_8()
-        .text_size(px(12.))
-        .text_color(theme.muted)
-        .child(message)
 }

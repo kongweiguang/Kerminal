@@ -43,8 +43,8 @@ impl RootView {
             || window.has_active_dialog(cx)
             || window.has_active_sheet(cx)
             || self.host_shutdown_requested
-            || self.preferences_modal_open
-            || self.connections_modal_open
+            || self.preferences_tab_is_selected()
+            || self.connections_modal_is_active()
             || self.connection_prompt_modal_open
             || self.snippet_editor_modal_open
             || self.quick_open_modal_open
@@ -52,10 +52,6 @@ impl RootView {
             || self.pending_quit_intent.is_some()
             || self.quit_ready_intent.is_some()
             || self.custom_agent_manager.is_some()
-            || self
-                .tool_rail_customizer
-                .as_ref()
-                .is_some_and(|dialog| dialog.read(cx).is_open())
     }
 
     /// 进入和续留均核验可见标签、内容代次与真实挂载状态，不能用后台活动标签冒充画布。

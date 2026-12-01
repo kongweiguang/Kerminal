@@ -265,7 +265,7 @@ fn forward_requires_selected_host_and_nonzero_port() {
             "db",
             "5432",
         ),
-        Err(OperationsFormError::InvalidEndpoint),
+        Err(OperationsFormError::InvalidBindEndpoint),
     );
     assert_eq!(
         forward_config(
@@ -277,7 +277,11 @@ fn forward_requires_selected_host_and_nonzero_port() {
             "db.internal",
             "invalid",
         ),
-        Err(OperationsFormError::InvalidEndpoint),
+        Err(OperationsFormError::InvalidDestinationEndpoint),
+    );
+    assert_ne!(
+        OperationsFormError::InvalidBindEndpoint.message(),
+        OperationsFormError::InvalidDestinationEndpoint.message(),
     );
     assert_eq!(
         forward_config(

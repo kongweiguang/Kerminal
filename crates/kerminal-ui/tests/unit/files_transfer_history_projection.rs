@@ -300,3 +300,60 @@ fn recovery_records_only_render_when_their_summary_is_absent() {
     assert_eq!(standalone.len(), 1);
     assert_eq!(standalone[0].id, orphan.id);
 }
+
+/// 同义状态与阶段文案合并显示，只保留有区分度的阶段（如断点核对、源文件校验、准备传输）。
+///
+/// @author kongweiguang
+#[test]
+fn transfer_status_phase_label_merges_synonymous_status_and_phase() {
+    use kerminal_domain::files::TransferPhase;
+
+    let direction = crate::locale::text("上传", "Upload");
+
+    let mut transferring = summary(TransferStatus::Transferring, None, false);
+    transferring.phase = Some(TransferPhase::Transferring);
+    assert_eq!(
+        super::transfer_status_phase_label(direction.as_ref(), &transferring, false, false),
+        format!(
+            "{} · {}",
+            direction,
+            crate::locale::text("传输中", "Transferring")
+        )
+    );
+
+    let mut committing = summary(TransferStatus::Committing, None, false);
+    committing.phase = Some(TransferPhase::Committing);
+    assert_eq!(
+        super::transfer_status_phase_label(direction.as_ref(), &committing, false, false),
+        format!(
+            "{} · {}",
+            direction,
+            crate::locale::text("提交中", "Committing")
+        )
+    );
+
+    let mut verifying_resume = summary(TransferStatus::Transferring, None, false);
+    verifying_resume.phase = Some(TransferPhase::Verifying);
+    verifying_resume.bytes_transferred = 1024;
+    assert_eq!(
+        super::transfer_status_phase_label(direction.as_ref(), &verifying_resume, false, false),
+        format!(
+            "{} · {} · {}",
+            direction,
+            crate::locale::text("传输中", "Transferring"),
+            crate::locale::text("核对续传断点", "Checking resume checkpoint")
+        )
+    );
+
+    let mut paused = summary(TransferStatus::Cancelled, None, false);
+    paused.resumable = true;
+    paused.phase = Some(TransferPhase::Transferring);
+    assert_eq!(
+        super::transfer_status_phase_label(direction.as_ref(), &paused, false, false),
+        format!(
+            "{} · {}",
+            direction,
+            crate::locale::text("已暂停", "Paused")
+        )
+    );
+}

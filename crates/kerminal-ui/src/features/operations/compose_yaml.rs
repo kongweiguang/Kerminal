@@ -318,6 +318,22 @@ fn compose_yaml_text(preview: &FilePreview) -> Result<Option<String>, ComposeYam
         .map_err(|_| ComposeYamlContentIssue::InvalidUtf8)
 }
 
+/// 提取 Compose YAML 路径的文件名用于窄栏多文件选择器，完整路径由 Tooltip 承载。
+/// 兼容 POSIX `/` 与 Windows `\` 分隔符；尾随分隔符或空串回退原值。
+///
+/// @author kongweiguang
+pub(super) fn compose_yaml_display_name(path: &str) -> &str {
+    let trimmed = path.trim().trim_end_matches(['/', '\\']);
+    if trimmed.is_empty() {
+        return path;
+    }
+    trimmed
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|name| !name.is_empty())
+        .unwrap_or(trimmed)
+}
+
 /// 按主线 YAML 页的 footer 语义汇总读取大小、权限、编码、行尾、只读和修改时间。
 ///
 /// @author kongweiguang

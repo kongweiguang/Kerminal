@@ -7,10 +7,30 @@ use crate::features::workspace_tabs::WorkspaceTabEvent;
 
 impl RootView {
     /// 先冻结原文件描述，再将其挂入唯一宿主；失败不改变原浏览上下文。
+    ///
+    /// @author kongweiguang
     pub(in crate::root) fn open_file_in_host_workspace(
         &mut self,
         endpoint: FileEndpoint,
         lease: Option<ExternalTargetLease>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.open_file_in_host_workspace_with_browser_context(
+            endpoint, lease, None, None, window, cx,
+        )
+    }
+
+    /// 在激活宿主标签前写入右栏纯浏览交接快照，确保首帧创建 SFTP 面板时即可消费树形/列表上下文；
+    /// 若目标宿主标签已存在运行中的右栏面板，同步沿用来源视图模式而不是退回默认列表视图。
+    ///
+    /// @author kongweiguang
+    pub(in crate::root) fn open_file_in_host_workspace_with_browser_context(
+        &mut self,
+        endpoint: FileEndpoint,
+        lease: Option<ExternalTargetLease>,
+        browser_context: Option<crate::features::files::FileBrowserContextSnapshot>,
+        source_view_mode: Option<crate::features::files::FilesViewMode>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -19,12 +39,24 @@ impl RootView {
             lease.as_ref(),
         )
         .and_then(|(document, transient)| {
-            self.open_host_document_descriptor(document, endpoint, lease, transient, cx)
+            self.open_host_document_descriptor(document, endpoint.clone(), lease, transient, cx)
         });
         match result {
             Ok(id) => {
+                if let Some(view_mode) = source_view_mode {
+                    self.preferred_files_view_mode = view_mode;
+                }
+                self.workspace_files
+                    .replace_right_browser_context(&id, &endpoint, browser_context);
                 self.refresh_workspace_views(cx);
                 self.activate_workspace_tab(&id, window, cx);
+                if let Some(view_mode) = source_view_mode
+                    && let Some(panel) = self.sftp_panel.clone()
+                {
+                    panel.update(cx, |panel, cx| {
+                        panel.set_file_view_mode(view_mode, cx);
+                    });
+                }
                 self.persist_workspace_snapshot(cx);
                 true
             }

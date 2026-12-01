@@ -1386,6 +1386,52 @@ impl TerminalEngine {
         self.term.selection_to_string()
     }
 
+    /// 只读导出当前网格与 scrollback 文本，不修改用户当前选区；超出字节上限时保留最新尾部内容。
+    ///
+    /// @author kongweiguang
+    pub fn export_text(&self, max_bytes: usize) -> String {
+        if max_bytes == 0 {
+            return String::new();
+        }
+        let grid = self.term.grid();
+        let top = grid.topmost_line();
+        let bottom = grid.bottommost_line();
+        let has_scrollback = grid.history_size() > 0;
+        let has_visible_content =
+            (0..self.size.rows()).any(|line| grid[Line(i32::from(line))].line_length().0 > 0);
+        if !has_scrollback && !has_visible_content {
+            return String::new();
+        }
+        let raw = self.term.bounds_to_string(
+            alacritty_terminal::index::Point::new(top, Column(0)),
+            alacritty_terminal::index::Point::new(bottom, self.term.last_column()),
+        );
+        // 去掉屏幕底部未写入内容带来的连续空白行，同时保留正文内部空行。
+        let trimmed = raw
+            .lines()
+            .rev()
+            .skip_while(|line| line.trim().is_empty())
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect::<Vec<_>>()
+            .join("\n");
+        if trimmed.len() <= max_bytes {
+            return trimmed;
+        }
+        let mut start = trimmed.len().saturating_sub(max_bytes);
+        while start < trimmed.len() && !trimmed.is_char_boundary(start) {
+            start += 1;
+        }
+        if let Some(newline_offset) = trimmed[start..].find('\n') {
+            let line_start = start + newline_offset + 1;
+            if line_start < trimmed.len() {
+                return trimmed[line_start..].to_owned();
+            }
+        }
+        trimmed[start..].to_owned()
+    }
+
     /// 按当前引擎 viewport 生成行表；快照只读，避免刷新把显式滚动结果写回旧 offset。
     ///
     /// @author kongweiguang

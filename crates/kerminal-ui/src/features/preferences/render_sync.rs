@@ -6,19 +6,19 @@
 //! @author kongweiguang
 
 use gpui_kit::{
-    ClickEvent, Context, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    PathBuilder, SharedString, StatefulInteractiveElement, WeakEntity, Window,
+    ClickEvent, Context, FontWeight, Hsla, IntoElement, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, PathBuilder, SharedString, WeakEntity, Window,
     assets::IconName,
     canvas,
     component::{
         Disableable, Icon, Selectable as _, WindowExt as _,
         button::{Button, ButtonGroup, ButtonVariant, ButtonVariants},
-        input::{Input, InputContentType, Textarea},
+        input::{InputContentType, Textarea},
         switch::Switch,
     },
     div, point,
     prelude::*,
-    px,
+    px, rems,
 };
 use kerminal_application::configuration_sync::{
     SyncBackendKind, SyncConflictItem, SyncConflictResolution, SyncEntityKind, SyncOutcome,
@@ -27,10 +27,28 @@ use kerminal_application::configuration_sync::{
 
 use crate::theme::ThemeTokens;
 
-use super::panel::{PreferencesPanel, RecoveryDirectoryStatus};
+use super::{
+    layout::{
+        settings_block, settings_group, settings_inline_notice, settings_page_header,
+        settings_readable_width, settings_row, settings_scroll_page, settings_section_heading,
+    },
+    panel::{PreferencesPanel, RecoveryDirectoryStatus},
+    render_settings::settings_input,
+};
 
 /// 自动同步检查间隔选项（分钟）。
 const SYNC_INTERVAL_OPTIONS: [u32; 4] = [5, 15, 30, 60];
+
+/// 同步存储后端的唯一图标定义，引导页按钮组与总览卡片共用，避免两端漂移。
+///
+/// @author kongweiguang
+pub(super) const fn sync_backend_icon(kind: SyncBackendKind) -> IconName {
+    match kind {
+        SyncBackendKind::WebDav => IconName::Globe,
+        SyncBackendKind::S3 => IconName::HardDrive,
+        SyncBackendKind::Folder => IconName::FolderOpen,
+    }
+}
 
 impl PreferencesPanel {
     /// 按“静默初载 / 引导配置态 / 已启用工作态”清晰层次渲染数据同步设置页。
@@ -50,7 +68,9 @@ impl PreferencesPanel {
             !initial_loading && (!configured_enabled || self.sync_panel.editing_config);
         let legacy_git_notice = status.as_ref().is_some_and(|s| s.legacy_git_notice);
         let sync_result = self.connectivity.sync_run_result.clone();
-        let medium_layout = window.viewport_size().width.as_f32() >= 768.;
+        let readable_width = settings_readable_width(&self.content_scroll, window);
+        let rem = window.rem_size().as_f32().max(12.0);
+        let medium_layout = readable_width >= rem * 34.0;
         // 仅在非安静成功态（或处于引导态）时展示独立底部反馈卡，避免常态工作页挂常驻成功条。
         let standalone_result = sync_result.as_ref().filter(|report| {
             show_setup
@@ -60,30 +80,33 @@ impl PreferencesPanel {
                 )
         });
 
-        div()
-            .id("preferences-configuration-sync")
-            .flex_1()
-            .min_h(px(0.))
-            .overflow_y_scroll()
-            .track_scroll(&self.content_scroll)
-            .flex()
-            .flex_col()
-            .gap_4()
+        settings_scroll_page("preferences-configuration-sync", &self.content_scroll, theme)
+            .child(settings_block().child(settings_page_header(
+                crate::locale::text("同步", "Sync"),
+                Some(crate::locale::text(
+                    "端到端加密配置同步，支持 WebDAV、S3 与同步文件夹，无需自建服务端。",
+                    "End-to-end encrypted configuration sync via WebDAV, S3, or a Sync Folder, with no custom server required.",
+                )),
+                None,
+                theme,
+            )))
             .when(legacy_git_notice, |page| {
-                page.child(self.render_legacy_git_migration_notice(theme, cx))
+                page.child(
+                    settings_block().child(self.render_legacy_git_migration_notice(theme, cx)),
+                )
             })
             .when(initial_loading, |page| {
-                page.child(render_sync_initial_loading(theme))
+                page.child(settings_block().child(render_sync_initial_loading(theme)))
             })
             .when(show_setup, |page| {
-                page.child(self.render_sync_setup_card(
+                page.child(settings_block().child(self.render_sync_setup_card(
                     status.as_ref(),
                     configured_enabled,
                     service_missing,
                     medium_layout,
                     theme,
                     cx,
-                ))
+                )))
             })
             .when(!initial_loading && !show_setup, |page| {
                 if let Some(snapshot) = status.as_ref() {
@@ -94,53 +117,71 @@ impl PreferencesPanel {
                             SyncOutcome::Succeeded | SyncOutcome::NoChanges
                         )
                     });
-                    page.child(self.render_sync_overview_card(
+                    page.child(settings_block().child(self.render_sync_overview_card(
                         snapshot,
                         quiet_result,
                         service_missing,
                         theme,
                         cx,
-                    ))
+                    )))
                     .when(has_conflicts, |page| {
-                        page.child(self.render_sync_conflicts_card(snapshot, theme, cx))
+                        page.child(
+                            settings_block()
+                                .child(self.render_sync_conflicts_card(snapshot, theme, cx)),
+                        )
                     })
                     .child(self.render_sync_preferences_card(snapshot, theme, cx))
-                    .child(self.render_sync_security_card(snapshot, medium_layout, theme, cx))
+                    .child(settings_block().child(self.render_sync_security_card(
+                        snapshot,
+                        medium_layout,
+                        theme,
+                        cx,
+                    )))
                 } else {
                     page
                 }
             })
             .when(service_missing, |page| {
-                page.child(sync_note(
+                page.child(settings_block().child(sync_note(
                     crate::locale::text(
                         "数据同步服务未由应用装配。",
                         "The data sync service is unavailable.",
                     ),
                     theme.error,
                     theme,
-                ))
+                )))
             })
             .when(self.sync_outcome_unknown, |page| {
-                page.child(sync_note(
+                page.child(settings_block().child(sync_note(
                     crate::locale::text(
                         "上次同步结果尚未确认；请先点击「核对状态」确认远端与本地一致，再继续同步。",
                         "The previous sync outcome is unknown. Click Verify status before syncing again.",
                     ),
                     theme.warning,
                     theme,
-                ))
+                )))
             })
             .when_some(self.sync_error.clone(), |page, error| {
-                page.child(sync_note(error, theme.error, theme))
+                page.child(settings_block().child(sync_note(error, theme.error, theme)))
             })
             .when_some(standalone_result.cloned(), |page, result| {
-                page.child(sync_run_result(&result.summary, result.outcome, theme))
+                page.child(settings_block().child(sync_run_result(
+                    &result.summary,
+                    result.outcome,
+                    theme,
+                )))
             })
-            .child(self.render_workspace_and_key_disclosure(status.as_ref(), theme, cx))
-            .child(self.render_save_notice(theme))
+            .child(settings_block().child(self.render_workspace_and_key_disclosure(
+                status.as_ref(),
+                theme,
+                cx,
+            )))
+            .child(settings_block().child(self.render_save_notice(theme)))
     }
 
     /// 契约 5 迁移后仅在检测到历史 `.git/` 目录时展示的一次性温和过渡提示。
+    ///
+    /// @author kongweiguang
     fn render_legacy_git_migration_notice(
         &self,
         theme: ThemeTokens,
@@ -153,18 +194,18 @@ impl PreferencesPanel {
                 .flex_wrap()
                 .items_center()
                 .justify_between()
-                .gap_3()
+                .gap(theme.metrics.gap)
                 .child(
                     div()
                         .flex_1()
-                        .min_w(px(0.))
+                        .min_w(rems(12.))
                         .flex()
                         .flex_col()
                         .gap_1()
                         .child(
                             div()
                                 .text_size(theme.text_sm)
-                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.foreground)
                                 .child(crate::locale::text(
                                     "已升级为端到端加密同步",
@@ -194,6 +235,8 @@ impl PreferencesPanel {
     }
 
     /// 常态工作态主卡片：提供方摘要、真实状态、实体统计与一键同步/取消/编辑/停用。
+    ///
+    /// @author kongweiguang
     fn render_sync_overview_card(
         &self,
         status: &SyncStatusSnapshot,
@@ -206,14 +249,14 @@ impl PreferencesPanel {
         let busy = sync_busy || self.connectivity.key_loading || self.connectivity.key_saving;
         let can_sync = !busy && !service_missing && (self.sync_outcome_unknown || status.writable);
         let (backend_icon, backend_title) = match status.backend.as_ref().map(|b| b.kind()) {
-            Some(SyncBackendKind::WebDav) => (IconName::Network, "WebDAV".to_string()),
-            Some(SyncBackendKind::S3) => (IconName::HardDrive, "S3".to_string()),
-            Some(SyncBackendKind::Folder) => (
-                IconName::FolderOpen,
+            Some(kind @ SyncBackendKind::WebDav) => (sync_backend_icon(kind), "WebDAV".to_string()),
+            Some(kind @ SyncBackendKind::S3) => (sync_backend_icon(kind), "S3".to_string()),
+            Some(kind @ SyncBackendKind::Folder) => (
+                sync_backend_icon(kind),
                 crate::locale::text("同步文件夹", "Sync Folder").to_string(),
             ),
             None => (
-                IconName::RefreshCw,
+                IconName::CloudSync,
                 crate::locale::text("数据同步", "Data sync").to_string(),
             ),
         };
@@ -278,11 +321,11 @@ impl PreferencesPanel {
                 .flex_wrap()
                 .items_start()
                 .justify_between()
-                .gap_3()
+                .gap(theme.metrics.gap)
                 .child(
                     div()
                         .flex_1()
-                        .min_w(px(0.))
+                        .min_w(rems(12.))
                         .flex()
                         .flex_col()
                         .gap_1()
@@ -294,21 +337,25 @@ impl PreferencesPanel {
                                 .gap_2()
                                 .child(
                                     Icon::new(backend_icon)
-                                        .size(px(15.))
-                                        .text_color(theme.accent),
+                                        .size(theme.metrics.icon_size)
+                                        .text_color(theme.accent)
+                                        .flex_shrink_0(),
                                 )
                                 .child(
                                     div()
                                         .text_size(theme.text_sm)
-                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(theme.foreground)
                                         .child(format!("{backend_title} · {target_label}")),
                                 )
                                 .child(
                                     div()
                                         .px_2()
                                         .py(px(2.))
-                                        .rounded(theme.radius_sm)
-                                        .bg(theme.hover)
+                                        .rounded_full()
+                                        .border_1()
+                                        .border_color(state_color.opacity(0.25))
+                                        .bg(state_color.opacity(0.1))
                                         .text_size(theme.text_xs)
                                         .text_color(state_color)
                                         .child(state_text),
@@ -332,6 +379,7 @@ impl PreferencesPanel {
                 )
                 .child(
                     div()
+                        .flex_shrink_0()
                         .flex()
                         .flex_wrap()
                         .items_center()
@@ -409,7 +457,9 @@ impl PreferencesPanel {
         )
     }
 
-    /// 并发实体冲突卡片（仅存在待裁决冲突时渲染，平时零占位）。
+    /// 并发实体冲突分组（仅存在待裁决冲突时渲染，平时零占位）；使用扁平细线行避免卡片套卡片。
+    ///
+    /// @author kongweiguang
     fn render_sync_conflicts_card(
         &self,
         status: &SyncStatusSnapshot,
@@ -417,20 +467,35 @@ impl PreferencesPanel {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let busy = self.connectivity.sync_running;
-        let mut card = sync_card(theme).child(
+        let mut card = settings_group(theme).child(
             div()
+                .w_full()
+                .px(theme.metrics.panel_padding)
+                .py(theme.metrics.gap * 1.25)
                 .flex()
                 .flex_col()
                 .gap_1()
                 .child(
                     div()
-                        .text_size(theme.text_sm)
-                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .text_color(theme.error)
-                        .child(crate::locale::text(
-                            "需要处理的并发冲突",
-                            "Concurrent conflicts need your choice",
-                        )),
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            Icon::new(IconName::CircleAlert)
+                                .size(theme.metrics.icon_size)
+                                .text_color(theme.error)
+                                .flex_shrink_0(),
+                        )
+                        .child(
+                            div()
+                                .text_size(theme.text_sm)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.error)
+                                .child(crate::locale::text(
+                                    "需要处理的并发冲突",
+                                    "Concurrent conflicts need your choice",
+                                )),
+                        ),
                 )
                 .child(
                     div()
@@ -448,6 +513,9 @@ impl PreferencesPanel {
         card
     }
 
+    /// 单条并发冲突裁决行，以 1px 顶细线融入冲突分组容器，保留三向裁决按钮与稳定 ID。
+    ///
+    /// @author kongweiguang
     fn render_single_conflict_row(
         &self,
         item: &SyncConflictItem,
@@ -504,27 +572,28 @@ impl PreferencesPanel {
 
         div()
             .w_full()
-            .p_3()
-            .rounded(theme.control_radius)
-            .border_1()
+            .min_w(px(0.))
+            .border_t_1()
             .border_color(theme.border)
-            .bg(theme.field_surface())
+            .px(theme.metrics.panel_padding)
+            .py(theme.metrics.gap * 1.25)
             .flex()
             .flex_wrap()
             .items_center()
             .justify_between()
-            .gap_3()
+            .gap(theme.metrics.gap)
             .child(
                 div()
                     .flex_1()
-                    .min_w(px(0.))
+                    .min_w(rems(12.))
                     .flex()
                     .flex_col()
-                    .gap_1()
+                    .gap(px(2.))
                     .child(
                         div()
                             .text_size(theme.text_sm)
-                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                            .font_weight(theme.settings_medium_font_weight())
+                            .text_color(theme.foreground)
                             .truncate()
                             .child(item.display_name.clone()),
                     )
@@ -537,6 +606,7 @@ impl PreferencesPanel {
             )
             .child(
                 div()
+                    .flex_shrink_0()
                     .flex()
                     .flex_wrap()
                     .items_center()
@@ -588,7 +658,9 @@ impl PreferencesPanel {
             )
     }
 
-    /// 同步策略卡片：自动同步、同步周期与跨平台内容范围，即时生效无总保存按钮。
+    /// 同步策略分组：自动同步、同步周期与跨平台内容范围，统一采用细线行且即时生效无总保存按钮。
+    ///
+    /// @author kongweiguang
     fn render_sync_preferences_card(
         &self,
         status: &SyncStatusSnapshot,
@@ -606,147 +678,158 @@ impl PreferencesPanel {
         let prefs_settings = prefs.clone();
         let prefs_local = prefs.clone();
 
-        sync_card(theme)
-            .child(
-                div()
-                    .text_size(theme.text_sm)
-                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .child(crate::locale::text("同步策略与范围", "Sync schedule & scope")),
-            )
-            .child(toggle_row(
-                "sync-auto-enabled",
-                crate::locale::text("自动同步", "Automatic sync"),
-                crate::locale::text(
-                    "启动后自动检查更新，配置修改后防抖静默推送。",
-                    "Checks on startup and pushes local changes automatically after a short debounce.",
-                ),
-                auto_sync,
-                busy,
+        settings_block()
+            .gap(theme.metrics.gap)
+            .child(settings_section_heading(
+                crate::locale::text("同步策略与范围", "Sync schedule & scope"),
+                None,
                 theme,
-                cx.listener(move |panel, checked: &bool, _, cx| {
-                    let mut next = prefs_auto.clone();
-                    next.schedule.auto_sync = *checked;
-                    panel.update_sync_preferences(next, cx);
-                }),
             ))
-            .when(auto_sync, |card| {
-                let mut group = ButtonGroup::new("sync-interval-group").compact();
-                for minutes in SYNC_INTERVAL_OPTIONS {
-                    let prefs_i = prefs.clone();
-                    let label = format!("{minutes} {}", crate::locale::text("分钟", "min"));
-                    group = group.child(
-                        Button::new(format!("sync-interval-{minutes}"))
-                            .compact()
-                            .selected(interval == minutes)
+            .child(
+                settings_group(theme)
+                    .child(settings_row(
+                        None,
+                        crate::locale::text("自动同步", "Automatic sync"),
+                        Some(crate::locale::text(
+                            "启动后自动检查更新，配置修改后防抖静默推送。",
+                            "Checks on startup and pushes local changes automatically after a short debounce.",
+                        )),
+                        Switch::new("sync-auto-enabled")
+                            .checked(auto_sync)
                             .disabled(busy)
-                            .label(label)
-                            .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
-                                let mut next = prefs_i.clone();
-                                next.schedule.interval_minutes = minutes;
+                            .accessibility_label(crate::locale::text("自动同步", "Automatic sync"))
+                            .on_click(cx.listener(move |panel, checked: &bool, _, cx| {
+                                let mut next = prefs_auto.clone();
+                                next.schedule.auto_sync = *checked;
                                 panel.update_sync_preferences(next, cx);
                             })),
-                    );
-                }
-                card.child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
-                        .child(
-                            div()
-                                .text_size(theme.text_xs)
-                                .text_color(theme.muted)
-                                .child(crate::locale::text(
-                                    "后台检查间隔",
-                                    "Background check interval",
-                                )),
-                        )
-                        .child(group),
-                )
-            })
-            .child(
-                div()
-                    .w_full()
-                    .pt_2()
-                    .border_t_1()
-                    .border_color(theme.border)
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(toggle_row(
-                        "sync-scope-hosts",
+                        false,
+                        theme,
+                    ))
+                    .when(auto_sync, |group| {
+                        let mut buttons = ButtonGroup::new("sync-interval-group").compact();
+                        for minutes in SYNC_INTERVAL_OPTIONS {
+                            let prefs_i = prefs.clone();
+                            let label = format!("{minutes} {}", crate::locale::text("分钟", "min"));
+                            buttons = buttons.child(
+                                Button::new(format!("sync-interval-{minutes}"))
+                                    .compact()
+                                    .selected(interval == minutes)
+                                    .disabled(busy)
+                                    .label(label)
+                                    .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
+                                        let mut next = prefs_i.clone();
+                                        next.schedule.interval_minutes = minutes;
+                                        panel.update_sync_preferences(next, cx);
+                                    })),
+                            );
+                        }
+                        group.child(settings_row(
+                            None,
+                            crate::locale::text("后台检查间隔", "Background check interval"),
+                            None,
+                            buttons,
+                            true,
+                            theme,
+                        ))
+                    })
+                    .child(settings_row(
+                        None,
                         crate::locale::text("主机、分组与加密凭据", "Hosts, groups & credentials"),
-                        crate::locale::text(
+                        Some(crate::locale::text(
                             "凭据按单条记录自动并集合并，双机新增零冲突。",
                             "Credentials merge per entry with zero conflicts across devices.",
-                        ),
-                        prefs.scope.hosts_and_credentials,
-                        busy,
+                        )),
+                        Switch::new("sync-scope-hosts")
+                            .checked(prefs.scope.hosts_and_credentials)
+                            .disabled(busy)
+                            .accessibility_label(crate::locale::text(
+                                "主机、分组与加密凭据",
+                                "Hosts, groups & credentials",
+                            ))
+                            .on_click(cx.listener(move |panel, checked: &bool, _, cx| {
+                                let mut next = prefs_hosts.clone();
+                                next.scope.hosts_and_credentials = *checked;
+                                panel.update_sync_preferences(next, cx);
+                            })),
+                        true,
                         theme,
-                        cx.listener(move |panel, checked: &bool, _, cx| {
-                            let mut next = prefs_hosts.clone();
-                            next.scope.hosts_and_credentials = *checked;
-                            panel.update_sync_preferences(next, cx);
-                        }),
                     ))
-                    .child(toggle_row(
-                        "sync-scope-snippets",
+                    .child(settings_row(
+                        None,
                         crate::locale::text("片段与工作流", "Snippets & workflows"),
-                        crate::locale::text(
+                        Some(crate::locale::text(
                             "同步所有自定义命令片段与多步工作流。",
                             "Syncs reusable command snippets and multi-step workflows.",
-                        ),
-                        prefs.scope.snippets_and_workflows,
-                        busy,
+                        )),
+                        Switch::new("sync-scope-snippets")
+                            .checked(prefs.scope.snippets_and_workflows)
+                            .disabled(busy)
+                            .accessibility_label(crate::locale::text(
+                                "片段与工作流",
+                                "Snippets & workflows",
+                            ))
+                            .on_click(cx.listener(move |panel, checked: &bool, _, cx| {
+                                let mut next = prefs_snippets.clone();
+                                next.scope.snippets_and_workflows = *checked;
+                                panel.update_sync_preferences(next, cx);
+                            })),
+                        true,
                         theme,
-                        cx.listener(move |panel, checked: &bool, _, cx| {
-                            let mut next = prefs_snippets.clone();
-                            next.scope.snippets_and_workflows = *checked;
-                            panel.update_sync_preferences(next, cx);
-                        }),
                     ))
-                    .child(toggle_row(
-                        "sync-scope-settings",
+                    .child(settings_row(
+                        None,
                         crate::locale::text("外观与终端设置", "Appearance & terminal settings"),
-                        crate::locale::text(
+                        Some(crate::locale::text(
                             "自动跳过窗口布局、背景图路径与本机 MCP 监听配置，跨系统不互踩。",
                             "Automatically skips local window layout, wallpaper path, and MCP bind settings.",
-                        ),
-                        prefs.scope.settings,
-                        busy,
+                        )),
+                        Switch::new("sync-scope-settings")
+                            .checked(prefs.scope.settings)
+                            .disabled(busy)
+                            .accessibility_label(crate::locale::text(
+                                "外观与终端设置",
+                                "Appearance & terminal settings",
+                            ))
+                            .on_click(cx.listener(move |panel, checked: &bool, _, cx| {
+                                let mut next = prefs_settings.clone();
+                                next.scope.settings = *checked;
+                                panel.update_sync_preferences(next, cx);
+                            })),
+                        true,
                         theme,
-                        cx.listener(move |panel, checked: &bool, _, cx| {
-                            let mut next = prefs_settings.clone();
-                            next.scope.settings = *checked;
-                            panel.update_sync_preferences(next, cx);
-                        }),
                     ))
-                    .child(toggle_row(
-                        "sync-scope-local-profiles",
+                    .child(settings_row(
+                        None,
                         crate::locale::text(
                             "本地终端模板与本地主机",
                             "Local profiles & local hosts",
                         ),
-                        crate::locale::text(
+                        Some(crate::locale::text(
                             "包含操作系统专属 Shell 路径，建议仅在同系统设备间开启。",
                             "Contains OS-specific shell paths; recommended only between same-OS devices.",
-                        ),
-                        prefs.scope.local_profiles_and_hosts,
-                        busy,
+                        )),
+                        Switch::new("sync-scope-local-profiles")
+                            .checked(prefs.scope.local_profiles_and_hosts)
+                            .disabled(busy)
+                            .accessibility_label(crate::locale::text(
+                                "本地终端模板与本地主机",
+                                "Local profiles & local hosts",
+                            ))
+                            .on_click(cx.listener(move |panel, checked: &bool, _, cx| {
+                                let mut next = prefs_local.clone();
+                                next.scope.local_profiles_and_hosts = *checked;
+                                panel.update_sync_preferences(next, cx);
+                            })),
+                        true,
                         theme,
-                        cx.listener(move |panel, checked: &bool, _, cx| {
-                            let mut next = prefs_local.clone();
-                            next.scope.local_profiles_and_hosts = *checked;
-                            panel.update_sync_preferences(next, cx);
-                        }),
                     )),
             )
     }
 
     /// 端到端加密安全摘要与原子口令修改内联区（带二次确认与恢复码生成）。
+    ///
+    /// @author kongweiguang
     fn render_sync_security_card(
         &self,
         status: &SyncStatusSnapshot,
@@ -765,34 +848,42 @@ impl PreferencesPanel {
             .map(|c| c.as_str().to_owned());
         let copied_new_code = self.sync_panel.copied_new_recovery_code;
 
-        sync_card(theme)
+        settings_group(theme)
             .child(
                 div()
                     .w_full()
+                    .px(theme.metrics.panel_padding)
+                    .py(theme.metrics.gap * 1.25)
                     .flex()
                     .flex_wrap()
                     .items_center()
                     .justify_between()
-                    .gap_3()
+                    .gap(theme.metrics.gap)
                     .child(
                         div()
+                            .flex_1()
+                            .min_w(rems(12.))
                             .flex()
                             .items_center()
-                            .gap_2()
+                            .gap(theme.metrics.gap)
                             .child(
                                 Icon::new(IconName::ShieldCheck)
-                                    .size(px(16.))
-                                    .text_color(theme.accent),
+                                    .size(theme.metrics.icon_size)
+                                    .text_color(theme.accent)
+                                    .flex_shrink_0(),
                             )
                             .child(
                                 div()
+                                    .flex_1()
+                                    .min_w(px(0.))
                                     .flex()
                                     .flex_col()
-                                    .gap_0p5()
+                                    .gap(px(2.))
                                     .child(
                                         div()
                                             .text_size(theme.text_sm)
-                                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(theme.foreground)
                                             .child(format!(
                                                 "{} · {}",
                                                 status.encryption_label,
@@ -836,15 +927,15 @@ impl PreferencesPanel {
                 card.child(
                     div()
                         .w_full()
-                        .pt_2()
                         .border_t_1()
                         .border_color(theme.border)
+                        .p(theme.metrics.panel_padding)
                         .flex()
                         .flex_col()
-                        .gap_3()
+                        .gap(theme.metrics.gap * 1.25)
                         .child(labeled_input(
                             crate::locale::text("当前同步口令", "Current passphrase"),
-                            Input::new(&self.sync_panel.current_passphrase)
+                            settings_input(&self.sync_panel.current_passphrase, theme)
                                 .mask_toggle()
                                 .content_type(InputContentType::Password)
                                 .disabled(busy)
@@ -856,10 +947,10 @@ impl PreferencesPanel {
                                 .w_full()
                                 .grid()
                                 .grid_cols(cols)
-                                .gap_3()
+                                .gap(theme.metrics.gap * 1.25)
                                 .child(div().min_w(px(0.)).child(labeled_input(
                                     crate::locale::text("新同步口令", "New passphrase"),
-                                    Input::new(&self.sync_panel.new_passphrase)
+                                    settings_input(&self.sync_panel.new_passphrase, theme)
                                         .mask_toggle()
                                         .content_type(InputContentType::Password)
                                         .disabled(busy)
@@ -868,7 +959,7 @@ impl PreferencesPanel {
                                 )))
                                 .child(div().min_w(px(0.)).child(labeled_input(
                                     crate::locale::text("确认新同步口令", "Confirm new passphrase"),
-                                    Input::new(&self.sync_panel.confirm_new_passphrase)
+                                    settings_input(&self.sync_panel.confirm_new_passphrase, theme)
                                         .mask_toggle()
                                         .content_type(InputContentType::Password)
                                         .disabled(busy)
@@ -885,7 +976,7 @@ impl PreferencesPanel {
                                     .rounded(theme.control_radius)
                                     .border_1()
                                     .border_color(theme.border)
-                                    .bg(theme.field_surface())
+                                    .bg(theme.code_surface())
                                     .flex()
                                     .flex_wrap()
                                     .items_center()
@@ -934,7 +1025,9 @@ impl PreferencesPanel {
                                 .child(
                                     Button::new("sync-generate-new-recovery-code")
                                         .compact()
-                                        .ghost()
+                                        .custom(super::render_settings::settings_ghost_variant(
+                                            theme, cx,
+                                        ))
                                         .icon(Icon::new(IconName::KeyRound).size(px(14.)))
                                         .label(crate::locale::text("生成恢复码", "Generate code"))
                                         .disabled(busy)
@@ -960,14 +1053,28 @@ impl PreferencesPanel {
                 )
             })
             .when_some(self.sync_panel.passphrase_error.clone(), |card, err| {
-                card.child(sync_note(err, theme.error, theme))
+                card.child(
+                    div()
+                        .w_full()
+                        .px(theme.metrics.panel_padding)
+                        .pb(theme.metrics.panel_padding)
+                        .child(sync_note(err, theme.error, theme)),
+                )
             })
             .when_some(self.sync_panel.passphrase_message.clone(), |card, msg| {
-                card.child(sync_note(msg, theme.success, theme))
+                card.child(
+                    div()
+                        .w_full()
+                        .px(theme.metrics.panel_padding)
+                        .pb(theme.metrics.panel_padding)
+                        .child(sync_note(msg, theme.success, theme)),
+                )
             })
     }
 
     /// 次级折叠区：配置目录入口与本机 `vault-key.toml` 应急恢复编辑器（平时安静折叠）。
+    ///
+    /// @author kongweiguang
     fn render_workspace_and_key_disclosure(
         &self,
         status: Option<&SyncStatusSnapshot>,
@@ -1020,29 +1127,35 @@ impl PreferencesPanel {
                     )
             });
 
-        sync_card(theme)
+        settings_group(theme)
             .child(
                 div()
                     .w_full()
+                    .px(theme.metrics.panel_padding)
+                    .py(theme.metrics.gap * 1.15)
                     .flex()
                     .flex_wrap()
                     .items_center()
                     .justify_between()
-                    .gap_3()
+                    .gap(theme.metrics.gap)
                     .child(
                         div()
+                            .flex_1()
+                            .min_w(rems(12.))
                             .flex()
                             .items_center()
-                            .gap_2()
+                            .gap(theme.metrics.gap)
                             .child(
                                 Icon::new(IconName::FileKey)
-                                    .size(px(15.))
-                                    .text_color(theme.muted),
+                                    .size(theme.metrics.icon_size)
+                                    .text_color(theme.muted)
+                                    .flex_shrink_0(),
                             )
                             .child(
                                 div()
                                     .text_size(theme.text_sm)
-                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                    .font_weight(theme.settings_medium_font_weight())
+                                    .text_color(theme.foreground)
                                     .child(crate::locale::text(
                                         "配置目录与本机密钥管理",
                                         "Config directory & local key recovery",
@@ -1051,7 +1164,9 @@ impl PreferencesPanel {
                     )
                     .child(
                         div()
+                            .flex_shrink_0()
                             .flex()
+                            .flex_wrap()
                             .items_center()
                             .gap_2()
                             .child(
@@ -1073,7 +1188,9 @@ impl PreferencesPanel {
                             .child(
                                 Button::new("sync-toggle-key-disclosure")
                                     .compact()
-                                    .ghost()
+                                    .custom(super::render_settings::settings_ghost_variant(
+                                        theme, cx,
+                                    ))
                                     .icon(
                                         Icon::new(if expanded {
                                             IconName::ChevronDown
@@ -1096,18 +1213,24 @@ impl PreferencesPanel {
                     ),
             )
             .when_some(directory_error, |card, err| {
-                card.child(sync_note(err, theme.error, theme))
+                card.child(
+                    div()
+                        .w_full()
+                        .px(theme.metrics.panel_padding)
+                        .pb(theme.metrics.panel_padding)
+                        .child(sync_note(err, theme.error, theme)),
+                )
             })
             .when(expanded, |card| {
                 card.child(
                     div()
                         .w_full()
-                        .pt_2()
                         .border_t_1()
                         .border_color(theme.border)
+                        .p(theme.metrics.panel_padding)
                         .flex()
                         .flex_col()
-                        .gap_3()
+                        .gap(theme.metrics.gap * 1.25)
                         .child(
                             div()
                                 .flex()
@@ -1143,9 +1266,9 @@ impl PreferencesPanel {
                                 .relative()
                                 .child(
                                     Textarea::new(&self.connectivity.key_document)
-                                        .bg(theme.field_surface())
+                                        .bg(theme.code_surface())
                                         .border_color(theme.border)
-                                        .rounded(theme.radius_panel)
+                                        .rounded(theme.control_radius)
                                         .font_family("monospace")
                                         .text_size(theme.text_xs)
                                         .line_height(px(20.))
@@ -1164,12 +1287,14 @@ impl PreferencesPanel {
                             div()
                                 .w_full()
                                 .flex()
+                                .flex_wrap()
                                 .items_center()
                                 .justify_between()
-                                .gap_3()
+                                .gap(theme.metrics.gap)
                                 .child(
                                     div()
                                         .flex_1()
+                                        .min_w(rems(12.))
                                         .text_size(theme.text_xs)
                                         .text_color(theme.muted)
                                         .child(crate::locale::text(
@@ -1216,6 +1341,8 @@ impl PreferencesPanel {
 }
 
 /// 初次进入同步页读取本机 `sync/config.toml` 时的安静占位，杜绝已配置用户看到引导表单闪屏。
+///
+/// @author kongweiguang
 fn render_sync_initial_loading(theme: ThemeTokens) -> impl IntoElement {
     sync_card(theme).child(
         div()
@@ -1236,26 +1363,29 @@ fn render_sync_initial_loading(theme: ThemeTokens) -> impl IntoElement {
     )
 }
 
+/// 同步页统一分组容器：复用 `settings_group` 语义表面与圆角，并附带标准内边距。
+///
+/// @author kongweiguang
 pub(super) fn sync_card(theme: ThemeTokens) -> gpui_kit::Div {
-    div()
-        .w_full()
-        .p_4()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .rounded(theme.radius_panel)
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.panel)
+    settings_group(theme)
+        .p(theme.metrics.panel_padding)
+        .gap(theme.metrics.gap * 1.5)
 }
 
+/// 同步表单字段标签，与全局 `settings_field` 保持一致的次级字号与字重。
+///
+/// @author kongweiguang
 pub(super) fn field_label(text: impl Into<SharedString>, theme: ThemeTokens) -> impl IntoElement {
     div()
         .text_size(theme.text_xs)
+        .font_weight(theme.settings_medium_font_weight())
         .text_color(theme.field_label)
         .child(text.into())
 }
 
+/// 带标签的同步表单输入框包装，保证与多列网格内其他字段严格对齐。
+///
+/// @author kongweiguang
 pub(super) fn labeled_input(
     label: impl Into<SharedString>,
     input: impl IntoElement,
@@ -1270,6 +1400,9 @@ pub(super) fn labeled_input(
         .child(input)
 }
 
+/// 内嵌于表单体中的轻量开关行（供向导页 S3 Path-Style 等单条开关复用，避免重复内边距）。
+///
+/// @author kongweiguang
 pub(super) fn toggle_row(
     id: &'static str,
     title: impl Into<SharedString>,
@@ -1279,24 +1412,27 @@ pub(super) fn toggle_row(
     theme: ThemeTokens,
     on_click: impl Fn(&bool, &mut Window, &mut gpui_kit::App) + 'static,
 ) -> impl IntoElement {
+    let title: SharedString = title.into();
+    let accessibility_label = title.clone();
     div()
         .w_full()
         .flex()
         .items_center()
         .justify_between()
-        .gap_3()
+        .gap(theme.metrics.gap)
         .child(
             div()
                 .flex_1()
                 .min_w(px(0.))
                 .flex()
                 .flex_col()
-                .gap_0p5()
+                .gap(px(2.))
                 .child(
                     div()
                         .text_size(theme.text_sm)
+                        .font_weight(theme.settings_medium_font_weight())
                         .text_color(theme.foreground)
-                        .child(title.into()),
+                        .child(title),
                 )
                 .child(
                     div()
@@ -1309,38 +1445,41 @@ pub(super) fn toggle_row(
             Switch::new(id)
                 .checked(checked)
                 .disabled(disabled)
+                .accessibility_label(accessibility_label)
                 .on_click(on_click),
         )
 }
 
+/// 将单次同步执行结果映射为统一页内状态提示条。
+///
+/// @author kongweiguang
 fn sync_run_result(summary: &str, outcome: SyncOutcome, theme: ThemeTokens) -> impl IntoElement {
-    let color = match outcome {
-        SyncOutcome::Succeeded | SyncOutcome::NoChanges => theme.success,
-        SyncOutcome::Conflict | SyncOutcome::OutcomeUnknown => theme.error,
-        SyncOutcome::Cancelled | SyncOutcome::Blocked => theme.warning,
+    let (icon, color) = match outcome {
+        SyncOutcome::Succeeded | SyncOutcome::NoChanges => (IconName::Check, theme.success),
+        SyncOutcome::Conflict | SyncOutcome::OutcomeUnknown => (IconName::CircleAlert, theme.error),
+        SyncOutcome::Cancelled | SyncOutcome::Blocked => (IconName::TriangleAlert, theme.warning),
     };
-    div()
-        .w_full()
-        .p_3()
-        .rounded(theme.radius_panel)
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.panel)
-        .text_size(theme.text_xs)
-        .text_color(color)
-        .child(summary.to_owned())
+    settings_inline_notice(icon, summary.to_owned(), color, theme)
 }
 
+/// 按语义色自动匹配图标的同步页内提示条，与全站设置页保持统一提示样式。
+///
+/// @author kongweiguang
 pub(super) fn sync_note(
     text: impl Into<SharedString>,
-    color: gpui_kit::Hsla,
+    color: Hsla,
     theme: ThemeTokens,
 ) -> impl IntoElement {
-    div()
-        .w_full()
-        .text_size(theme.text_xs)
-        .text_color(color)
-        .child(text.into())
+    let icon = if color == theme.error {
+        IconName::CircleAlert
+    } else if color == theme.warning {
+        IconName::TriangleAlert
+    } else if color == theme.success {
+        IconName::Check
+    } else {
+        IconName::Info
+    };
+    settings_inline_notice(icon, text, color, theme)
 }
 
 fn entity_kind_label(kind: SyncEntityKind) -> SharedString {
@@ -1366,7 +1505,7 @@ fn short_timestamp(rfc3339: &str) -> String {
 /// 在 textarea 右下角绘制原生 resize 抓手，并在 paint 阶段注册跨 hitbox 拖动事件。
 fn key_resize_input_events(
     panel: WeakEntity<PreferencesPanel>,
-    grip_color: gpui_kit::Hsla,
+    grip_color: Hsla,
 ) -> impl IntoElement {
     canvas(
         |_, _, _| (),

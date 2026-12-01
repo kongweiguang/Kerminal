@@ -65,7 +65,7 @@ struct HostTabStripState {
     scale_factor: Option<f32>,
 }
 
-/// 宽栏保持紧凑搜索框，窄栏让输入随外层收缩；连接状态不额外占用横向空间。
+/// 宽栏保持紧凑搜索框，窄栏让输入随外层收缩；高度随密度缩放并与标签 chip 严格等高对齐。
 ///
 /// @author kongweiguang
 fn render_trigger(
@@ -75,20 +75,32 @@ fn render_trigger(
     theme: ThemeTokens,
 ) -> Input {
     let index = side.index();
+    let trigger_height = host_strip_control_height(theme);
     Input::new(input)
         .id(format!("files-sftp-host-picker-input-{index}"))
         .prefix(IconName::Search)
         .w_full()
         .min_w(px(0.))
-        .h(px(28.))
+        .h(trigger_height)
         .text_size(theme.text_xs)
         .when(pending, |input| {
-            input.suffix(Spinner::new().with_size(px(12.)).color(theme.muted))
+            input.suffix(
+                Spinner::new()
+                    .with_size(theme.metrics.icon_size * 0.75)
+                    .color(theme.muted),
+            )
         })
         .aria_label(match side {
             FilePaneSide::Left => locale::text("添加左侧服务器", "Add a left-side host"),
             FilePaneSide::Right => locale::text("添加右侧服务器", "Add a right-side host"),
         })
+}
+
+/// 主机条内搜索框与标签外框共享高度，随密度和 `rem` 缩放并在 `toolbar_height` 内保留上下留白。
+///
+/// @author kongweiguang
+fn host_strip_control_height(theme: ThemeTokens) -> gpui_kit::Pixels {
+    (theme.metrics.control_height - px(4.)).max(theme.metrics.icon_size + theme.metrics.gap)
 }
 
 /// 主机标签带透出浏览器阅读面，选中标签以轻叠层标记；外框统一绘制焦点边界并约束视口、选择和焦点显露。
@@ -287,14 +299,30 @@ pub(super) fn render_selector_header(
             focused_item = Some((tab_id, position));
         }
         let activate_on_click = activate_focus.clone();
+        let control_height = host_strip_control_height(theme);
+        // 外框 chip 含上下 1px 焦点预留边框，内部按钮减去 2px 保证标签总高与右侧搜索框齐平。
+        let tab_button_height = (control_height - px(2.)).max(theme.metrics.icon_size);
+        let close_button_size = (theme.metrics.icon_size + px(4.)).min(tab_button_height);
         let mut activate = Button::new(activate_selector.clone())
+            .small()
             .compact()
             .ghost()
             .focus_ring(false)
+            .h(tab_button_height)
             .max_w(px(180.))
             .min_w(px(0.))
             .flex_shrink_1()
             .text_size(theme.text_xs)
+            .font_weight(if selected {
+                gpui_kit::FontWeight::MEDIUM
+            } else {
+                gpui_kit::FontWeight::NORMAL
+            })
+            .text_color(if selected {
+                theme.foreground
+            } else {
+                theme.muted
+            })
             .label(title.clone())
             .tooltip(detail)
             .accessibility_label(title.clone())
@@ -345,11 +373,14 @@ pub(super) fn render_selector_header(
             chip = chip.child(
                 div()
                     .flex_shrink_0()
+                    .pr(px(2.))
                     .debug_selector(move || close_debug_selector)
                     .child(
                         Button::new(close_selector)
+                            .xsmall()
                             .compact()
                             .ghost()
+                            .size(close_button_size)
                             .icon(gpui_kit::component::IconName::Close)
                             .accessibility_label(close_label.clone())
                             .tooltip(close_label)
@@ -434,15 +465,18 @@ pub(super) fn render_selector_header(
             }
         });
     let trigger_selector = format!("files-sftp-host-picker-toggle-{index}");
+    let trigger_height = host_strip_control_height(theme);
     div()
         .id(format!("files-host-strip-{index}"))
         .debug_selector(move || format!("files-host-strip-{index}"))
         .w_full()
-        .h(px(38.))
-        .px_2()
+        .min_h(theme.metrics.toolbar_height)
+        .flex_shrink_0()
+        .px(theme.metrics.panel_padding)
+        .py(theme.metrics.gap / 2.)
         .flex()
         .items_center()
-        .gap_2()
+        .gap(theme.metrics.gap)
         .border_b_1()
         .border_color(theme.border)
         .child(tabs_viewport)
@@ -549,7 +583,10 @@ pub(super) fn render_selector_header(
                     // 输入框自行根据焦点和输入展开，鼠标定位光标不应切换弹层。
                     mouse_button: None,
                     open: pane.host_picker.expanded_side == Some(side),
-                    trigger_style: StyleRefinement::default().w_full().min_w(px(0.)).h(px(28.)),
+                    trigger_style: StyleRefinement::default()
+                        .w_full()
+                        .min_w(px(0.))
+                        .h(trigger_height),
                     focus_handle: Some(focus_handle),
                     on_open_change:
                         move |open: &bool, window: &mut Window, app: &mut gpui_kit::App| {
@@ -674,7 +711,8 @@ fn sftp_host_picker_list(
     list.footer(footer)
 }
 
-/// 未选远端时仍显示浏览引导；选择弹层锚定在标题行，内容不占用文件列表高度。
+/// 未选目标侧复用共享内容面与结构化空态，并提供一键聚焦顶部主机搜索框的轻量入口，
+/// 避免在透明/壁纸模式下与已加载侧出现材质断层或仅有孤立文案。
 ///
 /// @author kongweiguang
 pub(super) fn render_empty_target(
@@ -684,6 +722,40 @@ pub(super) fn render_empty_target(
     window: &mut Window,
     cx: &mut Context<FilesPane>,
 ) -> AnyElement {
+    let header = render_selector_header(pane, side, theme, window, cx);
+    let pane_side = FilePaneSide::from_index(side);
+    let pick_button = pane_side.map(|pane_side| {
+        let button_selector = format!("files-empty-pick-host-{side}");
+        let debug_selector = button_selector.clone();
+        Button::new(button_selector)
+            .small()
+            .outline()
+            .icon(IconName::Search)
+            .label(locale::text("选择主机…", "Choose host…"))
+            .debug_selector(move || debug_selector.clone())
+            .on_click(cx.listener(move |pane, _, window, cx| {
+                pane.set_host_picker_open(pane_side, true, window, cx);
+                if let Some(input) = pane.host_picker.search_inputs[pane_side.index()].as_ref() {
+                    let focus_handle = input.read(cx).focus_handle(cx);
+                    window.focus(&focus_handle, cx);
+                }
+            }))
+    });
+    let title = if side == 0 {
+        locale::text(
+            "选择左侧主机开始浏览",
+            "Choose a host on the left to start browsing",
+        )
+    } else {
+        locale::text(
+            "选择右侧主机开始浏览",
+            "Choose a host on the right to start browsing",
+        )
+    };
+    let detail = locale::text(
+        "可在上方搜索本机或已启用 SFTP 的 SSH 主机。",
+        "Search above for this device or a saved SSH host with SFTP enabled.",
+    );
     div()
         .id(format!("files-unselected-remote-target-{side}"))
         .flex_1()
@@ -695,8 +767,8 @@ pub(super) fn render_empty_target(
         .rounded_md()
         .border_1()
         .border_color(theme.border)
-        .bg(theme.panel)
-        .child(render_selector_header(pane, side, theme, window, cx))
+        .bg(theme.content_surface())
+        .child(header)
         .child(
             div()
                 .flex_1()
@@ -705,23 +777,16 @@ pub(super) fn render_empty_target(
                 .flex_col()
                 .items_center()
                 .justify_center()
-                .gap_1()
-                .text_color(theme.muted)
                 .child(
-                    div()
-                        .text_size(theme.text_body)
-                        .text_color(theme.foreground)
-                        .child(if side == 0 {
-                            locale::text(
-                                "选择左侧主机开始浏览",
-                                "Choose a host on the left to start browsing",
-                            )
-                        } else {
-                            locale::text(
-                                "选择右侧主机开始浏览",
-                                "Choose a host on the right to start browsing",
-                            )
-                        }),
+                    crate::ui_surface::panel_empty_state(
+                        theme,
+                        IconName::Server,
+                        title,
+                        Some(detail),
+                    )
+                    .when_some(pick_button, |state, button| {
+                        state.child(div().pt(theme.metrics.gap / 2.).child(button))
+                    }),
                 ),
         )
         .into_any_element()

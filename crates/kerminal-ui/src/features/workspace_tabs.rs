@@ -52,8 +52,19 @@ pub enum WorkspaceTabKind {
     /// 宿主不代表某个可变的活动文档，文件操作必须由内部标签冻结身份。
     FileWorkspace,
     WorkspaceFile,
+    /// 单例窗口临时设置标签；只存在于当前窗口投影，不持久化至工作区快照。
+    Preferences,
     Extension(SharedString),
     Unsupported(SharedString),
+}
+
+impl WorkspaceTabKind {
+    /// 统一标识仅存活于当前窗口投影的临时标签，约束其不可拖拽、不可分组、不可重命名与不拆出新窗口。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn is_transient(&self) -> bool {
+        matches!(self, Self::SftpWorkbench | Self::Preferences)
+    }
 }
 
 /// 自动滚动任务绑定真实拖拽源；源失效、拖动终止或窗口失焦时即可停止唯一计时循环。
@@ -138,6 +149,15 @@ pub enum WorkspaceTabEvent {
         group_id: String,
         before_group_id: Option<String>,
     },
+    MoveGroupStep {
+        group_id: String,
+        direction: GroupTabMoveDirection,
+    },
+    DropGroupOnTab {
+        group_id: String,
+        target_tab_id: TabId,
+        placement: TabDropPlacement,
+    },
     Ungroup(String),
 }
 
@@ -169,12 +189,14 @@ pub(crate) type WorkspaceTabCloseConfirmationFocusHook = Rc<
     ),
 >;
 
-/// 共享 SFTP 工作台只属于当前窗口视图；激活时它必须独占选中态，不能连带改写持久快照。
+/// 追加窗口级临时标签投影；激活时独占选中态而不改写持久快照，重复 ID 直接忽略。
 ///
 /// @author kongweiguang
-pub(crate) fn append_shared_sftp_workbench_projection(
+fn append_transient_tab_projection(
     projections: &mut Vec<WorkspaceTabProjection>,
     tab_id: &TabId,
+    title: SharedString,
+    kind: WorkspaceTabKind,
     active: bool,
 ) -> bool {
     if projections.iter().any(|tab| &tab.id == tab_id) {
@@ -187,38 +209,81 @@ pub(crate) fn append_shared_sftp_workbench_projection(
     }
     projections.push(WorkspaceTabProjection {
         id: tab_id.clone(),
-        title: crate::locale::text("SFTP 工作台", "SFTP Workbench"),
+        title,
         group_id: None,
         active,
-        kind: WorkspaceTabKind::SftpWorkbench,
+        kind,
         layout: None,
     });
     true
 }
 
-/// 批量关闭可以包含临时工作台，但 reducer 只接收持久标签；分组成员和锚点仍必须真实存在。
+/// 共享 SFTP 工作台只属于当前窗口视图；激活时它必须独占选中态，不能连带改写持久快照。
 ///
 /// @author kongweiguang
-pub(crate) fn partition_shared_sftp_workbench_close_batch(
+pub(crate) fn append_shared_sftp_workbench_projection(
+    projections: &mut Vec<WorkspaceTabProjection>,
+    tab_id: &TabId,
+    active: bool,
+) -> bool {
+    append_transient_tab_projection(
+        projections,
+        tab_id,
+        crate::locale::text("SFTP 工作台", "SFTP Workbench"),
+        WorkspaceTabKind::SftpWorkbench,
+        active,
+    )
+}
+
+/// 设置页以当前窗口的单例临时标签呈现；激活时独占选中态，不持久化至工作区快照。
+///
+/// @author kongweiguang
+pub(crate) fn append_preferences_tab_projection(
+    projections: &mut Vec<WorkspaceTabProjection>,
+    tab_id: &TabId,
+    active: bool,
+) -> bool {
+    append_transient_tab_projection(
+        projections,
+        tab_id,
+        crate::locale::text("设置", "Settings"),
+        WorkspaceTabKind::Preferences,
+        active,
+    )
+}
+
+/// 批量关闭可包含多个窗口级临时标签，但持久 reducer 只接收持久标签；
+/// 临时标签既不能作为 ToRight / Others / GroupOthers / OutsideGroup 的保留锚点，也不能归属 Group / GroupOthers。
+/// 从持久关闭意图中精确剔除命中的临时标签，并按原顺序返回被剔除的临时 TabId 列表。
+///
+/// @author kongweiguang
+pub(crate) fn partition_transient_tabs_close_batch(
     intent: &WorkspaceCloseBatchIntent,
-    workbench_tab_id: &TabId,
-) -> Option<(bool, WorkspaceCloseBatchIntent)> {
-    let includes_workbench = intent.tab_ids().contains(workbench_tab_id);
+    transient_ids: &[&TabId],
+) -> Option<(Vec<TabId>, WorkspaceCloseBatchIntent)> {
+    if transient_ids.is_empty() {
+        return Some((Vec::new(), intent.clone()));
+    }
+    let is_transient_id = |candidate: &TabId| transient_ids.contains(&candidate);
     let invalid_anchor = match intent {
         WorkspaceCloseBatchIntent::Group { .. } => false,
-        WorkspaceCloseBatchIntent::ToRight { anchor_tab_id, .. } => {
-            anchor_tab_id == workbench_tab_id
-        }
+        WorkspaceCloseBatchIntent::ToRight { anchor_tab_id, .. } => is_transient_id(anchor_tab_id),
         WorkspaceCloseBatchIntent::Others { keep_tab_id, .. }
         | WorkspaceCloseBatchIntent::GroupOthers { keep_tab_id, .. } => {
-            keep_tab_id == workbench_tab_id
+            is_transient_id(keep_tab_id)
         }
         WorkspaceCloseBatchIntent::OutsideGroup { keep_tab_ids, .. } => {
-            keep_tab_ids.contains(workbench_tab_id)
+            keep_tab_ids.iter().any(is_transient_id)
         }
     };
+    let mut removed_transient_ids = Vec::new();
+    for tab_id in intent.tab_ids() {
+        if is_transient_id(tab_id) && !removed_transient_ids.contains(tab_id) {
+            removed_transient_ids.push(tab_id.clone());
+        }
+    }
     if invalid_anchor
-        || (includes_workbench
+        || (!removed_transient_ids.is_empty()
             && matches!(
                 intent,
                 WorkspaceCloseBatchIntent::Group { .. }
@@ -227,14 +292,14 @@ pub(crate) fn partition_shared_sftp_workbench_close_batch(
     {
         return None;
     }
-    if !includes_workbench {
-        return Some((false, intent.clone()));
+    if removed_transient_ids.is_empty() {
+        return Some((Vec::new(), intent.clone()));
     }
 
     let remaining = intent
         .tab_ids()
         .iter()
-        .filter(|tab_id| *tab_id != workbench_tab_id)
+        .filter(|tab_id| !is_transient_id(tab_id))
         .cloned()
         .collect::<Vec<_>>();
     let filtered = match intent {
@@ -273,7 +338,19 @@ pub(crate) fn partition_shared_sftp_workbench_close_batch(
             tab_ids: remaining,
         },
     };
-    Some((true, filtered))
+    Some((removed_transient_ids, filtered))
+}
+
+/// 批量关闭可以包含临时工作台，但 reducer 只接收持久标签；分组成员和锚点仍必须真实存在。
+///
+/// @author kongweiguang
+#[allow(dead_code)]
+pub(crate) fn partition_shared_sftp_workbench_close_batch(
+    intent: &WorkspaceCloseBatchIntent,
+    workbench_tab_id: &TabId,
+) -> Option<(bool, WorkspaceCloseBatchIntent)> {
+    let (removed, filtered) = partition_transient_tabs_close_batch(intent, &[workbench_tab_id])?;
+    Some((!removed.is_empty(), filtered))
 }
 
 /// 标识需要由 Root 临时视图处理的事件目标，避免 reducer 对 synthetic Tab 伪报成功或无关失败。
@@ -312,10 +389,12 @@ pub(crate) fn workspace_tab_event_targets(event: &WorkspaceTabEvent, tab_id: &Ta
                     WorkspaceCloseBatchIntent::Group { .. } => false,
                 }
         }
+        WorkspaceTabEvent::DropGroupOnTab { target_tab_id, .. } => target_tab_id == tab_id,
         WorkspaceTabEvent::RenameGroup { .. }
         | WorkspaceTabEvent::SetGroupColor { .. }
         | WorkspaceTabEvent::SetGroupCollapsed { .. }
         | WorkspaceTabEvent::MoveGroup { .. }
+        | WorkspaceTabEvent::MoveGroupStep { .. }
         | WorkspaceTabEvent::Ungroup(_) => false,
     }
 }
@@ -430,6 +509,8 @@ pub struct WorkspaceTabs {
     close_confirmation_focus_hook: Option<WorkspaceTabCloseConfirmationFocusHook>,
     /// 稳定焦点句柄与 TabId 一一对应，重绘和重排不会把键盘焦点转移给另一会话。
     tab_focus_handles: HashMap<TabId, gpui_kit::FocusHandle>,
+    /// 组头折叠按钮使用按组 ID 绑定的稳定焦点句柄，保证整块组头胶囊原生支持键盘聚焦与 Enter/Space 切换。
+    group_focus_handles: HashMap<String, gpui_kit::FocusHandle>,
     /// 键盘导航焦点独立于活动 Tab；仅影响 roving tab stop，不发布业务切换事件。
     roving_focus_tab_id: Option<TabId>,
     /// 用于让悬停标签两侧的分隔线与当前面板底色衔接。
@@ -561,25 +642,18 @@ fn tab_drop_event(
     }
 }
 
-/// 将空白标签栏上的类型化标签拖放收敛为移出分组意图，不改变标签或会话身份。
-///
-/// @author kongweiguang
-pub(super) fn ungrouped_tab_drop_event(tab_id: TabId) -> WorkspaceTabEvent {
-    WorkspaceTabEvent::MoveToGroup {
-        tab_id,
-        group_id: None,
-    }
-}
-
-/// 末尾空白只携带源身份，避免把合成工作台标签误当持久化落点或拆成两次保存。
-/// 过期投影静默忽略；只携带源身份，避免临时工作台成为不可持久化的落点。
+/// 末尾空白只携带源身份，避免把合成临时标签误当持久化落点或拆成两次保存。
+/// 过期投影或临时标签源静默忽略；只携带源身份，避免临时标签成为不可持久化的落点。
 ///
 /// @author kongweiguang
 pub(super) fn trailing_tab_drop_event(
     tab_id: &TabId,
     projection: &[WorkspaceTabProjection],
 ) -> Option<WorkspaceTabEvent> {
-    if !projection.iter().any(|tab| &tab.id == tab_id) {
+    if !projection
+        .iter()
+        .any(|tab| &tab.id == tab_id && !tab.kind.is_transient())
+    {
         return None;
     }
     if projection
@@ -605,21 +679,28 @@ pub(super) fn tab_drop_placement(
     }
 }
 
-/// 把组头的左右落点翻译为原有的 before-group 契约，末组右半区明确表示追加。
-/// 外层 None 表示 target 已失效，内层 None 表示合法追加，避免二者被混淆。
+/// 组头拖放到其它组头时统一翻译为 `DropGroupOnTab`：左半区落到目标组首成员前，右半区落到末成员后，
+/// 避免穿插模式中跨越中间未分组标签或命中遗留空组导致位置跳变/拒绝。
 ///
 /// @author kongweiguang
-pub(super) fn group_drop_before_id(
-    ordered_group_ids: &[String],
+pub(super) fn group_header_drop_event(
+    dragged_group_id: &str,
     target_group_id: &str,
+    target_first_tab_id: Option<&TabId>,
+    target_last_tab_id: Option<&TabId>,
     placement: TabDropPlacement,
-) -> Option<Option<String>> {
-    let index = ordered_group_ids
-        .iter()
-        .position(|group_id| group_id == target_group_id)?;
-    Some(match placement {
-        TabDropPlacement::Before => Some(target_group_id.to_owned()),
-        TabDropPlacement::After => ordered_group_ids.get(index + 1).cloned(),
+) -> Option<WorkspaceTabEvent> {
+    if dragged_group_id == target_group_id {
+        return None;
+    }
+    let target_tab_id = match placement {
+        TabDropPlacement::Before => target_first_tab_id?,
+        TabDropPlacement::After => target_last_tab_id?,
+    };
+    Some(WorkspaceTabEvent::DropGroupOnTab {
+        group_id: dragged_group_id.to_owned(),
+        target_tab_id: target_tab_id.clone(),
+        placement,
     })
 }
 
@@ -812,6 +893,7 @@ impl WorkspaceTabs {
             close_confirmation_generation: 0,
             close_confirmation_focus_hook: None,
             tab_focus_handles: HashMap::new(),
+            group_focus_handles: HashMap::new(),
             roving_focus_tab_id: None,
             hovered_tab_id: None,
             drag_scroll_task: None,
@@ -999,30 +1081,77 @@ impl WorkspaceTabs {
         }
     }
 
-    /// 依照 controller 的全局排序生成组区域，并为每个标签保留原始索引用于重排。
+    /// 按 Chrome/Edge 穿插顺序把连续同组标签聚成一段、普通未分组标签原地排布；
+    /// 仅外部历史文件残留的空组按原序附于末尾，避免丢弃其可见清理入口。
+    ///
+    /// @author kongweiguang
     fn grouped_indices(&self) -> Vec<(Option<String>, Vec<usize>)> {
+        let mut sections: Vec<(Option<String>, Vec<usize>)> = Vec::new();
+        for (index, tab) in self.projection.iter().enumerate() {
+            match tab.group_id.as_ref() {
+                Some(group_id) => {
+                    if let Some((_, indices)) = sections
+                        .iter_mut()
+                        .find(|(existing, _)| existing.as_ref() == Some(group_id))
+                    {
+                        indices.push(index);
+                    } else {
+                        sections.push((Some(group_id.clone()), vec![index]));
+                    }
+                }
+                None => {
+                    if let Some((None, indices)) = sections.last_mut() {
+                        indices.push(index);
+                    } else {
+                        sections.push((None, vec![index]));
+                    }
+                }
+            }
+        }
         let mut ordered_groups = self.groups.iter().collect::<Vec<_>>();
         ordered_groups.sort_by_key(|group| group.order);
-        let mut groups = ordered_groups
-            .into_iter()
-            .map(|group| (Some(group.id.clone()), Vec::new()))
-            .collect::<Vec<_>>();
-        groups.push((None, Vec::new()));
-
-        for (index, tab) in self.projection.iter().enumerate() {
-            let group_index = match groups
+        for group in ordered_groups {
+            if !sections
                 .iter()
-                .position(|(group_id, _)| group_id.as_ref() == tab.group_id.as_ref())
+                .any(|(existing, _)| existing.as_deref() == Some(group.id.as_str()))
             {
-                Some(group_index) => group_index,
-                None => {
-                    groups.push((tab.group_id.clone(), Vec::new()));
-                    groups.len() - 1
-                }
-            };
-            groups[group_index].1.push(index);
+                sections.push((Some(group.id.clone()), Vec::new()));
+            }
         }
-        groups
+        sections
+    }
+
+    /// 计算分组在顶层块序列中能否继续向左或向右移动，与 controller 的 `MoveGroupStep` 判定完全一致。
+    ///
+    /// @author kongweiguang
+    fn can_move_group_step(&self, group_id: &str) -> (bool, bool) {
+        let mut blocks: Vec<Option<&str>> = Vec::new();
+        for (section_group_id, indices) in self.grouped_indices() {
+            match section_group_id {
+                Some(id) if !indices.is_empty() => {
+                    let group_ref = self
+                        .groups
+                        .iter()
+                        .find(|group| group.id == id)
+                        .map(|group| group.id.as_str());
+                    if let Some(group_ref) = group_ref {
+                        blocks.push(Some(group_ref));
+                    }
+                }
+                None => {
+                    for index in indices {
+                        if !self.projection[index].kind.is_transient() {
+                            blocks.push(None);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(position) = blocks.iter().position(|block| *block == Some(group_id)) else {
+            return (false, false);
+        };
+        (position > 0, position + 1 < blocks.len())
     }
 
     /// 将显示序号附加在排序投影上，避免按分组或可见区域重新编号造成快捷操作歧义。
@@ -1035,29 +1164,43 @@ impl WorkspaceTabs {
         }
     }
 
-    /// 右端列表沿用组内显示顺序，但不按折叠或滚动位置过滤，隐藏标签始终有可达入口。
-    /// 菜单保存完整标题和稳定 TabId，而不是索引；打开后重排也不会激活另一标签。
+    /// 为溢出标签列表补齐所属分组颜色投影，使折叠或屏外分组成员在下拉菜单中同样一眼可辨。
     ///
     /// @author kongweiguang
-    fn tab_picker_entries(&self) -> Vec<(TabId, SharedString, bool)> {
+    pub(super) fn tab_picker_entries_with_groups(
+        &self,
+    ) -> Vec<(
+        TabId,
+        SharedString,
+        bool,
+        Option<Option<WorkspaceTabGroupColor>>,
+    )> {
         self.grouped_indices()
             .into_iter()
             .flat_map(|(_, indices)| indices)
             .map(|index| {
                 let tab = &self.projection[index];
-                (tab.id.clone(), self.display_title(index), tab.active)
+                let group_color = tab.group_id.as_deref().map(|group_id| {
+                    self.groups
+                        .iter()
+                        .find(|group| group.id == group_id)
+                        .and_then(|group| group.color.clone())
+                });
+                (
+                    tab.id.clone(),
+                    self.display_title(index),
+                    tab.active,
+                    group_color,
+                )
             })
             .collect()
     }
 
-    /// 编辑目标从当前稳定投影捕获，后续保存由 controller 验证 ID 是否仍有效。
+    /// 编辑目标从当前稳定投影捕获，后续保存由 controller 验证 ID 是否仍有效；临时标签不支持重命名。
+    ///
+    /// @author kongweiguang
     fn begin_tab_rename(&mut self, tab_id: TabId, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(title) = self
-            .projection
-            .iter()
-            .find(|tab| tab.id == tab_id)
-            .map(|tab| tab.title.to_string())
-        else {
+        let Some(tab) = self.projection.iter().find(|tab| tab.id == tab_id) else {
             self.name_error = Some(crate::locale::text(
                 "标签已关闭，无法重命名。",
                 "The tab is no longer available to rename.",
@@ -1065,6 +1208,10 @@ impl WorkspaceTabs {
             cx.notify();
             return;
         };
+        if tab.kind.is_transient() {
+            return;
+        }
+        let title = tab.title.to_string();
         self.begin_name_edit(
             WorkspaceNameEditTarget::RenameTab { tab_id },
             title,
@@ -1369,7 +1516,7 @@ impl WorkspaceTabs {
         Some(request_id)
     }
 
-    /// 确认说明按捕获 ID 区分终端、文件与共享工作台；临时工作台只关闭视图，不承诺终止传输任务。
+    /// 确认说明按捕获 ID 区分终端、文件与临时标签；临时工作台和设置只关闭视图，不承诺终止传输或改动已保存设置。
     ///
     /// @author kongweiguang
     fn close_confirmation_description(
@@ -1388,6 +1535,16 @@ impl WorkspaceTabs {
                     "将关闭共享 SFTP 工作台视图，已有传输任务会继续运行。".to_owned(),
                     "This closes the shared SFTP workbench view; existing transfers keep running."
                         .to_owned(),
+                );
+            }
+            if self
+                .projection
+                .iter()
+                .any(|tab| tab.id == tab_ids[0] && tab.kind == WorkspaceTabKind::Preferences)
+            {
+                return (
+                    "将关闭设置标签页，已保存的设置不会受影响。".to_owned(),
+                    "This closes the settings tab; saved settings are not affected.".to_owned(),
                 );
             }
             return (
@@ -1526,7 +1683,9 @@ impl WorkspaceTabs {
         );
     }
 
-    /// 获取当前分组的稳定显示顺序；未分组标签位于末尾且不参与分组重排。
+    /// 获取当前标签栏按穿插排布后的稳定显示顺序，与 controller 的 `ordered_tab_indices` 一致。
+    ///
+    /// @author kongweiguang
     fn displayed_tab_ids(&self) -> Vec<TabId> {
         self.grouped_indices()
             .into_iter()
@@ -1556,16 +1715,15 @@ impl WorkspaceTabs {
         })
     }
 
-    /// 固定组内保留锚点与其余成员，供既有批量关闭确认和逐项 ACK 流程复用。
+    /// 固定组内保留锚点与其余成员，供既有批量关闭确认和逐项 ACK 流程复用；临时标签不可作为锚点。
     ///
     /// @author kongweiguang
     fn close_group_others_intent(&self, keep_tab_id: &TabId) -> Option<WorkspaceCloseBatchIntent> {
-        let group_id = self
-            .projection
-            .iter()
-            .find(|tab| &tab.id == keep_tab_id)?
-            .group_id
-            .clone()?;
+        let anchor_tab = self.projection.iter().find(|tab| &tab.id == keep_tab_id)?;
+        if anchor_tab.kind.is_transient() {
+            return None;
+        }
+        let group_id = anchor_tab.group_id.clone()?;
         if !self.groups.iter().any(|group| group.id == group_id) {
             return None;
         }
@@ -1606,8 +1764,17 @@ impl WorkspaceTabs {
         })
     }
 
-    /// 为固定锚点构造后续标签关闭意图，分组折叠状态不会改变其包含的标签集合。
+    /// 为固定锚点构造后续标签关闭意图，分组折叠状态不会改变其包含的标签集合；临时标签不可作为保留锚点。
+    ///
+    /// @author kongweiguang
     fn close_right_intent(&self, anchor_tab_id: &TabId) -> Option<WorkspaceCloseBatchIntent> {
+        if self
+            .projection
+            .iter()
+            .any(|tab| &tab.id == anchor_tab_id && tab.kind.is_transient())
+        {
+            return None;
+        }
         let displayed = self.displayed_tab_ids();
         let anchor_index = displayed
             .iter()
@@ -1618,8 +1785,17 @@ impl WorkspaceTabs {
         })
     }
 
-    /// “关闭其他标签”排除被右键的锚点，并在操作前固定其余目标列表。
+    /// “关闭其他标签”排除被右键的锚点，并在操作前固定其余目标列表；临时标签不可作为保留锚点。
+    ///
+    /// @author kongweiguang
     fn close_others_intent(&self, keep_tab_id: &TabId) -> Option<WorkspaceCloseBatchIntent> {
+        if self
+            .projection
+            .iter()
+            .any(|tab| &tab.id == keep_tab_id && tab.kind.is_transient())
+        {
+            return None;
+        }
         let displayed = self.displayed_tab_ids();
         displayed
             .iter()
@@ -1685,7 +1861,9 @@ fn workspace_name_error_text(error: GroupTitleError) -> SharedString {
     }
 }
 
-/// 将冻结 v3 颜色映射为浅深主题均可见的强调色，未知值仍保留中性外观。
+/// 将冻结 v3 预设色与自定义 `#rrggbb` 映射为浅深主题均可见的强调色，未知值仍保留中性外观。
+///
+/// @author kongweiguang
 fn tab_group_color_tint(
     color: Option<&WorkspaceTabGroupColor>,
     theme: ThemeTokens,
@@ -1698,16 +1876,33 @@ fn tab_group_color_tint(
         Some(WorkspaceTabGroupColor::Amber) => gpui_kit::rgb(0xf59e0b).into(),
         Some(WorkspaceTabGroupColor::Teal) => gpui_kit::rgb(0x14b8a6).into(),
         Some(WorkspaceTabGroupColor::Orange) => gpui_kit::rgb(0xf97316).into(),
+        Some(custom @ WorkspaceTabGroupColor::Custom(_)) => custom
+            .custom_rgb()
+            .map(gpui_kit::rgb)
+            .map(Into::into)
+            .unwrap_or(theme.muted),
         Some(WorkspaceTabGroupColor::Gray | WorkspaceTabGroupColor::Unsupported(_)) | None => {
             theme.muted
         }
     }
 }
 
-/// 组颜色菜单和回归测试共用同一份类型化选项，避免颜色标签与持久化事件错配。
+/// 将取色器中的 HSLA 颜色规范化为 6 位小写十六进制 `#rrggbb`，供自定义分组颜色持久化。
 ///
 /// @author kongweiguang
-fn group_color_actions(group_id: &str) -> Vec<(&'static str, &'static str, WorkspaceTabEvent)> {
+pub(super) fn hsla_to_custom_hex(color: gpui_kit::Hsla) -> String {
+    let rgba = gpui_kit::Rgba::from(color);
+    let r = (rgba.r.clamp(0., 1.) * 255.).round() as u8;
+    let g = (rgba.g.clamp(0., 1.) * 255.).round() as u8;
+    let b = (rgba.b.clamp(0., 1.) * 255.).round() as u8;
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
+/// 组颜色预设的单一定义源，供颜色圆点渲染、勾选态核对与持久化事件共用。
+///
+/// @author kongweiguang
+pub(super) fn group_color_presets()
+-> [(&'static str, &'static str, Option<WorkspaceTabGroupColor>); 9] {
     [
         ("默认", "Default", None),
         ("蓝", "Blue", Some(WorkspaceTabGroupColor::Blue)),
@@ -1719,31 +1914,18 @@ fn group_color_actions(group_id: &str) -> Vec<(&'static str, &'static str, Works
         ("橙", "Orange", Some(WorkspaceTabGroupColor::Orange)),
         ("灰", "Gray", Some(WorkspaceTabGroupColor::Gray)),
     ]
-    .into_iter()
-    .map(|(label_zh, label_en, color)| {
-        (
-            label_zh,
-            label_en,
-            WorkspaceTabEvent::SetGroupColor {
-                group_id: group_id.to_owned(),
-                color,
-            },
-        )
-    })
-    .collect()
 }
 
-/// 命名组始终显示；只有存在命名组时才展示未分组标题或临时空 drop target，避免普通工作区多一行。
-/// 空目标借用 GPUI 活动拖拽状态而不维护第二套状态；查询不区分拖拽类型，但 handler 仍只处理 TabId。
+/// 只有真实命名组才显示分组标题；未分组标签始终以普通标签呈现，不生成“未分组”伪组头。
 ///
 /// @author kongweiguang
 fn should_show_workspace_group_header(
     group_id: Option<&str>,
-    has_groups: bool,
-    has_tabs: bool,
-    has_active_drag: bool,
+    _has_groups: bool,
+    _has_tabs: bool,
+    _has_active_drag: bool,
 ) -> bool {
-    group_id.is_some() || (has_groups && (has_tabs || has_active_drag))
+    group_id.is_some()
 }
 
 /// 空白未分组区域只在存在命名组且任意拖拽期间扩展，防止空闲标签栏持续占空间。

@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use gpui_kit::px;
 use kerminal_application::preferences::{
     InterfaceDensity, SettingsSnapshot, ToolRailPanelPlacement, ToolRailSettings, ToolRailToolId,
-    WorkbenchLayoutSettings,
+    ToolbarItemId, ToolbarZone, WorkbenchLayoutSettings,
 };
 use kerminal_application::workspace::{WorkspaceSessionSnapshot, WorkspaceSessionTab};
 use kerminal_domain::{
@@ -19,7 +19,7 @@ use crate::root::workbench::{
     ToolRailPanelSlots, ToolRailPanelState, attached_dock_default_width,
     compact_tool_drawer_should_be_visible, focused_workspace_pane, forward_form_status_bottom,
     forward_form_status_on_top, sidebar_expansion_needs_drawer, tool_rail_button_height,
-    tool_rail_label, tool_rail_partition_min_height,
+    tool_rail_label,
 };
 
 /// 只在原隧道表单最上层时抬高通知；认证等更高优先级界面仍遮住并暂停提示。
@@ -278,18 +278,26 @@ fn missing_focus_does_not_fall_back_to_first_pane() {
 fn tool_rail_settings_project_entries_and_distinct_panel_hosts() {
     let mut settings = ToolRailSettings {
         order: vec![
-            ToolRailToolId::Sftp,
-            ToolRailToolId::System,
-            ToolRailToolId::Logs,
-            ToolRailToolId::Tmux,
-            ToolRailToolId::Snippets,
-            ToolRailToolId::Ports,
-            ToolRailToolId::AgentLauncher,
+            ToolbarItemId::Tool(ToolRailToolId::Sftp),
+            ToolbarItemId::Tool(ToolRailToolId::System),
+            ToolbarItemId::Tool(ToolRailToolId::Logs),
+            ToolbarItemId::Tool(ToolRailToolId::Tmux),
+            ToolbarItemId::Tool(ToolRailToolId::Snippets),
+            ToolbarItemId::Tool(ToolRailToolId::Ports),
+            ToolbarItemId::Tool(ToolRailToolId::AgentLauncher),
         ],
-        hidden: vec![ToolRailToolId::Snippets],
+        hidden: vec![ToolbarItemId::Tool(ToolRailToolId::Snippets)],
         bottom: vec![ToolRailToolId::Logs, ToolRailToolId::Tmux],
         ..ToolRailSettings::default()
     };
+    settings.zones.insert(
+        ToolbarItemId::Tool(ToolRailToolId::Logs),
+        ToolbarZone::RightBottom,
+    );
+    settings.zones.insert(
+        ToolbarItemId::Tool(ToolRailToolId::Tmux),
+        ToolbarZone::RightBottom,
+    );
     settings
         .panel_placements
         .insert(ToolRailToolId::Sftp, ToolRailPanelPlacement::Attached);
@@ -304,38 +312,52 @@ fn tool_rail_settings_project_entries_and_distinct_panel_hosts() {
         .insert(ToolRailToolId::Tmux, ToolRailPanelPlacement::Bottom);
     settings
         .panel_placements
-        .insert(ToolRailToolId::Ports, ToolRailPanelPlacement::Left);
+        .insert(ToolRailToolId::Ports, ToolRailPanelPlacement::Top);
 
     let mut state = ToolRailPanelState::default();
     state.toggle(&settings, ToolRailToolId::Sftp);
     state.toggle(&settings, ToolRailToolId::System);
     state.toggle(&settings, ToolRailToolId::Logs);
     state.toggle(&settings, ToolRailToolId::Tmux);
+    state.toggle(&settings, ToolRailToolId::Ports);
     let layout = state.project(&settings);
+    let entries = super::super::toolbar_chrome::project_toolbar_zones(
+        &settings,
+        |tool| state.contains_open_tool(tool),
+        |_| true,
+    );
 
     assert_eq!(
-        layout.entries.main,
+        entries.right_main,
         [
-            ToolRailToolId::Sftp,
-            ToolRailToolId::System,
-            ToolRailToolId::Ports,
-            ToolRailToolId::AgentLauncher,
+            ToolbarItemId::Tool(ToolRailToolId::Sftp),
+            ToolbarItemId::Tool(ToolRailToolId::System),
+            ToolbarItemId::Tool(ToolRailToolId::Ports),
+            ToolbarItemId::Tool(ToolRailToolId::AgentLauncher),
         ]
     );
     assert_eq!(
-        layout.entries.bottom,
-        [ToolRailToolId::Logs, ToolRailToolId::Tmux]
+        entries.right_bottom,
+        [
+            ToolbarItemId::Tool(ToolRailToolId::Logs),
+            ToolbarItemId::Tool(ToolRailToolId::Tmux),
+        ]
     );
     assert_eq!(
         layout.panels,
         ToolRailPanelSlots {
             attached: Some(ToolRailToolId::Sftp),
             left: Some(ToolRailToolId::System),
+            top: Some(ToolRailToolId::Ports),
             bottom: Some(ToolRailToolId::Tmux),
             center: Some(ToolRailToolId::Logs),
         }
     );
-    assert!(!layout.entries.main.contains(&ToolRailToolId::Snippets));
+    assert!(
+        !entries
+            .right_main
+            .contains(&ToolbarItemId::Tool(ToolRailToolId::Snippets))
+    );
 }
 
 /// 文件参与正常位置投影，设置移动后同方向只保留最近打开项，不把被替换项藏在右侧。
@@ -413,21 +435,35 @@ fn tool_rail_toggle_preserves_other_zones_and_closes_current() {
 #[test]
 fn hidden_open_tool_remains_projected_until_closed() {
     let mut settings = ToolRailSettings::default();
-    settings.hidden.push(ToolRailToolId::Sftp);
+    settings
+        .hidden
+        .push(ToolbarItemId::Tool(ToolRailToolId::Sftp));
     let mut state = ToolRailPanelState::default();
     state.toggle(&settings, ToolRailToolId::Sftp);
 
     let layout = state.project(&settings);
-    assert!(layout.entries.main.contains(&ToolRailToolId::Sftp));
+    let entries = super::super::toolbar_chrome::project_toolbar_zones(
+        &settings,
+        |tool| state.contains_open_tool(tool),
+        |_| true,
+    );
+    assert!(
+        entries
+            .right_main
+            .contains(&ToolbarItemId::Tool(ToolRailToolId::Sftp))
+    );
     assert_eq!(layout.panels.attached, Some(ToolRailToolId::Sftp));
 
     state.toggle(&settings, ToolRailToolId::Sftp);
+    let after_close = super::super::toolbar_chrome::project_toolbar_zones(
+        &settings,
+        |tool| state.contains_open_tool(tool),
+        |_| true,
+    );
     assert!(
-        !state
-            .project(&settings)
-            .entries
-            .main
-            .contains(&ToolRailToolId::Sftp)
+        !after_close
+            .right_main
+            .contains(&ToolbarItemId::Tool(ToolRailToolId::Sftp))
     );
 }
 
@@ -437,11 +473,25 @@ fn hidden_open_tool_remains_projected_until_closed() {
 #[test]
 fn default_tool_rail_starts_terminal_first_without_attached_panel() {
     let settings = ToolRailSettings::default();
-    let layout = ToolRailPanelState::default().project(&settings);
+    let mut state = ToolRailPanelState::default();
+    let layout = state.project(&settings);
+    let entries = super::super::toolbar_chrome::project_toolbar_zones(
+        &settings,
+        |tool| state.contains_open_tool(tool),
+        |_| true,
+    );
 
     assert_eq!(layout.panels.attached, None);
-    assert!(layout.entries.main.contains(&ToolRailToolId::AgentLauncher));
-    assert!(!layout.entries.main.contains(&ToolRailToolId::Context));
+    assert!(
+        entries
+            .right_main
+            .contains(&ToolbarItemId::Tool(ToolRailToolId::AgentLauncher))
+    );
+    assert!(
+        !entries
+            .right_main
+            .contains(&ToolbarItemId::Tool(ToolRailToolId::Context))
+    );
 }
 
 /// 旧配置中的 Context 工具身份仍可解析，但不进入 UI 投影或打开面板。
@@ -454,45 +504,80 @@ fn context_tool_is_ignored_in_legacy_rail_settings() {
 
     state.toggle(&settings, ToolRailToolId::Context);
     let layout = state.project(&settings);
+    let entries = super::super::toolbar_chrome::project_toolbar_zones(
+        &settings,
+        |tool| state.contains_open_tool(tool),
+        |_| true,
+    );
 
-    assert!(!layout.entries.main.contains(&ToolRailToolId::Context));
-    assert!(!layout.entries.bottom.contains(&ToolRailToolId::Context));
+    assert!(
+        !entries
+            .right_main
+            .contains(&ToolbarItemId::Tool(ToolRailToolId::Context))
+    );
+    assert!(
+        !entries
+            .right_bottom
+            .contains(&ToolbarItemId::Tool(ToolRailToolId::Context))
+    );
     assert!(
         ![
             layout.panels.attached,
             layout.panels.left,
+            layout.panels.top,
             layout.panels.bottom,
             layout.panels.center,
         ]
         .contains(&Some(ToolRailToolId::Context))
     );
 
-    settings.order.insert(0, ToolRailToolId::Context);
+    settings
+        .order
+        .insert(0, ToolbarItemId::Tool(ToolRailToolId::Context));
     settings.bottom.push(ToolRailToolId::Context);
     settings
         .panel_placements
         .insert(ToolRailToolId::Context, ToolRailPanelPlacement::Center);
     let layout = state.project(&settings);
-    assert!(!layout.entries.main.contains(&ToolRailToolId::Context));
-    assert!(!layout.entries.bottom.contains(&ToolRailToolId::Context));
+    let entries = super::super::toolbar_chrome::project_toolbar_zones(
+        &settings,
+        |tool| state.contains_open_tool(tool),
+        |_| true,
+    );
+    assert!(
+        !entries
+            .right_main
+            .contains(&ToolbarItemId::Tool(ToolRailToolId::Context))
+    );
+    assert!(
+        !entries
+            .right_bottom
+            .contains(&ToolbarItemId::Tool(ToolRailToolId::Context))
+    );
     assert_eq!(layout.panels.center, None);
 }
 
-/// 旧配置若只留下 Context 可见，投影仍给出第一个真实工具以维持产品入口。
+/// 所有工具栏项均隐藏或移出右栏时，右轨投影为空以便自动隐藏右栏并将宽度归还工作区，不改写用户偏好。
 ///
 /// @author kongweiguang
 #[test]
-fn legacy_context_visibility_keeps_one_real_tool_discoverable() {
+fn hiding_all_right_rail_tools_projects_empty_rail_without_mutating_settings() {
     let mut settings = ToolRailSettings::default();
     settings
         .order
-        .retain(|tool| *tool != ToolRailToolId::AgentLauncher);
+        .retain(|item| *item != ToolbarItemId::Tool(ToolRailToolId::AgentLauncher));
     settings.hidden = settings.order.clone();
     let hidden_before_projection = settings.hidden.clone();
-    let layout = ToolRailPanelState::default().project(&settings);
+    let state = ToolRailPanelState::default();
+    let entries = super::super::toolbar_chrome::project_toolbar_zones(
+        &settings,
+        |tool| state.contains_open_tool(tool),
+        |_| true,
+    );
 
-    assert_eq!(layout.entries.main, [ToolRailToolId::AgentLauncher]);
-    assert!(layout.entries.bottom.is_empty());
+    assert!(entries.right_main.is_empty());
+    assert!(entries.right_bottom.is_empty());
+    assert!(entries.right_rail_is_empty());
     assert_eq!(settings.hidden, hidden_before_projection);
 }
 
@@ -507,11 +592,11 @@ fn attached_tool_defaults_keep_sftp_and_agent_width_rules() {
     assert_eq!(attached_dock_default_width(1500.0), px(320.));
 }
 
-/// 非空 Rail 底部分区保留一个可命中的图标高度，空分区不制造空白占位。
+/// 密度令牌同时驱动右工具轨按钮高度，并与溢出槽位预算保持一致。
 ///
 /// @author kongweiguang
 #[test]
-fn rail_bottom_partition_minimum_preserves_one_click_target() {
+fn rail_button_height_matches_density_and_overflow_budgets() {
     for (density, expected_height) in [
         (InterfaceDensity::Compact, 28.0),
         (InterfaceDensity::Comfortable, 32.0),
@@ -519,11 +604,17 @@ fn rail_bottom_partition_minimum_preserves_one_click_target() {
     ] {
         let button_height = tool_rail_button_height(density);
         assert_eq!(button_height, expected_height);
-        assert_eq!(tool_rail_partition_min_height(&[], button_height), px(0.));
-        assert_eq!(
-            tool_rail_partition_min_height(&[ToolRailToolId::Logs], button_height),
-            px(expected_height)
-        );
+        let (main_budget, bottom_budget) =
+            crate::root::workbench_layout::right_rail_toolbar_slot_budgets(
+                400.0,
+                8.0,
+                button_height,
+                4.0,
+                5,
+                2,
+            );
+        assert!(main_budget >= 1);
+        assert!(bottom_budget >= 1);
     }
 }
 
@@ -670,7 +761,9 @@ fn compact_tool_drawer_tracks_viewport_tab_and_explicit_close_state() {
             left_tool_panel_preferred_width: 320.0,
             left_tool_open: panels.left.is_some(),
             attached_tool_open: panels.attached.is_some(),
+            top_tool_open: panels.top.is_some(),
             bottom_tool_open: panels.bottom.is_some(),
+            right_rail_visible: true,
             focused_tools_height: 0.0,
             focused_tools_expanded_height: 0.0,
             status_bar_height: 26.0,
@@ -1077,7 +1170,20 @@ mod windows_title_bar_hitboxes {
                 .min_w(px(0.))
                 .h_full()
                 .into_any_element();
-            windows_workbench_title_bar(content, theme.materials.chrome, theme, window)
+            let right_toolbar = div()
+                .id("windows-workbench-test-right-toolbar")
+                .debug_selector(|| "windows-workbench-test-right-toolbar".to_owned())
+                .w(px(60.))
+                .h_full()
+                .flex_shrink_0()
+                .into_any_element();
+            windows_workbench_title_bar(
+                content,
+                Some(right_toolbar),
+                theme.materials.chrome,
+                theme,
+                window,
+            )
         }
     }
 
@@ -1121,6 +1227,9 @@ mod windows_title_bar_hitboxes {
         let drag = visual
             .debug_bounds("windows-workbench-title-bar-drag-space")
             .expect("fallback drag region is measured");
+        let right_toolbar = visual
+            .debug_bounds("windows-workbench-test-right-toolbar")
+            .expect("right toolbar is measured");
         let narrow_content = visual
             .debug_bounds("windows-workbench-test-content")
             .expect("narrow content is measured");
@@ -1134,6 +1243,7 @@ mod windows_title_bar_hitboxes {
         .collect::<Vec<_>>();
 
         assert_eq!(drag.size.width.as_f32(), 64.);
+        assert_eq!(right_toolbar.size.width.as_f32(), 60.);
         assert!(narrow_content.size.width < wide_content.size.width);
         assert_eq!(
             controls.len(),
@@ -1142,8 +1252,19 @@ mod windows_title_bar_hitboxes {
         );
         controls.sort_by(|left, right| left.origin.x.partial_cmp(&right.origin.x).unwrap());
         assert!(
-            drag.origin.x + drag.size.width <= controls[0].origin.x,
-            "fallback drag area must end before the minimize hitbox"
+            drag.origin.x + drag.size.width <= right_toolbar.origin.x,
+            "fallback drag area must end before the right toolbar"
+        );
+        assert!(
+            right_toolbar.origin.x + right_toolbar.size.width <= controls[0].origin.x,
+            "right toolbar must end before the minimize hitbox"
+        );
+        assert!(
+            (controls[0].origin.x - (right_toolbar.origin.x + right_toolbar.size.width))
+                .as_f32()
+                .abs()
+                <= 1.0,
+            "right toolbar must sit immediately adjacent to window controls"
         );
         for pair in controls.windows(2) {
             assert!(
@@ -1317,4 +1438,148 @@ fn command_palette_tooltip_reflects_live_and_disabled_shortcut() {
             "disabled shortcut tooltip must omit empty parentheses: {tooltip}"
         );
     }
+}
+
+/// 上边停靠宿主支持独立槽位投影、同方向替换、Agent 终端跟随与垂直最小高度规则。
+///
+/// @author kongweiguang
+#[test]
+fn top_panel_host_projects_slot_follows_agent_terminal_and_vertical_min_height() {
+    let mut settings = ToolRailSettings::default();
+    settings
+        .panel_placements
+        .insert(ToolRailToolId::AgentLauncher, ToolRailPanelPlacement::Top);
+    settings
+        .panel_placements
+        .insert(ToolRailToolId::Logs, ToolRailPanelPlacement::Bottom);
+    let mut state = ToolRailPanelState::default();
+    state.toggle(&settings, ToolRailToolId::AgentLauncher);
+    state.toggle(&settings, ToolRailToolId::Logs);
+
+    let panels = state.project(&settings).panels;
+    assert_eq!(panels.top, Some(ToolRailToolId::AgentLauncher));
+    assert_eq!(panels.bottom, Some(ToolRailToolId::Logs));
+    assert!(super::tool_is_in_panel_slots(
+        ToolRailToolId::AgentLauncher,
+        panels
+    ));
+    assert_eq!(
+        super::resolve_agent_terminal_host(false, false, None, panels, false),
+        Some(super::AgentTerminalHost::Top)
+    );
+    assert_eq!(
+        super::resolve_agent_terminal_host(
+            true,
+            true,
+            Some(ToolRailToolId::AgentLauncher),
+            panels,
+            false
+        ),
+        Some(super::AgentTerminalHost::Drawer)
+    );
+    assert_eq!(super::vertical_tool_min_height(ToolRailToolId::Sftp), 320.0);
+    assert_eq!(super::vertical_tool_min_height(ToolRailToolId::Logs), 180.0);
+}
+
+/// 实景工具栏拖拽取消释放预览实体后立即失效，即使后续出现标签/主机/分屏拖拽也不会误判为工具栏拖拽。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn cancelled_toolbar_drag_does_not_leak_into_subsequent_unrelated_drags(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    use gpui_kit::{AppContext as _, Entity, WindowAppearance, assets::IconName};
+    use kerminal_application::preferences::{
+        AppColorScheme, ThemeMode, ToolbarItemId, WorkbenchActionItemId,
+    };
+
+    use crate::{
+        plugins::tools::ToolIcon,
+        root::{toolbar_chrome::ToolbarChromeDragPreview, workbench::ActiveToolbarDrag},
+        theme::ThemeTokens,
+    };
+
+    struct DragObserver {
+        active: Option<ActiveToolbarDrag>,
+        released: Arc<AtomicBool>,
+    }
+
+    let released = Arc::new(AtomicBool::new(false));
+    let released_for_observer = Arc::clone(&released);
+    let (observer, preview): (
+        Entity<DragObserver>,
+        Option<Entity<ToolbarChromeDragPreview>>,
+    ) = cx.update(|app| {
+        gpui_kit::init(app);
+        let theme = ThemeTokens::for_scheme(
+            WindowAppearance::Dark,
+            ThemeMode::Dark,
+            AppColorScheme::Kerminal,
+        );
+        let preview = app.new(|_| {
+            ToolbarChromeDragPreview::new(
+                ToolIcon::Builtin(IconName::Settings),
+                "Settings".into(),
+                theme,
+            )
+        });
+        let preview_id = preview.entity_id();
+        let weak_preview = preview.downgrade();
+        let observer = app.new(|cx| {
+            let release_flag = Arc::clone(&released_for_observer);
+            let subscription =
+                cx.observe_release(&preview, move |state: &mut DragObserver, _, _| {
+                    if state
+                        .active
+                        .as_ref()
+                        .is_some_and(|active| active.preview_id == preview_id)
+                    {
+                        state.active = None;
+                        release_flag.store(true, Ordering::SeqCst);
+                    }
+                });
+            DragObserver {
+                active: Some(ActiveToolbarDrag {
+                    item: ToolbarItemId::Action(WorkbenchActionItemId::Settings),
+                    preview_id,
+                    preview: weak_preview,
+                    _release_subscription: subscription,
+                }),
+                released: released_for_observer,
+            }
+        });
+        (observer, Some(preview))
+    });
+
+    cx.read(|app| {
+        let active = observer.read(app).active.as_ref().expect("drag active");
+        assert!(active.is_live(true));
+        assert!(!active.is_live(false));
+    });
+
+    // 模拟 GPUI 取消拖拽并释放预览实体：
+    // 1) 在 flush_effects 之前弱引用已立即失效，即使后续另有无关拖拽 (`has_active_drag = true`) 也不得复活旧状态；
+    // 2) 进入下一次 App 更新周期后 `observe_release` 自动清理并通知重绘。
+    drop(preview);
+    cx.read(|app| {
+        let active = observer
+            .read(app)
+            .active
+            .as_ref()
+            .expect("before flush_effects, active handle still awaits release callback");
+        assert!(!active.is_live(true));
+    });
+    cx.update(|_| {});
+    cx.run_until_parked();
+
+    cx.read(|app| {
+        let state = observer.read(app);
+        assert!(state.released.load(Ordering::SeqCst));
+        assert!(state.active.is_none());
+    });
 }

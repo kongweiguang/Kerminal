@@ -46,7 +46,7 @@ impl RootView {
             .map(|view| view.read(cx).external_plugin_acceptance_snapshot(cx));
         snapshot["tool"] = tool_snapshot.unwrap_or(Value::Null);
         snapshot["toolMounted"] = json!(tool_mounted);
-        snapshot["preferencesOpen"] = json!(self.preferences_modal_open);
+        snapshot["preferencesOpen"] = json!(self.preferences_tab_is_selected());
         snapshot["settingsReady"] = json!(self.settings_snapshot.is_some());
         snapshot["settings"] = self
             .preferences_panel
@@ -88,13 +88,13 @@ impl RootView {
         Ok(())
     }
 
-    /// 设置页通过原有偏好表面打开；失败附只读诊断，防止通用导航错误掩盖页面构造原因。
+    /// 设置页通过单例设置标签打开；失败附只读诊断，防止通用导航错误掩盖页面构造原因。
     pub fn external_plugin_acceptance_open_settings(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> kerminal_application::AppResult<()> {
-        self.open_preferences_modal(window, cx);
+        self.open_preferences_tab(window, cx);
         let result = self.preferences_panel.update(cx, |panel, cx| {
             panel.external_plugin_acceptance_open("acme.notes", window, cx)
         });

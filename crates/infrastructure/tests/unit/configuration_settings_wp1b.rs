@@ -4,6 +4,7 @@
 use super::*;
 use kerminal_application::preferences::settings::{
     CustomTerminalColorScheme, TerminalBellMode, TerminalColorScheme, TerminalKeywordTriggerAction,
+    ToolRailPanelPlacement, ToolRailToolId, ToolbarItemId, ToolbarZone,
 };
 
 /// 旧文件缺省所有新字段且含未知键时，读取、校验及写回仍保留旧数据。
@@ -167,4 +168,114 @@ fn clearing_palette_from_inline_terminal_preserves_extensions() {
     assert!(!updated.contains("customColorSchemeId"));
     assert!(updated.contains("futureOption = \"keep\""));
     assert!(decode_settings(&updated).is_ok());
+}
+
+/// 工具栏五区映射、顶部面板高度、Top 停靠与外部插件工具经 patch 无损往返，并清理遗留 `toolRail.bottom` 且保留注释与未知键。
+///
+/// @author kongweiguang
+#[test]
+fn tool_rail_zones_top_placement_and_plugin_roundtrip_clears_legacy_bottom() {
+    let plugin = ToolRailToolId::from_id("vendor.weather/panel").expect("valid plugin tool id");
+    let plugin_item = ToolbarItemId::Tool(plugin);
+    let source = concat!(
+        "schema_version = 1\n",
+        "\n",
+        "[toolRail]\n",
+        "order = [\"sftp\", \"ports\", \"vendor.weather/panel\"]\n",
+        "bottom = [\"sftp\", \"vendor.weather/panel\"] # 遗留底部配置\n",
+        "futureToolRailOption = \"keep\" # 工具栏扩展注释\n",
+        "\n",
+        "[toolRail.panelPlacements]\n",
+        "ports = \"top\" # 顶部停靠注释\n",
+        "\"vendor.weather/panel\" = \"top\"\n",
+        "\n",
+        "[workbenchLayout]\n",
+        "topPanelHeight = 320 # 顶部面板高度注释\n",
+        "futureLayoutOption = \"stay\" # 布局扩展注释\n",
+    );
+
+    let mut snapshot = decode_settings(source)
+        .expect("decode legacy toolRail document")
+        .validated()
+        .expect("normalize and validate settings");
+    assert!(snapshot.tool_rail.bottom.is_empty());
+    assert_eq!(
+        snapshot
+            .tool_rail
+            .effective_zone(ToolbarItemId::Tool(ToolRailToolId::Sftp)),
+        ToolbarZone::RightBottom
+    );
+    assert_eq!(
+        snapshot
+            .tool_rail
+            .effective_zone(ToolbarItemId::Tool(ToolRailToolId::Logs)),
+        ToolbarZone::RightMain
+    );
+    assert_eq!(
+        snapshot.tool_rail.effective_zone(plugin_item),
+        ToolbarZone::RightBottom
+    );
+    assert_eq!(
+        snapshot
+            .tool_rail
+            .effective_panel_placement(ToolRailToolId::Ports),
+        ToolRailPanelPlacement::Top
+    );
+    assert_eq!(
+        snapshot.tool_rail.effective_panel_placement(plugin),
+        ToolRailPanelPlacement::Top
+    );
+    assert_eq!(snapshot.workbench_layout.top_panel_height, 320);
+
+    snapshot
+        .tool_rail
+        .zones
+        .insert(plugin_item, ToolbarZone::TopRight);
+    snapshot.workbench_layout.top_panel_height = 360;
+    let snapshot = snapshot.validated().expect("validate modified settings");
+
+    let updated = patch_settings_document(Some(source), &snapshot).expect("patch settings");
+    let document = updated.parse::<DocumentMut>().expect("parse patched TOML");
+    let tool_rail_table = document["toolRail"]
+        .as_table_like()
+        .expect("toolRail table exists");
+    assert!(
+        tool_rail_table.get("bottom").is_none(),
+        "遗留 toolRail.bottom 必须在写回后被清理"
+    );
+    assert_eq!(
+        document["toolRail"]["zones"]["sftp"].as_str(),
+        Some("rightBottom")
+    );
+    assert_eq!(
+        document["toolRail"]["zones"]["logs"].as_str(),
+        Some("rightMain")
+    );
+    assert_eq!(
+        document["toolRail"]["zones"]["vendor.weather/panel"].as_str(),
+        Some("topRight")
+    );
+    assert_eq!(
+        document["toolRail"]["panelPlacements"]["ports"].as_str(),
+        Some("top")
+    );
+    assert_eq!(
+        document["toolRail"]["panelPlacements"]["vendor.weather/panel"].as_str(),
+        Some("top")
+    );
+    assert_eq!(
+        document["workbenchLayout"]["topPanelHeight"].as_integer(),
+        Some(360)
+    );
+    assert!(updated.contains("futureToolRailOption = \"keep\" # 工具栏扩展注释"));
+    assert!(updated.contains("futureLayoutOption = \"stay\" # 布局扩展注释"));
+    assert!(updated.contains("# 顶部停靠注释"));
+    assert!(updated.contains("# 顶部面板高度注释"));
+
+    let restored = decode_settings(&updated)
+        .expect("decode patched TOML")
+        .validated()
+        .expect("validate patched TOML");
+    assert_eq!(restored.tool_rail, snapshot.tool_rail);
+    assert_eq!(restored.workbench_layout, snapshot.workbench_layout);
 }

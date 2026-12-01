@@ -26,6 +26,68 @@ use tokio_util::sync::CancellationToken;
 
 use crate::features::files::{FilePaneSide, FileTargetNameLookup, FilesPane};
 
+impl FilesPane {
+    /// 测试辅助：触发生产视图模式切换（含发出 ViewModeChanged 事件），供 Root 集成回归使用。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn toggle_tree_view_for_test(&mut self, cx: &mut Context<Self>) {
+        self.toggle_tree_view(cx);
+    }
+
+    /// 测试辅助：为紧凑右栏树视图种入根与展开子目录，不绕过生产目录状态机。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn seed_expanded_tree_subdirectory_for_test(
+        &mut self,
+        root: FileEndpoint,
+        root_entries: Vec<FileEntry>,
+        subdir: FileEndpoint,
+        subdir_entries: Vec<FileEntry>,
+    ) {
+        let generation = self.panels[1].generation;
+        self.panels[1].tree.rebind_generation(generation);
+        self.panels[1]
+            .tree
+            .set_root_listing(root, generation, root_entries, true);
+        let (request_id, _) = self.panels[1]
+            .tree
+            .begin_directory_request(&subdir, generation)
+            .expect("test subdir request");
+        assert!(self.panels[1].tree.complete_directory_request(
+            &subdir,
+            generation,
+            request_id,
+            true,
+            Ok(DirectoryListing {
+                directory: subdir.clone(),
+                entries: subdir_entries,
+            }),
+        ));
+        self.panels[1].tree.expand(&subdir);
+    }
+
+    /// 测试辅助：按生产入口在当前面板打开文件项，用于验证树视图打开文件后的事件链路。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn open_entry_for_test(
+        &mut self,
+        side: usize,
+        entry: FileEntry,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_entry(side, entry, cx);
+    }
+
+    /// 测试辅助：读取紧凑右栏当前可见树节点端点，用于验证交接后的树展开与选区状态。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn tree_visible_endpoints_for_test(&self) -> Vec<FileEndpoint> {
+        self.panels[1]
+            .tree
+            .visible_endpoints(self.show_hidden_files)
+    }
+}
+
 /// 仅记录文件写操作，确认取消路径没有越过 UI 边界提交任何变更。
 #[derive(Default)]
 pub(crate) struct MutationCalls {

@@ -50,6 +50,18 @@ pub trait ServerInfoCollector: Send + Sync + 'static {
         tier: ServerInfoTier,
         cancel: CancellationToken,
     ) -> AppResult<ServerInfoSnapshot>;
+
+    /// 在应用退出时按共享绝对截止时间回收采集器持有的缓存连接或后台资源。
+    ///
+    /// @author kongweiguang
+    async fn shutdown_until(&self, _deadline: tokio::time::Instant) -> AppResult<()> {
+        Ok(())
+    }
+
+    /// 显式刷新/失效指定目标时清理采集器内部硬件负探针缓存，确保新装驱动或设备可立即被发现。
+    ///
+    /// @author kongweiguang
+    async fn invalidate_target(&self, _target: &ServerInfoTarget) {}
 }
 
 /// 缓存值按 TTL 与采样层级分别管理，资源采样失效不会覆盖另一个层级。
@@ -59,10 +71,37 @@ struct CachedSnapshot {
     expires_at: Instant,
 }
 
-/// 保存最近一次同目标同层级计数；不同采样范围不能互相冒充前一帧。
+/// 区分容器聚合 stats 计数与接口级 `/proc/net/dev` 计数，避免容器 Fast 与 Full 互相冲毁速率基线。
+///
+/// @author kongweiguang
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+enum NetworkBaselineSource {
+    AggregateContainerStats,
+    InterfaceCounters,
+}
+
+/// 根据目标与计数形态判定网络基线来源，保持 SSH/本机 Fast 与 Full 共享，而容器两类来源隔离。
+///
+/// @author kongweiguang
+fn network_baseline_source(
+    target: &ServerInfoTarget,
+    counters: &[NetworkCounterSnapshot],
+) -> NetworkBaselineSource {
+    if matches!(target, ServerInfoTarget::Container { .. })
+        && counters.len() == 1
+        && counters[0].name == "container"
+    {
+        NetworkBaselineSource::AggregateContainerStats
+    } else {
+        NetworkBaselineSource::InterfaceCounters
+    }
+}
+
+/// 保存最近一次同目标同来源的网络累计计数；按时间戳防慢请求倒灌覆盖新基线。
 #[derive(Clone)]
 struct NetworkCounterBaseline {
     sampled_at: Instant,
+    fast_at_unix_ms: u64,
     counters: Vec<NetworkCounterSnapshot>,
 }
 
@@ -72,7 +111,8 @@ pub struct ServerInfoService {
     collector: Arc<dyn ServerInfoCollector>,
     cache: Arc<Mutex<HashMap<ServerInfoQuery, CachedSnapshot>>>,
     in_flight: Arc<Mutex<HashMap<ServerInfoQuery, Arc<Mutex<()>>>>>,
-    network_baselines: Arc<Mutex<HashMap<ServerInfoQuery, NetworkCounterBaseline>>>,
+    network_baselines:
+        Arc<Mutex<HashMap<(ServerInfoTarget, NetworkBaselineSource), NetworkCounterBaseline>>>,
 }
 
 impl ServerInfoService {
@@ -86,7 +126,9 @@ impl ServerInfoService {
         }
     }
 
-    /// 缓存命中直接返回；miss 共享 per-key gate，并只用同目标同层级前帧推导速率。
+    /// 缓存命中直接返回；miss 共享 per-key gate，并按目标共享前帧计数推导网络速率。
+    ///
+    /// @author kongweiguang
     pub async fn snapshot(
         &self,
         query: ServerInfoQuery,
@@ -120,7 +162,7 @@ impl ServerInfoService {
             self.release_gate(&query, &gate).await;
             return Err(AppError::infrastructure("资源采样目标与请求不一致"));
         }
-        self.derive_network_rates(&query, &mut snapshot, Instant::now())
+        self.derive_network_rates(&query.target, &mut snapshot, Instant::now())
             .await;
         self.insert_cache(query.clone(), snapshot.clone()).await;
         drop(guard);
@@ -128,36 +170,77 @@ impl ServerInfoService {
         Ok(snapshot)
     }
 
-    /// 移除某目标缓存以触发新采样，同时保留上一成功计数供新帧比较。
+    /// 移除某目标缓存以触发新采样，同步清理硬件负探针缓存，同时保留上一成功计数供新帧比较。
     pub async fn invalidate(&self, target: &ServerInfoTarget) {
         self.cache
             .lock()
             .await
             .retain(|query, _| &query.target != target);
+        self.collector.invalidate_target(target).await;
     }
 
-    /// 速率历史按完整查询隔离；首帧、间隔过长和新接口只报告未知而不造零值。
+    /// 在应用退出截止时间内回收底层采集器持有的缓存 SSH 监控租约。
+    ///
+    /// @author kongweiguang
+    pub async fn shutdown_until(&self, deadline: tokio::time::Instant) -> AppResult<()> {
+        self.collector.shutdown_until(deadline).await
+    }
+
+    /// 速率历史按目标+计数来源共享，使 SSH/本机 Fast 与 Full 延续连续基线且容器 stats 与 `/proc/net/dev` 互不污染；
+    /// 同时校验 `fast_at_unix_ms` 单调性，防止慢返 Full 采样倒灌覆盖较新的 Fast 基线。
+    ///
+    /// @author kongweiguang
     async fn derive_network_rates(
         &self,
-        query: &ServerInfoQuery,
+        target: &ServerInfoTarget,
         snapshot: &mut ServerInfoSnapshot,
         sampled_at: Instant,
     ) {
-        if snapshot.sample_times.fast_at_unix_ms.is_none() {
+        let Some(fast_at_unix_ms) = snapshot.sample_times.fast_at_unix_ms else {
+            snapshot.network_rates.clear();
+            return;
+        };
+        if snapshot.network_counters.is_empty() {
             snapshot.network_rates.clear();
             return;
         }
-        let mut baselines = self.network_baselines.lock().await;
-        let previous = baselines.get(query);
-        snapshot.network_rates =
-            calculate_network_rates(previous, &snapshot.network_counters, sampled_at);
-        baselines.insert(
-            query.clone(),
-            NetworkCounterBaseline {
-                sampled_at,
-                counters: snapshot.network_counters.clone(),
-            },
+        let baseline_key = (
+            target.clone(),
+            network_baseline_source(target, &snapshot.network_counters),
         );
+        let mut baselines = self.network_baselines.lock().await;
+        let previous = baselines.get(&baseline_key);
+        let is_older_than_previous =
+            previous.is_some_and(|baseline| fast_at_unix_ms < baseline.fast_at_unix_ms);
+        let has_usable_previous = !is_older_than_previous
+            && previous.is_some_and(|baseline| {
+                let elapsed = sampled_at.saturating_duration_since(baseline.sampled_at);
+                !elapsed.is_zero() && elapsed <= MAX_NETWORK_RATE_SAMPLE_GAP
+            });
+        let collector_supplied_rates = snapshot.network_rates.len()
+            == snapshot.network_counters.len()
+            && snapshot.network_rates.iter().any(|rate| {
+                rate.rx_bytes_per_second.is_some()
+                    || rate.tx_bytes_per_second.is_some()
+                    || rate.counter_reset
+            });
+        if has_usable_previous || (!is_older_than_previous && !collector_supplied_rates) {
+            snapshot.network_rates =
+                calculate_network_rates(previous, &snapshot.network_counters, sampled_at);
+        } else if is_older_than_previous && !collector_supplied_rates {
+            snapshot.network_rates =
+                calculate_network_rates(None, &snapshot.network_counters, sampled_at);
+        }
+        if !is_older_than_previous {
+            baselines.insert(
+                baseline_key,
+                NetworkCounterBaseline {
+                    sampled_at,
+                    fast_at_unix_ms,
+                    counters: snapshot.network_counters.clone(),
+                },
+            );
+        }
         while baselines.len() > MAX_NETWORK_RATE_BASELINES {
             let oldest = baselines
                 .iter()

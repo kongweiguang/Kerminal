@@ -1068,6 +1068,83 @@ fn host_search_refresh_keeps_existing_rows_and_keyboard_selection_stable(app: &m
     let _runtime = runtime;
 }
 
+/// 主机条随三档密度缩放不裁切搜索框；未选右侧主机空态按钮可直接展开并聚焦本侧主机选择器。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn host_strip_scales_with_density_and_empty_target_button_opens_picker(app: &mut TestAppContext) {
+    let local = FileEndpoint::Local {
+        path: PathBuf::from("C:\\work"),
+    };
+    let (runtime, pane, _, visual) = support::window_fixture(app, local, |_| {});
+    visual.update(|window, cx| {
+        window.activate_window();
+        pane.update(cx, |pane, cx| {
+            pane.set_host_picker_enabled(true, cx);
+        });
+    });
+    visual.simulate_resize(size(px(1100.), px(720.)));
+    for density in [
+        kerminal_application::preferences::InterfaceDensity::Compact,
+        kerminal_application::preferences::InterfaceDensity::Comfortable,
+        kerminal_application::preferences::InterfaceDensity::Spacious,
+    ] {
+        visual.update(|_, cx| {
+            cx.set_global(crate::theme::ActiveInterfaceDensity(density));
+            pane.update(cx, |pane, cx| pane.set_interface_density(density, cx));
+        });
+        support::draw(visual);
+        support::draw(visual);
+        for (strip_selector, search_selector) in [
+            ("files-host-strip-0", "files-sftp-host-picker-toggle-0"),
+            ("files-host-strip-1", "files-sftp-host-picker-toggle-1"),
+        ] {
+            let strip = visual
+                .debug_bounds(strip_selector)
+                .expect("host strip rendered");
+            let search = visual
+                .debug_bounds(search_selector)
+                .expect("host search rendered");
+            assert!(
+                search.top() >= strip.top() && search.bottom() <= strip.bottom(),
+                "密度 {density:?} 下搜索框不得纵向溢出主机条: search={search:?} strip={strip:?}"
+            );
+            assert!(
+                search.right() <= strip.right(),
+                "密度 {density:?} 下搜索框不得横向溢出主机条: search={search:?} strip={strip:?}"
+            );
+        }
+    }
+
+    let pick_button = visual
+        .debug_bounds("files-empty-pick-host-1")
+        .expect("未选右侧主机时应渲染引导选择按钮");
+    visual.update(|_, cx| {
+        assert_eq!(
+            pane.read(cx).active_side,
+            0,
+            "右侧未选主机时初始活动侧应落在已加载的左侧本机面板"
+        );
+    });
+    click_host_search(visual, pick_button.center());
+    visual.update(|window, cx| {
+        let pane_ref = pane.read(cx);
+        assert_eq!(
+            pane_ref.host_picker.expanded_side,
+            Some(FilePaneSide::Right),
+            "点击未选空态引导按钮应直接展开右侧主机选择器"
+        );
+        let search_focused = pane_ref.host_picker.search_inputs[1]
+            .as_ref()
+            .is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window));
+        assert!(
+            search_focused,
+            "点击未选空态引导按钮后应直接聚焦右侧搜索框以便立即输入"
+        );
+    });
+    let _runtime = runtime;
+}
+
 /// 使用同一帧的原生选中语义检查高亮，避免把键盘内部状态误认为已经绘制。
 ///
 /// @author kongweiguang

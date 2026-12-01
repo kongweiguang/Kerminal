@@ -4,9 +4,9 @@ use kerminal_application::preferences::{AgentLauncherSettings, CustomAgentDefini
 
 use super::{
     CustomAgentManagerWriteOutcome, RECOVERY_IDLE, RECOVERY_PREFERENCES_REVIEW, RECOVERY_READBACK,
-    RECOVERY_RETRY, launcher_key, manager_closes_after_confirmation, manager_save_disabled,
-    recovery_flags_for_outcome, remove_custom_agent, requires_readback_status, upsert_custom_agent,
-    validate_custom_agent_fields,
+    RECOVERY_RETRY, custom_agent_executable_name, launcher_key, manager_closes_after_confirmation,
+    manager_save_disabled, recovery_flags_for_outcome, remove_custom_agent,
+    requires_readback_status, upsert_custom_agent, validate_custom_agent_fields,
 };
 
 /// 写入失败自动触发读回；读回本身失败则必须经 Preferences 人工核对。
@@ -135,7 +135,7 @@ fn save_button_requires_valid_editor_and_respects_recovery_gates() {
     assert!(manager_save_disabled(true, false, false, true));
 }
 
-/// 编辑沿用 UUID，新增/编辑项成为提交选择；删除当前选择项时回退 Codex。
+/// 编辑沿用 UUID 且不隐式改写当前选中的启动器；仅新增时设为新选择，删除当前选择项时回退 Codex。
 ///
 /// @author kongweiguang
 #[test]
@@ -149,13 +149,44 @@ fn upsert_preserves_identity_and_deleting_selection_falls_back_to_codex() {
     )
     .expect("existing custom Agent can be edited");
     assert_eq!(id, "5c9bf7f4-f9b9-44c0-9260-fbc235d3026c");
-    assert_eq!(settings.selected_agent_key, format!("custom:{id}"));
+    // 编辑已有定义不得隐式切换当前启动器选择。
+    assert_eq!(settings.selected_agent_key, "builtin:codex");
     assert_eq!(settings.custom_agents[0].name, "Pi Local");
+
+    // 新增定义才自动选中新建项；删除该选中项后回退 Codex。
+    let created_id = upsert_custom_agent(
+        &mut settings,
+        None,
+        "Claude Local".to_owned(),
+        "claude --local".to_owned(),
+    )
+    .expect("new custom Agent can be created");
+    assert_eq!(settings.selected_agent_key, format!("custom:{created_id}"));
     assert!(launcher_key(&settings.selected_agent_key).is_some());
     assert!(launcher_key("custom:not-a-uuid").is_none());
-    assert!(remove_custom_agent(&mut settings, &id));
+    assert!(remove_custom_agent(&mut settings, &created_id));
     assert_eq!(settings.selected_agent_key, "builtin:codex");
-    assert!(!remove_custom_agent(&mut settings, &id));
+    assert!(!remove_custom_agent(&mut settings, &created_id));
+}
+
+/// 空命令摘要按当前界面语言回退，避免英文模式下漏出硬编码中文。
+///
+/// @author kongweiguang
+#[test]
+fn executable_name_fallback_is_localized_and_extracts_basename() {
+    assert_eq!(
+        custom_agent_executable_name("/usr/local/bin/pi --model test"),
+        "pi"
+    );
+    assert_eq!(
+        custom_agent_executable_name(r#""C:\Tools\my-agent.exe" --flag"#),
+        "my-agent.exe"
+    );
+    let fallback = custom_agent_executable_name("   ");
+    assert!(
+        fallback == "自定义命令" || fallback == "Custom command",
+        "unexpected fallback: {fallback}"
+    );
 }
 
 /// 删除非当前 launcher 不应改变选择，保证列表维护不会意外切换后续启动器。

@@ -7,7 +7,10 @@ use std::{fs, path::PathBuf};
 use kerminal_application::ConfigurationDirectoryKind;
 use tempfile::tempdir;
 
-use super::{opener_invocation, resolve_configuration_directory};
+use super::{
+    opener_invocation, resolve_configuration_directory, resolve_session_log_file,
+    reveal_file_invocation,
+};
 
 /// 恢复入口只解析既有配置根，不创建子目录或改写损坏配置。
 ///
@@ -126,4 +129,33 @@ fn opener_receives_the_directory_as_one_unmodified_argument() {
 
     assert_eq!(invocation.arguments.len(), 1);
     assert_eq!(invocation.arguments[0], path.as_os_str());
+}
+
+/// 录制目录解析自动建立固定 `logs/sessions`，定位文件只接受单段 `.log`/`.cast` 文件名并拒绝穿越。
+///
+/// @author kongweiguang
+#[test]
+fn session_logs_directory_and_reveal_file_enforce_boundaries() {
+    let root = tempdir().expect("temporary config root");
+    let logs_dir =
+        resolve_configuration_directory(root.path(), ConfigurationDirectoryKind::SessionLogs)
+            .expect("resolve session logs directory");
+    assert!(logs_dir.ends_with(PathBuf::from("logs").join("sessions")));
+    assert!(logs_dir.is_dir());
+
+    let log_file = logs_dir.join("session-123-demo.log");
+    fs::write(&log_file, "hello").expect("write sample log");
+    let resolved = resolve_session_log_file(root.path(), "session-123-demo.log")
+        .expect("resolve valid session log file");
+    assert_eq!(
+        resolved,
+        fs::canonicalize(&log_file).expect("canonical log")
+    );
+
+    assert!(resolve_session_log_file(root.path(), "../secret.log").is_err());
+    assert!(resolve_session_log_file(root.path(), "nested/session.log").is_err());
+    assert!(resolve_session_log_file(root.path(), "notes.txt").is_err());
+
+    let reveal = reveal_file_invocation(&resolved).expect("supported OS file revealer");
+    assert!(!reveal.arguments.is_empty());
 }

@@ -7,10 +7,11 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Window,
     assets::IconName,
     component::{
-        Disableable, Icon, Sizable as _,
+        ActiveTheme as _, Disableable, Icon, Sizable as _,
         button::{Button, ButtonCustomVariant, ButtonVariants},
         checkbox::Checkbox,
         input::Input,
+        menu::{DropdownMenu as _, PopupMenuItem},
         spinner::Spinner,
         tab::{Tab, TabBar},
         tooltip::Tooltip,
@@ -37,6 +38,8 @@ use super::super::{
 #[path = "snippet_dialog.rs"]
 mod dialog;
 pub(super) use dialog::compact_snippet_field;
+#[cfg(test)]
+pub(in crate::features::commands) use dialog::should_render_snippet_delete_confirmation;
 #[path = "snippet_manager.rs"]
 mod manager;
 #[path = "snippet_preview.rs"]
@@ -66,7 +69,7 @@ impl CommandsView {
     ) -> gpui_kit::AnyElement {
         let toolbar = self.render_snippet_toolbar(theme, cx);
         let search_input = gpui_kit::Styled::h(
-            Input::new(&self.snippet_query).w_full(),
+            Input::new(&self.snippet_query).cleanable(true).w_full(),
             theme.metrics.control_height,
         )
         .text_size(theme.text_sm)
@@ -79,21 +82,22 @@ impl CommandsView {
         let search = div()
             .id("snippet-catalog-search")
             .w_full()
-            .when(!self.compact_layout, |search| search.px_3().py_1())
+            .when(!self.compact_layout, |search| {
+                search
+                    .px(theme.metrics.panel_padding)
+                    .py(theme.metrics.gap / 2.)
+            })
             .child(search_input)
             .into_any_element();
         let section_tabs = self.render_snippet_sections(theme, cx);
-        let fill_blocked = self.snippet_terminal_fill_blocked();
-        let fill_feedback = if fill_blocked {
-            Some(
-                self.render_snippet_fill_feedback(theme, cx)
-                    .into_any_element(),
-            )
-        } else {
-            None
-        };
+        let fill_feedback = self.snippet_terminal_fill_feedback_visible().then(|| {
+            self.render_snippet_fill_feedback(theme, cx)
+                .into_any_element()
+        });
         let loading = self.snippet_page_loading;
         let total = self.snippet_total_count;
+        let loaded_count = self.snippet_page_items.len();
+        let has_more_pages = !self.compact_layout && self.snippet_next_cursor.is_some();
         let query = self.snippet_query.read(cx).value().to_string();
         let loaded_section = self.snippet_page_loaded_section;
         let loaded_query = self.snippet_page_loaded_query.clone();
@@ -116,8 +120,51 @@ impl CommandsView {
         let row_items = self.snippet_page_items.clone();
         let rows = row_items
             .into_iter()
-            .map(|item| self.render_snippet_row(item, rows_stale, theme, cx))
+            .enumerate()
+            .map(|(index, item)| self.render_snippet_row(index, item, rows_stale, theme, cx))
             .collect::<Vec<_>>();
+        let load_more_footer = (has_more_pages && !rows_stale).then(|| {
+            let continuation_failed = has_error && self.snippet_page_retry_cursor.is_some();
+            div()
+                .id("snippet-catalog-load-more-row")
+                .w_full()
+                .px(theme.metrics.panel_padding)
+                .py(theme.metrics.gap)
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(theme.metrics.gap)
+                .child(
+                    div()
+                        .text_size(theme.text_xs)
+                        .text_color(theme.muted)
+                        .child(crate::locale::text(
+                            format!("已显示 {loaded_count} / {total}"),
+                            format!("Showing {loaded_count} of {total}"),
+                        )),
+                )
+                .child(
+                    Button::new("snippet-catalog-load-more")
+                        .compact()
+                        .secondary()
+                        .loading(loading)
+                        .disabled(loading)
+                        .label(if continuation_failed {
+                            crate::locale::text("重试加载更多", "Retry load more")
+                        } else if loading {
+                            crate::locale::text("加载中…", "Loading…")
+                        } else {
+                            crate::locale::text("加载更多", "Load more")
+                        })
+                        .on_click(cx.listener(move |view, _: &ClickEvent, window, cx| {
+                            if continuation_failed {
+                                view.retry_snippet_page(window, cx);
+                            } else {
+                                view.load_more_snippets(window, cx);
+                            }
+                        })),
+                )
+        });
         let empty_state_visible = should_show_snippet_empty_state(
             self.snippet_page_items.len(),
             loading,
@@ -191,16 +238,53 @@ impl CommandsView {
         div()
             .id("command-snippets-view")
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
+                if view.snippet_editor_open {
+                    return;
+                }
                 let modifiers = event.keystroke.modifiers;
-                if view.snippet_editor_open
-                    || !is_snippet_search_shortcut(
-                        &event.keystroke.key,
-                        modifiers.control,
-                        modifiers.platform,
-                        modifiers.alt,
-                        modifiers.shift,
-                    )
+                let key_lower = event.keystroke.key.to_ascii_lowercase();
+                let variable_editor_focused = view
+                    .snippet_variables
+                    .iter()
+                    .any(|field| field.input.read(cx).focus_handle(cx).is_focused(window));
+                if !variable_editor_focused
+                    && !modifiers.control
+                    && !modifiers.platform
+                    && !modifiers.alt
+                    && !modifiers.shift
                 {
+                    match key_lower.as_str() {
+                        "down" | "arrowdown" => {
+                            view.move_snippet_list_focus(1, cx);
+                            cx.stop_propagation();
+                            return;
+                        }
+                        "up" | "arrowup" => {
+                            view.move_snippet_list_focus(-1, cx);
+                            cx.stop_propagation();
+                            return;
+                        }
+                        "enter" => {
+                            let search_focused = view
+                                .snippet_query
+                                .read(cx)
+                                .focus_handle(cx)
+                                .is_focused(window);
+                            if !search_focused && view.activate_focused_snippet(window, cx) {
+                                cx.stop_propagation();
+                                return;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if !is_snippet_search_shortcut(
+                    &event.keystroke.key,
+                    modifiers.control,
+                    modifiers.platform,
+                    modifiers.alt,
+                    modifiers.shift,
+                ) {
                     return;
                 }
                 let search_focused = view
@@ -208,10 +292,6 @@ impl CommandsView {
                     .read(cx)
                     .focus_handle(cx)
                     .is_focused(window);
-                let variable_editor_focused = view
-                    .snippet_variables
-                    .iter()
-                    .any(|field| field.input.read(cx).focus_handle(cx).is_focused(window));
                 if search_focused || variable_editor_focused {
                     return;
                 }
@@ -224,7 +304,12 @@ impl CommandsView {
             .flex()
             .flex_col()
             .min_h(px(0.))
-            .when(self.compact_layout, |view| view.gap_3().px_3().pb_3())
+            .when(self.compact_layout, |view| {
+                view.gap(theme.metrics.gap)
+                    .px(theme.metrics.panel_padding)
+                    .pt(theme.metrics.gap)
+                    .pb(theme.metrics.panel_padding)
+            })
             .overflow_hidden()
             .bg(if self.compact_layout {
                 theme.tool_panel_surface
@@ -243,7 +328,8 @@ impl CommandsView {
                         div()
                             .id("snippet-catalog-count")
                             .w_full()
-                            .px_3()
+                            .px(theme.metrics.panel_padding)
+                            .py(theme.metrics.gap / 2.)
                             .text_size(theme.text_xs)
                             .text_color(theme.muted)
                             .child(count),
@@ -257,10 +343,8 @@ impl CommandsView {
                     .min_h(px(0.))
                     .w_full()
                     .overflow_y_scroll()
-                    .when(self.compact_layout, |list| {
-                        list.border_y_1().border_color(theme.border)
-                    })
                     .children(rows)
+                    .when_some(load_more_footer, |list, footer| list.child(footer))
                     .when_some(empty_state, |list, empty_state| list.child(empty_state)),
             )
             .into_any_element()
@@ -327,6 +411,7 @@ impl CommandsView {
         let phase = review.phase;
         let candidates_empty = review.candidates.is_empty();
         let candidate_count = review.candidates.len();
+        let mono_font = cx.theme().mono_font_family.clone();
         let candidate_rows = review
             .candidates
             .iter()
@@ -348,16 +433,16 @@ impl CommandsView {
                     ))
                     .accessibility_label(accessible_title)
                     .w_full()
-                    .gap_3()
+                    .gap(theme.metrics.gap)
                     .items_start()
-                    .px_2()
-                    .py_2()
+                    .px(theme.metrics.gap)
+                    .py(theme.metrics.gap)
                     .child(
                         div()
                             .w_full()
                             .flex()
                             .items_start()
-                            .gap_3()
+                            .gap(theme.metrics.gap)
                             .child(
                                 div()
                                     .flex_1()
@@ -371,8 +456,7 @@ impl CommandsView {
                                             .overflow_hidden()
                                             .whitespace_nowrap()
                                             .text_ellipsis()
-                                            .text_size(px(12.))
-                                            .line_height(px(16.))
+                                            .text_size(theme.text_sm)
                                             .font_weight(gpui_kit::FontWeight::MEDIUM)
                                             .text_color(theme.foreground)
                                             .child(title),
@@ -383,9 +467,8 @@ impl CommandsView {
                                             .overflow_hidden()
                                             .whitespace_nowrap()
                                             .text_ellipsis()
-                                            .font_family("monospace")
-                                            .text_size(px(11.))
-                                            .line_height(px(15.7143))
+                                            .font_family(mono_font.clone())
+                                            .text_size(theme.text_xs)
                                             .text_color(theme.muted)
                                             .child(command),
                                     ),
@@ -395,7 +478,7 @@ impl CommandsView {
                                     div()
                                         .flex_none()
                                         .whitespace_nowrap()
-                                        .text_size(px(11.))
+                                        .text_size(theme.text_xs)
                                         .text_color(theme.warning)
                                         .child(crate::locale::text(
                                             "同名，将另存",
@@ -423,7 +506,7 @@ impl CommandsView {
                 div()
                     .id(format!("snippet-import-issue-{index}"))
                     .w_full()
-                    .text_size(px(12.))
+                    .text_size(theme.text_xs)
                     .text_color(theme.error)
                     .child(issue.clone())
                     .into_any_element()
@@ -462,36 +545,38 @@ impl CommandsView {
                     .w_full()
                     .flex_shrink_0()
                     .flex()
-                    .items_start()
-                    .gap_4()
-                    .px_5()
-                    .py_4()
+                    .items_center()
+                    .gap(theme.metrics.gap)
+                    .px(theme.metrics.dialog_padding)
+                    .py(theme.metrics.panel_padding)
                     .border_b_1()
                     .border_color(theme.border)
                     .child(
                         div()
                             .flex_1()
                             .min_w(px(0.))
-                            .text_size(px(17.))
-                            .line_height(px(24.))
+                            .text_size(theme.text_heading)
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .child(crate::locale::text("导入命令片段", "Import snippets")),
                     )
                     .child(
-                        Button::new("snippet-import-review-close")
-                            .compact()
-                            .track_focus(&self.snippet_manager_focus)
-                            .ghost()
-                            .w(px(36.))
-                            .h(px(36.))
-                            .rounded(theme.control_radius)
-                            .icon(IconName::X)
-                            .accessibility_label(crate::locale::text("关闭", "Close"))
-                            .tooltip(crate::locale::text("关闭", "Close"))
-                            .disabled(!can_close)
-                            .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+                        crate::ui_button::icon_button(
+                            "snippet-import-review-close",
+                            IconName::X,
+                            crate::locale::text("关闭", "Close"),
+                        )
+                        .compact()
+                        .track_focus(&self.snippet_manager_focus)
+                        .w(theme.metrics.control_height)
+                        .h(theme.metrics.control_height)
+                        .rounded(theme.control_radius)
+                        .tooltip(crate::locale::text("关闭", "Close"))
+                        .disabled(!can_close)
+                        .on_click(cx.listener(
+                            |view, _: &ClickEvent, _, cx| {
                                 view.cancel_snippet_import_review(cx);
-                            })),
+                            },
+                        )),
                     ),
             )
             .child(
@@ -500,9 +585,9 @@ impl CommandsView {
                     .w_full()
                     .flex()
                     .flex_col()
-                    .gap_3()
-                    .px_5()
-                    .py_4()
+                    .gap(theme.metrics.gap)
+                    .px(theme.metrics.dialog_padding)
+                    .py(theme.metrics.panel_padding)
                     .min_h(px(0.))
                     .when(show_error_area, |body| {
                         body.child(
@@ -511,14 +596,14 @@ impl CommandsView {
                                 .w_full()
                                 .flex()
                                 .flex_col()
-                                .gap_2()
+                                .gap(theme.metrics.gap / 2.)
                                 .children(issues)
                                 .when_some(status, |area, status| {
                                     area.child(
                                         div()
                                             .id("snippet-import-review-status")
                                             .w_full()
-                                            .text_size(px(12.))
+                                            .text_size(theme.text_xs)
                                             .text_color(status_color)
                                             .child(status),
                                     )
@@ -529,7 +614,7 @@ impl CommandsView {
                         body.child(
                             div()
                                 .w_full()
-                                .text_size(px(14.))
+                                .text_size(theme.text_body)
                                 .text_color(theme.muted)
                                 .child(crate::locale::text(
                                     "没有可导入的片段。",
@@ -551,16 +636,11 @@ impl CommandsView {
                     }),
             )
             .child(
-                div()
+                crate::ui_surface::dialog_actions(theme)
                     .id("snippet-import-review-footer")
                     .w_full()
-                    .flex_shrink_0()
-                    .flex()
-                    .justify_end()
-                    .items_center()
-                    .gap_2()
-                    .px_5()
-                    .py_4()
+                    .px(theme.metrics.dialog_padding)
+                    .py(theme.metrics.panel_padding)
                     .border_t_1()
                     .border_color(theme.border)
                     .child(
@@ -624,7 +704,8 @@ impl CommandsView {
             .into_any_element()
     }
 
-    /// 头部使用共享控件尺度；目标身份与状态分行，长名称不会挤掉操作槽位。
+    /// 顶栏瘦身为单行目标（语义状态点 + 名称）+ `+` 新建 + `...` 菜单（导入/导出/片段库管理），
+    /// 避免 4 个并排按钮在 256px 窄右栏把目标名压碎，同时去掉冗余的“当前填入目标”副标题。
     ///
     /// @author kongweiguang
     fn render_snippet_toolbar(
@@ -632,16 +713,16 @@ impl CommandsView {
         theme: ThemeTokens,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
-        let (target, target_status) = self.snippet_current_target_labels();
-        let target_tooltip = target.clone();
+        let (target, bound, target_tooltip) = self.snippet_current_target_labels();
         let transfer_available = self.snippet_transfer_files.is_some();
         let manager_available = self.configuration_directory.is_some();
+        let view_entity = cx.entity().clone();
         div()
             .id("snippet-catalog-toolbar")
             .w_full()
             .flex()
             .items_center()
-            .gap(theme.metrics.gap)
+            .gap(theme.metrics.gap / 2.)
             .when(!self.compact_layout, |toolbar| {
                 toolbar
                     .px(theme.metrics.panel_padding)
@@ -653,100 +734,102 @@ impl CommandsView {
                     .flex_1()
                     .min_w(px(0.))
                     .flex()
-                    .flex_col()
-                    .gap_1()
+                    .items_center()
+                    .gap(theme.metrics.gap / 2.)
+                    .tooltip(move |window, cx| {
+                        Tooltip::new(target_tooltip.clone()).build(window, cx)
+                    })
+                    .child(
+                        div()
+                            .w(px(6.))
+                            .h(px(6.))
+                            .flex_shrink_0()
+                            .rounded_full()
+                            .bg(if bound {
+                                theme.ready_connection_indicator()
+                            } else {
+                                theme.subtle
+                            }),
+                    )
                     .child(
                         div()
                             .id("snippet-current-target-name")
-                            .w_full()
+                            .flex_1()
                             .min_w(px(0.))
                             .whitespace_nowrap()
                             .overflow_hidden()
                             .text_ellipsis()
                             .text_size(theme.text_xs)
                             .font_weight(gpui_kit::FontWeight::MEDIUM)
-                            .text_color(theme.foreground)
+                            .text_color(if bound { theme.foreground } else { theme.muted })
                             .aria_label(target.clone())
-                            .tooltip(move |window, cx| {
-                                Tooltip::new(target_tooltip.clone()).build(window, cx)
-                            })
                             .child(target),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .min_w(px(0.))
-                            .whitespace_nowrap()
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .text_size(theme.text_xs)
-                            .text_color(theme.muted)
-                            .child(target_status),
                     ),
             )
             .child(
-                Button::new("snippet-import")
-                    .compact()
-                    .ghost()
-                    .size(theme.metrics.control_height)
-                    .icon(IconName::Upload)
-                    .accessibility_label(crate::locale::text("导入片段", "Import snippets"))
-                    .tooltip(crate::locale::text("导入片段", "Import snippets"))
-                    .disabled(!transfer_available)
-                    .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
-                        view.preview_snippet_import(cx);
-                    })),
+                crate::ui_button::icon_button(
+                    "snippet-new",
+                    IconName::Plus,
+                    crate::locale::text("新建片段", "New snippet"),
+                )
+                .compact()
+                .tooltip(crate::locale::text("新建片段", "New snippet"))
+                .disabled(self.snippet_saving || self.confirm_snippet_delete)
+                .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
+                    view.new_snippet(window, cx);
+                })),
             )
             .child(
-                Button::new("snippet-export")
-                    .compact()
-                    .ghost()
-                    .size(theme.metrics.control_height)
-                    .icon(IconName::Download)
-                    .accessibility_label(crate::locale::text("导出片段", "Export snippets"))
-                    .tooltip(crate::locale::text("导出片段", "Export snippets"))
-                    // 导出用例读取完整用户目录，不受当前目录筛选或分页结果影响。
-                    .disabled(!transfer_available)
-                    .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
-                        view.export_snippets(cx);
-                    })),
-            )
-            .child(
-                Button::new("snippet-library-manager")
-                    .compact()
-                    .ghost()
-                    .size(theme.metrics.control_height)
-                    .icon(IconName::Settings2)
-                    .accessibility_label(crate::locale::text(
-                        "打开片段库管理",
-                        "Open snippet library manager",
-                    ))
-                    .disabled(!manager_available)
-                    .tooltip(crate::locale::text(
-                        "打开片段库管理",
-                        "Open snippet library manager",
-                    ))
-                    .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
-                        view.open_snippet_library_manager(cx);
-                    })),
-            )
-            .child(
-                Button::new("snippet-new")
-                    .compact()
-                    .ghost()
-                    .size(theme.metrics.control_height)
-                    .icon(IconName::Plus)
-                    .accessibility_label(crate::locale::text("新建片段", "New snippet"))
-                    .tooltip(crate::locale::text("新建片段", "New snippet"))
-                    .disabled(self.snippet_saving || self.confirm_snippet_delete)
-                    .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
-                        view.new_snippet(window, cx);
-                    })),
+                crate::ui_button::icon_button(
+                    "snippet-more-actions",
+                    IconName::Ellipsis,
+                    crate::locale::text("更多操作", "More actions"),
+                )
+                .compact()
+                .tooltip(crate::locale::text("更多操作", "More actions"))
+                .disabled(!transfer_available && !manager_available)
+                .dropdown_menu(move |menu, _, _| {
+                    let menu = crate::ui_popup::dropdown_menu(menu, theme);
+                    let import_view = view_entity.clone();
+                    let export_view = view_entity.clone();
+                    let manager_view = view_entity.clone();
+                    menu.item(
+                        PopupMenuItem::new(crate::locale::text("导入片段…", "Import snippets…"))
+                            .icon(IconName::Upload)
+                            .disabled(!transfer_available)
+                            .on_click(move |_, _, app| {
+                                import_view.update(app, |view, cx| {
+                                    view.preview_snippet_import(cx);
+                                });
+                            }),
+                    )
+                    .item(
+                        PopupMenuItem::new(crate::locale::text("导出片段…", "Export snippets…"))
+                            .icon(IconName::Download)
+                            .disabled(!transfer_available)
+                            .on_click(move |_, _, app| {
+                                export_view.update(app, |view, cx| {
+                                    view.export_snippets(cx);
+                                });
+                            }),
+                    )
+                    .separator()
+                    .item(
+                        PopupMenuItem::new(crate::locale::text("片段库管理…", "Snippet library…"))
+                            .icon(IconName::Settings2)
+                            .disabled(!manager_available)
+                            .on_click(move |_, _, app| {
+                                manager_view.update(app, |view, cx| {
+                                    view.open_snippet_library_manager(cx);
+                                });
+                            }),
+                    )
+                }),
             )
             .into_any_element()
     }
 
-    /// 紧凑栏用等分 Tab 单元匹配 main 的无间距下划线；宽目录继续复用 Kit TabBar 的尺寸与滚动行为。
+    /// 紧凑栏用令牌化下划线分类标签，去掉孤立 16px 巨字号；宽目录继续复用 Kit TabBar。
     /// 两种布局都由同一焦点句柄处理方向键和选择变化，避免切换布局后键盘路径分叉。
     ///
     /// @author kongweiguang
@@ -775,7 +858,10 @@ impl CommandsView {
         div()
             .id("snippet-catalog-section-focus")
             .w_full()
-            .when(!self.compact_layout, |tabs| tabs.px_3().py_1())
+            .when(!self.compact_layout, |tabs| {
+                tabs.px(theme.metrics.panel_padding)
+                    .py(theme.metrics.gap / 2.)
+            })
             .track_focus(&self.snippet_catalog_focus)
             .tab_index(0)
             .tab_stop(true)
@@ -807,7 +893,7 @@ impl CommandsView {
                 div()
                     .id("snippet-catalog-sections")
                     .w_full()
-                    .h(px(32.))
+                    .h(theme.metrics.control_height)
                     .flex()
                     .items_center()
                     .border_b_1()
@@ -829,9 +915,12 @@ impl CommandsView {
                             } else {
                                 theme.tool_panel_surface
                             })
-                            .text_size(px(16.))
-                            .line_height(px(24.))
-                            .font_weight(gpui_kit::FontWeight::NORMAL)
+                            .text_size(theme.text_sm)
+                            .font_weight(if selected {
+                                gpui_kit::FontWeight::MEDIUM
+                            } else {
+                                gpui_kit::FontWeight::NORMAL
+                            })
                             .text_color(if selected {
                                 theme.foreground
                             } else {
@@ -856,10 +945,10 @@ impl CommandsView {
                     .small()
                     .selected_index(selected_index)
                     .w_full()
-                    .h(px(32.))
+                    .h(theme.metrics.control_height)
                     .border_b_1()
                     .border_color(theme.border)
-                    .text_size(theme.text_xs)
+                    .text_size(theme.text_sm)
                     .children(tabs.into_iter().map(|(section, label)| {
                         let aria_label = label.clone();
                         Tab::new()
@@ -877,15 +966,13 @@ impl CommandsView {
             .into_any_element()
     }
 
-    /// 紧凑行复用 main 的双行摘要与整行切换命中区，宽目录保留较舒展的原布局。
-    /// 预览仍单独滚动，避免窄栏内的长正文挤压行控件。
-    /// 按钮悬停色通过 Kit variant 注入，避免重复注册组件内部的 hover refinement。
-    /// 详情读取只替换原行尾图标，保持行高与后续条目位置，仍允许点击标题取消展开。
-    /// 收藏写入仅禁用对应的星标并原位显示进度，其他片段仍可操作。
+    /// 紧凑行采用令牌化双行摘要、无变量一键快速填入与整行展开命中区；宽目录保留较舒展排版。
+    /// 选中行使用 `theme.selected_foreground`，支持上下方向键聚焦高亮。
     ///
     /// @author kongweiguang
     fn render_snippet_row(
         &mut self,
+        index: usize,
         item: SnippetCatalogItem,
         stale: bool,
         theme: ThemeTokens,
@@ -916,6 +1003,7 @@ impl CommandsView {
             },
         );
         let selected = self.selected_snippet_matches_key(&key);
+        let keyboard_focused = self.snippet_focused_index == Some(index);
         let preview_open = self.snippet_inline_preview.matches_key(&key);
         let preview_loading = self.snippet_inline_preview.is_loading_key(&key);
         let (metadata, metadata_details) = row_metadata(
@@ -924,7 +1012,27 @@ impl CommandsView {
             item.scope,
             &item.platforms,
             &item.shells,
+            self.snippet_catalog_section,
         );
+        let mono_font = cx.theme().mono_font_family.clone();
+        let has_target = self.ui_session_binding.is_some() && self.session_id.is_some();
+        let quick_fill_available = item.variables.is_empty()
+            && !item.template.trim().is_empty()
+            && (!self.compact_layout
+                || (has_target
+                    && self.snippet_execution.is_some()
+                    && !item.template.trim().contains(['\r', '\n'])));
+        let quick_fill_disabled = stale
+            || self.snippet_saving
+            || self.confirm_snippet_delete
+            || self.pending_snippet_transition.is_some()
+            || (self.compact_layout && self.snippet_terminal_fill_blocked());
+        let quick_fill_item = item.clone();
+        let quick_fill_label = if self.compact_layout {
+            crate::locale::text("快速填入终端", "Quick fill into terminal")
+        } else {
+            crate::locale::text("快速填入草稿", "Quick fill into draft")
+        };
         let open_key = key.clone();
         let chevron_key = key.clone();
         let favorite_key = key.clone();
@@ -971,13 +1079,16 @@ impl CommandsView {
                 .border_b_1()
                 .border_color(theme.border)
                 .when(selected, |row| row.bg(theme.surface_selected()))
+                .when(!selected && keyboard_focused, |row| {
+                    row.bg(theme.surface_hover())
+                })
                 .child(
                     div()
                         .w_full()
                         .min_w(px(0.))
                         .flex()
                         .items_center()
-                        .when(!selected, |row| {
+                        .when(!selected && !keyboard_focused, |row| {
                             row.hover(|style| style.bg(theme.surface_hover()))
                         })
                         .child(
@@ -988,17 +1099,16 @@ impl CommandsView {
                             ))
                             .compact()
                             .custom(row_button_variant)
-                            .ml_1()
-                            .w(px(32.))
-                            .h(px(32.))
+                            .w(theme.metrics.control_height)
+                            .h(theme.metrics.control_height)
                             .child(if favorite_pending {
                                 Spinner::new()
-                                    .with_size(px(14.))
+                                    .with_size(theme.metrics.icon_size)
                                     .color(theme.subtle)
                                     .into_any_element()
                             } else {
                                 Icon::new(IconName::Star)
-                                    .size(px(14.))
+                                    .size(theme.metrics.icon_size)
                                     .text_color(if favorite {
                                         theme.warning
                                     } else {
@@ -1025,16 +1135,13 @@ impl CommandsView {
                             .custom(row_button_variant)
                             .flex_1()
                             .min_w(px(0.))
-                            .min_h(px(48.))
-                            .px_2()
-                            .py_2()
-                            .text_size(px(12.))
-                            .line_height(px(16.))
-                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                            .min_h(theme.metrics.row_height)
+                            .px(theme.metrics.gap / 2.)
+                            .py(theme.metrics.gap / 2.)
                             .accessibility_label(title_action.clone())
                             .disabled(stale)
                             .text_color(if selected {
-                                theme.accent
+                                theme.selected_foreground
                             } else {
                                 theme.foreground
                             })
@@ -1051,11 +1158,10 @@ impl CommandsView {
                                             .overflow_hidden()
                                             .whitespace_nowrap()
                                             .text_ellipsis()
-                                            .text_size(px(12.))
-                                            .line_height(px(16.))
+                                            .text_size(theme.text_sm)
                                             .font_weight(gpui_kit::FontWeight::MEDIUM)
                                             .text_color(if selected {
-                                                theme.accent
+                                                theme.selected_foreground
                                             } else {
                                                 theme.foreground
                                             })
@@ -1068,50 +1174,76 @@ impl CommandsView {
                                             .overflow_hidden()
                                             .whitespace_nowrap()
                                             .text_ellipsis()
-                                            .text_size(px(11.))
-                                            .line_height(px(16.5))
+                                            .text_size(theme.text_xs)
                                             .when(summary_is_template, |line| {
-                                                line.font_family("monospace")
+                                                line.font_family(mono_font.clone())
                                             })
                                             .text_color(theme.muted)
                                             .child(summary),
                                     ),
                             )
-                            .child(
-                                div()
-                                    .id(format!(
-                                        "snippet-metadata-{}-{}",
-                                        origin_key(item.origin),
-                                        item.id
-                                    ))
-                                    .flex_shrink_0()
-                                    .text_size(px(10.))
-                                    .line_height(px(15.))
-                                    .text_color(theme.subtle)
-                                    .whitespace_nowrap()
-                                    .aria_label(metadata_details.clone())
-                                    .tooltip(move |window, cx| {
-                                        Tooltip::new(metadata_details.clone()).build(window, cx)
-                                    })
-                                    .child(metadata),
-                            )
+                            .when(!metadata.is_empty(), |row| {
+                                row.child(
+                                    div()
+                                        .id(format!(
+                                            "snippet-metadata-{}-{}",
+                                            origin_key(item.origin),
+                                            item.id
+                                        ))
+                                        .flex_shrink_0()
+                                        .text_size(theme.text_xs)
+                                        .text_color(theme.subtle)
+                                        .whitespace_nowrap()
+                                        .aria_label(metadata_details.clone())
+                                        .tooltip(move |window, cx| {
+                                            Tooltip::new(metadata_details.clone()).build(window, cx)
+                                        })
+                                        .child(metadata),
+                                )
+                            })
                             .child(if preview_loading {
                                 Spinner::new()
-                                    .with_size(px(14.))
+                                    .with_size(theme.metrics.icon_size)
                                     .color(theme.subtle)
                                     .into_any_element()
                             } else {
                                 Icon::new(preview_icon)
-                                    .size(px(14.))
+                                    .size(theme.metrics.icon_size)
                                     .text_color(theme.subtle)
                                     .into_any_element()
                             })
                             .on_click(cx.listener(
                                 move |view, _: &ClickEvent, window, cx| {
+                                    view.snippet_focused_index = Some(index);
                                     view.toggle_snippet_preview(open_key.clone(), window, cx);
                                 },
                             )),
-                        ),
+                        )
+                        .when(quick_fill_available, |row| {
+                            row.child(
+                                crate::ui_button::icon_button(
+                                    format!(
+                                        "snippet-quick-fill-{}-{}",
+                                        origin_key(item.origin),
+                                        item.id
+                                    ),
+                                    IconName::Terminal,
+                                    quick_fill_label.clone(),
+                                )
+                                .compact()
+                                .tooltip(quick_fill_label.clone())
+                                .disabled(quick_fill_disabled)
+                                .on_click(cx.listener(
+                                    move |view, _: &ClickEvent, window, cx| {
+                                        view.quick_fill_catalog_item(
+                                            quick_fill_item.clone(),
+                                            window,
+                                            cx,
+                                        );
+                                    },
+                                )),
+                            )
+                        }),
                 )
                 .when_some(preview, |row, preview| row.child(preview))
                 .into_any_element();
@@ -1124,41 +1256,38 @@ impl CommandsView {
                 item.id
             ))
             .w_full()
-            .min_h(px(64.))
             .flex_shrink_0()
             .flex()
             .flex_col()
-            .gap_2()
-            .px_3()
-            .py_2()
+            .gap(theme.metrics.gap / 2.)
+            .px(theme.metrics.panel_padding)
+            .py(theme.metrics.gap)
             .border_b_1()
             .border_color(theme.border)
             .when(selected, |row| row.bg(theme.surface_selected()))
+            .when(!selected && keyboard_focused, |row| {
+                row.bg(theme.surface_hover())
+            })
             .child(
                 div()
                     .w_full()
                     .min_w(px(0.))
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap(theme.metrics.gap)
                     .child(
-                        Button::new(format!(
-                            "snippet-favorite-{}-{}",
-                            origin_key(item.origin),
-                            item.id
-                        ))
+                        crate::ui_button::icon_button(
+                            format!("snippet-favorite-{}-{}", origin_key(item.origin), item.id),
+                            IconName::Star,
+                            favorite_label.clone(),
+                        )
                         .compact()
-                        .ghost()
-                        .w(px(32.))
-                        .h(px(32.))
-                        .icon(IconName::Star)
                         .loading(favorite_pending)
                         .text_color(if favorite {
                             theme.warning
                         } else {
                             theme.subtle
                         })
-                        .accessibility_label(favorite_label.clone())
                         .tooltip(favorite_label)
                         .disabled(stale || favorite_pending)
                         .on_click(cx.listener(
@@ -1180,7 +1309,7 @@ impl CommandsView {
                                     .min_w(px(0.))
                                     .flex()
                                     .items_center()
-                                    .gap_2()
+                                    .gap(theme.metrics.gap)
                                     .child(
                                         Button::new(format!(
                                             "snippet-open-{}-{}",
@@ -1188,9 +1317,8 @@ impl CommandsView {
                                             item.id
                                         ))
                                         .compact()
-                                        .h(px(32.))
+                                        .h(theme.metrics.row_height)
                                         .text_size(theme.text_body)
-                                        .line_height(px(20.))
                                         .flex_1()
                                         .min_w(px(0.))
                                         .ghost()
@@ -1198,7 +1326,7 @@ impl CommandsView {
                                         .accessibility_label(title_action.clone())
                                         .disabled(stale)
                                         .text_color(if selected {
-                                            theme.accent
+                                            theme.selected_foreground
                                         } else {
                                             theme.foreground
                                         })
@@ -1213,6 +1341,7 @@ impl CommandsView {
                                         )
                                         .on_click(
                                             cx.listener(move |view, _: &ClickEvent, window, cx| {
+                                                view.snippet_focused_index = Some(index);
                                                 view.toggle_snippet_preview(
                                                     open_key.clone(),
                                                     window,
@@ -1221,27 +1350,28 @@ impl CommandsView {
                                             }),
                                         ),
                                     )
-                                    .child(
-                                        div()
-                                            .id(format!(
-                                                "snippet-metadata-{}-{}",
-                                                origin_key(item.origin),
-                                                item.id
-                                            ))
-                                            .flex_shrink_0()
-                                            .text_size(theme.text_xs)
-                                            .line_height(px(20.))
-                                            .text_color(theme.subtle)
-                                            .whitespace_nowrap()
-                                            .overflow_hidden()
-                                            .text_ellipsis()
-                                            .aria_label(metadata_details.clone())
-                                            .tooltip(move |window, cx| {
-                                                Tooltip::new(metadata_details.clone())
-                                                    .build(window, cx)
-                                            })
-                                            .child(metadata),
-                                    ),
+                                    .when(!metadata.is_empty(), |row| {
+                                        row.child(
+                                            div()
+                                                .id(format!(
+                                                    "snippet-metadata-{}-{}",
+                                                    origin_key(item.origin),
+                                                    item.id
+                                                ))
+                                                .flex_shrink_0()
+                                                .text_size(theme.text_xs)
+                                                .text_color(theme.subtle)
+                                                .whitespace_nowrap()
+                                                .overflow_hidden()
+                                                .text_ellipsis()
+                                                .aria_label(metadata_details.clone())
+                                                .tooltip(move |window, cx| {
+                                                    Tooltip::new(metadata_details.clone())
+                                                        .build(window, cx)
+                                                })
+                                                .child(metadata),
+                                        )
+                                    }),
                             )
                             .when(!description.trim().is_empty(), |row| {
                                 row.child(
@@ -1252,29 +1382,49 @@ impl CommandsView {
                                         .whitespace_nowrap()
                                         .text_ellipsis()
                                         .text_size(theme.text_xs)
-                                        .line_height(px(20.))
                                         .text_color(theme.muted)
                                         .child(description),
                                 )
                             }),
                     )
+                    .when(quick_fill_available, |row| {
+                        row.child(
+                            crate::ui_button::icon_button(
+                                format!(
+                                    "snippet-quick-fill-{}-{}",
+                                    origin_key(item.origin),
+                                    item.id
+                                ),
+                                IconName::Terminal,
+                                quick_fill_label.clone(),
+                            )
+                            .compact()
+                            .tooltip(quick_fill_label)
+                            .disabled(quick_fill_disabled)
+                            .on_click(cx.listener(
+                                move |view, _: &ClickEvent, window, cx| {
+                                    view.quick_fill_catalog_item(
+                                        quick_fill_item.clone(),
+                                        window,
+                                        cx,
+                                    );
+                                },
+                            )),
+                        )
+                    })
                     .child(
-                        Button::new(format!(
-                            "snippet-toggle-{}-{}",
-                            origin_key(item.origin),
-                            item.id
-                        ))
+                        crate::ui_button::icon_button(
+                            format!("snippet-toggle-{}-{}", origin_key(item.origin), item.id),
+                            preview_icon,
+                            title_action.clone(),
+                        )
                         .compact()
-                        .ghost()
-                        .w(px(32.))
-                        .h(px(32.))
-                        .icon(preview_icon)
                         .loading(preview_loading)
-                        .accessibility_label(title_action.clone())
                         .tooltip(title_action)
                         .disabled(stale)
                         .on_click(cx.listener(
                             move |view, _: &ClickEvent, window, cx| {
+                                view.snippet_focused_index = Some(index);
                                 view.toggle_snippet_preview(chevron_key.clone(), window, cx);
                             },
                         )),
@@ -1284,7 +1434,7 @@ impl CommandsView {
             .into_any_element()
     }
 
-    /// 空态按当前查询和分类提供可执行去向，避免展示不可操作的说明或伪造入口。
+    /// 空态复用共享 `panel_empty_state`，按当前查询和分类提供单个直接恢复动作。
     ///
     /// @author kongweiguang
     fn render_snippet_empty_state(
@@ -1294,22 +1444,26 @@ impl CommandsView {
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         let section = self.snippet_catalog_section;
-        let (message, action_label) = if has_query {
+        let (icon, message, action_label) = if has_query {
             (
+                IconName::Search,
                 crate::locale::text("没有匹配项。", "No matching snippets."),
                 crate::locale::text("清除搜索", "Clear search"),
             )
         } else {
             match section {
                 SnippetCatalogSection::Common => (
+                    IconName::Star,
                     crate::locale::text("常用片段会显示在这里。", "Common snippets appear here."),
                     crate::locale::text("浏览命令库", "Browse library"),
                 ),
                 SnippetCatalogSection::Mine => (
+                    IconName::Terminal,
                     crate::locale::text("还没有自己的片段。", "You do not have any snippets yet."),
                     crate::locale::text("新建片段", "Create snippet"),
                 ),
                 SnippetCatalogSection::Library => (
+                    IconName::Terminal,
                     crate::locale::text(
                         "命令库中没有匹配项。",
                         "No snippets in the library match.",
@@ -1352,34 +1506,30 @@ impl CommandsView {
                 .into_any_element()
         };
 
-        div()
+        crate::ui_surface::panel_empty_state(theme, icon, message, None)
             .id("snippet-catalog-empty")
-            .w_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap_2()
-            .p_4()
-            .text_color(theme.muted)
-            .child(message)
             .child(action)
             .into_any_element()
     }
 
-    /// 目标名和状态分别投影，完整名称仍可由目标名 tooltip 检查。
+    /// 返回单行目标名称、是否已绑定终端以及 tooltip 详述；去掉多余的“当前填入目标”常驻副标题。
     ///
     /// @author kongweiguang
-    fn snippet_current_target_labels(&self) -> (gpui_kit::SharedString, gpui_kit::SharedString) {
+    fn snippet_current_target_labels(
+        &self,
+    ) -> (gpui_kit::SharedString, bool, gpui_kit::SharedString) {
         if let Some(label) = self.session_target_label() {
-            return (
-                crate::locale::text(label.to_owned(), label.to_owned()),
-                crate::locale::text("当前填入目标", "Fill target"),
-            );
+            let name = crate::locale::text(label.to_owned(), label.to_owned());
+            return (name.clone(), true, name);
         }
         let Some(info) = self.session_info.as_ref() else {
             return (
                 crate::locale::text("未选择终端", "No terminal selected"),
-                crate::locale::text("选择分屏后可填入命令", "Choose a pane to fill commands"),
+                false,
+                crate::locale::text(
+                    "选择分屏后可填入或运行片段",
+                    "Choose a pane to fill or run snippets",
+                ),
             );
         };
         let (target_zh, target_en) = match &info.target {
@@ -1402,17 +1552,20 @@ impl CommandsView {
             .into_iter()
             .rev()
             .collect::<String>();
-        (
+        let bound = self.ui_session_binding.is_some();
+        let label = crate::locale::text(
+            format!("{target_zh} · {short_id}"),
+            format!("{target_en} · {short_id}"),
+        );
+        let tooltip = if bound {
+            label.clone()
+        } else {
             crate::locale::text(
-                format!("{target_zh} · {short_id}"),
-                format!("{target_en} · {short_id}"),
-            ),
-            if self.ui_session_binding.is_some() {
-                crate::locale::text("当前填入目标", "Fill target")
-            } else {
-                crate::locale::text("选择分屏后可填入命令", "Choose a pane to fill commands")
-            },
-        )
+                format!("{target_zh} · {short_id}（未绑定分屏）"),
+                format!("{target_en} · {short_id} (pane not bound)"),
+            )
+        };
+        (label, bound, tooltip)
     }
 }
 
@@ -1439,7 +1592,8 @@ fn snippet_filter_description(
     }
 }
 
-/// 行尾标签与 main 一样显示内置片段分类或“我的”；tooltip 保留来源、范围、平台和 shell 信息。
+/// 行尾标签优先展示自定义分类；在“我的”页签下无自定义分类时留空，避免满屏重复“我的”。
+/// tooltip 始终保留完整分类、来源、范围、平台和 shell 详情。
 ///
 /// @author kongweiguang
 fn row_metadata(
@@ -1448,6 +1602,7 @@ fn row_metadata(
     scope: SnippetScope,
     platforms: &[String],
     shells: &[String],
+    active_section: SnippetCatalogSection,
 ) -> (gpui_kit::SharedString, gpui_kit::SharedString) {
     let (source_zh, source_en) = match origin {
         SnippetCatalogOrigin::User => ("我的", "Mine"),
@@ -1478,24 +1633,42 @@ fn row_metadata(
     } else {
         shells.join(", ")
     };
-    let (category_zh, category_en) = match origin {
-        SnippetCatalogOrigin::User => ("我的".to_owned(), "Mine".to_owned()),
-        SnippetCatalogOrigin::Builtin => (category.to_owned(), category.to_owned()),
+    let trimmed_category = category.trim();
+    let has_custom_category = !trimmed_category.is_empty() && trimmed_category != "custom";
+    let (badge_zh, badge_en) = if has_custom_category {
+        (trimmed_category.to_owned(), trimmed_category.to_owned())
+    } else {
+        match origin {
+            SnippetCatalogOrigin::User if active_section == SnippetCatalogSection::Mine => {
+                (String::new(), String::new())
+            }
+            SnippetCatalogOrigin::User => ("我的".to_owned(), "Mine".to_owned()),
+            SnippetCatalogOrigin::Builtin => {
+                (trimmed_category.to_owned(), trimmed_category.to_owned())
+            }
+        }
+    };
+    let (detail_category_zh, detail_category_en) = if has_custom_category {
+        (trimmed_category.to_owned(), trimmed_category.to_owned())
+    } else if origin == SnippetCatalogOrigin::User {
+        ("未分类".to_owned(), "Uncategorized".to_owned())
+    } else {
+        (trimmed_category.to_owned(), trimmed_category.to_owned())
     };
     (
-        crate::locale::text(category_zh.clone(), category_en.clone()),
+        crate::locale::text(badge_zh, badge_en),
         crate::locale::text(
             format!(
-                "分类：{category_zh} · 来源：{source_zh} · 范围：{scope_zh} · 平台：{platforms_zh} · Shell：{shells_zh}"
+                "分类：{detail_category_zh} · 来源：{source_zh} · 范围：{scope_zh} · 平台：{platforms_zh} · Shell：{shells_zh}"
             ),
             format!(
-                "Category: {category_en} · Source: {source_en} · Scope: {scope_en} · Platforms: {platforms_en} · Shells: {shells_en}"
+                "Category: {detail_category_en} · Source: {source_en} · Scope: {scope_en} · Platforms: {platforms_en} · Shells: {shells_en}"
             ),
         ),
     )
 }
 
-/// main 导入弹框的按钮受 font: inherit 影响，实窗为 16px/36px；内容单独定标以保留 Kit 的焦点和禁用行为。
+/// 导入确认弹框按钮统一遵循密度控件高度与语义字号，保留 Kit 的焦点与禁用语义。
 ///
 /// @author kongweiguang
 fn snippet_import_button(
@@ -1505,19 +1678,19 @@ fn snippet_import_button(
     theme: ThemeTokens,
 ) -> Button {
     Button::new(id)
-        .h(px(36.))
-        .px(px(14.))
+        .compact()
+        .h(theme.metrics.control_height)
         .rounded(theme.control_radius)
         .accessibility_label(label.clone())
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap_2()
-                .text_size(px(16.))
-                .line_height(px(24.))
-                .font_weight(gpui_kit::FontWeight::NORMAL)
-                .when_some(icon, |row, icon| row.child(Icon::new(icon).size(px(16.))))
+                .gap(theme.metrics.gap / 2.)
+                .text_size(theme.text_sm)
+                .when_some(icon, |row, icon| {
+                    row.child(Icon::new(icon).size(theme.metrics.icon_size))
+                })
                 .child(label),
         )
 }

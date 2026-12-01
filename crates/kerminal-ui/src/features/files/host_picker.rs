@@ -136,6 +136,9 @@ impl FilesPane {
                 self.host_picker.targets_initialized = true;
             }
             self.initialize_host_tabs();
+            if self.host_picker.target_unselected[1] && !self.host_picker.target_unselected[0] {
+                self.active_side = 0;
+            }
             self.host_picker.expanded_side = None;
             if self.host_picker.target_unselected[1] && self.initialized {
                 self.invalidate_unselected_right_target();

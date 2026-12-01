@@ -925,7 +925,7 @@ pub(crate) fn builtin_presentation(tool: ToolRailToolId) -> Option<ToolPresentat
                 "CPU、内存、网络和磁盘状态",
                 "CPU, memory, network, and disk status",
             ),
-            IconName::Cpu,
+            IconName::Activity,
         ),
         ToolRailToolId::Logs => (
             crate::locale::text("命令历史", "Command history"),

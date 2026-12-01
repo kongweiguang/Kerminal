@@ -1913,3 +1913,185 @@ fn kept_alive_tab_remount_updates_only_projection(app: &mut TestAppContext) {
         assert_eq!(panel.target_summary.as_deref(), Some("Another terminal"));
     });
 }
+
+/// 历史行内改名按下无修饰 Escape 应取消草稿，不误切入会话且保留列表投影。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn rename_escape_cancels_inline_edit_without_leaving_landing(app: &mut TestAppContext) {
+    let (_runtime, _service, panel, id, visual) = fixture(app);
+    let rename = format!("agent-session-rename-{}", id.as_str());
+    click(visual, &rename);
+    visual.update(|_, app| {
+        assert!(panel.read(app).rename_target.is_some());
+    });
+
+    visual.simulate_keystrokes("escape");
+    draw(visual);
+    visual.update(|_, app| {
+        let panel = panel.read(app);
+        assert!(
+            panel.rename_target.is_none(),
+            "unmodified Escape must cancel inline rename"
+        );
+        assert!(panel.selected_agent.is_none());
+    });
+}
+
+/// 入口页出现错误状态条时不得推挤居中入口基线；切入运行态会话时清除入口页旧 status。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn landing_status_overlay_does_not_shift_centered_entry_anchor(app: &mut TestAppContext) {
+    let (_runtime, _service, panel, id, visual) = fixture(app);
+    visual.simulate_resize(size(px(360.), px(700.)));
+    draw(visual);
+    let entry_before = button_bounds(visual, "agents-launcher-start");
+    let heading_before = visual
+        .debug_bounds("rr-agent-history-heading")
+        .expect("history heading");
+
+    visual.update(|_, app| {
+        panel.update(app, |panel, cx| {
+            panel.status = Some("Transient error feedback on landing".to_owned());
+            cx.notify();
+        });
+    });
+    draw(visual);
+
+    let entry_after = button_bounds(visual, "agents-launcher-start");
+    let heading_after = visual
+        .debug_bounds("rr-agent-history-heading")
+        .expect("history heading after status");
+    assert!(
+        (entry_after.top() - entry_before.top()).abs() <= px(0.5),
+        "landing status bar shifted entry: {entry_before:?} vs {entry_after:?}"
+    );
+    assert!(
+        (heading_after.top() - heading_before.top()).abs() <= px(0.5),
+        "landing status bar shifted heading: {heading_before:?} vs {heading_after:?}"
+    );
+
+    visual.update(|_, app| {
+        panel.update(app, |panel, cx| panel.select_agent(id.clone(), cx));
+    });
+    draw(visual);
+    visual.update(|_, app| {
+        assert!(
+            panel.read(app).status.is_none(),
+            "entering a session must clear stale landing status"
+        );
+    });
+}
+
+/// 已退出且支持继续的会话在运行态顶栏直接提供“继续”按钮；终端故障只由顶栏状态行呈现，不双份渲染。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn running_header_shows_resume_and_single_terminal_error(app: &mut TestAppContext) {
+    let (_runtime, _service, panel, id, visual) = fixture(app);
+    visual.update(|_, app| {
+        panel.update(app, |panel, cx| {
+            panel.sessions[0].terminal.as_mut().unwrap().lifecycle = SessionLifecycle::Exited;
+            panel.sessions[0].resume_capability = AgentResumeCapability::Supported;
+            panel.select_agent(id.clone(), cx);
+            panel.report_terminal_failure(&id, "runtime read failed".to_owned(), cx);
+        });
+    });
+    draw(visual);
+
+    button_bounds(visual, "agents-header-resume");
+    assert!(
+        visual
+            .debug_bounds("rr-agent-terminal-status-row")
+            .is_some(),
+        "running header status row must show terminal failure"
+    );
+    visual.update(|window, _| {
+        let duplicate_id: ElementId = "agents-terminal-feedback".into();
+        assert!(
+            gpui_kit::base::test_support::find(window, &[], &duplicate_id).is_none(),
+            "terminal failure must not be rendered twice in running header"
+        );
+    });
+}
+
+/// 顶栏显式重绑按钮仅在存在与当前绑定不同的活跃候选时出现；目标一致时隐藏避免干扰。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn running_header_rebind_only_appears_for_different_live_candidate(app: &mut TestAppContext) {
+    let (_runtime, _service, panel, id, visual) = fixture(app);
+    visual.update(|_, app| {
+        panel.update(app, |panel, cx| panel.select_agent(id.clone(), cx));
+    });
+    draw(visual);
+    visual.update(|window, _| {
+        let rebind_id: ElementId = "agents-header-rebind".into();
+        assert!(gpui_kit::base::test_support::find(window, &[], &rebind_id).is_none());
+    });
+
+    let candidate = switched_target_candidate();
+    visual.update(|_, app| {
+        panel.update(app, |panel, cx| {
+            panel.set_target_candidate(Some(candidate.clone()), cx);
+        });
+    });
+    draw(visual);
+    button_bounds(visual, "agents-header-rebind");
+
+    visual.update(|_, app| {
+        panel.update(app, |panel, cx| {
+            panel.sessions[0].session.target = Some(candidate.binding.clone());
+            cx.notify();
+        });
+    });
+    draw(visual);
+    visual.update(|window, _| {
+        let rebind_id: ElementId = "agents-header-rebind".into();
+        assert!(
+            gpui_kit::base::test_support::find(window, &[], &rebind_id).is_none(),
+            "rebind button must hide when already bound to the same live candidate"
+        );
+    });
+}
+
+/// 无待确认预览时最近发送历史默认折叠，并支持展开与清空避免长期侵占右栏高度。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn send_history_is_collapsed_by_default_and_clearable(app: &mut TestAppContext) {
+    let (_runtime, _service, panel, id, visual) = fixture(app);
+    visual.update(|_, app| {
+        panel.update(app, |panel, cx| {
+            panel.set_pending_send_state(
+                None,
+                None,
+                vec![crate::features::agents::AgentSendHistoryMetadata {
+                    agent_session_id: id.clone(),
+                    byte_length: 12,
+                    created_at: "12:00:00".to_owned(),
+                    outcome: crate::features::agents::AgentSendOutcome::Sent,
+                    request_id: "req-1".to_owned(),
+                    source_label: "Local terminal".to_owned(),
+                }],
+                cx,
+            );
+        });
+    });
+    draw(visual);
+
+    visual.update(|_, app| {
+        assert!(!panel.read(app).send_history_expanded);
+    });
+    click(visual, "agents-send-history-toggle");
+    visual.update(|_, app| {
+        assert!(panel.read(app).send_history_expanded);
+    });
+    click(visual, "agents-send-history-clear");
+    visual.update(|_, app| {
+        let panel = panel.read(app);
+        assert!(panel.visible_send_history().is_empty());
+        assert!(!panel.send_history_expanded);
+    });
+}

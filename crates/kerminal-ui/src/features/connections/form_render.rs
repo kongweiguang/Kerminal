@@ -4,6 +4,7 @@
 
 use gpui_kit::{
     ClickEvent, Context, Focusable as _, IntoElement, Window,
+    assets::IconName as AssetIconName,
     component::{
         Disableable, Icon, IconName, Sizable as _,
         button::{Button, ButtonVariants},
@@ -33,6 +34,7 @@ use super::{
         EditorField, EditorFieldScope, FORM_FIELD_LABEL_WIDTH_REM, compact_editor,
         form_field_row_max_width_rems,
     },
+    host_icons::{editor_protocol_icon_name, local_host_icon_name, plugin_host_icon_name},
     local_hosts::{LocalHostEditorMode, LocalHostEditorSection},
     panel::{ConnectionsEditorKind, ConnectionsPanel, HostFilePickerTarget},
 };
@@ -67,9 +69,13 @@ fn editor_icon_button(id: impl Into<gpui_kit::ElementId>, theme: ThemeTokens) ->
         .outline()
 }
 
-/// 侧栏图标占固定槽位，标签在两种编辑器中从同一基线开始。
+/// 侧栏图标占固定槽位，消费共享图标尺寸以随窗口缩放，标签在两种编辑器中从同一基线开始。
 /// @author kongweiguang
-fn editor_navigation_content(icon: IconName, label: gpui_kit::SharedString) -> impl IntoElement {
+fn editor_navigation_content(
+    icon: AssetIconName,
+    label: gpui_kit::SharedString,
+    theme: ThemeTokens,
+) -> impl IntoElement {
     div()
         .w_full()
         .min_w_0()
@@ -77,7 +83,7 @@ fn editor_navigation_content(icon: IconName, label: gpui_kit::SharedString) -> i
         .items_center()
         .gap_2()
         .px_2()
-        .child(Icon::new(icon).size(px(16.)))
+        .child(Icon::new(icon).size(theme.metrics.icon_size))
         .child(div().min_w_0().text_ellipsis().child(label))
 }
 
@@ -85,9 +91,10 @@ fn editor_navigation_content(icon: IconName, label: gpui_kit::SharedString) -> i
 /// @author kongweiguang
 fn editor_section_picker(
     id: &'static str,
-    icon: IconName,
+    icon: AssetIconName,
     label: gpui_kit::SharedString,
     disabled: bool,
+    theme: ThemeTokens,
 ) -> Button {
     Button::new(id)
         .debug_selector(move || id.to_owned())
@@ -95,7 +102,7 @@ fn editor_section_picker(
         .outline()
         .dropdown_caret(true)
         .accessibility_label(label.clone())
-        .child(editor_navigation_content(icon, label))
+        .child(editor_navigation_content(icon, label, theme))
         .disabled(disabled)
 }
 
@@ -1327,12 +1334,15 @@ fn local_host_editor_navigation(
                     local_section_icon(selected),
                     local_section_label(selected),
                     disabled,
+                    theme,
                 )
-                .dropdown_menu(move |mut menu, _, _| {
+                .dropdown_menu(move |menu, _, _| {
+                    let mut menu = crate::ui_popup::dropdown_menu(menu, theme);
                     for section in sections {
                         let panel_entity = panel_entity.clone();
                         menu = menu.item(
                             PopupMenuItem::new(local_section_label(section))
+                                .icon(local_section_icon(section))
                                 .checked(section == selected)
                                 .on_click(move |_, window, app| {
                                     panel_entity.update(app, |panel, cx| {
@@ -1368,6 +1378,7 @@ fn local_host_editor_navigation(
                 .child(editor_navigation_content(
                     local_section_icon(section),
                     label,
+                    theme,
                 ))
                 .disabled(disabled)
                 .ghost()
@@ -1393,12 +1404,12 @@ fn local_section_label(section: LocalHostEditorSection) -> gpui_kit::SharedStrin
     }
 }
 
-/// 同一分类在侧栏和紧凑菜单入口保持相同图标，便于缩放时辨认位置。
+/// 同一分类在侧栏和紧凑菜单入口保持相同图标，本地终端分区复用本地主机图标。
 /// @author kongweiguang
-fn local_section_icon(section: LocalHostEditorSection) -> IconName {
+fn local_section_icon(section: LocalHostEditorSection) -> AssetIconName {
     match section {
-        LocalHostEditorSection::Properties => IconName::Settings2,
-        LocalHostEditorSection::Terminal => IconName::SquareTerminal,
+        LocalHostEditorSection::Properties => AssetIconName::Settings2,
+        LocalHostEditorSection::Terminal => local_host_icon_name(),
     }
 }
 
@@ -1777,15 +1788,18 @@ fn render_editor_navigation(
             .child(
                 editor_section_picker(
                     "connections-editor-section-picker",
-                    editor_section_icon(selected),
+                    editor_section_icon(editor.protocol, selected),
                     protocol_section_label(editor.protocol, selected),
                     disabled,
+                    theme,
                 )
-                .dropdown_menu(move |mut menu, _, _| {
+                .dropdown_menu(move |menu, _, _| {
+                    let mut menu = crate::ui_popup::dropdown_menu(menu, theme);
                     for section in sections.iter().copied() {
                         let panel_entity = panel_entity.clone();
                         menu = menu.item(
                             PopupMenuItem::new(protocol_section_label(protocol, section))
+                                .icon(editor_section_icon(protocol, section))
                                 .checked(section == selected)
                                 .on_click(move |_, window, app| {
                                     panel_entity.update(app, |panel, cx| {
@@ -1822,8 +1836,9 @@ fn render_editor_navigation(
                 .compact()
                 .accessibility_label(label.clone())
                 .child(editor_navigation_content(
-                    editor_section_icon(section),
+                    editor_section_icon(protocol, section),
                     label,
+                    theme,
                 ))
                 .tooltip(detail)
                 .disabled(disabled);
@@ -1857,17 +1872,24 @@ fn protocol_section_label(
     }
 }
 
-/// 每个表单分区沿用 GPUI Kit 图标语义，避免协议设置页依赖颜色或悬浮提示辨认。
+/// 每个表单分区沿用全仓 Lucide 图标语义；跳板机用多节点路径、代理用路由线与网络区分，
+/// 显示与串口线制分别与 RDP/Serial 协议图标对齐，同一协议下所有分区图标互不碰撞。
 /// @author kongweiguang
-fn editor_section_icon(section: HostEditorSection) -> IconName {
+pub(super) fn editor_section_icon(
+    protocol: RemoteProtocol,
+    section: HostEditorSection,
+) -> AssetIconName {
     match section {
-        HostEditorSection::Properties | HostEditorSection::Authentication => IconName::Settings2,
-        HostEditorSection::Proxy => IconName::Network,
-        HostEditorSection::JumpHosts => IconName::Building2,
-        HostEditorSection::Terminal => IconName::SquareTerminal,
-        HostEditorSection::Network => IconName::Network,
-        HostEditorSection::Transfer => IconName::FolderOpen,
-        HostEditorSection::Display => IconName::Frame,
+        HostEditorSection::Properties | HostEditorSection::Authentication => {
+            AssetIconName::Settings2
+        }
+        HostEditorSection::Proxy => AssetIconName::Route,
+        HostEditorSection::JumpHosts => AssetIconName::Waypoints,
+        HostEditorSection::Terminal if protocol == RemoteProtocol::Serial => AssetIconName::Cable,
+        HostEditorSection::Terminal => AssetIconName::SquareTerminal,
+        HostEditorSection::Network => AssetIconName::Network,
+        HostEditorSection::Transfer => AssetIconName::FolderOpen,
+        HostEditorSection::Display => AssetIconName::Monitor,
     }
 }
 
@@ -2598,6 +2620,11 @@ fn protocol_picker(
     let selected_plugin = panel.plugin_forms.active_type().map(str::to_owned);
     if short {
         let owner = cx.entity().clone();
+        let selected_icon = if selected_plugin.is_some() {
+            plugin_host_icon_name()
+        } else {
+            editor_protocol_icon_name(selected)
+        };
         let label: gpui_kit::SharedString = selected_plugin
             .as_ref()
             .and_then(|active| plugin_options.iter().find(|(id, _)| id == active))
@@ -2611,19 +2638,23 @@ fn protocol_picker(
                 None => "Local".into(),
             });
         return Button::new("connections-compact-protocol")
+            .debug_selector(|| "connections-compact-protocol".to_owned())
             .compact()
             .w_full()
             .secondary()
-            .label(label)
             .dropdown_caret(true)
+            .accessibility_label(label.clone())
+            .child(editor_navigation_content(selected_icon, label, theme))
             .disabled(disabled || panel.editor_protocol_locked())
-            .dropdown_menu(move |mut menu, _, _| {
+            .dropdown_menu(move |menu, _, _| {
+                let mut menu = crate::ui_popup::dropdown_menu(menu, theme);
                 for (protocol, title) in &options {
                     let protocol = *protocol;
                     let title = *title;
                     let owner = owner.clone();
                     menu = menu.item(
                         PopupMenuItem::new(title)
+                            .icon(editor_protocol_icon_name(protocol))
                             .checked(selected_plugin.is_none() && protocol == selected)
                             .disabled(disabled || protocol == preserved_disabled)
                             .on_click(move |_, window, app| {
@@ -2639,13 +2670,16 @@ fn protocol_picker(
                 for (type_id, title) in plugin_options.iter().cloned() {
                     let owner = owner.clone();
                     let checked = selected_plugin.as_deref() == Some(type_id.as_str());
-                    menu = menu.item(PopupMenuItem::new(title).checked(checked).on_click(
-                        move |_, window, app| {
-                            owner.update(app, |panel, cx| {
-                                panel.activate_plugin_form(&type_id, window, cx)
-                            });
-                        },
-                    ));
+                    menu = menu.item(
+                        PopupMenuItem::new(title)
+                            .icon(plugin_host_icon_name())
+                            .checked(checked)
+                            .on_click(move |_, window, app| {
+                                owner.update(app, |panel, cx| {
+                                    panel.activate_plugin_form(&type_id, window, cx)
+                                });
+                            }),
+                    );
                 }
                 menu
             })
@@ -2678,14 +2712,7 @@ fn protocol_picker(
                 theme,
             )
             .debug_selector(move || format!("connections-protocol-{protocol:?}"))
-            .icon(match protocol {
-                Some(RemoteProtocol::Ssh | RemoteProtocol::Telnet | RemoteProtocol::Serial) => {
-                    IconName::SquareTerminal
-                }
-                Some(RemoteProtocol::Sftp) => IconName::FolderOpen,
-                Some(RemoteProtocol::Rdp) => IconName::Frame,
-                None => IconName::SquareTerminal,
-            })
+            .icon(editor_protocol_icon_name(protocol))
             .h(rems(2.5))
             .flex_shrink_0()
             .on_click(cx.listener(move |panel, _: &ClickEvent, window, cx| {
@@ -2705,7 +2732,7 @@ fn protocol_picker(
                 disabled || panel.editor_protocol_locked(),
                 theme,
             )
-            .icon(gpui_kit::assets::IconName::Box)
+            .icon(plugin_host_icon_name())
             .h(rems(2.5))
             .flex_shrink_0()
             .on_click(cx.listener(move |panel, _: &ClickEvent, window, cx| {

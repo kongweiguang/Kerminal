@@ -165,3 +165,35 @@ fn dropping_queue_view_cancels_in_flight_history_cleanup() {
 
     assert!(cancellation.is_cancelled());
 }
+
+/// 取消和放弃暂停项均须防重入；在途放弃还必须与清理历史和续传互斥，避免并发操作同一断点。
+///
+/// @author kongweiguang
+#[test]
+fn transfer_cancel_and_discard_guard_reentry_and_clear_exclusion() {
+    let mut queue = TransferQueueUi::default();
+    let id = TransferId::new();
+
+    assert!(queue.begin_transfer_cancel(id.clone()));
+    assert!(queue.is_cancelling_transfer(&id));
+    assert!(!queue.begin_transfer_cancel(id.clone()));
+    queue.finish_transfer_cancel(&id);
+    assert!(!queue.is_cancelling_transfer(&id));
+    assert!(queue.begin_transfer_cancel(id.clone()));
+    queue.finish_transfer_cancel(&id);
+
+    assert!(queue.begin_transfer_discard(id.clone()));
+    assert!(queue.is_discarding_transfer(&id));
+    assert!(queue.has_pending_discard());
+    assert!(!queue.begin_transfer_discard(id.clone()));
+    assert!(!queue.begin_transfer_retry(id.clone()));
+    assert!(queue.begin_clear_completed_history().is_none());
+
+    queue.finish_transfer_discard(&id);
+    assert!(!queue.is_discarding_transfer(&id));
+    assert!(!queue.has_pending_discard());
+    assert!(queue.begin_clear_completed_history().is_some());
+    assert!(!queue.begin_transfer_discard(id.clone()));
+    queue.finish_clear_completed_history();
+    assert!(queue.begin_transfer_discard(id));
+}

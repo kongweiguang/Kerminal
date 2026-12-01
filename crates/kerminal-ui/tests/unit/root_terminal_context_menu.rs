@@ -136,9 +136,6 @@ fn only_split_menu_actions_anchor_terminal_focus_before_handoff() {
         TerminalContextMenuAction::CopySelection,
         TerminalContextMenuAction::ClearSelection,
         TerminalContextMenuAction::SelectAll,
-        TerminalContextMenuAction::CopyLastCommandOutput,
-        TerminalContextMenuAction::QuickSelect,
-        TerminalContextMenuAction::ToggleCopyMode,
         TerminalContextMenuAction::Paste,
         TerminalContextMenuAction::Search,
         TerminalContextMenuAction::ClearScrollback,
@@ -148,20 +145,14 @@ fn only_split_menu_actions_anchor_terminal_focus_before_handoff() {
     }
 }
 
-/// 新增的命令输出复制、快速选择、Vi 复制模式与清空历史动作都必须锚定回原 binding 后执行，
-/// 避免未聚焦分屏上的右键动作落到其它终端。
+/// 清空历史动作必须锚定回原 binding 后执行，避免未聚焦分屏上的右键动作落到其它终端。
 ///
 /// @author kongweiguang
 #[test]
 fn context_menu_target_anchor_covers_command_output_selection_and_scrollback_actions() {
-    for action in [
-        TerminalContextMenuAction::CopyLastCommandOutput,
-        TerminalContextMenuAction::QuickSelect,
-        TerminalContextMenuAction::ToggleCopyMode,
-        TerminalContextMenuAction::ClearScrollback,
-    ] {
-        assert!(terminal_context_menu_requires_target_anchor(action));
-    }
+    assert!(terminal_context_menu_requires_target_anchor(
+        TerminalContextMenuAction::ClearScrollback
+    ));
     for action in [
         TerminalContextMenuAction::CopySelection,
         TerminalContextMenuAction::ClearSelection,

@@ -24,8 +24,8 @@ use kerminal_application::{
     platform::ExternalProtocolService,
     preferences::{
         AgentLauncherSettings, InterfaceLanguage, PreferencesService, ProfileDraft, ProfileService,
-        SettingsSnapshot, TerminalColorScheme, ThemeImportFileLoader, VersionedProfile,
-        VersionedSettings, WorkbenchLayoutSettings,
+        SettingsSnapshot, TerminalColorScheme, ThemeImportFileLoader, ToolRailToolId,
+        VersionedProfile, VersionedSettings, WorkbenchLayoutSettings,
     },
 };
 use kerminal_domain::preferences::{
@@ -109,8 +109,6 @@ pub enum PreferencesEvent {
     },
     /// 管理器读取当前配置失败；不能据此启用上次未知写入的重试。
     AgentLauncherReadBackFailed { message: String },
-    /// Root 快捷调整工具栏的 CAS 写入失败时单独回报，保证面板隐藏时也能展示恢复入口。
-    ToolRailSaveFailed { message: String },
     /// 只确认此 request 的持久化布局；Root 不得用旧收据恢复较新的运行态布局。
     WorkbenchLayoutPersisted {
         request_id: u64,
@@ -124,6 +122,8 @@ pub enum PreferencesEvent {
     },
     /// 用户完成 dirty-close 选择后请求 Root 恢复打开设置前的工作区页面。
     CloseRequested,
+    /// 从主机编辑表单跳转至设置页时，用户点击顶部上下文条请求返回主机编辑表单。
+    ReturnToHostEditorRequested,
     /// 扩展页请求重启；设置弹框保留，Root 负责会话确认与退出收尾。
     ExtensionsRestartRequested,
     /// 确认层显隐变化时更新 Root 焦点陷阱，避免同时注册父子陷阱。
@@ -267,6 +267,7 @@ pub(super) fn localized_error(error: &AppError) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PreferencesSection {
     Appearance,
+    Toolbar,
     Terminal,
     KeywordHighlights,
     CommandSuggestions,
@@ -518,6 +519,11 @@ pub struct PreferencesPanel {
     pub(super) profile_delete_outcome_unknown: bool,
     pub(super) profile_unknown_readback: Option<Option<VersionedProfile>>,
     pub(super) section: PreferencesSection,
+    /// 当前窗口已注册的外部插件工具展示元数据，供“工具栏”分类动态呈现插件名称、说明与图标。
+    pub(super) registered_plugin_tools:
+        Vec<(ToolRailToolId, crate::plugins::tools::ToolPresentation)>,
+    /// 由主机编辑表单跳转进入设置页时显示顶部轻量返回条，默认隐藏。
+    pub(super) return_to_host_editor: bool,
     pub(super) navigation_search: Entity<InputState>,
     pub(super) navigation_search_query: String,
     pub(super) selected_navigation_target: Option<String>,
@@ -531,7 +537,6 @@ pub struct PreferencesPanel {
     settings_window: AnyWindowHandle,
     pub(super) settings_panel_focus: FocusHandle,
     pub(super) settings_content_focus: gpui_kit::FocusHandle,
-    pub(super) settings_close_focus: gpui_kit::FocusHandle,
     pub(super) close_confirmation_focus: LeaveConfirmationFocus,
     pub(super) profile_switch_confirmation_focus: LeaveConfirmationFocus,
     pub(super) profile_reload_confirmation_focus: LeaveConfirmationFocus,
@@ -557,9 +562,8 @@ pub struct PreferencesPanel {
     pub(super) settings_issues: Vec<SettingsIssue>,
     pub(super) profile_issues: Vec<ProfileIssue>,
     pub(super) status: Option<String>,
+    pub(super) status_is_error: bool,
     pub(super) settings_success_status: Option<SettingsSuccessStatus>,
-    /// 区分工作台右键触发的即时保存，让 Root 获得其失败回执而不改变普通设置保存语义。
-    pub(super) pending_tool_rail_save: bool,
     /// 管理器 CAS 事务的自有回执状态；失败读回只投影 Agent 字段，不重置共享设置草稿。
     agent_launcher_manager: custom_agent::AgentLauncherManagerState,
     /// 有界的末意图/在途关联，不复制 ConfigDraft 的保存状态机。
@@ -754,6 +758,8 @@ impl PreferencesPanel {
             profile_delete_outcome_unknown: false,
             profile_unknown_readback: None,
             section: PreferencesSection::Appearance,
+            registered_plugin_tools: Vec::new(),
+            return_to_host_editor: false,
             navigation_search,
             navigation_search_query: String::new(),
             selected_navigation_target: None,
@@ -767,7 +773,6 @@ impl PreferencesPanel {
             settings_window: window.window_handle(),
             settings_panel_focus: cx.focus_handle(),
             settings_content_focus: cx.focus_handle(),
-            settings_close_focus: cx.focus_handle(),
             close_confirmation_focus: LeaveConfirmationFocus::new(cx),
             profile_switch_confirmation_focus: LeaveConfirmationFocus::new(cx),
             profile_reload_confirmation_focus: LeaveConfirmationFocus::new(cx),
@@ -793,8 +798,8 @@ impl PreferencesPanel {
             settings_issues: Vec::new(),
             profile_issues: Vec::new(),
             status: None,
+            status_is_error: false,
             settings_success_status: None,
-            pending_tool_rail_save: false,
             agent_launcher_manager: custom_agent::AgentLauncherManagerState::default(),
             workbench_layout_requests: workbench_layout::WorkbenchLayoutRequests::default(),
             loading_settings: false,
@@ -926,7 +931,7 @@ impl PreferencesPanel {
                 window.focus(&focus.keep_editing, cx);
             }
         } else {
-            window.focus(&self.settings_close_focus, cx);
+            window.focus(&self.settings_content_focus, cx);
         }
     }
 
@@ -1071,7 +1076,7 @@ impl PreferencesPanel {
                     {
                         window.focus(&focus, cx);
                     } else {
-                        window.focus(&panel.settings_close_focus, cx);
+                        window.focus(&panel.settings_content_focus, cx);
                     }
                 });
             });
@@ -1167,7 +1172,23 @@ impl PreferencesPanel {
         self.request_close(cx);
     }
 
-    /// 侧栏与根快捷键共享导航变更；切换仅改视图选择并清除字段级高亮，不影响草稿或 revision。
+    /// 切换分类时清理一次性的页内状态提示（如复制模板、文件选择提示），防止旧提示串页；
+    /// 正在写入设置时的保存中提示保留，避免丢失实时进度反馈。
+    ///
+    /// @author kongweiguang
+    pub(super) fn clear_transient_status(&mut self) {
+        let saving = self
+            .settings
+            .as_ref()
+            .is_some_and(|draft| draft.status() == super::DraftStatus::Saving);
+        if !saving {
+            self.status = None;
+            self.status_is_error = false;
+            self.settings_success_status = None;
+        }
+    }
+
+    /// 侧栏与根快捷键共享导航变更；切换仅改视图选择并清除字段级高亮与一次性提示，不影响草稿或 revision。
     ///
     /// @author kongweiguang
     pub(super) fn select_section(&mut self, section: PreferencesSection, cx: &mut Context<Self>) {
@@ -1178,6 +1199,9 @@ impl PreferencesPanel {
         if section != PreferencesSection::Shortcuts {
             self.cancel_shortcut_capture(cx);
         }
+        if self.section != section {
+            self.clear_transient_status();
+        }
         self.section = section;
         self.selected_navigation_target = None;
         cx.notify();
@@ -1187,6 +1211,35 @@ impl PreferencesPanel {
     /// @author kongweiguang
     pub(crate) fn show_profiles(&mut self, cx: &mut Context<Self>) {
         self.select_section(PreferencesSection::Profiles, cx);
+    }
+
+    /// 工作台快捷入口复用设置导航直达工具栏配置页，保留当前设置与 Profile 草稿。
+    ///
+    /// @author kongweiguang
+    pub fn show_toolbar(&mut self, cx: &mut Context<Self>) {
+        self.select_section(PreferencesSection::Toolbar, cx);
+    }
+
+    /// 同步当前窗口已注册的外部插件工具展示信息，供工具栏配置页呈现名称、说明与图标。
+    ///
+    /// @author kongweiguang
+    pub fn set_registered_plugin_tools(
+        &mut self,
+        tools: Vec<(ToolRailToolId, crate::plugins::tools::ToolPresentation)>,
+        cx: &mut Context<Self>,
+    ) {
+        self.registered_plugin_tools = tools;
+        cx.notify();
+    }
+
+    /// 控制设置页顶部“返回主机编辑”轻量上下文条的显隐，不触碰草稿或当前导航分类。
+    ///
+    /// @author kongweiguang
+    pub fn set_return_to_host_editor(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if self.return_to_host_editor != visible {
+            self.return_to_host_editor = visible;
+            cx.notify();
+        }
     }
 
     /// 根视图初始加载时读取当前完整快照，避免从另一处拼装第二份运行态设置。

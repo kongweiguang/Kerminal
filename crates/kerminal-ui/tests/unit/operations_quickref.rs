@@ -88,3 +88,32 @@ fn quickref_labels_match_main_tool_panel_order() {
         ]
     );
 }
+
+/// 含 `work`/`logs` 示例占位名的命令标记为模板，禁止一键回车在远端直接执行。
+///
+/// @author kongweiguang
+#[test]
+fn quickref_placeholder_commands_are_marked_template_only() {
+    let template_displays = commands()
+        .iter()
+        .filter(|item| item.template_only)
+        .map(|item| item.display)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        template_displays,
+        vec![
+            "tmux new -s work",
+            "tmux attach -t work",
+            "tmux switch-client -t work",
+            "tmux new-window -n logs",
+            "tmux list-windows -t work",
+        ]
+    );
+    assert!(
+        commands()
+            .iter()
+            .filter(|item| !item.template_only)
+            .all(|item| !item.display.contains("work") && !item.display.contains("logs"))
+    );
+    assert!(shortcuts().iter().all(|item| !item.template_only));
+}

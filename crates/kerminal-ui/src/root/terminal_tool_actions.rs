@@ -524,9 +524,16 @@ pub(super) fn run_log_action(
 
     let tools = source;
     tools.update(cx, |tools, cx| tools.set_log_pending(&session_id, true, cx));
+    cx.notify();
     let sessions = root.services.sessions.clone();
     let executor = root.services.executor.clone();
     let request_session_id = session_id.clone();
+    let recording_title = root
+        .workspace_runtime
+        .pane_for_session(&session_id)
+        .cloned()
+        .map(|pane_id| root.workspace_pane_title(&pane_id, cx).to_string())
+        .filter(|title| !title.trim().is_empty());
     let expected_binding = root.terminal_view_bindings.get(&session_id).cloned();
     let callback_binding = expected_binding.clone();
 
@@ -556,6 +563,7 @@ pub(super) fn run_log_action(
                             cancellation.clone(),
                             SessionLogStartRequest {
                                 session_id: request_session_id.clone(),
+                                title: recording_title,
                                 shell,
                                 cwd,
                                 format,
@@ -609,9 +617,42 @@ pub(super) fn run_log_action(
             {
                 return;
             }
+            let mut should_refresh_recordings = false;
             tools.update(cx, |tools, cx| match result {
                 Ok(outcome) => {
                     if let Some(state) = outcome.state {
+                        if outcome.error.is_none() {
+                            match action {
+                                LogAction::Start(format) if state.active => {
+                                    let ext = match format {
+                                        SessionLogFormat::PlainText => ".log",
+                                        SessionLogFormat::AsciicastV2 => ".cast",
+                                    };
+                                    root.status = Some(crate::locale::text(
+                                        format!("已开始录制终端 ({ext})，再次点击页头红点即可停止。"),
+                                        format!("Recording started ({ext}). Click the red indicator in the header to stop."),
+                                    ));
+                                    should_refresh_recordings = true;
+                                }
+                                LogAction::Stop if !state.active => {
+                                    let file_label = state
+                                        .path
+                                        .as_deref()
+                                        .and_then(|path| std::path::Path::new(path).file_name())
+                                        .and_then(|name| name.to_str())
+                                        .unwrap_or("session.log");
+                                    let size_label = crate::features::commands::format_byte_size_label(
+                                        state.bytes_written,
+                                    );
+                                    root.status = Some(crate::locale::text(
+                                        format!("录制已保存：{file_label} ({size_label})"),
+                                        format!("Recording saved: {file_label} ({size_label})"),
+                                    ));
+                                    should_refresh_recordings = true;
+                                }
+                                _ => {}
+                            }
+                        }
                         tools.set_log_state(&session_id, state, cx);
                     } else {
                         tools.set_log_pending(&session_id, false, cx);
@@ -628,6 +669,9 @@ pub(super) fn run_log_action(
                     root.status = Some(message.into());
                 }
             });
+            if should_refresh_recordings {
+                root.refresh_recordings_panel(cx);
+            }
             cx.notify();
         });
     });

@@ -7,12 +7,12 @@ use super::{
     WorkspaceCloseBatchIntent, WorkspaceFileTabAction, WorkspaceNameEditKeyAction,
     WorkspaceNameEditTarget, WorkspaceTabEvent, WorkspaceTabGroupProjection, WorkspaceTabKind,
     WorkspaceTabProjection, WorkspaceTabTrackSection, WorkspaceTabs, WorkspaceTabsCreateEvent,
-    append_shared_sftp_workbench_projection, capture_workspace_name_edit_key, group_color_actions,
-    group_drop_before_id, invalidate_tab_reveal_for_group_change, minimal_active_tab_reveal_offset,
-    next_tab_drag_scroll_offset, partition_shared_sftp_workbench_close_batch,
-    reconcile_active_tab_reveal_projection, should_enable_ungrouped_drop_target,
-    should_show_workspace_group_header, tab_drop_event, tab_drop_placement,
-    take_workspace_name_edit_key_action, trailing_tab_drop_event, ungrouped_tab_drop_event,
+    append_shared_sftp_workbench_projection, capture_workspace_name_edit_key, group_color_presets,
+    group_header_drop_event, hsla_to_custom_hex, invalidate_tab_reveal_for_group_change,
+    minimal_active_tab_reveal_offset, next_tab_drag_scroll_offset,
+    partition_shared_sftp_workbench_close_batch, reconcile_active_tab_reveal_projection,
+    should_enable_ungrouped_drop_target, should_show_workspace_group_header, tab_drop_event,
+    tab_drop_placement, take_workspace_name_edit_key_action, trailing_tab_drop_event,
     validate_group_title, workspace_file_context_action_events, workspace_name_edit_event,
     workspace_tab_event_targets, workspace_tab_track_width_budget,
 };
@@ -52,7 +52,7 @@ fn tab_picker_visibility_tracks_overflow_without_self_locking() {
     assert!(!should_show(px(0.), true));
 }
 
-/// 总列表不按滚动或组折叠过滤，完整长标题、活动标记和稳定 ID 与标签显示顺序保持一致。
+/// 总列表按穿插显示顺序保留全部折叠组与未分组标签，完整长标题、活动标记和稳定 ID 不被过滤。
 /// 菜单快照独立于后续投影排序，避免点击旧菜单时用新索引激活错误标签。
 ///
 /// @author kongweiguang
@@ -70,13 +70,17 @@ fn tab_picker_keeps_collapsed_and_ungrouped_tabs_with_stable_identities() {
     tabs.groups = vec![collapsed, group("group-a", "First group", 0)];
     tabs.show_tab_numbers = true;
 
-    let captured = tabs.tab_picker_entries();
+    let captured = tabs
+        .tab_picker_entries_with_groups()
+        .into_iter()
+        .map(|(id, title, active, _)| (id, title, active))
+        .collect::<Vec<_>>();
     assert_eq!(
         captured,
         vec![
             (
-                TabId::parse("tab-first").unwrap(),
-                SharedString::from("3  First"),
+                TabId::parse("tab-loose").unwrap(),
+                SharedString::from("1  Loose"),
                 false,
             ),
             (
@@ -85,21 +89,19 @@ fn tab_picker_keeps_collapsed_and_ungrouped_tabs_with_stable_identities() {
                 true,
             ),
             (
-                TabId::parse("tab-loose").unwrap(),
-                SharedString::from("1  Loose"),
+                TabId::parse("tab-first").unwrap(),
+                SharedString::from("3  First"),
                 false,
             ),
         ]
     );
 
     tabs.projection.swap(0, 1);
+    let after_swap = tabs.tab_picker_entries_with_groups();
     assert_eq!(captured[1].0.as_str(), "tab-hidden");
-    assert_eq!(tabs.tab_picker_entries()[1].0, captured[1].0);
+    assert_eq!(after_swap[0].0, captured[1].0);
     assert_eq!(captured[1].1.as_ref(), "2  完整而未省略的长标签标题");
-    assert_eq!(
-        tabs.tab_picker_entries()[1].1.as_ref(),
-        "1  完整而未省略的长标签标题"
-    );
+    assert_eq!(after_swap[0].1.as_ref(), "1  完整而未省略的长标签标题");
 }
 
 /// 文件右键事件捕获原 TabId；其他标签类型不生成会误操作文件的动作。
@@ -475,20 +477,14 @@ fn active_identity_change_creates_one_reveal_for_new_tab() {
     assert_eq!(request.expected_offset, expected_offset);
 }
 
-/// 调色菜单的九个选择必须始终落到同一稳定组 ID，默认项只清除颜色而不丢失目标。
+/// 调色菜单的九个预设顺序稳定，默认项为 `None` 以清除自定义或预设强调色。
 ///
 /// @author kongweiguang
 #[test]
-fn group_color_actions_keep_target_and_complete_palette() {
-    let colors = group_color_actions("group-a")
+fn group_color_presets_keep_complete_palette_order() {
+    let colors = group_color_presets()
         .into_iter()
-        .map(|(_, _, event)| match event {
-            WorkspaceTabEvent::SetGroupColor { group_id, color } => {
-                assert_eq!(group_id, "group-a");
-                color
-            }
-            other => panic!("unexpected group color action: {other:?}"),
-        })
+        .map(|(_, _, color)| color)
         .collect::<Vec<_>>();
 
     assert_eq!(
@@ -507,19 +503,19 @@ fn group_color_actions_keep_target_and_complete_palette() {
     );
 }
 
-/// 无命名组时不额外显示未分组行；有命名组时保留非空区与拖动期间的空 drop target。
+/// 只有真实命名组才显示分组标题；未分组标签始终以普通标签呈现，不生成“未分组”伪组头。
 ///
 /// @author kongweiguang
 #[test]
-fn workspace_group_header_visibility_hides_only_idle_empty_ungrouped() {
+fn workspace_group_header_visibility_never_shows_header_for_ungrouped_tabs() {
     assert!(should_show_workspace_group_header(
         Some("group-a"),
         true,
         false,
         false
     ));
-    assert!(should_show_workspace_group_header(None, true, true, false));
-    assert!(should_show_workspace_group_header(None, true, false, true));
+    assert!(!should_show_workspace_group_header(None, true, true, false));
+    assert!(!should_show_workspace_group_header(None, true, false, true));
     assert!(!should_show_workspace_group_header(
         None, true, false, false
     ));
@@ -534,7 +530,7 @@ fn workspace_group_header_visibility_hides_only_idle_empty_ungrouped() {
     ));
 }
 
-/// 未分组目标只在有组且存在活动拖拽时临时扩张，并将稳定 TabId 映射为清组意图。
+/// 溢出拖拽投放槽只在存在命名组且处于活动拖拽期间启用，空闲态不占轨道空间。
 ///
 /// @author kongweiguang
 #[test]
@@ -543,15 +539,54 @@ fn ungrouped_drop_target_requires_groups_and_active_drag() {
     assert!(!should_enable_ungrouped_drop_target(false, true));
     assert!(!should_enable_ungrouped_drop_target(true, false));
     assert!(should_enable_ungrouped_drop_target(true, true));
+}
 
-    let tab_id = TabId::parse("tab-source").expect("valid tab ID");
+/// Chrome/Edge 风格穿插分段把未分组标签保留在原位，并准确计算分组相对相邻普通标签/分组的可移动方向。
+///
+/// @author kongweiguang
+#[test]
+fn interleaved_sections_preserve_ungrouped_positions_and_group_step_bounds() {
+    let mut tabs = WorkspaceTabs::new(vec![
+        tab("tab-1", "One", None),
+        tab("tab-2", "Two", Some("group-a")),
+        tab("tab-3", "Three", Some("group-a")),
+        tab("tab-4", "Four", None),
+        tab("tab-5", "Five", None),
+    ]);
+    tabs.groups = vec![group("group-a", "A", 0)];
+
     assert_eq!(
-        ungrouped_tab_drop_event(tab_id.clone()),
-        WorkspaceTabEvent::MoveToGroup {
-            tab_id,
-            group_id: None,
-        }
+        tabs.grouped_indices(),
+        vec![
+            (None, vec![0]),
+            (Some("group-a".to_owned()), vec![1, 2]),
+            (None, vec![3, 4]),
+        ]
     );
+    assert_eq!(tabs.can_move_group_step("group-a"), (true, true));
+
+    let mut leading_group_tabs = WorkspaceTabs::new(vec![
+        tab("tab-1", "One", Some("group-a")),
+        tab("tab-2", "Two", None),
+    ]);
+    leading_group_tabs.groups = vec![group("group-a", "A", 0)];
+    assert_eq!(
+        leading_group_tabs.can_move_group_step("group-a"),
+        (false, true)
+    );
+}
+
+/// 自定义十六进制颜色在 UI 色值和 HSLA 往返转换中保持精度一致。
+///
+/// @author kongweiguang
+#[test]
+fn custom_group_color_tint_and_hex_conversion_roundtrip() {
+    let color =
+        kerminal_application::workspace::WorkspaceTabGroupColor::parse_custom_hex("#22C55E")
+            .expect("valid hex color");
+    let expected: gpui_kit::Hsla = gpui_kit::rgb(0x22c55e).into();
+    assert_eq!(hsla_to_custom_hex(expected), "#22c55e");
+    assert_eq!(color.custom_rgb(), Some(0x22c55e));
 }
 
 /// 尾部投放只发源标签末尾意图，避免合成工作台成为被拒绝的持久化落点。
@@ -684,11 +719,11 @@ fn tab_numbers_follow_global_projection_order() {
     assert_eq!(tabs.display_title(2).to_string(), "3  C");
 }
 
-/// 投影保留空组与空未分组数据；标题可见性另由活动拖拽策略决定。
+/// 投影保留外部历史文件残留的空组以便可见清理，但不再合成空的 `(None, [])` 伪未分组段。
 ///
 /// @author kongweiguang
 #[test]
-fn grouped_projection_keeps_empty_groups_and_ungrouped_target() {
+fn grouped_projection_keeps_empty_groups_without_synthetic_empty_ungrouped() {
     let mut tabs = WorkspaceTabs::new(vec![tab("tab-a", "A", Some("group-b"))]);
     tabs.groups = vec![
         group("group-b", "Operations", 0),
@@ -700,7 +735,6 @@ fn grouped_projection_keeps_empty_groups_and_ungrouped_target() {
         vec![
             (Some("group-b".to_owned()), vec![0]),
             (Some("group-empty".to_owned()), vec![]),
-            (None, vec![]),
         ]
     );
 }
@@ -797,31 +831,60 @@ fn tab_drop_placement_uses_target_half() {
     );
 }
 
-/// 组头按左右半区换算成 controller 的 before-group 契约，尾组后半区提交追加。
+/// 组头拖放到其它组头按左右半区直接绑定目标组首/末成员，保证穿插排布中精确落位且不自拖或命中空组。
 ///
 /// @author kongweiguang
 #[test]
-fn group_drop_placement_handles_before_after_append_and_stale_target() {
-    let ordered = vec![
-        "group-a".to_owned(),
-        "group-b".to_owned(),
-        "group-c".to_owned(),
-    ];
+fn group_header_drop_targets_first_or_last_member_and_ignores_self_or_empty() {
+    let first = TabId::parse("tab-b1").unwrap();
+    let last = TabId::parse("tab-b2").unwrap();
 
     assert_eq!(
-        group_drop_before_id(&ordered, "group-b", TabDropPlacement::Before),
-        Some(Some("group-b".to_owned()))
+        group_header_drop_event(
+            "group-a",
+            "group-b",
+            Some(&first),
+            Some(&last),
+            TabDropPlacement::Before,
+        ),
+        Some(WorkspaceTabEvent::DropGroupOnTab {
+            group_id: "group-a".to_owned(),
+            target_tab_id: first.clone(),
+            placement: TabDropPlacement::Before,
+        })
     );
     assert_eq!(
-        group_drop_before_id(&ordered, "group-b", TabDropPlacement::After),
-        Some(Some("group-c".to_owned()))
+        group_header_drop_event(
+            "group-a",
+            "group-b",
+            Some(&first),
+            Some(&last),
+            TabDropPlacement::After,
+        ),
+        Some(WorkspaceTabEvent::DropGroupOnTab {
+            group_id: "group-a".to_owned(),
+            target_tab_id: last.clone(),
+            placement: TabDropPlacement::After,
+        })
     );
     assert_eq!(
-        group_drop_before_id(&ordered, "group-c", TabDropPlacement::After),
-        Some(None)
+        group_header_drop_event(
+            "group-b",
+            "group-b",
+            Some(&first),
+            Some(&last),
+            TabDropPlacement::After,
+        ),
+        None
     );
     assert_eq!(
-        group_drop_before_id(&ordered, "missing", TabDropPlacement::After),
+        group_header_drop_event(
+            "group-a",
+            "group-empty",
+            None,
+            None,
+            TabDropPlacement::After
+        ),
         None
     );
 }

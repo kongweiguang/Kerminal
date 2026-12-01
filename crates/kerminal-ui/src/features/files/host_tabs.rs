@@ -282,6 +282,9 @@ impl FilesPane {
                 self.panels[index].generation = self.host_picker.host_tabs.panel_generations[index];
                 self.host_picker.host_tabs.active[index] = None;
                 self.host_picker.target_unselected[index] = true;
+                if self.active_side == index && !self.host_picker.target_unselected[1 - index] {
+                    self.activate_side(1 - index, cx);
+                }
                 self.emit_transfer_endpoints_changed(cx);
             }
         }

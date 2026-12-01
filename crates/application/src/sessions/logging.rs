@@ -81,6 +81,8 @@ pub enum SessionLogFormat {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SessionLogStartRequest {
     pub session_id: SessionId,
+    /// 可选的可读终端/主机标题（例如 `172.16.40.21 (root)` 或 `PowerShell 7`），写入脱敏头部供列表辨识。
+    pub title: Option<String>,
     pub shell: String,
     pub cwd: Option<String>,
     pub format: SessionLogFormat,
@@ -155,6 +157,43 @@ pub enum OutputRecordResult {
     },
 }
 
+/// 持久化或录制中的终端日志/回放文件元数据；正文只在用户显式打开时读取。
+///
+/// @author kongweiguang
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SessionLogRecord {
+    /// 目录内唯一文件名（单段名，不含路径分隔符，防止路径穿越）。
+    pub file_name: String,
+    /// 从文件头读取的可读终端/主机标题（例如 `172.16.40.21 (root)` 或 `PowerShell 7`），旧文件可能为空。
+    pub title: Option<String>,
+    /// 供内置编辑器打开、复制路径使用的绝对文件路径。
+    pub path: String,
+    /// 文件格式（`.log` 或 `.cast`）。
+    pub format: SessionLogFormat,
+    /// true 表示由当前终端输出快照导出（`export-`），false 表示实时会话录制（`session-`）。
+    pub exported: bool,
+    /// true 表示当前有活动 writer 正在持续写入该文件。
+    pub active: bool,
+    /// 活动录制所属会话 ID，用于在列表中直接停止。
+    pub active_session_id: Option<SessionId>,
+    /// 文件当前字节数。
+    pub bytes: u64,
+    /// 最近修改 Unix 时间戳（秒），用于倒序排序与展示。
+    pub modified_unix_secs: u64,
+}
+
+/// 导出当前终端完整缓冲区为脱敏纯文本文件的请求。
+///
+/// @author kongweiguang
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SessionLogExportRequest {
+    pub session_id: SessionId,
+    pub title: String,
+    pub shell: String,
+    pub cwd: Option<String>,
+    pub content: String,
+}
+
 /// 文件日志持久化端口；业务调用始终显式给出 SessionId。
 #[async_trait]
 pub trait SessionLogRepository: Send + Sync + 'static {
@@ -178,6 +217,44 @@ pub trait SessionLogRepository: Send + Sync + 'static {
         cancellation: CancellationToken,
         session_id: SessionId,
     ) -> AppResult<SessionLogState>;
+
+    /// 列出录制目录中的全部 `.log` / `.cast` 文件并合并当前活动录制状态。
+    ///
+    /// @author kongweiguang
+    async fn list_records(
+        &self,
+        _cancellation: CancellationToken,
+    ) -> AppResult<Vec<SessionLogRecord>> {
+        Err(crate::AppError::unsupported(
+            "当前构建未启用录制记录列表能力",
+        ))
+    }
+
+    /// 删除单条已结束的录制或导出文件；活动中的录制必须先停止再删。
+    ///
+    /// @author kongweiguang
+    async fn delete_record(
+        &self,
+        _cancellation: CancellationToken,
+        _file_name: String,
+    ) -> AppResult<()> {
+        Err(crate::AppError::unsupported(
+            "当前构建未启用删除录制记录能力",
+        ))
+    }
+
+    /// 将当前终端脱敏文本快照一次性导出到同一录制目录，便于统一查看与管理。
+    ///
+    /// @author kongweiguang
+    async fn export_snapshot(
+        &self,
+        _cancellation: CancellationToken,
+        _request: SessionLogExportRequest,
+    ) -> AppResult<SessionLogRecord> {
+        Err(crate::AppError::unsupported(
+            "当前构建未启用终端输出导出能力",
+        ))
+    }
 }
 
 /// 原始 PTY reader 的轻量同步接口；实现必须有界、nonblocking，不能反压终端消费。
@@ -265,6 +342,38 @@ impl SessionLogService {
         session_id: SessionId,
     ) -> AppResult<SessionLogState> {
         self.repository.state(cancellation, session_id).await
+    }
+
+    /// 列出历史录制与导出记录，按活动录制置顶、最新时间倒序排列。
+    ///
+    /// @author kongweiguang
+    pub async fn list_records(
+        &self,
+        cancellation: CancellationToken,
+    ) -> AppResult<Vec<SessionLogRecord>> {
+        self.repository.list_records(cancellation).await
+    }
+
+    /// 安全删除单条历史录制或导出文件，拒绝路径穿越和删除正在录制中的文件。
+    ///
+    /// @author kongweiguang
+    pub async fn delete_record(
+        &self,
+        cancellation: CancellationToken,
+        file_name: String,
+    ) -> AppResult<()> {
+        self.repository.delete_record(cancellation, file_name).await
+    }
+
+    /// 导出当前终端内容到同一录制目录，返回新文件记录以便立即打开或定位。
+    ///
+    /// @author kongweiguang
+    pub async fn export_snapshot(
+        &self,
+        cancellation: CancellationToken,
+        request: SessionLogExportRequest,
+    ) -> AppResult<SessionLogRecord> {
+        self.repository.export_snapshot(cancellation, request).await
     }
 
     /// 用共享 SessionService 检查日志目标仍处于 runtime registry。

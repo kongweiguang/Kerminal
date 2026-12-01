@@ -5,6 +5,8 @@
 use super::TmuxQuickrefKind;
 
 /// 一条可复制或发送的固定参考内容，不接受用户提供的 shell 片段。
+/// 含 `work`/`logs` 等示例占位名的命令标记为 `template_only`，禁止一键回车执行，
+/// 防止用户误点在远端创建垃圾会话或执行报错。
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -14,6 +16,7 @@ pub(super) struct TmuxQuickrefItem {
     pub(super) display: &'static str,
     pub(super) payload: &'static str,
     pub(super) kind: TmuxQuickrefKind,
+    pub(super) template_only: bool,
 }
 
 const COMMANDS: [TmuxQuickrefItem; 10] = [
@@ -23,6 +26,7 @@ const COMMANDS: [TmuxQuickrefItem; 10] = [
         display: "tmux ls",
         payload: "tmux ls",
         kind: TmuxQuickrefKind::Command,
+        template_only: false,
     },
     TmuxQuickrefItem {
         label_zh: "新建名为 work 的会话",
@@ -30,6 +34,7 @@ const COMMANDS: [TmuxQuickrefItem; 10] = [
         display: "tmux new -s work",
         payload: "tmux new -s work",
         kind: TmuxQuickrefKind::Command,
+        template_only: true,
     },
     TmuxQuickrefItem {
         label_zh: "连接到 work 会话",
@@ -37,6 +42,7 @@ const COMMANDS: [TmuxQuickrefItem; 10] = [
         display: "tmux attach -t work",
         payload: "tmux attach -t work",
         kind: TmuxQuickrefKind::Command,
+        template_only: true,
     },
     TmuxQuickrefItem {
         label_zh: "命令方式退出当前连接",
@@ -44,6 +50,7 @@ const COMMANDS: [TmuxQuickrefItem; 10] = [
         display: "tmux detach-client",
         payload: "tmux detach-client",
         kind: TmuxQuickrefKind::Command,
+        template_only: false,
     },
     TmuxQuickrefItem {
         label_zh: "在 tmux 内切换会话",
@@ -51,6 +58,7 @@ const COMMANDS: [TmuxQuickrefItem; 10] = [
         display: "tmux switch-client -t work",
         payload: "tmux switch-client -t work",
         kind: TmuxQuickrefKind::Command,
+        template_only: true,
     },
     TmuxQuickrefItem {
         label_zh: "新建名为 logs 的窗口",
@@ -58,6 +66,7 @@ const COMMANDS: [TmuxQuickrefItem; 10] = [
         display: "tmux new-window -n logs",
         payload: "tmux new-window -n logs",
         kind: TmuxQuickrefKind::Command,
+        template_only: true,
     },
     TmuxQuickrefItem {
         label_zh: "左右分屏",
@@ -65,6 +74,7 @@ const COMMANDS: [TmuxQuickrefItem; 10] = [
         display: "tmux split-window -h",
         payload: "tmux split-window -h",
         kind: TmuxQuickrefKind::Command,
+        template_only: false,
     },
     TmuxQuickrefItem {
         label_zh: "上下分屏",
@@ -72,6 +82,7 @@ const COMMANDS: [TmuxQuickrefItem; 10] = [
         display: "tmux split-window -v",
         payload: "tmux split-window -v",
         kind: TmuxQuickrefKind::Command,
+        template_only: false,
     },
     TmuxQuickrefItem {
         label_zh: "查看 work 会话窗口",
@@ -79,6 +90,7 @@ const COMMANDS: [TmuxQuickrefItem; 10] = [
         display: "tmux list-windows -t work",
         payload: "tmux list-windows -t work",
         kind: TmuxQuickrefKind::Command,
+        template_only: true,
     },
     TmuxQuickrefItem {
         label_zh: "重新加载 tmux 配置",
@@ -86,6 +98,7 @@ const COMMANDS: [TmuxQuickrefItem; 10] = [
         display: "tmux source-file ~/.tmux.conf",
         payload: "tmux source-file ~/.tmux.conf",
         kind: TmuxQuickrefKind::Command,
+        template_only: false,
     },
 ];
 
@@ -96,6 +109,7 @@ const SHORTCUTS: [TmuxQuickrefItem; 10] = [
         display: "Ctrl-b d",
         payload: "\u{2}d",
         kind: TmuxQuickrefKind::Shortcut,
+        template_only: false,
     },
     TmuxQuickrefItem {
         label_zh: "新建窗口",
@@ -103,6 +117,7 @@ const SHORTCUTS: [TmuxQuickrefItem; 10] = [
         display: "Ctrl-b c",
         payload: "\u{2}c",
         kind: TmuxQuickrefKind::Shortcut,
+        template_only: false,
     },
     TmuxQuickrefItem {
         label_zh: "切到下一个窗口",
@@ -110,6 +125,7 @@ const SHORTCUTS: [TmuxQuickrefItem; 10] = [
         display: "Ctrl-b n",
         payload: "\u{2}n",
         kind: TmuxQuickrefKind::Shortcut,
+        template_only: false,
     },
     TmuxQuickrefItem {
         label_zh: "切到上一个窗口",
@@ -117,6 +133,7 @@ const SHORTCUTS: [TmuxQuickrefItem; 10] = [
         display: "Ctrl-b p",
         payload: "\u{2}p",
         kind: TmuxQuickrefKind::Shortcut,
+        template_only: false,
     },
     TmuxQuickrefItem {
         label_zh: "左右分屏",
@@ -124,6 +141,7 @@ const SHORTCUTS: [TmuxQuickrefItem; 10] = [
         display: "Ctrl-b %",
         payload: "\u{2}%",
         kind: TmuxQuickrefKind::Shortcut,
+        template_only: false,
     },
     TmuxQuickrefItem {
         label_zh: "上下分屏",
@@ -131,6 +149,7 @@ const SHORTCUTS: [TmuxQuickrefItem; 10] = [
         display: "Ctrl-b \"",
         payload: "\u{2}\"",
         kind: TmuxQuickrefKind::Shortcut,
+        template_only: false,
     },
     TmuxQuickrefItem {
         label_zh: "切换到下一个分屏",
@@ -138,6 +157,7 @@ const SHORTCUTS: [TmuxQuickrefItem; 10] = [
         display: "Ctrl-b o",
         payload: "\u{2}o",
         kind: TmuxQuickrefKind::Shortcut,
+        template_only: false,
     },
     TmuxQuickrefItem {
         label_zh: "关闭当前分屏，tmux 会确认",
@@ -145,6 +165,7 @@ const SHORTCUTS: [TmuxQuickrefItem; 10] = [
         display: "Ctrl-b x",
         payload: "\u{2}x",
         kind: TmuxQuickrefKind::Shortcut,
+        template_only: false,
     },
     TmuxQuickrefItem {
         label_zh: "进入复制模式",
@@ -152,6 +173,7 @@ const SHORTCUTS: [TmuxQuickrefItem; 10] = [
         display: "Ctrl-b [",
         payload: "\u{2}[",
         kind: TmuxQuickrefKind::Shortcut,
+        template_only: false,
     },
     TmuxQuickrefItem {
         label_zh: "查看 tmux 快捷键列表",
@@ -159,6 +181,7 @@ const SHORTCUTS: [TmuxQuickrefItem; 10] = [
         display: "Ctrl-b ?",
         payload: "\u{2}?",
         kind: TmuxQuickrefKind::Shortcut,
+        template_only: false,
     },
 ];
 

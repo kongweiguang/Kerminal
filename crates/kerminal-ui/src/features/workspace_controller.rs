@@ -328,8 +328,10 @@ impl WorkspaceController {
             selected_machine_id: self.snapshot.selected_machine_id.clone(),
             restore_status,
         };
+        let detached_group_id = detached.tab.tab_group_id().cloned();
         let mut candidate = self.snapshot.clone();
         remove_tab_from_snapshot(&mut candidate, index);
+        prune_empty_tab_group(&mut candidate, detached_group_id.as_ref());
         candidate
             .validate()
             .map_err(|_| AppError::invalid("转移后的工作区快照无效"))?;
@@ -781,6 +783,15 @@ impl WorkspaceController {
                 group_id,
                 before_group_id,
             } => self.move_tab_group(&group_id, before_group_id.as_deref()),
+            WorkspaceTabEvent::MoveGroupStep {
+                group_id,
+                direction,
+            } => self.move_tab_group_step(&group_id, direction),
+            WorkspaceTabEvent::DropGroupOnTab {
+                group_id,
+                target_tab_id,
+                placement,
+            } => self.drop_group_on_tab(&group_id, &target_tab_id, placement),
             WorkspaceTabEvent::Ungroup(group_id) => self.ungroup_tabs(&group_id),
         }?;
         self.mirror_selection_into_failed_split_candidate();
@@ -1677,21 +1688,10 @@ impl WorkspaceController {
             .terminal_layout()
             .map(TerminalLayoutNode::pane_ids)
             .unwrap_or_default();
+        let closed_group_id = tab.tab_group_id().cloned();
         let mut candidate = self.snapshot.clone();
         remove_tab_from_snapshot(&mut candidate, index);
-        if let Some(PendingTabCloseBatch {
-            intent: WorkspaceCloseBatchIntent::Group { group_id, .. },
-            ..
-        }) = &self.close_batch
-            && !candidate
-                .terminal_tabs
-                .iter()
-                .any(|tab| tab.tab_group_id().is_some_and(|id| id.as_str() == group_id))
-        {
-            candidate
-                .tab_groups
-                .remove(&WorkspaceTabGroupId::parse(group_id)?);
-        }
+        prune_empty_tab_group(&mut candidate, closed_group_id.as_ref());
         let operation = WorkspaceResourceOperation::CloseTab {
             operation_id: uuid::Uuid::new_v4().to_string(),
             tab_id: tab_id.clone(),
@@ -1897,14 +1897,8 @@ impl WorkspaceController {
         ordered_tabs.insert(destination, source_tab);
         candidate.terminal_tabs = ordered_tabs;
 
-        if let Some(source_group_id) = source_group_id
-            && Some(&source_group_id) != target_group_id.as_ref()
-            && !candidate
-                .terminal_tabs
-                .iter()
-                .any(|tab| tab.tab_group_id() == Some(&source_group_id))
-        {
-            candidate.tab_groups.remove(&source_group_id);
+        if Some(&source_group_id) != Some(&target_group_id) {
+            prune_empty_tab_group(&mut candidate, source_group_id.as_ref());
         }
 
         self.commit_local_change(candidate)
@@ -1942,20 +1936,15 @@ impl WorkspaceController {
         set_tab_group(&mut source_tab, None);
         ordered_tabs.push(source_tab);
         candidate.terminal_tabs = ordered_tabs;
-
-        if let Some(source_group_id) = source_group_id
-            && !candidate
-                .terminal_tabs
-                .iter()
-                .any(|tab| tab.tab_group_id() == Some(&source_group_id))
-        {
-            candidate.tab_groups.remove(&source_group_id);
-        }
+        prune_empty_tab_group(&mut candidate, source_group_id.as_ref());
 
         self.commit_local_change(candidate)
     }
 
-    /// 拖入已有 group 时只改稳定 group ID，不在 UI 层创建没有定义的组模型。
+    /// 移入目标分组时把源标签追加到目标组末尾（不让目标组反向跳位）；移出分组时尽量就近退出并保持连续，
+    /// 原组变空后统一清理，避免菜单路径残留空组。
+    ///
+    /// @author kongweiguang
     fn move_tab_to_group(
         &mut self,
         tab_id: &TabId,
@@ -1968,39 +1957,60 @@ impl WorkspaceController {
         {
             return Err(AppError::not_found("工作区标签组不存在"));
         }
-        let Some(tab) = self
-            .snapshot
-            .terminal_tabs
-            .iter_mut()
-            .find(|tab| tab.id() == tab_id)
+        let ordered_indices = ordered_tab_indices(&self.snapshot);
+        let Some(source_position) = ordered_indices
+            .iter()
+            .position(|index| self.snapshot.terminal_tabs[*index].id() == tab_id)
         else {
             return Err(AppError::not_found("工作区标签不存在"));
         };
-        if tab.tab_group_id() == group_id.as_ref() {
+        let source_index = ordered_indices[source_position];
+        let previous_group_id = self.snapshot.terminal_tabs[source_index]
+            .tab_group_id()
+            .cloned();
+        if previous_group_id == group_id {
             return Ok(WorkspaceControllerEffect::Unchanged);
         }
-        set_tab_group(tab, group_id);
-        self.mark_changed();
-        Ok(WorkspaceControllerEffect::Changed {
-            generation: self.generation,
-        })
+        let mut candidate = self.snapshot.clone();
+        let mut ordered_tabs = ordered_indices
+            .into_iter()
+            .map(|index| candidate.terminal_tabs[index].clone())
+            .collect::<Vec<_>>();
+        let mut source_tab = ordered_tabs.remove(source_position);
+        set_tab_group(&mut source_tab, group_id.clone());
+        let insert_at = if let Some(target_group_id) = &group_id {
+            ordered_tabs
+                .iter()
+                .rposition(|tab| tab.tab_group_id() == Some(target_group_id))
+                .map(|last_member| last_member + 1)
+                .unwrap_or(source_position.min(ordered_tabs.len()))
+        } else {
+            source_position.min(ordered_tabs.len())
+        };
+        ordered_tabs.insert(insert_at, source_tab);
+        candidate.terminal_tabs = ordered_tabs;
+        normalize_contiguous_tab_order(&mut candidate);
+        prune_empty_tab_group(&mut candidate, previous_group_id.as_ref());
+        self.commit_local_change(candidate)
     }
 
-    /// 新组创建与首个成员一起原子提交，避免持久化一个没有可操作入口的孤立分组。
+    /// 新组在源标签原位创建并自动轮选高区分度预设色；若源标签原属的旧组因此变空，一并清理。
+    ///
+    /// @author kongweiguang
     fn create_tab_group_for_tab(
         &mut self,
         tab_id: &TabId,
         raw_title: &str,
     ) -> AppResult<WorkspaceControllerEffect> {
         let title = validate_workspace_title(raw_title)?;
-        if !self
+        let Some(source_index) = self
             .snapshot
             .terminal_tabs
             .iter()
-            .any(|tab| tab.id() == tab_id)
-        {
+            .position(|tab| tab.id() == tab_id)
+        else {
             return Err(AppError::not_found("创建分组的标签已不存在"));
-        }
+        };
         ensure_unique_group_title(&self.snapshot, &title, None)?;
         let group_id = loop {
             let candidate = format!("group-{}", uuid::Uuid::new_v4());
@@ -2010,27 +2020,23 @@ impl WorkspaceController {
                 break parsed;
             }
         };
-        self.snapshot.tab_groups.insert(
+        let previous_group_id = self.snapshot.terminal_tabs[source_index]
+            .tab_group_id()
+            .cloned();
+        let auto_color = next_auto_tab_group_color(&self.snapshot.tab_groups);
+        let mut candidate = self.snapshot.clone();
+        candidate.tab_groups.insert(
             group_id.clone(),
             WorkspaceTabGroup {
                 title,
-                color: None,
+                color: Some(auto_color),
                 collapsed: false,
             },
         );
-        let Some(tab) = self
-            .snapshot
-            .terminal_tabs
-            .iter_mut()
-            .find(|tab| tab.id() == tab_id)
-        else {
-            return Err(AppError::not_found("创建分组的标签已不存在"));
-        };
-        set_tab_group(tab, Some(group_id));
-        self.mark_changed();
-        Ok(WorkspaceControllerEffect::Changed {
-            generation: self.generation,
-        })
+        set_tab_group(&mut candidate.terminal_tabs[source_index], Some(group_id));
+        normalize_contiguous_tab_order(&mut candidate);
+        prune_empty_tab_group(&mut candidate, previous_group_id.as_ref());
+        self.commit_local_change(candidate)
     }
 
     /// 标签改名只改 v3 已知 title 字段，组、布局和其他类型专属元数据保持原样。
@@ -2082,22 +2088,31 @@ impl WorkspaceController {
         })
     }
 
-    /// 颜色只在显式选择时改写 v3 color 字段，重命名不会擦除未知颜色。
+    /// 颜色只在显式选择时改写 v3 color 字段，自定义色统一校验为 `#rrggbb` 小写，重命名不会擦除未知颜色。
+    ///
+    /// @author kongweiguang
     fn set_tab_group_color(
         &mut self,
         raw_group_id: &str,
         color: Option<WorkspaceTabGroupColor>,
     ) -> AppResult<WorkspaceControllerEffect> {
         let group_id = WorkspaceTabGroupId::parse(raw_group_id)?;
+        let normalized_color = match color {
+            Some(WorkspaceTabGroupColor::Custom(raw)) => Some(
+                WorkspaceTabGroupColor::parse_custom_hex(&raw)
+                    .ok_or_else(|| AppError::invalid("无效的分组自定义颜色，需为 #RRGGBB"))?,
+            ),
+            other => other,
+        };
         let group = self
             .snapshot
             .tab_groups
             .get_mut(&group_id)
             .ok_or_else(|| AppError::not_found("工作区标签组不存在"))?;
-        if group.color == color {
+        if group.color == normalized_color {
             return Ok(WorkspaceControllerEffect::Unchanged);
         }
-        group.color = color;
+        group.color = normalized_color;
         self.mark_changed();
         Ok(WorkspaceControllerEffect::Changed {
             generation: self.generation,
@@ -2126,68 +2141,146 @@ impl WorkspaceController {
         })
     }
 
-    /// 组顺序由 v3 terminalTabs 首次出现位置表达，只移动非空组并保留每组内部顺序。
+    /// 组顺序按顶层块重排，保留周边普通标签与其他分组的相对位置；只移动非空组并保留成员顺序。
+    ///
+    /// @author kongweiguang
     fn move_tab_group(
         &mut self,
         raw_group_id: &str,
         raw_before_group_id: Option<&str>,
     ) -> AppResult<WorkspaceControllerEffect> {
         let group_id = WorkspaceTabGroupId::parse(raw_group_id)?;
-        let order = ordered_tab_group_ids(&self.snapshot)
-            .into_iter()
-            .filter(|id| {
-                self.snapshot.terminal_tabs.iter().any(|tab| {
-                    tab.tab_group_id()
-                        .is_some_and(|tab_group_id| tab_group_id == id)
-                })
-            })
-            .collect::<Vec<_>>();
-        let Some(source_index) = order.iter().position(|id| id == &group_id) else {
+        let mut blocks = ordered_tab_blocks(&self.snapshot);
+        let Some(source_block_index) = blocks.iter().position(
+            |block| matches!(block, TabBarBlock::Group { group_id: id, .. } if id == &group_id),
+        ) else {
             return Err(AppError::not_found("工作区标签组不存在"));
         };
         let before_group_id = raw_before_group_id
             .map(WorkspaceTabGroupId::parse)
             .transpose()?;
-        let mut target_order = order.clone();
-        target_order.remove(source_index);
+        if before_group_id.as_ref() == Some(&group_id) {
+            return Ok(WorkspaceControllerEffect::Unchanged);
+        }
+        if let Some(before) = &before_group_id
+            && !self.snapshot.tab_groups.contains_key(before)
+        {
+            return Err(AppError::not_found("目标标签组不存在"));
+        }
+
+        let original_order = flatten_tab_blocks(&blocks);
+        let source_block = blocks.remove(source_block_index);
         let destination = match &before_group_id {
-            Some(before) if before == &group_id => return Ok(WorkspaceControllerEffect::Unchanged),
-            Some(before) => {
-                if !self.snapshot.tab_groups.contains_key(before) {
-                    return Err(AppError::not_found("目标标签组不存在"));
-                }
-                target_order
-                    .iter()
-                    .position(|candidate| candidate == before)
-                    .ok_or_else(|| AppError::conflict("空标签组没有可持久化的重排位置"))?
-            }
-            None => target_order.len(),
+            Some(before) => blocks
+                .iter()
+                .position(|block| {
+                    matches!(block, TabBarBlock::Group { group_id: id, .. } if id == before)
+                })
+                .ok_or_else(|| AppError::conflict("空标签组没有可持久化的重排位置"))?,
+            None => blocks
+                .iter()
+                .rposition(|block| matches!(block, TabBarBlock::Group { .. }))
+                .map(|last| last + 1)
+                .unwrap_or(source_block_index),
         };
-        target_order.insert(destination, group_id);
-        if target_order == order {
+        blocks.insert(destination, source_block);
+        let next_order = flatten_tab_blocks(&blocks);
+        if next_order == original_order {
+            return Ok(WorkspaceControllerEffect::Unchanged);
+        }
+        let mut candidate = self.snapshot.clone();
+        candidate.terminal_tabs = next_order
+            .into_iter()
+            .map(|index| candidate.terminal_tabs[index].clone())
+            .collect();
+        self.commit_local_change(candidate)
+    }
+
+    /// 横向相邻移动整组：允许与相邻普通标签或其它分组交换位置，满足穿插排布下的菜单/键盘重排。
+    ///
+    /// @author kongweiguang
+    fn move_tab_group_step(
+        &mut self,
+        raw_group_id: &str,
+        direction: GroupTabMoveDirection,
+    ) -> AppResult<WorkspaceControllerEffect> {
+        let group_id = WorkspaceTabGroupId::parse(raw_group_id)?;
+        let mut blocks = ordered_tab_blocks(&self.snapshot);
+        let Some(source_block_index) = blocks.iter().position(
+            |block| matches!(block, TabBarBlock::Group { group_id: id, .. } if id == &group_id),
+        ) else {
+            return Err(AppError::not_found("工作区标签组不存在"));
+        };
+        let target_block_index = match direction {
+            GroupTabMoveDirection::Earlier => source_block_index.checked_sub(1),
+            GroupTabMoveDirection::Later => {
+                (source_block_index + 1 < blocks.len()).then_some(source_block_index + 1)
+            }
+        };
+        let Some(target_block_index) = target_block_index else {
+            return Ok(WorkspaceControllerEffect::Unchanged);
+        };
+        blocks.swap(source_block_index, target_block_index);
+        let next_order = flatten_tab_blocks(&blocks);
+        let mut candidate = self.snapshot.clone();
+        candidate.terminal_tabs = next_order
+            .into_iter()
+            .map(|index| candidate.terminal_tabs[index].clone())
+            .collect();
+        self.commit_local_change(candidate)
+    }
+
+    /// 拖动组头投放到任意标签时按目标所在顶层块落位：落到普通标签两侧则穿插其旁，落到其它组成员则放该组两侧。
+    ///
+    /// @author kongweiguang
+    fn drop_group_on_tab(
+        &mut self,
+        raw_group_id: &str,
+        target_tab_id: &TabId,
+        placement: TabDropPlacement,
+    ) -> AppResult<WorkspaceControllerEffect> {
+        let group_id = WorkspaceTabGroupId::parse(raw_group_id)?;
+        let mut blocks = ordered_tab_blocks(&self.snapshot);
+        let Some(source_block_index) = blocks.iter().position(
+            |block| matches!(block, TabBarBlock::Group { group_id: id, .. } if id == &group_id),
+        ) else {
+            return Err(AppError::not_found("工作区标签组不存在"));
+        };
+        let Some(target_tab_index) = self
+            .snapshot
+            .terminal_tabs
+            .iter()
+            .position(|tab| tab.id() == target_tab_id)
+        else {
+            return Err(AppError::not_found("工作区拖放目标标签不存在"));
+        };
+        if self.snapshot.terminal_tabs[target_tab_index].tab_group_id() == Some(&group_id) {
             return Ok(WorkspaceControllerEffect::Unchanged);
         }
 
-        let mut grouped = target_order
-            .iter()
-            .map(|id| (id.clone(), Vec::new()))
-            .collect::<BTreeMap<_, _>>();
-        let mut ungrouped = Vec::new();
-        for tab in std::mem::take(&mut self.snapshot.terminal_tabs) {
-            match tab.tab_group_id().cloned() {
-                Some(id) => grouped.entry(id).or_default().push(tab),
-                None => ungrouped.push(tab),
-            }
+        let original_order = flatten_tab_blocks(&blocks);
+        let source_block = blocks.remove(source_block_index);
+        let Some(target_block_index) = blocks.iter().position(|block| match block {
+            TabBarBlock::Ungrouped(index) => *index == target_tab_index,
+            TabBarBlock::Group { indices, .. } => indices.contains(&target_tab_index),
+        }) else {
+            return Err(AppError::not_found("工作区拖放目标标签不存在"));
+        };
+        let destination = match placement {
+            TabDropPlacement::Before => target_block_index,
+            TabDropPlacement::After => target_block_index + 1,
+        };
+        blocks.insert(destination, source_block);
+        let next_order = flatten_tab_blocks(&blocks);
+        if next_order == original_order {
+            return Ok(WorkspaceControllerEffect::Unchanged);
         }
-        self.snapshot.terminal_tabs = target_order
-            .iter()
-            .flat_map(|id| grouped.remove(id).unwrap_or_default())
-            .chain(ungrouped)
+        let mut candidate = self.snapshot.clone();
+        candidate.terminal_tabs = next_order
+            .into_iter()
+            .map(|index| candidate.terminal_tabs[index].clone())
             .collect();
-        self.mark_changed();
-        Ok(WorkspaceControllerEffect::Changed {
-            generation: self.generation,
-        })
+        self.commit_local_change(candidate)
     }
 
     /// 解组会同时去除成员关联和组元数据，空组也可用同一显式动作删除。
@@ -2852,29 +2945,144 @@ fn ordered_tab_group_ids(snapshot: &WorkspaceSessionSnapshot) -> Vec<WorkspaceTa
     ordered
 }
 
-/// 生成与 UI 分组栏一致的平铺顺序，拖放索引和关闭意图都以此视图为准。
+/// 顶层标签栏块：普通未分组标签独立成块，同组连续成员合并为一块，供穿插重排统一处理。
+///
+/// @author kongweiguang
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum TabBarBlock {
+    Ungrouped(usize),
+    Group {
+        group_id: WorkspaceTabGroupId,
+        indices: Vec<usize>,
+    },
+}
+
+/// 生成与 Chrome/Edge 穿插式标签栏一致的平铺顺序：普通标签原地保留，同组标签在首次出现处连续聚合。
+///
+/// @author kongweiguang
 fn ordered_tab_indices(snapshot: &WorkspaceSessionSnapshot) -> Vec<usize> {
     let mut indices = Vec::with_capacity(snapshot.terminal_tabs.len());
-    let group_order = ordered_tab_group_ids(snapshot);
-    for group_id in group_order {
-        indices.extend(
-            snapshot
-                .terminal_tabs
-                .iter()
-                .enumerate()
-                .filter_map(|(index, tab)| {
-                    (tab.tab_group_id() == Some(&group_id)).then_some(index)
-                }),
-        );
+    let mut emitted_groups = BTreeSet::new();
+    for (index, tab) in snapshot.terminal_tabs.iter().enumerate() {
+        match tab.tab_group_id() {
+            None => indices.push(index),
+            Some(group_id) => {
+                if emitted_groups.insert(group_id.clone()) {
+                    indices.extend(snapshot.terminal_tabs.iter().enumerate().filter_map(
+                        |(candidate_index, candidate)| {
+                            (candidate.tab_group_id() == Some(group_id)).then_some(candidate_index)
+                        },
+                    ));
+                }
+            }
+        }
     }
-    indices.extend(
-        snapshot
-            .terminal_tabs
-            .iter()
-            .enumerate()
-            .filter_map(|(index, tab)| tab.tab_group_id().is_none().then_some(index)),
-    );
     indices
+}
+
+/// 把规范化后的标签索引折叠为顶层块序列，保证整组移动不会拆分同组成员或破坏周边普通标签顺序。
+///
+/// @author kongweiguang
+fn ordered_tab_blocks(snapshot: &WorkspaceSessionSnapshot) -> Vec<TabBarBlock> {
+    let mut blocks: Vec<TabBarBlock> = Vec::new();
+    for index in ordered_tab_indices(snapshot) {
+        match snapshot.terminal_tabs[index].tab_group_id() {
+            None => blocks.push(TabBarBlock::Ungrouped(index)),
+            Some(group_id) => {
+                if let Some(TabBarBlock::Group {
+                    group_id: last_id,
+                    indices,
+                }) = blocks.last_mut()
+                    && last_id == group_id
+                {
+                    indices.push(index);
+                } else {
+                    blocks.push(TabBarBlock::Group {
+                        group_id: group_id.clone(),
+                        indices: vec![index],
+                    });
+                }
+            }
+        }
+    }
+    blocks
+}
+
+/// 将顶层块序列还原为平铺索引序列，供整组移动提交前判断是否发生真实重排。
+///
+/// @author kongweiguang
+fn flatten_tab_blocks(blocks: &[TabBarBlock]) -> Vec<usize> {
+    let mut indices = Vec::new();
+    for block in blocks {
+        match block {
+            TabBarBlock::Ungrouped(index) => indices.push(*index),
+            TabBarBlock::Group {
+                indices: group_indices,
+                ..
+            } => indices.extend_from_slice(group_indices),
+        }
+    }
+    indices
+}
+
+/// 组归属变化后按 `ordered_tab_indices` 规范化持久化数组，保证落盘顺序与 UI 连续显示一致。
+///
+/// @author kongweiguang
+fn normalize_contiguous_tab_order(snapshot: &mut WorkspaceSessionSnapshot) {
+    let ordered = ordered_tab_indices(snapshot);
+    let already_ordered = ordered.iter().enumerate().all(|(pos, index)| pos == *index);
+    if !already_ordered {
+        snapshot.terminal_tabs = ordered
+            .into_iter()
+            .map(|index| snapshot.terminal_tabs[index].clone())
+            .collect();
+    }
+}
+
+/// 组内最后一个成员离开、关闭或拆出后统一清理该空组，杜绝不同操作路径残留空组。
+///
+/// @author kongweiguang
+fn prune_empty_tab_group(
+    snapshot: &mut WorkspaceSessionSnapshot,
+    group_id: Option<&WorkspaceTabGroupId>,
+) {
+    let Some(group_id) = group_id else {
+        return;
+    };
+    if !snapshot
+        .terminal_tabs
+        .iter()
+        .any(|tab| tab.tab_group_id() == Some(group_id))
+    {
+        snapshot.tab_groups.remove(group_id);
+    }
+}
+
+/// 新建分组从高区分度预设色中优先挑最少使用的颜色，避免多个分组一片灰或连续撞色。
+///
+/// @author kongweiguang
+fn next_auto_tab_group_color(
+    groups: &BTreeMap<WorkspaceTabGroupId, WorkspaceTabGroup>,
+) -> WorkspaceTabGroupColor {
+    const AUTO_PALETTE: [WorkspaceTabGroupColor; 7] = [
+        WorkspaceTabGroupColor::Blue,
+        WorkspaceTabGroupColor::Mint,
+        WorkspaceTabGroupColor::Purple,
+        WorkspaceTabGroupColor::Amber,
+        WorkspaceTabGroupColor::Pink,
+        WorkspaceTabGroupColor::Teal,
+        WorkspaceTabGroupColor::Orange,
+    ];
+    AUTO_PALETTE
+        .iter()
+        .min_by_key(|candidate| {
+            groups
+                .values()
+                .filter(|group| group.color.as_ref() == Some(*candidate))
+                .count()
+        })
+        .cloned()
+        .unwrap_or(WorkspaceTabGroupColor::Blue)
 }
 
 /// 组和标签标题在 controller 边界再拒绝空白及控制字符，免得其他 caller 绕过表单校验。

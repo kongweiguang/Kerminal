@@ -395,7 +395,7 @@ impl RootView {
         [
             gpui_kit::ElementId::from(&self.focus_handle),
             gpui_kit::ElementId::from(&self.compact_drawer_focus_handle),
-            gpui_kit::ElementId::from(&self.preferences_modal_focus_handle),
+            gpui_kit::ElementId::from(&self.connections_modal_focus_handle),
         ]
     }
 
@@ -475,14 +475,14 @@ impl RootView {
                 && kit.colors.primary == expected.primary
         });
         SettingsAcceptanceState {
-            modal_open: self.preferences_modal_open,
+            modal_open: self.preferences_tab_is_selected(),
             protocol_settled: panel.settings_acceptance_protocol_settled(),
             sync_ready: panel.settings_acceptance_sync_ready(),
             sync_busy: panel.settings_acceptance_sync_busy(),
             sync_result: panel.settings_acceptance_sync_result(),
             sync_error: panel.settings_acceptance_sync_error(),
             profile: panel.settings_acceptance_profile_state(cx),
-            modal_generation: self.preferences_modal_generation,
+            modal_generation: self.preferences_tab_generation,
             settings_ready: settings.is_some() && draft_ready,
             settings_loading: panel.settings_acceptance_loading(),
             draft_ready,
@@ -514,7 +514,7 @@ impl RootView {
             language_select_focus: panel.settings_acceptance_language_focus(cx),
             draft_keyword_rule_count: panel.settings_acceptance_draft_keyword_rule_count(),
             expanded_disclosures: panel.settings_acceptance_disclosures(),
-            modal_return_focus: self.preferences_modal_return_focus.clone(),
+            modal_return_focus: None,
             keyword_editor_open: keyword_editor.is_some(),
             keyword_editor_is_new: keyword_editor.as_ref().is_some_and(|editor| editor.is_new),
             keyword_editor_rule_id: keyword_editor.as_ref().map(|editor| editor.rule_id.clone()),

@@ -3718,6 +3718,23 @@ impl SessionService for SessionManager {
         Ok(state.engine.selected_text())
     }
 
+    /// 按可见终端绑定只读导出当前屏幕与历史输出，兼容断开后的只读历史窗格且不改动用户选区。
+    ///
+    /// @author kongweiguang
+    async fn export_terminal_text_ui(
+        &self,
+        binding: UiSessionBinding,
+        max_bytes: usize,
+    ) -> AppResult<String> {
+        let session = self.session(&binding.session_id).await?;
+        let state = session.state.lock().await;
+        let shell = session.shell_integration.lock().await;
+        if !ui_history_access_is_current(&session, &state, &shell, &binding) {
+            return Err(AppError::conflict("可见终端导出目标或 generation 已失效"));
+        }
+        Ok(state.engine.export_text(max_bytes))
+    }
+
     /// 在 bounded grid 与 scrollback 中执行请求的字面或正则查询。
     ///
     /// @author kongweiguang

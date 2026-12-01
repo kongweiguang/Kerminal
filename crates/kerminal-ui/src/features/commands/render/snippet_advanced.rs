@@ -505,14 +505,12 @@ fn field_label(
         .min_w(px(180.))
         .flex()
         .flex_col()
-        .when(!compact_layout, |label| label.gap_1())
+        .gap(theme.metrics.gap / 2.)
         .child(
             div()
                 .text_size(theme.text_xs)
                 .when(compact_layout, |label| {
-                    label
-                        .line_height(px(24.))
-                        .font_weight(gpui_kit::FontWeight::NORMAL)
+                    label.font_weight(gpui_kit::FontWeight::NORMAL)
                 })
                 .text_color(theme.field_label)
                 .child(label),
@@ -521,7 +519,6 @@ fn field_label(
 }
 
 /// Compact 元数据固定两列，最窄字段宽度保护标签，最大宽度也让单独的 Global 控件保持半行。
-/// 标签保留 main 的 24px 父行盒和实际常规中文字形，避免每组高度误差向下累积。
 ///
 /// @author kongweiguang
 fn compact_field_label(
@@ -535,10 +532,10 @@ fn compact_field_label(
         .max_w(px(310.))
         .flex()
         .flex_col()
+        .gap(theme.metrics.gap / 2.)
         .child(
             div()
                 .text_size(theme.text_xs)
-                .line_height(px(24.))
                 .font_weight(gpui_kit::FontWeight::NORMAL)
                 .text_color(theme.field_label)
                 .child(label),

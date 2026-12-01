@@ -35,9 +35,14 @@ pub(super) fn is_clearable_history(summary: &TransferSummary) -> bool {
 pub(super) struct TransferQueueUi {
     pub(super) conflict_policy: ConflictPolicy,
     pub(super) history_expanded: bool,
+    pub(super) list_scroll: gpui_kit::ScrollHandle,
     clear_completed_cancellation: Option<CancellationToken>,
     clear_completed_origin: Option<TransferOrigin>,
     pending_retries: BTreeSet<TransferId>,
+    /// 取消中的本地防重入集合，在服务端返回 `Cancelling` 或终态前立即锁定按钮。
+    pending_cancels: BTreeSet<TransferId>,
+    /// 放弃暂停任务的本地防重入集合，与续传及历史清理互斥，直至断点归档回执完成。
+    pending_discards: BTreeSet<TransferId>,
     /// 单条恢复记录的删除只能提交一次；结果回执前禁用该行入口，其他行仍可独立操作。
     pending_recovery_dismissals: BTreeSet<TransferId>,
     pub(super) recovery_list_loading: bool,
@@ -53,9 +58,12 @@ impl Default for TransferQueueUi {
         Self {
             conflict_policy: ConflictPolicy::Rename,
             history_expanded: true,
+            list_scroll: gpui_kit::ScrollHandle::new(),
             clear_completed_cancellation: None,
             clear_completed_origin: None,
             pending_retries: BTreeSet::new(),
+            pending_cancels: BTreeSet::new(),
+            pending_discards: BTreeSet::new(),
             pending_recovery_dismissals: BTreeSet::new(),
             recovery_list_loading: false,
             recovery_list_error: None,
@@ -112,11 +120,13 @@ impl TransferQueueUi {
         true
     }
 
-    /// 续传与历史清理互斥；资源清理与再次入队共用忙态，真实回执前不解除门禁。
+    /// 续传与历史清理及放弃动作互斥；资源清理与再次入队共用忙态，真实回执前不解除门禁。
     ///
     /// @author kongweiguang
     pub(super) fn begin_transfer_retry(&mut self, id: TransferId) -> bool {
-        self.clear_completed_cancellation.is_none() && self.pending_retries.insert(id)
+        self.clear_completed_cancellation.is_none()
+            && !self.pending_discards.contains(&id)
+            && self.pending_retries.insert(id)
     }
 
     /// 即使用户已切换来源也必须释放原任务门禁，避免返回原页面后按钮永久禁用。
@@ -131,6 +141,57 @@ impl TransferQueueUi {
     /// @author kongweiguang
     pub(super) fn is_retrying_transfer(&self, id: &TransferId) -> bool {
         self.pending_retries.contains(id)
+    }
+
+    /// 取消请求发出后立即锁定原按钮，防止连点重复派发取消用例。
+    ///
+    /// @author kongweiguang
+    pub(super) fn begin_transfer_cancel(&mut self, id: TransferId) -> bool {
+        self.pending_cancels.insert(id)
+    }
+
+    /// 无论取消成功或失败都释放本地门禁，后续状态以队列权威快照为准。
+    ///
+    /// @author kongweiguang
+    pub(super) fn finish_transfer_cancel(&mut self, id: &TransferId) {
+        self.pending_cancels.remove(id);
+    }
+
+    /// 结合本地在途集合与服务端 `Cancelling` 状态，使取消按钮立刻进入加载禁用态。
+    ///
+    /// @author kongweiguang
+    pub(super) fn is_cancelling_transfer(&self, id: &TransferId) -> bool {
+        self.pending_cancels.contains(id)
+    }
+
+    /// 放弃暂停任务会归档断点并移除原任务，因此与续传和历史清理保持互斥直到回执完成。
+    ///
+    /// @author kongweiguang
+    pub(super) fn begin_transfer_discard(&mut self, id: TransferId) -> bool {
+        self.clear_completed_cancellation.is_none()
+            && !self.pending_retries.contains(&id)
+            && self.pending_discards.insert(id)
+    }
+
+    /// 放弃回执到达后释放门禁，失败时保留原暂停项与错误原因供用户复核或重试。
+    ///
+    /// @author kongweiguang
+    pub(super) fn finish_transfer_discard(&mut self, id: &TransferId) {
+        self.pending_discards.remove(id);
+    }
+
+    /// 仅投影当前行的放弃忙态，避免影响同队列其它暂停项。
+    ///
+    /// @author kongweiguang
+    pub(super) fn is_discarding_transfer(&self, id: &TransferId) -> bool {
+        self.pending_discards.contains(id)
+    }
+
+    /// 任一暂停项正在放弃并归档断点时，阻止提前清理历史或销毁宿主回执 owner。
+    ///
+    /// @author kongweiguang
+    pub(super) fn has_pending_discard(&self) -> bool {
+        !self.pending_discards.is_empty()
     }
 
     /// 单条恢复记录的删除在回执前独占该记录；重复点击不能形成第二个归档请求。
@@ -175,11 +236,11 @@ impl TransferQueueUi {
         self.clear_completed_cancellation.is_some()
     }
 
-    /// 同一面板只允许一个清理且不与续传并行，避免原任务先被移除后才尝试创建后继。
+    /// 同一面板只允许一个清理且不与续传或放弃并行，避免原任务先被移除后才尝试创建后继。
     ///
     /// @author kongweiguang
     pub(super) fn begin_clear_completed_history(&mut self) -> Option<CancellationToken> {
-        if self.is_clearing_history() || self.has_pending_retry() {
+        if self.is_clearing_history() || self.has_pending_retry() || self.has_pending_discard() {
             return None;
         }
         let cancellation = CancellationToken::new();
@@ -361,6 +422,69 @@ impl FilesPane {
             );
             cx.notify();
         }
+    }
+
+    /// 显式放弃已暂停任务：先确认待清理资源已释放，再归档断点记录并从活队列移除，避免暂停项变成僵尸项。
+    /// 遵循与续传相同的来源/代次防串页门禁，失败保留原项并展示真实错误原因。
+    ///
+    /// @author kongweiguang
+    pub(super) fn discard_paused_transfer(&mut self, id: TransferId, cx: &mut Context<Self>) {
+        if !self.queue.begin_transfer_discard(id.clone()) {
+            return;
+        }
+        let scope = self.transfer_query_scope.clone();
+        let result_scope = scope.clone();
+        let result_origin = self.transfer_origin.clone();
+        let result_generation = self.transfer_query_generation;
+        let transfers = self.transfers.clone();
+        let executor = self.executor.clone();
+        let discard_id = id.clone();
+        cx.spawn(async move |this, cx| {
+            let result = executor
+                .run(move |cancellation| async move {
+                    let summary = transfers.get_for_scope(&discard_id, &scope).await?;
+                    if summary.status != TransferStatus::Cancelled || !summary.resumable {
+                        return Err(kerminal_application::AppError::conflict(
+                            "该传输已不在可放弃的暂停状态",
+                        ));
+                    }
+                    if summary.cleanup_pending {
+                        let deadline =
+                            std::time::Instant::now() + std::time::Duration::from_secs(30);
+                        cancellation
+                            .run_until_cancelled(
+                                transfers.retry_cleanup_until(&discard_id, deadline.into()),
+                            )
+                            .await
+                            .ok_or_else(|| {
+                                kerminal_application::AppError::cancelled("放弃暂停传输已取消")
+                            })??;
+                    }
+                    transfers.archive_recovery(&discard_id, cancellation).await
+                })
+                .await;
+            cx.update(|app| {
+                let _ = this.update(app, |pane, cx| {
+                    pane.queue.finish_transfer_discard(&id);
+                    if pane.transfer_query_scope != result_scope
+                        || pane.transfer_origin != result_origin
+                        || pane.transfer_query_generation != result_generation
+                    {
+                        pane.reload_transfers(cx);
+                        cx.notify();
+                        return;
+                    }
+                    pane.status = match result {
+                        Ok(()) => None,
+                        Err(error) => Some(crate::features::files::localized_error(&error)),
+                    };
+                    pane.reload_transfers(cx);
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     /// 单条恢复记录的人工删除先耐久归档证据再移出待处理列表；运行中 owner 由应用层拒绝。

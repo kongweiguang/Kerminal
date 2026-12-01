@@ -157,6 +157,14 @@ pub(super) fn patch_settings_document(
     {
         terminal.remove("customColorSchemeId");
     }
+    // 遗留 toolRail.bottom 已在归一化时并入 zones 并清空，保存时删除旧键避免与 zones 并存。
+    if settings.tool_rail.bottom.is_empty()
+        && let Some(tool_rail) = document
+            .get_mut("toolRail")
+            .and_then(toml_edit::Item::as_table_like_mut)
+    {
+        tool_rail.remove("bottom");
+    }
     patch::apply_settings_snapshot(&mut document, settings)?;
     if let Some(original) = original_schemes
         && let Some(current) = document

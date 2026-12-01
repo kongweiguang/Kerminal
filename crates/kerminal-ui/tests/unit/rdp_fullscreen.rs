@@ -445,13 +445,11 @@ fn rdp_fullscreen_fails_safe_on_external_changes(app: &mut TestAppContext) {
         .unwrap();
     settle(&runtime, visual);
     click(visual, "rdp-fullscreen");
-    visual
-        .update(|window, app| root.update(app, |root, cx| root.open_preferences_modal(window, cx)));
+    visual.update(|window, app| root.update(app, |root, cx| root.open_preferences_tab(window, cx)));
     visual.update(|window, app| window.draw(app).clear(app));
     assert_mode(&root, visual, false, false);
-    visual.update(|window, app| {
-        root.update(app, |root, cx| root.close_preferences_modal(window, cx))
-    });
+    visual
+        .update(|window, app| root.update(app, |root, cx| root.close_preferences_tab(window, cx)));
     settle(&runtime, visual);
     click(visual, "rdp-fullscreen");
     handle

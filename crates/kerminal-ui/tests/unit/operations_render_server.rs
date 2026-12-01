@@ -1,4 +1,4 @@
-//! 运维服务器趋势投影保留缺失和无效采样的未知状态。
+//! 运维服务器趋势投影、零跳动反馈、磁盘筛选与全量进程排序回归测试。
 //!
 //! @author kongweiguang
 
@@ -7,16 +7,20 @@ use super::super::super::state::{
     SectionPhase, SectionState, ServerInfoMetricSample, ServerInfoPanel,
 };
 use super::super::is_fixed_compact_operations_panel;
-use super::SERVER_METRIC_PLOT_HEIGHT_PX;
 use super::{
-    ServerNetworkFilter, ServerNetworkRole, ServerProcessSort, compare_server_processes,
-    dynamic_rate_max, filtered_network_rates, network_interface_role, operations_target_label,
-    percentage_label, preferred_host_display_name, server_bytes_label, server_device_count_label,
-    server_disk_percent, server_gpu_utilization, server_page_title, server_panel_control_state,
-    server_process_summary_label, server_processes_for_display, server_rate_label,
-    server_refresh_disabled, server_root_disk, server_sampling_status,
-    server_ssh_endpoint_subtitle, server_target_label, server_target_subtitle,
-    server_timestamp_label, server_uptime_label, should_render_server_feedback,
+    SERVER_METRIC_PLOT_HEIGHT_PX, SERVER_PROCESS_DEFAULT_LIMIT, SERVER_PROCESS_EXPANDED_LIMIT,
+    ServerDiskFilter, ServerNetworkFilter, ServerNetworkRole, ServerPlotUnit, ServerProcessSort,
+    compare_server_processes, dynamic_rate_max, filtered_disks, filtered_network_rates,
+    format_plot_sample_value, has_plottable_series, is_virtual_disk_filesystem,
+    nearest_valid_sample_index, network_interface_role, network_peak_label,
+    operations_target_label, percentage_label, preferred_host_display_name, server_bytes_label,
+    server_device_count_label, server_disk_percent, server_gpu_utilization,
+    server_header_primary_title, server_header_status_tooltip, server_load_pair_label,
+    server_page_title, server_panel_control_state, server_process_summary_label,
+    server_processes_for_display, server_rate_label, server_refresh_disabled, server_root_disk,
+    server_sampling_status, server_ssh_endpoint_subtitle, server_target_label,
+    server_target_subtitle, server_timestamp_label, server_uptime_label,
+    should_render_server_feedback,
 };
 use crate::locale::UiLanguage;
 use kerminal_domain::identity::HostId;
@@ -36,14 +40,16 @@ fn fixed_compact_operation_page_flattens_its_nested_surface() {
     assert!(!is_fixed_compact_operations_panel(false, true));
 }
 
-/// 服务器页头始终保留当前区块刷新；无目标和采样中两种情况禁用重复动作。
+/// 服务器页头始终保留当前区块刷新；无目标或显式前台采集中禁用，后台静默轮询不禁用刷新按钮。
 ///
 /// @author kongweiguang
 #[test]
-fn server_refresh_control_is_available_and_disabled_for_unsafe_states() {
-    assert!(!server_refresh_disabled(SectionPhase::Ready, true));
-    assert!(server_refresh_disabled(SectionPhase::Ready, false));
-    assert!(server_refresh_disabled(SectionPhase::Loading, true));
+fn server_refresh_control_is_available_and_disabled_only_for_unsafe_states() {
+    assert!(!server_refresh_disabled(SectionPhase::Ready, true, false));
+    assert!(!server_refresh_disabled(SectionPhase::Ready, true, true));
+    assert!(!server_refresh_disabled(SectionPhase::Loading, true, true));
+    assert!(server_refresh_disabled(SectionPhase::Ready, false, false));
+    assert!(server_refresh_disabled(SectionPhase::Loading, true, false));
 }
 
 /// 页标题随精确目标类型变化，避免本机、SSH 与容器被混为同一泛化页面。
@@ -68,6 +74,32 @@ fn server_page_title_tracks_local_ssh_and_container_targets() {
     assert!(["本机服务器", "Local server"].contains(&local_title.as_str()));
     assert!(["远程服务器", "Remote server"].contains(&ssh_title.as_str()));
     assert!(["容器服务器", "Container server"].contains(&container_title.as_str()));
+}
+
+/// 页头主标题直接显示保存连接名或端点，不再以“远程服务器”等泛化标题占用首行。
+///
+/// @author kongweiguang
+#[test]
+fn header_primary_title_prefers_saved_connection_name_over_generic_type() {
+    let host_id = HostId::new();
+    let target = ServerInfoTarget::Ssh {
+        host_id: host_id.clone(),
+    };
+    let mut names = HashMap::new();
+    names.insert(host_id.clone(), "prod-api-01".into());
+    let mut subtitles = HashMap::new();
+    subtitles.insert(host_id.clone(), "root@10.0.0.10:22 · SSH".into());
+
+    assert_eq!(
+        server_header_primary_title(&target, None, &names, &subtitles, true).as_ref(),
+        "prod-api-01"
+    );
+
+    names.clear();
+    assert_eq!(
+        server_header_primary_title(&target, None, &names, &subtitles, true).as_ref(),
+        "root@10.0.0.10:22"
+    );
 }
 
 /// 标题保留保存名称原样，只有目录缺失或空白时才回退协议与稳定 ID。
@@ -131,24 +163,60 @@ fn uptime_label_keeps_unknown_and_compact_duration_semantics() {
     assert!(["1 天 1 小时", "1d 1h"].contains(&server_uptime_label(Some(90_061)).as_str()));
 }
 
-/// 手动刷新和周期采样显示不同状态，避免用户误以为手动模式仍在后台采集。
+/// 手动刷新、周期采样、后台静默刷新与失败/取消状态各自清晰区分，后台轮询不闪“正在采集”。
 ///
 /// @author kongweiguang
 #[test]
-fn server_sampling_status_respects_manual_and_periodic_modes() {
-    let manual = server_sampling_status(SectionPhase::Ready, ServerInfoRefreshInterval::Manual);
-    let periodic =
-        server_sampling_status(SectionPhase::Ready, ServerInfoRefreshInterval::ThreeSeconds);
+fn server_sampling_status_respects_manual_periodic_and_background_modes() {
+    let manual = server_sampling_status(
+        SectionPhase::Ready,
+        ServerInfoRefreshInterval::Manual,
+        false,
+    );
+    let periodic = server_sampling_status(
+        SectionPhase::Ready,
+        ServerInfoRefreshInterval::ThreeSeconds,
+        false,
+    );
+    let background = server_sampling_status(
+        SectionPhase::Loading,
+        ServerInfoRefreshInterval::ThreeSeconds,
+        true,
+    );
     assert!(["自动采集已暂停", "Automatic sampling paused"].contains(&manual.to_string().as_str()));
     assert!(["实时采集中", "Live sampling"].contains(&periodic.to_string().as_str()));
-    let failed = server_sampling_status(SectionPhase::Failed, ServerInfoRefreshInterval::Manual);
+    assert!(["实时采集中", "Live sampling"].contains(&background.to_string().as_str()));
+
+    let failed = server_sampling_status(
+        SectionPhase::Failed,
+        ServerInfoRefreshInterval::Manual,
+        false,
+    );
     assert!(["采样失败", "Sampling failed"].contains(&failed.to_string().as_str()));
-    let cancelled =
-        server_sampling_status(SectionPhase::Cancelled, ServerInfoRefreshInterval::Manual);
-    assert!(["采样已取消", "Sampling cancelled"].contains(&cancelled.to_string().as_str()));
-    let waiting =
-        server_sampling_status(SectionPhase::NotLoaded, ServerInfoRefreshInterval::Manual);
+
+    let cancelled = server_sampling_status(
+        SectionPhase::Cancelled,
+        ServerInfoRefreshInterval::Manual,
+        false,
+    );
+    assert!(["已取消", "Cancelled"].contains(&cancelled.to_string().as_str()));
+
+    let waiting = server_sampling_status(
+        SectionPhase::NotLoaded,
+        ServerInfoRefreshInterval::Manual,
+        false,
+    );
     assert!(["等待首次采样", "Waiting for first sample"].contains(&waiting.to_string().as_str()));
+
+    let failed_tip = server_header_status_tooltip(
+        SectionPhase::Failed,
+        ServerInfoRefreshInterval::ThreeSeconds,
+        true,
+        Some("ssh timeout"),
+        Some(1_700_000_000_000),
+        false,
+    );
+    assert!(failed_tip.contains("ssh timeout"));
 }
 
 /// 离开资源/进程页才恢复各自默认值；同页操作不丢弃用户选择。
@@ -337,6 +405,51 @@ fn network_filters_keep_physical_and_virtual_roles_distinct() {
     );
 }
 
+/// 磁盘筛选默认过滤 tmpfs/devtmpfs/overlay/squashfs/loop，并在全部为虚拟挂载时回退原列表。
+///
+/// @author kongweiguang
+#[test]
+fn disk_filter_hides_virtual_filesystems_in_primary_mode_and_shows_all_in_all_mode() {
+    assert!(is_virtual_disk_filesystem("tmpfs", "/run"));
+    assert!(is_virtual_disk_filesystem("devtmpfs", "/dev"));
+    assert!(is_virtual_disk_filesystem(
+        "overlay",
+        "/var/lib/docker/overlay2"
+    ));
+    assert!(is_virtual_disk_filesystem("squashfs", "/snap/core22/1"));
+    assert!(is_virtual_disk_filesystem("/dev/loop0", "/snap/lxd/1"));
+    assert!(!is_virtual_disk_filesystem("/dev/nvme0n1p2", "/"));
+
+    let disks = [
+        disk_with_fs("/dev/nvme0n1p2", "/", 40, 100, 60),
+        disk_with_fs("tmpfs", "/run", 1, 10, 9),
+        disk_with_fs("overlay", "/var/lib/docker/overlay2/abc", 5, 100, 95),
+        disk_with_fs("/dev/sdb1", "/data", 20, 200, 180),
+        disk_with_fs("/dev/loop1", "/snap/core/1", 1, 1, 0),
+    ];
+
+    let primary = filtered_disks(&disks, ServerDiskFilter::Primary);
+    assert_eq!(
+        primary
+            .iter()
+            .map(|item| item.mount.as_str())
+            .collect::<Vec<_>>(),
+        ["/", "/data"]
+    );
+
+    let all = filtered_disks(&disks, ServerDiskFilter::All);
+    assert_eq!(all.len(), 5);
+
+    let only_virtual = [disk_with_fs("tmpfs", "/run", 1, 10, 9)];
+    assert_eq!(
+        filtered_disks(&only_virtual, ServerDiskFilter::Primary)
+            .iter()
+            .map(|item| item.mount.as_str())
+            .collect::<Vec<_>>(),
+        ["/run"]
+    );
+}
+
 /// 进程表两种排序都将缺失值放在末尾，CPU 相同则用内存和 PID 给出稳定次序。
 ///
 /// @author kongweiguang
@@ -370,6 +483,28 @@ fn process_sorting_is_descending_stable_and_keeps_unknowns_last() {
     assert_eq!(server_bytes_label(Some(1024 * 1024 * 1024)), "1.0 GB");
 }
 
+/// 按内存排序必须先对全量进程排序再截断，高内存低 CPU 进程不能被提前截断丢弃；
+/// 默认展示 8 条，展开后展示最多 25 条。
+///
+/// @author kongweiguang
+#[test]
+fn process_memory_sort_ranks_full_snapshot_before_truncating_and_respects_expand_limit() {
+    let mut processes = (1..=30)
+        .map(|pid| process(pid, Some((100 - pid) as f64), Some(pid as u64 * 1024)))
+        .collect::<Vec<_>>();
+    // 末位进程 CPU 最低，但内存占用最高，必须排在按内存排序的第 1 位。
+    processes.push(process(99, Some(0.1), Some(8 * 1024 * 1024 * 1024)));
+
+    let collapsed = server_processes_for_display(&processes, ServerProcessSort::Memory, false);
+    assert_eq!(collapsed.len(), SERVER_PROCESS_DEFAULT_LIMIT);
+    assert_eq!(collapsed[0].pid, 99);
+    assert_eq!(collapsed[1].pid, 30);
+
+    let expanded = server_processes_for_display(&processes, ServerProcessSort::Memory, true);
+    assert_eq!(expanded.len(), SERVER_PROCESS_EXPANDED_LIMIT);
+    assert_eq!(expanded[0].pid, 99);
+}
+
 /// 系统信息只将 POSIX/Windows 根路径当作根分区，并拒绝缺失或矛盾的容量百分比。
 ///
 /// @author kongweiguang
@@ -385,77 +520,66 @@ fn root_partition_uses_only_a_real_root_mount_and_valid_capacity() {
     assert_eq!(server_disk_percent(&disk("/", 110, 100, 0)), None);
 }
 
-/// 内存排序仍只重排 main 按 CPU 选出的前五项，不能从候选范围外引入进程。
+/// 概览 2×2 趋势图采用 36px 高度以呈现面积渐变、50% 参考线与悬停准星。
 ///
 /// @author kongweiguang
 #[test]
-fn process_memory_sort_keeps_the_main_cpu_top_five_scope() {
-    let processes = vec![
-        process(1, Some(100.0), Some(1)),
-        process(2, Some(90.0), Some(2)),
-        process(3, Some(80.0), Some(3)),
-        process(4, Some(70.0), Some(4)),
-        process(5, Some(60.0), Some(5)),
-        process(6, Some(50.0), Some(1_000)),
+fn overview_metric_plot_height_supports_area_and_hover() {
+    assert_eq!(SERVER_METRIC_PLOT_HEIGHT_PX, 36.0);
+}
+
+/// 图表可绘判定、悬停最近点命中、空/断点跳过与峰值标尺边界保持准确。
+///
+/// @author kongweiguang
+#[test]
+fn timeline_plot_handles_empty_gaps_hover_hit_testing_and_peak_labels() {
+    assert!(!has_plottable_series(&[], 0.0, 100.0));
+    assert!(!has_plottable_series(
+        &[sample_at(1_000, Some(10.0))],
+        0.0,
+        100.0
+    ));
+    assert!(!has_plottable_series(
+        &[sample_at(1_000, None), sample_at(2_000, Some(150.0))],
+        0.0,
+        100.0
+    ));
+
+    let samples = [
+        sample_at(1_000, Some(20.0)),
+        sample_at(2_000, None),
+        sample_at(3_000, Some(80.0)),
     ];
-
-    let by_memory = server_processes_for_display(&processes, ServerProcessSort::Memory);
+    assert!(has_plottable_series(&samples, 0.0, 100.0));
+    // 鼠标停在 0.25 处应命中索引 0；停在 0.75 处应跳过索引 1 缺口命中索引 2。
     assert_eq!(
-        by_memory
-            .iter()
-            .map(|process| process.pid)
-            .collect::<Vec<_>>(),
-        [5, 4, 3, 2, 1]
+        nearest_valid_sample_index(&samples, 0.25, 0.0, 100.0),
+        Some(0)
     );
+    assert_eq!(
+        nearest_valid_sample_index(&samples, 0.75, 0.0, 100.0),
+        Some(2)
+    );
+    assert_eq!(nearest_valid_sample_index(&[], 0.5, 0.0, 100.0), None);
+
+    assert_eq!(
+        format_plot_sample_value(42.5, ServerPlotUnit::Percent),
+        "42.5%"
+    );
+    assert_eq!(
+        format_plot_sample_value(1_572_864.0, ServerPlotUnit::BytesPerSecond),
+        "1.5 MB/s"
+    );
+    assert_eq!(network_peak_label(&[]), "—");
+    assert!(
+        ["峰值 1.5 MB/s", "Peak 1.5 MB/s"]
+            .contains(&network_peak_label(&[sample_at(1_000, Some(1_572_864.0))]).as_str())
+    );
+    assert_eq!(server_load_pair_label(&[]), "—");
+    assert_eq!(server_load_pair_label(&[1.25, 0.8, 0.4]), "1.25 / 0.80");
 }
 
-/// 只创建本测试所需的速率字段，保持名称分类验证不受流量值影响。
-///
-/// @author kongweiguang
-fn network_rate(name: &str) -> NetworkRateSnapshot {
-    NetworkRateSnapshot {
-        name: name.to_owned(),
-        rx_bytes_per_second: None,
-        tx_bytes_per_second: None,
-        counter_reset: false,
-    }
-}
-
-/// 创建可选字段完整的进程样本，以固定 CPU/内存排序与 PID 回退次序。
-///
-/// @author kongweiguang
-fn process(pid: u32, cpu_percent: Option<f64>, memory_bytes: Option<u64>) -> ProcessSnapshot {
-    ProcessSnapshot {
-        pid,
-        name: format!("process-{pid}"),
-        cpu_percent,
-        memory_percent: None,
-        memory_bytes,
-    }
-}
-
-/// 根挂载容量 fixture 显式提供 used/available，供矛盾边界回归使用。
-///
-/// @author kongweiguang
-fn disk(mount: &str, used_bytes: u64, total_bytes: u64, available_bytes: u64) -> DiskSnapshot {
-    DiskSnapshot {
-        filesystem: "fixture".to_owned(),
-        mount: mount.to_owned(),
-        used_bytes: Some(used_bytes),
-        total_bytes: Some(total_bytes),
-        available_bytes: Some(available_bytes),
-    }
-}
-
-/// 趋势绘制区与 main 的 28px Sparkline 一致，避免六项网格纵向膨胀。
-///
-/// @author kongweiguang
-#[test]
-fn overview_metric_plot_height_matches_main() {
-    assert_eq!(SERVER_METRIC_PLOT_HEIGHT_PX, 28.0);
-}
-
-/// 网络行的空基线采用 main 的采样中占位，容量级别显示一致的 KB 到 TB 标签。
+/// 网络行的空基线采用采样中占位，容量级别显示一致的 KB 到 TB 标签。
 ///
 /// @author kongweiguang
 #[test]
@@ -516,32 +640,38 @@ fn overview_metric_grid_and_gpu_projection_keep_real_data_constraints() {
     );
 }
 
-/// 成功与后台采集都不挂载反馈子项，避免空 div 增加 gap；失败、取消仍保留反馈和旧快照。
+/// 已有快照后无论处于就绪、刷新、后台轮询、取消还是失败，绝不在页头与正文间插队挂载反馈条，
+/// 彻底保证正文 0px 跳动，同时保留旧快照与错误供页头状态槽原位展示。
 ///
 /// @author kongweiguang
 #[test]
-fn server_refresh_keeps_snapshot_without_loading_feedback() {
+fn server_refresh_never_inserts_body_feedback_once_snapshot_exists() {
     let mut state = SectionState::<u64>::new();
+    assert!(should_render_server_feedback(&state));
+
     let initial = state.begin(1);
     assert!(should_render_server_feedback(&state));
     assert!(state.complete(&initial, Ok(42)));
     assert!(!should_render_server_feedback(&state));
 
-    let refresh = state.begin(1);
+    let bg_refresh = state.begin_background(1);
+    assert!(!should_render_server_feedback(&state));
+    assert!(state.is_background_loading());
+    assert!(state.complete(&bg_refresh, Ok(43)));
     assert!(!should_render_server_feedback(&state));
 
-    assert!(state.complete(&refresh, Ok(43)));
-    assert!(!should_render_server_feedback(&state));
-
     let refresh = state.begin(1);
+    assert!(!should_render_server_feedback(&state));
     assert!(state.cancel(&refresh));
-    assert!(should_render_server_feedback(&state));
+    assert!(!should_render_server_feedback(&state));
+    assert_eq!(state.phase(), SectionPhase::Cancelled);
+    assert_eq!(state.data(), Some(&43));
 
     let refresh = state.begin(1);
     assert!(!should_render_server_feedback(&state));
-
     assert!(state.complete(&refresh, Err("sample failed".to_owned())));
-    assert!(should_render_server_feedback(&state));
+    assert!(!should_render_server_feedback(&state));
+    assert_eq!(state.phase(), SectionPhase::Failed);
     assert_eq!(state.data(), Some(&43));
     assert_eq!(state.error(), Some("sample failed"));
 }
@@ -587,12 +717,70 @@ fn valid_zero_rate_uses_minimum_plot_range() {
     assert_eq!(dynamic_rate_max(&[sample(Some(0.0))]), Some(1.0));
 }
 
+/// 只创建本测试所需的速率字段，保持名称分类验证不受流量值影响。
+///
+/// @author kongweiguang
+fn network_rate(name: &str) -> NetworkRateSnapshot {
+    NetworkRateSnapshot {
+        name: name.to_owned(),
+        rx_bytes_per_second: None,
+        tx_bytes_per_second: None,
+        counter_reset: false,
+    }
+}
+
+/// 创建可选字段完整的进程样本，以固定 CPU/内存排序与 PID 回退次序。
+///
+/// @author kongweiguang
+fn process(pid: u32, cpu_percent: Option<f64>, memory_bytes: Option<u64>) -> ProcessSnapshot {
+    ProcessSnapshot {
+        pid,
+        name: format!("process-{pid}"),
+        cpu_percent,
+        memory_percent: None,
+        memory_bytes,
+    }
+}
+
+/// 根挂载容量 fixture 显式提供 used/available，供矛盾边界回归使用。
+///
+/// @author kongweiguang
+fn disk(mount: &str, used_bytes: u64, total_bytes: u64, available_bytes: u64) -> DiskSnapshot {
+    disk_with_fs("fixture", mount, used_bytes, total_bytes, available_bytes)
+}
+
+/// 构造带指定文件系统类型的磁盘快照，供虚拟/真实卷筛选测试使用。
+///
+/// @author kongweiguang
+fn disk_with_fs(
+    filesystem: &str,
+    mount: &str,
+    used_bytes: u64,
+    total_bytes: u64,
+    available_bytes: u64,
+) -> DiskSnapshot {
+    DiskSnapshot {
+        filesystem: filesystem.to_owned(),
+        mount: mount.to_owned(),
+        used_bytes: Some(used_bytes),
+        total_bytes: Some(total_bytes),
+        available_bytes: Some(available_bytes),
+    }
+}
+
 /// 构造单个时间序列点，保持测试输入只覆盖速率观测值。
 ///
 /// @author kongweiguang
 fn sample(value: Option<f64>) -> ServerInfoMetricSample {
+    sample_at(1, value)
+}
+
+/// 构造带指定时间戳的单个时间序列点，供趋势曲线与悬停命中测试使用。
+///
+/// @author kongweiguang
+fn sample_at(sampled_at_unix_ms: u64, value: Option<f64>) -> ServerInfoMetricSample {
     ServerInfoMetricSample {
-        sampled_at_unix_ms: 1,
+        sampled_at_unix_ms,
         value,
     }
 }

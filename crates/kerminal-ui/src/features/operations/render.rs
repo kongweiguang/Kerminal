@@ -3,27 +3,25 @@
 //! @author kongweiguang
 
 use gpui_kit::{
-    ClickEvent, Context, IntoElement, Render, SharedString, Window,
+    App, ClickEvent, Context, Hsla, IntoElement, KeyDownEvent, Pixels, Render, RenderOnce,
+    SharedString, Window,
     assets::IconName,
     base::Selectable as _,
     component::{
-        Disableable,
+        ActiveTheme as _, Disableable,
         button::{Button, ButtonVariants},
         tooltip::Tooltip,
     },
     div,
     prelude::*,
-    px,
+    px, relative,
 };
 use std::time::Instant;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::theme::ThemeTokens;
 
-use super::{
-    OperationsSection, OperationsView,
-    state::{SectionPhase, SectionState},
-};
+use super::{OperationsSection, OperationsView, state::SectionPhase};
 
 mod compose_yaml;
 pub(super) mod container_panel;
@@ -40,6 +38,9 @@ impl Render for OperationsView {
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.self_entity.is_none() {
+            self.self_entity = Some(cx.entity().downgrade());
+        }
         self.ensure_inputs(window, cx);
         if self.proxy_panel_observer.is_none()
             && let Some(panel) = self.proxy_panel.clone()
@@ -124,15 +125,15 @@ impl Render for OperationsView {
             })
             .child(section_content)
             .when_some(
-                self.status.clone().filter(|_| !self.compact_layout),
-                |view, message| {
-                    view.child(section(
-                        crate::locale::text("操作结果", "Action result"),
-                        div().text_size(px(12.)).child(message),
-                        theme,
-                        self.compact_layout,
-                    ))
-                },
+                self.status
+                    .as_ref()
+                    .filter(|_| {
+                        !self.compact_layout
+                            && !self.status_is_success
+                            && self.section_selection.active() != OperationsSection::ServerInfo
+                    })
+                    .map(|message| self.dismissible_error_banner(message, theme)),
+                |view, banner| view.child(banner),
             )
             .when(
                 self.container_output.has_state()
@@ -159,7 +160,7 @@ impl Render for OperationsView {
                         output = output.child(
                             div()
                                 .w_full()
-                                .text_size(px(12.))
+                                .text_size(theme.text_sm)
                                 .child(snapshot.display_text()),
                         );
                     }
@@ -180,7 +181,19 @@ impl Render for OperationsView {
             } else {
                 theme.materials.shell
             })
-            .text_color(theme.foreground);
+            .text_color(theme.foreground)
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
+                let modifiers = event.keystroke.modifiers;
+                if !modifiers.control
+                    && !modifiers.platform
+                    && !modifiers.alt
+                    && !modifiers.shift
+                    && event.keystroke.key.eq_ignore_ascii_case("escape")
+                    && view.handle_container_escape(window, cx)
+                {
+                    cx.stop_propagation();
+                }
+            }));
         if self.compact_layout {
             root = root
                 .gap_2()
@@ -212,14 +225,142 @@ impl Render for OperationsView {
 }
 
 impl OperationsView {
-    /// 右栏反馈属于当前工具正文，不另加 main 没有的结果卡；错误和待核验消息始终保留。
+    /// 目标切换或重置读取时清空 tmux 会话展开集，防止旧目标展开状态串入新目标。
+    ///
+    /// @author kongweiguang
+    pub(super) fn clear_expanded_tmux_sessions(&mut self) {
+        self.tmux_panel.expanded_session_ids.clear();
+    }
+
+    /// 权威会话列表刷新后仅保留仍存在的会话展开状态，避免已删除会话残留 ID。
+    ///
+    /// @author kongweiguang
+    pub(super) fn retain_expanded_tmux_sessions(
+        &mut self,
+        sessions: &[kerminal_domain::operations::TmuxSession],
+    ) {
+        self.tmux_panel
+            .expanded_session_ids
+            .retain(|id| sessions.iter().any(|session| &session.id == id));
+    }
+
+    /// 容器面板响应无修饰 `Escape` 按层级逐级回退：
+    /// `Compose YAML → 来源页/原页签`，`容器详情 → 来源项目或列表`，`Compose 项目 → 列表`，
+    /// `列表有非空搜索词 → 清空搜索词`；顶层无搜索词或存在活动确认框时放行冒泡。
+    ///
+    /// @author kongweiguang
+    pub(super) fn handle_container_escape(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.section_selection.active() != OperationsSection::Containers
+            || self.root_confirmation_active()
+            || !matches!(
+                self.container_panel_context,
+                None | Some(super::ContainerPanelContext::Host { .. })
+                    | Some(super::ContainerPanelContext::WorkspaceHost { .. })
+            )
+        {
+            return false;
+        }
+        match self.container_host.page().clone() {
+            container_panel::ContainerHostPage::ComposeProject { .. }
+                if self.container_host.project_tab()
+                    == container_panel::ComposeProjectTab::Yaml =>
+            {
+                self.return_from_compose_yaml(cx);
+                true
+            }
+            container_panel::ContainerHostPage::Container { .. } => {
+                if let Some(origin) = self.container_host.container_origin().cloned() {
+                    self.container_host.return_to_project(origin);
+                    self.restore_container_project_scroll();
+                } else {
+                    self.back_to_container_list();
+                }
+                cx.notify();
+                true
+            }
+            container_panel::ContainerHostPage::ComposeProject { .. } => {
+                self.back_to_container_list();
+                cx.notify();
+                true
+            }
+            container_panel::ContainerHostPage::List => {
+                if self.container_search.is_empty()
+                    || self
+                        .inputs
+                        .as_ref()
+                        .is_some_and(|inputs| inputs.container_search.read(cx).is_composing())
+                {
+                    return false;
+                }
+                self.container_search.clear();
+                if let Some(inputs) = self.inputs.as_ref() {
+                    inputs.container_search.update(cx, |input, cx| {
+                        input.set_value(String::new(), window, cx);
+                    });
+                }
+                cx.notify();
+                true
+            }
+        }
+    }
+
+    /// 可关闭的错误/待核验反馈条；点击关闭按钮立即清除当前状态，避免红字永久占屏。
+    ///
+    /// @author kongweiguang
+    fn dismissible_error_banner(&self, message: &str, theme: ThemeTokens) -> gpui_kit::AnyElement {
+        let weak = self.self_entity.clone();
+        let mut row = div()
+            .id("operations-dismissible-feedback")
+            .w_full()
+            .min_w_0()
+            .flex()
+            .items_start()
+            .justify_between()
+            .gap_2()
+            .px_2()
+            .py_1()
+            .rounded(theme.radius_sm)
+            .bg(theme.error.opacity(0.08))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(theme.text_xs)
+                    .text_color(theme.error)
+                    .child(message.to_owned()),
+            );
+        if let Some(weak) = weak {
+            row = row.child(
+                Button::new("operations-feedback-dismiss")
+                    .compact()
+                    .ghost()
+                    .icon(IconName::Close)
+                    .accessibility_label(crate::locale::text("关闭提示", "Dismiss notice"))
+                    .on_click(move |_: &ClickEvent, _, cx| {
+                        let _ = weak.update(cx, |view, cx| view.clear_status(cx));
+                    }),
+            );
+        }
+        row.into_any_element()
+    }
+
+    /// 右栏反馈属于当前工具正文，只读系统监控区不渲染此条；错误与待核验消息支持手动关闭。
+    ///
+    /// @author kongweiguang
     fn compact_operation_feedback(&self, theme: ThemeTokens) -> Option<gpui_kit::AnyElement> {
-        if !self.compact_layout {
+        if !self.compact_layout
+            || self.status_is_success
+            || self.section_selection.active() == OperationsSection::ServerInfo
+        {
             return None;
         }
         self.status
             .as_ref()
-            .map(|message| error_row(message, theme).into_any_element())
+            .map(|message| self.dismissible_error_banner(message, theme))
     }
 
     /// 将各领域区块作为明确导航项展示，活动状态不影响其共享的请求与连接生命周期。
@@ -362,7 +503,7 @@ impl OperationsView {
                 header.child(
                     div()
                         .flex_1()
-                        .text_size(px(18.))
+                        .text_size(theme.text_title)
                         .font_weight(gpui_kit::FontWeight::BOLD)
                         .flex()
                         .items_center()
@@ -383,7 +524,7 @@ impl OperationsView {
                             .flex()
                             .items_center()
                             .gap_1()
-                            .text_size(px(13.))
+                            .text_size(theme.text_sm)
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .child(gpui_kit::component::Icon::new(icon).text_color(theme.muted))
                             .child(title.clone()),
@@ -430,55 +571,6 @@ impl OperationsView {
         );
         container_panel::render(self, &context, theme, cx)
     }
-    /// 紧凑面板将键值纵向排列；中心视图继续使用固定标签列，避免改变原有信息密度。
-    ///
-    /// @author kongweiguang
-    fn layout_info_row(
-        &self,
-        label: impl Into<String>,
-        value: impl Into<String>,
-        theme: ThemeTokens,
-    ) -> impl IntoElement + 'static {
-        info_row_for_layout(label, value, theme, self.compact_layout)
-    }
-}
-
-/// Section 的 loading、失败、成功空列表和未读取提示必须彼此可区分。
-fn section_feedback<T>(
-    state: &SectionState<T>,
-    empty: bool,
-    empty_message: SharedString,
-    theme: ThemeTokens,
-) -> impl IntoElement {
-    let message = if let Some(error) = state.error() {
-        Some(error.to_owned())
-    } else {
-        match state.phase() {
-            SectionPhase::NotLoaded => Some(empty_message.to_string()),
-            SectionPhase::Loading => Some(crate::locale::text("正在读取…", "Loading…").to_string()),
-            SectionPhase::Cancelled => Some(
-                crate::locale::text(
-                    "读取已取消；可以重新读取。",
-                    "Read cancelled; you can retry.",
-                )
-                .to_string(),
-            ),
-            SectionPhase::Ready if empty => Some(
-                crate::locale::text("读取成功，当前没有项目。", "Loaded successfully; no items.")
-                    .to_string(),
-            ),
-            SectionPhase::Ready | SectionPhase::Failed => None,
-        }
-    };
-    div().w_full().when_some(message, |row, message| {
-        row.text_size(theme.text_xs)
-            .text_color(if state.error().is_some() {
-                theme.error
-            } else {
-                theme.muted
-            })
-            .child(message)
-    })
 }
 
 /// 详情按 main 的普通字段与独立 chip 分组；本次 inspect 的标签不从其它代次列表拼接。
@@ -580,7 +672,34 @@ fn container_detail_row(
     container_detail_value(label, value, false, theme.for_inspector())
 }
 
-/// 完整 ID 单独使用等宽字族；其它值不因技术内容而改变 main 的正文排版。
+/// 从当前 GPUI 主题读取等宽字体令牌，消除裸 `"monospace"` 硬编码且不改动调用方签名。
+///
+/// @author kongweiguang
+#[derive(IntoElement)]
+struct MonoDetailText {
+    text: String,
+    size: Pixels,
+    color: Hsla,
+}
+
+impl RenderOnce for MonoDetailText {
+    /// 延迟到渲染阶段从 `cx.theme()` 获取系统等宽字族。
+    ///
+    /// @author kongweiguang
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let mono_font = cx.theme().mono_font_family.clone();
+        div()
+            .w_full()
+            .min_w_0()
+            .font_family(mono_font)
+            .text_size(self.size)
+            .line_height(relative(1.4))
+            .text_color(self.color)
+            .child(self.text)
+    }
+}
+
+/// 完整 ID 单独使用主题等宽字族；其它值使用统一正文语义字号。
 /// 已读快照中的空字符串与缺省值统一显示短横线，不把空白误作加载中，也不猜测容器用户。
 ///
 /// @author kongweiguang
@@ -597,6 +716,23 @@ fn container_detail_value(
     } else {
         add_container_detail_soft_breaks(&value)
     };
+    let value_element = if mono {
+        MonoDetailText {
+            text: display_value,
+            size: theme.text_xs,
+            color: theme.foreground,
+        }
+        .into_any_element()
+    } else {
+        div()
+            .w_full()
+            .min_w_0()
+            .text_size(theme.text_sm)
+            .line_height(relative(1.4))
+            .text_color(theme.foreground)
+            .child(display_value)
+            .into_any_element()
+    };
     div()
         .w_full()
         .min_w_0()
@@ -607,24 +743,13 @@ fn container_detail_value(
             div()
                 .w_full()
                 .min_w_0()
-                .text_size(px(11.))
-                .line_height(px(16.))
+                .text_size(theme.text_xs)
+                .line_height(relative(1.4))
                 .font_weight(gpui_kit::FontWeight::MEDIUM)
                 .text_color(theme.muted)
                 .child(label),
         )
-        .child(
-            div()
-                .w_full()
-                .min_w_0()
-                .text_size(px(12.))
-                .line_height(px(16.))
-                .when(mono, |value| {
-                    value.font_family("monospace").text_size(px(11.))
-                })
-                .text_color(theme.foreground)
-                .child(display_value),
-        )
+        .child(value_element)
 }
 
 /// 多值字段各自保留 chip 和换行边界，避免把端口、argv 或标签合成不可辨识的一条文本。
@@ -645,11 +770,11 @@ fn container_detail_chips(
                 .bg(theme.secondary)
                 .px_2()
                 .py_1()
-                .font_family("monospace")
-                .text_size(px(11.))
-                .line_height(px(16.))
-                .text_color(theme.subtle)
-                .child(add_container_detail_soft_breaks(value))
+                .child(MonoDetailText {
+                    text: add_container_detail_soft_breaks(value),
+                    size: theme.text_xs,
+                    color: theme.subtle,
+                })
         })
         .collect::<Vec<_>>();
     div()
@@ -657,11 +782,11 @@ fn container_detail_chips(
         .min_w_0()
         .flex()
         .flex_col()
-        .gap(px(6.))
+        .gap(theme.metrics.gap)
         .child(
             div()
-                .text_size(px(11.))
-                .line_height(px(16.))
+                .text_size(theme.text_xs)
+                .line_height(relative(1.4))
                 .font_weight(gpui_kit::FontWeight::MEDIUM)
                 .text_color(theme.muted)
                 .child(label.into()),
@@ -675,7 +800,9 @@ fn container_detail_chips(
                 .gap_1()
                 .children(chips)
                 .when(values.is_empty(), |view| {
-                    view.text_size(px(12.)).text_color(theme.muted).child("-")
+                    view.text_size(theme.text_sm)
+                        .text_color(theme.muted)
+                        .child("-")
                 }),
         )
 }
@@ -732,41 +859,6 @@ fn add_container_detail_soft_breaks(value: &str) -> String {
     display
 }
 
-/// 同一行信息按面板实际槽宽选择标签列或纵向堆叠，并允许窄栏中的长值收缩换行。
-///
-/// @author kongweiguang
-fn info_row_for_layout(
-    label: impl Into<String>,
-    value: impl Into<String>,
-    theme: ThemeTokens,
-    compact: bool,
-) -> impl IntoElement + 'static {
-    let label = label.into();
-    let value = value.into();
-    div()
-        .w_full()
-        .min_w_0()
-        .flex()
-        .when(compact, |row| row.flex_col().items_start().gap_1())
-        .when(!compact, |row| row.items_center().gap_2())
-        .child(
-            div()
-                .when(compact, |label| label.w_full())
-                .when(!compact, |label| label.w(px(150.)))
-                .text_size(theme.text_xs)
-                .text_color(theme.muted)
-                .child(label),
-        )
-        .child(
-            div()
-                .when(compact, |value| value.w_full())
-                .when(!compact, |value| value.flex_1())
-                .min_w_0()
-                .text_size(px(12.))
-                .child(value),
-        )
-}
-
 /// 按全局应用语言生成 owned 标签，让返回的元素不借用 locale 临时值。
 fn localized_text(zh_cn: &str, en_us: &str) -> String {
     crate::locale::text(zh_cn, en_us).to_string()
@@ -800,7 +892,7 @@ fn section(
         .bg(theme.content_surface())
         .child(
             div()
-                .text_size(px(14.))
+                .text_size(theme.text_body)
                 .font_weight(gpui_kit::FontWeight::BOLD)
                 .child(title.into()),
         )
@@ -827,7 +919,7 @@ fn section_page(
 fn section_page_with_fill(
     title: impl Into<SharedString>,
     content: impl IntoElement,
-    _theme: ThemeTokens,
+    theme: ThemeTokens,
     compact: bool,
     fixed: bool,
     fill_height: bool,
@@ -849,7 +941,11 @@ fn section_page_with_fill(
     if !fixed {
         page = page.child(
             div()
-                .text_size(px(if compact { 13. } else { 15. }))
+                .text_size(if compact {
+                    theme.text_sm
+                } else {
+                    theme.text_heading
+                })
                 .font_weight(gpui_kit::FontWeight::BOLD)
                 .child(title),
         );
@@ -864,14 +960,14 @@ fn is_fixed_compact_operations_panel(compact: bool, fixed: bool) -> bool {
     compact && fixed
 }
 
-/// 章节图标和 ToolRail 工具身份保持一致，便于窄栏快速识别当前能力。
+/// 章节图标与 `plugins/tools.rs::builtin_presentation` 完全对齐，确保右栏与工作台视觉一致。
 ///
 /// @author kongweiguang
 fn section_icon(section: OperationsSection) -> IconName {
     match section {
-        OperationsSection::ServerInfo => IconName::Server,
+        OperationsSection::ServerInfo => IconName::Activity,
         OperationsSection::Containers => IconName::Container,
-        OperationsSection::Tmux => IconName::SquareTerminal,
+        OperationsSection::Tmux => IconName::PanelsTopLeft,
         OperationsSection::PortForwards => IconName::Network,
     }
 }
@@ -899,12 +995,14 @@ fn tmux_attach_guidance(
 }
 
 /// 日志和 pane capture 限制展示字符数，并按 Unicode 字符截断避免越过 UTF-8 边界。
+///
+/// @author kongweiguang
 pub(super) fn bounded_text(value: &str, limit: usize) -> String {
     if value.chars().count() <= limit {
         return value.to_owned();
     }
     let mut result = value.chars().take(limit).collect::<String>();
-    result.push_str("\n…（界面已截断）");
+    result.push_str(crate::locale::text("\n…（界面已截断）", "\n… (truncated in UI)").as_ref());
     result
 }
 

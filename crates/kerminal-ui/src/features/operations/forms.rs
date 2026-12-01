@@ -5,7 +5,7 @@
 use gpui_kit::{
     AppContext as _, Context, Entity, SharedString, Subscription, Window,
     component::{
-        input::{InputEvent, InputState, TextareaState},
+        input::{InputEvent, InputState},
         searchable_list::SearchableListItem,
         select::{SelectEvent, SelectState},
     },
@@ -14,8 +14,8 @@ use kerminal_application::operations::{ManagedPortForwardSnapshot, PortForwardDe
 use kerminal_domain::{
     identity::HostId,
     operations::{
-        ForwardEndpoint, ForwardKind, PortForwardConfig, ProxyApplyScope, ProxyProtocol,
-        RemoteAccessScope,
+        ForwardEndpoint, ForwardKind, ForwardState, PortForwardConfig, ProxyApplyScope,
+        ProxyProtocol, RemoteAccessScope,
     },
 };
 use std::net::IpAddr;
@@ -167,8 +167,6 @@ pub(super) struct OperationsInputs {
     pub(super) tmux_name: Entity<InputState>,
     pub(super) tmux_working_directory: Entity<InputState>,
     pub(super) tmux_rename: Entity<InputState>,
-    pub(super) exec_program: Entity<InputState>,
-    pub(super) exec_arguments: Entity<TextareaState>,
     pub(super) forward_name: Entity<InputState>,
     pub(super) forward_bind_scope: Entity<SelectState<Vec<ForwardBindScopeOption>>>,
     pub(super) forward_bind_host: Entity<InputState>,
@@ -180,17 +178,20 @@ pub(super) struct OperationsInputs {
 }
 
 impl OperationsInputs {
-    /// 已输入的命令或切换类型保留的转发草稿属于窗口；纯搜索条件可随只读缓存重建。
+    /// 表单关闭、归档或重新打开编辑前统一清空端口转发草稿，防止残留草稿锁死窗口迁移。
     ///
     /// @author kongweiguang
-    pub(super) fn window_transfer_blocked(&self, cx: &gpui_kit::App) -> bool {
+    pub(super) fn reset_forward_drafts(&mut self) {
+        self.forward_drafts = ForwardFormDrafts::main_defaults();
+    }
+
+    /// 仅在端口转发表单实际打开时阻止窗口迁移；
+    /// tmux 新建/改名弹窗的打开态已由 `OperationsView::window_transfer_blocked` 直接门禁，
+    /// 避免关闭弹窗后残留的预填文本永久锁死窗口迁移。
+    ///
+    /// @author kongweiguang
+    pub(super) fn window_transfer_blocked(&self, _cx: &gpui_kit::App) -> bool {
         self.forward_form_open
-            || self.forward_drafts != ForwardFormDrafts::main_defaults()
-            || !self.tmux_name.read(cx).value().is_empty()
-            || !self.tmux_working_directory.read(cx).value().is_empty()
-            || !self.tmux_rename.read(cx).value().is_empty()
-            || !self.exec_program.read(cx).value().is_empty()
-            || !self.exec_arguments.read(cx).text().to_string().is_empty()
     }
 
     /// 只替换既有控件的 placeholder；Entity 与订阅不变，草稿和焦点继续由原输入状态持有。
@@ -238,23 +239,6 @@ impl OperationsInputs {
                 cx,
             );
         });
-        self.exec_program.update(cx, |state, cx| {
-            state.set_placeholder(
-                crate::locale::text("容器内程序，例如 sh", "Program inside container, e.g. sh"),
-                window,
-                cx,
-            );
-        });
-        self.exec_arguments.update(cx, |state, cx| {
-            state.set_placeholder(
-                crate::locale::text(
-                    "每行一个参数；参数保持独立，不经过 shell 拆分",
-                    "One argument per line; arguments stay separate and are not shell-split",
-                ),
-                window,
-                cx,
-            );
-        });
         self.forward_name.update(cx, |state, cx| {
             state.set_placeholder(
                 crate::locale::text("例如 PostgreSQL 隧道", "e.g. PostgreSQL tunnel"),
@@ -273,7 +257,8 @@ pub(super) enum OperationsFormError {
     InvalidArgument,
     MissingSshHost,
     InvalidForwardName,
-    InvalidEndpoint,
+    InvalidBindEndpoint,
+    InvalidDestinationEndpoint,
     MissingDestination,
 }
 
@@ -301,9 +286,13 @@ impl OperationsFormError {
                 "请填写不含控制字符的转发名称。",
                 "Enter a forward name without control characters.",
             ),
-            Self::InvalidEndpoint => (
-                "监听地址和端口无效，端口需在 1–65535 之间。",
-                "The endpoint is invalid; port must be between 1 and 65535.",
+            Self::InvalidBindEndpoint => (
+                "监听地址或端口无效，端口需在 1–65535 之间。",
+                "The listen address or port is invalid; port must be between 1 and 65535.",
+            ),
+            Self::InvalidDestinationEndpoint => (
+                "目标地址或端口无效，端口需在 1–65535 之间。",
+                "The destination address or port is invalid; port must be between 1 and 65535.",
             ),
             Self::MissingDestination => (
                 "此类型需要填写目标地址和端口。",
@@ -448,20 +437,6 @@ impl OperationsView {
                 InputState::new(window, cx)
                     .placeholder(crate::locale::text("新的 session 名称", "New session name"))
             }),
-            exec_program: cx.new(|cx| {
-                InputState::new(window, cx).placeholder(crate::locale::text(
-                    "容器内程序，例如 sh",
-                    "Program inside container, e.g. sh",
-                ))
-            }),
-            exec_arguments: cx.new(|cx| {
-                TextareaState::new(window, cx)
-                    .placeholder(crate::locale::text(
-                        "每行一个参数；参数保持独立，不经过 shell 拆分",
-                        "One argument per line; arguments stay separate and are not shell-split",
-                    ))
-                    .auto_grow(2, 5)
-            }),
             forward_name: cx.new(|cx| {
                 InputState::new(window, cx).placeholder(crate::locale::text(
                     "例如 PostgreSQL 隧道",
@@ -476,6 +451,16 @@ impl OperationsView {
             forward_drafts: ForwardFormDrafts::main_defaults(),
             forward_form_open: false,
         };
+        // tmux 弹窗名称输入变更必须驱动重绘，避免提交按钮禁用态停留在旧值。
+        for input in [inputs.tmux_name.clone(), inputs.tmux_rename.clone()] {
+            inputs
+                ._subscriptions
+                .push(cx.subscribe(&input, |_, _, event, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        cx.notify();
+                    }
+                }));
+        }
         for input in [
             inputs.tmux_name.clone(),
             inputs.tmux_working_directory.clone(),
@@ -556,19 +541,23 @@ impl OperationsView {
         self.forward_kind = ForwardKind::Local;
         self.restore_forward_form_draft(ForwardKind::Local, window, cx);
         self.forward_edit_expected = None;
+        self.forward_edit_was_active = false;
         self.forward_edit_transient_id = None;
         self.forward_add_host_expected = Some(add_host_expected);
+        self.forward_form_error = None;
         self.forward_save_pending = None;
         self.compose_pending_down = None;
         self.compose_pending_context = None;
         self.confirmed_compose_down = None;
         self.forward_pending_delete = None;
         self.status = None;
+        self.status_is_success = false;
         cx.emit(super::OperationsEvent::RootConfirmationChanged);
         cx.notify();
     }
 
     /// 编辑只允许原主机和原 ID，保留字段取值后再显示表单，防止编辑变成隐式重绑。
+    /// 开头重置草稿避免前次编辑残留污染其它类型与窗口迁移门禁；记录原运行态以防已停止项被强启。
     ///
     /// @author kongweiguang
     pub(super) fn prepare_forward_edit(
@@ -581,6 +570,9 @@ impl OperationsView {
             return;
         }
         self.ensure_inputs(window, cx);
+        if let Some(inputs) = self.inputs.as_mut() {
+            inputs.reset_forward_drafts();
+        }
         if let Some(inputs) = self.inputs.as_ref() {
             let config = &forward.forward.config;
             inputs.forward_name.update(cx, |state, cx| {
@@ -613,6 +605,10 @@ impl OperationsView {
                 inputs.forward_form_open = true;
             }
             self.forward_kind = config.kind;
+            self.forward_edit_was_active = matches!(
+                forward.forward.state,
+                ForwardState::Active | ForwardState::Starting
+            );
             self.forward_edit_transient_id =
                 (!forward.persistent).then(|| forward.forward.id.clone());
             self.forward_edit_expected = Some(PortForwardDefinition {
@@ -620,19 +616,21 @@ impl OperationsView {
                 config: config.clone(),
             });
             self.forward_add_host_expected = None;
+            self.forward_form_error = None;
             self.forward_save_pending = None;
             self.compose_pending_down = None;
             self.compose_pending_context = None;
             self.confirmed_compose_down = None;
             self.forward_pending_delete = None;
             self.status = None;
+            self.status_is_success = false;
             cx.emit(super::OperationsEvent::RootConfirmationChanged);
             cx.notify();
         }
         self.capture_forward_form_draft(forward.forward.config.kind, cx);
     }
 
-    /// 监听范围下拉是请求语义的唯一来源；空名称仅在提交时映射为 main 的主机名和 SSH flag。
+    /// 监听范围下拉是请求语义的唯一来源；空名称仅在提交时映射为脱敏主机名和 SSH flag。
     ///
     /// @author kongweiguang
     pub(super) fn input_value(&self, input: &Entity<InputState>, cx: &mut Context<Self>) -> String {
@@ -648,11 +646,7 @@ impl OperationsView {
                 let Some(host_id) = self.forward_form_host_id() else {
                     return value;
                 };
-                let host_name = self
-                    .host_display_names
-                    .get(&host_id)
-                    .map(|name| name.to_string())
-                    .unwrap_or_else(|| host_id.as_str().to_owned());
+                let host_name = self.host_display_label(&host_id);
                 return default_forward_name(&host_name, self.forward_kind);
             }
             return value;
@@ -813,22 +807,6 @@ impl OperationsView {
             state.set_value(destination_port, window, cx)
         });
     }
-
-    /// 小型表单输入转为拥有字符串后按行拆分，避开 Ropey beta 的迭代差异且不解析 shell。
-    pub(super) fn argument_values(&self, cx: &mut Context<Self>) -> Vec<String> {
-        self.inputs
-            .as_ref()
-            .map(|inputs| {
-                inputs.exec_arguments.update(cx, |state, _| {
-                    let text = state.text().to_string();
-                    text.lines()
-                        .filter(|line| !line.is_empty())
-                        .map(str::to_owned)
-                        .collect()
-                })
-            })
-            .unwrap_or_default()
-    }
 }
 
 /// 空名称沿用 main 的后端命名约定，远端动态 SOCKS 使用 OpenSSH 的 `-R` 标识。
@@ -882,14 +860,22 @@ pub(super) fn forward_config(
     if name.is_empty() || name.chars().any(char::is_control) {
         return Err(OperationsFormError::InvalidForwardName);
     }
-    let bind = endpoint(bind_host, bind_port)?;
+    let bind = endpoint(
+        bind_host,
+        bind_port,
+        OperationsFormError::InvalidBindEndpoint,
+    )?;
     let dynamic = matches!(kind, ForwardKind::Dynamic | ForwardKind::RemoteDynamic);
     let destination = if dynamic {
         None
     } else if destination_host.trim().is_empty() && destination_port.trim().is_empty() {
         return Err(OperationsFormError::MissingDestination);
     } else {
-        Some(endpoint(destination_host, destination_port)?)
+        Some(endpoint(
+            destination_host,
+            destination_port,
+            OperationsFormError::InvalidDestinationEndpoint,
+        )?)
     };
     let remote_access_scope = remote_access_scope(kind, bind_host);
     Ok(PortForwardConfig {
@@ -930,13 +916,16 @@ fn remote_access_scope(kind: ForwardKind, bind_host: &str) -> Option<RemoteAcces
     })
 }
 
-/// 端点只接受显式主机和非零 16 位端口，不猜测默认监听范围。
-fn endpoint(host: &str, port: &str) -> Result<ForwardEndpoint, OperationsFormError> {
-    let port = port
-        .trim()
-        .parse::<u16>()
-        .map_err(|_| OperationsFormError::InvalidEndpoint)?;
-    ForwardEndpoint::new(host, port).map_err(|_| OperationsFormError::InvalidEndpoint)
+/// 端点只接受显式主机和非零 16 位端口，不猜测默认监听范围，并按监听侧/目标侧返回明确错误。
+///
+/// @author kongweiguang
+fn endpoint(
+    host: &str,
+    port: &str,
+    error_kind: OperationsFormError,
+) -> Result<ForwardEndpoint, OperationsFormError> {
+    let port = port.trim().parse::<u16>().map_err(|_| error_kind)?;
+    ForwardEndpoint::new(host, port).map_err(|_| error_kind)
 }
 
 #[cfg(test)]

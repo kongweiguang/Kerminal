@@ -95,6 +95,7 @@ impl PreferencesPanel {
     pub(crate) fn settings_acceptance_page_id(&self) -> &'static str {
         match self.section {
             PreferencesSection::Appearance => "appearance",
+            PreferencesSection::Toolbar => "toolbar",
             PreferencesSection::Terminal => "terminal",
             PreferencesSection::KeywordHighlights => "keywords",
             PreferencesSection::CommandSuggestions => "suggestions",

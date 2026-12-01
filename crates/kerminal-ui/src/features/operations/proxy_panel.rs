@@ -176,16 +176,22 @@ pub enum ProxyOperationStatus {
 }
 
 /// 隧道行只读投影的代理入口状态；详细异步生命周期仍由此面板唯一持有。
+///
+/// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct ProxyForwardActionState {
     pub busy: bool,
     pub current_enabled: bool,
+    pub current_applied: bool,
     pub current_reason: Option<SharedString>,
     pub future_enabled: bool,
     pub future_active: bool,
     pub future_reason: Option<SharedString>,
     pub restore_current: bool,
     pub reconcile_current: bool,
+    pub profile_script_enabled: bool,
+    pub can_cancel: bool,
+    pub cancel_requested: bool,
 }
 
 /// 用例未执行或拒绝代理应用时，展示稳定原因并允许用户继续查看安全脚本。
@@ -526,18 +532,19 @@ impl ProxyApplicationPanel {
                     )),
                 ),
             };
+        let current_applied = self.recovery_forward_id.as_deref() == Some(forward_id)
+            && self
+                .projection
+                .current_session
+                .as_ref()
+                .is_some_and(|session| session.application == ProxyCurrentApplication::Applied);
         let recovery_ready = self.recovery_forward_id.as_deref() == Some(forward_id)
             && self
                 .projection
                 .current_session
                 .as_ref()
                 .is_some_and(|session| session.availability == ProxyCurrentAvailability::Ready);
-        let restore_current = recovery_ready
-            && self
-                .projection
-                .current_session
-                .as_ref()
-                .is_some_and(|session| session.application == ProxyCurrentApplication::Applied);
+        let restore_current = recovery_ready && current_applied;
         let reconcile_current = recovery_ready
             && self
                 .projection
@@ -546,17 +553,59 @@ impl ProxyApplicationPanel {
                 .is_some_and(|session| {
                     session.application == ProxyCurrentApplication::OutcomeUnknown
                 });
+        let profile_script_enabled = !busy
+            && forward.is_some_and(|forward| {
+                self.projection
+                    .current_session
+                    .as_ref()
+                    .is_some_and(|session| {
+                        session.host_id == forward.forward.config.host_id
+                            && session.shell_dialect != RemoteShellDialect::Unknown
+                    })
+            });
+        let can_cancel = self.can_cancel_operation();
+        let cancel_requested = self.cancel_requested();
 
         ProxyForwardActionState {
             busy,
             current_enabled,
+            current_applied,
             current_reason,
             future_enabled,
             future_active,
             future_reason,
             restore_current,
             reconcile_current,
+            profile_script_enabled,
+            can_cancel,
+            cancel_requested,
         }
+    }
+
+    /// 判断当前是否存在可协作取消的在途代理操作。
+    ///
+    /// @author kongweiguang
+    pub(super) fn can_cancel_operation(&self) -> bool {
+        self.pending
+            .as_ref()
+            .is_some_and(|pending| pending.cancellable)
+    }
+
+    /// 判断当前代理操作是否已提交取消请求，防止重复点击。
+    ///
+    /// @author kongweiguang
+    pub(super) fn cancel_requested(&self) -> bool {
+        matches!(
+            self.last_status,
+            Some(ProxyOperationStatus::CancelRequested)
+        )
+    }
+
+    /// 返回当前已生成的按 Shell 方言审阅脚本，供右栏展示与复制。
+    ///
+    /// @author kongweiguang
+    pub(super) fn review_script(&self) -> Option<&ProxyReviewScript> {
+        self.review_script.as_ref()
     }
 
     /// 同一面板的回读和写入都占用操作门禁，但不会改变已确认的显示身份。
@@ -994,7 +1043,9 @@ impl ProxyApplicationPanel {
     }
 
     /// 取消仅请求 Root 停止当前应用任务；直到用例回执到达前仍保留 busy 状态。
-    fn request_cancel(&mut self, cx: &mut Context<Self>) {
+    ///
+    /// @author kongweiguang
+    pub(super) fn request_cancel(&mut self, cx: &mut Context<Self>) {
         let Some(pending) = self.pending.as_mut() else {
             return;
         };
@@ -1277,6 +1328,18 @@ impl ProxyApplicationPanel {
     pub(super) fn toggle_future_for_forward(&mut self, forward_id: String, cx: &mut Context<Self>) {
         self.select_forward(forward_id, cx);
         self.toggle_future(cx);
+    }
+
+    /// 从隧道行菜单按 Shell 方言请求只读配置脚本；先显式选中原隧道再复用原方言门禁。
+    ///
+    /// @author kongweiguang
+    pub(super) fn request_profile_script_for_forward(
+        &mut self,
+        forward_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_forward(forward_id, cx);
+        self.request_profile_script(cx);
     }
 
     /// 请求生成配置示例前要求同一主机有可信 shell 方言；未知时不回退到 POSIX。

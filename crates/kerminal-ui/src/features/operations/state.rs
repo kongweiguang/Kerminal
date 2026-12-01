@@ -219,6 +219,68 @@ pub(in crate::features::operations) enum ServerNetworkFilter {
     Virtual,
 }
 
+/// 磁盘列表筛选范围；默认隐藏虚拟与环回挂载点，用户可随时切换查看全部挂载。
+///
+/// @author kongweiguang
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[allow(dead_code, reason = "供 Wave 3-A 系统监控磁盘筛选消费")]
+pub(in crate::features::operations) enum ServerDiskFilter {
+    #[default]
+    Primary,
+    All,
+}
+
+/// 判断文件系统是否为虚拟、内存或环回设备，默认磁盘视图过滤以突出真实存储卷。
+///
+/// @author kongweiguang
+#[allow(dead_code, reason = "供 Wave 3-A 系统监控磁盘筛选消费")]
+pub(super) fn is_virtual_disk_filesystem(filesystem: &str, mount: &str) -> bool {
+    let fs = filesystem.trim().to_ascii_lowercase();
+    let mount_lower = mount.trim().to_ascii_lowercase();
+    matches!(
+        fs.as_str(),
+        "tmpfs" | "devtmpfs" | "overlay" | "squashfs" | "proc" | "sysfs" | "cgroup" | "cgroup2"
+    ) || fs.starts_with("/dev/loop")
+        || fs.starts_with("loop")
+        || fs.contains("squashfs")
+        || mount_lower.starts_with("/snap/")
+}
+
+/// 按筛选范围返回磁盘切片引用；主筛选全被过滤时保留原始条目，避免页面误判为空。
+///
+/// @author kongweiguang
+pub(super) fn filtered_disks(
+    disks: &[kerminal_domain::operations::DiskSnapshot],
+    filter: ServerDiskFilter,
+) -> Vec<&kerminal_domain::operations::DiskSnapshot> {
+    match filter {
+        ServerDiskFilter::All => disks.iter().collect(),
+        ServerDiskFilter::Primary => {
+            let primary = disks
+                .iter()
+                .filter(|disk| !is_virtual_disk_filesystem(&disk.filesystem, &disk.mount))
+                .collect::<Vec<_>>();
+            if primary.is_empty() {
+                disks.iter().collect()
+            } else {
+                primary
+            }
+        }
+    }
+}
+
+/// Compose YAML 页内预览的进入来源，供返回按钮与 Escape 一次回到来源页或原页签。
+///
+/// @author kongweiguang
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[allow(dead_code, reason = "供 Wave 3-D Compose YAML 来源返回消费")]
+pub(in crate::features::operations) enum ComposeYamlOrigin {
+    #[default]
+    Overview,
+    Containers,
+    List,
+}
+
 /// 网络接口按名称归类，未知命名保持为物理接口以免隐藏定制网卡。
 ///
 /// @author kongweiguang
@@ -505,6 +567,59 @@ impl ServerInfoHistory {
     /// @author kongweiguang
     pub(super) fn samples(&self) -> &VecDeque<ServerInfoHistorySample> {
         &self.samples
+    }
+
+    /// 目标切换或重置时彻底清空全部历史曲线，避免旧目标或已失效曲线串入新目标。
+    ///
+    /// @author kongweiguang
+    pub(super) fn clear(&mut self) {
+        self.target = None;
+        self.samples.clear();
+        self.disk_samples.clear();
+        self.gpu_samples.clear();
+        self.disk_mount = None;
+        self.last_disk_at_unix_ms = None;
+        self.last_gpu_at_unix_ms = None;
+    }
+
+    /// 返回磁盘慢采样时间序列供图表悬停提示读取。
+    ///
+    /// @author kongweiguang
+    #[allow(dead_code, reason = "供 Wave 3-A 系统监控图表悬停提示消费")]
+    pub(super) fn disk_samples(&self) -> &VecDeque<ServerInfoMetricSample> {
+        &self.disk_samples
+    }
+
+    /// 返回 GPU 采样时间序列供图表悬停提示读取。
+    ///
+    /// @author kongweiguang
+    #[allow(dead_code, reason = "供 Wave 3-A 系统监控图表悬停提示消费")]
+    pub(super) fn gpu_samples(&self) -> &VecDeque<ServerInfoMetricSample> {
+        &self.gpu_samples
+    }
+
+    /// 返回当前磁盘历史曲线对应的挂载点名称。
+    ///
+    /// @author kongweiguang
+    #[allow(dead_code, reason = "供 Wave 3-A 系统监控图表悬停提示消费")]
+    pub(super) fn disk_mount(&self) -> Option<&str> {
+        self.disk_mount.as_deref()
+    }
+
+    /// 返回最近一次磁盘慢采样时间戳（Unix 毫秒）。
+    ///
+    /// @author kongweiguang
+    #[allow(dead_code, reason = "供 Wave 3-A 系统监控图表悬停提示消费")]
+    pub(super) fn last_disk_at_unix_ms(&self) -> Option<u64> {
+        self.last_disk_at_unix_ms
+    }
+
+    /// 返回最近一次 GPU 采样时间戳（Unix 毫秒）。
+    ///
+    /// @author kongweiguang
+    #[allow(dead_code, reason = "供 Wave 3-A 系统监控图表悬停提示消费")]
+    pub(super) fn last_gpu_at_unix_ms(&self) -> Option<u64> {
+        self.last_gpu_at_unix_ms
     }
 }
 
@@ -824,6 +939,7 @@ pub(super) struct LoadTicket {
 pub(super) struct SectionState<T> {
     data: Option<T>,
     phase: SectionPhase,
+    background_loading: bool,
     error: Option<String>,
     target_generation: u64,
     request_id: u64,
@@ -899,6 +1015,19 @@ impl DirtyOperationTargets {
     ) {
         self.containers
             .retain(|(host, candidate)| host != host_id || *candidate != runtime);
+    }
+
+    /// 判断指定宿主与运行时是否存在尚未经权威刷新核对的容器变更。
+    ///
+    /// @author kongweiguang
+    pub(super) fn container_is_dirty(
+        &self,
+        host_id: &Option<HostId>,
+        runtime: ContainerRuntime,
+    ) -> bool {
+        self.containers
+            .iter()
+            .any(|(host, candidate)| host == host_id && *candidate == runtime)
     }
 
     /// 将迟到 tmux 回执绑定原查询目标；只有完整 `TmuxTarget` 一致才刷新当前列表，
@@ -1008,6 +1137,7 @@ impl<T> SectionState<T> {
         Self {
             data: None,
             phase: SectionPhase::NotLoaded,
+            background_loading: false,
             error: None,
             target_generation: 0,
             request_id: 0,
@@ -1021,7 +1151,31 @@ impl<T> SectionState<T> {
         self.target_generation = target_generation;
         self.request_id = self.request_id.wrapping_add(1).max(1);
         self.phase = SectionPhase::Loading;
+        self.background_loading = false;
         self.error = None;
+        let cancellation = CancellationToken::new();
+        self.cancellation = Some(cancellation.clone());
+        LoadTicket {
+            target_generation,
+            request_id: self.request_id,
+            cancellation,
+        }
+    }
+
+    /// 已有快照时的后台静默轮询不将阶段闪成 Loading，避免页头状态点与文案周期抖动；
+    /// 尚无快照的首次采样仍走显式 Loading 阶段。
+    ///
+    /// @author kongweiguang
+    pub(super) fn begin_background(&mut self, target_generation: u64) -> LoadTicket {
+        if self.data.is_none() {
+            return self.begin(target_generation);
+        }
+        if let Some(cancellation) = self.cancellation.take() {
+            cancellation.cancel();
+        }
+        self.target_generation = target_generation;
+        self.request_id = self.request_id.wrapping_add(1).max(1);
+        self.background_loading = true;
         let cancellation = CancellationToken::new();
         self.cancellation = Some(cancellation.clone());
         LoadTicket {
@@ -1037,6 +1191,7 @@ impl<T> SectionState<T> {
             return false;
         }
         self.cancellation = None;
+        self.background_loading = false;
         match result {
             Ok(data) => {
                 self.data = Some(data);
@@ -1052,13 +1207,19 @@ impl<T> SectionState<T> {
     }
 
     /// 结束仍当前的取消请求并保留最近成功数据，避免区块永久停留在 loading。
+    /// 后台静默刷新被取消且已有快照时保持原阶段，避免状态点抖动。
+    ///
+    /// @author kongweiguang
     pub(super) fn cancel(&mut self, ticket: &LoadTicket) -> bool {
         if !self.is_current(ticket) {
             return false;
         }
         self.cancellation = None;
-        self.phase = SectionPhase::Cancelled;
-        self.error = None;
+        let was_background = std::mem::replace(&mut self.background_loading, false);
+        if !was_background || self.data.is_none() {
+            self.phase = SectionPhase::Cancelled;
+            self.error = None;
+        }
         true
     }
 
@@ -1069,6 +1230,7 @@ impl<T> SectionState<T> {
         self.request_id = self.request_id.wrapping_add(1).max(1);
         self.data = None;
         self.phase = SectionPhase::NotLoaded;
+        self.background_loading = false;
         self.error = None;
     }
 
@@ -1080,6 +1242,21 @@ impl<T> SectionState<T> {
     /// 返回区块加载阶段，调用方据此分别呈现空、加载、成功或错误状态。
     pub(super) const fn phase(&self) -> SectionPhase {
         self.phase
+    }
+
+    /// 判断区块当前是否存在在途请求（包含显式加载与后台静默轮询）。
+    ///
+    /// @author kongweiguang
+    pub(super) const fn is_loading(&self) -> bool {
+        matches!(self.phase, SectionPhase::Loading) || self.background_loading
+    }
+
+    /// 判断区块是否处于后台静默刷新中，供渲染层决定是否保持安静状态点。
+    ///
+    /// @author kongweiguang
+    #[allow(dead_code, reason = "供 Wave 3-A 系统监控页头静默状态消费")]
+    pub(super) const fn is_background_loading(&self) -> bool {
+        self.background_loading
     }
 
     /// 验收与单元测试只读请求代次，以真实生产读取判断折叠或换 pane 是否意外发起刷新。
@@ -1098,16 +1275,22 @@ impl<T> SectionState<T> {
     pub(super) fn is_current(&self, ticket: &LoadTicket) -> bool {
         self.target_generation == ticket.target_generation
             && self.request_id == ticket.request_id
-            && self.phase == SectionPhase::Loading
+            && (self.phase == SectionPhase::Loading || self.background_loading)
     }
 
     /// 取消 section 请求并立刻失效旧票据，避免等待迟到回执时一直显示 Loading。
+    /// 后台静默刷新取消且已有快照时保持原阶段不闪烁。
+    ///
+    /// @author kongweiguang
     pub(super) fn cancel_pending(&mut self) {
         if let Some(cancellation) = self.cancellation.take() {
             cancellation.cancel();
             self.request_id = self.request_id.wrapping_add(1).max(1);
-            self.phase = SectionPhase::Cancelled;
-            self.error = None;
+            let was_background = std::mem::replace(&mut self.background_loading, false);
+            if !was_background || self.data.is_none() {
+                self.phase = SectionPhase::Cancelled;
+                self.error = None;
+            }
         }
     }
 }

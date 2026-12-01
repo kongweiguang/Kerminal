@@ -35,7 +35,7 @@ impl RootView {
             Ok(settings) => settings,
             Err(message) => {
                 self.status = Some(message.into());
-                self.open_preferences_modal(window, cx);
+                self.open_preferences_tab(window, cx);
                 return;
             }
         };
@@ -80,7 +80,7 @@ impl RootView {
                         }
                     }
                     CustomAgentManagerEvent::OpenPreferences => {
-                        root.open_preferences_modal(window, cx);
+                        root.open_preferences_tab(window, cx);
                         root.preferences_panel.update(cx, |panel, cx| {
                             panel.show_agent_launcher_settings(window, cx)
                         });
@@ -173,8 +173,8 @@ pub(super) fn render_overlay(
     window: &mut Window,
     cx: &mut Context<RootView>,
 ) -> Option<AnyElement> {
-    if root.preferences_modal_open
-        || root.connections_modal_open
+    if root.preferences_tab_is_selected()
+        || root.connections_modal_is_active()
         || root.root_confirmation_owner.is_some()
     {
         return None;

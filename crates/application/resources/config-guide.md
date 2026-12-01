@@ -52,13 +52,13 @@
 
 `pluginCatalogUrl` 是插件市场目录的 JSON 地址。空字符串表示使用内置官方目录；自定义值必须是合法的 HTTP(S) 绝对地址，允许局域网、回环主机和非默认端口，拒绝 userinfo、fragment 与 0 端口，最长 2048 个字符。目录只读取 JSON，不要求签名文件；在应用设置界面保存后立即切换到新来源并刷新，无需重启；直接编辑 `settings.toml` 时，目录地址在下次启动生效。失败时保留原来源。不同来源的缓存相互隔离，切换来源不会复用另一来源的目录内容；正在进行的旧来源刷新不会写入新来源缓存，也不会把旧来源结果当成新来源展示。
 
-`[workbenchLayout]` 保存稳定的工作台用户意图：`hostSidebarCollapsed` 默认 `false`，`hostSidebarWidth` 默认 `220` 且范围为 `168`–`360`；`dockPanelWidths` 默认空表，右侧 Attached 工具共用 `360` 逻辑像素内容宽度，显式宽度范围为 `130`–`1360`；`bottomPanelHeight` 默认 `240` 且范围为 `180`–`4000`。
+`[workbenchLayout]` 保存稳定的工作台用户意图：`hostSidebarCollapsed` 默认 `false`，`hostSidebarWidth` 默认 `220` 且范围为 `168`–`360`；`dockPanelWidths` 默认空表，右侧 Attached 工具共用 `360` 逻辑像素内容宽度，显式宽度范围为 `130`–`1360`；`topPanelHeight` 与 `bottomPanelHeight` 默认均为 `240` 且范围为 `180`–`4000`。
 
 以上宽高均为逻辑像素内容尺寸，不包含 `4px` 调整槽。窗口可用宽度不足时，运行时按中心区域最小宽度等布局预算临时夹紧；窄窗抽屉夹紧到实际剩余视口，这些夹紧值不写回设置。省略整个表或任一字段都使用当前默认值，不改变现有 `schema_version = 1`。
 
-`toolRail.order` 保存八个当前工具的全局顺序，默认依次为 `agentLauncher`、`sftp`、`snippets`、`tmux`、`ports`、`system`、`logs`、`containers`；`containers` 默认位于该数组末尾。`toolRail.hidden` 保存隐藏项，默认空数组，用户设置中至少要保留一个可见工具。`toolRail.bottom` 保存固定在底部区域的工具，默认只有 `logs`；它必须是 `order` 中现有工具的子集，未列入的工具显示在主要区域。因此默认 rail 主区依次显示 `agentLauncher`、`sftp`、`snippets`、`tmux`、`ports`、`system`、`containers`，`logs` 单独固定在 rail 底部。`toolRail.panelPlacements` 按工具分别配置内容打开位置，八项默认均为 `attached`：`attached` 贴靠右栏，`left` 打开在左侧栏，`bottom` 打开在底部面板，`center` 打开为居中自由浮窗。工具顺序、可见性、底部区域和内容位置彼此独立。
+`toolRail.order` 保存 5 个工作台内置动作（`toggleHostSidebar`、`sftpWorkbench`、`commandPalette`、`settings`、`createHost`）与 8 个内置工具（`agentLauncher`、`sftp`、`snippets`、`tmux`、`ports`、`system`、`logs`、`containers`）共 13 项（以及已保留的插件工具）的全局顺序，默认依次按上述顺序排列。`toolRail.hidden` 保存隐藏项，默认空数组；允许隐藏全部工具以便右栏自动收起。`toolRail.zones` 为各工具栏图标分区归属的唯一真相源，支持 `topLeft`、`topRight`、`leftBottom`、`leftBottomRight`、`rightMain`、`rightBottom` 六个锚点区：默认 `toggleHostSidebar` 位于 `topLeft`，`sftpWorkbench`、`commandPalette` 位于 `topRight`，`settings` 位于 `leftBottom`，`createHost` 位于 `leftBottomRight`，`logs` 位于 `rightBottom`，其余工具（含插件）位于 `rightMain`。为避免收起主机栏后自锁，`toggleHostSidebar` 禁止放入 `leftBottom` 与 `leftBottomRight`，若配置为此值会在归一化时自动纠正回 `topLeft`。旧配置中的 `toolRail.bottom` 仍可只读兼容：其中尚未在 `toolRail.zones` 显式配置的工具会映射到 `rightBottom`，归一化后清空且保存时不再写出 `bottom`。`toolRail.panelPlacements` 按工具分别配置内容打开位置（仅作用于工具项），八项默认均为 `attached`：`attached` 贴靠右栏，`left` 打开在左侧栏，`top` 打开在顶部面板，`bottom` 打开在底部面板，`center` 打开为居中自由浮窗。工具栏顺序、可见性、分区归属和面板停靠位置彼此独立。
 
-当前八个产品 ToolId 为 `agentLauncher`、`sftp`、`snippets`、`tmux`、`ports`、`system`、`logs` 和 `containers`；新配置不包含已退役的 `context` 入口。旧设置中的 `context` 值可继续读取并在保存时保留，但不会作为自定义工具栏项展示。旧 `order` 缺少当前工具时，读取归一化会按默认顺序补齐缺项并保留用户已有顺序；`panelPlacements` 缺项默认按 `attached` 处理。未知 ID 是严格解码/校验错误；不得静默丢弃，原文件保留并进入既有只读恢复。配置仍通过文件或应用设置界面维护，不新增 MCP CRUD。
+当前八个产品 ToolId 为 `agentLauncher`、`sftp`、`snippets`、`tmux`、`ports`、`system`、`logs` 和 `containers`；新配置不包含已退役的 `context` 入口。旧设置中的 `context` 值可继续读取并在保存时保留，但不会作为自定义工具栏项展示。旧 `order` 缺少当前内置项时，读取归一化会按默认顺序补齐缺项并保留用户已有顺序；`zones` 缺项按各自默认分区补齐，`panelPlacements` 缺项默认按 `attached` 处理。未知或非法 ID 是严格解码/校验错误；不得静默丢弃，原文件保留并进入既有只读恢复。配置仍通过文件或应用设置界面维护，不新增 MCP CRUD。
 
 `dockPanelWidths` 使用相同 ToolId 映射保存各工具被拖动后的 Attached 宽度覆盖，默认空表；兼容键 `context` 仍可读取，但不参与共享宽度选择。Attached 工具共用 `360` 逻辑像素内容宽度，旧配置有多个不同宽度时优先使用当前 Attached 工具对应的旧值；该项缺失时取非 `context` 项中的最大值。用户拖动 Attached Dock 后会把同一内容宽度写入各右侧工具键，拖回默认值则清除覆盖。Center 居中宿主使用自己的布局，不套用 Attached 共享宽度；紧凑工具抽屉复用共享宽度作为首选值并受剩余视口约束。读取只建立共享运行时宽度，不自动改写旧配置。
 
@@ -107,12 +107,27 @@ port = 37657
 hostSidebarCollapsed = false
 hostSidebarWidth = 220
 dockPanelWidths = {}
+topPanelHeight = 240
 bottomPanelHeight = 240
 
 [toolRail]
-order = ["agentLauncher", "sftp", "snippets", "tmux", "ports", "system", "logs", "containers"]
+order = ["toggleHostSidebar", "sftpWorkbench", "commandPalette", "settings", "createHost", "agentLauncher", "sftp", "snippets", "tmux", "ports", "system", "logs", "containers"]
 hidden = []
-bottom = ["logs"]
+
+[toolRail.zones]
+toggleHostSidebar = "topLeft"
+sftpWorkbench = "topRight"
+commandPalette = "topRight"
+settings = "leftBottom"
+createHost = "leftBottomRight"
+agentLauncher = "rightMain"
+sftp = "rightMain"
+snippets = "rightMain"
+tmux = "rightMain"
+ports = "rightMain"
+system = "rightMain"
+logs = "rightBottom"
+containers = "rightMain"
 
 [toolRail.panelPlacements]
 agentLauncher = "attached"

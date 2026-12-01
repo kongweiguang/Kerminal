@@ -147,12 +147,10 @@ impl RootView {
         }
     }
 
-    /// Reads the retained customizer owner so the driver waits for the real dialog close or save result.
+    /// Reports whether the unified Settings tab hosting Toolbar configuration is currently active.
     ///
     /// @author kongweiguang
-    pub fn right_rail_acceptance_shell_customizer_open(&self, cx: &App) -> bool {
-        self.tool_rail_customizer
-            .as_ref()
-            .is_some_and(|customizer| customizer.read(cx).is_open())
+    pub fn right_rail_acceptance_shell_customizer_open(&self, _cx: &App) -> bool {
+        self.preferences_tab_is_selected()
     }
 }

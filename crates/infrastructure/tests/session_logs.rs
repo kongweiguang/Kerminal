@@ -88,6 +88,7 @@ async fn wait_for_log_state(
 fn start_request(session_id: SessionId) -> SessionLogStartRequest {
     SessionLogStartRequest {
         session_id,
+        title: None,
         shell: "powershell.exe".to_owned(),
         cwd: Some("C:\\fixture\\workspace".to_owned()),
         format: Default::default(),

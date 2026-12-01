@@ -105,8 +105,7 @@ pub(super) fn sync_visibility(
             cx.on_next_frame(window, move |root, window, cx| {
                 if root.snippet_editor_modal_open
                     && root.snippet_editor_modal_generation == generation
-                    && !root.preferences_modal_open
-                    && !root.connections_modal_open
+                    && !root.connections_modal_is_active()
                     && root.custom_agent_manager.is_none()
                     && !window.has_active_prompt()
                     && let Some(commands) = root.commands_view.clone()
@@ -134,8 +133,7 @@ pub(super) fn sync_visibility(
                 if !root.snippet_editor_modal_open
                     || root.snippet_editor_modal_generation != generation
                     || root.custom_agent_manager.is_some()
-                    || root.preferences_modal_open
-                    || root.connections_modal_open
+                    || root.connections_modal_is_active()
                 {
                     return;
                 }
@@ -156,8 +154,7 @@ pub(super) fn sync_visibility(
                     if root.snippet_editor_modal_open
                         || root.snippet_editor_modal_generation != generation
                         || root.custom_agent_manager.is_some()
-                        || root.preferences_modal_open
-                        || root.connections_modal_open
+                        || root.connections_modal_is_active()
                         || window.has_active_prompt()
                     {
                         return;

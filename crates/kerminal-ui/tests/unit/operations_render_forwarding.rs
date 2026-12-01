@@ -1,14 +1,19 @@
-//! 转发目标文案是 HostId 绑定之上的展示投影，不泄露内部 ID 到可见标签。
+//! 转发目标文案、拓扑映射、列表排序与代理状态投影的纯单元测试。
 //!
 //! @author kongweiguang
 
 use super::{
-    ForwardBindScope, ForwardProxyAction, ForwardScenarioCard, ProxyForwardActionState,
-    bind_scope_mode, forward_copy_address, forward_direction_labels, forward_host_endpoint_label,
-    forward_host_id_detail, forward_host_label, forward_kind_for_scenario, forward_matches_host,
-    forward_proxy_url, forward_scenario_card, forward_session_endpoints, forward_socks_kind,
-    forward_socks_proxy_preview, missing_forward_recovery_action,
+    ForwardBindScope, ForwardListViewState, ForwardProxyAction, ForwardScenarioCard,
+    ProxyForwardActionState, SectionPhase, bind_scope_mode, compact_endpoint_label,
+    forward_copy_address, forward_direction_labels, forward_failure_reason,
+    forward_host_endpoint_label, forward_host_id_detail, forward_host_label, forward_kind_badge,
+    forward_kind_for_scenario, forward_list_view_state, forward_matches_host, forward_proxy_url,
+    forward_route_summary, forward_route_tooltip, forward_scenario_card, forward_session_endpoints,
+    forward_socks_preview_port, forward_socks_proxy_preview, forward_state_sort_rank,
+    forward_topology_arrow, missing_forward_recovery_action,
 };
+use gpui_kit::assets::IconName;
+use kerminal_application::PublicErrorCode;
 use kerminal_application::operations::ManagedPortForwardSnapshot;
 use kerminal_domain::identity::HostId;
 use kerminal_domain::operations::{
@@ -63,52 +68,70 @@ fn forward_host_label_hides_id_but_keeps_identity_detail() {
     assert!(forward_host_id_detail(&host_id).contains(id));
 }
 
-/// 三张操作卡仅是四种既有领域类型的展示分组，普通 SSH 方向保持一一映射。
+/// 四张顶层场景卡与四种领域转发类型一一对应，不再隐藏 SOCKS 子方向。
 ///
 /// @author kongweiguang
 #[test]
-fn forward_scenario_cards_group_existing_tunnel_kinds() {
-    assert_eq!(
-        forward_scenario_card(ForwardKind::Local),
-        ForwardScenarioCard::HostService
-    );
-    assert_eq!(
-        forward_scenario_card(ForwardKind::Remote),
-        ForwardScenarioCard::LocalService
-    );
-    assert_eq!(
-        forward_scenario_card(ForwardKind::Dynamic),
-        ForwardScenarioCard::Socks
-    );
-    assert_eq!(
-        forward_scenario_card(ForwardKind::RemoteDynamic),
-        ForwardScenarioCard::Socks
-    );
+fn four_scenario_cards_map_one_to_one_with_forward_kinds() {
+    let pairs = [
+        (ForwardKind::Local, ForwardScenarioCard::LocalForward, "-L"),
+        (
+            ForwardKind::Remote,
+            ForwardScenarioCard::RemoteForward,
+            "-R",
+        ),
+        (ForwardKind::Dynamic, ForwardScenarioCard::LocalSocks, "-D"),
+        (
+            ForwardKind::RemoteDynamic,
+            ForwardScenarioCard::RemoteSocks,
+            "SOCKS",
+        ),
+    ];
+    for (kind, card, badge) in pairs {
+        assert_eq!(forward_scenario_card(kind), card);
+        assert_eq!(forward_kind_for_scenario(card), kind);
+        assert_eq!(forward_kind_badge(kind), badge);
+    }
 }
 
-/// SOCKS 卡进入时默认本机 -D，用户已选远端 -R 后再次打开卡片则保留方向。
+/// 左本机、右主机拓扑下：-L/-D 箭头向右（窄窗向下），-R/远端 SOCKS 向左（窄窗向上）。
 ///
 /// @author kongweiguang
 #[test]
-fn forward_scenario_selection_preserves_socks_direction() {
+fn left_local_right_host_topology_arrows_follow_traffic_direction() {
     assert_eq!(
-        forward_kind_for_scenario(ForwardScenarioCard::HostService, ForwardKind::Remote),
-        ForwardKind::Local
+        forward_topology_arrow(ForwardKind::Local, false),
+        IconName::ArrowRight
     );
     assert_eq!(
-        forward_kind_for_scenario(ForwardScenarioCard::LocalService, ForwardKind::Local),
-        ForwardKind::Remote
+        forward_topology_arrow(ForwardKind::Dynamic, false),
+        IconName::ArrowRight
     );
     assert_eq!(
-        forward_kind_for_scenario(ForwardScenarioCard::Socks, ForwardKind::Remote),
-        ForwardKind::Dynamic
+        forward_topology_arrow(ForwardKind::Remote, false),
+        IconName::ArrowLeft
     );
     assert_eq!(
-        forward_kind_for_scenario(ForwardScenarioCard::Socks, ForwardKind::RemoteDynamic),
-        ForwardKind::RemoteDynamic
+        forward_topology_arrow(ForwardKind::RemoteDynamic, false),
+        IconName::ArrowLeft
     );
-    assert_eq!(forward_socks_kind(false), ForwardKind::Dynamic);
-    assert_eq!(forward_socks_kind(true), ForwardKind::RemoteDynamic);
+
+    assert_eq!(
+        forward_topology_arrow(ForwardKind::Local, true),
+        IconName::ArrowDown
+    );
+    assert_eq!(
+        forward_topology_arrow(ForwardKind::Dynamic, true),
+        IconName::ArrowDown
+    );
+    assert_eq!(
+        forward_topology_arrow(ForwardKind::Remote, true),
+        IconName::ArrowUp
+    );
+    assert_eq!(
+        forward_topology_arrow(ForwardKind::RemoteDynamic, true),
+        IconName::ArrowUp
+    );
 }
 
 /// 路由摘要将流向与 OpenSSH 参数拆成两行，并保持四种隧道类型各自的方向语义。
@@ -117,18 +140,18 @@ fn forward_scenario_selection_preserves_socks_direction() {
 #[test]
 fn forward_direction_labels_match_each_tunnel_kind() {
     for (kind, flow_zh, flow_en, openssh) in [
-        (ForwardKind::Local, "本机 -> 主机", "Local -> host", "-L"),
-        (ForwardKind::Remote, "主机 -> 本机", "Host -> local", "-R"),
+        (ForwardKind::Local, "本机 → 主机", "Local → host", "-L"),
+        (ForwardKind::Remote, "主机 → 本机", "Host → local", "-R"),
         (
             ForwardKind::Dynamic,
-            "本机 -> 主机网络",
-            "Local -> host network",
+            "本机 → 主机网络",
+            "Local → host network",
             "-D",
         ),
         (
             ForwardKind::RemoteDynamic,
-            "主机 -> 本机网络",
-            "Host -> local network",
+            "主机 → 本机网络",
+            "Host → local network",
             "remote -R SOCKS",
         ),
     ] {
@@ -138,18 +161,38 @@ fn forward_direction_labels_match_each_tunnel_kind() {
     }
 }
 
-/// 远端 SOCKS 预览匹配 main 的监听地址归一化、IPv6 表示和 POSIX 参数转义。
+/// 远端 SOCKS 预览严格按非零 `u16` 校验端口，杜绝小数、`Infinity`、0 或越界端口污染命令。
 ///
 /// @author kongweiguang
 #[test]
-fn remote_socks_preview_uses_main_host_and_shell_projection() {
+fn remote_socks_preview_validates_u16_port_and_uses_placeholder_for_invalid_values() {
+    assert_eq!(forward_socks_preview_port("1080"), Some(1080));
+    assert_eq!(forward_socks_preview_port("0"), None);
+    assert_eq!(forward_socks_preview_port("1080.5"), None);
+    assert_eq!(forward_socks_preview_port("Infinity"), None);
+    assert_eq!(forward_socks_preview_port("-Infinity"), None);
+    assert_eq!(forward_socks_preview_port("70000"), None);
+    assert_eq!(forward_socks_preview_port("not-a-port"), None);
+
     assert_eq!(
         forward_socks_proxy_preview("0.0.0.0", "1080"),
         "export ALL_PROXY='socks5h://127.0.0.1:1080'"
     );
     assert_eq!(
         forward_socks_proxy_preview("", "not-a-port"),
-        "export ALL_PROXY='socks5h://127.0.0.1:0'"
+        "export ALL_PROXY='socks5h://127.0.0.1:<port>'"
+    );
+    assert_eq!(
+        forward_socks_proxy_preview("127.0.0.1", "1080.5"),
+        "export ALL_PROXY='socks5h://127.0.0.1:<port>'"
+    );
+    assert_eq!(
+        forward_socks_proxy_preview("127.0.0.1", "Infinity"),
+        "export ALL_PROXY='socks5h://127.0.0.1:<port>'"
+    );
+    assert_eq!(
+        forward_socks_proxy_preview("127.0.0.1", "0"),
+        "export ALL_PROXY='socks5h://127.0.0.1:<port>'"
     );
     assert_eq!(
         forward_socks_proxy_preview("::", "1080"),
@@ -165,7 +208,7 @@ fn remote_socks_preview_uses_main_host_and_shell_projection() {
     );
 }
 
-/// 监听范围按 main 的三选项归一化，并将固定范围映射到规范监听地址。
+/// 监听范围按三选项归一化，并将固定范围映射到规范监听地址。
 ///
 /// @author kongweiguang
 #[test]
@@ -242,12 +285,16 @@ fn missing_forward_keeps_only_the_original_recovery_action() {
     let mut state = ProxyForwardActionState {
         busy: false,
         current_enabled: false,
+        current_applied: true,
         current_reason: None,
         future_enabled: false,
         future_active: false,
         future_reason: None,
         restore_current: true,
         reconcile_current: false,
+        profile_script_enabled: false,
+        can_cancel: false,
+        cancel_requested: false,
     };
     assert_eq!(
         missing_forward_recovery_action(&[forward], "forward-id", &state),
@@ -295,11 +342,11 @@ fn right_rail_forward_projection_is_scoped_to_the_selected_host() {
     assert!(!forward_matches_host(&forward, None));
 }
 
-/// 普通转发复制地址按 main 的访问侧选择，详情则保留两侧端点顺序。
+/// 普通转发复制入口监听地址，动态 SOCKS（-D 与远端 SOCKS）统一复制 `socks5h://` URL。
 ///
 /// @author kongweiguang
 #[test]
-fn forward_endpoints_and_copy_address_follow_main_direction_rules() {
+fn forward_endpoints_and_copy_address_unify_socks_urls() {
     let local = managed_forward(
         ForwardKind::Local,
         "127.0.0.1",
@@ -315,6 +362,7 @@ fn forward_endpoints_and_copy_address_follow_main_direction_rules() {
         )
     );
     assert_eq!(forward_copy_address(&local), "127.0.0.1:18080");
+    assert_eq!(forward_proxy_url(&local), None);
 
     let remote = managed_forward(
         ForwardKind::Remote,
@@ -328,6 +376,7 @@ fn forward_endpoints_and_copy_address_follow_main_direction_rules() {
         ("0.0.0.0:28080".to_owned(), "127.0.0.1:8080".to_owned())
     );
     assert_eq!(forward_copy_address(&remote), "0.0.0.0:28080");
+    assert_eq!(forward_proxy_url(&remote), None);
 
     let dynamic = managed_forward(
         ForwardKind::Dynamic,
@@ -336,10 +385,24 @@ fn forward_endpoints_and_copy_address_follow_main_direction_rules() {
         None,
         Some(("127.0.0.1", 1080)),
     );
-    assert_eq!(forward_copy_address(&dynamic), "127.0.0.1:1080");
+    assert_eq!(
+        forward_proxy_url(&dynamic).as_deref(),
+        Some("socks5h://127.0.0.1:1080")
+    );
+    assert_eq!(forward_copy_address(&dynamic), "socks5h://127.0.0.1:1080");
+
+    let dynamic_all_if = managed_forward(ForwardKind::Dynamic, "0.0.0.0", 1081, None, None);
+    assert_eq!(
+        forward_proxy_url(&dynamic_all_if).as_deref(),
+        Some("socks5h://127.0.0.1:1081")
+    );
+    assert_eq!(
+        forward_copy_address(&dynamic_all_if),
+        "socks5h://127.0.0.1:1081"
+    );
 }
 
-/// 远端 SOCKS URL 只对 RemoteDynamic 暴露；并行测试共享全局 locale，因此出口标签接受两种产品语言。
+/// 远端 SOCKS URL 优先取运行时值，停止态按安全绑定地址回退。
 ///
 /// @author kongweiguang
 #[test]
@@ -369,4 +432,108 @@ fn remote_socks_proxy_url_uses_runtime_value_or_safe_stopped_bind_fallback() {
         local_egress.as_str(),
         "Kerminal 本机网络出口" | "Kerminal local network egress"
     ));
+}
+
+/// 首次加载失败或取消进入可见重试态，已有数据时刷新失败保留原列表不抖动。
+///
+/// @author kongweiguang
+#[test]
+fn forward_list_view_state_handles_initial_failure_and_preserves_existing_data() {
+    assert_eq!(
+        forward_list_view_state(false, true, SectionPhase::NotLoaded),
+        ForwardListViewState::InitialLoading
+    );
+    assert_eq!(
+        forward_list_view_state(false, true, SectionPhase::Loading),
+        ForwardListViewState::InitialLoading
+    );
+    assert_eq!(
+        forward_list_view_state(false, true, SectionPhase::Failed),
+        ForwardListViewState::InitialFailed
+    );
+    assert_eq!(
+        forward_list_view_state(false, true, SectionPhase::Cancelled),
+        ForwardListViewState::InitialFailed
+    );
+    assert_eq!(
+        forward_list_view_state(true, true, SectionPhase::Ready),
+        ForwardListViewState::Empty
+    );
+    assert_eq!(
+        forward_list_view_state(true, false, SectionPhase::Failed),
+        ForwardListViewState::Populated
+    );
+}
+
+/// 列表排序保证运行中与异常隧道优先，已停止项排在末尾。
+///
+/// @author kongweiguang
+#[test]
+fn forward_state_sort_rank_prioritizes_active_and_failed_over_stopped() {
+    assert!(
+        forward_state_sort_rank(ForwardState::Active)
+            < forward_state_sort_rank(ForwardState::Failed)
+    );
+    assert!(
+        forward_state_sort_rank(ForwardState::Starting)
+            < forward_state_sort_rank(ForwardState::Stopped)
+    );
+    assert!(
+        forward_state_sort_rank(ForwardState::Closing)
+            < forward_state_sort_rank(ForwardState::Stopped)
+    );
+    assert!(
+        forward_state_sort_rank(ForwardState::Failed)
+            < forward_state_sort_rank(ForwardState::Stopped)
+    );
+}
+
+/// 紧凑路线省略回环前缀、Tooltip 展示完整路线与映射后的失败原因，且绝不泄露内部 HostId。
+///
+/// @author kongweiguang
+#[test]
+fn forward_route_summary_and_failure_reason_are_human_readable_without_uuid() {
+    assert_eq!(compact_endpoint_label("127.0.0.1:15432"), ":15432");
+    assert_eq!(compact_endpoint_label("localhost:3000"), ":3000");
+    assert_eq!(compact_endpoint_label("[::1]:1080"), ":1080");
+    assert_eq!(
+        compact_endpoint_label("db.internal:5432"),
+        "db.internal:5432"
+    );
+
+    let mut local = managed_forward(
+        ForwardKind::Local,
+        "127.0.0.1",
+        15432,
+        Some(("127.0.0.1", 5432)),
+        Some(("127.0.0.1", 15432)),
+    );
+    local.failure_code = Some(PublicErrorCode::Conflict);
+    let host_uuid = local.forward.config.host_id.as_str().to_owned();
+    let (compact, full) = forward_route_summary(&local);
+    assert!(compact.contains(":15432") && compact.contains(":5432"));
+    assert!(full.contains("127.0.0.1:15432") && full.contains("127.0.0.1:5432"));
+
+    let tooltip = forward_route_tooltip(full.as_ref(), local.failure_code);
+    assert!(!tooltip.contains(&host_uuid));
+    assert!(tooltip.contains(forward_failure_reason(PublicErrorCode::Conflict).as_ref()));
+
+    for code in [
+        PublicErrorCode::Invalid,
+        PublicErrorCode::NotFound,
+        PublicErrorCode::Unsupported,
+        PublicErrorCode::CapabilityNotSupported,
+        PublicErrorCode::Conflict,
+        PublicErrorCode::Cancelled,
+        PublicErrorCode::Infrastructure,
+        PublicErrorCode::OutcomeUnknown,
+        PublicErrorCode::AuthenticationFailed,
+        PublicErrorCode::Timeout,
+        PublicErrorCode::RemoteExit,
+        PublicErrorCode::ConfigurationCorrupt,
+    ] {
+        let reason = forward_failure_reason(code);
+        assert!(!reason.is_empty());
+        assert_ne!(reason.as_ref(), code.as_str());
+    }
 }

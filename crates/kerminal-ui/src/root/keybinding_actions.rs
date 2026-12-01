@@ -17,7 +17,7 @@ use crate::{
     features::{
         workspace_panes::WorkspacePaneEvent,
         workspace_tabs::{
-            WorkspaceTabEvent, WorkspaceTabKind, WorkspaceTabProjection,
+            WorkspaceTabEvent, WorkspaceTabProjection, append_preferences_tab_projection,
             append_shared_sftp_workbench_projection,
         },
     },
@@ -178,12 +178,14 @@ impl RootView {
                 );
             }
             KeybindingAction::SettingsOpen => {
-                self.set_center_panel(CenterPanel::Preferences, window, cx);
+                self.open_preferences_tab(window, cx);
             }
             KeybindingAction::SettingsKeybindings => {
-                self.set_center_panel(CenterPanel::Preferences, window, cx);
-                self.preferences_panel
-                    .update(cx, |panel, cx| panel.select_keybindings(cx));
+                self.open_preferences_tab(window, cx);
+                if self.preferences_tab_is_selected() {
+                    self.preferences_panel
+                        .update(cx, |panel, cx| panel.select_keybindings(cx));
+                }
             }
             KeybindingAction::TerminalFocus => {
                 self.set_center_panel(CenterPanel::Terminal, window, cx);
@@ -290,6 +292,10 @@ impl RootView {
                 self.request_window_transfer(tab_id, cx);
             }
             KeybindingAction::TerminalCloseTab => {
+                if self.preferences_tab_is_selected() {
+                    self.request_close_preferences_tab(window, cx);
+                    return true;
+                }
                 if self.shared_sftp_workbench_is_selected() {
                     let tab_id = self.sftp_workbench_tab_id.clone();
                     self.request_workspace_tab_close_with_confirmation(tab_id, window, cx);
@@ -691,7 +697,7 @@ impl RootView {
         }
     }
 
-    /// 标签编号使用标签栏同一投影顺序，临时 SFTP 标签也沿用原有激活门禁。
+    /// 标签编号使用标签栏同一投影顺序，临时标签（SFTP 工作台与设置）沿用统一激活门禁。
     ///
     /// @author kongweiguang
     fn activate_workspace_tab_at(
@@ -712,6 +718,13 @@ impl RootView {
                 self.shared_sftp_workbench_is_selected(),
             );
         }
+        if self.preferences_tab_open {
+            append_preferences_tab_projection(
+                &mut projections,
+                &self.preferences_tab_id,
+                self.preferences_tab_is_selected(),
+            );
+        }
         let Some(projection) = projections.get(index) else {
             return;
         };
@@ -719,7 +732,7 @@ impl RootView {
         if self.visible_workspace_tab_id().as_ref() == Some(&tab_id) {
             return;
         }
-        let temporary = matches!(projection.kind, WorkspaceTabKind::SftpWorkbench);
+        let temporary = projection.kind.is_transient();
         if self.handle_workspace_tab_event(&WorkspaceTabEvent::Activate(tab_id.clone()), window, cx)
             && !temporary
         {
@@ -727,8 +740,8 @@ impl RootView {
         }
     }
 
-    /// 按标签栏实际投影顺序环绕切换，保留折叠组成员和临时工作台的可见身份语义。
-    /// Controller 负责持久标签顺序，Root 只追加当前打开的共享工作台；临时项经现有事件路由激活，
+    /// 按标签栏实际投影顺序环绕切换，保留折叠组成员与临时标签（SFTP 工作台/设置）的可见身份语义。
+    /// Controller 负责持久标签顺序，Root 追加当前打开的临时标签；临时项经现有事件路由激活，
     /// 持久项仅在 reducer 接受后同步 Root 可见页，单项循环不重复触发焦点或资源副作用。
     ///
     /// @author kongweiguang
@@ -738,7 +751,10 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.workspace_controller.is_none() && !self.sftp_workbench_tab_open {
+        if self.workspace_controller.is_none()
+            && !self.sftp_workbench_tab_open
+            && !self.preferences_tab_open
+        {
             self.set_action_status("工作区尚未加载。", "The workspace has not loaded yet.", cx);
             return;
         }
@@ -752,6 +768,13 @@ impl RootView {
                 &mut projections,
                 &self.sftp_workbench_tab_id,
                 self.shared_sftp_workbench_is_selected(),
+            );
+        }
+        if self.preferences_tab_open {
+            append_preferences_tab_projection(
+                &mut projections,
+                &self.preferences_tab_id,
+                self.preferences_tab_is_selected(),
             );
         }
         let active_tab_id = self.visible_workspace_tab_id();
@@ -769,21 +792,21 @@ impl RootView {
             return;
         }
 
-        let is_temporary_workbench = projections.iter().any(|projection| {
-            projection.id == tab_id && matches!(&projection.kind, WorkspaceTabKind::SftpWorkbench)
-        });
+        let is_transient = projections
+            .iter()
+            .any(|projection| projection.id == tab_id && projection.kind.is_transient());
         let activation_accepted = self.handle_workspace_tab_event(
             &WorkspaceTabEvent::Activate(tab_id.clone()),
             window,
             cx,
         );
-        if activation_accepted && !is_temporary_workbench {
+        if activation_accepted && !is_transient {
             self.activate_workspace_tab(&tab_id, window, cx);
         }
     }
 
     /// 缺少服务或工作区时给出双语可见状态，动作仍视为已处理以免按键落入 PTY。
-    fn set_action_status(
+    pub(super) fn set_action_status(
         &mut self,
         zh_cn: &'static str,
         en_us: &'static str,

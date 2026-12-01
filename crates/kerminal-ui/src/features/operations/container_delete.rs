@@ -2,13 +2,16 @@
 //!
 //! @author kongweiguang
 
-use gpui_kit::component::{
-    Disableable,
-    button::{Button, ButtonVariants},
-    input::{Input, InputEvent, InputState},
-};
 use gpui_kit::{
-    AnyElement, Context, Entity, IntoElement, Subscription, Window, div, prelude::*, px,
+    AnyElement, ClipboardItem, Context, Entity, IntoElement, Subscription, Window,
+    assets::IconName,
+    component::{
+        ActiveTheme as _, Disableable,
+        button::{Button, ButtonVariants},
+        input::{Input, InputEvent, InputState},
+    },
+    div,
+    prelude::*,
 };
 use kerminal_domain::operations::{ContainerAction, ContainerTarget};
 
@@ -16,7 +19,7 @@ use super::{
     OperationsEvent, OperationsView, container_panel::ContainerPanelActionTicket,
     state::ContainerMutationRequest,
 };
-use crate::theme::ThemeTokens;
+use crate::{theme::ThemeTokens, ui_button::icon_button};
 
 pub(super) struct ContainerDeleteConfirmation {
     target: ContainerTarget,
@@ -29,6 +32,7 @@ pub(super) struct ContainerDeleteConfirmation {
 
 impl OperationsView {
     /// 精确名称确认与 main 一致；冻结票据可阻止菜单打开后切宿主再误删新目标。
+    ///
     /// @author kongweiguang
     pub(super) fn request_remove_container(
         &mut self,
@@ -46,7 +50,7 @@ impl OperationsView {
         );
     }
 
-    /// main 的 ModalShell 允许忙碌时关闭弹框；只丢弃确认草稿，让已提交的变更继续运行。
+    /// ModalShell 允许忙碌时关闭弹框；只丢弃确认草稿，让已提交的变更继续运行。
     ///
     /// @author kongweiguang
     pub(super) fn dismiss_container_delete_confirmation(&mut self, cx: &mut Context<Self>) {
@@ -57,7 +61,8 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// main 仅启动直接执行；停止、重启和删除共享固定对象的确认，避免菜单打开后解析新行。
+    /// 仅启动直接执行；停止、重启和删除共享固定对象的确认，避免菜单打开后解析新行。
+    ///
     /// @author kongweiguang
     pub(super) fn request_container_lifecycle_confirmation(
         &mut self,
@@ -105,6 +110,7 @@ impl OperationsView {
     }
 
     /// 输入必须逐字匹配显示名称，写入仍通过原 typed mutation 和 Root live 目标门禁。
+    ///
     /// @author kongweiguang
     pub(super) fn confirm_container_delete(&mut self, cx: &mut Context<Self>) {
         let Some(confirmation) = self.container_delete_confirmation.as_ref() else {
@@ -150,6 +156,7 @@ impl OperationsView {
     }
 
     /// 输入实体随确认存在，焦点可在根遮罩挂载后交还，不在 render 中创建状态。
+    ///
     /// @author kongweiguang
     pub(super) fn focus_container_delete(
         &self,
@@ -168,8 +175,9 @@ impl OperationsView {
         true
     }
 
-    /// 外观只描述 main 的名称确认，业务资格和输入校验使用提交时的同一份快照。
-    /// 单行确认框用 Styled 保持 36px 高度，绕开 Input 的多行专用 h。
+    /// 名称确认弹窗采用语义令牌尺寸与柔和校验反馈：刚打开为空时保持中性灰字，仅输入非空不匹配才标红。
+    /// 取消按钮与右上角关闭图标在忙碌期保持一致的启用规则，仅丢弃草稿不影响已提交的远端操作。
+    ///
     /// @author kongweiguang
     pub(super) fn render_container_delete(
         &self,
@@ -178,25 +186,34 @@ impl OperationsView {
     ) -> Option<AnyElement> {
         let confirmation = self.container_delete_confirmation.as_ref()?;
         let removing = confirmation.action == ContainerAction::Remove;
-        let matches_name = confirmation.input.read(cx).value().as_str() == confirmation.name;
+        let current_input = confirmation.input.read(cx).value().to_string();
+        let matches_name = current_input == confirmation.name;
+        let show_mismatch_error = removing && !current_input.is_empty() && !matches_name;
         let can_delete = !self.busy
             && (!removing || matches_name)
             && self.container_action_ticket_is_current(
                 &confirmation.ticket,
                 Some(&confirmation.target),
             );
-        let (title, description, helper) =
+        let (title, description, default_helper) =
             container_lifecycle_copy(confirmation.action, &confirmation.name);
-        let helper = if removing && !matches_name {
+        let helper = if show_mismatch_error {
             crate::locale::text(
-                "请输入完整容器名确认删除",
-                "Enter the full container name to confirm deletion",
+                "输入的名称与目标容器名不匹配，请核对后再确认。",
+                "The entered name does not match the target container name.",
+            )
+        } else if removing && matches_name {
+            crate::locale::text(
+                "名称已匹配，可以确认删除。",
+                "Container name matches; ready to delete.",
             )
         } else {
-            helper
+            default_helper
         };
+        let mono_font = cx.theme().mono_font_family.clone();
+        let copy_name = confirmation.name.clone();
         let confirm = Button::new("container-delete-submit")
-            .icon(gpui_kit::assets::IconName::Check)
+            .icon(IconName::Check)
             .label(title.clone())
             .disabled(!can_delete)
             .on_click(cx.listener(|view, _, _, cx| view.confirm_container_delete(cx)));
@@ -219,41 +236,43 @@ impl OperationsView {
                         .flex()
                         .items_start()
                         .justify_between()
-                        .gap_4()
+                        .gap(theme.metrics.section_gap)
                         .border_b_1()
                         .border_color(theme.border)
-                        .px_5()
-                        .py_4()
+                        .px(theme.metrics.dialog_padding)
+                        .py(theme.metrics.section_gap)
                         .child(
                             div()
                                 .min_w_0()
+                                .flex_1()
                                 .flex()
                                 .flex_col()
                                 .gap_1()
                                 .child(
                                     div()
-                                        .text_size(px(17.))
+                                        .text_size(theme.text_heading)
                                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                         .child(title),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(13.))
+                                        .text_size(theme.text_sm)
                                         .text_color(theme.muted)
                                         .child(description),
                                 ),
                         )
                         .child(
-                            Button::new("container-confirm-close")
-                                .ghost()
-                                .icon(gpui_kit::assets::IconName::Close)
-                                .accessibility_label(crate::locale::text(
-                                    "关闭弹窗",
-                                    "Close dialog",
-                                ))
-                                .on_click(cx.listener(|view, _, _, cx| {
-                                    view.dismiss_container_delete_confirmation(cx)
-                                })),
+                            icon_button(
+                                "container-confirm-close",
+                                IconName::Close,
+                                crate::locale::text("关闭弹窗", "Close dialog"),
+                            )
+                            .w(theme.metrics.control_height)
+                            .h(theme.metrics.control_height)
+                            .rounded(theme.control_radius)
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.dismiss_container_delete_confirmation(cx)
+                            })),
                         ),
                 )
                 .child(
@@ -261,37 +280,87 @@ impl OperationsView {
                         .id("container-lifecycle-confirmation-body")
                         .w_full()
                         .flex_1()
-                        .min_h(px(0.))
+                        .min_h_0()
                         .overflow_y_scroll()
                         .flex()
                         .flex_col()
-                        .gap_3()
-                        .px_5()
-                        .py_4()
+                        .gap(theme.metrics.gap)
+                        .px(theme.metrics.dialog_padding)
+                        .py(theme.metrics.section_gap)
                         .when(removing, |surface| {
+                            let badge_name = confirmation.name.clone();
+                            let copy_tooltip =
+                                crate::locale::text("复制容器名", "Copy container name");
                             surface.child(
                                 div()
                                     .w_full()
                                     .flex()
                                     .flex_col()
-                                    .gap_1()
+                                    .gap(theme.metrics.gap)
                                     .child(
                                         div()
-                                            .text_size(theme.text_xs)
-                                            .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                            .text_color(theme.muted)
-                                            .child(crate::locale::text("容器名", "Container name")),
+                                            .w_full()
+                                            .min_w_0()
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .gap(theme.metrics.gap)
+                                            .child(
+                                                div()
+                                                    .text_size(theme.text_xs)
+                                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                                    .text_color(theme.field_label)
+                                                    .child(crate::locale::text(
+                                                        "容器名",
+                                                        "Container name",
+                                                    )),
+                                            )
+                                            .child(
+                                                div()
+                                                    .min_w_0()
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap_1()
+                                                    .px_2()
+                                                    .py_0p5()
+                                                    .rounded(theme.radius_sm)
+                                                    .bg(theme.secondary)
+                                                    .child(
+                                                        div()
+                                                            .min_w_0()
+                                                            .truncate()
+                                                            .font_family(mono_font)
+                                                            .text_size(theme.text_xs)
+                                                            .text_color(theme.foreground)
+                                                            .child(badge_name),
+                                                    )
+                                                    .child(
+                                                        icon_button(
+                                                            "container-delete-copy-name",
+                                                            IconName::Copy,
+                                                            copy_tooltip.clone(),
+                                                        )
+                                                        .tooltip(copy_tooltip)
+                                                        .on_click(move |_, _, cx| {
+                                                            cx.write_to_clipboard(
+                                                                ClipboardItem::new_string(
+                                                                    copy_name.clone(),
+                                                                ),
+                                                            );
+                                                        }),
+                                                    ),
+                                            ),
                                     )
                                     .child(gpui_kit::Styled::h(
                                         Input::new(&confirmation.input),
-                                        px(36.),
+                                        theme.metrics.control_height,
                                     )),
                             )
                         })
                         .child(
                             div()
                                 .text_size(theme.text_xs)
-                                .text_color(if removing && !matches_name {
+                                .text_color(if show_mismatch_error {
                                     theme.error
                                 } else {
                                     theme.muted
@@ -302,24 +371,23 @@ impl OperationsView {
                 .child(
                     div()
                         .w_full()
-                        .flex()
                         .flex_shrink_0()
-                        .justify_end()
-                        .gap_2()
                         .border_t_1()
                         .border_color(theme.border)
-                        .px_5()
-                        .py_4()
+                        .px(theme.metrics.dialog_padding)
+                        .py(theme.metrics.section_gap)
                         .child(
-                            Button::new("container-delete-cancel")
-                                .ghost()
-                                .label(crate::locale::text("取消", "Cancel"))
-                                .disabled(self.busy)
-                                .on_click(
-                                    cx.listener(|view, _, _, cx| view.cancel_root_confirmation(cx)),
-                                ),
-                        )
-                        .child(confirm),
+                            crate::ui_surface::dialog_actions(theme)
+                                .child(
+                                    Button::new("container-delete-cancel")
+                                        .ghost()
+                                        .label(crate::locale::text("取消", "Cancel"))
+                                        .on_click(cx.listener(|view, _, _, cx| {
+                                            view.cancel_root_confirmation(cx)
+                                        })),
+                                )
+                                .child(confirm),
+                        ),
                 )
                 .into_any_element(),
         )
@@ -327,6 +395,7 @@ impl OperationsView {
 }
 
 /// 文案按 main 的生命周期提示逐项映射，后台动作名称不泄露到产品界面。
+///
 /// @author kongweiguang
 fn container_lifecycle_copy(
     action: ContainerAction,
@@ -369,8 +438,8 @@ fn container_lifecycle_copy(
                 ),
             ),
             text(
-                "请输入容器名以确认删除。",
-                "Enter the container name to confirm deletion.",
+                "请输入完整容器名以确认删除。",
+                "Enter the full container name to confirm deletion.",
             ),
         ),
         ContainerAction::Start => (

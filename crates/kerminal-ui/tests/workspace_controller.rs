@@ -2220,7 +2220,7 @@ fn tab_group_creation_is_named_and_persistable() {
     let (group_id, group) = controller.snapshot().tab_groups.iter().next().unwrap();
     assert!(group_id.as_str().starts_with("group-"));
     assert_eq!(group.title, "远程主机");
-    assert_eq!(group.color, None);
+    assert_eq!(group.color, Some(WorkspaceTabGroupColor::Blue));
     assert!(!group.collapsed);
 
     let request = controller.begin_save().unwrap().unwrap();
@@ -2235,6 +2235,222 @@ fn tab_group_creation_is_named_and_persistable() {
             })
             .is_err()
     );
+}
+
+/// Chrome/Edge 穿插式分组：对中间标签建组保持原位，移入分组向目标组靠拢，整组支持按步或拖放穿插移动。
+///
+/// @author kongweiguang
+#[test]
+fn chrome_style_interleaved_groups_keep_position_and_support_step_and_tab_drop() {
+    let mut snapshot = one_terminal_snapshot();
+    snapshot.terminal_tabs.extend([
+        transfer_tab_with("tab-b", "B", None),
+        transfer_tab_with("tab-c", "C", None),
+        transfer_tab_with("tab-d", "D", None),
+    ]);
+    let mut controller = WorkspaceController::from_loaded(
+        document_for(&snapshot),
+        WorkspaceSessionRevision::new("revision-a"),
+    )
+    .unwrap();
+
+    // 在中间标签 tab-b 上建组：原地成组，不跳到最左。
+    controller
+        .apply_tab_event(WorkspaceTabEvent::CreateGroupForTab {
+            tab_id: tab_id("tab-b"),
+            title: "Middle".to_owned(),
+        })
+        .unwrap();
+    let middle_group_id = controller.tab_group_projections()[0].id.clone();
+    assert_eq!(
+        controller
+            .tab_projections()
+            .iter()
+            .map(|tab| (tab.id.as_str(), tab.group_id.as_deref()))
+            .collect::<Vec<_>>(),
+        vec![
+            ("tab-a", None),
+            ("tab-b", Some(middle_group_id.as_str())),
+            ("tab-c", None),
+            ("tab-d", None),
+        ]
+    );
+
+    // 将左侧普通标签 tab-a 移入 Middle 组：应加入组尾而非把整组拉去最左。
+    controller
+        .apply_tab_event(WorkspaceTabEvent::MoveToGroup {
+            tab_id: tab_id("tab-a"),
+            group_id: Some(middle_group_id.clone()),
+        })
+        .unwrap();
+    assert_eq!(
+        controller
+            .tab_projections()
+            .iter()
+            .map(|tab| (tab.id.as_str(), tab.group_id.as_deref()))
+            .collect::<Vec<_>>(),
+        vec![
+            ("tab-b", Some(middle_group_id.as_str())),
+            ("tab-a", Some(middle_group_id.as_str())),
+            ("tab-c", None),
+            ("tab-d", None),
+        ]
+    );
+
+    // 向右移动整组一步，穿插到 tab-c 右侧。
+    controller
+        .apply_tab_event(WorkspaceTabEvent::MoveGroupStep {
+            group_id: middle_group_id.clone(),
+            direction: kerminal_ui::features::workspace_tabs::GroupTabMoveDirection::Later,
+        })
+        .unwrap();
+    assert_eq!(
+        controller
+            .tab_projections()
+            .iter()
+            .map(|tab| tab.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["tab-c", "tab-b", "tab-a", "tab-d"]
+    );
+
+    // 将整组拖放到末尾普通标签 tab-d 之后。
+    controller
+        .apply_tab_event(WorkspaceTabEvent::DropGroupOnTab {
+            group_id: middle_group_id,
+            target_tab_id: tab_id("tab-d"),
+            placement: TabDropPlacement::After,
+        })
+        .unwrap();
+    assert_eq!(
+        controller
+            .tab_projections()
+            .iter()
+            .map(|tab| tab.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["tab-c", "tab-d", "tab-b", "tab-a"]
+    );
+}
+
+/// 菜单移出、移入它组、改建新组和单项关闭离开最后成员时均自动清理空组，且新建分组自动轮选不撞色。
+///
+/// @author kongweiguang
+#[test]
+fn all_group_exit_paths_prune_empty_groups_and_custom_hex_color_is_validated() {
+    let mut snapshot = one_terminal_snapshot();
+    snapshot
+        .terminal_tabs
+        .push(transfer_tab_with("tab-b", "B", None));
+    let mut controller = WorkspaceController::from_loaded(
+        document_for(&snapshot),
+        WorkspaceSessionRevision::new("revision-a"),
+    )
+    .unwrap();
+
+    // 建第一个组（自动得 Blue）
+    controller
+        .apply_tab_event(WorkspaceTabEvent::CreateGroupForTab {
+            tab_id: tab_id("tab-a"),
+            title: "First".to_owned(),
+        })
+        .unwrap();
+    let first_id = controller.tab_group_projections()[0].id.clone();
+    assert_eq!(
+        controller.tab_group_projections()[0].color,
+        Some(WorkspaceTabGroupColor::Blue)
+    );
+
+    // 建第二个组（自动避开 Blue 选 Mint）
+    controller
+        .apply_tab_event(WorkspaceTabEvent::CreateGroupForTab {
+            tab_id: tab_id("tab-b"),
+            title: "Second".to_owned(),
+        })
+        .unwrap();
+    let second = controller
+        .tab_group_projections()
+        .into_iter()
+        .find(|group| group.title.as_ref() == "Second")
+        .unwrap();
+    assert_eq!(second.color, Some(WorkspaceTabGroupColor::Mint));
+
+    // 自定义十六进制颜色规范为小写，非法值被拒绝
+    controller
+        .apply_tab_event(WorkspaceTabEvent::SetGroupColor {
+            group_id: second.id.clone(),
+            color: Some(WorkspaceTabGroupColor::Custom("#FF66AA".to_owned())),
+        })
+        .unwrap();
+    assert_eq!(
+        controller.snapshot().tab_groups[&WorkspaceTabGroupId::parse(&second.id).unwrap()].color,
+        Some(WorkspaceTabGroupColor::Custom("#ff66aa".to_owned()))
+    );
+    assert!(
+        controller
+            .apply_tab_event(WorkspaceTabEvent::SetGroupColor {
+                group_id: second.id.clone(),
+                color: Some(WorkspaceTabGroupColor::Custom("not-a-hex".to_owned())),
+            })
+            .is_err()
+    );
+
+    // 菜单“移入它组”令 First 变空 -> 自动清理 First
+    controller
+        .apply_tab_event(WorkspaceTabEvent::MoveToGroup {
+            tab_id: tab_id("tab-a"),
+            group_id: Some(second.id.clone()),
+        })
+        .unwrap();
+    assert!(
+        !controller
+            .snapshot()
+            .tab_groups
+            .contains_key(&WorkspaceTabGroupId::parse(&first_id).unwrap())
+    );
+
+    // 菜单“移出分组”令 Second 逐个离开，最后成员离开时自动清理 Second
+    controller
+        .apply_tab_event(WorkspaceTabEvent::MoveToGroup {
+            tab_id: tab_id("tab-a"),
+            group_id: None,
+        })
+        .unwrap();
+    assert!(
+        controller
+            .snapshot()
+            .tab_groups
+            .contains_key(&WorkspaceTabGroupId::parse(&second.id).unwrap())
+    );
+    controller
+        .apply_tab_event(WorkspaceTabEvent::MoveToGroup {
+            tab_id: tab_id("tab-b"),
+            group_id: None,
+        })
+        .unwrap();
+    assert!(controller.snapshot().tab_groups.is_empty());
+
+    // 从单成员组关闭最后标签 -> 提交关闭回执后自动清理空组
+    controller
+        .apply_tab_event(WorkspaceTabEvent::CreateGroupForTab {
+            tab_id: tab_id("tab-b"),
+            title: "Closing".to_owned(),
+        })
+        .unwrap();
+    let effect = controller
+        .apply_tab_event(WorkspaceTabEvent::Close(tab_id("tab-b")))
+        .unwrap();
+    let WorkspaceControllerEffect::ResourceOperation(
+        kerminal_ui::features::workspace_controller::WorkspaceResourceOperation::CloseTab {
+            operation_id,
+            ..
+        },
+    ) = effect
+    else {
+        panic!("closing last group tab should emit CloseTab resource operation");
+    };
+    controller
+        .complete_resource_operation(&operation_id, Ok(()))
+        .unwrap();
+    assert!(controller.snapshot().tab_groups.is_empty());
 }
 
 /// 分组顺序在 v3 中由标签首次出现顺序表达，重排会规范数组并保留组内标签顺序。

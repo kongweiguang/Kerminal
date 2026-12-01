@@ -50,20 +50,21 @@ pub(crate) fn dropdown_menu(menu: PopupMenu, theme: ThemeTokens) -> PopupMenu {
         })
 }
 
-/// Agent 选择器保留 main 的宽度和滚动上限；条目左边距与触发器图标对齐，不重复计入内容自绘图标。
+/// Agent 选择器随文字缩放调整宽度与高度上限，在窄右栏不越界；条目左边距与触发器图标对齐。
 ///
 /// @author kongweiguang
 pub(crate) fn agent_launcher_menu(menu: PopupMenu, theme: ThemeTokens) -> PopupMenu {
+    let scale = theme.text_body.as_f32() / 14.;
     dropdown_menu(menu, theme)
-        .min_w(px(240.))
-        .max_w(px(360.))
-        .max_h(px(320.))
+        .min_w(px(220. * scale))
+        .max_w(px(320. * scale))
+        .max_h(px(320. * scale))
         .scrollable(true)
         .items_style(agent_items_style(theme))
         .item_style(
             div()
                 .refine_style(&dropdown_item_style(theme))
-                .px(px(5.))
+                .px(theme.metrics.gap)
                 .style()
                 .clone(),
         )

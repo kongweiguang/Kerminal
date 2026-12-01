@@ -1,25 +1,36 @@
-//! Compose YAML 页内只读预览的路径选择和编辑器布局。
+//! Compose YAML 页内只读预览的次级工具条、路径选择和编辑器布局。
 //!
 //! @author kongweiguang
 
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, IntoElement, SharedString,
-    component::button::{Button, ButtonVariants},
+    AnyElement, ClickEvent, Context, IntoElement, Pixels, SharedString,
+    assets::IconName,
+    base::Selectable as _,
+    component::{
+        ActiveTheme as _, Disableable,
+        button::{Button, ButtonVariants},
+        tooltip::Tooltip,
+    },
     div,
     prelude::*,
     px,
 };
 use kerminal_domain::operations::ComposeProjectTarget;
 
-use crate::theme::ThemeTokens;
+use crate::{theme::ThemeTokens, ui_button::icon_button};
 
-use super::super::OperationsView;
-use super::super::compose_yaml::compose_yaml_metadata_items;
-use super::super::container_panel::ContainerPanelActionTicket;
+use super::super::{
+    OperationsView,
+    compose_yaml::{compose_yaml_display_name, compose_yaml_metadata_items},
+    container_panel::ContainerPanelActionTicket,
+};
+use super::container_panel::{ComposeProjectTab, ContainerHostPage};
 
-/// 在项目页内预览 YAML；编辑器显式占满正文视口，使长文件由编辑器自身滚动。
-/// 刷新不替换已有正文，也不影响中央工作区。
-/// 正文和 Kit 行号槽使用同一代码阅读面，避免透明正文旁出现独立黑色槽位。
+/// 完整工作台（非紧凑右栏）下 YAML 预览框的最小可读高度。
+const COMPOSE_YAML_DASHBOARD_MIN_HEIGHT: Pixels = px(220.);
+
+/// 在项目页内预览 YAML；次级工具条承载多文件切换、复制路径与中央编辑器只读打开入口。
+/// 刷新不替换已有正文；首载等待期明确展示局部加载提示而非空白框。
 ///
 /// @author kongweiguang
 pub(super) fn render(
@@ -31,12 +42,11 @@ pub(super) fn render(
 ) -> AnyElement {
     view.compose_yaml.select_project(project);
     if project.config_files.is_empty() {
-        return yaml_state_message(
-            crate::locale::text(
-                "未发现 Compose YAML 路径。",
-                "No Compose YAML path was found.",
-            ),
+        return crate::ui_surface::panel_empty_state(
             theme,
+            IconName::FileCode,
+            crate::locale::text("未发现 Compose YAML 路径", "No Compose YAML path was found"),
+            None,
         )
         .into_any_element();
     }
@@ -45,39 +55,169 @@ pub(super) fn render(
     let preview = view.compose_yaml.preview().cloned();
     let error = view.compose_yaml.error().map(str::to_owned);
     let editor = view.compose_yaml.editor().cloned();
-    let mut path_picker = div()
-        .id("compose-yaml-path-picker")
-        .w_full()
-        .min_w_0()
-        .flex()
-        .gap_1()
-        .overflow_x_scroll();
-    if project.config_files.len() > 1 {
+    let loading = view.compose_yaml.is_loading();
+    let mono_font = cx.theme().mono_font_family.clone();
+
+    let path_area = if project.config_files.len() > 1 {
+        let mut path_picker = div()
+            .id("compose-yaml-path-picker")
+            .min_w_0()
+            .flex_1()
+            .flex()
+            .items_center()
+            .gap_1()
+            .overflow_x_scroll();
         for path in &project.config_files {
             let path_for_action = path.clone();
+            let path_for_tooltip: SharedString = path.clone().into();
+            let file_name = compose_yaml_display_name(path).to_owned();
             let project_for_action = project.clone();
             let ticket_for_action = ticket.clone();
-            let button = Button::new(format!("compose-yaml-path:{path}"))
-                .compact()
-                .label(path.clone())
-                .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
-                    view.request_compose_yaml_preview(
-                        &project_for_action,
-                        &path_for_action,
-                        &ticket_for_action,
-                        cx,
-                    );
-                }));
-            path_picker = path_picker.child(if selected_path.as_deref() == Some(path.as_str()) {
-                button.primary()
-            } else {
-                button.ghost()
-            });
+            let is_selected = selected_path.as_deref() == Some(path.as_str());
+            path_picker = path_picker.child(
+                Button::new(format!("compose-yaml-path:{path}"))
+                    .compact()
+                    .ghost()
+                    .selected(is_selected)
+                    .flex_shrink_0()
+                    .rounded(theme.radius_sm)
+                    .px_2()
+                    .tooltip(path_for_tooltip)
+                    .when(is_selected, |button| {
+                        button
+                            .bg(theme.surface_selected())
+                            .text_color(theme.selected_foreground)
+                    })
+                    .when(!is_selected, |button| button.text_color(theme.muted))
+                    .child(
+                        div()
+                            .text_size(theme.text_xs)
+                            .font_weight(if is_selected {
+                                gpui_kit::FontWeight::MEDIUM
+                            } else {
+                                gpui_kit::FontWeight::NORMAL
+                            })
+                            .child(file_name),
+                    )
+                    .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
+                        view.request_compose_yaml_preview(
+                            &project_for_action,
+                            &path_for_action,
+                            &ticket_for_action,
+                            cx,
+                        );
+                    })),
+            );
         }
-    }
+        path_picker.into_any_element()
+    } else {
+        let path = selected_path
+            .clone()
+            .or_else(|| project.config_files.first().cloned())
+            .unwrap_or_default();
+        let tooltip: SharedString = path.clone().into();
+        let file_name = compose_yaml_display_name(&path).to_owned();
+        div()
+            .id("compose-yaml-single-path")
+            .min_w_0()
+            .flex_1()
+            .truncate()
+            .font_family(mono_font)
+            .text_size(theme.text_xs)
+            .text_color(theme.muted)
+            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+            .child(file_name)
+            .into_any_element()
+    };
+
+    let copy_ticket = ticket.clone();
+    let copy_target = project.clone();
+    let copy_label = crate::locale::text("复制 YAML 路径", "Copy YAML path");
+    let copy_button = icon_button(
+        "container-project-copy-yaml-path",
+        IconName::Copy,
+        copy_label.clone(),
+    )
+    .rounded(theme.radius_sm)
+    .tooltip(copy_label)
+    .debug_selector(|| "rr-compose-copy-yaml-path".to_owned())
+    .disabled(selected_path.is_none())
+    .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
+        if !view.container_action_ticket_is_current(&copy_ticket, None)
+            || view.container_host.project_tab() != ComposeProjectTab::Yaml
+            || !matches!(view.container_host.page(), ContainerHostPage::ComposeProject { target } if target == &copy_target)
+        {
+            return;
+        }
+        if let Some(path) = view.compose_yaml.selected_path() {
+            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(path.to_owned()));
+        }
+    }));
+
+    let open_ticket = ticket.clone();
+    let open_target = project.clone();
+    let open_path = selected_path.clone();
+    let open_label = crate::locale::text("在编辑器中打开（只读）", "Open in editor (read-only)");
+    let open_editor_button = icon_button(
+        "compose-yaml-open-editor",
+        IconName::ExternalLink,
+        open_label.clone(),
+    )
+    .rounded(theme.radius_sm)
+    .tooltip(crate::locale::text(
+        "在中央编辑器中只读查看",
+        "View read-only in center editor",
+    ))
+    .disabled(open_path.is_none())
+    .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
+        let Some(path) = open_path.clone() else {
+            return;
+        };
+        if !view.container_action_ticket_is_current(&open_ticket, None)
+            || view.container_host.project_tab() != ComposeProjectTab::Yaml
+            || !matches!(view.container_host.page(), ContainerHostPage::ComposeProject { target } if target == &open_target)
+        {
+            return;
+        }
+        view.request_compose_config(
+            open_target.host_id.clone(),
+            path,
+            (!open_target.working_dir.trim().is_empty()).then(|| open_target.working_dir.clone()),
+            &open_ticket,
+            cx,
+        );
+    }));
+
+    let toolbar = div()
+        .id("compose-yaml-toolbar")
+        .w_full()
+        .min_w_0()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(theme.metrics.gap)
+        .child(path_area)
+        .child(
+            div()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(copy_button)
+                .child(open_editor_button),
+        );
 
     let editor_body = match (error, editor) {
-        (Some(error), _) => yaml_error_message(&error, theme),
+        (Some(error), _) => yaml_error_message(
+            &error,
+            selected_path.as_deref(),
+            project,
+            ticket,
+            loading,
+            theme,
+            cx,
+        ),
         (None, Some(editor)) if preview.as_ref().is_some_and(|preview| !preview.binary) => div()
             .id("compose-yaml-editor-frame")
             .debug_selector(|| "rr-compose-yaml-editor-frame".to_owned())
@@ -98,7 +238,14 @@ pub(super) fn render(
                     )),
             )
             .into_any_element(),
-        (None, _) => div().size_full().into_any_element(),
+        (None, _) if loading => yaml_state_message(
+            crate::locale::text("正在读取 Compose YAML…", "Loading Compose YAML…"),
+            theme,
+        ),
+        (None, _) => yaml_state_message(
+            crate::locale::text("暂无 Compose YAML 内容。", "No Compose YAML content."),
+            theme,
+        ),
     };
 
     let metadata = preview
@@ -119,11 +266,11 @@ pub(super) fn render(
         .min_h_0()
         .flex()
         .flex_col()
-        .gap_2()
-        .when(!view.compact_layout, |body| body.min_h(px(220.)))
-        .when(project.config_files.len() > 1, |body| {
-            body.child(path_picker)
+        .gap(theme.metrics.gap)
+        .when(!view.compact_layout, |body| {
+            body.min_h(COMPOSE_YAML_DASHBOARD_MIN_HEIGHT)
         })
+        .child(toolbar)
         .child(
             div()
                 .id("compose-yaml-content")
@@ -132,7 +279,7 @@ pub(super) fn render(
                 .min_w_0()
                 .min_h_0()
                 .overflow_hidden()
-                .rounded_md()
+                .rounded(theme.control_radius)
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.code_surface())
@@ -142,7 +289,7 @@ pub(super) fn render(
         .into_any_element()
 }
 
-/// 用窄栏友好的居中状态承载首次读取和无内容提示，不增加新的页面操作。
+/// 用窄栏友好的居中状态承载首次读取和无内容提示，避免等待期间出现空白框。
 ///
 /// @author kongweiguang
 fn yaml_state_message(message: impl Into<SharedString>, theme: ThemeTokens) -> AnyElement {
@@ -152,17 +299,41 @@ fn yaml_state_message(message: impl Into<SharedString>, theme: ThemeTokens) -> A
         .flex()
         .items_center()
         .justify_center()
-        .p_3()
+        .p(theme.metrics.panel_padding)
         .text_size(theme.text_xs)
         .text_color(theme.muted)
         .child(message.into())
         .into_any_element()
 }
 
-/// 错误和二进制状态说明失败原因，重试入口位于项目页标题栏。
+/// 错误和二进制状态展示完整解析路径与失败原因并提供原地重试按钮，帮助区分文件已清理与连接异常。
 ///
 /// @author kongweiguang
-fn yaml_error_message(message: &str, theme: ThemeTokens) -> AnyElement {
+fn yaml_error_message(
+    message: &str,
+    selected_path: Option<&str>,
+    project: &ComposeProjectTarget,
+    ticket: &ContainerPanelActionTicket,
+    loading: bool,
+    theme: ThemeTokens,
+    cx: &mut Context<OperationsView>,
+) -> AnyElement {
+    let retry_project = project.clone();
+    let retry_ticket = ticket.clone();
+    let mono_font = cx.theme().mono_font_family.clone();
+    let is_missing_file =
+        message.contains("不存在") || message.to_ascii_lowercase().contains("not found");
+    let guidance = if is_missing_file {
+        crate::locale::text(
+            "Docker 标签记录的是容器创建时的 Compose 路径；若部署目录已清理、移动或来自其他挂载环境，主机上可能已不存在该文件。",
+            "Docker labels record the Compose path from container creation. If that deploy directory was moved, cleaned up, or came from another mount namespace, the file may no longer exist on this host.",
+        )
+    } else {
+        crate::locale::text(
+            "请确认主机连接和文件路径有效，然后重试。",
+            "Check the host connection and file path, then retry.",
+        )
+    };
     div()
         .id("compose-yaml-error-message")
         .size_full()
@@ -173,28 +344,58 @@ fn yaml_error_message(message: &str, theme: ThemeTokens) -> AnyElement {
         .flex_col()
         .items_start()
         .justify_center()
-        .gap_2()
-        .p_4()
+        .gap(theme.metrics.gap)
+        .p(theme.metrics.panel_padding)
         .text_size(theme.text_xs)
         .text_color(theme.error)
-        .child(crate::locale::text(
-            "无法预览 Compose YAML",
-            "Unable to preview Compose YAML",
-        ))
-        .child(div().min_w_0().child(message.to_owned()))
+        .child(
+            div()
+                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                .child(crate::locale::text(
+                    "无法预览 Compose YAML",
+                    "Unable to preview Compose YAML",
+                )),
+        )
         .child(
             div()
                 .min_w_0()
-                .text_color(theme.muted)
-                .child(crate::locale::text(
-                    "请确认主机连接和文件路径有效，然后重试。",
-                    "Check the host connection and file path, then retry.",
-                )),
+                .child(super::add_container_detail_soft_breaks(message)),
+        )
+        .when_some(
+            selected_path.filter(|path| !path.trim().is_empty()),
+            |col, path| {
+                col.child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .px(theme.metrics.gap)
+                        .py(theme.metrics.gap / 2.)
+                        .rounded(theme.radius_sm)
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(theme.subtle_background())
+                        .font_family(mono_font.clone())
+                        .text_color(theme.foreground)
+                        .child(super::add_container_detail_soft_breaks(path)),
+                )
+            },
+        )
+        .child(div().min_w_0().text_color(theme.muted).child(guidance))
+        .child(
+            Button::new("compose-yaml-error-retry")
+                .compact()
+                .outline()
+                .icon(IconName::RefreshCw)
+                .label(crate::locale::text("重试", "Retry"))
+                .disabled(loading)
+                .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
+                    request_preview_for_selected_path(view, &retry_project, &retry_ticket, cx);
+                })),
         )
         .into_any_element()
 }
 
-/// 元数据显示为轻量文本而不是交互控件，并在截断时保留主线的明确提示。
+/// 元数据显示为轻量文本而不是交互控件，并在截断时保留明确提示。
 ///
 /// @author kongweiguang
 fn yaml_footer(truncated: bool, metadata: &[String], theme: ThemeTokens) -> AnyElement {
@@ -202,18 +403,18 @@ fn yaml_footer(truncated: bool, metadata: &[String], theme: ThemeTokens) -> AnyE
         .id("compose-yaml-footer")
         .w_full()
         .min_w_0()
+        .flex_shrink_0()
         .flex()
         .items_center()
         .justify_between()
-        .gap_2()
-        .h(px(20.));
+        .gap(theme.metrics.gap);
     if truncated {
         footer = footer.child(
             div()
                 .min_w_0()
                 .flex_1()
                 .truncate()
-                .text_size(px(11.))
+                .text_size(theme.text_xs)
                 .text_color(theme.warning)
                 .child(crate::locale::text(
                     "文件超过预览上限，内容已截断。",
@@ -236,7 +437,7 @@ fn yaml_footer(truncated: bool, metadata: &[String], theme: ThemeTokens) -> AnyE
                 .id(format!("compose-yaml-metadata-{index}-{item}"))
                 .flex_shrink_0()
                 .px_1()
-                .text_size(px(10.))
+                .text_size(theme.text_xs)
                 .text_color(theme.muted)
                 .child(item.clone()),
         );

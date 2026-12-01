@@ -110,11 +110,11 @@ fn endpoint_timestamp_units_project_the_same_local_time() {
     for value in [local, remote, container] {
         let timestamp = file_modified_timestamp(&value).unwrap();
         assert_eq!(
-            format_file_modified(&value, true),
+            format_file_modified(&value),
             expected_local_modified(timestamp)
         );
         assert_eq!(
-            format_file_modified_tooltip(&value, true),
+            format_file_modified_tooltip(&value),
             timestamp
                 .with_timezone(&Local)
                 .format("%Y-%m-%d %H:%M")
@@ -135,7 +135,7 @@ fn invalid_or_out_of_range_metadata_never_fabricates_a_date() {
             },
             modified,
         );
-        assert_eq!(format_file_modified(&value, true), "—");
+        assert_eq!(format_file_modified(&value), "—");
     }
     for raw in ["0", "951782400000000001"] {
         let value = entry(
@@ -145,7 +145,7 @@ fn invalid_or_out_of_range_metadata_never_fabricates_a_date() {
             Some(raw),
         );
         assert_eq!(
-            format_file_modified(&value, true),
+            format_file_modified(&value),
             expected_local_modified(file_modified_timestamp(&value).unwrap())
         );
     }
@@ -160,7 +160,7 @@ fn invalid_or_out_of_range_metadata_never_fabricates_a_date() {
             },
             Some(raw),
         );
-        assert_eq!(format_file_modified(&value, true), "—");
+        assert_eq!(format_file_modified(&value), "—");
     }
 }
 
