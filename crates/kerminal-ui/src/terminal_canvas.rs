@@ -28,8 +28,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use gpui_kit::{
-    AnyElement, App, BorderStyle, Bounds, BoxShadow, ContentMask, ElementInputHandler, Entity,
-    ExternalPaths, FocusHandle, FontWeight, Hsla, IntoElement, MouseButton, MouseDownEvent,
+    AnyElement, App, BorderStyle, Bounds, BoxShadow, ContentMask, CursorStyle, ElementInputHandler,
+    Entity, ExternalPaths, FocusHandle, FontWeight, Hsla, IntoElement, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, ShapedLine, SharedString, TextAlign,
     TextRun, TextStyle, UnderlineStyle as GpuiUnderlineStyle, WeakEntity, Window, canvas,
     component::menu::ContextMenuExt, div, fill, point, prelude::*, px, size,
@@ -1675,7 +1675,8 @@ pub(crate) fn terminal_canvas(
                 }
             });
             // 元素级 on_mouse_move 仅在鼠标悬停于画布 hitbox 内触发；拖选或滚动条拖拽越过
-            // 左/右/上/下边框（如快速扫过首字符进入侧栏）时，由窗口级监听继续夹紧坐标与自动滚动。
+            // 左/右/上/下边框（如快速扫过首字符进入侧栏或相邻分屏）时，在 Capture 阶段接管，
+            // 既避免被目标区域的 stop_propagation 吞掉，也防止拖选移动泄漏给其他 pane/侧栏。
             let drag_move_snapshot = paint_drag_snapshot.clone();
             let drag_move_view_binding = paint_drag_view_binding.clone();
             let drag_move_bounds = paint_drag_bounds.clone();
@@ -1684,7 +1685,7 @@ pub(crate) fn terminal_canvas(
             let drag_move_input_handler = paint_drag_input_handler.clone();
             let drag_move_view = paint_drag_view.clone();
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                if !phase.bubble() || point_in_bounds(bounds, event.position) {
+                if !phase.capture() || point_in_bounds(bounds, event.position) {
                     return;
                 }
                 let pointer = TerminalPointerContext {
@@ -1734,8 +1735,15 @@ pub(crate) fn terminal_canvas(
         .map(|snapshot| snapshot.session_id.clone());
     let drop_input_handler = input_handler.clone();
     let drop_tools = tools.clone();
+    let text_selection_cursor = snapshot
+        .as_ref()
+        .is_some_and(|snapshot| snapshot.modes.mouse_tracking == MouseTrackingMode::None);
     let mut element = div()
         .size_full()
+        // 非 TUI 鼠标模式下显示文本 I-Beam 光标，让用户能精准对准首字符左右边界。
+        .when(text_selection_cursor, |element| {
+            element.cursor(CursorStyle::IBeam)
+        })
         // 内侧一像素描边不占布局空间，拖入和离开均不会触发终端网格变化。
         .drag_over::<ExternalPaths>(move |style, paths, _, _| {
             if paths.paths().is_empty() {
@@ -2184,7 +2192,10 @@ fn point_in_bounds(bounds: Bounds<Pixels>, position: Point<Pixels>) -> bool {
         && position.y <= bounds.origin.y + bounds.size.height
 }
 
-/// 计算 pointer 是否位于可接收拖选自动滚动的顶部或底部边缘带。
+/// 计算 pointer 是否越过终端文本内容区的顶部或底部边界以驱动拖选自动滚动。
+///
+/// 仅在进入上下内边距或越出画布边框后触发滚动，避免用户瞄准可见首行/末行框选时视口逃逸；
+/// 配合窗口级 Capture 出界移动监听，向上拖入标签栏或向下拖出底边仍能持续滚动。
 ///
 /// @author kongweiguang
 fn selection_edge_direction(
@@ -2194,10 +2205,9 @@ fn selection_edge_direction(
 ) -> i8 {
     let top = bounds.origin.y.as_f32() + metrics.inset;
     let bottom = bounds.origin.y.as_f32() + bounds.size.height.as_f32() - metrics.inset;
-    let band = (metrics.line_height * 1.5).clamp(12.0, 28.0);
-    if position.y.as_f32() < top + band {
+    if position.y.as_f32() < top {
         -1
-    } else if position.y.as_f32() >= bottom - band {
+    } else if position.y.as_f32() >= bottom {
         1
     } else {
         0
@@ -2211,19 +2221,20 @@ enum TerminalScrollControlHit {
     ReturnToBottom,
 }
 
-/// 双击使用引擎的 semantic word 扩展，三击扩展整行，Alt 拖动使用矩形块选择。
+/// 单击字符、双击词、三击行循环切换，Alt 拖动使用矩形块选择；四连击自然回到字符模式避免失灵。
 ///
 /// @author kongweiguang
 fn selection_kind_for_gesture(click_count: usize, alt: bool) -> Option<TerminalSelectionKind> {
     if alt {
         Some(TerminalSelectionKind::Block)
+    } else if click_count == 0 {
+        None
     } else {
-        match click_count {
-            1 => Some(TerminalSelectionKind::Character),
-            2 => Some(TerminalSelectionKind::Word),
-            3 => Some(TerminalSelectionKind::Line),
-            _ => None,
-        }
+        Some(match (click_count - 1) % 3 {
+            0 => TerminalSelectionKind::Character,
+            1 => TerminalSelectionKind::Word,
+            _ => TerminalSelectionKind::Line,
+        })
     }
 }
 
@@ -2497,7 +2508,7 @@ fn handle_mouse_down(
         return;
     };
     let plain_single_left_click = event.button == MouseButton::Left
-        && event.click_count == 1
+        && selection_kind == TerminalSelectionKind::Character
         && !event.modifiers.alt
         && !event.modifiers.shift
         && !event.modifiers.control
@@ -2582,7 +2593,7 @@ fn handle_mouse_up(
             return;
         };
         let cell_width = metrics.cell_width(window);
-        let plain_unmodified_release = event.click_count == 1
+        let plain_unmodified_release = event.click_count % 3 == 1
             && !event.modifiers.shift
             && !event.modifiers.control
             && !event.modifiers.alt
