@@ -719,7 +719,7 @@ impl HostEditor {
             keepalive: create_input(
                 window,
                 cx,
-                &kerminal_domain::connections::DEFAULT_SSH_KEEPALIVE_SECONDS.to_string(),
+                kerminal_domain::connections::DEFAULT_SSH_KEEPALIVE_SECONDS.to_string(),
                 &host
                     .as_ref()
                     .map_or(

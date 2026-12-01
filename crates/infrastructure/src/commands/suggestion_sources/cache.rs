@@ -229,41 +229,8 @@ impl HostFailureBackoff {
 }
 
 #[cfg(test)]
-mod host_failure_backoff_tests {
-    use super::*;
-
-    /// 冷却窗到期后立即再次失败必须沿用上一轮连续失败次数指数升级，不能在过期检查时被提前删除重置。
-    ///
-    /// @author kongweiguang
-    #[tokio::test]
-    async fn host_failure_backoff_escalates_across_expired_windows() {
-        let backoff = HostFailureBackoff::new(
-            8,
-            Duration::from_millis(30),
-            Duration::from_millis(200),
-            Duration::from_millis(200),
-        );
-        backoff.mark_failure("host-a", false).await;
-        assert!(backoff.is_backing_off("host-a").await);
-
-        tokio::time::sleep(Duration::from_millis(40)).await;
-        assert!(
-            !backoff.is_backing_off("host-a").await,
-            "首轮 30ms 冷却应已到期"
-        );
-
-        // 紧随到期后再次失败应升级到第 2 档 60ms，而不是重置回 30ms。
-        backoff.mark_failure("host-a", false).await;
-        tokio::time::sleep(Duration::from_millis(40)).await;
-        assert!(
-            backoff.is_backing_off("host-a").await,
-            "第二次失败冷却必须指数升级至 60ms 档"
-        );
-
-        backoff.clear("host-a").await;
-        assert!(!backoff.is_backing_off("host-a").await);
-    }
-}
+#[path = "../../../tests/unit/host_failure_backoff.rs"]
+mod host_failure_backoff_tests;
 
 /// 在 mutex 中毒时回收已有 gate；缓存元数据无领域状态，继续服务剩余请求更稳妥。
 fn lock_recover<T>(mutex: &StdMutex<T>) -> std::sync::MutexGuard<'_, T> {
