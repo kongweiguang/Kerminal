@@ -1,21 +1,28 @@
 <!-- @author kongweiguang -->
 
 <div align="center">
-  <img src="resources/icons/128x128.png" width="64" height="64" alt="Kerminal icon" />
+  <img src="resources/icons/128x128.png" width="72" height="72" alt="Kerminal icon" />
   <h1>Kerminal</h1>
-  <p><strong>Local terminals, remote hosts, and file transfers in one desktop workspace.</strong></p>
-  <p><a href="https://github.com/kongweiguang/Kerminal/releases/latest">Download</a> · <a href="#quick-start">Quick start</a> · <a href="README.md">简体中文</a></p>
+  <p><strong>Native Rust + GPUI desktop terminal & remote workbench — multi-protocol sessions, AI Agents & MCP, and zero-WebView native plugins in one app.</strong></p>
+  <p>
+    <a href="https://github.com/kongweiguang/Kerminal/releases/latest">Download</a> ·
+    <a href="#quick-start">Quick start</a> ·
+    <a href="#ai-agents-and-dual-mode-mcp">AI &amp; MCP</a> ·
+    <a href="#pure-native-plugin-system">Plugins</a> ·
+    <a href="#architecture">Architecture</a> ·
+    <a href="README.md">简体中文</a>
+  </p>
 </div>
 
-![Kerminal in dark mode with the host list on the left and two local terminals side by side](docs/assets/readme/workbench.png)
+![Kerminal dark workbench showing colored tab groups, unified protocol host icons, side-by-side split terminals, broadcast input bar, and right tool rail](docs/assets/readme/workbench.png)
 
-Kerminal is a native terminal app built with Rust, GPUI, and GPUI Kit. Work across sessions in tabs and splits, then open session files, containers, or an agent from the tool rail.
+Kerminal is a native desktop terminal workbench built with Rust, GPUI, and GPUI Kit. Run local shells, SSH, SFTP, embedded RDP, Telnet, and serial sessions across colored tab groups, nested splits, and multiple windows; open file transfers, container management, server monitoring, tmux, and AI agents from a customizable toolbar; connect external AI clients over headless stdio or desktop HTTP MCP; and extend hosts, native UI views, and MCP tools through a pure-GPUI plugin system.
 
 <sub>Captured from the native Windows app with demo data.</sub>
 
 ## Download and install
 
-Download the package for your platform from [GitHub Releases](https://github.com/kongweiguang/Kerminal/releases/latest).
+Download the package for your platform from [GitHub Releases](https://github.com/kongweiguang/Kerminal/releases/latest):
 
 | Platform | Package |
 | --- | --- |
@@ -23,9 +30,9 @@ Download the package for your platform from [GitHub Releases](https://github.com
 | Linux x64 | `.AppImage` or `.deb` |
 | macOS | Apple Silicon or Intel `.dmg` |
 
-The Windows installer is unsigned and the macOS packages are unnotarized. If the OS shows a warning, you can verify the download against `SHA256SUMS.json` on the release page. Linux needs system graphics libraries, and the `.deb` requires glibc 2.35 or later. Installation and desktop interaction on macOS still await testing on a Mac.
+The Windows installer is unsigned and the macOS packages are unnotarized. Verify downloads against `SHA256SUMS.json` on the release page if your OS displays a warning. Linux requires system graphics libraries, and the `.deb` package requires glibc 2.35 or later. Installation and desktop interaction on macOS still await verification on physical macOS hardware.
 
-**macOS shows "is damaged and can't be opened".** Because the app is unsigned and unnotarized, drag `Kerminal.app` into `/Applications` and remove the quarantine attribute in Terminal:
+**macOS shows "is damaged and can't be opened".** Because the bundle is unsigned and unnotarized, drag `Kerminal.app` into `/Applications` and remove the quarantine attribute in Terminal:
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/Kerminal.app
@@ -33,40 +40,84 @@ xattr -dr com.apple.quarantine /Applications/Kerminal.app
 
 Prefix with `sudo` if needed. On Apple Silicon, if it still fails to launch due to a missing signature, run `codesign --force --deep --sign - /Applications/Kerminal.app`.
 
-**Upgrade from 0.3.x.** Quit the old app completely, including its tray process, and back up the data directory before installing. On first launch, the 0.4 stable release checks and migrates supported formats in `~/.kerminal`. Keep the backup in `.kerminal-migration/` because older versions cannot read migrated data. Development builds and betas keep their separate `~/.kerminal-gpui` data.
+**Upgrading from 0.3.x.** Quit the old app completely (including its tray process) and back up your data directory before installing. On first launch, the 0.4 stable release checks and migrates supported formats in `~/.kerminal`. Keep the backup under `.kerminal-migration/` because older versions cannot read migrated data. Development and beta builds use `~/.kerminal-gpui` and do not automatically merge formal data.
 
 ## Quick start
 
-1. **Open a terminal.** Click `+` in the title bar to open a local shell. To connect to a server, add an SSH host in the left sidebar and double-click it.
-2. **Work side by side.** Use the split buttons in the terminal header to split right or down. Right-click a split button to choose another host for the new pane.
-3. **Open session tools.** Use the right tool rail to open files, containers, or server information. For example, once connected over SSH, open the file panel to browse the remote directory, or launch the dual-pane file workspace from the host sidebar to copy between your computer and the server.
+1. **Open a terminal or connect to a host.** Click `+` in the title bar to open a local shell, or click `+` at the bottom of the left sidebar to add SSH, SFTP, embedded RDP, Telnet, serial, or local hosts — or import directly from `~/.ssh/config`.
+2. **Split and organize.** Split panes right or down from the pane header (right-click a split button to pick another host for the new pane). Organize tabs into colored tab groups, zoom any pane temporarily, or detach tabs into independent windows without disconnecting.
+3. **Open session tools.** Open files, containers, server monitoring, tmux, port forwarding, snippets, or command history from the right tool rail, or launch the dual-pane SFTP workspace from the top toolbar.
+4. **Use AI and extensions.** Launch Codex, Claude Code, or PI Agent beside your terminal from the Agent panel, copy headless `kerminal-mcp` configs under **Settings → MCP**, or browse and install native plugins under **Settings → Extensions**.
 
 ## What you can do
 
-- **Manage terminals and connections.** Organize local, SSH, standalone SFTP, Telnet, serial, and embedded RDP sessions in tabs, nested splits, and multiple windows (with clipboard sync, shared folders, standalone window detach, exclusive fullscreen, or optional external client). SSH supports passwords, private keys, SSH agents, proxies, multiple jump hosts, host-key verification, and `~/.ssh/config` import.
-- **Transfer and edit files.** Browse session files in the sidebar or choose a source and destination in the dual-pane workspace. Cancel or retry SFTP transfers and resolve name conflicts. With `lrzsz` installed on the remote host, use `rz` to upload or `sz` to download in an SSH pane. When the transfer prompt appears, press `Enter` to open the system picker or `Esc` to cancel. ZMODEM downloads keep both files if a name already exists. Open local, SFTP, and container text files in the built-in editor.
-- **Operate remote services.** Inspect server resources and processes over SSH, manage Docker, Podman, and Compose, read logs, and open container shells. Manage tmux sessions and SSH forwarding. Available actions depend on the connection, the tools installed on the host, and your account permissions.
-- **Keep common commands handy.** Search terminal output, look up command history, save snippets with variables, or broadcast input to the panes you select.
-- **Configure your workspace.** Choose light, dark, or system appearance and set the app and terminal palettes independently. Customize shortcuts, shell profiles, TOML configuration, the encrypted vault, and Git configuration sync. See the [configuration guide](crates/application/resources/config-guide.md).
+### Terminals & multi-protocol connections
+
+- **Unified multi-protocol workbench.** Manage local shells (profile templates), SSH, standalone SFTP, Telnet, serial devices (with a dedicated serial toolbar), and **embedded native RDP**. SSH supports passwords, private keys, SSH agents, proxies, multi-hop jump hosts, configurable `known_hosts` policies, and an `~/.ssh/config` import wizard.
+- **Embedded native RDP.** Powered by IronRDP with MS-RDPEGFX and hardware H.264, bidirectional clipboard and file streaming (CLIPRDR), local shared folder redirection (RDPDR), canvas file drag-and-drop, exclusive fullscreen with an auto-hiding HUD, standalone window detach/re-attach, or optional external client mode per host.
+- **Power-user terminal features.** Colored tab groups (preset + HSV custom colors), nested splits and Pane Zoom, multi-window zero-disconnect tab detach/merge, Vi Copy Mode, Quick Select (highlight and copy visible paths, URLs, and tokens), shell prompt jumping and copy-last-output, safe multiline paste preview, asciicast session recording, cursor-anchored command suggestions, keyword highlighting, synchronized broadcast input to selected panes, auto-reconnect, Quick Open, and Command Palette.
+
+### File transfers, built-in editor & remote ops
+
+- **SFTP workspace & ZMODEM.** Browse current-session files in the sidebar or transfer between endpoints in the dual-pane SFTP workspace with cancel, retry, conflict handling, and transfer recovery records. With `lrzsz` installed remotely, SSH panes natively support `rz` uploads and `sz` downloads (press `Enter` to open the system file picker or `Esc` to cancel; duplicate downloads keep both files).
+- **Built-in native editor.** Open and edit local, SFTP, and container text/code files directly inside workspace tabs.
+- **Remote operations.** Monitor server resources and processes over SSH; manage Docker, Podman, and Compose (logs, YAML, exec shells, container files); manage tmux sessions and SSH port forwarding (including proxy scripts). Available actions depend on the connection type, remote tooling, and account permissions.
+
+### Customizable workspace & file-first configuration
+
+- **Frameless Settings workspace tab.** Settings opens as a full-height singleton workspace tab so you can switch freely with terminal tabs, preview shell changes live, and rely on automatic saving.
+- **Six-zone customizable toolbar.** Drag and reorder actions and tool buttons directly across six anchor zones (titlebar left/right, sidebar bottom-left/bottom-right, right rail upper/lower), toggle visibility, and choose each tool's panel placement (attached right, left, top, bottom, or floating window). Empty zones collapse automatically to reclaim canvas space.
+- **Themes, TOML config & encrypted sync.** Light, dark, or system mode × 6 app palettes (Kerminal, JetBrains, Fleet, Xcode, Claude, VS Code), independent terminal color schemes with zero-dependency `.itermcolors` / `.toml` import, 3 UI density presets, window opacity and wallpaper materials, per-platform shortcuts, human-editable TOML configs, an `XChaCha20-Poly1305` encrypted credential vault, and end-to-end encrypted Git config sync. See the [configuration guide](crates/application/resources/config-guide.md).
 
 <details>
-<summary>See light mode and app palettes</summary>
+<summary>See light appearance settings and six-zone toolbar customization</summary>
 
-![Kerminal appearance settings in light mode with app palette choices](docs/assets/readme/appearance.png)
+![Kerminal light-mode frameless Settings tab showing categorized navigation, six app palettes, and interface density controls](docs/assets/readme/appearance.png)
+
+![Kerminal Toolbar settings page managing six anchor zones, visibility toggles, and tool panel placement](docs/assets/readme/toolbar.png)
 
 </details>
 
-## AI agents, MCP, and extensions
+## AI agents and dual-mode MCP
 
-**Use an agent beside your terminal.** Install and configure the CLI first, then launch Codex, Claude Code, PI Agent, or a custom CLI from the right-hand Agent panel. Switching tabs preserves the agent's target. Terminal settings let you route agent commands to a background terminal. Built-in Codex and Claude Code launch with full access by default.
+![Kerminal built-in AI Agent panel docked beside split terminals, supporting Codex, Claude Code, PI Agent, and custom CLIs](docs/assets/readme/agent.png)
 
-**Connect an external MCP client.** Under **Settings → MCP**, copy the bundled headless `kerminal-mcp` stdio command (works without opening the desktop window), or select **Start** to enable the desktop Streamable HTTP server (default `http://127.0.0.1:37657/mcp`; starting here remembers auto-start and **Stop** turns it off). Once connected, call `kerminal.help` to get started. Clients can open background terminals, run SSH commands, transfer files, manage forwarding, and invoke bridged plugin tools. The MCP host handles permissions and approvals. Use optional LAN access on trusted networks only. See the [MCP tool definitions](crates/kerminal-mcp/resources/tool_catalog.json).
+### Built-in AI Agent panel
 
-**Install extensions.** Manage plugins under **Settings → Extensions**. Plugins can add connection types, workspace views, tools, and commands. Installation and enablement changes take effect after a restart. Sidecars run with your user privileges, so enable only plugins you trust. See the [plugin catalog](https://github.com/kongweiguang/Kerminal/releases/tag/plugins-catalog-v1) and [developer examples](sdk/examples/README.md).
+- Launch **Codex**, **Claude Code**, **PI Agent**, or any custom CLI launcher right beside your active terminal.
+- Explicitly resume, rename, archive, or delete past agent sessions; regular tab switching preserves the agent's bound target without drifting.
+- Terminal settings let you route agent commands visibly into the bound terminal or to background terminals; built-in Codex and Claude Code launch with full access by default.
+
+### Dual-mode MCP server for external AI clients
+
+- **Headless stdio (`kerminal-mcp`).** Bundled with the installer and launched directly by external MCP clients (Claude Code, Codex, PI Agent, etc.) **without opening the Kerminal desktop window**; copy ready-to-paste client configs from **Settings → MCP**.
+- **Desktop Streamable HTTP.** Start or stop the local HTTP endpoint from **Settings → MCP** (default `http://127.0.0.1:37657/mcp`, remembering your auto-start preference); optional LAN mode enforces encrypted vault bearer-token auth (for trusted networks only).
+- **Full runtime tool catalog.** Call `kerminal.help` and `kerminal.runtime_snapshot` to discover available tools covering background/interactive PTYs, SSH execution, SFTP file transfer, Docker / Podman / Compose, tmux, port forwarding, server monitoring, command history, config validation & diagnostics, and **bridged plugin MCP tools (`plugin.<id>.<tool>`)**. Permissions and approvals are managed by the MCP host. See [MCP tool definitions](crates/kerminal-mcp/resources/tool_catalog.json).
+
+## Pure-native plugin system
+
+![Kerminal Extensions marketplace rendered with pure GPUI native views, showing catalog entries, details, and one-click install](docs/assets/readme/extensions.png)
+
+Kerminal ships a **zero-WebView, pure-GPUI native plugin system** whose extensions automatically inherit your theme, palette, density, and keyboard interactions:
+
+- **Native GPUI views.** Plugin UIs are declared as typed native view nodes (sections, lists, key-value rows, copy lists, forms, selects, QR codes, tabs, notices) and rendered directly by GPUI — no embedded browser engine.
+- **Isolated runtimes.** Supports declarative (`None`), long-running bidirectional JSON-RPC (`Sidecar`), and spawn-on-demand with immediate process-tree reaping (`Oneshot`) managed by `ProcessSupervisor`.
+- **Extension points:**
+  - **Custom host & connection types** (`host.test` / `host.open`), returning either a native plugin workspace tab or a controlled local terminal intent;
+  - **UI surfaces** across the tool rail/sidebar, workspace tabs, settings pages, commands, and shortcuts;
+  - **AI / MCP tool bridge** via `contributes.mcp_tools`, automatically exposing schema-validated `plugin.<id>.<tool>` entries over both desktop HTTP and headless stdio MCP;
+  - **Host APIs** including `workspace.context`, plugin-owned `terminal.*`, `ssh.exec`, `sftp.*`, `port_forward.*`, `state.*`, and validated `shell.openExternal`.
+- **Built-in marketplace & pure Rust SDK.** Search, install, update, uninstall, or drop in local packages under **Settings → Extensions** from the official or custom JSON catalog (installation and enablement changes take effect after restart; Sidecar and Oneshot plugins run with your user privileges, so enable only trusted plugins). Build cross-platform plugins with zero JS runtime using the pure-Rust `kerminal-plugin` CLI (`create` / `build` / `check` / `package`). See the [plugin catalog](https://github.com/kongweiguang/Kerminal/releases/tag/plugins-catalog-v1) and [developer examples](sdk/examples/README.md).
+
+## Architecture
+
+![Kerminal system architecture overview showing the 7-crate modular monolith, dual MCP entrypoints, isolated plugin runtimes, and local data-root boundary](docs/assets/readme/architecture.svg)
+
+Kerminal is structured as a 7-crate Rust modular monolith: `kerminal-desktop` is the single composition root owning single-instance coordination, data-migration gating, and shared runtime wiring; `kerminal-ui` and `kerminal-mcp` (desktop Streamable HTTP `:37657` and standalone headless stdio) both orchestrate use cases through `kerminal-application`; `kerminal-domain` has zero runtime dependencies, and `kerminal-terminal` has zero I/O dependencies while maintaining separate snapshots for desktop rendering and MCP consumers. External plugins run as isolated Sidecar / Oneshot subprocesses under `ProcessSupervisor` over bidirectional JSON-RPC, while local TOML configs, SQLite WAL command history, and the `XChaCha20-Poly1305` encrypted vault coordinate access under a root `.storage.lock`.
 
 ## Run from source
 
-Install the pinned Rust toolchain and your platform's development dependencies. See the [Rust toolchain](rust-toolchain.toml) and [build dependencies](.github/workflows/gpui-release.yml).
+Install the pinned Rust toolchain and your platform's build dependencies — see [Rust toolchain](rust-toolchain.toml) and [build dependencies](.github/workflows/gpui-release.yml):
 
 ```bash
 git clone https://github.com/kongweiguang/Kerminal.git
@@ -74,7 +125,7 @@ cd Kerminal
 cargo xtask run
 ```
 
-Stable releases use `~/.kerminal` by default. Source builds use `~/.kerminal-gpui`. Set `KERMINAL_CONFIG_ROOT` to use a separate directory. Use `cargo xtask smoke` for a native startup check with isolated data.
+Stable releases default to `~/.kerminal`, while source builds default to `~/.kerminal-gpui`. Set `KERMINAL_CONFIG_ROOT` to use an isolated directory. Run `cargo xtask smoke` for an isolated native startup check, or `cargo xtask ci` for the full architecture, formatting, check, Clippy, and test gate.
 
 ## License
 
