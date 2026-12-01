@@ -118,6 +118,9 @@ impl OperationsView {
         let phase = self.server.phase();
         let target_available = self.operation_target_available();
         let background_refreshing = self.server_background_refreshing();
+        let paused_after_failures = super::super::actions::server_monitor_paused_after_failures(
+            self.server_consecutive_failures,
+        );
         let mono_font = cx.theme().mono_font_family.clone();
 
         let primary_title = server_header_primary_title(
@@ -137,7 +140,12 @@ impl OperationsView {
         let target_accessible_label = target_tooltip.clone();
 
         let sampling_status = if target_available {
-            server_sampling_status(phase, self.server_refresh_interval, background_refreshing)
+            server_sampling_status(
+                phase,
+                self.server_refresh_interval,
+                background_refreshing,
+                paused_after_failures,
+            )
         } else {
             crate::locale::text("当前目标不可用", "Target unavailable")
         };
@@ -147,15 +155,17 @@ impl OperationsView {
                 phase,
                 self.server_refresh_interval,
                 background_refreshing,
+                paused_after_failures,
             )
         } else {
             theme.monitor_error
         };
-        let status_text_color = if !target_available || phase == SectionPhase::Failed {
-            theme.monitor_error
-        } else {
-            theme.muted
-        };
+        let status_text_color =
+            if !target_available || (phase == SectionPhase::Failed && !paused_after_failures) {
+                theme.monitor_error
+            } else {
+                theme.muted
+            };
         let sampled_at = snapshot.and_then(|snapshot| snapshot.sample_times.fast_at_unix_ms);
         let timestamp_text = sampled_at.map(|ts| server_timestamp_label(Some(ts)));
         let status_tooltip = server_header_status_tooltip(
@@ -165,6 +175,7 @@ impl OperationsView {
             self.server.error(),
             sampled_at,
             background_refreshing,
+            paused_after_failures,
         );
 
         let foreground_loading = phase == SectionPhase::Loading && !background_refreshing;

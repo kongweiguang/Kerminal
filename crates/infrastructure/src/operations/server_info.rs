@@ -1877,17 +1877,12 @@ impl SystemServerInfoCollector {
 
 /// 判断复用 SSH lease 上的采样错误是否应触发淘汰重建并透明重试一次。
 ///
-/// 协议不支持、能力受限、用户取消和输入无效属于确定性结果，不重连重试。
+/// 仅在底层连接或通道明确断开（`Infrastructure`）时重建一次；认证失败、超时、远端命令非零退出、
+/// 能力不支持与取消都不应透明重撞，避免在故障或限流窗口把建连次数翻倍。
 ///
 /// @author kongweiguang
 fn should_retry_on_fresh_lease(error: &AppError) -> bool {
-    !matches!(
-        error.public_code(),
-        PublicErrorCode::Unsupported
-            | PublicErrorCode::CapabilityNotSupported
-            | PublicErrorCode::Cancelled
-            | PublicErrorCode::Invalid
-    )
+    error.public_code() == PublicErrorCode::Infrastructure
 }
 
 /// 以有界短超时关闭被驱逐或出错的监控租约，避免半死连接拖住新的采样周期。

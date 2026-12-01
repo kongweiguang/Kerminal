@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use auto_reconnect::{
     AutoReconnectContext, AutoReconnectDecision, AutoReconnectPlan, AutoReconnectPolicy,
-    AutoReconnectSuppression,
+    AutoReconnectSuppression, HostReconnectCoordinator,
 };
 use kerminal_application::AppError;
 use kerminal_domain::{
@@ -267,4 +267,64 @@ fn invalidates_queued_plan_after_setting_change_cancel_or_generation_change() {
         policy.validate_plan(plan, true, false, 24),
         Err(AutoReconnectSuppression::GenerationChanged)
     );
+}
+
+/// 同主机自动重连协调器保证错峰间隔、失败共享冷却、手动成功清零与即时取消。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn host_reconnect_coordinator_paces_same_host_and_shares_failure_cooldown() {
+    use tokio::time::Instant;
+    use tokio_util::sync::CancellationToken;
+
+    let coordinator = HostReconnectCoordinator::new(
+        Duration::from_millis(80),
+        Duration::from_millis(160),
+        Duration::from_millis(400),
+    );
+    let host = HostId::new();
+    let cancel = CancellationToken::new();
+
+    let first = coordinator
+        .acquire(&host, &cancel)
+        .await
+        .expect("首次自动重连立即放行");
+    coordinator.record_auto_success(&host);
+    drop(first);
+
+    let after_success = Instant::now();
+    let second = coordinator
+        .acquire(&host, &cancel)
+        .await
+        .expect("成功后同主机第二次自动重连应错峰放行");
+    assert!(
+        after_success.elapsed() >= Duration::from_millis(60),
+        "同主机自动重连必须遵守最小错峰间隔"
+    );
+    coordinator.record_auto_failure(&host);
+    drop(second);
+
+    let cancelled_wait = CancellationToken::new();
+    let cancel_trigger = cancelled_wait.clone();
+    let waiter = {
+        let coordinator = coordinator.clone();
+        let host = host.clone();
+        tokio::spawn(async move { coordinator.acquire(&host, &cancelled_wait).await })
+    };
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    cancel_trigger.cancel();
+    assert!(
+        waiter.await.expect("waiter join").is_none(),
+        "冷却等待期必须响应取消立即退出"
+    );
+
+    // 手动重连成功清零冷却后，新自动重连无需继续等待旧失败窗口。
+    coordinator.clear_cooldown(&host);
+    let after_clear = Instant::now();
+    let third = coordinator
+        .acquire(&host, &cancel)
+        .await
+        .expect("清零冷却后立即可获取许可");
+    assert!(after_clear.elapsed() < Duration::from_millis(50));
+    drop(third);
 }

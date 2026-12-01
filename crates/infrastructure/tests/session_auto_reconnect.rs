@@ -314,3 +314,66 @@ async fn stable_reconnect_resets_backoff_before_a_later_disconnect() {
         .await
         .expect("reconnected session closes cleanly");
 }
+
+/// 同一主机的多个 UI 会话同时断线时，必须按主机协调门禁错峰重连，避免短窗内齐发连接风暴。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn same_host_multiple_sessions_pace_auto_reconnect_without_burst() {
+    let factory = Arc::new(ReconnectingFactory::new(2));
+    let manager = Arc::new(SessionManager::new(
+        factory.clone(),
+        tokio::runtime::Handle::current(),
+        SessionRuntimeConfig::default(),
+    ));
+    manager
+        .set_auto_reconnect_enabled(true)
+        .await
+        .expect("manager accepts the settings snapshot");
+
+    let shared_host = HostId::new();
+    let make_request = || CreateSessionRequest {
+        target: SessionTarget::Ssh(SshSessionTarget {
+            host_id: shared_host.clone(),
+            working_directory: None,
+            command: None,
+        }),
+        owner: SessionOwner::Ui {
+            tab_id: TabId::new(),
+            pane_id: PaneId::new(),
+        },
+        size: TerminalSize::new(80, 24, 0, 0).expect("valid test terminal size"),
+        initial_palette: None,
+    };
+
+    let started = Instant::now();
+    let first = manager
+        .create(make_request())
+        .await
+        .expect("first session opens");
+    let second = manager
+        .create(make_request())
+        .await
+        .expect("second session opens");
+
+    // 两次初始打开 + 两次自动重连 = 4 次 open；同主机至少错峰 2 秒，总耗时应显著超过 1 秒齐发窗口。
+    tokio::time::timeout(Duration::from_secs(6), async {
+        while factory.open_count.load(Ordering::Acquire) < 4 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("both sessions eventually recover");
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed >= Duration::from_millis(2800),
+        "同主机双会话同时断线必须错峰恢复而非第 1 秒齐发，实际耗时 {elapsed:?}"
+    );
+    wait_for_running_session(&manager, &first.session_id).await;
+    wait_for_running_session(&manager, &second.session_id).await;
+
+    manager
+        .close_all_until(Instant::now() + Duration::from_secs(5))
+        .await
+        .expect("all sessions close cleanly");
+}

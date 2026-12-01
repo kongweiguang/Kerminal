@@ -212,7 +212,7 @@ impl OperationsView {
                 let interval = configuration
                     .interval
                     .period(configuration.panel_active)
-                    .map(|base| {
+                    .and_then(|base| {
                         server_monitor_backoff_delay(base, configuration.consecutive_failures)
                     });
                 let due = immediate
@@ -2997,16 +2997,29 @@ pub(super) fn plan_server_monitor_tiers(
     tiers
 }
 
-/// 连续采样失败按指数退避（3s → 6s → 12s → 30s 上限），且不短于用户配置的基准周期；
-/// 任意一次采样成功即归零退避计数。
+/// 连续采样失败达到该阈值后暂停后台自动轮询，防止反复向故障或被限流主机新建 SSH 连接。
+pub(super) const SERVER_MONITOR_MAX_CONSECUTIVE_FAILURES: u32 = 5;
+
+/// 判断监控是否因连续失败已自动暂停；用户手动刷新、切目标或重新选择自动周期即可恢复。
+///
+/// @author kongweiguang
+pub(super) const fn server_monitor_paused_after_failures(consecutive_failures: u32) -> bool {
+    consecutive_failures >= SERVER_MONITOR_MAX_CONSECUTIVE_FAILURES
+}
+
+/// 连续采样失败按指数退避（3s → 6s → 12s → 30s），达到连续失败阈值后返回 `None` 暂停自动轮询；
+/// 任意一次采样成功即归零退避计数并恢复基准间隔。
 ///
 /// @author kongweiguang
 pub(super) fn server_monitor_backoff_delay(
     base_interval: Duration,
     consecutive_failures: u32,
-) -> Duration {
+) -> Option<Duration> {
+    if server_monitor_paused_after_failures(consecutive_failures) {
+        return None;
+    }
     if consecutive_failures == 0 {
-        return base_interval;
+        return Some(base_interval);
     }
     let backoff_secs = match consecutive_failures {
         1 => 3,
@@ -3014,7 +3027,7 @@ pub(super) fn server_monitor_backoff_delay(
         3 => 12,
         _ => 30,
     };
-    base_interval.max(Duration::from_secs(backoff_secs))
+    Some(base_interval.max(Duration::from_secs(backoff_secs)))
 }
 
 /// 缺失或未来时间戳按过期处理，防止时钟差异让某一层长期停止刷新。

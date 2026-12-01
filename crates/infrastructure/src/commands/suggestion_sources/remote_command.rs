@@ -9,7 +9,6 @@ use kerminal_domain::{
     commands::{CommandSuggestionCandidate, SuggestionProviderKind},
     files::FileEntryKind,
 };
-use tokio::time::Instant;
 
 use super::{
     CandidateContext, MAX_COMMAND_ENTRIES, MAX_PATH_DIRECTORIES, RemoteCommandSuggestionProvider,
@@ -36,6 +35,9 @@ pub(super) fn requires_remote_query(prefix: &ParsedPrefix) -> bool {
 }
 
 /// 只在首个 shell token 上补全可执行名，避免把命令参数误作 PATH 查询。
+/// 缓存命中时复用该主机已验证的 shell 身份，无需外层先建连。
+///
+/// @author kongweiguang
 pub(super) async fn suggestions(
     provider: &RemoteCommandSuggestionProvider,
     query: &RemoteSuggestionQuery<'_>,
@@ -43,16 +45,16 @@ pub(super) async fn suggestions(
     let request = query.request;
     let prefix = query.prefix;
     let host_id = query.host_id;
-    let Some(lease) = query.lease else {
+    let Some((shell_kind, shell_dialect)) = query.trusted_shell else {
         return Ok(Vec::new());
     };
     if !matches!(
-        lease.shell_kind(),
+        shell_kind,
         kerminal_application::connections::RemoteShellKind::Bash
             | kerminal_application::connections::RemoteShellKind::Zsh
             | kerminal_application::connections::RemoteShellKind::Fish
             | kerminal_application::connections::RemoteShellKind::PowerShell
-    ) || lease.shell_dialect() == kerminal_domain::connections::RemoteShellDialect::Unknown
+    ) || shell_dialect == kerminal_domain::connections::RemoteShellDialect::Unknown
         || !is_command_position(prefix)
     {
         return Ok(Vec::new());
@@ -97,6 +99,9 @@ pub(super) async fn suggestions(
 }
 
 /// 通过一个固定 argv 读取 PATH，再最多枚举十二个目录且只接受明确可执行文件属性。
+/// 先查缓存与退避，命中时零建连返回；未命中时优先复用当前 lease 的单一 SFTP 通道扫完所有 PATH 目录。
+///
+/// @author kongweiguang
 async fn executable_names(
     provider: &RemoteCommandSuggestionProvider,
     query: &RemoteSuggestionQuery<'_>,
@@ -106,9 +111,6 @@ async fn executable_names(
     let host_id = query.host_id;
     let cancellation = query.cancellation;
     let operation_deadline = query.operation_deadline;
-    if query.lease.is_none() {
-        return Ok(None);
-    }
     let key = RemoteCommandSuggestionProvider::command_cache_key(host_id, request);
     if let Some(names) = provider.executables.get(&key).await {
         return Ok(Some(names));
@@ -117,6 +119,9 @@ async fn executable_names(
         return Err(kerminal_application::AppError::infrastructure(
             "远端命令建议暂不可用",
         ));
+    }
+    if query.lease.is_none() {
+        return Ok(None);
     }
     let gate = provider.executables.gate(&key);
     let guard = tokio::select! {
@@ -215,30 +220,17 @@ async fn executable_names(
     if shell == ShellFamily::Posix {
         names.extend(POSIX_BUILTINS.iter().map(|name| (*name).to_owned()));
     }
-    let mut completed_all_directories = true;
-    for directory in directories {
-        if cancellation.is_cancelled() {
-            return Err(kerminal_application::AppError::cancelled(
-                "远端命令建议已取消",
-            ));
-        }
-        if Instant::now() >= operation_deadline {
-            completed_all_directories = false;
-            break;
-        }
-        let entries = provider
-            .directory_entries(
-                SuggestionProviderKind::RemoteCommand,
-                host_id,
-                &directory,
-                cancellation,
-                operation_deadline,
-            )
-            .await?;
-        let Some(entries) = entries else {
-            completed_all_directories = false;
-            continue;
-        };
+    let (directory_results, completed_all_directories) = provider
+        .batch_directory_entries(
+            SuggestionProviderKind::RemoteCommand,
+            host_id,
+            &directories,
+            query.lease,
+            cancellation,
+            operation_deadline,
+        )
+        .await?;
+    for entries in directory_results {
         names.extend(
             entries
                 .iter()
@@ -264,9 +256,16 @@ async fn executable_names(
             .executables
             .mark_failure(key, super::REMOTE_FAILURE_BACKOFF)
             .await;
+        provider.mark_host_failure(host_id, false).await;
         Ok(None)
     } else {
-        // 总预算耗尽时只把本次已有结果用于响应，不将部分 PATH 快照缓存成完整结果。
+        // 总预算耗尽时只返回已扫到的部分结果，同时对当前键与主机记短退避，
+        // 避免下一次按键立刻重复发起整轮 PATH 扫描。
+        provider
+            .executables
+            .mark_failure(key, super::REMOTE_FAILURE_BACKOFF)
+            .await;
+        provider.mark_host_failure(host_id, false).await;
         Ok(Some(Arc::new(names)))
     }
 }

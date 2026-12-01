@@ -448,3 +448,62 @@ async fn failed_group_save_is_reported_without_partial_host() {
     assert!(report.failed[0].host_id.is_some());
     assert!(service.list_hosts().await.expect("list").is_empty());
 }
+
+/// SSH Config 导入继承 ServerAliveInterval，缺省采用 30 秒默认心跳，0 表示显式关闭。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn ssh_config_import_applies_default_and_explicit_server_alive_interval() {
+    let root = tempdir().expect("temporary root");
+    let config = root.path().join("config");
+    fs::write(
+        &config,
+        "\
+Host default-ka
+    HostName 10.0.0.1
+    User ubuntu
+
+Host custom-ka
+    HostName 10.0.0.2
+    User ubuntu
+    ServerAliveInterval 15
+
+Host disabled-ka
+    HostName 10.0.0.3
+    User ubuntu
+    ServerAliveInterval 0
+",
+    )
+    .expect("config");
+
+    let preview = preview_ssh_config_import_with_root(Some(&config), root.path(), &[])
+        .await
+        .expect("preview");
+    assert_eq!(preview.candidates.len(), 3);
+
+    let store = ConfigurationStore::initialize(root.path().join("app")).expect("isolated store");
+    let service = HostManagementService::new(Arc::new(HostConfigurationRepository::new(store)));
+    let report = kerminal_infrastructure::connections::import_ssh_config_entries_with_policy(
+        preview.candidates,
+        &service,
+        None,
+    )
+    .await
+    .expect("import");
+    assert_eq!(report.imported.len(), 3);
+
+    let by_name = |name: &str| {
+        report
+            .imported
+            .iter()
+            .find(|host| host.name == name)
+            .expect("imported host")
+            .keepalive_interval_ms
+    };
+    assert_eq!(
+        by_name("default-ka"),
+        Some(kerminal_domain::connections::DEFAULT_SSH_KEEPALIVE_MS)
+    );
+    assert_eq!(by_name("custom-ka"), Some(15_000));
+    assert_eq!(by_name("disabled-ka"), None);
+}

@@ -126,6 +126,100 @@ where
     }
 }
 
+/// 单台主机的连续失败退避记录，避免故障或限流主机在每次按键时被反复建连撞击。
+///
+/// @author kongweiguang
+struct HostFailureEntry {
+    consecutive_failures: u32,
+    blocked_until: Instant,
+}
+
+/// 按主机维度共享的指数失败退避表；任一通道建连/超时/认证失败都会统一冷却该主机的远端补全。
+///
+/// @author kongweiguang
+pub(super) struct HostFailureBackoff {
+    capacity: usize,
+    initial_backoff: Duration,
+    max_backoff: Duration,
+    auth_backoff: Duration,
+    entries: Mutex<HashMap<String, HostFailureEntry>>,
+}
+
+impl HostFailureBackoff {
+    /// 以固定容量和退避上下界初始化主机级冷却表，不持久化远端状态。
+    ///
+    /// @author kongweiguang
+    pub(super) fn new(
+        capacity: usize,
+        initial_backoff: Duration,
+        max_backoff: Duration,
+        auth_backoff: Duration,
+    ) -> Self {
+        Self {
+            capacity: capacity.max(1),
+            initial_backoff,
+            max_backoff,
+            auth_backoff,
+            entries: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// 检查目标主机当前是否处于冷却期；已过期的记录顺带回收。
+    ///
+    /// @author kongweiguang
+    pub(super) async fn is_backing_off(&self, host_id: &str) -> bool {
+        let now = Instant::now();
+        let mut entries = self.entries.lock().await;
+        entries.retain(|_, entry| entry.blocked_until > now);
+        entries.contains_key(host_id)
+    }
+
+    /// 记录一次主机级失败并按连续失败次数指数拉长冷却期；认证失败直接拉满冷却上限。
+    ///
+    /// @author kongweiguang
+    pub(super) async fn mark_failure(&self, host_id: &str, authentication_failed: bool) {
+        let now = Instant::now();
+        let mut entries = self.entries.lock().await;
+        entries.retain(|_, entry| entry.blocked_until > now);
+        let next_failures = entries
+            .get(host_id)
+            .map_or(1, |entry| entry.consecutive_failures.saturating_add(1));
+        let delay = if authentication_failed {
+            self.auth_backoff
+        } else {
+            let shift = next_failures.saturating_sub(1).min(4);
+            self.initial_backoff
+                .saturating_mul(1_u32 << shift)
+                .min(self.max_backoff)
+        };
+        entries.insert(
+            host_id.to_owned(),
+            HostFailureEntry {
+                consecutive_failures: next_failures,
+                blocked_until: now + delay,
+            },
+        );
+        while entries.len() > self.capacity {
+            let oldest = entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.blocked_until)
+                .map(|(key, _)| key.clone());
+            if let Some(oldest) = oldest {
+                entries.remove(&oldest);
+            } else {
+                break;
+            }
+        }
+    }
+
+    /// 主机远端补全成功后立刻归零连续失败计数与冷却窗口。
+    ///
+    /// @author kongweiguang
+    pub(super) async fn clear(&self, host_id: &str) {
+        self.entries.lock().await.remove(host_id);
+    }
+}
+
 /// 在 mutex 中毒时回收已有 gate；缓存元数据无领域状态，继续服务剩余请求更稳妥。
 fn lock_recover<T>(mutex: &StdMutex<T>) -> std::sync::MutexGuard<'_, T> {
     match mutex.lock() {

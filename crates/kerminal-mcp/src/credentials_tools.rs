@@ -284,9 +284,10 @@ async fn upsert_host(
         connect_timeout_ms: existing
             .as_ref()
             .map_or(30_000, |host| host.connect_timeout_ms),
-        keepalive_interval_ms: existing
-            .as_ref()
-            .map_or(Some(60_000), |host| host.keepalive_interval_ms),
+        keepalive_interval_ms: existing.as_ref().map_or(
+            Some(kerminal_domain::connections::DEFAULT_SSH_KEEPALIVE_MS),
+            |host| host.keepalive_interval_ms,
+        ),
         terminal_options: existing
             .as_ref()
             .map_or_else(Default::default, |host| host.terminal_options.clone()),

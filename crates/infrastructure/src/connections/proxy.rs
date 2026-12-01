@@ -42,8 +42,7 @@ pub(super) async fn connect_via_proxy(
             result.map_err(|error| AppError::infrastructure_with_source("无法连接代理服务器", error))?
         }
     };
-    stream
-        .set_nodelay(true)
+    super::ssh::configure_ssh_tcp_socket(&stream)
         .map_err(|error| AppError::infrastructure_with_source("代理 socket 初始化失败", error))?;
 
     match proxy.protocol {

@@ -77,7 +77,9 @@ mod zmodem_protocol;
 #[path = "sessions/zmodem_runtime.rs"]
 mod zmodem_runtime;
 
-use auto_reconnect::{AutoReconnectContext, AutoReconnectDecision, AutoReconnectPolicy};
+use auto_reconnect::{
+    AutoReconnectContext, AutoReconnectDecision, AutoReconnectPolicy, HostReconnectCoordinator,
+};
 use conpty_output_coalescer::{ReaderEvent, SessionOutputReader};
 use host_signals::HostSignalPublisher;
 
@@ -208,6 +210,7 @@ pub struct SessionManager {
     create_tasks: TaskTracker,
     auto_reconnect_enabled: Arc<AtomicBool>,
     auto_reconnect_policy: AutoReconnectPolicy,
+    host_reconnect_coordinator: HostReconnectCoordinator,
     host_signals: broadcast::Sender<TerminalHostSignal>,
 }
 
@@ -319,6 +322,7 @@ impl SessionManager {
             create_tasks: TaskTracker::new(),
             auto_reconnect_enabled: Arc::new(AtomicBool::new(false)),
             auto_reconnect_policy: AutoReconnectPolicy::default(),
+            host_reconnect_coordinator: HostReconnectCoordinator::default(),
             host_signals,
         }
     }
@@ -1429,6 +1433,23 @@ impl SessionManager {
                     _ = cancellation.cancelled() => break,
                     _ = tokio::time::sleep(plan.delay) => {}
                 }
+                let host_id = match &info.target {
+                    SessionTarget::Ssh(target) => Some(target.host_id.clone()),
+                    _ => None,
+                };
+                // 同一主机的多会话自动重连串行通过主机协调门禁并共享失败冷却，避免齐发建连风暴。
+                let host_permit = if let Some(host_id) = host_id.as_ref() {
+                    let Some(permit) = self
+                        .host_reconnect_coordinator
+                        .acquire(host_id, &cancellation)
+                        .await
+                    else {
+                        break;
+                    };
+                    Some(permit)
+                } else {
+                    None
+                };
                 let (current_lifecycle, current_generation) = {
                     let state = session.state.lock().await;
                     let shell = session.shell_integration.lock().await;
@@ -1445,17 +1466,37 @@ impl SessionManager {
                     .is_ok()
                     && current_lifecycle == SessionLifecycle::Failed;
                 if !plan_is_current {
+                    drop(host_permit);
                     break;
                 }
 
-                match self
+                let recovery_result = self
                     .recover_session_cancellable_mode(
                         session.session_id.clone(),
                         cancellation.clone(),
                         SessionRecoveryMode::AutomaticReconnect,
                     )
-                    .await
-                {
+                    .await;
+                if let Some(host_id) = host_id.as_ref() {
+                    match &recovery_result {
+                        Ok(_) => self.host_reconnect_coordinator.record_auto_success(host_id),
+                        Err(error)
+                            if error.is_retryable_remote_disconnect()
+                                || matches!(
+                                    error.public_code(),
+                                    kerminal_application::PublicErrorCode::Timeout
+                                        | kerminal_application::PublicErrorCode::Infrastructure
+                                ) =>
+                        {
+                            self.host_reconnect_coordinator.record_auto_failure(host_id);
+                        }
+                        Err(_) => {}
+                    }
+                }
+                // 立即释放主机门禁，绝不持锁跨过 30 秒稳定期观察窗口。
+                drop(host_permit);
+
+                match recovery_result {
                     Ok(_) => {
                         let connected_generation = {
                             let shell = session.shell_integration.lock().await;
@@ -2528,6 +2569,12 @@ impl SessionManager {
             coalesce_cursor,
         );
         *session.reader_task.lock().await = Some(reader_task);
+        if mode != SessionRecoveryMode::AutomaticReconnect
+            && let SessionTarget::Ssh(target) = &previous.target
+        {
+            self.host_reconnect_coordinator
+                .clear_cooldown(&target.host_id);
+        }
         pending.disarm();
         drop(_publication);
         Ok(session.state.lock().await.info.clone())

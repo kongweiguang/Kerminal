@@ -722,7 +722,10 @@ impl HostEditor {
                 "0",
                 &host
                     .as_ref()
-                    .map_or(60, |value| value.keepalive_interval_ms.unwrap_or(0) / 1000)
+                    .map_or(
+                        u64::from(kerminal_domain::connections::DEFAULT_SSH_KEEPALIVE_SECONDS),
+                        |value| value.keepalive_interval_ms.unwrap_or(0) / 1000,
+                    )
                     .to_string(),
                 false,
             ),
@@ -1851,13 +1854,16 @@ impl HostEditor {
                     600,
                     "SSH 心跳必须为 0 到 600 秒",
                 )?
-                .or(Some(60))
+                .or(Some(
+                    kerminal_domain::connections::DEFAULT_SSH_KEEPALIVE_SECONDS,
+                ))
                 .filter(|value| *value != 0)
                 .map(|value| u64::from(value) * 1000)
             } else {
-                self.original
-                    .as_ref()
-                    .map_or(Some(60_000), |host| host.keepalive_interval_ms)
+                self.original.as_ref().map_or(
+                    Some(kerminal_domain::connections::DEFAULT_SSH_KEEPALIVE_MS),
+                    |host| host.keepalive_interval_ms,
+                )
             },
             terminal_options: if self.protocol == RemoteProtocol::Ssh {
                 HostTerminalOptions {
@@ -2329,7 +2335,13 @@ impl HostEditor {
                 true,
             ),
             connect_timeout: create_input(window, cx, "30", "30", false),
-            keepalive: create_input(window, cx, "60", "60", false),
+            keepalive: create_input(
+                window,
+                cx,
+                kerminal_domain::connections::DEFAULT_SSH_KEEPALIVE_SECONDS.to_string(),
+                &kerminal_domain::connections::DEFAULT_SSH_KEEPALIVE_SECONDS.to_string(),
+                false,
+            ),
             term: create_input(window, cx, "xterm-256color", "xterm-256color", false),
             working_directory: create_input(window, cx, "/home/user", "", false),
             sftp_local_directory: create_input(window, cx, "", "", false),

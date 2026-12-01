@@ -2534,7 +2534,9 @@ impl OperationsView {
         cx.notify();
     }
 
-    /// 周期变化只重排下一次采样，不启动并发请求或重建面板任务。
+    /// 周期变化只重排下一次采样，不启动并发请求或重建面板任务；用户显式选择自动周期时解除连续失败暂停。
+    ///
+    /// @author kongweiguang
     pub(super) fn set_server_refresh_interval(
         &mut self,
         interval: ServerInfoRefreshInterval,
@@ -2544,6 +2546,9 @@ impl OperationsView {
             return;
         }
         self.server_refresh_interval = interval;
+        if interval != ServerInfoRefreshInterval::Manual {
+            self.server_consecutive_failures = 0;
+        }
         self.publish_server_monitor_configuration();
         if self.active && self.initialized && self.server_section_visible() {
             self.start_server_monitor(cx);

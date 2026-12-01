@@ -101,7 +101,7 @@ impl ExternalTemporaryTargetRegistry for ExternalRuntimeRegistry {
             },
             shell_dialect: RemoteShellDialect::Unknown,
             connect_timeout_ms: 30_000,
-            keepalive_interval_ms: Some(60_000),
+            keepalive_interval_ms: Some(kerminal_domain::connections::DEFAULT_SSH_KEEPALIVE_MS),
             forward_agent: false,
             host_key_policy: Default::default(),
         };

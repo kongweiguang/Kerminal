@@ -5598,6 +5598,7 @@ dependencies = [
  "serde_json",
  "serialport",
  "sha2 0.11.1",
+ "socket2 0.6.5",
  "sysinfo 0.40.4",
  "tar",
  "tempfile",

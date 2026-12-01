@@ -202,6 +202,9 @@ impl FileAccessProvider for FakeRemoteFiles {
         if let Some(listed_paths) = &self.listed_paths {
             listed_paths.lock().unwrap().push(path.as_str().to_owned());
         }
+        if path.as_str() == "/missing-bin" {
+            return Err(AppError::not_found("测试缺失 PATH 目录"));
+        }
         let entries = [
             ("文档", FileEntryKind::Directory, Some(0o755u32)),
             ("README.md", FileEntryKind::File, Some(0o644u32)),
@@ -1167,4 +1170,612 @@ async fn cancellation_joins_and_closes_in_flight_ssh_exec() {
     assert_eq!(connect_calls.load(Ordering::SeqCst), 1);
     assert_eq!(exec_calls.load(Ordering::SeqCst), 1);
     assert_eq!(state.lease_close_calls.load(Ordering::SeqCst), 1);
+}
+
+/// 命令缓存命中后连续按键不得再次新建 SSH 连接，彻底消除每次敲字触发的连接风暴。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn remote_command_cache_hit_skips_ssh_connect() {
+    let list_calls = Arc::new(AtomicUsize::new(0));
+    let (service, _, command_calls, connect_calls, _) = provider(true, list_calls.clone());
+
+    let first = service
+        .suggest(
+            request("v", vec![SuggestionProviderKind::RemoteCommand]),
+            CancellationToken::new(),
+        )
+        .await
+        .expect("首次查询建连并填充缓存");
+    assert!(
+        first
+            .iter()
+            .any(|candidate| candidate.display_text == "vim")
+    );
+    assert_eq!(connect_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(command_calls.load(Ordering::SeqCst), 1);
+
+    for prefix in ["vi", "vim", "v"] {
+        let cached = service
+            .suggest(
+                request(prefix, vec![SuggestionProviderKind::RemoteCommand]),
+                CancellationToken::new(),
+            )
+            .await
+            .expect("命中缓存应零建连返回");
+        assert!(
+            cached
+                .iter()
+                .any(|candidate| candidate.display_text == "vim")
+        );
+    }
+    assert_eq!(
+        connect_calls.load(Ordering::SeqCst),
+        1,
+        "缓存命中后的后续按键不应再建立新的 SSH 连接"
+    );
+    assert_eq!(command_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(list_calls.load(Ordering::SeqCst), 1);
+}
+
+/// Git 引用缓存命中后连续按键不得再次新建 SSH 连接。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn git_reference_cache_hit_skips_ssh_connect() {
+    let list_calls = Arc::new(AtomicUsize::new(0));
+    let (service, _, command_calls, connect_calls, _) = provider(true, list_calls);
+
+    let first = service
+        .suggest(
+            request("git checkout f", vec![SuggestionProviderKind::Git]),
+            CancellationToken::new(),
+        )
+        .await
+        .expect("首次 Git refs 查询成功");
+    assert!(
+        first
+            .iter()
+            .any(|candidate| candidate.display_text == "feature/login")
+    );
+    assert_eq!(connect_calls.load(Ordering::SeqCst), 1);
+
+    let second = service
+        .suggest(
+            request("git checkout feat", vec![SuggestionProviderKind::Git]),
+            CancellationToken::new(),
+        )
+        .await
+        .expect("缓存命中零建连返回 Git refs");
+    assert!(
+        second
+            .iter()
+            .any(|candidate| candidate.display_text == "feature/login")
+    );
+    assert_eq!(connect_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(command_calls.load(Ordering::SeqCst), 1);
+}
+
+/// 未知远端 shell 首次探测后缓存结果，后续按键不再重复建连探测。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn unknown_remote_shell_is_cached_without_reconnecting_on_next_keystroke() {
+    let list_calls = Arc::new(AtomicUsize::new(0));
+    let (service, _, command_calls, connect_calls, _) = provider_with_shell(
+        true,
+        list_calls,
+        RemoteShellKind::Unknown,
+        RemoteShellDialect::Unknown,
+        false,
+    );
+
+    for prefix in ["v", "vi", "vim"] {
+        let mut query = request(prefix, vec![SuggestionProviderKind::RemoteCommand]);
+        query.shell = Some("bash".to_owned());
+        assert!(
+            service
+                .suggest(query, CancellationToken::new())
+                .await
+                .expect("未知 shell 安全降级")
+                .is_empty()
+        );
+    }
+    assert_eq!(
+        connect_calls.load(Ordering::SeqCst),
+        1,
+        "未知 shell 只需探测一次并缓存，后续按键不得重连"
+    );
+    assert_eq!(command_calls.load(Ordering::SeqCst), 0);
+}
+
+struct FailingRemoteConnections {
+    connect_calls: Arc<AtomicUsize>,
+}
+
+#[async_trait]
+impl RemoteConnectionService for FailingRemoteConnections {
+    async fn connect(
+        &self,
+        _host_id: HostId,
+        _intent: ConnectionIntent,
+        _cancel: CancellationToken,
+    ) -> AppResult<RemoteConnectionLease> {
+        self.connect_calls.fetch_add(1, Ordering::SeqCst);
+        Err(AppError::infrastructure("SSH TCP connection failed"))
+    }
+}
+
+/// 主机建连失败后进入主机级冷却窗口，后续按键立即降级，不再继续撞击故障或限流服务器。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn host_failure_backoff_suppresses_repeated_ssh_connects() {
+    let list_calls = Arc::new(AtomicUsize::new(0));
+    let files = FileService::new(
+        vec![Arc::new(FakeRemoteFiles {
+            list_calls: list_calls.clone(),
+            started: None,
+            wait_for_cancel: false,
+            cancellation_observed: None,
+            listed_paths: None,
+        })],
+        Arc::new(FakeBookmarks),
+    )
+    .expect("fake file service is valid");
+    let connect_calls = Arc::new(AtomicUsize::new(0));
+    let service = RemoteCommandSuggestionProvider::new(
+        files,
+        Arc::new(FailingRemoteConnections {
+            connect_calls: connect_calls.clone(),
+        }),
+        RemoteSuggestionPolicy::new(true),
+    );
+
+    assert!(
+        service
+            .suggest(
+                request("v", vec![SuggestionProviderKind::RemoteCommand]),
+                CancellationToken::new(),
+            )
+            .await
+            .is_err()
+    );
+    assert_eq!(connect_calls.load(Ordering::SeqCst), 1);
+
+    // 紧接着敲命令、Git 和路径，均应受主机级冷却保护而零建连。
+    let _ = service
+        .suggest(
+            request("vi", vec![SuggestionProviderKind::RemoteCommand]),
+            CancellationToken::new(),
+        )
+        .await;
+    let _ = service
+        .suggest(
+            request("git checkout m", vec![SuggestionProviderKind::Git]),
+            CancellationToken::new(),
+        )
+        .await;
+    let _ = service
+        .suggest(
+            request("cd /etc/", vec![SuggestionProviderKind::RemotePath]),
+            CancellationToken::new(),
+        )
+        .await;
+
+    assert_eq!(
+        connect_calls.load(Ordering::SeqCst),
+        1,
+        "主机级冷却期间不得继续新建 SSH 连接"
+    );
+    assert_eq!(
+        list_calls.load(Ordering::SeqCst),
+        0,
+        "主机级冷却期间也不得经由 SFTP 再次建连"
+    );
+}
+
+struct MixedPathRemoteConnections {
+    host_id: HostId,
+    connect_calls: Arc<AtomicUsize>,
+    path_value: &'static str,
+}
+
+#[async_trait]
+impl RemoteConnectionService for MixedPathRemoteConnections {
+    async fn connect(
+        &self,
+        host_id: HostId,
+        intent: ConnectionIntent,
+        cancellation: CancellationToken,
+    ) -> AppResult<RemoteConnectionLease> {
+        if cancellation.is_cancelled() {
+            return Err(AppError::cancelled("测试连接取消"));
+        }
+        if host_id != self.host_id || intent != ConnectionIntent::Exec {
+            return Err(AppError::invalid("测试连接目标或用途不匹配"));
+        }
+        self.connect_calls.fetch_add(1, Ordering::SeqCst);
+        Ok(RemoteConnectionLease::new(Arc::new(
+            MixedPathRemoteHandle {
+                host_id,
+                path_value: self.path_value,
+            },
+        )))
+    }
+}
+
+struct MixedPathRemoteHandle {
+    host_id: HostId,
+    path_value: &'static str,
+}
+
+#[async_trait]
+impl RemoteConnectionHandle for MixedPathRemoteHandle {
+    fn host_id(&self) -> &HostId {
+        &self.host_id
+    }
+
+    fn capabilities(&self) -> ConnectionCapabilities {
+        ConnectionCapabilities::for_protocol(RemoteProtocol::Ssh)
+    }
+
+    fn shell_dialect(&self) -> RemoteShellDialect {
+        RemoteShellDialect::Posix
+    }
+
+    fn shell_kind(&self) -> RemoteShellKind {
+        RemoteShellKind::Bash
+    }
+
+    async fn open_terminal(
+        &self,
+        _request: TerminalOpenRequest,
+        _cancel: CancellationToken,
+    ) -> AppResult<SessionTransport> {
+        Err(AppError::unsupported("测试未配置 terminal"))
+    }
+
+    async fn exec_stream(
+        &self,
+        request: kerminal_application::connections::ExecRequest,
+        _cancel: CancellationToken,
+    ) -> AppResult<CommandStreamHandle> {
+        let stdout = if request.program == "printenv" && request.args == ["PATH"] {
+            format!("{}\n", self.path_value).into_bytes()
+        } else {
+            Vec::new()
+        };
+        let mut events = VecDeque::new();
+        if !stdout.is_empty() {
+            events.push_back(CommandEvent::Stdout(stdout));
+        }
+        events.push_back(CommandEvent::Exited {
+            code: Some(0),
+            signal: None,
+        });
+        Ok(CommandStreamHandle::new(Box::new(FakeSuggestionStream {
+            events,
+            close_calls: Arc::new(AtomicUsize::new(0)),
+        })))
+    }
+
+    async fn exec_shell(
+        &self,
+        _request: ShellScriptRequest,
+        _cancel: CancellationToken,
+    ) -> AppResult<CommandStreamHandle> {
+        Err(AppError::unsupported("测试不允许任意 shell 脚本"))
+    }
+
+    async fn open_sftp(
+        &self,
+        _request: OpenSftpRequest,
+        _cancel: CancellationToken,
+    ) -> AppResult<SftpChannelHandle> {
+        Err(AppError::unsupported("测试由 FileService 处理 SFTP"))
+    }
+
+    async fn open_tunnel(
+        &self,
+        _request: TunnelRequest,
+        _cancel: CancellationToken,
+    ) -> AppResult<TunnelChannelHandle> {
+        Err(AppError::unsupported("测试未配置隧道"))
+    }
+
+    async fn request_remote_forward(
+        &self,
+        _request: RemoteForwardRequest,
+        _cancel: CancellationToken,
+    ) -> AppResult<RemoteForwardHandle> {
+        Err(AppError::unsupported("测试未配置远端转发"))
+    }
+
+    async fn close_until(&self, _deadline: tokio::time::Instant, _reason: &str) -> AppResult<()> {
+        Ok(())
+    }
+}
+
+/// Linux PATH 中夹带不存在目录时应跳过该目录并缓存其余目录的可执行命令，不能整批失败后反复重连。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn missing_path_directory_is_skipped_and_remaining_commands_are_cached() {
+    let list_calls = Arc::new(AtomicUsize::new(0));
+    let listed_paths = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let files = FileService::new(
+        vec![Arc::new(FakeRemoteFiles {
+            list_calls: list_calls.clone(),
+            started: None,
+            wait_for_cancel: false,
+            cancellation_observed: None,
+            listed_paths: Some(listed_paths.clone()),
+        })],
+        Arc::new(FakeBookmarks),
+    )
+    .expect("fake file service is valid");
+    let connect_calls = Arc::new(AtomicUsize::new(0));
+    let service = RemoteCommandSuggestionProvider::new(
+        files,
+        Arc::new(MixedPathRemoteConnections {
+            host_id: test_host_id(),
+            connect_calls: connect_calls.clone(),
+            path_value: "/missing-bin:/bin",
+        }),
+        RemoteSuggestionPolicy::new(true),
+    );
+
+    let first = service
+        .suggest(
+            request("vi", vec![SuggestionProviderKind::RemoteCommand]),
+            CancellationToken::new(),
+        )
+        .await
+        .expect("缺失 PATH 目录被跳过后仍可返回有效命令");
+    assert!(
+        first
+            .iter()
+            .any(|candidate| candidate.display_text == "vim")
+    );
+    assert_eq!(connect_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        listed_paths.lock().unwrap().as_slice(),
+        ["/missing-bin", "/bin"]
+    );
+
+    let second = service
+        .suggest(
+            request("vim", vec![SuggestionProviderKind::RemoteCommand]),
+            CancellationToken::new(),
+        )
+        .await
+        .expect("后续按键命中缓存且零建连");
+    assert!(
+        second
+            .iter()
+            .any(|candidate| candidate.display_text == "vim")
+    );
+    assert_eq!(connect_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(list_calls.load(Ordering::SeqCst), 2);
+}
+
+struct CountingRemoteConnections {
+    inner: Arc<dyn RemoteConnectionService>,
+    connect_calls: Arc<AtomicUsize>,
+}
+
+#[async_trait]
+impl RemoteConnectionService for CountingRemoteConnections {
+    async fn connect(
+        &self,
+        host_id: HostId,
+        intent: ConnectionIntent,
+        cancellation: CancellationToken,
+    ) -> AppResult<RemoteConnectionLease> {
+        self.connect_calls.fetch_add(1, Ordering::SeqCst);
+        self.inner.connect(host_id, intent, cancellation).await
+    }
+}
+
+/// 真实 SSH 主机只读端到端验收（手动通过环境变量触发）：
+/// 验证 OS TCP Keepalive + 单 lease SFTP PATH 扫描 + 缓存零重连 + 监控租约池复用。
+///
+/// 运行方式：
+/// `KERMINAL_LIVE_CONFIG_ROOT=<isolated_copy> KERMINAL_LIVE_HOST_ID=<host_id> cargo test -p kerminal-infrastructure --test remote_command_suggestions live_ssh_host_suggestions_and_monitor_avoid_connection_storm -- --ignored --nocapture`
+///
+/// @author kongweiguang
+#[tokio::test]
+#[ignore = "需要显式设置 KERMINAL_LIVE_CONFIG_ROOT 与 KERMINAL_LIVE_HOST_ID 以只读方式连接真实主机"]
+async fn live_ssh_host_suggestions_and_monitor_avoid_connection_storm() {
+    use kerminal_application::{
+        connections::{
+            CredentialResolver, HostConnectionRepository, KnownHostsRepository,
+            credentials::{CredentialService, CredentialVaultRepository},
+            management::{HostManagementRepository, HostManagementService},
+        },
+        operations::{OperationsCommandExecutor, ServerInfoCollector, ServerInfoTier},
+    };
+    use kerminal_domain::operations::ServerInfoTarget;
+    use kerminal_infrastructure::{
+        configuration::ConfigurationStore,
+        connections::{
+            KnownHostsStore, RusshRemoteConnectionDependencies, RusshRemoteConnectionService,
+            management::HostConfigurationRepository,
+        },
+        files::SftpFileProvider,
+        operations::{StructuredOperationsCommandExecutor, SystemServerInfoCollector},
+        vault::VaultStore,
+    };
+
+    kerminal_infrastructure::ensure_rustls_ring_provider();
+    let config_root = std::env::var_os("KERMINAL_LIVE_CONFIG_ROOT")
+        .expect("KERMINAL_LIVE_CONFIG_ROOT must be set for live verification");
+    let host_id_raw = std::env::var("KERMINAL_LIVE_HOST_ID")
+        .expect("KERMINAL_LIVE_HOST_ID must be set for live verification");
+    let host_id = HostId::parse(&host_id_raw).expect("valid live host id");
+
+    let configuration =
+        ConfigurationStore::initialize(std::path::Path::new(&config_root)).expect("init config");
+    let storage = configuration.storage_coordinator();
+    let vault = Arc::new(VaultStore::open(storage.clone()));
+    let saved_hosts_repo = Arc::new(HostConfigurationRepository::new(configuration.clone()));
+    let saved_hosts: Arc<dyn HostConnectionRepository> = saved_hosts_repo.clone();
+    let known_hosts: Arc<dyn KnownHostsRepository> =
+        Arc::new(KnownHostsStore::new(storage.clone(), false));
+    let credentials: Arc<dyn CredentialResolver> = vault.clone();
+    let credential_vault: Arc<dyn CredentialVaultRepository> = vault.clone();
+    let host_management_repo: Arc<dyn HostManagementRepository> = saved_hosts_repo;
+    let host_management = HostManagementService::with_credentials(
+        host_management_repo,
+        CredentialService::new(credential_vault),
+    );
+
+    let russh_backend = Arc::new(RusshRemoteConnectionService::new(
+        RusshRemoteConnectionDependencies {
+            hosts: saved_hosts,
+            credentials,
+            known_hosts,
+        },
+    ));
+    let connect_calls = Arc::new(AtomicUsize::new(0));
+    let counted_connections: Arc<dyn RemoteConnectionService> =
+        Arc::new(CountingRemoteConnections {
+            inner: russh_backend.clone(),
+            connect_calls: connect_calls.clone(),
+        });
+
+    let sftp_provider: Arc<dyn FileAccessProvider> = Arc::new(
+        SftpFileProvider::new(counted_connections.clone())
+            .with_host_management(host_management.clone()),
+    );
+    let files = FileService::new(vec![sftp_provider], Arc::new(FakeBookmarks)).expect("files");
+    let suggestions = RemoteCommandSuggestionProvider::new(
+        files,
+        counted_connections.clone(),
+        RemoteSuggestionPolicy::new(true),
+    )
+    .with_host_management(host_management.clone());
+
+    let make_live_request =
+        |input: &str, providers: Vec<SuggestionProviderKind>| CommandSuggestionRequest {
+            input: input.to_owned(),
+            cursor: input.chars().count(),
+            target: CommandHistoryTarget::Ssh,
+            session_id: Some("live-session".to_owned()),
+            pane_id: None,
+            profile_id: None,
+            remote_host_id: Some(host_id.as_str().to_owned()),
+            cwd: Some("/root".to_owned()),
+            shell: Some("bash".to_owned()),
+            providers: Some(providers),
+            limit: Some(20),
+            mode: SuggestionQueryMode::Inline,
+            generation: Some(1),
+            context_key: Some("live-session:prompt:1".to_owned()),
+        };
+
+    // 1. 首次冷启动命令建议：单次 SSH 建连 + 复用同一 lease 单一 SFTP 通道扫描全部 PATH 目录。
+    let first = suggestions
+        .suggest(
+            make_live_request("sh", vec![SuggestionProviderKind::RemoteCommand]),
+            CancellationToken::new(),
+        )
+        .await
+        .expect("live cold command suggestion succeeds");
+    println!(
+        "[live] cold command suggestions count={} sample={:?} connect_calls={}",
+        first.len(),
+        first
+            .iter()
+            .take(5)
+            .map(|item| item.display_text.as_str())
+            .collect::<Vec<_>>(),
+        connect_calls.load(Ordering::SeqCst)
+    );
+    assert!(
+        !first.is_empty(),
+        "real Linux host should return PATH executables"
+    );
+    assert_eq!(
+        connect_calls.load(Ordering::SeqCst),
+        1,
+        "冷启动扫描整个 Linux PATH 只能消耗 1 次 SSH 建连（SFTP 复用同一 lease）"
+    );
+
+    // 2. 连续 8 次按键查询不同前缀：全部命中缓存，严格 0 新增 SSH 建连。
+    for prefix in ["s", "sh", "ls", "ca", "ec", "ps", "df", "du"] {
+        let items = suggestions
+            .suggest(
+                make_live_request(prefix, vec![SuggestionProviderKind::RemoteCommand]),
+                CancellationToken::new(),
+            )
+            .await
+            .expect("live warm command suggestion succeeds");
+        assert!(
+            !items.is_empty() || prefix == "du",
+            "cached prefix {prefix:?} unexpectedly empty"
+        );
+    }
+    assert_eq!(
+        connect_calls.load(Ordering::SeqCst),
+        1,
+        "缓存命中后的连续 8 次按键必须 0 新增 SSH 建连"
+    );
+
+    // 3. 真实服务器监控采样两次（Full + Fast）：首次建连入池，第二次复用连接 0 新增 SSH 建连。
+    let executor: Arc<dyn OperationsCommandExecutor> = Arc::new(
+        StructuredOperationsCommandExecutor::new(counted_connections.clone()),
+    );
+    let collector = SystemServerInfoCollector::new(executor, counted_connections.clone());
+    let target = ServerInfoTarget::Ssh {
+        host_id: host_id.clone(),
+    };
+    let full_sample = collector
+        .collect(
+            target.clone(),
+            ServerInfoTier::Full,
+            CancellationToken::new(),
+        )
+        .await
+        .expect("live full server info sample succeeds");
+    let after_full = connect_calls.load(Ordering::SeqCst);
+    let fast_sample = collector
+        .collect(
+            target.clone(),
+            ServerInfoTier::Fast,
+            CancellationToken::new(),
+        )
+        .await
+        .expect("live fast server info sample succeeds");
+    let after_fast = connect_calls.load(Ordering::SeqCst);
+    println!(
+        "[live] monitor host={:?} os={:?} cpu={:?}% mem={:?}/{:?} connects(full={}, fast={})",
+        full_sample.hostname,
+        full_sample.operating_system,
+        fast_sample.cpu.usage_percent,
+        fast_sample.memory.used_bytes,
+        fast_sample.memory.total_bytes,
+        after_full,
+        after_fast
+    );
+    assert_eq!(after_full, 2, "监控首次采样建立 1 条监控池连接");
+    assert_eq!(
+        after_fast, 2,
+        "监控第二次采样必须复用 MonitorLeasePool，0 新增 SSH 建连"
+    );
+
+    // 4. 清理全部后台租约并校验干净退出。
+    collector
+        .shutdown_until(tokio::time::Instant::now() + std::time::Duration::from_secs(5))
+        .await
+        .expect("monitor collector shuts down cleanly");
+    suggestions
+        .shutdown_until(tokio::time::Instant::now() + std::time::Duration::from_secs(5))
+        .await
+        .expect("suggestion provider shuts down cleanly");
+    russh_backend
+        .shutdown_until(tokio::time::Instant::now() + std::time::Duration::from_secs(5))
+        .await
+        .expect("russh backend closes cleanly");
 }

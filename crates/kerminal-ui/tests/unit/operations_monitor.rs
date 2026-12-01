@@ -272,7 +272,7 @@ fn initial_server_monitor_uses_single_full_tier_and_incremental_tiers_thereafter
     );
 }
 
-/// 连续采样失败按 3s→6s→12s→30s 上限退避，成功归零恢复基准间隔且不短于基准间隔。
+/// 连续采样失败按 3s→6s→12s→30s 退避，达到熔断阈值后暂停自动轮询，成功归零恢复基准间隔。
 ///
 /// @author kongweiguang
 #[test]
@@ -281,31 +281,35 @@ fn server_monitor_backoff_escalates_and_resets_to_base_interval() {
 
     assert_eq!(
         server_monitor_backoff_delay(Duration::from_secs(1), 0),
-        Duration::from_secs(1)
+        Some(Duration::from_secs(1))
     );
     assert_eq!(
         server_monitor_backoff_delay(Duration::from_secs(1), 1),
-        Duration::from_secs(3)
+        Some(Duration::from_secs(3))
     );
     assert_eq!(
         server_monitor_backoff_delay(Duration::from_secs(1), 2),
-        Duration::from_secs(6)
+        Some(Duration::from_secs(6))
     );
     assert_eq!(
         server_monitor_backoff_delay(Duration::from_secs(1), 3),
-        Duration::from_secs(12)
+        Some(Duration::from_secs(12))
     );
     assert_eq!(
         server_monitor_backoff_delay(Duration::from_secs(1), 4),
-        Duration::from_secs(30)
+        Some(Duration::from_secs(30))
+    );
+    assert_eq!(
+        server_monitor_backoff_delay(Duration::from_secs(1), 5),
+        None
     );
     assert_eq!(
         server_monitor_backoff_delay(Duration::from_secs(1), 9),
-        Duration::from_secs(30)
+        None
     );
     assert_eq!(
         server_monitor_backoff_delay(Duration::from_secs(60), 2),
-        Duration::from_secs(60)
+        Some(Duration::from_secs(60))
     );
 }
 

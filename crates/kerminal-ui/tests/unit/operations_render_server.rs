@@ -163,7 +163,7 @@ fn uptime_label_keeps_unknown_and_compact_duration_semantics() {
     assert!(["1 天 1 小时", "1d 1h"].contains(&server_uptime_label(Some(90_061)).as_str()));
 }
 
-/// 手动刷新、周期采样、后台静默刷新与失败/取消状态各自清晰区分，后台轮询不闪“正在采集”。
+/// 手动刷新、周期采样、后台静默刷新、失败/取消与连续失败熔断暂停状态各自清晰区分，后台轮询不闪“正在采集”。
 ///
 /// @author kongweiguang
 #[test]
@@ -172,16 +172,19 @@ fn server_sampling_status_respects_manual_periodic_and_background_modes() {
         SectionPhase::Ready,
         ServerInfoRefreshInterval::Manual,
         false,
+        false,
     );
     let periodic = server_sampling_status(
         SectionPhase::Ready,
         ServerInfoRefreshInterval::ThreeSeconds,
+        false,
         false,
     );
     let background = server_sampling_status(
         SectionPhase::Loading,
         ServerInfoRefreshInterval::ThreeSeconds,
         true,
+        false,
     );
     assert!(["自动采集已暂停", "Automatic sampling paused"].contains(&manual.to_string().as_str()));
     assert!(["实时采集中", "Live sampling"].contains(&periodic.to_string().as_str()));
@@ -191,12 +194,22 @@ fn server_sampling_status_respects_manual_periodic_and_background_modes() {
         SectionPhase::Failed,
         ServerInfoRefreshInterval::Manual,
         false,
+        false,
     );
     assert!(["采样失败", "Sampling failed"].contains(&failed.to_string().as_str()));
+
+    let paused = server_sampling_status(
+        SectionPhase::Failed,
+        ServerInfoRefreshInterval::ThreeSeconds,
+        false,
+        true,
+    );
+    assert!(["连续失败已暂停", "Paused after failures"].contains(&paused.to_string().as_str()));
 
     let cancelled = server_sampling_status(
         SectionPhase::Cancelled,
         ServerInfoRefreshInterval::Manual,
+        false,
         false,
     );
     assert!(["已取消", "Cancelled"].contains(&cancelled.to_string().as_str()));
@@ -204,6 +217,7 @@ fn server_sampling_status_respects_manual_periodic_and_background_modes() {
     let waiting = server_sampling_status(
         SectionPhase::NotLoaded,
         ServerInfoRefreshInterval::Manual,
+        false,
         false,
     );
     assert!(["等待首次采样", "Waiting for first sample"].contains(&waiting.to_string().as_str()));
@@ -215,8 +229,21 @@ fn server_sampling_status_respects_manual_periodic_and_background_modes() {
         Some("ssh timeout"),
         Some(1_700_000_000_000),
         false,
+        false,
     );
     assert!(failed_tip.contains("ssh timeout"));
+
+    let paused_tip = server_header_status_tooltip(
+        SectionPhase::Failed,
+        ServerInfoRefreshInterval::ThreeSeconds,
+        true,
+        Some("ssh timeout"),
+        Some(1_700_000_000_000),
+        false,
+        true,
+    );
+    assert!(paused_tip.contains("ssh timeout"));
+    assert!(paused_tip.contains("暂停") || paused_tip.contains("paused"));
 }
 
 /// 离开资源/进程页才恢复各自默认值；同页操作不丢弃用户选择。

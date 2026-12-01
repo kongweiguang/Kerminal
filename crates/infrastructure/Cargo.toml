@@ -68,6 +68,7 @@ serde_json.workspace = true
 semver.workspace = true
 serialport.workspace = true
 sha2.workspace = true
+socket2.workspace = true
 sysinfo.workspace = true
 tar.workspace = true
 tempfile.workspace = true

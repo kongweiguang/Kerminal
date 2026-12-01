@@ -52,13 +52,14 @@ pub(super) fn server_refresh_disabled(
 }
 
 /// 采样状态文案原地显示在页头固定状态槽；后台静默轮询不把“实时采集中”闪成“正在采集”，
-/// 已有快照遇到失败或取消时明确切为“采样失败”/“已取消”并在 Tooltip 附脱敏原因。
+/// 已有快照遇到失败或取消时明确切为“采样失败”/“已取消”，连续失败熔断后显示“连续失败已暂停”。
 ///
 /// @author kongweiguang
 pub(super) fn server_sampling_status(
     phase: SectionPhase,
     interval: ServerInfoRefreshInterval,
     background_refreshing: bool,
+    paused_after_failures: bool,
 ) -> SharedString {
     if background_refreshing && phase == SectionPhase::Loading {
         return if interval == ServerInfoRefreshInterval::Manual {
@@ -73,13 +74,16 @@ pub(super) fn server_sampling_status(
         }
         SectionPhase::Ready => crate::locale::text("实时采集中", "Live sampling"),
         SectionPhase::Loading => crate::locale::text("正在采集", "Sampling"),
+        SectionPhase::Failed if paused_after_failures => {
+            crate::locale::text("连续失败已暂停", "Paused after failures")
+        }
         SectionPhase::Failed => crate::locale::text("采样失败", "Sampling failed"),
         SectionPhase::Cancelled => crate::locale::text("已取消", "Cancelled"),
         SectionPhase::NotLoaded => crate::locale::text("等待首次采样", "Waiting for first sample"),
     }
 }
 
-/// 健康点沿用语义色阶；后台静默刷新保持既有状态色，不将绿色状态点闪灰。
+/// 健康点沿用语义色阶；后台静默刷新保持既有状态色，连续失败熔断使用暂停语义色。
 ///
 /// @author kongweiguang
 pub(super) fn server_sampling_color(
@@ -87,6 +91,7 @@ pub(super) fn server_sampling_color(
     phase: SectionPhase,
     interval: ServerInfoRefreshInterval,
     background_refreshing: bool,
+    paused_after_failures: bool,
 ) -> Hsla {
     if background_refreshing && phase == SectionPhase::Loading {
         return if interval == ServerInfoRefreshInterval::Manual {
@@ -100,13 +105,14 @@ pub(super) fn server_sampling_color(
             theme.monitor_paused
         }
         SectionPhase::Ready => theme.monitor_live,
+        SectionPhase::Failed if paused_after_failures => theme.monitor_paused,
         SectionPhase::Failed => theme.monitor_error,
         SectionPhase::Cancelled => theme.monitor_paused,
         SectionPhase::Loading | SectionPhase::NotLoaded => theme.muted,
     }
 }
 
-/// 页头固定状态槽的 Tooltip：失败与取消附脱敏可读原因与重试提示，其余展示完整状态与更新时间。
+/// 页头固定状态槽的 Tooltip：失败与取消附脱敏可读原因与重试提示，熔断暂停时说明已停止自动建连。
 ///
 /// @author kongweiguang
 pub(super) fn server_header_status_tooltip(
@@ -116,6 +122,7 @@ pub(super) fn server_header_status_tooltip(
     error: Option<&str>,
     sampled_at_unix_ms: Option<u64>,
     background_refreshing: bool,
+    paused_after_failures: bool,
 ) -> SharedString {
     if !target_available {
         return crate::locale::text(
@@ -125,6 +132,20 @@ pub(super) fn server_header_status_tooltip(
     }
     let timestamp = server_timestamp_label(sampled_at_unix_ms);
     match phase {
+        SectionPhase::Failed if paused_after_failures => {
+            match error.map(str::trim).filter(|text| !text.is_empty()) {
+                Some(reason) => crate::locale::text(
+                    format!("采样失败：{reason}；连续失败已暂停自动采样，点击刷新按钮恢复"),
+                    format!(
+                        "Sampling failed: {reason}; automatic sampling paused after repeated failures, click refresh to resume"
+                    ),
+                ),
+                None => crate::locale::text(
+                    "连续采样失败已暂停自动刷新，避免重复建连；点击刷新按钮恢复。",
+                    "Automatic sampling paused after repeated failures to avoid reconnect bursts. Click refresh to resume.",
+                ),
+            }
+        }
         SectionPhase::Failed => match error.map(str::trim).filter(|text| !text.is_empty()) {
             Some(reason) => crate::locale::text(
                 format!("采样失败：{reason}（点击刷新按钮重试）"),
@@ -140,7 +161,12 @@ pub(super) fn server_header_status_tooltip(
             "Sampling cancelled. Click refresh to retry.",
         ),
         _ => {
-            let status = server_sampling_status(phase, interval, background_refreshing);
+            let status = server_sampling_status(
+                phase,
+                interval,
+                background_refreshing,
+                paused_after_failures,
+            );
             if sampled_at_unix_ms.is_some() {
                 crate::locale::text(
                     format!("{status} · 更新于 {timestamp}"),

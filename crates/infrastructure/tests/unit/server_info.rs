@@ -452,3 +452,25 @@ fn local_sampler_reuses_cpu_baseline_without_sleeping_on_second_fast_sample() {
         "second local fast sample should not sleep 200ms, took {elapsed:?}"
     );
 }
+
+/// 复用监控连接失效时只对传输层断开透明重建一次；认证失败、超时与远端退出码不得二次重撞。
+///
+/// @author kongweiguang
+#[test]
+fn should_retry_on_fresh_lease_only_retries_infrastructure_disconnects() {
+    assert!(should_retry_on_fresh_lease(&AppError::infrastructure(
+        "SSH channel broken pipe"
+    )));
+    assert!(!should_retry_on_fresh_lease(
+        &AppError::authentication_failed()
+    ));
+    assert!(!should_retry_on_fresh_lease(&AppError::timeout(
+        "server info sample"
+    )));
+    assert!(!should_retry_on_fresh_lease(&AppError::remote_exit(Some(
+        1
+    ))));
+    assert!(!should_retry_on_fresh_lease(&AppError::cancelled(
+        "cancelled"
+    )));
+}

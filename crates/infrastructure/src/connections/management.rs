@@ -700,7 +700,13 @@ impl HostManagementRepository for HostConfigurationRepository {
             let ssh_options = ensure_table(document.as_table_mut(), "ssh_options")?;
             let terminal = ensure_table(ssh_options, "terminal")?;
             set_value(terminal, "connect_timeout_seconds", Value::from(30));
-            set_value(terminal, "keepalive_seconds", Value::from(60));
+            set_value(
+                terminal,
+                "keepalive_seconds",
+                Value::from(i64::from(
+                    kerminal_domain::connections::DEFAULT_SSH_KEEPALIVE_SECONDS,
+                )),
+            );
         }
         apply_host_draft(&mut document, &host_id, draft, &now)?;
 
@@ -2234,9 +2240,11 @@ fn default_connect_timeout_seconds() -> u16 {
     30
 }
 
-/// 沿用历史 keepalive 间隔，并将零解释为显式关闭。
+/// 缺省 keepalive 间隔统一引用领域默认常量（30 秒），并将零解释为显式关闭。
+///
+/// @author kongweiguang
 fn default_keepalive_seconds() -> u16 {
-    60
+    kerminal_domain::connections::DEFAULT_SSH_KEEPALIVE_SECONDS
 }
 
 /// 让省略的 SFTP enabled 字段沿用应用类型的当前默认，避免配置适配器复制产品语义。

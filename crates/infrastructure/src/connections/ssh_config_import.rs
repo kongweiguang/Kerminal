@@ -23,7 +23,9 @@ use kerminal_application::{
     },
 };
 use kerminal_domain::{
-    connections::{HostEndpoint, RemoteProtocol, SshAuthentication, SshHostKeyPolicy},
+    connections::{
+        DEFAULT_SSH_KEEPALIVE_MS, HostEndpoint, RemoteProtocol, SshAuthentication, SshHostKeyPolicy,
+    },
     identity::HostId,
 };
 
@@ -35,11 +37,12 @@ const MAX_HOST_PATTERNS: usize = 4_096;
 const MAX_TOTAL_BYTES: usize = 16 * 1024 * 1024;
 const MAX_JUMPS: usize = 8;
 
-/// 保留现有应用层 DTO 的兼容性，同时在基础设施明确携带主机密钥策略。
+/// 保留现有应用层 DTO 的兼容性，同时在基础设施明确携带主机密钥策略与心跳间隔。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SshConfigImportCandidate {
     pub entry: SshConfigImportEntry,
     pub host_key_policy: SshHostKeyPolicy,
+    pub keepalive_interval_ms: Option<u64>,
 }
 
 /// 带策略的冲突仍保留原候选，调用方不能因冲突处理而丢失严格策略。
@@ -164,6 +167,7 @@ pub async fn import_ssh_config_entries(
         .map(|entry| SshConfigImportCandidate {
             entry,
             host_key_policy: SshHostKeyPolicy::AutoTrust,
+            keepalive_interval_ms: Some(DEFAULT_SSH_KEEPALIVE_MS),
         })
         .collect();
     import_ssh_config_entries_with_policy(entries, hosts, group_id).await
@@ -181,6 +185,7 @@ pub async fn import_ssh_config_entries_with_policy(
         let SshConfigImportCandidate {
             entry,
             host_key_policy,
+            keepalive_interval_ms,
         } = candidate;
         if let Err(error) = validate_import_entry(&entry) {
             report.failed.push(SshConfigImportFailure {
@@ -218,7 +223,13 @@ pub async fn import_ssh_config_entries_with_policy(
         let name = entry.name.clone();
         match hosts
             .save_host(
-                entry_to_draft(entry, id.clone(), group_id.clone(), host_key_policy),
+                entry_to_draft(
+                    entry,
+                    id.clone(),
+                    group_id.clone(),
+                    host_key_policy,
+                    keepalive_interval_ms,
+                ),
                 None,
             )
             .await
@@ -303,11 +314,14 @@ fn authentication_for_path(
 }
 
 /// 一次性构造完整草稿，避免保存后再补跳板或转发选项造成半成品。
+///
+/// @author kongweiguang
 fn entry_to_draft(
     entry: SshConfigImportEntry,
     id: HostId,
     group_id: Option<String>,
     host_key_policy: SshHostKeyPolicy,
+    keepalive_interval_ms: Option<u64>,
 ) -> HostDraft {
     let (authentication, authentication_mode) = authentication_for_path(entry.identity_file);
     let jump_hosts = entry
@@ -341,7 +355,7 @@ fn entry_to_draft(
         tags: Vec::new(),
         sort_order: 0,
         connect_timeout_ms: 30_000,
-        keepalive_interval_ms: None,
+        keepalive_interval_ms,
         terminal_options: HostTerminalOptions {
             forward_agent: entry.forward_agent,
             host_key_policy,
@@ -936,7 +950,12 @@ fn evaluate(statements: &[Statement], alias: &str, active: &mut bool, values: &m
                     }
                 } else if matches!(
                     key.as_str(),
-                    "hostname" | "user" | "port" | "forwardagent" | "stricthostkeychecking"
+                    "hostname"
+                        | "user"
+                        | "port"
+                        | "forwardagent"
+                        | "stricthostkeychecking"
+                        | "serveraliveinterval"
                 ) {
                     if args.len() != 1 {
                         values.unsupported = Some(format!("{} 参数无效", key));
@@ -960,6 +979,7 @@ struct Resolved {
     proxy_jump: Option<String>,
     forward_agent: bool,
     host_key_policy: SshHostKeyPolicy,
+    keepalive_interval_ms: Option<u64>,
 }
 
 /// 未支持的 token、多私钥和 ProxyCommand 会明确跳过，避免预览与实际 SSH 语义不一致。
@@ -1023,6 +1043,17 @@ fn resolve(
         Some(_) => return Err("StrictHostKeyChecking 策略无法无损导入".into()),
         None => SshHostKeyPolicy::AutoTrust,
     };
+    let keepalive_interval_ms = match values.values.get("serveraliveinterval") {
+        Some(raw) => {
+            let seconds = raw
+                .parse::<u16>()
+                .ok()
+                .filter(|seconds| *seconds <= 600)
+                .ok_or("ServerAliveInterval 必须为 0 到 600 秒")?;
+            (seconds != 0).then_some(u64::from(seconds) * 1000)
+        }
+        None => Some(DEFAULT_SSH_KEEPALIVE_MS),
+    };
     let identities: Vec<_> = values
         .identities
         .iter()
@@ -1050,6 +1081,7 @@ fn resolve(
         proxy_jump: values.values.get("proxyjump").cloned(),
         forward_agent,
         host_key_policy,
+        keepalive_interval_ms,
     })
 }
 
@@ -1104,6 +1136,7 @@ fn resolve_entry(
     }
     Ok(SshConfigImportCandidate {
         host_key_policy: target.host_key_policy,
+        keepalive_interval_ms: target.keepalive_interval_ms,
         entry: SshConfigImportEntry {
             name: alias.to_owned(),
             endpoint: target.endpoint,

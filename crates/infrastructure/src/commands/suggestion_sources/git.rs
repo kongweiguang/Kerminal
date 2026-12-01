@@ -66,25 +66,44 @@ const REF_COMMANDS: &[&str] = &[
     "switch",
 ];
 
-/// 仅分支引用和 remote 名称需要实时 Git 查询；静态子命令与 status 参数不建立连接。
-pub(super) fn requires_remote_query(prefix: &ParsedPrefix) -> bool {
+/// 区分需要实时远端查询的 Git 缓存类别，使外层在建连前即可精确判断是否命中缓存。
+///
+/// @author kongweiguang
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum GitRemoteQueryKind {
+    Refs,
+    Remotes,
+}
+
+/// 返回当前前缀真正需要查询的远端 Git 缓存类别；静态子命令与 status 参数不建立连接。
+///
+/// @author kongweiguang
+pub(super) fn required_remote_query_kind(prefix: &ParsedPrefix) -> Option<GitRemoteQueryKind> {
     let words = prefix
         .preceding_words
         .iter()
         .map(|word| word.value.as_str())
         .collect::<Vec<_>>();
     let typed = prefix.token.value.as_str();
-    words.first().copied() == Some("git")
-        && ((words.len() == 2 && REF_COMMANDS.contains(&words[1]) && !typed.starts_with('-'))
-            || (words.len() == 2
-                && matches!(words[1], "fetch" | "pull" | "push")
-                && !typed.starts_with('-'))
-            || (words.len() == 3
-                && matches!(words[1], "fetch" | "pull" | "push")
-                && !typed.starts_with('-')))
+    if words.first().copied() != Some("git") || typed.starts_with('-') {
+        return None;
+    }
+    if words.len() == 2 && REF_COMMANDS.contains(&words[1]) {
+        return Some(GitRemoteQueryKind::Refs);
+    }
+    if words.len() == 2 && matches!(words[1], "fetch" | "pull" | "push") {
+        return Some(GitRemoteQueryKind::Remotes);
+    }
+    if words.len() == 3 && matches!(words[1], "fetch" | "pull" | "push") {
+        return Some(GitRemoteQueryKind::Refs);
+    }
+    None
 }
 
 /// Git 前缀只在命令确为 git 时触发固定子命令、status 参数或只读 refs 查询。
+/// 缓存命中时直接复用已缓存结果，不再要求外层先建立新的 SSH 连接。
+///
+/// @author kongweiguang
 pub(super) async fn suggestions(
     provider: &RemoteCommandSuggestionProvider,
     query: &super::RemoteSuggestionQuery<'_>,
@@ -92,7 +111,6 @@ pub(super) async fn suggestions(
     let request = query.request;
     let prefix = query.prefix;
     let host_id = query.host_id;
-    let lease = query.lease;
     let words = prefix
         .preceding_words
         .iter()
@@ -124,11 +142,7 @@ pub(super) async fn suggestions(
             "status-option",
         ));
     } else if words.len() == 2 && REF_COMMANDS.contains(&words[1]) && !typed.starts_with('-') {
-        let refs = match lease {
-            Some(_) => git_refs(provider, query).await?,
-            None => None,
-        };
-        if let Some(refs) = refs {
+        if let Some(refs) = git_refs(provider, query).await? {
             candidates.extend(ref_candidates(
                 request,
                 prefix,
@@ -142,11 +156,7 @@ pub(super) async fn suggestions(
         && matches!(words[1], "fetch" | "pull" | "push")
         && !typed.starts_with('-')
     {
-        let remotes = match lease {
-            Some(_) => git_remotes(provider, query).await?,
-            None => None,
-        };
-        if let Some(remotes) = remotes {
+        if let Some(remotes) = git_remotes(provider, query).await? {
             let remote_names = remotes.iter().map(String::as_str).collect::<Vec<_>>();
             candidates.extend(static_candidates(
                 query,
@@ -159,26 +169,23 @@ pub(super) async fn suggestions(
     } else if words.len() == 3
         && matches!(words[1], "fetch" | "pull" | "push")
         && !typed.starts_with('-')
+        && let Some(refs) = git_refs(provider, query).await?
     {
-        let refs = match lease {
-            Some(_) => git_refs(provider, query).await?,
-            None => None,
-        };
-        if let Some(refs) = refs {
-            candidates.extend(ref_candidates(
-                request,
-                prefix,
-                host_id,
-                &refs,
-                typed,
-                prefix.shell,
-            ));
-        }
+        candidates.extend(ref_candidates(
+            request,
+            prefix,
+            host_id,
+            &refs,
+            typed,
+            prefix.shell,
+        ));
     }
     Ok(candidates)
 }
 
-/// 将固定 Git 操作结果缓存 60 秒；首次 miss 只调用只读 argv，输入 token 不会进入远端。
+/// 将固定 Git 操作结果缓存 60 秒；先查缓存再依赖 lease，首次 miss 只调用只读 argv。
+///
+/// @author kongweiguang
 async fn git_refs(
     provider: &RemoteCommandSuggestionProvider,
     query: &super::RemoteSuggestionQuery<'_>,
@@ -187,11 +194,10 @@ async fn git_refs(
     let host_id = query.host_id;
     let cancellation = query.cancellation;
     let operation_deadline = query.operation_deadline;
-    if query.lease.is_none()
-        || !request
-            .cwd
-            .as_deref()
-            .is_some_and(super::is_absolute_remote_cwd)
+    if !request
+        .cwd
+        .as_deref()
+        .is_some_and(super::is_absolute_remote_cwd)
     {
         return Ok(None);
     }
@@ -201,6 +207,9 @@ async fn git_refs(
     }
     if provider.git_refs.is_backing_off(&key).await {
         return Err(AppError::infrastructure("远端 Git 引用暂不可用"));
+    }
+    if query.lease.is_none() {
+        return Ok(None);
     }
     let gate = provider.git_refs.gate(&key);
     let guard = tokio::select! {
@@ -280,7 +289,9 @@ async fn git_refs(
         .await)
 }
 
-/// remote 名称供 fetch/pull/push 的第一参数使用，不加载凭据或展开远端 URL。
+/// remote 名称供 fetch/pull/push 的第一参数使用，先查缓存再依赖 lease，不加载凭据或展开远端 URL。
+///
+/// @author kongweiguang
 async fn git_remotes(
     provider: &RemoteCommandSuggestionProvider,
     query: &super::RemoteSuggestionQuery<'_>,
@@ -289,11 +300,10 @@ async fn git_remotes(
     let host_id = query.host_id;
     let cancellation = query.cancellation;
     let operation_deadline = query.operation_deadline;
-    if query.lease.is_none()
-        || !request
-            .cwd
-            .as_deref()
-            .is_some_and(super::is_absolute_remote_cwd)
+    if !request
+        .cwd
+        .as_deref()
+        .is_some_and(super::is_absolute_remote_cwd)
     {
         return Ok(None);
     }
@@ -303,6 +313,9 @@ async fn git_remotes(
     }
     if provider.git_remotes.is_backing_off(&key).await {
         return Err(AppError::infrastructure("远端 Git remote 暂不可用"));
+    }
+    if query.lease.is_none() {
+        return Ok(None);
     }
     let gate = provider.git_remotes.gate(&key);
     let guard = tokio::select! {

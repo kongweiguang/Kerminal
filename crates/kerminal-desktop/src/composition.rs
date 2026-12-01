@@ -598,11 +598,14 @@ impl DesktopComposition {
             vec![local_files, sftp_files, container_files],
             bookmark_repository,
         )?;
-        let remote_command_suggestions = Arc::new(RemoteCommandSuggestionProvider::new(
-            files.clone(),
-            remote_connections.clone(),
-            remote_suggestion_policy.clone(),
-        ));
+        let remote_command_suggestions = Arc::new(
+            RemoteCommandSuggestionProvider::new(
+                files.clone(),
+                remote_connections.clone(),
+                remote_suggestion_policy.clone(),
+            )
+            .with_host_management(host_management.clone()),
+        );
         let history_suggestions: Arc<dyn CommandSuggestionProvider> = Arc::new(
             HistoryCommandSuggestionProvider::new(
                 history_repository.clone(),

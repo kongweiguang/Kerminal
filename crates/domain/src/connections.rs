@@ -8,6 +8,13 @@ use std::{fmt, path::PathBuf};
 
 use crate::identity::HostId;
 
+/// 新建或导入 SSH 主机未显式配置心跳时采用的默认秒数（30 秒），
+/// 以穿透常见内网 NAT、VPN 与防火墙的 30~60 秒空闲回收边界。
+pub const DEFAULT_SSH_KEEPALIVE_SECONDS: u16 = 30;
+
+/// 与 [`DEFAULT_SSH_KEEPALIVE_SECONDS`] 对应的毫秒常量，作为全仓默认心跳单一定义源。
+pub const DEFAULT_SSH_KEEPALIVE_MS: u64 = (DEFAULT_SSH_KEEPALIVE_SECONDS as u64) * 1000;
+
 /// 远程主机协议。SFTP 仍走 SSH transport，但权限边界没有 shell 能力。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RemoteProtocol {

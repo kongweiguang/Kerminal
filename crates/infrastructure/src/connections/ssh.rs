@@ -71,6 +71,9 @@ use ssh_cleanup::{
 
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const CLOSE_OPERATION_TIMEOUT: Duration = Duration::from_secs(5);
+const DEFAULT_SSH_KEEPALIVE_MAX: usize = 3;
+const TCP_KEEPALIVE_IDLE: Duration = Duration::from_secs(30);
+const TCP_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(10);
 const MAX_JUMP_HOSTS: usize = 8;
 const MAX_SUBSYSTEM_SETUP_BYTES: usize = 1024 * 1024;
 const MAX_PRIVATE_KEY_BYTES: usize = 1024 * 1024;
@@ -1599,6 +1602,7 @@ async fn connect_peer(
     let config = russh::client::Config {
         nodelay: true,
         keepalive_interval: profile.keepalive_interval_ms.map(Duration::from_millis),
+        keepalive_max: DEFAULT_SSH_KEEPALIVE_MAX,
         ..Default::default()
     };
     let timeout = connect_timeout(profile.connect_timeout_ms);
@@ -1925,6 +1929,23 @@ fn unavailable_ssh_agent(error: impl std::error::Error + Send + Sync + 'static) 
     AppError::authentication_failed().with_source(error)
 }
 
+/// 为直连与代理 SSH TCP socket 统一开启 TCP_NODELAY 与 OS 级 TCP Keepalive。
+///
+/// 即使主机显式关闭 SSH 应用层心跳或经过严苛 NAT/VPN 网关，OS 层保活仍可稳定连接映射
+/// 并在半开故障时更快回收；若少数平台或受限 socket 不支持 keepalive，仅记录调试日志不阻断建连。
+///
+/// @author kongweiguang
+pub(super) fn configure_ssh_tcp_socket(stream: &tokio::net::TcpStream) -> io::Result<()> {
+    stream.set_nodelay(true)?;
+    let keepalive = socket2::TcpKeepalive::new()
+        .with_time(TCP_KEEPALIVE_IDLE)
+        .with_interval(TCP_KEEPALIVE_INTERVAL);
+    if let Err(error) = socket2::SockRef::from(stream).set_tcp_keepalive(&keepalive) {
+        tracing::debug!(error = %error, "SSH TCP keepalive setup skipped on this socket");
+    }
+    Ok(())
+}
+
 /// 使用 Tokio TCP stream 连接最外层 endpoint，超时与用户取消均可中止网络拨号。
 async fn connect_tcp(
     endpoint: &HostEndpoint,
@@ -1940,7 +1961,7 @@ async fn connect_tcp(
             Err(_) => return Err(AppError::timeout("SSH TCP connection")),
         }
     };
-    stream.set_nodelay(true).map_err(|error| {
+    configure_ssh_tcp_socket(&stream).map_err(|error| {
         AppError::infrastructure_with_source("SSH TCP socket setup failed", error)
     })?;
     Ok(Box::new(stream))
