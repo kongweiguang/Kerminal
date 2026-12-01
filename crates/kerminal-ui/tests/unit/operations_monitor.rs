@@ -313,6 +313,44 @@ fn server_monitor_backoff_escalates_and_resets_to_base_interval() {
     );
 }
 
+/// 连续失败熔断暂停期间，单纯折叠重显面板或来回切分区不得绕过熔断自动发 SSH 探测；
+/// 一旦失败计数被手动刷新、切目标或重选周期清零，立即恢复采样。
+///
+/// @author kongweiguang
+#[test]
+fn paused_monitor_does_not_bypass_circuit_breaker_on_panel_reopen() {
+    let mut configuration = super::super::ServerMonitorConfiguration {
+        revision: 12,
+        server_generation: 3,
+        immediate_revision: 6,
+        manual_refresh_revision: 0,
+        consecutive_failures: 5,
+        panel_active: true,
+        server_section_visible: true,
+        interval: ServerInfoRefreshInterval::ThreeSeconds,
+        wake: CancellationToken::new(),
+    };
+
+    assert!(!server_sample_is_immediate(
+        &configuration,
+        Some(3),
+        Some(5),
+        false,
+        false,
+        Some(std::time::Instant::now()),
+    ));
+
+    configuration.consecutive_failures = 0;
+    assert!(server_sample_is_immediate(
+        &configuration,
+        Some(3),
+        Some(5),
+        false,
+        false,
+        Some(std::time::Instant::now()),
+    ));
+}
+
 /// 已有快照时后台静默轮询保持 Ready 阶段不闪烁，取消与完成都能正确收敛。
 ///
 /// @author kongweiguang

@@ -2951,6 +2951,10 @@ async fn run_server_tier_request(
 }
 
 /// 以显式边沿版本保留重显刷新请求；直接接收采样时间，令“未采样”只能由 `None` 表达，避免调用方反转布尔语义。
+/// 连续失败熔断暂停期间，单纯折叠/重显面板或来回切分区不再绕过熔断自动重连；
+/// 切到新目标、手动刷新或重选自动周期会先清零失败计数，随后照常触发立即采样。
+///
+/// @author kongweiguang
 fn server_sample_is_immediate(
     configuration: &super::ServerMonitorConfiguration,
     observed_generation: Option<u64>,
@@ -2961,6 +2965,7 @@ fn server_sample_is_immediate(
 ) -> bool {
     configuration.server_section_visible
         && configuration.panel_active
+        && !server_monitor_paused_after_failures(configuration.consecutive_failures)
         && (observed_immediate_revision != Some(configuration.immediate_revision)
             || observed_generation != Some(configuration.server_generation)
             || !observed_panel_active
