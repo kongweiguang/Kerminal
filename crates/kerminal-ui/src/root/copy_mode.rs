@@ -63,6 +63,7 @@ impl RootView {
         Some(
             div()
                 .absolute()
+                .cursor_default()
                 .top(theme.metrics.gap)
                 .right(theme.metrics.gap)
                 .max_w_full()

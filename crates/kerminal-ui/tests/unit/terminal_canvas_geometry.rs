@@ -202,6 +202,79 @@ fn pointer_cell_and_side_maps_margins_midpoints_and_last_column_right_edge() {
     }
 }
 
+/// 非二次幂 cell_width/line_height 与小数 origin 下，左/上外边距、末列与末行仍能精准命中，
+/// 不会因 f32 像素回夹舍入误差丢失选区或跳过最后一行/列。
+///
+/// @author kongweiguang
+#[test]
+fn pointer_cell_and_side_survives_non_dyadic_metrics_and_fractional_origin() {
+    let settings = kerminal_application::preferences::TerminalSettings::default();
+    let metrics = TerminalMetrics::from_settings(&settings, &[]);
+    let origin = gpui_kit::point(gpui_kit::px(250.3), gpui_kit::px(36.3));
+    let bounds = gpui_kit::bounds(
+        origin,
+        gpui_kit::size(gpui_kit::px(900.0), gpui_kit::px(600.0)),
+    );
+    let rows: Vec<_> = (0..24).map(viewport_row).collect();
+    let cell_width = gpui_kit::px(6.6);
+
+    // 1) 小数 origin 左侧/上方越界不会因 (origin+inset)-origin-inset < 0 返回 None。
+    assert_eq!(
+        canvas_pointer_to_cell_and_side(
+            &rows,
+            100,
+            bounds,
+            &metrics,
+            gpui_kit::point(gpui_kit::px(0.0), gpui_kit::px(0.0)),
+            cell_width,
+        ),
+        Some((
+            ViewportCell { row: 0, column: 0 },
+            TerminalSelectionSide::Left,
+        ))
+    );
+
+    // 2) 末列 (col=99) 与末行 (row=23) 在 6.6px 列宽与默认 18.9px 行高下可准确命中。
+    let last_col_right_x = origin.x.as_f32() + metrics.inset + 6.6 * 99.7;
+    let last_row_y = origin.y.as_f32() + metrics.inset + metrics.line_height * 23.5;
+    assert_eq!(
+        canvas_pointer_to_cell_and_side(
+            &rows,
+            100,
+            bounds,
+            &metrics,
+            gpui_kit::point(gpui_kit::px(last_col_right_x), gpui_kit::px(last_row_y)),
+            cell_width,
+        ),
+        Some((
+            ViewportCell {
+                row: 23,
+                column: 99,
+            },
+            TerminalSelectionSide::Right,
+        ))
+    );
+
+    // 3) 右下越界外拖仍准确夹到末行末列 Right。
+    assert_eq!(
+        canvas_pointer_to_cell_and_side(
+            &rows,
+            100,
+            bounds,
+            &metrics,
+            gpui_kit::point(gpui_kit::px(2000.0), gpui_kit::px(2000.0)),
+            cell_width,
+        ),
+        Some((
+            ViewportCell {
+                row: 23,
+                column: 99,
+            },
+            TerminalSelectionSide::Right,
+        ))
+    );
+}
+
 /// 滚动条按总历史与 viewport 比例缩放，底部/顶部锚点和拖动反向关系保持一致。
 ///
 /// @author kongweiguang

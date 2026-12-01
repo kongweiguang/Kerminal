@@ -363,8 +363,13 @@ impl Selection {
             return None;
         }
 
-        // Always go top-left -> bottom-right.
-        if start.point.column > end.point.column {
+        // Always go top-left -> bottom-right, including same-column Right -> Left drags
+        // across rows so endpoint trimming never inverts columns or indexes past `columns`.
+        if start.point.column > end.point.column
+            || (start.point.column == end.point.column
+                && start.side == Side::Right
+                && end.side == Side::Left)
+        {
             mem::swap(&mut start.side, &mut end.side);
             mem::swap(&mut start.point.column, &mut end.point.column);
         }
@@ -573,6 +578,29 @@ mod tests {
             start: Point::new(Line(0), Column(2)),
             end: Point::new(Line(5), Column(3)),
             is_block: true
+        });
+    }
+
+    #[test]
+    fn block_selection_same_column_right_to_left_across_rows_never_inverts_or_overflows() {
+        let mut selection =
+            Selection::new(SelectionType::Block, Point::new(Line(0), Column(4)), Side::Right);
+        selection.update(Point::new(Line(1), Column(4)), Side::Left);
+
+        assert_eq!(selection.to_range(&term(3, 5)).unwrap(), SelectionRange {
+            start: Point::new(Line(0), Column(4)),
+            end: Point::new(Line(1), Column(4)),
+            is_block: true,
+        });
+
+        let mut interior =
+            Selection::new(SelectionType::Block, Point::new(Line(2), Column(2)), Side::Left);
+        interior.update(Point::new(Line(0), Column(2)), Side::Right);
+
+        assert_eq!(interior.to_range(&term(3, 5)).unwrap(), SelectionRange {
+            start: Point::new(Line(0), Column(2)),
+            end: Point::new(Line(2), Column(2)),
+            is_block: true,
         });
     }
 

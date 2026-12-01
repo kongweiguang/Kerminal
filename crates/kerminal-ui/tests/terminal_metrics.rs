@@ -82,6 +82,16 @@ fn point_mapping_rejects_inset_and_invalid_cell_width() {
         metrics.point_to_cell(origin, point(px(20.0), px(20.0)), px(0.0)),
         None
     );
+    assert_eq!(
+        metrics.point_to_clamped_cell(
+            point(px(250.3), px(36.3)),
+            point(px(0.0), px(0.0)),
+            px(6.6),
+            100,
+            24,
+        ),
+        Some(features::terminal_tools::selection::ViewportCell { row: 0, column: 0 })
+    );
 }
 
 /// 确认运行时度量携带动态外观设置，Canvas 不会只保存字号而遗漏字重和光标行为。

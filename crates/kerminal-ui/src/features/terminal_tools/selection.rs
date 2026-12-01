@@ -39,6 +39,7 @@ pub struct ViewportSelectionDrag {
     start: TerminalPoint,
     start_side: Option<TerminalSelectionSide>,
     start_scroll_origin: Option<u64>,
+    start_grid_epoch: Option<u64>,
     last_end: TerminalPoint,
     last_viewport: Option<SelectionViewport>,
     selection_kind: TerminalSelectionKind,
@@ -164,6 +165,7 @@ impl ViewportSelectionDrag {
             start,
             start_side: None,
             start_scroll_origin: None,
+            start_grid_epoch: None,
             last_end: start,
             last_viewport: None,
             selection_kind: TerminalSelectionKind::Character,
@@ -201,6 +203,7 @@ impl ViewportSelectionDrag {
             start,
             start_side: None,
             start_scroll_origin: None,
+            start_grid_epoch: None,
             last_end: start,
             last_viewport: None,
             selection_kind,
@@ -214,13 +217,16 @@ impl ViewportSelectionDrag {
         }
     }
 
-    /// 绑定按下瞬间的半格边界与累计滚屏水位，使单字符框选、跨格抖动判空与持续输出结算保持精确。
+    /// 绑定按下瞬间的半格边界、累计滚屏水位与网格代次，使单字符框选、跨格抖动判空与持续输出结算保持精确，
+    /// 同时预填初始视口避免首像素未跨越半格时发送无意义的异步 SetSelection 往返。
     ///
     /// @author kongweiguang
     pub(crate) fn with_start_viewport(mut self, viewport: &SelectionViewport) -> Self {
         self.start_side = viewport.endpoint_side;
         self.start_scroll_origin = Some(viewport.scroll_origin);
+        self.start_grid_epoch = Some(viewport.grid_epoch);
         self.last_side = viewport.endpoint_side;
+        self.last_viewport = Some(viewport.clone());
         self
     }
 
@@ -407,7 +413,10 @@ impl ViewportSelectionDrag {
         viewport: Option<&SelectionViewport>,
     ) -> Option<TerminalSelection> {
         let effective_start = match (self.start_scroll_origin, viewport) {
-            (Some(start_origin), Some(viewport)) => {
+            (Some(start_origin), Some(viewport))
+                if self.start_grid_epoch.is_none()
+                    || self.start_grid_epoch == Some(viewport.grid_epoch) =>
+            {
                 let shifted_line = i128::from(self.start.line) + i128::from(start_origin)
                     - i128::from(viewport.scroll_origin);
                 TerminalPoint {

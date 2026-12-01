@@ -149,6 +149,7 @@ impl TerminalMetrics {
     /// 把窗口指针坐标映射为视口 cell；负坐标和无效度量返回 None，由调用方按网格大小裁剪。
     ///
     /// @author kongweiguang
+    #[allow(dead_code)]
     pub fn point_to_cell(
         &self,
         element_origin: Point<Pixels>,
@@ -180,6 +181,56 @@ impl TerminalMetrics {
             row: row as u16,
             column: column as u16,
         })
+    }
+
+    /// 将画布内或越界拖选指针直接按本地坐标与整数网格夹紧到有效 cell，
+    /// 避免先把窗口像素回夹到末列/末行起点再做减法除法导致的 f32 舍入越界或丢格。
+    ///
+    /// @author kongweiguang
+    pub fn point_to_clamped_cell(
+        &self,
+        element_origin: Point<Pixels>,
+        position: Point<Pixels>,
+        cell_width: Pixels,
+        columns: u16,
+        rows: u16,
+    ) -> Option<ViewportCell> {
+        if columns == 0 || rows == 0 {
+            return None;
+        }
+        let width = cell_width.as_f32();
+        let height = self.line_height;
+        let inset = self.inset;
+        let local_x = ((position.x - element_origin.x).as_f32() - inset).max(0.0);
+        let local_y = ((position.y - element_origin.y).as_f32() - inset).max(0.0);
+        if !width.is_finite()
+            || width <= 0.0
+            || !height.is_finite()
+            || height <= 0.0
+            || !inset.is_finite()
+            || inset < 0.0
+            || !position.x.as_f32().is_finite()
+            || !position.y.as_f32().is_finite()
+            || !element_origin.x.as_f32().is_finite()
+            || !element_origin.y.as_f32().is_finite()
+            || !local_x.is_finite()
+            || !local_y.is_finite()
+        {
+            return None;
+        }
+        let raw_column = (local_x / width).floor();
+        let raw_row = (local_y / height).floor();
+        let column = if raw_column >= f32::from(columns) {
+            columns.saturating_sub(1)
+        } else {
+            raw_column as u16
+        };
+        let row = if raw_row >= f32::from(rows) {
+            rows.saturating_sub(1)
+        } else {
+            raw_row as u16
+        };
+        Some(ViewportCell { row, column })
     }
 }
 

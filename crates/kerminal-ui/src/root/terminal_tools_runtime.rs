@@ -1161,9 +1161,13 @@ impl RootView {
                                 );
                         }
                         if finalized {
-                            let selected_chars = text.as_ref().map(|text| text.chars().count());
+                            let selected_chars = text
+                                .as_ref()
+                                .filter(|text| !text.is_empty())
+                                .map(|text| text.chars().count());
                             if copy_on_selection
                                 && let Some(text) = text
+                                && !text.is_empty()
                                 && !write_selection_clipboard(cx, text)
                             {
                                 root.status = Some(crate::locale::text(
@@ -1250,7 +1254,7 @@ impl RootView {
                     return;
                 }
                 match result {
-                    Ok(Some(text)) => {
+                    Ok(Some(text)) if !text.is_empty() => {
                         root.status = if write_selection_clipboard(cx, text) {
                             None
                         } else {
@@ -1260,7 +1264,7 @@ impl RootView {
                             ))
                         };
                     }
-                    Ok(None) => {
+                    Ok(Some(_) | None) => {
                         root.status = Some(crate::locale::text(
                             "当前没有可复制的终端选择",
                             "There is no terminal selection to copy.",

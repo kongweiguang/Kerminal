@@ -1141,12 +1141,16 @@ impl TerminalEngine {
         };
         let active_is_empty = active_ref.is_empty();
         let effective_range_exists = active_ref.to_range(&self.term).is_some();
-        if active_is_empty
-            && self
-                .selection_gesture_anchor
-                .is_some_and(|anchor| !self.selection_anchor_is_valid(anchor))
+        let anchor_epoch_stale = self
+            .selection_gesture_anchor
+            .is_some_and(|anchor| anchor.grid_epoch != self.grid_epoch);
+        if anchor_epoch_stale
+            || (active_is_empty
+                && self
+                    .selection_gesture_anchor
+                    .is_some_and(|anchor| !self.selection_anchor_is_valid(anchor)))
         {
-            // 零宽锚点无法通过 effective range 识别裁剪；失效时结束 token，禁止 Alacritty clamp 到新行。
+            // 网格代次切换或零宽锚点越出滚动边界时结束 token，禁止用旧坐标系续接新端点。
             self.term.selection = None;
             self.selection = None;
             self.tombstone_selection_gesture(gesture_id);

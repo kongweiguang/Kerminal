@@ -1429,18 +1429,19 @@ impl TerminalToolsView {
             &viewport,
             plain_unmodified_release,
         )?;
-        cx.emit(TerminalToolsEvent::SetSelection {
-            session_id: token.binding().session_id.clone(),
-            selection: completed.selection,
-            gesture_id: Some(token.gesture_id()),
-            started: false,
-            finalized: true,
-            expected_revision: None,
-            viewport: Some(viewport),
-        });
         if completed.clear_selection {
             cx.emit(TerminalToolsEvent::ClearSelection {
                 session_id: token.binding().session_id.clone(),
+            });
+        } else {
+            cx.emit(TerminalToolsEvent::SetSelection {
+                session_id: token.binding().session_id.clone(),
+                selection: completed.selection,
+                gesture_id: Some(token.gesture_id()),
+                started: false,
+                finalized: true,
+                expected_revision: None,
+                viewport: Some(viewport),
             });
         }
         Some(completed)

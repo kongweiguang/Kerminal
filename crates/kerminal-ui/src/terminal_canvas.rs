@@ -1674,9 +1674,9 @@ pub(crate) fn terminal_canvas(
                     );
                 }
             });
-            // 元素级 on_mouse_move 仅在鼠标悬停于画布 hitbox 内触发；拖选或滚动条拖拽越过
-            // 左/右/上/下边框（如快速扫过首字符进入侧栏或相邻分屏）时，在 Capture 阶段接管，
-            // 既避免被目标区域的 stop_propagation 吞掉，也防止拖选移动泄漏给其他 pane/侧栏。
+            // 元素级 on_mouse_move / on_mouse_up 会在指针越过画布边框或掠过画布内浮层（如 Ctrl+F
+            // 搜索条）时被跳过或 stop_propagation 吞掉；只要当前 pane 存在活跃拖选或滚动条拖动，
+            // 就在 Capture 阶段统一接管移动与左键释放，保证手势绝不卡死且不泄漏给其他 pane/浮层。
             let drag_move_snapshot = paint_drag_snapshot.clone();
             let drag_move_view_binding = paint_drag_view_binding.clone();
             let drag_move_bounds = paint_drag_bounds.clone();
@@ -1685,7 +1685,7 @@ pub(crate) fn terminal_canvas(
             let drag_move_input_handler = paint_drag_input_handler.clone();
             let drag_move_view = paint_drag_view.clone();
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                if !phase.capture() || point_in_bounds(bounds, event.position) {
+                if !phase.capture() {
                     return;
                 }
                 let pointer = TerminalPointerContext {
@@ -1716,6 +1716,39 @@ pub(crate) fn terminal_canvas(
                     window,
                     cx,
                 );
+            });
+            let drag_up_snapshot = paint_drag_snapshot;
+            let drag_up_view_binding = paint_drag_view_binding;
+            let drag_up_bounds = paint_drag_bounds;
+            let drag_up_metrics = paint_drag_metrics;
+            let drag_up_tools = paint_drag_tools;
+            let drag_up_input_handler = paint_drag_input_handler;
+            let drag_up_view = paint_drag_view;
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                if !phase.capture() || event.button != MouseButton::Left {
+                    return;
+                }
+                let pointer = TerminalPointerContext {
+                    view_binding: drag_up_view_binding.as_ref(),
+                    snapshot: drag_up_snapshot.as_ref(),
+                    bounds: &drag_up_bounds,
+                    metrics: &drag_up_metrics,
+                    input_handler: drag_up_input_handler.as_ref(),
+                };
+                let Some(binding) = pointer_binding(&pointer, cx) else {
+                    return;
+                };
+                let active_drag = {
+                    let tools_state = drag_up_tools.read(cx);
+                    tools_state
+                        .active_canvas_selection_gesture(&binding)
+                        .is_some()
+                        || tools_state.has_active_scrollbar_drag(&binding)
+                };
+                if !active_drag {
+                    return;
+                }
+                handle_mouse_up(&pointer, &drag_up_tools, &drag_up_view, event, window, cx);
             });
         },
     )
@@ -2205,6 +2238,9 @@ fn selection_edge_direction(
 ) -> i8 {
     let top = bounds.origin.y.as_f32() + metrics.inset;
     let bottom = bounds.origin.y.as_f32() + bounds.size.height.as_f32() - metrics.inset;
+    if !top.is_finite() || !bottom.is_finite() || top >= bottom {
+        return 0;
+    }
     if position.y.as_f32() < top {
         -1
     } else if position.y.as_f32() >= bottom {
@@ -2715,13 +2751,15 @@ fn handle_mouse_move(
 
     if event.pressed_button != Some(MouseButton::Left) {
         let active_gesture = tools.read(cx).active_canvas_selection_gesture(&binding);
+        let had_scrollbar_drag = tools.read(cx).has_active_scrollbar_drag(&binding);
         let release_is_waiting_for_scroll = active_gesture.as_ref().is_some_and(|token| {
             tools
                 .read(cx)
                 .canvas_selection_gesture_frame(token)
                 .is_some_and(|frame| frame.pending_release.is_some())
         });
-        if active_gesture.is_some() && !release_is_waiting_for_scroll {
+        let cancelled_selection = active_gesture.is_some() && !release_is_waiting_for_scroll;
+        if cancelled_selection {
             tools.update(cx, |tools, tools_cx| {
                 tools.cancel_canvas_selection_gesture(tools_cx)
             });
@@ -2729,6 +2767,12 @@ fn handle_mouse_move(
         tools.update(cx, |tools, _| {
             tools.finish_terminal_scrollbar_drag(&binding)
         });
+        if (cancelled_selection || had_scrollbar_drag)
+            && cached_canvas_bounds(bounds)
+                .is_none_or(|canvas_bounds| !point_in_bounds(canvas_bounds, event.position))
+        {
+            return;
+        }
     }
 
     if let Some(offset) = tools
@@ -2996,33 +3040,32 @@ fn run_selection_autoscroll_frame(
         } else {
             snapshot.scrollback_offset.saturating_sub(1)
         };
-        if offset != snapshot.scrollback_offset {
-            let request_id = tools.update(cx, |tools, _| {
-                tools.register_canvas_selection_scroll(
-                    token.binding(),
-                    token.gesture_id(),
-                    offset,
-                    now,
-                )
+        if offset == snapshot.scrollback_offset {
+            tools.update(cx, |tools, _| {
+                tools.finish_canvas_autoscroll_schedule(&token)
             });
-            let Some(request_id) = request_id else {
-                tools.update(cx, |tools, tools_cx| {
-                    tools.cancel_canvas_selection_gesture(tools_cx)
-                });
-                return false;
-            };
-            if !root.handle_terminal_selection_scroll(
-                token.binding().clone(),
-                offset,
-                token.gesture_id(),
-                request_id,
-                cx,
-            ) {
-                tools.update(cx, |tools, tools_cx| {
-                    tools.cancel_canvas_selection_gesture(tools_cx)
-                });
-                return false;
-            }
+            return false;
+        }
+        let request_id = tools.update(cx, |tools, _| {
+            tools.register_canvas_selection_scroll(token.binding(), token.gesture_id(), offset, now)
+        });
+        let Some(request_id) = request_id else {
+            tools.update(cx, |tools, tools_cx| {
+                tools.cancel_canvas_selection_gesture(tools_cx)
+            });
+            return false;
+        };
+        if !root.handle_terminal_selection_scroll(
+            token.binding().clone(),
+            offset,
+            token.gesture_id(),
+            request_id,
+            cx,
+        ) {
+            tools.update(cx, |tools, tools_cx| {
+                tools.cancel_canvas_selection_gesture(tools_cx)
+            });
+            return false;
         }
         true
     });

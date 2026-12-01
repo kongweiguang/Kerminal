@@ -1080,6 +1080,7 @@ impl Render for TerminalSearchToolbar {
             }));
         let mut card = div()
             .id("terminal-search-toolbar")
+            .cursor_default()
             .track_focus(&self.toolbar_focus_handle)
             .w(width)
             .px_2()

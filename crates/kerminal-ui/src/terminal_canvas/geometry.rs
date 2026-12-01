@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use gpui_kit::{Bounds, Pixels, Point, point, px};
+use gpui_kit::{Bounds, Pixels, Point};
 use kerminal_application::sessions::UiSessionBinding;
 use kerminal_domain::sessions::TerminalSize;
 use kerminal_terminal::snapshot::{TerminalRow, TerminalSelectionSide};
@@ -36,36 +36,9 @@ pub(crate) fn canvas_pointer_to_cell(
     if columns == 0 || rows.is_empty() {
         return None;
     }
-    let cell_width_f32 = cell_width.as_f32();
-    let line_height = metrics.line_height;
-    let inset = metrics.inset;
-    let coordinates = [
-        position.x.as_f32(),
-        position.y.as_f32(),
-        bounds.origin.x.as_f32(),
-        bounds.origin.y.as_f32(),
-        cell_width_f32,
-        line_height,
-        inset,
-    ];
-    if coordinates.iter().any(|coordinate| !coordinate.is_finite())
-        || cell_width_f32 <= 0.0
-        || line_height <= 0.0
-        || inset < 0.0
-    {
-        return None;
-    }
-
-    let left = bounds.origin.x + px(inset);
-    let top = bounds.origin.y + px(inset);
-    let right = left + cell_width * usize::from(columns.saturating_sub(1));
-    let grid_rows = rows.len().min(usize::from(u16::MAX)).max(1) as u16;
-    let bottom = top + px(line_height * f32::from(grid_rows.saturating_sub(1)));
-    let clamped = point(
-        px(position.x.as_f32().clamp(left.as_f32(), right.as_f32())),
-        px(position.y.as_f32().clamp(top.as_f32(), bottom.as_f32())),
-    );
-    let cell = metrics.point_to_cell(bounds.origin, clamped, cell_width)?;
+    let grid_rows = rows.len().min(usize::from(u16::MAX)) as u16;
+    let cell =
+        metrics.point_to_clamped_cell(bounds.origin, position, cell_width, columns, grid_rows)?;
     crate::terminal_canvas::interaction::clamp_viewport_cell(rows, columns, cell)
 }
 
@@ -84,9 +57,8 @@ pub(crate) fn canvas_pointer_to_cell_and_side(
     cell_width: Pixels,
 ) -> Option<(ViewportCell, TerminalSelectionSide)> {
     let cell = canvas_pointer_to_cell(rows, columns, bounds, metrics, position, cell_width)?;
-    let left = bounds.origin.x.as_f32() + metrics.inset;
     let cell_width_f32 = cell_width.as_f32();
-    let local_x = position.x.as_f32() - left;
+    let local_x = (position.x - bounds.origin.x).as_f32() - metrics.inset;
     let side = if local_x <= 0.0 {
         TerminalSelectionSide::Left
     } else if local_x >= cell_width_f32 * f32::from(columns) {

@@ -1862,3 +1862,35 @@ fn subcell_side_selection_handles_single_char_reverse_crossing_and_wide_chars() 
     ));
     assert_eq!(terminal.selected_text().as_deref(), Some("中文a"));
 }
+
+/// Alt 块选在同一列跨行由 Right 拖向 Left（含末列右缘）不得越界 panic，且精确复制单列文本。
+///
+/// @author kongweiguang
+#[test]
+fn block_selection_same_column_right_to_left_on_last_column_does_not_panic() {
+    let mut terminal = engine(5, 3);
+    terminal.process_output(b"abcde\r\n12345\r\nvwxyz");
+    let view = terminal.render_snapshot(RenderSnapshotRequest::default());
+
+    let last_top = TerminalPoint { line: 0, column: 4 };
+    let last_bottom = TerminalPoint { line: 2, column: 4 };
+    assert!(terminal.update_selection_gesture_in_viewport(
+        920,
+        TerminalSelection {
+            start: last_top,
+            end: last_top,
+            kind: TerminalSelectionKind::Block,
+        },
+        selection_viewport_with_side(&view, last_top, Some(TerminalSelectionSide::Right)),
+    ));
+    assert!(terminal.update_selection_gesture_in_viewport(
+        920,
+        TerminalSelection {
+            start: last_top,
+            end: last_bottom,
+            kind: TerminalSelectionKind::Block,
+        },
+        selection_viewport_with_side(&view, last_bottom, Some(TerminalSelectionSide::Left)),
+    ));
+    assert_eq!(terminal.selected_text().as_deref(), Some("e\n5\nz"));
+}
