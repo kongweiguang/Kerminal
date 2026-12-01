@@ -496,6 +496,12 @@ impl SessionManager {
             result = &mut result_receiver => {
                 let result = result.map_err(|_| AppError::infrastructure("终端创建任务意外结束"))?;
                 let _ = ack_sender.send(());
+                if let Ok(info) = &result
+                    && let SessionTarget::Ssh(target) = &info.target
+                {
+                    self.host_reconnect_coordinator
+                        .clear_cooldown(&target.host_id);
+                }
                 result
             }
             _ = caller_cancellation.cancelled() => Err(AppError::cancelled("终端会话创建已取消")),
@@ -1481,13 +1487,11 @@ impl SessionManager {
                     match &recovery_result {
                         Ok(_) => self.host_reconnect_coordinator.record_auto_success(host_id),
                         Err(error)
-                            if error.is_retryable_remote_disconnect()
-                                || matches!(
-                                    error.public_code(),
-                                    kerminal_application::PublicErrorCode::Timeout
-                                        | kerminal_application::PublicErrorCode::Infrastructure
-                                ) =>
+                            if error.public_code()
+                                != kerminal_application::PublicErrorCode::Cancelled =>
                         {
+                            // 除主动取消外，认证失败/主机密钥变化/网络超时等均推进共享主机冷却，
+                            // 防止同主机其余多 Tab 在 0ms 内连续重放失败认证触发 fail2ban 封禁。
                             self.host_reconnect_coordinator.record_auto_failure(host_id);
                         }
                         Err(_) => {}

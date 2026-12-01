@@ -507,3 +507,74 @@ Host disabled-ka
     assert_eq!(by_name("custom-ka"), Some(15_000));
     assert_eq!(by_name("disabled-ka"), None);
 }
+
+/// 桌面端兼容预览/导入路径同样保留 ServerAliveInterval（含 0 关闭与自定义值），
+/// 且跳板节点的高 ServerAliveInterval 不会误跳过目标主机。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn desktop_ssh_config_import_preserves_keepalive_and_ignores_jump_keepalive() {
+    let root = tempdir().expect("temporary root");
+    let config = root.path().join("config");
+    fs::write(
+        &config,
+        "\
+Host bastion
+    HostName 10.0.0.10
+    User ops
+    ServerAliveInterval 900
+
+Host app-disabled
+    HostName 10.0.0.20
+    User ubuntu
+    ProxyJump bastion
+    ServerAliveInterval 0
+
+Host app-custom
+    HostName 10.0.0.21
+    User ubuntu
+    ServerAliveInterval 120
+",
+    )
+    .expect("config");
+
+    let preview = kerminal_infrastructure::connections::preview_ssh_config_import_in_root(
+        Some(&config),
+        root.path(),
+        &[],
+    )
+    .await
+    .expect("desktop preview");
+    let app_disabled = preview
+        .candidates
+        .iter()
+        .find(|entry| entry.name == "app-disabled")
+        .expect("target with jump keepalive > 600 must not be skipped");
+    assert_eq!(app_disabled.keepalive_interval_ms, None);
+    let app_custom = preview
+        .candidates
+        .iter()
+        .find(|entry| entry.name == "app-custom")
+        .expect("custom keepalive entry");
+    assert_eq!(app_custom.keepalive_interval_ms, Some(120_000));
+
+    let store = ConfigurationStore::initialize(root.path().join("app")).expect("isolated store");
+    let service = HostManagementService::new(Arc::new(HostConfigurationRepository::new(store)));
+    let report = kerminal_infrastructure::connections::import_ssh_config_entries(
+        preview.candidates,
+        &service,
+        None,
+    )
+    .await
+    .expect("desktop import");
+    let imported = |name: &str| {
+        report
+            .imported
+            .iter()
+            .find(|host| host.name == name)
+            .expect("imported host")
+            .keepalive_interval_ms
+    };
+    assert_eq!(imported("app-disabled"), None);
+    assert_eq!(imported("app-custom"), Some(120_000));
+}

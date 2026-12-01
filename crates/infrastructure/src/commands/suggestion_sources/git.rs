@@ -266,14 +266,14 @@ async fn git_refs(
             .git_refs
             .mark_failure(key, super::REMOTE_FAILURE_BACKOFF)
             .await;
-        return Err(AppError::infrastructure("远端 Git 引用查询失败"));
+        return Err(AppError::remote_exit(None));
     };
     let Ok(output) = std::str::from_utf8(&output) else {
         provider
             .git_refs
             .mark_failure(key, super::REMOTE_FAILURE_BACKOFF)
             .await;
-        return Err(AppError::infrastructure("远端 Git 引用编码无效"));
+        return Err(AppError::remote_exit(None));
     };
     let mut refs = output
         .lines()
@@ -364,14 +364,14 @@ async fn git_remotes(
             .git_remotes
             .mark_failure(key, super::REMOTE_FAILURE_BACKOFF)
             .await;
-        return Err(AppError::infrastructure("远端 Git remote 查询失败"));
+        return Err(AppError::remote_exit(None));
     };
     let Ok(output) = std::str::from_utf8(&output) else {
         provider
             .git_remotes
             .mark_failure(key, super::REMOTE_FAILURE_BACKOFF)
             .await;
-        return Err(AppError::infrastructure("远端 Git remote 编码无效"));
+        return Err(AppError::remote_exit(None));
     };
     let mut remotes = output
         .lines()

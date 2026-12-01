@@ -157,6 +157,10 @@ pub async fn preview_ssh_config_import_in_root(
 }
 
 /// 导入前逐项回读目录并分配稳定 ID；结果未知立即停止，避免盲目重复写入。
+///
+/// 完整保留预览阶段解析出的 `keepalive_interval_ms`（含 `ServerAliveInterval 0` 对应的 `None`）。
+///
+/// @author kongweiguang
 pub async fn import_ssh_config_entries(
     entries: Vec<SshConfigImportEntry>,
     hosts: &HostManagementService,
@@ -164,10 +168,13 @@ pub async fn import_ssh_config_entries(
 ) -> AppResult<SshConfigImportReport> {
     let entries = entries
         .into_iter()
-        .map(|entry| SshConfigImportCandidate {
-            entry,
-            host_key_policy: SshHostKeyPolicy::AutoTrust,
-            keepalive_interval_ms: Some(DEFAULT_SSH_KEEPALIVE_MS),
+        .map(|entry| {
+            let keepalive_interval_ms = entry.keepalive_interval_ms;
+            SshConfigImportCandidate {
+                entry,
+                host_key_policy: SshHostKeyPolicy::AutoTrust,
+                keepalive_interval_ms,
+            }
         })
         .collect();
     import_ssh_config_entries_with_policy(entries, hosts, group_id).await
@@ -983,10 +990,16 @@ struct Resolved {
 }
 
 /// 未支持的 token、多私钥和 ProxyCommand 会明确跳过，避免预览与实际 SSH 语义不一致。
+///
+/// 跳板不承载独立的 keepalive 字段，因此 `for_jump` 为 true 时不因跳板自身的
+/// `ServerAliveInterval` 超出目标主机 600 秒上限而误跳过目标主机。
+///
+/// @author kongweiguang
 fn resolve(
     alias: &str,
     statements: &[Statement],
     explicit_user: Option<&str>,
+    for_jump: bool,
 ) -> Result<Resolved, String> {
     let mut values = Evaluated::default();
     evaluate(statements, alias, &mut true, &mut values);
@@ -1043,16 +1056,20 @@ fn resolve(
         Some(_) => return Err("StrictHostKeyChecking 策略无法无损导入".into()),
         None => SshHostKeyPolicy::AutoTrust,
     };
-    let keepalive_interval_ms = match values.values.get("serveraliveinterval") {
-        Some(raw) => {
-            let seconds = raw
-                .parse::<u16>()
-                .ok()
-                .filter(|seconds| *seconds <= 600)
-                .ok_or("ServerAliveInterval 必须为 0 到 600 秒")?;
-            (seconds != 0).then_some(u64::from(seconds) * 1000)
+    let keepalive_interval_ms = if for_jump {
+        None
+    } else {
+        match values.values.get("serveraliveinterval") {
+            Some(raw) => {
+                let seconds = raw
+                    .parse::<u16>()
+                    .ok()
+                    .filter(|seconds| *seconds <= 600)
+                    .ok_or("ServerAliveInterval 必须为 0 到 600 秒")?;
+                (seconds != 0).then_some(u64::from(seconds) * 1000)
+            }
+            None => Some(DEFAULT_SSH_KEEPALIVE_MS),
         }
-        None => Some(DEFAULT_SSH_KEEPALIVE_MS),
     };
     let identities: Vec<_> = values
         .identities
@@ -1094,7 +1111,7 @@ fn resolve_entry(
     alias: &str,
     statements: &[Statement],
 ) -> Result<SshConfigImportCandidate, String> {
-    let target = resolve(alias, statements, None)?;
+    let target = resolve(alias, statements, None, false)?;
     let mut jumps = Vec::new();
     if let Some(proxy) = target
         .proxy_jump
@@ -1106,7 +1123,7 @@ fn resolve_entry(
                 return Err("ProxyJump 超过支持的跳板数量".into());
             }
             let (user, host, port) = parse_jump(item)?;
-            let mut jump = resolve(host, statements, user)?;
+            let mut jump = resolve(host, statements, user, true)?;
             if jump.host_key_policy != target.host_key_policy {
                 return Err("跳板与目标的主机密钥策略不同，无法无损导入".into());
             }
@@ -1143,6 +1160,7 @@ fn resolve_entry(
             identity_file: target.identity,
             jump_hosts: jumps,
             forward_agent: target.forward_agent,
+            keepalive_interval_ms: target.keepalive_interval_ms,
         },
     })
 }

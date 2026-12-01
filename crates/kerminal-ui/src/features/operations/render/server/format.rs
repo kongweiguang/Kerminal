@@ -78,6 +78,9 @@ pub(super) fn server_sampling_status(
             crate::locale::text("连续失败已暂停", "Paused after failures")
         }
         SectionPhase::Failed => crate::locale::text("采样失败", "Sampling failed"),
+        SectionPhase::Cancelled if paused_after_failures => {
+            crate::locale::text("连续失败已暂停", "Paused after failures")
+        }
         SectionPhase::Cancelled => crate::locale::text("已取消", "Cancelled"),
         SectionPhase::NotLoaded => crate::locale::text("等待首次采样", "Waiting for first sample"),
     }
@@ -156,6 +159,10 @@ pub(super) fn server_header_status_tooltip(
                 "Last sample failed. Click refresh to retry.",
             ),
         },
+        SectionPhase::Cancelled if paused_after_failures => crate::locale::text(
+            "连续采样失败已暂停自动刷新，避免重复建连；点击刷新按钮恢复。",
+            "Automatic sampling paused after repeated failures to avoid reconnect bursts. Click refresh to resume.",
+        ),
         SectionPhase::Cancelled => crate::locale::text(
             "采样已取消，点击刷新按钮重试。",
             "Sampling cancelled. Click refresh to retry.",

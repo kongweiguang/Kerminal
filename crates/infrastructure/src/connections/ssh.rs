@@ -1601,7 +1601,11 @@ async fn connect_peer(
     };
     let config = russh::client::Config {
         nodelay: true,
-        keepalive_interval: profile.keepalive_interval_ms.map(Duration::from_millis),
+        // `Some(0)` 在 russh 内会退化为 0ms 立即超时断线循环，入口防御性按关闭保活处理。
+        keepalive_interval: profile
+            .keepalive_interval_ms
+            .filter(|ms| *ms > 0)
+            .map(Duration::from_millis),
         keepalive_max: DEFAULT_SSH_KEEPALIVE_MAX,
         ..Default::default()
     };

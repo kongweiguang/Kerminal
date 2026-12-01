@@ -318,13 +318,24 @@ async fn host_reconnect_coordinator_paces_same_host_and_shares_failure_cooldown(
         "冷却等待期必须响应取消立即退出"
     );
 
-    // 手动重连成功清零冷却后，新自动重连无需继续等待旧失败窗口。
+    // 手动重连成功清零冷却后，正在冷却睡眠中的自动重连任务会被立即唤醒，无需等满旧窗口。
+    coordinator.record_auto_failure(&host);
+    let sleeping_waiter = {
+        let coordinator = coordinator.clone();
+        let host = host.clone();
+        let cancel = cancel.clone();
+        tokio::spawn(async move {
+            let started = Instant::now();
+            let permit = coordinator.acquire(&host, &cancel).await;
+            (permit.is_some(), started.elapsed())
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(20)).await;
     coordinator.clear_cooldown(&host);
-    let after_clear = Instant::now();
-    let third = coordinator
-        .acquire(&host, &cancel)
-        .await
-        .expect("清零冷却后立即可获取许可");
-    assert!(after_clear.elapsed() < Duration::from_millis(50));
-    drop(third);
+    let (acquired, elapsed) = sleeping_waiter.await.expect("sleeping waiter join");
+    assert!(acquired, "清零冷却后睡眠任务应立即获得许可");
+    assert!(
+        elapsed < Duration::from_millis(120),
+        "清零冷却必须立即唤醒睡眠中的任务，而不是等待完整 320ms 冷却，实际耗时 {elapsed:?}"
+    );
 }

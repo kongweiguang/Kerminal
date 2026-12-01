@@ -363,8 +363,10 @@ impl OperationsView {
                 self.server.cancel(&ticket);
             }
             Err(error) => {
-                self.server_consecutive_failures =
-                    self.server_consecutive_failures.saturating_add(1);
+                self.server_consecutive_failures = next_server_monitor_failure_count(
+                    self.server_consecutive_failures,
+                    error.public_code(),
+                );
                 self.server
                     .complete(&ticket, Err(error.public_message().to_owned()));
             }
@@ -424,8 +426,10 @@ impl OperationsView {
                             return;
                         }
                         Err(error) => {
-                            view.server_consecutive_failures =
-                                view.server_consecutive_failures.saturating_add(1);
+                            view.server_consecutive_failures = next_server_monitor_failure_count(
+                                view.server_consecutive_failures,
+                                error.public_code(),
+                            );
                             view.server
                                 .complete(&ticket, Err(error.public_message().to_owned()));
                             view.notify_server_manual_refresh_completed();
@@ -3010,6 +3014,32 @@ pub(super) const SERVER_MONITOR_MAX_CONSECUTIVE_FAILURES: u32 = 5;
 /// @author kongweiguang
 pub(super) const fn server_monitor_paused_after_failures(consecutive_failures: u32) -> bool {
     consecutive_failures >= SERVER_MONITOR_MAX_CONSECUTIVE_FAILURES
+}
+
+/// 根据错误类别推进监控连续失败计数：认证失败、非 Linux/不支持或目标无效等确定性错误
+/// 立即触发熔断（直接置为上限），避免在 51 秒内连续重试 5 次触发 fail2ban/pam_faillock 封禁
+/// 或对 Windows/macOS SSH 主机做无意义建连；瞬态网络/超时错误保持 5 次指数退避。
+///
+/// @author kongweiguang
+pub(super) const fn next_server_monitor_failure_count(
+    current: u32,
+    code: kerminal_application::PublicErrorCode,
+) -> u32 {
+    match code {
+        kerminal_application::PublicErrorCode::AuthenticationFailed
+        | kerminal_application::PublicErrorCode::Unsupported
+        | kerminal_application::PublicErrorCode::CapabilityNotSupported
+        | kerminal_application::PublicErrorCode::NotFound
+        | kerminal_application::PublicErrorCode::Invalid
+        | kerminal_application::PublicErrorCode::ConfigurationCorrupt => {
+            if current >= SERVER_MONITOR_MAX_CONSECUTIVE_FAILURES {
+                current.saturating_add(1)
+            } else {
+                SERVER_MONITOR_MAX_CONSECUTIVE_FAILURES
+            }
+        }
+        _ => current.saturating_add(1),
+    }
 }
 
 /// 连续采样失败按指数退避（3s → 6s → 12s → 30s），达到连续失败阈值后返回 `None` 暂停自动轮询；

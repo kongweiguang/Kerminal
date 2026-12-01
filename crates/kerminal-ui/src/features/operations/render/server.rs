@@ -118,9 +118,11 @@ impl OperationsView {
         let phase = self.server.phase();
         let target_available = self.operation_target_available();
         let background_refreshing = self.server_background_refreshing();
-        let paused_after_failures = super::super::actions::server_monitor_paused_after_failures(
-            self.server_consecutive_failures,
-        );
+        let paused_after_failures = self.server_refresh_interval
+            != ServerInfoRefreshInterval::Manual
+            && super::super::actions::server_monitor_paused_after_failures(
+                self.server_consecutive_failures,
+            );
         let mono_font = cx.theme().mono_font_family.clone();
 
         let primary_title = server_header_primary_title(

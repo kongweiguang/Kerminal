@@ -180,27 +180,21 @@ async fn executable_names(
             .executables
             .mark_failure(key, super::REMOTE_FAILURE_BACKOFF)
             .await;
-        return Err(kerminal_application::AppError::infrastructure(
-            "远端 PATH 查询失败",
-        ));
+        return Err(kerminal_application::AppError::remote_exit(None));
     };
     let Some(path_line) = path_value(&path_output, shell) else {
         provider
             .executables
             .mark_failure(key, super::REMOTE_FAILURE_BACKOFF)
             .await;
-        return Err(kerminal_application::AppError::infrastructure(
-            "远端 PATH 输出无效",
-        ));
+        return Err(kerminal_application::AppError::remote_exit(None));
     };
     if path_line.len() > 8 * 1024 || path_line.chars().any(char::is_control) {
         provider
             .executables
             .mark_failure(key, super::REMOTE_FAILURE_BACKOFF)
             .await;
-        return Err(kerminal_application::AppError::infrastructure(
-            "远端 PATH 输出超过限制",
-        ));
+        return Err(kerminal_application::AppError::remote_exit(None));
     }
 
     let mut directories = Vec::new();
@@ -220,7 +214,7 @@ async fn executable_names(
     if shell == ShellFamily::Posix {
         names.extend(POSIX_BUILTINS.iter().map(|name| (*name).to_owned()));
     }
-    let (directory_results, completed_all_directories) = provider
+    let (directory_results, completed_all_directories) = match provider
         .batch_directory_entries(
             SuggestionProviderKind::RemoteCommand,
             host_id,
@@ -229,7 +223,19 @@ async fn executable_names(
             cancellation,
             operation_deadline,
         )
-        .await?;
+        .await
+    {
+        Ok(result) => result,
+        Err(error) => {
+            if !cancellation.is_cancelled() {
+                provider
+                    .executables
+                    .mark_failure(key, super::REMOTE_FAILURE_BACKOFF)
+                    .await;
+            }
+            return Err(error);
+        }
+    };
     for entries in directory_results {
         names.extend(
             entries
@@ -257,15 +263,17 @@ async fn executable_names(
             .mark_failure(key, super::REMOTE_FAILURE_BACKOFF)
             .await;
         provider.mark_host_failure(host_id, false).await;
+        query.mark_host_failure_recorded();
         Ok(None)
     } else {
         // 总预算耗尽时只返回已扫到的部分结果，同时对当前键与主机记短退避，
-        // 避免下一次按键立刻重复发起整轮 PATH 扫描。
+        // 并标记本次请求已记录主机冷却，避免 `suggest()` 误以为完全成功而清零冷却。
         provider
             .executables
             .mark_failure(key, super::REMOTE_FAILURE_BACKOFF)
             .await;
         provider.mark_host_failure(host_id, false).await;
+        query.mark_host_failure_recorded();
         Ok(Some(Arc::new(names)))
     }
 }

@@ -154,6 +154,11 @@ pub struct SshConfigImportJump {
 }
 
 /// 预览后的独立 SSH 主机配置；跳板顺序与 OpenSSH 的连接顺序一致。
+///
+/// `keepalive_interval_ms` 为 `None` 表示显式关闭保活（如 `ServerAliveInterval 0`），
+/// 避免经过桌面端预览 DTO 时丢失用户原有的保活配置。
+///
+/// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SshConfigImportEntry {
     pub name: String,
@@ -161,6 +166,7 @@ pub struct SshConfigImportEntry {
     pub identity_file: Option<PathBuf>,
     pub jump_hosts: Vec<SshConfigImportJump>,
     pub forward_agent: bool,
+    pub keepalive_interval_ms: Option<u64>,
 }
 
 /// 冲突保留完整候选，便于调用方展示并决定是否跳过。

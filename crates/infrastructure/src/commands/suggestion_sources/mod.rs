@@ -96,6 +96,16 @@ struct RemoteSuggestionQuery<'a> {
     cancellation: &'a CancellationToken,
     operation_deadline: Instant,
     cleanup_deadline: Instant,
+    host_failure_recorded: &'a AtomicBool,
+}
+
+impl RemoteSuggestionQuery<'_> {
+    /// 标记本次请求内已触发主机级失败退避，阻止 `suggest()` 末尾因返回部分结果而误清冷却。
+    ///
+    /// @author kongweiguang
+    pub(super) fn mark_host_failure_recorded(&self) {
+        self.host_failure_recorded.store(true, Ordering::Release);
+    }
 }
 
 /// 固定只读远端命令的来源、argv 与工作目录，不接受用户输入拼接到程序参数。
@@ -769,9 +779,11 @@ impl RemoteCommandSuggestionProvider {
                 Err(SftpError::Status(status))
                     if matches!(
                         status.status_code,
-                        StatusCode::NoSuchFile | StatusCode::PermissionDenied
+                        StatusCode::NoSuchFile | StatusCode::PermissionDenied | StatusCode::Failure
                     ) =>
                 {
+                    // SFTP v3 将 ENOTDIR/ELOOP 等目录打开错误统一映射为 StatusCode::Failure；
+                    // 单条无效 PATH 项缓存为空并跳过，避免中断后续 `/usr/bin` 扫描或误伤整机冷却。
                     self.directories.insert(key, Vec::new()).await;
                 }
                 Err(SftpError::Timeout) => {
@@ -1019,7 +1031,18 @@ impl CommandSuggestionProvider for RemoteCommandSuggestionProvider {
             && self.policy.allows(SuggestionProviderKind::RemoteCommand)
             && remote_command::requires_remote_query(&initial_prefix);
         let command_cache_key = Self::command_cache_key(&host_id, &request);
+        let sftp_allowed = if dynamic_command
+            && !host_backing_off
+            && cached_shell_supports_command
+            && self.executables.get(&command_cache_key).await.is_none()
+            && !self.executables.is_backing_off(&command_cache_key).await
+        {
+            self.sftp_allowed_for_host(&host_id, &cancellation).await?
+        } else {
+            true
+        };
         let dynamic_command_needs_ssh = dynamic_command
+            && sftp_allowed
             && !host_backing_off
             && cached_shell_supports_command
             && self.executables.get(&command_cache_key).await.is_none()
@@ -1061,22 +1084,44 @@ impl CommandSuggestionProvider for RemoteCommandSuggestionProvider {
         } else {
             None
         };
-        // 拿到执行槽后复核缓存与主机退避：并发等待期间前一个请求可能已回填缓存或触发冷却。
+        // 拿到执行槽后复核缓存、shell 探测结果与主机退避：并发等待期间前一个请求可能已回填缓存、
+        // 确认不支持的 shell 或触发主机冷却，避免重复建连。
         let needs_ssh = if needs_ssh {
             let still_backing_off = self.host_failures.is_backing_off(host_id.as_str()).await;
             if still_backing_off {
                 false
             } else {
+                let latest_shell = self
+                    .host_shells
+                    .get(&host_id.as_str().to_owned())
+                    .await
+                    .map(|entry| *entry);
+                let latest_shell_supports_exec =
+                    latest_shell.is_none_or(|(_, dialect)| dialect != RemoteShellDialect::Unknown);
+                let latest_shell_supports_command = latest_shell.is_none_or(|(kind, dialect)| {
+                    matches!(
+                        kind,
+                        RemoteShellKind::Bash
+                            | RemoteShellKind::Zsh
+                            | RemoteShellKind::Fish
+                            | RemoteShellKind::PowerShell
+                    ) && dialect != RemoteShellDialect::Unknown
+                });
                 let command_missing = dynamic_command_needs_ssh
+                    && latest_shell_supports_command
                     && self.executables.get(&command_cache_key).await.is_none()
                     && !self.executables.is_backing_off(&command_cache_key).await;
                 let git_missing = match git_query_kind {
-                    Some(git::GitRemoteQueryKind::Refs) if dynamic_git_needs_ssh => {
+                    Some(git::GitRemoteQueryKind::Refs)
+                        if dynamic_git_needs_ssh && latest_shell_supports_exec =>
+                    {
                         let key = command_cache_key_for_git(&host_id, &request);
                         self.git_refs.get(&key).await.is_none()
                             && !self.git_refs.is_backing_off(&key).await
                     }
-                    Some(git::GitRemoteQueryKind::Remotes) if dynamic_git_needs_ssh => {
+                    Some(git::GitRemoteQueryKind::Remotes)
+                        if dynamic_git_needs_ssh && latest_shell_supports_exec =>
+                    {
                         let key = command_cache_key_for_git(&host_id, &request);
                         self.git_remotes.get(&key).await.is_none()
                             && !self.git_remotes.is_backing_off(&key).await
@@ -1137,6 +1182,7 @@ impl CommandSuggestionProvider for RemoteCommandSuggestionProvider {
             }
             return Ok(Vec::new());
         };
+        let host_failure_recorded = AtomicBool::new(false);
         let query = RemoteSuggestionQuery {
             request: &request,
             prefix: &prefix,
@@ -1146,6 +1192,7 @@ impl CommandSuggestionProvider for RemoteCommandSuggestionProvider {
             cancellation: &cancellation,
             operation_deadline,
             cleanup_deadline: deadline,
+            host_failure_recorded: &host_failure_recorded,
         };
         let candidates = async {
             let mut candidates = Vec::new();
@@ -1177,7 +1224,7 @@ impl CommandSuggestionProvider for RemoteCommandSuggestionProvider {
         }
         .await;
         if let Some(lease) = lease {
-            if candidates.is_ok() {
+            if candidates.is_ok() && !host_failure_recorded.load(Ordering::Acquire) {
                 self.host_failures.clear(host_id.as_str()).await;
             } else if let Err(error) = &candidates
                 && !cancellation.is_cancelled()

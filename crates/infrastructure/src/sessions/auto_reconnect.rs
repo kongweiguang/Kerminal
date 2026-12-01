@@ -13,7 +13,7 @@ use kerminal_domain::{
     identity::HostId,
     sessions::{SessionExitStatus, SessionOwner, SessionTarget},
 };
-use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
+use tokio::sync::{Mutex as AsyncMutex, Notify, OwnedMutexGuard};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
@@ -205,6 +205,7 @@ impl AutoReconnectPolicy {
 /// @author kongweiguang
 struct HostReconnectSlot {
     gate: Arc<AsyncMutex<()>>,
+    wake: Arc<Notify>,
     consecutive_failures: u32,
     next_allowed_at: Option<Instant>,
     last_touched: Instant,
@@ -260,7 +261,8 @@ impl HostReconnectCoordinator {
         }
     }
 
-    /// 获取同主机串行自动重连许可，并等待主机级错峰/失败冷却窗口到期；取消时立即退出。
+    /// 获取同主机串行自动重连许可，并等待主机级错峰/失败冷却窗口到期；
+    /// 取消或手动建连/重连成功清零冷却时立即唤醒，不把同主机会话困在旧冷却睡眠里。
     ///
     /// @author kongweiguang
     pub(crate) async fn acquire(
@@ -268,21 +270,27 @@ impl HostReconnectCoordinator {
         host_id: &HostId,
         cancellation: &CancellationToken,
     ) -> Option<HostReconnectPermit> {
-        let gate = self.host_gate(host_id);
+        let (gate, wake) = self.host_gate(host_id);
         let guard = tokio::select! {
             biased;
             _ = cancellation.cancelled() => return None,
             guard = gate.lock_owned() => guard,
         };
-        let wait_until = self.next_allowed_at(host_id);
-        if let Some(deadline) = wait_until {
+        loop {
+            let notified = wake.notified();
+            let wait_until = self.next_allowed_at(host_id);
+            let Some(deadline) = wait_until else {
+                break;
+            };
             let now = Instant::now();
-            if deadline > now {
-                tokio::select! {
-                    biased;
-                    _ = cancellation.cancelled() => return None,
-                    _ = tokio::time::sleep_until(deadline) => {}
-                }
+            if deadline <= now {
+                break;
+            }
+            tokio::select! {
+                biased;
+                _ = cancellation.cancelled() => return None,
+                _ = notified => continue,
+                _ = tokio::time::sleep_until(deadline) => break,
             }
         }
         if cancellation.is_cancelled() {
@@ -307,7 +315,7 @@ impl HostReconnectCoordinator {
         }
     }
 
-    /// 一次自动重连建连/超时失败：推进该主机共享冷却窗口，阻止同主机其他会话继续撞墙。
+    /// 一次自动重连建连/超时/认证失败：推进该主机共享冷却窗口，阻止同主机其他会话继续撞墙。
     ///
     /// @author kongweiguang
     pub(crate) fn record_auto_failure(&self, host_id: &HostId) {
@@ -320,6 +328,7 @@ impl HostReconnectCoordinator {
             .entry(host_id.clone())
             .or_insert_with(|| HostReconnectSlot {
                 gate: Arc::new(AsyncMutex::new(())),
+                wake: Arc::new(Notify::new()),
                 consecutive_failures: 0,
                 next_allowed_at: None,
                 last_touched: now,
@@ -335,26 +344,32 @@ impl HostReconnectCoordinator {
         slot.last_touched = now;
     }
 
-    /// 手动建连或手动重连成功时立刻解除旧的主机冷却状态。
+    /// 手动建连或手动重连成功时立刻解除旧的主机冷却状态，并唤醒正在等待旧冷却的同主机任务。
     ///
     /// @author kongweiguang
     pub(crate) fn clear_cooldown(&self, host_id: &HostId) {
         let now = Instant::now();
-        let mut slots = self
-            .slots
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(slot) = slots.get_mut(host_id) {
-            slot.consecutive_failures = 0;
-            slot.next_allowed_at = None;
-            slot.last_touched = now;
+        let wake = {
+            let mut slots = self
+                .slots
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            slots.get_mut(host_id).map(|slot| {
+                slot.consecutive_failures = 0;
+                slot.next_allowed_at = None;
+                slot.last_touched = now;
+                Arc::clone(&slot.wake)
+            })
+        };
+        if let Some(wake) = wake {
+            wake.notify_waiters();
         }
     }
 
-    /// 读取当前主机的串行 gate，并在超容量时淘汰已空闲的最旧槽位，防止表无界增长。
+    /// 读取当前主机的串行 gate 与唤醒器，并在超容量时淘汰已空闲的最旧槽位，防止表无界增长。
     ///
     /// @author kongweiguang
-    fn host_gate(&self, host_id: &HostId) -> Arc<AsyncMutex<()>> {
+    fn host_gate(&self, host_id: &HostId) -> (Arc<AsyncMutex<()>>, Arc<Notify>) {
         let now = Instant::now();
         let mut slots = self
             .slots
@@ -362,7 +377,7 @@ impl HostReconnectCoordinator {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(slot) = slots.get_mut(host_id) {
             slot.last_touched = now;
-            return Arc::clone(&slot.gate);
+            return (Arc::clone(&slot.gate), Arc::clone(&slot.wake));
         }
         while slots.len() >= MAX_TRACKED_HOST_RECONNECTS {
             let victim = slots
@@ -379,16 +394,18 @@ impl HostReconnectCoordinator {
             slots.remove(&victim);
         }
         let gate = Arc::new(AsyncMutex::new(()));
+        let wake = Arc::new(Notify::new());
         slots.insert(
             host_id.clone(),
             HostReconnectSlot {
                 gate: Arc::clone(&gate),
+                wake: Arc::clone(&wake),
                 consecutive_failures: 0,
                 next_allowed_at: None,
                 last_touched: now,
             },
         );
-        gate
+        (gate, wake)
     }
 
     /// 返回目标主机当前的共享冷却截止时刻；不持锁跨越任何异步等待。

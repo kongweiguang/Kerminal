@@ -46,6 +46,7 @@ fn entry(name: &str) -> SshConfigImportEntry {
         identity_file: None,
         jump_hosts: Vec::new(),
         forward_agent: false,
+        keepalive_interval_ms: Some(kerminal_domain::connections::DEFAULT_SSH_KEEPALIVE_MS),
     }
 }
 

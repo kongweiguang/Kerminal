@@ -9,8 +9,9 @@ use kerminal_domain::operations::{
 
 use super::super::ServerInfoRefreshInterval;
 use super::{
-    merge_server_info_snapshot, plan_server_monitor_tiers, sampled_tier_expired,
-    server_monitor_backoff_delay, server_sample_is_immediate,
+    merge_server_info_snapshot, next_server_monitor_failure_count, plan_server_monitor_tiers,
+    sampled_tier_expired, server_monitor_backoff_delay, server_monitor_paused_after_failures,
+    server_sample_is_immediate,
 };
 use kerminal_application::operations::ServerInfoTier;
 use tokio_util::sync::CancellationToken;
@@ -349,6 +350,39 @@ fn paused_monitor_does_not_bypass_circuit_breaker_on_panel_reopen() {
         false,
         Some(std::time::Instant::now()),
     ));
+}
+
+/// 认证失败与不支持等确定性错误必须单次即熔断，避免 5 次重试触发 fail2ban 或反复探测 Windows/macOS；
+/// 网络/超时类瞬态错误保持逐次递增直到 5 次上限。
+///
+/// @author kongweiguang
+#[test]
+fn deterministic_monitor_errors_trip_circuit_breaker_immediately() {
+    use kerminal_application::PublicErrorCode;
+
+    for deterministic in [
+        PublicErrorCode::AuthenticationFailed,
+        PublicErrorCode::Unsupported,
+        PublicErrorCode::CapabilityNotSupported,
+        PublicErrorCode::NotFound,
+        PublicErrorCode::Invalid,
+        PublicErrorCode::ConfigurationCorrupt,
+    ] {
+        let count = next_server_monitor_failure_count(0, deterministic);
+        assert!(
+            server_monitor_paused_after_failures(count),
+            "{deterministic:?} 应单次即触发熔断"
+        );
+    }
+
+    for transient in [
+        PublicErrorCode::Infrastructure,
+        PublicErrorCode::Timeout,
+        PublicErrorCode::RemoteExit,
+    ] {
+        assert_eq!(next_server_monitor_failure_count(0, transient), 1);
+        assert_eq!(next_server_monitor_failure_count(4, transient), 5);
+    }
 }
 
 /// 已有快照时后台静默轮询保持 Ready 阶段不闪烁，取消与完成都能正确收敛。

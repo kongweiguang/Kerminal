@@ -128,10 +128,14 @@ where
 
 /// 单台主机的连续失败退避记录，避免故障或限流主机在每次按键时被反复建连撞击。
 ///
+/// 冷却到期后仍短时保留 `consecutive_failures` 至 `retain_until`，避免下一次紧随而来的失败
+/// 被误重置回第 1 次导致指数退避永远卡在 10s；成功后由 `clear` 立即归零。
+///
 /// @author kongweiguang
 struct HostFailureEntry {
     consecutive_failures: u32,
     blocked_until: Instant,
+    retain_until: Instant,
 }
 
 /// 按主机维度共享的指数失败退避表；任一通道建连/超时/认证失败都会统一冷却该主机的远端补全。
@@ -164,14 +168,16 @@ impl HostFailureBackoff {
         }
     }
 
-    /// 检查目标主机当前是否处于冷却期；已过期的记录顺带回收。
+    /// 检查目标主机当前是否处于冷却期；仅回收超过保留窗的陈旧记录，不提前抹掉连续失败计数。
     ///
     /// @author kongweiguang
     pub(super) async fn is_backing_off(&self, host_id: &str) -> bool {
         let now = Instant::now();
         let mut entries = self.entries.lock().await;
-        entries.retain(|_, entry| entry.blocked_until > now);
-        entries.contains_key(host_id)
+        entries.retain(|_, entry| entry.retain_until > now);
+        entries
+            .get(host_id)
+            .is_some_and(|entry| entry.blocked_until > now)
     }
 
     /// 记录一次主机级失败并按连续失败次数指数拉长冷却期；认证失败直接拉满冷却上限。
@@ -180,7 +186,7 @@ impl HostFailureBackoff {
     pub(super) async fn mark_failure(&self, host_id: &str, authentication_failed: bool) {
         let now = Instant::now();
         let mut entries = self.entries.lock().await;
-        entries.retain(|_, entry| entry.blocked_until > now);
+        entries.retain(|_, entry| entry.retain_until > now);
         let next_failures = entries
             .get(host_id)
             .map_or(1, |entry| entry.consecutive_failures.saturating_add(1));
@@ -192,11 +198,13 @@ impl HostFailureBackoff {
                 .saturating_mul(1_u32 << shift)
                 .min(self.max_backoff)
         };
+        let retention_grace = self.max_backoff.max(self.auth_backoff);
         entries.insert(
             host_id.to_owned(),
             HostFailureEntry {
                 consecutive_failures: next_failures,
                 blocked_until: now + delay,
+                retain_until: now + delay + retention_grace,
             },
         );
         while entries.len() > self.capacity {
@@ -217,6 +225,43 @@ impl HostFailureBackoff {
     /// @author kongweiguang
     pub(super) async fn clear(&self, host_id: &str) {
         self.entries.lock().await.remove(host_id);
+    }
+}
+
+#[cfg(test)]
+mod host_failure_backoff_tests {
+    use super::*;
+
+    /// 冷却窗到期后立即再次失败必须沿用上一轮连续失败次数指数升级，不能在过期检查时被提前删除重置。
+    ///
+    /// @author kongweiguang
+    #[tokio::test]
+    async fn host_failure_backoff_escalates_across_expired_windows() {
+        let backoff = HostFailureBackoff::new(
+            8,
+            Duration::from_millis(30),
+            Duration::from_millis(200),
+            Duration::from_millis(200),
+        );
+        backoff.mark_failure("host-a", false).await;
+        assert!(backoff.is_backing_off("host-a").await);
+
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        assert!(
+            !backoff.is_backing_off("host-a").await,
+            "首轮 30ms 冷却应已到期"
+        );
+
+        // 紧随到期后再次失败应升级到第 2 档 60ms，而不是重置回 30ms。
+        backoff.mark_failure("host-a", false).await;
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        assert!(
+            backoff.is_backing_off("host-a").await,
+            "第二次失败冷却必须指数升级至 60ms 档"
+        );
+
+        backoff.clear("host-a").await;
+        assert!(!backoff.is_backing_off("host-a").await);
     }
 }
 
