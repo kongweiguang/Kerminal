@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "id": "kongweiguang.ssh-keygen",
+  "name": {
+    "en": "SSH Key Generator",
+    "zh-CN": "SSH 密钥生成器"
+  },
+  "description": {
+    "en": "Generate, inspect, re-encrypt, and deploy OpenSSH key pairs locally",
+    "zh-CN": "本地生成、查看、改密并安全保存/部署 OpenSSH 公私钥对"
+  },
+  "version": "1.0.0",
+  "api": "^1.1",
+  "publisher": "kongweiguang",
+  "license": "GPL-3.0-or-later",
+  "categories": ["security"],
+  "icon": "key-round",
+  "runtime": {
+    "kind": "sidecar",
+    "main": {
+      "windows-x86_64": "bin/sidecar.exe",
+      "linux-x86_64": "bin/sidecar",
+      "macos-x86_64": "bin/sidecar",
+      "macos-aarch64": "bin/sidecar"
+    },
+    "activation": "on-demand"
+  },
+  "contributes": {
+    "tools": [
+      {
+        "id": "keygen",
+        "title": "%tool.title%",
+        "view": "keygen.panel",
+        "scope": "window",
+        "icon": "key-round"
+      }
+    ]
+  },
+  "views": {
+    "keygen.panel": {
+      "kind": "native",
+      "file": "views/panel.json"
+    }
+  },
+  "l10n": "l10n"
+}
