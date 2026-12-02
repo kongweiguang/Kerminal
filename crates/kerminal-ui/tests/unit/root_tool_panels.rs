@@ -4099,9 +4099,14 @@ fn terminal_search_opens_via_ctrl_f_and_toggle_event_and_works_after_history_ret
         window.draw(app).clear(app);
     });
 
-    // 1. Ctrl+F 打开搜索，首帧即可接收字符与 Enter。
+    // 1. 平台默认搜索快捷键（macOS 为 Cmd+F，Windows/Linux 为 Ctrl+F）打开搜索，首帧即可接收字符与 Enter。
+    let search_shortcut = if cfg!(target_os = "macos") {
+        "cmd-f"
+    } else {
+        "ctrl-f"
+    };
     visual.simulate_event(KeyDownEvent {
-        keystroke: Keystroke::parse("ctrl-f").unwrap(),
+        keystroke: Keystroke::parse(search_shortcut).unwrap(),
         is_held: false,
         prefer_character_input: false,
     });
