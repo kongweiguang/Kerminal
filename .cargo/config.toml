@@ -5,3 +5,11 @@ jobs = 2
 
 [alias]
 xtask = "run --package xtask --"
+
+# Windows 静态链接 MSVC CRT，避免全新系统缺少 Visual C++ Redistributable（VCRUNTIME140.dll）
+# 导致安装预检（kerminal-migrate.exe）或主程序直接报 0xC0000135 (-1073741515) 无法启动。
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

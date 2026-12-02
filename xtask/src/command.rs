@@ -379,6 +379,9 @@ fn prepare_packager_config(
         .join(target)
         .join("release")
         .canonicalize()?;
+    if target.ends_with("-pc-windows-msvc") {
+        validate_windows_release_binaries_crt(&release_directory)?;
+    }
     let workspace = root.canonicalize()?;
     prepare_packager_config_at(&workspace, target, config_name, &release_directory)
 }
@@ -731,6 +734,161 @@ fn validate_packager_binary(
         );
     }
     Ok(())
+}
+
+/// 校验 Windows 发行目录中的全部 4 个可执行文件均未动态链接 VC++ 运行库（如 VCRUNTIME140.dll），
+/// 防止未预装 Visual C++ Redistributable 的全新 Windows 电脑在安装或启动时直接报 0xC0000135。
+///
+/// @author kongweiguang
+fn validate_windows_release_binaries_crt(release_directory: &Path) -> Result<(), Box<dyn Error>> {
+    for binary in [
+        "kerminal.exe",
+        "kerminal-mcp.exe",
+        "kerminal-plugin.exe",
+        "kerminal-migrate.exe",
+    ] {
+        validate_windows_binary_crt_imports(&release_directory.join(binary))?;
+    }
+    Ok(())
+}
+
+/// 解析 Windows PE/PE32+ 导入表并拒绝任何动态 MSVC 运行库 DLL 依赖。
+///
+/// @author kongweiguang
+pub(super) fn validate_windows_binary_crt_imports(executable: &Path) -> Result<(), Box<dyn Error>> {
+    let bytes = fs::read(executable)
+        .map_err(|error| format!("read Windows binary {}: {error}", executable.display()))?;
+    let imports = parse_pe_imported_dlls(&bytes)
+        .map_err(|reason| format!("invalid PE binary {}: {reason}", executable.display()))?;
+    let forbidden: Vec<String> = imports
+        .into_iter()
+        .filter(|dll| is_forbidden_dynamic_vc_crt_dll(dll))
+        .collect();
+    if !forbidden.is_empty() {
+        return Err(format!(
+            "Windows binary {} imports dynamic MSVC runtime DLL(s): {}; ensure -C target-feature=+crt-static is active",
+            executable.display(),
+            forbidden.join(", ")
+        )
+        .into());
+    }
+    Ok(())
+}
+
+/// 识别全新 Windows 系统默认不自带的动态 Visual C++ / 调试 CRT DLL 前缀。
+fn is_forbidden_dynamic_vc_crt_dll(dll_name: &str) -> bool {
+    let lower = dll_name.to_ascii_lowercase();
+    lower.starts_with("vcruntime")
+        || lower.starts_with("msvcp")
+        || lower.starts_with("concrt")
+        || lower.starts_with("vccorlib")
+        || lower.starts_with("ucrtbased")
+}
+
+/// 最小化标准 PE/PE32+ Import Directory 解析器，不引入额外依赖，只提取导入 DLL 名称列表。
+///
+/// @author kongweiguang
+fn parse_pe_imported_dlls(data: &[u8]) -> Result<Vec<String>, &'static str> {
+    if data.len() < 0x40 || &data[0..2] != b"MZ" {
+        return Err("missing DOS MZ header");
+    }
+    let pe_offset = read_u32_le(data, 0x3c)? as usize;
+    if pe_offset.checked_add(24).is_none_or(|end| end > data.len())
+        || &data[pe_offset..pe_offset + 4] != b"PE\0\0"
+    {
+        return Err("missing PE signature");
+    }
+    let section_count = read_u16_le(data, pe_offset + 6)? as usize;
+    let optional_header_size = read_u16_le(data, pe_offset + 20)? as usize;
+    let optional_offset = pe_offset + 24;
+    if optional_offset
+        .checked_add(optional_header_size)
+        .is_none_or(|end| end > data.len())
+        || optional_header_size < 2
+    {
+        return Err("truncated PE optional header");
+    }
+    let magic = read_u16_le(data, optional_offset)?;
+    let data_dir_offset = match magic {
+        0x10b => optional_offset + 96,  // PE32
+        0x20b => optional_offset + 112, // PE32+
+        _ => return Err("unsupported PE optional header magic"),
+    };
+    let import_dir_offset = data_dir_offset + 8;
+    if import_dir_offset + 8 > optional_offset + optional_header_size {
+        return Ok(Vec::new());
+    }
+    let import_rva = read_u32_le(data, import_dir_offset)?;
+    let import_size = read_u32_le(data, import_dir_offset + 4)?;
+    if import_rva == 0 || import_size == 0 {
+        return Ok(Vec::new());
+    }
+
+    let sections_offset = optional_offset + optional_header_size;
+    let mut sections = Vec::with_capacity(section_count);
+    for index in 0..section_count {
+        let header = sections_offset + index * 40;
+        if header + 40 > data.len() {
+            return Err("truncated PE section table");
+        }
+        let virtual_size = read_u32_le(data, header + 8)?;
+        let virtual_address = read_u32_le(data, header + 12)?;
+        let raw_size = read_u32_le(data, header + 16)?;
+        let raw_pointer = read_u32_le(data, header + 20)?;
+        sections.push((virtual_address, virtual_size.max(raw_size), raw_pointer));
+    }
+
+    let rva_to_offset = |rva: u32| -> Option<usize> {
+        for &(va, span, raw_ptr) in &sections {
+            if rva >= va && rva < va.saturating_add(span) {
+                let offset = (raw_ptr as usize).checked_add((rva - va) as usize)?;
+                if offset < data.len() {
+                    return Some(offset);
+                }
+            }
+        }
+        None
+    };
+
+    let mut descriptor_offset =
+        rva_to_offset(import_rva).ok_or("import directory RVA outside PE sections")?;
+    let mut dlls = Vec::new();
+    while descriptor_offset + 20 <= data.len() {
+        let orig_first_thunk = read_u32_le(data, descriptor_offset)?;
+        let name_rva = read_u32_le(data, descriptor_offset + 12)?;
+        let first_thunk = read_u32_le(data, descriptor_offset + 16)?;
+        if orig_first_thunk == 0 && name_rva == 0 && first_thunk == 0 {
+            break;
+        }
+        let name_offset = rva_to_offset(name_rva).ok_or("import DLL name RVA outside sections")?;
+        let name_end = data[name_offset..]
+            .iter()
+            .position(|&byte| byte == 0)
+            .ok_or("unterminated import DLL name")?;
+        let dll_name =
+            String::from_utf8_lossy(&data[name_offset..name_offset + name_end]).into_owned();
+        dlls.push(dll_name);
+        descriptor_offset += 20;
+    }
+    Ok(dlls)
+}
+
+fn read_u16_le(data: &[u8], offset: usize) -> Result<u16, &'static str> {
+    let slice: [u8; 2] = data
+        .get(offset..offset + 2)
+        .ok_or("unexpected EOF reading u16")?
+        .try_into()
+        .map_err(|_| "unexpected EOF reading u16")?;
+    Ok(u16::from_le_bytes(slice))
+}
+
+fn read_u32_le(data: &[u8], offset: usize) -> Result<u32, &'static str> {
+    let slice: [u8; 4] = data
+        .get(offset..offset + 4)
+        .ok_or("unexpected EOF reading u32")?
+        .try_into()
+        .map_err(|_| "unexpected EOF reading u32")?;
+    Ok(u32::from_le_bytes(slice))
 }
 
 /// 候选安装包只注册应用自有 kerminal scheme，不抢占通用 ssh 或 sftp URL。

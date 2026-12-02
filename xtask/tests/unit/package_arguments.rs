@@ -327,6 +327,8 @@ fn stable_windows_preflight_uses_current_target_helper() {
     assert!(section.contains("SetDetailsView show"));
     assert!(section.contains("DetailPrint \"$1\""));
     assert!(section.contains("No preflight report was returned"));
+    assert!(section.contains("-1073741515"));
+    assert!(section.contains("STATUS_DLL_NOT_FOUND"));
     assert_eq!(
         stable["nsis"]["template"].as_str(),
         template.canonicalize().unwrap().to_str()
@@ -711,4 +713,103 @@ fn macos_dmg_retry_predicate_only_matches_transient_hdiutil_failures() {
         "x86_64-pc-windows-msvc",
         busy_log
     ));
+}
+
+/// 构造最小 PE32+ 文件并写入指定导入 DLL 名称列表，用于确定性验证 CRT 导入守卫。
+///
+/// @author kongweiguang
+fn build_minimal_pe64_with_imports(dll_names: &[&str]) -> Vec<u8> {
+    let pe_offset: usize = 0x80;
+    let opt_size: usize = 240; // PE32+ standard optional header with 16 data directories
+    let section_table_offset = pe_offset + 24 + opt_size;
+    let raw_section_offset: usize = 0x200;
+    let section_va: u32 = 0x1000;
+
+    let descriptor_table_size = (dll_names.len() + 1) * 20;
+    let mut section_data = vec![0u8; descriptor_table_size];
+    for (index, dll) in dll_names.iter().enumerate() {
+        let name_rva = section_va + section_data.len() as u32;
+        section_data.extend_from_slice(dll.as_bytes());
+        section_data.push(0);
+        let desc_off = index * 20;
+        // OriginalFirstThunk = 1 (non-zero), Name RVA, FirstThunk = 1
+        section_data[desc_off..desc_off + 4].copy_from_slice(&1u32.to_le_bytes());
+        section_data[desc_off + 12..desc_off + 16].copy_from_slice(&name_rva.to_le_bytes());
+        section_data[desc_off + 16..desc_off + 20].copy_from_slice(&1u32.to_le_bytes());
+    }
+
+    let mut image = vec![0u8; raw_section_offset + section_data.len()];
+    image[0..2].copy_from_slice(b"MZ");
+    image[0x3c..0x40].copy_from_slice(&(pe_offset as u32).to_le_bytes());
+    image[pe_offset..pe_offset + 4].copy_from_slice(b"PE\0\0");
+    // NumberOfSections = 1
+    image[pe_offset + 6..pe_offset + 8].copy_from_slice(&1u16.to_le_bytes());
+    // SizeOfOptionalHeader = 240
+    image[pe_offset + 20..pe_offset + 22].copy_from_slice(&(opt_size as u16).to_le_bytes());
+
+    let opt_off = pe_offset + 24;
+    // PE32+ magic = 0x20b
+    image[opt_off..opt_off + 2].copy_from_slice(&0x20bu16.to_le_bytes());
+    // Import Directory (entry #1 at data_dir_offset + 8 = opt_off + 112 + 8)
+    let imp_dir = opt_off + 120;
+    image[imp_dir..imp_dir + 4].copy_from_slice(&section_va.to_le_bytes());
+    image[imp_dir + 4..imp_dir + 8].copy_from_slice(&(descriptor_table_size as u32).to_le_bytes());
+
+    // Section header (1 section)
+    let sec = section_table_offset;
+    image[sec..sec + 6].copy_from_slice(b".idata");
+    let raw_size = section_data.len() as u32;
+    image[sec + 8..sec + 12].copy_from_slice(&raw_size.to_le_bytes()); // VirtualSize
+    image[sec + 12..sec + 16].copy_from_slice(&section_va.to_le_bytes()); // VirtualAddress
+    image[sec + 16..sec + 20].copy_from_slice(&raw_size.to_le_bytes()); // SizeOfRawData
+    image[sec + 20..sec + 24].copy_from_slice(&(raw_section_offset as u32).to_le_bytes()); // PointerToRawData
+
+    image[raw_section_offset..].copy_from_slice(&section_data);
+    image
+}
+
+/// Windows 打包必须静态链接 CRT：验证 `.cargo/config.toml` 开启 `+crt-static`，且 PE 守卫精准拦截动态 VC++ 运行库。
+///
+/// @author kongweiguang
+#[test]
+fn windows_packaging_requires_static_crt_and_rejects_dynamic_vcruntime_imports() {
+    let cargo_config_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.cargo/config.toml");
+    let cargo_config: toml::Value =
+        toml::from_str(&fs::read_to_string(&cargo_config_path).expect("read .cargo/config.toml"))
+            .expect("parse .cargo/config.toml");
+    let win_flags = cargo_config["target"]["x86_64-pc-windows-msvc"]["rustflags"]
+        .as_array()
+        .expect("x86_64-pc-windows-msvc rustflags must be configured");
+    assert!(
+        win_flags
+            .iter()
+            .any(|flag| flag.as_str() == Some("target-feature=+crt-static")),
+        "Windows x64 builds must enable +crt-static to avoid missing VCRUNTIME140.dll on clean machines"
+    );
+
+    let temporary_root = TemporaryPackageRoot::create();
+    let clean_pe = temporary_root.0.join("clean.exe");
+    fs::write(
+        &clean_pe,
+        build_minimal_pe64_with_imports(&["KERNEL32.dll", "ntdll.dll", "bcryptprimitives.dll"]),
+    )
+    .expect("write clean PE fixture");
+    assert!(command::validate_windows_binary_crt_imports(&clean_pe).is_ok());
+
+    let dynamic_pe = temporary_root.0.join("dynamic.exe");
+    fs::write(
+        &dynamic_pe,
+        build_minimal_pe64_with_imports(&["KERNEL32.dll", "VCRUNTIME140.dll", "MSVCP140.dll"]),
+    )
+    .expect("write dynamic CRT PE fixture");
+    let error = command::validate_windows_binary_crt_imports(&dynamic_pe)
+        .expect_err("dynamic VC++ CRT imports must be rejected");
+    let message = error.to_string();
+    assert!(message.contains("VCRUNTIME140.dll"));
+    assert!(message.contains("MSVCP140.dll"));
+    assert!(message.contains("+crt-static"));
+
+    let invalid_pe = temporary_root.0.join("invalid.exe");
+    fs::write(&invalid_pe, b"not-a-pe").expect("write invalid PE fixture");
+    assert!(command::validate_windows_binary_crt_imports(&invalid_pe).is_err());
 }
