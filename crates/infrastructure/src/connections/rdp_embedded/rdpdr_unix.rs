@@ -27,7 +27,12 @@ use ironrdp_rdpdr::{
 use ironrdp_svc::SvcMessage;
 use kerminal_application::{AppError, AppResult};
 
-/// 保持根目录描述符存活，原生后端只通过进程内描述符别名重新打开它。
+/// 保持根目录描述符存活：
+/// - Linux 使用 `/proc/self/fd/<fd>` 魔术目录别名，内核允许直接拼接子路径且不受原路径重命名影响；
+/// - macOS 的 `/dev/fd/<fd>`（fdescfs）不支持子路径遍历（会报 ENOTDIR），因此向后端传规范路径，
+///   并在每次路径型 IRP 前通过 `verify_pinned_root` 校验 `(dev, ino)` 防止目录被替换。
+///
+/// @author kongweiguang
 pub(super) fn pin_root(root: &Path) -> AppResult<(File, String)> {
     let guard = OpenOptions::new()
         .read(true)
@@ -39,22 +44,45 @@ pub(super) fn pin_root(root: &Path) -> AppResult<(File, String)> {
         return Err(AppError::conflict("RDP 共享目录在打开时发生变化"));
     }
     #[cfg(target_os = "linux")]
-    let alias = format!("/proc/self/fd/{}", guard.as_raw_fd());
+    let alias = {
+        let alias = format!("/proc/self/fd/{}", guard.as_raw_fd());
+        let reopened = File::open(&alias).map_err(|error| {
+            AppError::infrastructure_with_source("RDP 共享目录句柄别名不可用", error)
+        })?;
+        let expected = guard.metadata().map_err(|error| {
+            AppError::infrastructure_with_source("读取 RDP 共享目录句柄失败", error)
+        })?;
+        let observed = reopened.metadata().map_err(|error| {
+            AppError::infrastructure_with_source("读取 RDP 共享目录别名失败", error)
+        })?;
+        if expected.dev() != observed.dev() || expected.ino() != observed.ino() {
+            return Err(AppError::conflict("RDP 共享目录句柄身份不一致"));
+        }
+        alias
+    };
     #[cfg(target_os = "macos")]
-    let alias = format!("/dev/fd/{}", guard.as_raw_fd());
-    let reopened = File::open(&alias).map_err(|error| {
-        AppError::infrastructure_with_source("RDP 共享目录句柄别名不可用", error)
-    })?;
-    let expected = guard.metadata().map_err(|error| {
-        AppError::infrastructure_with_source("读取 RDP 共享目录句柄失败", error)
-    })?;
-    let observed = reopened.metadata().map_err(|error| {
-        AppError::infrastructure_with_source("读取 RDP 共享目录别名失败", error)
-    })?;
-    if expected.dev() != observed.dev() || expected.ino() != observed.ino() {
-        return Err(AppError::conflict("RDP 共享目录句柄身份不一致"));
-    }
+    let alias = root
+        .to_str()
+        .ok_or_else(|| AppError::invalid("RDP 共享根路径不是 UTF-8"))?
+        .to_owned();
     Ok((guard, alias))
+}
+
+/// 核对 macOS 共享根路径当前仍指向初始固定句柄对应的同一真实目录，拒绝重命名或软链替换。
+///
+/// @author kongweiguang
+#[cfg(target_os = "macos")]
+pub(super) fn verify_pinned_root(guard: &File, root: &Path) -> bool {
+    let Ok(expected) = guard.metadata() else {
+        return false;
+    };
+    let Ok(observed) = std::fs::symlink_metadata(root) else {
+        return false;
+    };
+    !observed.file_type().is_symlink()
+        && observed.is_dir()
+        && expected.dev() == observed.dev()
+        && expected.ino() == observed.ino()
 }
 
 /// Unix 0.9 只支持 BothDirectory 且传错时间字段；统一修正后转换为请求的信息类。

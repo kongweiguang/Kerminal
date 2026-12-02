@@ -556,7 +556,11 @@ fn rdp_rdpdr_backend_rejects_symlink_escape() {
     backend.reset().expect("close handles");
 }
 
-/// Unix 原生后端固定原始根句柄；本地替换同名目录不能让会话转到新目录。
+/// Unix 原生后端固定原始根句柄；本地替换同名目录不能让会话转到新目录：
+/// - Linux 通过 `/proc/self/fd/<fd>` 继续读取原目录内容；
+/// - macOS 因 `/dev/fd/<fd>` 不支持子路径遍历，在检测到根 `(dev, ino)` 变化后以 `ACCESS_DENIED` 拒绝访问。
+///
+/// @author kongweiguang
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn rdp_rdpdr_backend_pins_unix_root_across_replacement() {
@@ -580,19 +584,29 @@ fn rdp_rdpdr_backend_pins_unix_root_across_replacement() {
             ))
             .expect("open pinned"),
     );
-    assert_eq!(status, NtStatus::SUCCESS);
-    let file_id = u32::from_le_bytes(bytes[16..20].try_into().expect("file ID"));
-    let (status, bytes) = response(
-        &backend
-            .handle_drive_io_request(ServerDriveIoRequest::DeviceReadRequest(DeviceReadRequest {
-                device_io_request: header(1, file_id, MajorFunction::Read),
-                offset: 0,
-                length: 8,
-            }))
-            .expect("read pinned"),
-    );
-    assert_eq!(status, NtStatus::SUCCESS);
-    assert_eq!(&bytes[20..], b"original");
+    #[cfg(target_os = "linux")]
+    {
+        assert_eq!(status, NtStatus::SUCCESS);
+        let file_id = u32::from_le_bytes(bytes[16..20].try_into().expect("file ID"));
+        let (status, bytes) = response(
+            &backend
+                .handle_drive_io_request(ServerDriveIoRequest::DeviceReadRequest(
+                    DeviceReadRequest {
+                        device_io_request: header(1, file_id, MajorFunction::Read),
+                        offset: 0,
+                        length: 8,
+                    },
+                ))
+                .expect("read pinned"),
+        );
+        assert_eq!(status, NtStatus::SUCCESS);
+        assert_eq!(&bytes[20..], b"original");
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = bytes;
+        assert_eq!(status, NtStatus::ACCESS_DENIED);
+    }
     backend.reset().expect("close handles");
 }
 

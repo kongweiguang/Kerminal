@@ -34,8 +34,9 @@ struct DriveSlot {
     root: PathBuf,
     read_only: bool,
     backend: Box<dyn RdpdrBackend>,
-    // Unix 原生后端通过描述符别名访问根，必须让原始句柄与后端同寿命。
-    _root_guard: Option<std::fs::File>,
+    // Unix 原生后端通过描述符固定根身份，必须让原始句柄与后端同寿命。
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    root_guard: Option<std::fs::File>,
 }
 
 /// 每个设备 ID 始终指向一个根和一个后端，避免不同目录的文件句柄互相串用。
@@ -71,7 +72,7 @@ impl FolderBackend {
                     root,
                     read_only: folder.read_only,
                     backend,
-                    _root_guard: root_guard,
+                    root_guard,
                 },
             );
             announcements.push((id, folder.name.clone()));
@@ -304,7 +305,7 @@ fn reject_request(req: &ServerDriveIoRequest, drive: &DriveSlot) -> PduResult<Op
                 Ok(path) => path,
                 Err(_) => return Ok(Some(denied_create(request, NtStatus::ACCESS_DENIED))),
             };
-            if !preflight_path(&drive.root, &path) {
+            if !root_identity_matches(drive) || !preflight_path(&drive.root, &path) {
                 return Ok(Some(denied_create(request, NtStatus::ACCESS_DENIED)));
             }
         }
@@ -323,7 +324,7 @@ fn reject_request(req: &ServerDriveIoRequest, drive: &DriveSlot) -> PduResult<Op
                     .map_or(true, |path| !preflight_path(&drive.root, &path)),
                 _ => false,
             };
-            if drive.read_only || bad_path {
+            if drive.read_only || !root_identity_matches(drive) || bad_path {
                 return Ok(Some(RdpdrPdu::ClientDriveSetInformationResponse(
                     ClientDriveSetInformationResponse::new(request, NtStatus::ACCESS_DENIED)
                         .map_err(|error| encode_err!(error))?,
@@ -332,9 +333,10 @@ fn reject_request(req: &ServerDriveIoRequest, drive: &DriveSlot) -> PduResult<Op
         }
         ServerDriveIoRequest::ServerDriveQueryDirectoryRequest(request)
             if request.initial_query != 0
-                && query_parent(&request.path).is_none_or(|path| {
-                    check_canonical_containment(&drive.root, &path, false).is_err()
-                }) =>
+                && (!root_identity_matches(drive)
+                    || query_parent(&request.path).is_none_or(|path| {
+                        check_canonical_containment(&drive.root, &path, false).is_err()
+                    })) =>
         {
             return Ok(Some(RdpdrPdu::ClientDriveQueryDirectoryResponse(
                 ClientDriveQueryDirectoryResponse {
@@ -397,6 +399,23 @@ fn normalize_request_paths(req: &mut ServerDriveIoRequest) {
         }
         _ => {}
     }
+}
+
+/// macOS 上在路径型 IRP 进入原生后端前核对根目录句柄 `(dev, ino)` 未被替换；
+/// Linux 已通过 `/proc/self/fd/<fd>` 内核句柄隔离，Windows 由原生卷句柄隔离。
+///
+/// @author kongweiguang
+#[cfg(target_os = "macos")]
+fn root_identity_matches(drive: &DriveSlot) -> bool {
+    drive
+        .root_guard
+        .as_ref()
+        .is_some_and(|guard| super::rdpdr_unix::verify_pinned_root(guard, &drive.root))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn root_identity_matches(_drive: &DriveSlot) -> bool {
+    true
 }
 
 /// 根内已有目标及待创建目标分别核对目标或父目录；实际授权由原生句柄再次保证。
