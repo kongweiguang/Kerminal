@@ -329,6 +329,9 @@ fn stable_windows_preflight_uses_current_target_helper() {
     assert!(section.contains("No preflight report was returned"));
     assert!(section.contains("-1073741515"));
     assert!(section.contains("STATUS_DLL_NOT_FOUND"));
+    // cargo-packager 的 unescape_newlines 会把 preinstallSection 中的 $\n 替换成真实换行符，
+    // 若在单行字符串字面量里出现 $\n 会导致 makensis 报 unterminated string。
+    assert!(!section.contains("$\\n"));
     assert_eq!(
         stable["nsis"]["template"].as_str(),
         template.canonicalize().unwrap().to_str()

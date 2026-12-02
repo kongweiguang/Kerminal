@@ -22,7 +22,7 @@ Section "-Kerminal migration preflight"
     ${If} $0 == -1073741515
       DetailPrint "Windows reported STATUS_DLL_NOT_FOUND (0xC0000135): a required system DLL is missing."
       IfSilent +2 0
-        MessageBox MB_OK|MB_ICONSTOP "Kerminal preflight helper could not start because a required Windows system DLL is missing (exit code: -1073741515 / 0xC0000135).$\r$\n$\r$\nPlease update Windows or install Microsoft Visual C++ Redistributable (x64), then retry. Your existing installation has not been changed."
+        MessageBox MB_OK|MB_ICONSTOP "Kerminal preflight helper could not start because a required Windows system DLL is missing (exit code: -1073741515 / 0xC0000135). Please update Windows or install Microsoft Visual C++ Redistributable (x64), then retry. Your existing installation has not been changed."
     ${Else}
       IfSilent +2 0
         MessageBox MB_OK|MB_ICONSTOP "Kerminal data preflight failed (exit code: $0). See the installation details for the report, which may be truncated. Close all Kerminal instances and retry. Your existing installation has not been changed."
