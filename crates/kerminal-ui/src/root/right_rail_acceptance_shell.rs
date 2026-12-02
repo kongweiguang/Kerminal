@@ -13,7 +13,7 @@ use super::RootView;
 ///
 /// @author kongweiguang
 pub struct RightRailAcceptanceShellSnapshot {
-    slots: [Option<ToolRailToolId>; 4],
+    slots: [Option<ToolRailToolId>; 5],
     active_tab: Option<TabId>,
     tab_ids: Vec<TabId>,
     settings: ToolRailSettings,
@@ -23,10 +23,10 @@ pub struct RightRailAcceptanceShellSnapshot {
 }
 
 impl RightRailAcceptanceShellSnapshot {
-    /// Returns the normalized attached, left, bottom, and center panel occupants.
+    /// Returns the normalized attached, left, top, bottom, and center panel occupants.
     ///
     /// @author kongweiguang
-    pub fn slots(&self) -> [Option<ToolRailToolId>; 4] {
+    pub fn slots(&self) -> [Option<ToolRailToolId>; 5] {
         self.slots
     }
 
@@ -98,7 +98,13 @@ impl RootView {
             })
             .unwrap_or_default();
         RightRailAcceptanceShellSnapshot {
-            slots: [panels.attached, panels.left, panels.bottom, panels.center],
+            slots: [
+                panels.attached,
+                panels.left,
+                panels.top,
+                panels.bottom,
+                panels.center,
+            ],
             active_tab,
             tab_ids,
             settings,

@@ -8,6 +8,7 @@ mod support;
 rdp_cliprdr_harness!();
 
 /// 本地目录通过真实格式列表登记，再按索引处理 SIZE 和带偏移的 RANGE。
+#[cfg(windows)]
 #[tokio::test]
 async fn rdp_cliprdr_protocol_local_files_size_and_range() {
     let temp = tempfile::tempdir().expect("temp");
@@ -175,6 +176,7 @@ async fn rdp_cliprdr_protocol_local_files_size_and_range() {
 }
 
 /// 真正的 FormatListResponse 经过 backend 后才产生拖放输入；拒绝时不产生粘贴。
+#[cfg(windows)]
 #[tokio::test]
 async fn rdp_cliprdr_protocol_drop_ack_and_fail() {
     let temp = tempfile::tempdir().expect("temp");
@@ -261,6 +263,48 @@ async fn rdp_cliprdr_protocol_drop_ack_and_fail() {
     .expect("reject");
     assert!(drained.input.is_empty());
     assert!(metadata.clipboard_ready, "拖放失败不能误报通道已断开");
+    close.cancel();
+    manager.shutdown().await.expect("worker shutdown");
+}
+
+/// 非 Windows 平台未通告文件流能力时，本地文件复制与拖放应在入口立即失败，不扫描磁盘也不挂起等待通告。
+///
+/// @author kongweiguang
+#[cfg(not(windows))]
+#[tokio::test]
+async fn rdp_cliprdr_protocol_non_windows_rejects_local_file_copy_early() {
+    use ironrdp_cliprdr::backend::CliprdrBackend;
+    use kerminal_application::PublicErrorCode;
+
+    assert!(!cliprdr::TextClipboardBackend::supports_file_clipboard());
+    assert!(
+        cliprdr::TextClipboardBackend::default()
+            .client_capabilities()
+            .is_empty()
+    );
+
+    let temp = tempfile::tempdir().expect("temp");
+    let file = temp.path().join("file.txt");
+    fs::write(&file, b"data").expect("file");
+    let (mut stage, mut manager, _events, _metadata, close) =
+        setup(temp.path().join("cache")).await;
+
+    let copy_error = manager
+        .begin_local(&mut stage, vec![file.clone()], None)
+        .expect_err("non-Windows local file copy must be rejected early");
+    assert_eq!(
+        copy_error.public_code(),
+        PublicErrorCode::CapabilityNotSupported
+    );
+
+    let drop_error = manager
+        .begin_local(&mut stage, vec![file], Some((120, 230)))
+        .expect_err("non-Windows file drop must be rejected early");
+    assert_eq!(
+        drop_error.public_code(),
+        PublicErrorCode::CapabilityNotSupported
+    );
+
     close.cancel();
     manager.shutdown().await.expect("worker shutdown");
 }

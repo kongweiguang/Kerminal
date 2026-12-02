@@ -94,10 +94,18 @@ jobs:
           key: gpui-${{ matrix.target }}
 
       - name: Verify architecture, format, lint, and tests
+        env:
+          # CI 不复用增量编译目录；Linux 关闭 debuginfo、其余平台用 line-tables-only，
+          # 彻底消除 Linux Runner 根盘写满（No space left on device）并加快测试链接。
+          CARGO_INCREMENTAL: "0"
+          CARGO_PROFILE_DEV_DEBUG: ${{ runner.os == 'Linux' && '0' || 'line-tables-only' }}
         run: cargo xtask ci
 
       - name: Build plugin helper and acceptance entry points
         shell: bash
+        env:
+          CARGO_INCREMENTAL: "0"
+          CARGO_PROFILE_DEV_DEBUG: ${{ runner.os == 'Linux' && '0' || 'line-tables-only' }}
         run: |
           set -euo pipefail
           cargo build --locked -p kerminal-desktop -p kerminal-plugin-cli --features kerminal-desktop/acceptance,kerminal-desktop/acceptance-metrics,kerminal-desktop/right-rail-acceptance

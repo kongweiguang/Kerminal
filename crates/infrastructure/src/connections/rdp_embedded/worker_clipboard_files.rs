@@ -25,6 +25,7 @@ use uuid::Uuid;
 mod offers;
 
 use super::{
+    cliprdr::TextClipboardBackend,
     cliprdr_download::{DOWNLOAD_CHUNK_BYTES, DownloadProgress},
     cliprdr_file_worker::{Completion, FileWorker},
     cliprdr_files::LocalFileEntry,
@@ -93,14 +94,16 @@ impl ClipboardFileManager {
         }
     }
 
-    /// 新文件复制先令旧代次失效，再把递归扫描交给阻塞线程。
+    /// 新文件复制先校验本端文件剪贴板能力与禁用状态，再令旧代次失效并把递归扫描交给阻塞线程。
+    ///
+    /// @author kongweiguang
     pub(super) fn begin_local(
         &mut self,
         stage: &mut ActiveStage,
         paths: Vec<PathBuf>,
         target: Option<(u16, u16)>,
     ) -> AppResult<()> {
-        if self.disabled {
+        if self.disabled || !TextClipboardBackend::supports_file_clipboard() {
             return Err(AppError::capability_not_supported("RDP file clipboard"));
         }
         self.synchronize(stage)?;

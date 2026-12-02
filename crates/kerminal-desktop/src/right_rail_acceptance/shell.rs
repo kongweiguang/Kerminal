@@ -32,7 +32,7 @@ const COMPACT_PANEL_WIDTH: f32 = 899.0;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ShellSnapshot {
-    slots: [Option<ToolRailToolId>; 4],
+    slots: [Option<ToolRailToolId>; 5],
     active_tab: Option<TabId>,
     tab_ids: Vec<TabId>,
     settings: ToolRailSettings,
@@ -130,6 +130,7 @@ async fn run_checks(
         [
             Some(ToolRailToolId::Tmux),
             Some(ToolRailToolId::AgentLauncher),
+            None,
             Some(ToolRailToolId::Sftp),
             Some(ToolRailToolId::Snippets),
         ],
@@ -154,6 +155,7 @@ async fn run_checks(
         [
             None,
             Some(ToolRailToolId::AgentLauncher),
+            None,
             Some(ToolRailToolId::Sftp),
             Some(ToolRailToolId::Snippets),
         ],
@@ -168,6 +170,7 @@ async fn run_checks(
         [
             Some(ToolRailToolId::Containers),
             Some(ToolRailToolId::AgentLauncher),
+            None,
             Some(ToolRailToolId::Sftp),
             Some(ToolRailToolId::Snippets),
         ],
@@ -713,6 +716,11 @@ fn customizer_placement_from_label(label: &str) -> Option<ToolRailPanelPlacement
             ToolRailPanelPlacement::Left,
         ),
         (
+            "打开位置：顶部面板",
+            "placement: Top panel",
+            ToolRailPanelPlacement::Top,
+        ),
+        (
             "打开位置：底部面板",
             "placement: Bottom panel",
             ToolRailPanelPlacement::Bottom,
@@ -826,8 +834,9 @@ async fn choose_placement(
     let (index, labels) = match placement {
         ToolRailPanelPlacement::Attached => (0_usize, ["贴靠右栏", "Attach to right rail"]),
         ToolRailPanelPlacement::Left => (1, ["左侧栏", "Left sidebar"]),
-        ToolRailPanelPlacement::Bottom => (2, ["底部面板", "Bottom panel"]),
-        ToolRailPanelPlacement::Center => (3, ["自由浮窗", "Floating window"]),
+        ToolRailPanelPlacement::Top => (2, ["顶部面板", "Top panel"]),
+        ToolRailPanelPlacement::Bottom => (3, ["底部面板", "Bottom panel"]),
+        ToolRailPanelPlacement::Center => (4, ["自由浮窗", "Floating window"]),
     };
     window.update(cx, |_, window, app| {
         let popup = window
@@ -1400,7 +1409,7 @@ async fn restore_tab_slots(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
     window: AnyWindowHandle,
-    expected: [Option<ToolRailToolId>; 4],
+    expected: [Option<ToolRailToolId>; 5],
 ) -> Result<(), Box<dyn Error>> {
     close_all_tools(cx, root, window).await?;
     for tool in expected.into_iter().flatten() {
@@ -1416,15 +1425,16 @@ async fn restore_tab_slots(
 ///
 /// @author kongweiguang
 fn slot_with_tool(
-    mut slots: [Option<ToolRailToolId>; 4],
+    mut slots: [Option<ToolRailToolId>; 5],
     placement: ToolRailPanelPlacement,
     tool: ToolRailToolId,
-) -> [Option<ToolRailToolId>; 4] {
+) -> [Option<ToolRailToolId>; 5] {
     let index = match placement {
         ToolRailPanelPlacement::Attached => 0,
         ToolRailPanelPlacement::Left => 1,
-        ToolRailPanelPlacement::Bottom => 2,
-        ToolRailPanelPlacement::Center => 3,
+        ToolRailPanelPlacement::Top => 2,
+        ToolRailPanelPlacement::Bottom => 3,
+        ToolRailPanelPlacement::Center => 4,
     };
     slots[index] = Some(tool);
     slots
@@ -1508,14 +1518,14 @@ fn read_snapshot(
     })
 }
 
-/// Requires the four actual Root slots to equal their expected unique occupants.
+/// Requires the five actual Root slots to equal their expected unique occupants.
 ///
 /// @author kongweiguang
 fn assert_slots(
     cx: &mut AsyncApp,
     root: &Entity<RootView>,
     window: AnyWindowHandle,
-    expected: [Option<ToolRailToolId>; 4],
+    expected: [Option<ToolRailToolId>; 5],
     label: &str,
 ) -> Result<(), Box<dyn Error>> {
     let actual = read_snapshot(cx, root, window)?.slots;

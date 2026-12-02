@@ -127,6 +127,14 @@ impl Default for TextClipboardBackend {
 }
 
 impl TextClipboardBackend {
+    /// 当前平台是否具备原生系统文件剪贴板适配器并协商 RDP 文件流能力；
+    /// 能力通告与本地文件复制入口共用该单一事实源，避免非 Windows 平台白扫盘或误报远端不支持。
+    ///
+    /// @author kongweiguang
+    pub const fn supports_file_clipboard() -> bool {
+        cfg!(windows)
+    }
+
     /// 限制两种编码长度并拒绝内嵌 NUL，防止 Windows 对端静默截断。
     pub fn set_local_text(&mut self, text: String) -> AppResult<bool> {
         validate_text(&text)?;
@@ -275,14 +283,11 @@ impl CliprdrBackend for TextClipboardBackend {
     ///
     /// @author kongweiguang
     fn client_capabilities(&self) -> ClipboardGeneralCapabilityFlags {
-        #[cfg(windows)]
-        {
+        if Self::supports_file_clipboard() {
             ClipboardGeneralCapabilityFlags::STREAM_FILECLIP_ENABLED
                 | ClipboardGeneralCapabilityFlags::FILECLIP_NO_FILE_PATHS
                 | ClipboardGeneralCapabilityFlags::HUGE_FILE_SUPPORT_ENABLED
-        }
-        #[cfg(not(windows))]
-        {
+        } else {
             ClipboardGeneralCapabilityFlags::empty()
         }
     }
