@@ -4,7 +4,7 @@
 
 pub(crate) mod color_picker;
 mod draft;
-mod layout;
+pub(crate) mod layout;
 pub(crate) mod legacy_terminal_theme;
 mod panel;
 mod render;

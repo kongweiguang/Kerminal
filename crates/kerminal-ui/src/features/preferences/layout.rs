@@ -27,11 +27,11 @@ use super::render_settings::{settings_choice_variant_fill, settings_ghost_varian
 /// 左侧全高导航栏宽度（随 `rem` 缩放），兼顾 14 个分类标签与中英文搜索结果。
 pub(super) const SETTINGS_SIDEBAR_WIDTH_REMS: f32 = 13.75;
 /// 表单类设置页的最大可读内容宽度，避免超宽显示器横向拉成稀疏长条。
-pub(super) const SETTINGS_CONTENT_MAX_WIDTH_REMS: f32 = 56.0;
+pub(crate) const SETTINGS_CONTENT_MAX_WIDTH_REMS: f32 = 56.0;
 /// 表单类页面正文水平留白（每侧）。
-pub(super) const SETTINGS_PAGE_PAD_X_REMS: f32 = 2.0;
+pub(crate) const SETTINGS_PAGE_PAD_X_REMS: f32 = 2.0;
 /// 表单类页面正文垂直留白（顶底）。
-pub(super) const SETTINGS_PAGE_PAD_Y_REMS: f32 = 1.5;
+pub(crate) const SETTINGS_PAGE_PAD_Y_REMS: f32 = 1.5;
 
 /// 计算设置右侧内容区的真实可用宽度（逻辑像素）。
 /// 优先取 `content_scroll` 上一帧已测得的视口宽度；首帧尚未绘制时扣除左侧导航栏估算，
@@ -99,7 +99,7 @@ pub(super) fn settings_scroll_page(
 /// 表单页滚动画布中的单个直接分段包装器，约束最大可读宽度并与同页其他分段共用同一前缘导线。
 ///
 /// @author kongweiguang
-pub(super) fn settings_block() -> Div {
+pub(crate) fn settings_block() -> Div {
     div()
         .w_full()
         .max_w(rems(SETTINGS_CONTENT_MAX_WIDTH_REMS))
@@ -111,7 +111,7 @@ pub(super) fn settings_block() -> Div {
 /// 统一设置页页头：左侧呈现页面标题与可选简短说明，右侧可选挂载页级局部操作（如恢复默认、平台切换）。
 ///
 /// @author kongweiguang
-pub(super) fn settings_page_header(
+pub(crate) fn settings_page_header(
     title: impl Into<SharedString>,
     description: Option<SharedString>,
     actions: Option<AnyElement>,
@@ -201,7 +201,7 @@ pub(super) fn settings_group_inner_radius(theme: ThemeTokens) -> gpui_kit::Pixel
 /// 单层扁平分组容器：承载多条细线分隔的设置行或对齐表单网格，不产生卡片套卡片。
 ///
 /// @author kongweiguang
-pub(super) fn settings_group(theme: ThemeTokens) -> Div {
+pub(crate) fn settings_group(theme: ThemeTokens) -> Div {
     div()
         .w_full()
         .min_w(px(0.))
@@ -230,7 +230,7 @@ pub(super) fn settings_group_body(theme: ThemeTokens) -> Div {
 /// `divider` 控制顶部 1px 细线，保证首行不重复画边框、其余行严格对齐。
 ///
 /// @author kongweiguang
-pub(super) fn settings_row(
+pub(crate) fn settings_row(
     icon: Option<IconName>,
     label: impl Into<SharedString>,
     description: Option<SharedString>,

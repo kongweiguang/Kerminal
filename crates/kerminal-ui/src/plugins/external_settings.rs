@@ -4,6 +4,10 @@
 
 use crate::{
     PluginUiRegistration,
+    features::preferences::layout::{
+        SETTINGS_PAGE_PAD_X_REMS, SETTINGS_PAGE_PAD_Y_REMS, settings_block, settings_group,
+        settings_page_header, settings_row,
+    },
     plugins::external::{
         factories::ExternalViewServices,
         renderer::{NativeRenderer, NativeRendererConfig},
@@ -13,7 +17,6 @@ use gpui_kit::{
     AnyView, App, AppContext as _, Context, Entity, IntoElement, Render, SharedString,
     Subscription, Window,
     assets::IconName,
-    base::StyledExt as _,
     component::{
         Disableable as _, Icon, Sizable as _,
         button::{Button, ButtonVariants as _},
@@ -24,7 +27,13 @@ use gpui_kit::{
     },
     div,
     prelude::*,
+    px, rems,
 };
+
+/// 外部插件设置行内下拉控件的统一可读宽度（随 `rem` 缩放）。
+const CHOICE_CONTROL_WIDTH_REMS: f32 = 13.5;
+/// 外部插件设置行内数字输入框的统一紧凑宽度（随 `rem` 缩放）。
+const NUMBER_CONTROL_WIDTH_REMS: f32 = 8.5;
 use kerminal_application::{
     AppError, AppResult, PublicErrorCode,
     executor::ApplicationTaskExecutor,
@@ -708,9 +717,24 @@ impl Drop for SettingsForm {
     }
 }
 
+/// 按当前界面语言解析插件清单中的多语言名称或描述，缺省回退英文或首条记录。
+///
+/// @author kongweiguang
+fn resolve_manifest_text(map: &BTreeMap<String, String>, fallback: &str) -> String {
+    let locale = match crate::locale::current_language() {
+        crate::locale::UiLanguage::ZhCn => "zh-CN",
+        crate::locale::UiLanguage::EnUs => "en-US",
+    };
+    map.get(locale)
+        .or_else(|| map.get("en"))
+        .or_else(|| map.values().next())
+        .cloned()
+        .unwrap_or_else(|| fallback.to_owned())
+}
+
 impl Render for SettingsForm {
-    /// 表单内容稳定保留，保存期间冻结控件并显示可恢复的局部错误；独立表单自带纵向滚动，
-    /// 防止在宿主 `.overflow_hidden()` 容器中超出视口时底部按钮被裁切。
+    /// 复用主偏好设置页的限宽画布、单层分组表面与标准设置行，避免插件设置在超宽窗口中贴边拉伸；
+    /// 开关/下拉/数字采用左右对齐行，文本与秘密字段在分组行内独占输入宽度，底部对齐操作栏。
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -721,23 +745,17 @@ impl Render for SettingsForm {
         }
         let theme = crate::theme::ThemeTokens::current(window, cx).for_settings();
         let disabled = self.busy || self.require_readback.is_some() || self.snapshot.is_none();
-        let mut body = div().flex().flex_col().gap(theme.metrics.gap).w_full();
-        for field in &self.fields {
-            let mut row = div().flex().flex_col().gap_1().child(
-                div()
-                    .text_size(theme.text_sm)
-                    .font_medium()
-                    .text_color(theme.foreground)
-                    .child(localized(&self.prepared, &field.label)),
-            );
-            if let Some(description) = &field.description {
-                row = row.child(
-                    div()
-                        .text_size(theme.text_xs)
-                        .text_color(theme.muted)
-                        .child(localized(&self.prepared, description)),
-                );
-            }
+
+        let mut group = settings_group(theme);
+        for (index, field) in self.fields.iter().enumerate() {
+            let divider = index > 0;
+            let label = localized(&self.prepared, &field.label);
+            let description = field
+                .description
+                .as_deref()
+                .map(|text| SharedString::from(localized(&self.prepared, text)));
+            let field_error = self.errors.get(&field.pointer).cloned();
+
             match &field.kind {
                 FieldKind::Boolean => {
                     let checked = self
@@ -746,56 +764,182 @@ impl Render for SettingsForm {
                         .and_then(Value::as_bool)
                         .unwrap_or(false);
                     let spec = field.clone();
-                    row = row.child(
-                        Switch::new(format!("plugin-setting-{}", field.pointer))
-                            .checked(checked)
-                            .disabled(disabled)
-                            .on_change(cx.listener(move |form, checked: &bool, _, cx| {
-                                if form.busy
-                                    || form.snapshot.is_none()
-                                    || form.require_readback.is_some()
-                                {
-                                    return;
-                                }
-                                form.edit(&spec, Value::Bool(*checked), cx)
-                            })),
-                    );
+                    let switch = Switch::new(format!("plugin-setting-{}", field.pointer))
+                        .checked(checked)
+                        .disabled(disabled)
+                        .on_change(cx.listener(move |form, checked: &bool, _, cx| {
+                            if form.busy
+                                || form.snapshot.is_none()
+                                || form.require_readback.is_some()
+                            {
+                                return;
+                            }
+                            form.edit(&spec, Value::Bool(*checked), cx)
+                        }));
+                    group = group.child(settings_row(
+                        None,
+                        label,
+                        description,
+                        switch,
+                        divider,
+                        theme,
+                    ));
                 }
-                _ => {
-                    if let Some(control) = self.controls.get(&field.pointer) {
-                        match control {
-                            Control::Text(input) => {
-                                let is_secret = matches!(field.kind, FieldKind::Secret);
-                                row = row.child(
-                                    Input::new(input)
-                                        .when(is_secret, |input| {
-                                            input
-                                                .mask_toggle()
-                                                .content_type(InputContentType::Password)
-                                        })
-                                        .disabled(disabled)
-                                        .w_full(),
-                                );
-                            }
-                            Control::Choice(state) => {
-                                row = row.child(Select::new(state).disabled(disabled).w_full());
-                            }
-                        }
+                FieldKind::Choice(_) => {
+                    if let Some(Control::Choice(state)) = self.controls.get(&field.pointer) {
+                        let control = div()
+                            .w(rems(CHOICE_CONTROL_WIDTH_REMS))
+                            .max_w_full()
+                            .child(Select::new(state).disabled(disabled).w_full());
+                        group = group.child(settings_row(
+                            None,
+                            label,
+                            description,
+                            control,
+                            divider,
+                            theme,
+                        ));
+                    }
+                }
+                FieldKind::Number { .. } => {
+                    if let Some(Control::Text(input)) = self.controls.get(&field.pointer) {
+                        let control = div()
+                            .flex()
+                            .flex_col()
+                            .items_end()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .w(rems(NUMBER_CONTROL_WIDTH_REMS))
+                                    .max_w_full()
+                                    .child(Input::new(input).disabled(disabled).w_full()),
+                            )
+                            .when_some(field_error, |col, error| {
+                                col.child(
+                                    div()
+                                        .text_size(theme.text_xs)
+                                        .text_color(theme.error)
+                                        .child(error),
+                                )
+                            });
+                        group = group.child(settings_row(
+                            None,
+                            label,
+                            description,
+                            control,
+                            divider,
+                            theme,
+                        ));
+                    }
+                }
+                FieldKind::Text | FieldKind::Secret => {
+                    if let Some(Control::Text(input)) = self.controls.get(&field.pointer) {
+                        let is_secret = matches!(field.kind, FieldKind::Secret);
+                        let row = div()
+                            .w_full()
+                            .min_w(px(0.))
+                            .when(divider, |row| row.border_t_1().border_color(theme.border))
+                            .px(theme.metrics.panel_padding)
+                            .py(theme.metrics.gap * 1.25)
+                            .flex()
+                            .flex_col()
+                            .gap(theme.metrics.gap * 0.75)
+                            .child(
+                                div()
+                                    .w_full()
+                                    .min_w(px(0.))
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .child(
+                                        div()
+                                            .text_size(theme.text_sm)
+                                            .font_weight(theme.settings_medium_font_weight())
+                                            .text_color(theme.foreground)
+                                            .child(label),
+                                    )
+                                    .when_some(description, |col, description| {
+                                        col.child(
+                                            div()
+                                                .text_size(theme.text_xs)
+                                                .text_color(theme.muted)
+                                                .whitespace_normal()
+                                                .child(description),
+                                        )
+                                    }),
+                            )
+                            .child(
+                                Input::new(input)
+                                    .when(is_secret, |input| {
+                                        input.mask_toggle().content_type(InputContentType::Password)
+                                    })
+                                    .disabled(disabled)
+                                    .w_full(),
+                            )
+                            .when_some(field_error, |col, error| {
+                                col.child(
+                                    div()
+                                        .text_size(theme.text_xs)
+                                        .text_color(theme.error)
+                                        .child(error),
+                                )
+                            });
+                        group = group.child(row);
                     }
                 }
             }
-            if let Some(error) = self.errors.get(&field.pointer) {
-                row = row.child(
-                    div()
-                        .text_size(theme.text_xs)
-                        .text_color(theme.error)
-                        .child(error.clone()),
-                );
-            }
-            body = body.child(row);
         }
+
+        let mut actions = div().flex().items_center().gap(theme.metrics.gap);
+        if self.require_readback.is_some() || self.snapshot.is_none() && self.error.is_some() {
+            actions = actions.child(
+                Button::new("plugin-settings-reload")
+                    .label(crate::locale::text("重新读取", "Reload"))
+                    .disabled(self.busy)
+                    .on_click(cx.listener(|form, _, _, cx| form.load(cx))),
+            );
+        }
+        actions = actions.child(
+            Button::new("plugin-settings-save")
+                .primary()
+                .label(crate::locale::text("保存", "Save"))
+                .loading(self.busy)
+                .disabled(disabled || !self.dirty || !self.errors.is_empty())
+                .on_click(cx.listener(|form, _, _, cx| form.save(cx))),
+        );
+
+        let footer = div()
+            .w_full()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(theme.metrics.gap)
+            .child(div().min_w(px(0.)).when(self.dirty, |slot| {
+                slot.text_size(theme.text_xs)
+                    .text_color(theme.muted)
+                    .child(crate::locale::text("有未保存的更改", "Unsaved changes"))
+            }))
+            .child(actions);
+
+        let mut content = div()
+            .w_full()
+            .min_w(px(0.))
+            .flex()
+            .flex_col()
+            .gap(theme.metrics.section_gap);
+
+        if self.standalone {
+            let manifest = &self.prepared.package.manifest;
+            let title = resolve_manifest_text(&manifest.name, self.prepared.id.as_str());
+            let subtitle = resolve_manifest_text(&manifest.description, "");
+            let description = (!subtitle.trim().is_empty()).then(|| SharedString::from(subtitle));
+            content = content.child(settings_page_header(title, description, None, theme));
+        }
+
+        content = content.child(group);
+
         if let Some(error) = &self.error {
-            body = body.child(
+            content = content.child(
                 div()
                     .w_full()
                     .px(theme.metrics.panel_padding)
@@ -824,33 +968,25 @@ impl Render for SettingsForm {
                     ),
             );
         }
-        let mut actions = div().flex().gap(theme.metrics.gap).child(
-            Button::new("plugin-settings-save")
-                .primary()
-                .label(crate::locale::text("保存", "Save"))
-                .loading(self.busy)
-                .disabled(disabled || !self.dirty || !self.errors.is_empty())
-                .on_click(cx.listener(|form, _, _, cx| form.save(cx))),
-        );
-        if self.require_readback.is_some() || self.snapshot.is_none() && self.error.is_some() {
-            actions = actions.child(
-                Button::new("plugin-settings-reload")
-                    .label(crate::locale::text("重新读取", "Reload"))
-                    .disabled(self.busy)
-                    .on_click(cx.listener(|form, _, _, cx| form.load(cx))),
-            );
-        }
-        let body = body.child(actions);
+
+        content = content.child(footer);
+
         if self.standalone {
             div()
                 .id("plugin-settings-form-scroll")
                 .size_full()
-                .min_h_0()
+                .min_w(px(0.))
+                .min_h(px(0.))
                 .overflow_y_scroll()
-                .child(body)
+                .px(rems(SETTINGS_PAGE_PAD_X_REMS))
+                .py(rems(SETTINGS_PAGE_PAD_Y_REMS))
+                .flex()
+                .flex_col()
+                .items_center()
+                .child(settings_block().child(content))
                 .into_any_element()
         } else {
-            body.into_any_element()
+            content.into_any_element()
         }
     }
 }
