@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use super::{decode_install_directory, installed_binary_matches};
+use super::{cleanup_stale_directory, decode_install_directory, installed_binary_matches};
 
 /// 兼容 NSIS 实际带引号的路径，同时拒绝空值、单个引号和不完整注册值。
 #[test]
@@ -43,4 +43,44 @@ fn executable_must_match_registered_install_directory() {
         &installed.join("kerminal.exe"),
         &root.path().join("missing")
     ));
+}
+
+/// 热替换残留清理仅删除 `.stale` 下的 `.old` 常规文件，并在清空后移除 `.stale` 目录。
+///
+/// @author kongweiguang
+#[test]
+fn stale_cleanup_removes_released_old_files_and_empty_directory() {
+    let root = tempfile::tempdir().expect("isolated stale cleanup fixture");
+    let stale_dir = root.path().join(".stale");
+    std::fs::create_dir_all(&stale_dir).expect("create .stale dir");
+    let old_mcp = stale_dir.join("kerminal-mcp.exe.0.old");
+    let old_plugin = stale_dir.join("kerminal-plugin.exe.1.OLD");
+    std::fs::write(&old_mcp, b"old-mcp").expect("write old mcp");
+    std::fs::write(&old_plugin, b"old-plugin").expect("write old plugin");
+
+    cleanup_stale_directory(root.path());
+
+    assert!(!old_mcp.exists());
+    assert!(!old_plugin.exists());
+    assert!(!stale_dir.exists());
+}
+
+/// `.stale` 中若包含非 `.old` 文件则不误删，且非空 `.stale` 目录保留不报错。
+///
+/// @author kongweiguang
+#[test]
+fn stale_cleanup_preserves_unrelated_files_in_stale_directory() {
+    let root = tempfile::tempdir().expect("isolated stale cleanup fixture");
+    let stale_dir = root.path().join(".stale");
+    std::fs::create_dir_all(&stale_dir).expect("create .stale dir");
+    let old_file = stale_dir.join("kerminal-mcp.exe.0.old");
+    let unrelated = stale_dir.join("keep.txt");
+    std::fs::write(&old_file, b"old").expect("write old");
+    std::fs::write(&unrelated, b"keep").expect("write keep");
+
+    cleanup_stale_directory(root.path());
+
+    assert!(!old_file.exists());
+    assert!(unrelated.exists());
+    assert!(stale_dir.exists());
 }

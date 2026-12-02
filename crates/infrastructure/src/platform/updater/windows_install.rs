@@ -103,6 +103,58 @@ fn installed_binary_matches(executable: &Path, registered_directory: &Path) -> b
     actual_directory == expected_directory
 }
 
+/// 清理当前正式安装目录下因热替换旧 `kerminal-mcp`/`kerminal-plugin` 遗留且已释放锁的 `.stale/*.old` 文件。
+///
+/// 只在当前可执行文件确实位于已登记安装目录时执行，不触碰开发目录，不跟随符号链接，
+/// 仍被活跃 MCP 进程占用的文件静默跳过，待下次启动或系统重启后回收。
+///
+/// @author kongweiguang
+pub(super) fn cleanup_stale_helper_binaries() {
+    let Some(directory) = install_directory() else {
+        return;
+    };
+    let Ok(executable) = std::env::current_exe() else {
+        return;
+    };
+    if !installed_binary_matches(&executable, &directory) {
+        return;
+    }
+    cleanup_stale_directory(&directory);
+}
+
+/// 仅删除 `<install_dir>/.stale` 内非符号链接的 `.old` 常规文件，目录清空后一并移除。
+///
+/// @author kongweiguang
+fn cleanup_stale_directory(install_dir: &Path) {
+    let stale_dir = install_dir.join(".stale");
+    let Ok(stale_meta) = std::fs::symlink_metadata(&stale_dir) else {
+        return;
+    };
+    if stale_meta.file_type().is_symlink() || !stale_meta.is_dir() {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(&stale_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            continue;
+        }
+        let is_old_binary = path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("old"));
+        if is_old_binary {
+            // 仍被运行中的旧版辅助进程占用的文件会删除失败，静默跳过等下次清理。
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+    let _ = std::fs::remove_dir(&stale_dir);
+}
+
 #[cfg(test)]
 #[path = "../../../tests/support/updater_windows_install_unit.rs"]
 mod tests;

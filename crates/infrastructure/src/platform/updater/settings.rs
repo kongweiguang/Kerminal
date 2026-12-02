@@ -12,8 +12,7 @@ use semver::Version;
 use kerminal_application::{AppError, AppResult};
 
 #[cfg(windows)]
-#[path = "windows_install.rs"]
-mod windows_install;
+use super::windows_install;
 
 /// 统一限制请求时长和下载包上限，避免远端 metadata 导致无界运行或缓存。
 pub(super) const MAX_UPDATE_BYTES: u64 = 1024 * 1024 * 1024;

@@ -30,6 +30,7 @@ use kerminal_application::{
     AppError, AppResult, external_contributions::PreparedPlugin, plugins::HOST_API_VERSION,
 };
 use kerminal_infrastructure::{
+    platform::parent_exit::ParentExitWatcher,
     plugins::{boot::ProtocolBootValidator, store::PluginStore},
     storage::StorageCoordinator,
 };
@@ -186,11 +187,13 @@ fn run_stdio_server(explicit_root: Option<PathBuf>) -> AppResult<()> {
         .await?;
         let shutdown = CancellationToken::new();
         let signal_task = spawn_shutdown_signal_listener(shutdown.clone());
+        let parent_watcher = ParentExitWatcher::spawn(shutdown.clone());
 
         let serve_result =
             kerminal_mcp::serve_stdio(composition.mcp_services(), shutdown.clone()).await;
 
         shutdown.cancel();
+        drop(parent_watcher);
         signal_task.abort();
 
         tracing::info!(event = "HEADLESS_MCP_SHUTDOWN_BEGIN");
@@ -264,31 +267,83 @@ fn load_headless_plugins(
     Ok((catalogs, enabled_plugins))
 }
 
-/// 监听中断与终止信号并转发为统一取消令牌，确保客户端终止进程时能有序释放 PTY 与 SSH 资源。
+/// 监听中断、终止与控制台/会话关闭信号并转发为统一取消令牌，确保客户端终止进程时能有序释放 PTY 与 SSH 资源。
+///
+/// Windows 下同时覆盖 `CTRL_C`、`CTRL_BREAK`、`CTRL_CLOSE`、`CTRL_LOGOFF` 与 `CTRL_SHUTDOWN`；
+/// Unix 下同时覆盖 `SIGINT`、`SIGTERM` 与 `SIGHUP`。单路信号注册失败时仅忽略该路，不影响其余信号监听。
 ///
 /// @author kongweiguang
 fn spawn_shutdown_signal_listener(shutdown: CancellationToken) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         #[cfg(unix)]
         {
-            use tokio::signal::unix::{SignalKind, signal};
-            match signal(SignalKind::terminate()) {
-                Ok(mut sigterm) => {
-                    tokio::select! {
-                        _ = tokio::signal::ctrl_c() => {}
-                        _ = sigterm.recv() => {}
-                        _ = shutdown.cancelled() => return,
+            use tokio::signal::unix::{Signal, SignalKind, signal};
+
+            async fn wait_optional_signal(stream: &mut Option<Signal>) {
+                match stream {
+                    Some(stream) => {
+                        let _ = stream.recv().await;
                     }
-                }
-                Err(_) => {
-                    tokio::select! {
-                        _ = tokio::signal::ctrl_c() => {}
-                        _ = shutdown.cancelled() => return,
-                    }
+                    None => std::future::pending::<()>().await,
                 }
             }
+
+            let mut sigterm = signal(SignalKind::terminate()).ok();
+            let mut sighup = signal(SignalKind::hangup()).ok();
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = wait_optional_signal(&mut sigterm) => {}
+                _ = wait_optional_signal(&mut sighup) => {}
+                _ = shutdown.cancelled() => return,
+            }
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        {
+            use tokio::signal::windows::{
+                ctrl_break, ctrl_c, ctrl_close, ctrl_logoff, ctrl_shutdown,
+            };
+
+            let mut sig_c = ctrl_c().ok();
+            let mut sig_break = ctrl_break().ok();
+            let mut sig_close = ctrl_close().ok();
+            let mut sig_logoff = ctrl_logoff().ok();
+            let mut sig_shutdown = ctrl_shutdown().ok();
+
+            tokio::select! {
+                _ = async {
+                    match sig_c.as_mut() {
+                        Some(stream) => { let _ = stream.recv().await; }
+                        None => std::future::pending::<()>().await,
+                    }
+                } => {}
+                _ = async {
+                    match sig_break.as_mut() {
+                        Some(stream) => { let _ = stream.recv().await; }
+                        None => std::future::pending::<()>().await,
+                    }
+                } => {}
+                _ = async {
+                    match sig_close.as_mut() {
+                        Some(stream) => { let _ = stream.recv().await; }
+                        None => std::future::pending::<()>().await,
+                    }
+                } => {}
+                _ = async {
+                    match sig_logoff.as_mut() {
+                        Some(stream) => { let _ = stream.recv().await; }
+                        None => std::future::pending::<()>().await,
+                    }
+                } => {}
+                _ = async {
+                    match sig_shutdown.as_mut() {
+                        Some(stream) => { let _ = stream.recv().await; }
+                        None => std::future::pending::<()>().await,
+                    }
+                } => {}
+                _ = shutdown.cancelled() => return,
+            }
+        }
+        #[cfg(not(any(unix, windows)))]
         {
             tokio::select! {
                 _ = tokio::signal::ctrl_c() => {}

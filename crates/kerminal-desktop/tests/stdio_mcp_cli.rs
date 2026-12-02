@@ -603,3 +603,84 @@ fn stdio_binary_accepts_relative_config_root_argument() {
     assert!(process.close_and_wait().success());
     assert!(parent.path().join("relative-kerminal-root").is_dir());
 }
+
+/// 当直接父进程被强杀且外层仍持有 stdin 写端（未触发 EOF）时，`kerminal-mcp` 必须主动检测父进程退出并收尾，
+/// 不沦为后台孤儿进程锁死安装目录。
+///
+/// @author kongweiguang
+#[test]
+fn stdio_binary_exits_when_parent_process_is_terminated_without_stdin_eof() {
+    let root = TempDir::new().expect("create isolated root");
+    let mcp_bin = env!("CARGO_BIN_EXE_kerminal-mcp");
+
+    #[cfg(windows)]
+    let mut wrapper = {
+        let mut command = Command::new("powershell.exe");
+        command
+            .args([
+                "-NoProfile",
+                "-Command",
+                "& $env:KERMINAL_TEST_MCP_BIN --config-root $env:KERMINAL_TEST_MCP_ROOT",
+            ])
+            .env("KERMINAL_TEST_MCP_BIN", mcp_bin)
+            .env("KERMINAL_TEST_MCP_ROOT", root.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        command
+            .spawn()
+            .expect("spawn powershell parent wrapper for kerminal-mcp")
+    };
+
+    #[cfg(unix)]
+    let mut wrapper = {
+        let mut command = Command::new("sh");
+        command
+            .args([
+                "-c",
+                "\"$KERMINAL_TEST_MCP_BIN\" --config-root \"$KERMINAL_TEST_MCP_ROOT\"; exit $?",
+            ])
+            .env("KERMINAL_TEST_MCP_BIN", mcp_bin)
+            .env("KERMINAL_TEST_MCP_ROOT", root.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        command
+            .spawn()
+            .expect("spawn sh parent wrapper for kerminal-mcp")
+    };
+
+    let stdin = wrapper.stdin.take().expect("wrapper piped stdin");
+    let stdout = BufReader::new(wrapper.stdout.take().expect("wrapper piped stdout"));
+    let mut process = StdioMcpProcess {
+        child: wrapper,
+        stdin: Some(stdin),
+        stdout,
+        next_id: 1,
+    };
+
+    // 先完成一次完整 MCP 握手，确认 kerminal-mcp 已启动并处于 stdio 阻塞等待循环中。
+    process.initialize();
+
+    // 刻意保留 stdin 打开，避免关闭管道触发 EOF，只强杀直接父进程 wrapper。
+    let _keep_stdin_open = process.stdin.take().expect("stdin still open");
+    process.child.kill().expect("kill wrapper parent process");
+    let _ = process.child.wait();
+
+    // kerminal-mcp 退出后会关闭继承的 stdout 写端，外层在有界时间内收到 EOF 即证明未沦为孤儿。
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let bytes = process.stdout.read_line(&mut line);
+        let _ = tx.send(bytes);
+    });
+
+    let read_result = rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("kerminal-mcp must exit promptly after its parent process is killed");
+    assert_eq!(
+        read_result.expect("read stdout EOF"),
+        0,
+        "kerminal-mcp should close stdout cleanly without stray output"
+    );
+}

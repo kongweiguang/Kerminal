@@ -1,21 +1,7 @@
 ; @author kongweiguang
-; 在安装器替换旧版之前只做预检；迁移事务由新版首次启动统一负责。
+; 在安装器替换旧版之前先确保主程序已退出并运行只读迁移预检；仅在需要跨格式迁移或恢复时要求后台辅助进程退出。
 Section "-Kerminal migration preflight"
-  StrCpy $1 0
-  kerminal_wait_for_exit:
-    nsis_tauri_utils::FindProcess "${MAINBINARYNAME}.exe"
-    Pop $0
-    ${If} $0 == 0
-      ${If} $1 >= 60
-        IfSilent +2 0
-          MessageBox MB_OK|MB_ICONSTOP "Please close Kerminal before installing the update."
-        SetErrorLevel 1
-        Abort
-      ${EndIf}
-      Sleep 500
-      IntOp $1 $1 + 1
-      Goto kerminal_wait_for_exit
-    ${EndIf}
+  !insertmacro CheckMainAppRunning "preflight" 60
 
   InitPluginsDir
   SetOutPath "$PLUGINSDIR"
@@ -37,5 +23,15 @@ Section "-Kerminal migration preflight"
       MessageBox MB_OK|MB_ICONSTOP "Kerminal data preflight failed (exit code: $0). See the installation details for the report, which may be truncated. Close all Kerminal instances and retry. Your existing installation has not been changed."
     SetErrorLevel 1
     Abort
+  ${EndIf}
+
+  ; 仅在检测到旧数据格式或待恢复事务时要求 kerminal-mcp/kerminal-plugin 退出，避免与新版首次启动迁移并发写。
+  ; 同格式日常升级直接放行，由 Install 阶段的同卷热替换无缝更新，外部 MCP 客户端无需关闭。
+  ${StrLoc} $R0 "$1" '"readiness":"legacy"' ">"
+  ${StrLoc} $R1 "$1" '"recoveryPending":true' ">"
+  ${If} $R0 != ""
+  ${OrIf} $R1 != ""
+    DetailPrint "Data migration is required on next launch; checking background helper processes..."
+    !insertmacro CheckHelperAppsRunning "preflight"
   ${EndIf}
 SectionEnd

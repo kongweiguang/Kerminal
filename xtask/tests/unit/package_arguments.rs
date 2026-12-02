@@ -316,7 +316,11 @@ fn stable_windows_preflight_uses_current_target_helper() {
     .unwrap();
     let section = stable["nsis"]["preinstallSection"].as_str().unwrap();
     assert!(section.contains("release-with-$$-name"));
+    assert!(section.contains("!insertmacro CheckMainAppRunning \"preflight\" 60"));
     assert!(section.contains("kerminal-migrate.exe\" --installer-dry-run"));
+    assert!(section.contains("'\"readiness\":\"legacy\"'"));
+    assert!(section.contains("'\"recoveryPending\":true'"));
+    assert!(section.contains("!insertmacro CheckHelperAppsRunning \"preflight\""));
     assert!(!section.contains("powershell.exe"));
     assert!(!section.contains("--apply"));
     assert!(section.contains("SetErrorLevel 1"));
@@ -332,6 +336,23 @@ fn stable_windows_preflight_uses_current_target_helper() {
     assert!(!template_text.contains("nsis_tauri_utils::KillProcess"));
     assert!(template_text.contains("nsis_tauri_utils::SemverCompare $R0 \"0.0.0\""));
     assert!(template_text.contains("nsis_tauri_utils::SemverCompare \"${VERSION}\" $R0"));
+    assert!(template_text.contains("EnsureProcessStopped \"${SCOPE}_mcp\" \"kerminal-mcp.exe\""));
+    assert!(
+        template_text.contains("EnsureProcessStopped \"${SCOPE}_plugin\" \"kerminal-plugin.exe\"")
+    );
+    assert!(template_text.contains("MB_RETRYCANCEL|MB_ICONEXCLAMATION"));
+    assert!(template_text.contains("!insertmacro CheckMainAppRunning \"install\" 10"));
+    assert!(template_text.contains("!insertmacro CleanupStaleBinaries"));
+    assert!(
+        template_text.contains("!insertmacro StageLockedHelperBinary \"mcp\" \"kerminal-mcp.exe\"")
+    );
+    assert!(
+        template_text
+            .contains("!insertmacro StageLockedHelperBinary \"plugin\" \"kerminal-plugin.exe\"")
+    );
+    assert!(template_text.contains("Delete /REBOOTOK \"$INSTDIR\\.stale\\${FILENAME}.$R2.old\""));
+    assert!(template_text.contains("!insertmacro CheckMainAppRunning \"uninstall\" 10"));
+    assert!(template_text.contains("!insertmacro CheckHelperAppsRunning \"uninstall\""));
     let protocol_command = r#"$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""#;
     let registration = template_text
         .lines()

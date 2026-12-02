@@ -343,6 +343,7 @@ fn main() {
 ///
 /// @author kongweiguang
 fn run_desktop(config_root: config_root::ConfigRoot) {
+    kerminal_infrastructure::platform::updater::cleanup_stale_helper_binaries();
     let runtime = match ApplicationRuntime::new() {
         Ok(runtime) => runtime,
         Err(error) => {

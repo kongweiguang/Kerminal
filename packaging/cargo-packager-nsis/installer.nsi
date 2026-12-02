@@ -434,41 +434,125 @@ Section EarlyChecks
     ${EndIf}
     ${If} $R2 != 0
     ${AndIf} $R2 != 1
+      SetDetailsView show
+      DetailPrint "Installed Kerminal version '$R0' is newer than '${VERSION}' or cannot be verified."
       IfSilent +2 0
-        MessageBox MB_OK|MB_ICONSTOP "The installed Kerminal version is newer or cannot be verified. Installation stopped."
+        MessageBox MB_OK|MB_ICONSTOP "The installed Kerminal version ($R0) is newer than ${VERSION} or cannot be verified. Installation stopped."
       SetErrorLevel 1
       Abort
     ${EndIf}
   ${EndIf}
 SectionEnd
 
+; 统一检测并等待相关进程退出；非静默模式下提供“重试/取消”闭环，绝不强制结束正在运行的会话。
+!macro EnsureProcessStopped LABEL_ID PROCESS_NAME WAIT_STEPS DETAIL_MSG PROMPT_MSG
+  StrCpy $1 0
+  kerminal_wait_${LABEL_ID}:
+    nsis_tauri_utils::FindProcess "${PROCESS_NAME}"
+    Pop $R0
+    ${If} $R0 != 0
+      Goto kerminal_done_${LABEL_ID}
+    ${EndIf}
+    ${If} $1 >= ${WAIT_STEPS}
+      SetDetailsView show
+      DetailPrint "${DETAIL_MSG}"
+      IfSilent kerminal_abort_${LABEL_ID} 0
+      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${PROMPT_MSG}" /SD IDCANCEL IDRETRY kerminal_retry_${LABEL_ID}
+      Goto kerminal_abort_${LABEL_ID}
+      kerminal_retry_${LABEL_ID}:
+        DetailPrint "Retrying check for ${PROCESS_NAME}..."
+        IntOp $1 ${WAIT_STEPS} - 4
+        Goto kerminal_wait_${LABEL_ID}
+      kerminal_abort_${LABEL_ID}:
+        DetailPrint "Setup cancelled while ${PROCESS_NAME} was still running. Your existing installation has not been changed."
+        SetErrorLevel 1
+        Abort
+    ${EndIf}
+    Sleep 500
+    IntOp $1 $1 + 1
+    Goto kerminal_wait_${LABEL_ID}
+  kerminal_done_${LABEL_ID}:
+!macroend
+
+!macro CheckMainAppRunning SCOPE MAIN_WAIT_STEPS
+  !insertmacro EnsureProcessStopped "${SCOPE}_main" "${MAINBINARYNAME}.exe" ${MAIN_WAIT_STEPS} \
+    "${MAINBINARYNAME}.exe is still running. Close all Kerminal windows before continuing." \
+    "Kerminal (${MAINBINARYNAME}.exe) is still running.$\r$\n$\r$\nPlease close all Kerminal windows, then click Retry to continue, or Cancel to abort without changing your existing installation."
+!macroend
+
+!macro CheckHelperAppsRunning SCOPE
+  !insertmacro EnsureProcessStopped "${SCOPE}_mcp" "kerminal-mcp.exe" 10 \
+    "kerminal-mcp.exe is still running (often started by external AI/MCP clients or background shells)." \
+    "Background MCP helper (kerminal-mcp.exe) is still running.$\r$\n$\r$\nA data format migration or uninstall requires stopping it first. Please close external AI/MCP clients (such as Claude Code, Codex, or Cursor) or stop kerminal-mcp.exe, then click Retry to continue, or Cancel to abort without changing your existing installation."
+  !insertmacro EnsureProcessStopped "${SCOPE}_plugin" "kerminal-plugin.exe" 10 \
+    "kerminal-plugin.exe is still running. Close any running plugin CLI process before continuing." \
+    "Kerminal plugin CLI (kerminal-plugin.exe) is still running.$\r$\n$\r$\nPlease close any running kerminal-plugin.exe process, then click Retry to continue, or Cancel to abort without changing your existing installation."
+!macroend
+
+; 尽力清理历次热替换遗留且已释放锁的旧辅助二进制与空目录，仍在运行的文件静默保留待下次清理。
+!macro CleanupStaleBinaries
+  Delete "$INSTDIR\.stale\*.old"
+  RMDir "$INSTDIR\.stale"
+!macroend
+
+; 支持在外部 MCP/插件客户端持续运行期间无中断更新：若辅助二进制当前被占用，原子重命名到同卷 .stale
+; 目录并登记重启删除，腾出原路径供新版直接写入；已连接的 MCP 会话保持在线，新建会话自动使用新版。
+!macro StageLockedHelperBinary LABEL_ID FILENAME
+  ${If} ${FileExists} "$INSTDIR\${FILENAME}"
+    SetFileAttributes "$INSTDIR\${FILENAME}" NORMAL
+    kerminal_stage_try_${LABEL_ID}:
+      ClearErrors
+      FileOpen $R1 "$INSTDIR\${FILENAME}" a
+      ${If} ${Errors}
+        CreateDirectory "$INSTDIR\.stale"
+        StrCpy $R2 0
+        kerminal_stage_slot_${LABEL_ID}:
+          ${If} ${FileExists} "$INSTDIR\.stale\${FILENAME}.$R2.old"
+            Delete "$INSTDIR\.stale\${FILENAME}.$R2.old"
+            ${If} ${FileExists} "$INSTDIR\.stale\${FILENAME}.$R2.old"
+              IntOp $R2 $R2 + 1
+              ${If} $R2 < 100
+                Goto kerminal_stage_slot_${LABEL_ID}
+              ${EndIf}
+            ${EndIf}
+          ${EndIf}
+          ClearErrors
+          Rename "$INSTDIR\${FILENAME}" "$INSTDIR\.stale\${FILENAME}.$R2.old"
+          ${If} ${Errors}
+            SetDetailsView show
+            DetailPrint "Cannot replace locked ${FILENAME} (in-place staging failed)."
+            IfSilent kerminal_stage_abort_${LABEL_ID} 0
+            MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Unable to replace ${FILENAME} while it is in use.$\r$\n$\r$\nPlease close external AI/MCP clients or stop ${FILENAME}, then click Retry to continue, or Cancel to abort without changing your existing installation." /SD IDCANCEL IDRETRY kerminal_stage_retry_${LABEL_ID}
+            Goto kerminal_stage_abort_${LABEL_ID}
+            kerminal_stage_retry_${LABEL_ID}:
+              DetailPrint "Retrying replacement for ${FILENAME}..."
+              Sleep 500
+              Goto kerminal_stage_try_${LABEL_ID}
+            kerminal_stage_abort_${LABEL_ID}:
+              DetailPrint "Setup cancelled because ${FILENAME} could not be replaced. Your existing installation has not been changed."
+              SetErrorLevel 1
+              Abort
+          ${Else}
+            Delete /REBOOTOK "$INSTDIR\.stale\${FILENAME}.$R2.old"
+            DetailPrint "Staged active ${FILENAME} for seamless update; running sessions continue uninterrupted."
+          ${EndIf}
+      ${Else}
+        FileClose $R1
+      ${EndIf}
+  ${EndIf}
+!macroend
+
 {{#if preinstall_section}}
 {{unescape_newlines preinstall_section}}
 {{/if}}
 
-!macro CheckIfAppIsRunning
-  nsis_tauri_utils::FindProcess "${MAINBINARYNAME}.exe"
-  Pop $R0
-  ${If} $R0 = 0
-    IfSilent +2 0
-      MessageBox MB_OK|MB_ICONSTOP "$(appRunning)"
-    SetErrorLevel 1
-    Abort
-  ${EndIf}
-  nsis_tauri_utils::FindProcess "kerminal-mcp.exe"
-  Pop $R0
-  ${If} $R0 = 0
-    IfSilent +2 0
-      MessageBox MB_OK|MB_ICONSTOP "$(appRunning)"
-    SetErrorLevel 1
-    Abort
-  ${EndIf}
-!macroend
-
 Section Install
   SetOutPath $INSTDIR
 
-  !insertmacro CheckIfAppIsRunning
+  !insertmacro CheckMainAppRunning "install" 10
+  !insertmacro CleanupStaleBinaries
+  !insertmacro StageLockedHelperBinary "mcp" "kerminal-mcp.exe"
+  !insertmacro StageLockedHelperBinary "plugin" "kerminal-plugin.exe"
 
   ; Copy main executable
   File "${MAINBINARYSRCPATH}"
@@ -572,7 +656,8 @@ Function un.onInit
 FunctionEnd
 
 Section Uninstall
-  !insertmacro CheckIfAppIsRunning
+  !insertmacro CheckMainAppRunning "uninstall" 10
+  !insertmacro CheckHelperAppsRunning "uninstall"
 
   ; Delete the app directory and its content from disk
   ; Copy main executable
@@ -610,6 +695,8 @@ Section Uninstall
   {{#each resources_dirs}}
   RMDir /REBOOTOK "$INSTDIR\\{{this}}"
   {{/each}}
+  Delete /REBOOTOK "$INSTDIR\.stale\*.old"
+  RMDir /REBOOTOK "$INSTDIR\.stale"
   RMDir "$INSTDIR"
 
   ; Remove start menu shortcut
