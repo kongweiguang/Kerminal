@@ -136,6 +136,63 @@ windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Secu
 windows = { version = "=0.62.2", features = ["Win32_System_Threading"] }
 zeroize = { version = "1", features = ["derive"] }
 
+# 发行构建以体积优先（opt-level = "z"）配合 ThinLTO 与符号剥离压缩多平台安装包体积：
+# - 保留默认 panic = "unwind"，确保 GPUI/Win32 WndProc、更新器与桌面入口的 catch_unwind 边界有效；
+# - 保持默认并行 codegen-units 与 ThinLTO，避免大型 UI crate 在四平台 CI Runner 上内存暴涨或超时；
+# - 终端解析、RDP 编解码、加解密压缩及 GPUI 核心渲染循环单独保留 opt-level = 3，避免牺牲帧率与吞吐。
+[profile.release]
+opt-level = "z"
+lto = "thin"
+strip = "symbols"
+
+[profile.release.package.kerminal-terminal]
+opt-level = 3
+
+[profile.release.package.alacritty_terminal]
+opt-level = 3
+
+[profile.release.package.vte]
+opt-level = 3
+
+[profile.release.package.gpui-pre]
+opt-level = 3
+
+[profile.release.package.ironrdp-egfx]
+opt-level = 3
+
+[profile.release.package.ironrdp-egfx-native]
+opt-level = 3
+
+[profile.release.package.ironrdp-graphics]
+opt-level = 3
+
+[profile.release.package.ironrdp-session]
+opt-level = 3
+
+[profile.release.package.ironrdp-pdu]
+opt-level = 3
+
+[profile.release.package.ironrdp-bulk]
+opt-level = 3
+
+[profile.release.package.yuv]
+opt-level = 3
+
+[profile.release.package.image]
+opt-level = 3
+
+[profile.release.package.ring]
+opt-level = 3
+
+[profile.release.package.chacha20poly1305]
+opt-level = 3
+
+[profile.release.package.flate2]
+opt-level = 3
+
+[profile.release.package.argon2]
+opt-level = 3
+
 [profile.dev.package.ironrdp-egfx]
 opt-level = 2
 
