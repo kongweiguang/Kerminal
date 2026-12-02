@@ -209,6 +209,12 @@ fn stage_local_kerminal_sdk(project: &Path) {
         &sdk_root.join("sdk/protocol"),
     );
     copy_directory_without_target(&workspace_root.join("sdk/rust"), &sdk_root.join("sdk/rust"));
+    // 复用主仓库 Cargo.lock 作为离线解析基线，防止上游传递依赖被 yank 后离线测试找不到缓存替代版本。
+    fs::copy(
+        workspace_root.join("Cargo.lock"),
+        project.join("Cargo.lock"),
+    )
+    .unwrap();
 }
 
 #[test]

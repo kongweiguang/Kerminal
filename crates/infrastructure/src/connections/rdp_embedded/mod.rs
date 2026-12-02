@@ -112,9 +112,7 @@ impl IronRdpSessionFactory {
 
     /// 测试或隔离宿主可指定绝对缓存根，避免接触真实用户会话目录。
     pub fn with_cache_root(root: PathBuf) -> AppResult<Self> {
-        if !root.is_absolute() {
-            return Err(AppError::invalid("RDP 剪贴板缓存根必须为绝对路径"));
-        }
+        let root = cliprdr_cache::normalize_cache_root(root)?;
         Ok(Self::build(root))
     }
 

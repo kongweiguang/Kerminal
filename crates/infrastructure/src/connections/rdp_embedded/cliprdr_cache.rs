@@ -22,6 +22,52 @@ pub fn clipboard_cache_root() -> PathBuf {
     canonical.join("Kerminal").join("rdp-clipboard")
 }
 
+/// 规范化调用方显式提供的绝对缓存根的最长已存在祖先目录，消除 macOS `/var`/`/tmp`
+/// 等系统级软链导致的误判，同时在缓存根末端自身已存在且为链接时直接拒绝。
+///
+/// @author kongweiguang
+pub fn normalize_cache_root(root: PathBuf) -> AppResult<PathBuf> {
+    if !root.is_absolute() {
+        return Err(AppError::invalid("RDP 剪贴板缓存根必须为绝对路径"));
+    }
+    match fs::symlink_metadata(&root) {
+        Ok(metadata) => {
+            if is_link_path(&root, &metadata) || !metadata.is_dir() {
+                return Err(invalid());
+            }
+            return fs::canonicalize(&root).map_err(|error| {
+                AppError::infrastructure_with_source("规范化 RDP 剪贴板缓存目录失败", error)
+            });
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(AppError::infrastructure_with_source(
+                "读取 RDP 剪贴板缓存目录失败",
+                error,
+            ));
+        }
+    }
+    let mut existing = root.as_path();
+    let mut missing = Vec::new();
+    while !existing.exists() {
+        let Some(name) = existing.file_name() else {
+            return Ok(root);
+        };
+        missing.push(name.to_os_string());
+        let Some(parent) = existing.parent() else {
+            return Ok(root);
+        };
+        existing = parent;
+    }
+    let mut normalized = fs::canonicalize(existing).map_err(|error| {
+        AppError::infrastructure_with_source("规范化 RDP 剪贴板缓存父目录失败", error)
+    })?;
+    for part in missing.into_iter().rev() {
+        normalized.push(part);
+    }
+    Ok(normalized)
+}
+
 /// 批次只持有本次独占创建的目录，失败时可安全删除未完成内容。
 pub struct ClipboardBatchDirectory {
     session: PathBuf,
