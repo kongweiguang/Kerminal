@@ -338,11 +338,13 @@ impl CliprdrBackend for TextClipboardBackend {
         if let Some(generation) = self.file_state.remote_generation.take() {
             self.enqueue(ClipboardAction::CancelFileDownload { generation });
         }
-        if let Some(format) = formats.iter().find(|format| {
-            format
-                .name()
-                .is_some_and(|name| name.value() == "FileGroupDescriptorW")
-        }) {
+        if Self::supports_file_clipboard()
+            && let Some(format) = formats.iter().find(|format| {
+                format
+                    .name()
+                    .is_some_and(|name| name.value() == "FileGroupDescriptorW")
+            })
+        {
             self.local_hash = None;
             self.remote_hash = None;
             self.local_image_hash = None;

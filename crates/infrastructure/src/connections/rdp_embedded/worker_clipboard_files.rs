@@ -136,7 +136,7 @@ impl ClipboardFileManager {
         generation: u64,
         format: ClipboardFormatId,
     ) -> AppResult<Option<Vec<u8>>> {
-        if self.disabled {
+        if self.disabled || !TextClipboardBackend::supports_file_clipboard() {
             return Err(AppError::capability_not_supported("RDP file clipboard"));
         }
         self.synchronize(stage)?;
@@ -155,7 +155,7 @@ impl ClipboardFileManager {
         files: Vec<FileDescriptor>,
         data_id: Option<u32>,
     ) -> AppResult<()> {
-        if self.disabled {
+        if self.disabled || !TextClipboardBackend::supports_file_clipboard() {
             return Err(AppError::capability_not_supported("RDP file clipboard"));
         }
         self.synchronize(stage)?;

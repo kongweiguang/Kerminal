@@ -8,6 +8,7 @@ mod support;
 rdp_cliprdr_harness!();
 
 /// 远端文件列表经真实通道请求 SIZE 和分块，完成后发布顶层本机路径事件。
+#[cfg(windows)]
 #[tokio::test]
 async fn rdp_cliprdr_protocol_remote_download_publishes_completed_files() {
     let temp = tempfile::tempdir().expect("temp");
@@ -154,6 +155,7 @@ async fn rdp_cliprdr_protocol_remote_download_publishes_completed_files() {
 }
 
 /// 不安全名称在上游清洗前被替换为失败响应，通道随后仍可处理正常文本。
+#[cfg(windows)]
 #[tokio::test]
 async fn rdp_cliprdr_protocol_raw_rejection_keeps_clipboard_channel_usable() {
     let temp = tempfile::tempdir().expect("temp");
@@ -270,6 +272,7 @@ async fn rdp_cliprdr_protocol_raw_rejection_keeps_clipboard_channel_usable() {
 }
 
 /// 旧远端下载的延迟取消不能取消随后开始的本地文件扫描。
+#[cfg(windows)]
 #[tokio::test]
 async fn rdp_cliprdr_protocol_stale_cancel_does_not_abort_new_local_copy() {
     let temp = tempfile::tempdir().expect("temp");
@@ -349,6 +352,7 @@ async fn rdp_cliprdr_protocol_stale_cancel_does_not_abort_new_local_copy() {
 }
 
 /// 超大文件内容转换为当前 stream 的失败后，未完成批次被清理且文本通道仍可用。
+#[cfg(windows)]
 #[tokio::test]
 async fn rdp_cliprdr_protocol_oversized_content_aborts_batch_without_disconnect() {
     let temp = tempfile::tempdir().expect("temp");
@@ -481,6 +485,79 @@ async fn rdp_cliprdr_protocol_oversized_content_aborts_batch_without_disconnect(
     .await
     .expect("text event");
     assert_eq!(text, "after oversized file");
+    close.cancel();
+    manager.shutdown().await.expect("worker shutdown");
+}
+
+/// 非 Windows 平台未通告文件流能力时，即使远端广播混合或纯文件列表，也不请求文件且保留文本剪贴板可用。
+///
+/// @author kongweiguang
+#[cfg(not(windows))]
+#[tokio::test]
+async fn rdp_cliprdr_protocol_non_windows_ignores_remote_file_list_and_keeps_text_usable() {
+    let temp = tempfile::tempdir().expect("temp");
+    let (mut stage, mut manager, events, mut metadata, close) =
+        setup(temp.path().join("cache")).await;
+    let mut subscription = events.subscribe().expect("events");
+    let format = ClipboardFormatId::new(0xc123);
+    let formats = [
+        ClipboardFormat::new(format).with_name(ClipboardFormatName::FILE_LIST),
+        ClipboardFormat::new(ClipboardFormatId::CF_UNICODETEXT),
+    ];
+    receive(
+        &mut stage,
+        ClipboardPdu::FormatList(FormatList::new_unicode(&formats, true).expect("mixed list")),
+    );
+    let drained = worker_clipboard::drain(
+        &mut stage,
+        &mut metadata,
+        &events,
+        RdpSessionPhase::Connected,
+        &mut manager,
+    )
+    .await
+    .expect("drain mixed list");
+    assert!(
+        !stage
+            .get_svc_processor_mut::<CliprdrClient>()
+            .expect("channel")
+            .downcast_backend_mut::<cliprdr::TextClipboardBackend>()
+            .expect("backend")
+            .expecting_file_response(),
+        "非 Windows 不应请求远端 FileGroupDescriptorW"
+    );
+    assert!(
+        !drained.frames.is_empty(),
+        "混合列表中的文本格式仍应发起请求"
+    );
+    receive(
+        &mut stage,
+        ClipboardPdu::FormatDataResponse(FormatDataResponse::new_unicode_string("mixed text ok")),
+    );
+    worker_clipboard::drain(
+        &mut stage,
+        &mut metadata,
+        &events,
+        RdpSessionPhase::Connected,
+        &mut manager,
+    )
+    .await
+    .expect("drain text response");
+    let text = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if let Some(RdpSessionEvent::ClipboardTextReceived(text)) = subscription
+                .recv(CancellationToken::new())
+                .await
+                .expect("event")
+            {
+                break text;
+            }
+        }
+    })
+    .await
+    .expect("text event");
+    assert_eq!(text, "mixed text ok");
+    assert!(!temp.path().join("cache").exists());
     close.cancel();
     manager.shutdown().await.expect("worker shutdown");
 }
