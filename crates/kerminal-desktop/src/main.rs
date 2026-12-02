@@ -122,10 +122,27 @@ type StartupError = Arc<Mutex<Option<String>>>;
 #[action(name = "kerminal.requestQuit", no_json, no_register)]
 struct MacApplicationQuit;
 
+/// Windows 抑制系统级缺 DLL 与崩溃模态弹窗，避免第三方插件缺运行库时阻塞子进程退出与宿主握手。
+///
+/// @author kongweiguang
+#[cfg(windows)]
+fn configure_windows_process_error_mode() {
+    use windows_sys::Win32::System::Diagnostics::Debug::{
+        SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SetErrorMode,
+    };
+    // SAFETY: `SetErrorMode` 为进程级纯标志位设置，启动早期调用无线程竞争，并保留既有标志位。
+    unsafe {
+        let current = SetErrorMode(0);
+        SetErrorMode(current | SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    }
+}
+
 /// 验收参数缺少编译能力时明确拒绝，不能意外落入用户桌面启动；普通启动仍受迁移门禁保护。
 ///
 /// @author kongweiguang
 fn main() {
+    #[cfg(windows)]
+    configure_windows_process_error_mode();
     kerminal_infrastructure::ensure_rustls_ring_provider();
     #[cfg(not(feature = "acceptance-metrics"))]
     if std::env::args_os().nth(1).is_some_and(|argument| {

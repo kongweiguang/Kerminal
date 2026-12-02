@@ -284,12 +284,18 @@ impl NativeRenderer {
     /// 且文本解析为空的 `Notice` 也跳过渲染，避免留下空占位横幅或额外间距。
     ///
     /// @author kongweiguang
-    fn is_node_visible(&self, node: &NativeNode) -> bool {
+    pub(super) fn is_node_visible(&self, node: &NativeNode) -> bool {
         if !self.projection.is_visible(node) {
             return false;
         }
         if let NativeNodeKind::Notice { text, .. } = &node.kind
             && node.visible.is_none()
+            && self.projection.text(text).trim().is_empty()
+        {
+            return false;
+        }
+        // 空文本徽章不渲染空胶囊占位，避免插件尚未初始化完成或无状态标签时出现空白灰框。
+        if let NativeNodeKind::Badge { text, .. } = &node.kind
             && self.projection.text(text).trim().is_empty()
         {
             return false;

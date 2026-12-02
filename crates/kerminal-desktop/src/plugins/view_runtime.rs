@@ -71,6 +71,23 @@ fn generation(
     }
 }
 
+/// 统一解析 `view.open` 请求里的可选持久化恢复状态，禁止只提供版本号或状态体其一。
+///
+/// @author kongweiguang
+fn parse_open_saved_state(params: &Value) -> AppResult<Option<PluginViewSavedState>> {
+    match (params.get("state_version"), params.get("state")) {
+        (Some(version), Some(state)) => Ok(Some(PluginViewSavedState {
+            state_version: version
+                .as_u64()
+                .and_then(|version| version.try_into().ok())
+                .ok_or_else(|| AppError::invalid("插件视图状态版本"))?,
+            state: state.clone(),
+        })),
+        (None, None) => Ok(None),
+        _ => Err(AppError::invalid("插件视图恢复状态不完整")),
+    }
+}
+
 impl AsyncViewRuntime for DesktopViewRuntime {
     /// 指定实例重试沿用应用层登记身份及同一截止时间，绝不重放此前动作。
     fn retry_reopen(
@@ -81,6 +98,42 @@ impl AsyncViewRuntime for DesktopViewRuntime {
     ) -> RuntimeFuture<u64> {
         let runtime = self.runtime.clone();
         Box::pin(async move { runtime.retry_reopen(identity, deadline, cancellation).await })
+    }
+
+    /// 首次打开失败后的显式重试走 `retry_open`，先解除监督器失败状态再重新握手打开视图。
+    ///
+    /// @author kongweiguang
+    fn retry_open(&self, request: RuntimeRequest) -> RuntimeFuture<RuntimeReply> {
+        let runtime = self.runtime.clone();
+        let process = self.process.clone();
+        Box::pin(async move {
+            if request.method != "view.open" {
+                return Err(AppError::invalid("插件视图重试方法无效"));
+            }
+            let saved = parse_open_saved_state(&request.params)?;
+            let identity = request.identity;
+            let value = runtime
+                .retry_open(
+                    identity.clone(),
+                    request
+                        .params
+                        .get("scope")
+                        .cloned()
+                        .unwrap_or_else(|| json!({})),
+                    saved,
+                    request.deadline,
+                    request.cancellation,
+                )
+                .await?;
+            Ok(RuntimeReply {
+                process_generation: generation(
+                    process.as_ref(),
+                    runtime.as_ref(),
+                    &identity.plugin,
+                )?,
+                value,
+            })
+        })
     }
 
     /// 新建视图使用开发重载后已经确认的资源，不重新访问插件目录。
@@ -108,20 +161,7 @@ impl AsyncViewRuntime for DesktopViewRuntime {
             let identity = request.identity;
             let value = match request.method.as_str() {
                 "view.open" => {
-                    let saved = match (
-                        request.params.get("state_version"),
-                        request.params.get("state"),
-                    ) {
-                        (Some(version), Some(state)) => Some(PluginViewSavedState {
-                            state_version: version
-                                .as_u64()
-                                .and_then(|version| version.try_into().ok())
-                                .ok_or_else(|| AppError::invalid("插件视图状态版本"))?,
-                            state: state.clone(),
-                        }),
-                        (None, None) => None,
-                        _ => return Err(AppError::invalid("插件视图恢复状态不完整")),
-                    };
+                    let saved = parse_open_saved_state(&request.params)?;
                     runtime
                         .open(
                             identity.clone(),

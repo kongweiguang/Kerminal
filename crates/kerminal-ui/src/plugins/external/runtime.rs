@@ -114,6 +114,14 @@ pub trait AsyncViewRuntime: Send + Sync + 'static {
         })
     }
 
+    /// 显式重试打开尚未成功登记的视图：清除插件失败状态后再执行 `view.open`。
+    /// 默认回退到 `request`，保持无监督器测试桩向后兼容。
+    ///
+    /// @author kongweiguang
+    fn retry_open(&self, request: RuntimeRequest) -> RuntimeFuture<RuntimeReply> {
+        self.request(request)
+    }
+
     /// 带回执请求不自动重放，超时或取消后由用户或用例明确决定下一步。
     fn request(&self, request: RuntimeRequest) -> RuntimeFuture<RuntimeReply>;
 

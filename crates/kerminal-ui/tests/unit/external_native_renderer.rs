@@ -1953,3 +1953,229 @@ fn retry_resync_failure_replaces_failed_status_without_duplicate_error_banner(
         });
     });
 }
+
+/// 首次打开失败后点击「重试」必须走 `retry_open` 清除监督器失败态；且当 `ProcessState::Failed`
+/// 抢先到达时，`finish_open` 保留更具体的启动错误文案；就绪后收到 `Failed` 时必须清空代次避免假恢复。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn retry_after_initial_open_failure_uses_retry_open_and_preserves_specific_error(
+    app: &mut gpui_kit::TestAppContext,
+) {
+    use kerminal_application::{
+        AppError, ApplicationTaskExecutor, plugin_ports::PluginViewIdentity,
+    };
+    use kerminal_domain::plugins::PluginRuntimeState;
+    use serde_json::json;
+    use std::{
+        cell::RefCell,
+        rc::Rc,
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicUsize, Ordering},
+        },
+    };
+
+    #[derive(Default)]
+    struct RetryOpenRuntime {
+        normal_opens: AtomicUsize,
+        retry_opens: AtomicUsize,
+        retry_reopens: AtomicUsize,
+        cached: Mutex<Option<serde_json::Value>>,
+    }
+
+    impl super::AsyncViewRuntime for RetryOpenRuntime {
+        fn retry_open(
+            &self,
+            _request: super::RuntimeRequest,
+        ) -> super::super::runtime::RuntimeFuture<super::RuntimeReply> {
+            self.retry_opens.fetch_add(1, Ordering::SeqCst);
+            *self.cached.lock().unwrap() = Some(json!({"top_badge": "空闲"}));
+            Box::pin(async {
+                Ok(super::RuntimeReply {
+                    process_generation: 2,
+                    value: json!({"data": {"top_badge": "空闲"}}),
+                })
+            })
+        }
+
+        fn retry_reopen(
+            &self,
+            _: PluginViewIdentity,
+            _: std::time::Instant,
+            _: tokio_util::sync::CancellationToken,
+        ) -> super::super::runtime::RuntimeFuture<u64> {
+            self.retry_reopens.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async { Ok(3) })
+        }
+
+        fn request(
+            &self,
+            request: super::RuntimeRequest,
+        ) -> super::super::runtime::RuntimeFuture<super::RuntimeReply> {
+            if request.method == "view.open" {
+                self.normal_opens.fetch_add(1, Ordering::SeqCst);
+                return Box::pin(async {
+                    Err(AppError::infrastructure(
+                        "插件缺少系统运行库（DLL），无法启动（0xC0000135）",
+                    ))
+                });
+            }
+            Box::pin(async {
+                Ok(super::RuntimeReply {
+                    process_generation: 2,
+                    value: json!({}),
+                })
+            })
+        }
+
+        fn notify(&self, _: super::RuntimeRequest) -> super::super::runtime::RuntimeFuture<()> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn subscribe(
+            &self,
+            _: &PluginViewIdentity,
+        ) -> kerminal_application::AppResult<Box<dyn super::RuntimeSubscription>> {
+            Ok(Box::new(PendingSubscription))
+        }
+
+        fn cached_state(
+            &self,
+            _: &PluginViewIdentity,
+        ) -> kerminal_application::AppResult<
+            Option<kerminal_application::plugin_ports::PluginViewSavedState>,
+        > {
+            Ok(None)
+        }
+
+        fn cached_data(
+            &self,
+            _: &PluginViewIdentity,
+        ) -> kerminal_application::AppResult<Option<serde_json::Value>> {
+            Ok(self.cached.lock().unwrap().clone())
+        }
+
+        fn store_secret(
+            &self,
+            _: PluginViewIdentity,
+            _: String,
+            _: zeroize::Zeroizing<String>,
+            _: std::time::Instant,
+            _: tokio_util::sync::CancellationToken,
+        ) -> super::super::runtime::RuntimeFuture<String> {
+            Box::pin(async { Err(AppError::unsupported("测试凭据")) })
+        }
+    }
+
+    let runtime_guard = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let prepared = pending_open_plugin();
+    let identity = PluginViewIdentity {
+        plugin: prepared.id.clone(),
+        view: "main".into(),
+        instance: "retry-initial-open".into(),
+        generation: 1,
+    };
+    let view = Arc::new(
+        kerminal_plugin_protocol::native::parse_native_view(
+            br#"{"schema":1,"data":{"top_badge":""},"root":{"type":"badge","text":"$top_badge"}}"#,
+        )
+        .unwrap(),
+    );
+    let backend = Arc::new(RetryOpenRuntime::default());
+    let config = super::NativeRendererConfig {
+        prepared,
+        view,
+        identity: identity.clone(),
+        scope: json!({}),
+        saved_state: None,
+        initial_data: None,
+        runtime: backend.clone(),
+        executor: ApplicationTaskExecutor::new(runtime_guard.handle().clone()),
+        locale: "zh-CN".into(),
+        content_identity: None,
+        embedded_form: None,
+    };
+    app.update(crate::init);
+    let slot = Rc::new(RefCell::new(None));
+    let mounted = slot.clone();
+    let (_, visual) = app.add_window_view(move |window, cx| {
+        let renderer = super::NativeRenderer::mount(config, window, cx).unwrap();
+        *mounted.borrow_mut() = Some(renderer.clone());
+        gpui_kit::base::Root::new(renderer, window, cx)
+    });
+    let renderer = slot.borrow_mut().take().unwrap();
+
+    // 模拟 ProcessState::Failed 抢先于首次 view.open 失败回执到达的场景。
+    visual.update(|window, cx| {
+        renderer.update(cx, |renderer, cx| {
+            assert!(!renderer.is_node_visible(&renderer.projection.view().root));
+            renderer.event(
+                super::RuntimeEvent::ProcessState {
+                    plugin: identity.plugin.clone(),
+                    state: PluginRuntimeState::Failed,
+                },
+                window,
+                cx,
+            );
+        });
+    });
+    for _ in 0..8 {
+        runtime_guard.block_on(async { tokio::task::yield_now().await });
+        visual.run_until_parked();
+    }
+    visual.update(|window, cx| {
+        renderer.update(cx, |renderer, cx| {
+            assert_eq!(backend.normal_opens.load(Ordering::SeqCst), 1);
+            assert!(!renderer.opened);
+            assert_eq!(
+                renderer.status,
+                super::OpenStatus::Failed(
+                    "插件缺少系统运行库（DLL），无法启动（0xC0000135）".into()
+                )
+            );
+            // 首次打开失败后点击「重试」必须走 retry_open 而非普通 request。
+            renderer.retry(window, cx);
+        });
+    });
+    for _ in 0..8 {
+        runtime_guard.block_on(async { tokio::task::yield_now().await });
+        visual.run_until_parked();
+    }
+    visual.update(|window, cx| {
+        renderer.update(cx, |renderer, cx| {
+            assert_eq!(backend.retry_opens.load(Ordering::SeqCst), 1);
+            assert_eq!(renderer.status, super::OpenStatus::Ready);
+            assert_eq!(renderer.process_generation, Some(2));
+            assert!(renderer.is_node_visible(&renderer.projection.view().root));
+
+            // 已就绪状态下直接收到 ProcessState::Failed，必须清空 process_generation 并在重试时走 retry_reopen。
+            renderer.event(
+                super::RuntimeEvent::ProcessState {
+                    plugin: identity.plugin.clone(),
+                    state: PluginRuntimeState::Failed,
+                },
+                window,
+                cx,
+            );
+            assert!(renderer.process_generation.is_none());
+            assert!(matches!(renderer.status, super::OpenStatus::Failed(_)));
+            renderer.retry(window, cx);
+        });
+    });
+    for _ in 0..8 {
+        runtime_guard.block_on(async { tokio::task::yield_now().await });
+        visual.run_until_parked();
+    }
+    visual.update(|_, cx| {
+        renderer.update(cx, |renderer, _| {
+            assert_eq!(backend.retry_reopens.load(Ordering::SeqCst), 1);
+            assert_eq!(renderer.status, super::OpenStatus::Ready);
+            assert_eq!(renderer.process_generation, Some(3));
+            renderer.cancellation.cancel();
+        });
+    });
+}

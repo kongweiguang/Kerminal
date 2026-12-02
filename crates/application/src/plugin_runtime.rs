@@ -435,27 +435,33 @@ impl PluginRuntimeService {
             })
             .await
     }
-}
-
-#[async_trait]
-impl PluginRuntime for PluginRuntimeService {
-    /// 静态资源在启动快照中冻结，读取不会触发进程或文件 I/O。
-    fn prepared_plugin(&self, id: &PluginId) -> AppResult<Arc<PreparedPlugin>> {
-        dev::prepared_plugin(&self.shared, id)
-    }
-
-    /// 先登记独立实例，再发送带随机 wire 身份的打开请求，迟到回执无法命中重开实例。
-    ///
-    /// Sidecar 激活握手期间与 `call_plugin` 对齐受 `cancellation` 立即打断，取消时自动清理未完成的实例占位。
+    /// 显式重试打开尚未成功登记的视图：先清除监督器失败态再完成 `view.open`，
+    /// 避免首次启动失败（如缺 DLL 或握手超时）后点击「重试」被普通 `activate` 永久拦截。
     ///
     /// @author kongweiguang
-    async fn open(
+    pub async fn retry_open(
         &self,
         identity: PluginViewIdentity,
         scope: Value,
         state: Option<PluginViewSavedState>,
         deadline: Instant,
         cancellation: CancellationToken,
+    ) -> AppResult<Value> {
+        self.open_inner(identity, scope, state, deadline, cancellation, true)
+            .await
+    }
+
+    /// 首次打开与显式重试打开共用同一套实例登记、开发重载门禁与取消回收逻辑，仅在进程拉起策略上区分 `retry`。
+    ///
+    /// @author kongweiguang
+    async fn open_inner(
+        &self,
+        identity: PluginViewIdentity,
+        scope: Value,
+        state: Option<PluginViewSavedState>,
+        deadline: Instant,
+        cancellation: CancellationToken,
+        retry: bool,
     ) -> AppResult<Value> {
         let descriptor = self
             .shared
@@ -524,6 +530,14 @@ impl PluginRuntime for PluginRuntimeService {
                     }
                     let generation = if oneshot(&shared, &identity.plugin) {
                         0
+                    } else if retry {
+                        tokio::select! {
+                            biased;
+                            _ = token.cancelled() => {
+                                return Err(AppError::cancelled("插件视图打开已取消"));
+                            }
+                            result = shared.process.retry(&identity.plugin, deadline) => result?,
+                        }
                     } else {
                         tokio::select! {
                             biased;
@@ -577,6 +591,31 @@ impl PluginRuntime for PluginRuntimeService {
                 }
                 result
             })
+            .await
+    }
+}
+
+#[async_trait]
+impl PluginRuntime for PluginRuntimeService {
+    /// 静态资源在启动快照中冻结，读取不会触发进程或文件 I/O。
+    fn prepared_plugin(&self, id: &PluginId) -> AppResult<Arc<PreparedPlugin>> {
+        dev::prepared_plugin(&self.shared, id)
+    }
+
+    /// 先登记独立实例，再发送带随机 wire 身份的打开请求，迟到回执无法命中重开实例。
+    ///
+    /// Sidecar 激活握手期间与 `call_plugin` 对齐受 `cancellation` 立即打断，取消时自动清理未完成的实例占位。
+    ///
+    /// @author kongweiguang
+    async fn open(
+        &self,
+        identity: PluginViewIdentity,
+        scope: Value,
+        state: Option<PluginViewSavedState>,
+        deadline: Instant,
+        cancellation: CancellationToken,
+    ) -> AppResult<Value> {
+        self.open_inner(identity, scope, state, deadline, cancellation, false)
             .await
     }
 

@@ -445,7 +445,7 @@ async fn start_attempt(
 ) -> StartOutcome {
     let spawn = PluginProcess::spawn(&slot.spec, generation, router);
     tokio::pin!(spawn);
-    let process = loop {
+    let mut process = loop {
         tokio::select! {
             biased;
             control = receiver.recv() => match control {

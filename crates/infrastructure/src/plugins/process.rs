@@ -189,8 +189,13 @@ impl PluginProcess {
     }
 
     /// 握手只借用已有进程，取消等待时监督器仍可按关闭截止时间强杀和 wait。
+    ///
+    /// 若子进程在握手期间因缺少系统 DLL（Windows `0xC0000135`）或架构不兼容（`0xC000007B`）
+    /// 直接退出，优先返回可定位根因的错误文案而非笼统的管道关闭错误。
+    ///
+    /// @author kongweiguang
     pub(crate) async fn handshake(
-        &self,
+        &mut self,
         spec: &PluginProcessSpec,
         generation: u64,
         deadline: Instant,
@@ -210,7 +215,7 @@ impl PluginProcess {
         let handshake_deadline = deadline.min(Instant::now() + Duration::from_secs(10));
         let params =
             serde_json::to_value(&request).map_err(|_| AppError::invalid("插件握手参数"))?;
-        let value = self
+        let value = match self
             .rpc
             .request(
                 "initialize",
@@ -218,13 +223,46 @@ impl PluginProcess {
                 handshake_deadline,
                 CancellationToken::new(),
             )
-            .await?;
+            .await
+        {
+            Ok(value) => value,
+            Err(error) => {
+                if let Some(diagnostic) = self.diagnose_early_exit(handshake_deadline).await {
+                    return Err(diagnostic);
+                }
+                return Err(error);
+            }
+        };
         let result: InitializeResult =
             serde_json::from_value(value).map_err(|_| AppError::invalid("插件握手回复"))?;
         result
             .validate_for(&request)
             .map_err(|_| AppError::invalid("插件握手身份不匹配"))?;
         Ok(())
+    }
+
+    /// 握手失败时短暂检查子进程是否已提前退出，把 Windows 加载器退出码映射为清晰提示。
+    ///
+    /// @author kongweiguang
+    async fn diagnose_early_exit(&mut self, deadline: Instant) -> Option<AppError> {
+        let status = match self.child.try_wait() {
+            Ok(Some(status)) => {
+                self.child_reaped = true;
+                Some(status)
+            }
+            Ok(None) => {
+                let probe_deadline = deadline.min(Instant::now() + Duration::from_millis(50));
+                match timeout_at(TokioInstant::from_std(probe_deadline), self.child.wait()).await {
+                    Ok(Ok(status)) => {
+                        self.child_reaped = true;
+                        Some(status)
+                    }
+                    _ => None,
+                }
+            }
+            Err(_) => None,
+        }?;
+        diagnose_plugin_exit_status(status)
     }
 
     /// 首先请求正常退出，宽限期最多两秒；之后强杀并在同一截止时间内 wait。
@@ -286,6 +324,22 @@ impl PluginProcess {
         result
             .map_err(|_| AppError::infrastructure("插件日志任务终止"))?
             .map_err(|error| AppError::infrastructure_with_source("写入插件日志", error))
+    }
+}
+
+/// 将可明确归因的操作系统加载器退出码转为脱敏可读提示，避免把缺 DLL 掩盖成笼统管道断开。
+///
+/// @author kongweiguang
+fn diagnose_plugin_exit_status(status: std::process::ExitStatus) -> Option<AppError> {
+    let code = status.code()? as u32;
+    match code {
+        0xC000_0135 => Some(AppError::infrastructure(
+            "插件缺少系统运行库（DLL），无法启动（0xC0000135）",
+        )),
+        0xC000_007B => Some(AppError::infrastructure(
+            "插件二进制与当前系统架构不兼容（0xC000007B）",
+        )),
+        _ => None,
     }
 }
 

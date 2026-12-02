@@ -451,6 +451,13 @@ impl NativeRenderer {
 
     /// 重试只适用于明确失败的打开过程；动作失败不会借此自动重放。
     pub(super) fn open(&mut self, cx: &mut Context<Self>) {
+        self.open_inner(false, cx);
+    }
+
+    /// 首次自动打开不绕过监督器失败拦截；用户显式点击「重试」时才传 `retry = true` 清除失败态。
+    ///
+    /// @author kongweiguang
+    fn open_inner(&mut self, retry: bool, cx: &mut Context<Self>) {
         if self.open_in_flight {
             return;
         }
@@ -481,16 +488,19 @@ impl NativeRenderer {
         cx.spawn(async move |this, cx| {
             let result = executor
                 .run_cancellable(cancellation, move |token| async move {
-                    runtime
-                        .request(RuntimeRequest {
-                            identity,
-                            process_generation: None,
-                            method: "view.open".into(),
-                            params,
-                            deadline,
-                            cancellation: token,
-                        })
-                        .await
+                    let request = RuntimeRequest {
+                        identity,
+                        process_generation: None,
+                        method: "view.open".into(),
+                        params,
+                        deadline,
+                        cancellation: token,
+                    };
+                    if retry {
+                        runtime.retry_open(request).await
+                    } else {
+                        runtime.request(request).await
+                    }
                 })
                 .await;
             let _ = this.update_in(cx, |renderer, window, cx| {
@@ -537,7 +547,7 @@ impl NativeRenderer {
             return;
         }
         if !self.opened {
-            self.open(cx);
+            self.open_inner(true, cx);
             return;
         }
         if self.process_generation.is_none() {
@@ -668,9 +678,16 @@ impl NativeRenderer {
         self.open_in_flight = false;
         if !matches!(self.status, OpenStatus::Opening) {
             // 进程状态可能先于打开回执变化；成功登记仍需保留实例身份，不能再次发送 open。
-            if result.is_ok() {
-                self.opened = true;
-                self.process_generation = None;
+            // 若此前仅因广义 ProcessState::Failed 进入失败态，用本次具体启动失败原因替换笼统文案。
+            match result {
+                Ok(_) => {
+                    self.opened = true;
+                    self.process_generation = None;
+                }
+                Err(error) if !self.opened && matches!(self.status, OpenStatus::Failed(_)) => {
+                    self.status = OpenStatus::Failed(error.public_message().to_owned());
+                }
+                Err(_) => {}
             }
             cx.notify();
             return;
@@ -930,10 +947,17 @@ impl NativeRenderer {
                     PluginRuntimeState::Ready { .. }
                         if matches!(self.status, OpenStatus::Recovering) => {}
                     PluginRuntimeState::Failed => {
+                        if let Some(generation) = self.process_generation.take() {
+                            self.retired_generation = Some(generation);
+                        }
+                        self.reopen_in_flight = false;
+                        self.operation_cancellation.cancel();
+                        self.operation_cancellation = CancellationToken::new();
+                        self.pending_updates.clear();
                         self.status = OpenStatus::Failed(
                             crate::locale::text("插件进程不可用", "Plugin process unavailable")
                                 .to_string(),
-                        )
+                        );
                     }
                     _ => {}
                 }

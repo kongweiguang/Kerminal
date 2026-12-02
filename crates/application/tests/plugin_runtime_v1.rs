@@ -104,8 +104,22 @@ impl PluginProcessPort for FakeProcess {
             _ => Err(AppError::conflict("进程不可用")),
         }
     }
-    /// 测试显式重试沿用已就绪代次，不假造新的进程。
+    /// 测试显式重试清除 Failed 状态并切到新代次，真实还原监督器 `Control::Activate { retry: true }` 语义。
+    ///
+    /// @author kongweiguang
     async fn retry(&self, plugin: &PluginId, deadline: Instant) -> AppResult<u64> {
+        let was_failed = matches!(
+            *self.state.lock().expect("state lock"),
+            PluginRuntimeState::Failed
+        );
+        if was_failed {
+            self.publish(
+                plugin,
+                2,
+                PluginRuntimeState::Ready { generation: 2 },
+                "ready",
+            );
+        }
         self.activate(plugin, deadline).await
     }
     /// 通过记录参数验证服务没有把不同实例合并。
@@ -1168,4 +1182,46 @@ fn host_open_terminal_intent_validates_and_maps_safe_local_target() {
     ] {
         assert!(map_host_open_terminal_intent(unsafe_result).is_err());
     }
+}
+
+#[tokio::test]
+/// 首次打开插件失败并进入 Failed 后，普通 `open` 仍受监督器防无限重启门禁保护，
+/// 而用户显式触发的 `retry_open` 必须经 `process.retry` 清除失败态并成功完成视图打开。
+///
+/// @author kongweiguang
+async fn retry_open_clears_failed_process_after_initial_open_failure() {
+    let (service, process, plugin) = fixture();
+    let instance = identity(&plugin, "notes.editor", 1);
+    process.publish(&plugin, 1, PluginRuntimeState::Failed, "failed");
+
+    let initial_error = service
+        .open(
+            instance.clone(),
+            json!({}),
+            None,
+            deadline(),
+            CancellationToken::new(),
+        )
+        .await
+        .expect_err("normal open must not bypass supervisor failed gate");
+    assert_eq!(
+        initial_error.public_code(),
+        kerminal_application::PublicErrorCode::Conflict
+    );
+
+    let reply = service
+        .retry_open(
+            instance.clone(),
+            json!({}),
+            None,
+            deadline(),
+            CancellationToken::new(),
+        )
+        .await
+        .expect("explicit retry_open must clear failed state and open view");
+    assert_eq!(reply["data"]["ready"], true);
+    assert_eq!(
+        service.cached_data(&instance).unwrap().unwrap()["ready"],
+        true
+    );
 }
