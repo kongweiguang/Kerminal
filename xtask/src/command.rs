@@ -782,6 +782,7 @@ fn is_forbidden_dynamic_vc_crt_dll(dll_name: &str) -> bool {
         || lower.starts_with("msvcp")
         || lower.starts_with("concrt")
         || lower.starts_with("vccorlib")
+        || lower.starts_with("vcomp")
         || lower.starts_with("ucrtbased")
 }
 

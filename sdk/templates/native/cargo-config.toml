@@ -1,0 +1,8 @@
+# @author kongweiguang
+# Windows 静态链接 MSVC CRT，避免未预装 Visual C++ Redistributable（VCRUNTIME140.dll）的新电脑
+# 启动插件 Sidecar/Oneshot 时报 0xC0000135 失败。
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

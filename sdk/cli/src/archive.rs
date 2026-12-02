@@ -15,9 +15,11 @@ use kerminal_plugin_protocol::{
 };
 use tempfile::TempDir;
 
-use crate::{Result, platform_name};
+use crate::{Result, platform_name, windows_crt};
 
-/// 目录和归档最终都经过同一个协议校验，来源策略由调用方显式指定。
+/// 目录和归档最终都经过同一个协议校验与 Windows 静态 CRT 门禁，来源策略由调用方显式指定。
+///
+/// @author kongweiguang
 pub fn check(
     path: &Path,
     platform: Option<Platform>,
@@ -34,6 +36,7 @@ pub fn check(
     if let Some(platform) = platform {
         package.validate_for_platform(platform)?;
     }
+    windows_crt::validate_package_windows_binaries(root, &package, platform)?;
     Ok(package)
 }
 
@@ -145,6 +148,7 @@ pub fn package(
 ) -> Result<PathBuf> {
     let validated = validate_package(root, policy)?;
     validated.validate_for_platform(platform)?;
+    windows_crt::validate_package_windows_binaries(root, &validated, Some(platform))?;
     let name = format!(
         "{}-{}-{}.kplugin",
         validated.manifest.id,

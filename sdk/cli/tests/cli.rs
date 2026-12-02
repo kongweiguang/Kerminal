@@ -11,9 +11,56 @@ use std::{
 };
 
 use flate2::{Compression, write::GzEncoder};
-use kerminal_plugin_cli::{archive, conformance};
+use kerminal_plugin_cli::{archive, conformance, windows_crt};
 use kerminal_plugin_protocol::{ManifestPolicy, Platform};
 use serde_json::json;
+
+/// 构造最小 PE32+ 文件并写入指定导入 DLL 列表，供跨平台测试 Windows 静态 CRT 门禁。
+///
+/// @author kongweiguang
+fn minimal_pe64_with_imports(dll_names: &[&str]) -> Vec<u8> {
+    let pe_offset: usize = 0x80;
+    let opt_size: usize = 240;
+    let section_table_offset = pe_offset + 24 + opt_size;
+    let raw_section_offset: usize = 0x200;
+    let section_va: u32 = 0x1000;
+
+    let descriptor_table_size = (dll_names.len() + 1) * 20;
+    let mut section_data = vec![0u8; descriptor_table_size];
+    for (index, dll) in dll_names.iter().enumerate() {
+        let name_rva = section_va + section_data.len() as u32;
+        section_data.extend_from_slice(dll.as_bytes());
+        section_data.push(0);
+        let desc_off = index * 20;
+        section_data[desc_off..desc_off + 4].copy_from_slice(&1u32.to_le_bytes());
+        section_data[desc_off + 12..desc_off + 16].copy_from_slice(&name_rva.to_le_bytes());
+        section_data[desc_off + 16..desc_off + 20].copy_from_slice(&1u32.to_le_bytes());
+    }
+
+    let mut image = vec![0u8; raw_section_offset + section_data.len()];
+    image[0..2].copy_from_slice(b"MZ");
+    image[0x3c..0x40].copy_from_slice(&(pe_offset as u32).to_le_bytes());
+    image[pe_offset..pe_offset + 4].copy_from_slice(b"PE\0\0");
+    image[pe_offset + 6..pe_offset + 8].copy_from_slice(&1u16.to_le_bytes());
+    image[pe_offset + 20..pe_offset + 22].copy_from_slice(&(opt_size as u16).to_le_bytes());
+
+    let opt_off = pe_offset + 24;
+    image[opt_off..opt_off + 2].copy_from_slice(&0x20bu16.to_le_bytes());
+    let imp_dir = opt_off + 120;
+    image[imp_dir..imp_dir + 4].copy_from_slice(&section_va.to_le_bytes());
+    image[imp_dir + 4..imp_dir + 8].copy_from_slice(&(descriptor_table_size as u32).to_le_bytes());
+
+    let sec = section_table_offset;
+    image[sec..sec + 6].copy_from_slice(b".idata");
+    let raw_size = section_data.len() as u32;
+    image[sec + 8..sec + 12].copy_from_slice(&raw_size.to_le_bytes());
+    image[sec + 12..sec + 16].copy_from_slice(&section_va.to_le_bytes());
+    image[sec + 16..sec + 20].copy_from_slice(&raw_size.to_le_bytes());
+    image[sec + 20..sec + 24].copy_from_slice(&(raw_section_offset as u32).to_le_bytes());
+
+    image[raw_section_offset..].copy_from_slice(&section_data);
+    image
+}
 
 /// 命令继承工具链但固定当前项目，确保不存在对用户配置根的隐式依赖。
 fn cli(root: &Path, arguments: &[&str]) -> std::process::Output {
@@ -183,6 +230,8 @@ fn sidecar_template_builds_with_manifest_identity() {
     assert!(cargo.contains("kerminal-plugin-sdk"));
     assert!(cargo.contains(".kerminal-sdk/sdk/rust"));
     assert!(cargo.contains("exclude = [\".kerminal-sdk\"]"));
+    let cargo_config = fs::read_to_string(project.join(".cargo/config.toml")).unwrap();
+    assert!(cargo_config.contains("target-feature=+crt-static"));
     // 测试不访问网络创建远程克隆，在项目内构造含 Cargo.toml 与 sdk/ 的真实 .kerminal-sdk 布局。
     stage_local_kerminal_sdk(&project);
     let manifest_path = project.join("kerminal-plugin.json");
@@ -266,7 +315,11 @@ fn sidecar_package_contains_only_target_executable() {
         "runtime":{"kind":"sidecar","main":{"windows-x86_64":"bin/windows.exe","linux-x86_64":"bin/linux"}},
         "contributes":{},"views":{}
     })).unwrap()).unwrap();
-    fs::write(root.join("bin/windows.exe"), b"windows").unwrap();
+    fs::write(
+        root.join("bin/windows.exe"),
+        minimal_pe64_with_imports(&["KERNEL32.dll", "ntdll.dll"]),
+    )
+    .unwrap();
     fs::write(root.join("bin/linux"), b"linux").unwrap();
     let output = directory.path().join("out");
     let path = archive::package(
@@ -535,6 +588,8 @@ fn oneshot_template_builds_checks_packages_and_passes_conformance() {
     assert!(project.join("Cargo.toml").is_file());
     let cargo = fs::read_to_string(project.join("Cargo.toml")).unwrap();
     assert!(cargo.contains("exclude = [\".kerminal-sdk\"]"));
+    let cargo_config = fs::read_to_string(project.join(".cargo/config.toml")).unwrap();
+    assert!(cargo_config.contains("target-feature=+crt-static"));
     let manifest: serde_json::Value =
         serde_json::from_slice(&fs::read(project.join("kerminal-plugin.json")).unwrap()).unwrap();
     assert_eq!(manifest["runtime"]["kind"], "oneshot");
@@ -624,7 +679,11 @@ fn oneshot_package_contains_only_target_executable() {
         .unwrap(),
     )
     .unwrap();
-    fs::write(root.join("bin/win-oneshot.exe"), b"windows").unwrap();
+    fs::write(
+        root.join("bin/win-oneshot.exe"),
+        minimal_pe64_with_imports(&["KERNEL32.dll"]),
+    )
+    .unwrap();
     fs::write(root.join("bin/linux-oneshot"), b"linux").unwrap();
     let output = directory.path().join("out");
     let path = archive::package(
@@ -649,6 +708,120 @@ fn oneshot_package_contains_only_target_executable() {
         archive::check(
             &path,
             Some(Platform::LinuxX86_64),
+            ManifestPolicy::ThirdParty
+        )
+        .is_err()
+    );
+}
+
+#[test]
+/// Windows CRT 静态链接标志注入遵守 Cargo 环境变量优先级，不覆盖调用方既有编译参数。
+///
+/// @author kongweiguang
+fn windows_crt_rustflags_injection_respects_cargo_precedence() {
+    use std::collections::BTreeMap;
+
+    let empty = BTreeMap::new();
+    assert_eq!(
+        windows_crt::resolve_windows_crt_rustflags(Platform::LinuxX86_64, &empty),
+        None
+    );
+    assert_eq!(
+        windows_crt::resolve_windows_crt_rustflags(Platform::WindowsX86_64, &empty),
+        Some((
+            "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS".to_owned(),
+            "-C target-feature=+crt-static".to_owned()
+        ))
+    );
+
+    let with_rustflags = BTreeMap::from([("RUSTFLAGS".to_owned(), "-D warnings".to_owned())]);
+    assert_eq!(
+        windows_crt::resolve_windows_crt_rustflags(Platform::WindowsX86_64, &with_rustflags),
+        Some((
+            "RUSTFLAGS".to_owned(),
+            "-D warnings -C target-feature=+crt-static".to_owned()
+        ))
+    );
+
+    let with_encoded = BTreeMap::from([(
+        "CARGO_ENCODED_RUSTFLAGS".to_owned(),
+        "-D\x1fwarnings".to_owned(),
+    )]);
+    assert_eq!(
+        windows_crt::resolve_windows_crt_rustflags(Platform::WindowsAarch64, &with_encoded),
+        Some((
+            "CARGO_ENCODED_RUSTFLAGS".to_owned(),
+            "-D\x1fwarnings\x1f-C\x1ftarget-feature=+crt-static".to_owned()
+        ))
+    );
+
+    let already_static = BTreeMap::from([(
+        "RUSTFLAGS".to_owned(),
+        "-C target-feature=+crt-static".to_owned(),
+    )]);
+    assert_eq!(
+        windows_crt::resolve_windows_crt_rustflags(Platform::WindowsX86_64, &already_static),
+        None
+    );
+}
+
+#[test]
+/// `kerminal-plugin check/package` 必须拦截动态导入 `VCRUNTIME140.dll` 等 VC++ 运行库的 Windows 插件包。
+///
+/// @author kongweiguang
+fn package_and_check_reject_windows_dynamic_vc_crt_binary() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("input");
+    fs::create_dir_all(root.join("bin")).unwrap();
+    fs::write(
+        root.join("kerminal-plugin.json"),
+        serde_json::to_vec(&json!({
+            "schema": 1,
+            "id": "acme.dynamic",
+            "name": {"en": "Dynamic CRT Plugin"},
+            "description": {"en": "Dynamic CRT Test"},
+            "version": "1.0.0",
+            "api": "^1.0",
+            "publisher": "acme",
+            "runtime": {
+                "kind": "sidecar",
+                "main": {
+                    "windows-x86_64": "bin/sidecar.exe"
+                }
+            },
+            "contributes": {},
+            "views": {}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    fs::write(
+        root.join("bin/sidecar.exe"),
+        minimal_pe64_with_imports(&["KERNEL32.dll", "VCRUNTIME140.dll", "MSVCP140.dll"]),
+    )
+    .unwrap();
+
+    let check_error = archive::check(&root, None, ManifestPolicy::ThirdParty)
+        .expect_err("dynamic VC++ CRT imports must fail check");
+    let message = check_error.to_string();
+    assert!(message.contains("VCRUNTIME140.dll"));
+    assert!(message.contains("+crt-static"));
+
+    let output = directory.path().join("out");
+    let package_error = archive::package(
+        &root,
+        &output,
+        Platform::WindowsX86_64,
+        ManifestPolicy::ThirdParty,
+    )
+    .expect_err("dynamic VC++ CRT imports must fail package");
+    assert!(package_error.to_string().contains("VCRUNTIME140.dll"));
+
+    fs::write(root.join("bin/sidecar.exe"), b"not-a-valid-pe").unwrap();
+    assert!(
+        archive::check(
+            &root,
+            Some(Platform::WindowsX86_64),
             ManifestPolicy::ThirdParty
         )
         .is_err()

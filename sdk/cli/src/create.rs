@@ -103,6 +103,10 @@ pub fn create_with_backend(
                 "Cargo.toml",
                 include_str!("../../templates/native/Cargo.toml.in"),
             ));
+            files.push((
+                ".cargo/config.toml",
+                include_str!("../../templates/native/cargo-config.toml"),
+            ));
         }
         CreateBackend::Oneshot => {
             files.push((
@@ -112,6 +116,10 @@ pub fn create_with_backend(
             files.push((
                 "Cargo.toml",
                 include_str!("../../templates/native/Cargo.oneshot.toml.in"),
+            ));
+            files.push((
+                ".cargo/config.toml",
+                include_str!("../../templates/native/cargo-config.toml"),
             ));
         }
     }

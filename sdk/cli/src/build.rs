@@ -13,7 +13,7 @@ use kerminal_plugin_protocol::{
     validate_package_path,
 };
 
-use crate::{Result, platform_name};
+use crate::{Result, platform_name, windows_crt};
 
 const OWNER_MARKER: &[u8] = b"kerminal-plugin build v1\n";
 
@@ -78,13 +78,16 @@ pub fn build(
             if project.join("Cargo.toml").is_file() {
                 let target = rust_target(platform)?;
                 let target_dir = metadata.join("sidecar-target");
-                let status = Command::new("cargo")
+                let mut command = Command::new("cargo");
+                command
                     .current_dir(&project)
                     .env("CARGO_TARGET_DIR", &target_dir)
                     .env("KERMINAL_PLUGIN_ID", &manifest.id)
                     .env("KERMINAL_PLUGIN_VERSION", &manifest.version)
-                    .args(["build", "--release", "--target", target])
-                    .status()?;
+                    .args(["build", "--release", "--target", target]);
+                // Windows 插件二进制必须静态链接 MSVC CRT，避免全新系统缺少 VCRUNTIME140.dll 无法拉起。
+                windows_crt::apply_windows_crt_static_flags(&mut command, platform);
+                let status = command.status()?;
                 if !status.success() {
                     return Err(format!("{runtime_label} 构建失败").into());
                 }
@@ -96,7 +99,10 @@ pub fn build(
                         .parent()
                         .ok_or_else(|| format!("{runtime_label} 输出缺少父目录"))?,
                 )?;
-                fs::copy(artifact, destination)?;
+                fs::copy(artifact, &destination)?;
+                if windows_crt::is_windows_platform(platform) {
+                    windows_crt::validate_windows_binary_crt_imports(&destination)?;
+                }
             }
         }
         PluginRuntime::None { .. } => {}
@@ -109,6 +115,7 @@ pub fn build(
         PluginRuntime::None { .. } => selected.unwrap_or(Platform::Any),
     };
     package.validate_for_platform(platform)?;
+    windows_crt::validate_package_windows_binaries(&staged, &package, Some(platform))?;
     ensure_owner(&owner)?;
     let previous = temporary.path().join("previous");
     let output_now = match fs::symlink_metadata(&output) {
