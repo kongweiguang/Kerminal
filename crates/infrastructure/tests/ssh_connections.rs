@@ -607,6 +607,163 @@ async fn authenticated_probe_distinguishes_supported_shells() {
     }
 }
 
+/// 公网链路或重连抖动下 POSIX 探针耗时超过 1 秒时仍应识别 Bash，不能提前超时降级成无集成 shell。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn shell_probe_tolerates_wan_latency_beyond_one_second() {
+    let server = SshServerFixture::spawn(SshServerOptions {
+        shell_probe_kind: RemoteShellKind::Bash,
+        shell_probe_delay: std::time::Duration::from_millis(1_200),
+        ..SshServerOptions::default()
+    })
+    .await
+    .expect("loopback server starts");
+    let (mut profile, credentials) = password_setup(&server);
+    profile.shell_dialect = RemoteShellDialect::Unknown;
+    let host_id = profile.host_id.clone();
+    let known_hosts = trusted_known_hosts(&server, &profile.endpoint);
+    let service = connection_service(profile, credentials, known_hosts);
+    let lease = service
+        .connect(
+            host_id,
+            ConnectionIntent::Terminal,
+            CancellationToken::new(),
+        )
+        .await
+        .expect("trusted SSH connection succeeds");
+
+    assert_eq!(lease.shell_kind(), RemoteShellKind::Bash);
+    assert_eq!(lease.shell_dialect(), RemoteShellDialect::Posix);
+    lease
+        .close_until(
+            tokio::time::Instant::now() + std::time::Duration::from_secs(2),
+            "slow shell probe test complete",
+        )
+        .await
+        .expect("all ssh tasks close within one deadline");
+    server.shutdown().await;
+}
+
+/// 非交互 shell 启动脚本输出超过 512 字节但仍在有界上限内时，仍应正确提取独立行上的 nonce 标记。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn shell_probe_tolerates_startup_chatter_beyond_512_bytes() {
+    let mut stdout_prefix = vec![b'B'; 600];
+    stdout_prefix.push(b'\n');
+    let stderr_prefix = vec![b'E'; 600];
+    let server = SshServerFixture::spawn(SshServerOptions {
+        shell_probe_kind: RemoteShellKind::Bash,
+        shell_probe_stdout_prefix: stdout_prefix,
+        shell_probe_stderr_prefix: stderr_prefix,
+        ..SshServerOptions::default()
+    })
+    .await
+    .expect("loopback server starts");
+    let (mut profile, credentials) = password_setup(&server);
+    profile.shell_dialect = RemoteShellDialect::Unknown;
+    let host_id = profile.host_id.clone();
+    let known_hosts = trusted_known_hosts(&server, &profile.endpoint);
+    let service = connection_service(profile, credentials, known_hosts);
+    let lease = service
+        .connect(
+            host_id,
+            ConnectionIntent::Terminal,
+            CancellationToken::new(),
+        )
+        .await
+        .expect("trusted SSH connection succeeds");
+
+    assert_eq!(lease.shell_kind(), RemoteShellKind::Bash);
+    assert_eq!(lease.shell_dialect(), RemoteShellDialect::Posix);
+    lease
+        .close_until(
+            tokio::time::Instant::now() + std::time::Duration::from_secs(2),
+            "verbose shell probe test complete",
+        )
+        .await
+        .expect("all ssh tasks close within one deadline");
+    server.shutdown().await;
+}
+
+/// 服务端发完 Success、marker、ExitStatus(0) 与 EOF 但滞后发送 Close 时，客户端应主动收尾并识别 shell。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn shell_probe_completes_on_exit_and_eof_without_waiting_for_remote_close() {
+    let server = SshServerFixture::spawn(SshServerOptions {
+        shell_probe_kind: RemoteShellKind::Bash,
+        shell_probe_omit_close: true,
+        ..SshServerOptions::default()
+    })
+    .await
+    .expect("loopback server starts");
+    let (mut profile, credentials) = password_setup(&server);
+    profile.shell_dialect = RemoteShellDialect::Unknown;
+    let host_id = profile.host_id.clone();
+    let known_hosts = trusted_known_hosts(&server, &profile.endpoint);
+    let service = connection_service(profile, credentials, known_hosts);
+    let lease = service
+        .connect(
+            host_id,
+            ConnectionIntent::Terminal,
+            CancellationToken::new(),
+        )
+        .await
+        .expect("trusted SSH connection succeeds");
+
+    assert_eq!(lease.shell_kind(), RemoteShellKind::Bash);
+    assert_eq!(lease.shell_dialect(), RemoteShellDialect::Posix);
+    lease
+        .close_until(
+            tokio::time::Instant::now() + std::time::Duration::from_secs(2),
+            "eof-without-close shell probe test complete",
+        )
+        .await
+        .expect("all ssh tasks close within one deadline");
+    server.shutdown().await;
+}
+
+/// 恶意或异常远端在探测阶段输出超出有界上限的字节时仍必须中止探测并安全降级，不能无界缓冲。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn shell_probe_still_enforces_bounded_output_limit() {
+    let mut stdout_prefix = vec![b'X'; 20 * 1024];
+    stdout_prefix.push(b'\n');
+    let server = SshServerFixture::spawn(SshServerOptions {
+        shell_probe_kind: RemoteShellKind::Bash,
+        shell_probe_stdout_prefix: stdout_prefix,
+        ..SshServerOptions::default()
+    })
+    .await
+    .expect("loopback server starts");
+    let (mut profile, credentials) = password_setup(&server);
+    profile.shell_dialect = RemoteShellDialect::Unknown;
+    let host_id = profile.host_id.clone();
+    let known_hosts = trusted_known_hosts(&server, &profile.endpoint);
+    let service = connection_service(profile, credentials, known_hosts);
+    let lease = service
+        .connect(
+            host_id,
+            ConnectionIntent::Terminal,
+            CancellationToken::new(),
+        )
+        .await
+        .expect("trusted SSH connection still falls back safely");
+
+    assert_eq!(lease.shell_kind(), RemoteShellKind::Unknown);
+    lease
+        .close_until(
+            tokio::time::Instant::now() + std::time::Duration::from_secs(2),
+            "bounded shell probe test complete",
+        )
+        .await
+        .expect("all ssh tasks close within one deadline");
+    server.shutdown().await;
+}
+
 /// 应用保存器生成的 proxy-UUID scope 必须通过生产 SSH route 校验并到达同一 vault resolver。
 #[tokio::test]
 async fn generated_proxy_scope_reaches_runtime_credential_resolver() {

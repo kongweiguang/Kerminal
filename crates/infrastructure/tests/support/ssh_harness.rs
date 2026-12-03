@@ -69,6 +69,14 @@ pub struct SshServerOptions {
     pub send_shell_exit_signal: bool,
     /// 模拟只读 nonce shell probe 的应答类型；Unknown 继续使用普通 exec fixture 响应。
     pub shell_probe_kind: RemoteShellKind,
+    /// 模拟高延迟链路或远端 shell 启动耗时，覆盖探针超时门禁。
+    pub shell_probe_delay: Duration,
+    /// 模拟非交互 shell 启动脚本在 marker 之前输出的 stdout 文本。
+    pub shell_probe_stdout_prefix: Vec<u8>,
+    /// 模拟非交互 shell 启动脚本在探针期间输出的 stderr 警告文本。
+    pub shell_probe_stderr_prefix: Vec<u8>,
+    /// 发送 ExitStatus 与 EOF 后暂不主动发送 Close，验证客户端不因滞后 Close 误判超时。
+    pub shell_probe_omit_close: bool,
     /// 覆盖 server-sig-algs 与 host key 广告的算法列表；None 保留 russh 默认安全列表。
     /// 用例借此模拟只公布 rsa-sha2-*、只保留旧 ssh-rsa 或完全不支持的 peer。
     pub preferred_key_algorithms: Option<Vec<russh::keys::Algorithm>>,
@@ -97,6 +105,10 @@ impl Default for SshServerOptions {
             close_shell_without_exit_status: false,
             send_shell_exit_signal: false,
             shell_probe_kind: RemoteShellKind::Unknown,
+            shell_probe_delay: Duration::ZERO,
+            shell_probe_stdout_prefix: Vec::new(),
+            shell_probe_stderr_prefix: Vec::new(),
+            shell_probe_omit_close: false,
             preferred_key_algorithms: None,
         }
     }
@@ -492,12 +504,25 @@ impl server::Handler for FixtureHandler {
             return Ok(());
         }
         if let Some(marker) = shell_probe_marker(command, self.options.shell_probe_kind) {
-            let mut response = marker;
+            if !self.options.shell_probe_delay.is_zero() {
+                tokio::time::sleep(self.options.shell_probe_delay).await;
+            }
+            if !self.options.shell_probe_stderr_prefix.is_empty() {
+                session.extended_data(
+                    channel,
+                    1,
+                    self.options.shell_probe_stderr_prefix.clone(),
+                )?;
+            }
+            let mut response = self.options.shell_probe_stdout_prefix.clone();
+            response.extend_from_slice(&marker);
             response.push(b'\n');
             session.data(channel, response)?;
             session.exit_status_request(channel, 0)?;
             session.eof(channel)?;
-            session.close(channel)?;
+            if !self.options.shell_probe_omit_close {
+                session.close(channel)?;
+            }
             return Ok(());
         }
         if self.options.exec_burst_chunks == 0 {
