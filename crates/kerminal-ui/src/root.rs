@@ -5236,6 +5236,18 @@ impl RootView {
             self.refresh_tool_rail_panel_theme(cx);
             return;
         }
+        if preferences::terminal_interaction_only_update(self.settings_snapshot.as_ref(), &settings)
+        {
+            let show_tab_numbers = settings.terminal.show_tab_numbers;
+            let confirm_terminal_close = settings.terminal.confirm_close_tab;
+            self.settings_snapshot = Some(settings);
+            self.workspace_tabs_view.update(cx, |tabs, cx| {
+                tabs.set_show_tab_numbers(show_tab_numbers, cx);
+                tabs.set_confirm_terminal_close(confirm_terminal_close, cx);
+            });
+            cx.notify();
+            return;
+        }
         let layout = settings.workbench_layout.clone();
         let restore_layout = workbench::should_restore_workbench_layout_for_window(
             self.window_role,

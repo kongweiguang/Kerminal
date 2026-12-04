@@ -280,7 +280,8 @@ impl PreferencesPanel {
     }
 
     /// 供关闭终端确认弹框的“不再提示”经单一偏好写者更新 `confirm_close_tab`，
-    /// 与设置页开关共享即时预览、400ms 防抖 CAS 保存及多窗口同步路径。
+    /// 与设置页开关共享即时预览、CAS 保存及多窗口同步路径；单次离散确认立即发起保存，
+    /// 避免关闭副窗口末标签或短时间内退出应用时被 400ms 防抖延迟阻断。
     ///
     /// @author kongweiguang
     pub(crate) fn set_confirm_close_tab(&mut self, enabled: bool, cx: &mut Context<Self>) -> bool {
@@ -303,6 +304,13 @@ impl PreferencesPanel {
             },
             cx,
         );
+        if self.settings_input_errors.is_empty()
+            && self.settings.as_ref().is_some_and(|draft| {
+                matches!(draft.status(), DraftStatus::Ready | DraftStatus::Failed)
+            })
+        {
+            self.save_settings(cx);
+        }
         true
     }
 

@@ -13,7 +13,7 @@ use crate::{
         InterfaceDensityMetrics, RuntimePreferences, app_palette_only_update,
         apply_notification_settings, background_settings_from_snapshot,
         interaction_policy_from_snapshot, interface_density_metrics_from_snapshot,
-        workbench_layout_only_update,
+        terminal_interaction_only_update, workbench_layout_only_update,
     },
     terminal_background::TerminalBackgroundSettings,
     terminal_interaction::TerminalInteractionPolicy,
@@ -216,6 +216,34 @@ fn palette_change_does_not_hide_other_runtime_changes() {
     next.terminal = baseline.terminal.clone();
     next.keybindings.clear();
     assert!(!app_palette_only_update(Some(&baseline), &next));
+}
+
+/// 仅切换纯交互或标签行为开关时应走轻量快路径，不重扫字体、不触发终端 resize；伴随其它变化则回退完整投影。
+///
+/// @author kongweiguang
+#[test]
+fn terminal_interaction_flags_use_lightweight_projection_without_hiding_other_changes() {
+    let baseline = SettingsSnapshot::default();
+    assert!(!terminal_interaction_only_update(None, &baseline));
+    assert!(terminal_interaction_only_update(Some(&baseline), &baseline));
+
+    let mut next = baseline.clone();
+    next.terminal.confirm_close_tab = !baseline.terminal.confirm_close_tab;
+    next.terminal.show_tab_numbers = !baseline.terminal.show_tab_numbers;
+    next.terminal.selection_copy = !baseline.terminal.selection_copy;
+    next.terminal.confirm_multiline_paste = !baseline.terminal.confirm_multiline_paste;
+    assert!(terminal_interaction_only_update(Some(&baseline), &next));
+
+    next.terminal.font_size += 1;
+    assert!(!terminal_interaction_only_update(Some(&baseline), &next));
+
+    let mut with_bell = baseline.clone();
+    with_bell.terminal.confirm_close_tab = false;
+    with_bell.terminal.cursor_blink = !baseline.terminal.cursor_blink;
+    assert!(!terminal_interaction_only_update(
+        Some(&baseline),
+        &with_bell
+    ));
 }
 
 /// 外观只切换同一主题的浅深色盘，遗留的独立主题字段不得覆盖当前主题身份。

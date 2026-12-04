@@ -12,7 +12,7 @@ use gpui_kit::{
     AppContext as _, Bounds, Context, Entity, EventEmitter, ParentElement as _, Pixels, Point,
     ScrollHandle, SharedString, Styled as _, Subscription, Task, Window,
     component::{
-        Disableable as _, Sizable as _, WindowExt as _,
+        Disableable as _, FocusableExt as _, Sizable as _, WindowExt as _,
         button::ButtonVariant,
         checkbox::Checkbox,
         input::{InputEvent, InputState},
@@ -1610,34 +1610,16 @@ impl WorkspaceTabs {
                 .cancel_text(cancel_text.clone())
                 .when(show_dont_ask_again, |alert| {
                     alert.child(
-                        div()
+                        Checkbox::new("workspace-tab-close-dont-ask-again")
                             .w_full()
-                            .min_w(px(0.))
-                            .pt_1()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(
-                                Checkbox::new("workspace-tab-close-dont-ask-again")
-                                    .w_full()
-                                    .small()
-                                    .checked(dont_ask_again)
-                                    .disabled(!can_disable_now)
-                                    .label(crate::locale::text(
-                                        "关闭时不再提示",
-                                        "Don't ask again when closing",
-                                    ))
-                                    .on_change(move |checked, window, app| {
-                                        let next = *checked;
-                                        checkbox_entity.update(app, |tabs, cx| {
-                                            tabs.set_active_close_confirmation_dont_ask_again(
-                                                request_id, next,
-                                            );
-                                            cx.notify();
-                                        });
-                                        window.refresh();
-                                    }),
-                            )
+                            .small()
+                            .focus_ring(true)
+                            .checked(dont_ask_again)
+                            .disabled(!can_disable_now)
+                            .label(crate::locale::text(
+                                "关闭时不再提示",
+                                "Don't ask again when closing",
+                            ))
                             .child(
                                 div()
                                     .text_size(theme.text_xs)
@@ -1646,7 +1628,17 @@ impl WorkspaceTabs {
                                         "可在「设置 → 终端 → 操作与连接」中重新开启。",
                                         "Re-enable anytime in Settings → Terminal → Interaction and connections.",
                                     )),
-                            ),
+                            )
+                            .on_change(move |checked, window, app| {
+                                let next = *checked;
+                                checkbox_entity.update(app, |tabs, cx| {
+                                    tabs.set_active_close_confirmation_dont_ask_again(
+                                        request_id, next,
+                                    );
+                                    cx.notify();
+                                });
+                                window.refresh();
+                            }),
                     )
                 })
                 .on_ok(move |_, window, app| {

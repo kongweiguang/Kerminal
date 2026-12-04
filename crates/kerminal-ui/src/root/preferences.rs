@@ -134,6 +134,25 @@ pub(super) fn app_palette_only_update(
     comparable == *next
 }
 
+/// 仅改变纯交互/标签行为开关时只同步快照与标签栏状态，避免重新枚举字体、触发 PTY resize 或重推终端色盘。
+/// 比较完整快照确保伴随其它字段同时变化（如外部合并或主题变更）时仍走完整投影。
+///
+/// @author kongweiguang
+pub(super) fn terminal_interaction_only_update(
+    previous: Option<&SettingsSnapshot>,
+    next: &SettingsSnapshot,
+) -> bool {
+    let Some(previous) = previous else {
+        return false;
+    };
+    let mut comparable = previous.clone();
+    comparable.terminal.confirm_close_tab = next.terminal.confirm_close_tab;
+    comparable.terminal.show_tab_numbers = next.terminal.show_tab_numbers;
+    comparable.terminal.selection_copy = next.terminal.selection_copy;
+    comparable.terminal.confirm_multiline_paste = next.terminal.confirm_multiline_paste;
+    comparable == *next
+}
+
 /// Profile 保存回执仅刷新现有目录实体；已运行的 Tab、pane 和 session 保留原绑定。
 ///
 /// @author kongweiguang
