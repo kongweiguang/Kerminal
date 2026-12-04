@@ -1315,7 +1315,9 @@ fn close_confirmation_for_shared_workbench_preserves_running_transfers() {
 /// @author kongweiguang
 mod close_confirmation_gpui {
     use super::*;
-    use crate::features::workspace_tabs::WorkspaceTabCloseConfirmationFocusPhase;
+    use crate::features::workspace_tabs::{
+        WorkspaceTabCloseConfirmationFocusPhase, WorkspaceTabCloseConfirmationPreferenceHook,
+    };
     use gpui::component::{
         WindowExt as _,
         dialog::{Cancel, Confirm},
@@ -1529,6 +1531,194 @@ mod close_confirmation_gpui {
                 assert_eq!(window.focused(app).as_ref(), Some(&harness.before));
             });
         });
+    }
+
+    /// 外部直接关闭弹层时不应把关闭确认门禁永久卡死，再次请求关闭须自愈并撤销旧焦点票据。
+    ///
+    /// @author kongweiguang
+    #[gpui::test]
+    fn external_dialog_close_self_heals_stale_latch_and_cancels_focus(cx: &mut TestAppContext) {
+        let (harness, cx) = fixture(cx);
+        open_confirmation(&harness, cx);
+        cx.update(|window, app| {
+            window.close_dialog(app);
+            assert!(!window.has_active_dialog(app));
+        });
+        draw_dialog(cx);
+
+        open_confirmation(&harness, cx);
+        cx.dispatch_action(Confirm { secondary: false });
+        cx.run_until_parked();
+        cx.update(|window, app| {
+            assert!(!window.has_active_dialog(app));
+            harness.read_with(app, |harness, _| {
+                assert_eq!(
+                    *harness.phases.borrow(),
+                    vec![
+                        WorkspaceTabCloseConfirmationFocusPhase::Requested,
+                        WorkspaceTabCloseConfirmationFocusPhase::Cancelled,
+                        WorkspaceTabCloseConfirmationFocusPhase::Requested,
+                        WorkspaceTabCloseConfirmationFocusPhase::Confirmed,
+                    ],
+                );
+                assert_eq!(
+                    *harness.events.borrow(),
+                    vec![WorkspaceTabEvent::Close(harness.tab_id.clone())]
+                );
+            });
+        });
+    }
+
+    /// 勾选“关闭时不再提示”并确认后，应通过偏好钩子关闭后续确认弹窗，再次关闭不再弹窗。
+    ///
+    /// @author kongweiguang
+    #[gpui::test]
+    fn dont_ask_again_checked_and_confirmed_disables_future_prompts(cx: &mut TestAppContext) {
+        let (harness, cx) = fixture(cx);
+        let disable_calls = Rc::new(Cell::new(0usize));
+        let disable_calls_for_hook = disable_calls.clone();
+        let tabs_for_hook = cx.update(|_, app| harness.read(app).tabs.clone());
+        cx.update(|_, app| {
+            tabs_for_hook.update(app, |tabs, cx| {
+                let tabs_weak = tabs_for_hook.downgrade();
+                tabs.set_close_confirmation_preference_hook(
+                    Some(WorkspaceTabCloseConfirmationPreferenceHook {
+                        can_disable: Rc::new(|_| true),
+                        disable: Rc::new(move |app| {
+                            disable_calls_for_hook.set(disable_calls_for_hook.get() + 1);
+                            if let Some(tabs) = tabs_weak.upgrade() {
+                                tabs.update(app, |tabs, cx| {
+                                    tabs.set_confirm_terminal_close(false, cx);
+                                });
+                            }
+                        }),
+                    }),
+                    cx,
+                );
+            });
+        });
+
+        open_confirmation(&harness, cx);
+        let checkbox_center = cx.update(|window, _| {
+            let checkbox_id: gpui::ElementId = "workspace-tab-close-dont-ask-again".into();
+            gpui::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|node| node.visible() && node.path().last() == Some(&checkbox_id))
+                .expect("dont-ask-again checkbox must render when preferences are editable")
+                .bounds()
+                .center()
+        });
+        cx.simulate_click(checkbox_center, gpui::Modifiers::none());
+        draw_dialog(cx);
+
+        cx.dispatch_action(Confirm { secondary: false });
+        cx.run_until_parked();
+        cx.update(|window, app| {
+            assert!(!window.has_active_dialog(app));
+            assert_eq!(disable_calls.get(), 1);
+            harness.read_with(app, |harness, _| {
+                assert_eq!(harness.events.borrow().len(), 1);
+            });
+        });
+
+        // 偏好生效后，再次关闭终端标签直接发出关闭事件，不再弹出确认框。
+        cx.update(|window, app| {
+            let (tabs, tab_id) = harness.read_with(app, |harness, _| {
+                (harness.tabs.clone(), harness.tab_id.clone())
+            });
+            tabs.update(app, |tabs, cx| tabs.request_close_tab(tab_id, window, cx));
+            assert!(!window.has_active_dialog(app));
+        });
+        cx.run_until_parked();
+        cx.update(|_, app| {
+            harness.read_with(app, |harness, _| {
+                assert_eq!(harness.events.borrow().len(), 2);
+            });
+        });
+    }
+
+    /// 勾选“关闭时不再提示”但取消关闭时，不得落盘修改设置，也不得关闭标签。
+    ///
+    /// @author kongweiguang
+    #[gpui::test]
+    fn dont_ask_again_checked_and_cancelled_keeps_confirmation_enabled(cx: &mut TestAppContext) {
+        let (harness, cx) = fixture(cx);
+        let disable_calls = Rc::new(Cell::new(0usize));
+        let disable_calls_for_hook = disable_calls.clone();
+        cx.update(|_, app| {
+            let tabs = harness.read(app).tabs.clone();
+            tabs.update(app, |tabs, cx| {
+                tabs.set_close_confirmation_preference_hook(
+                    Some(WorkspaceTabCloseConfirmationPreferenceHook {
+                        can_disable: Rc::new(|_| true),
+                        disable: Rc::new(move |_| {
+                            disable_calls_for_hook.set(disable_calls_for_hook.get() + 1);
+                        }),
+                    }),
+                    cx,
+                );
+            });
+        });
+
+        open_confirmation(&harness, cx);
+        let checkbox_center = cx.update(|window, _| {
+            let checkbox_id: gpui::ElementId = "workspace-tab-close-dont-ask-again".into();
+            gpui::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|node| node.visible() && node.path().last() == Some(&checkbox_id))
+                .expect("dont-ask-again checkbox must render")
+                .bounds()
+                .center()
+        });
+        cx.simulate_click(checkbox_center, gpui::Modifiers::none());
+        draw_dialog(cx);
+
+        cx.dispatch_action(Cancel);
+        cx.run_until_parked();
+        cx.update(|window, app| {
+            assert!(!window.has_active_dialog(app));
+            assert_eq!(disable_calls.get(), 0);
+            harness.read_with(app, |harness, _| {
+                assert!(harness.events.borrow().is_empty());
+            });
+        });
+
+        // 下次关闭依然弹窗，且默认恢复未勾选。
+        open_confirmation(&harness, cx);
+        cx.dispatch_action(Confirm { secondary: false });
+        cx.run_until_parked();
+        assert_eq!(disable_calls.get(), 0);
+    }
+
+    /// 只读或冲突锁定态下不得展示可写的“关闭时不再提示”复选框。
+    ///
+    /// @author kongweiguang
+    #[gpui::test]
+    fn locked_preferences_hides_dont_ask_again_checkbox(cx: &mut TestAppContext) {
+        let (harness, cx) = fixture(cx);
+        cx.update(|_, app| {
+            let tabs = harness.read(app).tabs.clone();
+            tabs.update(app, |tabs, cx| {
+                tabs.set_close_confirmation_preference_hook(
+                    Some(WorkspaceTabCloseConfirmationPreferenceHook {
+                        can_disable: Rc::new(|_| false),
+                        disable: Rc::new(|_| {}),
+                    }),
+                    cx,
+                );
+            });
+        });
+
+        open_confirmation(&harness, cx);
+        let has_checkbox = cx.update(|window, _| {
+            let checkbox_id: gpui::ElementId = "workspace-tab-close-dont-ask-again".into();
+            gpui::base::test_support::snapshots(window)
+                .into_iter()
+                .any(|node| node.visible() && node.path().last() == Some(&checkbox_id))
+        });
+        assert!(!has_checkbox);
+        cx.dispatch_action(Cancel);
+        cx.run_until_parked();
     }
 }
 

@@ -197,6 +197,41 @@ fn mcp_and_about_search_stay_inside_the_settings_pages() {
     }
 }
 
+/// 搜索关闭终端确认相关中英文关键词应直达终端“操作与连接”区块，避免用户找不到已有开关。
+///
+/// @author kongweiguang
+#[test]
+fn terminal_close_confirmation_search_locates_interaction_panel() {
+    for query in [
+        "关闭",
+        "确认",
+        "弹框",
+        "弹窗",
+        "关闭确认",
+        "关闭弹框",
+        "关闭弹窗",
+        "close",
+        "confirm",
+        "dialog",
+    ] {
+        let selection = resolve_navigation_search_selection(
+            query,
+            PreferencesSection::Appearance,
+            None,
+            None,
+            false,
+        );
+        assert!(selection.has_matches, "{query}");
+        assert_eq!(selection.section, PreferencesSection::Terminal, "{query}");
+        assert_eq!(
+            selection.selected_target.as_deref(),
+            Some("settings-terminal-interaction-panel"),
+            "{query}"
+        );
+        assert_eq!(selection.scroll_index, Some(1), "{query}");
+    }
+}
+
 /// 扩展分类收回设置弹框后，常用中英文关键词都应定位到同一内嵌页面。
 /// @author kongweiguang
 #[test]

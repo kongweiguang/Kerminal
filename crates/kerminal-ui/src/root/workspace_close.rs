@@ -1362,6 +1362,10 @@ impl RootView {
         window: &mut Window,
         cx: &mut Context<RootView>,
     ) {
+        if !window.has_active_dialog(cx) {
+            self.pending_close_tab_confirmation_focus = None;
+            self.pending_close_batch_confirmation_focus = None;
+        }
         let focus = self.capture_close_tab_focus_for_tab(&tab_id, window, cx);
         if let Some(request_id) = self.workspace_tabs_view.update(cx, |tabs, tabs_cx| {
             tabs.request_close_tab_from_root_with_prepared_focus(tab_id.clone(), window, tabs_cx)

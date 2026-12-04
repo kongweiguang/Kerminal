@@ -4209,6 +4209,27 @@ impl RootView {
                 )),
                 cx,
             );
+            let can_disable_panel = preferences_panel.downgrade();
+            let disable_panel = preferences_panel.downgrade();
+            tabs.set_close_confirmation_preference_hook(
+                Some(
+                    crate::features::workspace_tabs::WorkspaceTabCloseConfirmationPreferenceHook {
+                        can_disable: std::rc::Rc::new(move |app| {
+                            can_disable_panel
+                                .upgrade()
+                                .is_some_and(|panel| panel.read(app).can_edit_settings())
+                        }),
+                        disable: std::rc::Rc::new(move |app| {
+                            if let Some(panel) = disable_panel.upgrade() {
+                                panel.update(app, |panel, cx| {
+                                    panel.set_confirm_close_tab(false, cx);
+                                });
+                            }
+                        }),
+                    },
+                ),
+                cx,
+            );
         });
         let workspace_tabs_create_subscription = cx.subscribe_in(
             &workspace_tabs_view,

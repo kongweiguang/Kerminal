@@ -272,6 +272,40 @@ impl PreferencesPanel {
         }
     }
 
+    /// 查询普通设置当前是否已加载且允许修改；供关闭确认弹框的“不再提示”复用同一只读与冲突门禁。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn can_edit_settings(&self) -> bool {
+        self.settings.is_some() && !self.settings_controls_locked()
+    }
+
+    /// 供关闭终端确认弹框的“不再提示”经单一偏好写者更新 `confirm_close_tab`，
+    /// 与设置页开关共享即时预览、400ms 防抖 CAS 保存及多窗口同步路径。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn set_confirm_close_tab(&mut self, enabled: bool, cx: &mut Context<Self>) -> bool {
+        if self.settings_controls_locked() {
+            return false;
+        }
+        let Some(current) = self
+            .settings
+            .as_ref()
+            .map(|draft| draft.value().terminal.confirm_close_tab)
+        else {
+            return false;
+        };
+        if current == enabled {
+            return true;
+        }
+        self.edit_settings(
+            |settings| {
+                settings.terminal.confirm_close_tab = enabled;
+            },
+            cx,
+        );
+        true
+    }
+
     /// 查询工具栏配置当前是否处于锁定态（只读恢复、加载中、MCP 占用或保存冲突/未知结果）。
     ///
     /// 供工作台实景拖拽与设置页共享同一只读门禁，避免只读或冲突态下启动无效拖拽。

@@ -9,12 +9,16 @@ use std::{
 };
 
 use gpui_kit::{
-    AppContext as _, Bounds, Context, Entity, EventEmitter, Pixels, Point, ScrollHandle,
-    SharedString, Subscription, Task, Window,
+    AppContext as _, Bounds, Context, Entity, EventEmitter, ParentElement as _, Pixels, Point,
+    ScrollHandle, SharedString, Styled as _, Subscription, Task, Window,
     component::{
-        WindowExt as _,
+        Disableable as _, Sizable as _, WindowExt as _,
+        button::ButtonVariant,
+        checkbox::Checkbox,
         input::{InputEvent, InputState},
     },
+    div,
+    prelude::FluentBuilder as _,
     px,
 };
 use kerminal_application::workspace::{WorkspaceTabGroupColor, WorkspaceTargetRef};
@@ -188,6 +192,26 @@ pub(crate) type WorkspaceTabCloseConfirmationFocusHook = Rc<
         &mut Context<WorkspaceTabs>,
     ),
 >;
+
+/// 关闭确认弹框内“不再提示”钩子；权限检查只读独立偏好实体，写入在确认退出借用后执行，避免重入 Root 或标签实体。
+///
+/// @author kongweiguang
+#[derive(Clone)]
+pub(crate) struct WorkspaceTabCloseConfirmationPreferenceHook {
+    pub(crate) can_disable: Rc<dyn Fn(&gpui_kit::App) -> bool>,
+    pub(crate) disable: Rc<dyn Fn(&mut gpui_kit::App)>,
+}
+
+/// 当前在屏关闭确认的代次化状态；绑定请求代次、焦点目标与“不再提示”勾选态，
+/// 保证确认、取消或外部关闭最多结算一次，不会留下卡死门禁。
+///
+/// @author kongweiguang
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct ActiveCloseConfirmation {
+    request_id: u64,
+    target: Option<WorkspaceTabCloseConfirmationFocusTarget>,
+    dont_ask_again: bool,
+}
 
 /// 追加窗口级临时标签投影；激活时独占选中态而不改写持久快照，重复 ID 直接忽略。
 ///
@@ -504,9 +528,10 @@ pub struct WorkspaceTabs {
     confirm_terminal_close: bool,
     /// 菜单只消费窗口角色，不自行推断活动工作区的所有权。
     secondary_window: bool,
-    close_confirmation_open: bool,
+    active_close_confirmation: Option<ActiveCloseConfirmation>,
     close_confirmation_generation: u64,
     close_confirmation_focus_hook: Option<WorkspaceTabCloseConfirmationFocusHook>,
+    close_confirmation_preference_hook: Option<WorkspaceTabCloseConfirmationPreferenceHook>,
     /// 稳定焦点句柄与 TabId 一一对应，重绘和重排不会把键盘焦点转移给另一会话。
     tab_focus_handles: HashMap<TabId, gpui_kit::FocusHandle>,
     /// 组头折叠按钮使用按组 ID 绑定的稳定焦点句柄，保证整块组头胶囊原生支持键盘聚焦与 Enter/Space 切换。
@@ -889,9 +914,10 @@ impl WorkspaceTabs {
             name_edit_generation: 0,
             confirm_terminal_close: true,
             secondary_window: false,
-            close_confirmation_open: false,
+            active_close_confirmation: None,
             close_confirmation_generation: 0,
             close_confirmation_focus_hook: None,
+            close_confirmation_preference_hook: None,
             tab_focus_handles: HashMap::new(),
             group_focus_handles: HashMap::new(),
             roving_focus_tab_id: None,
@@ -1070,6 +1096,18 @@ impl WorkspaceTabs {
         cx: &mut Context<Self>,
     ) {
         self.close_confirmation_focus_hook = hook;
+        cx.notify();
+    }
+
+    /// Root 注入“关闭时不再提示”偏好钩子；弹框通过偏好单一写者落盘，不绕过 CAS 与只读门禁。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn set_close_confirmation_preference_hook(
+        &mut self,
+        hook: Option<WorkspaceTabCloseConfirmationPreferenceHook>,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_confirmation_preference_hook = hook;
         cx.notify();
     }
 
@@ -1366,8 +1404,81 @@ impl WorkspaceTabs {
         cx.notify();
     }
 
+    /// 当窗口已无活动弹层但内部仍残留旧确认状态时立即自愈并按需释放焦点票据，
+    /// 避免外部关闭弹层导致后续所有终端标签永远无法关闭。
+    ///
+    /// @author kongweiguang
+    fn reconcile_stale_close_confirmation(
+        &mut self,
+        notify_focus_hook: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_close_confirmation.is_none() || window.has_active_dialog(cx) {
+            return;
+        }
+        let Some(stale) = self.active_close_confirmation.take() else {
+            return;
+        };
+        if notify_focus_hook
+            && let (Some(target), Some(hook)) = (
+                stale.target.as_ref(),
+                self.close_confirmation_focus_hook.clone(),
+            )
+        {
+            hook(
+                WorkspaceTabCloseConfirmationFocusPhase::Cancelled,
+                target,
+                stale.request_id,
+                window,
+                cx,
+            );
+        }
+        cx.notify();
+    }
+
+    /// 只有精确匹配当前代次的弹层可以结算状态，保证确认、取消与外部关闭不会重复触发。
+    ///
+    /// @author kongweiguang
+    fn settle_close_confirmation(&mut self, request_id: u64) -> Option<ActiveCloseConfirmation> {
+        if self
+            .active_close_confirmation
+            .as_ref()
+            .is_some_and(|active| active.request_id == request_id)
+        {
+            self.active_close_confirmation.take()
+        } else {
+            None
+        }
+    }
+
+    /// 仅更新当前在屏确认框的“不再提示”勾选态；取消或关闭后自然丢弃，不提前写入设置。
+    ///
+    /// @author kongweiguang
+    fn set_active_close_confirmation_dont_ask_again(
+        &mut self,
+        request_id: u64,
+        dont_ask_again: bool,
+    ) {
+        if let Some(active) = self.active_close_confirmation.as_mut()
+            && active.request_id == request_id
+        {
+            active.dont_ask_again = dont_ask_again;
+        }
+    }
+
+    /// 仅在偏好草稿已加载且当前可写时开放弹框内“不再提示”，只读或冲突态不伪造可保存交互。
+    ///
+    /// @author kongweiguang
+    fn can_disable_confirm_terminal_close(&self, app: &gpui_kit::App) -> bool {
+        self.close_confirmation_preference_hook
+            .as_ref()
+            .is_some_and(|hook| (hook.can_disable)(app))
+    }
+
     /// 终端关闭遵循偏好确认；批量焦点票据绑定冻结目标列表，并在 menu dismiss 后、alert 获取焦点前捕获。
-    /// 确认由此入口同步关闭弹层，避免 Kit 延迟恢复旧输入焦点覆盖资源 ACK 的后续移交。
+    /// 确认由此入口同步关闭弹层，避免 Kit 延迟恢复旧输入焦点覆盖资源 ACK 的后续移交；
+    /// 同时以代次化状态与 on_close 兜底防止弹层状态卡死或焦点票据泄漏。
     ///
     /// @author kongweiguang
     fn request_close_event(
@@ -1378,6 +1489,7 @@ impl WorkspaceTabs {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<u64> {
+        self.reconcile_stale_close_confirmation(capture_focus_before_dialog, window, cx);
         let focus_target = match &event {
             WorkspaceTabEvent::Close(tab_id) if tab_ids.len() == 1 => Some(
                 WorkspaceTabCloseConfirmationFocusTarget::Tab(tab_id.clone()),
@@ -1430,14 +1542,19 @@ impl WorkspaceTabs {
             cx.emit(event);
             return None;
         }
-        if self.close_confirmation_open {
+        if self.active_close_confirmation.is_some() {
             return None;
         }
 
-        self.close_confirmation_open = true;
         self.close_confirmation_generation = self.close_confirmation_generation.wrapping_add(1);
         let request_id = self.close_confirmation_generation;
+        self.active_close_confirmation = Some(ActiveCloseConfirmation {
+            request_id,
+            target: focus_target.clone(),
+            dont_ask_again: false,
+        });
         let focus_hook = self.close_confirmation_focus_hook.clone();
+        let show_dont_ask_again = self.can_disable_confirm_terminal_close(cx);
         if capture_focus_before_dialog
             && let (Some(target), Some(hook)) = (&focus_target, &focus_hook)
         {
@@ -1458,28 +1575,88 @@ impl WorkspaceTabs {
         } else {
             crate::locale::text("关闭所选标签？", "Close selected tabs?")
         };
+        let ok_text = if total == 1 {
+            crate::locale::text("关闭标签", "Close tab")
+        } else {
+            crate::locale::text("关闭所选标签", "Close tabs")
+        };
+        let cancel_text = crate::locale::text("取消", "Cancel");
         let (zh_description, en_description) =
             self.close_confirmation_description(&tab_ids, terminal_count);
         let description = crate::locale::text(zh_description, en_description);
-        window.open_alert_dialog(cx, move |alert, _, _| {
+        window.open_alert_dialog(cx, move |alert, window, app| {
+            let theme = ThemeTokens::current(window, app);
+            let read_tabs = entity.read(app);
+            let dont_ask_again = read_tabs
+                .active_close_confirmation
+                .as_ref()
+                .is_some_and(|active| active.request_id == request_id && active.dont_ask_again);
+            let can_disable_now = read_tabs.can_disable_confirm_terminal_close(app);
+            let checkbox_entity = entity.clone();
             let confirm_entity = entity.clone();
             let cancel_entity = entity.clone();
+            let close_entity = entity.clone();
             let confirmed_event = event.clone();
-            let confirmed_target = focus_target.clone();
-            let cancelled_target = focus_target.clone();
             let confirm_focus_hook = focus_hook.clone();
             let cancel_focus_hook = focus_hook.clone();
+            let close_focus_hook = focus_hook.clone();
             alert
+                .centered()
                 .title(title.clone())
                 .description(description.clone())
                 .confirm()
+                .ok_text(ok_text.clone())
+                .ok_variant(ButtonVariant::Danger)
+                .cancel_text(cancel_text.clone())
+                .when(show_dont_ask_again, |alert| {
+                    alert.child(
+                        div()
+                            .w_full()
+                            .min_w(px(0.))
+                            .pt_1()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                Checkbox::new("workspace-tab-close-dont-ask-again")
+                                    .w_full()
+                                    .small()
+                                    .checked(dont_ask_again)
+                                    .disabled(!can_disable_now)
+                                    .label(crate::locale::text(
+                                        "关闭时不再提示",
+                                        "Don't ask again when closing",
+                                    ))
+                                    .on_change(move |checked, window, app| {
+                                        let next = *checked;
+                                        checkbox_entity.update(app, |tabs, cx| {
+                                            tabs.set_active_close_confirmation_dont_ask_again(
+                                                request_id, next,
+                                            );
+                                            cx.notify();
+                                        });
+                                        window.refresh();
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .text_size(theme.text_xs)
+                                    .text_color(theme.muted)
+                                    .child(crate::locale::text(
+                                        "可在「设置 → 终端 → 操作与连接」中重新开启。",
+                                        "Re-enable anytime in Settings → Terminal → Interaction and connections.",
+                                    )),
+                            ),
+                    )
+                })
                 .on_ok(move |_, window, app| {
                     // Close synchronously before publishing the resource operation: Kit otherwise
                     // restores this dialog's old focus after 250ms and can overwrite the ACK handoff.
                     window.close_dialog(app);
-                    confirm_entity.update(app, |tabs, cx| {
-                        tabs.close_confirmation_open = false;
-                        if let (Some(target), Some(hook)) = (&confirmed_target, &confirm_focus_hook)
+                    let disable_preference = confirm_entity.update(app, |tabs, cx| {
+                        let settled = tabs.settle_close_confirmation(request_id)?;
+                        if let (Some(target), Some(hook)) =
+                            (settled.target.as_ref(), &confirm_focus_hook)
                         {
                             hook(
                                 WorkspaceTabCloseConfirmationFocusPhase::Confirmed,
@@ -1489,16 +1666,32 @@ impl WorkspaceTabs {
                                 cx,
                             );
                         }
+                        let disable = settled
+                            .dont_ask_again
+                            .then(|| {
+                                tabs.close_confirmation_preference_hook
+                                    .as_ref()
+                                    .map(|hook| hook.disable.clone())
+                            })
+                            .flatten();
                         cx.emit(confirmed_event.clone());
                         cx.notify();
+                        disable
                     });
+                    // 偏好写入必须在释放 WorkspaceTabs 借用后执行，避免 SettingsPreview 同步回写本实体引发重入借用。
+                    if let Some(disable) = disable_preference {
+                        disable(app);
+                    }
                     // This callback owns dismissal; returning true would pop a second dialog.
                     false
                 })
                 .on_cancel(move |_, window, app| {
                     cancel_entity.update(app, |tabs, cx| {
-                        tabs.close_confirmation_open = false;
-                        if let (Some(target), Some(hook)) = (&cancelled_target, &cancel_focus_hook)
+                        let Some(settled) = tabs.settle_close_confirmation(request_id) else {
+                            return;
+                        };
+                        if let (Some(target), Some(hook)) =
+                            (settled.target.as_ref(), &cancel_focus_hook)
                         {
                             hook(
                                 WorkspaceTabCloseConfirmationFocusPhase::Cancelled,
@@ -1511,6 +1704,25 @@ impl WorkspaceTabs {
                         cx.notify();
                     });
                     true
+                })
+                .on_close(move |_, window, app| {
+                    close_entity.update(app, |tabs, cx| {
+                        let Some(settled) = tabs.settle_close_confirmation(request_id) else {
+                            return;
+                        };
+                        if let (Some(target), Some(hook)) =
+                            (settled.target.as_ref(), &close_focus_hook)
+                        {
+                            hook(
+                                WorkspaceTabCloseConfirmationFocusPhase::Cancelled,
+                                target,
+                                request_id,
+                                window,
+                                cx,
+                            );
+                        }
+                        cx.notify();
+                    });
                 })
         });
         Some(request_id)

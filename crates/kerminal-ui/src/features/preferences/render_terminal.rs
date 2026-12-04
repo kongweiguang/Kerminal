@@ -732,10 +732,13 @@ impl PreferencesPanel {
                         PolicySwitchSpec {
                             id: "terminal-confirm-close",
                             label: crate::locale::text(
-                                "关闭标签前确认",
-                                "Confirm before closing tab",
+                                "关闭终端标签前确认",
+                                "Confirm before closing terminal tab",
                             ),
-                            description: None,
+                            description: Some(crate::locale::text(
+                                "关闭终端标签或批量关闭包含终端的标签时弹出确认框；关闭后直接关闭，不再提示。",
+                                "Show a confirmation dialog when closing a terminal tab or a batch containing terminals. Turn off to close immediately.",
+                            )),
                             checked: terminal.confirm_close_tab,
                             disabled: locked,
                             divider: true,

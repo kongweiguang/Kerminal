@@ -257,7 +257,7 @@ fn navigation_targets(
             PreferencesSection::Terminal,
             "终端",
             "Terminal",
-            "配色 color 字体 font 字号 行高 字重 光标 cursor 右键 滚屏 scrollback",
+            "配色 color 字体 font 字号 行高 字重 光标 cursor 右键 滚屏 scrollback 关闭确认 关闭弹框 关闭弹窗 关闭 确认 弹框 弹窗 标签 close confirm dialog tab",
         ),
         (
             "profiles",
@@ -400,7 +400,7 @@ fn navigation_targets(
             "settings-terminal-interaction-panel",
             PreferencesSection::Terminal,
             "终端交互",
-            "选中复制、右键行为、自动重连和滚屏缓冲。 copy right click reconnect scrollback 右键 复制 重连 缓冲",
+            "选中复制、右键行为、关闭终端确认、自动重连和滚屏缓冲。 copy right click close confirm dialog tab reconnect scrollback 右键 复制 关闭确认 关闭弹框 关闭弹窗 关闭 确认 弹框 弹窗 标签 重连 缓冲",
             1,
         ),
         (
