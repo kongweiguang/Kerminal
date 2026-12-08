@@ -433,28 +433,28 @@ async fn open_incomplete_mcp_request(endpoint: &str) -> TcpStream {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn fixed_core_catalog_rejects_every_removed_tool() {
     let expected_core = [
-        "kerminal.help",
-        "kerminal.runtime_snapshot",
-        "kerminal.config.validate",
-        "host.list",
-        "kerminal.host.upsert_with_credential",
-        "kerminal.vault.encrypt_secret",
-        "ssh.command",
-        "terminal.create",
-        "terminal.write",
-        "terminal.snapshot",
-        "terminal.resize",
-        "terminal.list",
-        "terminal.close",
-        "sftp.list",
-        "sftp.transfer.enqueue",
-        "sftp.transfer.list",
-        "sftp.transfer.cancel",
-        "sftp.transfer.retry",
-        "port_forward.create",
-        "port_forward.list",
-        "port_forward.close",
-        "history.search",
+        "kerminal_help",
+        "kerminal_runtime_snapshot",
+        "kerminal_config_validate",
+        "host_list",
+        "kerminal_host_upsert_with_credential",
+        "kerminal_vault_encrypt_secret",
+        "ssh_command",
+        "terminal_create",
+        "terminal_write",
+        "terminal_snapshot",
+        "terminal_resize",
+        "terminal_list",
+        "terminal_close",
+        "sftp_list",
+        "sftp_transfer_enqueue",
+        "sftp_transfer_list",
+        "sftp_transfer_cancel",
+        "sftp_transfer_retry",
+        "port_forward_create",
+        "port_forward_list",
+        "port_forward_close",
+        "history_search",
     ]
     .into_iter()
     .collect::<std::collections::BTreeSet<_>>();
@@ -487,12 +487,12 @@ async fn fixed_core_catalog_rejects_every_removed_tool() {
     assert_eq!(listed.tools.len(), 22);
     assert!(listed.next_cursor.is_none());
     assert_catalog_contract(&listed.tools);
-    let help = call(&client, "kerminal.help", json!({})).await;
+    let help = call(&client, "kerminal_help", json!({})).await;
     assert_eq!(data(&help)["data"]["toolCounts"]["exposed"], 22);
     assert!(data(&help)["data"].get("optionalToolGroups").is_none());
-    let config = call(&client, "kerminal.help", json!({"topic":"config"})).await;
+    let config = call(&client, "kerminal_help", json!({"topic":"config"})).await;
     assert_eq!(data(&config)["data"]["markdown"], CONFIG_GUIDE);
-    let ssh = call(&client, "kerminal.help", json!({"toolId":"ssh.command"})).await;
+    let ssh = call(&client, "kerminal_help", json!({"toolId":"ssh_command"})).await;
     let schema = &data(&ssh)["data"]["toolReference"][0]["inputSchema"];
     assert_eq!(schema["required"], json!(["command"]));
     assert!(schema["properties"].get("hostId").is_some());
@@ -503,10 +503,10 @@ async fn fixed_core_catalog_rejects_every_removed_tool() {
     );
     for arguments in [
         json!({"topic":"unknown"}),
-        json!({"topic":"config","toolId":"ssh.command"}),
+        json!({"topic":"config","toolId":"ssh_command"}),
     ] {
         assert_eq!(
-            call(&client, "kerminal.help", arguments).await.is_error,
+            call(&client, "kerminal_help", arguments).await.is_error,
             Some(true)
         );
     }
@@ -521,8 +521,8 @@ async fn fixed_core_catalog_rejects_every_removed_tool() {
         .collect::<Vec<_>>();
     assert_eq!(
         unavailable.len(),
-        49,
-        "48 deleted legacy IDs plus the scoped-only context tool"
+        baseline["tools"].as_array().unwrap().len(),
+        "all legacy dot-separated v0.3.45 tool IDs must be unavailable"
     );
     for tool_id in unavailable {
         let result = client
@@ -533,7 +533,7 @@ async fn fixed_core_catalog_rejects_every_removed_tool() {
             result.is_err(),
             "{tool_id} must be rejected before dispatch"
         );
-        let hidden = call(&client, "kerminal.help", json!({"toolId":tool_id})).await;
+        let hidden = call(&client, "kerminal_help", json!({"toolId":tool_id})).await;
         assert_eq!(
             data(&hidden)["data"]["matchedToolCount"],
             0,
@@ -591,31 +591,31 @@ async fn rmcp_http_runs_headless_terminal_lifecycle_and_shutdowns_with_client_op
     }
     assert_catalog_contract(&tools);
 
-    let capabilities = call(&client, "kerminal.help", json!({"topic":"overview"})).await;
+    let capabilities = call(&client, "kerminal_help", json!({"topic":"overview"})).await;
     assert_eq!(data(&capabilities)["data"]["toolCounts"]["exposed"], 22);
     assert_eq!(
         data(&capabilities)["data"]["hostPolicy"]["approvalOwner"],
         "MCP host 决定确认、权限、hook 与审计策略。"
     );
 
-    let config_guide = call(&client, "kerminal.help", json!({"topic":"config"})).await;
+    let config_guide = call(&client, "kerminal_help", json!({"topic":"config"})).await;
     assert_eq!(data(&config_guide)["data"]["markdown"], CONFIG_GUIDE);
 
-    let app_guide = call(&client, "kerminal.help", json!({"topic":"app"})).await;
+    let app_guide = call(&client, "kerminal_help", json!({"topic":"app"})).await;
     assert_app_guide_layout_contract(&data(&app_guide)["data"]);
 
     let help = call(
         &client,
-        "kerminal.help",
+        "kerminal_help",
         json!({
-            "toolId":"terminal.write", "includeSchemas":false
+            "toolId":"terminal_write", "includeSchemas":false
         }),
     )
     .await;
     assert_eq!(data(&help)["data"]["matchMode"], "toolId");
     assert_eq!(
         data(&help)["data"]["availableToolIds"],
-        json!(["terminal.write"])
+        json!(["terminal_write"])
     );
     assert!(
         data(&help)["data"]["toolReference"][0]
@@ -625,7 +625,7 @@ async fn rmcp_http_runs_headless_terminal_lifecycle_and_shutdowns_with_client_op
 
     let sftp_help = call(
         &client,
-        "kerminal.help",
+        "kerminal_help",
         json!({"family":"sftp","includeSchemas":false}),
     )
     .await;
@@ -634,10 +634,10 @@ async fn rmcp_http_runs_headless_terminal_lifecycle_and_shutdowns_with_client_op
         .as_array()
         .expect("SFTP family help returns its current tool IDs");
     for tool_id in [
-        "sftp.transfer.enqueue",
-        "sftp.transfer.list",
-        "sftp.transfer.cancel",
-        "sftp.transfer.retry",
+        "sftp_transfer_enqueue",
+        "sftp_transfer_list",
+        "sftp_transfer_cancel",
+        "sftp_transfer_retry",
     ] {
         assert!(
             sftp_ids.iter().any(|id| id == tool_id),
@@ -645,7 +645,7 @@ async fn rmcp_http_runs_headless_terminal_lifecycle_and_shutdowns_with_client_op
         );
     }
 
-    let guide = call(&client, "kerminal.help", json!({"intent":"terminal"})).await;
+    let guide = call(&client, "kerminal_help", json!({"intent":"terminal"})).await;
     assert_eq!(data(&guide)["data"]["intent"], "terminal");
     assert!(
         data(&guide)["data"]["workflow"]
@@ -653,7 +653,7 @@ async fn rmcp_http_runs_headless_terminal_lifecycle_and_shutdowns_with_client_op
             .is_some_and(|steps| !steps.is_empty())
     );
 
-    let container_guide = call(&client, "kerminal.help", json!({"intent":"container"})).await;
+    let container_guide = call(&client, "kerminal_help", json!({"intent":"container"})).await;
     let container_guide_result = data(&container_guide);
     let container_guide_data = &container_guide_result["data"];
     let available_tools = container_guide_data["availableReferencedToolIds"]
@@ -661,7 +661,7 @@ async fn rmcp_http_runs_headless_terminal_lifecycle_and_shutdowns_with_client_op
         .expect("container guide lists available tool IDs");
     assert_eq!(
         available_tools,
-        &vec![json!("host.list"), json!("ssh.command")]
+        &vec![json!("host_list"), json!("ssh_command")]
     );
     assert!(container_guide_data["containerTextWriteWorkflow"].is_null());
     assert!(
@@ -672,13 +672,13 @@ async fn rmcp_http_runs_headless_terminal_lifecycle_and_shutdowns_with_client_op
                     .iter()
                     .map(|step| step["toolId"].as_str())
                     .collect::<Vec<_>>()
-                    == vec![Some("host.list"), Some("ssh.command")]
+                    == vec![Some("host_list"), Some("ssh_command")]
             })
     );
 
     let created = call(
         &client,
-        "terminal.create",
+        "terminal_create",
         json!({ "target": "local", "cwd": "mcp-test-cwd", "cols": 100, "rows": 35 }),
     )
     .await;
@@ -712,7 +712,7 @@ async fn rmcp_http_runs_headless_terminal_lifecycle_and_shutdowns_with_client_op
         );
     }
 
-    let runtime = call(&client, "kerminal.runtime_snapshot", json!({})).await;
+    let runtime = call(&client, "kerminal_runtime_snapshot", json!({})).await;
     let runtime_data = data(&runtime);
     let listed = runtime_data["data"]["terminalSessions"]
         .as_array()
@@ -725,7 +725,7 @@ async fn rmcp_http_runs_headless_terminal_lifecycle_and_shutdowns_with_client_op
     let missing_id = SessionId::new().to_string();
     let missing = call(
         &client,
-        "terminal.write",
+        "terminal_write",
         json!({ "sessionId": missing_id, "data": "must-not-fallback" }),
     )
     .await;
@@ -733,7 +733,7 @@ async fn rmcp_http_runs_headless_terminal_lifecycle_and_shutdowns_with_client_op
 
     let written = call(
         &client,
-        "terminal.write",
+        "terminal_write",
         json!({ "sessionId": session_id, "data": "headless-marker" }),
     )
     .await;
@@ -741,7 +741,7 @@ async fn rmcp_http_runs_headless_terminal_lifecycle_and_shutdowns_with_client_op
 
     let secret_written = call(
         &client,
-        "terminal.write",
+        "terminal_write",
         json!({ "sessionId": session_id, "data": " password=synthetic-secret" }),
     )
     .await;
@@ -749,7 +749,7 @@ async fn rmcp_http_runs_headless_terminal_lifecycle_and_shutdowns_with_client_op
 
     let snapshot = call(
         &client,
-        "terminal.snapshot",
+        "terminal_snapshot",
         json!({ "sessionId": session_id, "maxBytes": 64 }),
     )
     .await;
@@ -798,7 +798,7 @@ async fn rmcp_http_runs_headless_terminal_lifecycle_and_shutdowns_with_client_op
 
     let unicode_written = call(
         &client,
-        "terminal.write",
+        "terminal_write",
         json!({ "sessionId": session_id, "data": "你好\n" }),
     )
     .await;
@@ -807,7 +807,7 @@ async fn rmcp_http_runs_headless_terminal_lifecycle_and_shutdowns_with_client_op
     assert_eq!(
         unicode_data["data"].as_object().map(serde_json::Map::len),
         Some(1),
-        "terminal.write keeps its existing result shape"
+        "terminal_write keeps its existing result shape"
     );
     {
         let sessions = sessions.sessions.lock().await;
@@ -823,7 +823,7 @@ async fn rmcp_http_runs_headless_terminal_lifecycle_and_shutdowns_with_client_op
     }
     let updated_snapshot = call(
         &client,
-        "terminal.snapshot",
+        "terminal_snapshot",
         json!({ "sessionId": session_id, "maxBytes": 128 }),
     )
     .await;
@@ -840,7 +840,7 @@ async fn rmcp_http_runs_headless_terminal_lifecycle_and_shutdowns_with_client_op
 
     let closed = call(
         &client,
-        "terminal.close",
+        "terminal_close",
         json!({ "sessionId": session_id }),
     )
     .await;
@@ -972,14 +972,14 @@ async fn agent_scoped_resize_and_close_require_matching_scope_id_without_target_
         listed
             .tools
             .iter()
-            .any(|tool| tool.name == "kerminal.agent.target_context")
+            .any(|tool| tool.name == "kerminal_agent_target_context")
     );
-    let overview = call(&client, "kerminal.help", json!({})).await;
+    let overview = call(&client, "kerminal_help", json!({})).await;
     assert_eq!(data(&overview)["data"]["toolCounts"]["exposed"], 23);
 
     let rejected_resize = call(
         &client,
-        "terminal.resize",
+        "terminal_resize",
         json!({
             "sessionId": target_id,
             "agentSessionId": mismatched_agent_id,
@@ -1000,7 +1000,7 @@ async fn agent_scoped_resize_and_close_require_matching_scope_id_without_target_
 
     let accepted_resize = call(
         &client,
-        "terminal.resize",
+        "terminal_resize",
         json!({
             "sessionId": target_id,
             "agentSessionId": agent_id,
@@ -1014,7 +1014,7 @@ async fn agent_scoped_resize_and_close_require_matching_scope_id_without_target_
 
     let rejected_close = call(
         &client,
-        "terminal.close",
+        "terminal_close",
         json!({
             "sessionId": target_id,
             "agentSessionId": mismatched_agent_id
@@ -1030,7 +1030,7 @@ async fn agent_scoped_resize_and_close_require_matching_scope_id_without_target_
             .contains_key(&target_session.session_id)
     );
 
-    let accepted_close = call(&client, "terminal.close", json!({ "sessionId": target_id })).await;
+    let accepted_close = call(&client, "terminal_close", json!({ "sessionId": target_id })).await;
     assert_eq!(data(&accepted_close)["data"]["closed"], true);
     assert!(
         !sessions
@@ -1176,7 +1176,7 @@ fn assert_app_guide_layout_contract(guide: &Value) {
     assert!(history_purpose.contains("不表示终端底部工具区"));
     assert_eq!(
         guide["sessionWorkspace"]["refreshTools"],
-        json!(["terminal.list", "terminal.snapshot"])
+        json!(["terminal_list", "terminal_snapshot"])
     );
     let context_files = guide["sessionWorkspace"]["readFirst"]
         .as_array()

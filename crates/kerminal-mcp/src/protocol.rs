@@ -28,6 +28,37 @@ use crate::{
 const TOOL_PAGE_SIZE: usize = 50;
 const FROZEN_TOOL_CATALOG: &str = include_str!("../resources/tool_catalog.json");
 
+/// 内置 MCP 工具名的单一定义源；全部采用无点号 `snake_case`（满足 `^[A-Za-z0-9_-]{1,64}$`），
+/// 避免 OpenAI / Anthropic / Antigravity 等宿主按函数名正则拦截或静默丢弃工具。
+///
+/// @author kongweiguang
+pub(crate) mod tool_names {
+    pub(crate) const KERMINAL_HELP: &str = "kerminal_help";
+    pub(crate) const KERMINAL_RUNTIME_SNAPSHOT: &str = "kerminal_runtime_snapshot";
+    pub(crate) const HOST_LIST: &str = "host_list";
+    pub(crate) const TERMINAL_CREATE: &str = "terminal_create";
+    pub(crate) const TERMINAL_WRITE: &str = "terminal_write";
+    pub(crate) const TERMINAL_SNAPSHOT: &str = "terminal_snapshot";
+    pub(crate) const KERMINAL_AGENT_TARGET_CONTEXT: &str = "kerminal_agent_target_context";
+    pub(crate) const KERMINAL_CONFIG_VALIDATE: &str = "kerminal_config_validate";
+    pub(crate) const TERMINAL_RESIZE: &str = "terminal_resize";
+    pub(crate) const TERMINAL_LIST: &str = "terminal_list";
+    pub(crate) const TERMINAL_CLOSE: &str = "terminal_close";
+    pub(crate) const KERMINAL_HOST_UPSERT_WITH_CREDENTIAL: &str =
+        "kerminal_host_upsert_with_credential";
+    pub(crate) const KERMINAL_VAULT_ENCRYPT_SECRET: &str = "kerminal_vault_encrypt_secret";
+    pub(crate) const SSH_COMMAND: &str = "ssh_command";
+    pub(crate) const SFTP_LIST: &str = "sftp_list";
+    pub(crate) const SFTP_TRANSFER_ENQUEUE: &str = "sftp_transfer_enqueue";
+    pub(crate) const SFTP_TRANSFER_LIST: &str = "sftp_transfer_list";
+    pub(crate) const SFTP_TRANSFER_CANCEL: &str = "sftp_transfer_cancel";
+    pub(crate) const SFTP_TRANSFER_RETRY: &str = "sftp_transfer_retry";
+    pub(crate) const PORT_FORWARD_CREATE: &str = "port_forward_create";
+    pub(crate) const PORT_FORWARD_LIST: &str = "port_forward_list";
+    pub(crate) const PORT_FORWARD_CLOSE: &str = "port_forward_close";
+    pub(crate) const HISTORY_SEARCH: &str = "history_search";
+}
+
 /// 保留 legacy catalog 原始 wire 字段，避免 MCP Tool schema 与安全注解从 handler 推导。
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -70,7 +101,7 @@ fn frozen_catalog() -> &'static CatalogFixture {
 
 /// 目录与调用门禁共用选择规则，避免隐藏工具仍可通过猜测名称执行。
 ///
-/// 动态拼接已启用外部插件声明的 `plugin.<id>.<tool>` 工具，使新启用/装配插件立即可发现。
+/// 动态拼接已启用外部插件声明的 `plugin_<publisher>_<name>_<tool>` 工具，使新启用/装配插件立即可发现。
 ///
 /// @author kongweiguang
 fn tool_definitions(services: &McpServices) -> Vec<Tool> {
@@ -135,19 +166,22 @@ pub(crate) fn tool_family(tool_id: &str) -> &'static str {
         return "plugin";
     }
     match tool_id {
-        "kerminal.help" | "kerminal.runtime_snapshot" => "discovery",
-        "host.list" => "hosts",
-        "kerminal.agent.target_context" => "agent-session",
-        "kerminal.config.validate" => "config",
-        "kerminal.host.upsert_with_credential" | "kerminal.vault.encrypt_secret" => "credentials",
-        "ssh.command" => "ssh",
-        "sftp.list"
-        | "sftp.transfer.enqueue"
-        | "sftp.transfer.list"
-        | "sftp.transfer.cancel"
-        | "sftp.transfer.retry" => "sftp",
-        "port_forward.create" | "port_forward.list" | "port_forward.close" => "port-forward",
-        "history.search" => "history",
+        tool_names::KERMINAL_HELP | tool_names::KERMINAL_RUNTIME_SNAPSHOT => "discovery",
+        tool_names::HOST_LIST => "hosts",
+        tool_names::KERMINAL_AGENT_TARGET_CONTEXT => "agent-session",
+        tool_names::KERMINAL_CONFIG_VALIDATE => "config",
+        tool_names::KERMINAL_HOST_UPSERT_WITH_CREDENTIAL
+        | tool_names::KERMINAL_VAULT_ENCRYPT_SECRET => "credentials",
+        tool_names::SSH_COMMAND => "ssh",
+        tool_names::SFTP_LIST
+        | tool_names::SFTP_TRANSFER_ENQUEUE
+        | tool_names::SFTP_TRANSFER_LIST
+        | tool_names::SFTP_TRANSFER_CANCEL
+        | tool_names::SFTP_TRANSFER_RETRY => "sftp",
+        tool_names::PORT_FORWARD_CREATE
+        | tool_names::PORT_FORWARD_LIST
+        | tool_names::PORT_FORWARD_CLOSE => "port-forward",
+        tool_names::HISTORY_SEARCH => "history",
         _ => "terminal",
     }
 }
@@ -271,37 +305,54 @@ async fn dispatch_tool(
     cancellation: CancellationToken,
 ) -> CallToolResult {
     match tool_id {
-        "kerminal.help" | "kerminal.runtime_snapshot" => {
+        tool_names::KERMINAL_HELP | tool_names::KERMINAL_RUNTIME_SNAPSHOT => {
             guides_tools::dispatch(tool_id, services, arguments, cancellation).await
         }
-        "kerminal.config.validate" => {
+        tool_names::KERMINAL_CONFIG_VALIDATE => {
             config_tools::validate(services, arguments, cancellation).await
         }
-        "host.list" => host_tools::dispatch(tool_id, services, arguments, cancellation).await,
-        "terminal.create" => terminal_tools::create(services, arguments, cancellation).await,
-        "terminal.write" => terminal_tools::write(services, arguments, cancellation).await,
-        "terminal.snapshot" => terminal_tools::snapshot(services, arguments, cancellation).await,
-        "kerminal.agent.target_context" => {
+        tool_names::HOST_LIST => {
+            host_tools::dispatch(tool_id, services, arguments, cancellation).await
+        }
+        tool_names::TERMINAL_CREATE => {
+            terminal_tools::create(services, arguments, cancellation).await
+        }
+        tool_names::TERMINAL_WRITE => {
+            terminal_tools::write(services, arguments, cancellation).await
+        }
+        tool_names::TERMINAL_SNAPSHOT => {
+            terminal_tools::snapshot(services, arguments, cancellation).await
+        }
+        tool_names::KERMINAL_AGENT_TARGET_CONTEXT => {
             agent_tools::target_context(services, arguments, cancellation).await
         }
-        "terminal.resize" => terminal_tools::resize(services, arguments, cancellation).await,
-        "terminal.list" => terminal_tools::list(services, arguments, cancellation).await,
-        "terminal.close" => terminal_tools::close(services, arguments, cancellation).await,
-        "kerminal.host.upsert_with_credential" | "kerminal.vault.encrypt_secret" => {
+        tool_names::TERMINAL_RESIZE => {
+            terminal_tools::resize(services, arguments, cancellation).await
+        }
+        tool_names::TERMINAL_LIST => terminal_tools::list(services, arguments, cancellation).await,
+        tool_names::TERMINAL_CLOSE => {
+            terminal_tools::close(services, arguments, cancellation).await
+        }
+        tool_names::KERMINAL_HOST_UPSERT_WITH_CREDENTIAL
+        | tool_names::KERMINAL_VAULT_ENCRYPT_SECRET => {
             credentials_tools::dispatch(tool_id, services, arguments, cancellation).await
         }
-        "ssh.command" => ssh_tools::dispatch(tool_id, services, arguments, cancellation).await,
-        "sftp.list"
-        | "sftp.transfer.enqueue"
-        | "sftp.transfer.list"
-        | "sftp.transfer.cancel"
-        | "sftp.transfer.retry" => {
+        tool_names::SSH_COMMAND => {
+            ssh_tools::dispatch(tool_id, services, arguments, cancellation).await
+        }
+        tool_names::SFTP_LIST
+        | tool_names::SFTP_TRANSFER_ENQUEUE
+        | tool_names::SFTP_TRANSFER_LIST
+        | tool_names::SFTP_TRANSFER_CANCEL
+        | tool_names::SFTP_TRANSFER_RETRY => {
             files_tools::dispatch(tool_id, services, arguments, cancellation).await
         }
-        "port_forward.create" | "port_forward.list" | "port_forward.close" => {
+        tool_names::PORT_FORWARD_CREATE
+        | tool_names::PORT_FORWARD_LIST
+        | tool_names::PORT_FORWARD_CLOSE => {
             port_forward_tools::dispatch(tool_id, services, arguments, cancellation).await
         }
-        "history.search" => {
+        tool_names::HISTORY_SEARCH => {
             history_tools::dispatch(tool_id, services, arguments, cancellation).await
         }
         id if id.starts_with(plugin_tools::PLUGIN_TOOL_PREFIX) => {

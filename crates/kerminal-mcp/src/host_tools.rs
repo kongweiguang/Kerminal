@@ -37,7 +37,7 @@ struct HostListArgs {
     limit: Option<usize>,
 }
 
-/// 仅派发只读 `host.list`；严格过滤凭据引用、私钥路径和明文秘密，永不泄露 Vault 元数据。
+/// 仅派发只读 `host_list`；严格过滤凭据引用、私钥路径和明文秘密，永不泄露 Vault 元数据。
 ///
 /// @author kongweiguang
 pub(crate) async fn dispatch(
@@ -46,7 +46,7 @@ pub(crate) async fn dispatch(
     arguments: Map<String, Value>,
     cancellation: CancellationToken,
 ) -> CallToolResult {
-    if tool_id != "host.list" {
+    if tool_id != crate::protocol::tool_names::HOST_LIST {
         return failure(AppError::invalid("Host tool id"));
     }
     list_hosts(services, arguments, cancellation).await

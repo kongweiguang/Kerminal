@@ -124,11 +124,21 @@ pub(crate) async fn dispatch(
         return failure(AppError::cancelled("SFTP MCP 请求已取消"));
     }
     match tool_id {
-        "sftp.list" => list_directory(services, arguments, cancellation).await,
-        "sftp.transfer.enqueue" => enqueue_transfer(services, arguments, cancellation).await,
-        "sftp.transfer.list" => list_transfers(services, arguments, cancellation).await,
-        "sftp.transfer.cancel" => cancel_transfer(services, arguments, cancellation).await,
-        "sftp.transfer.retry" => retry_transfer(services, arguments, cancellation).await,
+        crate::protocol::tool_names::SFTP_LIST => {
+            list_directory(services, arguments, cancellation).await
+        }
+        crate::protocol::tool_names::SFTP_TRANSFER_ENQUEUE => {
+            enqueue_transfer(services, arguments, cancellation).await
+        }
+        crate::protocol::tool_names::SFTP_TRANSFER_LIST => {
+            list_transfers(services, arguments, cancellation).await
+        }
+        crate::protocol::tool_names::SFTP_TRANSFER_CANCEL => {
+            cancel_transfer(services, arguments, cancellation).await
+        }
+        crate::protocol::tool_names::SFTP_TRANSFER_RETRY => {
+            retry_transfer(services, arguments, cancellation).await
+        }
         _ => failure(AppError::unsupported("SFTP tool id is not supported")),
     }
 }
@@ -262,7 +272,7 @@ async fn enqueue_transfer(
             "SFTP 传输任务已入队；这只表示受理，不代表文件已提交。".to_owned(),
             json!({ "transfer": transfer_projection(&summary) }),
             vec![transfer_entity(&summary)],
-            vec!["使用 sftp.transfer.list 并传入 transferId 查询终态；只有 retryable=true 时才按用户意图调用 sftp.transfer.retry。".to_owned()],
+            vec!["使用 sftp_transfer_list 并传入 transferId 查询终态；只有 retryable=true 时才按用户意图调用 sftp_transfer_retry。".to_owned()],
         ),
         Err(error) => failure(error),
     }
@@ -352,7 +362,7 @@ async fn cancel_transfer(
                 format!("已处理 SFTP 传输任务取消请求：{}。", summary.id),
                 json!({ "transfer": projection }),
                 vec![transfer_entity(&summary)],
-                vec!["取消请求只表示队列已处理该请求；请继续使用 sftp.transfer.list 查询最终状态。提交中的任务不能取消。".to_owned()],
+                vec!["取消请求只表示队列已处理该请求；请继续使用 sftp_transfer_list 查询最终状态。提交中的任务不能取消。".to_owned()],
             )
         }
         Err(error) => failure(error),
@@ -404,7 +414,7 @@ async fn retry_transfer(
                 }),
                 vec![transfer_entity(&summary)],
                 vec![
-                    "使用 retry.transferId 调用 sftp.transfer.list 跟踪后继任务，直到观察到终态。"
+                    "使用 retry.transferId 调用 sftp_transfer_list 跟踪后继任务，直到观察到终态。"
                         .to_owned(),
                 ],
             )
@@ -429,7 +439,7 @@ fn retry_failure(error: AppError) -> CallToolResult {
         "entities": [],
         "errorKind": "sftpTransferRetryUnavailable",
         "recoverable": false,
-        "nextHints": ["调用 sftp.transfer.list({transferId}) 查询权威任务状态；提交结果未确认时先核对目标文件，不能直接重试。"]
+        "nextHints": ["调用 sftp_transfer_list({transferId}) 查询权威任务状态；提交结果未确认时先核对目标文件，不能直接重试。"]
     }))
 }
 
@@ -443,7 +453,7 @@ fn transfer_request(arguments: Map<String, Value>) -> AppResult<TransferRequest>
         .any(|key| arguments.contains_key(*key));
     if has_canonical && has_legacy {
         return Err(AppError::invalid(
-            "sftp.transfer.enqueue cannot mix canonical endpoints and legacy fields",
+            "sftp_transfer_enqueue cannot mix canonical endpoints and legacy fields",
         ));
     }
     if has_canonical {
@@ -836,7 +846,7 @@ fn transfer_list_hints(transfers: &[TransferSummary]) -> Vec<String> {
         .any(|task| task.retryable && task.retry_successor.is_none())
     {
         return vec![
-            "任务可安全重试时，使用 sftp.transfer.retry 并继续查询其返回的后继 id。".to_owned(),
+            "任务可安全重试时，使用 sftp_transfer_retry 并继续查询其返回的后继 id。".to_owned(),
         ];
     }
     if transfers.iter().any(|task| {

@@ -38,7 +38,7 @@ struct HistorySearchArgs {
     limit: Option<usize>,
 }
 
-/// 仅派发冻结的 history.search；MCP 不获得历史写入、配置或目录管理入口。
+/// 仅派发冻结的 `history_search`；MCP 不获得历史写入、配置或目录管理入口。
 ///
 /// @author kongweiguang
 pub(crate) async fn dispatch(
@@ -47,7 +47,7 @@ pub(crate) async fn dispatch(
     arguments: Map<String, Value>,
     cancellation: CancellationToken,
 ) -> CallToolResult {
-    if tool_id != "history.search" {
+    if tool_id != crate::protocol::tool_names::HISTORY_SEARCH {
         return failure(AppError::unsupported("history tool is not available"));
     }
     history_search(services, arguments, cancellation).await
@@ -175,7 +175,7 @@ fn build_history_request(args: HistorySearchArgs) -> Result<CommandHistoryListRe
         Some("tool") => Some(CommandHistorySource::Tool),
         Some(_) => {
             return Err(AppError::invalid(
-                "source is not supported by history.search",
+                "source is not supported by history_search",
             ));
         }
     };

@@ -501,14 +501,14 @@ fn agent_instructions_with(session: &AgentSession, endpoint: &str) -> String {
         "- This session has global Kerminal runtime access. Its preferred terminal is context only, not an authorization boundary.".to_owned(),
         "- Before using Kerminal, read `session.toml` and `context/mcp-endpoint.json`, `context/target-binding.json`, `context/terminal-snapshot.json`, and `context/workspace-snapshot.json`.".to_owned(),
         format!(
-            "- Refresh live state with `kerminal.agent.target_context`, passing `agentSessionId = \"{id}\"`."
+            "- Refresh live state with `kerminal_agent_target_context`, passing `agentSessionId = \"{id}\"`."
         ),
-        "- Use `kerminal.help` for tool discovery; `topic = \"config\"` returns configuration rules.".to_owned(),
+        "- Use `kerminal_help` for tool discovery; `topic = \"config\"` returns configuration rules.".to_owned(),
         endpoint_bullet,
-        "- Read `nextHints` from the live target context before running commands. In visible mode, use `terminal.write` for commands on the bound terminal, ending `data` with a carriage return (`\\r`). Omit `sessionId` and pass `targetBinding.generation` as `bindingGeneration`. Check completion with `terminal.snapshot` on the same `targetTerminalSessionId`. If the binding is stale or missing, ask the user to confirm the target. Switching Tabs preserves the binding.".to_owned(),
-        "- Use `ssh.command` for one-shot server commands in background mode or on an explicitly requested different host. Apply the same routing to shell commands for containers and tmux.".to_owned(),
-        "- For local/remote file transfers use `sftp.transfer.enqueue`, then query `sftp.transfer.list` until completion.".to_owned(),
-        "- For an independent background shell, call `terminal.create`, use its explicit `sessionId` for reads and writes, and close it after the task.".to_owned(),
+        "- Read `nextHints` from the live target context before running commands. In visible mode, use `terminal_write` for commands on the bound terminal, ending `data` with a carriage return (`\\r`). Omit `sessionId` and pass `targetBinding.generation` as `bindingGeneration`. Check completion with `terminal_snapshot` on the same `targetTerminalSessionId`. If the binding is stale or missing, ask the user to confirm the target. Switching Tabs preserves the binding.".to_owned(),
+        "- Use `ssh_command` for one-shot server commands in background mode or on an explicitly requested different host. Apply the same routing to shell commands for containers and tmux.".to_owned(),
+        "- For local/remote file transfers use `sftp_transfer_enqueue`, then query `sftp_transfer_list` until completion.".to_owned(),
+        "- For an independent background shell, call `terminal_create`, use its explicit `sessionId` for reads and writes, and close it after the task.".to_owned(),
         "- Keep custom text outside the managed block below; Kerminal updates only this marked block.".to_owned(),
     ];
     format!(
@@ -522,9 +522,9 @@ fn agent_instructions_with(session: &AgentSession, endpoint: &str) -> String {
 /// @author kongweiguang
 fn claude_instructions(endpoint: &str) -> String {
     let section = [
-        "- Follow `AGENTS.md` and refresh the live target with `kerminal.agent.target_context` before using a preferred terminal.".to_owned(),
-        "- Read the live `nextHints` before terminal commands: with visible routing use `terminal.write` and `terminal.snapshot`; in background routing do not write to the preferred visible terminal and use `terminal.create` with an explicit `sessionId` instead.".to_owned(),
-        "- Use `ssh.command` for one-shot server commands in background mode or on an explicitly requested different host.".to_owned(),
+        "- Follow `AGENTS.md` and refresh the live target with `kerminal_agent_target_context` before using a preferred terminal.".to_owned(),
+        "- Read the live `nextHints` before terminal commands: with visible routing use `terminal_write` and `terminal_snapshot`; in background routing do not write to the preferred visible terminal and use `terminal_create` with an explicit `sessionId` instead.".to_owned(),
+        "- Use `ssh_command` for one-shot server commands in background mode or on an explicitly requested different host.".to_owned(),
         "- Do not intercept or replace the user's own Agent CLI shell; these rules apply only to Kerminal terminal tools.".to_owned(),
         "- MCP host policy owns confirmation, approval, permissions, hooks, and audit. Kerminal adds no second prompt.".to_owned(),
         format!(

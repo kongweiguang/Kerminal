@@ -300,23 +300,26 @@ fn sample_prepared(id: &str, tool_name: &str) -> Arc<PreparedPlugin> {
     })
 }
 
-/// 验证 `plugin.<id>.<tool>` 命名与反解析支持局部工具名带点号，并拒绝非法前缀或空工具名。
+/// 验证 `plugin_<publisher>_<name>_<tool>` 命名与反解析支持局部工具名带多个下划线，并拒绝点号、非法前缀或空工具名。
 ///
 /// @author kongweiguang
 #[test]
 fn plugin_tool_name_roundtrip_and_validation() {
     let plugin = PluginId::parse("acme.git-tools").unwrap();
-    let formatted = format_plugin_tool_name(&plugin, "repo.status");
-    assert_eq!(formatted, "plugin.acme.git-tools.repo.status");
+    let formatted = format_plugin_tool_name(&plugin, "repo_status");
+    assert_eq!(formatted, "plugin_acme_git-tools_repo_status");
+    assert!(kerminal_plugin_protocol::is_valid_mcp_tool_name(&formatted));
 
     let (parsed_id, parsed_tool) = parse_plugin_tool_name(&formatted).unwrap();
     assert_eq!(parsed_id, plugin);
-    assert_eq!(parsed_tool, "repo.status");
+    assert_eq!(parsed_tool, "repo_status");
 
-    assert!(parse_plugin_tool_name("terminal.create").is_none());
-    assert!(parse_plugin_tool_name("plugin.acme.only-id").is_none());
-    assert!(parse_plugin_tool_name("plugin.acme.valid.").is_none());
-    assert!(parse_plugin_tool_name("plugin.Bad_Upper.tool.run").is_none());
+    assert!(parse_plugin_tool_name("terminal_create").is_none());
+    assert!(parse_plugin_tool_name("plugin_acme_only-id").is_none());
+    assert!(parse_plugin_tool_name("plugin_acme_valid_").is_none());
+    assert!(parse_plugin_tool_name("plugin_BadUpper_tool_run").is_none());
+    assert!(parse_plugin_tool_name("plugin.acme.git-tools.repo.status").is_none());
+    assert!(parse_plugin_tool_name("plugin_acme_git-tools_repo.status").is_none());
 }
 
 /// 验证 `convert_plugin_mcp_result` 同时兼容 `McpCallResult` 结构与普通 JSON 对象响应。
@@ -367,7 +370,7 @@ async fn dispatch_blocks_cancelled_disabled_and_invalid_arguments_before_process
     let runtime = PluginRuntimeService::new(
         vec![PluginRuntimeDescriptor::from_prepared(sample_prepared(
             "acme.git-tools",
-            "git.status",
+            "git_status",
         ))],
         process,
         Arc::new(StubHostApi),
@@ -388,12 +391,12 @@ async fn dispatch_blocks_cancelled_disabled_and_invalid_arguments_before_process
         .with_plugins(disabled_registry)
         .with_plugin_runtime(Arc::clone(&runtime));
     assert!(!is_known_plugin_tool(
-        "plugin.acme.git-tools.git.status",
+        "plugin_acme_git-tools_git_status",
         &services
     ));
 
     let disabled_result = dispatch(
-        "plugin.acme.git-tools.git.status",
+        "plugin_acme_git-tools_git_status",
         &services,
         Map::from_iter([("target".into(), json!("HEAD"))]),
         CancellationToken::new(),
@@ -420,7 +423,7 @@ async fn dispatch_blocks_cancelled_disabled_and_invalid_arguments_before_process
         .with_plugin_runtime(runtime);
 
     let invalid_result = dispatch(
-        "plugin.acme.git-tools.git.status",
+        "plugin_acme_git-tools_git_status",
         &enabled_services,
         Map::new(),
         CancellationToken::new(),
@@ -438,7 +441,7 @@ async fn dispatch_blocks_cancelled_disabled_and_invalid_arguments_before_process
     let cancelled = CancellationToken::new();
     cancelled.cancel();
     let cancelled_result = dispatch(
-        "plugin.acme.git-tools.git.status",
+        "plugin_acme_git-tools_git_status",
         &enabled_services,
         Map::from_iter([("target".into(), json!("HEAD"))]),
         cancelled,

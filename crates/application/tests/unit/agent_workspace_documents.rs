@@ -161,10 +161,10 @@ fn codex_session() -> AgentSession {
 fn agent_instructions_reference_the_retained_runtime_tools() {
     let session = codex_session();
     let instructions = agent_instructions(&session, "http://127.0.0.1:37657/mcp/agents/test");
-    assert!(instructions.contains("`ssh.command`"));
-    assert!(instructions.contains("`sftp.transfer.enqueue`"));
-    assert!(instructions.contains("`sftp.transfer.list`"));
-    assert!(instructions.contains("`terminal.create`"));
+    assert!(instructions.contains("`ssh_command`"));
+    assert!(instructions.contains("`sftp_transfer_enqueue`"));
+    assert!(instructions.contains("`sftp_transfer_list`"));
+    assert!(instructions.contains("`terminal_create`"));
     assert!(!instructions.contains("`container.files."));
     assert!(!instructions.contains("`tmux."));
 }

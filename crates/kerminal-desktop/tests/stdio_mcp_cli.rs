@@ -185,15 +185,15 @@ fn stdio_binary_runs_end_to_end_terminal_lifecycle_and_exits_cleanly() {
         .as_array()
         .expect("tools array");
     assert_eq!(tools.len(), 22);
-    assert!(tools.iter().any(|tool| tool["name"] == "host.list"));
-    assert!(tools.iter().any(|tool| tool["name"] == "sftp.list"));
+    assert!(tools.iter().any(|tool| tool["name"] == "host_list"));
+    assert!(tools.iter().any(|tool| tool["name"] == "sftp_list"));
     assert!(
         !tools
             .iter()
-            .any(|tool| tool["name"] == "kerminal.agent.target_context")
+            .any(|tool| tool["name"] == "kerminal_agent_target_context")
     );
 
-    let snapshot = client.call_tool("kerminal.runtime_snapshot", json!({}));
+    let snapshot = client.call_tool("kerminal_runtime_snapshot", json!({}));
     assert_eq!(
         snapshot["structuredContent"]["data"]["runtime"]["transport"],
         "stdio"
@@ -210,15 +210,15 @@ fn stdio_binary_runs_end_to_end_terminal_lifecycle_and_exits_cleanly() {
         0
     );
 
-    let validation = client.call_tool("kerminal.config.validate", json!({}));
+    let validation = client.call_tool("kerminal_config_validate", json!({}));
     assert_eq!(validation["isError"], Value::Bool(false));
 
     // 覆盖帮助（含跨主题混传参数精确报错）、主机发现、私钥保存与免密更新、本机文件传输与终端 waitMs 闭环。
-    let help = client.call_tool("kerminal.help", json!({ "topic": "overview" }));
+    let help = client.call_tool("kerminal_help", json!({ "topic": "overview" }));
     assert_eq!(help["isError"], Value::Bool(false));
     assert_eq!(help["structuredContent"]["data"]["transport"], "stdio");
     let bad_help = client.call_tool(
-        "kerminal.help",
+        "kerminal_help",
         json!({ "topic": "overview", "includeSchemas": false }),
     );
     assert_eq!(bad_help["isError"], Value::Bool(true));
@@ -228,11 +228,11 @@ fn stdio_binary_runs_end_to_end_terminal_lifecycle_and_exits_cleanly() {
             .is_some_and(|message| message.contains("includeSchemas") && message.contains("tools"))
     );
 
-    let forwards = client.call_tool("port_forward.list", json!({}));
+    let forwards = client.call_tool("port_forward_list", json!({}));
     assert_eq!(forwards["isError"], Value::Bool(false));
 
     let upserted = client.call_tool(
-        "kerminal.host.upsert_with_credential",
+        "kerminal_host_upsert_with_credential",
         json!({
             "name": "stdio-lab",
             "host": "127.0.0.1",
@@ -254,7 +254,7 @@ fn stdio_binary_runs_end_to_end_terminal_lifecycle_and_exits_cleanly() {
 
     // 不重传密码更新备注与名称，应沿用原 encrypted vault 引用。
     let updated = client.call_tool(
-        "kerminal.host.upsert_with_credential",
+        "kerminal_host_upsert_with_credential",
         json!({
             "id": host_id,
             "name": "stdio-lab-renamed",
@@ -276,9 +276,9 @@ fn stdio_binary_runs_end_to_end_terminal_lifecycle_and_exits_cleanly() {
             .is_some_and(|value| !value.is_empty())
     );
 
-    // 新建私钥认证主机，验证 privateKey 入 vault 且 host.list 可发现但不泄露任何秘密字段。
+    // 新建私钥认证主机，验证 privateKey 入 vault 且 host_list 可发现但不泄露任何秘密字段。
     let key_host = client.call_tool(
-        "kerminal.host.upsert_with_credential",
+        "kerminal_host_upsert_with_credential",
         json!({
             "name": "stdio-key-box",
             "host": "127.0.0.1",
@@ -300,7 +300,7 @@ fn stdio_binary_runs_end_to_end_terminal_lifecycle_and_exits_cleanly() {
 
     // 同一既有主机从 password 切换为 privateKey 再切换为 agent，不得报认证模式不匹配。
     let switched_to_key = client.call_tool(
-        "kerminal.host.upsert_with_credential",
+        "kerminal_host_upsert_with_credential",
         json!({
             "id": host_id,
             "name": "stdio-lab-renamed",
@@ -321,7 +321,7 @@ fn stdio_binary_runs_end_to_end_terminal_lifecycle_and_exits_cleanly() {
         "privateKey"
     );
     let switched_to_agent = client.call_tool(
-        "kerminal.host.upsert_with_credential",
+        "kerminal_host_upsert_with_credential",
         json!({
             "id": host_id,
             "name": "stdio-lab-renamed",
@@ -341,7 +341,7 @@ fn stdio_binary_runs_end_to_end_terminal_lifecycle_and_exits_cleanly() {
         "agent"
     );
 
-    let host_list = client.call_tool("host.list", json!({ "query": "stdio" }));
+    let host_list = client.call_tool("host_list", json!({ "query": "stdio" }));
     assert_eq!(host_list["isError"], Value::Bool(false));
     assert_eq!(host_list["structuredContent"]["data"]["count"], 2);
     let host_list_text = host_list.to_string();
@@ -350,7 +350,7 @@ fn stdio_binary_runs_end_to_end_terminal_lifecycle_and_exits_cleanly() {
     assert!(!host_list_text.contains("BEGIN OPENSSH PRIVATE KEY"));
 
     let encrypted = client.call_tool(
-        "kerminal.vault.encrypt_secret",
+        "kerminal_vault_encrypt_secret",
         json!({
             "kind": "ssh-host",
             "hostId": host_id,
@@ -375,7 +375,7 @@ fn stdio_binary_runs_end_to_end_terminal_lifecycle_and_exits_cleanly() {
     let destination_file = root.path().join("stdio-transfer-dst.txt");
     fs::write(&source_file, "kerminal-stdio-transfer-payload").expect("write transfer source");
     let enqueued = client.call_tool(
-        "sftp.transfer.enqueue",
+        "sftp_transfer_enqueue",
         json!({
             "source": { "type": "local", "path": source_file.to_string_lossy() },
             "destination": { "type": "local", "path": destination_file.to_string_lossy() }
@@ -396,7 +396,7 @@ fn stdio_binary_runs_end_to_end_terminal_lifecycle_and_exits_cleanly() {
         .to_owned();
     let transfer_deadline = std::time::Instant::now() + Duration::from_secs(10);
     loop {
-        let listed = client.call_tool("sftp.transfer.list", json!({ "transferId": transfer_id }));
+        let listed = client.call_tool("sftp_transfer_list", json!({ "transferId": transfer_id }));
         assert_eq!(listed["isError"], Value::Bool(false));
         let status = listed["structuredContent"]["data"]["transfers"][0]["status"]
             .as_str()
@@ -415,16 +415,16 @@ fn stdio_binary_runs_end_to_end_terminal_lifecycle_and_exits_cleanly() {
         "kerminal-stdio-transfer-payload"
     );
 
-    let created = client.call_tool("terminal.create", json!({ "target": "local" }));
+    let created = client.call_tool("terminal_create", json!({ "target": "local" }));
     assert_eq!(created["isError"], Value::Bool(false));
     let session_id = created["structuredContent"]["data"]["session"]["id"]
         .as_str()
         .expect("created session id")
         .to_owned();
 
-    // 验证 terminal.write 的 waitMs 写后顺带回读快照能力。
+    // 验证 terminal_write 的 waitMs 写后顺带回读快照能力。
     let written = client.call_tool(
-        "terminal.write",
+        "terminal_write",
         json!({
             "sessionId": session_id,
             "data": "echo KERMINAL_STDIO_OK\r",
@@ -439,20 +439,20 @@ fn stdio_binary_runs_end_to_end_terminal_lifecycle_and_exits_cleanly() {
         "waitMs > 0 should include inline terminal snapshot: {written}"
     );
 
-    let snap = client.call_tool("terminal.snapshot", json!({ "sessionId": session_id }));
+    let snap = client.call_tool("terminal_snapshot", json!({ "sessionId": session_id }));
     assert_eq!(snap["isError"], Value::Bool(false));
 
-    let closed = client.call_tool("terminal.close", json!({ "sessionId": session_id }));
+    let closed = client.call_tool("terminal_close", json!({ "sessionId": session_id }));
     assert_eq!(closed["isError"], Value::Bool(false));
 
-    // history.search 应返回结构化 entries 数组与 count 字段。
-    let history = client.call_tool("history.search", json!({ "limit": 10 }));
+    // history_search 应返回结构化 entries 数组与 count 字段。
+    let history = client.call_tool("history_search", json!({ "limit": 10 }));
     assert_eq!(history["isError"], Value::Bool(false));
     assert!(
         history["structuredContent"]["data"]["entries"]
             .as_array()
             .is_some(),
-        "history.search must return structured entries array: {history}"
+        "history_search must return structured entries array: {history}"
     );
     assert!(
         history["structuredContent"]["data"]["count"]
@@ -500,7 +500,7 @@ fn stdio_binary_respects_persisted_plugin_state_without_writing_state() {
     let tools = tools_response["result"]["tools"]
         .as_array()
         .expect("tools array");
-    assert!(tools.iter().any(|tool| tool["name"] == "ssh.command"));
+    assert!(tools.iter().any(|tool| tool["name"] == "ssh_command"));
 
     assert!(client.close_and_wait().success());
     let state_bytes_after = fs::read(&state_path).expect("re-read persisted plugin state bytes");
@@ -553,7 +553,7 @@ fn concurrent_stdio_processes_isolate_runtime_sessions() {
     let mut second = StdioMcpProcess::spawn(root.path());
     second.initialize();
 
-    let created = first.call_tool("terminal.create", json!({ "target": "local" }));
+    let created = first.call_tool("terminal_create", json!({ "target": "local" }));
     assert_eq!(created["isError"], Value::Bool(false));
     let first_session_id = created["structuredContent"]["data"]["session"]["id"]
         .as_str()
@@ -562,12 +562,12 @@ fn concurrent_stdio_processes_isolate_runtime_sessions() {
 
     // 第二个进程不得看到或接管第一个进程创建的活动会话。
     let cross_snapshot = second.call_tool(
-        "terminal.snapshot",
+        "terminal_snapshot",
         json!({ "sessionId": first_session_id }),
     );
     assert_eq!(cross_snapshot["isError"], Value::Bool(true));
 
-    let closed = first.call_tool("terminal.close", json!({ "sessionId": first_session_id }));
+    let closed = first.call_tool("terminal_close", json!({ "sessionId": first_session_id }));
     assert_eq!(closed["isError"], Value::Bool(false));
 
     assert!(first.close_and_wait().success());
@@ -598,7 +598,7 @@ fn stdio_binary_accepts_relative_config_root_argument() {
         next_id: 1,
     };
     process.initialize();
-    let validation = process.call_tool("kerminal.config.validate", json!({}));
+    let validation = process.call_tool("kerminal_config_validate", json!({}));
     assert_eq!(validation["isError"], Value::Bool(false));
     assert!(process.close_and_wait().success());
     assert!(parent.path().join("relative-kerminal-root").is_dir());

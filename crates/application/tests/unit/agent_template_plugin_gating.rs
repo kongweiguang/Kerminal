@@ -45,32 +45,32 @@ fn instructions_preserve_bound_routing_and_core_runtime_tools() {
 
     let instructions = agent_instructions_with(&session, endpoint);
     for needle in [
-        "`ssh.command`",
-        "`sftp.transfer.enqueue`",
-        "`sftp.transfer.list`",
-        "`kerminal.agent.target_context`",
-        "`terminal.create`",
+        "`ssh_command`",
+        "`sftp_transfer_enqueue`",
+        "`sftp_transfer_list`",
+        "`kerminal_agent_target_context`",
+        "`terminal_create`",
     ] {
         assert!(instructions.contains(needle), "template keeps {needle}");
     }
 
     let bound_pos = instructions
-        .find("use `terminal.write` for commands on the bound terminal")
+        .find("use `terminal_write` for commands on the bound terminal")
         .expect("bound terminal routing is present");
     let server_pos = instructions
-        .find("Use `ssh.command` for one-shot server commands in background mode or on an explicitly requested different host")
+        .find("Use `ssh_command` for one-shot server commands in background mode or on an explicitly requested different host")
         .expect("SSH advice respects bound terminal routing");
     assert!(bound_pos < server_pos);
     assert!(instructions.contains("`bindingGeneration`"));
     assert!(instructions.contains("`kerminal_session`"));
-    assert!(!instructions.contains("Run non-interactive server commands with `ssh.command`."));
+    assert!(!instructions.contains("Run non-interactive server commands with `ssh_command`."));
     assert!(!instructions.contains("\n\n\n"));
     assert!(!instructions.contains("\n- \n"));
 
     let claude = claude_instructions(endpoint);
     assert!(claude.contains("@AGENTS.md"));
-    assert!(claude.contains("`kerminal.agent.target_context`"));
-    assert!(claude.contains("`ssh.command`"));
+    assert!(claude.contains("`kerminal_agent_target_context`"));
+    assert!(claude.contains("`ssh_command`"));
     assert!(claude.contains("MCP host policy"));
     assert!(!claude.contains("\n\n\n"));
 }

@@ -1,4 +1,4 @@
-//! `history.search` 的输入兼容与安全摘要测试。
+//! `history_search` 的输入兼容与安全摘要测试。
 //!
 //! @author kongweiguang
 

@@ -331,7 +331,7 @@ async fn full_enablement_keeps_guide_structure() {
         McpServices::new(Arc::new(EmptySessionService)).with_plugins(default_plugin_registry());
     let (client, server) = start_client(services).await;
 
-    let app = call(&client, "kerminal.help", json!({"topic":"app"})).await;
+    let app = call(&client, "kerminal_help", json!({"topic":"app"})).await;
     assert_eq!(app["areas"].as_array().map(Vec::len), Some(5));
     assert!(app.get("containerPanel").is_some());
     let families = area_families(&app);
@@ -353,12 +353,12 @@ async fn full_enablement_keeps_guide_structure() {
             .as_array()
             .expect("tool ids")
             .iter()
-            .any(|id| id == "ssh.command")
+            .any(|id| id == "ssh_command")
     );
 
     let operation = call(
         &client,
-        "kerminal.help",
+        "kerminal_help",
         json!({"topic":"operation","intent":"ssh-command"}),
     )
     .await;
@@ -368,10 +368,10 @@ async fn full_enablement_keeps_guide_structure() {
             .as_array()
             .expect("available ids")
             .iter()
-            .any(|id| id == "ssh.command")
+            .any(|id| id == "ssh_command")
     );
 
-    let snapshot = call(&client, "kerminal.runtime_snapshot", json!({})).await;
+    let snapshot = call(&client, "kerminal_runtime_snapshot", json!({})).await;
     let snapshot_families = snapshot["toolFamilies"]
         .as_array()
         .expect("families")
@@ -382,13 +382,13 @@ async fn full_enablement_keeps_guide_structure() {
         assert!(snapshot_families.contains(&family), "{family}");
     }
 
-    let overview = call(&client, "kerminal.help", json!({"topic":"overview"})).await;
+    let overview = call(&client, "kerminal_help", json!({"topic":"overview"})).await;
     assert!(
         overview["recommendedFirstCalls"]
             .as_array()
             .expect("recommended calls")
             .iter()
-            .any(|id| id == "ssh.command")
+            .any(|id| id == "ssh_command")
     );
     stop(client, server).await;
 }
@@ -402,14 +402,14 @@ async fn agent_recommendations_keep_target_context() {
         .with_plugins(default_plugin_registry())
         .for_agent_session(AgentSessionId::new());
     let (client, server) = start_client(services).await;
-    let app = call(&client, "kerminal.help", json!({"topic":"app"})).await;
+    let app = call(&client, "kerminal_help", json!({"topic":"app"})).await;
     assert_eq!(
         app["sessionWorkspace"]["refreshTools"],
-        json!(["kerminal.agent.target_context"])
+        json!(["kerminal_agent_target_context"])
     );
     let session_intent = call(
         &client,
-        "kerminal.help",
+        "kerminal_help",
         json!({"topic":"operation","intent":"session-terminal"}),
     )
     .await;
@@ -419,7 +419,7 @@ async fn agent_recommendations_keep_target_context() {
             .as_array()
             .expect("available ids")
             .iter()
-            .any(|id| id == "kerminal.agent.target_context")
+            .any(|id| id == "kerminal_agent_target_context")
     );
     stop(client, server).await;
 }
@@ -436,10 +436,10 @@ async fn help_surfaces_share_catalog_visibility_with_tools_list() {
         .await
         .into_iter()
         .collect::<BTreeSet<_>>();
-    assert!(names.contains("kerminal.vault.encrypt_secret"));
-    assert!(names.contains("kerminal.host.upsert_with_credential"));
+    assert!(names.contains("kerminal_vault_encrypt_secret"));
+    assert!(names.contains("kerminal_host_upsert_with_credential"));
 
-    let overview = call_envelope(&client, "kerminal.help", json!({"topic":"overview"})).await;
+    let overview = call_envelope(&client, "kerminal_help", json!({"topic":"overview"})).await;
     let entity_ids = overview["entities"]
         .as_array()
         .expect("overview entities")
@@ -454,8 +454,8 @@ async fn help_surfaces_share_catalog_visibility_with_tools_list() {
         .iter()
         .filter_map(Value::as_str)
         .collect::<BTreeSet<_>>();
-    assert!(write_ids.contains("kerminal.host.upsert_with_credential"));
-    assert!(write_ids.contains("kerminal.vault.encrypt_secret"));
+    assert!(write_ids.contains("kerminal_host_upsert_with_credential"));
+    assert!(write_ids.contains("kerminal_vault_encrypt_secret"));
     let families = overview["data"]["runtimeToolFamilies"]
         .as_array()
         .expect("runtime tool families")
@@ -467,21 +467,21 @@ async fn help_surfaces_share_catalog_visibility_with_tools_list() {
 
     let host_help = call(
         &client,
-        "kerminal.help",
-        json!({"topic":"tools","toolId":"kerminal.host.upsert_with_credential"}),
+        "kerminal_help",
+        json!({"topic":"tools","toolId":"kerminal_host_upsert_with_credential"}),
     )
     .await;
     assert_eq!(host_help["matchedToolCount"], 1, "{host_help}");
     let vault_help = call(
         &client,
-        "kerminal.help",
-        json!({"topic":"tools","toolId":"kerminal.vault.encrypt_secret"}),
+        "kerminal_help",
+        json!({"topic":"tools","toolId":"kerminal_vault_encrypt_secret"}),
     )
     .await;
     assert_eq!(vault_help["matchedToolCount"], 1, "{vault_help}");
     let missing_help = call(
         &client,
-        "kerminal.help",
+        "kerminal_help",
         json!({"topic":"tools","toolId":"ssh.exec"}),
     )
     .await;
@@ -508,7 +508,7 @@ async fn global_session_intent_reports_endpoint_scope_not_disabled() {
     let (client, server) = start_client(services).await;
     let guide = call(
         &client,
-        "kerminal.help",
+        "kerminal_help",
         json!({"topic":"operation","intent":"session-terminal"}),
     )
     .await;
@@ -521,7 +521,7 @@ async fn global_session_intent_reports_endpoint_scope_not_disabled() {
             .as_array()
             .expect("available ids")
             .iter()
-            .any(|id| id == "kerminal.agent.target_context")
+            .any(|id| id == "kerminal_agent_target_context")
     );
     stop(client, server).await;
 }

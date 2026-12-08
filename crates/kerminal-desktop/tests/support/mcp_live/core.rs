@@ -39,10 +39,10 @@ pub(super) async fn run(h: &Harness, composition: &DesktopComposition) {
 ///
 /// @author kongweiguang
 async fn discovery_and_configuration(h: &Harness) {
-    let overview = h.call("kerminal.help", json!({})).await;
+    let overview = h.call("kerminal_help", json!({})).await;
     assert_eq!(overview["schemaVersion"], 1);
     assert_eq!(overview["helpTopics"].as_array().unwrap().len(), 5);
-    let app = h.call("kerminal.help", json!({"topic": "app"})).await;
+    let app = h.call("kerminal_help", json!({"topic": "app"})).await;
     assert!(
         app["areas"]
             .as_array()
@@ -50,21 +50,21 @@ async fn discovery_and_configuration(h: &Harness) {
             .iter()
             .any(|area| area["id"] == "hosts")
     );
-    let config = h.call("kerminal.help", json!({"topic": "config"})).await;
+    let config = h.call("kerminal_help", json!({"topic": "config"})).await;
     assert_eq!(config["guideFile"], "kerminal-config.md");
-    assert!(text(&config, "markdown").contains("kerminal.config.validate"));
+    assert!(text(&config, "markdown").contains("kerminal_config_validate"));
     let tools = h
         .call(
-            "kerminal.help",
-            json!({"topic": "tools", "toolId": "ssh.command"}),
+            "kerminal_help",
+            json!({"topic": "tools", "toolId": "ssh_command"}),
         )
         .await;
     assert_eq!(tools["matchedToolCount"], 1);
-    assert_eq!(tools["toolReference"][0]["toolId"], "ssh.command");
+    assert_eq!(tools["toolReference"][0]["toolId"], "ssh_command");
     assert!(tools["toolReference"][0]["inputSchema"].is_object());
     let operation = h
         .call(
-            "kerminal.help",
+            "kerminal_help",
             json!({"topic": "operation", "intent": "ssh-command"}),
         )
         .await;
@@ -73,10 +73,10 @@ async fn discovery_and_configuration(h: &Harness) {
         operation["availableReferencedToolIds"]
             .as_array()
             .unwrap()
-            .contains(&json!("ssh.command"))
+            .contains(&json!("ssh_command"))
     );
 
-    let snapshot = h.call("kerminal.runtime_snapshot", json!({})).await;
+    let snapshot = h.call("kerminal_runtime_snapshot", json!({})).await;
     assert_eq!(snapshot["schemaVersion"], 1);
     assert!(snapshot["terminalSessions"].is_array());
     assert!(snapshot["agentSessions"].is_array());
@@ -92,7 +92,7 @@ async fn discovery_and_configuration(h: &Harness) {
         "workflows",
     ] {
         let result = h
-            .call("kerminal.config.validate", json!({"scope": scope}))
+            .call("kerminal_config_validate", json!({"scope": scope}))
             .await;
         let report = &result["report"];
         assert_eq!(report["scope"], scope);
@@ -112,7 +112,7 @@ async fn credentials(h: &Harness, composition: &DesktopComposition) {
     const EXTRA_SECRET: &str = "fixture-extra-a61fe258";
     let host = h
         .call(
-            "kerminal.host.upsert_with_credential",
+            "kerminal_host_upsert_with_credential",
             json!({
                 "name": "MCP disposable credential fixture", "host": "192.0.2.123", "port": 2222,
                 "username": "fixture-user", "password": HOST_PASSWORD
@@ -124,7 +124,7 @@ async fn credentials(h: &Harness, composition: &DesktopComposition) {
     let host_ref = text(&host, "secretRef");
     let extra = h
         .call(
-            "kerminal.vault.encrypt_secret",
+            "kerminal_vault_encrypt_secret",
             json!({
                 "kind": "ssh-host", "hostId": host_id, "scope": "target",
                 "material": "key-passphrase", "plaintext": EXTRA_SECRET
@@ -188,7 +188,7 @@ async fn assert_password(
 async fn ssh(h: &Harness) {
     let selected = h
         .call(
-            "ssh.command",
+            "ssh_command",
             json!({
                 "name": "Right rail fixture", "username": "root", "port": h.fixture["sshPort"],
                 "command": "printf selector-ok"
@@ -199,7 +199,7 @@ async fn ssh(h: &Harness) {
     assert_eq!(selected["output"]["exitCode"], 0);
     assert_eq!(selected["output"]["stdout"], "selector-ok");
 
-    let truncated = h.call("ssh.command", json!({
+    let truncated = h.call("ssh_command", json!({
         "hostId": HOST_ID, "command": "head -c 4096 /dev/zero | tr '\\0' X", "maxOutputBytes": 256
     })).await;
     assert_eq!(truncated["output"]["exitCode"], 0);
@@ -208,7 +208,7 @@ async fn ssh(h: &Harness) {
 
     let failed = expect_error(
         h,
-        "ssh.command",
+        "ssh_command",
         json!({"hostId": HOST_ID, "command": "printf fail >&2; exit 7"}),
     )
     .await;
@@ -217,7 +217,7 @@ async fn ssh(h: &Harness) {
     assert_eq!(failed["data"]["output"]["stderr"], "fail");
     let missing = expect_error(
         h,
-        "ssh.command",
+        "ssh_command",
         json!({"name": "nonexistent-mcp-fixture", "command": "pwd"}),
     )
     .await;
@@ -259,7 +259,7 @@ async fn files_and_transfers(h: &Harness) {
     let first = format!("{remote}/uploaded.txt");
     let upload = h
         .call(
-            "sftp.transfer.enqueue",
+            "sftp_transfer_enqueue",
             json!({
                 "source": {"type": "local", "path": local_source},
                 "destination": {"type": "remote", "hostId": HOST_ID, "path": first},
@@ -272,7 +272,7 @@ async fn files_and_transfers(h: &Harness) {
     assert_eq!(h.ssh(&format!("cat -- '{first}'")).await, payload);
     let download = h
         .call(
-            "sftp.transfer.enqueue",
+            "sftp_transfer_enqueue",
             json!({
                 "source": {"type": "remote", "hostId": HOST_ID, "path": first},
                 "destination": {"type": "local", "path": local_download},
@@ -306,7 +306,7 @@ async fn cancel_and_retry(h: &Harness, remote: &str) {
     let destination = format!("{remote}/retry.bin");
     let queued = h
         .call(
-            "sftp.transfer.enqueue",
+            "sftp_transfer_enqueue",
             json!({
                 "source": {"type": "local", "path": source},
                 "destination": {"type": "remote", "hostId": HOST_ID, "path": destination},
@@ -318,7 +318,7 @@ async fn cancel_and_retry(h: &Harness, remote: &str) {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let listed = h
-            .call("sftp.transfer.list", json!({"transferId": id}))
+            .call("sftp_transfer_list", json!({"transferId": id}))
             .await;
         let status = text(&listed["transfers"][0], "status");
         if status == "running" {
@@ -331,7 +331,7 @@ async fn cancel_and_retry(h: &Harness, remote: &str) {
         assert!(Instant::now() < deadline, "transfer did not start");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    h.call("sftp.transfer.cancel", json!({"transferId": id}))
+    h.call("sftp_transfer_cancel", json!({"transferId": id}))
         .await;
     let cancelled = h.wait_transfer(&id).await;
     assert_eq!(
@@ -343,7 +343,7 @@ async fn cancel_and_retry(h: &Harness, remote: &str) {
         "cancelled transfer must permit retry"
     );
     let retried = h
-        .call("sftp.transfer.retry", json!({"transferId": id}))
+        .call("sftp_transfer_retry", json!({"transferId": id}))
         .await;
     assert_eq!(retried["retry"]["accepted"], true);
     let successor = text(&retried["retry"], "transferId");
@@ -380,7 +380,7 @@ async fn port_forward(h: &Harness) {
     drop(reservation);
     let forward = h
         .call(
-            "port_forward.create",
+            "port_forward_create",
             json!({
                 "hostId": HOST_ID, "kind": "local", "sourcePort": port,
                 "targetHost": "127.0.0.1", "targetPort": h.fixture["containerTargetPort"]
@@ -389,7 +389,7 @@ async fn port_forward(h: &Harness) {
         .await;
     assert_eq!(forward["state"], "active");
     let id = text(&forward, "id");
-    let list = h.call("port_forward.list", json!({})).await;
+    let list = h.call("port_forward_list", json!({})).await;
     assert!(
         list["items"]
             .as_array()
@@ -414,9 +414,9 @@ async fn port_forward(h: &Harness) {
         .unwrap()
         .unwrap();
     assert!(String::from_utf8_lossy(&response).contains("fixture-ok"));
-    let closed = h.call("port_forward.close", json!({"forwardId": id})).await;
+    let closed = h.call("port_forward_close", json!({"forwardId": id})).await;
     assert_eq!(closed["closed"], true);
-    let after = h.call("port_forward.list", json!({})).await;
+    let after = h.call("port_forward_list", json!({})).await;
     assert!(
         !after["items"]
             .as_array()
@@ -451,7 +451,7 @@ async fn history(h: &Harness, composition: &DesktopComposition) {
     assert!(record.recorded);
     let result = h
         .envelope(
-            "history.search",
+            "history_search",
             json!({"query": "mcp-live-history-marker", "source": "tool"}),
         )
         .await;

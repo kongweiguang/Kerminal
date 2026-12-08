@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use crate::{
     CancelParams, CommandContext, CommandRunParams, EventParams, HostOpenResult, HostOpenTabResult,
     HostOpenTerminalResult, HostOperationParams, HostTestResult, InitializeParams,
-    InitializeResult, MAX_MCP_TOOLS_PER_PLUGIN, MAX_ONESHOT_TIMEOUT_MS,
+    InitializeResult, MAX_MCP_TOOL_NAME_LEN, MAX_MCP_TOOLS_PER_PLUGIN, MAX_ONESHOT_TIMEOUT_MS,
     MAX_TERMINAL_OPEN_ARG_BYTES, MAX_TERMINAL_OPEN_ARGS, MAX_TERMINAL_OPEN_CWD_BYTES,
     MAX_TERMINAL_OPEN_ENV_ENTRIES, MAX_TERMINAL_OPEN_ENV_KEY_BYTES,
     MAX_TERMINAL_OPEN_ENV_VALUE_BYTES, MAX_TERMINAL_OPEN_PROGRAM_BYTES, MIN_ONESHOT_TIMEOUT_MS,
@@ -177,6 +177,15 @@ fn local_id_schema(max: usize) -> Value {
            "not":{"pattern":r"[^A-Za-z0-9._-]"}})
 }
 
+/// MCP 工具名禁止点号并限制为跨宿主安全的 ASCII 字符集，与 `is_valid_mcp_tool_name` 同源。
+///
+/// @author kongweiguang
+fn mcp_tool_name_schema(max: usize) -> Value {
+    json!({"type":"string", "minLength":1, "maxLength":max,
+           "pattern":r"^[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?$",
+           "not":{"pattern":r"[^A-Za-z0-9_-]"}})
+}
+
 /// 绑定只允许对象键链；只读形式的长度上限不包括前缀 $。
 fn binding_schema(read_only: bool) -> Value {
     let (pattern, invalid, max) = if read_only {
@@ -342,7 +351,11 @@ fn constrain_manifest_schema(schema: &mut Value) {
         mcp_tools["maxItems"] = json!(MAX_MCP_TOOLS_PER_PLUGIN);
     }
     if let Some(mcp_tool) = definitions.get_mut("McpToolContribution") {
-        set_property_schema(mcp_tool, "name", local_id_schema(63));
+        set_property_schema(
+            mcp_tool,
+            "name",
+            mcp_tool_name_schema(MAX_MCP_TOOL_NAME_LEN),
+        );
         set_property_schema(mcp_tool, "description", text_schema(1024));
         set_property_schema(
             mcp_tool,

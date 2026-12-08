@@ -57,9 +57,13 @@ pub(crate) async fn dispatch(
     cancellation: CancellationToken,
 ) -> CallToolResult {
     match tool_id {
-        "port_forward.create" => create(services, arguments, cancellation).await,
-        "port_forward.list" => list(services, arguments).await,
-        "port_forward.close" => close(services, arguments, cancellation).await,
+        crate::protocol::tool_names::PORT_FORWARD_CREATE => {
+            create(services, arguments, cancellation).await
+        }
+        crate::protocol::tool_names::PORT_FORWARD_LIST => list(services, arguments).await,
+        crate::protocol::tool_names::PORT_FORWARD_CLOSE => {
+            close(services, arguments, cancellation).await
+        }
         _ => failure(AppError::unsupported("未注册的端口转发工具")),
     }
 }

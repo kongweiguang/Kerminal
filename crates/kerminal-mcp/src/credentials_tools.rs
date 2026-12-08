@@ -82,10 +82,12 @@ pub(crate) async fn dispatch(
         return failure(AppError::cancelled("MCP request was cancelled"));
     }
     match tool_id {
-        "kerminal.host.upsert_with_credential" => {
+        crate::protocol::tool_names::KERMINAL_HOST_UPSERT_WITH_CREDENTIAL => {
             upsert_host(services, arguments, cancellation).await
         }
-        "kerminal.vault.encrypt_secret" => encrypt_secret(services, arguments, cancellation).await,
+        crate::protocol::tool_names::KERMINAL_VAULT_ENCRYPT_SECRET => {
+            encrypt_secret(services, arguments, cancellation).await
+        }
         _ => failure(AppError::invalid("Unknown credential tool")),
     }
 }

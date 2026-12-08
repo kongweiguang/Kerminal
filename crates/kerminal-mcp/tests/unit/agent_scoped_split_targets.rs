@@ -92,7 +92,7 @@ impl SplitSessions {
             .await
     }
 
-    /// 预置已退出的 headless 会话，确认残留显式目标给出 terminal.create 恢复。
+    /// 预置已退出的 headless 会话，确认残留显式目标给出 terminal_create 恢复。
     async fn seed_exited_headless(&self, output: &str) -> SessionId {
         self.seed_session_with_lifecycle(SessionOwner::Mcp, SessionLifecycle::Exited, output)
             .await
@@ -942,7 +942,7 @@ async fn visible_agent_rejects_background_ssh_to_bound_host() {
         assert_eq!(body["errorKind"], "conflict");
         assert_eq!(body["data"]["route"], "visible");
         assert_eq!(body["data"]["hostId"], bound_host.as_str());
-        assert_eq!(body["data"]["required"], "kerminal.agent.target_context");
+        assert_eq!(body["data"]["required"], "kerminal_agent_target_context");
         crate::ssh_tools::enforce_agent_ssh_routing(
             &visible,
             &other_host,
@@ -1229,7 +1229,7 @@ async fn scoped_http_write_obeys_background_preference() {
     let guide = client
         .peer()
         .call_tool(
-            CallToolRequestParams::new("kerminal.help").with_arguments(args(json!({
+            CallToolRequestParams::new("kerminal_help").with_arguments(args(json!({
                 "topic": "operation",
                 "intent": "ssh-command"
             }))),
@@ -1238,12 +1238,12 @@ async fn scoped_http_write_obeys_background_preference() {
         .expect("取得 scoped MCP 操作指南");
     assert_eq!(
         success_data(&guide)["data"]["workflow"][0]["toolId"],
-        "kerminal.agent.target_context"
+        "kerminal_agent_target_context"
     );
     let result = client
         .peer()
         .call_tool(
-            CallToolRequestParams::new("terminal.write").with_arguments(args(json!({
+            CallToolRequestParams::new("terminal_write").with_arguments(args(json!({
                 "sessionId": fixture.ui_session.as_str(),
                 "data": "echo visible\n"
             }))),
@@ -1285,7 +1285,7 @@ async fn background_routing_rejects_visible_writes_and_keeps_background_paths() 
         .expect("background implicit write returns a structured error");
     assert_eq!(implicit["errorKind"], "conflict");
     assert_eq!(implicit["data"]["route"], "background");
-    for expected in ["ssh.command", "terminal.create"] {
+    for expected in ["ssh_command", "terminal_create"] {
         assert!(
             implicit["summary"].to_string().contains(expected),
             "rejection must point at {expected}"
@@ -1338,13 +1338,13 @@ async fn background_routing_rejects_visible_writes_and_keeps_background_paths() 
         .structured_content
         .expect("missing background session returns a structured error");
     assert_eq!(missing["errorKind"], "conflict");
-    assert_eq!(missing["data"]["fallback"], "terminal.create");
+    assert_eq!(missing["data"]["fallback"], "terminal_create");
     assert!(
         fixture.sessions.writes().await.is_empty(),
         "missing background session must fail before the writer"
     );
 
-    // Agent 自身的 CLI 与 UI 一样不是后台命令落点；只有 terminal.create 的 MCP 会话可写。
+    // Agent 自身的 CLI 与 UI 一样不是后台命令落点；只有 terminal_create 的 MCP 会话可写。
     let agent_cli_session = fixture
         .sessions
         .seed_agent_cli(fixture.agent_id.clone(), "agent cli output")
@@ -1418,7 +1418,7 @@ async fn background_routing_rejects_visible_writes_and_keeps_background_paths() 
         .structured_content
         .expect("exited background session returns a structured error");
     assert_eq!(exited["errorKind"], "conflict");
-    assert_eq!(exited["data"]["fallback"], "terminal.create");
+    assert_eq!(exited["data"]["fallback"], "terminal_create");
     assert!(
         fixture.sessions.writes().await.is_empty(),
         "exited background session must fail before the writer"
@@ -1466,11 +1466,11 @@ async fn background_routing_rejects_visible_writes_and_keeps_background_paths() 
     .await;
     let hints = success_data(&context)["nextHints"].to_string();
     assert!(
-        hints.contains("后台执行") && hints.contains("terminal.create"),
+        hints.contains("后台执行") && hints.contains("terminal_create"),
         "background hint must name background execution and local headless creation"
     );
     assert!(
-        hints.contains("ssh.command"),
+        hints.contains("ssh_command"),
         "background hint must name the non-interactive SSH path"
     );
 
@@ -1581,7 +1581,7 @@ async fn missing_routing_settings_fail_closed_except_explicit_mcp_headless() {
         .expect("missing settings implicit write returns a structured error");
     assert_eq!(implicit["errorKind"], "unsupported");
     assert_eq!(implicit["data"]["route"], "unavailable");
-    assert_eq!(implicit["data"]["fallback"], "terminal.create");
+    assert_eq!(implicit["data"]["fallback"], "terminal_create");
     assert!(
         fixture.sessions.writes().await.is_empty(),
         "missing settings must not fall back to the visible preferred target"
@@ -1674,10 +1674,10 @@ async fn visible_routing_keeps_preferred_write_and_exposes_live_hint() {
     .await;
     let hints = success_data(&context)["nextHints"].to_string();
     assert!(
-        hints.contains("绑定的主终端 Tab") && hints.contains("terminal.write"),
+        hints.contains("绑定的主终端 Tab") && hints.contains("terminal_write"),
         "visible hint must name the bound main terminal Tab and write tool"
     );
     let unavailable = terminal_tools::agent_routing_hints(&services, false).await;
     assert!(unavailable[0].contains("没有可用的首选终端"));
-    assert!(!unavailable[0].contains("terminal.write"));
+    assert!(!unavailable[0].contains("terminal_write"));
 }

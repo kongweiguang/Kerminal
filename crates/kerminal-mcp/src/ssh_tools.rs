@@ -154,7 +154,7 @@ pub(crate) async fn dispatch(
     cancel: CancellationToken,
 ) -> CallToolResult {
     match tool_id {
-        "ssh.command" => command(services, args, cancel).await,
+        crate::protocol::tool_names::SSH_COMMAND => command(services, args, cancel).await,
         _ => failure(AppError::invalid("SSH tool id")),
     }
 }
@@ -207,7 +207,7 @@ pub(crate) async fn command(
                     "candidates": candidates.iter().take(10).collect::<Vec<_>>(),
                 }),
                 candidate_entities(&hosts, &group_names),
-                vec!["可先调用 host.list 查看全部已保存主机与 hostId，再重试。"],
+                vec!["可先调用 host_list 查看全部已保存主机与 hostId，再重试。"],
             );
         }
         Err(TargetResolutionError::Ambiguous(matches)) => {
@@ -294,14 +294,14 @@ pub(crate) async fn enforce_agent_ssh_routing(
     }
     Err(Box::new(failure_with_data(
         AppError::conflict(
-            "当前设置要求在绑定的终端显示助手命令，本次后台 SSH 未执行。请先调用 kerminal.agent.target_context 核对绑定，再使用 terminal.write 和 terminal.snapshot。",
+            "当前设置要求在绑定的终端显示助手命令，本次后台 SSH 未执行。请先调用 kerminal_agent_target_context 核对绑定，再使用 terminal_write 和 terminal_snapshot。",
         ),
         json!({
             "setting": "terminal.agentCommandsInTerminal",
             "route": "visible",
             "hostId": host_id.as_str(),
             "agentSessionId": agent_id.as_str(),
-            "required": "kerminal.agent.target_context"
+            "required": crate::protocol::tool_names::KERMINAL_AGENT_TARGET_CONTEXT
         }),
     )))
 }

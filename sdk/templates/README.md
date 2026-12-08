@@ -27,7 +27,7 @@ kerminal-plugin package
 
 声明式视图 JSON 放在 `resources/views/`，使用类型化节点与结构化字段（如 `keyvalue`、`appearance`、`action_error`、`on_change`、`select_options`、`requires_text` 等；已结构化的 `x-kerminal-*` 扩展会被协议校验拒绝）。翻译放在 `resources/l10n/`，配置 Schema 放在 `resources/schemas/`；`resources/` 会在构建时原样复制到包根，不允许符号链接。CLI 会根据清单版本注入握手身份并构建当前平台，可用 `--platform` 指定其他已安装的目标工具链。
 
-插件还可通过 `contributes.mcp_tools` 声明面向外部 Agent 的 MCP 工具（如 `ping`），由宿主按 `plugin.<id>.<tool>` 命名空间校验 `input_schema` 并经 `mcp.call` 路由到 Sidecar 或 Oneshot；`host.open` 除返回内容标签 `{tab, state}` 外，也可返回经过安全校验与防凭据检查的受控本地 `Terminal` 打开意图；`shell.openExternal` 支持在桌面与无窗口/Oneshot 场景下安全打开无内嵌凭据的 `https://` 链接。
+插件还可通过 `contributes.mcp_tools` 声明面向外部 Agent 的 MCP 工具（如 `ping`），由宿主按 `plugin_<publisher>_<name>_<tool>` 命名空间校验 `input_schema` 并经 `mcp.call` 路由到 Sidecar 或 Oneshot；`host.open` 除返回内容标签 `{tab, state}` 外，也可返回经过安全校验与防凭据检查的受控本地 `Terminal` 打开意图；`shell.openExternal` 支持在桌面与无窗口/Oneshot 场景下安全打开无内嵌凭据的 `https://` 链接。
 
 无后端模板不含 `src/main.rs`、`Cargo.toml` 和二进制清单字段，`runtime.kind = "none"`，仅通过声明式原生视图和本地化资源运行。
 

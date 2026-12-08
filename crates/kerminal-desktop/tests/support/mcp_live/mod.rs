@@ -113,7 +113,7 @@ async fn all_retained_tools_work_over_live_mcp() {
         core::run(&harness, &shared).await;
         terminals::run(&harness, &shared, &endpoint).await;
         let mut expected: BTreeSet<String> = tools.into_iter().map(|t| t.name.into_owned()).collect();
-        expected.insert("kerminal.agent.target_context".into());
+        expected.insert("kerminal_agent_target_context".into());
         assert_eq!(expected.len(), 23, "advertised tool names must be distinct");
         assert_eq!(*harness.verified.lock().await, expected, "every advertised tool requires a successful real invocation and scenario assertions");
         json!({"schemaVersion": 1, "fixtureRunId": run_id,
@@ -215,7 +215,7 @@ impl Harness {
     async fn ssh(&self, command: &str) -> String {
         let result = self
             .call(
-                "ssh.command",
+                "ssh_command",
                 json!({"hostId": "right-rail-fixture", "command": command, "timeoutSeconds": 30}),
             )
             .await;
@@ -232,7 +232,7 @@ impl Harness {
         let deadline = Instant::now() + Duration::from_secs(50);
         loop {
             let result = self
-                .call("sftp.transfer.list", json!({"transferId": id}))
+                .call("sftp_transfer_list", json!({"transferId": id}))
                 .await;
             let transfer = &result["transfers"][0];
             let status = text(transfer, "status");

@@ -9,7 +9,7 @@
   },
   "tools": [
     {
-      "name": "kerminal.help",
+      "name": "kerminal_help",
       "title": "读取 Kerminal 使用帮助",
       "description": "统一查询当前可用工具、应用导航、配置规则和操作流程；topic 为 overview/app/config/tools/operation，默认 overview。只读，不执行动作。",
       "category": "diagnostics",
@@ -38,7 +38,7 @@
           },
           "toolId": {
             "type": "string",
-            "description": "仅 topic=tools：精确 MCP tool id，例如 terminal.write 或 host.list。"
+            "description": "仅 topic=tools：精确 MCP tool id，例如 terminal_write 或 host_list。"
           },
           "family": {
             "type": "string",
@@ -95,7 +95,7 @@
       "agentScoped": false
     },
     {
-      "name": "kerminal.runtime_snapshot",
+      "name": "kerminal_runtime_snapshot",
       "title": "读取 Kerminal 运行态快照",
       "description": "返回当前 Kerminal 运行态摘要：传输模式（stdio/http）、已保存主机数、活动终端、Agent 会话、端口转发和可用工具族；只读，不读取 secrets。",
       "category": "diagnostics",
@@ -116,7 +116,7 @@
       "agentScoped": false
     },
     {
-      "name": "host.list",
+      "name": "host_list",
       "title": "列出已保存主机",
       "description": "只读列出 Kerminal 已保存的主机与分组，返回稳定 hostId、名称、分组、协议、地址、端口、用户名、认证方式和标签，供远程命令、终端、文件传输和端口转发工具选用；绝不返回密码、私钥或 vault 引用。",
       "category": "ssh",
@@ -167,9 +167,9 @@
       "agentScoped": false
     },
     {
-      "name": "terminal.create",
+      "name": "terminal_create",
       "title": "创建后台终端",
-      "description": "为持久、交互或 local shell 创建可操作的 headless PTY；target=local 支持本地 shell，target=ssh 使用已保存 SSH 主机的登录 shell（可先用 host.list 获取 hostId），返回 sessionId 供 terminal.snapshot/write/resize/close 使用，不创建 UI pane 或 Tab。",
+      "description": "为持久、交互或 local shell 创建可操作的 headless PTY；target=local 支持本地 shell，target=ssh 使用已保存 SSH 主机的登录 shell（可先用 host_list 获取 hostId），返回 sessionId 供 terminal_snapshot/terminal_write/terminal_resize/terminal_close 使用，不创建 UI pane 或 Tab。",
       "category": "terminal",
       "annotations": {
         "readOnlyHint": false,
@@ -225,9 +225,9 @@
       "agentScoped": false
     },
     {
-      "name": "terminal.write",
+      "name": "terminal_write",
       "title": "写入终端",
-      "description": "向既有终端写入原始 UTF-8 输入（执行命令行请以 \\r 结尾）。外部 MCP 必须传入 terminal.create 返回的显式 sessionId 或用户明确指定的 UI Tab sessionId；可选 waitMs（0–5000）用于在写入后短暂等待并顺带返回最新输出快照，减少额外轮询。",
+      "description": "向既有终端写入原始 UTF-8 输入（执行命令行请以 \\r 结尾）。外部 MCP 必须传入 terminal_create 返回的显式 sessionId 或用户明确指定的 UI Tab sessionId；可选 waitMs（0–5000）用于在写入后短暂等待并顺带返回最新输出快照，减少额外轮询。",
       "category": "terminal",
       "annotations": {
         "readOnlyHint": false,
@@ -243,7 +243,7 @@
         "properties": {
           "sessionId": {
             "type": "string",
-            "description": "外部 MCP 使用 terminal.create 后必须传回的显式 session id，或用户明确指定并确认的 UI Tab session id；内置右栏 Agent 可省略并按 targetBinding 解析。"
+            "description": "外部 MCP 使用 terminal_create 后必须传回的显式 session id，或用户明确指定并确认的 UI Tab session id；内置右栏 Agent 可省略并按 targetBinding 解析。"
           },
           "agentSessionId": {
             "type": "string",
@@ -271,7 +271,7 @@
       "agentScoped": false
     },
     {
-      "name": "terminal.snapshot",
+      "name": "terminal_snapshot",
       "title": "读取终端快照",
       "description": "读取指定 headless session 或用户明确指定的 UI Tab 的最近输出快照；内置右栏 Agent/session-terminal 也可按 targetBinding 读取。",
       "category": "terminal",
@@ -289,7 +289,7 @@
         "properties": {
           "sessionId": {
             "type": "string",
-            "description": "外部 MCP 使用 terminal.create 返回的显式 session id，或用户明确确认的 UI Tab session id；内置 Agent 可省略。"
+            "description": "外部 MCP 使用 terminal_create 返回的显式 session id，或用户明确确认的 UI Tab session id；内置 Agent 可省略。"
           },
           "agentSessionId": {
             "type": "string",
@@ -307,7 +307,7 @@
       "agentScoped": false
     },
     {
-      "name": "kerminal.agent.target_context",
+      "name": "kerminal_agent_target_context",
       "title": "读取 Agent 目标上下文",
       "description": "读取内置右栏 Agent 的 targetBinding 首选目标、global scope、live/stale 状态和最近终端输出快照；terminals 中 UI 会话带 tabId/paneId，显式 sessionId 读取非首选 pane 不重绑首选目标。",
       "category": "terminal",
@@ -341,7 +341,7 @@
       "agentScoped": true
     },
     {
-      "name": "kerminal.config.validate",
+      "name": "kerminal_config_validate",
       "title": "校验文件配置",
       "description": "只读校验当前 Kerminal 文件型配置是否可被运行时代码加载；用于外部 Agent 编辑 settings/profiles/hosts/snippets/workflows 后验证，不做配置 CRUD，不读取 secrets。",
       "category": "diagnostics",
@@ -375,7 +375,7 @@
       "agentScoped": false
     },
     {
-      "name": "terminal.resize",
+      "name": "terminal_resize",
       "title": "调整终端尺寸",
       "description": "同步 cols/rows 到后端会话。",
       "category": "terminal",
@@ -421,7 +421,7 @@
       "agentScoped": false
     },
     {
-      "name": "terminal.list",
+      "name": "terminal_list",
       "title": "列出终端会话",
       "description": "读取当前运行时全部用户终端会话摘要；外部 MCP 可用该列表做后台会话查询、诊断和清理。",
       "category": "terminal",
@@ -447,7 +447,7 @@
       "agentScoped": false
     },
     {
-      "name": "terminal.close",
+      "name": "terminal_close",
       "title": "关闭终端会话",
       "description": "关闭并移除指定终端会话；调用前确认由 MCP host 负责。",
       "category": "terminal",
@@ -479,7 +479,7 @@
       "agentScoped": false
     },
     {
-      "name": "kerminal.host.upsert_with_credential",
+      "name": "kerminal_host_upsert_with_credential",
       "title": "保存主机和凭据",
       "description": "创建或更新 SSH/SFTP 主机，支持密码、私钥（可选口令）和 SSH Agent 认证；明文凭据写入 Kerminal encrypted vault，公开 hosts/*.toml 只保存 secret_ref。更新既有主机（传 id）时可省略凭据以沿用原 vault 引用。",
       "category": "ssh",
@@ -571,7 +571,7 @@
       "agentScoped": false
     },
     {
-      "name": "kerminal.vault.encrypt_secret",
+      "name": "kerminal_vault_encrypt_secret",
       "title": "加密保存凭据",
       "description": "把授权提供的明文凭据加密写入 Kerminal encrypted vault，并返回可写入 host metadata 的 secret_ref。",
       "category": "ssh",
@@ -629,9 +629,9 @@
       "agentScoped": false
     },
     {
-      "name": "ssh.command",
+      "name": "ssh_command",
       "title": "执行远程命令",
-      "description": "在已保存 SSH 主机上执行一次后台命令（可用于普通运维、docker/容器、tmux、日志与系统查询）。支持明确 hostId（推荐先用 host.list 获取）或按分组、名称、地址、用户名、端口定位；支持可选 cwd 切换远端工作目录，复用加密凭据，不创建 UI Tab。",
+      "description": "在已保存 SSH 主机上执行一次后台命令（可用于普通运维、docker/容器、tmux、日志与系统查询）。支持明确 hostId（推荐先用 host_list 获取）或按分组、名称、地址、用户名、端口定位；支持可选 cwd 切换远端工作目录，复用加密凭据，不创建 UI Tab。",
       "category": "ssh",
       "annotations": {
         "readOnlyHint": false,
@@ -715,7 +715,7 @@
       "agentScoped": false
     },
     {
-      "name": "sftp.list",
+      "name": "sftp_list",
       "title": "列出远端目录",
       "description": "只读列出一层远端 SFTP 目录内容（含文件名、路径、类型、大小、修改时间与权限），适用于 SFTP-only 主机及传输前确认远端路径。",
       "category": "sftp",
@@ -733,7 +733,7 @@
         "properties": {
           "hostId": {
             "type": "string",
-            "description": "已保存的 SSH/SFTP 主机 id（可通过 host.list 获取）。"
+            "description": "已保存的 SSH/SFTP 主机 id（可通过 host_list 获取）。"
           },
           "path": {
             "type": "string",
@@ -753,9 +753,9 @@
       "agentScoped": false
     },
     {
-      "name": "sftp.transfer.enqueue",
+      "name": "sftp_transfer_enqueue",
       "title": "创建 SFTP 传输任务",
-      "description": "按 source -> destination 快速入队并返回 transferId；kind 默认 file，conflictPolicy 默认 overwrite。随后用 sftp.transfer.list 按 transferId 查询终态；大文件无需提高 idleTimeoutSeconds。",
+      "description": "按 source -> destination 快速入队并返回 transferId；kind 默认 file，conflictPolicy 默认 overwrite。随后用 sftp_transfer_list 按 transferId 查询终态；大文件无需提高 idleTimeoutSeconds。",
       "category": "sftp",
       "annotations": {
         "readOnlyHint": false,
@@ -893,9 +893,9 @@
       "agentScoped": false
     },
     {
-      "name": "sftp.transfer.list",
+      "name": "sftp_transfer_list",
       "title": "列出 SFTP 传输任务",
-      "description": "读取 SFTP 队列、状态和进度；可按 transferId 精确查询。status=running 且 phase=waiting 时继续查询，终态 retryable=true 时可用 sftp.transfer.retry 继续。",
+      "description": "读取 SFTP 队列、状态和进度；可按 transferId 精确查询。status=running 且 phase=waiting 时继续查询，终态 retryable=true 时可用 sftp_transfer_retry 继续。",
       "category": "sftp",
       "annotations": {
         "readOnlyHint": true,
@@ -919,7 +919,7 @@
       "agentScoped": false
     },
     {
-      "name": "sftp.transfer.cancel",
+      "name": "sftp_transfer_cancel",
       "title": "取消 SFTP 传输任务",
       "description": "请求取消指定传输任务；调用是短请求，继续按 transferId 查询直到终态。若原子提交已成功，保留 succeeded。",
       "category": "sftp",
@@ -947,7 +947,7 @@
       "agentScoped": false
     },
     {
-      "name": "sftp.transfer.retry",
+      "name": "sftp_transfer_retry",
       "title": "继续 SFTP 传输任务",
       "description": "继续指定的可重试 SFTP 传输（由 list 返回 retryable=true）；复用原始端点、冲突策略和无进度阈值，resumable=true 时从已确认断点续传。",
       "category": "sftp",
@@ -975,7 +975,7 @@
       "agentScoped": false
     },
     {
-      "name": "port_forward.create",
+      "name": "port_forward_create",
       "title": "创建端口转发",
       "description": "在已保存 SSH 主机上创建端口转发（local/remote/dynamic/remoteDynamic），默认监听 127.0.0.1。",
       "category": "portForward",
@@ -993,7 +993,7 @@
         "properties": {
           "hostId": {
             "type": "string",
-            "description": "远程主机 id（可通过 host.list 获取）。"
+            "description": "远程主机 id（可通过 host_list 获取）。"
           },
           "name": {
             "type": "string",
@@ -1075,7 +1075,7 @@
       "agentScoped": false
     },
     {
-      "name": "port_forward.list",
+      "name": "port_forward_list",
       "title": "列出端口转发",
       "description": "读取当前运行时的端口转发配置和状态。",
       "category": "portForward",
@@ -1096,7 +1096,7 @@
       "agentScoped": false
     },
     {
-      "name": "port_forward.close",
+      "name": "port_forward_close",
       "title": "停止端口转发",
       "description": "停止指定转发会话并保留配置；调用前确认由 MCP host 负责。",
       "category": "portForward",
@@ -1124,7 +1124,7 @@
       "agentScoped": false
     },
     {
-      "name": "history.search",
+      "name": "history_search",
       "title": "搜索命令历史",
       "description": "只读搜索命令历史，返回结构化 entries 数组与摘要；不会执行命令。",
       "category": "history",

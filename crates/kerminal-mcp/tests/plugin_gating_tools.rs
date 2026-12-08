@@ -282,28 +282,28 @@ async fn full_enablement_keeps_catalog_baseline_and_agent_scope() {
     let (client, server) = start_client(services).await;
     let names = tool_names(&client).await;
     let expected = [
-        "kerminal.help",
-        "kerminal.runtime_snapshot",
-        "kerminal.config.validate",
-        "kerminal.host.upsert_with_credential",
-        "kerminal.vault.encrypt_secret",
-        "ssh.command",
-        "terminal.create",
-        "terminal.write",
-        "terminal.snapshot",
-        "terminal.resize",
-        "terminal.list",
-        "terminal.close",
-        "host.list",
-        "sftp.list",
-        "sftp.transfer.enqueue",
-        "sftp.transfer.list",
-        "sftp.transfer.cancel",
-        "sftp.transfer.retry",
-        "port_forward.create",
-        "port_forward.list",
-        "port_forward.close",
-        "history.search",
+        "kerminal_help",
+        "kerminal_runtime_snapshot",
+        "kerminal_config_validate",
+        "kerminal_host_upsert_with_credential",
+        "kerminal_vault_encrypt_secret",
+        "ssh_command",
+        "terminal_create",
+        "terminal_write",
+        "terminal_snapshot",
+        "terminal_resize",
+        "terminal_list",
+        "terminal_close",
+        "host_list",
+        "sftp_list",
+        "sftp_transfer_enqueue",
+        "sftp_transfer_list",
+        "sftp_transfer_cancel",
+        "sftp_transfer_retry",
+        "port_forward_create",
+        "port_forward_list",
+        "port_forward_close",
+        "history_search",
     ]
     .into_iter()
     .map(str::to_owned)
@@ -319,7 +319,7 @@ async fn full_enablement_keeps_catalog_baseline_and_agent_scope() {
     assert!(
         !names
             .iter()
-            .any(|name| name == "kerminal.agent.target_context")
+            .any(|name| name == "kerminal_agent_target_context")
     );
 
     let unknown = client
@@ -338,7 +338,7 @@ async fn full_enablement_keeps_catalog_baseline_and_agent_scope() {
     assert!(
         scoped_names
             .iter()
-            .any(|name| name == "kerminal.agent.target_context")
+            .any(|name| name == "kerminal_agent_target_context")
     );
     stop(client, server).await;
 }

@@ -170,7 +170,7 @@ pub(crate) async fn create(
             let host_id = match HostId::parse(host_id) {
                 Ok(host_id) => host_id,
                 Err(error) => {
-                    tracing::debug!(%error, "MCP terminal.create received an invalid host id");
+                    tracing::debug!(%error, "MCP terminal_create received an invalid host id");
                     return failure(AppError::invalid("host id"));
                 }
             };
@@ -236,7 +236,7 @@ pub(crate) async fn create(
 /// 原样提交 UTF-8 输入；历史资格和失败隔离由 application 用例处理，Agent endpoint 仍显式解析目标。
 ///
 /// 右栏 Agent 的显式目标先按真实 owner 判定：只有 Running 的 MCP headless 会话
-/// 可以绕过路由设置，因为它由 terminal.create 为后台执行创建，不存在改写用户可见
+/// 可以绕过路由设置，因为它由 terminal_create 为后台执行创建，不存在改写用户可见
 /// 终端的风险。其余显式目标和隐式首选目标都必须先读到已提交设置；设置缺失或不可读
 /// 时 fail closed，不能把生产装配缺项静默当成“可见终端”放行。
 ///
@@ -297,7 +297,7 @@ pub(crate) async fn write(
             if session.lifecycle != SessionLifecycle::Running {
                 return agent_background_session_missing();
             }
-            // 后台模式只接受 terminal.create 创建的 Running MCP headless 会话；
+            // 后台模式只接受 terminal_create 创建的 Running MCP headless 会话；
             // Agent 自身的 CLI、UI pane 和内部 service 会话都不是命令落点。
             return agent_write_requires_explicit_headless();
         }
@@ -539,7 +539,7 @@ pub(crate) async fn resize(
     let session_id = match SessionId::parse(&args.session_id) {
         Ok(session_id) => session_id,
         Err(error) => {
-            tracing::debug!(%error, "MCP terminal.resize received an invalid session id");
+            tracing::debug!(%error, "MCP terminal_resize received an invalid session id");
             return failure(AppError::invalid("session id"));
         }
     };
@@ -582,7 +582,7 @@ pub(crate) async fn close(
     let session_id = match SessionId::parse(&args.session_id) {
         Ok(session_id) => session_id,
         Err(error) => {
-            tracing::debug!(%error, "MCP terminal.close received an invalid session id");
+            tracing::debug!(%error, "MCP terminal_close received an invalid session id");
             return failure(AppError::invalid("session id"));
         }
     };
@@ -923,24 +923,24 @@ pub(crate) async fn require_agent_command_routing(
 
 /// 设置仓储缺失时拒绝依赖路由的写入，避免生产装配缺项被静默当成可见终端。
 ///
-/// 替代路径仍是 terminal.create 创建的显式 headless 会话；该路径不读取本设置。
+/// 替代路径仍是 terminal_create 创建的显式 headless 会话；该路径不读取本设置。
 ///
 /// @author kongweiguang
 fn agent_routing_settings_unavailable() -> CallToolResult {
     failure_with_data(
         AppError::unsupported(
-            "Agent command routing settings are unavailable; create a headless session with terminal.create and pass its explicit sessionId",
+            "Agent command routing settings are unavailable; create a headless session with terminal_create and pass its explicit sessionId",
         ),
         json!({
             "setting": "terminal.agentCommandsInTerminal",
             "required": "explicitHeadlessSessionId",
             "route": "unavailable",
-            "fallback": "terminal.create"
+            "fallback": crate::protocol::tool_names::TERMINAL_CREATE
         }),
     )
 }
 
-/// 判断显式目标是否为 terminal.create 创建的 Running headless 会话。
+/// 判断显式目标是否为 terminal_create 创建的 Running headless 会话。
 ///
 /// 只接受 MCP owner：UI pane 是用户正在观看的终端，Agent 自身的 CLI 是助手进程，
 /// Service 会话属于内部编排目标；即使它们都是 headless，也不能作为右栏命令落点。
@@ -965,13 +965,13 @@ async fn find_session(
         .find(|session| &session.session_id == session_id))
 }
 
-/// 后台模式下拒绝可见终端写入，并给出可执行的替代路径；`ssh.command` 随核心能力固有启用。
+/// 后台模式下拒绝可见终端写入，并给出可执行的替代路径；`ssh_command` 随核心能力固有启用。
 ///
 /// 提示保持 `&'static str`，以沿用稳定的 conflict 错误构造而不拼接用户输入。
 ///
 /// @author kongweiguang
 fn agent_write_requires_explicit_headless() -> CallToolResult {
-    let message = "Agent command routing is set to background; use terminal.create with an explicit headless sessionId, or ssh.command for non-interactive remote work";
+    let message = "Agent command routing is set to background; use terminal_create with an explicit headless sessionId, or ssh_command for non-interactive remote work";
     failure_with_data(
         AppError::conflict(message),
         json!({
@@ -992,13 +992,13 @@ fn agent_write_requires_explicit_headless() -> CallToolResult {
 fn agent_background_session_missing() -> CallToolResult {
     failure_with_data(
         AppError::conflict(
-            "Terminal session was not found or is no longer running; create a headless session with terminal.create and pass its sessionId",
+            "Terminal session was not found or is no longer running; create a headless session with terminal_create and pass its sessionId",
         ),
         json!({
             "setting": "terminal.agentCommandsInTerminal",
             "required": "explicitHeadlessSessionId",
             "route": "background",
-            "fallback": "terminal.create"
+            "fallback": crate::protocol::tool_names::TERMINAL_CREATE
         }),
     )
 }
@@ -1015,13 +1015,13 @@ pub(crate) async fn agent_routing_hints(
     match stored_agent_command_routing(services).await {
         Ok(None) => Vec::new(),
         Ok(Some(AgentCommandRouting::Visible)) if has_live_preferred_target => vec![
-            "当前设置为在绑定的主终端 Tab 中执行。用 terminal.write 提交命令（data 末尾带回车，省略 sessionId，把 targetBinding.generation 传为 bindingGeneration），再用 terminal.snapshot 读取原 targetTerminalSessionId 的输出并确认完成。普通切换 Tab 保留原绑定。".to_owned(),
+            "当前设置为在绑定的主终端 Tab 中执行。用 terminal_write 提交命令（data 末尾带回车，省略 sessionId，把 targetBinding.generation 传为 bindingGeneration），再用 terminal_snapshot 读取原 targetTerminalSessionId 的输出并确认完成。普通切换 Tab 保留原绑定。".to_owned(),
         ],
         Ok(Some(AgentCommandRouting::Visible)) => vec![
             "可见终端模式已开启，当前没有可用的首选终端。请让用户确认目标后再执行绑定终端的命令。".to_owned(),
         ],
         Ok(Some(AgentCommandRouting::Background)) => vec![
-            "当前设置为后台执行：不要写入首选可见终端；一次性或交互式命令都先用 terminal.create 创建 headless 会话并显式传入返回的 sessionId，非交互远程命令也可使用 ssh.command。".to_owned(),
+            "当前设置为后台执行：不要写入首选可见终端；一次性或交互式命令都先用 terminal_create 创建 headless 会话并显式传入返回的 sessionId，非交互远程命令也可使用 ssh_command。".to_owned(),
         ],
         Err(_) => vec![
             "无法读取 Agent 命令路由设置；写入可见终端前请先确认设置页中的终端命令路由状态。".to_owned(),

@@ -46,7 +46,7 @@ pub enum McpTransportMode {
 }
 
 impl McpTransportMode {
-    /// 返回稳定协议标签，供 `kerminal.runtime_snapshot` 与 `kerminal.help` 复用。
+    /// 返回稳定协议标签，供 `kerminal_runtime_snapshot` 与 `kerminal_help` 复用。
     ///
     /// @author kongweiguang
     pub const fn as_str(self) -> &'static str {
@@ -139,7 +139,7 @@ impl McpServices {
         self
     }
 
-    /// 注入共享文件访问服务，供只读 `sftp.list` 复用既有远端 SFTP provider。
+    /// 注入共享文件访问服务，供只读 `sftp_list` 复用既有远端 SFTP provider。
     ///
     /// @author kongweiguang
     pub fn with_files(mut self, files: FileService) -> Self {
@@ -281,7 +281,7 @@ impl McpServices {
             .ok_or_else(|| AppError::unsupported("Credential vault capability unavailable"))
     }
 
-    /// 要求统一文件服务存在，供只读 `sftp.list` 浏览远端目录。
+    /// 要求统一文件服务存在，供只读 `sftp_list` 浏览远端目录。
     ///
     /// @author kongweiguang
     pub(crate) fn require_files(&self) -> AppResult<&FileService> {
@@ -311,7 +311,7 @@ impl McpServices {
             .ok_or_else(|| AppError::unsupported("Command capability unavailable"))
     }
 
-    /// 要求本地 profile/shell 解析用例已装配，terminal.create 不自行读取主机环境。
+    /// 要求本地 profile/shell 解析用例已装配，`terminal_create` 不自行读取主机环境。
     pub(crate) fn require_profiles(&self) -> AppResult<&ProfileService> {
         self.profiles
             .as_ref()

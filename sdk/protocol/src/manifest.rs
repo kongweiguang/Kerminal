@@ -23,6 +23,11 @@ pub const MAX_ONESHOT_TIMEOUT_MS: u64 = 300_000;
 pub const DEFAULT_ONESHOT_TIMEOUT_MS: u64 = 30_000;
 /// 单个插件最多声明的 MCP 工具数量，防止工具目录无界膨胀。
 pub const MAX_MCP_TOOLS_PER_PLUGIN: usize = 64;
+/// MCP 工具完整暴露名称的最大字节长度，兼容主流模型与 Agent 宿主 `^[A-Za-z0-9_-]{1,64}$` 限制。
+pub const MAX_MCP_TOOL_NAME_LEN: usize = 64;
+/// 外部插件 MCP 工具的统一前缀；因 `PluginId` 两段仅含 `[a-z0-9-]` 且永不含 `_`，
+/// 以单下划线拼接 `plugin_<publisher>_<name>_<tool>` 可 100% 无歧义反解析且避免 `.` 被宿主拒绝。
+pub const PLUGIN_MCP_TOOL_PREFIX: &str = "plugin_";
 /// 单个 MCP 工具 `input_schema` 序列化体积上限。
 pub const MAX_MCP_TOOL_SCHEMA_BYTES: usize = 64 * 1024;
 
@@ -542,17 +547,25 @@ impl PluginManifest {
                 return Err(invalid("contributes.commands", "快捷键无效"));
             }
         }
+        let plugin_parts = self.id.split_once('.');
         let mut mcp_tool_names = BTreeSet::new();
         for mcp_tool in &contributions.mcp_tools {
             validate_extensions(&mcp_tool.extensions, "contributes.mcp_tools")?;
-            if mcp_tool.name.len() > 63
-                || !valid_local_id(&mcp_tool.name)
+            let full_name_valid = plugin_parts.is_some_and(|(publisher, name)| {
+                is_valid_mcp_tool_name(&format_plugin_mcp_tool_name(
+                    publisher,
+                    name,
+                    &mcp_tool.name,
+                ))
+            });
+            if !is_valid_mcp_tool_name(&mcp_tool.name)
+                || !full_name_valid
                 || !valid_text(&mcp_tool.description, 1024)
                 || !mcp_tool_names.insert(mcp_tool.name.as_str())
             {
                 return Err(invalid(
                     "contributes.mcp_tools",
-                    "MCP 工具名称重复、格式无效或描述无效",
+                    "MCP 工具名称重复、格式无效（禁止点号且完整暴露名不得超过 64 字符）或描述无效",
                 ));
             }
             parse_mcp_tool_schema(&mcp_tool.input_schema)?;
@@ -614,6 +627,34 @@ pub(crate) fn valid_local_id(value: &str) -> bool {
         && value
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
+}
+
+/// 校验 MCP 工具名称是否满足跨宿主安全规则：仅允许 `[A-Za-z0-9_-]`、首尾为字母或数字、长度 1..=64。
+///
+/// 禁止 `.` 等字符是为了避免 OpenAI / Anthropic / Antigravity 等下游宿主按函数名正则拒绝或静默丢弃工具。
+///
+/// @author kongweiguang
+pub fn is_valid_mcp_tool_name(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= MAX_MCP_TOOL_NAME_LEN
+        && value
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphanumeric)
+        && value
+            .as_bytes()
+            .last()
+            .is_some_and(u8::is_ascii_alphanumeric)
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
+
+/// 按统一命名空间拼装外部插件 MCP 工具完整名称 `plugin_<publisher>_<name>_<tool>`。
+///
+/// @author kongweiguang
+pub fn format_plugin_mcp_tool_name(publisher: &str, name: &str, tool_name: &str) -> String {
+    format!("{PLUGIN_MCP_TOOL_PREFIX}{publisher}_{name}_{tool_name}")
 }
 
 /// 保留国际化文本，但拒绝空文案和控制字符。

@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     McpServices,
-    protocol::tool_catalog_entries,
+    protocol::{tool_catalog_entries, tool_names},
     terminal_tools::{failure, session_summary, success},
 };
 
@@ -70,8 +70,10 @@ pub(crate) async fn dispatch(
         return failure(AppError::cancelled("MCP discovery request was cancelled"));
     }
     match tool_id {
-        "kerminal.help" => help(services, arguments),
-        "kerminal.runtime_snapshot" => runtime_snapshot(services, arguments, cancellation).await,
+        tool_names::KERMINAL_HELP => help(services, arguments),
+        tool_names::KERMINAL_RUNTIME_SNAPSHOT => {
+            runtime_snapshot(services, arguments, cancellation).await
+        }
         _ => failure(AppError::invalid("Unknown discovery tool")),
     }
 }
@@ -107,19 +109,20 @@ fn intent_has_primary_tool(intent: &str, available: &[String]) -> bool {
     let has = |predicate: fn(&str) -> bool| available.iter().map(String::as_str).any(predicate);
     let contains = |target: &str| available.iter().any(|id| id == target);
     match intent {
-        "terminal" => has(|id| id.starts_with("terminal.")),
-        "session-terminal" => contains("kerminal.agent.target_context"),
-        "ssh-command" | "tmux" | "container" | "server-info" => contains("ssh.command"),
-        "sftp" => has(|id| id == "sftp.list" || id.starts_with("sftp.transfer.")),
-        "port-forward" => has(|id| id.starts_with("port_forward.")),
-        "history" => contains("history.search"),
+        "terminal" => has(|id| id.starts_with("terminal_")),
+        "session-terminal" => contains(tool_names::KERMINAL_AGENT_TARGET_CONTEXT),
+        "ssh-command" | "tmux" | "container" | "server-info" => contains(tool_names::SSH_COMMAND),
+        "sftp" => has(|id| id == tool_names::SFTP_LIST || id.starts_with("sftp_transfer_")),
+        "port-forward" => has(|id| id.starts_with("port_forward_")),
+        "history" => contains(tool_names::HISTORY_SEARCH),
         "credentials" => available.iter().any(|id| {
             matches!(
                 id.as_str(),
-                "kerminal.host.upsert_with_credential" | "kerminal.vault.encrypt_secret"
+                tool_names::KERMINAL_HOST_UPSERT_WITH_CREDENTIAL
+                    | tool_names::KERMINAL_VAULT_ENCRYPT_SECRET
             )
         }),
-        "config" => contains("kerminal.config.validate"),
+        "config" => contains(tool_names::KERMINAL_CONFIG_VALIDATE),
         "plugin" => has(|id| id.starts_with(crate::plugin_tools::PLUGIN_TOOL_PREFIX)),
         _ => true,
     }
@@ -213,18 +216,21 @@ fn capabilities(services: &McpServices, arguments: Map<String, Value>) -> CallTo
         .filter(|tool| tool["family"] == "plugin")
         .filter_map(|tool| tool["toolId"].as_str())
         .collect::<Vec<_>>();
-    let mut recommended_first_calls =
-        vec!["host.list", "kerminal.help", "kerminal.runtime_snapshot"];
+    let mut recommended_first_calls = vec![
+        tool_names::HOST_LIST,
+        tool_names::KERMINAL_HELP,
+        tool_names::KERMINAL_RUNTIME_SNAPSHOT,
+    ];
     if catalog
         .iter()
-        .any(|tool| tool["toolId"] == "kerminal.agent.target_context")
+        .any(|tool| tool["toolId"] == tool_names::KERMINAL_AGENT_TARGET_CONTEXT)
     {
-        recommended_first_calls.insert(0, "kerminal.agent.target_context");
+        recommended_first_calls.insert(0, tool_names::KERMINAL_AGENT_TARGET_CONTEXT);
     } else {
-        recommended_first_calls.push("ssh.command");
+        recommended_first_calls.push(tool_names::SSH_COMMAND);
     }
-    recommended_first_calls.push("terminal.create");
-    let external_mcp_default = "非交互 SSH 使用 ssh.command；持久、交互或本地 shell 使用 terminal.create 与明确 sessionId。";
+    recommended_first_calls.push(tool_names::TERMINAL_CREATE);
+    let external_mcp_default = "非交互 SSH 使用 ssh_command；持久、交互或本地 shell 使用 terminal_create 与明确 sessionId。";
 
     let kerminal_role = match services.transport_mode {
         crate::McpTransportMode::DesktopHttp => {
@@ -247,13 +253,13 @@ fn capabilities(services: &McpServices, arguments: Map<String, Value>) -> CallTo
                     "context/target-binding.json", "context/terminal-snapshot.json", "kerminal-config.md"],
                 "refreshTools": refresh_tools(services),
                 "scopeRule": "Agent 会话具有全局运行态能力；targetBinding 只是内置 Agent 首选终端，不是访问权限边界。",
-                "terminalWriteRule": "外部 MCP 默认后台执行。持久或交互式 shell 使用 terminal.create 并保存其返回的 sessionId；目标失效时报错，不替换为其他 Tab。",
+                "terminalWriteRule": "外部 MCP 默认后台执行。持久或交互式 shell 使用 terminal_create 并保存其返回的 sessionId；目标失效时报错，不替换为其他 Tab。",
                 "terminalExecutionPolicy": {
                     "scope": "global",
                     "preferredTarget": "targetBinding",
                     "externalMcpDefault": external_mcp_default,
-                    "visiblePtyFirst": "内置 Agent 先通过 target_context 的 nextHints 确认执行方式。设置开启时，绑定主机的命令通过 terminal.write 写入同一终端。设置关闭时，可使用后台 SSH 或显式创建后台 PTY。",
-                    "otherTerminals": "读取 terminal.list 不会切换 UI Tab；指定目标失效时不回退。",
+                    "visiblePtyFirst": "内置 Agent 先通过 target_context 的 nextHints 确认执行方式。设置开启时，绑定主机的命令通过 terminal_write 写入同一终端。设置关闭时，可使用后台 SSH 或显式创建后台 PTY。",
+                    "otherTerminals": "读取 terminal_list 不会切换 UI Tab；指定目标失效时不回退。",
                     "headlessFallback": "创建后台 PTY 后，使用其明确 sessionId 执行 snapshot、write 和 close。",
                     "backgroundFallback": "后台失败不自动改为向可见终端写入。",
                     "uiTabInteraction": "仅用户明确要求操作可见 Tab 时才选择已确认的 sessionId。",
@@ -263,7 +269,7 @@ fn capabilities(services: &McpServices, arguments: Map<String, Value>) -> CallTo
             "runtimeToolFamilies": families,
             "externalPluginTools": {
                 "family": "plugin",
-                "namingPattern": "plugin.<pluginId>.<toolName>",
+                "namingPattern": "plugin_<publisher>_<pluginName>_<toolName>",
                 "toolCount": plugin_tool_ids.len(),
                 "toolIds": plugin_tool_ids,
                 "discoveryTopic": "tools",
@@ -277,9 +283,9 @@ fn capabilities(services: &McpServices, arguments: Map<String, Value>) -> CallTo
             "fileFirstConfiguration": {
                 "editableFiles": editable_files(),
                 "manualGuide": "kerminal-config.md",
-                "manualGuideTool": "kerminal.help",
+                "manualGuideTool": tool_names::KERMINAL_HELP,
                 "manualGuideArguments": {"topic":"config"},
-                "validator": "kerminal.config.validate",
+                "validator": tool_names::KERMINAL_CONFIG_VALIDATE,
                 "secretBoundary": "普通主机 TOML 只保存 vault 引用；密钥通过受管 vault 用例保存。",
                 "autoRefresh": "运行时配置由应用装配层观察文件变化；修改后仍应运行 validator。"
             },
@@ -334,7 +340,7 @@ fn app_guide(services: &McpServices, arguments: Map<String, Value>) -> CallToolR
         json!({
             "id": "agent-and-tools",
             "location": "right",
-            "purpose": "右侧提供 Agent 与文件、运维工具，按需打开；容器和 tmux 面板属于 UI 能力。通过 MCP 操作 SSH 主机上的容器、tmux 和服务器信息时使用 ssh.command。工具的顺序与内容打开位置可通过工具栏右键菜单调整。",
+            "purpose": "右侧提供 Agent 与文件、运维工具，按需打开；容器和 tmux 面板属于 UI 能力。通过 MCP 操作 SSH 主机上的容器、tmux 和服务器信息时使用 ssh_command。工具的顺序与内容打开位置可通过工具栏右键菜单调整。",
             "toolFamilies": ["agent-session", "sftp", "ssh", "port-forward", "discovery"]
         }),
         json!({
@@ -370,7 +376,7 @@ fn app_guide(services: &McpServices, arguments: Map<String, Value>) -> CallToolR
             "refreshTools": refresh_tools(services),
             "scope": "Agent endpoint 对应一个 live Agent session；普通 Tab 切换不会更新首选目标。"
         },
-        "configuration": {"guide":"kerminal.help", "guideArguments":{"topic":"config"}, "validator":"kerminal.config.validate", "editableFiles":editable_files()},
+        "configuration": {"guide": tool_names::KERMINAL_HELP, "guideArguments":{"topic":"config"}, "validator": tool_names::KERMINAL_CONFIG_VALIDATE, "editableFiles":editable_files()},
         "safetyBoundaries": {
             "approval": "MCP host 管理审批、权限、hook 与审计，Kerminal 不添加第二层确认。",
             "background": "外部 MCP 操作不要求先打开终端 Tab。",
@@ -380,7 +386,7 @@ fn app_guide(services: &McpServices, arguments: Map<String, Value>) -> CallToolR
         },
         "externalPlugins": {
             "family": "plugin",
-            "namingPattern": "plugin.<pluginId>.<toolName>",
+            "namingPattern": "plugin_<publisher>_<pluginName>_<toolName>",
             "exposedToolIds": plugin_tool_ids,
             "headlessBoundary": "kerminal-mcp stdio 与桌面 HTTP MCP 共用同一套插件启用门禁与参数 schema 校验；无头模式下弹窗类 ui.* 请求显式受控失败。"
         },
@@ -421,19 +427,19 @@ fn config_guide(arguments: Map<String, Value>) -> CallToolResult {
             "markdown": CONFIG_GUIDE,
             "editableFiles": editable_files(),
             "protectedPaths": ["data/command.sqlite", "secrets/vault.toml", "secrets/vault-key.toml", "secrets/sync-secrets.enc", "sync/", "logs/", "cache/", "temp/"],
-            "validator": "kerminal.config.validate",
+            "validator": tool_names::KERMINAL_CONFIG_VALIDATE,
             "secretBoundary": "Do not read or edit vault files. Store credentials through authorized encrypted-vault application tools; ordinary host configuration stores secret_ref only.",
             "mcpCrudBoundary": "Configuration is file-first. Edit supported files directly and validate; settings/profile/host/snippet/workflow CRUD tools are intentionally absent.",
-            "externalPluginBoundary": "外部插件启停状态保存在 plugins/state.toml 并由插件宿主管理；MCP 不提供插件启停、安装或清单编辑工具，仅暴露已启用插件声明的 plugin.<id>.<tool>。",
+            "externalPluginBoundary": "外部插件启停状态保存在 plugins/state.toml 并由插件宿主管理；MCP 不提供插件启停、安装或清单编辑工具，仅暴露已启用插件声明的 plugin_<publisher>_<name>_<tool>。",
             "deliberatelyAbsentToolFamilies": ABSENT_TOOL_FAMILIES,
             "nextActions": [
                 "Read the guide before editing file-backed configuration.",
-                "Run kerminal.config.validate with the narrowest matching scope after edits.",
+                "Run kerminal_config_validate with the narrowest matching scope after edits.",
                 "Use vault application tools for credential material; never place plaintext secrets in TOML."
             ]
         }),
         vec![
-            json!({"type":"configGuide","path":"kerminal-config.md","validator":"kerminal.config.validate"}),
+            json!({"type":"configGuide","path":"kerminal-config.md","validator": tool_names::KERMINAL_CONFIG_VALIDATE}),
         ],
     )
 }
@@ -505,7 +511,7 @@ fn tool_help(services: &McpServices, arguments: Map<String, Value>) -> CallToolR
             let mut reference = (**tool).clone();
             reference["exampleArguments"] = example_arguments(&reference["inputSchema"]);
             // SSH 的目标条件是联合约束；仅生成 schema.required 会遗漏可执行请求必需的目标。
-            if reference["toolId"] == "ssh.command" {
+            if reference["toolId"] == tool_names::SSH_COMMAND {
                 reference["exampleArguments"]["hostId"] = json!("<saved-host-id>");
                 reference["exampleArguments"]["command"] = json!("pwd");
             }
@@ -544,19 +550,19 @@ fn tool_help(services: &McpServices, arguments: Map<String, Value>) -> CallToolR
             "absentToolMatches":absent,
             "deliberatelyAbsentToolFamilies":ABSENT_TOOL_FAMILIES,
             "fallbacks":[
-                "Use kerminal.help with topic=operation when a task needs a sequence of calls.",
+                "Use kerminal_help with topic=operation when a task needs a sequence of calls.",
                 "Use tools/list for the protocol-level catalog.",
-                "For configuration, read kerminal.help with topic=config, edit files, then validate.",
-                "For file transfer, inspect the sftp.transfer tools; server-side file commands use ssh.command.",
+                "For configuration, read kerminal_help with topic=config, edit files, then validate.",
+                "For file transfer, inspect the sftp_transfer tools; server-side file commands use ssh_command.",
                 "If a write result is outcome unknown because its acknowledgement was lost, inspect the affected resource before any retry."
             ],
             "safetyBoundaries":{
-                "readOnly":"kerminal.help never invokes the referenced tool.",
+                "readOnly":"kerminal_help never invokes the referenced tool.",
                 "hostPolicy":"The MCP host owns confirmations, permissions, hooks and audit.",
                 "fileFirstConfiguration":"Configuration CRUD tools are intentionally absent.",
                 "terminalExecution":"Use background tools by default; explicit sessionId selects a session, and invalid targets are never substituted.",
                 "outcomeUnknown":"A lost acknowledgement after a possible write does not prove that the operation failed. Read back state before retrying.",
-                "serverOperations":"Use ssh.command for server-side container, tmux and file commands; the SFTP queue accepts local and remote endpoints."
+                "serverOperations":"Use ssh_command for server-side container, tmux and file commands; the SFTP queue accepts local and remote endpoints."
             },
             "nextActions":[
                 "Check the selected tool's schema and safety annotations before calling it.",
@@ -603,7 +609,8 @@ fn operation_guide(services: &McpServices, arguments: Map<String, Value>) -> Cal
         intent = "overview";
         note = Some(if endpoint_scope_excludes_primary {
             format!(
-                "Intent `{requested_intent}` is unavailable on the global endpoint because kerminal.agent.target_context is only exposed to Agent session endpoints."
+                "Intent `{requested_intent}` is unavailable on the global endpoint because {} is only exposed to Agent session endpoints.",
+                tool_names::KERMINAL_AGENT_TARGET_CONTEXT
             )
         } else if requested == "plugin" {
             format!(
@@ -618,12 +625,12 @@ fn operation_guide(services: &McpServices, arguments: Map<String, Value>) -> Cal
             .cloned()
             .collect();
     }
-    let resolve_agent_route = available.iter().any(|id| id == "ssh.command")
+    let resolve_agent_route = available.iter().any(|id| id == tool_names::SSH_COMMAND)
         && catalog
             .iter()
-            .any(|tool| tool["toolId"] == "kerminal.agent.target_context");
+            .any(|tool| tool["toolId"] == tool_names::KERMINAL_AGENT_TARGET_CONTEXT);
     if resolve_agent_route {
-        available.insert(0, "kerminal.agent.target_context".to_owned());
+        available.insert(0, tool_names::KERMINAL_AGENT_TARGET_CONTEXT.to_owned());
     }
     let calls = intent_calls(intent, &catalog);
     let missing = calls
@@ -641,9 +648,9 @@ fn operation_guide(services: &McpServices, arguments: Map<String, Value>) -> Cal
         .cloned()
         .collect::<Vec<_>>();
     let server_operations = if resolve_agent_route {
-        "On an Agent endpoint, follow the live target context hints. In visible mode use terminal.write for the bound host. Use ssh.command in background mode or on an explicitly requested different host."
+        "On an Agent endpoint, follow the live target context hints. In visible mode use terminal_write for the bound host. Use ssh_command in background mode or on an explicitly requested different host."
     } else {
-        "Use ssh.command for server-side container, tmux, system and file commands. Local shell tasks use terminal.create with an explicit sessionId."
+        "Use ssh_command for server-side container, tmux, system and file commands. Local shell tasks use terminal_create with an explicit sessionId."
     };
     success(
         format!(
@@ -661,7 +668,7 @@ fn operation_guide(services: &McpServices, arguments: Map<String, Value>) -> Cal
             "workflow":workflow,
             "toolReference":refs,
             "requiredContextFiles":["AGENTS.md","CLAUDE.md","context/mcp-endpoint.json","context/target-binding.json","context/terminal-snapshot.json","kerminal-config.md"],
-            "fileFirstConfiguration":{"readBeforeEditing":"kerminal-config.md or kerminal.help(topic=config)","guideTool":"kerminal.help","guideArguments":{"topic":"config"},"editableFiles":editable_files(),"validator":"kerminal.config.validate"},
+            "fileFirstConfiguration":{"readBeforeEditing":"kerminal-config.md or kerminal_help(topic=config)","guideTool": tool_names::KERMINAL_HELP,"guideArguments":{"topic":"config"},"editableFiles":editable_files(),"validator": tool_names::KERMINAL_CONFIG_VALIDATE},
             "safetyBoundaries":{
                 "hostPolicy":"The MCP host owns confirmation, approval, permissions, hooks, and audit.",
                 "terminalWrite":"External MCP defaults to background. Use returned sessionId explicitly; do not substitute a stale target.",
@@ -695,7 +702,7 @@ async fn runtime_snapshot(
         Ok(sessions) if !cancellation.is_cancelled() => sessions,
         Ok(_) => return failure(AppError::cancelled("Runtime snapshot was cancelled")),
         Err(_) => {
-            diagnostics.push(json!({"source":"terminal.list","code":"terminalSessionsUnavailable","status":"degraded","severity":"warning"}));
+            diagnostics.push(json!({"source": tool_names::TERMINAL_LIST,"code":"terminalSessionsUnavailable","status":"degraded","severity":"warning"}));
             Vec::new()
         }
     };
@@ -747,7 +754,7 @@ async fn runtime_snapshot(
         match hosts.list_hosts().await {
             Ok(items) => Some(items.len()),
             Err(_) => {
-                diagnostics.push(json!({"source":"host.list","code":"hostsUnavailable","status":"degraded","severity":"warning"}));
+                diagnostics.push(json!({"source": tool_names::HOST_LIST,"code":"hostsUnavailable","status":"degraded","severity":"warning"}));
                 None
             }
         }
@@ -791,9 +798,9 @@ async fn runtime_snapshot(
 /// @author kongweiguang
 fn refresh_tools(services: &McpServices) -> Vec<&'static str> {
     if services.agent_scope.is_some() {
-        vec!["kerminal.agent.target_context"]
+        vec![tool_names::KERMINAL_AGENT_TARGET_CONTEXT]
     } else {
-        vec!["terminal.list", "terminal.snapshot"]
+        vec![tool_names::TERMINAL_LIST, tool_names::TERMINAL_SNAPSHOT]
     }
 }
 
@@ -874,16 +881,18 @@ fn family_matches(requested: &str, family: &str) -> bool {
     }
 }
 
-/// 将用户筛选与已移除族名统一归一化，避免下划线或连字符差异掩盖缺席能力。
+/// 将用户筛选与已移除族名统一归一化，避免点号、下划线或连字符差异掩盖缺席能力。
+///
+/// @author kongweiguang
 fn matching_absent_families(filter: &str) -> Vec<&'static str> {
-    let normalized = filter.trim().to_ascii_lowercase().replace('_', "-");
+    let normalized = filter.trim().to_ascii_lowercase().replace(['_', '.'], "-");
     ABSENT_TOOL_FAMILIES
         .iter()
         .copied()
         .filter(|family| {
-            let family = family.to_ascii_lowercase().replace('_', "-");
-            normalized.contains(family.trim_end_matches('*').trim_end_matches('.'))
-                || family.contains(&normalized)
+            let family = family.to_ascii_lowercase().replace(['_', '.'], "-");
+            let prefix = family.trim_end_matches('*').trim_end_matches('-');
+            normalized.contains(prefix) || family.contains(&normalized)
         })
         .collect()
 }
@@ -923,37 +932,48 @@ fn intent_calls(intent: &str, catalog: &[Value]) -> Vec<String> {
     }
     let static_ids: Vec<&'static str> = match intent {
         "terminal" => vec![
-            "terminal.create",
-            "terminal.snapshot",
-            "terminal.write",
-            "terminal.close",
+            tool_names::TERMINAL_CREATE,
+            tool_names::TERMINAL_SNAPSHOT,
+            tool_names::TERMINAL_WRITE,
+            tool_names::TERMINAL_CLOSE,
         ],
-        "session-terminal" => vec!["kerminal.agent.target_context", "terminal.snapshot"],
-        "ssh-command" => vec!["host.list", "ssh.command"],
+        "session-terminal" => vec![
+            tool_names::KERMINAL_AGENT_TARGET_CONTEXT,
+            tool_names::TERMINAL_SNAPSHOT,
+        ],
+        "ssh-command" => vec![tool_names::HOST_LIST, tool_names::SSH_COMMAND],
         "sftp" => vec![
-            "host.list",
-            "sftp.list",
-            "sftp.transfer.enqueue",
-            "sftp.transfer.list",
-            "sftp.transfer.retry",
-            "sftp.transfer.cancel",
+            tool_names::HOST_LIST,
+            tool_names::SFTP_LIST,
+            tool_names::SFTP_TRANSFER_ENQUEUE,
+            tool_names::SFTP_TRANSFER_LIST,
+            tool_names::SFTP_TRANSFER_RETRY,
+            tool_names::SFTP_TRANSFER_CANCEL,
         ],
-        "tmux" | "container" | "server-info" => vec!["host.list", "ssh.command"],
+        "tmux" | "container" | "server-info" => {
+            vec![tool_names::HOST_LIST, tool_names::SSH_COMMAND]
+        }
         "port-forward" => vec![
-            "host.list",
-            "port_forward.list",
-            "port_forward.create",
-            "port_forward.close",
+            tool_names::HOST_LIST,
+            tool_names::PORT_FORWARD_LIST,
+            tool_names::PORT_FORWARD_CREATE,
+            tool_names::PORT_FORWARD_CLOSE,
         ],
-        "history" => vec!["history.search"],
-        "config" => vec!["kerminal.help", "kerminal.config.validate"],
+        "history" => vec![tool_names::HISTORY_SEARCH],
+        "config" => vec![
+            tool_names::KERMINAL_HELP,
+            tool_names::KERMINAL_CONFIG_VALIDATE,
+        ],
         "credentials" => vec![
-            "kerminal.help",
-            "kerminal.host.upsert_with_credential",
-            "kerminal.vault.encrypt_secret",
+            tool_names::KERMINAL_HELP,
+            tool_names::KERMINAL_HOST_UPSERT_WITH_CREDENTIAL,
+            tool_names::KERMINAL_VAULT_ENCRYPT_SECRET,
         ],
-        "diagnostics" => vec!["kerminal.runtime_snapshot"],
-        _ => vec!["kerminal.help", "kerminal.runtime_snapshot"],
+        "diagnostics" => vec![tool_names::KERMINAL_RUNTIME_SNAPSHOT],
+        _ => vec![
+            tool_names::KERMINAL_HELP,
+            tool_names::KERMINAL_RUNTIME_SNAPSHOT,
+        ],
     };
     static_ids.into_iter().map(ToOwned::to_owned).collect()
 }
@@ -974,34 +994,36 @@ fn workflow_steps(intent: &str, tool_ids: &[String], catalog: &[Value]) -> Vec<V
 /// @author kongweiguang
 fn step_description(intent: &str, tool_id: &str) -> &'static str {
     if tool_id.starts_with(crate::plugin_tools::PLUGIN_TOOL_PREFIX) {
-        return "调用已启用外部插件声明的 `plugin.<id>.<tool>` 工具，确保参数满足其 inputSchema 并检查返回状态。";
+        return "调用已启用外部插件声明的 `plugin_<publisher>_<name>_<tool>` 工具，确保参数满足其 inputSchema 并检查返回状态。";
     }
     match tool_id {
-        "host.list" => "只读列出已保存的主机与分组，获取精确 hostId（不包含密钥）。",
-        "sftp.list" => "只读列出一层远端 SFTP 目录内容，确认路径后再传输。",
-        "terminal.create" => "创建一个无需 UI Tab 的后台终端并记录返回 sessionId。",
-        "terminal.write" => "只向显式 sessionId 写入已授权的终端输入。",
-        "terminal.snapshot" => "读取已选 session 的有界文本快照。",
-        "terminal.close" => "完成任务后关闭同一 sessionId 创建的后台终端。",
-        "kerminal.agent.target_context" => "核对绑定目标并按 nextHints 选择执行路径。",
-        "ssh.command" if intent == "container" => {
+        tool_names::HOST_LIST => "只读列出已保存的主机与分组，获取精确 hostId（不包含密钥）。",
+        tool_names::SFTP_LIST => "只读列出一层远端 SFTP 目录内容，确认路径后再传输。",
+        tool_names::TERMINAL_CREATE => "创建一个无需 UI Tab 的后台终端并记录返回 sessionId。",
+        tool_names::TERMINAL_WRITE => "只向显式 sessionId 写入已授权的终端输入。",
+        tool_names::TERMINAL_SNAPSHOT => "读取已选 session 的有界文本快照。",
+        tool_names::TERMINAL_CLOSE => "完成任务后关闭同一 sessionId 创建的后台终端。",
+        tool_names::KERMINAL_AGENT_TARGET_CONTEXT => "核对绑定目标并按 nextHints 选择执行路径。",
+        tool_names::SSH_COMMAND if intent == "container" => {
             "通过保存的 SSH 目标执行容器运行时命令；文件写入结果未知时先回读。"
         }
-        "ssh.command" if intent == "tmux" => "通过保存的 SSH 目标执行 tmux 命令。",
-        "ssh.command" if intent == "server-info" => "通过保存的 SSH 目标执行服务器信息查询命令。",
-        "ssh.command" => "通过保存的 SSH 目标执行一次非交互命令。",
-        "sftp.transfer.enqueue" => "提交传输任务；请求受理不代表文件已传输完成。",
-        "sftp.transfer.list" => {
+        tool_names::SSH_COMMAND if intent == "tmux" => "通过保存的 SSH 目标执行 tmux 命令。",
+        tool_names::SSH_COMMAND if intent == "server-info" => {
+            "通过保存的 SSH 目标执行服务器信息查询命令。"
+        }
+        tool_names::SSH_COMMAND => "通过保存的 SSH 目标执行一次非交互命令。",
+        tool_names::SFTP_TRANSFER_ENQUEUE => "提交传输任务；请求受理不代表文件已传输完成。",
+        tool_names::SFTP_TRANSFER_LIST => {
             "按 transferId 查询直到终态；failureKind=commitUnknown 时先检查目标，不要自动重试。"
         }
-        "sftp.transfer.retry" => {
+        tool_names::SFTP_TRANSFER_RETRY => {
             "仅在查询明确返回 retryable=true 时重试，并继续查询返回的后继 transferId。"
         }
-        "sftp.transfer.cancel" => {
+        tool_names::SFTP_TRANSFER_CANCEL => {
             "取消请求受理不代表任务已停止；继续查询同一 transferId 直到终态。"
         }
-        "kerminal.config.validate" => "检查文件化配置并处理返回的错误或警告。",
-        "history.search" => "只读查询与当前任务相关的历史命令。",
+        tool_names::KERMINAL_CONFIG_VALIDATE => "检查文件化配置并处理返回的错误或警告。",
+        tool_names::HISTORY_SEARCH => "只读查询与当前任务相关的历史命令。",
         _ if intent == "overview" => "先确认当前运行态和工具能力，再继续具体操作。",
         _ => "调用对应的只读或运行态工具，并核对目标与返回状态。",
     }

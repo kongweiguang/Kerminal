@@ -263,24 +263,24 @@ async fn stdio_transport_exposes_headless_catalog_and_closes_cleanly_on_eof() {
 
     let tools = client.list_all_tools().await.expect("list_tools succeeds");
     assert_eq!(tools.len(), 22);
-    assert!(tools.iter().any(|tool| tool.name == "host.list"));
-    assert!(tools.iter().any(|tool| tool.name == "sftp.list"));
+    assert!(tools.iter().any(|tool| tool.name == "host_list"));
+    assert!(tools.iter().any(|tool| tool.name == "sftp_list"));
     assert!(
         !tools
             .iter()
-            .any(|tool| tool.name == "kerminal.agent.target_context")
+            .any(|tool| tool.name == "kerminal_agent_target_context")
     );
 
     let help = client
-        .call_tool(call_params("kerminal.help", json!({})))
+        .call_tool(call_params("kerminal_help", json!({})))
         .await
-        .expect("kerminal.help succeeds");
+        .expect("kerminal_help succeeds");
     let help_data = help.structured_content.expect("structured help response");
     assert_eq!(help_data["data"]["transport"], "stdio");
 
     let bad_help = client
         .call_tool(call_params(
-            "kerminal.help",
+            "kerminal_help",
             json!({ "topic": "overview", "includeSchemas": false }),
         ))
         .await
@@ -295,9 +295,9 @@ async fn stdio_transport_exposes_headless_catalog_and_closes_cleanly_on_eof() {
     );
 
     let snapshot = client
-        .call_tool(call_params("kerminal.runtime_snapshot", json!({})))
+        .call_tool(call_params("kerminal_runtime_snapshot", json!({})))
         .await
-        .expect("kerminal.runtime_snapshot succeeds");
+        .expect("kerminal_runtime_snapshot succeeds");
     let snapshot_data = snapshot
         .structured_content
         .expect("structured snapshot response");
@@ -319,7 +319,7 @@ async fn stdio_transport_exposes_headless_catalog_and_closes_cleanly_on_eof() {
     server_result.expect("stdio server exits cleanly");
 }
 
-/// 核心能力随内置提供方固有启用时，stdio 目录包含 ssh.command 且外部取消令牌能立即收尾。
+/// 核心能力随内置提供方固有启用时，stdio 目录包含 ssh_command 且外部取消令牌能立即收尾。
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -330,7 +330,7 @@ async fn stdio_transport_exits_cleanly_on_external_cancellation() {
     let (client, server_task) = connect_duplex(services, shutdown.clone()).await;
 
     let tools = client.list_all_tools().await.expect("list_tools succeeds");
-    assert!(tools.iter().any(|tool| tool.name == "ssh.command"));
+    assert!(tools.iter().any(|tool| tool.name == "ssh_command"));
 
     shutdown.cancel();
     let server_result = timeout(Duration::from_secs(5), server_task)

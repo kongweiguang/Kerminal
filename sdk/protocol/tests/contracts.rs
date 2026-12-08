@@ -1367,6 +1367,16 @@ fn mcp_tools_contribution_and_rpc_contract_are_enforced() {
     );
     assert!(tool.validate_arguments(&json!({})).is_err());
 
+    // 带点号的名称拒绝（避免下游 LLM/Agent 宿主拒绝或静默丢弃），同时校验完整暴露名不超过 64 字符。
+    let mut dotted = manifest.clone();
+    dotted["contributes"]["mcp_tools"][0]["name"] = json!("http.probe");
+    assert!(parse(&dotted).is_err());
+    assert!(!manifest_validator.is_valid(&dotted));
+
+    let mut too_long = manifest.clone();
+    too_long["contributes"]["mcp_tools"][0]["name"] = json!("a".repeat(55));
+    assert!(parse(&too_long).is_err());
+
     // 重复名称拒绝。
     let mut dup = manifest.clone();
     let entry = dup["contributes"]["mcp_tools"][0].clone();

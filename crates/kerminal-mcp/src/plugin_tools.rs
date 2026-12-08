@@ -1,6 +1,6 @@
 //! 外部插件 `contributes.mcp_tools` 到 MCP 协议目录与运行调用的桥接实现。
 //!
-//! 统一以 `plugin.<plugin_id>.<tool_name>` 命名对外暴露已启用插件声明的 MCP 工具，
+//! 统一以 `plugin_<publisher>_<plugin_name>_<tool_name>` 命名对外暴露已启用插件声明的 MCP 工具，
 //! 复用 `PluginRuntimeService` 与 `PluginRegistry` 门禁，不单独维护插件进程或配置缓存。
 //!
 //! @author kongweiguang
@@ -11,7 +11,10 @@ use kerminal_application::{
     AppError, plugin_ports::plugin_business_error, plugin_runtime::PluginMcpToolDeclaration,
 };
 use kerminal_domain::plugins::PluginId;
-use kerminal_plugin_protocol::{MAX_ONESHOT_TIMEOUT_MS, McpCallResult};
+use kerminal_plugin_protocol::{
+    MAX_ONESHOT_TIMEOUT_MS, McpCallResult, PLUGIN_MCP_TOOL_PREFIX, format_plugin_mcp_tool_name,
+    is_valid_mcp_tool_name,
+};
 use rmcp::model::{CallToolResult, ContentBlock, Tool, ToolAnnotations};
 use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
@@ -21,28 +24,36 @@ use crate::{
     terminal_tools::{failure, failure_with_data},
 };
 
-pub(crate) const PLUGIN_TOOL_PREFIX: &str = "plugin.";
+pub(crate) const PLUGIN_TOOL_PREFIX: &str = PLUGIN_MCP_TOOL_PREFIX;
 const PLUGIN_TOOL_FAMILY: &str = "plugin";
 
-/// 将 `(plugin_id, tool_name)` 拼装为稳定的 MCP 工具名称 `plugin.<plugin_id>.<tool_name>`。
+/// 将 `(plugin_id, tool_name)` 拼装为跨宿主安全的 MCP 工具名 `plugin_<publisher>_<name>_<tool>`。
 ///
-/// 因 `PluginId` 严格由两段不含 `.` 的标识符组成，前缀隔离可避免与内置 `terminal.*`/`ssh.*` 冲突。
+/// 因 `PluginId` 两段严格仅含 `[a-z0-9-]` 且绝不含 `_`，以单下划线分段既彻底规避 `.` 字符，
+/// 又保证任意含多个下划线的局部 `tool_name`（如 `git_status`）都能 100% 无歧义反解析。
 ///
 /// @author kongweiguang
 pub(crate) fn format_plugin_tool_name(plugin: &PluginId, tool_name: &str) -> String {
-    format!("{PLUGIN_TOOL_PREFIX}{}.{}", plugin.as_str(), tool_name)
+    let (publisher, name) = plugin
+        .as_str()
+        .split_once('.')
+        .expect("validated PluginId always contains publisher.name");
+    format_plugin_mcp_tool_name(publisher, name, tool_name)
 }
 
-/// 将 `plugin.<plugin_id>.<tool_name>` 解析回已校验的 `PluginId` 与局部工具名。
+/// 将 `plugin_<publisher>_<name>_<tool>` 解析回已校验的 `PluginId` 与局部工具名。
 ///
-/// 允许插件局部 `tool_name` 本身包含点号（如 `git.status`），前两段固定按 `publisher.name` 切分。
+/// 拒绝包含 `.`、超长或非法字符的名称；前两段按 `_` 切分还原 `publisher.name` 后复用 `PluginId::parse`。
 ///
 /// @author kongweiguang
 pub(crate) fn parse_plugin_tool_name(full_name: &str) -> Option<(PluginId, String)> {
+    if !is_valid_mcp_tool_name(full_name) {
+        return None;
+    }
     let rest = full_name.strip_prefix(PLUGIN_TOOL_PREFIX)?;
-    let (publisher, after_publisher) = rest.split_once('.')?;
-    let (plugin_name, tool_name) = after_publisher.split_once('.')?;
-    if tool_name.is_empty() {
+    let (publisher, after_publisher) = rest.split_once('_')?;
+    let (plugin_name, tool_name) = after_publisher.split_once('_')?;
+    if !is_valid_mcp_tool_name(tool_name) {
         return None;
     }
     let plugin = PluginId::parse(format!("{publisher}.{plugin_name}")).ok()?;
@@ -74,6 +85,11 @@ pub(crate) fn list_enabled_plugin_tools(services: &McpServices) -> Vec<PluginMcp
         .filter(|declaration| {
             is_plugin_enabled(services, &declaration.plugin)
                 && declaration.tool.input_schema.is_object()
+                && is_valid_mcp_tool_name(&declaration.tool.name)
+                && is_valid_mcp_tool_name(&format_plugin_tool_name(
+                    &declaration.plugin,
+                    &declaration.tool.name,
+                ))
         })
         .collect()
 }
@@ -109,7 +125,7 @@ pub(crate) fn plugin_tool_definitions(services: &McpServices) -> Vec<Tool> {
         .collect()
 }
 
-/// 生成供 `kerminal.help` / `runtime_snapshot` 消费的外部插件工具目录条目。
+/// 生成供 `kerminal_help` / `kerminal_runtime_snapshot` 消费的外部插件工具目录条目。
 ///
 /// 保持与内置静态目录项相同的字段结构，方便发现工具统一筛选与生成参数示例。
 ///
@@ -155,7 +171,7 @@ pub(crate) fn is_known_plugin_tool(tool_id: &str, services: &McpServices) -> boo
         .any(|item| item.plugin == plugin_id && item.tool.name == tool_name)
 }
 
-/// 分派外部插件 `plugin.<id>.<tool>` 调用：校验启用状态与参数 schema，并传递截止时间与取消令牌。
+/// 分派外部插件 `plugin_<publisher>_<name>_<tool>` 调用：校验启用状态与参数 schema，并传递截止时间与取消令牌。
 ///
 /// 使用 `MAX_ONESHOT_TIMEOUT_MS` 作为外层 MCP 请求上限，由 `ProcessSupervisor` 按具体 Oneshot 清单的
 /// `timeout_ms` 进一步收窄，从而既尊重插件自定义超时又防止无界挂起。

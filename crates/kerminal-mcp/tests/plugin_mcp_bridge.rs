@@ -250,32 +250,32 @@ impl PluginProcessPort for MockPluginProcess {
             call_params.clone(),
         ));
         match call_params.tool.as_str() {
-            "git.status" => Ok(json!({
+            "git_status" => Ok(json!({
                 "repo": call_params.arguments["repo"],
                 "branch": "main",
                 "clean": true
             })),
-            "sidecar.inspect" => Ok(serde_json::to_value(McpCallResult {
+            "sidecar_inspect" => Ok(serde_json::to_value(McpCallResult {
                 content: Some(json!([{ "type": "text", "text": "sidecar ok" }])),
                 structured_content: Some(json!({ "generation": generation, "ok": true })),
                 is_error: false,
             })
             .expect("serialize McpCallResult")),
-            "soft.error" => Ok(serde_json::to_value(McpCallResult {
+            "soft_error" => Ok(serde_json::to_value(McpCallResult {
                 content: Some(json!("soft failure from plugin")),
                 structured_content: None,
                 is_error: true,
             })
             .expect("serialize McpCallResult")),
-            "business.error" => {
+            "business_error" => {
                 let biz = PluginBusinessError::new(-32105, "branch is locked").unwrap();
                 Err(AppError::infrastructure_with_source(
                     "plugin business error",
                     biz,
                 ))
             }
-            "timeout.tool" => Err(AppError::timeout("plugin tool timed out")),
-            "wait.cancel" => {
+            "timeout_tool" => Err(AppError::timeout("plugin tool timed out")),
+            "wait_cancel" => {
                 if let Some(tx) = self.wait_started.lock().unwrap().take() {
                     let _ = tx.send(());
                 }
@@ -469,7 +469,7 @@ async fn plugin_mcp_tools_bridge_lists_routes_validates_and_integrates_guides() 
         oneshot_runtime_json(),
         json!([
             {
-                "name": "git.status",
+                "name": "git_status",
                 "description": "%git.status.desc%",
                 "input_schema": {
                     "type": "object",
@@ -479,17 +479,17 @@ async fn plugin_mcp_tools_bridge_lists_routes_validates_and_integrates_guides() 
                 }
             },
             {
-                "name": "soft.error",
+                "name": "soft_error",
                 "description": "Return McpCallResult error",
                 "input_schema": { "type": "object", "properties": {} }
             },
             {
-                "name": "business.error",
+                "name": "business_error",
                 "description": "Return plugin business error",
                 "input_schema": { "type": "object", "properties": {} }
             },
             {
-                "name": "timeout.tool",
+                "name": "timeout_tool",
                 "description": "Simulate timeout",
                 "input_schema": { "type": "object", "properties": {} }
             }
@@ -500,7 +500,7 @@ async fn plugin_mcp_tools_bridge_lists_routes_validates_and_integrates_guides() 
         sidecar_runtime_json(),
         json!([
             {
-                "name": "sidecar.inspect",
+                "name": "sidecar_inspect",
                 "description": "Inspect sidecar state",
                 "input_schema": { "type": "object", "properties": {} }
             }
@@ -511,7 +511,7 @@ async fn plugin_mcp_tools_bridge_lists_routes_validates_and_integrates_guides() 
         oneshot_runtime_json(),
         json!([
             {
-                "name": "secret.tool",
+                "name": "secret_tool",
                 "description": "Should stay hidden when disabled",
                 "input_schema": { "type": "object", "properties": {} }
             }
@@ -522,7 +522,7 @@ async fn plugin_mcp_tools_bridge_lists_routes_validates_and_integrates_guides() 
         json!({ "kind": "none" }),
         json!([
             {
-                "name": "ignored.tool",
+                "name": "ignored_tool",
                 "description": "Declarative runtime has no process",
                 "input_schema": { "type": "object", "properties": {} }
             }
@@ -565,7 +565,7 @@ async fn plugin_mcp_tools_bridge_lists_routes_validates_and_integrates_guides() 
     // 未挂载插件运行时前，operation_guide(intent=plugin) 应干净回落到 overview。
     let fallback_op = call_tool_json(
         &client,
-        "kerminal.help",
+        "kerminal_help",
         json!({ "topic": "operation", "intent": "plugin" }),
     )
     .await;
@@ -581,22 +581,23 @@ async fn plugin_mcp_tools_bridge_lists_routes_validates_and_integrates_guides() 
         .expect("dynamic tools/list succeeds")
         .tools;
     let listed_names: BTreeSet<String> = listed.iter().map(|t| t.name.to_string()).collect();
-    assert!(listed_names.contains("plugin.acme.oneshot.git.status"));
-    assert!(listed_names.contains("plugin.acme.sidecar.sidecar.inspect"));
-    assert!(!listed_names.contains("plugin.acme.disabled.secret.tool"));
-    assert!(!listed_names.contains("plugin.acme.declarative.ignored.tool"));
+    assert!(listed_names.contains("plugin_acme_oneshot_git_status"));
+    assert!(listed_names.contains("plugin_acme_sidecar_sidecar_inspect"));
+    assert!(!listed_names.contains("plugin_acme_disabled_secret_tool"));
+    assert!(!listed_names.contains("plugin_acme_declarative_ignored_tool"));
+    assert!(listed_names.iter().all(|name| !name.contains('.')));
 
     let localized = listed
         .iter()
-        .find(|t| t.name == "plugin.acme.oneshot.git.status")
-        .expect("git.status exposed");
+        .find(|t| t.name == "plugin_acme_oneshot_git_status")
+        .expect("git_status exposed");
     assert_eq!(localized.description.as_deref(), Some("检查 Git 仓库状态"));
 
     // 1) 普通 JSON 对象返回：Oneshot 以 generation=0 调用。
     let plain_res = client
         .peer()
         .call_tool(
-            CallToolRequestParams::new("plugin.acme.oneshot.git.status")
+            CallToolRequestParams::new("plugin_acme_oneshot_git_status")
                 .with_arguments(Map::from_iter([("repo".into(), json!("/tmp/demo"))])),
         )
         .await
@@ -611,7 +612,7 @@ async fn plugin_mcp_tools_bridge_lists_routes_validates_and_integrates_guides() 
     let sidecar_res = client
         .peer()
         .call_tool(CallToolRequestParams::new(
-            "plugin.acme.sidecar.sidecar.inspect",
+            "plugin_acme_sidecar_sidecar_inspect",
         ))
         .await
         .expect("sidecar McpCallResult succeeds");
@@ -628,7 +629,7 @@ async fn plugin_mcp_tools_bridge_lists_routes_validates_and_integrates_guides() 
     // 3) McpCallResult(is_error=true) 透传工具级错误。
     let soft_err = client
         .peer()
-        .call_tool(CallToolRequestParams::new("plugin.acme.oneshot.soft.error"))
+        .call_tool(CallToolRequestParams::new("plugin_acme_oneshot_soft_error"))
         .await
         .expect("McpCallResult error returns CallToolResult");
     assert_eq!(soft_err.is_error, Some(true));
@@ -641,7 +642,7 @@ async fn plugin_mcp_tools_bridge_lists_routes_validates_and_integrates_guides() 
     let biz_err = client
         .peer()
         .call_tool(CallToolRequestParams::new(
-            "plugin.acme.oneshot.business.error",
+            "plugin_acme_oneshot_business_error",
         ))
         .await
         .expect("business error maps to structured CallToolResult error");
@@ -665,7 +666,7 @@ async fn plugin_mcp_tools_bridge_lists_routes_validates_and_integrates_guides() 
     let timeout_err = client
         .peer()
         .call_tool(CallToolRequestParams::new(
-            "plugin.acme.oneshot.timeout.tool",
+            "plugin_acme_oneshot_timeout_tool",
         ))
         .await
         .expect("timeout maps to structured error");
@@ -682,7 +683,7 @@ async fn plugin_mcp_tools_bridge_lists_routes_validates_and_integrates_guides() 
     let before_invalid = process.recorded_calls().len();
     let invalid_args = client
         .peer()
-        .call_tool(CallToolRequestParams::new("plugin.acme.oneshot.git.status"))
+        .call_tool(CallToolRequestParams::new("plugin_acme_oneshot_git_status"))
         .await
         .expect("invalid schema returns structured error");
     assert_eq!(invalid_args.is_error, Some(true));
@@ -699,7 +700,7 @@ async fn plugin_mcp_tools_bridge_lists_routes_validates_and_integrates_guides() 
     let disabled_call = client
         .peer()
         .call_tool(CallToolRequestParams::new(
-            "plugin.acme.disabled.secret.tool",
+            "plugin_acme_disabled_secret_tool",
         ))
         .await;
     assert!(matches!(
@@ -708,14 +709,14 @@ async fn plugin_mcp_tools_bridge_lists_routes_validates_and_integrates_guides() 
     ));
 
     // 8) guides_tools 与 runtime_snapshot 自发现核验。
-    let overview = call_tool_json(&client, "kerminal.help", json!({ "topic": "overview" })).await;
+    let overview = call_tool_json(&client, "kerminal_help", json!({ "topic": "overview" })).await;
     assert_eq!(
         overview["data"]["externalPluginTools"]["namingPattern"],
-        "plugin.<pluginId>.<toolName>"
+        "plugin_<publisher>_<pluginName>_<toolName>"
     );
     assert_eq!(overview["data"]["externalPluginTools"]["toolCount"], 5);
 
-    let app_guide = call_tool_json(&client, "kerminal.help", json!({ "topic": "app" })).await;
+    let app_guide = call_tool_json(&client, "kerminal_help", json!({ "topic": "app" })).await;
     assert_eq!(app_guide["data"]["areas"].as_array().map(Vec::len), Some(5));
     assert_eq!(
         app_guide["data"]["externalPlugins"]["exposedToolIds"]
@@ -724,7 +725,7 @@ async fn plugin_mcp_tools_bridge_lists_routes_validates_and_integrates_guides() 
         Some(5)
     );
 
-    let config_guide = call_tool_json(&client, "kerminal.help", json!({ "topic": "config" })).await;
+    let config_guide = call_tool_json(&client, "kerminal_help", json!({ "topic": "config" })).await;
     assert!(
         config_guide["data"]["externalPluginBoundary"]
             .as_str()
@@ -733,7 +734,7 @@ async fn plugin_mcp_tools_bridge_lists_routes_validates_and_integrates_guides() 
 
     let tools_help = call_tool_json(
         &client,
-        "kerminal.help",
+        "kerminal_help",
         json!({ "topic": "tools", "family": "plugin" }),
     )
     .await;
@@ -741,7 +742,7 @@ async fn plugin_mcp_tools_bridge_lists_routes_validates_and_integrates_guides() 
 
     let op_guide = call_tool_json(
         &client,
-        "kerminal.help",
+        "kerminal_help",
         json!({ "topic": "operation", "intent": "plugin" }),
     )
     .await;
@@ -751,7 +752,7 @@ async fn plugin_mcp_tools_bridge_lists_routes_validates_and_integrates_guides() 
         Some(5)
     );
 
-    let snapshot = call_tool_json(&client, "kerminal.runtime_snapshot", json!({})).await;
+    let snapshot = call_tool_json(&client, "kerminal_runtime_snapshot", json!({})).await;
     assert_eq!(snapshot["data"]["runtime"]["externalPluginToolCount"], 5);
     assert_eq!(
         snapshot["data"]["externalPluginTools"]
@@ -776,7 +777,7 @@ async fn plugin_mcp_tools_bridge_lists_routes_validates_and_integrates_guides() 
     stop(client, server).await;
 }
 
-/// 验证服务端退出取消在途 `plugin.<id>.<tool>` 调用时，取消信号直达 `PluginProcessPort::call`。
+/// 验证服务端退出取消在途 `plugin_<publisher>_<name>_<tool>` 调用时，取消信号直达 `PluginProcessPort::call`。
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -788,7 +789,7 @@ async fn plugin_mcp_call_propagates_cancellation_during_shutdown() {
         oneshot_runtime_json(),
         json!([
             {
-                "name": "wait.cancel",
+                "name": "wait_cancel",
                 "description": "Blocks until cancelled",
                 "input_schema": { "type": "object", "properties": {} }
             }
@@ -815,7 +816,7 @@ async fn plugin_mcp_call_propagates_cancellation_during_shutdown() {
     let peer = client.peer().clone();
     let in_flight = tokio::spawn(async move {
         peer.call_tool(CallToolRequestParams::new(
-            "plugin.acme.cancellable.wait.cancel",
+            "plugin_acme_cancellable_wait_cancel",
         ))
         .await
     });

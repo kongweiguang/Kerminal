@@ -30,8 +30,22 @@ fn frozen_catalog_matches_core_families_and_endpoint_scopes() {
         .map(|definition| definition.name.as_str())
         .collect::<BTreeSet<_>>();
     assert_eq!(global.len(), 22);
-    assert!(!global.contains("kerminal.agent.target_context"));
+    assert!(!global.contains(tool_names::KERMINAL_AGENT_TARGET_CONTEXT));
     assert!(!global.contains("ssh.exec"));
+
+    // 防回归门禁：所有暴露的内置工具名必须满足跨宿主安全规则（无点号、仅 [A-Za-z0-9_-]、长度 <= 64）。
+    for definition in &enabled {
+        assert!(
+            kerminal_plugin_protocol::is_valid_mcp_tool_name(&definition.name),
+            "MCP tool name must satisfy cross-host pattern ^[A-Za-z0-9_-]{{1,64}}$: {}",
+            definition.name
+        );
+        assert!(
+            !definition.name.contains('.'),
+            "MCP tool name must not contain dots: {}",
+            definition.name
+        );
+    }
 
     let scoped_only = enabled
         .iter()
@@ -40,7 +54,7 @@ fn frozen_catalog_matches_core_families_and_endpoint_scopes() {
         .collect::<BTreeSet<_>>();
     assert_eq!(
         scoped_only,
-        BTreeSet::from(["kerminal.agent.target_context"])
+        BTreeSet::from([tool_names::KERMINAL_AGENT_TARGET_CONTEXT])
     );
 
     let families = enabled
