@@ -50,6 +50,9 @@ pub struct SettingsSnapshot {
     pub external_launch: ExternalLaunchSettings,
     #[serde(default)]
     pub mcp: McpSettings,
+    /// 是否在启动后及运行期间每 24 小时后台静默检查应用更新；默认开启。
+    #[serde(default = "default_auto_check_updates")]
+    pub auto_check_updates: bool,
     /// 插件目录地址；空串表示官方默认，非空时必须是合法 HTTP(S) 地址。
     ///
     /// 保存前统一在这里校验，避免界面、组合根和基础设施各自解释空值与 URL 规则。
@@ -83,6 +86,7 @@ impl Default for SettingsSnapshot {
             desktop_notifications: DesktopNotificationSettings::default(),
             external_launch: ExternalLaunchSettings::default(),
             mcp: McpSettings::default(),
+            auto_check_updates: default_auto_check_updates(),
             plugin_catalog_url: String::new(),
             agent_launcher: AgentLauncherSettings::default(),
             sftp: SftpPerformanceSettings::default(),
@@ -151,6 +155,11 @@ impl SettingsSnapshot {
         }
         Ok(self)
     }
+}
+
+/// 缺失自动检查字段的旧配置与新安装统一默认启用后台静默更新检测。
+const fn default_auto_check_updates() -> bool {
+    true
 }
 
 /// 深浅色主题策略；值沿用磁盘 TOML 的现行枚举拼写。

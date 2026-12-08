@@ -10,6 +10,21 @@ use super::{
 };
 use kerminal_application::updates::UpdateAvailability;
 
+/// 顶栏更新图标的状态语义色分类，由工作台映射为 `ThemeTokens` 令牌，避免跨模块传递裸色值。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum TitlebarUpdateTone {
+    Accent,
+    Error,
+}
+
+/// 顶栏右上角按需更新图标的只读视图投影；无需提示时返回 `None` 以保持顶栏零常驻噪点。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct TitlebarUpdateIndicator {
+    pub(crate) tooltip: String,
+    pub(crate) accessibility_label: String,
+    pub(crate) tone: TitlebarUpdateTone,
+}
+
 /// About 页只消费可见文案和可用动作，不复制更新事务或下载句柄。
 #[derive(Clone, Debug)]
 pub(crate) struct AboutUpdateState {
@@ -35,11 +50,122 @@ pub(crate) enum AboutUpdateAction {
 }
 
 impl UpdatesPanel {
+    /// 生成顶栏右上角按需更新按钮的状态投影。
+    ///
+    /// 仅在存在可用更新、正在下载/准备/安装、或存在需要处理的更新异常时返回 `Some`；
+    /// 空闲、后台首次静默检查中、已是最新或未配置更新源时一律隐藏，避免顶栏常驻噪点。
+    /// 当 24 小时后台复检正在刷新一个已知候选版本时，继续展示原候选防止顶栏图标闪烁。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn titlebar_indicator(&self) -> Option<TitlebarUpdateIndicator> {
+        let build = |zh: String, en: String, tone: TitlebarUpdateTone| TitlebarUpdateIndicator {
+            tooltip: localized(&zh, &en),
+            accessibility_label: localized(&zh, &en),
+            tone,
+        };
+        match &self.state {
+            UpdatePanelState::Idle
+            | UpdatePanelState::NoUpdate
+            | UpdatePanelState::Discarding(_) => None,
+            UpdatePanelState::Checking => {
+                self.retained_available_during_auto_check
+                    .as_ref()
+                    .map(|candidate| {
+                        let version = version_label(&candidate.version);
+                        build(
+                            format!("发现新版本 {version}，点击前往关于页更新"),
+                            format!("Update {version} available — click to open About"),
+                            TitlebarUpdateTone::Accent,
+                        )
+                    })
+            }
+            UpdatePanelState::Available(candidate) => {
+                let version = version_label(&candidate.version);
+                if self.status_is_error {
+                    Some(build(
+                        format!("更新下载失败（{version}），点击前往关于页重试"),
+                        format!("Update download failed ({version}) — click to open About"),
+                        TitlebarUpdateTone::Error,
+                    ))
+                } else {
+                    Some(build(
+                        format!("发现新版本 {version}，点击前往关于页更新"),
+                        format!("Update {version} available — click to open About"),
+                        TitlebarUpdateTone::Accent,
+                    ))
+                }
+            }
+            UpdatePanelState::Downloading(candidate) => {
+                let detail = download_detail(self.progress, &candidate.version);
+                Some(build(
+                    format!("正在下载更新 {detail}，点击查看进度"),
+                    format!("Downloading update {detail} — click to view progress"),
+                    TitlebarUpdateTone::Accent,
+                ))
+            }
+            UpdatePanelState::ReadyToInstall(update) => {
+                let version = version_label(&update.version);
+                let tone = if self.status_is_error {
+                    TitlebarUpdateTone::Error
+                } else {
+                    TitlebarUpdateTone::Accent
+                };
+                Some(build(
+                    format!("新版本 {version} 已就绪，点击前往关于页安装"),
+                    format!("Update {version} is ready to install — click to open About"),
+                    tone,
+                ))
+            }
+            UpdatePanelState::AwaitingInstallGuard(update) => {
+                let version = version_label(&update.version);
+                Some(build(
+                    format!("正在准备安装更新 {version}"),
+                    format!("Preparing update {version}"),
+                    TitlebarUpdateTone::Accent,
+                ))
+            }
+            UpdatePanelState::Installing(update) => {
+                let version = version_label(&update.version);
+                Some(build(
+                    format!("正在安装更新 {version}"),
+                    format!("Installing update {version}"),
+                    TitlebarUpdateTone::Accent,
+                ))
+            }
+            UpdatePanelState::RestartPending(update) => {
+                let version = version_label(&update.version);
+                Some(build(
+                    format!("更新 {version} 已安装，等待重启"),
+                    format!("Update {version} installed — restart pending"),
+                    TitlebarUpdateTone::Accent,
+                ))
+            }
+            UpdatePanelState::RestartFailed(update)
+            | UpdatePanelState::HostRecoveryFailed { update, .. }
+            | UpdatePanelState::StoppedUpdateFailed { update, .. } => {
+                let version = version_label(&update.version);
+                Some(build(
+                    format!("更新安装需要处理（{version}），点击查看详情"),
+                    format!("Update {version} requires attention — click for details"),
+                    TitlebarUpdateTone::Error,
+                ))
+            }
+        }
+    }
+
     /// 在关于页保留版本、进度与可操作的失败信息，详情不重复状态标签。
     pub(crate) fn settings_projection(&self) -> AboutUpdateState {
+        let idle_detail = if self.auto_check_enabled {
+            localized(
+                "后台自动检查已开启，也可随时手动检查更新。",
+                "Automatic background checks are enabled; you can also check manually.",
+            )
+        } else {
+            localized("手动检查更新。", "Check for updates manually.")
+        };
         let mut projection = AboutUpdateState {
             status: localized("可检查", "Ready to check"),
-            detail: localized("手动检查更新。", "Check for updates manually."),
+            detail: idle_detail,
             can_check: false,
             checking: false,
             available: false,

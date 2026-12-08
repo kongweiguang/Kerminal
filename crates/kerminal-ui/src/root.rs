@@ -888,6 +888,7 @@ pub struct RootView {
     _agent_terminal_tools_observer_subscription: Option<gpui_kit::Subscription>,
     /// Agent 右栏工具区独立折叠，避免联动中央终端工具的可见状态。
     updates_panel: Entity<crate::features::updates::UpdatesPanel>,
+    _updates_observer_subscription: gpui_kit::Subscription,
     /// Quick Open overlay is always mounted; its view owns modal focus and renders zero-size while closed.
     quick_open_view: Option<Entity<crate::features::quick_open::QuickOpenView>>,
     /// Quick Open 在子 Entity 事件回调期间不可安全 read；Root 用镜像状态阻断迟到的终端输入。
@@ -4147,6 +4148,7 @@ impl RootView {
             cx.subscribe_in(&updates_panel, window, |root, _panel, event, window, cx| {
                 root.handle_updates_event(event, window, cx)
             });
+        let updates_observer_subscription = cx.observe(&updates_panel, |_, _, cx| cx.notify());
         let quick_open_view = Some(cx.new(|cx| {
             crate::features::quick_open::QuickOpenView::new(services.clone(), window, cx)
         }));
@@ -4608,6 +4610,7 @@ impl RootView {
             _split_target_picker_event_subscription: split_target_picker_event_subscription,
             _agent_event_subscription: agent_event_subscription,
             updates_panel,
+            _updates_observer_subscription: updates_observer_subscription,
             quick_open_view,
             quick_open_modal_open: false,
             quick_open_return_focus: None,
@@ -5234,6 +5237,12 @@ impl RootView {
         if preferences::app_palette_only_update(self.settings_snapshot.as_ref(), &settings) {
             preferences::apply_snapshot(self, settings, window, cx);
             self.refresh_tool_rail_panel_theme(cx);
+            return;
+        }
+        if preferences::auto_check_updates_only_update(self.settings_snapshot.as_ref(), &settings) {
+            preferences::sync_update_auto_check(self, &settings, cx);
+            self.settings_snapshot = Some(settings);
+            cx.notify();
             return;
         }
         if preferences::terminal_interaction_only_update(self.settings_snapshot.as_ref(), &settings)

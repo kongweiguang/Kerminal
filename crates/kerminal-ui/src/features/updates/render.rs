@@ -169,10 +169,17 @@ impl Render for UpdatesPanel {
                         div()
                             .text_size(theme.text_xs)
                             .text_color(theme.muted)
-                            .child(localized(
-                                "手动检查 · 签名验证后安装",
-                                "Manual checks · signature-verified installs",
-                            )),
+                            .child(if self.auto_check_enabled {
+                                localized(
+                                    "自动与手动检查 · 签名验证后安装",
+                                    "Automatic & manual checks · signature-verified installs",
+                                )
+                            } else {
+                                localized(
+                                    "手动检查 · 签名验证后安装",
+                                    "Manual checks · signature-verified installs",
+                                )
+                            }),
                     ),
             )
             .child(actions);

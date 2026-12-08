@@ -28,7 +28,10 @@ use kerminal_application::preferences::{
 use kerminal_domain::preferences::ConfigurationMode;
 
 use crate::{
-    features::connections::HostNavigationEvent,
+    features::{
+        connections::HostNavigationEvent,
+        updates::{TitlebarUpdateIndicator, TitlebarUpdateTone},
+    },
     plugins::tools::{PluginTools, ToolIcon, ToolPresentation},
     theme::ThemeTokens,
 };
@@ -37,6 +40,10 @@ use super::RootView;
 
 /// 顶栏左右分区按钮的紧凑尺寸（逻辑像素），与 36px 窗口标题栏保持视觉留白。
 pub(super) const TOP_BAR_TOOLBAR_BUTTON_SIZE: f32 = 26.0;
+/// 顶栏按需更新按钮右上角状态圆点尺寸（逻辑像素）。
+const TITLEBAR_UPDATE_DOT_SIZE: f32 = 5.0;
+/// 顶栏按需更新按钮右上角状态圆点内缩边距（逻辑像素）。
+const TITLEBAR_UPDATE_DOT_INSET: f32 = 3.0;
 /// 新建/导入下拉菜单在 14px 正文字号下的基准最小宽度。
 const CREATE_HOST_MENU_BASE_WIDTH: f32 = 184.0;
 /// 溢出菜单在 14px 正文字号下的基准最小宽度，兼顾中英文工具标题与右侧勾选列。
@@ -778,6 +785,88 @@ fn open_preferences_from_toolbar(
         root.close_compact_drawer(window, cx);
     }
     root.open_preferences_tab(window, cx);
+}
+
+/// 响应顶栏按需更新图标点击：打开/激活单例设置标签并直达「关于」分区（保留离开确认门禁与未保存草稿）。
+///
+/// 必须先通过 `open_preferences_tab` 完成首次打开时的会话初始化（其默认定位到外观页），
+/// 再将目标分区切换到「关于」，避免初始化重置目标分类。
+///
+/// @author kongweiguang
+pub(super) fn open_preferences_about_from_toolbar(
+    root: &mut RootView,
+    window: &mut Window,
+    cx: &mut Context<RootView>,
+) {
+    if root.connections_modal_is_active() {
+        return;
+    }
+    root.close_create_host_menu();
+    if root.compact_host_drawer_open {
+        root.close_compact_drawer(window, cx);
+    }
+    root.open_preferences_tab(window, cx);
+    root.preferences_panel.update(cx, |panel, cx| {
+        if !panel.has_leave_confirmation() {
+            panel.show_about(cx);
+        }
+    });
+}
+
+/// 渲染顶栏右上角紧邻窗口控制区的按需「更新」提醒按钮（带状态语义圆点，不参与工具栏自定义拖拽）。
+///
+/// @author kongweiguang
+pub(super) fn render_titlebar_update_button(
+    root: &RootView,
+    indicator: &TitlebarUpdateIndicator,
+    ctx: &ToolbarRenderContext,
+    cx: &mut Context<RootView>,
+) -> AnyElement {
+    let selected = ctx.preferences_selected && root.preferences_panel.read(cx).is_about_selected();
+    let tooltip: SharedString = indicator.tooltip.clone().into();
+    let accessibility_label: SharedString = indicator.accessibility_label.clone().into();
+    let dot_color = match indicator.tone {
+        TitlebarUpdateTone::Accent => ctx.theme.accent,
+        TitlebarUpdateTone::Error => ctx.theme.error,
+    };
+    let button = apply_zone_button_style(
+        Button::new("workbench-titlebar-updates")
+            .debug_selector(|| "workbench-titlebar-updates".into())
+            .icon(IconName::CircleArrowUp)
+            .accessibility_label(accessibility_label)
+            .tooltip(tooltip)
+            .tab_stop(true),
+        ToolbarZone::TopRight,
+        selected,
+        ctx,
+        cx,
+    )
+    .on_click(cx.listener(|root, _: &ClickEvent, window, cx| {
+        cx.stop_propagation();
+        open_preferences_about_from_toolbar(root, window, cx);
+    }))
+    .into_any_element();
+
+    div()
+        .id("workbench-titlebar-updates-slot")
+        .relative()
+        .flex_shrink_0()
+        .w(px(TOP_BAR_TOOLBAR_BUTTON_SIZE))
+        .h(px(TOP_BAR_TOOLBAR_BUTTON_SIZE))
+        .child(button)
+        .child(
+            div()
+                .id("workbench-titlebar-updates-dot")
+                .debug_selector(|| "workbench-titlebar-updates-dot".into())
+                .absolute()
+                .top(px(TITLEBAR_UPDATE_DOT_INSET))
+                .right(px(TITLEBAR_UPDATE_DOT_INSET))
+                .w(px(TITLEBAR_UPDATE_DOT_SIZE))
+                .h(px(TITLEBAR_UPDATE_DOT_SIZE))
+                .rounded_full()
+                .bg(dot_color),
+        )
+        .into_any_element()
 }
 
 /// 统一执行命令面板打开门禁：存在模态弹框、退出流程或系统确认框时静默忽略。

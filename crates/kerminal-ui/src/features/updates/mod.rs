@@ -2,9 +2,9 @@
 //!
 //! @author kongweiguang
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
-use gpui_kit::{Context, EventEmitter};
+use gpui_kit::{Context, EventEmitter, Task};
 use kerminal_application::{
     AppError, ApplicationTaskExecutor, PublicErrorCode,
     platform::{DesktopNotificationEvent, DesktopNotificationService, NotificationDisposition},
@@ -16,10 +16,22 @@ use kerminal_application::{
 use tokio_util::sync::CancellationToken;
 
 mod about;
+mod auto_check;
 mod render;
 mod settings;
 
-pub(crate) use settings::{AboutUpdateAction, about_identity, about_repository_url};
+pub use auto_check::{AUTO_UPDATE_CHECK_INTERVAL, AUTO_UPDATE_CHECK_STARTUP_DELAY};
+pub(crate) use settings::{
+    AboutUpdateAction, TitlebarUpdateIndicator, TitlebarUpdateTone, about_identity,
+    about_repository_url,
+};
+
+/// 区分用户手动点击与后台静默轮询，使自动检查在离线或已是最新时不产生干扰提示。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CheckOrigin {
+    Manual,
+    Automatic,
+}
 
 /// 需要退出保护的安装和重启动作作为类型化意图交给 Root 处理。
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -78,6 +90,16 @@ pub struct UpdatesPanel {
     settings_auto_install: bool,
     check_generation: u64,
     active_check_generation: Option<u64>,
+    active_check_origin: Option<CheckOrigin>,
+    /// 24 小时后台复检期间暂存已发现的候选，防止顶栏图标在短暂请求中闪烁或因离线被清空。
+    retained_available_during_auto_check: Option<UpdateCandidate>,
+    /// 记录已发送过系统通知的候选版本号，避免周期复检对同一版本重复弹出系统通知。
+    last_notified_version: Option<String>,
+    auto_check_enabled: bool,
+    auto_check_startup_delay: Duration,
+    auto_check_interval: Duration,
+    auto_check_schedule_generation: u64,
+    auto_check_task: Option<Task<()>>,
     about_license_expanded: bool,
 }
 
@@ -123,12 +145,40 @@ impl UpdatesPanel {
             settings_auto_install: false,
             check_generation: 0,
             active_check_generation: None,
+            active_check_origin: None,
+            retained_available_during_auto_check: None,
+            last_notified_version: None,
+            auto_check_enabled: false,
+            auto_check_startup_delay: AUTO_UPDATE_CHECK_STARTUP_DELAY,
+            auto_check_interval: AUTO_UPDATE_CHECK_INTERVAL,
+            auto_check_schedule_generation: 0,
+            auto_check_task: None,
             about_license_expanded: false,
         }
     }
 
-    /// 每轮检查分配独立代次；仅空闲或候选状态可检查，避免替换已验签安装句柄。
+    /// 用户显式点击检查；若恰逢后台静默检查在途，直接原地升级为手动检查而不重复发起请求。
+    ///
+    /// @author kongweiguang
     pub fn check_for_updates(&mut self, cx: &mut Context<Self>) {
+        if matches!(&self.state, UpdatePanelState::Checking)
+            && self.active_check_origin == Some(CheckOrigin::Automatic)
+            && !self.cancel_requested
+        {
+            self.active_check_origin = Some(CheckOrigin::Manual);
+            self.retained_available_during_auto_check = None;
+            self.status = Some(localized("正在检查更新…", "Checking for updates…"));
+            self.status_is_error = false;
+            cx.notify();
+            return;
+        }
+        self.begin_check(CheckOrigin::Manual, cx);
+    }
+
+    /// 每轮检查分配独立代次；仅空闲或候选状态可检查，避免替换已验签安装句柄。
+    ///
+    /// @author kongweiguang
+    fn begin_check(&mut self, origin: CheckOrigin, cx: &mut Context<Self>) {
         let Some(service) = &self.service else {
             return;
         };
@@ -139,6 +189,15 @@ impl UpdatesPanel {
             return;
         }
 
+        let retained_available = (origin == CheckOrigin::Automatic)
+            .then(|| match &self.state {
+                UpdatePanelState::Available(candidate) if !self.status_is_error => {
+                    Some(candidate.clone())
+                }
+                _ => None,
+            })
+            .flatten();
+
         let service = service.clone();
         let executor = self.executor.clone();
         let user_cancel = CancellationToken::new();
@@ -146,12 +205,16 @@ impl UpdatesPanel {
         self.check_generation = self.check_generation.wrapping_add(1);
         let check_generation = self.check_generation;
         self.active_check_generation = Some(check_generation);
+        self.active_check_origin = Some(origin);
+        self.retained_available_during_auto_check = retained_available;
         self.active_cancel = Some(user_cancel.clone());
         self.cancel_requested = false;
         self.notification_error = None;
         self.pending_notification = None;
-        self.status = Some(localized("正在检查更新…", "Checking for updates…"));
-        self.status_is_error = false;
+        if origin == CheckOrigin::Manual {
+            self.status = Some(localized("正在检查更新…", "Checking for updates…"));
+            self.status_is_error = false;
+        }
         self.state = UpdatePanelState::Checking;
 
         cx.spawn(async move |this, cx| {
@@ -250,6 +313,10 @@ impl UpdatesPanel {
         }
         cancel.cancel();
         self.cancel_requested = true;
+        if matches!(&self.state, UpdatePanelState::Checking) {
+            self.active_check_origin = Some(CheckOrigin::Manual);
+            self.retained_available_during_auto_check = None;
+        }
         self.status = Some(localized(
             "正在取消；等待当前请求收尾并释放资源…",
             "Cancelling; waiting for the current request to clean up…",
@@ -539,38 +606,78 @@ impl UpdatesPanel {
             return;
         }
 
+        let origin = self
+            .active_check_origin
+            .take()
+            .unwrap_or(CheckOrigin::Manual);
+        let retained_available = self.retained_available_during_auto_check.take();
         let was_cancelled = was_cancelled || self.cancel_requested;
         let notification_candidate = notification_candidate_for_check(&result, was_cancelled);
         self.active_cancel = None;
         self.cancel_requested = false;
-        match result {
-            Ok(_) if was_cancelled => {
-                self.state = UpdatePanelState::Idle;
-                self.status = Some(localized("更新检查已取消。", "Update check cancelled."));
-                self.status_is_error = false;
-            }
-            Ok(Some(candidate)) => {
+
+        let should_notify = match (origin, result) {
+            (CheckOrigin::Automatic, Ok(Some(candidate))) if !was_cancelled => {
+                let is_new_version =
+                    self.last_notified_version.as_deref() != Some(candidate.version.as_str());
+                self.last_notified_version = Some(candidate.version.clone());
                 self.state = UpdatePanelState::Available(candidate);
                 self.status = None;
                 self.status_is_error = false;
+                is_new_version
             }
-            Ok(None) => {
+            (CheckOrigin::Automatic, Ok(None)) if !was_cancelled => {
                 self.state = UpdatePanelState::NoUpdate;
                 self.status = Some(localized("当前已是最新版本。", "Kerminal is up to date."));
                 self.status_is_error = false;
+                false
             }
-            Err(error) if was_cancelled && error.public_code() == PublicErrorCode::Cancelled => {
+            (CheckOrigin::Automatic, _) => {
+                // 后台静默检查被取消或遭遇瞬时网络错误时保持安静；若此前已发现可用更新则原样保留。
+                if let Some(previous) = retained_available {
+                    self.state = UpdatePanelState::Available(previous);
+                } else {
+                    self.state = UpdatePanelState::Idle;
+                }
+                self.status = None;
+                self.status_is_error = false;
+                false
+            }
+            (CheckOrigin::Manual, Ok(_)) if was_cancelled => {
                 self.state = UpdatePanelState::Idle;
                 self.status = Some(localized("更新检查已取消。", "Update check cancelled."));
                 self.status_is_error = false;
+                false
             }
-            Err(error) => {
+            (CheckOrigin::Manual, Ok(Some(candidate))) => {
+                self.last_notified_version = Some(candidate.version.clone());
+                self.state = UpdatePanelState::Available(candidate);
+                self.status = None;
+                self.status_is_error = false;
+                true
+            }
+            (CheckOrigin::Manual, Ok(None)) => {
+                self.state = UpdatePanelState::NoUpdate;
+                self.status = Some(localized("当前已是最新版本。", "Kerminal is up to date."));
+                self.status_is_error = false;
+                false
+            }
+            (CheckOrigin::Manual, Err(error))
+                if was_cancelled && error.public_code() == PublicErrorCode::Cancelled =>
+            {
+                self.state = UpdatePanelState::Idle;
+                self.status = Some(localized("更新检查已取消。", "Update check cancelled."));
+                self.status_is_error = false;
+                false
+            }
+            (CheckOrigin::Manual, Err(error)) => {
                 self.state = UpdatePanelState::Idle;
                 self.status = Some(localized_error(&error));
                 self.status_is_error = true;
+                false
             }
-        }
-        if let Some(candidate) = notification_candidate {
+        };
+        if should_notify && let Some(candidate) = notification_candidate {
             self.send_update_available_notification(candidate, check_generation, cx);
         }
         cx.notify();
@@ -978,3 +1085,7 @@ mod tests;
 #[cfg(test)]
 #[path = "../../../tests/unit/updates_cancel.rs"]
 mod cancel_tests;
+
+#[cfg(test)]
+#[path = "../../../tests/unit/updates_auto_check.rs"]
+mod auto_check_tests;

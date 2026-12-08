@@ -196,3 +196,107 @@ fn toolbar_item_presentation_covers_actions_and_tools() {
             .is_none()
     );
 }
+
+/// 顶栏右上角更新图标在空闲时完全隐藏；检测到新版本后按需出现（含状态圆点），点击直达「设置 → 关于」。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn titlebar_update_indicator_appears_on_update_and_click_opens_about_settings(
+    app: &mut gpui_kit::TestAppContext,
+) {
+    use std::sync::Arc;
+
+    use async_trait::async_trait;
+    use gpui_kit::{Modifiers, px, size};
+    use kerminal_application::{
+        AppError, AppResult, DownloadedUpdate, DownloadedUpdateId, UpdateCandidate,
+        UpdateCandidateId, UpdateInstallResult, UpdatePort, UpdateProgress, UpdateService,
+    };
+    use tokio::sync::watch;
+    use tokio_util::sync::CancellationToken;
+
+    struct AvailableOncePort;
+
+    #[async_trait]
+    impl UpdatePort for AvailableOncePort {
+        async fn check(&self, _: CancellationToken) -> AppResult<Option<UpdateCandidate>> {
+            Ok(Some(UpdateCandidate {
+                id: UpdateCandidateId::new(),
+                version: "0.4.18".to_owned(),
+                notes: None,
+                published_at: None,
+            }))
+        }
+
+        async fn download(
+            &self,
+            _: UpdateCandidateId,
+            _: CancellationToken,
+            _: watch::Sender<UpdateProgress>,
+        ) -> AppResult<DownloadedUpdate> {
+            Err(AppError::unsupported("UI 顶栏测试不执行下载"))
+        }
+
+        async fn install(&self, _: DownloadedUpdateId) -> UpdateInstallResult {
+            UpdateInstallResult::NotStarted(AppError::unsupported("UI 顶栏测试不执行安装"))
+        }
+
+        async fn discard(&self, _: DownloadedUpdateId) -> AppResult<()> {
+            Ok(())
+        }
+    }
+
+    let update_service = UpdateService::new(Arc::new(AvailableOncePort));
+    let (runtime, root, visual) =
+        crate::root::external_auth::tests::host_file_workspace_fixture(app, move |services| {
+            services.with_update_service(Some(update_service))
+        });
+
+    visual.simulate_resize(size(px(1200.0), px(760.0)));
+    visual.run_until_parked();
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+
+    assert!(
+        visual.debug_bounds("workbench-titlebar-updates").is_none(),
+        "空闲未发现新版本时顶栏不常驻显示更新图标"
+    );
+
+    visual.update(|_, cx| {
+        root.read(cx)
+            .updates_panel
+            .clone()
+            .update(cx, |panel, cx| panel.check_for_updates(cx));
+    });
+    for _ in 0..6 {
+        visual.run_until_parked();
+        runtime.block_on(tokio::task::yield_now());
+    }
+    visual.run_until_parked();
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+
+    let button_bounds = visual
+        .debug_bounds("workbench-titlebar-updates")
+        .expect("发现新版本后顶栏右上角应显示按需更新按钮");
+    assert!(
+        visual
+            .debug_bounds("workbench-titlebar-updates-dot")
+            .is_some(),
+        "按需更新按钮应携带状态语义圆点"
+    );
+
+    visual.simulate_click(button_bounds.center(), Modifiers::none());
+    visual.run_until_parked();
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+
+    visual.update(|_, cx| {
+        let root_ref = root.read(cx);
+        assert!(
+            root_ref.preferences_tab_is_selected(),
+            "点击顶栏更新图标应打开或激活单例设置标签"
+        );
+        assert!(
+            root_ref.preferences_panel.read(cx).is_about_selected(),
+            "点击顶栏更新图标应直接切到「关于」分区"
+        );
+    });
+}

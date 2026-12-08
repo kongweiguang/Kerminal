@@ -63,6 +63,12 @@ const CONFIG_GUIDE_REVISION_18_SHA256: &str =
 // revision 19 的受管正文在切换为端到端加密同步（revision 20）前按 LF 规范化冻结。
 const CONFIG_GUIDE_REVISION_19_SHA256: &str =
     "ee2988061924a0d957ce50ffe28db2466cdebf67c7b26f5e231c963f1c31e923";
+// revision 20 在 0.4.15–0.4.17 期间发布的三个受管正文摘要，按 LF 规范化冻结以无缝升级到 revision 21。
+const CONFIG_GUIDE_REVISION_20_SHA256: [&str; 3] = [
+    "a17abe363f1614695d619bcfeb75ab6f128970ec8223c6e90f47580bde2fe497",
+    "146f1fdc4d0852b48cf77c1d26d25d9ce340550b33da31855072962bae9b5f7c",
+    "47301085c34e099ea14aa032c72687595aff36c6094fe6a692fdf830ef0b90a7",
+];
 const LEGACY_TAURI_CONFIG_GUIDE_SHA256: &str =
     "e70de091c515a0a143cd04f379a4274fbe18f810a411a6ca273277bc743220ad";
 
@@ -1324,6 +1330,8 @@ fn outdated_guide_revision(contents: &[u8]) -> Option<u32> {
         }
         return (if revision == 15 {
             CONFIG_GUIDE_REVISION_15_SHA256.contains(&digest.as_str())
+        } else if revision == 20 {
+            CONFIG_GUIDE_REVISION_20_SHA256.contains(&digest.as_str())
         } else {
             known_previous_guide_digest(revision) == Some(digest.as_str())
         })
@@ -1335,6 +1343,8 @@ fn outdated_guide_revision(contents: &[u8]) -> Option<u32> {
     if digest == configuration::config_guide_digest(kerminal_application::preferences::CONFIG_GUIDE)
     {
         None
+    } else if CONFIG_GUIDE_REVISION_20_SHA256.contains(&digest.as_str()) {
+        Some(20)
     } else if digest == CONFIG_GUIDE_REVISION_19_SHA256 {
         Some(19)
     } else if digest == CONFIG_GUIDE_REVISION_18_SHA256 {

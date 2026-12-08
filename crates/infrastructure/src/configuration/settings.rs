@@ -27,6 +27,8 @@ struct SettingsDocument {
     desktop_notifications: DesktopNotificationSettings,
     external_launch: ExternalLaunchSettings,
     mcp: kerminal_application::preferences::settings::McpSettings,
+    /// 顶层 camelCase 键 `autoCheckUpdates`；缺省启用后台静默检查更新。
+    auto_check_updates: bool,
     /// 顶层 camelCase 键 `pluginCatalogUrl`；空串表示官方默认来源。
     plugin_catalog_url: String,
     agent_launcher: AgentLauncherSettings,
@@ -77,6 +79,7 @@ impl SettingsDocument {
             desktop_notifications: settings.desktop_notifications,
             external_launch: settings.external_launch,
             mcp: settings.mcp,
+            auto_check_updates: settings.auto_check_updates,
             plugin_catalog_url: settings.plugin_catalog_url,
             agent_launcher: settings.agent_launcher,
             sftp: settings.sftp,
@@ -104,6 +107,7 @@ impl SettingsDocument {
             desktop_notifications: self.desktop_notifications,
             external_launch: self.external_launch,
             mcp: self.mcp,
+            auto_check_updates: self.auto_check_updates,
             plugin_catalog_url: self.plugin_catalog_url,
             agent_launcher: self.agent_launcher,
             sftp: self.sftp,

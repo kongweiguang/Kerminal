@@ -134,6 +134,37 @@ pub(super) fn app_palette_only_update(
     comparable == *next
 }
 
+/// 仅切换后台自动检查更新开关时只更新主窗口更新调度器，不触发字体重枚举、终端重排或色盘重算。
+///
+/// @author kongweiguang
+pub(super) fn auto_check_updates_only_update(
+    previous: Option<&SettingsSnapshot>,
+    next: &SettingsSnapshot,
+) -> bool {
+    let Some(previous) = previous else {
+        return false;
+    };
+    let mut comparable = previous.clone();
+    comparable.auto_check_updates = next.auto_check_updates;
+    comparable == *next
+}
+
+/// 将持久化 `autoCheckUpdates` 同步给主窗口 `UpdatesPanel`；只读恢复态与副窗口保持关闭避免重复后台轮询。
+///
+/// @author kongweiguang
+pub(super) fn sync_update_auto_check(
+    root: &RootView,
+    snapshot: &SettingsSnapshot,
+    cx: &mut Context<RootView>,
+) {
+    let enabled = root.window_role == super::WindowRole::Primary
+        && root.services.preferences.recovery_state().mode == ConfigurationMode::ReadWrite
+        && snapshot.auto_check_updates;
+    root.updates_panel.update(cx, |panel, cx| {
+        panel.set_auto_check_enabled(enabled, cx);
+    });
+}
+
 /// 仅改变纯交互/标签行为开关时只同步快照与标签栏状态，避免重新枚举字体、触发 PTY resize 或重推终端色盘。
 /// 比较完整快照确保伴随其它字段同时变化（如外部合并或主题变更）时仍走完整投影。
 ///
@@ -242,6 +273,7 @@ pub(super) fn apply_snapshot(
         }
     }
     root.settings_snapshot = Some(snapshot.clone());
+    sync_update_auto_check(root, &snapshot, cx);
     root.window_appearance = window.appearance();
     cx.set_global(BackgroundMaterialSettings::from_snapshot(&snapshot));
     cx.set_global(ActiveInterfaceDensity(snapshot.interface_density));

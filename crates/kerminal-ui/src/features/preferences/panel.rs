@@ -1220,6 +1220,20 @@ impl PreferencesPanel {
         self.select_section(PreferencesSection::Toolbar, cx);
     }
 
+    /// 顶栏更新提醒入口直达「关于」页面，不丢弃当前设置或 Profile 草稿。
+    ///
+    /// @author kongweiguang
+    pub fn show_about(&mut self, cx: &mut Context<Self>) {
+        self.select_section(PreferencesSection::About, cx);
+    }
+
+    /// 判断设置面板当前是否正停留在内置「关于」分区，供顶栏更新入口同步激活态。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn is_about_selected(&self) -> bool {
+        self.external_plugins.selected.is_none() && self.section == PreferencesSection::About
+    }
+
     /// 同步当前窗口已注册的外部插件工具展示信息，供工具栏配置页呈现名称、说明与图标。
     ///
     /// @author kongweiguang

@@ -50,6 +50,8 @@
 
 `[mcp].autoStart` 是布尔值，默认 `false`。在「设置 → MCP」中启动或停止时会保存此值。为 `true` 时，Kerminal 启动后按保存的端口和范围启动 MCP。应用退出和内置 Agent 按需启动服务时保留此值。自动启动失败后可以在 MCP 设置中重试或关闭自动启动。
 
+`autoCheckUpdates` 是顶层布尔值，默认 `true`。设置界面位于「关于 → 自动检查更新」。开启后，桌面主窗口在启动延迟 10 秒后以及运行期间每 24 小时后台静默检查一次新版本；发现可用更新时在顶部导航栏右上角显示按需更新图标（点击可直达「设置 → 关于」），未配置更新源、离线或已是最新版本时保持静默。关闭后仅在「设置 → 关于」手动点击检查更新。
+
 `pluginCatalogUrl` 是插件市场目录的 JSON 地址。空字符串表示使用内置官方目录；自定义值必须是合法的 HTTP(S) 绝对地址，允许局域网、回环主机和非默认端口，拒绝 userinfo、fragment 与 0 端口，最长 2048 个字符。目录只读取 JSON，不要求签名文件；在应用设置界面保存后立即切换到新来源并刷新，无需重启；直接编辑 `settings.toml` 时，目录地址在下次启动生效。失败时保留原来源。不同来源的缓存相互隔离，切换来源不会复用另一来源的目录内容；正在进行的旧来源刷新不会写入新来源缓存，也不会把旧来源结果当成新来源展示。
 
 `[workbenchLayout]` 保存稳定的工作台用户意图：`hostSidebarCollapsed` 默认 `false`，`hostSidebarWidth` 默认 `220` 且范围为 `168`–`360`；`dockPanelWidths` 默认空表，右侧 Attached 工具共用 `360` 逻辑像素内容宽度，显式宽度范围为 `130`–`1360`；`topPanelHeight` 与 `bottomPanelHeight` 默认均为 `240` 且范围为 `180`–`4000`。
@@ -75,6 +77,7 @@
 schema_version = 1
 themeMode = "system"
 interfaceDensity = "compact"
+autoCheckUpdates = true
 keybindings = [{ action = "terminal.paste", label = "粘贴到终端", description = "", binding = "", windowsBinding = "Ctrl+V", linuxBinding = "Ctrl+Shift+V", macBinding = "Cmd+V", scope = "terminal", editable = true }]
 pluginCatalogUrl = ""
 

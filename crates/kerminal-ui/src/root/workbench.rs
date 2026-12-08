@@ -1698,16 +1698,25 @@ pub(super) fn render_workbench(
         theme,
     };
 
+    let titlebar_update_indicator = (root.window_role == super::WindowRole::Primary)
+        .then(|| root.updates_panel.read(cx).titlebar_indicator())
+        .flatten();
+    let has_titlebar_update = titlebar_update_indicator.is_some();
     let top_bar_zones_chrome_width = TOP_BAR_TABS_LEAD_PADDING
         + if zone_entries.top_left.is_empty() {
             0.0
         } else {
             TOP_BAR_ZONE_CHROME_WIDTH
         }
-        + if zone_entries.top_right.is_empty() {
+        + if zone_entries.top_right.is_empty() && !has_titlebar_update {
             0.0
         } else {
             TOP_BAR_ZONE_CHROME_WIDTH
+        }
+        + if has_titlebar_update {
+            super::toolbar_chrome::TOP_BAR_TOOLBAR_BUTTON_SIZE + TOP_BAR_TOOLBAR_ITEM_GAP
+        } else {
+            0.0
         };
     #[cfg(target_os = "windows")]
     let title_bar_system_chrome_width = {
@@ -1793,9 +1802,12 @@ pub(super) fn render_workbench(
         );
         title_content = title_content.child(top_left_group);
     }
-    let show_top_right = !top_right_elements.is_empty()
+    let show_top_right_zone = !top_right_elements.is_empty()
         || active_toolbar_drag.is_some_and(|item| item.allows_zone(ToolbarZone::TopRight));
-    let top_right_toolbar = show_top_right.then(|| {
+    let titlebar_update_button = titlebar_update_indicator.as_ref().map(|indicator| {
+        super::toolbar_chrome::render_titlebar_update_button(root, indicator, &toolbar_ctx, cx)
+    });
+    let top_right_zone = show_top_right_zone.then(|| {
         let top_right_is_empty = top_right_elements.is_empty();
         let top_right_group = super::toolbar_chrome::attach_toolbar_zone_drop_target(
             div()
@@ -1823,11 +1835,14 @@ pub(super) fn render_workbench(
                 .gap_1()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .children(top_right_elements)
-                .when(cfg!(target_os = "windows") && !top_right_is_empty, |slot| {
-                    slot.child(div().pl_1().h_full().flex().items_center().child(
-                        crate::features::navigation_chrome::navigation_separator(theme.border),
-                    ))
-                }),
+                .when(
+                    cfg!(target_os = "windows") && !top_right_is_empty && !has_titlebar_update,
+                    |slot| {
+                        slot.child(div().pl_1().h_full().flex().items_center().child(
+                            crate::features::navigation_chrome::navigation_separator(theme.border),
+                        ))
+                    },
+                ),
             ToolbarZone::TopRight,
             toolbar_locked,
             theme,
@@ -1835,6 +1850,33 @@ pub(super) fn render_workbench(
         );
         top_right_group.into_any_element()
     });
+    let top_right_toolbar = match (top_right_zone, titlebar_update_button) {
+        (Some(zone_group), None) => Some(zone_group),
+        (zone_group, Some(update_button)) => {
+            let has_zone = zone_group.is_some();
+            Some(
+                div()
+                    .id("workbench-title-top-right-cluster")
+                    .occlude()
+                    .flex_shrink_0()
+                    .h_full()
+                    .when(!has_zone, |slot| slot.pl_1())
+                    .pr_1()
+                    .flex()
+                    .items_center()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .when_some(zone_group, |slot, group| slot.child(group))
+                    .child(update_button)
+                    .when(cfg!(target_os = "windows"), |slot| {
+                        slot.child(div().pl_1().h_full().flex().items_center().child(
+                            crate::features::navigation_chrome::navigation_separator(theme.border),
+                        ))
+                    })
+                    .into_any_element(),
+            )
+        }
+        (None, None) => None,
+    };
     let tabs_bar = div()
         .id("workbench-tabs-bar")
         .flex_1()

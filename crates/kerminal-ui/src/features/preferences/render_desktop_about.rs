@@ -760,6 +760,22 @@ impl PreferencesPanel {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let (version, license) = about_identity();
+        let auto_check_updates = self
+            .settings
+            .as_ref()
+            .is_none_or(|draft| draft.value().auto_check_updates);
+        let auto_check_locked = self.settings.is_none() || self.settings_controls_locked();
+        let auto_check_switch = Switch::new("settings-about-auto-check-updates")
+            .track_size(theme.metrics.icon_size * 2.5, theme.metrics.icon_size * 1.5)
+            .checked(auto_check_updates)
+            .disabled(auto_check_locked)
+            .accessibility_label(crate::locale::text(
+                "自动检查更新",
+                "Check for updates automatically",
+            ))
+            .on_change(cx.listener(|panel, enabled: &bool, _, cx| {
+                panel.edit_settings(|settings| settings.auto_check_updates = *enabled, cx);
+            }));
         let update = self
             .inline_updates
             .as_ref()
@@ -970,6 +986,18 @@ impl PreferencesPanel {
                         update_status,
                         Some(about_status_badge(update_label, update_tone, theme)),
                         update.as_ref().map(|_| actions.into_any_element()),
+                        true,
+                        theme,
+                    ))
+                    .child(about_row(
+                        IconName::CircleArrowUp,
+                        crate::locale::text("自动检查更新", "Check for updates automatically"),
+                        crate::locale::text(
+                            "启动后及运行期间每 24 小时在后台静默检查新版本；发现更新时在顶栏右上角提示。",
+                            "Silently check for new versions after launch and every 24 hours, showing an indicator in the top-right bar when available.",
+                        ),
+                        None,
+                        Some(auto_check_switch.into_any_element()),
                         true,
                         theme,
                     )),

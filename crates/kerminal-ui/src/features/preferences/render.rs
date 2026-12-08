@@ -334,7 +334,7 @@ fn navigation_targets(
             PreferencesSection::About,
             "关于",
             "About",
-            "关于 about 版本 version 协议 license GitHub 更新 update 下载 安装 重启",
+            "关于 about 版本 version 协议 license GitHub 更新 update 自动检查 auto check 顶栏 下载 安装 重启",
         ),
     ];
     let mut targets: Vec<_> = pages
@@ -491,7 +491,7 @@ fn navigation_targets(
             "settings-about-panel",
             PreferencesSection::About,
             "关于",
-            "版本、更新和项目链接。 about version update 关于 版本 更新",
+            "版本、更新、自动检查更新和项目链接。 about version update auto check 关于 版本 更新 自动检查",
             0,
         ),
         (

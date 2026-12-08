@@ -860,6 +860,54 @@ async fn plugin_catalog_url_roundtrips_through_typed_settings_without_losing_unk
     );
 }
 
+/// 顶层 `autoCheckUpdates` 在缺失时默认开启，并在修改后通过保留式 patch 持久化而不丢失注释与未知扩展键。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn auto_check_updates_defaults_to_true_and_roundtrips_without_losing_unknown_fields() {
+    let example =
+        toml::from_str::<toml::Value>(&guide_toml_example("settings")).expect("指南设置示例可解析");
+    assert_eq!(
+        example["autoCheckUpdates"].as_bool(),
+        Some(true),
+        "指南示例必须声明顶层 autoCheckUpdates 默认开启"
+    );
+
+    let temp = TemporaryConfigRoot::new();
+    let original = concat!(
+        "schema_version = 1\n",
+        "# keep comment\n",
+        "unknown_extension = \"preserve\"\n",
+    );
+    fs::write(temp.0.join("settings.toml"), original).expect("写入无 autoCheckUpdates 的旧设置");
+    let store = ConfigurationStore::initialize(&temp.0).expect("初始化隔离配置仓储");
+    let service = PreferencesService::new(Arc::new(store));
+
+    let loaded = service.load_settings().await.expect("读取缺省设置");
+    assert!(
+        loaded.settings.auto_check_updates,
+        "缺失 autoCheckUpdates 的旧配置应默认开启后台自动检查"
+    );
+
+    let mut changed = loaded.settings.clone();
+    changed.auto_check_updates = false;
+    service
+        .save_settings(changed, loaded.revision)
+        .await
+        .expect("按当前 revision 保存关闭自动检查");
+
+    let reloaded = service
+        .load_settings()
+        .await
+        .expect("保存后重新读取自动检查配置");
+    assert!(!reloaded.settings.auto_check_updates);
+    let source = fs::read_to_string(temp.0.join("settings.toml")).expect("读取保存后的设置文本");
+    assert!(source.contains("# keep comment"));
+    assert!(source.contains("unknown_extension = \"preserve\""));
+    let parsed = toml::from_str::<toml::Value>(&source).expect("保存结果保持有效 TOML");
+    assert_eq!(parsed["autoCheckUpdates"].as_bool(), Some(false));
+}
+
 /// 旧配置沿用可见终端默认值，切到后台后需由真实设置文件保留选择，供后续 MCP 调用读取。
 ///
 /// @author kongweiguang
