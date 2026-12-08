@@ -256,7 +256,7 @@ async fn headless_core_composition_builds_with_plugins_and_shuts_down() {
     assert!(
         tools
             .iter()
-            .any(|t| t.name == "plugin.acme.headless-one.ping"),
+            .any(|t| t.name == "plugin_acme_headless-one_ping"),
         "headless composition must expose enabled plugin contributes.mcp_tools"
     );
     let _ = client.cancel().await;
