@@ -6,9 +6,9 @@ use serde_json::{Value, json};
 use crate::{
     CancelParams, CommandContext, CommandRunParams, EventParams, HostOpenResult, HostOpenTabResult,
     HostOpenTerminalResult, HostOperationParams, HostTestResult, InitializeParams,
-    InitializeResult, MAX_MCP_TOOL_NAME_LEN, MAX_MCP_TOOLS_PER_PLUGIN, MAX_ONESHOT_TIMEOUT_MS,
-    MAX_TERMINAL_OPEN_ARG_BYTES, MAX_TERMINAL_OPEN_ARGS, MAX_TERMINAL_OPEN_CWD_BYTES,
-    MAX_TERMINAL_OPEN_ENV_ENTRIES, MAX_TERMINAL_OPEN_ENV_KEY_BYTES,
+    InitializeResult, MAX_MCP_TOOLS_PER_PLUGIN, MAX_ONESHOT_TIMEOUT_MS,
+    MAX_PLUGIN_MCP_LOCAL_TOOL_NAME_LEN, MAX_TERMINAL_OPEN_ARG_BYTES, MAX_TERMINAL_OPEN_ARGS,
+    MAX_TERMINAL_OPEN_CWD_BYTES, MAX_TERMINAL_OPEN_ENV_ENTRIES, MAX_TERMINAL_OPEN_ENV_KEY_BYTES,
     MAX_TERMINAL_OPEN_ENV_VALUE_BYTES, MAX_TERMINAL_OPEN_PROGRAM_BYTES, MIN_ONESHOT_TIMEOUT_MS,
     McpCallParams, McpCallResult, NativeView, PluginIdentity, PluginManifest, ProgressParams,
     RpcMessage, ViewActionParams, ViewActionResult, ViewFetchParams, ViewFetchResult,
@@ -354,7 +354,7 @@ fn constrain_manifest_schema(schema: &mut Value) {
         set_property_schema(
             mcp_tool,
             "name",
-            mcp_tool_name_schema(MAX_MCP_TOOL_NAME_LEN),
+            mcp_tool_name_schema(MAX_PLUGIN_MCP_LOCAL_TOOL_NAME_LEN),
         );
         set_property_schema(mcp_tool, "description", text_schema(1024));
         set_property_schema(

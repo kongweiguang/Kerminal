@@ -28,6 +28,10 @@ pub const MAX_MCP_TOOL_NAME_LEN: usize = 64;
 /// 外部插件 MCP 工具的统一前缀；因 `PluginId` 两段仅含 `[a-z0-9-]` 且永不含 `_`，
 /// 以单下划线拼接 `plugin_<publisher>_<name>_<tool>` 可 100% 无歧义反解析且避免 `.` 被宿主拒绝。
 pub const PLUGIN_MCP_TOOL_PREFIX: &str = "plugin_";
+/// 外部插件局部 MCP 工具名理论上限：完整名上限 64 减去 `plugin_`（7）与最短 `pp_nn_`（6）= 51 字节，
+/// 使 JSON Schema 静态校验与运行时完整名称长度约束精确对齐。
+pub const MAX_PLUGIN_MCP_LOCAL_TOOL_NAME_LEN: usize =
+    MAX_MCP_TOOL_NAME_LEN - PLUGIN_MCP_TOOL_PREFIX.len() - 6;
 /// 单个 MCP 工具 `input_schema` 序列化体积上限。
 pub const MAX_MCP_TOOL_SCHEMA_BYTES: usize = 64 * 1024;
 

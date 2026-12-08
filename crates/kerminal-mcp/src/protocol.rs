@@ -57,6 +57,34 @@ pub(crate) mod tool_names {
     pub(crate) const PORT_FORWARD_LIST: &str = "port_forward_list";
     pub(crate) const PORT_FORWARD_CLOSE: &str = "port_forward_close";
     pub(crate) const HISTORY_SEARCH: &str = "history_search";
+
+    /// 内置 MCP 工具常量总表；供目录一致性测试核对 `tool_catalog.json` 与 `tool_family` 零漂移。
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) const ALL_BUILTIN: &[&str] = &[
+        KERMINAL_HELP,
+        KERMINAL_RUNTIME_SNAPSHOT,
+        HOST_LIST,
+        TERMINAL_CREATE,
+        TERMINAL_WRITE,
+        TERMINAL_SNAPSHOT,
+        KERMINAL_AGENT_TARGET_CONTEXT,
+        KERMINAL_CONFIG_VALIDATE,
+        TERMINAL_RESIZE,
+        TERMINAL_LIST,
+        TERMINAL_CLOSE,
+        KERMINAL_HOST_UPSERT_WITH_CREDENTIAL,
+        KERMINAL_VAULT_ENCRYPT_SECRET,
+        SSH_COMMAND,
+        SFTP_LIST,
+        SFTP_TRANSFER_ENQUEUE,
+        SFTP_TRANSFER_LIST,
+        SFTP_TRANSFER_CANCEL,
+        SFTP_TRANSFER_RETRY,
+        PORT_FORWARD_CREATE,
+        PORT_FORWARD_LIST,
+        PORT_FORWARD_CLOSE,
+        HISTORY_SEARCH,
+    ];
 }
 
 /// 保留 legacy catalog 原始 wire 字段，避免 MCP Tool schema 与安全注解从 handler 推导。
@@ -182,7 +210,13 @@ pub(crate) fn tool_family(tool_id: &str) -> &'static str {
         | tool_names::PORT_FORWARD_LIST
         | tool_names::PORT_FORWARD_CLOSE => "port-forward",
         tool_names::HISTORY_SEARCH => "history",
-        _ => "terminal",
+        tool_names::TERMINAL_CREATE
+        | tool_names::TERMINAL_WRITE
+        | tool_names::TERMINAL_SNAPSHOT
+        | tool_names::TERMINAL_RESIZE
+        | tool_names::TERMINAL_LIST
+        | tool_names::TERMINAL_CLOSE => "terminal",
+        _ => "unknown",
     }
 }
 

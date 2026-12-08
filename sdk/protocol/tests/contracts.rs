@@ -1376,6 +1376,7 @@ fn mcp_tools_contribution_and_rpc_contract_are_enforced() {
     let mut too_long = manifest.clone();
     too_long["contributes"]["mcp_tools"][0]["name"] = json!("a".repeat(55));
     assert!(parse(&too_long).is_err());
+    assert!(!manifest_validator.is_valid(&too_long));
 
     // 重复名称拒绝。
     let mut dup = manifest.clone();

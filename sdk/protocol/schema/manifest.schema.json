@@ -192,7 +192,7 @@
           "type": "object"
         },
         "name": {
-          "maxLength": 64,
+          "maxLength": 51,
           "minLength": 1,
           "not": {
             "pattern": "[^A-Za-z0-9_-]"

@@ -33,7 +33,20 @@ fn frozen_catalog_matches_core_families_and_endpoint_scopes() {
     assert!(!global.contains(tool_names::KERMINAL_AGENT_TARGET_CONTEXT));
     assert!(!global.contains("ssh.exec"));
 
-    // 防回归门禁：所有暴露的内置工具名必须满足跨宿主安全规则（无点号、仅 [A-Za-z0-9_-]、长度 <= 64）。
+    // 防回归门禁：所有暴露的内置工具名必须与 `tool_names::ALL_BUILTIN` 精确一致，
+    // 且满足跨宿主安全规则（无点号、仅 [A-Za-z0-9_-]、长度 <= 64）并映射到已知工具族。
+    let catalog_names = enabled
+        .iter()
+        .map(|definition| definition.name.as_str())
+        .collect::<BTreeSet<_>>();
+    let constant_names = tool_names::ALL_BUILTIN
+        .iter()
+        .copied()
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        catalog_names, constant_names,
+        "tool_catalog.json and protocol::tool_names::ALL_BUILTIN must stay strictly aligned"
+    );
     for definition in &enabled {
         assert!(
             kerminal_plugin_protocol::is_valid_mcp_tool_name(&definition.name),
@@ -43,6 +56,12 @@ fn frozen_catalog_matches_core_families_and_endpoint_scopes() {
         assert!(
             !definition.name.contains('.'),
             "MCP tool name must not contain dots: {}",
+            definition.name
+        );
+        assert_ne!(
+            tool_family(&definition.name),
+            "unknown",
+            "tool_family must explicitly map {}",
             definition.name
         );
     }

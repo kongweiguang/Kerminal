@@ -198,7 +198,7 @@ pub(crate) async fn dispatch(
             }),
         );
     }
-    let Some((runtime, locale)) = services.plugin_runtime() else {
+    let Some((runtime, _locale)) = services.plugin_runtime() else {
         return failure_with_data(
             AppError::unsupported("External plugin runtime is unavailable"),
             json!({
@@ -207,8 +207,7 @@ pub(crate) async fn dispatch(
             }),
         );
     };
-    let declaration = runtime
-        .list_mcp_tools_for_locale(&locale)
+    let declaration = list_enabled_plugin_tools(services)
         .into_iter()
         .find(|item| item.plugin == plugin_id && item.tool.name == tool_name);
     let Some(declaration) = declaration else {

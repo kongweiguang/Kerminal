@@ -18,28 +18,28 @@ use crate::{
 };
 
 const ABSENT_TOOL_FAMILIES: &[&str] = &[
-    "settings.*",
-    "external_launch.*",
-    "profile.*",
-    "remote_host.*",
-    "snippet.*",
-    "workflow.*",
-    "workspace.*",
-    "terminal.resolve_current",
-    "history.record",
-    "history.delete",
-    "history.clear",
-    "sftp.preview",
-    "sftp.rename",
-    "sftp.delete",
-    "sftp.create_directory",
-    "sftp.chmod",
-    "container.*",
-    "tmux.*",
-    "server_info.snapshot",
-    "terminal.log.*",
-    "terminal.reconnect",
-    "diagnostics.*",
+    "settings_*",
+    "external_launch_*",
+    "profile_*",
+    "remote_host_*",
+    "snippet_*",
+    "workflow_*",
+    "workspace_*",
+    "terminal_resolve_current",
+    "history_record",
+    "history_delete",
+    "history_clear",
+    "sftp_preview",
+    "sftp_rename",
+    "sftp_delete",
+    "sftp_create_directory",
+    "sftp_chmod",
+    "container_*",
+    "tmux_*",
+    "server_info_snapshot",
+    "terminal_log_*",
+    "terminal_reconnect",
+    "diagnostics_*",
     "pending/confirm/approval/audit queues",
 ];
 
@@ -883,9 +883,14 @@ fn family_matches(requested: &str, family: &str) -> bool {
 
 /// 将用户筛选与已移除族名统一归一化，避免点号、下划线或连字符差异掩盖缺席能力。
 ///
+/// 过滤掉纯分隔符输入，避免 `.` / `_` 归一化为 `-` 后误命中全部缺席族。
+///
 /// @author kongweiguang
 fn matching_absent_families(filter: &str) -> Vec<&'static str> {
     let normalized = filter.trim().to_ascii_lowercase().replace(['_', '.'], "-");
+    if normalized.trim_matches('-').is_empty() {
+        return Vec::new();
+    }
     ABSENT_TOOL_FAMILIES
         .iter()
         .copied()
