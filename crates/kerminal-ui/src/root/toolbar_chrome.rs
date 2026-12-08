@@ -40,10 +40,10 @@ use super::RootView;
 
 /// 顶栏左右分区按钮的紧凑尺寸（逻辑像素），与 36px 窗口标题栏保持视觉留白。
 pub(super) const TOP_BAR_TOOLBAR_BUTTON_SIZE: f32 = 26.0;
-/// 顶栏按需更新按钮右上角状态圆点尺寸（逻辑像素）。
-const TITLEBAR_UPDATE_DOT_SIZE: f32 = 5.0;
+/// 顶栏按需更新按钮右上角状态圆点含 1px 表面描边的外径尺寸（逻辑像素），内芯维持 5px 语义色。
+const TITLEBAR_UPDATE_DOT_SIZE: f32 = 7.0;
 /// 顶栏按需更新按钮右上角状态圆点内缩边距（逻辑像素）。
-const TITLEBAR_UPDATE_DOT_INSET: f32 = 3.0;
+const TITLEBAR_UPDATE_DOT_INSET: f32 = 2.0;
 /// 新建/导入下拉菜单在 14px 正文字号下的基准最小宽度。
 const CREATE_HOST_MENU_BASE_WIDTH: f32 = 184.0;
 /// 溢出菜单在 14px 正文字号下的基准最小宽度，兼顾中英文工具标题与右侧勾选列。
@@ -808,7 +808,7 @@ pub(super) fn open_preferences_about_from_toolbar(
     root.open_preferences_tab(window, cx);
     root.preferences_panel.update(cx, |panel, cx| {
         if !panel.has_leave_confirmation() {
-            panel.show_about(cx);
+            panel.show_about(window, cx);
         }
     });
 }
@@ -864,6 +864,8 @@ pub(super) fn render_titlebar_update_button(
                 .w(px(TITLEBAR_UPDATE_DOT_SIZE))
                 .h(px(TITLEBAR_UPDATE_DOT_SIZE))
                 .rounded_full()
+                .border_1()
+                .border_color(ctx.theme.materials.chrome)
                 .bg(dot_color),
         )
         .into_any_element()

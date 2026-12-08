@@ -883,7 +883,7 @@ impl PreferencesPanel {
 
     /// 输入只更新结果列表；与 main 一样，用户选择结果后才切页和定位。
     /// @author kongweiguang
-    pub(super) fn update_navigation_search_query(&mut self, query: String, cx: &mut Context<Self>) {
+    pub(crate) fn update_navigation_search_query(&mut self, query: String, cx: &mut Context<Self>) {
         if self.navigation_search_query != query {
             self.navigation_search_query = query;
             cx.notify();
@@ -1188,7 +1188,7 @@ impl PreferencesPanel {
         }
     }
 
-    /// 侧栏与根快捷键共享导航变更；切换仅改视图选择并清除字段级高亮与一次性提示，不影响草稿或 revision。
+    /// 侧栏与根快捷入口共享导航变更；切换仅改视图选择并重置当前页折叠/滚动呈现与一次性提示，不影响草稿或 revision。
     ///
     /// @author kongweiguang
     pub(super) fn select_section(&mut self, section: PreferencesSection, cx: &mut Context<Self>) {
@@ -1200,7 +1200,13 @@ impl PreferencesPanel {
             self.cancel_shortcut_capture(cx);
         }
         if self.section != section {
+            self.reset_page_disclosures();
             self.clear_transient_status();
+            if self.section == PreferencesSection::Extensions {
+                self.extensions.deactivate(cx);
+            }
+            self.pending_navigation_search_scroll = None;
+            self.content_scroll = gpui_kit::ScrollHandle::new();
         }
         self.section = section;
         self.selected_navigation_target = None;
@@ -1220,11 +1226,16 @@ impl PreferencesPanel {
         self.select_section(PreferencesSection::Toolbar, cx);
     }
 
-    /// 顶栏更新提醒入口直达「关于」页面，不丢弃当前设置或 Profile 草稿。
+    /// 顶栏更新提醒入口直达「关于」页面：清空可能残留的侧栏搜索过滤以保证左栏选中态一致，不丢弃当前设置或 Profile 草稿。
     ///
     /// @author kongweiguang
-    pub fn show_about(&mut self, cx: &mut Context<Self>) {
+    pub fn show_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.navigation_search_query.is_empty() {
+            self.navigation_search_query.clear();
+            set_input(&self.navigation_search, String::new(), window, cx);
+        }
         self.select_section(PreferencesSection::About, cx);
+        self.focus_initial_control(window, cx);
     }
 
     /// 判断设置面板当前是否正停留在内置「关于」分区，供顶栏更新入口同步激活态。

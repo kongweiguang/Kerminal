@@ -17,18 +17,21 @@ use async_trait::async_trait;
 use gpui_kit::{AppContext as _, TestAppContext};
 use kerminal_application::{
     AppError, AppResult, ApplicationTaskExecutor, DownloadedUpdate, DownloadedUpdateId,
-    UpdateCandidate, UpdateCandidateId, UpdateInstallResult, UpdatePort, UpdateProgress,
-    UpdateService,
+    PublicErrorCode, UpdateCandidate, UpdateCandidateId, UpdateInstallResult, UpdatePort,
+    UpdateProgress, UpdateService,
     platform::{
         DesktopNotificationService, NotificationPayload, NotificationPort, WindowVisibility,
     },
-    preferences::settings::DesktopNotificationSettings,
+    preferences::{InterfaceLanguage, settings::DesktopNotificationSettings},
     updates::UpdateAvailability,
 };
-use tokio::sync::watch;
+use tokio::sync::{Notify, watch};
 use tokio_util::sync::CancellationToken;
 
-use super::{TitlebarUpdateTone, UpdatePanelState, UpdatesPanel};
+use super::{
+    AboutUpdateAction, TitlebarUpdateTone, UpdatePanelState, UpdateStatusMessage, UpdatesEvent,
+    UpdatesPanel,
+};
 
 #[derive(Default)]
 struct RecordingNotifications {
@@ -61,6 +64,7 @@ struct ScriptedUpdatePort {
     availability: UpdateAvailability,
     checks: AtomicUsize,
     outcomes: Mutex<VecDeque<AppResult<Option<UpdateCandidate>>>>,
+    hold_checks: Option<Arc<Notify>>,
 }
 
 impl ScriptedUpdatePort {
@@ -70,6 +74,17 @@ impl ScriptedUpdatePort {
             availability: UpdateAvailability::Configured,
             checks: AtomicUsize::new(0),
             outcomes: Mutex::new(outcomes.into()),
+            hold_checks: None,
+        }
+    }
+
+    /// 构造可人工阻塞在途检查的端口，验证后台静默复检在途期间不干扰前台 UI 与安装按钮。
+    fn gated(outcomes: Vec<AppResult<Option<UpdateCandidate>>>, gate: Arc<Notify>) -> Self {
+        Self {
+            availability: UpdateAvailability::Configured,
+            checks: AtomicUsize::new(0),
+            outcomes: Mutex::new(outcomes.into()),
+            hold_checks: Some(gate),
         }
     }
 
@@ -81,6 +96,7 @@ impl ScriptedUpdatePort {
             },
             checks: AtomicUsize::new(0),
             outcomes: Mutex::new(VecDeque::new()),
+            hold_checks: None,
         }
     }
 }
@@ -91,8 +107,14 @@ impl UpdatePort for ScriptedUpdatePort {
         self.availability
     }
 
-    async fn check(&self, _: CancellationToken) -> AppResult<Option<UpdateCandidate>> {
+    async fn check(&self, cancel: CancellationToken) -> AppResult<Option<UpdateCandidate>> {
         self.checks.fetch_add(1, Ordering::SeqCst);
+        if let Some(gate) = &self.hold_checks {
+            tokio::select! {
+                _ = cancel.cancelled() => return Err(AppError::cancelled("检查已取消")),
+                _ = gate.notified() => {}
+            }
+        }
         self.outcomes
             .lock()
             .expect("lock scripted outcomes")
@@ -151,15 +173,6 @@ fn titlebar_indicator_is_on_demand_and_maps_all_lifecycle_tones(app: &mut TestAp
             panel.state = UpdatePanelState::Checking;
             assert!(panel.titlebar_indicator().is_none());
 
-            // 后台 24 小时复检期间若已有候选版本，顶栏图标应保持可见不闪烁。
-            panel.retained_available_during_auto_check = Some(candidate("0.4.18"));
-            let retained = panel
-                .titlebar_indicator()
-                .expect("retained candidate keeps titlebar button visible during background check");
-            assert_eq!(retained.tone, TitlebarUpdateTone::Accent);
-            assert!(retained.tooltip.contains("v0.4.18"));
-            panel.retained_available_during_auto_check = None;
-
             panel.state = UpdatePanelState::Available(candidate("0.4.18"));
             let available = panel
                 .titlebar_indicator()
@@ -167,12 +180,14 @@ fn titlebar_indicator_is_on_demand_and_maps_all_lifecycle_tones(app: &mut TestAp
             assert_eq!(available.tone, TitlebarUpdateTone::Accent);
             assert!(available.tooltip.contains("v0.4.18"));
 
-            panel.status_is_error = true;
+            panel.status = Some(UpdateStatusMessage::OperationError(
+                PublicErrorCode::Infrastructure,
+            ));
             let download_failed = panel
                 .titlebar_indicator()
                 .expect("download failure shows error indicator");
             assert_eq!(download_failed.tone, TitlebarUpdateTone::Error);
-            panel.status_is_error = false;
+            panel.status = None;
 
             panel.state = UpdatePanelState::Downloading(candidate("0.4.18"));
             panel.progress = UpdateProgress {
@@ -294,7 +309,7 @@ fn automatic_check_runs_on_schedule_dedupes_notifications_and_preserves_candidat
     assert_eq!(port.checks.load(Ordering::SeqCst), 3);
     app.read(|cx| {
         let panel = panel.read(cx);
-        assert!(!panel.status_is_error);
+        assert!(!panel.has_error_status());
         assert!(panel.status.is_none());
         let indicator = panel
             .titlebar_indicator()
@@ -366,4 +381,215 @@ fn disabling_auto_check_or_unconfigured_updater_suppresses_background_checks(
     }
     assert_eq!(configured_port.checks.load(Ordering::SeqCst), 0);
     assert_eq!(unavailable_port.checks.load(Ordering::SeqCst), 0);
+}
+
+/// 验证后台静默探测与前台状态机完全解耦：
+/// 1. 后台复检在途期间，关于页已发现的候选版本绝不翻转为「检查中」，「安装」按钮保持可点、顶栏图标零闪烁；
+/// 2. 手动检查失败后，后台静默探测遭遇离线绝不抹掉用户的手动错误提示；
+/// 3. 后台静默探测在途时用户点击手动「检查」，直接原地接管同一在途请求而不发重复请求；
+/// 4. 界面语言在中英文间切换时，更新状态详情、不可用提示与终态恢复动作实时响应无旧语言残留。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn silent_auto_check_never_hijacks_foreground_ui_and_locales_switch_dynamically(
+    app: &mut TestAppContext,
+) {
+    app.update(crate::init);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("isolated runtime");
+    let executor = ApplicationTaskExecutor::new(runtime.handle().clone());
+
+    let gate = Arc::new(Notify::new());
+    let port = Arc::new(ScriptedUpdatePort::gated(
+        vec![
+            Ok(Some(candidate("0.4.19"))),
+            Err(AppError::infrastructure("离线")),
+            Ok(Some(candidate("0.4.20"))),
+        ],
+        gate.clone(),
+    ));
+    let panel =
+        app.new(|_| UpdatesPanel::new(Some(UpdateService::new(port.clone())), executor.clone()));
+
+    let pump = |app: &TestAppContext| {
+        for _ in 0..6 {
+            app.executor().run_until_parked();
+            runtime.block_on(tokio::task::yield_now());
+        }
+        app.executor().run_until_parked();
+    };
+
+    // 场景 1：已有 v0.4.18 候选时触发后台复检，请求挂起在途期间前台仍保持可更新/可安装，不翻转 Checking。
+    app.update(|cx| {
+        panel.update(cx, |panel, cx| {
+            panel.auto_check_enabled = true;
+            panel.state = UpdatePanelState::Available(candidate("0.4.18"));
+            panel.trigger_automatic_check(cx);
+        });
+    });
+    pump(app);
+    assert_eq!(port.checks.load(Ordering::SeqCst), 1);
+    app.read(|cx| {
+        let panel_ref = panel.read(cx);
+        let projection = panel_ref.settings_projection();
+        assert!(
+            !projection.checking && projection.available && projection.can_install,
+            "后台静默复检在途期间不得禁用关于页「安装」按钮或翻转为检查中"
+        );
+        let indicator = panel_ref
+            .titlebar_indicator()
+            .expect("顶栏图标在后台复检在途期间保持可见");
+        assert!(indicator.tooltip.contains("v0.4.18"));
+    });
+    gate.notify_one();
+    pump(app);
+    app.read(|cx| {
+        assert!(
+            panel
+                .read(cx)
+                .titlebar_indicator()
+                .expect("升级到 0.4.19")
+                .tooltip
+                .contains("v0.4.19")
+        );
+    });
+
+    // 场景 2：用户手动检查遇到离线错误后，后台静默复检再次离线失败，不得抹掉手动错误提示。
+    app.update(|cx| {
+        panel.update(cx, |panel, cx| {
+            panel.state = UpdatePanelState::Idle;
+            panel.status = Some(UpdateStatusMessage::OperationError(
+                PublicErrorCode::Timeout,
+            ));
+            panel.trigger_automatic_check(cx);
+        });
+    });
+    pump(app);
+    assert_eq!(port.checks.load(Ordering::SeqCst), 2);
+    app.read(|cx| {
+        let projection = panel.read(cx).settings_projection();
+        assert!(
+            !projection.checking && projection.failed,
+            "后台探测在途时不得把手动错误页混显为检查中"
+        );
+    });
+    gate.notify_one();
+    pump(app);
+    app.read(|cx| {
+        let projection = panel.read(cx).settings_projection();
+        assert!(
+            projection.failed,
+            "后台离线探测失败后必须保留此前的手动检查错误现场"
+        );
+    });
+
+    // 场景 3：后台静默探测在途时用户点击手动「检查」，应原地接管为前台 Checking 且不重复发起第 4 次请求。
+    app.update(|cx| {
+        panel.update(cx, |panel, cx| {
+            panel.trigger_automatic_check(cx);
+        });
+    });
+    pump(app);
+    assert_eq!(port.checks.load(Ordering::SeqCst), 3);
+    app.update(|cx| {
+        panel.update(cx, |panel, cx| {
+            panel.check_for_updates(cx);
+        });
+    });
+    pump(app);
+    assert_eq!(
+        port.checks.load(Ordering::SeqCst),
+        3,
+        "接管在途后台探测不得重复发起网络请求"
+    );
+    app.read(|cx| {
+        assert!(panel.read(cx).settings_projection().checking);
+    });
+    gate.notify_one();
+    pump(app);
+    app.read(|cx| {
+        assert!(
+            panel
+                .read(cx)
+                .titlebar_indicator()
+                .expect("接管完成后更新为 0.4.20")
+                .tooltip
+                .contains("v0.4.20")
+        );
+    });
+
+    // 场景 4：切换界面语言（zh-CN ↔ en-US）与安装终态恢复动作闭环。
+    let unavailable_panel = app.new(|_| {
+        UpdatesPanel::new(
+            Some(UpdateService::new(Arc::new(
+                ScriptedUpdatePort::unavailable(),
+            ))),
+            executor,
+        )
+    });
+    let emitted = Arc::new(Mutex::new(Vec::<UpdatesEvent>::new()));
+    let emitted_listener = emitted.clone();
+    app.update(|cx| {
+        cx.subscribe(&panel, move |_, event, _| {
+            emitted_listener
+                .lock()
+                .expect("lock emitted events")
+                .push(event.clone());
+        })
+        .detach();
+
+        crate::locale::apply_interface_language(InterfaceLanguage::ZhCn, "zh-CN");
+        assert!(
+            unavailable_panel
+                .read(cx)
+                .settings_projection()
+                .detail
+                .contains("更新源或签名公钥")
+        );
+        crate::locale::apply_interface_language(InterfaceLanguage::EnUs, "en-US");
+        assert!(
+            unavailable_panel
+                .read(cx)
+                .settings_projection()
+                .detail
+                .contains("update feed or signing key"),
+            "切换语言后不可用原因必须立即按新语言投影，无旧语言缓存残留"
+        );
+
+        let update_id = DownloadedUpdateId::new();
+        panel.update(cx, |panel, cx| {
+            panel.state = UpdatePanelState::Installing(DownloadedUpdate {
+                id: update_id,
+                version: "0.4.20".to_owned(),
+            });
+            panel.finish_host_install(
+                update_id,
+                UpdateInstallResult::FailedNoEffect(AppError::infrastructure("安装器未就绪")),
+                cx,
+            );
+            let en_proj = panel.settings_projection();
+            assert!(en_proj.can_retry_install && en_proj.can_exit_app);
+            assert!(en_proj.detail.contains("Application services are stopped"));
+
+            crate::locale::apply_interface_language(InterfaceLanguage::ZhCn, "zh-CN");
+            let zh_proj = panel.settings_projection();
+            assert!(zh_proj.detail.contains("应用后台服务已停止"));
+
+            panel.settings_action(AboutUpdateAction::ExitAfterFailure, cx);
+            panel.settings_action(AboutUpdateAction::RetryInstall, cx);
+        });
+    });
+
+    let events = emitted.lock().expect("read emitted events");
+    assert_eq!(events.len(), 2);
+    assert!(matches!(
+        events[0],
+        UpdatesEvent::ExitAfterUpdateFailure { .. }
+    ));
+    assert!(matches!(
+        events[1],
+        UpdatesEvent::RetryInstallRequested { .. }
+    ));
 }

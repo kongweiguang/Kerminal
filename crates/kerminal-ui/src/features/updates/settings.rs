@@ -6,7 +6,8 @@ use gpui_kit::Context;
 
 use super::{
     SettingsInstallStep, UpdatePanelState, UpdatesPanel, about::APP_VERSION, about::LICENSE_SPDX,
-    can_check_for_updates, settings_install_step,
+    can_check_for_updates, can_exit_after_install_failure, can_retry_host_install,
+    settings_install_step,
 };
 use kerminal_application::updates::UpdateAvailability;
 
@@ -39,22 +40,26 @@ pub(crate) struct AboutUpdateState {
     pub(crate) up_to_date: bool,
     pub(crate) can_cancel: bool,
     pub(crate) cancelling: bool,
+    pub(crate) can_retry_install: bool,
+    pub(crate) can_exit_app: bool,
 }
 
-/// 关于页仅请求更新面板已经支持的事务；重启由现有宿主安装流程负责。
+/// 关于页仅请求更新面板已经支持的事务；重启与收尾失败恢复均交由既有宿主安装流程负责。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum AboutUpdateAction {
     Check,
     Install,
     Cancel,
+    RetryInstall,
+    ExitAfterFailure,
 }
 
 impl UpdatesPanel {
     /// 生成顶栏右上角按需更新按钮的状态投影。
     ///
     /// 仅在存在可用更新、正在下载/准备/安装、或存在需要处理的更新异常时返回 `Some`；
-    /// 空闲、后台首次静默检查中、已是最新或未配置更新源时一律隐藏，避免顶栏常驻噪点。
-    /// 当 24 小时后台复检正在刷新一个已知候选版本时，继续展示原候选防止顶栏图标闪烁。
+    /// 空闲、前台手动检查中、已是最新或未配置更新源时一律隐藏，避免顶栏常驻噪点。
+    /// 24 小时后台静默复检在独立在途槽位运行，不篡改已发现的 `Available` 状态，天然零闪烁。
     ///
     /// @author kongweiguang
     pub(crate) fn titlebar_indicator(&self) -> Option<TitlebarUpdateIndicator> {
@@ -63,25 +68,15 @@ impl UpdatesPanel {
             accessibility_label: localized(&zh, &en),
             tone,
         };
+        let has_error = self.has_error_status();
         match &self.state {
             UpdatePanelState::Idle
+            | UpdatePanelState::Checking
             | UpdatePanelState::NoUpdate
             | UpdatePanelState::Discarding(_) => None,
-            UpdatePanelState::Checking => {
-                self.retained_available_during_auto_check
-                    .as_ref()
-                    .map(|candidate| {
-                        let version = version_label(&candidate.version);
-                        build(
-                            format!("发现新版本 {version}，点击前往关于页更新"),
-                            format!("Update {version} available — click to open About"),
-                            TitlebarUpdateTone::Accent,
-                        )
-                    })
-            }
             UpdatePanelState::Available(candidate) => {
                 let version = version_label(&candidate.version);
-                if self.status_is_error {
+                if has_error {
                     Some(build(
                         format!("更新下载失败（{version}），点击前往关于页重试"),
                         format!("Update download failed ({version}) — click to open About"),
@@ -105,7 +100,7 @@ impl UpdatesPanel {
             }
             UpdatePanelState::ReadyToInstall(update) => {
                 let version = version_label(&update.version);
-                let tone = if self.status_is_error {
+                let tone = if has_error {
                     TitlebarUpdateTone::Error
                 } else {
                     TitlebarUpdateTone::Accent
@@ -182,24 +177,27 @@ impl UpdatesPanel {
             ),
             cancelling: self.cancel_requested
                 || matches!(&self.state, UpdatePanelState::Discarding(_)),
+            can_retry_install: can_retry_host_install(&self.state),
+            can_exit_app: can_exit_after_install_failure(&self.state),
         };
         let updater_configured = self
             .service
             .as_ref()
             .is_some_and(|service| service.availability() == UpdateAvailability::Configured);
+        let status_text = self.status_text();
+        let has_error = self.has_error_status();
 
         match &self.state {
             UpdatePanelState::Idle => {
-                if let Some(status) = &self.status {
-                    projection.status =
-                        idle_update_status_label(updater_configured, self.status_is_error);
-                    projection.detail = status.clone();
-                    projection.failed = self.status_is_error;
+                if let Some(status) = status_text {
+                    projection.status = idle_update_status_label(updater_configured, has_error);
+                    projection.detail = status;
+                    projection.failed = has_error;
                 }
             }
             UpdatePanelState::Checking => {
                 projection.status = localized("检查中", "Checking");
-                projection.detail = self.status.clone().unwrap_or_else(|| {
+                projection.detail = status_text.unwrap_or_else(|| {
                     localized("正在检查 GitHub Releases。", "Checking GitHub Releases.")
                 });
                 projection.checking = true;
@@ -207,31 +205,27 @@ impl UpdatesPanel {
             UpdatePanelState::NoUpdate => {
                 projection.up_to_date = true;
                 projection.status = localized("已是最新", "Up to date");
-                projection.detail = self.status.clone().unwrap_or_else(|| {
+                projection.detail = status_text.unwrap_or_else(|| {
                     localized("已是最新版本。", "You are using the latest version.")
                 });
             }
             UpdatePanelState::Available(candidate) => {
                 projection.available = true;
-                projection.status = if self.status_is_error {
+                projection.status = if has_error {
                     localized("下载失败", "Download failed")
                 } else {
                     localized("可更新", "Update available")
                 };
-                projection.detail = self
-                    .status
-                    .clone()
-                    .unwrap_or_else(|| version_label(&candidate.version));
+                projection.detail =
+                    status_text.unwrap_or_else(|| version_label(&candidate.version));
                 projection.can_install = true;
-                projection.failed = self.status_is_error;
+                projection.failed = has_error;
             }
             UpdatePanelState::Downloading(candidate) => {
                 projection.available = true;
                 projection.status = localized("下载中", "Downloading");
                 projection.detail = if self.cancel_requested {
-                    self.status
-                        .clone()
-                        .unwrap_or_else(|| localized("正在取消…", "Cancelling…"))
+                    status_text.unwrap_or_else(|| localized("正在取消…", "Cancelling…"))
                 } else {
                     download_detail(self.progress, &candidate.version)
                 };
@@ -239,7 +233,7 @@ impl UpdatesPanel {
             UpdatePanelState::ReadyToInstall(update) => {
                 projection.available = true;
                 projection.status = localized("可安装", "Ready to install");
-                projection.detail = self.status.clone().unwrap_or_else(|| {
+                projection.detail = status_text.unwrap_or_else(|| {
                     format!(
                         "{} {}。",
                         localized("已下载并验证版本", "Verified version"),
@@ -247,32 +241,23 @@ impl UpdatesPanel {
                     )
                 });
                 projection.can_install = true;
-                projection.failed = self.status_is_error;
+                projection.failed = has_error;
             }
             UpdatePanelState::AwaitingInstallGuard(update) => {
                 projection.status = localized("准备安装", "Preparing install");
-                projection.detail = self
-                    .status
-                    .clone()
-                    .unwrap_or_else(|| update.version.clone());
+                projection.detail = status_text.unwrap_or_else(|| update.version.clone());
             }
             UpdatePanelState::Installing(update) => {
                 projection.status = localized("安装中", "Installing");
-                projection.detail = self
-                    .status
-                    .clone()
-                    .unwrap_or_else(|| update.version.clone());
+                projection.detail = status_text.unwrap_or_else(|| update.version.clone());
             }
             UpdatePanelState::Discarding(update) => {
                 projection.status = localized("清理中", "Discarding");
-                projection.detail = self
-                    .status
-                    .clone()
-                    .unwrap_or_else(|| update.version.clone());
+                projection.detail = status_text.unwrap_or_else(|| update.version.clone());
             }
             UpdatePanelState::RestartPending(update) => {
                 projection.status = localized("等待重启", "Restart pending");
-                projection.detail = self.status.clone().unwrap_or_else(|| {
+                projection.detail = status_text.unwrap_or_else(|| {
                     format!(
                         "{} {}。",
                         localized("版本已安装", "Installed version"),
@@ -283,7 +268,7 @@ impl UpdatesPanel {
             }
             UpdatePanelState::RestartFailed(update) => {
                 projection.status = localized("重启失败", "Restart failed");
-                projection.detail = self.status.clone().unwrap_or_else(|| {
+                projection.detail = status_text.unwrap_or_else(|| {
                     format!(
                         "{} {}。",
                         localized(
@@ -297,12 +282,15 @@ impl UpdatesPanel {
             }
             UpdatePanelState::HostRecoveryFailed { safe_message, .. } => {
                 projection.status = localized("需要重新打开", "Reopen required");
-                projection.detail = safe_message.clone();
+                projection.detail = match status_text {
+                    Some(status) => format!("{safe_message} {status}"),
+                    None => safe_message.clone(),
+                };
                 projection.failed = true;
             }
             UpdatePanelState::StoppedUpdateFailed { update, .. } => {
                 projection.status = localized("安装失败", "Install failed");
-                projection.detail = self.status.clone().unwrap_or_else(|| {
+                projection.detail = status_text.unwrap_or_else(|| {
                     format!(
                         "{} {}。",
                         localized("版本", "Version"),
@@ -318,7 +306,7 @@ impl UpdatesPanel {
         projection
     }
 
-    /// 单击安装沿用原流程；取消只影响检查、下载或尚未交接的验签包。
+    /// 单击安装沿用原流程；取消只影响检查、下载或尚未交接的验签包；终态恢复直连安全重试与退出入口。
     pub(crate) fn settings_action(&mut self, action: AboutUpdateAction, cx: &mut Context<Self>) {
         match action {
             AboutUpdateAction::Check => self.check_for_updates(cx),
@@ -342,6 +330,8 @@ impl UpdatesPanel {
                 SettingsInstallStep::InstallVerified => self.request_install(cx),
                 SettingsInstallStep::Ignore => {}
             },
+            AboutUpdateAction::RetryInstall => self.retry_host_install(cx),
+            AboutUpdateAction::ExitAfterFailure => self.exit_after_update_failure(cx),
         }
     }
 }

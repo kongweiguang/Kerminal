@@ -1698,9 +1698,7 @@ pub(super) fn render_workbench(
         theme,
     };
 
-    let titlebar_update_indicator = (root.window_role == super::WindowRole::Primary)
-        .then(|| root.updates_panel.read(cx).titlebar_indicator())
-        .flatten();
+    let titlebar_update_indicator = root.updates_panel.read(cx).titlebar_indicator();
     let has_titlebar_update = titlebar_update_indicator.is_some();
     let top_bar_zones_chrome_width = TOP_BAR_TABS_LEAD_PADDING
         + if zone_entries.top_left.is_empty() {
@@ -1817,7 +1815,7 @@ pub(super) fn render_workbench(
                 .flex_shrink_0()
                 .h_full()
                 .pl_1()
-                .pr_1()
+                .when(!has_titlebar_update, |slot| slot.pr_1())
                 .when(top_right_is_empty, |slot| {
                     slot.min_w(px(super::toolbar_chrome::TOP_BAR_TOOLBAR_BUTTON_SIZE + 8.0))
                         .child(
@@ -1864,6 +1862,7 @@ pub(super) fn render_workbench(
                     .pr_1()
                     .flex()
                     .items_center()
+                    .gap_1()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .when_some(zone_group, |slot, group| slot.child(group))
                     .child(update_button)

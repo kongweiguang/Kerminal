@@ -774,6 +774,7 @@ impl PreferencesPanel {
                 "Check for updates automatically",
             ))
             .on_change(cx.listener(|panel, enabled: &bool, _, cx| {
+                cx.stop_propagation();
                 panel.edit_settings(|settings| settings.auto_check_updates = *enabled, cx);
             }));
         let update = self
@@ -804,42 +805,71 @@ impl PreferencesPanel {
             .max_w_full()
             .flex_shrink_0();
         if let Some(state) = &update {
-            actions = actions.child(
-                Button::new("settings-about-check-updates")
-                    .compact()
-                    .outline()
-                    .disabled(!state.can_check)
-                    .loading(state.checking)
-                    .label(crate::locale::text("检查", "Check"))
-                    .icon(IconName::RefreshCw)
-                    .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
-                        panel.run_inline_update_action(AboutUpdateAction::Check, cx)
-                    })),
-            );
-            if state.can_install {
+            if state.can_retry_install || state.can_exit_app {
+                if state.can_retry_install {
+                    actions = actions.child(
+                        Button::new("settings-about-retry-update")
+                            .compact()
+                            .primary()
+                            .label(crate::locale::text("重试安装", "Retry install"))
+                            .icon(IconName::RefreshCw)
+                            .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
+                                panel.run_inline_update_action(AboutUpdateAction::RetryInstall, cx)
+                            })),
+                    );
+                }
+                if state.can_exit_app {
+                    actions = actions.child(
+                        Button::new("settings-about-exit-after-update-failure")
+                            .compact()
+                            .outline()
+                            .label(crate::locale::text("退出应用", "Exit app"))
+                            .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
+                                panel.run_inline_update_action(
+                                    AboutUpdateAction::ExitAfterFailure,
+                                    cx,
+                                )
+                            })),
+                    );
+                }
+            } else {
                 actions = actions.child(
-                    Button::new("settings-about-install-update")
-                        .compact()
-                        .primary()
-                        .label(crate::locale::text("安装", "Install"))
-                        .icon(IconName::Download)
-                        .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
-                            panel.run_inline_update_action(AboutUpdateAction::Install, cx)
-                        })),
-                );
-            }
-            if state.can_cancel {
-                actions = actions.child(
-                    Button::new("settings-about-cancel-update")
+                    Button::new("settings-about-check-updates")
                         .compact()
                         .outline()
-                        .disabled(state.cancelling)
-                        .loading(state.cancelling)
-                        .label(crate::locale::text("取消", "Cancel"))
+                        .disabled(!state.can_check)
+                        .loading(state.checking)
+                        .label(crate::locale::text("检查", "Check"))
+                        .icon(IconName::RefreshCw)
                         .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
-                            panel.run_inline_update_action(AboutUpdateAction::Cancel, cx)
+                            panel.run_inline_update_action(AboutUpdateAction::Check, cx)
                         })),
                 );
+                if state.can_install {
+                    actions = actions.child(
+                        Button::new("settings-about-install-update")
+                            .compact()
+                            .primary()
+                            .label(crate::locale::text("安装", "Install"))
+                            .icon(IconName::Download)
+                            .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
+                                panel.run_inline_update_action(AboutUpdateAction::Install, cx)
+                            })),
+                    );
+                }
+                if state.can_cancel {
+                    actions = actions.child(
+                        Button::new("settings-about-cancel-update")
+                            .compact()
+                            .outline()
+                            .disabled(state.cancelling)
+                            .loading(state.cancelling)
+                            .label(crate::locale::text("取消", "Cancel"))
+                            .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
+                                panel.run_inline_update_action(AboutUpdateAction::Cancel, cx)
+                            })),
+                    );
+                }
             }
         }
 
@@ -944,8 +974,35 @@ impl PreferencesPanel {
                     ),
             );
 
+        let mut auto_check_row = about_row(
+            IconName::CircleArrowUp,
+            crate::locale::text("自动检查更新", "Check for updates automatically"),
+            crate::locale::text(
+                "启动后及运行期间每 24 小时在后台静默检查新版本；发现更新时在顶栏右上角提示。",
+                "Silently check for new versions after launch and every 24 hours, showing an indicator in the top-right bar when available.",
+            ),
+            None,
+            Some(auto_check_switch.into_any_element()),
+            true,
+            theme,
+        )
+        .id("settings-about-auto-check-row")
+        .rounded_b(settings_group_inner_radius(theme));
+        if !auto_check_locked {
+            let next_auto_check = !auto_check_updates;
+            auto_check_row = auto_check_row
+                .hover(move |style| style.bg(theme.surface_hover()))
+                .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
+                    panel.edit_settings(
+                        |settings| settings.auto_check_updates = next_auto_check,
+                        cx,
+                    );
+                }));
+        }
+
         let about_card = settings_group(theme)
             .id("settings-about-card")
+            .overflow_hidden()
             .child(identity_header)
             .child(
                 div()
@@ -989,18 +1046,7 @@ impl PreferencesPanel {
                         true,
                         theme,
                     ))
-                    .child(about_row(
-                        IconName::CircleArrowUp,
-                        crate::locale::text("自动检查更新", "Check for updates automatically"),
-                        crate::locale::text(
-                            "启动后及运行期间每 24 小时在后台静默检查新版本；发现更新时在顶栏右上角提示。",
-                            "Silently check for new versions after launch and every 24 hours, showing an indicator in the top-right bar when available.",
-                        ),
-                        None,
-                        Some(auto_check_switch.into_any_element()),
-                        true,
-                        theme,
-                    )),
+                    .child(auto_check_row),
             );
 
         settings_scroll_page("settings-about-page", &self.content_scroll, theme)
@@ -1357,7 +1403,7 @@ fn about_row(
     actions: Option<AnyElement>,
     divider: bool,
     theme: ThemeTokens,
-) -> impl IntoElement {
+) -> Div {
     let icon_size = theme.metrics.icon_size;
     let gap = theme.metrics.gap;
     div()

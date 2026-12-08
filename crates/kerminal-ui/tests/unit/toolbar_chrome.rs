@@ -274,6 +274,9 @@ fn titlebar_update_indicator_appears_on_update_and_click_opens_about_settings(
     visual.run_until_parked();
     visual.update(|window, cx| window.draw(cx).clear(cx));
 
+    let top_right_bounds = visual
+        .debug_bounds("workbench-title-top-right")
+        .expect("顶栏右上工具区应可见");
     let button_bounds = visual
         .debug_bounds("workbench-titlebar-updates")
         .expect("发现新版本后顶栏右上角应显示按需更新按钮");
@@ -283,6 +286,22 @@ fn titlebar_update_indicator_appears_on_update_and_click_opens_about_settings(
             .is_some(),
         "按需更新按钮应携带状态语义圆点"
     );
+    assert!(
+        (button_bounds.origin.x.as_f32() - top_right_bounds.right().as_f32() - 4.0).abs() <= 1.0,
+        "按需更新按钮与顶栏右上工具区最末按钮必须保持标准 4px 间距"
+    );
+
+    // 先打开设置页并停留在其他分类且残留搜索词，验证点击顶栏更新图标会清空过滤并直达「关于」。
+    visual.update(|window, cx| {
+        root.update(cx, |root, cx| {
+            root.open_preferences_tab(window, cx);
+            root.preferences_panel.update(cx, |panel, cx| {
+                panel.show_toolbar(cx);
+                panel.update_navigation_search_query("font".to_owned(), cx);
+            });
+        });
+        window.draw(cx).clear(cx);
+    });
 
     visual.simulate_click(button_bounds.center(), Modifiers::none());
     visual.run_until_parked();
@@ -294,8 +313,9 @@ fn titlebar_update_indicator_appears_on_update_and_click_opens_about_settings(
             root_ref.preferences_tab_is_selected(),
             "点击顶栏更新图标应打开或激活单例设置标签"
         );
+        let panel_ref = root_ref.preferences_panel.read(cx);
         assert!(
-            root_ref.preferences_panel.read(cx).is_about_selected(),
+            panel_ref.is_about_selected(),
             "点击顶栏更新图标应直接切到「关于」分区"
         );
     });

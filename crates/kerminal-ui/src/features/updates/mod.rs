@@ -26,11 +26,154 @@ pub(crate) use settings::{
     about_repository_url,
 };
 
-/// 区分用户手动点击与后台静默轮询，使自动检查在离线或已是最新时不产生干扰提示。
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum CheckOrigin {
-    Manual,
-    Automatic,
+/// 后台静默自动检查的独立在途句柄；与前台 `UpdatePanelState::Checking` 解耦，
+/// 确保 24 小时周期刷新不会篡改关于页已展示的可用更新、禁用「安装」按钮或抹掉手动检查错误。
+#[derive(Clone, Debug)]
+struct InFlightAutoCheck {
+    generation: u64,
+    cancel: CancellationToken,
+}
+
+/// 以结构化语义枚举保存更新面板状态与诊断原因，渲染与投影时按当前界面语言即时生成文案，
+/// 从根源消除启动语言未就绪或运行期切换中英文后残留旧语言字符串，并保证 `is_error` 与文案恒一致。
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum UpdateStatusMessage {
+    ServiceMissing,
+    Unavailable(&'static str),
+    Checking,
+    DownloadingAndVerifying,
+    Cancelling,
+    CheckCancelled,
+    UpToDate,
+    DownloadVerified,
+    DownloadCancelled,
+    AwaitingInstallGuard,
+    InstallCancelled,
+    ServiceCurrentlyUnavailable,
+    ClosingSessionsForInstall,
+    Restarting,
+    StoppedUpdateFailed {
+        code: PublicErrorCode,
+        outcome_unknown: bool,
+    },
+    RestartFailed {
+        safe_message: String,
+    },
+    HostListenerRecoveryFailed,
+    RetryingStoppedInstall,
+    DiscardingStagedUpdate,
+    StagedUpdateDiscarded,
+    OperationError(PublicErrorCode),
+}
+
+impl UpdateStatusMessage {
+    /// 判断该状态是否代表需要警示或用户介入的错误语义。
+    ///
+    /// @author kongweiguang
+    pub(super) const fn is_error(&self) -> bool {
+        matches!(
+            self,
+            Self::ServiceMissing
+                | Self::Unavailable(_)
+                | Self::ServiceCurrentlyUnavailable
+                | Self::StoppedUpdateFailed { .. }
+                | Self::RestartFailed { .. }
+                | Self::HostListenerRecoveryFailed
+                | Self::OperationError(_)
+        )
+    }
+
+    /// 按当前全局界面语言即时生成用户可见状态文案。
+    ///
+    /// @author kongweiguang
+    pub(super) fn text(&self) -> String {
+        match self {
+            Self::ServiceMissing => {
+                localized("更新服务尚未装配。", "The update service is unavailable.")
+            }
+            Self::Unavailable(reason) => localized_unavailable(reason),
+            Self::Checking => localized("正在检查更新…", "Checking for updates…"),
+            Self::DownloadingAndVerifying => localized(
+                "正在下载并验证更新包…",
+                "Downloading and verifying the update…",
+            ),
+            Self::Cancelling => localized(
+                "正在取消；等待当前请求收尾并释放资源…",
+                "Cancelling; waiting for the current request to clean up…",
+            ),
+            Self::CheckCancelled => localized("更新检查已取消。", "Update check cancelled."),
+            Self::UpToDate => localized("当前已是最新版本。", "Kerminal is up to date."),
+            Self::DownloadVerified => localized(
+                "更新包已下载并通过签名验证。",
+                "The update was downloaded and its signature verified.",
+            ),
+            Self::DownloadCancelled => localized(
+                "下载已取消，可以重新下载。",
+                "Download cancelled. You can try again.",
+            ),
+            Self::AwaitingInstallGuard => localized(
+                "正在等待工作区检查未保存内容…",
+                "Waiting for the workspace unsaved-changes check…",
+            ),
+            Self::InstallCancelled => localized(
+                "安装请求已取消，已下载的更新包仍可稍后处理。",
+                "Installation was cancelled. The downloaded update is still available.",
+            ),
+            Self::ServiceCurrentlyUnavailable => localized(
+                "更新服务当前不可用。",
+                "The update service is currently unavailable.",
+            ),
+            Self::ClosingSessionsForInstall => localized(
+                "已通过退出保护，正在关闭会话并准备安装…",
+                "Exit checks passed. Closing sessions and preparing installation…",
+            ),
+            Self::Restarting => localized("应用正在重新启动。", "Kerminal is restarting."),
+            Self::StoppedUpdateFailed {
+                code,
+                outcome_unknown: false,
+            } => format!(
+                "{} {}",
+                localized_error_code(*code),
+                localized(
+                    "应用后台服务已停止；可重试安装，或退出并重新打开应用。",
+                    "Application services are stopped. Retry installation, or exit and reopen the app.",
+                )
+            ),
+            Self::StoppedUpdateFailed {
+                code,
+                outcome_unknown: true,
+            } => format!(
+                "{} {}",
+                localized_error_code(*code),
+                localized(
+                    "应用后台服务已停止，更新结果未知。请退出应用，重新打开后检查更新。",
+                    "Application services are stopped and the update result is unknown. Exit, reopen the app, and check for updates.",
+                )
+            ),
+            Self::RestartFailed { safe_message } => format!(
+                "{safe_message} {}",
+                localized(
+                    "更新已安装，请手动重新打开应用。",
+                    "The update is installed. Please reopen the application manually.",
+                )
+            ),
+            Self::HostListenerRecoveryFailed => localized(
+                "单实例监听器未能恢复。请退出并人工重新打开应用。",
+                "The single-instance listener could not be restored. Exit and reopen the application manually.",
+            ),
+            Self::RetryingStoppedInstall => localized(
+                "后台服务已停止，正在请求安全重试…",
+                "Application services are stopped. Requesting a safe retry…",
+            ),
+            Self::DiscardingStagedUpdate => {
+                localized("正在释放暂存更新包…", "Discarding the staged update…")
+            }
+            Self::StagedUpdateDiscarded => {
+                localized("暂存更新包已释放。", "The staged update was discarded.")
+            }
+            Self::OperationError(code) => localized_error_code(*code),
+        }
+    }
 }
 
 /// 需要退出保护的安装和重启动作作为类型化意图交给 Root 处理。
@@ -80,9 +223,8 @@ pub struct UpdatesPanel {
     executor: ApplicationTaskExecutor,
     state: UpdatePanelState,
     progress: UpdateProgress,
-    status: Option<String>,
-    status_is_error: bool,
-    notification_error: Option<String>,
+    status: Option<UpdateStatusMessage>,
+    notification_error_detail: Option<String>,
     pending_notification: Option<(u64, kerminal_application::updates::UpdateCandidateId)>,
     active_cancel: Option<CancellationToken>,
     cancel_requested: bool,
@@ -90,9 +232,7 @@ pub struct UpdatesPanel {
     settings_auto_install: bool,
     check_generation: u64,
     active_check_generation: Option<u64>,
-    active_check_origin: Option<CheckOrigin>,
-    /// 24 小时后台复检期间暂存已发现的候选，防止顶栏图标在短暂请求中闪烁或因离线被清空。
-    retained_available_during_auto_check: Option<UpdateCandidate>,
+    in_flight_auto_check: Option<InFlightAutoCheck>,
     /// 记录已发送过系统通知的候选版本号，避免周期复检对同一版本重复弹出系统通知。
     last_notified_version: Option<String>,
     auto_check_enabled: bool,
@@ -117,18 +257,12 @@ impl UpdatesPanel {
         executor: ApplicationTaskExecutor,
         notifications: Option<Arc<DesktopNotificationService>>,
     ) -> Self {
-        let (status, status_is_error) = match service.as_ref().map(UpdateService::availability) {
-            Some(UpdateAvailability::Configured) => (None, false),
+        let status = match service.as_ref().map(UpdateService::availability) {
+            Some(UpdateAvailability::Configured) => None,
             Some(UpdateAvailability::Unavailable { reason }) => {
-                (Some(localized_unavailable(reason)), true)
+                Some(UpdateStatusMessage::Unavailable(reason))
             }
-            None => (
-                Some(localized(
-                    "更新服务尚未装配。",
-                    "The update service is unavailable.",
-                )),
-                true,
-            ),
+            None => Some(UpdateStatusMessage::ServiceMissing),
         };
         Self {
             service,
@@ -137,16 +271,14 @@ impl UpdatesPanel {
             state: UpdatePanelState::Idle,
             progress: UpdateProgress::default(),
             status,
-            status_is_error,
-            notification_error: None,
+            notification_error_detail: None,
             pending_notification: None,
             active_cancel: None,
             cancel_requested: false,
             settings_auto_install: false,
             check_generation: 0,
             active_check_generation: None,
-            active_check_origin: None,
-            retained_available_during_auto_check: None,
+            in_flight_auto_check: None,
             last_notified_version: None,
             auto_check_enabled: false,
             auto_check_startup_delay: AUTO_UPDATE_CHECK_STARTUP_DELAY,
@@ -157,66 +289,128 @@ impl UpdatesPanel {
         }
     }
 
-    /// 用户显式点击检查；若恰逢后台静默检查在途，直接原地升级为手动检查而不重复发起请求。
+    /// 判断当前面板状态是否携带错误语义，供顶栏与关于页同步投影。
+    ///
+    /// @author kongweiguang
+    pub(super) fn has_error_status(&self) -> bool {
+        self.status
+            .as_ref()
+            .is_some_and(UpdateStatusMessage::is_error)
+    }
+
+    /// 按当前界面语言即时渲染状态详情文案。
+    ///
+    /// @author kongweiguang
+    pub(super) fn status_text(&self) -> Option<String> {
+        self.status.as_ref().map(UpdateStatusMessage::text)
+    }
+
+    /// 按当前界面语言即时拼接系统通知失败诊断文案。
+    ///
+    /// @author kongweiguang
+    pub(super) fn notification_error_text(&self) -> Option<String> {
+        self.notification_error_detail.as_ref().map(|message| {
+            format!(
+                "{}：{message}",
+                localized(
+                    "系统通知发送失败，更新仍可在此面板查看",
+                    "System notification failed; the update remains available in this panel",
+                )
+            )
+        })
+    }
+
+    /// 用户显式点击检查；若恰逢后台静默检查在途，直接接管为前台手动检查而不重复发起请求。
     ///
     /// @author kongweiguang
     pub fn check_for_updates(&mut self, cx: &mut Context<Self>) {
-        if matches!(&self.state, UpdatePanelState::Checking)
-            && self.active_check_origin == Some(CheckOrigin::Automatic)
-            && !self.cancel_requested
-        {
-            self.active_check_origin = Some(CheckOrigin::Manual);
-            self.retained_available_during_auto_check = None;
-            self.status = Some(localized("正在检查更新…", "Checking for updates…"));
-            self.status_is_error = false;
-            cx.notify();
-            return;
-        }
-        self.begin_check(CheckOrigin::Manual, cx);
-    }
-
-    /// 每轮检查分配独立代次；仅空闲或候选状态可检查，避免替换已验签安装句柄。
-    ///
-    /// @author kongweiguang
-    fn begin_check(&mut self, origin: CheckOrigin, cx: &mut Context<Self>) {
         let Some(service) = &self.service else {
             return;
         };
         if service.availability() != UpdateAvailability::Configured {
             return;
         }
-        if !can_check_for_updates(&self.state) {
+        if self.is_busy() || self.is_host_terminal() || !can_check_for_updates(&self.state) {
             return;
         }
 
-        let retained_available = (origin == CheckOrigin::Automatic)
-            .then(|| match &self.state {
-                UpdatePanelState::Available(candidate) if !self.status_is_error => {
-                    Some(candidate.clone())
-                }
-                _ => None,
-            })
-            .flatten();
+        if let Some(in_flight) = self.in_flight_auto_check.take()
+            && !in_flight.cancel.is_cancelled()
+        {
+            self.active_check_generation = Some(in_flight.generation);
+            self.active_cancel = Some(in_flight.cancel);
+            self.cancel_requested = false;
+            self.notification_error_detail = None;
+            self.pending_notification = None;
+            self.status = Some(UpdateStatusMessage::Checking);
+            self.state = UpdatePanelState::Checking;
+            cx.notify();
+            return;
+        }
 
         let service = service.clone();
         let executor = self.executor.clone();
         let user_cancel = CancellationToken::new();
-        let completion_cancel = user_cancel.clone();
         self.check_generation = self.check_generation.wrapping_add(1);
         let check_generation = self.check_generation;
         self.active_check_generation = Some(check_generation);
-        self.active_check_origin = Some(origin);
-        self.retained_available_during_auto_check = retained_available;
         self.active_cancel = Some(user_cancel.clone());
         self.cancel_requested = false;
-        self.notification_error = None;
+        self.notification_error_detail = None;
         self.pending_notification = None;
-        if origin == CheckOrigin::Manual {
-            self.status = Some(localized("正在检查更新…", "Checking for updates…"));
-            self.status_is_error = false;
-        }
+        self.status = Some(UpdateStatusMessage::Checking);
         self.state = UpdatePanelState::Checking;
 
+        self.spawn_check_task(service, executor, user_cancel, check_generation, cx);
+        cx.notify();
+    }
+
+    /// 发起一次不干扰前台 UI 的后台静默探测；在途期间保持原 `UpdatePanelState` 与错误现场不变。
+    ///
+    /// @author kongweiguang
+    pub(super) fn begin_automatic_check(&mut self, cx: &mut Context<Self>) {
+        let Some(service) = &self.service else {
+            return;
+        };
+        if service.availability() != UpdateAvailability::Configured {
+            return;
+        }
+        if self.is_busy()
+            || self.is_host_terminal()
+            || !can_check_for_updates(&self.state)
+            || self.in_flight_auto_check.is_some()
+        {
+            return;
+        }
+        if matches!(&self.state, UpdatePanelState::Available(_)) && self.has_error_status() {
+            return;
+        }
+
+        let service = service.clone();
+        let executor = self.executor.clone();
+        let user_cancel = CancellationToken::new();
+        self.check_generation = self.check_generation.wrapping_add(1);
+        let check_generation = self.check_generation;
+        self.in_flight_auto_check = Some(InFlightAutoCheck {
+            generation: check_generation,
+            cancel: user_cancel.clone(),
+        });
+
+        self.spawn_check_task(service, executor, user_cancel, check_generation, cx);
+    }
+
+    /// 统一投递检查请求至共享 `ApplicationTaskExecutor`，完成时按代次归属分发给前台或静默回执分支。
+    ///
+    /// @author kongweiguang
+    fn spawn_check_task(
+        &self,
+        service: UpdateService,
+        executor: ApplicationTaskExecutor,
+        user_cancel: CancellationToken,
+        check_generation: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let completion_cancel = user_cancel.clone();
         cx.spawn(async move |this, cx| {
             let result = executor
                 .run(move |application_cancel| async move {
@@ -231,7 +425,6 @@ impl UpdatesPanel {
             });
         })
         .detach();
-        cx.notify();
     }
 
     /// 开始下载一个明确候选；进度由 application subscription 合并，UI 不依赖 Tokio 通道。
@@ -249,6 +442,7 @@ impl UpdatesPanel {
         let candidate = candidate.clone();
         let service = service.clone();
         let executor = self.executor.clone();
+        self.cancel_in_flight_automatic_check();
         let user_cancel = CancellationToken::new();
         let operation_cancel = user_cancel.clone();
         let completion_cancel = user_cancel.clone();
@@ -256,11 +450,7 @@ impl UpdatesPanel {
         self.active_cancel = Some(user_cancel.clone());
         self.cancel_requested = false;
         self.progress = UpdateProgress::default();
-        self.status = Some(localized(
-            "正在下载并验证更新包…",
-            "Downloading and verifying the update…",
-        ));
-        self.status_is_error = false;
+        self.status = Some(UpdateStatusMessage::DownloadingAndVerifying);
         self.state = UpdatePanelState::Downloading(candidate.clone());
 
         let progress_executor = executor.clone();
@@ -313,15 +503,7 @@ impl UpdatesPanel {
         }
         cancel.cancel();
         self.cancel_requested = true;
-        if matches!(&self.state, UpdatePanelState::Checking) {
-            self.active_check_origin = Some(CheckOrigin::Manual);
-            self.retained_available_during_auto_check = None;
-        }
-        self.status = Some(localized(
-            "正在取消；等待当前请求收尾并释放资源…",
-            "Cancelling; waiting for the current request to clean up…",
-        ));
-        self.status_is_error = false;
+        self.status = Some(UpdateStatusMessage::Cancelling);
         cx.notify();
     }
 
@@ -332,11 +514,7 @@ impl UpdatesPanel {
         };
         let update = update.clone();
         self.state = UpdatePanelState::AwaitingInstallGuard(update.clone());
-        self.status = Some(localized(
-            "正在等待工作区检查未保存内容…",
-            "Waiting for the workspace unsaved-changes check…",
-        ));
-        self.status_is_error = false;
+        self.status = Some(UpdateStatusMessage::AwaitingInstallGuard);
         cx.emit(UpdatesEvent::InstallRequested {
             update_id: update.id,
             version: update.version,
@@ -353,11 +531,7 @@ impl UpdatesPanel {
             return;
         }
         self.state = UpdatePanelState::ReadyToInstall(update.clone());
-        self.status = Some(localized(
-            "安装请求已取消，已下载的更新包仍可稍后处理。",
-            "Installation was cancelled. The downloaded update is still available.",
-        ));
-        self.status_is_error = false;
+        self.status = Some(UpdateStatusMessage::InstallCancelled);
         cx.notify();
     }
 
@@ -376,20 +550,12 @@ impl UpdatesPanel {
         let update = update.clone();
         if self.service.is_none() {
             self.state = UpdatePanelState::ReadyToInstall(update);
-            self.status = Some(localized(
-                "更新服务当前不可用。",
-                "The update service is currently unavailable.",
-            ));
-            self.status_is_error = true;
+            self.status = Some(UpdateStatusMessage::ServiceCurrentlyUnavailable);
             cx.notify();
             return false;
         }
         self.state = UpdatePanelState::Installing(update.clone());
-        self.status = Some(localized(
-            "已通过退出保护，正在关闭会话并准备安装…",
-            "Exit checks passed. Closing sessions and preparing installation…",
-        ));
-        self.status_is_error = false;
+        self.status = Some(UpdateStatusMessage::ClosingSessionsForInstall);
         cx.notify();
         true
     }
@@ -412,35 +578,24 @@ impl UpdatesPanel {
         match result {
             UpdateInstallResult::Installed(UpdateInstallDisposition::RestartRequired) => {
                 self.state = UpdatePanelState::RestartPending(update);
-                self.status = Some(localized("应用正在重新启动。", "Kerminal is restarting."));
-                self.status_is_error = false;
+                self.status = Some(UpdateStatusMessage::Restarting);
             }
             UpdateInstallResult::NotStarted(error) | UpdateInstallResult::FailedNoEffect(error) => {
                 self.state = UpdatePanelState::StoppedUpdateFailed { update, can_retry };
-                self.status = Some(format!(
-                    "{} {}",
-                    localized_error(&error),
-                    localized(
-                        "应用后台服务已停止；可重试安装，或退出并重新打开应用。",
-                        "Application services are stopped. Retry installation, or exit and reopen the app."
-                    )
-                ));
-                self.status_is_error = true;
+                self.status = Some(UpdateStatusMessage::StoppedUpdateFailed {
+                    code: error.public_code(),
+                    outcome_unknown: false,
+                });
             }
             UpdateInstallResult::OutcomeUnknown(error) => {
                 self.state = UpdatePanelState::StoppedUpdateFailed {
                     update,
                     can_retry: false,
                 };
-                self.status = Some(format!(
-                    "{} {}",
-                    localized_error(&error),
-                    localized(
-                        "应用后台服务已停止，更新结果未知。请退出应用，重新打开后检查更新。",
-                        "Application services are stopped and the update result is unknown. Exit, reopen the app, and check for updates."
-                    )
-                ));
-                self.status_is_error = true;
+                self.status = Some(UpdateStatusMessage::StoppedUpdateFailed {
+                    code: error.public_code(),
+                    outcome_unknown: true,
+                });
             }
         }
         cx.notify();
@@ -460,15 +615,9 @@ impl UpdatesPanel {
             return;
         };
         self.state = UpdatePanelState::RestartFailed(update.clone());
-        self.status = Some(format!(
-            "{} {}",
-            safe_message.into(),
-            localized(
-                "更新已安装，请手动重新打开应用。",
-                "The update is installed. Please reopen the application manually."
-            )
-        ));
-        self.status_is_error = true;
+        self.status = Some(UpdateStatusMessage::RestartFailed {
+            safe_message: safe_message.into(),
+        });
         cx.notify();
     }
 
@@ -493,11 +642,7 @@ impl UpdatesPanel {
             original_result,
             safe_message: safe_message.into(),
         };
-        self.status = Some(localized(
-            "单实例监听器未能恢复。请退出并人工重新打开应用。",
-            "The single-instance listener could not be restored. Exit and reopen the application manually.",
-        ));
-        self.status_is_error = true;
+        self.status = Some(UpdateStatusMessage::HostListenerRecoveryFailed);
         cx.notify();
     }
 
@@ -511,11 +656,7 @@ impl UpdatesPanel {
         };
         let update = update.clone();
         self.state = UpdatePanelState::Installing(update.clone());
-        self.status = Some(localized(
-            "后台服务已停止，正在请求安全重试…",
-            "Application services are stopped. Requesting a safe retry…",
-        ));
-        self.status_is_error = false;
+        self.status = Some(UpdateStatusMessage::RetryingStoppedInstall);
         cx.emit(UpdatesEvent::RetryInstallRequested {
             update_id: update.id,
             version: update.version,
@@ -551,11 +692,7 @@ impl UpdatesPanel {
         let service = service.clone();
         let executor = self.executor.clone();
         self.state = UpdatePanelState::Discarding(update.clone());
-        self.status = Some(localized(
-            "正在释放暂存更新包…",
-            "Discarding the staged update…",
-        ));
-        self.status_is_error = false;
+        self.status = Some(UpdateStatusMessage::DiscardingStagedUpdate);
 
         cx.spawn(async move |this, cx| {
             let result = executor
@@ -590,7 +727,9 @@ impl UpdatesPanel {
         )
     }
 
-    /// 只消费匹配代次一次；取消优先，可用更新的文案由各入口按候选版本呈现。
+    /// 只消费匹配代次一次；分别处理前台手动检查与后台静默探测，避免后台离线或刷新篡改前台操作上下文。
+    ///
+    /// @author kongweiguang
     fn finish_check(
         &mut self,
         result: kerminal_application::AppResult<Option<UpdateCandidate>>,
@@ -598,89 +737,98 @@ impl UpdatesPanel {
         check_generation: u64,
         cx: &mut Context<Self>,
     ) {
-        if !take_check_operation(
+        if take_check_operation(
             &mut self.active_check_generation,
             &self.state,
             check_generation,
         ) {
+            let was_cancelled = was_cancelled || self.cancel_requested;
+            let notification_candidate = notification_candidate_for_check(&result, was_cancelled);
+            self.active_cancel = None;
+            self.cancel_requested = false;
+
+            let should_notify = match result {
+                Ok(_) if was_cancelled => {
+                    self.state = UpdatePanelState::Idle;
+                    self.status = Some(UpdateStatusMessage::CheckCancelled);
+                    false
+                }
+                Ok(Some(candidate)) => {
+                    self.last_notified_version = Some(candidate.version.clone());
+                    self.state = UpdatePanelState::Available(candidate);
+                    self.status = None;
+                    true
+                }
+                Ok(None) => {
+                    self.state = UpdatePanelState::NoUpdate;
+                    self.status = Some(UpdateStatusMessage::UpToDate);
+                    false
+                }
+                Err(error)
+                    if was_cancelled && error.public_code() == PublicErrorCode::Cancelled =>
+                {
+                    self.state = UpdatePanelState::Idle;
+                    self.status = Some(UpdateStatusMessage::CheckCancelled);
+                    false
+                }
+                Err(error) => {
+                    self.state = UpdatePanelState::Idle;
+                    self.status = Some(UpdateStatusMessage::OperationError(error.public_code()));
+                    false
+                }
+            };
+            if should_notify && let Some(candidate) = notification_candidate {
+                self.send_update_available_notification(candidate, check_generation, cx);
+            }
+            cx.notify();
             return;
         }
 
-        let origin = self
-            .active_check_origin
-            .take()
-            .unwrap_or(CheckOrigin::Manual);
-        let retained_available = self.retained_available_during_auto_check.take();
-        let was_cancelled = was_cancelled || self.cancel_requested;
-        let notification_candidate = notification_candidate_for_check(&result, was_cancelled);
-        self.active_cancel = None;
-        self.cancel_requested = false;
-
-        let should_notify = match (origin, result) {
-            (CheckOrigin::Automatic, Ok(Some(candidate))) if !was_cancelled => {
-                let is_new_version =
-                    self.last_notified_version.as_deref() != Some(candidate.version.as_str());
-                self.last_notified_version = Some(candidate.version.clone());
-                self.state = UpdatePanelState::Available(candidate);
-                self.status = None;
-                self.status_is_error = false;
-                is_new_version
-            }
-            (CheckOrigin::Automatic, Ok(None)) if !was_cancelled => {
-                self.state = UpdatePanelState::NoUpdate;
-                self.status = Some(localized("当前已是最新版本。", "Kerminal is up to date."));
-                self.status_is_error = false;
-                false
-            }
-            (CheckOrigin::Automatic, _) => {
-                // 后台静默检查被取消或遭遇瞬时网络错误时保持安静；若此前已发现可用更新则原样保留。
-                if let Some(previous) = retained_available {
-                    self.state = UpdatePanelState::Available(previous);
-                } else {
-                    self.state = UpdatePanelState::Idle;
-                }
-                self.status = None;
-                self.status_is_error = false;
-                false
-            }
-            (CheckOrigin::Manual, Ok(_)) if was_cancelled => {
-                self.state = UpdatePanelState::Idle;
-                self.status = Some(localized("更新检查已取消。", "Update check cancelled."));
-                self.status_is_error = false;
-                false
-            }
-            (CheckOrigin::Manual, Ok(Some(candidate))) => {
-                self.last_notified_version = Some(candidate.version.clone());
-                self.state = UpdatePanelState::Available(candidate);
-                self.status = None;
-                self.status_is_error = false;
-                true
-            }
-            (CheckOrigin::Manual, Ok(None)) => {
-                self.state = UpdatePanelState::NoUpdate;
-                self.status = Some(localized("当前已是最新版本。", "Kerminal is up to date."));
-                self.status_is_error = false;
-                false
-            }
-            (CheckOrigin::Manual, Err(error))
-                if was_cancelled && error.public_code() == PublicErrorCode::Cancelled =>
+        if self
+            .in_flight_auto_check
+            .as_ref()
+            .is_some_and(|probe| probe.generation == check_generation)
+        {
+            let in_flight = self.in_flight_auto_check.take();
+            let was_cancelled =
+                was_cancelled || in_flight.is_some_and(|probe| probe.cancel.is_cancelled());
+            if was_cancelled
+                || !self.auto_check_enabled
+                || self.is_busy()
+                || self.is_host_terminal()
+                || !can_check_for_updates(&self.state)
+                || (matches!(&self.state, UpdatePanelState::Available(_))
+                    && self.has_error_status())
             {
-                self.state = UpdatePanelState::Idle;
-                self.status = Some(localized("更新检查已取消。", "Update check cancelled."));
-                self.status_is_error = false;
-                false
+                return;
             }
-            (CheckOrigin::Manual, Err(error)) => {
-                self.state = UpdatePanelState::Idle;
-                self.status = Some(localized_error(&error));
-                self.status_is_error = true;
-                false
+
+            match result {
+                Ok(Some(candidate)) => {
+                    let is_new_version =
+                        self.last_notified_version.as_deref() != Some(candidate.version.as_str());
+                    self.last_notified_version = Some(candidate.version.clone());
+                    self.notification_error_detail = None;
+                    self.pending_notification = None;
+                    self.state = UpdatePanelState::Available(candidate.clone());
+                    self.status = None;
+                    if is_new_version {
+                        self.send_update_available_notification(candidate, check_generation, cx);
+                    }
+                    cx.notify();
+                }
+                Ok(None) => {
+                    self.notification_error_detail = None;
+                    self.pending_notification = None;
+                    self.state = UpdatePanelState::NoUpdate;
+                    self.status = Some(UpdateStatusMessage::UpToDate);
+                    cx.notify();
+                }
+                Err(_) => {
+                    // 后台静默探测遭遇离线或瞬时错误时完全保持原状：既保留已发现的候选版本，也不抹掉此前手动检查的错误提示。
+                }
             }
-        };
-        if should_notify && let Some(candidate) = notification_candidate {
-            self.send_update_available_notification(candidate, check_generation, cx);
         }
-        cx.notify();
     }
 
     /// 将通知投递到应用共享 runtime；OS adapter 的失败只写单独诊断，不改候选或检查结果。
@@ -725,13 +873,7 @@ impl UpdatesPanel {
         if let Some(message) =
             update_notification_diagnostic(pending, check_generation, candidate_id, &result)
         {
-            self.notification_error = Some(format!(
-                "{}：{message}",
-                localized(
-                    "系统通知发送失败，更新仍可在此面板查看",
-                    "System notification failed; the update remains available in this panel"
-                )
-            ));
+            self.notification_error_detail = Some(message);
             cx.notify();
         }
     }
@@ -774,24 +916,15 @@ impl UpdatesPanel {
             }
             Ok(update) => {
                 self.state = UpdatePanelState::ReadyToInstall(update);
-                self.status = Some(localized(
-                    "更新包已下载并通过签名验证。",
-                    "The update was downloaded and its signature verified.",
-                ));
-                self.status_is_error = false;
+                self.status = Some(UpdateStatusMessage::DownloadVerified);
             }
             Err(error) if was_cancelled && error.public_code() == PublicErrorCode::Cancelled => {
                 self.state = UpdatePanelState::Available(candidate);
-                self.status = Some(localized(
-                    "下载已取消，可以重新下载。",
-                    "Download cancelled. You can try again.",
-                ));
-                self.status_is_error = false;
+                self.status = Some(UpdateStatusMessage::DownloadCancelled);
             }
             Err(error) => {
                 self.state = UpdatePanelState::Available(candidate);
-                self.status = Some(localized_error(&error));
-                self.status_is_error = true;
+                self.status = Some(UpdateStatusMessage::OperationError(error.public_code()));
             }
         }
         if continue_to_install {
@@ -810,16 +943,11 @@ impl UpdatesPanel {
         match result {
             Ok(()) => {
                 self.state = UpdatePanelState::Idle;
-                self.status = Some(localized(
-                    "暂存更新包已释放。",
-                    "The staged update was discarded.",
-                ));
-                self.status_is_error = false;
+                self.status = Some(UpdateStatusMessage::StagedUpdateDiscarded);
             }
             Err(error) => {
                 self.state = UpdatePanelState::ReadyToInstall(update);
-                self.status = Some(localized_error(&error));
-                self.status_is_error = true;
+                self.status = Some(UpdateStatusMessage::OperationError(error.public_code()));
             }
         }
         cx.notify();
@@ -827,10 +955,13 @@ impl UpdatesPanel {
 }
 
 impl Drop for UpdatesPanel {
-    /// 面板关闭时只协作取消检查或下载；共享 executor 仍负责监督后台任务收尾。
+    /// 面板关闭时协作取消前台检查/下载以及仍在途的后台静默探测；共享 executor 仍负责监督后台任务收尾。
     fn drop(&mut self) {
         if let Some(cancel) = &self.active_cancel {
             cancel.cancel();
+        }
+        if let Some(in_flight) = &self.in_flight_auto_check {
+            in_flight.cancel.cancel();
         }
     }
 }
@@ -985,8 +1116,8 @@ enum SettingsInstallStep {
 }
 
 /// 把稳定错误类别映射成更新场景的双语安全提示，不展示底层 URL 或路径。
-fn localized_error(error: &AppError) -> String {
-    let (zh_cn, en_us) = match error.public_code() {
+fn localized_error_code(code: PublicErrorCode) -> String {
+    let (zh_cn, en_us) = match code {
         PublicErrorCode::Invalid => ("更新请求无效。", "The update request is invalid."),
         PublicErrorCode::NotFound => (
             "更新包已不存在，请重新检查。",
@@ -1011,6 +1142,11 @@ fn localized_error(error: &AppError) -> String {
         ),
     };
     localized(zh_cn, en_us)
+}
+
+/// 从 `AppError` 提取公开错误码并生成双语安全提示。
+fn localized_error(error: &AppError) -> String {
+    localized_error_code(error.public_code())
 }
 
 /// 在 listener 恢复失败后保留原安装分类，避免安全提示遮住安装器的实际回执。

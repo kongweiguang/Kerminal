@@ -7,7 +7,7 @@ use std::time::Duration;
 use gpui_kit::Context;
 use kerminal_application::updates::UpdateAvailability;
 
-use super::{CheckOrigin, UpdatePanelState, UpdatesPanel, can_check_for_updates};
+use super::UpdatesPanel;
 
 /// 应用启动后的静默首检延迟，避开首帧渲染、配置加载与终端会话恢复高峰。
 pub const AUTO_UPDATE_CHECK_STARTUP_DELAY: Duration = Duration::from_secs(10);
@@ -101,33 +101,18 @@ impl UpdatesPanel {
     ///
     /// @author kongweiguang
     pub(super) fn trigger_automatic_check(&mut self, cx: &mut Context<Self>) {
-        if !self.auto_check_enabled || self.is_busy() || self.is_host_terminal() {
+        if !self.auto_check_enabled {
             return;
         }
-        if !can_check_for_updates(&self.state) {
-            return;
-        }
-        if matches!(&self.state, UpdatePanelState::Available(_)) && self.status_is_error {
-            // 用户上次手动下载失败的错误提示仍在展示，后台轮询不能静默抹掉错误现场。
-            return;
-        }
-        self.begin_check(CheckOrigin::Automatic, cx);
+        self.begin_automatic_check(cx);
     }
 
-    /// 仅在当前活动请求是后台静默检查时发出协作取消，不打断用户手动检查或更新包下载。
+    /// 协作取消仍在途的独立后台静默探测，不触碰用户手动发起的前台检查或下载任务。
     ///
     /// @author kongweiguang
-    fn cancel_in_flight_automatic_check(&mut self) {
-        if !matches!(&self.state, UpdatePanelState::Checking)
-            || self.active_check_origin != Some(CheckOrigin::Automatic)
-        {
-            return;
-        }
-        if let Some(cancel) = &self.active_cancel
-            && !self.cancel_requested
-        {
-            cancel.cancel();
-            self.cancel_requested = true;
+    pub(super) fn cancel_in_flight_automatic_check(&mut self) {
+        if let Some(in_flight) = self.in_flight_auto_check.take() {
+            in_flight.cancel.cancel();
         }
     }
 }

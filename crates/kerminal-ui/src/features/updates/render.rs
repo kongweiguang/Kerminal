@@ -45,10 +45,10 @@ impl Render for UpdatesPanel {
             UpdatePanelState::StoppedUpdateFailed { update, .. } => Some(update),
             _ => None,
         };
-        let status = self.status.clone();
-        let notification_error = self.notification_error.clone();
+        let status = self.status_text();
+        let notification_error = self.notification_error_text();
         let progress = self.progress;
-        let status_color = if self.status_is_error {
+        let status_color = if self.has_error_status() {
             theme.error
         } else {
             theme.muted

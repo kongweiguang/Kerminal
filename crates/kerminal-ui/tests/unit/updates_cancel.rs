@@ -11,13 +11,13 @@ use async_trait::async_trait;
 use gpui_kit::{AppContext, TestAppContext};
 use kerminal_application::{
     AppError, AppResult, ApplicationTaskExecutor, DownloadedUpdate, DownloadedUpdateId,
-    UpdateCandidate, UpdateCandidateId, UpdateInstallResult, UpdatePort, UpdateProgress,
-    UpdateService,
+    PublicErrorCode, UpdateCandidate, UpdateCandidateId, UpdateInstallResult, UpdatePort,
+    UpdateProgress, UpdateService,
 };
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-use super::{UpdatePanelState, UpdatesPanel, settings::AboutUpdateAction};
+use super::{UpdatePanelState, UpdateStatusMessage, UpdatesPanel, settings::AboutUpdateAction};
 
 #[derive(Default)]
 struct DiscardProbe {
@@ -91,7 +91,9 @@ fn cancelled_download_success_is_discarded_and_cleanup_can_retry(app: &mut TestA
             panel.active_check_generation = Some(1);
             panel.finish_check(Ok(Some(candidate.clone())), false, 1, cx);
             assert_eq!(panel.settings_projection().detail, "v0.4.6");
-            panel.status_is_error = true;
+            panel.status = Some(UpdateStatusMessage::OperationError(
+                PublicErrorCode::Infrastructure,
+            ));
             assert!(panel.settings_projection().failed);
             panel.state = UpdatePanelState::Checking;
             panel.active_cancel = Some(CancellationToken::new());
