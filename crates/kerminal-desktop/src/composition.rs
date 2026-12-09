@@ -689,14 +689,9 @@ impl DesktopComposition {
         ));
         let snippet_transfer_files =
             SnippetTransferFileService::new(Arc::new(SystemSnippetTransferFileAdapter));
+        // 同步目录选择器改由 UI 主线程通过 GPUI `prompt_for_paths` 拉起，避免在 macOS 后台线程触发 AppKit 崩溃。
         let sync_repository: Arc<dyn ConfigurationSyncRepository> = Arc::new(
-            EntitySyncRepository::new(configuration.clone(), vault.as_ref().clone())
-                .with_folder_picker(Arc::new(|| {
-                    Ok(rfd::FileDialog::new()
-                        .set_title("选择同步文件夹")
-                        .pick_folder()
-                        .map(|path| path.to_string_lossy().into_owned()))
-                })),
+            EntitySyncRepository::new(configuration.clone(), vault.as_ref().clone()),
         );
         let configuration_sync = ConfigurationSyncService::new(sync_repository);
 

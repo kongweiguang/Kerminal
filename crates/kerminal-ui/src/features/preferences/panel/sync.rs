@@ -6,7 +6,8 @@
 //! @author kongweiguang
 
 use gpui_kit::{
-    AppContext as _, ClipboardItem, Context, Entity, Window, component::input::InputState,
+    AppContext as _, ClipboardItem, Context, Entity, PathPromptOptions, Window,
+    component::input::InputState,
 };
 use kerminal_application::{
     PublicErrorCode,
@@ -335,21 +336,65 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 调用系统原生目录选择器填充“同步文件夹”路径。
+    /// 在 GPUI 主线程调用系统原生目录选择器填充“同步文件夹”路径。
+    /// 不经后台 Tokio worker 调用阻塞 `rfd::FileDialog`，避免 macOS AppKit 因非主线程创建 `NSOpenPanel` 崩溃。
+    ///
+    /// @author kongweiguang
     pub(in crate::features::preferences) fn pick_sync_folder(&mut self, cx: &mut Context<Self>) {
-        let Some(service) = self.configuration_sync.clone() else {
+        if self.configuration_sync.is_none() {
             return;
-        };
-        let executor = self.executor.clone();
+        }
+        let selected_paths = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(crate::locale::text(
+                "选择同步文件夹",
+                "Choose a sync folder",
+            )),
+        });
         cx.spawn(async move |this, cx| {
-            let result = executor
-                .run(|_| async move { service.pick_sync_folder().await })
-                .await;
-            let _ = this.update_in(cx, |panel, window, cx| {
-                if let Ok(Some(path)) = result {
+            let selection = selected_paths.await;
+            let _ = this.update_in(cx, |panel, window, cx| match selection {
+                Ok(Ok(Some(paths))) => {
+                    let Some(path) = paths.into_iter().next() else {
+                        return;
+                    };
+                    let Some(path) = path.to_str().map(str::to_owned) else {
+                        panel.sync_panel.probe_error = Some(
+                            crate::locale::text(
+                                "所选目录路径无法保存为当前配置支持的文本路径。",
+                                "The selected folder path cannot be represented by this configuration format.",
+                            )
+                            .to_string(),
+                        );
+                        cx.notify();
+                        return;
+                    };
                     set_input(&panel.sync_panel.folder_path, path, window, cx);
                     panel.sync_panel.probe_result = None;
                     panel.sync_panel.probe_error = None;
+                    cx.notify();
+                }
+                Ok(Ok(None)) => {}
+                Ok(Err(_)) => {
+                    panel.sync_panel.probe_error = Some(
+                        crate::locale::text(
+                            "系统目录选择器暂不可用，请检查桌面文件选择服务。",
+                            "The system folder picker is unavailable. Check the desktop file picker service.",
+                        )
+                        .to_string(),
+                    );
+                    cx.notify();
+                }
+                Err(_) => {
+                    panel.sync_panel.probe_error = Some(
+                        crate::locale::text(
+                            "目录选择器未返回结果，请重试。",
+                            "The folder picker returned no result. Try again.",
+                        )
+                        .to_string(),
+                    );
                     cx.notify();
                 }
             });
