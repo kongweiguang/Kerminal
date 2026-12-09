@@ -68,6 +68,35 @@ pub(crate) struct BackgroundMaterials {
     pub(crate) window_background: WindowBackgroundAppearance,
 }
 
+/// 按窗口不透明度与背景效果投影平台窗口合成外观；`>= 100%` 始终使用原生 `Opaque`。
+///
+/// @author kongweiguang
+pub(crate) fn project_window_background(
+    window_opacity: u8,
+    window_backdrop: WindowBackdrop,
+) -> WindowBackgroundAppearance {
+    if window_opacity.clamp(35, 100) >= 100 {
+        WindowBackgroundAppearance::Opaque
+    } else {
+        match window_backdrop {
+            WindowBackdrop::Blurred => WindowBackgroundAppearance::Blurred,
+            WindowBackdrop::Transparent => WindowBackgroundAppearance::Transparent,
+        }
+    }
+}
+
+/// 供桌面宿主在创建主/副窗口前按同一规则推导初始平台合成表面，避免先按 `Transparent` 创建再翻转造成的首帧闪烁。
+///
+/// @author kongweiguang
+pub fn window_background_for_settings(
+    settings: Option<&SettingsSnapshot>,
+) -> WindowBackgroundAppearance {
+    let Some(settings) = settings else {
+        return WindowBackgroundAppearance::Opaque;
+    };
+    project_window_background(settings.window_opacity, settings.window_backdrop)
+}
+
 impl BackgroundMaterials {
     /// 从不透明基色一次性派生 root、工作区、导航与终端表面，重复保存结果保持幂等。
     ///
@@ -81,14 +110,8 @@ impl BackgroundMaterials {
         let clamped_window_opacity = settings.window_opacity.clamp(35, 100);
         let window_opacity = f32::from(clamped_window_opacity) / 100.0;
         let compositing_is_opaque = clamped_window_opacity >= 100;
-        let window_background = if compositing_is_opaque {
-            WindowBackgroundAppearance::Opaque
-        } else {
-            match settings.window_backdrop {
-                WindowBackdrop::Blurred => WindowBackgroundAppearance::Blurred,
-                WindowBackdrop::Transparent => WindowBackgroundAppearance::Transparent,
-            }
-        };
+        let window_background =
+            project_window_background(clamped_window_opacity, settings.window_backdrop);
         let image_strength = if settings.background_enabled && settings.image_path_configured {
             f32::from(settings.background_opacity.min(100)) / 100.0
         } else {

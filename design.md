@@ -201,7 +201,7 @@
 
 - **圆角**：统一从 `radius_sm`（4）、`control_radius`（6）、`radius` / `radius_panel` / `radius_dialog`（8）取用；普通矩形圆角明显小于短边一半；嵌套表面遵循同心圆角（`内圆角 ≈ 外圆角 − 间距`），且检查子背景、选中态与滚动内容是否贴合圆角轮廓。
 - **表面与层级**：优先用背景色差与细边框区分层级；阴影只用于浮起的菜单、弹框、抽屉与浮窗。工具宿主独占大面积材质（`for_tool_panel()` 清除子容器重复底色），避免嵌套越深越脏。
-- **平台材质与透明窗口**：窗口不透明度 `100%` 时采用原生 `Opaque` 表面与完整实色色板；低于 `100%` 时按 `windowBackdrop` 切换为系统磨砂模糊（`Blurred`：Windows 11 硬件 Acrylic / 旧版 SWCA Acrylic、macOS `NSVisualEffectView`、Linux Wayland 模糊）或纯透明（`Transparent`），外层 `Root` 保持透明且顶级外壳区域与终端各自承担唯一一层 `window_opacity`（避免多层同色叠加或浅色底色洗白深色终端）。Windows 共享浮层使用面板色 `0.96` 透明度与 `12px` 背景模糊；非 Windows 平台因上游背景滤镜能力差异投影为不透明面板色。壁纸或透明窗口开启时，数据区只画一层轻衬底（`content_surface()`），普通列表行透明，字段（`field_surface()`）和代码区（`code_surface()`）保持稳定不透明阅读面。
+- **平台材质与透明窗口**：窗口不透明度 `100%` 时采用原生 `Opaque` 表面与完整实色色板；低于 `100%` 时按 `windowBackdrop` 切换为系统磨砂模糊（`Blurred`：Windows SWCA `ACCENT_ENABLE_ACRYLICBLURBEHIND`（避免自定义标题栏下原生 DWM 按钮重影）、macOS `NSVisualEffectView`、Linux Wayland 模糊）或纯透明（`Transparent`），外层 `Root` 保持透明且顶级外壳区域与终端各自承担唯一一层 `window_opacity`（避免多层同色叠加或浅色底色洗白深色终端）。Windows 共享浮层使用面板色 `0.96` 透明度与 `12px` 背景模糊；非 Windows 平台因上游背景滤镜能力差异投影为不透明面板色。壁纸或透明窗口开启时，数据区只画一层轻衬底（`content_surface()`），普通列表行透明，字段（`field_surface()`）和代码区（`code_surface()`）保持稳定不透明阅读面。
 - **图标**：全仓统一 Lucide 线性图标；仅图标按钮只用于含义明确的高频动作，必须带可访问名称，对象范围或快捷键不明确时加 tooltip；悬停不变品牌色，状态色只服务真实状态。
 
 ---

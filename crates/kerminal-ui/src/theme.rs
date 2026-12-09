@@ -14,6 +14,7 @@ mod metrics;
 mod palette;
 mod terminal;
 
+pub use materials::window_background_for_settings;
 pub(crate) use materials::{BackgroundMaterialSettings, BackgroundMaterials};
 pub(crate) use metrics::{ActiveInterfaceDensity, UiMetrics};
 pub(crate) use terminal::{

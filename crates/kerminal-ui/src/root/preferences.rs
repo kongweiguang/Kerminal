@@ -372,14 +372,36 @@ fn refresh_cached_locales(root: &mut RootView, window: &mut Window, cx: &mut Con
     }
 }
 
-/// 按当前主题材料投影更新原生窗口合成表面（不透明 / 透明 / 系统模糊）。
+/// 按当前主题材料投影更新原生窗口合成表面（不透明 / 透明 / 系统模糊）；
+/// 仅在目标外观确实变化时才调用平台层，避免拖动透明度滑块或修改无关设置时反复冲击 DWM/SWCA/AppKit。
 ///
 /// @author kongweiguang
 pub(super) fn apply_window_background_appearance(
     window: &mut Window,
     materials: crate::theme::BackgroundMaterials,
 ) {
-    window.set_background_appearance(materials.window_background);
+    if window.background_appearance() != materials.window_background {
+        window.set_background_appearance(materials.window_background);
+    }
+}
+
+/// 供多窗口实时预览时在非活动窗口对齐全局材质投影：稳态单窗口下直接短路零开销，
+/// 仅当全局材质跨越 `Opaque / Blurred / Transparent` 边界而当前窗口尚未同步时延后一帧更新平台表面。
+///
+/// @author kongweiguang
+pub(super) fn sync_window_background_appearance_deferred(
+    window: &mut Window,
+    materials: crate::theme::BackgroundMaterials,
+    cx: &mut Context<RootView>,
+) {
+    let target = materials.window_background;
+    if window.background_appearance() != target {
+        window.defer(cx, move |window, _| {
+            if window.background_appearance() != target {
+                window.set_background_appearance(target);
+            }
+        });
+    }
 }
 
 /// 让 Root 在布局时读取同一份密度指标；设置尚未加载时采用明确的紧凑缺省值。

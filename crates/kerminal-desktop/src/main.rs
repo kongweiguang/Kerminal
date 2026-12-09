@@ -934,12 +934,16 @@ fn update_window_root(
         .unwrap_or(false)
 }
 
-/// 副窗口不安装 window_state 绑定，尺寸由平台决定且不会覆盖主窗口位置。
+/// 副窗口不安装 window_state 绑定，尺寸由平台决定且不会覆盖主窗口位置；
+/// 初始窗口合成表面直接与主窗口当前设置对齐，避免首帧从 `Transparent` 翻转闪烁。
 ///
 /// @author kongweiguang
-fn secondary_window_options(app: &mut App) -> WindowOptions {
+fn secondary_window_options(
+    app: &mut App,
+    window_background: WindowBackgroundAppearance,
+) -> WindowOptions {
     WindowOptions {
-        window_background: WindowBackgroundAppearance::Transparent,
+        window_background,
         window_bounds: first_run_window_bounds(app),
         titlebar: Some(kerminal_title_bar_options("Kerminal")),
         #[cfg(target_os = "linux")]
@@ -978,7 +982,6 @@ fn open_secondary_window(
         }
         return;
     };
-    let options = secondary_window_options(app);
     let (initial_theme, initial_settings) = windows
         .borrow()
         .primary
@@ -992,10 +995,13 @@ fn open_secondary_window(
             )
         })
         .unwrap_or((None, None));
+    let options = secondary_window_options(
+        app,
+        kerminal_ui::window_background_for_settings(initial_settings.as_ref()),
+    );
     let factory_windows = windows.clone();
     let factory_services = services.clone();
     let result = gpui_kit::open_window(options, app, move |window, app| {
-        window.set_background_appearance(WindowBackgroundAppearance::Transparent);
         let root = app.new(|cx| {
             RootView::new_for_window(
                 factory_services.clone(),
@@ -1466,7 +1472,7 @@ fn run_native_ui(
             pending_quit: None,
         }));
         let window_options = WindowOptions {
-            window_background: WindowBackgroundAppearance::Transparent,
+            window_background: WindowBackgroundAppearance::Opaque,
             window_bounds: restored_window_bounds(&window_state_load, cx)
                 .or_else(|| first_run_window_bounds(cx)),
             titlebar: Some(kerminal_title_bar_options(window_title)),
@@ -1475,7 +1481,6 @@ fn run_native_ui(
             ..TitleBar::window_options()
         };
         if let Err(error) = gpui_kit::open_window(window_options, cx, |window, cx| {
-            window.set_background_appearance(WindowBackgroundAppearance::Transparent);
             let root = cx.new(|cx| RootView::new(services.clone(), window, cx));
             root.update(cx, |root, _| root.set_window_coordinator(desktop_windows.borrow().coordinator.clone()));
             desktop_windows.borrow_mut().primary = Some((root.downgrade(), window.window_handle()));

@@ -7766,6 +7766,7 @@ impl Render for RootView {
         self.restore_workspace_files(window, cx);
         self.ensure_workspace_render_entities(window, cx);
         let theme = ThemeTokens::current(window, cx);
+        preferences::sync_window_background_appearance_deferred(window, theme.materials, cx);
         let active_workspace_tab = self.workspace_controller.as_ref().and_then(|controller| {
             let snapshot = controller.snapshot();
             let active_tab_id = snapshot.active_tab_id.as_ref()?;

@@ -580,10 +580,71 @@ impl WorkspacePanes {
                         });
                     let before = if index == 0 { 0. } else { 2. };
                     let after = if index + 1 == children.len() { 0. } else { 2. };
-                    let mut panel_slot = div().size_full().flex().flex_col();
-                    panel_slot = match direction {
-                        SplitDirection::Horizontal => panel_slot.pl(px(before)).pr(px(after)),
-                        SplitDirection::Vertical => panel_slot.pt(px(before)).pb(px(after)),
+                    // 分屏之间 4px 间隔改用与终端卡片互不重叠的单层工作区边带填充，
+                    // 避免透明窗口下露出无底色的空洞竖条/横条，同时保持 `measure_frame` 外框与子区域几何完全一致。
+                    let mut panel_slot = match direction {
+                        SplitDirection::Horizontal => div()
+                            .size_full()
+                            .flex()
+                            .flex_row()
+                            .when(before > 0., |slot| {
+                                slot.child(
+                                    div()
+                                        .w(px(before))
+                                        .h_full()
+                                        .flex_shrink_0()
+                                        .bg(theme.materials.workspace),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .h_full()
+                                    .flex()
+                                    .flex_col()
+                                    .child(child_view),
+                            )
+                            .when(after > 0., |slot| {
+                                slot.child(
+                                    div()
+                                        .w(px(after))
+                                        .h_full()
+                                        .flex_shrink_0()
+                                        .bg(theme.materials.workspace),
+                                )
+                            }),
+                        SplitDirection::Vertical => div()
+                            .size_full()
+                            .flex()
+                            .flex_col()
+                            .when(before > 0., |slot| {
+                                slot.child(
+                                    div()
+                                        .h(px(before))
+                                        .w_full()
+                                        .flex_shrink_0()
+                                        .bg(theme.materials.workspace),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_h(px(0.))
+                                    .w_full()
+                                    .flex()
+                                    .flex_col()
+                                    .child(child_view),
+                            )
+                            .when(after > 0., |slot| {
+                                slot.child(
+                                    div()
+                                        .h(px(after))
+                                        .w_full()
+                                        .flex_shrink_0()
+                                        .bg(theme.materials.workspace),
+                                )
+                            }),
                     };
                     if let Some(frame) = measure_frame.as_ref() {
                         let bounds = frame.child_bounds.clone();
@@ -593,11 +654,7 @@ impl WorkspacePanes {
                             }
                         });
                     }
-                    group = group.child(
-                        resizable_panel()
-                            .size(initial_size)
-                            .child(panel_slot.child(child_view)),
-                    );
+                    group = group.child(resizable_panel().size(initial_size).child(panel_slot));
                 }
                 let element = group.into_any_element();
                 if let Some(frame) = measure_frame {

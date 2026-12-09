@@ -52,6 +52,7 @@ pub use root::{
     RootHostLifecycle, RootView, RootViewEvent, WindowCoordinator, WindowRole,
 };
 pub use root::{PluginUiBridge, PluginUiRegistration};
+pub use theme::window_background_for_settings;
 
 /// 先注册 Kit 基础按键，再限定选择器和聚焦终端的覆盖，保留其它控件的正常焦点导航。
 pub fn init(cx: &mut gpui_kit::App) {

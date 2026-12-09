@@ -813,7 +813,8 @@ pub(super) fn open_preferences_about_from_toolbar(
     });
 }
 
-/// 渲染顶栏右上角紧邻窗口控制区的按需「更新」提醒按钮（带状态语义圆点，不参与工具栏自定义拖拽）。
+/// 渲染顶栏右侧功能区最左侧的按需「更新」提醒按钮（带状态语义圆点，不参与工具栏自定义拖拽），
+/// 避免按需显示或隐藏时挤动紧邻窗口控制区的既有右侧工具图标。
 ///
 /// @author kongweiguang
 pub(super) fn render_titlebar_update_button(

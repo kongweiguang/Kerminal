@@ -260,6 +260,9 @@ fn titlebar_update_indicator_appears_on_update_and_click_opens_about_settings(
         visual.debug_bounds("workbench-titlebar-updates").is_none(),
         "空闲未发现新版本时顶栏不常驻显示更新图标"
     );
+    let command_palette_bounds_before = visual
+        .debug_bounds("workbench-command-palette")
+        .expect("顶栏右侧默认应展示命令面板图标");
 
     visual.update(|_, cx| {
         root.read(cx)
@@ -277,6 +280,9 @@ fn titlebar_update_indicator_appears_on_update_and_click_opens_about_settings(
     let top_right_bounds = visual
         .debug_bounds("workbench-title-top-right")
         .expect("顶栏右上工具区应可见");
+    let command_palette_bounds_after = visual
+        .debug_bounds("workbench-command-palette")
+        .expect("发现新版本后顶栏右侧命令面板图标仍应可见");
     let button_bounds = visual
         .debug_bounds("workbench-titlebar-updates")
         .expect("发现新版本后顶栏右上角应显示按需更新按钮");
@@ -287,8 +293,15 @@ fn titlebar_update_indicator_appears_on_update_and_click_opens_about_settings(
         "按需更新按钮应携带状态语义圆点"
     );
     assert!(
-        (button_bounds.origin.x.as_f32() - top_right_bounds.right().as_f32() - 4.0).abs() <= 1.0,
-        "按需更新按钮与顶栏右上工具区最末按钮必须保持标准 4px 间距"
+        (top_right_bounds.origin.x.as_f32() - button_bounds.right().as_f32() - 4.0).abs() <= 1.0,
+        "按需更新按钮应位于顶栏右上工具区左侧并与首个按钮保持标准 4px 间距"
+    );
+    assert!(
+        (command_palette_bounds_after.origin.x.as_f32()
+            - command_palette_bounds_before.origin.x.as_f32())
+        .abs()
+            <= 1.0,
+        "按需更新按钮出现时不应挤动既有右侧工具区按钮位置"
     );
 
     // 先打开设置页并停留在其他分类且残留搜索词，验证点击顶栏更新图标会清空过滤并直达「关于」。

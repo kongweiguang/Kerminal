@@ -258,3 +258,33 @@ fn floating_surfaces_keep_content_readable_without_a_backdrop_filter() {
         }
     }
 }
+
+/// 桌面窗口初始化使用的公开投影入口必须与 `BackgroundMaterials::project` 保持单一真源。
+///
+/// @author kongweiguang
+#[test]
+fn window_background_for_settings_matches_material_projection() {
+    use crate::window_background_for_settings;
+    use kerminal_application::preferences::SettingsSnapshot;
+
+    assert_eq!(
+        window_background_for_settings(None),
+        WindowBackgroundAppearance::Opaque
+    );
+    let mut snapshot = SettingsSnapshot::default();
+    assert_eq!(
+        window_background_for_settings(Some(&snapshot)),
+        WindowBackgroundAppearance::Opaque
+    );
+    snapshot.window_opacity = 82;
+    snapshot.window_backdrop = WindowBackdrop::Blurred;
+    assert_eq!(
+        window_background_for_settings(Some(&snapshot)),
+        WindowBackgroundAppearance::Blurred
+    );
+    snapshot.window_backdrop = WindowBackdrop::Transparent;
+    assert_eq!(
+        window_background_for_settings(Some(&snapshot)),
+        WindowBackgroundAppearance::Transparent
+    );
+}
