@@ -5703,10 +5703,11 @@ impl RootView {
 
     /// 打开并激活当前窗口的单例设置临时标签；若已打开仅切回激活态，不丢失用户当前分类或滚动位置。
     ///
-    /// 主机编辑模态处于激活态（未挂起）时不越过模态抢占设置；收起窄窗抽屉并下一帧聚焦设置页首控件。
+    /// 供工作区快捷键、工具栏与 macOS 原生应用菜单共享；主机编辑模态处于激活态（未挂起）时
+    /// 不越过模态抢占设置；收起窄窗抽屉并下一帧聚焦设置页首控件。
     ///
     /// @author kongweiguang
-    pub(super) fn open_preferences_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_preferences_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.connections_modal_is_active() {
             return;
         }

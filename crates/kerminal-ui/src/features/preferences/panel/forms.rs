@@ -151,10 +151,7 @@ impl PreferencesPanel {
             ),
             (
                 &self.settings_inputs.background_path,
-                crate::locale::text(
-                    r"例如 C:\Users\name\Pictures\bg.png",
-                    r"For example C:\Users\name\Pictures\bg.png",
-                ),
+                background_path_placeholder(),
             ),
             (
                 &self.settings_inputs.background_opacity,
@@ -287,10 +284,7 @@ impl PreferencesPanel {
                 SettingsTextField::Scrollback,
             ),
             (
-                crate::locale::text(
-                    r"例如 C:\Users\name\Pictures\bg.png",
-                    r"For example C:\Users\name\Pictures\bg.png",
-                ),
+                background_path_placeholder(),
                 SettingsTextField::BackgroundPath,
             ),
             (
@@ -492,4 +486,21 @@ pub(super) fn set_textarea(
     cx: &mut Context<PreferencesPanel>,
 ) {
     input.update(cx, |state, cx| state.set_value(value, window, cx));
+}
+
+/// 按当前操作系统返回背景图片路径示例，避免在 macOS/Linux 上出现 Windows 盘符路径占位符。
+///
+/// @author kongweiguang
+fn background_path_placeholder() -> SharedString {
+    #[cfg(windows)]
+    {
+        crate::locale::text(
+            r"例如 C:\Users\name\Pictures\bg.png",
+            r"For example C:\Users\name\Pictures\bg.png",
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        crate::locale::text("例如 ~/Pictures/bg.png", "For example ~/Pictures/bg.png")
+    }
 }

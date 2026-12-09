@@ -145,3 +145,89 @@ fn registered_wrapper_overrides_ime_only_for_enabled_macos_option() {
     let disabled = TerminalImePreferenceHandler::new((), false);
     assert_eq!(disabled.ime_override_for_option(true, true), None);
 }
+
+/// 终端画布输入处理器始终禁用 macOS 长按字符弹层，避免长按 hjkl 等按键中断重复。
+///
+/// @author kongweiguang
+#[test]
+fn terminal_input_handler_disables_apple_press_and_hold() {
+    use gpui_kit::{App, Bounds, InputHandler, Pixels, Point, UTF16Selection, Window};
+    use std::ops::Range;
+
+    struct StubInputHandler;
+
+    impl InputHandler for StubInputHandler {
+        fn selected_text_range(
+            &mut self,
+            _ignore_disabled_input: bool,
+            _window: &mut Window,
+            _cx: &mut App,
+        ) -> Option<UTF16Selection> {
+            None
+        }
+
+        fn marked_text_range(
+            &mut self,
+            _window: &mut Window,
+            _cx: &mut App,
+        ) -> Option<Range<usize>> {
+            None
+        }
+
+        fn text_for_range(
+            &mut self,
+            _range_utf16: Range<usize>,
+            _adjusted_range: &mut Option<Range<usize>>,
+            _window: &mut Window,
+            _cx: &mut App,
+        ) -> Option<String> {
+            None
+        }
+
+        fn replace_text_in_range(
+            &mut self,
+            _replacement_range: Option<Range<usize>>,
+            _text: &str,
+            _window: &mut Window,
+            _cx: &mut App,
+        ) {
+        }
+
+        fn replace_and_mark_text_in_range(
+            &mut self,
+            _range_utf16: Option<Range<usize>>,
+            _new_text: &str,
+            _new_selected_range: Option<Range<usize>>,
+            _window: &mut Window,
+            _cx: &mut App,
+        ) {
+        }
+
+        fn unmark_text(&mut self, _window: &mut Window, _cx: &mut App) {}
+
+        fn bounds_for_range(
+            &mut self,
+            _range_utf16: Range<usize>,
+            _window: &mut Window,
+            _cx: &mut App,
+        ) -> Option<Bounds<Pixels>> {
+            None
+        }
+
+        fn character_index_for_point(
+            &mut self,
+            _point: Point<Pixels>,
+            _window: &mut Window,
+            _cx: &mut App,
+        ) -> Option<usize> {
+            None
+        }
+
+        fn apple_press_and_hold_enabled(&mut self) -> bool {
+            true
+        }
+    }
+
+    let mut handler = TerminalImePreferenceHandler::new(StubInputHandler, false);
+    assert!(!handler.apple_press_and_hold_enabled());
+}

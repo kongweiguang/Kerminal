@@ -57,15 +57,17 @@ const TOP_BAR_TOOLBAR_ITEM_GAP: f32 = 4.0;
 const TOP_BAR_ZONE_CHROME_WIDTH: f32 = 14.0;
 /// 标签轨道左侧前导留白（`pl_1()`，逻辑像素）。
 const TOP_BAR_TABS_LEAD_PADDING: f32 = 4.0;
-/// Windows 标题栏保底窗口拖动区宽度（逻辑像素），与 `windows_title_bar.rs` 保持一致。
-#[cfg(target_os = "windows")]
-const WINDOWS_TITLE_BAR_BASE_CHROME_WIDTH: f32 = 64.0;
+/// 标题栏保底窗口拖动区宽度（逻辑像素），各平台统一遵循 design.md §2.1。
+const TITLE_BAR_DRAG_SPACE_WIDTH: f32 = 64.0;
 /// Windows 单个窗口控制按钮（最小化/最大化/关闭）占用的逻辑宽度。
 #[cfg(target_os = "windows")]
 const WINDOWS_TITLE_BAR_CONTROL_WIDTH: f32 = 34.0;
-/// 非 Windows 平台标题栏系统按钮与安全留白的合计保留宽度。
+/// 非 Windows 平台标题栏系统按钮与 64px 保底拖动区的合计保留宽度。
 #[cfg(not(target_os = "windows"))]
-const NON_WINDOWS_TITLE_BAR_SYSTEM_CHROME_WIDTH: f32 = 140.0;
+const NON_WINDOWS_TITLE_BAR_SYSTEM_CHROME_WIDTH: f32 = 80.0 + TITLE_BAR_DRAG_SPACE_WIDTH;
+/// macOS 原生全屏隐藏交通灯后，仅保留 12px 左内边距与 64px 保底拖动区。
+#[cfg(target_os = "macos")]
+const MACOS_FULLSCREEN_TITLE_BAR_CHROME_WIDTH: f32 = 12.0 + TITLE_BAR_DRAG_SPACE_WIDTH;
 /// 主机侧栏底栏按钮水平间距（逻辑像素），与 `gap_1()` 对齐。
 const SIDEBAR_FOOTER_ITEM_GAP: f32 = 4.0;
 /// 紧凑文件栏含两行工具栏、列头和传输条；低于该高度时正文只剩一行，底部停靠按可用空间夹紧。
@@ -1720,11 +1722,17 @@ pub(super) fn render_workbench(
     let title_bar_system_chrome_width = {
         let supported = window.window_controls();
         let button_count = 1 + usize::from(supported.minimize) + usize::from(supported.maximize);
-        WINDOWS_TITLE_BAR_BASE_CHROME_WIDTH
+        TITLE_BAR_DRAG_SPACE_WIDTH
             + WINDOWS_TITLE_BAR_CONTROL_WIDTH * button_count as f32
             + top_bar_zones_chrome_width
     };
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    let title_bar_system_chrome_width = if window.is_fullscreen() {
+        MACOS_FULLSCREEN_TITLE_BAR_CHROME_WIDTH
+    } else {
+        NON_WINDOWS_TITLE_BAR_SYSTEM_CHROME_WIDTH
+    } + top_bar_zones_chrome_width;
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     let title_bar_system_chrome_width =
         NON_WINDOWS_TITLE_BAR_SYSTEM_CHROME_WIDTH + top_bar_zones_chrome_width;
 
@@ -1898,7 +1906,22 @@ pub(super) fn render_workbench(
                 .child(root.workspace_tabs_view.clone()),
         );
     #[cfg(not(target_os = "windows"))]
-    let tabs_bar = tabs_bar.when_some(top_right_toolbar, |bar, toolbar| bar.child(toolbar));
+    let title_content = title_content
+        .child(tabs_bar)
+        .child(
+            div()
+                .id("workbench-title-bar-drag-space")
+                .debug_selector(|| "workbench-title-bar-drag-space".to_owned())
+                .w(px(TITLE_BAR_DRAG_SPACE_WIDTH))
+                .h_full()
+                .flex_shrink_0()
+                .window_control_area(gpui_kit::WindowControlArea::Drag),
+        )
+        .when_some(top_right_toolbar, |content, toolbar| {
+            content.child(div().h_full().flex().items_center().pr_1().child(toolbar))
+        })
+        .into_any_element();
+    #[cfg(target_os = "windows")]
     let title_content = title_content.child(tabs_bar).into_any_element();
 
     #[cfg(target_os = "windows")]

@@ -204,11 +204,12 @@ impl<H: InputHandler> InputHandler for TerminalImePreferenceHandler<H> {
         self.inner.text_length_utf16(window, cx)
     }
 
-    /// 委托按住字符键行为，不改变 macOS 长按字符弹层策略。
+    /// 终端画布禁用 macOS 长按重音字符弹层，保证方向/Vim 移动与常规按键长按正常连续重复；
+    /// 普通输入框与编辑器仍沿用 GPUI 默认策略。
     ///
     /// @author kongweiguang
     fn apple_press_and_hold_enabled(&mut self) -> bool {
-        self.inner.apple_press_and_hold_enabled()
+        false
     }
 
     /// 委托文本输入接受状态，避免 modifier 改变时切换平台 IME 焦点。
