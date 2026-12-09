@@ -490,6 +490,11 @@ pub trait Platform: 'static {
     fn open_with_system(&self, path: &Path);
 
     fn on_quit(&self, callback: Box<dyn FnMut() -> bool>);
+    /// 注册外部终止请求（如 macOS Dock 退出）钩子；返回 `true` 表示应用已接管退出门禁，
+    /// 平台不再直接结束事件循环，改由应用在确认与收尾完成后调用 `quit()`。
+    ///
+    /// @author kongweiguang
+    fn on_quit_requested(&self, _callback: Box<dyn FnMut() -> bool>) {}
     fn on_reopen(&self, callback: Box<dyn FnMut()>);
     /// Registers the callback invoked when the system is about to sleep.
     fn on_system_sleep(&self, callback: Box<dyn FnMut()>);

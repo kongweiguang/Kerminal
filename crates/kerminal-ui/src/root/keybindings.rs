@@ -329,6 +329,14 @@ impl RootKeybindingRuntime {
     pub(super) fn clear_terminal_shortcut_keys(&mut self) {
         self.terminal_shortcut_keys.clear();
     }
+
+    /// 读取指定动作在当前平台的单键 GPUI 快捷键表达，供 macOS 原生菜单栏同步绑定。
+    ///
+    /// @author kongweiguang
+    pub(super) fn single_stroke_binding(&self, action: KeybindingAction) -> Option<String> {
+        self.compiled
+            .single_stroke_binding(action, KeybindingPlatform::current())
+    }
 }
 
 /// 纯 Shift 仍会产生文本，因此不能让单字符快捷键截获大小写输入或启动不可见 chord。

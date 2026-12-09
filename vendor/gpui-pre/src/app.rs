@@ -364,6 +364,26 @@ impl Application {
         self
     }
 
+    /// Invokes a handler when the OS requests application termination (e.g. macOS Dock Quit).
+    /// Returning `true` tells the platform that the application has taken over the quit gate
+    /// and will call `cx.quit()` once unsaved-work prompts and shutdown finish.
+    ///
+    /// @author kongweiguang
+    pub fn on_quit_requested<F>(&self, mut callback: F) -> &Self
+    where
+        F: 'static + FnMut(&mut App) -> bool,
+    {
+        let this = Rc::downgrade(&self.0);
+        self.0
+            .borrow_mut()
+            .platform
+            .on_quit_requested(Box::new(move || {
+                this.upgrade()
+                    .is_some_and(|app| callback(&mut app.borrow_mut()))
+            }));
+        self
+    }
+
     /// Invokes a handler when an already-running application is launched.
     /// On macOS, this can occur when the application icon is double-clicked or the app is launched via the dock.
     pub fn on_reopen<F>(&self, mut callback: F) -> &Self

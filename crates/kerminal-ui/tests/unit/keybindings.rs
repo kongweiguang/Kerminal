@@ -684,3 +684,53 @@ fn malformed_binding_is_reported_without_panicking() {
     assert_eq!(resolution.action, None);
     assert!(!resolution.pending);
 }
+
+/// macOS 原生菜单栏快捷键同步只提取单键绑定，清空或多键序列返回 `None`，避免劫持旧按键。
+///
+/// @author kongweiguang
+#[test]
+fn single_stroke_binding_tracks_rebind_clear_and_ignores_chords() {
+    let default_quit = preference(
+        "application.quit",
+        "",
+        "Ctrl+Shift+Q",
+        "Cmd+Q",
+        KeybindingScope::Global,
+    );
+    let rebound_settings = preference(
+        "settings.open",
+        "",
+        "Ctrl+,",
+        "Cmd+Shift+,",
+        KeybindingScope::Global,
+    );
+    let compiled =
+        CompiledKeybindings::compile(&[default_quit, rebound_settings], KeybindingPlatform::Mac);
+    assert_eq!(
+        compiled.single_stroke_binding(KeybindingAction::ApplicationQuit, KeybindingPlatform::Mac),
+        Some("cmd-q".to_owned())
+    );
+    assert_eq!(
+        compiled.single_stroke_binding(KeybindingAction::SettingsOpen, KeybindingPlatform::Mac),
+        Some("cmd-shift-,".to_owned())
+    );
+
+    let cleared_quit = preference("application.quit", "", "", "", KeybindingScope::Global);
+    let chord_settings = preference(
+        "settings.open",
+        "",
+        "",
+        "Cmd+K Cmd+S",
+        KeybindingScope::Global,
+    );
+    let updated =
+        CompiledKeybindings::compile(&[cleared_quit, chord_settings], KeybindingPlatform::Mac);
+    assert_eq!(
+        updated.single_stroke_binding(KeybindingAction::ApplicationQuit, KeybindingPlatform::Mac),
+        None
+    );
+    assert_eq!(
+        updated.single_stroke_binding(KeybindingAction::SettingsOpen, KeybindingPlatform::Mac),
+        None
+    );
+}

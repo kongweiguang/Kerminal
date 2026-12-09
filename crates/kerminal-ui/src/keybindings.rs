@@ -577,6 +577,24 @@ impl CompiledKeybindings {
         &self.diagnostics
     }
 
+    /// 返回指定动作当前的单键 GPUI 快捷键表达（未绑定或多键序列返回 `None`），
+    /// 供 macOS 原生菜单栏同步真实快捷键提示与无窗口回退绑定。
+    ///
+    /// @author kongweiguang
+    pub fn single_stroke_binding(
+        &self,
+        action: KeybindingAction,
+        platform: KeybindingPlatform,
+    ) -> Option<String> {
+        let os = platform.operating_system();
+        self.keymap
+            .bindings_for_action(&KerminalShortcutAction { action })
+            .find_map(|binding| {
+                let strokes = binding.keystrokes();
+                (strokes.len() == 1).then(|| strokes[0].unparse(os))
+            })
+    }
+
     /// 通过 GPUI Keymap 解析当前输入；焦点、重复和 IME 门禁优先于动作匹配。
     pub fn resolve(
         &self,

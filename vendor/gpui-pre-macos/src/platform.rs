@@ -194,6 +194,7 @@ pub(crate) struct MacPlatformState {
     on_system_wake: Option<Box<dyn FnMut()>>,
     system_power_observers_registered: bool,
     quit: Option<Box<dyn FnMut() -> bool>>,
+    quit_requested: Option<Box<dyn FnMut() -> bool>>,
     menu_command: Option<Box<dyn FnMut(&dyn Action)>>,
     validate_menu_command: Option<Box<dyn FnMut(&dyn Action) -> bool>>,
     will_open_menu: Option<Box<dyn FnMut()>>,
@@ -258,6 +259,7 @@ impl MacPlatform {
             find_pasteboard: Pasteboard::find(),
             reopen: None,
             quit: None,
+            quit_requested: None,
             menu_command: None,
             validate_menu_command: None,
             will_open_menu: None,
@@ -1063,6 +1065,10 @@ impl Platform for MacPlatform {
         self.0.lock().quit = Some(callback);
     }
 
+    fn on_quit_requested(&self, callback: Box<dyn FnMut() -> bool>) {
+        self.0.lock().quit_requested = Some(callback);
+    }
+
     fn on_reopen(&self, callback: Box<dyn FnMut()>) {
         self.0.lock().reopen = Some(callback);
     }
@@ -1489,15 +1495,30 @@ fn run_quit_callback(platform: &MacPlatform) {
     }
 }
 
-/// 拦截外部 AppKit 终止请求（如 Dock 退出），改为有序退出事件循环，让 Rust 宿主完成资源回收。
+/// 拦截外部 AppKit 终止请求（如 Dock 退出）：优先交由应用注册的 `on_quit_requested` 走
+/// 未保存草稿与多窗口退出门禁；未注册或未接管时回退为有序停止事件循环，让 Rust 宿主完成资源回收。
 ///
 /// @author kongweiguang
 extern "C-unwind" fn should_terminate(
-    _: &AnyObject,
+    this: &AnyObject,
     _: Sel,
     _: *mut AnyObject,
 ) -> NSApplicationTerminateReply {
-    stop_application_run_loop(ptr::null_mut());
+    let platform = unsafe { get_mac_platform(this) };
+    let handled = {
+        let mut lock = platform.0.lock();
+        if let Some(mut callback) = lock.quit_requested.take() {
+            drop(lock);
+            let handled = callback();
+            platform.0.lock().quit_requested.get_or_insert(callback);
+            handled
+        } else {
+            false
+        }
+    };
+    if !handled {
+        stop_application_run_loop(ptr::null_mut());
+    }
     NSApplicationTerminateReply::TerminateCancel
 }
 

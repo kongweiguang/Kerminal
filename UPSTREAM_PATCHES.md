@@ -24,7 +24,7 @@
 
 ## `gpui-pre-macos` 0.3.14
 
-- `MacPlatform::quit` stops the AppKit run loop (`-[NSApplication stop:]` + synthetic `ApplicationDefined` event) instead of invoking `-[NSApplication terminate:]`, and `MacPlatform::run` runs the GPUI quit callback once right after `-[NSApplication run]` returns. `GPUIApplicationDelegate::applicationShouldTerminate:` redirects external termination (e.g. Dock Quit) to the same clean run-loop stop. This lets Rust callers finish host finalization, Tokio runtime shutdown, log flushing, and fatal exit-code propagation on macOS just like Windows and Linux.
+- `MacPlatform::quit` stops the AppKit run loop (`-[NSApplication stop:]` + synthetic `ApplicationDefined` event) instead of invoking `-[NSApplication terminate:]`, and `MacPlatform::run` runs the GPUI quit callback once right after `-[NSApplication run]` returns. `Platform::on_quit_requested` / `Application::on_quit_requested` lets `GPUIApplicationDelegate::applicationShouldTerminate:` forward external macOS termination (e.g. Dock Quit) through the application's quit gate (falling back to the same clean run-loop stop when unhandled). This lets Rust callers finish unsaved-work prompts, host finalization, Tokio runtime shutdown, log flushing, and fatal exit-code propagation on macOS just like Windows and Linux.
 - `MacWindow::activate` and `MacWindow::set_window_visibility(true)` call `deminiaturize:` when the window is minimized so tray, Dock reopen, and `kerminal://` activation reliably restore minimized windows.
 - `create_menu_item` passes `&*submenu` (an `NSMenu`) rather than `&*item` (an `NSMenuItem`) to `-[NSApplication setServicesMenu:]`.
 

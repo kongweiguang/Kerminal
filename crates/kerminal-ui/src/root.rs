@@ -5701,6 +5701,19 @@ impl RootView {
         self.open_preferences_tab(window, cx);
     }
 
+    /// 返回当前生效的 `settings.open` 与 `application.quit` 单键 GPUI 快捷键，
+    /// 供 macOS 原生菜单栏按用户配置动态刷新 `⌘,` / `⌘Q` 提示，并在用户清空或改键后不劫持旧按键。
+    ///
+    /// @author kongweiguang
+    pub fn macos_menu_keybindings(&self) -> (Option<String>, Option<String>) {
+        (
+            self.keybinding_runtime
+                .single_stroke_binding(crate::keybindings::KeybindingAction::SettingsOpen),
+            self.keybinding_runtime
+                .single_stroke_binding(crate::keybindings::KeybindingAction::ApplicationQuit),
+        )
+    }
+
     /// 打开并激活当前窗口的单例设置临时标签；若已打开仅切回激活态，不丢失用户当前分类或滚动位置。
     ///
     /// 供工作区快捷键、工具栏与 macOS 原生应用菜单共享；主机编辑模态处于激活态（未挂起）时

@@ -106,7 +106,9 @@ use crate::host_coordinator::{
 };
 use crate::runtime::ApplicationRuntime;
 #[cfg(target_os = "macos")]
-use gpui_kit::{KeyBinding, Menu, MenuItem, OsAction, SystemMenuType};
+use gpui_kit::{
+    KeyBinding, KeyBindingContextPredicate, Menu, MenuItem, NoAction, OsAction, SystemMenuType,
+};
 
 const APPLICATION_ID: &str = "io.github.kongweiguang.kerminal";
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(12);
@@ -1406,7 +1408,22 @@ fn run_native_ui(
     #[cfg(target_os = "macos")]
     let reopen_window_handle = Arc::new(Mutex::new(None::<gpui_kit::AnyWindowHandle>));
     #[cfg(target_os = "macos")]
+    let macos_quit_root: Rc<RefCell<Option<gpui_kit::WeakEntity<RootView>>>> =
+        Rc::new(RefCell::new(None));
+    #[cfg(target_os = "macos")]
     {
+        let quit_root = macos_quit_root.clone();
+        application.on_quit_requested(move |cx| {
+            let Some(root) = quit_root.borrow().as_ref().and_then(|weak| weak.upgrade()) else {
+                return false;
+            };
+            tracing::info!(event = "MACOS_EXTERNAL_QUIT_REQUESTED");
+            root.update(cx, |root, cx| {
+                root.request_quit(QuitIntent::Exit, cx);
+            });
+            true
+        });
+
         let reopen_window_handle = reopen_window_handle.clone();
         application.on_reopen(move |cx| {
             let window_handle = *reopen_window_handle
@@ -1515,6 +1532,7 @@ fn run_native_ui(
                 *reopen_window_handle
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(window.window_handle());
+                *macos_quit_root.borrow_mut() = Some(root.downgrade());
 
                 install_macos_menus(desktop_windows.clone(), root.clone(), cx);
             }
@@ -1894,12 +1912,101 @@ fn install_macos_menus(
     cx.bind_keys([
         KeyBinding::new("cmd-h", MacHide, None),
         KeyBinding::new("cmd-alt-h", MacHideOthers, None),
-        KeyBinding::new("cmd-q", MacApplicationQuit, None),
         KeyBinding::new("cmd-m", MacMinimizeWindow, None),
         KeyBinding::new("ctrl-cmd-f", MacToggleFullScreen, None),
     ]);
 
-    cx.set_menus([
+    // 根据用户真实生效的 `settings.open` / `application.quit` 动态同步原生菜单栏快捷键与
+    // `!KerminalApp` 无窗口回退绑定：窗口聚焦时交由 `RootKeybindingRuntime`，用户清空或改键后
+    // AppKit 菜单不再通过 `performKeyEquivalent:` 拦截旧的 `Cmd+Q` / `Cmd+,`。
+    let applied_menu_bindings: Rc<RefCell<(Option<String>, Option<String>)>> =
+        Rc::new(RefCell::new((None, None)));
+    let fallback_predicate = KeyBindingContextPredicate::parse("!KerminalApp")
+        .ok()
+        .map(Rc::new);
+    let sync_menu_bindings = {
+        let applied_menu_bindings = applied_menu_bindings.clone();
+        move |desired: (Option<String>, Option<String>), app: &mut App| {
+            let mut applied = applied_menu_bindings.borrow_mut();
+            if *applied == desired {
+                return;
+            }
+            let (old_settings, old_quit) = applied.clone();
+            let (new_settings, new_quit) = desired.clone();
+            let mut updates = Vec::new();
+            if let Some(old_key) = old_settings
+                && let Ok(binding) = KeyBinding::load(
+                    &old_key,
+                    Box::new(NoAction),
+                    fallback_predicate.clone(),
+                    false,
+                    None,
+                    app,
+                )
+            {
+                updates.push(binding);
+            }
+            if let Some(old_key) = old_quit
+                && let Ok(binding) = KeyBinding::load(
+                    &old_key,
+                    Box::new(NoAction),
+                    fallback_predicate.clone(),
+                    false,
+                    None,
+                    app,
+                )
+            {
+                updates.push(binding);
+            }
+            if let Some(new_key) = new_settings
+                && let Ok(binding) = KeyBinding::load(
+                    &new_key,
+                    Box::new(MacOpenSettings),
+                    fallback_predicate.clone(),
+                    false,
+                    None,
+                    app,
+                )
+            {
+                updates.push(binding);
+            }
+            if let Some(new_key) = new_quit
+                && let Ok(binding) = KeyBinding::load(
+                    &new_key,
+                    Box::new(MacApplicationQuit),
+                    fallback_predicate.clone(),
+                    false,
+                    None,
+                    app,
+                )
+            {
+                updates.push(binding);
+            }
+            if !updates.is_empty() {
+                app.bind_keys(updates);
+            }
+            *applied = desired;
+            app.set_menus(build_macos_menus());
+        }
+    };
+
+    cx.set_menus(build_macos_menus());
+    let initial = primary_root.read(cx).macos_menu_keybindings();
+    sync_menu_bindings(initial, cx);
+
+    cx.observe(&primary_root, move |root, app| {
+        let desired = root.read(app).macos_menu_keybindings();
+        sync_menu_bindings(desired, app);
+    })
+    .detach();
+}
+
+/// 构造 macOS 原生菜单栏树；每次动态快捷键变更后复用同一声明重新同步给 AppKit。
+///
+/// @author kongweiguang
+#[cfg(target_os = "macos")]
+fn build_macos_menus() -> [Menu; 3] {
+    [
         Menu::new("Kerminal").items([
             MenuItem::action("Settings…", MacOpenSettings),
             MenuItem::separator(),
@@ -1928,7 +2035,7 @@ fn install_macos_menus(
             MenuItem::action("Minimize", MacMinimizeWindow),
             MenuItem::action("Zoom", MacZoomWindow),
         ]),
-    ]);
+    ]
 }
 
 /// 首次启动、二次启动和系统 URL 共用 Root 用例；显式检查拒收，避免把排队失败当成受理。
