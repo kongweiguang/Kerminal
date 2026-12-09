@@ -2,6 +2,7 @@
 //!
 //! @author kongweiguang
 
+mod pool;
 mod proxy;
 mod ssh;
 mod terminal;
@@ -19,6 +20,7 @@ pub mod telnet;
 
 pub use external_runtime::ExternalRuntimeRegistry;
 pub use known_hosts::KnownHostsStore;
+pub use pool::{PooledRemoteConnectionConfig, PooledRemoteConnectionService};
 pub use rdp::SystemRdpPlatformLauncher;
 pub use rdp_embedded::IronRdpSessionFactory;
 pub use ssh::{

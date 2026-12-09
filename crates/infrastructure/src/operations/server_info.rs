@@ -892,7 +892,10 @@ impl SystemServerInfoCollector {
 
         let mut reused = false;
         let lease = match slot_guard.take() {
-            Some(cached) if cached.last_used_at.elapsed() <= self.lease_pool.idle_ttl => {
+            Some(cached)
+                if cached.last_used_at.elapsed() <= self.lease_pool.idle_ttl
+                    && cached.lease.is_alive() =>
+            {
                 reused = true;
                 cached.lease
             }

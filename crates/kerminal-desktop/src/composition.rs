@@ -75,8 +75,8 @@ use kerminal_infrastructure::{
     configuration_sync::EntitySyncRepository,
     connections::{
         ExternalRuntimeRegistry, FileSshConfigImportService, KnownHostsStore,
-        RusshRemoteConnectionDependencies, RusshRemoteConnectionService,
-        SshSessionTransportFactory, SystemRdpPlatformLauncher,
+        PooledRemoteConnectionService, RusshRemoteConnectionDependencies,
+        RusshRemoteConnectionService, SshSessionTransportFactory, SystemRdpPlatformLauncher,
         management::{AtomicHostCredentialCleanup, HostConfigurationRepository},
         probe::SystemConnectionProbe,
         rdp_embedded::IronRdpSessionFactory,
@@ -211,6 +211,8 @@ pub struct DesktopComposition {
     connection_probe_backend: Arc<SystemConnectionProbe>,
     /// 保留 SSH adapter 的唯一 owner，以便与消费者并行关闭 intake 并等待真实回收。
     remote_connection_backend: Arc<RusshRemoteConnectionService>,
+    /// 辅助 SSH 操作（命令建议、SFTP 交互浏览、监控、短命令）共享的按主机复用连接池。
+    pooled_remote_connections: Arc<PooledRemoteConnectionService>,
     operations: Arc<OperationsService>,
     transfers: TransferService,
     session_logs: SessionLogStore,
@@ -407,13 +409,21 @@ impl DesktopComposition {
             Arc::new(KnownHostsStore::new(storage.clone(), writable));
         let remote_connection_backend = Arc::new(RusshRemoteConnectionService::new(
             RusshRemoteConnectionDependencies {
-                hosts: runtime_hosts,
+                hosts: runtime_hosts.clone(),
                 credentials: runtime_credentials,
                 known_hosts: known_hosts.clone(),
             },
         ));
-        let remote_connections: Arc<dyn RemoteConnectionService> =
+        let raw_remote_connections: Arc<dyn RemoteConnectionService> =
             remote_connection_backend.clone();
+        // 交互 PTY、端口转发与批量传输保留独占连接，其余辅助 Exec/SFTP 经连接池按主机复用，
+        // 避免频繁切目录或面板跟随触发高频新建 TCP+SSH 握手。
+        let pooled_remote_connections = Arc::new(PooledRemoteConnectionService::new(
+            raw_remote_connections.clone(),
+            runtime_hosts,
+        ));
+        let remote_connections: Arc<dyn RemoteConnectionService> =
+            pooled_remote_connections.clone();
 
         let credential_vault: Arc<dyn CredentialVaultRepository> = vault.clone();
         let credential_service = CredentialService::new(credential_vault);
@@ -507,7 +517,7 @@ impl DesktopComposition {
         let local_transport: Arc<dyn SessionTransportFactory> =
             Arc::new(LocalPtySessionTransportFactory::new());
         let ssh_transport: Arc<dyn SessionTransportFactory> = Arc::new(
-            SshSessionTransportFactory::new(remote_connections.clone())
+            SshSessionTransportFactory::new(raw_remote_connections.clone())
                 .with_host_management(host_management.clone()),
         );
         let telnet_transport: Arc<dyn SessionTransportFactory> = Arc::new(
@@ -518,7 +528,7 @@ impl DesktopComposition {
             Arc::new(serial_factory.registry());
         let serial_transport: Arc<dyn SessionTransportFactory> = Arc::new(serial_factory);
         let container_transport: Arc<dyn SessionTransportFactory> = Arc::new(
-            ContainerSessionTransportFactory::new(remote_connections.clone()),
+            ContainerSessionTransportFactory::new(raw_remote_connections.clone()),
         );
         let session_factory = Arc::new(
             CompositeSessionTransportFactory::new(local_transport)
@@ -583,7 +593,7 @@ impl DesktopComposition {
                 remote_connections.clone(),
             ));
         let port_forward_runtime: Arc<dyn PortForwardRuntime> =
-            Arc::new(SshPortForwardRuntime::new(remote_connections.clone()));
+            Arc::new(SshPortForwardRuntime::new(raw_remote_connections.clone()));
         let bookmark_repository: Arc<dyn FileBookmarkRepository> =
             Arc::new(JsonFileBookmarkRepository::new(config_root.clone()));
         let local_files: Arc<dyn FileAccessProvider> = Arc::new(LocalFileProvider);
@@ -657,7 +667,7 @@ impl DesktopComposition {
             .with_terminal_proxy(commands.clone()),
         );
         let transfer_backends: Vec<Arc<dyn TransferBackend>> = vec![
-            Arc::new(SftpTransferBackend::new(remote_connections.clone())),
+            Arc::new(SftpTransferBackend::new(raw_remote_connections)),
             Arc::new(ContainerTransferBackend::new(
                 operations_command_executor.clone(),
             )),
@@ -843,6 +853,7 @@ impl DesktopComposition {
             sessions,
             connection_probe_backend,
             remote_connection_backend,
+            pooled_remote_connections,
             operations,
             transfers,
             session_logs,
@@ -918,7 +929,7 @@ impl DesktopComposition {
         let session_service: Arc<dyn SessionService> = self.sessions.clone();
         let profiles = self.app_services.profiles.clone();
         let remote_connections: Arc<dyn RemoteConnectionService> =
-            self.remote_connection_backend.clone();
+            self.pooled_remote_connections.clone();
         let files = self.app_services.files.clone();
         let port_forwards = self.operations.port_forwards.clone();
         let mcp_runtime = self.mcp_runtime.clone();
@@ -1051,6 +1062,7 @@ impl DesktopComposition {
         let remote_command_suggestions = &self.remote_command_suggestions;
         let auto_sync = &mut self.auto_sync;
         let remote_connection_backend = &self.remote_connection_backend;
+        let pooled_remote_connections = &self.pooled_remote_connections;
         let connection_probe_backend = &self.connection_probe_backend;
         let sessions = &self.sessions;
         let rdp_platform = &self.rdp_platform;
@@ -1092,6 +1104,7 @@ impl DesktopComposition {
                     watcher_result,
                     suggestion_result,
                     auto_sync_result,
+                    ssh_pool_result,
                     ssh_result,
                     connection_probe_result,
                     (task_executor_result, session_result, rdp_result, embedded_rdp_result),
@@ -1110,6 +1123,7 @@ impl DesktopComposition {
                             None => Ok(()),
                         }
                     },
+                    pooled_remote_connections.shutdown_until(deadline),
                     remote_connection_backend.shutdown_until(deadline),
                     connection_probe_backend.shutdown_until(deadline),
                     join_session_dependent_shutdowns(
@@ -1132,6 +1146,7 @@ impl DesktopComposition {
                     ("configuration_watcher", watcher_result),
                     ("command_suggestions", suggestion_result),
                     ("auto_sync", auto_sync_result),
+                    ("ssh_pool", ssh_pool_result),
                     ("ssh", ssh_result),
                     ("connection_probe", connection_probe_result),
                     ("task_executor", task_executor_result),

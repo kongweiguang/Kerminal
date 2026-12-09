@@ -526,6 +526,13 @@ impl RemoteConnectionLease {
         self.inner.shell_kind()
     }
 
+    /// 检查底层 SSH 传输是否仍处于可用状态；连接池借出前用它提前淘汰已断线的旧租约。
+    ///
+    /// @author kongweiguang
+    pub fn is_alive(&self) -> bool {
+        self.inner.is_alive()
+    }
+
     /// 返回自有 shell transport 交给 SessionService；连接层不维护第二个 PTY/session registry。
     pub async fn open_terminal(
         &self,
@@ -635,6 +642,12 @@ pub trait RemoteConnectionHandle: Send + Sync {
     /// 返回此已认证连接上通过 nonce 应答确认的 shell 类型，无法确定时保持 Unknown。
     fn shell_kind(&self) -> RemoteShellKind {
         RemoteShellKind::Unknown
+    }
+    /// 检查底层传输是否仍可复用；默认返回 true 以保持既有测试夹具兼容。
+    ///
+    /// @author kongweiguang
+    fn is_alive(&self) -> bool {
+        true
     }
     /// 打开 shell channel 并转换成共享 SessionService 使用的 transport。
     async fn open_terminal(

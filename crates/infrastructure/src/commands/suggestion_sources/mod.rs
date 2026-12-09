@@ -66,10 +66,10 @@ const HOST_FAILURE_INITIAL_BACKOFF: Duration = Duration::from_secs(10);
 const HOST_FAILURE_MAX_BACKOFF: Duration = Duration::from_secs(60);
 const HOST_AUTH_FAILURE_BACKOFF: Duration = Duration::from_secs(60);
 const HOST_FAILURE_CAPACITY: usize = 64;
-const DIRECTORY_CACHE_TTL: Duration = Duration::from_secs(30);
+const DIRECTORY_CACHE_TTL: Duration = Duration::from_secs(60);
 const COMMAND_CACHE_TTL: Duration = Duration::from_secs(300);
 const GIT_CACHE_TTL: Duration = Duration::from_secs(60);
-const DIRECTORY_CACHE_CAPACITY: usize = 32;
+const DIRECTORY_CACHE_CAPACITY: usize = 128;
 const COMMAND_CACHE_CAPACITY: usize = 64;
 const GIT_CACHE_CAPACITY: usize = 64;
 const SHELL_CACHE_CAPACITY: usize = 64;
@@ -171,7 +171,7 @@ pub struct RemoteCommandSuggestionProvider {
     host_failures: HostFailureBackoff,
     host_shells: BoundedAsyncCache<String, (RemoteShellKind, RemoteShellDialect)>,
     directories: BoundedAsyncCache<(String, String), Vec<CachedDirectoryEntry>>,
-    executables: BoundedAsyncCache<(String, String, String), Vec<String>>,
+    executables: BoundedAsyncCache<(String, String), Vec<String>>,
     git_refs: BoundedAsyncCache<(String, String), Vec<String>>,
     git_remotes: BoundedAsyncCache<(String, String), Vec<String>>,
 }
@@ -508,6 +508,9 @@ impl RemoteCommandSuggestionProvider {
             path: path.clone(),
         };
         if !self.policy.allows(source) {
+            return Ok(None);
+        }
+        if !self.sftp_allowed_for_host(host_id, cancellation).await? {
             return Ok(None);
         }
         let listing = self
@@ -883,15 +886,17 @@ impl RemoteCommandSuggestionProvider {
         Ok(HostId::parse(value).ok())
     }
 
-    /// 计算缓存键时同时绑定 session 与 cwd，避免在目标切换或 PATH/CWD 变化后串用候选。
+    /// 可执行命令来自远端绝对 PATH 目录（相对 `.` 已在扫描前剔除），与当前 `cwd` 无关；
+    /// 缓存键只绑定 `host_id` 与 `session_id`，避免每次 `cd` 切换目录都失效并重复触发 SSH 建连与 PATH 扫描。
+    ///
+    /// @author kongweiguang
     pub(super) fn command_cache_key(
         host_id: &HostId,
         request: &CommandSuggestionRequest,
-    ) -> (String, String, String) {
+    ) -> (String, String) {
         (
             host_id.as_str().to_owned(),
             request.session_id.clone().unwrap_or_default(),
-            request.cwd.clone().unwrap_or_default(),
         )
     }
 

@@ -50,8 +50,8 @@ use kerminal_infrastructure::{
     commands::{FileCommandCatalogRepository, StaticSpecSuggestionProvider},
     configuration::ConfigurationStore,
     connections::{
-        KnownHostsStore, RusshRemoteConnectionDependencies, RusshRemoteConnectionService,
-        SshSessionTransportFactory,
+        KnownHostsStore, PooledRemoteConnectionService, RusshRemoteConnectionDependencies,
+        RusshRemoteConnectionService, SshSessionTransportFactory,
         management::{AtomicHostCredentialCleanup, HostConfigurationRepository},
         serial::{SerialRuntimeConfig, SerialSessionTransportFactory},
         telnet::{TelnetRuntimeConfig, TelnetSessionTransportFactory},
@@ -94,6 +94,7 @@ pub struct HeadlessCoreComposition {
     plugin_host_api: Arc<PluginHostApiService>,
     sessions: Arc<SessionManager>,
     remote_connection_backend: Arc<RusshRemoteConnectionService>,
+    pooled_remote_connections: Arc<PooledRemoteConnectionService>,
     operations: Arc<OperationsService>,
     transfers: TransferService,
     session_logs: SessionLogStore,
@@ -152,13 +153,20 @@ impl HeadlessCoreComposition {
             Arc::new(KnownHostsStore::new(storage.clone(), writable));
         let remote_connection_backend = Arc::new(RusshRemoteConnectionService::new(
             RusshRemoteConnectionDependencies {
-                hosts: saved_hosts,
+                hosts: saved_hosts.clone(),
                 credentials: vault_credential_resolver.clone(),
                 known_hosts,
             },
         ));
-        let remote_connections: Arc<dyn RemoteConnectionService> =
+        let raw_remote_connections: Arc<dyn RemoteConnectionService> =
             remote_connection_backend.clone();
+        // 无头 MCP 进程同样复用按主机辅助连接池，防止连续 ssh_command / SFTP 调用打爆目标防爆破限制。
+        let pooled_remote_connections = Arc::new(PooledRemoteConnectionService::new(
+            raw_remote_connections.clone(),
+            saved_hosts,
+        ));
+        let remote_connections: Arc<dyn RemoteConnectionService> =
+            pooled_remote_connections.clone();
 
         let credential_vault: Arc<dyn CredentialVaultRepository> = vault.clone();
         let credential_service = CredentialService::new(credential_vault);
@@ -183,7 +191,7 @@ impl HeadlessCoreComposition {
         let local_transport: Arc<dyn SessionTransportFactory> =
             Arc::new(LocalPtySessionTransportFactory::new());
         let ssh_transport: Arc<dyn SessionTransportFactory> = Arc::new(
-            SshSessionTransportFactory::new(remote_connections.clone())
+            SshSessionTransportFactory::new(raw_remote_connections.clone())
                 .with_host_management(host_management.clone()),
         );
         let telnet_transport: Arc<dyn SessionTransportFactory> = Arc::new(
@@ -193,7 +201,7 @@ impl HeadlessCoreComposition {
             SerialSessionTransportFactory::new(SerialRuntimeConfig::default())?,
         );
         let container_transport: Arc<dyn SessionTransportFactory> = Arc::new(
-            ContainerSessionTransportFactory::new(remote_connections.clone()),
+            ContainerSessionTransportFactory::new(raw_remote_connections.clone()),
         );
         let session_factory = Arc::new(
             CompositeSessionTransportFactory::new(local_transport)
@@ -264,7 +272,7 @@ impl HeadlessCoreComposition {
                 remote_connections.clone(),
             ));
         let port_forward_runtime: Arc<dyn PortForwardRuntime> =
-            Arc::new(SshPortForwardRuntime::new(remote_connections.clone()));
+            Arc::new(SshPortForwardRuntime::new(raw_remote_connections.clone()));
         let operations = Arc::new(
             OperationsService::new(
                 operations_command_executor.clone(),
@@ -291,7 +299,7 @@ impl HeadlessCoreComposition {
         let files = FileService::new(vec![local_files, sftp_files], bookmark_repository)?;
 
         let transfer_backends: Vec<Arc<dyn TransferBackend>> = vec![
-            Arc::new(SftpTransferBackend::new(remote_connections.clone())),
+            Arc::new(SftpTransferBackend::new(raw_remote_connections)),
             Arc::new(ContainerTransferBackend::new(operations_command_executor)),
         ];
         // 无窗口子进程的传输任务随子进程存活，使用内存恢复仓储避免污染桌面共享 recovery.json。
@@ -385,6 +393,7 @@ impl HeadlessCoreComposition {
             plugin_host_api,
             sessions,
             remote_connection_backend,
+            pooled_remote_connections,
             operations,
             transfers,
             session_logs,
@@ -431,9 +440,17 @@ impl HeadlessCoreComposition {
         );
         self.operations.begin_shutdown(deadline);
 
-        let (operations_result, transfer_result, ssh_result, task_executor_result, session_result) = tokio::join!(
+        let (
+            operations_result,
+            transfer_result,
+            ssh_pool_result,
+            ssh_result,
+            task_executor_result,
+            session_result,
+        ) = tokio::join!(
             self.operations.shutdown_until(deadline),
             self.transfers.shutdown_until(deadline),
+            self.pooled_remote_connections.shutdown_until(deadline),
             self.remote_connection_backend.shutdown_until(deadline),
             self.task_executor.shutdown_until(deadline),
             self.sessions.close_all_until(deadline),
@@ -442,6 +459,7 @@ impl HeadlessCoreComposition {
         for (resource, result) in [
             ("operations", operations_result),
             ("transfer", transfer_result),
+            ("ssh_pool", ssh_pool_result),
             ("ssh", ssh_result),
             ("task_executor", task_executor_result),
             ("terminal_sessions", session_result),

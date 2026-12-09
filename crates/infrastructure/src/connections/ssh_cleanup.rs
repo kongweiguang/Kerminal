@@ -248,6 +248,61 @@ impl PendingRusshCleanup {
         }
     }
 
+    /// 返回是否仍有待回收的退役 session 或已取消握手，避免热路径在空队列时额外异步调度。
+    ///
+    /// @author kongweiguang
+    pub(super) fn has_pending(&self) -> bool {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        !state.sessions.is_empty() || !state.handshakes.is_empty()
+    }
+
+    /// 在运行期有界回收已取消的握手和最后 Drop 留下的 session，及时归还 256 路由配额并关闭迟到连接。
+    /// 不等待活跃 peer 退出，也不改变同步 Drop 登记语义；未能在预算内完成的项继续保留供下次回收或 shutdown。
+    ///
+    /// @author kongweiguang
+    pub(super) async fn reap_pending_until(&self, deadline: tokio::time::Instant) {
+        self.prune_completed();
+        let (sessions, handshakes) = {
+            let state = self
+                .state
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            (
+                state.sessions.clone(),
+                state.handshakes.values().cloned().collect::<Vec<_>>(),
+            )
+        };
+        for session in sessions.iter().rev() {
+            if session.disconnected.load(Ordering::Acquire) {
+                continue;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                break;
+            }
+            let graceful_deadline = deadline.checked_sub(CLEANUP_GRACE).unwrap_or(deadline);
+            let _ = super::disconnect_one_session_until(
+                session,
+                "Kerminal SSH runtime cleanup",
+                graceful_deadline,
+                deadline,
+            )
+            .await;
+        }
+        for handshake in handshakes {
+            if handshake.is_complete() {
+                continue;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                break;
+            }
+            let _ = handshake.close_until(deadline).await;
+        }
+        self.prune_completed();
+    }
+
     /// 等待所有 lease/channel owner 释放，再用同一绝对期限重试握手和 session 清理。
     pub(super) async fn drain_until(&self, deadline: tokio::time::Instant) -> AppResult<()> {
         while self.active_peer_owners.load(Ordering::Acquire) != 0 {
@@ -497,12 +552,16 @@ impl PendingHandshakeCleanup {
         })
     }
 
-    /// 等待握手结果；超时只退出等待，不丢弃 JoinHandle。
+    /// 等待握手结果；加锁与等待均受同一绝对 deadline 约束，超时只退出等待不丢弃 JoinHandle。
+    ///
+    /// @author kongweiguang
     pub(super) async fn session_until(
         &self,
         deadline: tokio::time::Instant,
     ) -> AppResult<Option<Arc<RusshPeerSession>>> {
-        let mut state = self.state.lock().await;
+        let mut state = tokio::time::timeout_at(deadline, self.state.lock())
+            .await
+            .map_err(|_| AppError::timeout("SSH handshake cleanup state lock"))?;
         match &mut *state {
             HandshakeState::Connected(session) => return Ok(Some(Arc::clone(session))),
             HandshakeState::Complete => return Ok(None),
@@ -557,15 +616,22 @@ impl PendingHandshakeCleanup {
     /// 已关闭任务的重放错误挡住；只有仍在运行、未 join 的握手才保留超时错误重试。
     ///
     /// @author kongweiguang
-    async fn close_until(&self, deadline: tokio::time::Instant) -> AppResult<()> {
+    pub(super) async fn close_until(&self, deadline: tokio::time::Instant) -> AppResult<()> {
         let session = match self.session_until(deadline).await {
             Ok(session) => session,
             Err(error) => {
                 if self.is_complete() {
-                    tracing::warn!(
-                        code = error.public_code().as_str(),
-                        "SSH handshake task ended with an error after join; no session remains"
-                    );
+                    if self.transport_cancel.is_cancelled() {
+                        tracing::debug!(
+                            code = error.public_code().as_str(),
+                            "cancelled SSH handshake task finished after join; no session remains"
+                        );
+                    } else {
+                        tracing::warn!(
+                            code = error.public_code().as_str(),
+                            "SSH handshake task ended with an error after join; no session remains"
+                        );
+                    }
                     return Ok(());
                 }
                 return Err(error);

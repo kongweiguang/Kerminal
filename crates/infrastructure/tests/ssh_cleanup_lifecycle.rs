@@ -193,3 +193,75 @@ async fn expired_shutdown_keeps_cleanup_owner_for_retry() {
     assert_eq!(service.cleanup_status().reserved_route_owners, 0);
     server.shutdown().await;
 }
+
+/// 取消中的 SSH 握手在运行期必须及时回收，不能持续堆积 pending_handshakes 耗尽 256 路由配额。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn cancelled_handshakes_are_reaped_during_runtime_without_leaking_route_owners() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("stalled loopback listener binds");
+    let address = listener.local_addr().expect("listener address");
+    let accept_task = tokio::spawn(async move {
+        let mut sockets = Vec::new();
+        while let Ok((socket, _)) = listener.accept().await {
+            sockets.push(socket);
+        }
+    });
+
+    let host_id = HostId::new();
+    let endpoint = HostEndpoint {
+        host: address.ip().to_string(),
+        port: address.port(),
+        username: "kerminal".to_owned(),
+    };
+    let profile = HostConnectionProfile {
+        host_id: host_id.clone(),
+        protocol: RemoteProtocol::Ssh,
+        endpoint,
+        authentication: Some(SshAuthentication::Password {
+            secret: CredentialRef::new("cleanup-cancel:password").expect("fixed ref is valid"),
+        }),
+        rdp_password: None,
+        route: SshRoute::default(),
+        shell_dialect: RemoteShellDialect::Posix,
+        connect_timeout_ms: 5_000,
+        keepalive_interval_ms: None,
+        forward_agent: false,
+        host_key_policy: Default::default(),
+    };
+    let credentials = Arc::new(TestCredentialResolver::default());
+    credentials.insert_password("cleanup-cancel:password", "test-password");
+    let known_hosts = Arc::new(TestKnownHostsRepository::default());
+    let service = connection_service(profile, credentials, known_hosts);
+
+    for _ in 0..8 {
+        let cancel = CancellationToken::new();
+        let cancel_trigger = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            cancel_trigger.cancel();
+        });
+        let result = service
+            .connect(host_id.clone(), ConnectionIntent::Sftp, cancel)
+            .await;
+        assert!(result.is_err(), "stalled handshake should be cancelled");
+    }
+
+    let status = service.cleanup_status();
+    assert_eq!(
+        status.pending_handshakes, 0,
+        "cancelled handshakes must be reaped during runtime instead of leaking until shutdown"
+    );
+    assert_eq!(
+        status.reserved_route_owners, 0,
+        "cancelled handshakes must release route admission permits during runtime"
+    );
+
+    service
+        .shutdown_until(tokio::time::Instant::now() + Duration::from_secs(3))
+        .await
+        .expect("service shuts down cleanly");
+    accept_task.abort();
+}

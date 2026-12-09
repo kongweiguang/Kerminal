@@ -71,6 +71,8 @@ use ssh_cleanup::{
 
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const CLOSE_OPERATION_TIMEOUT: Duration = Duration::from_secs(5);
+const RUNTIME_CLEANUP_REAP_BUDGET: Duration = Duration::from_millis(250);
+const CANCELLED_HANDSHAKE_JOIN_GRACE: Duration = Duration::from_millis(150);
 const DEFAULT_SSH_KEEPALIVE_MAX: usize = 3;
 const TCP_KEEPALIVE_IDLE: Duration = Duration::from_secs(30);
 const TCP_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(10);
@@ -162,6 +164,14 @@ impl RemoteConnectionService for RusshRemoteConnectionService {
         require_capability(capabilities, intent)?;
         require_ssh_protocol(&profile)?;
         validate_profile(&profile)?;
+        if self.pending_cleanup.has_pending() {
+            let reap_deadline = tokio::time::Instant::now() + RUNTIME_CLEANUP_REAP_BUDGET;
+            tokio::select! {
+                biased;
+                _ = cancel.cancelled() => return Err(AppError::cancelled("SSH 连接已取消")),
+                _ = self.pending_cleanup.reap_pending_until(reap_deadline) => {}
+            }
+        }
         let reservation = self.pending_cleanup.reserve()?;
         let forward_router = Arc::new(ForwardRouter {
             host_key_policy: profile.host_key_policy,
@@ -686,6 +696,23 @@ impl RemoteConnectionHandle for RusshPeer {
     /// 只返回本连接认证后精确 nonce 应答的 shell 类型，不将 Posix 方言猜成 Bash。
     fn shell_kind(&self) -> RemoteShellKind {
         self.shell_kind
+    }
+
+    /// 结合关闭标记与底层 russh Handle 状态判断连接是否仍存活，供连接池借出前快速淘汰死连接。
+    ///
+    /// @author kongweiguang
+    fn is_alive(&self) -> bool {
+        if self.closing.load(Ordering::Acquire) || self.closed.load(Ordering::Acquire) {
+            return false;
+        }
+        self.sessions.iter().all(|session| {
+            !session.disconnected.load(Ordering::Acquire)
+                && !session.transport_cancel.is_cancelled()
+                && session
+                    .handle
+                    .try_lock()
+                    .map_or(true, |handle| !handle.is_closed())
+        })
     }
 
     /// 建立独立 PTY；只有显式启用时先确认 Agent 转发，terminal pump 仍持有 peer Arc。
@@ -1726,7 +1753,12 @@ async fn connect_peer(
     let connected = tokio::select! {
         _ = cancel.cancelled() => {
             handshake.cancel();
-            registration.retain();
+            let reap_deadline = tokio::time::Instant::now() + CANCELLED_HANDSHAKE_JOIN_GRACE;
+            if handshake.close_until(reap_deadline).await.is_ok() && handshake.is_complete() {
+                registration.disarm();
+            } else {
+                registration.retain();
+            }
             return Err(AppError::cancelled("SSH handshake cancelled"));
         }
         result = handshake.session_until(handshake_deadline) => result,
@@ -1747,7 +1779,12 @@ async fn connect_peer(
                 registration.disarm();
             } else {
                 handshake.cancel();
-                registration.retain();
+                let reap_deadline = tokio::time::Instant::now() + CANCELLED_HANDSHAKE_JOIN_GRACE;
+                if handshake.close_until(reap_deadline).await.is_ok() && handshake.is_complete() {
+                    registration.disarm();
+                } else {
+                    registration.retain();
+                }
             }
             return Err(error);
         }

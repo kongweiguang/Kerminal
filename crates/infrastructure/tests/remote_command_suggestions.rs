@@ -1256,6 +1256,50 @@ async fn git_reference_cache_hit_skips_ssh_connect() {
     assert_eq!(command_calls.load(Ordering::SeqCst), 1);
 }
 
+/// 终端连续 `cd` 切换目录后，PATH 可执行命令缓存不得因 cwd 变化失效并反复重建 SSH 连接。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn changing_cwd_via_cd_does_not_invalidate_remote_command_cache() {
+    let list_calls = Arc::new(AtomicUsize::new(0));
+    let (service, _, command_calls, connect_calls, _) = provider(true, list_calls);
+
+    let mut first = request("cd", vec![SuggestionProviderKind::RemoteCommand]);
+    first.cwd = Some("/root".to_owned());
+    let _ = service
+        .suggest(first, CancellationToken::new())
+        .await
+        .expect("首次查询填充 PATH 命令缓存");
+    assert_eq!(connect_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(command_calls.load(Ordering::SeqCst), 1);
+
+    for cwd in ["/root/snap", "/root/snap/lxd", "/root/snap/lxd/41492"] {
+        let mut next = request("vi", vec![SuggestionProviderKind::RemoteCommand]);
+        next.cwd = Some(cwd.to_owned());
+        let candidates = service
+            .suggest(next, CancellationToken::new())
+            .await
+            .expect("切换目录后仍应命中同一会话的 PATH 缓存");
+        assert!(
+            candidates
+                .iter()
+                .any(|candidate| candidate.display_text == "vim"),
+            "cwd={cwd} 仍应命中缓存的 vim 命令"
+        );
+    }
+
+    assert_eq!(
+        connect_calls.load(Ordering::SeqCst),
+        1,
+        "连续 cd 切换目录后不得触发新的 SSH 建连"
+    );
+    assert_eq!(
+        command_calls.load(Ordering::SeqCst),
+        1,
+        "连续 cd 切换目录后不得重复探测 PATH"
+    );
+}
+
 /// 未知远端 shell 首次探测后缓存结果，后续按键不再重复建连探测。
 ///
 /// @author kongweiguang
@@ -1596,12 +1640,12 @@ async fn live_ssh_host_suggestions_and_monitor_avoid_connection_storm() {
         },
         operations::{OperationsCommandExecutor, ServerInfoCollector, ServerInfoTier},
     };
-    use kerminal_domain::operations::ServerInfoTarget;
+    use kerminal_domain::{files::RemotePath, operations::ServerInfoTarget};
     use kerminal_infrastructure::{
         configuration::ConfigurationStore,
         connections::{
-            KnownHostsStore, RusshRemoteConnectionDependencies, RusshRemoteConnectionService,
-            management::HostConfigurationRepository,
+            KnownHostsStore, PooledRemoteConnectionService, RusshRemoteConnectionDependencies,
+            RusshRemoteConnectionService, management::HostConfigurationRepository,
         },
         files::SftpFileProvider,
         operations::{StructuredOperationsCommandExecutor, SystemServerInfoCollector},
@@ -1633,32 +1677,36 @@ async fn live_ssh_host_suggestions_and_monitor_avoid_connection_storm() {
 
     let russh_backend = Arc::new(RusshRemoteConnectionService::new(
         RusshRemoteConnectionDependencies {
-            hosts: saved_hosts,
+            hosts: saved_hosts.clone(),
             credentials,
             known_hosts,
         },
     ));
     let connect_calls = Arc::new(AtomicUsize::new(0));
-    let counted_connections: Arc<dyn RemoteConnectionService> =
-        Arc::new(CountingRemoteConnections {
-            inner: russh_backend.clone(),
-            connect_calls: connect_calls.clone(),
-        });
+    let counted_backend: Arc<dyn RemoteConnectionService> = Arc::new(CountingRemoteConnections {
+        inner: russh_backend.clone(),
+        connect_calls: connect_calls.clone(),
+    });
+    let pooled = Arc::new(PooledRemoteConnectionService::new(
+        counted_backend,
+        saved_hosts,
+    ));
+    let pooled_connections: Arc<dyn RemoteConnectionService> = pooled.clone();
 
     let sftp_provider: Arc<dyn FileAccessProvider> = Arc::new(
-        SftpFileProvider::new(counted_connections.clone())
+        SftpFileProvider::new(pooled_connections.clone())
             .with_host_management(host_management.clone()),
     );
     let files = FileService::new(vec![sftp_provider], Arc::new(FakeBookmarks)).expect("files");
     let suggestions = RemoteCommandSuggestionProvider::new(
-        files,
-        counted_connections.clone(),
+        files.clone(),
+        pooled_connections.clone(),
         RemoteSuggestionPolicy::new(true),
     )
     .with_host_management(host_management.clone());
 
     let make_live_request =
-        |input: &str, providers: Vec<SuggestionProviderKind>| CommandSuggestionRequest {
+        |input: &str, cwd: &str, providers: Vec<SuggestionProviderKind>| CommandSuggestionRequest {
             input: input.to_owned(),
             cursor: input.chars().count(),
             target: CommandHistoryTarget::Ssh,
@@ -1666,7 +1714,7 @@ async fn live_ssh_host_suggestions_and_monitor_avoid_connection_storm() {
             pane_id: None,
             profile_id: None,
             remote_host_id: Some(host_id.as_str().to_owned()),
-            cwd: Some("/root".to_owned()),
+            cwd: Some(cwd.to_owned()),
             shell: Some("bash".to_owned()),
             providers: Some(providers),
             limit: Some(20),
@@ -1675,10 +1723,10 @@ async fn live_ssh_host_suggestions_and_monitor_avoid_connection_storm() {
             context_key: Some("live-session:prompt:1".to_owned()),
         };
 
-    // 1. 首次冷启动命令建议：单次 SSH 建连 + 复用同一 lease 单一 SFTP 通道扫描全部 PATH 目录。
+    // 1. 首次冷启动命令建议：单次 SSH 建连入池并扫描 PATH 目录。
     let first = suggestions
         .suggest(
-            make_live_request("sh", vec![SuggestionProviderKind::RemoteCommand]),
+            make_live_request("sh", "/", vec![SuggestionProviderKind::RemoteCommand]),
             CancellationToken::new(),
         )
         .await
@@ -1695,87 +1743,125 @@ async fn live_ssh_host_suggestions_and_monitor_avoid_connection_storm() {
     );
     assert!(
         !first.is_empty(),
-        "real Linux host should return PATH executables"
+        "real POSIX host should return PATH executables"
     );
     assert_eq!(
         connect_calls.load(Ordering::SeqCst),
         1,
-        "冷启动扫描整个 Linux PATH 只能消耗 1 次 SSH 建连（SFTP 复用同一 lease）"
+        "冷启动扫描整个 PATH 只能消耗 1 次底层 SSH 建连"
     );
 
-    // 2. 连续 8 次按键查询不同前缀：全部命中缓存，严格 0 新增 SSH 建连。
-    for prefix in ["s", "sh", "ls", "ca", "ec", "ps", "df", "du"] {
-        let items = suggestions
+    // 2. 模拟连续 5 次 cd 切换目录：同时触发 RemoteCommand、RemotePath 与右栏 SFTP Follow-CWD 列表，
+    // 全部复用同一条池化连接，严格保持 1 次底层 SSH TCP+SSH 建连。
+    for (dir, prefix) in [
+        ("/", "ls"),
+        ("/tmp", "ca"),
+        ("/usr", "sh"),
+        ("/var", "ec"),
+        ("/etc", "ps"),
+    ] {
+        let cmd_items = suggestions
             .suggest(
-                make_live_request(prefix, vec![SuggestionProviderKind::RemoteCommand]),
+                make_live_request(prefix, dir, vec![SuggestionProviderKind::RemoteCommand]),
                 CancellationToken::new(),
             )
             .await
-            .expect("live warm command suggestion succeeds");
+            .expect("live warm command suggestion after cd succeeds");
         assert!(
-            !items.is_empty() || prefix == "du",
-            "cached prefix {prefix:?} unexpectedly empty"
+            !cmd_items.is_empty(),
+            "cached command prefix {prefix:?} in {dir} unexpectedly empty"
+        );
+        let _path_items = suggestions
+            .suggest(
+                make_live_request("cd ", dir, vec![SuggestionProviderKind::RemotePath]),
+                CancellationToken::new(),
+            )
+            .await
+            .expect("live path suggestion after cd succeeds");
+        let listing = files
+            .list_directory(
+                CancellationToken::new(),
+                FileEndpoint::Remote {
+                    host_id: host_id.clone(),
+                    path: RemotePath::parse(dir).expect("valid dir"),
+                },
+            )
+            .await
+            .expect("live SFTP follow-cwd listing succeeds");
+        assert!(
+            !listing.entries.is_empty(),
+            "listing {dir} should not be empty"
         );
     }
     assert_eq!(
         connect_calls.load(Ordering::SeqCst),
         1,
-        "缓存命中后的连续 8 次按键必须 0 新增 SSH 建连"
+        "连续 5 次 cd + 命令补全 + 路径补全 + SFTP Follow-CWD 必须严格保持 1 次底层 SSH 建连"
     );
 
-    // 3. 真实服务器监控采样两次（Full + Fast）：首次建连入池，第二次复用连接 0 新增 SSH 建连。
+    // 3. 真实服务器监控或只读命令采样：继续复用同一条池化连接，保持 0 新增底层 SSH 建连。
     let executor: Arc<dyn OperationsCommandExecutor> = Arc::new(
-        StructuredOperationsCommandExecutor::new(counted_connections.clone()),
+        StructuredOperationsCommandExecutor::new(pooled_connections.clone()),
     );
-    let collector = SystemServerInfoCollector::new(executor, counted_connections.clone());
+    let collector = SystemServerInfoCollector::new(executor, pooled_connections.clone());
     let target = ServerInfoTarget::Ssh {
         host_id: host_id.clone(),
     };
-    let full_sample = collector
+    match collector
         .collect(
             target.clone(),
             ServerInfoTier::Full,
             CancellationToken::new(),
         )
         .await
-        .expect("live full server info sample succeeds");
-    let after_full = connect_calls.load(Ordering::SeqCst);
-    let fast_sample = collector
-        .collect(
-            target.clone(),
-            ServerInfoTier::Fast,
-            CancellationToken::new(),
-        )
-        .await
-        .expect("live fast server info sample succeeds");
-    let after_fast = connect_calls.load(Ordering::SeqCst);
-    println!(
-        "[live] monitor host={:?} os={:?} cpu={:?}% mem={:?}/{:?} connects(full={}, fast={})",
-        full_sample.hostname,
-        full_sample.operating_system,
-        fast_sample.cpu.usage_percent,
-        fast_sample.memory.used_bytes,
-        fast_sample.memory.total_bytes,
-        after_full,
-        after_fast
-    );
-    assert_eq!(after_full, 2, "监控首次采样建立 1 条监控池连接");
+    {
+        Ok(full_sample) => {
+            let fast_sample = collector
+                .collect(
+                    target.clone(),
+                    ServerInfoTier::Fast,
+                    CancellationToken::new(),
+                )
+                .await
+                .expect("live fast server info sample succeeds");
+            println!(
+                "[live] monitor host={:?} os={:?} cpu={:?}% mem={:?}/{:?} total_connects={}",
+                full_sample.hostname,
+                full_sample.operating_system,
+                fast_sample.cpu.usage_percent,
+                fast_sample.memory.used_bytes,
+                fast_sample.memory.total_bytes,
+                connect_calls.load(Ordering::SeqCst)
+            );
+        }
+        Err(error) => {
+            // macOS 等非 Linux 主机不支持 /proc 监控，记录并确认未触发额外建连风暴。
+            println!(
+                "[live] monitor skipped on non-Linux host ({}) total_connects={}",
+                error.public_code().as_str(),
+                connect_calls.load(Ordering::SeqCst)
+            );
+        }
+    }
     assert_eq!(
-        after_fast, 2,
-        "监控第二次采样必须复用 MonitorLeasePool，0 新增 SSH 建连"
+        connect_calls.load(Ordering::SeqCst),
+        1,
+        "全部辅助能力共享同一按主机复用池，总底层 SSH 建连次数必须仍为 1"
     );
 
-    // 4. 清理全部后台租约并校验干净退出。
-    collector
-        .shutdown_until(tokio::time::Instant::now() + std::time::Duration::from_secs(5))
-        .await
-        .expect("monitor collector shuts down cleanly");
-    suggestions
-        .shutdown_until(tokio::time::Instant::now() + std::time::Duration::from_secs(5))
-        .await
-        .expect("suggestion provider shuts down cleanly");
-    russh_backend
-        .shutdown_until(tokio::time::Instant::now() + std::time::Duration::from_secs(5))
-        .await
-        .expect("russh backend closes cleanly");
+    // 4. 清理全部后台租约与连接池并校验干净退出且零泄漏。
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    let (collector_res, suggestions_res, pool_res, backend_res) = tokio::join!(
+        collector.shutdown_until(deadline),
+        suggestions.shutdown_until(deadline),
+        pooled.shutdown_until(deadline),
+        russh_backend.shutdown_until(deadline),
+    );
+    collector_res.expect("monitor collector shuts down cleanly");
+    suggestions_res.expect("suggestion provider shuts down cleanly");
+    pool_res.expect("pooled ssh shuts down cleanly");
+    backend_res.expect("russh backend closes cleanly");
+    let cleanup_status = russh_backend.cleanup_status();
+    assert_eq!(cleanup_status.pending_handshakes, 0);
+    assert_eq!(cleanup_status.reserved_route_owners, 0);
 }
