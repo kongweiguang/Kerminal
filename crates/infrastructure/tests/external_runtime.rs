@@ -328,3 +328,74 @@ async fn clear_all_invalidates_existing_leases_and_removes_profiles() {
     drop(consumer);
     assert_eq!(registry.active_target_count().await, 0);
 }
+
+/// 再次更新已设置的临时外部密码必须刷新 `CredentialRef` 版本，确保连接池能通过 profile 变化淘汰旧连接。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn updating_existing_temporary_password_refreshes_credential_reference() {
+    let registry = isolated_registry();
+    let lease = registry.register(password_target()).await.unwrap();
+    let host_id = lease.host_id().clone();
+    let cancel = CancellationToken::new();
+
+    let initial_ref = match HostConnectionRepository::load(&registry, &host_id)
+        .await
+        .unwrap()
+        .authentication
+        .unwrap()
+    {
+        kerminal_domain::connections::SshAuthentication::Password { secret } => secret,
+        _ => panic!("密码提示必须生成密码认证 profile"),
+    };
+
+    registry
+        .set_password(&host_id, Zeroizing::new("first-secret".to_owned()))
+        .await
+        .unwrap();
+    let after_first_ref = match HostConnectionRepository::load(&registry, &host_id)
+        .await
+        .unwrap()
+        .authentication
+        .unwrap()
+    {
+        kerminal_domain::connections::SshAuthentication::Password { secret } => secret,
+        _ => panic!("首次设密后仍应为密码认证 profile"),
+    };
+    assert_eq!(
+        after_first_ref, initial_ref,
+        "首次填入预分配密码不应使已加载的初始凭据引用失效"
+    );
+
+    registry
+        .set_password(&host_id, Zeroizing::new("second-secret".to_owned()))
+        .await
+        .unwrap();
+    let after_second_ref = match HostConnectionRepository::load(&registry, &host_id)
+        .await
+        .unwrap()
+        .authentication
+        .unwrap()
+    {
+        kerminal_domain::connections::SshAuthentication::Password { secret } => secret,
+        _ => panic!("改密后仍应为密码认证 profile"),
+    };
+    assert_ne!(
+        after_second_ref, initial_ref,
+        "更新已有密码必须刷新凭据引用以触发连接池淘汰旧连接"
+    );
+    match CredentialResolver::resolve(&registry, &after_second_ref, &cancel)
+        .await
+        .unwrap()
+    {
+        ResolvedCredential::Password(secret) => assert_eq!(secret.as_str(), "second-secret"),
+        _ => panic!("更新后的临时外部凭据必须返回新密码"),
+    }
+    assert!(
+        CredentialResolver::resolve(&registry, &initial_ref, &cancel)
+            .await
+            .is_err(),
+        "旧版本凭据引用在改密后不得继续解析"
+    );
+    drop(lease);
+}

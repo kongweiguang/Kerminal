@@ -148,29 +148,36 @@ impl ExternalTemporaryTargetRegistry for ExternalRuntimeRegistry {
         let entry = entries
             .get_mut(host_id)
             .ok_or_else(|| AppError::not_found("临时外部连接已关闭"))?;
-        if entry.password_reference.is_none()
-            && (entry.profile.protocol != RemoteProtocol::Ssh
+        if entry.password_reference.is_none() {
+            if entry.profile.protocol != RemoteProtocol::Ssh
                 || !matches!(
                     &entry.profile.authentication,
                     Some(SshAuthentication::Agent)
-                ))
-        {
-            return Err(AppError::invalid("此临时连接不支持切换为密码认证"));
+                )
+            {
+                return Err(AppError::invalid("此临时连接不支持切换为密码认证"));
+            }
+            let (authentication, reference) =
+                authentication_for(host_id, ExternalAuthenticationHint::PasswordPrompt)?;
+            entry.profile.authentication = Some(authentication);
+            entry.password_reference = reference;
+        } else if entry.password.is_some() {
+            // 仅在更新已有密码时刷新临时凭据引用版本：首次为预分配的 PasswordPrompt 填入密码时
+            // 保持原 `password_reference` 不变，避免破坏已加载 profile 的调用方；后续改密时刷新版本，
+            // 使 `HostConnectionProfile` 发生变化从而让连接池立即淘汰旧认证连接并取消过时的 single-flight 建连。
+            entry.password_version = entry.password_version.wrapping_add(1).max(1);
+            let refreshed_reference = CredentialRef::new(format!(
+                "external:{}:target:{}:v{}",
+                host_id.as_str(),
+                CredentialMaterial::Password.as_str(),
+                entry.password_version,
+            ))
+            .map_err(|_| AppError::invalid("外部临时凭据引用无效"))?;
+            entry.profile.authentication = Some(SshAuthentication::Password {
+                secret: refreshed_reference.clone(),
+            });
+            entry.password_reference = Some(refreshed_reference);
         }
-        // 每次更新密码都刷新唯一的临时凭据引用，确保 `HostConnectionProfile` 必然变化，
-        // 从而让连接池立即淘汰旧认证连接并取消过时的 single-flight 建连。
-        entry.password_version = entry.password_version.wrapping_add(1).max(1);
-        let refreshed_reference = CredentialRef::new(format!(
-            "external:{}:target:{}:v{}",
-            host_id.as_str(),
-            CredentialMaterial::Password.as_str(),
-            entry.password_version,
-        ))
-        .map_err(|_| AppError::invalid("外部临时凭据引用无效"))?;
-        entry.profile.authentication = Some(SshAuthentication::Password {
-            secret: refreshed_reference.clone(),
-        });
-        entry.password_reference = Some(refreshed_reference);
         entry.password = Some(password);
         Ok(())
     }
