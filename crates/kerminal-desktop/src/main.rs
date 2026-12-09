@@ -106,7 +106,7 @@ use crate::host_coordinator::{
 };
 use crate::runtime::ApplicationRuntime;
 #[cfg(target_os = "macos")]
-use gpui_kit::{KeyBinding, Menu, MenuItem};
+use gpui_kit::{KeyBinding, Menu, MenuItem, OsAction, SystemMenuType};
 
 const APPLICATION_ID: &str = "io.github.kongweiguang.kerminal";
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(12);
@@ -121,6 +121,92 @@ type StartupError = Arc<Mutex<Option<String>>>;
 #[derive(Debug, Clone, PartialEq, gpui_kit::Action)]
 #[action(name = "kerminal.requestQuit", no_json, no_register)]
 struct MacApplicationQuit;
+
+/// macOS 应用菜单“设置”动作，激活当前或主窗口并打开单例设置标签。
+/// @author kongweiguang
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, PartialEq, gpui_kit::Action)]
+#[action(name = "kerminal.openSettings", no_json, no_register)]
+struct MacOpenSettings;
+
+/// macOS 标准应用与窗口菜单动作，补齐系统级隐藏、最小化、缩放与全屏交互。
+/// @author kongweiguang
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, PartialEq, gpui_kit::Action)]
+#[action(name = "kerminal.hide", no_json, no_register)]
+struct MacHide;
+
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, PartialEq, gpui_kit::Action)]
+#[action(name = "kerminal.hideOthers", no_json, no_register)]
+struct MacHideOthers;
+
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, PartialEq, gpui_kit::Action)]
+#[action(name = "kerminal.showAll", no_json, no_register)]
+struct MacShowAll;
+
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, PartialEq, gpui_kit::Action)]
+#[action(name = "kerminal.minimizeWindow", no_json, no_register)]
+struct MacMinimizeWindow;
+
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, PartialEq, gpui_kit::Action)]
+#[action(name = "kerminal.zoomWindow", no_json, no_register)]
+struct MacZoomWindow;
+
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, PartialEq, gpui_kit::Action)]
+#[action(name = "kerminal.toggleFullScreen", no_json, no_register)]
+struct MacToggleFullScreen;
+
+/// macOS 从 Finder/Dock 启动 GUI 进程时默认软文件描述符上限仅 256；
+/// 启动早期按系统硬上限夹紧提升到 8192，避免多标签 PTY/SSH/MCP/监听触发 EMFILE。
+///
+/// @author kongweiguang
+#[cfg(target_os = "macos")]
+fn configure_macos_file_descriptor_limit() {
+    #[repr(C)]
+    struct RLimit {
+        rlim_cur: u64,
+        rlim_max: u64,
+    }
+    const RLIMIT_NOFILE: i32 = 8;
+    const TARGET_NOFILE: u64 = 8192;
+
+    unsafe extern "C" {
+        fn getrlimit(resource: i32, rlp: *mut RLimit) -> i32;
+        fn setrlimit(resource: i32, rlp: *const RLimit) -> i32;
+    }
+
+    let mut limit = RLimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: `getrlimit`/`setrlimit` 为 POSIX 系统调用，`limit` 在调用期间有效对齐且仅在启动早期单线程执行。
+    unsafe {
+        if getrlimit(RLIMIT_NOFILE, &mut limit) == 0 && limit.rlim_cur < TARGET_NOFILE {
+            let desired = TARGET_NOFILE.min(limit.rlim_max);
+            if desired > limit.rlim_cur {
+                limit.rlim_cur = desired;
+                let _ = setrlimit(RLIMIT_NOFILE, &limit);
+            }
+        }
+    }
+}
+
+/// 统一主副窗口标题栏配置；macOS 针对 Kerminal 36px 标题栏将 12pt 交通灯居中对齐至 `(12, 12)`。
+///
+/// @author kongweiguang
+fn kerminal_title_bar_options(title: impl Into<gpui_pre::SharedString>) -> TitlebarOptions {
+    TitlebarOptions {
+        title: Some(title.into()),
+        #[cfg(target_os = "macos")]
+        traffic_light_position: Some(gpui_pre::point(px(12.0), px(12.0))),
+        ..TitleBar::title_bar_options()
+    }
+}
 
 /// Windows 抑制系统级缺 DLL 与崩溃模态弹窗，避免第三方插件缺运行库时阻塞子进程退出与宿主握手。
 ///
@@ -143,6 +229,8 @@ fn configure_windows_process_error_mode() {
 fn main() {
     #[cfg(windows)]
     configure_windows_process_error_mode();
+    #[cfg(target_os = "macos")]
+    configure_macos_file_descriptor_limit();
     kerminal_infrastructure::ensure_rustls_ring_provider();
     #[cfg(not(feature = "acceptance-metrics"))]
     if std::env::args_os().nth(1).is_some_and(|argument| {
@@ -566,6 +654,12 @@ fn single_instance_id(config_root: &Path) -> Result<String, io::Error> {
             )
         })?
     };
+    #[cfg(unix)]
+    let absolute_root = {
+        let current_dir = std::env::current_dir().ok();
+        config_root::resolved_path_identity(&absolute_root, current_dir.as_deref())
+            .unwrap_or(absolute_root)
+    };
     let normalized_root = normalize_path(&absolute_root);
     let digest = Sha256::digest(normalized_root.to_string_lossy().as_bytes());
     let suffix = digest[..12]
@@ -845,10 +939,7 @@ fn secondary_window_options(app: &mut App) -> WindowOptions {
     WindowOptions {
         window_background: WindowBackgroundAppearance::Transparent,
         window_bounds: first_run_window_bounds(app),
-        titlebar: Some(TitlebarOptions {
-            title: Some("Kerminal".into()),
-            ..TitleBar::title_bar_options()
-        }),
+        titlebar: Some(kerminal_title_bar_options("Kerminal")),
         #[cfg(target_os = "linux")]
         window_decorations: Some(WindowDecorations::Client),
         ..TitleBar::window_options()
@@ -1026,7 +1117,7 @@ fn route_secondary_window_event(
                         let accepted = root.accept_window_transfer(&transfer, window, cx);
                         if accepted {
                             // 若主窗口已隐藏至系统托盘，移回标签时必须唤醒并前置，避免副窗口关闭后会话不可见。
-                            show_and_activate_window(window);
+                            show_and_activate_window(window, cx);
                         }
                         accepted
                     })
@@ -1325,7 +1416,7 @@ fn run_native_ui(
                 tracing::warn!(event = "MACOS_DOCK_REOPEN_WINDOW_NOT_READY");
                 return;
             };
-            match window_handle.update(cx, |_, window, _| show_and_activate_window(window)) {
+            match window_handle.update(cx, |_, window, app| show_and_activate_window(window, app)) {
                 Ok(true) => tracing::info!(event = "MACOS_DOCK_REOPENED_EXISTING_WINDOW"),
                 Ok(false) => tracing::warn!(event = "MACOS_DOCK_REOPEN_VISIBILITY_FAILED"),
                 Err(_) => tracing::warn!(event = "MACOS_DOCK_REOPEN_WINDOW_INVALIDATED"),
@@ -1361,10 +1452,7 @@ fn run_native_ui(
             window_background: WindowBackgroundAppearance::Transparent,
             window_bounds: restored_window_bounds(&window_state_load, cx)
                 .or_else(|| first_run_window_bounds(cx)),
-            titlebar: Some(TitlebarOptions {
-                title: Some(window_title.into()),
-                ..TitleBar::title_bar_options()
-            }),
+            titlebar: Some(kerminal_title_bar_options(window_title)),
             #[cfg(target_os = "linux")]
             window_decorations: Some(WindowDecorations::Client),
             ..TitleBar::window_options()
@@ -1428,17 +1516,7 @@ fn run_native_ui(
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(window.window_handle());
 
-                let quit_root = root.clone();
-                cx.on_action(move |_: &MacApplicationQuit, app| {
-                    quit_root.update(app, |root, cx| {
-                        root.request_quit(kerminal_ui::QuitIntent::Exit, cx);
-                    });
-                });
-                cx.bind_keys([KeyBinding::new("cmd-q", MacApplicationQuit, None)]);
-                cx.set_menus([Menu::new("Kerminal").items([MenuItem::action(
-                    "Quit Kerminal",
-                    MacApplicationQuit,
-                )])]);
+                install_macos_menus(desktop_windows.clone(), root.clone(), cx);
             }
             #[cfg(feature = "acceptance-metrics")]
             match acceptance_metrics::install(window, cx, services.executor.clone()) {
@@ -1717,13 +1795,140 @@ where
     receiver
 }
 
-/// 二次启动和外部 URL 都可能唤醒已隐藏窗口；先要求后端恢复，再激活并分发请求。
-fn show_and_activate_window(window: &gpui_kit::Window) -> bool {
+/// 二次启动、Dock 重开和外部 URL 都可能唤醒已隐藏或后台窗口；先恢复可见性，再同时激活窗口与应用。
+///
+/// @author kongweiguang
+fn show_and_activate_window(window: &gpui_kit::Window, app: &App) -> bool {
     if window.supports_visibility_control() && window.set_window_visibility(true).is_err() {
         return false;
     }
     window.activate_window();
+    app.activate(true);
     true
+}
+
+/// 安装 macOS 原生菜单栏（应用 / 编辑 / 窗口）；其中 `Edit` 菜单注册 `OsAction` 选择器以保证
+/// `NSOpenPanel`/`NSSavePanel` 等系统文件对话框支持标准 `Cmd+C/V/X/A`，同时不干扰终端快捷键。
+///
+/// @author kongweiguang
+#[cfg(target_os = "macos")]
+fn install_macos_menus(
+    desktop_windows: Rc<RefCell<DesktopWindows>>,
+    primary_root: gpui_kit::Entity<RootView>,
+    cx: &mut App,
+) {
+    let quit_root = primary_root.clone();
+    cx.on_action(move |_: &MacApplicationQuit, app| {
+        quit_root.update(app, |root, cx| {
+            root.request_quit(QuitIntent::Exit, cx);
+        });
+    });
+
+    let settings_windows = desktop_windows.clone();
+    cx.on_action(move |_: &MacOpenSettings, app| {
+        let target = {
+            let state = settings_windows.borrow();
+            let active = app.active_window();
+            active
+                .and_then(|active_handle| {
+                    if state
+                        .primary
+                        .as_ref()
+                        .is_some_and(|(_, handle)| *handle == active_handle)
+                    {
+                        return state.primary.clone();
+                    }
+                    state
+                        .secondary
+                        .values()
+                        .find(|(_, handle)| *handle == active_handle)
+                        .cloned()
+                })
+                .or_else(|| state.primary.clone())
+        };
+        if let Some((root, handle)) = target
+            && let Some(root) = root.upgrade()
+        {
+            // GPUI 在 `App::dispatch_action` 内先借出当前活动窗口再触发全局 action 监听；
+            // 延后一个微任务再 `handle.update`，确保活动窗口已归还 `App`，避免静默更新失败。
+            app.spawn(async move |cx| {
+                let _ = handle.update(cx, |_, window, app| {
+                    let _ = show_and_activate_window(window, app);
+                    root.update(app, |root, cx| {
+                        root.open_preferences_tab(window, cx);
+                    });
+                });
+            })
+            .detach();
+        }
+    });
+
+    cx.on_action(|_: &MacHide, app| app.hide());
+    cx.on_action(|_: &MacHideOthers, app| app.hide_other_apps());
+    cx.on_action(|_: &MacShowAll, app| app.unhide_other_apps());
+    cx.on_action(|_: &MacMinimizeWindow, app| {
+        if let Some(handle) = app.active_window() {
+            app.spawn(async move |cx| {
+                let _ = handle.update(cx, |_, window, _| window.minimize_window());
+            })
+            .detach();
+        }
+    });
+    cx.on_action(|_: &MacZoomWindow, app| {
+        if let Some(handle) = app.active_window() {
+            app.spawn(async move |cx| {
+                let _ = handle.update(cx, |_, window, _| window.zoom_window());
+            })
+            .detach();
+        }
+    });
+    cx.on_action(|_: &MacToggleFullScreen, app| {
+        if let Some(handle) = app.active_window() {
+            app.spawn(async move |cx| {
+                let _ = handle.update(cx, |_, window, _| window.toggle_fullscreen());
+            })
+            .detach();
+        }
+    });
+
+    cx.bind_keys([
+        KeyBinding::new("cmd-h", MacHide, None),
+        KeyBinding::new("cmd-alt-h", MacHideOthers, None),
+        KeyBinding::new("cmd-q", MacApplicationQuit, None),
+        KeyBinding::new("cmd-m", MacMinimizeWindow, None),
+        KeyBinding::new("ctrl-cmd-f", MacToggleFullScreen, None),
+    ]);
+
+    cx.set_menus([
+        Menu::new("Kerminal").items([
+            MenuItem::action("Settings…", MacOpenSettings),
+            MenuItem::separator(),
+            MenuItem::os_submenu("Services", SystemMenuType::Services),
+            MenuItem::separator(),
+            MenuItem::action("Hide Kerminal", MacHide),
+            MenuItem::action("Hide Others", MacHideOthers),
+            MenuItem::action("Show All", MacShowAll),
+            MenuItem::separator(),
+            MenuItem::action("Quit Kerminal", MacApplicationQuit),
+        ]),
+        Menu::new("Edit").items([
+            MenuItem::os_action("Undo", gpui_kit::component::input::Undo, OsAction::Undo),
+            MenuItem::os_action("Redo", gpui_kit::component::input::Redo, OsAction::Redo),
+            MenuItem::separator(),
+            MenuItem::os_action("Cut", gpui_kit::component::input::Cut, OsAction::Cut),
+            MenuItem::os_action("Copy", gpui_kit::component::input::Copy, OsAction::Copy),
+            MenuItem::os_action("Paste", gpui_kit::component::input::Paste, OsAction::Paste),
+            MenuItem::os_action(
+                "Select All",
+                gpui_kit::component::input::SelectAll,
+                OsAction::SelectAll,
+            ),
+        ]),
+        Menu::new("Window").items([
+            MenuItem::action("Minimize", MacMinimizeWindow),
+            MenuItem::action("Zoom", MacZoomWindow),
+        ]),
+    ]);
 }
 
 /// 首次启动、二次启动和系统 URL 共用 Root 用例；显式检查拒收，避免把排队失败当成受理。
@@ -1737,7 +1942,8 @@ fn install_activation_listener(
         while let Some(request) = receiver.recv().await {
             match request {
                 ActivationRequest::FocusWindow => {
-                    match window.update(cx, |_, window, _| show_and_activate_window(window)) {
+                    match window.update(cx, |_, window, app| show_and_activate_window(window, app))
+                    {
                         Ok(true) => {}
                         Ok(false) | Err(_) => {
                             tracing::warn!(event = "SINGLE_INSTANCE_ACTIVATION_FAILED");
@@ -1746,7 +1952,7 @@ fn install_activation_listener(
                 }
                 ActivationRequest::External(activation) => {
                     match window.update(cx, |_, window, cx| {
-                        if !show_and_activate_window(window) {
+                        if !show_and_activate_window(window, cx) {
                             return (false, false);
                         }
                         let queued = root.update(cx, |root, cx| {

@@ -62,6 +62,15 @@ const MAX_WIDTH: u32 = 3840;
 const MIN_HEIGHT: u32 = 600;
 const MAX_HEIGHT: u32 = 2160;
 const REPORT_FILE: &str = "report.json";
+/// 验收打开设置与新建标签的平台默认快捷键，与 `preferences/settings/keybindings.rs` 保持一致。
+#[cfg(target_os = "macos")]
+const OPEN_SETTINGS_SHORTCUT: &str = "cmd-,";
+#[cfg(not(target_os = "macos"))]
+const OPEN_SETTINGS_SHORTCUT: &str = "ctrl-alt-s";
+#[cfg(target_os = "macos")]
+const NEW_TAB_SHORTCUT: &str = "cmd-shift-t";
+#[cfg(not(target_os = "macos"))]
+const NEW_TAB_SHORTCUT: &str = "ctrl-shift-t";
 
 const SETTINGS_PAGES: [(&str, &str); 12] = [
     ("appearance", "appearance"),
@@ -607,7 +616,7 @@ async fn capture_settings(
     )
     .await?;
     if !mcp_only && initial.ready_local_session_ids().is_empty() {
-        press_key(cx, window, "ctrl-shift-t")?;
+        press_key(cx, window, NEW_TAB_SHORTCUT)?;
         wait_for_state(cx, &root, window, Instant::now() + READY_TIMEOUT, |state| {
             !state.ready_local_session_ids().is_empty()
                 && state.rendered_terminal_palette().is_some()
@@ -622,7 +631,7 @@ async fn capture_settings(
     {
         shortcuts::verify_terminal_input(cx, &root, window, &services, &context).await?;
         // 复用实窗录制流程，快捷键专项无需先跑完与键位无关的设置页面和截图。
-        press_key(cx, window, "ctrl-alt-s")?;
+        press_key(cx, window, OPEN_SETTINGS_SHORTCUT)?;
         wait_for_state(
             cx,
             &root,
@@ -642,7 +651,7 @@ async fn capture_settings(
     }
     let mut themes = Vec::with_capacity(THEMES.len());
     let mut screenshots = Vec::with_capacity(THEMES.len() * SETTINGS_PAGES.len() * 2 + 10);
-    press_key(cx, window, "ctrl-alt-s")?;
+    press_key(cx, window, OPEN_SETTINGS_SHORTCUT)?;
     let _opened = wait_for_state(cx, &root, window, deadline, |state| {
         state.modal_open() && state.settings_ready() && state.draft_ready()
     })
@@ -1061,7 +1070,7 @@ async fn verify_language_select_escape(
         return Err(io::Error::other("modal close did not restore focus to its trigger").into());
     }
 
-    press_key(cx, window, "ctrl-alt-s")?;
+    press_key(cx, window, OPEN_SETTINGS_SHORTCUT)?;
     let reopened = wait_for_state(cx, root, window, Instant::now() + ACTION_TIMEOUT, |state| {
         state.modal_open()
             && state.modal_generation() > closed.modal_generation()

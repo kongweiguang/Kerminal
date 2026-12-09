@@ -1436,7 +1436,7 @@ async fn capture_sidebar_themes(
     output_directory: &Path,
 ) -> Result<(), Box<dyn Error>> {
     for (theme, name, selector) in THEMES {
-        press_key(cx, window, "ctrl-alt-s")?;
+        press_key(cx, window, OPEN_SETTINGS_SHORTCUT)?;
         wait_for_state(cx, root, window, Instant::now() + ACTION_TIMEOUT, |state| {
             state.modal_open() && state.settings_ready() && state.draft_ready()
         })

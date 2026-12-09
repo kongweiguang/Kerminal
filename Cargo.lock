@@ -5494,6 +5494,7 @@ dependencies = [
  "embed-resource",
  "gpui-kit",
  "gpui-pre",
+ "gpui-pre-macos",
  "gpui-pre-windows",
  "kerminal-application",
  "kerminal-domain",

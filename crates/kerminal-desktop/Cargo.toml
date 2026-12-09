@@ -28,6 +28,8 @@ right-rail-acceptance = [
     "kerminal-ui/right-rail-acceptance",
     "dep:gpui_pre_windows",
     "gpui_pre_windows/test-support",
+    "dep:gpui_pre_macos",
+    "gpui_pre_macos/test-support",
     "dep:async-trait",
     "dep:toml",
 ]
@@ -66,6 +68,9 @@ rmcp = { workspace = true, features = ["client", "transport-streamable-http-clie
 
 [build-dependencies]
 embed-resource = "=3.0.12"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_pre_macos = { package = "gpui-pre-macos", path = "../../vendor/gpui-pre-macos", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 gpui_pre_windows = { package = "gpui-pre-windows", path = "../../vendor/gpui-pre-windows", optional = true }

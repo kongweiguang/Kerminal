@@ -99,18 +99,22 @@ fn dispatch_action(
     }
 }
 
-/// 只有后端接受真实 hide/show 请求后才更新用户状态；显示时再请求 GPUI 激活窗口。
+/// 只有后端接受真实 hide/show 请求后才更新用户状态；显示时再请求 GPUI 激活应用与窗口，
+/// 避免 macOS 点击状态栏托盘时窗口仍留在其他应用之后。
+///
+/// @author kongweiguang
 fn set_window_visibility(
     visible: bool,
     root: &Entity<RootView>,
     window: AnyWindowHandle,
     cx: &mut AsyncApp,
 ) {
-    let result = window.update(cx, |_, window, _| {
+    let result = window.update(cx, |_, window, app| {
         let supported = window.supports_visibility_control();
         let applied = supported && window.set_window_visibility(visible).is_ok();
         if supported && applied && visible {
             window.activate_window();
+            app.activate(true);
         }
         (supported, applied)
     });

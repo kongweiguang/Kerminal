@@ -79,7 +79,7 @@ impl DesktopIsolationEvidence {
     /// 动效专项允许显示之前必须先证明 UI 线程属于本轮私有桌面，绝不依赖隐藏窗口的默认状态。
     ///
     /// @author kongweiguang
-    #[cfg(feature = "acceptance-metrics")]
+    #[cfg(all(windows, feature = "acceptance-metrics"))]
     pub(crate) fn validate_motion_desktop(&self) -> Result<(), io::Error> {
         let thread_desktop = self.ui_thread_desktop_name.as_deref().unwrap_or_default();
         let input_desktop = self.input_desktop_name.as_deref().unwrap_or_default();
@@ -101,7 +101,7 @@ impl DesktopIsolationEvidence {
     /// 采样期间还要确认私有窗口真实显示且当前活动 HWND 未切换，避免稀疏帧伪装成完整动效。
     ///
     /// @author kongweiguang
-    #[cfg(feature = "acceptance-metrics")]
+    #[cfg(all(windows, feature = "acceptance-metrics"))]
     pub(crate) fn validate_motion_window(
         &self,
         visible: bool,

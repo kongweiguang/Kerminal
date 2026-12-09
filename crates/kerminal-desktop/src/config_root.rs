@@ -116,7 +116,7 @@ fn points_to_formal_default_from_inputs(
 /// Component 的 Prefix 变体在所有平台都存在；匹配保持穷尽，平台专有的前缀检查单独限定为 Windows。
 ///
 /// @author kongweiguang
-fn resolved_path_identity(path: &Path, current_dir: Option<&Path>) -> Option<PathBuf> {
+pub(crate) fn resolved_path_identity(path: &Path, current_dir: Option<&Path>) -> Option<PathBuf> {
     #[cfg(windows)]
     if let Some(Component::Prefix(prefix)) = path.components().next()
         && !matches!(

@@ -14,8 +14,8 @@ use tokio::{
 
 use super::{
     HostCommand, HostCoordinatorSender, HostRequest, HostResponse, PrimaryListener,
-    PrimaryListenerRecovery, UpdateCompletionPath, classify_install_result, restart_arguments,
-    restart_extensions_until,
+    PrimaryListenerRecovery, UpdateCompletionPath, classify_install_result, macos_app_bundle_path,
+    macos_bundle_restart_command, restart_arguments, restart_extensions_until,
 };
 use crate::external_activation::{ActivationRequest, activation_queue, encode_message};
 
@@ -88,6 +88,7 @@ fn extensions_restart_rejects_an_expired_shutdown_deadline() {
     let error = restart_extensions_until(
         Instant::now() - Duration::from_millis(1),
         &crate::plugins::arguments::PluginStartupOptions::default(),
+        None,
     )
     .expect_err("expired restart must not spawn");
     assert_eq!(error.public_code(), PublicErrorCode::Timeout);
@@ -348,4 +349,63 @@ async fn primary_listener_reports_occupied_instance_without_claiming_recovery() 
         .shutdown_until(Instant::now() + Duration::from_secs(2))
         .await
         .expect("competing test listener should stop");
+}
+
+/// 识别标准 macOS `.app` 包布局并排除裸二进制路径，避免误把普通开发构建交给 `open`。
+///
+/// @author kongweiguang
+#[test]
+fn macos_app_bundle_path_matches_only_standard_app_bundles() {
+    use std::path::{Path, PathBuf};
+
+    assert_eq!(
+        macos_app_bundle_path(Path::new(
+            "/Applications/Kerminal.app/Contents/MacOS/kerminal"
+        )),
+        Some(PathBuf::from("/Applications/Kerminal.app"))
+    );
+    assert_eq!(
+        macos_app_bundle_path(Path::new("/Users/test/target/debug/kerminal")),
+        None
+    );
+    assert_eq!(
+        macos_app_bundle_path(Path::new("/Applications/Kerminal/Contents/MacOS/kerminal")),
+        None
+    );
+}
+
+/// macOS `.app` 重启命令须经 `/usr/bin/open -n` 启动包根，并将相对配置根绝对化后通过 `--env` 透传。
+///
+/// @author kongweiguang
+#[test]
+fn macos_bundle_restart_command_preserves_env_and_args() {
+    use std::ffi::{OsStr, OsString};
+    use std::path::Path;
+
+    let command = macos_bundle_restart_command(
+        Path::new("/Applications/Kerminal.app"),
+        &[OsString::from("--safe-mode")],
+        Some(OsStr::new("isolated-root")),
+        Path::new("/work/kerminal"),
+    )
+    .expect("应成功构造 macOS 重启命令");
+
+    assert_eq!(command.get_program(), OsStr::new("/usr/bin/open"));
+    let expected_env = format!(
+        "{}={}",
+        crate::config_root::CONFIG_ROOT_ENV,
+        Path::new("/work/kerminal").join("isolated-root").display()
+    );
+    let args: Vec<OsString> = command.get_args().map(OsStr::to_os_string).collect();
+    assert_eq!(
+        args,
+        vec![
+            OsString::from("-n"),
+            OsString::from("--env"),
+            OsString::from(expected_env),
+            OsString::from("/Applications/Kerminal.app"),
+            OsString::from("--args"),
+            OsString::from("--safe-mode"),
+        ]
+    );
 }

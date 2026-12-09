@@ -384,7 +384,7 @@ pub(super) async fn change_theme(
     name: &str,
     selector: &str,
 ) -> Result<String, Box<dyn Error>> {
-    press_key(cx, window, "ctrl-alt-s")?;
+    press_key(cx, window, OPEN_SETTINGS_SHORTCUT)?;
     wait_for_state(cx, root, window, Instant::now() + ACTION_TIMEOUT, |state| {
         state.modal_open() && state.settings_ready() && state.draft_ready()
     })

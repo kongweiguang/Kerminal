@@ -68,6 +68,7 @@ struct MotionReport {
 
 /// 同时记录 HWND 的显示标志和 UI 线程焦点，避免仅用 GPUI 缓存状态推断原生窗口可见。
 #[cfg(feature = "acceptance-metrics")]
+#[cfg_attr(not(windows), allow(dead_code))]
 struct MotionNativeWindowState {
     visible: bool,
     iconic: bool,

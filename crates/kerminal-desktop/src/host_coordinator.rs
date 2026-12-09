@@ -2,9 +2,15 @@
 //!
 //! @author kongweiguang
 
+#[cfg(any(target_os = "macos", test))]
+use std::ffi::OsStr;
 #[cfg(any(windows, test))]
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::{ffi::OsString, process::Command};
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 use kerminal_application::{
     AppError, AppResult,
@@ -144,12 +150,15 @@ impl HostCoordinator {
         let (sender, receiver) = mpsc::channel(HOST_QUEUE_CAPACITY);
         let sender = HostCoordinatorSender { sender };
         let listener = std::sync::Arc::new(AsyncMutex::new(listener));
+        // 在任何原地更新移动旧包前冻结当前进程入口路径，供 macOS `.app` 原地替换后安全重启。
+        let startup_executable = std::env::current_exe().ok();
         let task = handle.spawn(run_host_coordinator(
             receiver,
             composition.clone(),
             update_service,
             listener.clone(),
             restart_options,
+            startup_executable,
         ));
         Self {
             sender,
@@ -436,6 +445,7 @@ async fn run_host_coordinator(
     update_service: Option<UpdateService>,
     listener: std::sync::Arc<AsyncMutex<PrimaryListener>>,
     restart_options: PluginStartupOptions,
+    startup_executable: Option<PathBuf>,
 ) {
     let mut quiesced = false;
     while let Some(request) = receiver.recv().await {
@@ -471,7 +481,11 @@ async fn run_host_coordinator(
                 let result: AppResult<()> = async {
                     ensure_quiesced(&composition, &mut quiesced, deadline).await?;
                     stop_listener_until(&listener, deadline).await?;
-                    restart_extensions_until(deadline, &restart_options)
+                    restart_extensions_until(
+                        deadline,
+                        &restart_options,
+                        startup_executable.as_deref(),
+                    )
                 }
                 .await;
                 match &result {
@@ -504,6 +518,7 @@ async fn run_host_coordinator(
                         update_service: update_service.as_ref(),
                         listener: &listener,
                         restart_options: &restart_options,
+                        startup_executable: startup_executable.as_deref(),
                     },
                 )
                 .await;
@@ -622,6 +637,7 @@ struct InstallUpdateContext<'a> {
     update_service: Option<&'a UpdateService>,
     listener: &'a std::sync::Arc<AsyncMutex<PrimaryListener>>,
     restart_options: &'a PluginStartupOptions,
+    startup_executable: Option<&'a Path>,
 }
 
 /// 安装重试复用已收尾宿主；Unix 保留单实例入口到安装确认成功，Windows 由安装器安排新版启动。
@@ -639,6 +655,7 @@ async fn install_update(
         update_service,
         listener,
         restart_options,
+        startup_executable,
     } = context;
     if retry {
         if !*quiesced {
@@ -710,12 +727,15 @@ async fn install_update(
             }
             #[cfg(not(target_os = "windows"))]
             {
-                restart_after_install(listener, || restart_current_process(restart_options)).await
+                restart_after_install(listener, || {
+                    restart_current_process(restart_options, startup_executable)
+                })
+                .await
             }
         }
     };
 
-    let _ = (deadline, restart_options);
+    let _ = (deadline, restart_options, startup_executable);
     HostResponse::UpdateCompleted {
         update_id,
         version,
@@ -779,19 +799,33 @@ fn classify_install_result(result: &UpdateInstallResult) -> UpdateCompletionPath
 /// 失败仅报告启动结果，由 Root 根据原操作提供重试，避免错误说明引导用户退出。
 ///
 /// @author kongweiguang
-fn restart_extensions_until(deadline: Instant, options: &PluginStartupOptions) -> AppResult<()> {
+fn restart_extensions_until(
+    deadline: Instant,
+    options: &PluginStartupOptions,
+    startup_executable: Option<&Path>,
+) -> AppResult<()> {
     if Instant::now() >= deadline {
         return Err(AppError::timeout("等待扩展变更重启"));
     }
-    restart_current_process(options).map_err(|source| {
+    restart_current_process(options, startup_executable).map_err(|source| {
         AppError::infrastructure_with_source("应用服务已停止，但未能启动 Kerminal。", source)
     })
 }
 
 /// 旧 listener 已同步关闭且应用资源已回收才调用；Windows 同样显式 spawn，再由 GPUI 有序退出。
-/// AppImage 从外层包启动新版，其他安装形态沿用原入口。只传递冻结的插件参数，不重放外部激活。
-fn restart_current_process(options: &PluginStartupOptions) -> std::io::Result<()> {
-    let executable = std::env::current_exe()?;
+/// Linux AppImage 从外层包启动新版，macOS `.app` 使用启动时冻结的包路径经 LaunchServices 重启
+/// （避免原地更新移动旧包后 `current_exe()` 指向已删除的临时备份路径），其余形态沿用原入口。
+/// 只传递冻结的插件参数，不重放外部激活。
+///
+/// @author kongweiguang
+fn restart_current_process(
+    options: &PluginStartupOptions,
+    startup_executable: Option<&Path>,
+) -> std::io::Result<()> {
+    let executable = match startup_executable {
+        Some(path) => path.to_path_buf(),
+        None => std::env::current_exe()?,
+    };
     let working_directory = std::env::current_dir()?;
     let arguments = restart_arguments(options)?;
     #[cfg(target_os = "linux")]
@@ -809,11 +843,75 @@ fn restart_current_process(options: &PluginStartupOptions) -> std::io::Result<()
         }
         return command.args(arguments).spawn().map(|_| ());
     }
+    #[cfg(target_os = "macos")]
+    if let Some(bundle_path) = macos_app_bundle_path(&executable) {
+        let config_root = std::env::var_os(crate::config_root::CONFIG_ROOT_ENV);
+        let mut command = macos_bundle_restart_command(
+            &bundle_path,
+            &arguments,
+            config_root.as_deref(),
+            &working_directory,
+        )?;
+        return command.spawn().map(|_| ());
+    }
     Command::new(executable)
         .args(arguments)
         .current_dir(working_directory)
         .spawn()
         .map(|_| ())
+}
+
+/// 从可执行文件路径识别标准 macOS `<App>.app/Contents/MacOS/<bin>` 包根；非包形态返回 `None`。
+///
+/// @author kongweiguang
+#[cfg(any(target_os = "macos", test))]
+fn macos_app_bundle_path(executable: &Path) -> Option<PathBuf> {
+    let macos_dir = executable.parent()?;
+    if macos_dir.file_name()? != OsStr::new("MacOS") {
+        return None;
+    }
+    let contents_dir = macos_dir.parent()?;
+    if contents_dir.file_name()? != OsStr::new("Contents") {
+        return None;
+    }
+    let bundle_dir = contents_dir.parent()?;
+    let is_app_bundle = bundle_dir
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("app"));
+    is_app_bundle.then(|| bundle_dir.to_path_buf())
+}
+
+/// 构造经 `/usr/bin/open -n` 重启 macOS `.app` 的命令；显式隔离的 `KERMINAL_CONFIG_ROOT`
+/// 转为绝对路径后通过 `--env` 透传，避免 LaunchServices 丢失隔离根或改变相对路径基准。
+///
+/// @author kongweiguang
+#[cfg(any(target_os = "macos", test))]
+fn macos_bundle_restart_command(
+    bundle_path: &Path,
+    arguments: &[OsString],
+    config_root: Option<&OsStr>,
+    working_directory: &Path,
+) -> std::io::Result<Command> {
+    let mut command = Command::new("/usr/bin/open");
+    command.arg("-n");
+    if let Some(raw_root) = config_root {
+        let root_path = PathBuf::from(raw_root);
+        let absolute_root = if root_path.is_absolute() {
+            root_path
+        } else {
+            working_directory.join(root_path)
+        };
+        let mut env_assignment = OsString::from(crate::config_root::CONFIG_ROOT_ENV);
+        env_assignment.push("=");
+        env_assignment.push(absolute_root.as_os_str());
+        command.arg("--env").arg(env_assignment);
+    }
+    command.arg(bundle_path);
+    if !arguments.is_empty() {
+        command.arg("--args").args(arguments);
+    }
+    Ok(command)
 }
 
 /// 只投影冻结后的插件开关；安全模式优先清除开发目标，路径保留原生编码且必须为绝对路径。
