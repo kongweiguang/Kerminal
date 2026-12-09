@@ -7,6 +7,69 @@ use std::{
 };
 
 const MAX_TOKIO_MESSAGE_BYTES: usize = 128 * 1024;
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
+const STALE_SOCKET_OVERWRITE_SPIN_LIMIT: std::time::Duration =
+    std::time::Duration::from_millis(200);
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
+const SECONDARY_CONNECT_RETRY_ATTEMPTS: usize = 5;
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
+const SECONDARY_CONNECT_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(20);
+
+/// 非 Linux Unix（如 macOS）的本地命名套接字落盘为普通文件，进程崩溃或被强杀后不会自动删除。
+/// 用内核托管的独占文件锁保护主实例所有权与过期套接字回收，进程任意异常退出时由内核立即释放，
+/// 既防止启动永久卡死在 `ConnectionRefused`，也避免双进程并发回收造成脑裂。
+///
+/// @author kongweiguang
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
+struct InstanceLockGuard {
+    _file: std::fs::File,
+}
+
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
+impl InstanceLockGuard {
+    /// 尝试对每个 `id` 对应的每用户临时锁文件加非阻塞独占锁；`WouldBlock` 说明已有存活主实例。
+    ///
+    /// @author kongweiguang
+    fn try_acquire(id: &str) -> std::io::Result<Option<Self>> {
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let sanitized: String = id
+            .chars()
+            .map(|ch| {
+                if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_') {
+                    ch
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        // 与 interprocess 在非 Linux Unix 上使用的 `/tmp/<id>` 保持同一目录，避免不同启动入口
+        // 的 `TMPDIR` 环境变量差异导致两个进程锁到不同的锁文件。
+        let lock_dir = std::path::Path::new("/tmp");
+        let path = if lock_dir.is_dir() {
+            lock_dir.join(format!("{sanitized}.lock"))
+        } else {
+            std::env::temp_dir().join(format!("{sanitized}.lock"))
+        };
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .mode(0o600)
+            .open(path)?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(Self { _file: file })),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+            Err(std::fs::TryLockError::Error(error)) => Err(error),
+        }
+    }
+}
+
+/// 占位锁守卫，使 Linux（抽象命名空间）与 Windows（命名管道）与非 Linux Unix 共享同一所有权结构。
+///
+/// @author kongweiguang
+#[cfg(not(all(unix, not(any(target_os = "linux", target_os = "android")))))]
+struct InstanceLockGuard;
 
 #[cfg(feature = "tokio")]
 use std::sync::Arc;
@@ -195,11 +258,39 @@ where
         use interprocess::local_socket::traits::Stream as _;
 
         let id = <String as AsRef<str>>::as_ref(&self.id);
-        let name = id
-            .to_ns_name::<GenericNamespaced>()
-            .map_err(SecondaryInstanceSendError::Name)?;
-        let stream = interprocess::local_socket::Stream::connect(name)
-            .map_err(SecondaryInstanceSendError::Connect)?;
+        let stream = {
+            #[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
+            {
+                let mut attempt = 0;
+                loop {
+                    let name = id
+                        .to_ns_name::<GenericNamespaced>()
+                        .map_err(SecondaryInstanceSendError::Name)?;
+                    match interprocess::local_socket::Stream::connect(name) {
+                        Ok(stream) => break stream,
+                        Err(error)
+                            if attempt + 1 < SECONDARY_CONNECT_RETRY_ATTEMPTS
+                                && matches!(
+                                    error.kind(),
+                                    ErrorKind::NotFound | ErrorKind::ConnectionRefused
+                                ) =>
+                        {
+                            attempt += 1;
+                            std::thread::sleep(SECONDARY_CONNECT_RETRY_DELAY);
+                        }
+                        Err(error) => return Err(SecondaryInstanceSendError::Connect(error)),
+                    }
+                }
+            }
+            #[cfg(not(all(unix, not(any(target_os = "linux", target_os = "android")))))]
+            {
+                let name = id
+                    .to_ns_name::<GenericNamespaced>()
+                    .map_err(SecondaryInstanceSendError::Name)?;
+                interprocess::local_socket::Stream::connect(name)
+                    .map_err(SecondaryInstanceSendError::Connect)?
+            }
+        };
         serde_json::to_writer(stream, &message).map_err(SecondaryInstanceSendError::Serialize)
     }
 
@@ -219,17 +310,46 @@ where
         use tokio::io::AsyncWriteExt;
 
         let id = <String as AsRef<str>>::as_ref(&self.id);
-        let name = id
-            .to_ns_name::<GenericNamespaced>()
-            .map_err(SecondaryInstanceSendError::Name)?;
         let encoded =
             serde_json::to_vec(&message).map_err(SecondaryInstanceSendError::Serialize)?;
         if encoded.len() > MAX_TOKIO_MESSAGE_BYTES {
             return Err(SecondaryInstanceSendError::Oversized);
         }
-        let mut stream = interprocess::local_socket::tokio::Stream::connect(name)
-            .await
-            .map_err(SecondaryInstanceSendError::Connect)?;
+        let mut stream = {
+            #[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
+            {
+                // 若并发启动的两个进程中主实例刚拿到文件锁、套接字尚未完成 bind，做有界短重试。
+                let mut attempt = 0;
+                loop {
+                    let name = id
+                        .to_ns_name::<GenericNamespaced>()
+                        .map_err(SecondaryInstanceSendError::Name)?;
+                    match interprocess::local_socket::tokio::Stream::connect(name).await {
+                        Ok(stream) => break stream,
+                        Err(error)
+                            if attempt + 1 < SECONDARY_CONNECT_RETRY_ATTEMPTS
+                                && matches!(
+                                    error.kind(),
+                                    ErrorKind::NotFound | ErrorKind::ConnectionRefused
+                                ) =>
+                        {
+                            attempt += 1;
+                            tokio::time::sleep(SECONDARY_CONNECT_RETRY_DELAY).await;
+                        }
+                        Err(error) => return Err(SecondaryInstanceSendError::Connect(error)),
+                    }
+                }
+            }
+            #[cfg(not(all(unix, not(any(target_os = "linux", target_os = "android")))))]
+            {
+                let name = id
+                    .to_ns_name::<GenericNamespaced>()
+                    .map_err(SecondaryInstanceSendError::Name)?;
+                interprocess::local_socket::tokio::Stream::connect(name)
+                    .await
+                    .map_err(SecondaryInstanceSendError::Connect)?
+            }
+        };
         stream
             .write_all(&encoded)
             .await
@@ -269,6 +389,20 @@ where
     /// - Panics if the name conversion fails
     /// - Panics on any other creation failure
     pub fn new(id: &str) -> SingleApplication<T> {
+        #[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
+        let lock_guard = match InstanceLockGuard::try_acquire(id) {
+            Ok(Some(guard)) => guard,
+            Ok(None) => {
+                return SingleApplication::SecondaryInstance(SecondaryInstance {
+                    id: id.to_string(),
+                    _phantom: PhantomData,
+                });
+            }
+            Err(err) => panic!("Acquire single-instance lock failed: {}", err),
+        };
+        #[cfg(not(all(unix, not(any(target_os = "linux", target_os = "android")))))]
+        let lock_guard = InstanceLockGuard;
+
         let name = match id.to_ns_name::<GenericNamespaced>() {
             Ok(name) => name,
             Err(err) => panic!("Convert to namespaced name failed: {}", err),
@@ -281,18 +415,85 @@ where
         let listener_result = ListenerOptions::new().name(name).create_tokio();
 
         match listener_result {
-            Ok(listener) => {
-                SingleApplication::PrimaryInstance(Self::create_single_instance(listener))
-            }
+            Ok(listener) => SingleApplication::PrimaryInstance(Self::create_single_instance(
+                listener, lock_guard,
+            )),
             #[cfg(target_os = "windows")]
             Err(err) if err.kind() == ErrorKind::PermissionDenied => {
+                drop(lock_guard);
                 SingleApplication::SecondaryInstance(SecondaryInstance {
                     id: id.to_string(),
                     _phantom: PhantomData,
                 })
             }
-            #[cfg(not(target_os = "windows"))]
+            #[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
             Err(err) if err.kind() == ErrorKind::AddrInUse => {
+                // 已持有独占文件锁时再探测既有套接字：仅当确认无存活旧版主进程监听（ConnectionRefused/NotFound）
+                // 时才覆盖遗留死套接字；若旧版进程仍在运行则退回 Secondary，避免误删旧实例监听。
+                use interprocess::local_socket::traits::Stream as _;
+
+                let probe_name = match id.to_ns_name::<GenericNamespaced>() {
+                    Ok(name) => name,
+                    Err(err) => panic!("Convert to namespaced name failed: {}", err),
+                };
+                match interprocess::local_socket::Stream::connect(probe_name) {
+                    Ok(_) => {
+                        drop(lock_guard);
+                        SingleApplication::SecondaryInstance(SecondaryInstance {
+                            id: id.to_string(),
+                            _phantom: PhantomData,
+                        })
+                    }
+                    Err(connect_err)
+                        if matches!(
+                            connect_err.kind(),
+                            ErrorKind::ConnectionRefused | ErrorKind::NotFound
+                        ) =>
+                    {
+                        let overwrite_name = match id.to_ns_name::<GenericNamespaced>() {
+                            Ok(name) => name,
+                            Err(err) => panic!("Convert to namespaced name failed: {}", err),
+                        };
+                        #[cfg(not(feature = "tokio"))]
+                        let reclaimed = ListenerOptions::new()
+                            .name(overwrite_name)
+                            .try_overwrite(true)
+                            .max_spin_time(STALE_SOCKET_OVERWRITE_SPIN_LIMIT)
+                            .create_sync();
+                        #[cfg(feature = "tokio")]
+                        let reclaimed = ListenerOptions::new()
+                            .name(overwrite_name)
+                            .try_overwrite(true)
+                            .max_spin_time(STALE_SOCKET_OVERWRITE_SPIN_LIMIT)
+                            .create_tokio();
+                        match reclaimed {
+                            Ok(listener) => SingleApplication::PrimaryInstance(
+                                Self::create_single_instance(listener, lock_guard),
+                            ),
+                            Err(reclaim_err) if reclaim_err.kind() == ErrorKind::AddrInUse => {
+                                drop(lock_guard);
+                                SingleApplication::SecondaryInstance(SecondaryInstance {
+                                    id: id.to_string(),
+                                    _phantom: PhantomData,
+                                })
+                            }
+                            Err(reclaim_err) => {
+                                panic!("Reclaim stale local socket failed: {}", reclaim_err)
+                            }
+                        }
+                    }
+                    Err(_) => {
+                        drop(lock_guard);
+                        SingleApplication::SecondaryInstance(SecondaryInstance {
+                            id: id.to_string(),
+                            _phantom: PhantomData,
+                        })
+                    }
+                }
+            }
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            Err(err) if err.kind() == ErrorKind::AddrInUse => {
+                drop(lock_guard);
                 SingleApplication::SecondaryInstance(SecondaryInstance {
                     id: id.to_string(),
                     _phantom: PhantomData,
@@ -305,22 +506,28 @@ where
     #[cfg(not(feature = "tokio"))]
     fn create_single_instance(
         listener: interprocess::local_socket::Listener,
+        lock_guard: InstanceLockGuard,
     ) -> PrimaryInstance<T> {
         let (sender, receiver) = std::sync::mpsc::channel::<T>();
         let _ = std::thread::spawn(move || {
+            let _lock_guard = lock_guard;
             loop {
                 use interprocess::local_socket::traits::ListenerExt as _;
-                use std::io::BufReader;
+                use std::io::Read as _;
 
-                for conn in listener
-                    .incoming()
-                    .filter_map(|conn| {
-                        conn.map_err(|err| tracing::error!("Incoming connection failed: {err}"))
-                            .ok()
-                    })
-                    .map(BufReader::new)
-                {
-                    let data = match serde_json::from_reader::<_, T>(conn) {
+                for mut conn in listener.incoming().filter_map(|conn| {
+                    conn.map_err(|err| tracing::error!("Incoming connection failed: {err}"))
+                        .ok()
+                }) {
+                    let mut buffer = Vec::new();
+                    if let Err(err) = conn.read_to_end(&mut buffer) {
+                        tracing::error!("Read data failed: {err}");
+                        continue;
+                    }
+                    if buffer.is_empty() {
+                        continue;
+                    }
+                    let data = match serde_json::from_slice::<T>(&buffer) {
                         Ok(data) => data,
                         Err(err) => {
                             tracing::error!("Deserialize data failed: {err}");
@@ -340,6 +547,7 @@ where
     /// 以一个有界 accept loop owner 管理 listener 和所有已接入消息任务，确保关闭可 join。
     fn create_single_instance(
         listener: interprocess::local_socket::tokio::Listener,
+        lock_guard: InstanceLockGuard,
     ) -> PrimaryInstance<T> {
         let (sender, receiver) = tokio::sync::mpsc::channel::<T>(16);
         let (cancellation, mut cancelled) = tokio::sync::watch::channel(false);
@@ -379,6 +587,9 @@ where
                                 tracing::error!("Read data failed: {error}");
                                 return;
                             };
+                            if buffer.is_empty() {
+                                return;
+                            }
                             if buffer.len() > MAX_TOKIO_MESSAGE_BYTES {
                                 tracing::warn!("Rejected oversized single-instance message");
                                 return;
@@ -402,7 +613,9 @@ where
 
             connections.abort_all();
             while connections.join_next().await.is_some() {}
+            // 先释放并 unlink 套接字，再释放独占文件锁，确保后续主实例接管时不存在半关闭竞态。
             drop(listener);
+            drop(lock_guard);
         });
 
         PrimaryInstance {

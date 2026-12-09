@@ -188,3 +188,63 @@ fn shutdown_error_has_stable_safe_display() {
         "等待单实例监听器关闭超时"
     );
 }
+
+/// 模拟 macOS/BSD 上旧主进程被强杀或崩溃后遗留的死套接字文件：
+/// 再次创建 `SingleApplication` 必须自动识别并安全回收，正常成为主实例且接受二次实例消息。
+///
+/// @author kongweiguang
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
+#[test]
+fn reclaims_stale_unix_socket_after_unclean_exit() {
+    use std::os::unix::net::UnixListener;
+
+    let runtime = Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test runtime should build");
+    let id = unique_instance_id();
+    let stale_socket_path = std::path::PathBuf::from("/tmp").join(&id);
+    let _ = std::fs::remove_file(&stale_socket_path);
+
+    // std::os::unix::net::UnixListener 在 Drop 时不会 unlink 套接字文件，
+    // 精确复现进程被 SIGKILL / 强退后在 `/tmp/<id>` 遗留死套接字文件的场景。
+    let leaked_listener =
+        UnixListener::bind(&stale_socket_path).expect("stale socket fixture should bind");
+    drop(leaked_listener);
+    assert!(
+        stale_socket_path.exists(),
+        "stale socket file should remain on disk before recovery"
+    );
+
+    runtime.block_on(async {
+        let mut primary = match SingleApplication::<String>::new(&id) {
+            SingleApplication::PrimaryInstance(primary) => primary,
+            SingleApplication::SecondaryInstance(_) => {
+                panic!("stale unowned Unix socket must be reclaimed as primary")
+            }
+        };
+        let secondary = match SingleApplication::<String>::new(&id) {
+            SingleApplication::SecondaryInstance(secondary) => secondary,
+            SingleApplication::PrimaryInstance(_) => {
+                panic!("live reclaimed primary must reject a second primary")
+            }
+        };
+        secondary
+            .try_send_message("recovered".to_owned())
+            .await
+            .expect("secondary must connect to reclaimed primary");
+        assert_eq!(
+            timeout(Duration::from_secs(2), primary.recv())
+                .await
+                .expect("primary should receive activation"),
+            Some("recovered".to_owned())
+        );
+
+        primary
+            .shutdown_handle()
+            .shutdown_until(Instant::now() + Duration::from_secs(2))
+            .await
+            .expect("reclaimed primary should shut down cleanly");
+    });
+    let _ = std::fs::remove_file(std::path::PathBuf::from("/tmp").join(format!("{id}.lock")));
+}
