@@ -380,21 +380,16 @@ fn add_vs_prompt(
     )
 }
 
-/// Unix shell 按常见命令提供稳定身份；PATH 之外只检查系统常见 bin 目录。
+/// Unix shell 按平台优先顺序提供稳定身份；PATH 之外只检查系统常见 bin 目录。
+/// macOS 默认 shell 为 zsh（系统自带 bash 为过时 3.2），且从 `.app` 启动时为支持 `-l` 的
+/// zsh/fish 附加 login 参数以加载 `.zprofile`/Homebrew PATH 并保留 shell integration。
+///
+/// @author kongweiguang
 #[cfg(unix)]
 fn discover_unix(cancellation: &CancellationToken) -> AppResult<Vec<LocalShellCandidate>> {
     let mut candidates = Vec::new();
     let mut seen_ids = HashSet::new();
-    for (id, label, command) in [
-        ("bash", "Bash", "bash"),
-        ("zsh", "Zsh", "zsh"),
-        ("fish", "Fish", "fish"),
-        ("sh", "POSIX Shell", "sh"),
-        ("dash", "Dash", "dash"),
-        ("ksh", "KornShell", "ksh"),
-        ("mksh", "MirBSD Korn Shell", "mksh"),
-        ("pwsh", "PowerShell 7", "pwsh"),
-    ] {
+    for (id, label, command) in unix_shell_specs(cfg!(target_os = "macos")) {
         ensure_not_cancelled(cancellation)?;
         if let Some(path) = find_in_path(OsStr::new(command), cancellation)?
             .or(find_in_unix_system_dirs(command, cancellation)?)
@@ -405,12 +400,54 @@ fn discover_unix(cancellation: &CancellationToken) -> AppResult<Vec<LocalShellCa
                 id,
                 label,
                 path,
-                Vec::new(),
+                unix_shell_default_arguments(id, cfg!(target_os = "macos")),
                 cancellation,
             )?;
         }
     }
     Ok(candidates)
+}
+
+/// 返回按目标平台排序的 Unix 候选 shell 规格；macOS 优先展示 zsh，Linux 维持 bash 优先。
+///
+/// @author kongweiguang
+#[cfg(any(unix, test))]
+fn unix_shell_specs(is_macos: bool) -> [(&'static str, &'static str, &'static str); 8] {
+    if is_macos {
+        [
+            ("zsh", "Zsh", "zsh"),
+            ("bash", "Bash", "bash"),
+            ("fish", "Fish", "fish"),
+            ("sh", "POSIX Shell", "sh"),
+            ("dash", "Dash", "dash"),
+            ("ksh", "KornShell", "ksh"),
+            ("mksh", "MirBSD Korn Shell", "mksh"),
+            ("pwsh", "PowerShell 7", "pwsh"),
+        ]
+    } else {
+        [
+            ("bash", "Bash", "bash"),
+            ("zsh", "Zsh", "zsh"),
+            ("fish", "Fish", "fish"),
+            ("sh", "POSIX Shell", "sh"),
+            ("dash", "Dash", "dash"),
+            ("ksh", "KornShell", "ksh"),
+            ("mksh", "MirBSD Korn Shell", "mksh"),
+            ("pwsh", "PowerShell 7", "pwsh"),
+        ]
+    }
+}
+
+/// 为 macOS 下受 shell integration 支持 login 模式的 shell 附加 `-l`，其余保持空参数。
+///
+/// @author kongweiguang
+#[cfg(any(unix, test))]
+fn unix_shell_default_arguments(id: &str, is_macos: bool) -> Vec<OsString> {
+    if is_macos && matches!(id, "zsh" | "fish") {
+        vec![OsString::from("-l")]
+    } else {
+        Vec::new()
+    }
 }
 
 /// 在少量标准安装目录内兜底查找，仍要求绝对路径和 Unix 执行权限。

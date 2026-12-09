@@ -97,3 +97,26 @@ fn shell_candidates_keep_arguments_as_separate_os_strings() {
     assert_eq!(candidates.len(), 1);
     assert_eq!(candidates[0].args(), args.as_slice());
 }
+
+/// macOS 候选列表优先展示 zsh 并为 zsh/fish 附带 `-l`，Linux 维持 bash 优先与空参数。
+///
+/// @author kongweiguang
+#[test]
+fn unix_shell_discovery_prioritizes_zsh_and_login_args_on_macos() {
+    let macos_specs = super::unix_shell_specs(true);
+    assert_eq!(macos_specs[0].0, "zsh");
+    assert_eq!(macos_specs[1].0, "bash");
+    assert_eq!(
+        super::unix_shell_default_arguments("zsh", true),
+        vec![OsString::from("-l")]
+    );
+    assert_eq!(
+        super::unix_shell_default_arguments("fish", true),
+        vec![OsString::from("-l")]
+    );
+    assert!(super::unix_shell_default_arguments("bash", true).is_empty());
+
+    let linux_specs = super::unix_shell_specs(false);
+    assert_eq!(linux_specs[0].0, "bash");
+    assert!(super::unix_shell_default_arguments("zsh", false).is_empty());
+}

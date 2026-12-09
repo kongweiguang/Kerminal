@@ -87,16 +87,38 @@ fn unix_shell() -> AppResult<(OsString, Vec<OsString>)> {
     let mut builder = CommandBuilder::new_default_prog();
     let selected = builder.get_shell();
     if usable_unix_shell(&selected) {
-        return Ok((OsString::from(selected), Vec::new()));
+        let arguments = default_unix_shell_arguments(&selected, cfg!(target_os = "macos"));
+        return Ok((OsString::from(selected), arguments));
     }
 
     // get_shell() 会先读取 builder 的 SHELL 环境；清除无效值后才能确定地查 passwd。
     builder.env_remove("SHELL");
     let account_shell = builder.get_shell();
     if usable_unix_shell(&account_shell) {
-        return Ok((OsString::from(account_shell), Vec::new()));
+        let arguments = default_unix_shell_arguments(&account_shell, cfg!(target_os = "macos"));
+        return Ok((OsString::from(account_shell), arguments));
     }
     Err(AppError::unsupported("未找到可用的本地 shell"))
+}
+
+/// macOS GUI 应用从 Finder/Dock 启动时不继承交互式 login PATH；
+/// 对受 shell integration 完整支持 `-l` 的 zsh/fish 默认附带 `-l`，保证 Homebrew/Cargo 等 PATH 就绪，
+/// bash 则保持空参数以避免 `--rcfile` 与 `-l` 冲突。
+///
+/// @author kongweiguang
+#[cfg(any(unix, test))]
+fn default_unix_shell_arguments(shell: &str, is_macos: bool) -> Vec<OsString> {
+    if !is_macos {
+        return Vec::new();
+    }
+    let name = std::path::Path::new(shell)
+        .file_name()
+        .and_then(|segment| segment.to_str())
+        .map(str::to_ascii_lowercase);
+    match name.as_deref() {
+        Some("zsh" | "fish") => vec![OsString::from("-l")],
+        _ => Vec::new(),
+    }
 }
 
 /// 只接受 portable-pty 账户解析器选出的绝对文件，避免从 GUI 工作目录启动相对 shell。

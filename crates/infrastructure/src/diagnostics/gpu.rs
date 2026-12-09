@@ -284,24 +284,44 @@ async fn probe_macos_gpus(
         cancellation,
     )
     .await?;
-    let value: serde_json::Value = serde_json::from_slice(&output)
-        .map_err(|_| LocalGpuProbeFailure::Unavailable(DiagnosticUnavailableReason::InvalidData))?;
+    parse_macos_gpu_json(&output).map_err(LocalGpuProbeFailure::Unavailable)
+}
+
+#[cfg(any(target_os = "macos", test))]
+/// 解析 `system_profiler -json SPDisplaysDataType` 输出；同时兼容 Apple Silicon 的
+/// `spdisplays_vendor` / `spdisplays_vram_shared` 与独立显卡的 `sppci_vendor` / `spdisplays_vram`。
+///
+/// @author kongweiguang
+pub(super) fn parse_macos_gpu_json(
+    output: &[u8],
+) -> Result<Vec<RuntimeGpuHealth>, DiagnosticUnavailableReason> {
+    let value: serde_json::Value =
+        serde_json::from_slice(output).map_err(|_| DiagnosticUnavailableReason::InvalidData)?;
     let records = value
         .get("SPDisplaysDataType")
         .and_then(serde_json::Value::as_array)
-        .ok_or(LocalGpuProbeFailure::Unavailable(
-            DiagnosticUnavailableReason::InvalidData,
-        ))?;
+        .ok_or(DiagnosticUnavailableReason::InvalidData)?;
     let gpus = records
         .iter()
         .filter_map(|record| {
             let name =
                 json_string(record, "sppci_model").or_else(|| json_string(record, "_name"))?;
+            let vendor = json_string(record, "spdisplays_vendor")
+                .or_else(|| json_string(record, "sppci_vendor"))
+                .map(|raw| normalize_macos_gpu_vendor(&raw));
+            let memory_total_bytes = record
+                .get("spdisplays_vram")
+                .and_then(value_to_bytes)
+                .or_else(|| {
+                    record
+                        .get("spdisplays_vram_shared")
+                        .and_then(value_to_bytes)
+                });
             Some(RuntimeGpuHealth {
                 name,
-                vendor: json_string(record, "sppci_vendor"),
+                vendor,
                 driver_version: None,
-                memory_total_bytes: record.get("spdisplays_vram").and_then(value_to_bytes),
+                memory_total_bytes,
                 memory_used_bytes: None,
                 utilization_percent: None,
                 temperature_celsius: None,
@@ -309,12 +329,23 @@ async fn probe_macos_gpus(
         })
         .collect::<Vec<_>>();
     if gpus.is_empty() {
-        Err(LocalGpuProbeFailure::Unavailable(
-            DiagnosticUnavailableReason::NotFound,
-        ))
+        Err(DiagnosticUnavailableReason::NotFound)
     } else {
         Ok(gpus)
     }
+}
+
+#[cfg(any(target_os = "macos", test))]
+/// 去除 `system_profiler` JSON 中的 `sppci_vendor_` / `spdisplays_vendor_` 内部前缀，返回可读厂商名。
+///
+/// @author kongweiguang
+fn normalize_macos_gpu_vendor(raw: &str) -> String {
+    raw.strip_prefix("sppci_vendor_")
+        .or_else(|| raw.strip_prefix("spdisplays_vendor_"))
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(raw)
+        .to_owned()
 }
 
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
@@ -480,7 +511,7 @@ fn json_f32(value: &serde_json::Value, key: &str) -> Option<f32> {
     parsed.is_finite().then_some(parsed)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 /// 解析系统报告中的整数或常见 MB/GB 文本；单位不明时不输出容量。
 fn value_to_bytes(value: &serde_json::Value) -> Option<u64> {
     if let Some(value) = value.as_u64() {

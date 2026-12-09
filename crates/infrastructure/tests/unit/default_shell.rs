@@ -51,3 +51,20 @@ fn windows_default_target_does_not_define_unix_shell() {
 
     assert!(!target.environment.contains_key(OsStr::new("SHELL")));
 }
+
+/// macOS 默认 zsh/fish 应附带 `-l` 继承登录 PATH，bash 及非 macOS 保持空参数不破坏 rcfile。
+///
+/// @author kongweiguang
+#[test]
+fn macos_default_shell_enables_login_mode_for_zsh_and_fish_only() {
+    assert_eq!(
+        default_unix_shell_arguments("/bin/zsh", true),
+        vec![OsString::from("-l")]
+    );
+    assert_eq!(
+        default_unix_shell_arguments("/opt/homebrew/bin/fish", true),
+        vec![OsString::from("-l")]
+    );
+    assert!(default_unix_shell_arguments("/bin/bash", true).is_empty());
+    assert!(default_unix_shell_arguments("/bin/zsh", false).is_empty());
+}

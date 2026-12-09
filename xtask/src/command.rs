@@ -76,8 +76,45 @@ pub fn workspace_root() -> Result<PathBuf, Box<dyn Error>> {
         .ok_or_else(|| "xtask is not located under the workspace root".into())
 }
 
+/// macOS 默认软文件描述符上限仅 256，并行跑 `cargo test --workspace` 会触发 EMFILE；
+/// 在启动 cargo 子命令前按系统硬上限夹紧提升到 8192，子进程自动继承该软上限。
+///
+/// @author kongweiguang
+#[cfg(target_os = "macos")]
+fn ensure_macos_file_descriptor_limit() {
+    #[repr(C)]
+    struct RLimit {
+        rlim_cur: u64,
+        rlim_max: u64,
+    }
+    const RLIMIT_NOFILE: i32 = 8;
+    const TARGET_NOFILE: u64 = 8192;
+
+    unsafe extern "C" {
+        fn getrlimit(resource: i32, rlp: *mut RLimit) -> i32;
+        fn setrlimit(resource: i32, rlp: *const RLimit) -> i32;
+    }
+
+    let mut limit = RLimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: `getrlimit`/`setrlimit` 为 POSIX 系统调用，`limit` 在调用期间有效对齐。
+    unsafe {
+        if getrlimit(RLIMIT_NOFILE, &mut limit) == 0 && limit.rlim_cur < TARGET_NOFILE {
+            let desired = TARGET_NOFILE.min(limit.rlim_max);
+            if desired > limit.rlim_cur {
+                limit.rlim_cur = desired;
+                let _ = setrlimit(RLIMIT_NOFILE, &limit);
+            }
+        }
+    }
+}
+
 /// 通过 cargo 子命令执行门禁，并在失败时保留原始退出码。
 pub fn cargo(root: &Path, arguments: &[&str]) -> Result<(), Box<dyn Error>> {
+    #[cfg(target_os = "macos")]
+    ensure_macos_file_descriptor_limit();
     let status = Command::new("cargo")
         .current_dir(root)
         .args(arguments)

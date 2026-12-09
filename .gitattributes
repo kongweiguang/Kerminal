@@ -1,6 +1,7 @@
 # @author kongweiguang
-# 内嵌脚本原样进入本地/SSH shell，禁止 Windows checkout 注入 CRLF。
+# 内嵌脚本与 Unix 打包封装脚本必须保持 LF，避免 Windows 检出注入 CRLF 导致 macOS/Linux `/bin/sh` 报错。
 /crates/infrastructure/src/shell_integration/scripts/* text eol=lf
+/packaging/*.sh text eol=lf
 # 冻结的配置指南与历史 fixture 按字节比较摘要，检出必须保持 LF。
 /crates/application/resources/config-guide.md text eol=lf
 /tests/fixtures/configuration/* text eol=lf
