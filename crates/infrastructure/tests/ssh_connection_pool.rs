@@ -609,3 +609,160 @@ async fn idle_reaper_closes_expired_pooled_connection_without_new_requests() {
     assert_eq!(backend.cleanup_status().reserved_route_owners, 0);
     server.shutdown().await;
 }
+
+/// 已借出但尚未打开任何通道的存活 `PooledLeaseHandle` 不得被 LRU 或空闲 TTL 提前关闸淘汰；
+/// 池满且全部主机均有存活租约时，新主机应平滑回退为独立连接而不误杀已有租约。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn active_borrowed_lease_is_protected_from_lru_and_idle_eviction() {
+    let server = SshServerFixture::spawn(SshServerOptions {
+        shell_probe_kind: RemoteShellKind::Bash,
+        ..SshServerOptions::default()
+    })
+    .await
+    .expect("loopback SSH fixture starts");
+    let (backend, pool, hosts, profile_a) = build_pooled_harness(
+        &server,
+        PooledRemoteConnectionConfig {
+            idle_ttl: Duration::from_millis(60),
+            max_hosts: 1,
+            max_channels_per_host: 4,
+        },
+    );
+    let mut profile_b = profile_a.clone();
+    profile_b.host_id = HostId::new();
+    hosts.upsert(profile_b.clone());
+
+    // 借出主机 A 的租约但暂不打开通道，等待超过 idle_ttl 后再并发访问主机 B 触发满容 LRU。
+    let lease_a = pool
+        .connect(
+            profile_a.host_id.clone(),
+            ConnectionIntent::Exec,
+            CancellationToken::new(),
+        )
+        .await
+        .expect("host A connects");
+    tokio::time::sleep(Duration::from_millis(90)).await;
+
+    let lease_b = pool
+        .connect(
+            profile_b.host_id.clone(),
+            ConnectionIntent::Exec,
+            CancellationToken::new(),
+        )
+        .await
+        .expect("host B falls back to unpooled while host A lease is active");
+
+    // 此前借出的主机 A 租约仍必须健康可用，绝不能返回 Conflict("SSH connection lease is closed")。
+    let mut stream_a = lease_a
+        .exec_stream(
+            ExecRequest {
+                program: "echo".to_owned(),
+                args: vec!["still-alive".to_owned()],
+                environment: Default::default(),
+                working_directory: None,
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .expect("host A lease remains open and usable");
+    while let Some(event) = stream_a.next_event().await.expect("event") {
+        if matches!(event, CommandEvent::Exited { .. }) {
+            break;
+        }
+    }
+    stream_a.close().await.expect("stream A closes");
+    lease_b.close("host B done").await.expect("lease B closes");
+    lease_a.close("host A done").await.expect("lease A closes");
+
+    // 主机 A 归还租约后，空闲回收应正常清理该条目。
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while pool.pooled_host_count() > 0 {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+    })
+    .await
+    .expect("host A entry reaps after lease is returned");
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    pool.shutdown_until(deadline)
+        .await
+        .expect("pool shuts down");
+    backend
+        .shutdown_until(deadline)
+        .await
+        .expect("backend shuts down");
+    assert_eq!(backend.cleanup_status().reserved_route_owners, 0);
+    server.shutdown().await;
+}
+
+/// SFTP-only 主机必须能在连接池内复用 SFTP 通道，且在联网前 fail-closed 拒绝 Exec 意图。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn sftp_only_host_pools_sftp_and_rejects_exec_before_dial() {
+    let server = SshServerFixture::spawn(SshServerOptions {
+        shell_probe_kind: RemoteShellKind::Bash,
+        ..SshServerOptions::default()
+    })
+    .await
+    .expect("loopback SSH fixture starts");
+    let (backend, pool, hosts, mut profile) =
+        build_pooled_harness(&server, PooledRemoteConnectionConfig::default());
+    profile.protocol = RemoteProtocol::Sftp;
+    hosts.upsert(profile.clone());
+
+    let exec_err = pool
+        .connect(
+            profile.host_id.clone(),
+            ConnectionIntent::Exec,
+            CancellationToken::new(),
+        )
+        .await
+        .err()
+        .expect("SFTP-only host must reject Exec");
+    assert_eq!(
+        exec_err.public_code(),
+        PublicErrorCode::CapabilityNotSupported
+    );
+    assert_eq!(
+        server.accepted_connections.load(Ordering::Relaxed),
+        0,
+        "能力不匹配必须在建连前拦截"
+    );
+
+    for _ in 0..3 {
+        let lease = pool
+            .connect(
+                profile.host_id.clone(),
+                ConnectionIntent::Sftp,
+                CancellationToken::new(),
+            )
+            .await
+            .expect("SFTP-only host connects");
+        let channel = lease
+            .open_sftp(
+                OpenSftpRequest {
+                    lane: ChannelLane::Interactive,
+                },
+                CancellationToken::new(),
+            )
+            .await
+            .expect("SFTP channel opens");
+        drop(channel);
+        lease.close("done").await.expect("release");
+    }
+    assert_eq!(server.accepted_connections.load(Ordering::Relaxed), 1);
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    pool.shutdown_until(deadline)
+        .await
+        .expect("pool shuts down");
+    backend
+        .shutdown_until(deadline)
+        .await
+        .expect("backend shuts down");
+    assert_eq!(backend.cleanup_status().reserved_route_owners, 0);
+    server.shutdown().await;
+}

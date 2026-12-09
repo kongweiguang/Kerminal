@@ -945,8 +945,8 @@ async fn remote_command_suggestions_support_powershell_windows_paths() {
     assert_eq!(exec_requests[0].program, "Get-Item");
     assert_eq!(exec_requests[0].args, ["Env:Path"]);
     assert_eq!(
-        exec_requests[0].working_directory.as_deref(),
-        Some("C:\\Users\\demo")
+        exec_requests[0].working_directory, None,
+        "PATH 探测与当前工作目录无关，不应传入 cwd 以免失效目录导致探测失败"
     );
 }
 

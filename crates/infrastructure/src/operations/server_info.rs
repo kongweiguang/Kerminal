@@ -328,7 +328,7 @@ impl MonitorLeasePool {
             .slots
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if self.is_shutting_down() {
+        if self.is_shutting_down() || self.max_entries == 0 {
             return (None, evicted);
         }
 
@@ -715,6 +715,24 @@ impl SystemServerInfoCollector {
         )
     }
 
+    /// 供已接入全局 `PooledRemoteConnectionService` 的组合根关闭本地二层租约缓存，
+    /// 避免持续监控绕过外层连接池的主机配置变更淘汰并长期占用租约。
+    ///
+    /// @author kongweiguang
+    pub fn without_local_lease_pool(
+        commands: Arc<dyn OperationsCommandExecutor>,
+        remote_connections: Arc<dyn RemoteConnectionService>,
+    ) -> Self {
+        Self::with_limits(
+            commands,
+            remote_connections,
+            0,
+            MONITOR_LEASE_IDLE_TTL,
+            CPU_BASELINE_TTL,
+            NEGATIVE_DEVICE_PROBE_TTL,
+        )
+    }
+
     /// 内部构造方法，允许单元测试注入更短的 TTL 和容量上限以确定性覆盖边界路径。
     ///
     /// @author kongweiguang
@@ -868,20 +886,51 @@ impl SystemServerInfoCollector {
         };
 
         let Some(slot) = slot else {
-            // 所有池槽位都在并发采样中，走临时 lease 并在结束时显式关闭，严格守住容量上限。
+            // 未启用本地二层池或全部槽位繁忙时，直接借用外层连接池（或临时 lease），
+            // 遇传输断开或过期租约关闭时透明重建重试一次（监控采样完全只读幂等）。
             let lease = self
                 .remote_connections
-                .connect(host_id, ConnectionIntent::Exec, cancel.clone())
+                .connect(host_id.clone(), ConnectionIntent::Exec, cancel.clone())
                 .await?;
             let sampled = self
-                .collect_linux_snapshot(&lease, target, tier, &cancel)
+                .collect_linux_snapshot(&lease, target.clone(), tier, &cancel)
                 .await;
             let closed = lease.close("server information sample complete").await;
-            return match (sampled, closed) {
-                (Ok(snapshot), Ok(())) => Ok(snapshot),
-                (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
-                (Err(operation), Err(cleanup)) => Err(operation.with_source(cleanup)),
-            };
+            match sampled {
+                Ok(snapshot) => {
+                    return match closed {
+                        Ok(()) => Ok(snapshot),
+                        Err(error) => Err(error),
+                    };
+                }
+                Err(error)
+                    if !cancel.is_cancelled()
+                        && !self.lease_pool.is_shutting_down()
+                        && should_retry_on_fresh_lease(&error) =>
+                {
+                    let fresh_lease = self
+                        .remote_connections
+                        .connect(host_id, ConnectionIntent::Exec, cancel.clone())
+                        .await?;
+                    let retry_sampled = self
+                        .collect_linux_snapshot(&fresh_lease, target, tier, &cancel)
+                        .await;
+                    let retry_closed = fresh_lease
+                        .close("server information retry sample complete")
+                        .await;
+                    return match (retry_sampled, retry_closed) {
+                        (Ok(snapshot), Ok(())) => Ok(snapshot),
+                        (Err(retry_error), Ok(())) | (Ok(_), Err(retry_error)) => Err(retry_error),
+                        (Err(operation), Err(cleanup)) => Err(operation.with_source(cleanup)),
+                    };
+                }
+                Err(error) => {
+                    return match closed {
+                        Ok(()) => Err(error),
+                        Err(cleanup) => Err(error.with_source(cleanup)),
+                    };
+                }
+            }
         };
 
         let mut slot_guard = tokio::select! {
@@ -1885,7 +1934,10 @@ impl SystemServerInfoCollector {
 ///
 /// @author kongweiguang
 fn should_retry_on_fresh_lease(error: &AppError) -> bool {
-    error.public_code() == PublicErrorCode::Infrastructure
+    matches!(
+        error.public_code(),
+        PublicErrorCode::Infrastructure | PublicErrorCode::Conflict
+    )
 }
 
 /// 以有界短超时关闭被驱逐或出错的监控租约，避免半死连接拖住新的采样周期。

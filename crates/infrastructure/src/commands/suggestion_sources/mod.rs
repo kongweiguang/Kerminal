@@ -475,6 +475,9 @@ impl RemoteCommandSuggestionProvider {
         if !self.policy.allows(source) {
             return Ok(None);
         }
+        if !self.sftp_allowed_for_host(host_id, cancellation).await? {
+            return Ok(None);
+        }
         let key = (host_id.as_str().to_owned(), path.as_str().to_owned());
         if let Some(entries) = self.directories.get(&key).await {
             return Ok(Some(entries));

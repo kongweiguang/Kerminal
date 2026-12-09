@@ -159,7 +159,8 @@ async fn executable_names(
                 source: SuggestionProviderKind::RemoteCommand,
                 program,
                 arguments,
-                working_directory: request.cwd.clone(),
+                // PATH 扫描与当前工作目录无关，不传 `request.cwd` 以避免目录被删或失效挂载导致探测失败。
+                working_directory: None,
             },
         )
         .await;

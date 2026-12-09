@@ -267,7 +267,7 @@ impl HeadlessCoreComposition {
             StructuredOperationsCommandExecutor::new(remote_connections.clone()),
         );
         let server_info_collector: Arc<dyn ServerInfoCollector> =
-            Arc::new(SystemServerInfoCollector::new(
+            Arc::new(SystemServerInfoCollector::without_local_lease_pool(
                 operations_command_executor.clone(),
                 remote_connections.clone(),
             ));
@@ -298,9 +298,13 @@ impl HeadlessCoreComposition {
         );
         let files = FileService::new(vec![local_files, sftp_files], bookmark_repository)?;
 
+        // 容器批量传输长时占用高吞吐 tar 流，使用独占 SSH 执行器与 SFTP 传输保持一致的旁路隔离。
+        let transfer_command_executor: Arc<dyn OperationsCommandExecutor> = Arc::new(
+            StructuredOperationsCommandExecutor::new(raw_remote_connections.clone()),
+        );
         let transfer_backends: Vec<Arc<dyn TransferBackend>> = vec![
             Arc::new(SftpTransferBackend::new(raw_remote_connections)),
-            Arc::new(ContainerTransferBackend::new(operations_command_executor)),
+            Arc::new(ContainerTransferBackend::new(transfer_command_executor)),
         ];
         // 无窗口子进程的传输任务随子进程存活，使用内存恢复仓储避免污染桌面共享 recovery.json。
         let transfers = TransferService::new_with_recovery_repository(
@@ -443,15 +447,23 @@ impl HeadlessCoreComposition {
         let (
             operations_result,
             transfer_result,
-            ssh_pool_result,
-            ssh_result,
+            (ssh_pool_result, ssh_result),
             task_executor_result,
             session_result,
         ) = tokio::join!(
             self.operations.shutdown_until(deadline),
             self.transfers.shutdown_until(deadline),
-            self.pooled_remote_connections.shutdown_until(deadline),
-            self.remote_connection_backend.shutdown_until(deadline),
+            async {
+                let pool_result = self
+                    .pooled_remote_connections
+                    .shutdown_until(deadline)
+                    .await;
+                let backend_result = self
+                    .remote_connection_backend
+                    .shutdown_until(deadline)
+                    .await;
+                (pool_result, backend_result)
+            },
             self.task_executor.shutdown_until(deadline),
             self.sessions.close_all_until(deadline),
         );

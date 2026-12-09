@@ -259,12 +259,52 @@ impl PendingRusshCleanup {
         !state.sessions.is_empty() || !state.handshakes.is_empty()
     }
 
-    /// 在运行期有界回收已取消的握手和最后 Drop 留下的 session，及时归还 256 路由配额并关闭迟到连接。
-    /// 不等待活跃 peer 退出，也不改变同步 Drop 登记语义；未能在预算内完成的项继续保留供下次回收或 shutdown。
+    /// 无等待快速收割已断开的 session 和已结束的握手 `JoinHandle`，避免健康主机建连被卡死的黑洞主机队头阻塞。
+    ///
+    /// @author kongweiguang
+    pub(super) async fn reap_finished_now(&self) {
+        self.prune_completed();
+        let handshakes = {
+            let state = self
+                .state
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            state.handshakes.values().cloned().collect::<Vec<_>>()
+        };
+        let mut finished_late_sessions = Vec::new();
+        for handshake in handshakes {
+            if let Some(session) = handshake.try_reap_finished_now().await {
+                finished_late_sessions.push((handshake, session));
+            }
+        }
+        if !finished_late_sessions.is_empty() {
+            let mut joins = tokio::task::JoinSet::new();
+            let quick_deadline = tokio::time::Instant::now() + CLEANUP_GRACE;
+            for (handshake, session) in finished_late_sessions {
+                joins.spawn(async move {
+                    let _ = super::disconnect_one_session_until(
+                        &session,
+                        "Kerminal SSH late cancelled handshake cleanup",
+                        quick_deadline,
+                        quick_deadline,
+                    )
+                    .await;
+                    if session.disconnected.load(Ordering::Acquire) {
+                        handshake.complete.store(true, Ordering::Release);
+                    }
+                });
+            }
+            while joins.join_next().await.is_some() {}
+        }
+        self.prune_completed();
+    }
+
+    /// 在运行期并发有界回收已取消的握手和最后 Drop 留下的 session，及时归还 256 路由配额并关闭迟到连接。
+    /// 先执行零等待快速收割，再并发关闭剩余项，避免单台黑洞主机串行饿死其余已结束任务。
     ///
     /// @author kongweiguang
     pub(super) async fn reap_pending_until(&self, deadline: tokio::time::Instant) {
-        self.prune_completed();
+        self.reap_finished_now().await;
         let (sessions, handshakes) = {
             let state = self
                 .state
@@ -275,31 +315,31 @@ impl PendingRusshCleanup {
                 state.handshakes.values().cloned().collect::<Vec<_>>(),
             )
         };
-        for session in sessions.iter().rev() {
+        let mut joins = tokio::task::JoinSet::new();
+        for session in sessions {
             if session.disconnected.load(Ordering::Acquire) {
                 continue;
             }
-            if tokio::time::Instant::now() >= deadline {
-                break;
-            }
-            let graceful_deadline = deadline.checked_sub(CLEANUP_GRACE).unwrap_or(deadline);
-            let _ = super::disconnect_one_session_until(
-                session,
-                "Kerminal SSH runtime cleanup",
-                graceful_deadline,
-                deadline,
-            )
-            .await;
+            joins.spawn(async move {
+                let graceful_deadline = deadline.checked_sub(CLEANUP_GRACE).unwrap_or(deadline);
+                let _ = super::disconnect_one_session_until(
+                    &session,
+                    "Kerminal SSH runtime cleanup",
+                    graceful_deadline,
+                    deadline,
+                )
+                .await;
+            });
         }
         for handshake in handshakes {
             if handshake.is_complete() {
                 continue;
             }
-            if tokio::time::Instant::now() >= deadline {
-                break;
-            }
-            let _ = handshake.close_until(deadline).await;
+            joins.spawn(async move {
+                let _ = handshake.close_until(deadline).await;
+            });
         }
+        while joins.join_next().await.is_some() {}
         self.prune_completed();
     }
 
@@ -607,6 +647,54 @@ impl PendingHandshakeCleanup {
     /// 判断握手任务及其创建的 Russh session 是否都已结束。
     pub(super) fn is_complete(&self) -> bool {
         self.complete.load(Ordering::Acquire)
+    }
+
+    /// 非阻塞检查握手任务是否已经结束；若已结束则立刻 join 并归还状态，若有迟到 session 则返回给调用方断连。
+    ///
+    /// @author kongweiguang
+    async fn try_reap_finished_now(&self) -> Option<Arc<RusshPeerSession>> {
+        if self.is_complete() {
+            return None;
+        }
+        let Ok(mut state) = self.state.try_lock() else {
+            return None;
+        };
+        match &mut *state {
+            HandshakeState::Complete => {
+                self.complete.store(true, Ordering::Release);
+                None
+            }
+            HandshakeState::Connected(session) => {
+                if session.disconnected.load(Ordering::Acquire) {
+                    *state = HandshakeState::Complete;
+                    self.complete.store(true, Ordering::Release);
+                    None
+                } else {
+                    Some(Arc::clone(session))
+                }
+            }
+            HandshakeState::Running(task) => {
+                if !task.is_finished() {
+                    return None;
+                }
+                match task.await {
+                    Ok(Ok(handle)) => {
+                        let session = make_peer_session(
+                            handle,
+                            &self.endpoint,
+                            self.transport_cancel.clone(),
+                        );
+                        *state = HandshakeState::Connected(Arc::clone(&session));
+                        Some(session)
+                    }
+                    Ok(Err(_)) | Err(_) => {
+                        *state = HandshakeState::Complete;
+                        self.complete.store(true, Ordering::Release);
+                        None
+                    }
+                }
+            }
+        }
     }
 
     /// 收尾遗弃的握手，并在同一 deadline 内关闭迟到成功的 session。

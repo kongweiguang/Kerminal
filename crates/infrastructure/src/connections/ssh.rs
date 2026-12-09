@@ -164,15 +164,24 @@ impl RemoteConnectionService for RusshRemoteConnectionService {
         require_capability(capabilities, intent)?;
         require_ssh_protocol(&profile)?;
         validate_profile(&profile)?;
+        // 每次建连前只做零等待快速收割（已断开 session 与已结束握手），避免单台黑洞主机拖慢健康主机；
+        // 仅在 256 路由配额真的耗尽时才做一次有界并发回收并重试准入。
         if self.pending_cleanup.has_pending() {
-            let reap_deadline = tokio::time::Instant::now() + RUNTIME_CLEANUP_REAP_BUDGET;
-            tokio::select! {
-                biased;
-                _ = cancel.cancelled() => return Err(AppError::cancelled("SSH 连接已取消")),
-                _ = self.pending_cleanup.reap_pending_until(reap_deadline) => {}
-            }
+            self.pending_cleanup.reap_finished_now().await;
         }
-        let reservation = self.pending_cleanup.reserve()?;
+        let reservation = match self.pending_cleanup.reserve() {
+            Ok(reservation) => reservation,
+            Err(error) if self.pending_cleanup.has_pending() => {
+                let reap_deadline = tokio::time::Instant::now() + RUNTIME_CLEANUP_REAP_BUDGET;
+                tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => return Err(AppError::cancelled("SSH 连接已取消")),
+                    _ = self.pending_cleanup.reap_pending_until(reap_deadline) => {}
+                }
+                self.pending_cleanup.reserve().map_err(|_| error)?
+            }
+            Err(error) => return Err(error),
+        };
         let forward_router = Arc::new(ForwardRouter {
             host_key_policy: profile.host_key_policy,
             agent: profile

@@ -588,7 +588,7 @@ impl DesktopComposition {
             StructuredOperationsCommandExecutor::new(remote_connections.clone()),
         );
         let server_info_collector: Arc<dyn ServerInfoCollector> =
-            Arc::new(SystemServerInfoCollector::new(
+            Arc::new(SystemServerInfoCollector::without_local_lease_pool(
                 operations_command_executor.clone(),
                 remote_connections.clone(),
             ));
@@ -666,11 +666,13 @@ impl DesktopComposition {
             )))
             .with_terminal_proxy(commands.clone()),
         );
+        // 容器批量传输长时占用高吞吐 tar 流，使用独占 SSH 执行器与 SFTP 传输保持一致的旁路隔离。
+        let transfer_command_executor: Arc<dyn OperationsCommandExecutor> = Arc::new(
+            StructuredOperationsCommandExecutor::new(raw_remote_connections.clone()),
+        );
         let transfer_backends: Vec<Arc<dyn TransferBackend>> = vec![
             Arc::new(SftpTransferBackend::new(raw_remote_connections)),
-            Arc::new(ContainerTransferBackend::new(
-                operations_command_executor.clone(),
-            )),
+            Arc::new(ContainerTransferBackend::new(transfer_command_executor)),
         ];
         let transfers = TransferService::new_with_recovery_repository(
             transfer_backends,
@@ -1104,8 +1106,7 @@ impl DesktopComposition {
                     watcher_result,
                     suggestion_result,
                     auto_sync_result,
-                    ssh_pool_result,
-                    ssh_result,
+                    (ssh_pool_result, ssh_result),
                     connection_probe_result,
                     (task_executor_result, session_result, rdp_result, embedded_rdp_result),
                 ) = tokio::join!(
@@ -1123,8 +1124,13 @@ impl DesktopComposition {
                             None => Ok(()),
                         }
                     },
-                    pooled_remote_connections.shutdown_until(deadline),
-                    remote_connection_backend.shutdown_until(deadline),
+                    // 先完成连接池收尾（取消在途 single-flight 并关闭池化连接），再由底层 SSH 统一排空清理队列。
+                    async {
+                        let pool_result = pooled_remote_connections.shutdown_until(deadline).await;
+                        let backend_result =
+                            remote_connection_backend.shutdown_until(deadline).await;
+                        (pool_result, backend_result)
+                    },
                     connection_probe_backend.shutdown_until(deadline),
                     join_session_dependent_shutdowns(
                         task_executor.shutdown_until(deadline),
