@@ -36,14 +36,14 @@ use objc2::{
 use objc2_app_kit::{
     NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSAppearanceNameVibrantDark,
     NSAppearanceNameVibrantLight, NSApplication, NSApplicationActivationPolicy,
-    NSApplicationOcclusionState, NSControlStateValueOn, NSCursor, NSDocumentController,
-    NSEventModifierFlags, NSMenu, NSMenuItem, NSModalResponse, NSModalResponseOK, NSOpenPanel,
-    NSSavePanel, NSScroller, NSScrollerStyle, NSWorkspace, NSWorkspaceDidWakeNotification,
-    NSWorkspaceWillSleepNotification,
+    NSApplicationOcclusionState, NSApplicationTerminateReply, NSControlStateValueOn, NSCursor,
+    NSDocumentController, NSEvent, NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem,
+    NSModalResponse, NSModalResponseOK, NSOpenPanel, NSSavePanel, NSScroller, NSScrollerStyle,
+    NSWorkspace, NSWorkspaceDidWakeNotification, NSWorkspaceWillSleepNotification,
 };
 use objc2_foundation::{
-    NSActivityOptions, NSArray, NSBundle, NSError, NSInteger, NSProcessInfo, NSString, NSURL,
-    NSUTF8StringEncoding,
+    NSActivityOptions, NSArray, NSBundle, NSError, NSInteger, NSPoint, NSProcessInfo, NSString,
+    NSURL, NSUTF8StringEncoding,
 };
 use open_url_events::OpenUrlEventQueue;
 use parking_lot::Mutex;
@@ -93,6 +93,11 @@ unsafe fn build_classes() {
             decl.add_method(
                 sel!(applicationShouldHandleReopen:hasVisibleWindows:),
                 should_handle_reopen as extern "C-unwind" fn(_, Sel, *mut AnyObject, Bool) -> Bool,
+            );
+            decl.add_method(
+                sel!(applicationShouldTerminate:),
+                should_terminate
+                    as extern "C-unwind" fn(_, Sel, *mut AnyObject) -> NSApplicationTerminateReply,
             );
             decl.add_method(
                 sel!(applicationWillTerminate:),
@@ -471,7 +476,7 @@ impl MacPlatform {
                     match menu_type {
                         SystemMenuType::Services => {
                             let app: *mut AnyObject = msg_send![APP_CLASS, sharedApplication];
-                            let _: () = msg_send![app, setServicesMenu: &*item];
+                            let _: () = msg_send![app, setServicesMenu: &*submenu];
                         }
                     }
 
@@ -573,6 +578,12 @@ impl Platform for MacPlatform {
                 let _: () = msg_send![app, run];
             });
 
+            // 在清理 platform ivar 前运行 GPUI 退出回调，让 macOS 与 Windows/Linux 一样
+            // 有序回到 Rust 调用方执行宿主收尾、日志刷盘和真实退出码返回。
+            autoreleasepool(|_| {
+                run_quit_callback(self);
+            });
+
             mac_platform_ivar(&*app)
                 .load_ptr::<*mut c_void>(&*app)
                 .write(ptr::null_mut());
@@ -589,18 +600,12 @@ impl Platform for MacPlatform {
         // synchronously before this method terminates. If we call `Platform::quit` while holding a
         // borrow of the app state (which most of the time we will do), we will end up
         // double-borrowing the app state in the `on_close` callbacks for our open windows. To solve
-        // this, we make quitting the application asynchronous so that we aren't holding borrows to
-        // the app state on the stack when we actually terminate the app.
+        // this, we stop the AppKit run loop asynchronously so `-[NSApplication run]` returns cleanly
+        // to Rust instead of calling `-[NSApplication terminate:]` (which invokes C `exit(0)` and
+        // bypasses host finalization and error exit codes).
 
         unsafe {
-            DispatchQueue::main().exec_async_f(ptr::null_mut(), quit);
-        }
-
-        extern "C" fn quit(_: *mut c_void) {
-            unsafe {
-                let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
-                let _: () = msg_send![app, terminate: ptr::null_mut::<AnyObject>()];
-            }
+            DispatchQueue::main().exec_async_f(ptr::null_mut(), stop_application_run_loop);
         }
     }
 
@@ -1450,14 +1455,55 @@ extern "C-unwind" fn should_handle_reopen(
     Bool::YES
 }
 
+/// 停止 AppKit 主事件循环并投递唤醒事件，确保 `-[NSApplication run]` 立即返回到 Rust 侧收尾。
+///
+/// @author kongweiguang
+extern "C" fn stop_application_run_loop(_: *mut c_void) {
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let _: () = msg_send![app, stop: ptr::null_mut::<AnyObject>()];
+        let event = NSEvent::otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2(
+            NSEventType::ApplicationDefined,
+            NSPoint::new(0.0, 0.0),
+            NSEventModifierFlags::empty(),
+            0.0,
+            0,
+            None,
+            0,
+            0,
+            0,
+        );
+        if let Some(event) = event {
+            let _: () = msg_send![app, postEvent: &*event, atStart: Bool::YES];
+        }
+    }
+}
+
+/// 仅执行一次 GPUI 退出回调，避免 `will_terminate` 与 `run()` 正常返回重复关闭应用。
+///
+/// @author kongweiguang
+fn run_quit_callback(platform: &MacPlatform) {
+    let callback = platform.0.lock().quit.take();
+    if let Some(mut callback) = callback {
+        callback();
+    }
+}
+
+/// 拦截外部 AppKit 终止请求（如 Dock 退出），改为有序退出事件循环，让 Rust 宿主完成资源回收。
+///
+/// @author kongweiguang
+extern "C-unwind" fn should_terminate(
+    _: &AnyObject,
+    _: Sel,
+    _: *mut AnyObject,
+) -> NSApplicationTerminateReply {
+    stop_application_run_loop(ptr::null_mut());
+    NSApplicationTerminateReply::TerminateCancel
+}
+
 extern "C-unwind" fn will_terminate(this: &AnyObject, _: Sel, _: *mut AnyObject) {
     let platform = unsafe { get_mac_platform(this) };
-    let mut lock = platform.0.lock();
-    if let Some(mut callback) = lock.quit.take() {
-        drop(lock);
-        callback();
-        platform.0.lock().quit.get_or_insert(callback);
-    }
+    run_quit_callback(platform);
 }
 
 extern "C-unwind" fn on_keyboard_layout_change(this: &AnyObject, _: Sel, _: *mut AnyObject) {

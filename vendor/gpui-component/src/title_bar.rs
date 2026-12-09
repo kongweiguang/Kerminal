@@ -388,9 +388,17 @@ impl RenderOnce for TitleBar {
                 .justify_between()
                 .h(TITLE_BAR_HEIGHT)
                 // macOS draws its traffic lights on the left whatever the
-                // direction; elsewhere the padding is on the start edge.
+                // direction, but hides them in native fullscreen; collapse the
+                // reserved chrome padding there so `#bar`'s fullscreen inset is
+                // not doubled into a dead gap.
                 .map(|this| {
-                    if is_macos || is_linux {
+                    if is_macos {
+                        if window.is_fullscreen() {
+                            this
+                        } else {
+                            this.pl(TITLE_BAR_LEFT_PADDING)
+                        }
+                    } else if is_linux {
                         this.pl(TITLE_BAR_LEFT_PADDING)
                     } else {
                         this.ps(TITLE_BAR_LEFT_PADDING, cx)

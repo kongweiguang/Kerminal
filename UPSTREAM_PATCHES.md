@@ -20,6 +20,13 @@
 - Regression coverage: the vendored unit test `danger_items_use_theme_danger_color_only_when_actionable` in `vendor/gpui-component/src/menu/popup_menu.rs`.
 - `Popover::trigger_on_mouse_down(false)` delegates input-owned opening to the caller while preserving the existing dismissal and focus state machine. Its default is `true`, so existing button triggers retain their behavior. The corresponding `gpui-base` adapter owns the optional mouse listener; the component only forwards the setting.
 - The file transfer host search uses this option so clicking inside an already focused search field keeps the results open. Pointer regressions live with the file host picker tests under `crates/kerminal-ui/tests/unit/`.
+- On macOS, `TitleBar` skips its 80px traffic-light left padding while `window.is_fullscreen()` is true because AppKit hides native traffic lights in fullscreen; `#bar` keeps its existing fullscreen leading inset so no 92px dead gap appears.
+
+## `gpui-pre-macos` 0.3.14
+
+- `MacPlatform::quit` stops the AppKit run loop (`-[NSApplication stop:]` + synthetic `ApplicationDefined` event) instead of invoking `-[NSApplication terminate:]`, and `MacPlatform::run` runs the GPUI quit callback once right after `-[NSApplication run]` returns. `GPUIApplicationDelegate::applicationShouldTerminate:` redirects external termination (e.g. Dock Quit) to the same clean run-loop stop. This lets Rust callers finish host finalization, Tokio runtime shutdown, log flushing, and fatal exit-code propagation on macOS just like Windows and Linux.
+- `MacWindow::activate` and `MacWindow::set_window_visibility(true)` call `deminiaturize:` when the window is minimized so tray, Dock reopen, and `kerminal://` activation reliably restore minimized windows.
+- `create_menu_item` passes `&*submenu` (an `NSMenu`) rather than `&*item` (an `NSMenuItem`) to `-[NSApplication setServicesMenu:]`.
 
 ## `gpui-pre` / `gpui-pre-windows` 0.3.9
 
