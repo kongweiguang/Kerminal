@@ -2096,6 +2096,48 @@ fn background_controls_remain_available_and_toggle_persists(app: &mut TestAppCon
     }
 }
 
+/// 窗口背景效果选择卡在 100% 不透明下仍可提前预设，点击磨砂模糊与纯透明均即时持久化。
+/// @author kongweiguang
+#[gpui_kit::test]
+fn window_backdrop_choices_render_and_persist_without_blocking_opaque_preset(
+    app: &mut TestAppContext,
+) {
+    let (runtime, panel, repository, visual) = fixture(app);
+    let initial_backdrop = visual.update(|_, cx| {
+        panel
+            .read(cx)
+            .settings_snapshot()
+            .expect("settings loaded")
+            .window_backdrop
+    });
+    assert_eq!(
+        initial_backdrop,
+        kerminal_application::preferences::WindowBackdrop::Blurred
+    );
+
+    for selector in [
+        "window-backdrop-controls",
+        "backdrop-blurred",
+        "backdrop-transparent",
+    ] {
+        assert_rendered(visual, selector);
+    }
+
+    click(visual, "backdrop-transparent");
+    pump_runtime(&runtime, visual);
+    assert_eq!(
+        repository.snapshot().0.window_backdrop,
+        kerminal_application::preferences::WindowBackdrop::Transparent
+    );
+
+    click(visual, "backdrop-blurred");
+    pump_runtime(&runtime, visual);
+    assert_eq!(
+        repository.snapshot().0.window_backdrop,
+        kerminal_application::preferences::WindowBackdrop::Blurred
+    );
+}
+
 /// 命令提示总开关、远端只读策略与 Provider 开关应同步到同一草稿并持久化。
 /// @author kongweiguang
 #[gpui_kit::test]

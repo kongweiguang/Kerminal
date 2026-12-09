@@ -3707,7 +3707,16 @@ impl RootView {
             .map(|settings| settings.theme_mode)
             .or(initial_theme)
             .unwrap_or(ThemeMode::Dark);
+        if let Some(settings) = initial_settings.as_ref() {
+            cx.set_global(crate::theme::BackgroundMaterialSettings::from_snapshot(
+                settings,
+            ));
+        }
         apply_theme_mode(initial_theme_mode, initial_appearance, cx);
+        preferences::apply_window_background_appearance(
+            window,
+            ThemeTokens::current(window, cx).materials,
+        );
         let appearance_subscription = cx.observe_window_appearance(window, |view, window, cx| {
             view.window_appearance = window.appearance();
             apply_theme_mode(view.theme_mode, view.window_appearance, cx);

@@ -236,13 +236,17 @@ pub(super) fn apply_snapshot(
     window: &mut Window,
     cx: &mut Context<RootView>,
 ) {
-    // 若切回跟随系统主题，先解除平台外观覆盖，再读取窗口真实系统明暗，避免沿用旧的手动覆盖值。
-    if snapshot.theme_mode == ThemeMode::System {
+    // 若切回跟随系统主题，先解除平台外观覆盖，再通过 App 层同步读取真实系统明暗，
+    // 避免 macOS 的 `NSWindow.effectiveAppearance` 在同一帧尚未刷新而沿用旧覆盖值。
+    let resolved_appearance = if snapshot.theme_mode == ThemeMode::System {
         sync_native_window_appearance(ThemeMode::System, cx);
-    }
+        cx.window_appearance()
+    } else {
+        window.appearance()
+    };
     crate::features::preferences::legacy_terminal_theme::resolve_legacy_terminal_theme(
         &mut snapshot,
-        window.appearance(),
+        resolved_appearance,
         cx,
     );
     let appearance_only = appearance_only_update(root.settings_snapshot.as_ref(), &snapshot);
@@ -288,7 +292,7 @@ pub(super) fn apply_snapshot(
     }
     root.settings_snapshot = Some(snapshot.clone());
     sync_update_auto_check(root, &snapshot, cx);
-    root.window_appearance = window.appearance();
+    root.window_appearance = resolved_appearance;
     cx.set_global(BackgroundMaterialSettings::from_snapshot(&snapshot));
     cx.set_global(ActiveInterfaceDensity(snapshot.interface_density));
     apply_app_theme(
@@ -371,7 +375,7 @@ fn refresh_cached_locales(root: &mut RootView, window: &mut Window, cx: &mut Con
 /// 按当前主题材料投影更新原生窗口合成表面（不透明 / 透明 / 系统模糊）。
 ///
 /// @author kongweiguang
-fn apply_window_background_appearance(
+pub(super) fn apply_window_background_appearance(
     window: &mut Window,
     materials: crate::theme::BackgroundMaterials,
 ) {

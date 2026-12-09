@@ -474,12 +474,11 @@ impl PreferencesPanel {
                                                 SettingsGridGap::Compact,
                                                 false,
                                             ),
-                                            window_opaque.then(|| {
-                                                crate::locale::text(
-                                                    "窗口透明度低于 100% 时生效。",
-                                                    "Takes effect when window opacity is below 100%.",
-                                                )
-                                            }),
+                                            // 始终保留一行固定说明，避免拖动透明度滑块跨越 99% / 100% 时下方区块来回跳动。
+                                            Some(crate::locale::text(
+                                                "窗口透明度低于 100% 时生效。",
+                                                "Takes effect when window opacity is below 100%.",
+                                            )),
                                             theme,
                                         )),
                                 ),
