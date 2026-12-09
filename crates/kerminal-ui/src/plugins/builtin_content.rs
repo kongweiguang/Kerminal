@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use gpui_kit::{AnyElement, IntoElement, div, prelude::*, px};
+use gpui_kit::{AnyElement, Hsla, IntoElement, div, prelude::*, px};
 use kerminal_application::{AppError, AppResult};
 
 /// 输入只携带现有工作区已准备好的视图，不允许绘制工厂取得 Root 或创建资源。
@@ -11,6 +11,7 @@ pub(crate) enum BuiltinContentInput {
         view: AnyElement,
         broadcast: Option<AnyElement>,
         inset: f32,
+        inset_background: Hsla,
     },
     Files {
         view: AnyElement,
@@ -94,15 +95,20 @@ pub(crate) fn render(id: &str, input: BuiltinContentInput) -> AppResult<AnyEleme
 }
 
 /// 终端保留原有广播栏和密度间距，实体本身仍由工作区运行时保持。
+/// 上下缩进改用与画布不重叠的独立边带绘制，避免在透明窗口下既漏空又重复叠加终端底色。
+///
+/// @author kongweiguang
 fn render_terminal(input: BuiltinContentInput) -> AppResult<AnyElement> {
     let BuiltinContentInput::Terminal {
         view,
         broadcast,
         inset,
+        inset_background,
     } = input
     else {
         return Err(AppError::invalid("内置终端内容输入不匹配"));
     };
+    let has_broadcast = broadcast.is_some();
     Ok(div()
         .id("active-terminal-workspace")
         .size_full()
@@ -110,7 +116,15 @@ fn render_terminal(input: BuiltinContentInput) -> AppResult<AnyElement> {
         .min_h(px(0.))
         .flex()
         .flex_col()
-        .pt(px(if broadcast.is_some() { inset } else { 0. }))
+        .when(has_broadcast && inset > 0.0, |container| {
+            container.child(
+                div()
+                    .w_full()
+                    .h(px(inset))
+                    .flex_shrink_0()
+                    .bg(inset_background),
+            )
+        })
         .children(broadcast)
         .child(
             div()
@@ -118,9 +132,35 @@ fn render_terminal(input: BuiltinContentInput) -> AppResult<AnyElement> {
                 .flex_1()
                 .min_w(px(0.))
                 .min_h(px(0.))
-                .py(px(inset))
+                .flex()
+                .flex_col()
                 .overflow_hidden()
-                .child(view),
+                .when(inset > 0.0, |region| {
+                    region.child(
+                        div()
+                            .w_full()
+                            .h(px(inset))
+                            .flex_shrink_0()
+                            .bg(inset_background),
+                    )
+                })
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .min_h(px(0.))
+                        .overflow_hidden()
+                        .child(view),
+                )
+                .when(inset > 0.0, |region| {
+                    region.child(
+                        div()
+                            .w_full()
+                            .h(px(inset))
+                            .flex_shrink_0()
+                            .bg(inset_background),
+                    )
+                }),
         )
         .into_any_element())
 }

@@ -1822,8 +1822,7 @@ pub(super) fn render_workbench(
                 .occlude()
                 .flex_shrink_0()
                 .h_full()
-                .pl_1()
-                .when(!has_titlebar_update, |slot| slot.pr_1())
+                .when(!has_titlebar_update, |slot| slot.pl_1().pr_1())
                 .when(top_right_is_empty, |slot| {
                     slot.min_w(px(super::toolbar_chrome::TOP_BAR_TOOLBAR_BUTTON_SIZE + 8.0))
                         .child(
@@ -1858,30 +1857,27 @@ pub(super) fn render_workbench(
     });
     let top_right_toolbar = match (top_right_zone, titlebar_update_button) {
         (Some(zone_group), None) => Some(zone_group),
-        (zone_group, Some(update_button)) => {
-            let has_zone = zone_group.is_some();
-            Some(
-                div()
-                    .id("workbench-title-top-right-cluster")
-                    .occlude()
-                    .flex_shrink_0()
-                    .h_full()
-                    .when(!has_zone, |slot| slot.pl_1())
-                    .pr_1()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .when_some(zone_group, |slot, group| slot.child(group))
-                    .child(update_button)
-                    .when(cfg!(target_os = "windows"), |slot| {
-                        slot.child(div().pl_1().h_full().flex().items_center().child(
-                            crate::features::navigation_chrome::navigation_separator(theme.border),
-                        ))
-                    })
-                    .into_any_element(),
-            )
-        }
+        (zone_group, Some(update_button)) => Some(
+            div()
+                .id("workbench-title-top-right-cluster")
+                .occlude()
+                .flex_shrink_0()
+                .h_full()
+                .pl_1()
+                .pr_1()
+                .flex()
+                .items_center()
+                .gap_1()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(update_button)
+                .when_some(zone_group, |slot, group| slot.child(group))
+                .when(cfg!(target_os = "windows"), |slot| {
+                    slot.child(div().pl_1().h_full().flex().items_center().child(
+                        crate::features::navigation_chrome::navigation_separator(theme.border),
+                    ))
+                })
+                .into_any_element(),
+        ),
         (None, None) => None,
     };
     let tabs_bar = div()
@@ -2246,6 +2242,20 @@ pub(super) fn render_workbench(
         );
     }
 
+    let active_terminal_renders_own_surface = !show_empty_terminal
+        && root.center_panel == CenterPanel::Terminal
+        && root
+            .workspace_controller
+            .as_ref()
+            .is_some_and(|controller| {
+                let snapshot = controller.snapshot();
+                snapshot.active_tab_id.as_ref().is_some_and(|active_id| {
+                    snapshot.terminal_tabs.iter().any(|tab| {
+                        matches!(tab, WorkspaceSessionTab::Terminal { id, .. } if id == active_id)
+                            && root.workspace_renders.contains_key(active_id)
+                    })
+                })
+            });
     let center_content_slot = div()
         .id("workbench-center-content")
         .flex_1()
@@ -2256,7 +2266,10 @@ pub(super) fn render_workbench(
                 .id("workbench-center-surface")
                 .size_full()
                 .overflow_hidden()
-                .bg(workspace_background)
+                // 活动终端标签由各分屏画布与缩进边带各自承担唯一一层表面，避免在透明窗口下与 UI 底色双重叠加。
+                .when(!active_terminal_renders_own_surface, |surface| {
+                    surface.bg(workspace_background)
+                })
                 .child(if show_empty_terminal {
                     empty_terminal_workspace_slot(
                         theme,
@@ -2669,8 +2682,13 @@ pub(super) fn render_workbench(
                     .child(
                         div()
                             .size_full()
-                            .pr(px(RESIZABLE_EDGE_GUTTER))
-                            .child(left_panel),
+                            .flex()
+                            .flex_row()
+                            .child(div().flex_1().min_w(px(0.)).h_full().child(left_panel))
+                            .child(workbench_horizontal_gutter(
+                                RESIZABLE_EDGE_GUTTER,
+                                workspace_background,
+                            )),
                     ),
             )
             .child(
@@ -2914,9 +2932,21 @@ pub(super) fn render_workbench(
     let main_workspace = if compact_panels {
         div()
             .size_full()
-            .pl(px(center_left_gutter))
-            .pr(px(closed_dock_gutter))
-            .child(center_area)
+            .flex()
+            .flex_row()
+            .when(center_left_gutter > 0.0, |row| {
+                row.child(workbench_horizontal_gutter(
+                    center_left_gutter,
+                    workspace_background,
+                ))
+            })
+            .child(div().flex_1().min_w(px(0.)).h_full().child(center_area))
+            .when(closed_dock_gutter > 0.0, |row| {
+                row.child(workbench_horizontal_gutter(
+                    closed_dock_gutter,
+                    workspace_background,
+                ))
+            })
             .into_any_element()
     } else if dock_is_visible {
         let dock_content = agent_dock_element
@@ -2963,18 +2993,41 @@ pub(super) fn render_workbench(
                     .child(
                         div()
                             .size_full()
-                            .pl(px(RESIZABLE_EDGE_GUTTER))
-                            .opacity(motion.dock)
-                            .child(dock_content),
+                            .flex()
+                            .flex_row()
+                            .child(workbench_horizontal_gutter(
+                                RESIZABLE_EDGE_GUTTER,
+                                workspace_background,
+                            ))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .h_full()
+                                    .opacity(motion.dock)
+                                    .child(dock_content),
+                            ),
                     ),
             )
             .into_any_element()
     } else {
         div()
             .size_full()
-            .pl(px(center_left_gutter))
-            .pr(px(closed_dock_gutter))
-            .child(center_area)
+            .flex()
+            .flex_row()
+            .when(center_left_gutter > 0.0, |row| {
+                row.child(workbench_horizontal_gutter(
+                    center_left_gutter,
+                    workspace_background,
+                ))
+            })
+            .child(div().flex_1().min_w(px(0.)).h_full().child(center_area))
+            .when(closed_dock_gutter > 0.0, |row| {
+                row.child(workbench_horizontal_gutter(
+                    closed_dock_gutter,
+                    workspace_background,
+                ))
+            })
             .into_any_element()
     };
 
@@ -3026,9 +3079,20 @@ pub(super) fn render_workbench(
                     .child(
                         div()
                             .size_full()
-                            .pr(px(RESIZABLE_EDGE_GUTTER))
-                            .opacity(motion.sidebar)
-                            .child(left_sidebar),
+                            .flex()
+                            .flex_row()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .h_full()
+                                    .opacity(motion.sidebar)
+                                    .child(left_sidebar),
+                            )
+                            .child(workbench_horizontal_gutter(
+                                RESIZABLE_EDGE_GUTTER,
+                                workspace_background,
+                            )),
                     ),
             )
             .child(
@@ -4600,6 +4664,14 @@ pub(super) fn focused_workspace_pane(snapshot: &WorkspaceSessionSnapshot) -> Opt
     layout
         .contains_pane(focused_pane)
         .then(|| focused_pane.clone())
+}
+
+/// 为水平可调面板之间的 4px 分隔槽绘制唯一一层工作区底色，避免透明窗口下露出无底色的深色竖条，
+/// 同时与相邻面板互不重叠，不破坏 `RESIZABLE_EDGE_GUTTER` 布局预算与拖拽手柄命中。
+///
+/// @author kongweiguang
+fn workbench_horizontal_gutter(width: f32, background: gpui_kit::Hsla) -> gpui_kit::Div {
+    div().w(px(width)).h_full().flex_shrink_0().bg(background)
 }
 
 #[cfg(test)]

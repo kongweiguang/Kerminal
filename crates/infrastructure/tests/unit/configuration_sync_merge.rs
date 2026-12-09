@@ -18,6 +18,7 @@ interfaceLanguage = "zhCn"
 backgroundEnabled = true
 backgroundImagePath = "C:\\Users\\alice\\wall.png"
 windowOpacity = 88
+windowBackdrop = "transparent"
 
 [mcp]
 autoStart = true
@@ -30,6 +31,7 @@ hostSidebarWidth = 260
     assert!(syncable.get("workbenchLayout").is_none());
     assert!(syncable.get("mcp").is_none());
     assert!(syncable["appearance"].get("backgroundImagePath").is_none());
+    assert!(syncable["appearance"].get("windowBackdrop").is_none());
     assert_eq!(syncable["appearance"]["colorScheme"], "kerminal");
 
     let mut remote_synced = syncable.clone();
@@ -43,6 +45,7 @@ hostSidebarWidth = 260
     assert!(applied_str.contains("themeMode = \"light\""));
     assert!(applied_str.contains("colorScheme = \"vscode\""));
     assert!(applied_str.contains("backgroundImagePath = \"C:\\\\Users\\\\alice\\\\wall.png\""));
+    assert!(applied_str.contains("windowBackdrop = \"transparent\""));
     assert!(applied_str.contains("hostSidebarWidth = 260"));
     assert!(applied_str.contains("port = 37657"));
 }

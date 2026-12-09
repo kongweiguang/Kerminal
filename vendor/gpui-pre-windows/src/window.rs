@@ -1348,25 +1348,32 @@ impl PlatformWindow for WindowsWindow {
         self.state.background_appearance.set(background_appearance);
         let hwnd = self.0.hwnd;
 
-        // using Dwm APIs for Mica and MicaAlt backdrops.
-        // others follow the set_window_composition_attribute approach
+        // 每次切换均清理另一种合成接口的残留，避免 SWCA 与 DWMWA_SYSTEMBACKDROP_TYPE 叠加干扰。
+        // Blurred 使用 SetWindowCompositionAttribute(ACCENT_ENABLE_ACRYLICBLURBEHIND)：
+        // 无需调用 DwmExtendFrameIntoClientArea(-1)，从而在自定义标题栏（hide_title_bar）下
+        // 彻底避免 DWM 绘制原生最小化/最大化/关闭按钮重影，且在窗口失焦时仍保持稳定磨砂效果。
         match background_appearance {
             WindowBackgroundAppearance::Opaque => {
+                dwm_set_window_composition_attribute(hwnd, 1);
                 set_window_composition_attribute(hwnd, None, 0);
             }
             WindowBackgroundAppearance::Transparent => {
+                dwm_set_window_composition_attribute(hwnd, 1);
                 set_window_composition_attribute(hwnd, None, 2);
             }
             WindowBackgroundAppearance::Blurred => {
+                dwm_set_window_composition_attribute(hwnd, 1);
                 set_window_composition_attribute(hwnd, Some((0, 0, 0, 0)), 4);
             }
             WindowBackgroundAppearance::MicaBackdrop => {
                 // DWMSBT_MAINWINDOW => MicaBase
-                dwm_set_window_composition_attribute(hwnd, 2);
+                set_window_composition_attribute(hwnd, None, 0);
+                let _ = dwm_set_window_composition_attribute(hwnd, 2);
             }
             WindowBackgroundAppearance::MicaAltBackdrop => {
                 // DWMSBT_TABBEDWINDOW => MicaAlt
-                dwm_set_window_composition_attribute(hwnd, 4);
+                set_window_composition_attribute(hwnd, None, 0);
+                let _ = dwm_set_window_composition_attribute(hwnd, 4);
             }
         }
     }
@@ -2080,27 +2087,24 @@ fn retrieve_window_placement(
     Ok(placement)
 }
 
-fn dwm_set_window_composition_attribute(hwnd: HWND, backdrop_type: u32) {
+fn dwm_set_window_composition_attribute(hwnd: HWND, backdrop_type: u32) -> bool {
     let mut version = unsafe { std::mem::zeroed() };
     let status = unsafe { windows::Wdk::System::SystemServices::RtlGetVersion(&mut version) };
 
     // DWMWA_SYSTEMBACKDROP_TYPE is available only on version 22621 or later
     // using SetWindowCompositionAttributeType as a fallback
     if !status.is_ok() || version.dwBuildNumber < 22621 {
-        return;
+        return false;
     }
 
     unsafe {
-        let result = DwmSetWindowAttribute(
+        DwmSetWindowAttribute(
             hwnd,
             DWMWA_SYSTEMBACKDROP_TYPE,
             &backdrop_type as *const _ as *const _,
             std::mem::size_of_val(&backdrop_type) as u32,
-        );
-
-        if !result.is_ok() {
-            return;
-        }
+        )
+        .is_ok()
     }
 }
 

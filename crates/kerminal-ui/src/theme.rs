@@ -33,6 +33,34 @@ struct ActiveAppColorScheme(AppColorScheme);
 
 impl Global for ActiveAppColorScheme {}
 
+/// 记录最近一次写入平台层的窗口外观覆盖，避免 macOS `setAppearance` 回调触发循环同步。
+#[derive(Clone, Copy, Default)]
+struct LastNativeWindowAppearance(Option<Option<WindowAppearance>>);
+
+impl Global for LastNativeWindowAppearance {}
+
+/// 将产品主题模式同步给原生窗口外观（Windows DWM 深浅磨砂、macOS NSVisualEffectView 材质），
+/// `ThemeMode::System` 解除覆盖并恢复跟随操作系统。
+///
+/// @author kongweiguang
+pub(crate) fn sync_native_window_appearance<T: 'static>(mode: ThemeMode, cx: &mut Context<T>) {
+    let desired = match mode {
+        ThemeMode::Dark => Some(WindowAppearance::Dark),
+        ThemeMode::Light => Some(WindowAppearance::Light),
+        ThemeMode::System => None,
+    };
+    let previous = cx
+        .try_global::<LastNativeWindowAppearance>()
+        .and_then(|entry| entry.0);
+    // Windows 的 DWM 属性不触发外观回调，系统主题变动后需要允许重新锁定；
+    // macOS 的 setAppearance 会立即更新 effectiveAppearance，用幂等缓存防止回调重入。
+    if !cfg!(target_os = "windows") && previous == Some(desired) {
+        return;
+    }
+    cx.set_global(LastNativeWindowAppearance(Some(desired)));
+    cx.set_window_appearance(desired);
+}
+
 /// 浅色、深色和跟随系统的界面都从同一组语义令牌取色。
 #[derive(Clone, Copy)]
 pub(crate) struct ThemeTokens {
@@ -434,6 +462,7 @@ impl ThemeTokens {
                 image_opacity: 0.0,
                 image_veil: 0.0,
                 compositing_is_opaque: true,
+                window_background: gpui_kit::WindowBackgroundAppearance::Opaque,
             },
             dark_foreground: colors.dark_foreground,
             dark,
@@ -490,6 +519,7 @@ pub(crate) fn apply_theme_mode<T: 'static>(
         kit::apply_kit_palette(theme, tokens);
         theme.font_size = font_size;
     });
+    sync_native_window_appearance(mode, cx);
 }
 
 /// GPUI 在 macOS 的 Vibrant appearance 同样表达浅深色，需与普通 appearance 一致映射。

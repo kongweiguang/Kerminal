@@ -6,7 +6,7 @@ use kerminal_application::preferences::{
     AgentLauncherSettings, AppColorScheme, BackgroundFit, DesktopNotificationSettings,
     ExternalLaunchSettings, InterfaceDensity, InterfaceLanguage, KeybindingPreference,
     SettingsSnapshot, SftpPerformanceSettings, TerminalSettings, ThemeMode, ToolRailSettings,
-    WorkbenchLayoutSettings,
+    WindowBackdrop, WorkbenchLayoutSettings,
 };
 use serde::{Deserialize, Serialize};
 use toml_edit::DocumentMut;
@@ -48,6 +48,7 @@ struct AppearanceSettings {
     background_image_path: String,
     background_opacity: u8,
     window_opacity: u8,
+    window_backdrop: WindowBackdrop,
 }
 
 impl Default for SettingsDocument {
@@ -73,6 +74,7 @@ impl SettingsDocument {
                 background_image_path: settings.background_image_path,
                 background_opacity: settings.background_opacity,
                 window_opacity: settings.window_opacity,
+                window_backdrop: settings.window_backdrop,
             },
             terminal: settings.terminal,
             keybindings: settings.keybindings,
@@ -102,6 +104,7 @@ impl SettingsDocument {
             background_image_path: self.appearance.background_image_path,
             background_opacity: self.appearance.background_opacity,
             window_opacity: self.appearance.window_opacity,
+            window_backdrop: self.appearance.window_backdrop,
             terminal: self.terminal,
             keybindings: self.keybindings,
             desktop_notifications: self.desktop_notifications,

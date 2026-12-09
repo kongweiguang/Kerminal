@@ -3,8 +3,8 @@
 //! @author kongweiguang
 
 use crate::theme::{BackgroundMaterialSettings, BackgroundMaterials, ThemeTokens};
-use gpui_kit::WindowAppearance;
-use kerminal_application::preferences::{AppColorScheme, ThemeMode};
+use gpui_kit::{WindowAppearance, WindowBackgroundAppearance};
+use kerminal_application::preferences::{AppColorScheme, ThemeMode, WindowBackdrop};
 
 impl ThemeTokens {
     /// 旧有组件测试采用默认色板，生产入口始终使用完整的配色身份。
@@ -29,7 +29,39 @@ impl ThemeTokens {
     }
 }
 
-/// 有壁纸时只让全视口底色保持不透明，工作区材料必须透出图片。
+/// 不透明且无壁纸时，所有表面保持精确实色（alpha = 1.0）且窗口采用原生 Opaque 模式。
+///
+/// @author kongweiguang
+#[test]
+fn opaque_window_without_wallpaper_preserves_exact_solid_palette() {
+    let theme = ThemeTokens::for_dark_with_materials(
+        true,
+        BackgroundMaterialSettings {
+            background_enabled: false,
+            image_path_configured: false,
+            background_opacity: 100,
+            window_opacity: 100,
+            window_backdrop: WindowBackdrop::Blurred,
+        },
+    );
+    let materials = theme.materials;
+
+    assert!(materials.compositing_is_opaque);
+    assert_eq!(
+        materials.window_background,
+        WindowBackgroundAppearance::Opaque
+    );
+    assert_eq!(materials.root_base.a, 1.0);
+    assert_eq!(materials.shell.a, 1.0);
+    assert_eq!(materials.chrome.a, 1.0);
+    assert_eq!(materials.workspace.a, 1.0);
+    assert_eq!(materials.panel.a, 1.0);
+    assert_eq!(materials.terminal_body_opacity, 1.0);
+    assert_eq!(materials.terminal_header.a, 1.0);
+    assert!(!materials.image_visible);
+}
+
+/// 有壁纸且窗口 100% 不透明时只让全视口底色保持不透明，工作区材料必须透出图片。
 #[test]
 fn wallpaper_materials_keep_only_the_root_base_opaque() {
     let theme = ThemeTokens::for_dark_with_materials(
@@ -39,13 +71,18 @@ fn wallpaper_materials_keep_only_the_root_base_opaque() {
             image_path_configured: true,
             background_opacity: 100,
             window_opacity: 100,
+            window_backdrop: WindowBackdrop::Blurred,
         },
     );
     let materials = theme.materials;
 
     assert!(materials.compositing_is_opaque);
+    assert_eq!(
+        materials.window_background,
+        WindowBackgroundAppearance::Opaque
+    );
     assert_eq!(materials.root_base.a, 1.0);
-    assert!(materials.shell.a < 1.0);
+    assert_eq!(materials.shell.a, 0.0);
     assert!(materials.chrome.a < 1.0);
     assert!(materials.workspace.a < 1.0);
     assert!(materials.terminal_body_opacity < 1.0);
@@ -53,22 +90,68 @@ fn wallpaper_materials_keep_only_the_root_base_opaque() {
     assert_eq!(materials.image_opacity, 1.0);
 }
 
-/// 不透明 root base 不能掩盖窗口透明度设置请求的桌面合成能力。
+/// 窗口透明度低于 100% 时按单一表面归属投影，不叠加 root_base / shell，并正确映射平台背景材质。
+///
+/// @author kongweiguang
 #[test]
 fn reduced_window_opacity_marks_compositing_as_translucent() {
+    for (backdrop, expected_appearance) in [
+        (WindowBackdrop::Blurred, WindowBackgroundAppearance::Blurred),
+        (
+            WindowBackdrop::Transparent,
+            WindowBackgroundAppearance::Transparent,
+        ),
+    ] {
+        let theme = ThemeTokens::for_dark_with_materials(
+            false,
+            BackgroundMaterialSettings {
+                background_enabled: false,
+                image_path_configured: false,
+                background_opacity: 100,
+                window_opacity: 74,
+                window_backdrop: backdrop,
+            },
+        );
+        let materials = theme.materials;
+
+        assert!(!materials.compositing_is_opaque);
+        assert_eq!(materials.window_background, expected_appearance);
+        assert_eq!(materials.root_base.a, 0.0);
+        assert_eq!(materials.shell.a, 0.0);
+        assert!((materials.chrome.a - 0.74).abs() < 1e-4);
+        assert!((materials.workspace.a - 0.74).abs() < 1e-4);
+        assert!((materials.panel.a - 0.74).abs() < 1e-4);
+        assert!((materials.terminal_body_opacity - 0.74).abs() < 1e-4);
+        assert_eq!(materials.image_opacity, 0.0);
+    }
+}
+
+/// 同时启用壁纸与透明窗口时，图片透明度与遮罩同步随窗口透明度缩放，确保仍可透出桌面。
+///
+/// @author kongweiguang
+#[test]
+fn wallpaper_with_reduced_window_opacity_scales_image_and_veil() {
     let theme = ThemeTokens::for_dark_with_materials(
-        false,
+        true,
         BackgroundMaterialSettings {
-            background_enabled: false,
-            image_path_configured: false,
-            background_opacity: 100,
-            window_opacity: 74,
+            background_enabled: true,
+            image_path_configured: true,
+            background_opacity: 80,
+            window_opacity: 60,
+            window_backdrop: WindowBackdrop::Transparent,
         },
     );
+    let materials = theme.materials;
 
-    assert!(!theme.materials.compositing_is_opaque);
-    assert!(theme.materials.root_base.a < 1.0);
-    assert_eq!(theme.materials.image_opacity, 0.0);
+    assert!(!materials.compositing_is_opaque);
+    assert_eq!(
+        materials.window_background,
+        WindowBackgroundAppearance::Transparent
+    );
+    assert!(materials.image_visible);
+    assert!((materials.image_opacity - 0.60).abs() < 1e-4);
+    assert!((materials.root_base.a - 0.60).abs() < 1e-4);
+    assert!(materials.image_veil > 0.0 && materials.image_veil < 0.60);
 }
 
 /// 多次应用同一设置从不透明色板重新投影，避免浅深切换和保存后 alpha 累乘。
@@ -79,13 +162,14 @@ fn material_projection_is_idempotent_from_base_palette() {
         image_path_configured: true,
         background_opacity: 65,
         window_opacity: 88,
+        window_backdrop: WindowBackdrop::Blurred,
     };
     let theme = ThemeTokens::for_mode(WindowAppearance::Dark, ThemeMode::Dark);
     let first = BackgroundMaterials::project(&theme, settings);
     let second = BackgroundMaterials::project(&theme, settings);
 
     assert_eq!(first, second);
-    assert!(first.shell.a < 1.0);
+    assert_eq!(first.shell.a, 0.0);
     assert!(first.image_veil > 0.0);
 }
 
@@ -105,12 +189,17 @@ fn tool_content_leaves_surface_compositing_to_its_host() {
                         image_path_configured: image,
                         background_opacity: 100,
                         window_opacity: opacity,
+                        window_backdrop: WindowBackdrop::Blurred,
                     },
                 );
                 let content = base.for_tool_panel();
                 let repeated = content.for_tool_panel();
                 assert!(base.materials.chrome.a > 0.);
-                assert!(base.materials.chrome.a < 1.);
+                if image || opacity < 100 {
+                    assert!(base.materials.chrome.a < 1.);
+                } else {
+                    assert_eq!(base.materials.chrome.a, 1.);
+                }
                 assert_eq!(content.tool_panel_surface.a, 0.);
                 assert_eq!(content.materials.shell.a, 0.);
                 assert_eq!(content.materials.chrome.a, 0.);

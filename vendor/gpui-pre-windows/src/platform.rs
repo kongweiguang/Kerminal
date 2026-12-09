@@ -75,6 +75,7 @@ pub struct WindowsPlatform {
     disable_direct_composition: bool,
     has_package_identity: bool,
     app_identity: RefCell<Option<(String, String)>>,
+    appearance_override: Cell<Option<WindowAppearance>>,
     system_notifications: RefCell<SystemNotificationState>,
 }
 
@@ -286,6 +287,7 @@ impl WindowsPlatform {
             drop_target_helper,
             invalidate_devices: Arc::new(AtomicBool::new(false)),
             app_identity: RefCell::new(None),
+            appearance_override: Cell::new(None),
             system_notifications: RefCell::new(SystemNotificationState::new()),
         })
     }
@@ -750,6 +752,9 @@ impl Platform for WindowsPlatform {
         }
         let window = WindowsWindow::new(handle, options, self.generate_creation_info())?;
         let handle = window.get_raw_handle();
+        if let Some(appearance) = self.appearance_override.get() {
+            configure_dwm_dark_mode(handle, appearance);
+        }
         self.raw_window_handles.write().push(TrackedWindow {
             handle: handle.into(),
             frame_signal: window.state.frame_signal.clone(),
@@ -760,6 +765,14 @@ impl Platform for WindowsPlatform {
 
     fn window_appearance(&self) -> WindowAppearance {
         system_appearance().log_err().unwrap_or_default()
+    }
+
+    fn set_window_appearance(&self, appearance: Option<WindowAppearance>) {
+        self.appearance_override.set(appearance);
+        let resolved = appearance.unwrap_or_else(|| self.window_appearance());
+        for window in self.raw_window_handles.read().iter() {
+            configure_dwm_dark_mode(window.as_raw(), resolved);
+        }
     }
 
     fn open_url(&self, url: &str) {

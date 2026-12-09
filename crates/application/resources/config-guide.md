@@ -26,7 +26,7 @@
 
 ## Settings
 
-`themeMode` 和 `interfaceDensity` 是顶层外观选项；界面配色、语言、背景开关、背景适配方式、背景图片路径与透明度统一放在 `[appearance]` 下。`[terminal]` 保存字体、光标、色盘与滚屏缓冲。设置中暂未识别的扩展键由原文仓储保留。
+`themeMode` 和 `interfaceDensity` 是顶层外观选项；界面配色、语言、背景开关、背景适配方式、背景图片路径、透明度与窗口背景效果（`windowBackdrop`）统一放在 `[appearance]` 下。`windowOpacity` 范围为 `35`–`100`；低于 `100` 时窗口进入系统透明合成，由 `windowBackdrop` 控制背景效果，可为 `blurred`（默认，磨砂模糊）或 `transparent`（纯透明），等于 `100` 时始终使用原生不透明窗口。`[terminal]` 保存字体、光标、色盘与滚屏缓冲。设置中暂未识别的扩展键由原文仓储保留。
 
 `[appearance].colorScheme` 是应用界面配色，可为 `kerminal`、`jetbrains`、`fleet`、`xcode`、`claude`、`vscode`，缺省为 `kerminal`；未知值属于无效配置。每套配色都提供浅色和深色，`themeMode` 为 `dark`、`light` 或 `system`，`system` 按系统明暗外观选择当前应用配色的对应版本。终端使用独立的 `[terminal].colorScheme` 主题标识，并按实际应用明暗选择该主题的浅色或深色色盘；修改应用配色不会改变终端主题。旧的 `lightColorScheme`、`darkColorScheme` 字段保留兼容，界面选择终端主题时会同步更新两个旧字段。旧终端配置缺少 `colorScheme` 而含有浅深字段时，按窗口当前实际明暗把对应旧主题归并为单一主题；读取只更新内存快照，后续修改设置时通过原 revision 保存。旧文件缺少应用配色字段时直接使用默认值，读取不会改写文件。
 
@@ -89,6 +89,7 @@ backgroundFit = "cover"
 backgroundImagePath = ""
 backgroundOpacity = 100
 windowOpacity = 100
+windowBackdrop = "blurred"
 
 [terminal]
 fontFamily = "Cascadia Code"

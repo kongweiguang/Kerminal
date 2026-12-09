@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use super::{
-    BackgroundFit, InterfaceDensity, ThemeMode,
+    BackgroundFit, InterfaceDensity, ThemeMode, WindowBackdrop,
     layout::{
         SettingsChoiceTileSpec, settings_block, settings_choice_tile, settings_field,
         settings_group, settings_group_body, settings_page_header, settings_readable_width,
@@ -95,6 +95,38 @@ const DENSITY_CHOICES: [DensityChoiceSpec; 3] = [
         label_en: "Spacious",
         description_zh: "留白更多。",
         description_en: "More spacing.",
+    },
+];
+
+/// 窗口背景效果选项与底层 `WindowBackdrop` 枚举一一对应，仅在窗口透明度低于 100% 时生效。
+///
+/// @author kongweiguang
+#[derive(Clone, Copy)]
+struct WindowBackdropChoiceSpec {
+    id: &'static str,
+    value: WindowBackdrop,
+    label_zh: &'static str,
+    label_en: &'static str,
+    description_zh: &'static str,
+    description_en: &'static str,
+}
+
+const WINDOW_BACKDROP_CHOICES: [WindowBackdropChoiceSpec; 2] = [
+    WindowBackdropChoiceSpec {
+        id: "backdrop-blurred",
+        value: WindowBackdrop::Blurred,
+        label_zh: "磨砂模糊",
+        label_en: "Frosted blur",
+        description_zh: "透出桌面并叠加系统模糊。",
+        description_en: "Reveal the desktop with system blur.",
+    },
+    WindowBackdropChoiceSpec {
+        id: "backdrop-transparent",
+        value: WindowBackdrop::Transparent,
+        label_zh: "纯透明",
+        label_en: "Transparent",
+        description_zh: "直接透出桌面与下层窗口。",
+        description_en: "Reveal the desktop and windows behind directly.",
     },
 ];
 
@@ -262,6 +294,36 @@ impl PreferencesPanel {
             })
             .collect::<Vec<_>>();
 
+        let window_backdrop = settings.window_backdrop;
+        let window_opaque = settings.window_opacity >= 100;
+        let window_backdrop_cards = WINDOW_BACKDROP_CHOICES
+            .into_iter()
+            .map(|choice| {
+                let label = crate::locale::text(choice.label_zh, choice.label_en);
+                let description = crate::locale::text(choice.description_zh, choice.description_en);
+                settings_choice_tile(
+                    SettingsChoiceTileSpec {
+                        id: choice.id,
+                        icon: None,
+                        accessibility_label: crate::locale::text(
+                            format!("{label}：{description}"),
+                            format!("{label}: {description}"),
+                        ),
+                        label,
+                        description: Some(description),
+                        selected: window_backdrop == choice.value,
+                        disabled: controls_locked,
+                    },
+                    theme,
+                    cx.listener(move |panel, _: &ClickEvent, _, cx| {
+                        panel.edit_settings(|settings| settings.window_backdrop = choice.value, cx)
+                    }),
+                    cx,
+                )
+                .into_any_element()
+            })
+            .collect::<Vec<_>>();
+
         let background_fit_cards = BACKGROUND_FIT_CHOICES
             .into_iter()
             .map(|choice| {
@@ -386,12 +448,41 @@ impl PreferencesPanel {
                                     theme,
                                 ))
                                 .child(percentage_control(
-                                    crate::locale::text("界面透明度", "Interface opacity"),
+                                    crate::locale::text("窗口透明度", "Window opacity"),
                                     &self.window_opacity_slider,
                                     settings.window_opacity,
                                     controls_locked,
                                     theme,
-                                )),
+                                ))
+                                .child(
+                                    div()
+                                        .id("window-backdrop-controls")
+                                        .w_full()
+                                        .when(window_opaque, |field| field.opacity(0.72))
+                                        .child(settings_field(
+                                            crate::locale::text(
+                                                "窗口背景效果",
+                                                "Window backdrop",
+                                            ),
+                                            settings_grid_rows(
+                                                window_backdrop_cards,
+                                                if multi_column {
+                                                    &[1.0, 1.0]
+                                                } else {
+                                                    &[1.0]
+                                                },
+                                                SettingsGridGap::Compact,
+                                                false,
+                                            ),
+                                            window_opaque.then(|| {
+                                                crate::locale::text(
+                                                    "窗口透明度低于 100% 时生效。",
+                                                    "Takes effect when window opacity is below 100%.",
+                                                )
+                                            }),
+                                            theme,
+                                        )),
+                                ),
                         ),
                     ),
             );

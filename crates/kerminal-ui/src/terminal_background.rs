@@ -155,6 +155,17 @@ fn render_underlay(
             .into_any_element()
         }
     };
+    let image_layer = if theme.materials.image_opacity < 1.0 {
+        div()
+            .absolute()
+            .inset_0()
+            .size_full()
+            .opacity(theme.materials.image_opacity)
+            .child(image_layer)
+            .into_any_element()
+    } else {
+        image_layer
+    };
     root = root.child(image_layer);
     if theme.materials.image_veil > 0.0 {
         root = root.child(

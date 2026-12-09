@@ -316,7 +316,7 @@ impl RootView {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .bg(theme.materials.workspace)
+            .bg(theme.materials.shell)
             .text_color(theme.foreground)
             .when_some(context_toolbar, |view, toolbar| view.child(toolbar))
             .when_some(tab_strip, |view, strip| view.child(strip))

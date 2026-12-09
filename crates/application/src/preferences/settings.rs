@@ -44,6 +44,8 @@ pub struct SettingsSnapshot {
     pub background_image_path: String,
     pub background_opacity: u8,
     pub window_opacity: u8,
+    #[serde(default)]
+    pub window_backdrop: WindowBackdrop,
     pub terminal: TerminalSettings,
     pub keybindings: Vec<KeybindingPreference>,
     pub desktop_notifications: DesktopNotificationSettings,
@@ -81,6 +83,7 @@ impl Default for SettingsSnapshot {
             background_image_path: String::new(),
             background_opacity: 100,
             window_opacity: 100,
+            window_backdrop: WindowBackdrop::default(),
             terminal: TerminalSettings::default(),
             keybindings: default_keybindings(),
             desktop_notifications: DesktopNotificationSettings::default(),
@@ -241,6 +244,17 @@ pub enum BackgroundFit {
     Cover,
     Contain,
     Tile,
+}
+
+/// 窗口透明时的系统背景合成方式；仅在 `window_opacity < 100` 时生效，不透明窗口始终使用原生不透明表面。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WindowBackdrop {
+    /// 透出桌面并叠加平台背景模糊（Windows Acrylic、macOS NSVisualEffectView、Linux Wayland 模糊）。
+    #[default]
+    Blurred,
+    /// 纯 Alpha 透出桌面与下层窗口，不叠加模糊。
+    Transparent,
 }
 
 /// 一次加载结果中的 UI 设置与原始文件 revision；缺失文件以 None 表示尚未持久化。

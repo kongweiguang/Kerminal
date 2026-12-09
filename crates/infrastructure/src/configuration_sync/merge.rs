@@ -296,6 +296,8 @@ pub(crate) fn strip_local_only_settings_fields(value: &mut Value) {
             "background_opacity",
             "windowOpacity",
             "window_opacity",
+            "windowBackdrop",
+            "window_backdrop",
         ] {
             appearance.remove(key);
         }
@@ -376,6 +378,8 @@ fn apply_appearance_subtable(doc: &mut DocumentMut, synced_appearance: &Value) -
         "background_opacity",
         "windowOpacity",
         "window_opacity",
+        "windowBackdrop",
+        "window_backdrop",
     ];
     if !doc.contains_key("appearance") {
         doc["appearance"] = toml_edit::table();

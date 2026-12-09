@@ -1921,11 +1921,12 @@ impl WindowsWindowInner {
 
                 if new_appearance != self.state.appearance.get() {
                     self.state.appearance.set(new_appearance);
+                    // 先应用系统默认值，再通知上层回调；若应用显式锁定了浅/深色主题，回调可再次覆盖 DWM 外观。
+                    configure_dwm_dark_mode(handle, new_appearance);
                     let mut callback = self.state.callbacks.appearance_changed.take()?;
 
                     callback();
                     self.state.callbacks.appearance_changed.set(Some(callback));
-                    configure_dwm_dark_mode(handle, new_appearance);
                 }
             }
         }

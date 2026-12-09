@@ -243,7 +243,7 @@ fn navigation_targets(
             PreferencesSection::Appearance,
             "界面外观",
             "Appearance",
-            "语言 language 主题 theme 透明度 opacity 密度 density 背景 图片 background",
+            "语言 language 主题 theme 透明度 opacity 窗口透明 磨砂 模糊 blur backdrop 密度 density 背景 图片 background",
         ),
         (
             "toolbar",
@@ -365,7 +365,7 @@ fn navigation_targets(
             "settings-interface-basics-panel",
             PreferencesSection::Appearance,
             "界面基础设置",
-            "界面语言、密度和窗口透明度。 language density opacity 语言 密度 透明度",
+            "界面语言、密度、窗口透明度与背景模糊效果。 language density opacity blur backdrop 语言 密度 透明度 磨砂 模糊",
             0,
         ),
         (

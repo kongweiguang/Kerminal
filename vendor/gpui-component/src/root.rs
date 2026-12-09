@@ -735,11 +735,18 @@ impl gpui_base::RootPlugin for WindowState {
     fn style(&self, surface: &mut gpui::Stateful<gpui::Div>, window: &mut Window, cx: &mut App) {
         use gpui::Refineable as _;
         // The surface's background must follow the window's rounded corners.
+        // Only opaque windows receive the solid theme background; transparent,
+        // blurred, and mica windows keep the root surface transparent so the OS
+        // compositor can show through where the application chooses.
         let radii = window_border::window_corner_radii(window, cx);
+        let background = match window.background_appearance() {
+            gpui::WindowBackgroundAppearance::Opaque => cx.theme().tokens.background,
+            _ => gpui::transparent_black().into(),
+        };
         surface.style().refine(
             &gpui::StyleRefinement::default()
                 .font_family(cx.theme().font_family.clone())
-                .bg(cx.theme().tokens.background)
+                .bg(background)
                 .text_color(cx.theme().foreground)
                 .rounded_tl(radii.top_left)
                 .rounded_tr(radii.top_right)
@@ -851,5 +858,45 @@ mod tests {
             viewport.height,
             "bar {bounds:?}, viewport {viewport:?}"
         );
+    }
+
+    #[gpui::test]
+    fn root_surface_background_respects_window_background_appearance(cx: &mut TestAppContext) {
+        use crate::ActiveTheme as _;
+        use gpui::{WindowBackgroundAppearance, transparent_black};
+        use gpui_base::RootPlugin as _;
+
+        cx.update(crate::init);
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|_| BottomBarDemo {
+                bar: Rc::new(Cell::new(None)),
+            });
+            crate::Root::new(view, window, cx)
+        });
+        cx.update(|window, cx| {
+            let state = super::WindowState::entity(window, cx)
+                .expect("component window state")
+                .read(cx);
+            let mut opaque_surface = div().id("root-opaque");
+            window.set_background_appearance(WindowBackgroundAppearance::Opaque);
+            state.style(&mut opaque_surface, window, cx);
+            assert_eq!(
+                opaque_surface.style().background,
+                Some(cx.theme().tokens.background.into())
+            );
+
+            for appearance in [
+                WindowBackgroundAppearance::Transparent,
+                WindowBackgroundAppearance::Blurred,
+            ] {
+                let mut translucent_surface = div().id("root-translucent");
+                window.set_background_appearance(appearance);
+                state.style(&mut translucent_surface, window, cx);
+                assert_eq!(
+                    translucent_surface.style().background,
+                    Some(transparent_black().into())
+                );
+            }
+        });
     }
 }

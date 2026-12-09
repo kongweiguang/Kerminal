@@ -69,6 +69,9 @@ const CONFIG_GUIDE_REVISION_20_SHA256: [&str; 3] = [
     "146f1fdc4d0852b48cf77c1d26d25d9ce340550b33da31855072962bae9b5f7c",
     "47301085c34e099ea14aa032c72687595aff36c6094fe6a692fdf830ef0b90a7",
 ];
+// revision 21 在新增 windowBackdrop（revision 22）前的受管正文摘要，按 LF 规范化冻结。
+const CONFIG_GUIDE_REVISION_21_SHA256: &str =
+    "67bd9c747c647147b12c336c68f858304322348821dad906b39e11db7d77cf2c";
 const LEGACY_TAURI_CONFIG_GUIDE_SHA256: &str =
     "e70de091c515a0a143cd04f379a4274fbe18f810a411a6ca273277bc743220ad";
 
@@ -1343,6 +1346,8 @@ fn outdated_guide_revision(contents: &[u8]) -> Option<u32> {
     if digest == configuration::config_guide_digest(kerminal_application::preferences::CONFIG_GUIDE)
     {
         None
+    } else if digest == CONFIG_GUIDE_REVISION_21_SHA256 {
+        Some(21)
     } else if CONFIG_GUIDE_REVISION_20_SHA256.contains(&digest.as_str()) {
         Some(20)
     } else if digest == CONFIG_GUIDE_REVISION_19_SHA256 {
@@ -1418,6 +1423,7 @@ fn known_previous_guide_digest(revision: u32) -> Option<&'static str> {
         17 => Some(CONFIG_GUIDE_REVISION_17_SHA256),
         18 => Some(CONFIG_GUIDE_REVISION_18_SHA256),
         19 => Some(CONFIG_GUIDE_REVISION_19_SHA256),
+        21 => Some(CONFIG_GUIDE_REVISION_21_SHA256),
         _ => None,
     }
 }

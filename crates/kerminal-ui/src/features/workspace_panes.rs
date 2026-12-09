@@ -288,9 +288,11 @@ impl EventEmitter<WorkspacePaneRecordingEvent> for WorkspacePanes {}
 /// 拖拽落点反馈仍沿用既有的 2px 强调边框，不并入常态表面。
 ///
 /// @author kongweiguang
+/// 分屏描边样式由主色板投影；底色交由页头和终端正文各自绘制，避免透明窗口下重复累加。
+///
+/// @author kongweiguang
 #[derive(Clone, Copy)]
 struct PaneSurfaceStyle {
-    background: Hsla,
     border: Hsla,
 }
 
@@ -300,7 +302,6 @@ impl PaneSurfaceStyle {
     /// @author kongweiguang
     fn resolve(theme: ThemeTokens, active: bool) -> Self {
         Self {
-            background: theme.materials.workspace,
             border: if active {
                 theme.accent.opacity(0.55)
             } else {
@@ -881,7 +882,6 @@ impl WorkspacePanes {
             .rounded(theme.radius_panel)
             .border_1()
             .border_color(surface.border)
-            .bg(surface.background)
             .child(header)
             .child(
                 div()

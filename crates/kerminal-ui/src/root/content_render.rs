@@ -58,6 +58,7 @@ impl RootView {
                                 view: render.into_any_element(),
                                 broadcast: broadcast_bar,
                                 inset,
+                                inset_background: theme.materials.workspace,
                             },
                         )
                     })

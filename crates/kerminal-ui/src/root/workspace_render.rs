@@ -440,7 +440,7 @@ impl WorkspaceRender {
 }
 
 impl Render for WorkspaceRender {
-    /// 同步展示投影提示；根 underlay 负责背景图，因此全尺寸工作区只铺半透明 workspace 材料。
+    /// 同步展示投影提示；分屏画布与占位状态各自绘制唯一一层表面，中间容器保持透明不重复累加。
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -452,8 +452,7 @@ impl Render for WorkspaceRender {
             .h_full()
             .flex()
             .flex_col()
-            .overflow_hidden()
-            .bg(theme.materials.workspace);
+            .overflow_hidden();
 
         if has_issues {
             root = root.child(
@@ -1032,8 +1031,7 @@ fn render_ready_pane(
         .h_full()
         .flex()
         .flex_col()
-        .overflow_hidden()
-        .bg(theme.materials.workspace);
+        .overflow_hidden();
 
     if let Some(message) = banner {
         body = body.child(

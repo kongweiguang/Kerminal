@@ -5234,7 +5234,7 @@ impl RootView {
             cx.notify();
             return;
         }
-        if preferences::app_palette_only_update(self.settings_snapshot.as_ref(), &settings) {
+        if preferences::appearance_only_update(self.settings_snapshot.as_ref(), &settings) {
             preferences::apply_snapshot(self, settings, window, cx);
             self.refresh_tool_rail_panel_theme(cx);
             return;

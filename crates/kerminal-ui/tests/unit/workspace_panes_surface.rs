@@ -1,4 +1,4 @@
-//! 分屏卡片表面样式回归：激活态不得重新铺出整块蒙版。
+//! 分屏卡片表面样式回归：激活态只通过描边区分，不得在 pane 外壳叠底色蒙版。
 //!
 //! @author kongweiguang
 
@@ -8,28 +8,25 @@ use kerminal_application::preferences::{AppColorScheme, ThemeMode};
 use super::PaneSurfaceStyle;
 use crate::theme::ThemeTokens;
 
-/// 浅色和深色下激活/非激活都使用同一工作区材质，激活只多一圈 1px 淡强调描边。
+/// 浅色和深色下激活态只切换为 1px 淡强调描边，底色由页头与终端正文各自绘制。
 #[test]
-fn active_pane_keeps_workspace_material_and_adds_subtle_border() {
+fn active_pane_adds_subtle_border_without_overlay_surface() {
     for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
         let theme =
             ThemeTokens::for_scheme(appearance, ThemeMode::System, AppColorScheme::Kerminal);
         let active = PaneSurfaceStyle::resolve(theme, true);
         let inactive = PaneSurfaceStyle::resolve(theme, false);
 
-        assert_eq!(active.background, theme.materials.workspace);
-        assert_eq!(inactive.background, theme.materials.workspace);
-        assert_eq!(active.background, inactive.background);
         assert_eq!(active.border, theme.accent.opacity(0.55));
         assert_eq!(inactive.border, theme.border);
         assert_ne!(active.border, inactive.border);
-        // 1px 外框由 render_pane 的 border_1() 固定，样式解析不再携带可漂移的线宽。
+        // 1px 外框由 render_pane 的 border_1() 固定，样式解析不再携带底色或可漂移的线宽。
     }
 }
 
-/// 壁纸或透明窗口下工作区材质本身带透明度，激活态不能改用更不透明的 panel 材质形成蒙版。
+/// 透明窗口或壁纸下，激活态描边仍保持清晰且与非激活边框可区分。
 #[test]
-fn translucent_workspace_stays_shared_when_a_pane_is_active() {
+fn translucent_workspace_keeps_distinct_active_pane_border() {
     let mut theme = ThemeTokens::for_scheme(
         WindowAppearance::Dark,
         ThemeMode::Dark,
@@ -41,8 +38,7 @@ fn translucent_workspace_stays_shared_when_a_pane_is_active() {
     let active = PaneSurfaceStyle::resolve(theme, true);
     let inactive = PaneSurfaceStyle::resolve(theme, false);
 
-    assert_eq!(active.background, theme.materials.workspace);
-    assert_eq!(inactive.background, theme.materials.workspace);
-    assert_ne!(active.background, theme.materials.panel);
-    assert!(active.background.a < 1.0);
+    assert_eq!(active.border, theme.accent.opacity(0.55));
+    assert_eq!(inactive.border, theme.border);
+    assert_ne!(active.border, inactive.border);
 }

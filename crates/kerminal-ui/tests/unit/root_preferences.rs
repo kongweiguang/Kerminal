@@ -10,7 +10,7 @@ use kerminal_application::preferences::{
 
 use crate::{
     root::preferences::{
-        InterfaceDensityMetrics, RuntimePreferences, app_palette_only_update,
+        InterfaceDensityMetrics, RuntimePreferences, appearance_only_update,
         apply_notification_settings, background_settings_from_snapshot,
         interaction_policy_from_snapshot, interface_density_metrics_from_snapshot,
         terminal_interaction_only_update, workbench_layout_only_update,
@@ -160,23 +160,27 @@ fn workbench_layout_changes_and_save_echoes_do_not_reapply_runtime_settings() {
     assert!(!workbench_layout_only_update(Some(&baseline), &next));
 }
 
-/// 真实设置入口据此跳过终端副作用；独立配色和确认保存的回声均不能让终端失效。
+/// 真实设置入口据此跳过终端副作用；独立配色、透明度与背景材质变化均不让终端重排或失效。
 ///
 /// @author kongweiguang
 #[test]
 fn application_palette_changes_and_save_echoes_use_presentation_only_path() {
     let baseline = SettingsSnapshot::default();
-    assert!(!app_palette_only_update(None, &baseline));
-    assert!(app_palette_only_update(Some(&baseline), &baseline));
+    assert!(!appearance_only_update(None, &baseline));
+    assert!(appearance_only_update(Some(&baseline), &baseline));
     for scheme in AppColorScheme::ALL {
         let mut next = baseline.clone();
         next.app_color_scheme = scheme;
-        assert!(app_palette_only_update(Some(&baseline), &next));
+        assert!(appearance_only_update(Some(&baseline), &next));
         assert_eq!(next.terminal, baseline.terminal);
     }
+    let mut translucent = baseline.clone();
+    translucent.window_opacity = 68;
+    translucent.window_backdrop = kerminal_application::preferences::WindowBackdrop::Transparent;
+    assert!(appearance_only_update(Some(&baseline), &translucent));
 }
 
-/// 配色与任意真实设置同时变化必须继续完整投影，不能遗漏字体、色盘或其它业务偏好。
+/// 外观与任意真实设置同时变化必须继续完整投影，不能遗漏字体、色盘、明暗或其它业务偏好。
 ///
 /// @author kongweiguang
 #[test]
@@ -197,25 +201,17 @@ fn palette_change_does_not_hide_other_runtime_changes() {
             interface_language: InterfaceLanguage::EnUs,
             ..next.clone()
         },
-        SettingsSnapshot {
-            background_enabled: true,
-            ..next.clone()
-        },
-        SettingsSnapshot {
-            window_opacity: 60,
-            ..next.clone()
-        },
     ] {
-        assert!(!app_palette_only_update(Some(&baseline), &changed));
+        assert!(!appearance_only_update(Some(&baseline), &changed));
     }
     next.terminal.font_size += 1;
-    assert!(!app_palette_only_update(Some(&baseline), &next));
+    assert!(!appearance_only_update(Some(&baseline), &next));
     next.terminal = baseline.terminal.clone();
     next.terminal.dark_color_scheme = TerminalColorScheme::TokyoNight;
-    assert!(!app_palette_only_update(Some(&baseline), &next));
+    assert!(!appearance_only_update(Some(&baseline), &next));
     next.terminal = baseline.terminal.clone();
     next.keybindings.clear();
-    assert!(!app_palette_only_update(Some(&baseline), &next));
+    assert!(!appearance_only_update(Some(&baseline), &next));
 }
 
 /// 仅切换纯交互或标签行为开关时应走轻量快路径，不重扫字体、不触发终端 resize；伴随其它变化则回退完整投影。

@@ -35,6 +35,7 @@ pub use draft::{CloseRequest, ConfigDraft, DraftSnapshot, DraftStatus, DraftTran
 pub use kerminal_application::preferences::{
     BackgroundFit, InterfaceDensity, InterfaceLanguage, KeybindingScope, ProfileDraft,
     ProfileRevision, TerminalColorScheme, TerminalCursorStyle, TerminalSettings, ThemeMode,
+    WindowBackdrop,
 };
 pub(crate) use panel::PreferencesPanelServices;
 pub use panel::{PreferencesEvent, PreferencesPanel};

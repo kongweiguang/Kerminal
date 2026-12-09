@@ -36,14 +36,15 @@ pub use settings::{
     TerminalKeywordHighlightMatchMode, TerminalKeywordHighlightRule,
     TerminalKeywordHighlightSettings, TerminalKeywordHighlightStyle, TerminalRightClickBehavior,
     TerminalSettings, ThemeMode, ToolRailPanelPlacement, ToolRailSettings, ToolRailToolId,
-    ToolbarItemId, ToolbarZone, VersionedSettings, WorkbenchActionItemId, WorkbenchLayoutSettings,
+    ToolbarItemId, ToolbarZone, VersionedSettings, WindowBackdrop, WorkbenchActionItemId,
+    WorkbenchLayoutSettings,
 };
 
 /// 配置根、MCP 配置指南和本地文档共用的规则正文，避免多个入口维护分叉副本。
 pub const CONFIG_GUIDE: &str = include_str!("../resources/config-guide.md");
 
 /// 配置指南的内容修订号；生成文件用它和正文摘要区分受管旧版与用户自定义文档。
-pub const CONFIG_GUIDE_REVISION: u32 = 21;
+pub const CONFIG_GUIDE_REVISION: u32 = 22;
 
 /// 启动时的指南状态，供 UI 明确告知应用已更新或保留了用户编辑内容。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

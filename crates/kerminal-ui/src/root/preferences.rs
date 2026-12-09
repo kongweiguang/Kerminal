@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use gpui_kit::{Context, Window, WindowBackgroundAppearance};
+use gpui_kit::{Context, Window};
 use kerminal_application::{
     AppResult,
     platform::DesktopNotificationService,
@@ -18,7 +18,10 @@ use crate::{
     terminal_background::TerminalBackgroundSettings,
     terminal_interaction::TerminalInteractionPolicy,
     terminal_metrics::TerminalMetrics,
-    theme::{ActiveInterfaceDensity, BackgroundMaterialSettings, ThemeTokens, apply_app_theme},
+    theme::{
+        ActiveInterfaceDensity, BackgroundMaterialSettings, ThemeTokens, apply_app_theme,
+        sync_native_window_appearance,
+    },
 };
 
 /// 从完整设置快照派生当前工作台使用的有限运行态字段，避免 UI 事件各自解释配置语义。
@@ -118,11 +121,12 @@ pub(super) fn workbench_layout_only_update(
     comparable == *next
 }
 
-/// 配色和保存回声只更新呈现，避免重新测量终端、推进引擎 revision 或重置命令建议。
-/// 比较完整快照使未来新增设置也默认走既有完整投影，不因遗漏字段而静默跳过真实更新。
+/// 仅外观色板、背景图或窗口透明材质变化时走轻量呈现通道，
+/// 避免拖动透明度滑块或切换模糊材质时反复枚举系统字体、触发 PTY resize 或重置命令建议。
+/// 比较完整快照确保未来新增设置默认仍走完整投影，不因遗漏字段静默跳过业务更新。
 ///
 /// @author kongweiguang
-pub(super) fn app_palette_only_update(
+pub(super) fn appearance_only_update(
     previous: Option<&SettingsSnapshot>,
     next: &SettingsSnapshot,
 ) -> bool {
@@ -131,6 +135,12 @@ pub(super) fn app_palette_only_update(
     };
     let mut comparable = previous.clone();
     comparable.app_color_scheme = next.app_color_scheme;
+    comparable.background_enabled = next.background_enabled;
+    comparable.background_fit = next.background_fit;
+    comparable.background_image_path = next.background_image_path.clone();
+    comparable.background_opacity = next.background_opacity;
+    comparable.window_opacity = next.window_opacity;
+    comparable.window_backdrop = next.window_backdrop;
     comparable == *next
 }
 
@@ -226,13 +236,17 @@ pub(super) fn apply_snapshot(
     window: &mut Window,
     cx: &mut Context<RootView>,
 ) {
+    // 若切回跟随系统主题，先解除平台外观覆盖，再读取窗口真实系统明暗，避免沿用旧的手动覆盖值。
+    if snapshot.theme_mode == ThemeMode::System {
+        sync_native_window_appearance(ThemeMode::System, cx);
+    }
     crate::features::preferences::legacy_terminal_theme::resolve_legacy_terminal_theme(
         &mut snapshot,
         window.appearance(),
         cx,
     );
-    let palette_only = app_palette_only_update(root.settings_snapshot.as_ref(), &snapshot);
-    let runtime = if palette_only {
+    let appearance_only = appearance_only_update(root.settings_snapshot.as_ref(), &snapshot);
+    let runtime = if appearance_only {
         None
     } else {
         let installed_font_families = window.text_system().all_font_names();
@@ -354,18 +368,14 @@ fn refresh_cached_locales(root: &mut RootView, window: &mut Window, cx: &mut Con
     }
 }
 
-/// 仅当主题材料自身保证全视口不透明时使用原生不透明表面，图片状态不参与此证明。
+/// 按当前主题材料投影更新原生窗口合成表面（不透明 / 透明 / 系统模糊）。
 ///
 /// @author kongweiguang
 fn apply_window_background_appearance(
     window: &mut Window,
     materials: crate::theme::BackgroundMaterials,
 ) {
-    window.set_background_appearance(if materials.compositing_is_opaque {
-        WindowBackgroundAppearance::Opaque
-    } else {
-        WindowBackgroundAppearance::Transparent
-    });
+    window.set_background_appearance(materials.window_background);
 }
 
 /// 让 Root 在布局时读取同一份密度指标；设置尚未加载时采用明确的紧凑缺省值。

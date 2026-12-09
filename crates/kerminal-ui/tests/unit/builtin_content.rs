@@ -38,6 +38,7 @@ fn registered_factories_render_only_their_matching_workspace() {
                 view: div().into_any_element(),
                 broadcast: None,
                 inset: 4.0,
+                inset_background: gpui_kit::transparent_black(),
             }
         )
         .is_ok()

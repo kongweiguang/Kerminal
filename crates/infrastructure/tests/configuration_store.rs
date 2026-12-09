@@ -720,6 +720,7 @@ async fn settings_guide_example_decodes_appearance_and_workbench_layout_fields()
         "backgroundImagePath",
         "backgroundOpacity",
         "windowOpacity",
+        "windowBackdrop",
     ] {
         assert!(appearance.contains_key(key), "appearance 缺少 {key}");
         assert!(!root.contains_key(key), "{key} 不应位于根表");
@@ -759,6 +760,10 @@ async fn settings_guide_example_decodes_appearance_and_workbench_layout_fields()
     );
     appearance.insert("backgroundOpacity".to_owned(), toml::Value::Integer(67));
     appearance.insert("windowOpacity".to_owned(), toml::Value::Integer(82));
+    appearance.insert(
+        "windowBackdrop".to_owned(),
+        toml::Value::String("transparent".to_owned()),
+    );
 
     let temp = TemporaryConfigRoot::new();
     let store = ConfigurationStore::initialize(&temp.0).expect("初始化隔离配置仓储");
@@ -785,6 +790,10 @@ async fn settings_guide_example_decodes_appearance_and_workbench_layout_fields()
     );
     assert_eq!(loaded.settings.background_opacity, 67);
     assert_eq!(loaded.settings.window_opacity, 82);
+    assert_eq!(
+        loaded.settings.window_backdrop,
+        kerminal_application::preferences::WindowBackdrop::Transparent
+    );
     assert_eq!(
         loaded.settings.mcp.bind_mode,
         kerminal_application::preferences::settings::McpBindMode::Loopback

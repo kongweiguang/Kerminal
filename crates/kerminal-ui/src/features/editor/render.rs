@@ -333,7 +333,7 @@ impl Render for FileEditorWorkspace {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .bg(theme.materials.workspace)
+            .bg(theme.materials.shell)
             .text_color(theme.foreground);
         // 嵌入宿主时文件上下文行与标签带统一由宿主绘制；编辑器自身的渲染不得再输出
         // 工具栏，否则同一帧会出现两份保存入口并在标签带上下争抢位置。
