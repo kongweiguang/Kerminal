@@ -14,7 +14,7 @@
   </p>
 </div>
 
-![Kerminal 深色工作台，展示彩色标签组、统一协议图标的主机目录、并排本地分屏终端、广播输入栏与右侧工具栏](docs/assets/readme/workbench.png)
+![Kerminal 深色工作台，展示半透明磨砂背景、彩色标签组、统一协议图标的主机目录、全宽单屏终端与右侧工具栏](docs/assets/readme/workbench.png)
 
 Kerminal 是用 Rust、GPUI 和 GPUI Kit 构建的原生桌面工作台。你可以在彩色标签组、多级分屏与多窗口中并行操作本机、SSH、SFTP、嵌入式 RDP、Telnet 与串口会话；从自定义工具栏随时唤出文件传输、容器、服务器监控、tmux 与 AI Agent；也可以通过无窗口 stdio / HTTP 双模 MCP 接入外部 AI 客户端，或用纯 GPUI 原生插件扩展连接类型、视图与 MCP 工具。
 
@@ -80,7 +80,7 @@ xattr -dr com.apple.quarantine /Applications/Kerminal.app
 
 ## AI Agent 与双模 MCP
 
-![Kerminal 右侧内置 AI Agent 面板停靠在并排终端旁，支持 Codex、Claude Code、PI Agent 与自定义 CLI](docs/assets/readme/agent.png)
+![Kerminal 右侧内置 AI Agent 面板停靠在终端旁，支持 Codex、Claude Code、PI Agent 与自定义 CLI](docs/assets/readme/agent.png)
 
 ### 内置 AI Agent 侧栏
 

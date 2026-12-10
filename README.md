@@ -14,7 +14,7 @@
   </p>
 </div>
 
-![Kerminal dark workbench showing colored tab groups, unified protocol host icons, side-by-side split terminals, broadcast input bar, and right tool rail](docs/assets/readme/workbench.png)
+![Kerminal dark workbench showing translucent glass backdrop, colored tab groups, unified protocol host icons, full-width terminal, and right tool rail](docs/assets/readme/workbench.png)
 
 Kerminal is a native desktop terminal workbench built with Rust, GPUI, and GPUI Kit. Run local shells, SSH, SFTP, embedded RDP, Telnet, and serial sessions across colored tab groups, nested splits, and multiple windows; open file transfers, container management, server monitoring, tmux, and AI agents from a customizable toolbar; connect external AI clients over headless stdio or desktop HTTP MCP; and extend hosts, native UI views, and MCP tools through a pure-GPUI plugin system.
 
@@ -80,7 +80,7 @@ Prefix with `sudo` if needed. On Apple Silicon, if it still fails to launch due 
 
 ## AI agents and dual-mode MCP
 
-![Kerminal built-in AI Agent panel docked beside split terminals, supporting Codex, Claude Code, PI Agent, and custom CLIs](docs/assets/readme/agent.png)
+![Kerminal built-in AI Agent panel docked beside the terminal, supporting Codex, Claude Code, PI Agent, and custom CLIs](docs/assets/readme/agent.png)
 
 ### Built-in AI Agent panel
 
