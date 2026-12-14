@@ -5,7 +5,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use gpui_kit::{bounds, point, px, size};
+use gpui_kit::{Bounds, bounds, point, px, size};
 use kerminal_application::preferences::TerminalSettings;
 use kerminal_domain::{identity::SessionId, sessions::TerminalSize};
 use kerminal_terminal::{
@@ -290,4 +290,86 @@ fn backgrounds_selection_and_highlights_keep_logical_cell_width() {
     assert_eq!(overlay_backgrounds[0].0.size.width, grid.cell_width);
     assert_eq!(overlay_backgrounds[0].0.right(), origin.x + grid.cell_width);
     assert_eq!(clip_for(row, ICON_A, 0, 8), 0..2);
+}
+
+/// 额外测量仅覆盖通用私用区单码位（含补充平面），Powerline 接缝段、多码位与普通字符均不参与。
+///
+/// @author kongweiguang
+#[test]
+fn private_use_gate_covers_supplementary_planes_and_excludes_powerline() {
+    for glyph in ["\u{e000}", "\u{f114}", "\u{f0001}", "\u{10fffd}"] {
+        assert!(is_private_use_icon(glyph), "expected PUA icon: {glyph:?}");
+    }
+    for glyph in [
+        "",
+        "A",
+        "界",
+        "\u{f114}\u{fe0f}",
+        "\u{e0b0}",
+        "\u{e0b2}",
+        "\u{e0d7}",
+        "\u{2500}",
+    ] {
+        assert!(!is_private_use_icon(glyph), "unexpected fit: {glyph:?}");
+    }
+}
+
+/// 只有实际墨迹超出单元格才返回最小等比缩放；已装下、仅需平移与无效尺寸分支保持安全。
+///
+/// @author kongweiguang
+#[test]
+fn icon_fit_scale_uses_actual_ink_bounds_and_minimal_scale() {
+    // 官方 Maple Mono NF 20px 下的 F114 墨迹框：宽 18.48px 高于 12px 单元格。
+    let ink = Bounds {
+        origin: point(px(0.0), px(6.92)),
+        size: size(px(18.48), px(16.16)),
+    };
+    let scale = fit_icon_scale(ink, px(12.0), px(30.0)).expect("overflowing icon scales");
+    assert!((scale - 12.0 / 18.48).abs() < 0.0001);
+    let scaled_size = size(ink.size.width * scale, ink.size.height * scale);
+    let target = fitted_icon_target(ink, scaled_size, px(12.0), px(30.0));
+    assert_eq!(target.x, px(0.0));
+    assert!((target.y.as_f32() - 9.7532).abs() < 0.001);
+
+    let fits = Bounds {
+        origin: point(px(3.8), px(7.52)),
+        size: size(px(4.4), px(14.96)),
+    };
+    assert_eq!(fit_icon_scale(fits, px(12.0), px(30.0)), None);
+
+    let tall = Bounds {
+        origin: point(px(1.0), px(-2.0)),
+        size: size(px(8.0), px(34.0)),
+    };
+    let tall_scale = fit_icon_scale(tall, px(12.0), px(30.0)).expect("tall icon scales");
+    assert!((tall_scale - 30.0 / 34.0).abs() < 0.0001);
+    let tall_target = fitted_icon_target(
+        tall,
+        size(tall.size.width * tall_scale, tall.size.height * tall_scale),
+        px(12.0),
+        px(30.0),
+    );
+    assert_eq!(tall_target.y, px(0.0));
+    assert!(tall_target.x >= px(0.0) && tall_target.x + px(8.0) * tall_scale <= px(12.0));
+
+    let shifted = Bounds {
+        origin: point(px(-1.0), px(5.0)),
+        size: size(px(8.0), px(10.0)),
+    };
+    let shifted_scale = fit_icon_scale(shifted, px(12.0), px(30.0)).expect("shifted icon aligns");
+    assert_eq!(shifted_scale, 1.0);
+    assert_eq!(
+        fitted_icon_target(shifted, shifted.size, px(12.0), px(30.0)),
+        point(px(0.0), px(5.0))
+    );
+
+    for invalid in [
+        Bounds::default(),
+        Bounds {
+            origin: point(px(0.0), px(0.0)),
+            size: size(px(f32::NAN), px(10.0)),
+        },
+    ] {
+        assert_eq!(fit_icon_scale(invalid, px(12.0), px(30.0)), None);
+    }
 }

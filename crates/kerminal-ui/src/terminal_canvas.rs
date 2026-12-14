@@ -30,9 +30,9 @@ use std::time::{Duration, Instant};
 use gpui_kit::{
     AnyElement, App, BorderStyle, Bounds, BoxShadow, ContentMask, CursorStyle, ElementInputHandler,
     Entity, ExternalPaths, FocusHandle, FontWeight, Hsla, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, ShapedLine, SharedString, TextAlign,
-    TextRun, TextStyle, UnderlineStyle as GpuiUnderlineStyle, WeakEntity, Window, canvas,
-    component::menu::ContextMenuExt, div, fill, point, prelude::*, px, size,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, ShapedLine, SharedString, Size,
+    TextAlign, TextRun, TextStyle, UnderlineStyle as GpuiUnderlineStyle, WeakEntity, Window,
+    canvas, component::menu::ContextMenuExt, div, fill, point, prelude::*, px, size,
 };
 use kerminal_application::preferences::TerminalRightClickBehavior;
 use kerminal_application::sessions::UiSessionBinding;
@@ -1122,12 +1122,17 @@ pub(crate) fn terminal_canvas(
                                 segment.visible_columns.clone(),
                                 visible_columns,
                             );
+                            let fit_icon = segment.column_range.end
+                                == segment.column_range.start.saturating_add(1)
+                                && segment.visible_columns == segment.column_range
+                                && clip_columns == segment.visible_columns
+                                && is_private_use_icon(grapheme);
                             if let Some(clip) = cell_clip(&grid, row.viewport_row, clip_columns) {
                                 let line = shape_cached_line(
                                     window,
                                     grapheme,
                                     font_size,
-                                    &[text_run],
+                                    std::slice::from_ref(&text_run),
                                     None,
                                 );
                                 let origin = metrics.cell_origin(
@@ -1136,6 +1141,19 @@ pub(crate) fn terminal_canvas(
                                     segment.column_range.start,
                                     cell_width,
                                 );
+                                let (origin, line) = if fit_icon {
+                                    fit_private_use_glyph(
+                                        window,
+                                        grapheme,
+                                        &text_run,
+                                        line,
+                                        origin,
+                                        cell_width,
+                                        line_height,
+                                    )
+                                } else {
+                                    (origin, line)
+                                };
                                 runs.push(PaintedRun {
                                     origin,
                                     clip,
@@ -1365,13 +1383,41 @@ pub(crate) fn terminal_canvas(
                                         ));
                                         glyph_run.background_color = None;
                                     }
+                                    let cursor_icon_columns =
+                                        cursor_column..cursor_column.saturating_add(1);
+                                    let fit_icon = cell.columns == 1
+                                        && cursor_columns == 1
+                                        && is_private_use_icon(&cell.text)
+                                        && snapshot.rows.iter().any(|row| {
+                                            row.viewport_row == snapshot.cursor.row
+                                                && glyph_clip_columns(
+                                                    row,
+                                                    &cell.text,
+                                                    cursor_icon_columns.clone(),
+                                                    cursor_icon_columns.clone(),
+                                                    visible_columns,
+                                                ) == cursor_icon_columns
+                                        });
                                     let glyph = shape_cached_line(
                                         window,
                                         &cell.text,
                                         font_size,
-                                        &[glyph_run],
+                                        std::slice::from_ref(&glyph_run),
                                         None,
                                     );
+                                    let (origin, glyph) = if fit_icon {
+                                        fit_private_use_glyph(
+                                            window,
+                                            &cell.text,
+                                            &glyph_run,
+                                            glyph,
+                                            origin,
+                                            cell_width,
+                                            line_height,
+                                        )
+                                    } else {
+                                        (origin, glyph)
+                                    };
                                     if let Some(clip) = cell_clip(
                                         &grid,
                                         snapshot.cursor.row,
@@ -3155,8 +3201,9 @@ fn collect_terminal_background(
 }
 
 /// 单列非 ASCII 字形（含基字符携带组合符的单列簇）只在右邻确认为显式单列 ASCII 空格时
-/// 向右放宽一格裁剪；宽字、右邻带组合符、部分可见和视口末列保持原裁剪。只放宽字形掩膜，
-/// 不改逻辑列宽、背景、选区、光标占位或命中几何，避免按字体名、图标或固定像素打补丁。
+/// 向右放宽一格裁剪；无空格可借的单列私用区图符由 `fit_private_use_glyph` 在原格内等比缩小。
+/// 宽字、右邻带组合符、部分可见和视口末列保持原裁剪；不改逻辑列宽、背景、选区、光标占位或
+/// 命中几何，避免按字体名、图标或固定像素打补丁。
 ///
 /// @author kongweiguang
 fn glyph_clip_columns(
@@ -3204,6 +3251,182 @@ fn terminal_cell_is_blank(row: &TerminalRow, column: u16) -> bool {
     span.column_range.start == column
         && span.column_range.end == column.saturating_add(1)
         && run.text.as_bytes().get(span.byte_range.clone()) == Some(b" ")
+}
+
+/// 仅通用 Unicode 私用区单码位图符参与额外墨迹测量，覆盖 BMP 与第 15/16 补充平面；
+/// Powerline 分隔符段按终端约定跨格拼接，排除在外以保护接缝。
+///
+/// @author kongweiguang
+fn is_private_use_icon(glyph: &str) -> bool {
+    let mut chars = glyph.chars();
+    let Some(ch) = chars.next() else {
+        return false;
+    };
+    if chars.next().is_some() {
+        return false;
+    }
+    let code = ch as u32;
+    let in_private_use = (0xE000..=0xF8FF).contains(&code)
+        || (0xF0000..=0xFFFFD).contains(&code)
+        || (0x100000..=0x10FFFD).contains(&code);
+    in_private_use && !(0xE0B0..=0xE0D7).contains(&code)
+}
+
+/// 以单元格左上为原点的实际墨迹框计算最小必要等比缩放；完整落在格内或尺寸无效时返回 None。
+/// 只决定字形绘制比例，不改逻辑列宽、背景、选区、光标占位或命中几何。
+///
+/// @author kongweiguang
+fn fit_icon_scale(ink: Bounds<Pixels>, cell_width: Pixels, line_height: Pixels) -> Option<f32> {
+    let width = ink.size.width.as_f32();
+    let height = ink.size.height.as_f32();
+    if !width.is_finite()
+        || !height.is_finite()
+        || width <= 0.0
+        || height <= 0.0
+        || !cell_width.as_f32().is_finite()
+        || !line_height.as_f32().is_finite()
+        || cell_width <= px(0.0)
+        || line_height <= px(0.0)
+    {
+        return None;
+    }
+    let epsilon = px(0.01);
+    if ink.origin.x >= -epsilon
+        && ink.origin.y >= -epsilon
+        && ink.right() <= cell_width + epsilon
+        && ink.bottom() <= line_height + epsilon
+    {
+        return None;
+    }
+    let scale = (cell_width.as_f32() / width)
+        .min(line_height.as_f32() / height)
+        .min(1.0);
+    (scale.is_finite() && scale > 0.0).then_some(scale)
+}
+
+/// 保留缩放前墨迹中心并夹紧到单元格内，返回缩放后墨迹相对单元格左上角的目标位置。
+/// 仅贴边时平移最小必要距离，避免缩放后图标偏离原视觉重心。
+///
+/// @author kongweiguang
+fn fitted_icon_target(
+    ink: Bounds<Pixels>,
+    scaled_size: Size<Pixels>,
+    cell_width: Pixels,
+    line_height: Pixels,
+) -> Point<Pixels> {
+    let center_x = ink.origin.x.as_f32() + ink.size.width.as_f32() * 0.5;
+    let center_y = ink.origin.y.as_f32() + ink.size.height.as_f32() * 0.5;
+    let left = (center_x - scaled_size.width.as_f32() * 0.5).clamp(
+        0.0,
+        (cell_width.as_f32() - scaled_size.width.as_f32()).max(0.0),
+    );
+    let top = (center_y - scaled_size.height.as_f32() * 0.5).clamp(
+        0.0,
+        (line_height.as_f32() - scaled_size.height.as_f32()).max(0.0),
+    );
+    point(px(left), px(top))
+}
+
+/// 无空格可借的单列私用区图符按已塑形字形的实际墨迹范围等比缩小并居中到自身单元格；
+/// 普通绘制与块光标反色调用同一函数，保证字号与位置一致。度量返回 advance-only（如 Linux
+/// CosmicTextSystem）或任何平台/塑形异常时安全回落原字号与原位置，保持原有裁剪行为。
+///
+/// @author kongweiguang
+fn fit_private_use_glyph(
+    window: &mut Window,
+    glyph: &str,
+    text_run: &TextRun,
+    line: ShapedLine,
+    origin: Point<Pixels>,
+    cell_width: Pixels,
+    line_height: Pixels,
+) -> (Point<Pixels>, ShapedLine) {
+    let Some(ch) = glyph.chars().next() else {
+        return (origin, line);
+    };
+    let (font_id, font_size, glyph_position) = {
+        let [run] = line.runs.as_slice() else {
+            return (origin, line);
+        };
+        let [shaped_glyph] = run.glyphs.as_slice() else {
+            return (origin, line);
+        };
+        if shaped_glyph.is_emoji {
+            return (origin, line);
+        }
+        (run.font_id, line.font_size, shaped_glyph.position)
+    };
+    let bounds = {
+        let text_system = window.text_system();
+        let Ok(bounds) = text_system.typographic_bounds(font_id, font_size, ch) else {
+            return (origin, line);
+        };
+        let finite = [
+            bounds.origin.x,
+            bounds.origin.y,
+            bounds.size.width,
+            bounds.size.height,
+        ]
+        .iter()
+        .all(|value| value.as_f32().is_finite());
+        if !finite || bounds.size.width <= px(0.0) || bounds.size.height <= px(0.0) {
+            return (origin, line);
+        }
+        let advance_only = bounds.origin == point(px(0.0), px(0.0))
+            && text_system
+                .advance(font_id, font_size, ch)
+                .is_ok_and(|advance| (advance.width - bounds.size.width).abs() <= px(0.01));
+        if advance_only {
+            return (origin, line);
+        }
+        bounds
+    };
+    let baseline =
+        (line_height - line.ascent - line.descent) / 2.0 + line.ascent + glyph_position.y;
+    let ink = Bounds {
+        origin: point(
+            glyph_position.x + bounds.origin.x,
+            baseline - bounds.origin.y - bounds.size.height,
+        ),
+        size: size(bounds.size.width, bounds.size.height),
+    };
+    let Some(scale) = fit_icon_scale(ink, cell_width, line_height) else {
+        return (origin, line);
+    };
+    let scaled_font_size = px(font_size.as_f32() * scale);
+    if !scaled_font_size.as_f32().is_finite() || scaled_font_size <= px(0.0) {
+        return (origin, line);
+    }
+    let scaled_line = shape_cached_line(
+        window,
+        glyph,
+        scaled_font_size,
+        std::slice::from_ref(text_run),
+        None,
+    );
+    let (scaled_position, scaled_ascent, scaled_descent) = {
+        let [run] = scaled_line.runs.as_slice() else {
+            return (origin, line);
+        };
+        let [shaped_glyph] = run.glyphs.as_slice() else {
+            return (origin, line);
+        };
+        (
+            shaped_glyph.position,
+            scaled_line.ascent,
+            scaled_line.descent,
+        )
+    };
+    let scaled_bounds = bounds.map(|value| value * scale);
+    let scaled_baseline =
+        (line_height - scaled_ascent - scaled_descent) / 2.0 + scaled_ascent + scaled_position.y;
+    let scaled_ink_left = scaled_position.x + scaled_bounds.origin.x;
+    let scaled_ink_top = scaled_baseline - scaled_bounds.origin.y - scaled_bounds.size.height;
+    let target = fitted_icon_target(ink, scaled_bounds.size, cell_width, line_height);
+    (
+        origin + point(target.x - scaled_ink_left, target.y - scaled_ink_top),
+        scaled_line,
+    )
 }
 
 /// 用该帧唯一网格将绘制范围夹在 inset、可见 cell 列和 Canvas 边界内，保持宽字与半列的原裁剪坐标。
