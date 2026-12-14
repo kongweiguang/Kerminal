@@ -528,6 +528,66 @@ impl TextSystem {
         }
     }
 
+    /// Linux 的 CosmicTextSystem 只把 advance 当作 typographic bounds；这里复用现有
+    /// `raster_bounds` 缓存读取已塑形 glyph 的实际栅格墨迹框，坐标约定与 `typographic_bounds`
+    /// 一致（逻辑像素，相对基线，origin 为左/下边、y 轴向上）。首次 miss 后立即消费平台暂存
+    /// 位图，避免仅用于测量的原字号在 `pending_glyph_images` 中累积；后续帧直接命中缓存。
+    ///
+    /// @author kongweiguang
+    #[cfg(target_os = "linux")]
+    pub fn glyph_ink_bounds(
+        &self,
+        font_id: FontId,
+        glyph_id: GlyphId,
+        font_size: Pixels,
+        scale_factor: f32,
+    ) -> Result<Bounds<Pixels>> {
+        if !scale_factor.is_finite() || scale_factor <= 0.0 {
+            return Err(anyhow::anyhow!("invalid scale factor {scale_factor}"));
+        }
+        let params = RenderGlyphParams {
+            font_id,
+            glyph_id,
+            font_size,
+            subpixel_variant: Point::default(),
+            scale_factor,
+            is_emoji: false,
+            subpixel_rendering: false,
+            dilation: 0,
+        };
+        let bounds = {
+            let raster_bounds = self.raster_bounds.upgradable_read();
+            if let Some(bounds) = raster_bounds.get(&params) {
+                *bounds
+            } else {
+                let mut raster_bounds = RwLockUpgradableReadGuard::upgrade(raster_bounds);
+                let bounds = self.platform_text_system.glyph_raster_bounds(&params)?;
+                if bounds.size.width.0 != 0 && bounds.size.height.0 != 0 {
+                    // CosmicTextSystem::glyph_raster_bounds 会把栅格化位图暂存在
+                    // pending_glyph_images；仅做度量时立即通过 rasterize_glyph 消费，
+                    // 错误向上传播且不缓存本次失败结果，防止原字号位图泄漏或污染缓存。
+                    self.platform_text_system.rasterize_glyph(&params, bounds)?;
+                }
+                raster_bounds.insert(params, bounds);
+                bounds
+            }
+        };
+        let left = bounds.origin.x.0 as f32 / scale_factor;
+        let top = bounds.origin.y.0 as f32 / scale_factor;
+        let width = bounds.size.width.0 as f32 / scale_factor;
+        let height = bounds.size.height.0 as f32 / scale_factor;
+        Ok(Bounds {
+            origin: Point {
+                x: px(left),
+                y: px(-(top + height)),
+            },
+            size: Size {
+                width: px(width),
+                height: px(height),
+            },
+        })
+    }
+
     /// Get the rasterized size and location of a specific, rendered glyph.
     pub(crate) fn raster_bounds(&self, params: &RenderGlyphParams) -> Result<Bounds<DevicePixels>> {
         let raster_bounds = self.raster_bounds.upgradable_read();

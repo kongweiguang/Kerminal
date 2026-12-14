@@ -373,3 +373,80 @@ fn icon_fit_scale_uses_actual_ink_bounds_and_minimal_scale() {
         assert_eq!(fit_icon_scale(invalid, px(12.0), px(30.0)), None);
     }
 }
+
+/// Linux 设备像素定位对 1×/1.5× 与分数格边界保留量化余量：放不下返回收缩比例，
+/// 放得下时基线对齐整数设备像素并夹紧在格内安全区间。
+///
+/// @author kongweiguang
+#[test]
+fn linux_ink_placement_quantizes_to_device_pixels_with_margin() {
+    let center = point(px(6.0), px(15.0));
+    let too_wide = Bounds {
+        origin: point(px(0.0), px(-1.0)),
+        size: size(px(19.0), px(17.0)),
+    };
+    let ratio = place_linux_scaled_ink(
+        too_wide,
+        px(1.0).as_f32(),
+        point(px(12.0), px(12.0)),
+        px(12.0),
+        px(30.0),
+        center,
+    )
+    .expect_err("19px ink cannot fit a 12px cell");
+    assert!((ratio - 12.0 / 19.0).abs() < 0.0001);
+
+    let fitted = Bounds {
+        origin: point(px(0.0), px(-1.0)),
+        size: size(px(12.0), px(11.0)),
+    };
+    let (baseline_x, baseline_y, width_dev, height_dev) = place_linux_scaled_ink(
+        fitted,
+        1.0,
+        point(px(12.0), px(12.0)),
+        px(12.0),
+        px(30.0),
+        center,
+    )
+    .expect("12px ink fits 1x cell");
+    assert_eq!(
+        (baseline_x, baseline_y, width_dev, height_dev),
+        (12, 32, 12, 11)
+    );
+
+    let (baseline_x, _, width_dev, _) = place_linux_scaled_ink(
+        fitted,
+        1.5,
+        point(px(12.0), px(12.0)),
+        px(12.0),
+        px(30.0),
+        center,
+    )
+    .expect("18 device px ink fits 1.5x cell");
+    assert_eq!((baseline_x, width_dev), (18, 18));
+
+    let fraction_ratio = place_linux_scaled_ink(
+        fitted,
+        1.5,
+        point(px(12.2), px(12.0)),
+        px(12.0),
+        px(30.0),
+        center,
+    )
+    .expect_err("fractional left edge leaves 17 safe device pixels");
+    assert!((fraction_ratio - 17.0 / 18.0).abs() < 0.0001);
+    let quantized = Bounds {
+        origin: point(px(0.0), px(-1.0)),
+        size: size(px(17.0 / 1.5), px(11.0)),
+    };
+    let (baseline_x, _, width_dev, _) = place_linux_scaled_ink(
+        quantized,
+        1.5,
+        point(px(12.2), px(12.0)),
+        px(12.0),
+        px(30.0),
+        center,
+    )
+    .expect("17 safe device pixels fit fractional cell");
+    assert_eq!((baseline_x, width_dev), (19, 17));
+}
