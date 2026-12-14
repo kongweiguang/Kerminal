@@ -44,9 +44,29 @@ use kerminal_terminal::input::{
 };
 use kerminal_terminal::snapshot::{
     MouseTrackingMode, RenderSnapshot, TerminalColor, TerminalCursorShape, TerminalPalette,
-    TerminalPoint, TerminalRun, TerminalSelectionKind, TerminalSelectionSide,
+    TerminalPoint, TerminalRow, TerminalRun, TerminalSelectionKind, TerminalSelectionSide,
 };
 
+use self::enhancements::{align_ascii_ligatures, prompt_marker_offset, visible_cell_origin};
+pub(crate) use self::external_files::ExternalFileDropHandler;
+pub(crate) use self::geometry::scrollbar_drag_offset;
+pub(crate) use self::geometry::{
+    CanvasResizeRequest, binding_matches_current, terminal_size_for_canvas,
+};
+use self::geometry::{
+    canvas_pointer_to_cell, canvas_pointer_to_cell_and_side, terminal_scrollbar_geometry,
+};
+use self::interaction::{allows_osc8_click, should_defer_selection_clear_on_mouse_down};
+use self::links::link_at_point;
+use self::overlay::{
+    CellOverlayPaint, CellOverlaySpan, CellTextSegment, spans_for_row, style_sort_key,
+    text_overlay_segments,
+};
+use self::selection_geometry::{SelectionRowSpan, selection_paths};
+use self::style::{
+    apply_minimum_contrast, apply_overlay_paint, apply_terminal_style,
+    effective_terminal_foreground, hide_text, highlight_colors, readable_foreground, terminal_rgb,
+};
 #[cfg(feature = "acceptance-metrics")]
 use crate::acceptance_metrics::{
     TerminalEchoPaintObservation, TerminalEchoTarget, terminal_echo_probe_registry,
@@ -70,29 +90,6 @@ use crate::terminal_interaction::TerminalRightClickAction;
 use crate::terminal_metrics::{TerminalMetrics, cursor_visible_in_phase, effective_cursor_shape};
 use crate::theme::{
     TerminalSelectionStyle, ThemeTokens, enforce_minimum_contrast, terminal_selection_style,
-};
-#[cfg(feature = "acceptance-metrics")]
-use kerminal_terminal::snapshot::TerminalRow;
-
-use self::enhancements::{align_ascii_ligatures, prompt_marker_offset, visible_cell_origin};
-pub(crate) use self::external_files::ExternalFileDropHandler;
-pub(crate) use self::geometry::scrollbar_drag_offset;
-pub(crate) use self::geometry::{
-    CanvasResizeRequest, binding_matches_current, terminal_size_for_canvas,
-};
-use self::geometry::{
-    canvas_pointer_to_cell, canvas_pointer_to_cell_and_side, terminal_scrollbar_geometry,
-};
-use self::interaction::{allows_osc8_click, should_defer_selection_clear_on_mouse_down};
-use self::links::link_at_point;
-use self::overlay::{
-    CellOverlayPaint, CellOverlaySpan, CellTextSegment, spans_for_row, style_sort_key,
-    text_overlay_segments,
-};
-use self::selection_geometry::{SelectionRowSpan, selection_paths};
-use self::style::{
-    apply_minimum_contrast, apply_overlay_paint, apply_terminal_style,
-    effective_terminal_foreground, hide_text, highlight_colors, readable_foreground, terminal_rgb,
 };
 
 /// 用无输入行为的 Canvas 测量真实首帧网格；弱 Root 与恢复代次阻止迟到 prepaint 复活旧 pane。
@@ -1118,9 +1115,14 @@ pub(crate) fn terminal_canvas(
                                 selection_style,
                                 metrics.minimum_contrast,
                             );
-                            if let Some(clip) =
-                                cell_clip(&grid, row.viewport_row, segment.visible_columns.clone())
-                            {
+                            let clip_columns = glyph_clip_columns(
+                                row,
+                                grapheme,
+                                segment.column_range.clone(),
+                                segment.visible_columns.clone(),
+                                visible_columns,
+                            );
+                            if let Some(clip) = cell_clip(&grid, row.viewport_row, clip_columns) {
                                 let line = shape_cached_line(
                                     window,
                                     grapheme,
@@ -3152,6 +3154,58 @@ fn collect_terminal_background(
     }
 }
 
+/// 单列非 ASCII 字形（含基字符携带组合符的单列簇）只在右邻确认为显式单列 ASCII 空格时
+/// 向右放宽一格裁剪；宽字、右邻带组合符、部分可见和视口末列保持原裁剪。只放宽字形掩膜，
+/// 不改逻辑列宽、背景、选区、光标占位或命中几何，避免按字体名、图标或固定像素打补丁。
+///
+/// @author kongweiguang
+fn glyph_clip_columns(
+    row: &TerminalRow,
+    glyph: &str,
+    glyph_columns: Range<u16>,
+    visible_glyph_columns: Range<u16>,
+    viewport_columns: u16,
+) -> Range<u16> {
+    let single_cell = glyph_columns.end == glyph_columns.start.saturating_add(1);
+    if glyph.is_ascii()
+        || !single_cell
+        || visible_glyph_columns != glyph_columns
+        || glyph_columns.end >= viewport_columns
+        || !terminal_cell_is_blank(row, glyph_columns.end)
+    {
+        return visible_glyph_columns;
+    }
+    visible_glyph_columns.start
+        ..visible_glyph_columns
+            .end
+            .saturating_add(1)
+            .min(viewport_columns)
+}
+
+/// 真实快照由 `push_cell_run` 生成按列有序且不重叠的 run/span；空白只认右邻精确覆盖单列且
+/// 字节恰为 ASCII 空格的 span。组合字符沿用基字符列宽，带组合符的空格字节不等于单空格，
+/// 宽字尾列和缺失 span 均按占用处理，防止相邻图标、中文或组合簇被覆盖。
+///
+/// @author kongweiguang
+fn terminal_cell_is_blank(row: &TerminalRow, column: u16) -> bool {
+    let run_index = row.runs.partition_point(|run| run.end_column <= column);
+    let Some(run) = row.runs.get(run_index) else {
+        return false;
+    };
+    if !(run.start_column..run.end_column).contains(&column) {
+        return false;
+    }
+    let span_index = run
+        .cell_spans
+        .partition_point(|span| span.column_range.end <= column);
+    let Some(span) = run.cell_spans.get(span_index) else {
+        return false;
+    };
+    span.column_range.start == column
+        && span.column_range.end == column.saturating_add(1)
+        && run.text.as_bytes().get(span.byte_range.clone()) == Some(b" ")
+}
+
 /// 用该帧唯一网格将绘制范围夹在 inset、可见 cell 列和 Canvas 边界内，保持宽字与半列的原裁剪坐标。
 ///
 /// @author kongweiguang
@@ -3371,3 +3425,7 @@ mod split_candidate_geometry_tests;
 #[cfg(all(test, feature = "acceptance-metrics"))]
 #[path = "../tests/unit/terminal_canvas_echo.rs"]
 mod terminal_echo_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/terminal_canvas_glyph_clip.rs"]
+mod glyph_clip_tests;
