@@ -6,8 +6,10 @@ use kerminal_terminal::{
     TerminalModes,
     input::{
         InputModifiers, KeyPhase, TerminalInputEvent, TerminalKey, TerminalKeyAlternates,
-        TerminalKeyEvent, encode_input,
+        TerminalKeyEvent, TerminalMouseAction, TerminalMouseButton, TerminalMouseEvent,
+        encode_input,
     },
+    snapshot::MouseTrackingMode,
 };
 
 /// 仅打开测试指定的 Kitty flags，避免默认模式掩盖未协商能力。
@@ -953,5 +955,121 @@ fn disambiguation_promotes_f13_and_above_to_kitty_pua_codes() {
             modes(0b0010)
         ),
         Some(b"\x1b[24~".to_vec())
+    );
+}
+
+/// ConPTY 窄能力恢复只作用于备用屏纵向滚轮；即使默认 1007 仍开启也优先 SGR，
+/// 普通屏幕、显式追踪和未获批备用屏保持原语义，点击不会被恢复路径误发。
+/// @author kongweiguang
+#[test]
+fn conpty_recovery_encodes_only_vertical_wheel_in_alternate_screen() {
+    let hidden = TerminalModes {
+        conpty_mouse_recovery: true,
+        alternate_screen: true,
+        alternate_scroll: true,
+        mouse_tracking: MouseTrackingMode::None,
+        ..TerminalModes::default()
+    };
+    let wheel = |button, column, row, modifiers| {
+        TerminalInputEvent::Mouse(TerminalMouseEvent {
+            button,
+            action: TerminalMouseAction::Scroll,
+            button_down: false,
+            column,
+            row,
+            modifiers,
+        })
+    };
+    let up = wheel(
+        TerminalMouseButton::WheelUp,
+        9,
+        4,
+        InputModifiers::default(),
+    );
+    let down = wheel(
+        TerminalMouseButton::WheelDown,
+        9,
+        4,
+        InputModifiers {
+            alt: true,
+            ..InputModifiers::default()
+        },
+    );
+    assert_eq!(encode_input(&up, hidden), Some(b"\x1b[<64;10;5M".to_vec()));
+    assert_eq!(
+        encode_input(&down, hidden),
+        Some(b"\x1b[<73;10;5M".to_vec())
+    );
+    assert_eq!(
+        encode_input(
+            &wheel(
+                TerminalMouseButton::WheelLeft,
+                9,
+                4,
+                InputModifiers::default()
+            ),
+            hidden
+        ),
+        None
+    );
+    assert_eq!(
+        encode_input(
+            &TerminalInputEvent::Mouse(TerminalMouseEvent {
+                button: TerminalMouseButton::Left,
+                action: TerminalMouseAction::Press,
+                button_down: true,
+                column: 9,
+                row: 4,
+                modifiers: InputModifiers::default(),
+            }),
+            hidden
+        ),
+        None
+    );
+    assert_eq!(
+        encode_input(
+            &up,
+            TerminalModes {
+                conpty_mouse_recovery: true,
+                mouse_tracking: MouseTrackingMode::None,
+                ..TerminalModes::default()
+            }
+        ),
+        None
+    );
+    assert_eq!(
+        encode_input(
+            &up,
+            TerminalModes {
+                alternate_screen: true,
+                alternate_scroll: true,
+                conpty_mouse_recovery: false,
+                ..TerminalModes::default()
+            }
+        ),
+        None
+    );
+    assert_eq!(
+        encode_input(
+            &up,
+            TerminalModes {
+                alternate_scroll: false,
+                ..hidden
+            }
+        ),
+        None
+    );
+    assert_eq!(
+        encode_input(
+            &up,
+            TerminalModes {
+                alternate_screen: true,
+                alternate_scroll: false,
+                mouse_tracking: MouseTrackingMode::AnyMotion,
+                sgr_mouse: true,
+                ..TerminalModes::default()
+            }
+        ),
+        Some(b"\x1b[<64;10;5M".to_vec())
     );
 }

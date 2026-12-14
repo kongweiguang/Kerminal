@@ -70,6 +70,69 @@ pub struct TerminalKeyEvent {
     pub modifiers: InputModifiers,
 }
 
+/// 单次滚轮事件允许入队的最大鼠标报告或方向键数，避免单事件占满输入 FIFO。
+const MAX_WHEEL_STEPS_PER_AXIS: i32 = 32;
+
+/// 滚轮的统一路由结果：本地 scrollback 由 UI 执行，其余变体由终端输入编码器写入。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WheelDispatch {
+    Scrollback { lines: i32 },
+    Mouse { vertical: i32, horizontal: i32 },
+    AlternateScroll { key: TerminalKey, count: u32 },
+    Ignore,
+}
+
+/// 按当前终端模式决定滚轮路由；ConPTY 隐藏鼠标恢复必须先于备用屏方向键回退，
+/// 显式鼠标跟踪、显式 1007 与普通无鼠标备用屏仍保持原优先级。
+///
+/// @author kongweiguang
+pub fn route_wheel(
+    vertical: i32,
+    horizontal: i32,
+    modes: TerminalModes,
+    shift: bool,
+) -> WheelDispatch {
+    if shift {
+        // Windows 与 Linux 的 GPUI 后端会把 Shift+竖向滚轮映射到 x 轴。
+        let lines = if vertical != 0 { vertical } else { horizontal };
+        return if lines != 0 {
+            WheelDispatch::Scrollback { lines }
+        } else {
+            WheelDispatch::Ignore
+        };
+    }
+    if modes.mouse_tracking != MouseTrackingMode::None && (vertical != 0 || horizontal != 0) {
+        return WheelDispatch::Mouse {
+            vertical: vertical.clamp(-MAX_WHEEL_STEPS_PER_AXIS, MAX_WHEEL_STEPS_PER_AXIS),
+            horizontal: horizontal.clamp(-MAX_WHEEL_STEPS_PER_AXIS, MAX_WHEEL_STEPS_PER_AXIS),
+        };
+    }
+    if modes.alternate_screen
+        && modes.alternate_scroll
+        && modes.conpty_mouse_recovery
+        && vertical != 0
+    {
+        return WheelDispatch::Mouse {
+            vertical: vertical.clamp(-MAX_WHEEL_STEPS_PER_AXIS, MAX_WHEEL_STEPS_PER_AXIS),
+            horizontal: 0,
+        };
+    }
+    if modes.alternate_screen && modes.alternate_scroll && vertical != 0 {
+        return WheelDispatch::AlternateScroll {
+            key: if vertical > 0 {
+                TerminalKey::Up
+            } else {
+                TerminalKey::Down
+            },
+            count: vertical.unsigned_abs().min(MAX_WHEEL_STEPS_PER_AXIS as u32),
+        };
+    }
+    if !modes.alternate_screen && vertical != 0 {
+        return WheelDispatch::Scrollback { lines: vertical };
+    }
+    WheelDispatch::Ignore
+}
+
 /// 鼠标按钮和滚轮方向。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TerminalMouseButton {
@@ -659,36 +722,79 @@ fn control_character(character: char) -> Option<u8> {
     })
 }
 
-/// 根据应用鼠标模式选择 SGR 或传统 X10 编码；未启用鼠标报告时留给选择 UI 处理。
+/// 根据应用鼠标模式选择 SGR 或传统 X10 编码；只有窄能力信号允许的 ConPTY 备用屏纵向滚轮
+/// 才在鼠标模式为空时强制复用 SGR 编码，其余未启用鼠标报告的事件留给 UI 选择或忽略。
 ///
 /// @author kongweiguang
 fn encode_mouse(event: TerminalMouseEvent, modes: TerminalModes) -> Option<Vec<u8>> {
-    if modes.mouse_tracking == MouseTrackingMode::None {
-        return None;
-    }
-    if event.action == TerminalMouseAction::Move && modes.mouse_tracking == MouseTrackingMode::Click
-    {
-        return None;
-    }
-    if event.action == TerminalMouseAction::Move
-        && modes.mouse_tracking == MouseTrackingMode::ButtonMotion
-        && !event.button_down
-    {
+    let hidden_recovery = modes.mouse_tracking == MouseTrackingMode::None
+        && conpty_mouse_wheel_recovery(event, modes);
+    if modes.mouse_tracking == MouseTrackingMode::None && !hidden_recovery {
         return None;
     }
     if event.action == TerminalMouseAction::Move && event.button_is_wheel() {
         return None;
     }
-    if event.action == TerminalMouseAction::Move
-        && modes.mouse_tracking == MouseTrackingMode::AnyMotion
-        && !event.button_down
-    {
-        // DEC 1003 reports motion without a button as button code 3.
-        let mut code = 3;
-        code += modifier_bits(event.modifiers);
-        return encode_mouse_code(code, event, modes, 'M');
+    if !hidden_recovery {
+        if event.action == TerminalMouseAction::Move
+            && modes.mouse_tracking == MouseTrackingMode::Click
+        {
+            return None;
+        }
+        if event.action == TerminalMouseAction::Move
+            && modes.mouse_tracking == MouseTrackingMode::ButtonMotion
+            && !event.button_down
+        {
+            return None;
+        }
+        if event.action == TerminalMouseAction::Move
+            && modes.mouse_tracking == MouseTrackingMode::AnyMotion
+            && !event.button_down
+        {
+            // DEC 1003 reports motion without a button as button code 3.
+            let code = 3 + modifier_bits(event.modifiers);
+            return encode_mouse_code(code, event.column, event.row, false, modes.sgr_mouse);
+        }
     }
-    let mut code = match event.button {
+    let mut code = mouse_button_code(event.button) + modifier_bits(event.modifiers);
+    match event.action {
+        TerminalMouseAction::Move => code += 32,
+        TerminalMouseAction::Scroll => {}
+        TerminalMouseAction::Release if !modes.sgr_mouse && !hidden_recovery => {
+            code = 3 + modifier_bits(event.modifiers)
+        }
+        TerminalMouseAction::Release => {}
+        TerminalMouseAction::Press => {}
+    }
+    encode_mouse_code(
+        code,
+        event.column,
+        event.row,
+        event.action == TerminalMouseAction::Release,
+        modes.sgr_mouse || hidden_recovery,
+    )
+}
+
+/// ConPTY 仅在已观察到窄能力协商组合、处于备用屏且未被显式关闭时恢复纵向滚轮为 SGR；
+/// 普通无鼠标备用屏继续由 1007/RIS 路由决定方向键。
+///
+/// @author kongweiguang
+fn conpty_mouse_wheel_recovery(event: TerminalMouseEvent, modes: TerminalModes) -> bool {
+    modes.conpty_mouse_recovery
+        && modes.alternate_screen
+        && modes.alternate_scroll
+        && event.action == TerminalMouseAction::Scroll
+        && matches!(
+            event.button,
+            TerminalMouseButton::WheelUp | TerminalMouseButton::WheelDown
+        )
+}
+
+/// 编码鼠标按钮基础码；普通事件与隐藏滚轮恢复共用这一映射和 SGR/X10 终结逻辑。
+///
+/// @author kongweiguang
+const fn mouse_button_code(button: TerminalMouseButton) -> u32 {
+    match button {
         TerminalMouseButton::Left => 0,
         TerminalMouseButton::Middle => 1,
         TerminalMouseButton::Right => 2,
@@ -696,37 +802,6 @@ fn encode_mouse(event: TerminalMouseEvent, modes: TerminalModes) -> Option<Vec<u
         TerminalMouseButton::WheelDown => 65,
         TerminalMouseButton::WheelLeft => 66,
         TerminalMouseButton::WheelRight => 67,
-    };
-    code += modifier_bits(event.modifiers);
-    match event.action {
-        TerminalMouseAction::Move => code += 32,
-        TerminalMouseAction::Scroll => {}
-        TerminalMouseAction::Release if !modes.sgr_mouse => {
-            code = 3 + modifier_bits(event.modifiers)
-        }
-        TerminalMouseAction::Release => {}
-        TerminalMouseAction::Press => {}
-    }
-    let column = u32::from(event.column) + 1;
-    let row = u32::from(event.row) + 1;
-    if modes.sgr_mouse {
-        let suffix = if event.action == TerminalMouseAction::Release {
-            'm'
-        } else {
-            'M'
-        };
-        Some(format!("\x1b[<{code};{column};{row}{suffix}").into_bytes())
-    } else if column < 224 && row < 224 && code < 224 {
-        Some(vec![
-            0x1b,
-            b'[',
-            b'M',
-            (code + 32) as u8,
-            (column + 32) as u8,
-            (row + 32) as u8,
-        ])
-    } else {
-        None
     }
 }
 
@@ -752,18 +827,21 @@ impl TerminalMouseEvent {
     }
 }
 
-/// 按指定终结符输出鼠标事件，保留 SGR 真实 button 编码与释放终结符。
+/// 按统一终结规则输出鼠标事件，保留 SGR 真实 button 编码与释放小写 `m` 终结符；
+/// 隐藏滚轮恢复也走此处，避免维护第二份 SGR 格式。
 ///
 /// @author kongweiguang
 fn encode_mouse_code(
     code: u32,
-    event: TerminalMouseEvent,
-    modes: TerminalModes,
-    suffix: char,
+    column: u16,
+    row: u16,
+    release: bool,
+    sgr: bool,
 ) -> Option<Vec<u8>> {
-    let column = u32::from(event.column) + 1;
-    let row = u32::from(event.row) + 1;
-    if modes.sgr_mouse {
+    let column = u32::from(column) + 1;
+    let row = u32::from(row) + 1;
+    if sgr {
+        let suffix = if release { 'm' } else { 'M' };
         Some(format!("\x1b[<{code};{column};{row}{suffix}").into_bytes())
     } else if column < 224 && row < 224 && code < 224 {
         Some(vec![

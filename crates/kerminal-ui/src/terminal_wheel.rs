@@ -14,15 +14,6 @@ pub(crate) struct TerminalWheelSteps {
     pub horizontal: i32,
 }
 
-impl TerminalWheelSteps {
-    /// 让调用方在没有完整滚动步时跳过队列写入。
-    ///
-    /// @author kongweiguang
-    pub(crate) const fn is_empty(self) -> bool {
-        self.vertical == 0 && self.horizontal == 0
-    }
-}
-
 /// 每个 pane 独立持有的小数滚动状态，避免连续的 macOS 触控板事件被逐次舍入丢弃。
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct TerminalWheelAccumulator {

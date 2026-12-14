@@ -405,6 +405,8 @@ pub struct TerminalModes {
     pub focus_reporting: bool,
     /// Kitty protocol progressive-enhancement flags；各 bit 与协议规范一致。
     pub kitty_keyboard_flags: u8,
+    /// ConPTY 下同一备用屏会话已观察到窄鼠标能力协商组合，可按 SGR 恢复纵向滚轮。
+    pub conpty_mouse_recovery: bool,
 }
 
 /// DEC 鼠标跟踪方式；分离模式才能拒绝不受支持的 move/drag 事件。

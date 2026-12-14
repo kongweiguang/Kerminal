@@ -9,13 +9,14 @@ use kerminal_domain::{
     sessions::SessionOwner,
 };
 use kerminal_terminal::{
-    input::{KeyPhase, TerminalInputEvent, TerminalKeyEvent, encode_input},
+    input::{
+        KeyPhase, TerminalInputEvent, TerminalKeyEvent, WheelDispatch, encode_input, route_wheel,
+    },
     snapshot::{MouseTrackingMode, TerminalModes},
 };
 
 use crate::root::terminal_wheel::{
-    TerminalWheelRequest, TerminalWheelState, WheelDispatch, accumulate, dispatch,
-    dispatch_for_input_target,
+    TerminalWheelRequest, TerminalWheelState, accumulate, dispatch_for_input_target,
 };
 
 /// 构造一份固定 pane owner，使滚动状态测试只改变明确的会话代次。
@@ -53,6 +54,57 @@ fn request(binding: UiSessionBinding, delta: ScrollDelta) -> TerminalWheelReques
     }
 }
 
+/// 只组合路由测试关心的模式字段，默认关闭其余协议能力。
+///
+/// @author kongweiguang
+fn modes(
+    mouse_tracking: MouseTrackingMode,
+    alternate_screen: bool,
+    alternate_scroll: bool,
+) -> TerminalModes {
+    TerminalModes {
+        mouse_tracking,
+        alternate_screen,
+        alternate_scroll,
+        ..TerminalModes::default()
+    }
+}
+
+/// 从生产路由入口调用，避免测试维护第二份 dispatch 决策。
+///
+/// @author kongweiguang
+fn route(vertical: i32, horizontal: i32, modes: TerminalModes, shift: bool) -> WheelDispatch {
+    route_wheel(vertical, horizontal, modes, shift)
+}
+
+/// ConPTY 窄能力路由切换必须清掉旧余量，避免旧主屏半步与新备用屏半步合成一次错误输入。
+///
+/// @author kongweiguang
+#[test]
+fn fractional_delta_does_not_cross_conpty_recovery_behavior() {
+    let session_id = SessionId::new();
+    let mut state = TerminalWheelState::default();
+    let first = binding(session_id, 1);
+    assert_eq!(
+        accumulate(
+            &mut state,
+            &request(first.clone(), ScrollDelta::Lines(point(0.0, 0.75))),
+            false,
+        )
+        .vertical,
+        0
+    );
+    assert_eq!(
+        accumulate(
+            &mut state,
+            &request(first, ScrollDelta::Lines(point(0.0, 0.5))),
+            true,
+        )
+        .vertical,
+        0
+    );
+}
+
 /// 小数触控板增量必须同 pane 累计，SessionId 复用但 generation 改变时必须重新开始。
 ///
 /// @author kongweiguang
@@ -70,7 +122,8 @@ fn fractional_delta_does_not_cross_binding_generations() {
     assert_eq!(
         accumulate(
             &mut state,
-            &request(first, ScrollDelta::Lines(point(0.0, 0.75)))
+            &request(first, ScrollDelta::Lines(point(0.0, 0.75))),
+            false,
         )
         .vertical,
         0
@@ -78,7 +131,8 @@ fn fractional_delta_does_not_cross_binding_generations() {
     assert_eq!(
         accumulate(
             &mut state,
-            &request(next, ScrollDelta::Lines(point(0.0, 0.5)))
+            &request(next, ScrollDelta::Lines(point(0.0, 0.5))),
+            false,
         )
         .vertical,
         0
@@ -90,19 +144,25 @@ fn fractional_delta_does_not_cross_binding_generations() {
 /// @author kongweiguang
 #[test]
 fn tracking_and_shift_choose_distinct_routes() {
-    let steps = crate::root::terminal_wheel::accumulator::TerminalWheelSteps {
-        vertical: 2,
-        horizontal: 1,
-    };
     assert_eq!(
-        dispatch(steps, MouseTrackingMode::ButtonMotion, false, false, false),
+        route(
+            2,
+            1,
+            modes(MouseTrackingMode::ButtonMotion, false, false),
+            false
+        ),
         WheelDispatch::Mouse {
             vertical: 2,
             horizontal: 1,
         }
     );
     assert_eq!(
-        dispatch(steps, MouseTrackingMode::ButtonMotion, false, false, true),
+        route(
+            2,
+            1,
+            modes(MouseTrackingMode::ButtonMotion, false, false),
+            true
+        ),
         WheelDispatch::Scrollback { lines: 2 }
     );
 }
@@ -112,21 +172,27 @@ fn tracking_and_shift_choose_distinct_routes() {
 /// @author kongweiguang
 #[test]
 fn shifted_platform_axis_remapping_still_scrolls_terminal_history() {
-    let steps = crate::root::terminal_wheel::accumulator::TerminalWheelSteps {
-        vertical: 0,
-        horizontal: 3,
-    };
     assert_eq!(
-        dispatch(steps, MouseTrackingMode::ButtonMotion, false, false, true),
+        route(
+            0,
+            3,
+            modes(MouseTrackingMode::ButtonMotion, false, false),
+            true
+        ),
         WheelDispatch::Scrollback { lines: 3 }
     );
     assert_eq!(
-        dispatch(steps, MouseTrackingMode::ButtonMotion, true, false, true),
+        route(
+            0,
+            3,
+            modes(MouseTrackingMode::ButtonMotion, true, false),
+            true
+        ),
         WheelDispatch::Scrollback { lines: 3 }
     );
 }
 
-/// 退出后的只读历史 pane 忽略 VT 残留鼠标/备用屏模式，竖向滚轮只请求本地 scrollback。
+/// 退出后的只读历史 pane 忽略 VT 残留鼠标/备用屏/窄能力，竖向滚轮只请求本地 scrollback。
 ///
 /// @author kongweiguang
 #[test]
@@ -135,27 +201,31 @@ fn exited_history_uses_local_scrollback_despite_stale_tui_modes() {
         vertical: 2,
         horizontal: 1,
     };
+    let tracked = modes(MouseTrackingMode::AnyMotion, true, true);
     assert_eq!(
-        dispatch_for_input_target(
-            steps,
-            MouseTrackingMode::AnyMotion,
-            true,
-            true,
-            false,
-            false
-        ),
+        dispatch_for_input_target(steps, tracked, false, false),
         WheelDispatch::Scrollback { lines: 2 }
     );
     assert_eq!(
-        dispatch_for_input_target(steps, MouseTrackingMode::AnyMotion, true, true, true, false),
+        dispatch_for_input_target(steps, tracked, true, false),
         WheelDispatch::Scrollback { lines: 2 }
     );
     assert_eq!(
-        dispatch_for_input_target(steps, MouseTrackingMode::AnyMotion, true, true, false, true),
+        dispatch_for_input_target(steps, tracked, false, true),
         WheelDispatch::Mouse {
             vertical: 2,
             horizontal: 1,
         }
+    );
+    let recovered = TerminalModes {
+        alternate_screen: true,
+        alternate_scroll: true,
+        conpty_mouse_recovery: true,
+        ..TerminalModes::default()
+    };
+    assert_eq!(
+        dispatch_for_input_target(steps, recovered, false, false),
+        WheelDispatch::Scrollback { lines: 2 }
     );
 }
 
@@ -164,23 +234,24 @@ fn exited_history_uses_local_scrollback_despite_stale_tui_modes() {
 /// @author kongweiguang
 #[test]
 fn alternate_screen_never_fakes_scrollback() {
-    let steps = crate::root::terminal_wheel::accumulator::TerminalWheelSteps {
-        vertical: 1,
-        horizontal: 0,
-    };
     assert_eq!(
-        dispatch(steps, MouseTrackingMode::None, true, false, false),
+        route(1, 0, modes(MouseTrackingMode::None, true, false), false),
         WheelDispatch::Ignore
     );
     assert_eq!(
-        dispatch(steps, MouseTrackingMode::AnyMotion, true, false, false),
+        route(
+            1,
+            0,
+            modes(MouseTrackingMode::AnyMotion, true, false),
+            false
+        ),
         WheelDispatch::Mouse {
             vertical: 1,
             horizontal: 0,
         }
     );
     assert_eq!(
-        dispatch(steps, MouseTrackingMode::AnyMotion, true, false, true),
+        route(1, 0, modes(MouseTrackingMode::AnyMotion, true, false), true),
         WheelDispatch::Scrollback { lines: 1 }
     );
 }
@@ -190,12 +261,13 @@ fn alternate_screen_never_fakes_scrollback() {
 /// @author kongweiguang
 #[test]
 fn mouse_reports_are_capped_per_axis() {
-    let steps = crate::root::terminal_wheel::accumulator::TerminalWheelSteps {
-        vertical: i32::MAX,
-        horizontal: i32::MIN,
-    };
     assert_eq!(
-        dispatch(steps, MouseTrackingMode::AnyMotion, false, false, false),
+        route(
+            i32::MAX,
+            i32::MIN,
+            modes(MouseTrackingMode::AnyMotion, false, false),
+            false
+        ),
         WheelDispatch::Mouse {
             vertical: 32,
             horizontal: -32,
@@ -209,44 +281,36 @@ fn mouse_reports_are_capped_per_axis() {
 #[test]
 fn horizontal_only_input_is_not_rewritten_as_vertical_scrollback() {
     assert_eq!(
-        dispatch(
-            crate::root::terminal_wheel::accumulator::TerminalWheelSteps {
-                vertical: 0,
-                horizontal: 3,
-            },
-            MouseTrackingMode::None,
-            false,
-            false,
-            false,
-        ),
+        route(0, 3, modes(MouseTrackingMode::None, false, false), false),
         WheelDispatch::Ignore
     );
 }
 
-/// 备用滚动仅在 1007 处于启用状态且未由鼠标报告接管时转换为光标键。
+/// 普通无鼠标备用屏继续按 1007 默认/显式开关发送方向键或忽略，不被 ConPTY 恢复路径改写。
 ///
 /// @author kongweiguang
 #[test]
-fn alternate_scroll_requires_mode_and_yields_to_mouse_tracking() {
-    let up = crate::root::terminal_wheel::accumulator::TerminalWheelSteps {
-        vertical: 1,
-        horizontal: 0,
-    };
+fn non_mouse_alternate_screen_keeps_1007_arrow_fallback() {
     assert_eq!(
-        dispatch(up, MouseTrackingMode::None, true, true, false),
+        route(1, 0, modes(MouseTrackingMode::None, true, true), false),
         WheelDispatch::AlternateScroll {
             key: kerminal_terminal::input::TerminalKey::Up,
             count: 1,
         }
     );
     assert_eq!(
-        dispatch(up, MouseTrackingMode::None, true, false, false),
+        route(1, 0, modes(MouseTrackingMode::None, true, false), false),
         WheelDispatch::Ignore
     );
     assert_eq!(
-        dispatch(up, MouseTrackingMode::ButtonMotion, true, true, false),
+        route(
+            2,
+            0,
+            modes(MouseTrackingMode::ButtonMotion, true, true),
+            false
+        ),
         WheelDispatch::Mouse {
-            vertical: 1,
+            vertical: 2,
             horizontal: 0,
         }
     );
@@ -261,15 +325,11 @@ fn alternate_scroll_preserves_signed_multi_step_counts() {
 
     for (vertical, key, count) in [(4, TerminalKey::Up, 4), (-3, TerminalKey::Down, 3)] {
         assert_eq!(
-            dispatch(
-                crate::root::terminal_wheel::accumulator::TerminalWheelSteps {
-                    vertical,
-                    horizontal: 2,
-                },
-                MouseTrackingMode::None,
-                true,
-                true,
-                false,
+            route(
+                vertical,
+                2,
+                modes(MouseTrackingMode::None, true, true),
+                false
             ),
             WheelDispatch::AlternateScroll { key, count },
         );
@@ -285,27 +345,17 @@ fn alternate_scroll_caps_extreme_counts_and_ignores_zero() {
 
     for (vertical, key) in [(i32::MAX, TerminalKey::Up), (i32::MIN, TerminalKey::Down)] {
         assert_eq!(
-            dispatch(
-                crate::root::terminal_wheel::accumulator::TerminalWheelSteps {
-                    vertical,
-                    horizontal: 0,
-                },
-                MouseTrackingMode::None,
-                true,
-                true,
-                false,
+            route(
+                vertical,
+                0,
+                modes(MouseTrackingMode::None, true, true),
+                false
             ),
             WheelDispatch::AlternateScroll { key, count: 32 },
         );
     }
     assert_eq!(
-        dispatch(
-            crate::root::terminal_wheel::accumulator::TerminalWheelSteps::default(),
-            MouseTrackingMode::None,
-            true,
-            true,
-            false,
-        ),
+        route(0, 0, modes(MouseTrackingMode::None, true, true), false),
         WheelDispatch::Ignore,
     );
 }
@@ -315,12 +365,8 @@ fn alternate_scroll_caps_extreme_counts_and_ignores_zero() {
 /// @author kongweiguang
 #[test]
 fn alternate_scroll_key_obeys_application_cursor_mode() {
-    let up = crate::root::terminal_wheel::accumulator::TerminalWheelSteps {
-        vertical: 1,
-        horizontal: 0,
-    };
     let WheelDispatch::AlternateScroll { key, count } =
-        dispatch(up, MouseTrackingMode::None, true, true, false)
+        route(1, 0, modes(MouseTrackingMode::None, true, true), false)
     else {
         panic!("alternate scroll should be a terminal cursor key");
     };
@@ -347,29 +393,114 @@ fn alternate_scroll_key_obeys_application_cursor_mode() {
 #[test]
 fn alternate_scroll_ignores_horizontal_while_shift_forces_local_scrollback() {
     assert_eq!(
-        dispatch(
-            crate::root::terminal_wheel::accumulator::TerminalWheelSteps {
-                vertical: 0,
-                horizontal: 2,
+        route(0, 2, modes(MouseTrackingMode::None, true, true), false),
+        WheelDispatch::Ignore
+    );
+    assert_eq!(
+        route(
+            1,
+            0,
+            modes(MouseTrackingMode::ButtonMotion, true, true),
+            true
+        ),
+        WheelDispatch::Scrollback { lines: 1 }
+    );
+}
+
+/// 窄能力恢复只在备用屏抢占 1007 方向键回退并输出有限纵向鼠标报告；
+/// 显式追踪、显式关闭能力与主屏仍保持原路由。
+///
+/// @author kongweiguang
+#[test]
+fn conpty_narrow_capability_recovers_only_alt_screen_vertical_wheel() {
+    let recovered = TerminalModes {
+        alternate_screen: true,
+        alternate_scroll: true,
+        conpty_mouse_recovery: true,
+        ..TerminalModes::default()
+    };
+    assert_eq!(
+        route(3, 2, recovered, false),
+        WheelDispatch::Mouse {
+            vertical: 3,
+            horizontal: 0,
+        }
+    );
+    assert_eq!(
+        route(-40, 0, recovered, false),
+        WheelDispatch::Mouse {
+            vertical: -32,
+            horizontal: 0,
+        }
+    );
+    assert_eq!(route(0, 2, recovered, false), WheelDispatch::Ignore);
+    assert_eq!(
+        route(1, 0, recovered, true),
+        WheelDispatch::Scrollback { lines: 1 }
+    );
+    assert_eq!(
+        route(
+            3,
+            2,
+            TerminalModes {
+                mouse_tracking: MouseTrackingMode::ButtonMotion,
+                ..recovered
             },
-            MouseTrackingMode::None,
-            true,
-            true,
-            false,
+            false
+        ),
+        WheelDispatch::Mouse {
+            vertical: 3,
+            horizontal: 2,
+        }
+    );
+    let explicit_1007_disabled = TerminalModes {
+        conpty_mouse_recovery: false,
+        ..recovered
+    };
+    assert_eq!(
+        route(3, 0, explicit_1007_disabled, false),
+        WheelDispatch::AlternateScroll {
+            key: kerminal_terminal::input::TerminalKey::Up,
+            count: 3,
+        }
+    );
+    assert_eq!(
+        route(
+            3,
+            0,
+            TerminalModes {
+                alternate_screen: true,
+                alternate_scroll: false,
+                conpty_mouse_recovery: false,
+                ..TerminalModes::default()
+            },
+            false
         ),
         WheelDispatch::Ignore
     );
     assert_eq!(
-        dispatch(
-            crate::root::terminal_wheel::accumulator::TerminalWheelSteps {
-                vertical: 1,
-                horizontal: 0,
+        route(
+            3,
+            0,
+            TerminalModes {
+                alternate_scroll: false,
+                ..recovered
             },
-            MouseTrackingMode::ButtonMotion,
-            true,
-            true,
-            true,
+            false
         ),
-        WheelDispatch::Scrollback { lines: 1 }
+        WheelDispatch::Ignore
+    );
+    assert_eq!(
+        route(
+            3,
+            0,
+            TerminalModes {
+                alternate_screen: false,
+                conpty_mouse_recovery: true,
+                ..TerminalModes::default()
+            },
+            false
+        ),
+        WheelDispatch::Scrollback { lines: 3 }
     );
 }

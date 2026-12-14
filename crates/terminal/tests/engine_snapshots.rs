@@ -6,9 +6,10 @@ use kerminal_domain::identity::SessionId;
 use kerminal_domain::sessions::TerminalSize;
 use kerminal_terminal::engine::{TerminalEngine, TerminalLimits, TerminalResizePolicy};
 use kerminal_terminal::snapshot::{
-    PlainTextSnapshotRequest, RenderSnapshot, RenderSnapshotRequest, SelectionViewport,
-    TerminalColor, TerminalPalette, TerminalPoint, TerminalRgb, TerminalRowWitness,
-    TerminalSearchRequest, TerminalSelection, TerminalSelectionKind, TerminalSelectionSide,
+    MouseTrackingMode, PlainTextSnapshotRequest, RenderSnapshot, RenderSnapshotRequest,
+    SelectionViewport, TerminalColor, TerminalPalette, TerminalPoint, TerminalRgb,
+    TerminalRowWitness, TerminalSearchRequest, TerminalSelection, TerminalSelectionKind,
+    TerminalSelectionSide,
 };
 
 /// 创建小网格以让 scrollback、换行和字节预算行为能在固定断言中观察。
@@ -271,6 +272,125 @@ fn alternate_scroll_mode_tracks_dec_private_mode_1007() {
             .modes
             .alternate_scroll
     );
+}
+
+/// ConPTY 普通备用屏保持 Alacritty 默认 1007 与显式 h/l/RIS 行为，不因 transport 被改写。
+///
+/// @author kongweiguang
+#[test]
+fn conpty_alternate_scroll_keeps_default_explicit_and_ris_behavior() {
+    let mut conpty = engine_with_resize_policy(12, 2, TerminalResizePolicy::ConPty);
+    let initial = conpty
+        .render_snapshot(RenderSnapshotRequest::default())
+        .modes;
+    assert!(!initial.conpty_mouse_recovery);
+    assert!(initial.alternate_scroll);
+    assert_eq!(initial.mouse_tracking, MouseTrackingMode::None);
+
+    conpty.process_output(b"\x1b[?1049h");
+    let alt = conpty
+        .render_snapshot(RenderSnapshotRequest::default())
+        .modes;
+    assert!(alt.alternate_screen);
+    assert!(alt.alternate_scroll);
+    assert!(!alt.conpty_mouse_recovery);
+
+    conpty.process_output(b"\x1b[?1007l");
+    assert!(
+        !conpty
+            .render_snapshot(RenderSnapshotRequest::default())
+            .modes
+            .alternate_scroll
+    );
+    conpty.process_output(b"\x1b[?1007h");
+    assert!(
+        conpty
+            .render_snapshot(RenderSnapshotRequest::default())
+            .modes
+            .alternate_scroll
+    );
+    conpty.process_output(b"\x1bc\x1b[?1049h");
+    let reset_modes = conpty
+        .render_snapshot(RenderSnapshotRequest::default())
+        .modes;
+    assert!(reset_modes.alternate_screen);
+    assert!(reset_modes.alternate_scroll);
+    assert!(!reset_modes.conpty_mouse_recovery);
+}
+
+/// 只有 Pi 1.10.0 实测的同一备用屏窄协商组合（备用屏+粘贴+Kitty 推旗标 7 与查询+OSC4 调色板查询）
+/// 才打开 ConPTY 隐藏鼠标恢复；非鼠标全屏与普通 PTY 保持原路由。
+///
+/// @author kongweiguang
+#[test]
+fn conpty_mouse_recovery_requires_narrow_negotiation_signature() {
+    let pi_prefix = b"\x1b[?1049h\x1b[?2004h\x1b[>7u\x1b[?u";
+    let mut conpty = engine_with_resize_policy(12, 2, TerminalResizePolicy::ConPty);
+    conpty.process_output(b"\x1b[?1049h\x1b[?1h\x1b[?2004h");
+    assert!(!conpty.input_modes().conpty_mouse_recovery);
+
+    conpty.process_output(b"\x1b[?1049l");
+    conpty.process_output(pi_prefix);
+    assert!(!conpty.input_modes().conpty_mouse_recovery);
+    conpty.process_output(b"\x1b]4;0;?\x07");
+    assert!(conpty.input_modes().conpty_mouse_recovery);
+
+    let mut fragmented = engine_with_resize_policy(12, 2, TerminalResizePolicy::ConPty);
+    fragmented.process_output(b"\x1b[?1049h\x1b[?2004h\x1b[>7");
+    fragmented.process_output(b"u\x1b[?u\x1b]4;15;?");
+    assert!(!fragmented.input_modes().conpty_mouse_recovery);
+    fragmented.process_output(b"\x07");
+    assert!(fragmented.input_modes().conpty_mouse_recovery);
+
+    let mut generic = engine(12, 2);
+    generic.process_output(pi_prefix);
+    generic.process_output(b"\x1b]4;0;?\x07");
+    assert!(!generic.input_modes().conpty_mouse_recovery);
+}
+
+/// 显式 1007、显式关闭鼠标、退出备用屏与 RIS 都撤销窄恢复；再次进入并完整协商后可恢复。
+///
+/// @author kongweiguang
+#[test]
+fn conpty_mouse_recovery_respects_explicit_disable_exit_and_renegotiation() {
+    let mut conpty = engine_with_resize_policy(12, 2, TerminalResizePolicy::ConPty);
+    let enable = b"\x1b[?1049h\x1b[?2004h\x1b[>7u\x1b[?u\x1b]4;0;?\x07";
+    conpty.process_output(b"\x1b[?1007l");
+    conpty.process_output(enable);
+    assert!(!conpty.input_modes().conpty_mouse_recovery);
+    assert!(!conpty.input_modes().alternate_scroll);
+
+    conpty.process_output(b"\x1b[?1049l\x1b[?1049h\x1b[?2004h\x1b[>7u\x1b[?u\x1b]4;0;?\x07");
+    assert!(conpty.input_modes().conpty_mouse_recovery);
+
+    conpty.process_output(b"\x1b[?1007l");
+    assert!(!conpty.input_modes().conpty_mouse_recovery);
+    assert!(!conpty.input_modes().alternate_scroll);
+
+    conpty.process_output(b"\x1b[?1049l");
+    conpty.process_output(enable);
+    assert!(conpty.input_modes().conpty_mouse_recovery);
+    conpty.process_output(b"\x1b[?1007h");
+    assert!(!conpty.input_modes().conpty_mouse_recovery);
+    assert!(conpty.input_modes().alternate_scroll);
+
+    conpty.process_output(b"\x1b[?1049l");
+    conpty.process_output(enable);
+    assert!(conpty.input_modes().conpty_mouse_recovery);
+    conpty.process_output(b"\x1b[?1006l");
+    assert!(!conpty.input_modes().conpty_mouse_recovery);
+
+    conpty.process_output(b"\x1b[?1049l");
+    conpty.process_output(b"\x1b[?1049h\x1b[?2004h");
+    assert!(!conpty.input_modes().conpty_mouse_recovery);
+    conpty.process_output(enable);
+    assert!(conpty.input_modes().conpty_mouse_recovery);
+
+    conpty.process_output(b"\x1bc");
+    let reset = conpty.input_modes();
+    assert!(!reset.conpty_mouse_recovery);
+    assert!(!reset.alternate_screen);
+    assert!(reset.alternate_scroll);
 }
 
 /// 通用扩行会把历史末尾拉入视口并移动光标，但仍须保留完整文本，避免误改 SSH/Unix 行为。

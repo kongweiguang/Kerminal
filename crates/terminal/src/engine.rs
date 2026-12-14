@@ -1581,7 +1581,11 @@ impl TerminalEngine {
         let cursor_cell = (renderable.cursor.shape != CursorShape::Hidden && cursor_row_visible)
             .then_some(cursor_cell)
             .flatten();
-        let modes = snapshot_modes(renderable.mode);
+        let modes = snapshot_modes(
+            renderable.mode,
+            matches!(self.resize_policy, TerminalResizePolicy::ConPty)
+                && self.cursor_style_tracker.conpty_mouse_recovery(),
+        );
         let selection = self.selection.and_then(|stored| {
             renderable.selection.map(|range| TerminalSelection {
                 start: TerminalPoint {
@@ -1925,7 +1929,11 @@ impl TerminalEngine {
     ///
     /// @author kongweiguang
     pub fn input_modes(&self) -> TerminalModes {
-        snapshot_modes(self.term.renderable_content().mode)
+        snapshot_modes(
+            self.term.renderable_content().mode,
+            matches!(self.resize_policy, TerminalResizePolicy::ConPty)
+                && self.cursor_style_tracker.conpty_mouse_recovery(),
+        )
     }
 
     /// 更新同一份绘制与 OSC 查询颜色源；相同色盘同步保持 revision/damage 稳定，避免重复主题通知作废版本状态。
@@ -2313,7 +2321,7 @@ fn freeze_runs(runs: Vec<RunBuilder>) -> Arc<[TerminalRun]> {
 /// 从 Alacritty mode bitset 暴露键盘、鼠标与屏幕状态给 UI 输入层。
 ///
 /// @author kongweiguang
-fn snapshot_modes(mode: TermMode) -> TerminalModes {
+fn snapshot_modes(mode: TermMode, conpty_mouse_recovery: bool) -> TerminalModes {
     let mouse_tracking = if mode.contains(TermMode::MOUSE_MOTION) {
         crate::snapshot::MouseTrackingMode::AnyMotion
     } else if mode.contains(TermMode::MOUSE_DRAG) {
@@ -2348,6 +2356,7 @@ fn snapshot_modes(mode: TermMode) -> TerminalModes {
         sgr_mouse: mode.contains(TermMode::SGR_MOUSE),
         focus_reporting: mode.contains(TermMode::FOCUS_IN_OUT),
         kitty_keyboard_flags: kitty,
+        conpty_mouse_recovery,
     }
 }
 

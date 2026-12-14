@@ -1,9 +1,71 @@
-//! 追踪光标形状和闪烁来源，让用户默认值与终端显式协议保持各自的优先级。
+//! 单次有界扫描追踪光标形状来源与 ConPTY 丢失鼠标模式后的窄能力协商信号。
 //!
 //! @author kongweiguang
 
 const MAX_CSI_PARAMETERS: usize = 64;
 const MAX_CSI_INTERMEDIATES: usize = 8;
+const MAX_OSC_QUERY_BYTES: usize = 16;
+
+/// 只在同一备用屏会话内累积 Pi 1.10.0 实测会发出的 VT 协商信号；
+/// 显式 1007、显式关闭鼠标、退出备用屏或 RIS 都会撤销恢复资格，
+/// 避免把普通无鼠标全屏工具的滚轮改写成 SGR。
+#[derive(Default)]
+struct ConPtyMouseCapability {
+    alt_screen: bool,
+    bracketed_paste: bool,
+    kitty_keyboard_push_7: bool,
+    kitty_keyboard_query: bool,
+    osc4_palette_query: bool,
+    explicit_alternate_scroll: bool,
+    explicit_mouse_disable: bool,
+}
+
+impl ConPtyMouseCapability {
+    /// 进入备用屏时开始新一段能力观察，旧会话的协商特征不能泄漏到下一个工具，
+    /// 但主屏阶段显式关闭过的 1007/鼠标仍须保持用户选择。
+    fn enter_alt_screen(&mut self) {
+        *self = Self {
+            alt_screen: true,
+            explicit_alternate_scroll: self.explicit_alternate_scroll,
+            explicit_mouse_disable: self.explicit_mouse_disable,
+            ..Self::default()
+        };
+    }
+
+    /// 退出备用屏或 RIS 同时清掉能力与显式退出标记，下次应用重新协商。
+    fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    /// 只有完整协商组合且未被显式关闭时才恢复隐藏鼠标滚轮。
+    fn recovery_eligible(&self) -> bool {
+        self.alt_screen
+            && self.bracketed_paste
+            && self.kitty_keyboard_push_7
+            && self.kitty_keyboard_query
+            && self.osc4_palette_query
+            && !self.explicit_alternate_scroll
+            && !self.explicit_mouse_disable
+    }
+
+    /// OSC 4 调色板查询是当前 Pi 启动主题协商的稳定可观察特征，限制恢复不代表普遍鼠标能力。
+    fn observe_osc(&mut self, payload: &[u8]) {
+        if self.alt_screen && is_osc4_palette_query(payload) {
+            self.osc4_palette_query = true;
+        }
+    }
+}
+
+/// 只接受完整的 `4;<1..=3 digits>;?` 查询形态，颜色回复或普通 OSC 文本不会误匹配。
+fn is_osc4_palette_query(payload: &[u8]) -> bool {
+    let Some(middle) = payload
+        .strip_prefix(b"4;")
+        .and_then(|rest| rest.strip_suffix(b";?"))
+    else {
+        return false;
+    };
+    !middle.is_empty() && middle.len() <= 3 && middle.iter().all(u8::is_ascii_digit)
+}
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 enum ScanState {
@@ -18,7 +80,7 @@ enum ScanState {
     ControlStringEscape,
 }
 
-/// 有界扫描 VT 光标序列，避免文本与 OSC 内容误设形状或闪烁的来源优先级。
+/// 有界扫描 VT 光标序列与窄能力协商，避免文本与 OSC 内容误设输入协议状态。
 ///
 /// @author kongweiguang
 #[derive(Default)]
@@ -29,6 +91,9 @@ pub(crate) struct CursorStyleTracker {
     overflowed: bool,
     terminal_styled: bool,
     terminal_blink_styled: bool,
+    osc_query: Vec<u8>,
+    osc_query_overflow: bool,
+    conpty_mouse: ConPtyMouseCapability,
 }
 
 impl CursorStyleTracker {
@@ -45,11 +110,12 @@ impl CursorStyleTracker {
                 }
                 ScanState::Escape => match byte {
                     b'[' => self.begin_csi(),
-                    b']' => self.state = ScanState::Osc,
+                    b']' => self.begin_osc(),
                     b'P' | b'X' | b'^' | b'_' => self.state = ScanState::ControlString,
                     b'c' => {
                         self.terminal_styled = false;
                         self.terminal_blink_styled = false;
+                        self.conpty_mouse.clear();
                         self.state = ScanState::Ground;
                     }
                     0x1b => self.state = ScanState::Escape,
@@ -58,12 +124,24 @@ impl CursorStyleTracker {
                 ScanState::Csi => self.advance_csi(byte, false),
                 ScanState::CsiIntermediate => self.advance_csi(byte, true),
                 ScanState::Osc => match byte {
-                    0x07 => self.state = ScanState::Ground,
+                    0x07 => {
+                        self.finish_osc();
+                        self.state = ScanState::Ground;
+                    }
                     0x1b => self.state = ScanState::OscEscape,
-                    _ => {}
+                    _ => {
+                        if !self.osc_query_overflow && self.osc_query.len() < MAX_OSC_QUERY_BYTES {
+                            self.osc_query.push(byte);
+                        } else {
+                            self.osc_query_overflow = true;
+                        }
+                    }
                 },
                 ScanState::OscEscape => match byte {
-                    b'\\' => self.state = ScanState::Ground,
+                    b'\\' => {
+                        self.finish_osc();
+                        self.state = ScanState::Ground;
+                    }
                     0x1b => self.state = ScanState::OscEscape,
                     _ => self.state = ScanState::Osc,
                 },
@@ -95,6 +173,13 @@ impl CursorStyleTracker {
         self.terminal_blink_styled
     }
 
+    /// 暴露当前备用屏会话是否满足 ConPTY 隐藏鼠标滚轮的窄能力协商组合。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn conpty_mouse_recovery(&self) -> bool {
+        self.conpty_mouse.recovery_eligible()
+    }
+
     /// 初始化一个全新 CSI 候选并清空上次有界参数缓存。
     ///
     /// @author kongweiguang
@@ -103,6 +188,26 @@ impl CursorStyleTracker {
         self.intermediates.clear();
         self.overflowed = false;
         self.state = ScanState::Csi;
+    }
+
+    /// 初始化 OSC 观察缓存；超长载荷只标记溢出，不做全文保存。
+    ///
+    /// @author kongweiguang
+    fn begin_osc(&mut self) {
+        self.osc_query.clear();
+        self.osc_query_overflow = false;
+        self.state = ScanState::Osc;
+    }
+
+    /// 仅在完整 OSC 终止后判断是否为 OSC 4 调色板查询，避免回复内容误触发能力。
+    ///
+    /// @author kongweiguang
+    fn finish_osc(&mut self) {
+        if !self.osc_query_overflow {
+            self.conpty_mouse.observe_osc(&self.osc_query);
+        }
+        self.osc_query.clear();
+        self.osc_query_overflow = false;
     }
 
     /// 解析 CSI 参数/中间字节直到 final，交由有界规则判断光标来源与复位。
@@ -150,6 +255,7 @@ impl CursorStyleTracker {
             return;
         }
 
+        self.observe_input_capability(final_byte);
         if final_byte == b'q'
             && self.intermediates.as_slice() == b" "
             && (self.parameters.is_empty()
@@ -180,6 +286,50 @@ impl CursorStyleTracker {
         {
             self.terminal_styled = false;
             self.terminal_blink_styled = false;
+        }
+    }
+
+    /// 在已完成的 CSI 上收集窄能力组合与显式退出信号，不为鼠标问题再运行第二个 VT 解析器。
+    ///
+    /// @author kongweiguang
+    fn observe_input_capability(&mut self, final_byte: u8) {
+        if !self.intermediates.is_empty() {
+            return;
+        }
+        if final_byte == b'u' {
+            match self.parameters.as_slice() {
+                b">7" => self.conpty_mouse.kitty_keyboard_push_7 = true,
+                b"?" => self.conpty_mouse.kitty_keyboard_query = true,
+                _ => {}
+            }
+            return;
+        }
+        if !matches!(final_byte, b'h' | b'l')
+            || self.parameters.first() != Some(&b'?')
+            || !self.parameters[1..]
+                .iter()
+                .all(|byte| byte.is_ascii_digit() || *byte == b';')
+        {
+            return;
+        }
+        for value in self.parameters[1..].split(|byte| *byte == b';') {
+            let Some(mode) = std::str::from_utf8(value)
+                .ok()
+                .and_then(|value| value.parse::<u16>().ok())
+            else {
+                continue;
+            };
+            match (mode, final_byte) {
+                (47 | 1047 | 1049, b'h') => self.conpty_mouse.enter_alt_screen(),
+                (47 | 1047 | 1049, b'l') => self.conpty_mouse.clear(),
+                (2004, b'h') => self.conpty_mouse.bracketed_paste = true,
+                (2004, b'l') => self.conpty_mouse.bracketed_paste = false,
+                (1007, _) => self.conpty_mouse.explicit_alternate_scroll = true,
+                (1000 | 1002 | 1003 | 1006, b'l') => {
+                    self.conpty_mouse.explicit_mouse_disable = true;
+                }
+                _ => {}
+            }
         }
     }
 }

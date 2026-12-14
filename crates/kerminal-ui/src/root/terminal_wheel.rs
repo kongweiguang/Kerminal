@@ -9,10 +9,10 @@ use kerminal_application::sessions::{UiInputProjection, UiSessionBinding, UiTerm
 use kerminal_domain::{identity::SessionId, sessions::TerminalSize};
 use kerminal_terminal::{
     input::{
-        InputModifiers, KeyPhase, TerminalInputEvent, TerminalKey, TerminalKeyEvent,
-        TerminalMouseAction, TerminalMouseButton, TerminalMouseEvent,
+        InputModifiers, KeyPhase, TerminalInputEvent, TerminalKeyEvent, TerminalMouseAction,
+        TerminalMouseButton, TerminalMouseEvent, WheelDispatch, route_wheel,
     },
-    snapshot::MouseTrackingMode,
+    snapshot::{MouseTrackingMode, TerminalModes},
 };
 
 use super::{RootView, SessionCommand};
@@ -21,9 +21,6 @@ use super::{RootView, SessionCommand};
 mod accumulator;
 
 use accumulator::{TerminalWheelAccumulator, TerminalWheelSteps};
-
-/// 单次滚轮事件允许入队的最大鼠标报告或方向键数，避免单事件占满每会话输入 FIFO。
-const MAX_WHEEL_STEPS_PER_AXIS: i32 = 32;
 
 /// Canvas 在事件发生时捕获的几何与模式；Root 仍会对照当前 pane 快照和 binding。
 #[derive(Clone, Debug)]
@@ -49,6 +46,7 @@ struct WheelBehaviorKey {
     alternate_screen: bool,
     alternate_scroll: bool,
     application_cursor: bool,
+    conpty_mouse_recovery: bool,
     shift: bool,
     control: bool,
     line_height_bits: u32,
@@ -66,27 +64,21 @@ pub(super) struct TerminalWheelState {
     panes: HashMap<SessionId, PaneWheelState>,
 }
 
-/// 同一快照下把累计后的步数路由为本地 scrollback、VT 鼠标报告、替代滚动按键或忽略。
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum WheelDispatch {
-    Scrollback { lines: i32 },
-    Mouse { vertical: i32, horizontal: i32 },
-    AlternateScroll { key: TerminalKey, count: u32 },
-    Ignore,
-}
-
-/// 对新的 owner、模式、Control 缩放状态或字体行高清零余量，避免半步跨越重连或滚动策略变化。
+/// 对新的 owner、模式、窄能力恢复状态、Control 缩放状态或字体行高清零余量，
+/// 避免半步跨越重连或滚动策略变化。
 ///
 /// @author kongweiguang
 pub(super) fn accumulate(
     state: &mut TerminalWheelState,
     request: &TerminalWheelRequest,
+    conpty_mouse_recovery: bool,
 ) -> TerminalWheelSteps {
     let behavior = WheelBehaviorKey {
         mouse_tracking: request.mouse_tracking,
         alternate_screen: request.alternate_screen,
         alternate_scroll: request.alternate_scroll,
         application_cursor: request.application_cursor,
+        conpty_mouse_recovery,
         shift: request.shift,
         control: request.modifiers.control,
         line_height_bits: request.line_height.as_f32().to_bits(),
@@ -108,82 +100,18 @@ pub(super) fn accumulate(
         .push(&request.delta, request.phase, request.line_height)
 }
 
-/// Shift 始终保留给本地滚动；平台可能把 Shift+竖向滚轮预先改成横向 delta，故作回转。
-/// 其它滚动先遵守应用鼠标模式；备用屏仅在 1007 处于启用状态时才转换为方向键。
-/// 保留完整方向键步数但限制单事件最多 32 次，避免把一段滚轮增量压成一次按键或占满输入 FIFO。
-///
-/// @author kongweiguang
-pub(super) fn dispatch(
-    steps: TerminalWheelSteps,
-    mouse_tracking: MouseTrackingMode,
-    alternate_screen: bool,
-    alternate_scroll: bool,
-    shift: bool,
-) -> WheelDispatch {
-    if shift {
-        let lines = if steps.vertical != 0 {
-            steps.vertical
-        } else {
-            // Windows 与 Linux 的 GPUI 后端会把 Shift+竖向滚轮映射到 x 轴。
-            steps.horizontal
-        };
-        return if lines != 0 {
-            WheelDispatch::Scrollback { lines }
-        } else {
-            WheelDispatch::Ignore
-        };
-    }
-
-    if mouse_tracking != MouseTrackingMode::None && !steps.is_empty() {
-        return WheelDispatch::Mouse {
-            vertical: steps
-                .vertical
-                .clamp(-MAX_WHEEL_STEPS_PER_AXIS, MAX_WHEEL_STEPS_PER_AXIS),
-            horizontal: steps
-                .horizontal
-                .clamp(-MAX_WHEEL_STEPS_PER_AXIS, MAX_WHEEL_STEPS_PER_AXIS),
-        };
-    }
-    if alternate_screen && alternate_scroll && steps.vertical != 0 {
-        return WheelDispatch::AlternateScroll {
-            key: if steps.vertical > 0 {
-                TerminalKey::Up
-            } else {
-                TerminalKey::Down
-            },
-            count: steps
-                .vertical
-                .unsigned_abs()
-                .min(MAX_WHEEL_STEPS_PER_AXIS as u32),
-        };
-    }
-    if !alternate_screen && steps.vertical != 0 {
-        return WheelDispatch::Scrollback {
-            lines: steps.vertical,
-        };
-    }
-    WheelDispatch::Ignore
-}
-
-/// 已退出或失败的 pane 没有 TUI 输入目标；其竖向滚轮始终读本地历史，不信任退出前残留的 VT 模式。
+/// 活跃 TUI 复用终端层唯一路由；已退出或失败 pane 没有 TUI 输入目标，
+/// 其竖向滚轮始终读本地历史，不信任退出前残留的 VT 模式。
 ///
 /// @author kongweiguang
 fn dispatch_for_input_target(
     steps: TerminalWheelSteps,
-    mouse_tracking: MouseTrackingMode,
-    alternate_screen: bool,
-    alternate_scroll: bool,
+    modes: TerminalModes,
     shift: bool,
     has_live_input_handler: bool,
 ) -> WheelDispatch {
     if has_live_input_handler {
-        return dispatch(
-            steps,
-            mouse_tracking,
-            alternate_screen,
-            alternate_scroll,
-            shift,
-        );
+        return route_wheel(steps.vertical, steps.horizontal, modes, shift);
     }
 
     let lines = if shift {
@@ -235,7 +163,9 @@ pub(crate) fn handle(
     {
         return true;
     }
-    let steps = accumulate(&mut root.terminal_wheels, &request);
+    let current_modes = current_snapshot.modes;
+    let conpty_mouse_recovery = current_modes.conpty_mouse_recovery;
+    let steps = accumulate(&mut root.terminal_wheels, &request, conpty_mouse_recovery);
     if request.modifiers.control
         && !request.modifiers.shift
         && !request.modifiers.alt
@@ -252,14 +182,7 @@ pub(crate) fn handle(
         .pane_input_handlers
         .get(&request.binding.session_id)
         .is_some_and(|registration| registration.binding == request.binding);
-    match dispatch_for_input_target(
-        steps,
-        request.mouse_tracking,
-        request.alternate_screen,
-        request.alternate_scroll,
-        request.shift,
-        has_live_input_handler,
-    ) {
+    match dispatch_for_input_target(steps, current_modes, request.shift, has_live_input_handler) {
         WheelDispatch::Scrollback { lines } => {
             if lines != 0 {
                 root.enqueue_session_command(
