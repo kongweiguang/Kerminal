@@ -266,6 +266,7 @@ pub fn is_plain_command_enter(event: &TerminalInputEvent) -> bool {
         TerminalInputEvent::Text(text) => matches!(text.as_str(), "\r" | "\n" | "\r\n"),
         TerminalInputEvent::Paste(_)
         | TerminalInputEvent::Mouse(_)
+        | TerminalInputEvent::Wheel { .. }
         | TerminalInputEvent::Focus(_) => false,
     }
 }

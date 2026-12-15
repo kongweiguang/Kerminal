@@ -6,7 +6,7 @@ use kerminal_terminal::{
     TerminalModes,
     input::{
         InputModifiers, KeyPhase, TerminalInputEvent, TerminalKey, TerminalKeyAlternates,
-        TerminalKeyEvent, TerminalMouseAction, TerminalMouseButton, TerminalMouseEvent,
+        TerminalKeyEvent, TerminalMouseAction, TerminalMouseButton, TerminalMouseEvent, WheelInput,
         encode_input,
     },
     snapshot::MouseTrackingMode,
@@ -1071,5 +1071,109 @@ fn conpty_recovery_encodes_only_vertical_wheel_in_alternate_screen() {
             }
         ),
         Some(b"\x1b[<64;10;5M".to_vec())
+    );
+}
+
+/// 异步队列中的滚轮在输入模式改变后不得成为新的 shell 按键或鼠标报告，普通键盘不受影响。
+///
+/// @author kongweiguang
+#[test]
+fn queued_wheel_is_discarded_when_input_modes_change() {
+    let expected = TerminalModes {
+        alternate_screen: true,
+        alternate_scroll: true,
+        ..TerminalModes::default()
+    };
+    let arrow = key(TerminalKey::Up, InputModifiers::default(), KeyPhase::Press);
+    let wheel = TerminalInputEvent::Wheel {
+        event: WheelInput::Alternate(TerminalKey::Up),
+        modes: expected,
+    };
+    assert_eq!(
+        encode_input(&wheel, expected),
+        encode_input(&arrow, expected)
+    );
+    for current in [
+        TerminalModes {
+            alternate_screen: false,
+            ..expected
+        },
+        TerminalModes {
+            alternate_scroll: false,
+            ..expected
+        },
+        TerminalModes {
+            conpty_mouse_recovery: true,
+            ..expected
+        },
+        TerminalModes {
+            mouse_tracking: MouseTrackingMode::Click,
+            ..expected
+        },
+        TerminalModes {
+            application_cursor: true,
+            ..expected
+        },
+        TerminalModes {
+            kitty_keyboard_flags: 1,
+            ..expected
+        },
+    ] {
+        assert_eq!(encode_input(&wheel, current), None);
+        assert!(encode_input(&arrow, current).is_some());
+    }
+    let mouse_modes = TerminalModes {
+        mouse_tracking: MouseTrackingMode::Click,
+        sgr_mouse: true,
+        ..expected
+    };
+    let mouse = TerminalInputEvent::Mouse(TerminalMouseEvent {
+        button: TerminalMouseButton::WheelUp,
+        action: TerminalMouseAction::Scroll,
+        button_down: false,
+        column: 3,
+        row: 4,
+        modifiers: InputModifiers::default(),
+    });
+    let wheel = TerminalInputEvent::Wheel {
+        event: match &mouse {
+            TerminalInputEvent::Mouse(event) => WheelInput::Mouse(*event),
+            _ => unreachable!(),
+        },
+        modes: mouse_modes,
+    };
+    assert_eq!(
+        encode_input(&wheel, mouse_modes),
+        encode_input(&mouse, mouse_modes)
+    );
+    assert_eq!(
+        encode_input(
+            &wheel,
+            TerminalModes {
+                sgr_mouse: false,
+                ..mouse_modes
+            }
+        ),
+        None
+    );
+    assert_eq!(
+        encode_input(
+            &wheel,
+            TerminalModes {
+                mouse_tracking: MouseTrackingMode::None,
+                ..mouse_modes
+            }
+        ),
+        None
+    );
+    assert!(
+        encode_input(
+            &wheel,
+            TerminalModes {
+                bracketed_paste: true,
+                ..mouse_modes
+            }
+        )
+        .is_some()
     );
 }

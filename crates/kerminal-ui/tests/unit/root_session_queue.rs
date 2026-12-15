@@ -9,7 +9,7 @@ use kerminal_domain::{
 };
 use kerminal_terminal::input::{
     InputModifiers, KeyPhase, TerminalInputEvent, TerminalKey, TerminalKeyEvent,
-    TerminalMouseAction, TerminalMouseButton, TerminalMouseEvent,
+    TerminalMouseAction, TerminalMouseButton, TerminalMouseEvent, WheelInput,
 };
 
 use crate::root::session_queue::{
@@ -54,14 +54,17 @@ fn wheel_work(binding: &UiSessionBinding, event: TerminalInputEvent) -> UiInputW
 ///
 /// @author kongweiguang
 fn wheel_mouse(column: u16, row: u16) -> TerminalInputEvent {
-    TerminalInputEvent::Mouse(TerminalMouseEvent {
-        button: TerminalMouseButton::WheelUp,
-        action: TerminalMouseAction::Scroll,
-        button_down: false,
-        column,
-        row,
-        modifiers: InputModifiers::default(),
-    })
+    TerminalInputEvent::Wheel {
+        modes: Default::default(),
+        event: WheelInput::Mouse(TerminalMouseEvent {
+            button: TerminalMouseButton::WheelUp,
+            action: TerminalMouseAction::Scroll,
+            button_down: false,
+            column,
+            row,
+            modifiers: InputModifiers::default(),
+        }),
+    }
 }
 
 /// 让队列测试能独立构造真实键盘文本和需要保留独立回执的提交文本。
@@ -360,6 +363,14 @@ fn wheel_batches_keep_order_around_an_ordinary_arrow_key() {
         phase: KeyPhase::Press,
         modifiers: InputModifiers::default(),
     });
+    assert_eq!(
+        queues.enqueue_wheel_input(
+            binding.session_id.clone(),
+            wheel_work(&binding, ordinary_up.clone())
+        ),
+        Err(SessionQueueError::SessionUnavailable),
+        "普通方向键不能冒充已验证的滚轮"
+    );
     queues
         .enqueue(
             binding.session_id.clone(),
@@ -463,12 +474,9 @@ fn wheel_batches_do_not_cross_session_generations() {
 fn alternate_scroll_batches_preserve_each_arrow_direction() {
     let binding = ui_binding(SessionId::new());
     let mut queues = SessionCommandQueues::with_limits(limits(1));
-    let key = |key| {
-        TerminalInputEvent::Key(TerminalKeyEvent {
-            key,
-            phase: KeyPhase::Press,
-            modifiers: InputModifiers::default(),
-        })
+    let key = |key| TerminalInputEvent::Wheel {
+        modes: Default::default(),
+        event: WheelInput::Alternate(key),
     };
     for event in [key(TerminalKey::Up), key(TerminalKey::Down)] {
         queues

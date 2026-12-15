@@ -9,8 +9,8 @@ use kerminal_application::sessions::{UiInputProjection, UiSessionBinding, UiTerm
 use kerminal_domain::{identity::SessionId, sessions::TerminalSize};
 use kerminal_terminal::{
     input::{
-        InputModifiers, KeyPhase, TerminalInputEvent, TerminalKeyEvent, TerminalMouseAction,
-        TerminalMouseButton, TerminalMouseEvent, WheelDispatch, route_wheel,
+        InputModifiers, TerminalInputEvent, TerminalMouseAction, TerminalMouseButton,
+        TerminalMouseEvent, WheelDispatch, WheelInput, route_wheel,
     },
     snapshot::{MouseTrackingMode, TerminalModes},
 };
@@ -37,6 +37,9 @@ pub(crate) struct TerminalWheelRequest {
     pub alternate_screen: bool,
     pub alternate_scroll: bool,
     pub application_cursor: bool,
+    pub conpty_mouse_recovery: bool,
+    pub sgr_mouse: bool,
+    pub kitty_keyboard_flags: u8,
     pub cell: Option<(u16, u16)>,
 }
 
@@ -160,6 +163,9 @@ pub(crate) fn handle(
         || current_snapshot.modes.alternate_screen != request.alternate_screen
         || current_snapshot.modes.alternate_scroll != request.alternate_scroll
         || current_snapshot.modes.application_cursor != request.application_cursor
+        || current_snapshot.modes.conpty_mouse_recovery != request.conpty_mouse_recovery
+        || current_snapshot.modes.sgr_mouse != request.sgr_mouse
+        || current_snapshot.modes.kitty_keyboard_flags != request.kitty_keyboard_flags
     {
         return true;
     }
@@ -233,14 +239,17 @@ pub(crate) fn handle(
                                 binding: request.binding.clone(),
                                 expected_context: None,
                                 projection: UiInputProjection::Invalidates,
-                                event: TerminalInputEvent::Mouse(TerminalMouseEvent {
-                                    button,
-                                    action: TerminalMouseAction::Scroll,
-                                    button_down: false,
-                                    column,
-                                    row,
-                                    modifiers: request.modifiers,
-                                }),
+                                event: TerminalInputEvent::Wheel {
+                                    modes: current_modes,
+                                    event: WheelInput::Mouse(TerminalMouseEvent {
+                                        button,
+                                        action: TerminalMouseAction::Scroll,
+                                        button_down: false,
+                                        column,
+                                        row,
+                                        modifiers: request.modifiers,
+                                    }),
+                                },
                             }),
                         )),
                         cx,
@@ -266,11 +275,10 @@ pub(crate) fn handle(
                             binding: request.binding.clone(),
                             expected_context: None,
                             projection: UiInputProjection::Invalidates,
-                            event: TerminalInputEvent::Key(TerminalKeyEvent {
-                                key,
-                                phase: KeyPhase::Press,
-                                modifiers: InputModifiers::default(),
-                            }),
+                            event: TerminalInputEvent::Wheel {
+                                modes: current_modes,
+                                event: WheelInput::Alternate(key),
+                            },
                         }),
                     )),
                     cx,

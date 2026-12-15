@@ -906,6 +906,7 @@ fn input_size(event: &TerminalInputEvent) -> usize {
         TerminalInputEvent::KeyWithText { text, .. } => text.len().saturating_add(32),
         TerminalInputEvent::Key(_)
         | TerminalInputEvent::Mouse(_)
+        | TerminalInputEvent::Wheel { .. }
         | TerminalInputEvent::Focus(_) => 32,
     }
 }
@@ -915,26 +916,26 @@ fn input_size(event: &TerminalInputEvent) -> usize {
 /// @author kongweiguang
 fn is_wheel_input(event: &TerminalInputEvent) -> bool {
     match event {
-        TerminalInputEvent::Mouse(mouse) => {
-            mouse.action == kerminal_terminal::input::TerminalMouseAction::Scroll
-                && matches!(
-                    mouse.button,
-                    kerminal_terminal::input::TerminalMouseButton::WheelUp
-                        | kerminal_terminal::input::TerminalMouseButton::WheelDown
-                        | kerminal_terminal::input::TerminalMouseButton::WheelLeft
-                        | kerminal_terminal::input::TerminalMouseButton::WheelRight
-                )
-        }
-        TerminalInputEvent::Key(event) => {
-            event.phase == kerminal_terminal::input::KeyPhase::Press
-                && event.modifiers == kerminal_terminal::input::InputModifiers::default()
-                && matches!(
-                    event.key,
-                    kerminal_terminal::input::TerminalKey::Up
-                        | kerminal_terminal::input::TerminalKey::Down
-                )
-        }
-        TerminalInputEvent::KeyWithText { .. }
+        TerminalInputEvent::Wheel { event, .. } => match event {
+            kerminal_terminal::input::WheelInput::Mouse(mouse) => {
+                mouse.action == kerminal_terminal::input::TerminalMouseAction::Scroll
+                    && matches!(
+                        mouse.button,
+                        kerminal_terminal::input::TerminalMouseButton::WheelUp
+                            | kerminal_terminal::input::TerminalMouseButton::WheelDown
+                            | kerminal_terminal::input::TerminalMouseButton::WheelLeft
+                            | kerminal_terminal::input::TerminalMouseButton::WheelRight
+                    )
+            }
+            kerminal_terminal::input::WheelInput::Alternate(key) => matches!(
+                key,
+                kerminal_terminal::input::TerminalKey::Up
+                    | kerminal_terminal::input::TerminalKey::Down
+            ),
+        },
+        TerminalInputEvent::Mouse(_)
+        | TerminalInputEvent::Key(_)
+        | TerminalInputEvent::KeyWithText { .. }
         | TerminalInputEvent::Text(_)
         | TerminalInputEvent::Paste(_)
         | TerminalInputEvent::Focus(_) => false,
@@ -951,9 +952,24 @@ fn wheel_events_are_compatible(
     matches!(
         (previous, next),
         (
-            Some(TerminalInputEvent::Mouse(_)),
-            TerminalInputEvent::Mouse(_)
-        ) | (Some(TerminalInputEvent::Key(_)), TerminalInputEvent::Key(_))
+            Some(TerminalInputEvent::Wheel {
+                event: kerminal_terminal::input::WheelInput::Mouse(_),
+                ..
+            }),
+            TerminalInputEvent::Wheel {
+                event: kerminal_terminal::input::WheelInput::Mouse(_),
+                ..
+            }
+        ) | (
+            Some(TerminalInputEvent::Wheel {
+                event: kerminal_terminal::input::WheelInput::Alternate(_),
+                ..
+            }),
+            TerminalInputEvent::Wheel {
+                event: kerminal_terminal::input::WheelInput::Alternate(_),
+                ..
+            }
+        )
     )
 }
 

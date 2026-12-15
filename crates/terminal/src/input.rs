@@ -175,6 +175,13 @@ pub struct TerminalKeyAlternates {
     pub base_layout: Option<char>,
 }
 
+/// 滚轮的两种协议路径保持独立，避免把普通键盘按键混入延迟滚轮队列。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WheelInput {
+    Mouse(TerminalMouseEvent),
+    Alternate(TerminalKey),
+}
+
 /// UI 到终端输入层的事件；仅显式关联的按键与文本合并，其余 IME commit 保持独立。
 ///
 /// @author kongweiguang
@@ -190,6 +197,11 @@ pub enum TerminalInputEvent {
     Text(String),
     Paste(String),
     Mouse(TerminalMouseEvent),
+    /// 滚轮来源与捕获模式必须留到编码时，避免过期输入被解释成普通按键。
+    Wheel {
+        event: WheelInput,
+        modes: TerminalModes,
+    },
     Focus(bool),
 }
 
@@ -207,6 +219,52 @@ pub fn encode_input(event: &TerminalInputEvent, modes: TerminalModes) -> Option<
             alternates,
         } => encode_key_with_text(*event, text, *alternates, modes),
         TerminalInputEvent::Mouse(mouse) => encode_mouse(*mouse, modes),
+        TerminalInputEvent::Wheel {
+            event,
+            modes: expected,
+        } => {
+            if modes.alternate_screen != expected.alternate_screen
+                || modes.alternate_scroll != expected.alternate_scroll
+                || modes.application_cursor != expected.application_cursor
+                || modes.mouse_tracking != expected.mouse_tracking
+                || modes.sgr_mouse != expected.sgr_mouse
+                || modes.conpty_mouse_recovery != expected.conpty_mouse_recovery
+                || modes.kitty_keyboard_flags != expected.kitty_keyboard_flags
+            {
+                return None;
+            }
+            match event {
+                WheelInput::Alternate(key)
+                    if matches!(key, TerminalKey::Up | TerminalKey::Down)
+                        && matches!(
+                            route_wheel(1, 0, modes, false),
+                            WheelDispatch::AlternateScroll { .. }
+                        ) =>
+                {
+                    encode_key(
+                        TerminalKeyEvent {
+                            key: *key,
+                            phase: KeyPhase::Press,
+                            modifiers: InputModifiers::default(),
+                        },
+                        modes,
+                    )
+                }
+                WheelInput::Mouse(mouse)
+                    if mouse.action == TerminalMouseAction::Scroll
+                        && matches!(
+                            mouse.button,
+                            TerminalMouseButton::WheelUp
+                                | TerminalMouseButton::WheelDown
+                                | TerminalMouseButton::WheelLeft
+                                | TerminalMouseButton::WheelRight
+                        ) =>
+                {
+                    encode_mouse(*mouse, modes)
+                }
+                _ => None,
+            }
+        }
         TerminalInputEvent::Focus(focused) if modes.focus_reporting => Some(if *focused {
             b"\x1b[I".to_vec()
         } else {

@@ -434,6 +434,7 @@ fn is_prompt_submit_event(event: &TerminalInputEvent) -> bool {
         TerminalInputEvent::Text(_)
         | TerminalInputEvent::Paste(_)
         | TerminalInputEvent::Mouse(_)
+        | TerminalInputEvent::Wheel { .. }
         | TerminalInputEvent::Focus(_) => false,
     }
 }

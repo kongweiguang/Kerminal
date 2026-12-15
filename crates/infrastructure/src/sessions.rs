@@ -5746,7 +5746,8 @@ async fn write_ui_input_inner(
 
 /// 共享 owner/input gate 的实际写路径，并把命令候选与匹配的输入代次作为一次性 receipt 返回。
 /// 焦点报告只在绑定校验后写入同一有界 writer，不占用命令行 pending 状态、不改变投影；
-/// 若受管命令持有 gate，则允许丢弃这个可重发的瞬态报告，但绝不打断受管命令。
+/// 焦点与滚轮是可丢弃的瞬态输入，受管命令占用 gate 时不能中断原命令。
+/// 滚轮有界等待 writer 后才读取编码模式，避免排队期间模式变化后写出旧协议。
 /// 隔离 IME 诊断只比较编码模式、长度与真实 writer 回执，不记录提交正文或资源身份。
 ///
 /// @author kongweiguang
@@ -5759,14 +5760,29 @@ async fn write_ui_input_inner_with_receipt(
         &request.payload,
         UiInputPayload::Event(TerminalInputEvent::Focus(_))
     );
+    let wheel_report = matches!(
+        &request.payload,
+        UiInputPayload::Event(TerminalInputEvent::Wheel { .. })
+    );
     let input_guard = match session.input_gate.try_lock() {
         Ok(guard) => Some(guard),
-        Err(_) if focus_report => None,
+        Err(_) if focus_report || wheel_report => None,
         Err(_) => {
             interrupt_active_shell_command(&session, COMMAND_INTERRUPT_USER_INPUT).await;
             return Err(AppError::conflict("终端正在执行受管命令，UI 输入未发送"));
         }
     };
+
+    let mut wheel_writer = if wheel_report && input_guard.is_some() {
+        tokio::time::timeout(TERMINAL_INPUT_WRITE_TIMEOUT, session.writer.lock())
+            .await
+            .ok()
+    } else {
+        None
+    };
+    if wheel_writer.is_some() {
+        zmodem_runtime::ensure_input(&session).await?;
+    }
 
     let shell_dialect = *session.shell_dialect.read().await;
     let shell_integration_enabled = *session.shell_integration_enabled.read().await;
@@ -5810,14 +5826,14 @@ async fn write_ui_input_inner_with_receipt(
     if state.info.lifecycle != SessionLifecycle::Running {
         return Err(AppError::conflict("终端会话当前不可写入"));
     }
-    if input_guard.is_none() {
+    if input_guard.is_none() || (wheel_report && wheel_writer.is_none()) {
         return Ok(UiTerminalCommandSubmissionReceipt {
             context: current,
             command_associated: false,
         });
     }
     if shell.pending_input_write.is_some() {
-        if focus_report {
+        if focus_report || wheel_report {
             return Ok(UiTerminalCommandSubmissionReceipt {
                 context: current,
                 command_associated: false,
@@ -5898,7 +5914,12 @@ async fn write_ui_input_inner_with_receipt(
         });
     }
     let Some(bytes) = encoded else {
-        shell.pending_command_submission = None;
+        if !matches!(
+            &request.payload,
+            UiInputPayload::Event(TerminalInputEvent::Wheel { .. })
+        ) {
+            shell.pending_command_submission = None;
+        }
         return Ok(UiTerminalCommandSubmissionReceipt {
             context: current,
             command_associated: false,
@@ -5971,7 +5992,12 @@ async fn write_ui_input_inner_with_receipt(
     drop(state);
     drop(input_guard);
 
-    let result = write_input_bytes(&session, &bytes, &cancellation, &bytes_written).await;
+    let result = if let Some(writer) = wheel_writer.as_mut() {
+        write_input_bytes_locked(writer, &bytes, &cancellation, &bytes_written).await
+    } else {
+        write_input_bytes(&session, &bytes, &cancellation, &bytes_written).await
+    };
+    drop(wheel_writer);
     if let Some(utf16_units) = text_probe_units {
         tracing::info!(
             event = "TERMINAL_IME_DIAGNOSTIC",
@@ -6023,7 +6049,11 @@ fn ui_input_projection_for_write(request: &UiInputWriteRequest) -> UiInputProjec
     ) || matches!(
         &request.payload,
         UiInputPayload::CommandLine(_)
-            | UiInputPayload::Event(TerminalInputEvent::Mouse(_) | TerminalInputEvent::Focus(_))
+            | UiInputPayload::Event(
+                TerminalInputEvent::Mouse(_)
+                    | TerminalInputEvent::Wheel { .. }
+                    | TerminalInputEvent::Focus(_)
+            )
     ) {
         UiInputProjection::Invalidates
     } else {
@@ -6265,7 +6295,9 @@ fn input_submits_prompt(event: &TerminalInputEvent) -> bool {
                 TerminalKey::Enter | TerminalKey::Character('\r') | TerminalKey::Character('\n')
             )
         }
-        TerminalInputEvent::Mouse(_) | TerminalInputEvent::Focus(_) => false,
+        TerminalInputEvent::Mouse(_)
+        | TerminalInputEvent::Wheel { .. }
+        | TerminalInputEvent::Focus(_) => false,
     }
 }
 

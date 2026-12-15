@@ -701,6 +701,7 @@ fn edit_effect(event: &TerminalInputEvent) -> Option<EditEffect> {
         }
         TerminalInputEvent::Paste(_)
         | TerminalInputEvent::Mouse(_)
+        | TerminalInputEvent::Wheel { .. }
         | TerminalInputEvent::Focus(_) => None,
         TerminalInputEvent::Text(_) => None,
     }

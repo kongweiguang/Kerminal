@@ -565,6 +565,27 @@ async fn focus_report_does_not_interrupt_managed_command_while_input_gate_is_bus
         before_focus.prompt_line_empty
     );
     assert_eq!(after_focus.availability, before_focus.availability);
+    let wheel = UiTerminalInputRequest {
+        binding: UiSessionBinding {
+            session_id: session_id.clone(),
+            owner: before_focus.owner.clone(),
+            session_generation: before_focus.session_generation,
+        },
+        expected_context: None,
+        projection: UiInputProjection::Invalidates,
+        event: TerminalInputEvent::Wheel {
+            event: kerminal_terminal::input::WheelInput::Alternate(
+                kerminal_terminal::input::TerminalKey::Up,
+            ),
+            modes: Default::default(),
+        },
+    };
+    let after_wheel = manager
+        .write_ui_input(wheel)
+        .await
+        .expect("busy-gate wheel is safely dropped");
+    assert_eq!(after_wheel.version(), before_focus.version());
+    assert_eq!(after_wheel.input_generation, before_focus.input_generation);
     let unchanged = manager
         .command_block_snapshot(session_id.clone(), &CancellationToken::new())
         .await

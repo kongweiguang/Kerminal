@@ -50,6 +50,9 @@ fn request(binding: UiSessionBinding, delta: ScrollDelta) -> TerminalWheelReques
         alternate_screen: false,
         alternate_scroll: false,
         application_cursor: false,
+        conpty_mouse_recovery: false,
+        sgr_mouse: false,
+        kitty_keyboard_flags: 0,
         cell: Some((0, 0)),
     }
 }

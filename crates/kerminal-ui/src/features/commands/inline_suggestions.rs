@@ -658,6 +658,7 @@ fn edit_projection(
         }
         TerminalInputEvent::KeyWithText { .. }
         | TerminalInputEvent::Mouse(_)
+        | TerminalInputEvent::Wheel { .. }
         | TerminalInputEvent::Focus(_) => ProjectionInputUpdate::Invalid,
     }
 }

@@ -33,7 +33,7 @@ use kerminal_domain::{
 };
 use kerminal_terminal::input::{
     InputModifiers, KeyPhase, TerminalInputEvent, TerminalKey, TerminalKeyEvent,
-    TerminalMouseAction, TerminalMouseButton, TerminalMouseEvent,
+    TerminalMouseAction, TerminalMouseButton, TerminalMouseEvent, WheelInput,
 };
 
 /// 回到底部只绑定真实 shell 写入事件，焦点与应用鼠标报告继续保持当前阅读位置。
@@ -66,6 +66,12 @@ fn only_shell_input_returns_the_viewport_to_bottom() {
     ));
     assert!(!input_returns_viewport_to_bottom(
         &TerminalInputEvent::Mouse(mouse)
+    ));
+    assert!(!input_returns_viewport_to_bottom(
+        &TerminalInputEvent::Wheel {
+            event: WheelInput::Alternate(TerminalKey::Up),
+            modes: Default::default(),
+        }
     ));
     assert!(!input_returns_viewport_to_bottom(
         &TerminalInputEvent::Focus(true)
