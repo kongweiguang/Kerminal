@@ -1424,7 +1424,7 @@ where
     }
 }
 
-/// 从真实设置入口切换三种明暗模式并关闭模态后截图，避免只验证默认主题或绕过保存链路。
+/// 从真实设置入口切换三种明暗模式并关闭设置标签后截图，避免只验证默认主题或绕过保存链路。
 /// 每个主题随后验证对象/背景菜单归属、Escape 焦点恢复和新建连接实际打开编辑器。
 ///
 /// @author kongweiguang
@@ -1451,11 +1451,7 @@ async fn capture_sidebar_themes(
         if load_persisted_settings(services).await?.settings.theme_mode != theme {
             return Err(io::Error::other(format!("sidebar theme {name} was not saved")).into());
         }
-        click_selector(cx, window, "preferences-close")?;
-        wait_for_state(cx, root, window, Instant::now() + ACTION_TIMEOUT, |state| {
-            !state.modal_open()
-        })
-        .await?;
+        close_preferences_tab(cx, root, window).await?;
         ensure_host_navigation_visible(cx, window).await?;
         let _ = save_frame(
             cx,
@@ -1596,6 +1592,47 @@ fn dispatch_workbench_second_click(
         );
         Ok::<_, io::Error>(())
     })??;
+    Ok(())
+}
+
+/// 根据设置标签的无障碍名称定位所属关闭按钮，避免把其他终端标签当作关闭目标。
+///
+/// @author kongweiguang
+async fn close_preferences_tab(
+    cx: &mut AsyncApp,
+    root: &Entity<RootView>,
+    window: AnyWindowHandle,
+) -> Result<(), Box<dyn Error>> {
+    let selector = window.update(cx, |_, window, app| {
+        ensure_hidden_window(window)?;
+        draw_acceptance_frame(window, app);
+        let mut matches = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .filter(|item| item.visible() && matches!(item.label(), Some("设置" | "Settings")))
+            .filter_map(|item| {
+                item.path().iter().find_map(|element| match element {
+                    ElementId::Name(name) => name
+                        .strip_prefix("workspace-tab-label-")
+                        .map(|id| format!("workspace-tab-close-{id}")),
+                    _ => None,
+                })
+            })
+            .collect::<Vec<_>>();
+        matches.sort();
+        matches.dedup();
+        match matches.as_slice() {
+            [selector] => Ok(selector.clone()),
+            _ => Err(io::Error::other(format!(
+                "expected one settings tab, found {}",
+                matches.len()
+            ))),
+        }
+    })??;
+    click_selector(cx, window, &selector)?;
+    wait_for_state(cx, root, window, Instant::now() + ACTION_TIMEOUT, |state| {
+        !state.modal_open()
+    })
+    .await?;
     Ok(())
 }
 

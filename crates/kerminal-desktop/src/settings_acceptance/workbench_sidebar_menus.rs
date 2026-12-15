@@ -19,8 +19,8 @@ pub(super) async fn capture(
         (
             "group",
             format!("host-navigation-group-{WORKBENCH_GROUP_ID}"),
-            "添加连接到此分组…",
-            "Add connection to this group…",
+            "新建主机到此分组…",
+            "New host in this group…",
         ),
         (
             "host",
@@ -46,7 +46,7 @@ pub(super) async fn capture(
             "复制为 SSH 主机…",
             "Duplicate as SSH host…",
         ),
-        ("background", String::new(), "添加连接…", "Add connection…"),
+        ("background", String::new(), "新建主机…", "New host…"),
     ];
     let mut records = Vec::new();
     for (target, selector, zh, en) in targets {

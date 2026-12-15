@@ -399,11 +399,7 @@ pub(super) async fn change_theme(
     if load_persisted_settings(services).await?.settings.theme_mode != theme {
         return Err(io::Error::other(format!("split theme {name} was not saved")).into());
     }
-    click_selector(cx, window, "preferences-close")?;
-    wait_for_state(cx, root, window, Instant::now() + ACTION_TIMEOUT, |state| {
-        !state.modal_open()
-    })
-    .await?;
+    close_preferences_tab(cx, root, window).await?;
     let effective = window.update(cx, |_, window, app| {
         ensure_hidden_window(window)?;
         Ok::<_, io::Error>(if gpui_kit::component::Theme::global(app).is_dark() {
