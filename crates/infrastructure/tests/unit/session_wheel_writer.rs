@@ -4,11 +4,53 @@
 
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::task::{Context, Poll};
 
 use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
 
 use super::{poll_wheel_first_write, write_input_bytes_locked};
+
+struct FlushFailureWriter;
+
+impl AsyncWrite for FlushFailureWriter {
+    /// 模拟首写背压，确保取消路径真正尝试 flush。
+    fn poll_write(
+        self: Pin<&mut Self>,
+        _context: &mut Context<'_>,
+        _bytes: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        Poll::Pending
+    }
+
+    /// 即时错误必须向调用方传播，不能伪装为安全丢弃。
+    fn poll_flush(self: Pin<&mut Self>, _context: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Poll::Ready(Err(std::io::Error::other("flush failed")))
+    }
+
+    /// 测试 writer 不持有实际资源，关闭可立即完成。
+    fn poll_shutdown(
+        self: Pin<&mut Self>,
+        _context: &mut Context<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+}
+
+/// 首次写入未接受字节时仍须上报 flush 的即时失败。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn wheel_first_write_propagates_immediate_flush_error() {
+    let mut writer: Pin<Box<dyn AsyncWrite + Send>> = Box::pin(FlushFailureWriter);
+    assert_eq!(
+        poll_wheel_first_write(&mut writer, b"x")
+            .await
+            .unwrap_err()
+            .to_string(),
+        "flush failed"
+    );
+}
 
 /// 满缓冲时不等待、不产生字节；已有首字节时继续发送整个协议帧，避免半帧。
 ///

@@ -6100,7 +6100,7 @@ async fn write_input_bytes(
 }
 
 /// 滚轮仅在首次 poll 可立即写入时发出，未写入时可安全丢弃；不等待期间让屏幕代次失效。
-/// 立即 poll 发生在终端状态锁内，但绝不跨 Pending 等待，首字节与模式核对原子衔接。
+/// 立即 poll 发生在终端状态锁内，Pending 时同步探测 flush 以释放未提交写入的等待，不跨 Pending 等待。
 ///
 /// @author kongweiguang
 async fn poll_wheel_first_write(
@@ -6110,7 +6110,10 @@ async fn poll_wheel_first_write(
     std::future::poll_fn(|context| {
         std::task::Poll::Ready(match writer.as_mut().poll_write(context, bytes) {
             std::task::Poll::Ready(result) => result.map(Some),
-            std::task::Poll::Pending => Ok(None),
+            std::task::Poll::Pending => match writer.as_mut().poll_flush(context) {
+                std::task::Poll::Ready(Err(error)) => Err(error),
+                std::task::Poll::Ready(Ok(())) | std::task::Poll::Pending => Ok(None),
+            },
         })
     })
     .await
