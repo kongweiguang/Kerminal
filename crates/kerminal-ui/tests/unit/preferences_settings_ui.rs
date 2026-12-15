@@ -822,27 +822,35 @@ fn scroll_until_visible(
     assert_rendered(visual, selector);
 }
 
-/// Kit 的 visible 允许部分相交；本用例必须把目标完整滚入生产内容裁剪区，且滚轮点保持在视口内。
+/// Kit 的 visible 允许部分相交，滚动后布局和观察快照也可能分帧更新。
+/// 连续两帧完整可见且位置稳定才交给点击步骤，已进入裁剪区时不再发送多余滚轮。
 /// @author kongweiguang
 fn scroll_target_fully_into_content_clip(
     visual: &mut VisualTestContext,
     panel: &Entity<PreferencesPanel>,
     selector: &str,
 ) -> (Bounds<Pixels>, Bounds<Pixels>) {
+    let mut previous = None;
     for _ in 0..48 {
-        let bounds = target_geometry(visual, selector).0;
+        let (bounds, visible) = target_geometry(visual, selector);
         let clip = visual.update(|_, cx| panel.read(cx).content_scroll.bounds());
         assert!(
             clip.size.width.to_f64() > 0. && clip.size.height.to_f64() > 0.,
             "preferences content clip must be laid out before scrolling {selector}: {clip:?}"
         );
         if bounds_within_viewport(bounds, clip) {
-            return (bounds, clip);
+            if visible && previous == Some((bounds, clip)) {
+                return (bounds, clip);
+            }
+            previous = visible.then_some((bounds, clip));
+            continue;
         }
 
+        previous = None;
+        let direction = if bounds.top() < clip.top() { 1. } else { -1. };
         visual.simulate_event(ScrollEvent {
             position: clip.center(),
-            delta: ScrollDelta::Lines(point(0., -1.)),
+            delta: ScrollDelta::Lines(point(0., direction)),
             ..Default::default()
         });
         draw(visual);
