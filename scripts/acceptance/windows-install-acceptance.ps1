@@ -81,6 +81,7 @@ $script:MachineUninstallRoot = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\
 $script:ManufacturerKey = 'HKCU:\Software\github\Kerminal'
 $script:ProtocolKey = 'HKCU:\Software\Classes\kerminal'
 $script:MarkerName = '.kerminal-format.toml'
+$script:BootMarkerName = 'plugins\.boot.toml'
 $script:MigrationDirName = '.kerminal-migration'
 $script:ExpectedNewHash = $ExpectedNewSha256.ToLowerInvariant()
 $script:ExpectedOldHash = $ExpectedOldSha256.ToLowerInvariant()
@@ -803,7 +804,7 @@ function Find-MigrationBackupSettings {
 
 function Test-FormatMarker {
     <#
-    marker 是 0.4 事务最后提交项；只接受 data_format=4 且 migration_contract=4。
+    迁移标记是事务最后提交项，必须匹配当前数据格式和迁移契约，不能把旧契约当作升级成功。
     @author kongweiguang
     #>
     param([Parameter(Mandatory = $true)][string]$DataRoot)
@@ -813,7 +814,7 @@ function Test-FormatMarker {
     $text = Get-Content -Raw -LiteralPath $path
     return (
         $text -match '(?m)^\s*data_format\s*=\s*4\s*$' -and
-        $text -match '(?m)^\s*migration_contract\s*=\s*4\s*$'
+        $text -match '(?m)^\s*migration_contract\s*=\s*5\s*$'
     )
 }
 
@@ -868,23 +869,17 @@ function Test-SettingsReadback {
 
 function Test-FirstFrame {
     <#
-    plugins/state.json 的 first_frame 是新版真正进入首帧的持久证据；没有它不把进程存活当启动成功。
+    从隔离根内独立的启动标记核对首帧和启动身份，不能用插件配置存在或进程存活代替首帧。
     @author kongweiguang
     #>
     param([Parameter(Mandatory = $true)][string]$DataRoot)
 
-    $path = Join-Path $DataRoot 'plugins\state.json'
+    $path = Join-Path $DataRoot $script:BootMarkerName
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $false }
-    try {
-        $state = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json -Depth 20
-    } catch {
-        return $false
-    }
-    $boot = $state.PSObject.Properties['boot']
-    if ($null -eq $boot -or $null -eq $boot.Value) { return $false }
+    $text = Get-Content -Raw -LiteralPath $path
     return (
-        [string]$boot.Value.phase -eq 'first_frame' -and
-        -not [string]::IsNullOrWhiteSpace([string]$boot.Value.id)
+        $text -cmatch '(?m)^\s*phase\s*=\s*"first_frame"\s*$' -and
+        $text -cmatch '(?m)^\s*id\s*=\s*"[^"\s]+"\s*$'
     )
 }
 
@@ -918,7 +913,7 @@ function Copy-AppEvidence {
     Copy-EvidenceFile -Source (Join-Path $DataRoot $script:MarkerName) -Destination (Join-Path $Destination 'marker.toml')
     Copy-EvidenceFile -Source (Join-Path $DataRoot 'settings.toml') -Destination (Join-Path $Destination 'settings-after.toml')
     Copy-EvidenceFile -Source (Join-Path $DataRoot (Join-Path $script:MigrationDirName 'active.json')) -Destination (Join-Path $Destination 'migration-active.json')
-    Copy-EvidenceFile -Source (Join-Path $DataRoot 'plugins\state.json') -Destination (Join-Path $Destination 'plugins-state.json')
+    Copy-EvidenceFile -Source (Join-Path $DataRoot $script:BootMarkerName) -Destination (Join-Path $Destination 'plugins-boot.toml')
     Copy-EvidenceFile -Source $FixtureSettings -Destination (Join-Path $Destination 'settings-before.toml')
 
     $backup = Find-MigrationBackupSettings -DataRoot $DataRoot
