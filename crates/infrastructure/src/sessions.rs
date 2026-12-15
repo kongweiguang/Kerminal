@@ -5933,6 +5933,24 @@ async fn write_ui_input_inner_with_receipt(
         });
     }
 
+    let first_written = if let Some(writer) = wheel_writer.as_mut() {
+        match poll_wheel_first_write(writer, &bytes)
+            .await
+            .map_err(io_transport_error)?
+        {
+            None => {
+                return Ok(UiTerminalCommandSubmissionReceipt {
+                    context: current,
+                    command_associated: false,
+                });
+            }
+            Some(0) => return Err(AppError::infrastructure("终端输入 writer 未接受任何字节")),
+            Some(written) => written,
+        }
+    } else {
+        0
+    };
+
     let capture_command = request.command_submission.is_some()
         && expected_context_matches
         && current.availability == TerminalCommandAvailability::Available
@@ -5949,7 +5967,7 @@ async fn write_ui_input_inner_with_receipt(
         && (bytes[0] == b'\r' || bytes[0] == b'\n');
     let projection = ui_input_projection_for_write(&request);
     let cancellation = CancellationToken::new();
-    let bytes_written = Arc::new(AtomicUsize::new(0));
+    let bytes_written = Arc::new(AtomicUsize::new(first_written));
     let session_generation = shell.session_generation;
     let prompt_epoch = shell.prompt_epoch;
     let generation = mark_shell_input(
@@ -6081,7 +6099,24 @@ async fn write_input_bytes(
     write_input_bytes_locked(&mut writer, bytes, cancellation, bytes_written).await
 }
 
-/// 允许已在准入门禁持有 writer 的调用复用同一部分写入、取消与有界超时语义。
+/// 滚轮仅在首次 poll 可立即写入时发出，未写入时可安全丢弃；不等待期间让屏幕代次失效。
+/// 立即 poll 发生在终端状态锁内，但绝不跨 Pending 等待，首字节与模式核对原子衔接。
+///
+/// @author kongweiguang
+async fn poll_wheel_first_write(
+    writer: &mut std::pin::Pin<Box<dyn AsyncWrite + Send + 'static>>,
+    bytes: &[u8],
+) -> std::io::Result<Option<usize>> {
+    std::future::poll_fn(|context| {
+        std::task::Poll::Ready(match writer.as_mut().poll_write(context, bytes) {
+            std::task::Poll::Ready(result) => result.map(Some),
+            std::task::Poll::Pending => Ok(None),
+        })
+    })
+    .await
+}
+
+/// 复用已有写入计数作为偏移，确保滚轮首写后继续发送完整帧并保留取消与超时语义。
 ///
 /// 对单次 write 与 flush 均施加有界超时，避免半开 SSH 连接或阻塞的 PTY 无限占住 `writer`
 /// 和 `input_gate`，进而拖垮后续输入、重连或关闭。
@@ -6093,7 +6128,7 @@ async fn write_input_bytes_locked(
     cancellation: &CancellationToken,
     bytes_written: &AtomicUsize,
 ) -> AppResult<()> {
-    let mut offset = 0;
+    let mut offset = bytes_written.load(Ordering::Acquire);
     while offset < bytes.len() {
         if cancellation.is_cancelled() {
             return Err(input_write_cancelled(offset));
@@ -7458,3 +7493,7 @@ mod host_signal_tests;
 #[cfg(test)]
 #[path = "../tests/unit/session_reader_batch.rs"]
 mod session_reader_batch_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/session_wheel_writer.rs"]
+mod session_wheel_writer_tests;
