@@ -274,6 +274,45 @@ fn alternate_scroll_mode_tracks_dec_private_mode_1007() {
     );
 }
 
+/// 同一 PTY 输出块内先退出再进入备用屏必须产生新代次，普通重绘与重复设置不得误伤滚轮。
+///
+/// @author kongweiguang
+#[test]
+fn screen_epoch_distinguishes_reentry_without_tracking_ordinary_output() {
+    let mut terminal = engine(12, 4);
+    let initial = terminal.input_modes().screen_epoch;
+    terminal.process_output(b"\x1b[?1049h");
+    let first = terminal.input_modes();
+    assert!(first.alternate_screen);
+    assert_ne!(first.screen_epoch, initial);
+    terminal.process_output(b"abc\x1b[?1049h\x1b[2;3r\x1b[2;1H\x1b[1S");
+    assert_eq!(terminal.input_modes().screen_epoch, first.screen_epoch);
+    terminal.process_output(b"\x1b[?1049l\x1b[?1049h");
+    let second = terminal.input_modes();
+    assert!(second.alternate_screen);
+    assert_ne!(second.screen_epoch, first.screen_epoch);
+    let old_wheel = kerminal_terminal::input::TerminalInputEvent::Wheel {
+        event: kerminal_terminal::input::WheelInput::Alternate(
+            kerminal_terminal::input::TerminalKey::Up,
+        ),
+        modes: first,
+    };
+    assert!(kerminal_terminal::input::encode_input(&old_wheel, first).is_some());
+    assert_eq!(
+        kerminal_terminal::input::encode_input(&old_wheel, second),
+        None
+    );
+    assert_eq!(
+        terminal
+            .render_snapshot(RenderSnapshotRequest::default())
+            .modes
+            .screen_epoch,
+        second.screen_epoch
+    );
+    terminal.process_output(b"\x1bc\x1b[?1049h");
+    assert_ne!(terminal.input_modes().screen_epoch, second.screen_epoch);
+}
+
 /// ConPTY 普通备用屏保持 Alacritty 默认 1007 与显式 h/l/RIS 行为，不因 transport 被改写。
 ///
 /// @author kongweiguang

@@ -1998,6 +1998,7 @@ pub(crate) fn terminal_canvas(
             alternate_screen: snapshot.modes.alternate_screen,
             alternate_scroll: snapshot.modes.alternate_scroll,
             application_cursor: snapshot.modes.application_cursor,
+            screen_epoch: snapshot.modes.screen_epoch,
             conpty_mouse_recovery: snapshot.modes.conpty_mouse_recovery,
             sgr_mouse: snapshot.modes.sgr_mouse,
             kitty_keyboard_flags: snapshot.modes.kitty_keyboard_flags,

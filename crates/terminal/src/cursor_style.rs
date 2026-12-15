@@ -94,6 +94,8 @@ pub(crate) struct CursorStyleTracker {
     osc_query: Vec<u8>,
     osc_query_overflow: bool,
     conpty_mouse: ConPtyMouseCapability,
+    screen_epoch: u64,
+    screen_alt: bool,
 }
 
 impl CursorStyleTracker {
@@ -113,6 +115,8 @@ impl CursorStyleTracker {
                     b']' => self.begin_osc(),
                     b'P' | b'X' | b'^' | b'_' => self.state = ScanState::ControlString,
                     b'c' => {
+                        self.screen_epoch = self.screen_epoch.wrapping_add(1);
+                        self.screen_alt = false;
                         self.terminal_styled = false;
                         self.terminal_blink_styled = false;
                         self.conpty_mouse.clear();
@@ -178,6 +182,13 @@ impl CursorStyleTracker {
     /// @author kongweiguang
     pub(crate) fn conpty_mouse_recovery(&self) -> bool {
         self.conpty_mouse.recovery_eligible()
+    }
+
+    /// 屏幕代次只随备用屏切换或复位变化，不受普通输出和区域滚动干扰。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn screen_epoch(&self) -> u64 {
+        self.screen_epoch
     }
 
     /// 初始化一个全新 CSI 候选并清空上次有界参数缓存。
@@ -320,8 +331,20 @@ impl CursorStyleTracker {
                 continue;
             };
             match (mode, final_byte) {
-                (47 | 1047 | 1049, b'h') => self.conpty_mouse.enter_alt_screen(),
-                (47 | 1047 | 1049, b'l') => self.conpty_mouse.clear(),
+                (47 | 1047 | 1049, b'h') => {
+                    if mode == 1049 && !self.screen_alt {
+                        self.screen_epoch = self.screen_epoch.wrapping_add(1);
+                        self.screen_alt = true;
+                    }
+                    self.conpty_mouse.enter_alt_screen();
+                }
+                (47 | 1047 | 1049, b'l') => {
+                    if mode == 1049 && self.screen_alt {
+                        self.screen_epoch = self.screen_epoch.wrapping_add(1);
+                        self.screen_alt = false;
+                    }
+                    self.conpty_mouse.clear();
+                }
                 (2004, b'h') => self.conpty_mouse.bracketed_paste = true,
                 (2004, b'l') => self.conpty_mouse.bracketed_paste = false,
                 (1007, _) => self.conpty_mouse.explicit_alternate_scroll = true,

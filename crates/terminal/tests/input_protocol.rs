@@ -1095,6 +1095,10 @@ fn queued_wheel_is_discarded_when_input_modes_change() {
     );
     for current in [
         TerminalModes {
+            screen_epoch: expected.screen_epoch.wrapping_add(1),
+            ..expected
+        },
+        TerminalModes {
             alternate_screen: false,
             ..expected
         },

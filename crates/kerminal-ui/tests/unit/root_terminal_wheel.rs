@@ -50,6 +50,7 @@ fn request(binding: UiSessionBinding, delta: ScrollDelta) -> TerminalWheelReques
         alternate_screen: false,
         alternate_scroll: false,
         application_cursor: false,
+        screen_epoch: 0,
         conpty_mouse_recovery: false,
         sgr_mouse: false,
         kitty_keyboard_flags: 0,
@@ -140,6 +141,20 @@ fn fractional_delta_does_not_cross_binding_generations() {
         .vertical,
         0
     );
+}
+
+/// 同一会话重新进入备用屏后不能继承上一次屏幕的触控板余量。
+///
+/// @author kongweiguang
+#[test]
+fn fractional_delta_does_not_cross_screen_epochs() {
+    let mut state = TerminalWheelState::default();
+    let binding = binding(SessionId::new(), 7);
+    let first = request(binding.clone(), ScrollDelta::Lines(point(0.0, 0.75)));
+    let mut second = request(binding, ScrollDelta::Lines(point(0.0, 0.5)));
+    second.screen_epoch = first.screen_epoch.wrapping_add(1);
+    assert_eq!(accumulate(&mut state, &first, false).vertical, 0);
+    assert_eq!(accumulate(&mut state, &second, false).vertical, 0);
 }
 
 /// 协议模式接收鼠标滚动，Shift 仍可在主屏强制回到本地 scrollback。

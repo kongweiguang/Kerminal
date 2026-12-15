@@ -1585,6 +1585,7 @@ impl TerminalEngine {
             renderable.mode,
             matches!(self.resize_policy, TerminalResizePolicy::ConPty)
                 && self.cursor_style_tracker.conpty_mouse_recovery(),
+            self.cursor_style_tracker.screen_epoch(),
         );
         let selection = self.selection.and_then(|stored| {
             renderable.selection.map(|range| TerminalSelection {
@@ -1933,6 +1934,7 @@ impl TerminalEngine {
             self.term.renderable_content().mode,
             matches!(self.resize_policy, TerminalResizePolicy::ConPty)
                 && self.cursor_style_tracker.conpty_mouse_recovery(),
+            self.cursor_style_tracker.screen_epoch(),
         )
     }
 
@@ -2321,7 +2323,7 @@ fn freeze_runs(runs: Vec<RunBuilder>) -> Arc<[TerminalRun]> {
 /// 从 Alacritty mode bitset 暴露键盘、鼠标与屏幕状态给 UI 输入层。
 ///
 /// @author kongweiguang
-fn snapshot_modes(mode: TermMode, conpty_mouse_recovery: bool) -> TerminalModes {
+fn snapshot_modes(mode: TermMode, conpty_mouse_recovery: bool, screen_epoch: u64) -> TerminalModes {
     let mouse_tracking = if mode.contains(TermMode::MOUSE_MOTION) {
         crate::snapshot::MouseTrackingMode::AnyMotion
     } else if mode.contains(TermMode::MOUSE_DRAG) {
@@ -2348,6 +2350,7 @@ fn snapshot_modes(mode: TermMode, conpty_mouse_recovery: bool) -> TerminalModes 
         kitty |= 16;
     }
     TerminalModes {
+        screen_epoch,
         alternate_screen: mode.contains(TermMode::ALT_SCREEN),
         application_cursor: mode.contains(TermMode::APP_CURSOR),
         alternate_scroll: mode.contains(TermMode::ALTERNATE_SCROLL),

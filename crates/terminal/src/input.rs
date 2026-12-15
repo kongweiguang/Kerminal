@@ -223,7 +223,8 @@ pub fn encode_input(event: &TerminalInputEvent, modes: TerminalModes) -> Option<
             event,
             modes: expected,
         } => {
-            if modes.alternate_screen != expected.alternate_screen
+            if modes.screen_epoch != expected.screen_epoch
+                || modes.alternate_screen != expected.alternate_screen
                 || modes.alternate_scroll != expected.alternate_scroll
                 || modes.application_cursor != expected.application_cursor
                 || modes.mouse_tracking != expected.mouse_tracking

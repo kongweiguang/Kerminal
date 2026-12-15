@@ -396,6 +396,8 @@ pub struct TerminalCursorCell {
 /// 仿真器当前启用的输入协议状态，GPUI 不需要重新解析控制字节。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct TerminalModes {
+    /// 只标识屏幕切换或终端复位；避免输出和滚动使排队手势无故失效。
+    pub screen_epoch: u64,
     pub alternate_screen: bool,
     pub application_cursor: bool,
     pub alternate_scroll: bool,

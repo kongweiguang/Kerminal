@@ -37,6 +37,7 @@ pub(crate) struct TerminalWheelRequest {
     pub alternate_screen: bool,
     pub alternate_scroll: bool,
     pub application_cursor: bool,
+    pub screen_epoch: u64,
     pub conpty_mouse_recovery: bool,
     pub sgr_mouse: bool,
     pub kitty_keyboard_flags: u8,
@@ -45,6 +46,7 @@ pub(crate) struct TerminalWheelRequest {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct WheelBehaviorKey {
+    screen_epoch: u64,
     mouse_tracking: MouseTrackingMode,
     alternate_screen: bool,
     alternate_scroll: bool,
@@ -77,6 +79,7 @@ pub(super) fn accumulate(
     conpty_mouse_recovery: bool,
 ) -> TerminalWheelSteps {
     let behavior = WheelBehaviorKey {
+        screen_epoch: request.screen_epoch,
         mouse_tracking: request.mouse_tracking,
         alternate_screen: request.alternate_screen,
         alternate_scroll: request.alternate_scroll,
@@ -158,6 +161,7 @@ pub(crate) fn handle(
         return true;
     };
     if current_snapshot.session_id != request.snapshot_session_id
+        || current_snapshot.modes.screen_epoch != request.screen_epoch
         || current_snapshot.size != request.snapshot_size
         || current_snapshot.modes.mouse_tracking != request.mouse_tracking
         || current_snapshot.modes.alternate_screen != request.alternate_screen
