@@ -4728,7 +4728,7 @@ fn host_row(
 }
 
 /// 统一连接与本地主机的空目录提示，并与搜索无匹配状态区分，避免误报为加载失败。
-/// 空状态只回答“现在能做什么”：标题给出状态，底部一行提示入口位置；
+/// 空状态只回答“现在能做什么”：标题给出状态，短提示在默认窄栏内保留入口位置，避免孤字换行；
 /// 安全说明属于设置页内容，不在空列表里重复占位。
 /// @author kongweiguang
 fn empty_state(is_first_empty: bool, read_only: bool, theme: ThemeTokens) -> impl IntoElement {
@@ -4772,7 +4772,7 @@ fn empty_state(is_first_empty: bool, read_only: bool, theme: ThemeTokens) -> imp
                         crate::locale::text("配置处于只读恢复模式。", "Configuration is read-only.")
                     } else {
                         crate::locale::text(
-                            "用底部 + 新建主机或导入配置。",
+                            "点下方 + 添加或导入主机",
                             "Use + below to add or import.",
                         )
                     }),
