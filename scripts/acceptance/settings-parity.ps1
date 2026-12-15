@@ -3024,7 +3024,9 @@ try {
         [Environment]::SetEnvironmentVariable('KERMINAL_WORKBENCH_ACCEPTANCE', '1', 'Process')
         [Environment]::SetEnvironmentVariable('KERMINAL_WORKBENCH_MOTION_ACCEPTANCE', $(if ($WorkbenchMotion) { '1' } else { $null }), 'Process')
         [Environment]::SetEnvironmentVariable('KERMINAL_RIGHT_RAIL_SPLIT_SWITCH_ACCEPTANCE', $(if ($RightRailSplitSwitch) { '1' } else { $null }), 'Process')
-        [Environment]::SetEnvironmentVariable('KERMINAL_WORKBENCH_ACCEPTANCE_POWERSHELL', $(if ($RightRailSplitSwitch) { $resolvedRightRailPowerShell } else { $previousWorkbenchPowerShell }), 'Process')
+        if ($RightRailSplitSwitch) {
+            [Environment]::SetEnvironmentVariable('KERMINAL_WORKBENCH_ACCEPTANCE_POWERSHELL', $resolvedRightRailPowerShell, 'Process')
+        }
     }
     [void][IO.Directory]::CreateDirectory($runnerLogDirectory)
     if ($RightRailSplitSwitch) {
@@ -3231,7 +3233,9 @@ try {
     [Environment]::SetEnvironmentVariable('KERMINAL_WORKBENCH_ACCEPTANCE', $previousWorkbenchAcceptance, 'Process')
     [Environment]::SetEnvironmentVariable('KERMINAL_WORKBENCH_MOTION_ACCEPTANCE', $previousWorkbenchMotion, 'Process')
     [Environment]::SetEnvironmentVariable('KERMINAL_RIGHT_RAIL_SPLIT_SWITCH_ACCEPTANCE', $previousRightRailSplitSwitch, 'Process')
-    [Environment]::SetEnvironmentVariable('KERMINAL_WORKBENCH_ACCEPTANCE_POWERSHELL', $previousWorkbenchPowerShell, 'Process')
+    if ($RightRailSplitSwitch) {
+        $env:KERMINAL_WORKBENCH_ACCEPTANCE_POWERSHELL = $previousWorkbenchPowerShell
+    }
     [Environment]::SetEnvironmentVariable('KERMINAL_RIGHT_RAIL_TRUSTED_MODULES', $previousRightRailTrustedModules, 'Process')
     [Environment]::SetEnvironmentVariable('KERMINAL_RIGHT_RAIL_PSREADLINE_HISTORY', $previousRightRailPsReadLineHistory, 'Process')
     [Environment]::SetEnvironmentVariable('KERMINAL_RIGHT_RAIL_MODULE_PROBE_VERIFIED', $previousRightRailModuleProbeVerified, 'Process')
