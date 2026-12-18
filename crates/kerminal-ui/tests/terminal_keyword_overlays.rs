@@ -158,9 +158,17 @@ fn identical_rule_update_reports_no_projection_change() {
         .push(rule("ERROR", TerminalKeywordHighlightMatchMode::Literal));
     let mut projector = KeywordOverlayProjector::default();
 
-    assert!(projector.update(settings.clone(), true).unwrap());
+    assert!(
+        projector
+            .update(settings.clone(), true)
+            .expect("first literal rule compile")
+    );
     let before = projector.project(&snapshot);
-    assert!(!projector.update(settings, true).unwrap());
+    assert!(
+        !projector
+            .update(settings, true)
+            .expect("identical settings reuse compiled rules")
+    );
     let after = projector.project(&snapshot);
 
     assert_eq!(before.len(), 1);
@@ -184,7 +192,11 @@ fn invalid_rule_keeps_last_valid_projection_and_cached_error() {
         .rules
         .push(rule("ERROR", TerminalKeywordHighlightMatchMode::Literal));
     let mut projector = KeywordOverlayProjector::default();
-    assert!(projector.update(settings.clone(), true).unwrap());
+    assert!(
+        projector
+            .update(settings.clone(), true)
+            .expect("valid literal rule compile")
+    );
     let before = projector.project(&snapshot);
 
     settings.rules[0].match_mode = TerminalKeywordHighlightMatchMode::Regex;
@@ -447,4 +459,106 @@ fn cached_projection_is_invalidated_by_snapshot_revision() {
     assert!(Arc::ptr_eq(&first, &cached));
     assert_eq!(first.len(), 1);
     assert!(updated.is_empty());
+}
+
+/// 备用屏期间不返回任何关键词覆盖，回到主屏后恢复；搜索/选区不属于该投影范围。
+///
+/// @author kongweiguang
+#[test]
+fn alternate_screen_suppresses_keyword_projection_and_restores_on_primary() {
+    let row = test_row(
+        70,
+        false,
+        "ERROR",
+        vec![TerminalTextCellSpan {
+            byte_range: 0..5,
+            column_range: 0..5,
+        }],
+    );
+    let primary = test_snapshot(vec![row.clone()]);
+    let mut settings = TerminalKeywordHighlightSettings::default();
+    settings
+        .rules
+        .push(rule("ERROR", TerminalKeywordHighlightMatchMode::Literal));
+    let mut projector = KeywordOverlayProjector::default();
+    projector
+        .update(settings, true)
+        .expect("literal rule compiles");
+
+    assert_eq!(projector.project(&primary).len(), 1);
+
+    let mut alternate = primary.clone();
+    alternate.revision += 1;
+    alternate.grid_epoch += 1;
+    alternate.modes.screen_epoch += 1;
+    alternate.modes.alternate_screen = true;
+    let suppressed = projector.project(&alternate);
+    assert!(suppressed.is_empty());
+
+    let mut restored = primary.clone();
+    restored.revision += 2;
+    restored.grid_epoch += 2;
+    restored.modes.screen_epoch += 2;
+    let matches = projector.project(&restored);
+    assert_eq!(matches.len(), 1);
+    assert_eq!(matches[0].range.start.line, 70);
+}
+
+/// 即使 revision 相同，grid_epoch 或 screen_epoch 变化也必须让旧投影缓存失效。
+///
+/// @author kongweiguang
+#[test]
+fn projection_cache_is_isolated_by_grid_and_screen_epoch() {
+    let matching_row = test_row(
+        80,
+        false,
+        "ERROR",
+        vec![TerminalTextCellSpan {
+            byte_range: 0..5,
+            column_range: 0..5,
+        }],
+    );
+    let clean_row = test_row(
+        80,
+        false,
+        "clean",
+        vec![TerminalTextCellSpan {
+            byte_range: 0..5,
+            column_range: 0..5,
+        }],
+    );
+    let base = test_snapshot(vec![matching_row.clone()]);
+    let mut settings = TerminalKeywordHighlightSettings::default();
+    settings
+        .rules
+        .push(rule("ERROR", TerminalKeywordHighlightMatchMode::Literal));
+    let mut projector = KeywordOverlayProjector::default();
+    projector
+        .update(settings, true)
+        .expect("literal rule compiles");
+    let base_projection = projector.project(&base);
+    assert_eq!(base_projection.len(), 1);
+
+    // 备用屏提前返回空投影时不得污染之前已经缓存的主屏结果。
+    let mut alternate = base.clone();
+    alternate.modes.alternate_screen = true;
+    alternate.modes.screen_epoch += 1;
+    alternate.grid_epoch += 1;
+    assert!(projector.project(&alternate).is_empty());
+    assert!(Arc::ptr_eq(&base_projection, &projector.project(&base)));
+
+    // 同 revision 仅 grid_epoch 变化时不能复用旧命中，必须重新投影当前行。
+    let mut grid_changed = base.clone();
+    grid_changed.grid_epoch += 1;
+    grid_changed.rows = Arc::from([clean_row.clone()]);
+    assert!(projector.project(&grid_changed).is_empty());
+
+    // 同 revision 仅 screen_epoch 变化时也不能命中另一屏幕的缓存。
+    let mut screen_base = base.clone();
+    screen_base.grid_epoch += 2;
+    assert_eq!(projector.project(&screen_base).len(), 1);
+    let mut screen_changed = screen_base.clone();
+    screen_changed.modes.screen_epoch += 1;
+    screen_changed.rows = Arc::from([clean_row]);
+    assert!(projector.project(&screen_changed).is_empty());
 }

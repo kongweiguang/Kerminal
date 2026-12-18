@@ -184,11 +184,19 @@ impl CursorStyleTracker {
         self.conpty_mouse.recovery_eligible()
     }
 
-    /// 屏幕代次只随备用屏切换或复位变化，不受普通输出和区域滚动干扰。
+    /// 屏幕代次只随真实备用屏切换（1049）或 RIS 复位变化，不受普通输出干扰。
     ///
     /// @author kongweiguang
     pub(crate) fn screen_epoch(&self) -> u64 {
         self.screen_epoch
+    }
+
+    /// 同 session 位重连重建引擎时延续并推进屏幕代次，避免屏幕水印倒退或重复旧事件。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn restore_screen_epoch_after_reconnect(&mut self, next_epoch: u64) {
+        self.screen_epoch = next_epoch;
+        self.screen_alt = false;
     }
 
     /// 初始化一个全新 CSI 候选并清空上次有界参数缓存。
@@ -331,15 +339,17 @@ impl CursorStyleTracker {
                 continue;
             };
             match (mode, final_byte) {
-                (47 | 1047 | 1049, b'h') => {
-                    if mode == 1049 && !self.screen_alt {
+                // vte/Alacritty 0.26 仅实现 1049：47/1047 会被当作未知私有模式忽略，
+                // DECRQM 也回报 NotSupported；扫描器不得把它们当作备用屏或协商能力信号。
+                (1049, b'h') => {
+                    if !self.screen_alt {
                         self.screen_epoch = self.screen_epoch.wrapping_add(1);
                         self.screen_alt = true;
                     }
                     self.conpty_mouse.enter_alt_screen();
                 }
-                (47 | 1047 | 1049, b'l') => {
-                    if mode == 1049 && self.screen_alt {
+                (1049, b'l') => {
+                    if self.screen_alt {
                         self.screen_epoch = self.screen_epoch.wrapping_add(1);
                         self.screen_alt = false;
                     }

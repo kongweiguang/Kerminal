@@ -894,6 +894,7 @@ impl TerminalEngine {
     pub fn reset_for_reconnect(&mut self) -> Result<(), TerminalEngineError> {
         let next_revision = self.revision.wrapping_add(1);
         let next_grid_epoch = self.grid_epoch.wrapping_add(1);
+        let next_screen_epoch = self.cursor_style_tracker.screen_epoch().wrapping_add(1);
         let palette = self.palette;
         let mut output_capture = std::mem::take(&mut self.output_capture);
         output_capture.invalidate_active(TranscriptIncompleteReason::Reconnected);
@@ -909,6 +910,9 @@ impl TerminalEngine {
         fresh.revision = next_revision;
         fresh.last_grid_revision = next_revision;
         fresh.grid_epoch = next_grid_epoch;
+        fresh
+            .cursor_style_tracker
+            .restore_screen_epoch_after_reconnect(next_screen_epoch);
         fresh.observed_term_grid_epoch = fresh.term.grid_epoch();
         fresh.damage_history = VecDeque::from([(next_revision, (0..self.size.rows()).collect())]);
         *self = fresh;

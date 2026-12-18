@@ -55,6 +55,8 @@ struct CacheKey {
     row_count: usize,
     first_line: Option<i64>,
     last_line: Option<i64>,
+    grid_epoch: u64,
+    screen_epoch: u64,
     rule_generation: u64,
 }
 
@@ -144,8 +146,13 @@ impl KeywordOverlayProjector {
         Ok(true)
     }
 
-    /// 只投影当前可见快照；缓存键同时包含会话、引擎 revision 与视口，避免跨 Tab 复用坐标。
+    /// 全屏 TUI 使用备用屏时完全退出关键词高亮；搜索与选区仍由各自投影独立处理。
+    ///
+    /// 该判断必须位于缓存查询之前，避免备用屏快照命中普通屏的旧投影。
     pub fn project(&self, snapshot: &RenderSnapshot) -> Arc<[KeywordCellMatch]> {
+        if snapshot.modes.alternate_screen {
+            return Arc::from([]);
+        }
         if self.rules.is_empty() || snapshot.size.columns() == 0 {
             return Arc::from([]);
         }
@@ -181,6 +188,8 @@ pub(crate) struct KeywordTriggerTracker {
     order: VecDeque<KeywordTriggerIdentity>,
     initialized: bool,
     grid_epoch: Option<u64>,
+    screen_epoch: Option<u64>,
+    revision: Option<u64>,
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -196,7 +205,17 @@ const MAX_TRIGGER_EVENTS: usize = 32;
 const MAX_TRIGGER_SCANS: usize = MAX_TRIGGER_IDENTITIES;
 
 impl KeywordTriggerTracker {
-    /// 只为首次出现的匹配发事件；重绘、重复快照和历史上滚不重复通知。
+    /// 丢弃去重窗口并让下一帧普通屏重新建立基线；屏幕切换、备用屏与规则变化共用该动作。
+    fn invalidate_baseline(&mut self) {
+        self.seen.clear();
+        self.order.clear();
+        self.initialized = false;
+    }
+
+    /// 只为首次出现的匹配发事件；重绘、重复快照、历史上滚与备用屏内容不重复通知。
+    ///
+    /// 屏幕代次先于扫描比较：迟到的旧 revision 直接忽略，进入备用屏时只更新水位并失效基线，
+    /// 退出或异步采样跳过备用屏帧后通过代次变化重建基线，不补发普通屏历史内容。
     ///
     /// @author kongweiguang
     pub(crate) fn observe(
@@ -207,15 +226,27 @@ impl KeywordTriggerTracker {
         if self.settings.as_ref() != Some(settings) {
             self.rules = compile_rules(settings, false)?;
             self.settings = Some(settings.clone());
-            self.seen.clear();
-            self.order.clear();
-            self.initialized = false;
+            self.invalidate_baseline();
+            self.grid_epoch = None;
+            self.screen_epoch = None;
         }
-        if self.grid_epoch != Some(snapshot.grid_epoch) {
-            self.grid_epoch = Some(snapshot.grid_epoch);
-            self.seen.clear();
-            self.order.clear();
-            self.initialized = false;
+        if self
+            .revision
+            .is_some_and(|revision| snapshot.revision < revision)
+        {
+            return Ok(Vec::new());
+        }
+        self.revision = Some(snapshot.revision);
+        let generation_changed = self.grid_epoch != Some(snapshot.grid_epoch)
+            || self.screen_epoch != Some(snapshot.modes.screen_epoch);
+        self.grid_epoch = Some(snapshot.grid_epoch);
+        self.screen_epoch = Some(snapshot.modes.screen_epoch);
+        if snapshot.modes.alternate_screen {
+            self.invalidate_baseline();
+            return Ok(Vec::new());
+        }
+        if generation_changed || !self.initialized {
+            self.invalidate_baseline();
         }
         let mut events = Vec::new();
         let mut budget = MAX_TRIGGER_SCANS;
@@ -615,6 +646,9 @@ fn previous_char_boundary(text: &str, mut offset: usize) -> usize {
 }
 
 /// 用快照可见身份构成缓存键，滚屏、resize、输出和规则更新都会自然失效旧命中。
+///
+/// `grid_epoch` 覆盖 resize 与拓扑变化，`screen_epoch` 覆盖同块内备用屏进出；两者在屏幕切换时
+/// 都会推进，但分别对应坐标空间与屏幕控制序列代次，保留双字段避免单一来源缺失时误复用。
 fn projection_key(snapshot: &RenderSnapshot, rule_generation: u64) -> CacheKey {
     CacheKey {
         session_id: snapshot.session_id.clone(),
@@ -624,6 +658,8 @@ fn projection_key(snapshot: &RenderSnapshot, rule_generation: u64) -> CacheKey {
         row_count: snapshot.rows.len(),
         first_line: snapshot.rows.first().map(|row| row.absolute_line),
         last_line: snapshot.rows.last().map(|row| row.absolute_line),
+        grid_epoch: snapshot.grid_epoch,
+        screen_epoch: snapshot.modes.screen_epoch,
         rule_generation,
     }
 }
