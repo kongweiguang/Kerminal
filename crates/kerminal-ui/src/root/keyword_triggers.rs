@@ -8,7 +8,7 @@ use gpui_kit::Context;
 use kerminal_application::{
     platform::DesktopNotificationEvent,
     preferences::{TerminalKeywordHighlightSettings, settings::TerminalKeywordTriggerAction},
-    sessions::{RenderSnapshotRequest, UiSessionBinding},
+    sessions::{RenderSnapshotRequest, TerminalCommandContext, UiSessionBinding},
 };
 use kerminal_domain::{
     identity::{PaneId, SessionId, TabId},
@@ -29,10 +29,120 @@ fn snapshot_binding_is_stale(
     })
 }
 
+/// 同一会话的屏幕状态；`grid_epoch` 为 None 表示运行时上下文不提供网格水位。
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct KeywordScreenState {
+    session_id: SessionId,
+    screen_epoch: u64,
+    grid_epoch: Option<u64>,
+    alternate_screen: bool,
+}
+
+impl KeywordScreenState {
+    /// 会话、屏幕/网格代次与备用屏状态一致；普通输出 revision 不参与身份比较。
+    fn matches(&self, current: &Self) -> bool {
+        self.session_id == current.session_id
+            && self.screen_epoch == current.screen_epoch
+            && self.alternate_screen == current.alternate_screen
+            && match (self.grid_epoch, current.grid_epoch) {
+                (Some(expected), Some(current)) => expected == current,
+                _ => true,
+            }
+    }
+}
+
+/// 已冻结的关键词屏幕身份；预期目标与当前权威状态共享同一值对象比较规则。
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct KeywordScreenIdentity {
+    owner: SessionOwner,
+    session_generation: u64,
+    screen: KeywordScreenState,
+}
+
+impl KeywordScreenIdentity {
+    /// 从已校验绑定与快照冻结屏幕目标；异步通知闭包复制同一份身份。
+    fn from_binding_snapshot(binding: &UiSessionBinding, snapshot: &RenderSnapshot) -> Self {
+        Self::from_parts(
+            binding,
+            KeywordScreenState {
+                session_id: binding.session_id.clone(),
+                screen_epoch: snapshot.modes.screen_epoch,
+                grid_epoch: Some(snapshot.grid_epoch),
+                alternate_screen: snapshot.modes.alternate_screen,
+            },
+        )
+    }
+
+    /// 从已接受水位冻结屏幕目标；同步投递与异步通知共享同一份事件产生身份。
+    fn from_binding_watermark(
+        binding: &UiSessionBinding,
+        watermark: &KeywordScreenWatermark,
+    ) -> Self {
+        Self::from_parts(
+            binding,
+            KeywordScreenState {
+                session_id: watermark.session_id.clone(),
+                screen_epoch: watermark.screen_epoch,
+                grid_epoch: Some(watermark.grid_epoch),
+                alternate_screen: watermark.alternate_screen,
+            },
+        )
+    }
+
+    /// 从可见快照水位构造当前身份；会话归属与重连代次来自已校验绑定。
+    fn from_watermark(watermark: &KeywordScreenWatermark, binding: &UiSessionBinding) -> Self {
+        Self::from_binding_watermark(binding, watermark)
+    }
+
+    /// 从终端运行时权威上下文构造当前身份；上下文没有网格代次，因此忽略该项比较。
+    fn from_terminal_context(context: &TerminalCommandContext) -> Self {
+        Self {
+            owner: context.owner.clone(),
+            session_generation: context.session_generation,
+            screen: KeywordScreenState {
+                session_id: context.session_id.clone(),
+                screen_epoch: context.screen_epoch,
+                grid_epoch: None,
+                alternate_screen: context.alternate_screen,
+            },
+        }
+    }
+
+    /// 绑定提供 owner 与重连代次，快照/水位只提供屏幕状态。
+    fn from_parts(binding: &UiSessionBinding, screen: KeywordScreenState) -> Self {
+        Self {
+            owner: binding.owner.clone(),
+            session_generation: binding.session_generation,
+            screen,
+        }
+    }
+
+    /// 完整身份一致：owner、重连代次与普通屏身份同时匹配。
+    fn matches(&self, current: &Self) -> bool {
+        self.owner == current.owner
+            && self.session_generation == current.session_generation
+            && self.screen.matches(&current.screen)
+    }
+}
+
+/// 桌面通知最终投递复核：必须仍处于事件产生时的同一会话与普通屏代次。
+///
+/// @author kongweiguang
+fn keyword_notification_screen_is_current(
+    target: &KeywordScreenIdentity,
+    current: &TerminalCommandContext,
+) -> bool {
+    target.matches(&KeywordScreenIdentity::from_terminal_context(current))
+}
+
 /// 从当前可见快照提取最小屏幕水位，避免持有 Root 借用同时更新关键词会话。
 #[derive(Clone)]
 struct KeywordScreenWatermark {
     session_id: SessionId,
+    #[allow(
+        dead_code,
+        reason = "保留普通输出 revision 水位供回归核对，不参与屏幕身份失效判断"
+    )]
     revision: u64,
     grid_epoch: u64,
     screen_epoch: u64,
@@ -51,19 +161,39 @@ impl KeywordScreenWatermark {
         }
     }
 
-    /// 判断当前已观察快照是否已经越过候选快照，覆盖 revision 推进、备用屏切换与网格水文。
+    /// 判断当前已观察快照是否已越过候选快照的屏幕身份，覆盖备用屏切换与屏幕/网格代次变化。
+    ///
+    /// 同一普通屏的普通输出只推进 revision，不再把候选快照判定为过期；后续刷新由 dirty 合并调度。
+    #[allow(
+        dead_code,
+        reason = "供水位回归直接验证同一普通屏的 revision 推进不作废候选快照"
+    )]
     fn supersedes(&self, incoming: &RenderSnapshot) -> bool {
         self.supersedes_watermark(&Self::from_snapshot(incoming))
     }
 
-    /// 比较两份已冻结水位，供接受结果与同步投递通知/角标前复用同一权威屏幕判定。
+    /// 复用统一屏幕身份规则比较两份已冻结水位；任何一方缺少网格或身份不同均视为已越过。
+    #[allow(
+        dead_code,
+        reason = "供水位回归直接验证屏幕身份比较，生产路径复用同一底层函数"
+    )]
     fn supersedes_watermark(&self, incoming: &Self) -> bool {
-        self.session_id == incoming.session_id
-            && (self.revision > incoming.revision
-                || (self.revision >= incoming.revision
-                    && (self.screen_epoch > incoming.screen_epoch
-                        || self.grid_epoch > incoming.grid_epoch
-                        || (self.alternate_screen && !incoming.alternate_screen))))
+        if self.session_id != incoming.session_id {
+            return false;
+        }
+        let incoming_state = KeywordScreenState {
+            session_id: incoming.session_id.clone(),
+            screen_epoch: incoming.screen_epoch,
+            grid_epoch: Some(incoming.grid_epoch),
+            alternate_screen: incoming.alternate_screen,
+        };
+        let current_state = KeywordScreenState {
+            session_id: self.session_id.clone(),
+            screen_epoch: self.screen_epoch,
+            grid_epoch: Some(self.grid_epoch),
+            alternate_screen: self.alternate_screen,
+        };
+        !incoming_state.matches(&current_state)
     }
 }
 
@@ -125,10 +255,11 @@ impl KeywordSession {
         Some(std::mem::take(&mut self.dirty))
     }
 
-    /// 在结果被接受或投递前校验会话、绑定代次、输出脏位与最新权威屏幕水文。
+    /// 在结果被接受或投递前校验会话、绑定代次、规则代次与最新权威屏幕身份。
     ///
-    /// 普通屏快照在请求发起后可能已经被备用屏切换取代；这里统一在 tracker 观察前拒绝，
-    /// 避免旧普通屏命中触发通知或角标，也为后台标签和重连迟到结果使用同一套判定。
+    /// 普通输出只置 dirty 并推进 revision，同一普通屏的快照仍必须被消费，否则持续输出时
+    /// 每次快照都被拒，命中滚出视口后永久漏报。只有屏幕/网格代次、备用屏、规则或会话身份
+    /// 真正变化时才拒绝旧结果并按需重取或重建基线。
     fn snapshot_disposition(
         &self,
         context: &KeywordResultContext,
@@ -141,23 +272,29 @@ impl KeywordSession {
         if let Some(installed) = context.installed_binding.as_ref()
             && installed != binding
         {
+            if installed.session_id != binding.session_id || installed.owner != binding.owner {
+                return KeywordSnapshotDisposition::Drop;
+            }
             return if installed.session_generation > binding.session_generation {
                 KeywordSnapshotDisposition::Retry
             } else {
                 KeywordSnapshotDisposition::Drop
             };
         }
-        if context.settings_changed || context.observed_newer_output {
-            return KeywordSnapshotDisposition::Retry;
-        }
         if snapshot_binding_is_stale(self.binding.as_ref(), binding) {
             return KeywordSnapshotDisposition::Drop;
         }
-        if context
-            .latest_observed
-            .as_ref()
-            .is_some_and(|observed| observed.supersedes(snapshot))
-        {
+        if context.settings_changed {
+            return KeywordSnapshotDisposition::Retry;
+        }
+        let target = KeywordScreenIdentity::from_binding_snapshot(binding, snapshot);
+        if let Some(latest) = context.latest_observed.as_ref() {
+            let current = KeywordScreenIdentity::from_watermark(latest, binding);
+            if !target.matches(&current) {
+                return KeywordSnapshotDisposition::Retry;
+            }
+        } else if context.observed_newer_output {
+            // 无可见水位时无法证明仍是同一屏幕；dirty 保守要求重取一次，避免后台旧屏结果误消费。
             return KeywordSnapshotDisposition::Retry;
         }
         KeywordSnapshotDisposition::Accept
@@ -292,11 +429,8 @@ impl RootView {
                     // 快照生成后再次读取同会话实时上下文；若期间换代、换 owner 或切屏，
                     // 早于输出事件到达的旧普通屏快照也不能回到 UI 建立基线或投递通知。
                     let latest = sessions.terminal_command_context(query_session).await?;
-                    if latest.session_id != binding.session_id
-                        || latest.owner != binding.owner
-                        || latest.session_generation != binding.session_generation
-                        || latest.alternate_screen != snapshot.modes.alternate_screen
-                    {
+                    let target = KeywordScreenIdentity::from_binding_snapshot(&binding, &snapshot);
+                    if !target.matches(&KeywordScreenIdentity::from_terminal_context(&latest)) {
                         return Err(kerminal_application::AppError::conflict(
                             "终端关键词屏幕状态已变化",
                         ));
@@ -327,6 +461,7 @@ impl RootView {
                 let Some(observed_newer_output) = state.complete_request(request) else {
                     return;
                 };
+                // 同屏消费后仍 dirty 时只合并调度下一次读取，保持单请求在途并在停止输出后收敛。
                 let mut dirty = observed_newer_output || settings_changed;
                 let mut accepted_binding = None;
                 let mut accepted_watermark = None;
@@ -372,6 +507,14 @@ impl RootView {
                             event = "KEYWORD_SNAPSHOT_STALE",
                             code = error.public_code().as_str()
                         );
+                        // 会话关闭或取消是终态，立即终止 dirty 重试；冲突屏幕仍由输出脏位按需重取。
+                        if matches!(
+                            error.public_code(),
+                            kerminal_application::PublicErrorCode::Cancelled
+                                | kerminal_application::PublicErrorCode::NotFound
+                        ) {
+                            dirty = false;
+                        }
                         Vec::new()
                     }
                     Err(error) => {
@@ -392,9 +535,10 @@ impl RootView {
 
     /// 微点只标记非活动标签；桌面通知复用共享窗口状态和终端冷却策略。
     ///
-    /// 同步投递前再次核对当前会话仍处于 Ready 且最新观察到的屏幕水位未被备用屏/新画面越过，
-    /// 防止刚被接受的普通屏事件在投递前落到已经切换的标签。
-    /// 后台桌面通知异步复核 generation 时同时拒绝已经进入备用屏的会话。
+    /// 同步投递前复用统一屏幕身份规则核对最新可见快照，防止同屏普通输出误拦合法命中，
+    /// 同时拒绝刚被接受的普通屏事件在投递前遇到备用屏切换或屏幕代次变化。
+    /// 后台桌面通知闭包冻结同一会话/普通屏目标，异步复核 generation 与 screen_epoch，
+    /// 快速往返备用屏、RIS、重连及关闭后的旧通知一律拦截。
     /// Agent 终端当前只共用高亮绘制，不经过此后台触发入口。
     ///
     /// @author kongweiguang
@@ -415,10 +559,12 @@ impl RootView {
         {
             return;
         }
+        let screen_target = KeywordScreenIdentity::from_binding_watermark(binding, accepted);
         if self
             .snapshot_for_session(&binding.session_id)
             .is_some_and(|current| {
-                KeywordScreenWatermark::from_snapshot(current).supersedes_watermark(accepted)
+                let current = KeywordScreenWatermark::from_snapshot(current);
+                !screen_target.matches(&KeywordScreenIdentity::from_watermark(&current, binding))
             })
         {
             return;
@@ -434,7 +580,7 @@ impl RootView {
                     };
                     let executor = self.services.executor.clone();
                     let sessions = self.services.sessions.clone();
-                    let binding = binding.clone();
+                    let screen_target = screen_target.clone();
                     let rule_id = event.rule_id;
                     let title = crate::locale::text("终端关键词", "Terminal keyword").to_string();
                     let body = crate::locale::text(
@@ -446,26 +592,21 @@ impl RootView {
                         let result = executor
                             .run(move |_| async move {
                                 let current = sessions
-                                    .terminal_command_context(binding.session_id.clone())
+                                    .terminal_command_context(
+                                        screen_target.screen.session_id.clone(),
+                                    )
                                     .await?;
-                                if current.session_id != binding.session_id
-                                    || current.owner != binding.owner
-                                    || current.session_generation != binding.session_generation
+                                if !keyword_notification_screen_is_current(&screen_target, &current)
                                 {
                                     return Err(kerminal_application::AppError::cancelled(
-                                        "终端关键词目标已变化",
-                                    ));
-                                }
-                                if current.alternate_screen {
-                                    return Err(kerminal_application::AppError::cancelled(
-                                        "终端已进入备用屏",
+                                        "终端关键词屏幕代次已变化",
                                     ));
                                 }
                                 let visibility = notifications.window_visibility()?;
                                 notifications
                                     .notify(
                                         DesktopNotificationEvent::TerminalNotification {
-                                            session_id: binding.session_id,
+                                            session_id: screen_target.screen.session_id,
                                             title: Some(title),
                                             body,
                                         },

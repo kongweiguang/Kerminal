@@ -135,6 +135,7 @@ fn terminal_context_rejects_stale_versions_and_unavailable_projection() {
         prompt_ready: true,
         prompt_line_empty: false,
         alternate_screen: false,
+        screen_epoch: 0,
         availability: TerminalCommandAvailability::Available,
     };
     assert!(context_matches(&query, &runtime));

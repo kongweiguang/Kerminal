@@ -38,6 +38,7 @@ fn available_context(
         prompt_ready: true,
         prompt_line_empty: true,
         alternate_screen: false,
+        screen_epoch: 0,
         availability: TerminalCommandAvailability::Available,
     }
 }

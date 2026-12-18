@@ -282,7 +282,7 @@ fn rdp_switch_isolates_right_rail_and_keeps_agent_binding(app: &mut TestAppConte
             root.install_pane_input_handler(binding.clone(), TerminalCommandContext {
                 session_id: session_id.clone(), owner: binding.owner.clone(), session_generation: 1,
                 prompt_epoch: 0, input_generation: 0, shell_dialect: RemoteShellDialect::Posix,
-                prompt_ready: false, prompt_line_empty: false, alternate_screen: false,
+                prompt_ready: false, prompt_line_empty: false, alternate_screen: false, screen_epoch: 0,
                 availability: TerminalCommandAvailability::Unavailable(TerminalCommandUnavailableReason::PromptNotReady),
             }, window, cx);
             root.refresh_workspace_views(cx);

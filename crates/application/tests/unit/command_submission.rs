@@ -344,6 +344,7 @@ fn context(
         prompt_ready: true,
         prompt_line_empty,
         alternate_screen: false,
+        screen_epoch: 0,
         availability,
     }
 }

@@ -367,6 +367,8 @@ pub struct TerminalCommandContext {
     /// 只有自 OSC 133 A 后 runtime 未接受输入字节时为 true；不读取 readline buffer。
     pub prompt_line_empty: bool,
     pub alternate_screen: bool,
+    /// 与屏幕模式同锁读取的屏幕代次；普通输出不变，备用屏切换、快速往返与 RIS 复位递增。
+    pub screen_epoch: u64,
     /// 命令建议只能在 Available 时显示或接受。
     pub availability: TerminalCommandAvailability,
 }

@@ -902,6 +902,7 @@ fn world_with_origin(
         prompt_ready: true,
         prompt_line_empty: true,
         alternate_screen: false,
+        screen_epoch: 0,
         availability: TerminalCommandAvailability::Available,
     };
     let sessions = Arc::new(MemorySessions::new(info, context, mode));

@@ -5560,7 +5560,9 @@ fn terminal_command_context_from_state(
 ) -> TerminalCommandContext {
     let owner = state.info.owner.clone();
     let lifecycle = state.info.lifecycle;
-    let alternate_screen = state.engine.input_modes().alternate_screen;
+    let modes = state.engine.input_modes();
+    let alternate_screen = modes.alternate_screen;
+    let screen_epoch = modes.screen_epoch;
     let active_command = shell
         .active_command
         .as_ref()
@@ -5606,6 +5608,7 @@ fn terminal_command_context_from_state(
         prompt_ready,
         prompt_line_empty,
         alternate_screen,
+        screen_epoch,
         availability: unavailable_reason.map_or(
             TerminalCommandAvailability::Available,
             TerminalCommandAvailability::Unavailable,

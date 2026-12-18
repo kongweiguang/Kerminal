@@ -823,6 +823,7 @@ impl LiveSession {
             prompt_ready: false,
             prompt_line_empty: false,
             alternate_screen: false,
+            screen_epoch: 0,
             availability: TerminalCommandAvailability::Unavailable(
                 TerminalCommandUnavailableReason::ShellIntegrationNotObserved,
             ),

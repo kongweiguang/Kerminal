@@ -42,6 +42,7 @@ fn host_signals_reject_old_generation_and_unrelated_session_context() {
         prompt_ready: false,
         prompt_line_empty: false,
         alternate_screen: false,
+        screen_epoch: 0,
         availability: TerminalCommandAvailability::Unavailable(
             TerminalCommandUnavailableReason::NonUiOwner,
         ),
