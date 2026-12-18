@@ -1283,28 +1283,19 @@ fn decode_authentication(
         kind: credential_kind,
         scope,
     } = reference_context;
-    let mode = match auth_type {
-        "agent" => HostAuthenticationMode::Agent,
-        "password" => HostAuthenticationMode::Password,
-        "key" => HostAuthenticationMode::PrivateKey,
-        _ => return Err(corrupt_host(HostDocumentError::InvalidAuthentication)),
-    };
+    let fields = AuthenticationFieldPresence::new(
+        secret_ref.is_some(),
+        key_path.is_some(),
+        passphrase_ref.is_some(),
+    );
+    let mode = validate_authentication_fields(protocol, auth_type, fields)
+        .map_err(|_| corrupt_host(HostDocumentError::InvalidAuthentication))?;
     if !matches!(protocol, RemoteProtocol::Ssh | RemoteProtocol::Sftp) {
-        if protocol == RemoteProtocol::Rdp && mode != HostAuthenticationMode::PrivateKey {
-            return Ok((mode, None));
-        }
-        if matches!(protocol, RemoteProtocol::Telnet | RemoteProtocol::Serial)
-            && mode == HostAuthenticationMode::Agent
-        {
-            return Ok((mode, None));
-        }
-        if protocol == RemoteProtocol::Rdp {
-            return Err(corrupt_host(HostDocumentError::InvalidAuthentication));
-        }
         return Ok((mode, None));
     }
     let authentication = match mode {
         HostAuthenticationMode::Agent => Some(SshAuthentication::Agent),
+        HostAuthenticationMode::NoAuth => Some(SshAuthentication::NoAuth),
         HostAuthenticationMode::Password => secret_ref
             .map(|reference| {
                 decode_credential(
@@ -1882,8 +1873,11 @@ fn apply_authentication(
     rdp_password: Option<&CredentialRef>,
 ) -> AppResult<()> {
     if protocol == RemoteProtocol::Rdp {
-        if authentication_mode == HostAuthenticationMode::PrivateKey {
-            return Err(AppError::invalid("RDP 不支持私钥认证"));
+        if !matches!(
+            authentication_mode,
+            HostAuthenticationMode::Agent | HostAuthenticationMode::Password
+        ) {
+            return Err(AppError::invalid("RDP 不支持该认证模式"));
         }
         set_string(
             root,
@@ -1928,7 +1922,7 @@ fn apply_authentication(
     Ok(())
 }
 
-/// 将三种历史 SSH 认证模式映射到路径或引用字段，不写入秘密正文。
+/// 将当前 SSH 认证模式映射到路径或引用字段，不写入秘密正文。
 fn write_auth_fields(
     table: &mut Table,
     mode: HostAuthenticationMode,
@@ -1937,6 +1931,12 @@ fn write_auth_fields(
     match (mode, authentication) {
         (HostAuthenticationMode::Agent, None | Some(SshAuthentication::Agent)) => {
             set_string(table, "auth_type", "agent");
+            for field in ["credential_ref", "secret_ref", "key_passphrase_ref"] {
+                table.remove(field);
+            }
+        }
+        (HostAuthenticationMode::NoAuth, None | Some(SshAuthentication::NoAuth)) => {
+            set_string(table, "auth_type", "none");
             for field in ["credential_ref", "secret_ref", "key_passphrase_ref"] {
                 table.remove(field);
             }
@@ -2000,7 +2000,7 @@ fn validate_auth_reference(
     scope: &str,
 ) -> AppResult<()> {
     match authentication {
-        SshAuthentication::Agent => Ok(()),
+        SshAuthentication::Agent | SshAuthentication::NoAuth => Ok(()),
         SshAuthentication::Password { secret } => validate_credential_reference(
             secret,
             host_id,
@@ -2093,6 +2093,7 @@ fn authentication_matches_mode(
     matches!(
         (mode, authentication),
         (HostAuthenticationMode::Agent, SshAuthentication::Agent)
+            | (HostAuthenticationMode::NoAuth, SshAuthentication::NoAuth)
             | (
                 HostAuthenticationMode::Password,
                 SshAuthentication::Password { .. }
@@ -2174,16 +2175,135 @@ fn ensure_table<'a>(table: &'a mut Table, key: &str) -> AppResult<&'a mut Table>
         .ok_or_else(|| corrupt_host(HostDocumentError::InvalidNestedTable))
 }
 
+/// 将已冻结的协议 token 解析为领域枚举，供解码与共享认证校验复用。
+fn protocol_from_token(value: &str) -> Option<RemoteProtocol> {
+    match value {
+        "ssh" => Some(RemoteProtocol::Ssh),
+        "sftp" => Some(RemoteProtocol::Sftp),
+        "telnet" => Some(RemoteProtocol::Telnet),
+        "serial" => Some(RemoteProtocol::Serial),
+        "rdp" => Some(RemoteProtocol::Rdp),
+        _ => None,
+    }
+}
+
 /// 使用显式协议白名单解码，避免把未知未来值误判为 SSH。
 fn parse_protocol(value: &str) -> AppResult<RemoteProtocol> {
-    match value {
-        "ssh" => Ok(RemoteProtocol::Ssh),
-        "sftp" => Ok(RemoteProtocol::Sftp),
-        "telnet" => Ok(RemoteProtocol::Telnet),
-        "serial" => Ok(RemoteProtocol::Serial),
-        "rdp" => Ok(RemoteProtocol::Rdp),
-        _ => Err(corrupt_host(HostDocumentError::InvalidProtocol)),
+    protocol_from_token(value).ok_or_else(|| corrupt_host(HostDocumentError::InvalidProtocol))
+}
+
+/// 主机与跳板认证配置中三项持久化凭据字段的存在状态。
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct AuthenticationFieldPresence {
+    has_secret_ref: bool,
+    has_private_key_path: bool,
+    has_key_passphrase_ref: bool,
+}
+
+impl AuthenticationFieldPresence {
+    /// 以字段存在性构造组合校验输入，避免调用方各自解释字段名映射。
+    pub(crate) const fn new(
+        has_secret_ref: bool,
+        has_private_key_path: bool,
+        has_key_passphrase_ref: bool,
+    ) -> Self {
+        Self {
+            has_secret_ref,
+            has_private_key_path,
+            has_key_passphrase_ref,
+        }
     }
+
+    /// 任一引用/路径字段存在时返回 true，用于完全无凭据的认证模式。
+    const fn any(self) -> bool {
+        self.has_secret_ref || self.has_private_key_path || self.has_key_passphrase_ref
+    }
+}
+
+/// 共享认证校验失败类别，供配置启动校验保留区分错误文案、解析层统一失败。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum AuthenticationFieldError {
+    UnsupportedMode,
+    InvalidFieldCombination,
+}
+
+/// 统一解析 host 认证模式 token，供读取和配置校验共用同一枚举白名单。
+/// @author kongweiguang
+fn parse_auth_type(value: &str) -> Option<HostAuthenticationMode> {
+    match value {
+        "agent" => Some(HostAuthenticationMode::Agent),
+        "password" => Some(HostAuthenticationMode::Password),
+        "key" => Some(HostAuthenticationMode::PrivateKey),
+        "none" => Some(HostAuthenticationMode::NoAuth),
+        _ => None,
+    }
+}
+
+/// 统一判断各协议允许的持久化认证模式，避免读取校验与文件校验漂移。
+/// @author kongweiguang
+fn authentication_mode_supported(protocol: RemoteProtocol, mode: HostAuthenticationMode) -> bool {
+    match protocol {
+        RemoteProtocol::Ssh | RemoteProtocol::Sftp => true,
+        RemoteProtocol::Rdp => {
+            matches!(
+                mode,
+                HostAuthenticationMode::Agent | HostAuthenticationMode::Password
+            )
+        }
+        RemoteProtocol::Telnet | RemoteProtocol::Serial => {
+            matches!(mode, HostAuthenticationMode::Agent)
+        }
+    }
+}
+
+/// 校验协议、auth_type 与凭据字段组合的唯一规则；解析层与启动校验必须共用此入口。
+///
+/// SSH/SFTP 的 Agent 与 none 拒绝任何凭据字段；密码只允许 secret_ref；私钥允许
+/// 路径与两个引用；RDP 仅 Agent/密码且允许原有 secret_ref；Telnet/串口只允许无引用 Agent。
+/// @author kongweiguang
+pub(crate) fn validate_authentication_fields(
+    protocol: RemoteProtocol,
+    auth_type: &str,
+    fields: AuthenticationFieldPresence,
+) -> Result<HostAuthenticationMode, AuthenticationFieldError> {
+    let mode = parse_auth_type(auth_type).ok_or(AuthenticationFieldError::UnsupportedMode)?;
+    if !authentication_mode_supported(protocol, mode) {
+        return Err(AuthenticationFieldError::UnsupportedMode);
+    }
+    let valid = match (protocol, mode) {
+        (
+            RemoteProtocol::Ssh | RemoteProtocol::Sftp,
+            HostAuthenticationMode::Agent | HostAuthenticationMode::NoAuth,
+        ) => !fields.any(),
+        (RemoteProtocol::Ssh | RemoteProtocol::Sftp, HostAuthenticationMode::Password) => {
+            !fields.has_private_key_path && !fields.has_key_passphrase_ref
+        }
+        (RemoteProtocol::Ssh | RemoteProtocol::Sftp, HostAuthenticationMode::PrivateKey) => true,
+        (RemoteProtocol::Rdp, HostAuthenticationMode::Agent | HostAuthenticationMode::Password) => {
+            !fields.has_private_key_path && !fields.has_key_passphrase_ref
+        }
+        (RemoteProtocol::Telnet | RemoteProtocol::Serial, HostAuthenticationMode::Agent) => {
+            !fields.any()
+        }
+        _ => false,
+    };
+    if valid {
+        Ok(mode)
+    } else {
+        Err(AuthenticationFieldError::InvalidFieldCombination)
+    }
+}
+
+/// 以配置文本中的协议名复用同一认证组合规则，避免启动校验另写一份分支。
+/// @author kongweiguang
+pub(crate) fn validate_authentication_fields_for_protocol_name(
+    protocol: &str,
+    auth_type: &str,
+    fields: AuthenticationFieldPresence,
+) -> Result<HostAuthenticationMode, AuthenticationFieldError> {
+    let protocol =
+        protocol_from_token(protocol).ok_or(AuthenticationFieldError::UnsupportedMode)?;
+    validate_authentication_fields(protocol, auth_type, fields)
 }
 
 /// 返回当前 host 文档所需的规范协议 token。

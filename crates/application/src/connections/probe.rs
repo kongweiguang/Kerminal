@@ -639,6 +639,9 @@ fn resolve_authentication(
             HostAuthenticationMode::Password,
             Some(authentication @ SshAuthentication::Password { .. }),
         ) => Ok(authentication),
+        (HostAuthenticationMode::NoAuth, None | Some(SshAuthentication::NoAuth)) => {
+            Ok(SshAuthentication::NoAuth)
+        }
         (
             HostAuthenticationMode::PrivateKey,
             Some(authentication @ SshAuthentication::PrivateKey { .. }),

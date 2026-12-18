@@ -17,7 +17,7 @@ use std::{
 
 use async_trait::async_trait;
 use kerminal_application::{
-    AppError, AppResult,
+    AppError, AppResult, AuthenticationFailureDetail, AuthenticationFailureReason,
     connections::{
         AsyncDuplex, ChangedHostKey, CommandEvent, CommandStreamHandle, ConnectionIntent,
         CredentialResolver, HostConnectionRepository, HostKeyIdentity, HostKeyStatus,
@@ -37,7 +37,7 @@ use kerminal_domain::{
     identity::HostId,
 };
 use russh::{
-    ChannelMsg,
+    ChannelMsg, MethodKind,
     client::{self, AuthResult, Handle, Msg},
     keys::{
         HashAlg, PrivateKeyWithHashAlg,
@@ -850,16 +850,26 @@ impl RemoteConnectionHandle for RusshPeer {
         cancel: CancellationToken,
     ) -> AppResult<TunnelChannelHandle> {
         validate_tunnel_endpoint(&request.destination)?;
+        let deadline = tokio::time::Instant::now() + self.operation_timeout;
         let channel = {
             let handle = tokio::select! {
-                _ = self.shutdown.cancelled() => return Err(AppError::cancelled("SSH lease is closing")),
-                handle = self.target.handle.lock() => handle,
-            };
-            self.ensure_open()?;
-            tokio::select! {
+                biased;
                 _ = self.shutdown.cancelled() => return Err(AppError::cancelled("SSH lease is closing")),
                 _ = cancel.cancelled() => return Err(AppError::cancelled("SSH tunnel 请求已取消")),
-                result = tokio::time::timeout(self.operation_timeout, handle.channel_open_direct_tcpip(request.destination.host.clone(), u32::from(request.destination.port), "127.0.0.1", 0)) => match result {
+                result = tokio::time::timeout_at(deadline, self.target.handle.lock()) => match result {
+                    Ok(handle) => handle,
+                    Err(_) => return Err(AppError::timeout("SSH tunnel channel")),
+                },
+            };
+            self.ensure_open()?;
+            if tokio::time::Instant::now() >= deadline {
+                return Err(AppError::timeout("SSH tunnel channel"));
+            }
+            tokio::select! {
+                biased;
+                _ = self.shutdown.cancelled() => return Err(AppError::cancelled("SSH lease is closing")),
+                _ = cancel.cancelled() => return Err(AppError::cancelled("SSH tunnel 请求已取消")),
+                result = tokio::time::timeout_at(deadline, handle.channel_open_direct_tcpip(request.destination.host.clone(), u32::from(request.destination.port), "127.0.0.1", 0)) => match result {
                     Ok(Ok(channel)) => channel,
                     Ok(Err(error)) => return Err(russh_error("SSH direct-tcpip channel 打开失败", error)),
                     Err(_) => return Err(AppError::timeout("SSH tunnel channel")),
@@ -897,8 +907,10 @@ impl RemoteConnectionHandle for RusshPeer {
             self.forward_router
                 .register(u32::from(request.bind_port), sender.clone())?;
         }
+        let deadline = tokio::time::Instant::now() + self.operation_timeout;
         let port = {
             let handle = tokio::select! {
+                biased;
                 _ = self.shutdown.cancelled() => {
                     self.forward_router.remove_request(request.bind_port);
                     return Err(AppError::cancelled("SSH lease is closing"));
@@ -907,16 +919,27 @@ impl RemoteConnectionHandle for RusshPeer {
                     self.forward_router.remove_request(request.bind_port);
                     return Err(AppError::cancelled("SSH remote-forward 请求已取消"));
                 }
-                handle = self.target.handle.lock() => handle,
+                result = tokio::time::timeout_at(deadline, self.target.handle.lock()) => match result {
+                    Ok(handle) => handle,
+                    Err(_) => {
+                        self.forward_router.remove_request(request.bind_port);
+                        return Err(AppError::timeout("SSH remote-forward"));
+                    }
+                },
             };
             if let Err(error) = self.ensure_open() {
                 self.forward_router.remove_request(request.bind_port);
                 return Err(error);
             }
+            if tokio::time::Instant::now() >= deadline {
+                self.forward_router.remove_request(request.bind_port);
+                return Err(AppError::timeout("SSH remote-forward"));
+            }
             let result = tokio::select! {
+                biased;
                 _ = self.shutdown.cancelled() => Err(RemoteForwardRequestFailure::Unknown(AppError::cancelled("SSH lease is closing"))),
                 _ = cancel.cancelled() => Err(RemoteForwardRequestFailure::Unknown(AppError::cancelled("SSH remote-forward 请求已取消"))),
-                result = tokio::time::timeout(self.operation_timeout, handle.tcpip_forward(request.bind_host.clone(), u32::from(request.bind_port))) => match result {
+                result = tokio::time::timeout_at(deadline, handle.tcpip_forward(request.bind_host.clone(), u32::from(request.bind_port))) => match result {
                     Ok(Ok(port)) => Ok(port),
                     Ok(Err(error)) => {
                         let definitive = is_definitive_remote_forward_request_failure(&error);
@@ -1107,16 +1130,25 @@ impl RusshPeer {
         &self,
         cancel: &CancellationToken,
     ) -> AppResult<russh::Channel<Msg>> {
+        let deadline = tokio::time::Instant::now() + self.operation_timeout;
         let handle = tokio::select! {
+            biased;
             _ = self.shutdown.cancelled() => return Err(AppError::cancelled("SSH lease is closing")),
             _ = cancel.cancelled() => return Err(AppError::cancelled("SSH session channel 请求已取消")),
-            handle = self.target.handle.lock() => handle,
+            result = tokio::time::timeout_at(deadline, self.target.handle.lock()) => match result {
+                Ok(handle) => handle,
+                Err(_) => return Err(AppError::timeout("SSH session channel")),
+            },
         };
         self.ensure_open()?;
+        if tokio::time::Instant::now() >= deadline {
+            return Err(AppError::timeout("SSH session channel"));
+        }
         tokio::select! {
+            biased;
             _ = self.shutdown.cancelled() => Err(AppError::cancelled("SSH lease is closing")),
             _ = cancel.cancelled() => Err(AppError::cancelled("SSH session channel 请求已取消")),
-            result = tokio::time::timeout(self.operation_timeout, handle.channel_open_session()) => match result {
+            result = tokio::time::timeout_at(deadline, handle.channel_open_session()) => match result {
                 Ok(Ok(channel)) => Ok(channel),
                 Ok(Err(error)) => Err(russh_error("SSH session channel 打开失败", error)),
                 Err(_) => Err(AppError::timeout("SSH session channel")),
@@ -1668,7 +1700,11 @@ async fn connect_route(
                 .get(index + 1)
                 .cloned()
                 .ok_or_else(|| AppError::infrastructure("SSH route hop is missing"))?;
+            // 跳板 direct-tcpip 的锁等待与 channel 打开共享同一次有界预算，避免排队时无限挂起。
+            let jump_deadline =
+                tokio::time::Instant::now() + connect_timeout(profile.connect_timeout_ms);
             let handle = tokio::select! {
+                biased;
                 _ = cancel.cancelled() => {
                     let _ = disconnect_sessions(
                         sessions.sessions(),
@@ -1679,11 +1715,24 @@ async fn connect_route(
                     .await;
                     return Err(AppError::cancelled("SSH jump connection cancelled"));
                 }
-                handle = session.handle.lock() => handle,
+                result = tokio::time::timeout_at(jump_deadline, session.handle.lock()) => match result {
+                    Ok(handle) => handle,
+                    Err(_) => {
+                        let _ = disconnect_sessions(
+                            sessions.sessions(),
+                            &pending_cleanup,
+                            &reservation,
+                            "Kerminal SSH jump lock timed out",
+                        )
+                        .await;
+                        return Err(AppError::timeout("SSH jump channel"));
+                    }
+                },
             };
             let open_result = tokio::select! {
+                biased;
                 _ = cancel.cancelled() => Err(AppError::cancelled("SSH jump connection cancelled")),
-                result = tokio::time::timeout(connect_timeout(profile.connect_timeout_ms), handle.channel_open_direct_tcpip(next.endpoint.host.clone(), u32::from(next.endpoint.port), "127.0.0.1", 0)) => match result {
+                result = tokio::time::timeout_at(jump_deadline, handle.channel_open_direct_tcpip(next.endpoint.host.clone(), u32::from(next.endpoint.port), "127.0.0.1", 0)) => match result {
                     Ok(Ok(channel)) => Ok(channel),
                     Ok(Err(error)) => Err(russh_error("SSH jump channel open failed", error)),
                     Err(_) => Err(AppError::timeout("SSH jump channel")),
@@ -1821,7 +1870,83 @@ fn make_peer_session(
     })
 }
 
-/// 仅在密钥可信后解析一次凭据，并按 host profile 认证当前 route hop。
+/// 为单次认证步骤统一附加取消与绝对截止时间，防止锁等待或服务器无响应绕过预算。
+async fn run_auth_step<T, F>(
+    cancel: &CancellationToken,
+    deadline: tokio::time::Instant,
+    cancel_message: &'static str,
+    timeout_operation: &'static str,
+    future: F,
+) -> AppResult<T>
+where
+    F: Future<Output = AppResult<T>>,
+{
+    // 已过期或被取消时不能先轮询 future 一次，否则锁/网络副作用可能越过预算。
+    if cancel.is_cancelled() {
+        return Err(AppError::cancelled(cancel_message));
+    }
+    if tokio::time::Instant::now() >= deadline {
+        return Err(AppError::timeout(timeout_operation));
+    }
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err(AppError::cancelled(cancel_message)),
+        result = tokio::time::timeout_at(deadline, future) => match result {
+            Ok(result) => result,
+            Err(_) => Err(AppError::timeout(timeout_operation)),
+        },
+    }
+}
+
+/// 在认证预算内取得 session handle 锁，锁等待同样可取消且不会无限阻塞。
+async fn acquire_auth_handle<'a>(
+    session: &'a Arc<RusshPeerSession>,
+    cancel: &CancellationToken,
+    deadline: tokio::time::Instant,
+) -> AppResult<tokio::sync::MutexGuard<'a, Handle<RusshHandler>>> {
+    run_auth_step(
+        cancel,
+        deadline,
+        "SSH authentication cancelled",
+        "SSH authentication",
+        async { Ok(session.handle.lock().await) },
+    )
+    .await
+}
+
+/// 把服务端公布的方法名转换为脱敏诊断列表；空列表保持为空，不推断不支持任何认证。
+fn auth_failure_methods(remaining_methods: &russh::MethodSet) -> Vec<String> {
+    remaining_methods.iter().map(String::from).collect()
+}
+
+/// 统一把 russh 认证结果映射为成功或带脱敏诊断的稳定认证失败错误。
+fn finish_auth_result(
+    result: AuthResult,
+    rejected_reason: AuthenticationFailureReason,
+) -> AppResult<()> {
+    match result {
+        AuthResult::Success => Ok(()),
+        AuthResult::Failure {
+            remaining_methods,
+            partial_success,
+        } => Err(AppError::authentication_failed_with_detail(
+            AuthenticationFailureDetail::new(
+                if partial_success {
+                    AuthenticationFailureReason::AdditionalAuthenticationRequired
+                } else {
+                    rejected_reason
+                },
+                auth_failure_methods(&remaining_methods),
+            ),
+        )),
+    }
+}
+
+/// 仅在密钥可信后解析一次凭据，并以同一绝对截止时间完成当前 route hop 的认证。
+///
+/// 显式无认证先发送 none；仅当服务器未要求额外认证且明确公布 password 时，
+/// 才在同一预算内发送一次空密码，绝不读取本机 SSH Agent。
+/// @author kongweiguang
 async fn authenticate_peer(
     session: &Arc<RusshPeerSession>,
     authentication: &SshAuthentication,
@@ -1830,23 +1955,92 @@ async fn authenticate_peer(
     timeout_ms: u64,
 ) -> AppResult<()> {
     let username = session.endpoint.username.clone();
-    let result = match authentication {
+    let deadline = tokio::time::Instant::now() + connect_timeout(timeout_ms);
+    match authentication {
+        SshAuthentication::NoAuth => {
+            let mut handle = acquire_auth_handle(session, cancel, deadline).await?;
+            let first = run_auth_step(
+                cancel,
+                deadline,
+                "SSH authentication cancelled",
+                "SSH authentication",
+                async {
+                    handle
+                        .authenticate_none(username.clone())
+                        .await
+                        .map_err(|error| russh_error("SSH none authentication failed", error))
+                },
+            )
+            .await?;
+            let AuthResult::Failure {
+                remaining_methods,
+                partial_success,
+            } = first
+            else {
+                return Ok(());
+            };
+            if partial_success {
+                return Err(AppError::authentication_failed_with_detail(
+                    AuthenticationFailureDetail::new(
+                        AuthenticationFailureReason::AdditionalAuthenticationRequired,
+                        auth_failure_methods(&remaining_methods),
+                    ),
+                ));
+            }
+            if !remaining_methods.contains(&MethodKind::Password) {
+                return Err(AppError::authentication_failed_with_detail(
+                    AuthenticationFailureDetail::new(
+                        AuthenticationFailureReason::NoAuthRejected,
+                        auth_failure_methods(&remaining_methods),
+                    ),
+                ));
+            }
+            let second = run_auth_step(
+                cancel,
+                deadline,
+                "SSH authentication cancelled",
+                "SSH authentication",
+                async {
+                    handle
+                        .authenticate_password(username, String::new())
+                        .await
+                        .map_err(|error| {
+                            russh_error("SSH empty-password authentication failed", error)
+                        })
+                },
+            )
+            .await?;
+            finish_auth_result(second, AuthenticationFailureReason::NoAuthRejected)
+        }
         SshAuthentication::Password { secret } => {
-            let credential = credentials.resolve(secret, cancel).await?;
+            let credential = run_auth_step(
+                cancel,
+                deadline,
+                "SSH authentication cancelled",
+                "SSH credential resolution",
+                async { credentials.resolve(secret, cancel).await },
+            )
+            .await?;
             let ResolvedCredential::Password(password) = credential else {
                 return Err(AppError::invalid(
                     "SSH password credential has the wrong type",
                 ));
             };
-            let mut handle = session.handle.lock().await;
-            tokio::select! {
-                _ = cancel.cancelled() => return Err(AppError::cancelled("SSH authentication cancelled")),
-                result = tokio::time::timeout(connect_timeout(timeout_ms), handle.authenticate_password(username, password.as_str().to_owned())) => match result {
-                    Ok(Ok(result)) => result,
-                    Ok(Err(error)) => return Err(russh_error("SSH password authentication failed", error)),
-                    Err(_) => return Err(AppError::timeout("SSH authentication")),
-                }
-            }
+            let mut handle = acquire_auth_handle(session, cancel, deadline).await?;
+            let result = run_auth_step(
+                cancel,
+                deadline,
+                "SSH authentication cancelled",
+                "SSH authentication",
+                async {
+                    handle
+                        .authenticate_password(username, password.as_str().to_owned())
+                        .await
+                        .map_err(|error| russh_error("SSH password authentication failed", error))
+                },
+            )
+            .await?;
+            finish_auth_result(result, AuthenticationFailureReason::Rejected)
         }
         SshAuthentication::PrivateKey {
             path,
@@ -1854,37 +2048,72 @@ async fn authenticate_peer(
             passphrase,
         } => {
             let key_bytes = match secret {
-                Some(secret) => match credentials.resolve(secret, cancel).await? {
-                    ResolvedCredential::PrivateKey(bytes) => bytes,
-                    _ => {
-                        return Err(AppError::invalid(
-                            "SSH private-key credential has the wrong type",
-                        ));
+                Some(secret) => {
+                    let credential = run_auth_step(
+                        cancel,
+                        deadline,
+                        "SSH authentication cancelled",
+                        "SSH credential resolution",
+                        async { credentials.resolve(secret, cancel).await },
+                    )
+                    .await?;
+                    match credential {
+                        ResolvedCredential::PrivateKey(bytes) => bytes,
+                        _ => {
+                            return Err(AppError::invalid(
+                                "SSH private-key credential has the wrong type",
+                            ));
+                        }
                     }
-                },
+                }
                 None => {
                     let path = path
                         .as_ref()
                         .ok_or_else(|| AppError::invalid("SSH private-key source is missing"))?;
-                    let bytes = tokio::select! {
-                        _ = cancel.cancelled() => return Err(AppError::cancelled("SSH private-key loading cancelled")),
-                        result = tokio::time::timeout(connect_timeout(timeout_ms), async {
-                            let file = tokio::fs::File::open(path).await?;
+                    let bytes = run_auth_step(
+                        cancel,
+                        deadline,
+                        "SSH private-key loading cancelled",
+                        "SSH private-key loading",
+                        async {
+                            let file = tokio::fs::File::open(path).await.map_err(|error| {
+                                AppError::infrastructure_with_source(
+                                    "SSH private-key file could not be read",
+                                    error,
+                                )
+                            })?;
                             let mut bytes = Vec::with_capacity(8192);
-                            file.take((MAX_PRIVATE_KEY_BYTES + 1) as u64).read_to_end(&mut bytes).await?;
-                            Ok::<_, std::io::Error>(bytes)
-                        }) => match result {
-                            Ok(Ok(bytes)) if bytes.len() <= MAX_PRIVATE_KEY_BYTES => bytes,
-                            Ok(Ok(_)) => return Err(AppError::invalid("SSH private key exceeds the supported size")),
-                            Ok(Err(error)) => return Err(AppError::infrastructure_with_source("SSH private-key file could not be read", error)),
-                            Err(_) => return Err(AppError::timeout("SSH private-key loading")),
-                        }
-                    };
+                            file.take((MAX_PRIVATE_KEY_BYTES + 1) as u64)
+                                .read_to_end(&mut bytes)
+                                .await
+                                .map_err(|error| {
+                                    AppError::infrastructure_with_source(
+                                        "SSH private-key file could not be read",
+                                        error,
+                                    )
+                                })?;
+                            if bytes.len() > MAX_PRIVATE_KEY_BYTES {
+                                return Err(AppError::invalid(
+                                    "SSH private key exceeds the supported size",
+                                ));
+                            }
+                            Ok(bytes)
+                        },
+                    )
+                    .await?;
                     Zeroizing::new(bytes)
                 }
             };
             let passphrase = if let Some(reference) = passphrase {
-                match credentials.resolve(reference, cancel).await? {
+                let credential = run_auth_step(
+                    cancel,
+                    deadline,
+                    "SSH authentication cancelled",
+                    "SSH credential resolution",
+                    async { credentials.resolve(reference, cancel).await },
+                )
+                .await?;
+                match credential {
                     ResolvedCredential::KeyPassphrase(value) => Some(value),
                     _ => {
                         return Err(AppError::invalid(
@@ -1900,63 +2129,76 @@ async fn authenticate_peer(
                     "SSH private key exceeds the supported size",
                 ));
             }
-            let key_decode = tokio::task::spawn_blocking(move || {
-                let key_text = std::str::from_utf8(&key_bytes).map_err(|error| {
-                    AppError::infrastructure_with_source(
-                        "SSH private-key encoding is invalid",
-                        error,
-                    )
-                })?;
-                russh::keys::decode_secret_key(
-                    key_text,
-                    passphrase.as_ref().map(|value| value.as_str()),
-                )
-                .map_err(|error| {
-                    AppError::infrastructure_with_source(
-                        "SSH private key could not be decoded",
-                        error,
-                    )
-                })
-            });
-            let key = tokio::select! {
-                _ = cancel.cancelled() => return Err(AppError::cancelled("SSH private-key decoding cancelled")),
-                result = tokio::time::timeout(connect_timeout(timeout_ms), key_decode) => match result {
-                    Ok(Ok(Ok(key))) => key,
-                    Ok(Ok(Err(error))) => return Err(error),
-                    Ok(Err(error)) => return Err(AppError::infrastructure_with_source("SSH private-key worker failed", error)),
-                    Err(_) => return Err(AppError::timeout("SSH private-key decoding")),
-                }
-            };
+            let key = run_auth_step(
+                cancel,
+                deadline,
+                "SSH private-key decoding cancelled",
+                "SSH private-key decoding",
+                async {
+                    // 阻塞解析无法中途抢占，但输入已受 MAX_PRIVATE_KEY_BYTES 约束、秘密置于 Zeroizing，
+                    // 且任务启动和完成前检查取消，避免排队任务继续解析或持有已取消结果。
+                    let decode_cancel = cancel.clone();
+                    let key_decode = tokio::task::spawn_blocking(move || {
+                        if decode_cancel.is_cancelled() {
+                            return Err(AppError::cancelled("SSH private-key decoding cancelled"));
+                        }
+                        let key_text = std::str::from_utf8(&key_bytes).map_err(|error| {
+                            AppError::infrastructure_with_source(
+                                "SSH private-key encoding is invalid",
+                                error,
+                            )
+                        })?;
+                        let key = russh::keys::decode_secret_key(
+                            key_text,
+                            passphrase.as_ref().map(|value| value.as_str()),
+                        )
+                        .map_err(|error| {
+                            AppError::infrastructure_with_source(
+                                "SSH private key could not be decoded",
+                                error,
+                            )
+                        })?;
+                        if decode_cancel.is_cancelled() {
+                            return Err(AppError::cancelled("SSH private-key decoding cancelled"));
+                        }
+                        Ok(key)
+                    });
+                    match key_decode.await {
+                        Ok(result) => result,
+                        Err(error) => Err(AppError::infrastructure_with_source(
+                            "SSH private-key worker failed",
+                            error,
+                        )),
+                    }
+                },
+            )
+            .await?;
             // RSA 服务器常同时公布 rsa-sha2-* 并拒绝旧 ssh-rsa；必须按当前 peer 的
             // server-sig-algs 选择哈希，否则同一 id_rsa 在 OpenSSH 可用而这里认证失败。
             // 协商与签名共用一次认证超时，避免扩展信息等待另占一份完整预算。
-            let mut handle = session.handle.lock().await;
-            tokio::select! {
-                _ = cancel.cancelled() => return Err(AppError::cancelled("SSH authentication cancelled")),
-                result = tokio::time::timeout(connect_timeout(timeout_ms), async {
+            let mut handle = acquire_auth_handle(session, cancel, deadline).await?;
+            let result = run_auth_step(
+                cancel,
+                deadline,
+                "SSH authentication cancelled",
+                "SSH authentication",
+                async {
                     let rsa_hash = if key.algorithm().is_rsa() {
                         negotiated_rsa_hash(&handle).await?
                     } else {
                         None
                     };
                     let key = PrivateKeyWithHashAlg::new(Arc::new(key), rsa_hash);
-                    handle.authenticate_publickey(username, key).await
+                    handle
+                        .authenticate_publickey(username, key)
+                        .await
                         .map_err(|error| russh_error("SSH public-key authentication failed", error))
-                }) => match result {
-                    Ok(Ok(result)) => result,
-                    Ok(Err(error)) => return Err(error),
-                    Err(_) => return Err(AppError::timeout("SSH authentication")),
-                }
-            }
+                },
+            )
+            .await?;
+            finish_auth_result(result, AuthenticationFailureReason::Rejected)
         }
-        SshAuthentication::Agent => {
-            return authenticate_agent(session, cancel, timeout_ms).await;
-        }
-    };
-    if result == AuthResult::Success {
-        Ok(())
-    } else {
-        Err(AppError::authentication_failed())
+        SshAuthentication::Agent => authenticate_agent(session, cancel, deadline).await,
     }
 }
 
@@ -1967,26 +2209,34 @@ async fn authenticate_peer(
 async fn authenticate_agent(
     session: &Arc<RusshPeerSession>,
     cancel: &CancellationToken,
-    timeout_ms: u64,
+    deadline: tokio::time::Instant,
 ) -> AppResult<()> {
     #[cfg(windows)]
-    let mut agent = tokio::select! {
-        _ = cancel.cancelled() => return Err(AppError::cancelled("SSH agent connection cancelled")),
-        result = tokio::time::timeout(connect_timeout(timeout_ms), AgentClient::connect_named_pipe(r"\\.\pipe\openssh-ssh-agent")) => match result {
-            Ok(Ok(agent)) => agent,
-            Ok(Err(error)) => return Err(unavailable_ssh_agent(error)),
-            Err(_) => return Err(AppError::timeout("SSH agent connection")),
-        }
-    };
+    let mut agent = run_auth_step(
+        cancel,
+        deadline,
+        "SSH agent connection cancelled",
+        "SSH agent connection",
+        async {
+            AgentClient::connect_named_pipe(r"\\.\pipe\openssh-ssh-agent")
+                .await
+                .map_err(unavailable_ssh_agent)
+        },
+    )
+    .await?;
     #[cfg(unix)]
-    let mut agent = tokio::select! {
-        _ = cancel.cancelled() => return Err(AppError::cancelled("SSH agent connection cancelled")),
-        result = tokio::time::timeout(connect_timeout(timeout_ms), AgentClient::connect_env()) => match result {
-            Ok(Ok(agent)) => agent,
-            Ok(Err(error)) => return Err(unavailable_ssh_agent(error)),
-            Err(_) => return Err(AppError::timeout("SSH agent connection")),
-        }
-    };
+    let mut agent = run_auth_step(
+        cancel,
+        deadline,
+        "SSH agent connection cancelled",
+        "SSH agent connection",
+        async {
+            AgentClient::connect_env()
+                .await
+                .map_err(unavailable_ssh_agent)
+        },
+    )
+    .await?;
     #[cfg(not(any(unix, windows)))]
     return Err(AppError::capability_not_supported(
         "SSH agent on this platform",
@@ -1994,42 +2244,52 @@ async fn authenticate_agent(
 
     #[cfg(any(unix, windows))]
     {
-        authenticate_agent_identities(session, &mut agent, cancel, timeout_ms).await
+        authenticate_agent_identities_until(session, &mut agent, cancel, deadline).await
     }
 }
 
 /// 逐个尝试 agent 身份。RSA 身份按当前 peer 公布的 server-sig-algs 选择 SHA-2，非 RSA
 /// 身份继续传 `None`；协商结果在同一 peer 内缓存，避免每个身份重复等待扩展信息。
+/// partial_success 或服务端不再公布 publickey 时立即停止，避免无意义轮询其他身份。
 ///
 /// @author kongweiguang
-async fn authenticate_agent_identities<S>(
+async fn authenticate_agent_identities_until<S>(
     session: &Arc<RusshPeerSession>,
     agent: &mut AgentClient<S>,
     cancel: &CancellationToken,
-    timeout_ms: u64,
+    deadline: tokio::time::Instant,
 ) -> AppResult<()>
 where
     S: AgentStream + Send + Unpin,
 {
-    let identities = tokio::select! {
-        _ = cancel.cancelled() => return Err(AppError::cancelled("SSH agent identity request cancelled")),
-        result = tokio::time::timeout(connect_timeout(timeout_ms), agent.request_identities()) => match result {
-            Ok(Ok(identities)) => identities,
-            Ok(Err(error)) => return Err(unavailable_ssh_agent(error)),
-            Err(_) => return Err(AppError::timeout("SSH agent identity request")),
-        }
-    };
-    let mut handle = session.handle.lock().await;
+    let identities = run_auth_step(
+        cancel,
+        deadline,
+        "SSH agent identity request cancelled",
+        "SSH agent identity request",
+        async {
+            agent
+                .request_identities()
+                .await
+                .map_err(unavailable_ssh_agent)
+        },
+    )
+    .await?;
+    let mut handle = acquire_auth_handle(session, cancel, deadline).await?;
     // 外层 None 表示尚未查询；Some(None) 表示服务端明确未公布 SHA-2，应沿用旧签名。
     let mut rsa_hash: Option<Option<HashAlg>> = None;
+    let mut last_methods = Vec::new();
     for identity in identities {
         let public_key = identity.public_key().into_owned();
         let is_rsa = public_key.algorithm().is_rsa();
         let cached_rsa_hash = rsa_hash;
-        let (result, used_rsa_hash) = tokio::select! {
-            _ = cancel.cancelled() => return Err(AppError::cancelled("SSH agent authentication cancelled")),
-            result = tokio::time::timeout(connect_timeout(timeout_ms), async {
-                // RSA 身份的协商与本次签名共用同一认证超时，避免每个身份额外增加一份等待预算。
+        let (result, used_rsa_hash) = run_auth_step(
+            cancel,
+            deadline,
+            "SSH agent authentication cancelled",
+            "SSH agent authentication",
+            async {
+                // RSA 身份的协商与本次签名共用同一认证绝对预算。
                 let hash_alg = if is_rsa {
                     match cached_rsa_hash {
                         Some(hash) => hash,
@@ -2039,25 +2299,53 @@ where
                     None
                 };
                 let result = handle
-                    .authenticate_publickey_with(session.endpoint.username.clone(), public_key, hash_alg, agent)
+                    .authenticate_publickey_with(
+                        session.endpoint.username.clone(),
+                        public_key,
+                        hash_alg,
+                        agent,
+                    )
                     .await
-                    .map_err(|error| AppError::infrastructure_with_source("SSH agent signing failed", error))?;
+                    .map_err(|error| {
+                        AppError::infrastructure_with_source("SSH agent signing failed", error)
+                    })?;
                 Ok::<_, AppError>((result, hash_alg))
-            }) => match result {
-                Ok(Ok(outcome)) => outcome,
-                Ok(Err(error)) => return Err(error),
-                Err(_) => return Err(AppError::timeout("SSH agent authentication")),
-            }
-        };
+            },
+        )
+        .await?;
         // 只缓存 RSA 身份的结果；非 RSA 的 None 不覆盖“尚未查询”状态。
         if is_rsa {
             rsa_hash = Some(used_rsa_hash);
         }
-        if result == AuthResult::Success {
-            return Ok(());
+        match result {
+            AuthResult::Success => return Ok(()),
+            AuthResult::Failure {
+                remaining_methods,
+                partial_success,
+            } => {
+                last_methods = auth_failure_methods(&remaining_methods);
+                if partial_success {
+                    return Err(AppError::authentication_failed_with_detail(
+                        AuthenticationFailureDetail::new(
+                            AuthenticationFailureReason::AdditionalAuthenticationRequired,
+                            last_methods,
+                        ),
+                    ));
+                }
+                if !remaining_methods.contains(&MethodKind::PublicKey) {
+                    return Err(AppError::authentication_failed_with_detail(
+                        AuthenticationFailureDetail::new(
+                            AuthenticationFailureReason::Rejected,
+                            last_methods,
+                        ),
+                    ));
+                }
+            }
         }
     }
-    Err(AppError::authentication_failed())
+    Err(AppError::authentication_failed_with_detail(
+        AuthenticationFailureDetail::new(AuthenticationFailureReason::Rejected, last_methods),
+    ))
 }
 
 /// 查询当前 peer 的 RSA 签名算法。服务端未支持扩展或没有公布 SHA-2 时返回 `None`，
@@ -2139,6 +2427,21 @@ fn peer_specs(profile: &HostConnectionProfile) -> AppResult<Vec<PeerSpec>> {
     });
     for peer in &peers {
         validate_endpoint(&peer.endpoint)?;
+        // 联网前完成整条路由的认证结构校验；Vault 引用解析仍留到主机密钥可信之后。
+        match peer.authentication.as_ref() {
+            None => return Err(AppError::invalid("SSH peer has no authentication method")),
+            Some(SshAuthentication::PrivateKey {
+                path: None,
+                secret: None,
+                ..
+            }) => return Err(AppError::invalid("SSH private-key source is missing")),
+            Some(
+                SshAuthentication::Password { .. }
+                | SshAuthentication::PrivateKey { .. }
+                | SshAuthentication::Agent
+                | SshAuthentication::NoAuth,
+            ) => {}
+        }
     }
     Ok(peers)
 }

@@ -445,6 +445,8 @@ pub enum HostAuthenticationMode {
     Agent,
     Password,
     PrivateKey,
+    /// 显式无认证模式；草稿只能为 None 或 Some(NoAuth)，不接受任何凭据槽位。
+    NoAuth,
 }
 
 /// 一次凭据保存对应的字段位置；scope 每次更新都会唯一化以保证 host CAS 失败不覆盖旧密钥。
@@ -2019,6 +2021,7 @@ fn authentication_without_credentials(
             passphrase: None,
         }),
         Some(SshAuthentication::Agent) => Some(SshAuthentication::Agent),
+        Some(SshAuthentication::NoAuth) => Some(SshAuthentication::NoAuth),
         None => None,
     }
 }
@@ -2112,6 +2115,11 @@ fn validate_host_draft(draft: &HostDraft) -> AppResult<()> {
     {
         return Err(AppError::invalid("主机地址不能为空，网络协议需要非零端口"));
     }
+    if draft.authentication_mode == HostAuthenticationMode::NoAuth
+        && !matches!(draft.protocol, RemoteProtocol::Ssh | RemoteProtocol::Sftp)
+    {
+        return Err(AppError::invalid("只有 SSH 与 SFTP 支持无认证登录"));
+    }
     match draft.protocol {
         RemoteProtocol::Ssh | RemoteProtocol::Sftp
             if draft.endpoint.username.trim().is_empty()
@@ -2155,7 +2163,8 @@ fn validate_host_draft(draft: &HostDraft) -> AppResult<()> {
                 | (
                     HostAuthenticationMode::PrivateKey,
                     None | Some(SshAuthentication::PrivateKey { .. }),
-                ) => {}
+                )
+                | (HostAuthenticationMode::NoAuth, None | Some(SshAuthentication::NoAuth)) => {}
                 _ => return Err(AppError::invalid("主机认证模式与凭据字段不匹配")),
             }
         }
@@ -2220,6 +2229,9 @@ fn validate_host_draft(draft: &HostDraft) -> AppResult<()> {
                 ) | (
                     HostAuthenticationMode::PrivateKey,
                     None | Some(SshAuthentication::PrivateKey { .. })
+                ) | (
+                    HostAuthenticationMode::NoAuth,
+                    None | Some(SshAuthentication::NoAuth)
                 )
             )
     }) {
@@ -2429,9 +2441,16 @@ fn apply_credential_reference(
             proxy.password = reference;
         }
         HostCredentialSlot::TargetPassword => {
+            // 目标凭据槽位必须与当前认证模式一致，避免 NoAuth/Agent 被写入密码引用。
+            if draft.authentication_mode != HostAuthenticationMode::Password {
+                return Err(AppError::invalid("凭据字段与认证模式不匹配"));
+            }
             draft.authentication = reference.map(|secret| SshAuthentication::Password { secret });
         }
         HostCredentialSlot::TargetPrivateKey | HostCredentialSlot::TargetKeyPassphrase => {
+            if draft.authentication_mode != HostAuthenticationMode::PrivateKey {
+                return Err(AppError::invalid("凭据字段与认证模式不匹配"));
+            }
             let auth = draft.authentication.take();
             let (path, secret, passphrase) = match auth {
                 Some(SshAuthentication::PrivateKey {
@@ -2462,9 +2481,16 @@ fn apply_credential_reference(
                 .get_mut(index)
                 .ok_or_else(|| AppError::not_found("凭据所属跳板不存在"))?;
             if slot == HostCredentialSlot::JumpPassword(index) {
+                // 跳板密码同样只允许写入 Password 模式，防止 NoAuth 保留旧凭据引用。
+                if jump.authentication_mode != HostAuthenticationMode::Password {
+                    return Err(AppError::invalid("凭据字段与认证模式不匹配"));
+                }
                 jump.authentication =
                     reference.map(|secret| SshAuthentication::Password { secret });
             } else {
+                if jump.authentication_mode != HostAuthenticationMode::PrivateKey {
+                    return Err(AppError::invalid("凭据字段与认证模式不匹配"));
+                }
                 let auth = jump.authentication.take();
                 let (path, secret, passphrase) = match auth {
                     Some(SshAuthentication::PrivateKey {
@@ -2541,6 +2567,6 @@ fn add_authentication_references(
                     .map(|reference| reference.as_str().to_owned()),
             );
         }
-        Some(SshAuthentication::Agent) | None => {}
+        Some(SshAuthentication::Agent) | Some(SshAuthentication::NoAuth) | None => {}
     }
 }

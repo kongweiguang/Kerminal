@@ -46,6 +46,20 @@ dgECAw==
 #[derive(Clone)]
 pub struct SshServerOptions {
     pub accept_password: bool,
+    /// 接受显式无认证登录（none 方法），默认拒绝以覆盖拒绝回退路径。
+    pub accept_none: bool,
+    /// 接受空密码，仅用于验证 no-auth 在服务端公布 password 时的一次回退。
+    pub accept_empty_password: bool,
+    /// 让空密码阶段返回 partial_success，验证客户端不再重试。
+    pub empty_password_partial_success: bool,
+    /// 自定义 none 拒绝时公布给客户端的剩余认证方法；None 使用 russh 默认集合。
+    pub none_rejection_methods: Option<Vec<russh::MethodKind>>,
+    /// 让 none 拒绝返回 partial_success，验证客户端立即停止回退。
+    pub none_partial_success: bool,
+    /// none 返回包含 password 的拒绝时立即取消给定 token，验证取消后不发送空密码。
+    pub cancel_after_none_password_offer: Option<CancellationToken>,
+    /// 认证响应前延迟，用于覆盖认证锁与请求的取消/超时预算。
+    pub auth_delay: Duration,
     pub accept_public_key: bool,
     pub allow_direct_tcpip: bool,
     /// 接受服务端 remote-forward global request，供客户端端口回执映射测试使用。
@@ -89,6 +103,13 @@ impl Default for SshServerOptions {
     fn default() -> Self {
         Self {
             accept_password: true,
+            accept_none: false,
+            accept_empty_password: false,
+            empty_password_partial_success: false,
+            none_rejection_methods: None,
+            none_partial_success: false,
+            cancel_after_none_password_offer: None,
+            auth_delay: Duration::ZERO,
             accept_public_key: true,
             allow_direct_tcpip: false,
             accept_remote_forward: false,
@@ -125,6 +146,8 @@ pub struct SshServerFixture {
     pub pty_requests: Arc<AtomicUsize>,
     pub remote_forward_cancellations: Arc<StdMutex<Vec<(String, u32)>>>,
     pub remote_forward_request_count: Arc<AtomicUsize>,
+    pub auth_none_attempts: Arc<AtomicUsize>,
+    pub empty_password_attempts: Arc<AtomicUsize>,
     connection_abort_handles: Arc<StdMutex<Vec<tokio::task::AbortHandle>>>,
     shutdown: CancellationToken,
     accept_task: Option<JoinHandle<()>>,
@@ -153,6 +176,9 @@ impl SshServerFixture {
         let mut config = server::Config::default();
         config.keys.push(private_key);
         config.inactivity_timeout = None;
+        // 认证应答延迟由用例的 auth_delay 精确控制，避免 russh 默认 1 秒拒绝等待掩盖预算断言。
+        config.auth_rejection_time = Duration::ZERO;
+        config.auth_rejection_time_initial = Some(Duration::ZERO);
         // server-sig-algs 直接来自 preferred.key；先于移动 options 设置，便于按用例模拟 OpenSSH 广告。
         if let Some(algorithms) = options.preferred_key_algorithms.clone() {
             config.preferred.key = Cow::Owned(algorithms);
@@ -167,6 +193,8 @@ impl SshServerFixture {
         let pty_requests = Arc::new(AtomicUsize::new(0));
         let remote_forward_cancellations = Arc::new(StdMutex::new(Vec::new()));
         let remote_forward_request_count = Arc::new(AtomicUsize::new(0));
+        let auth_none_attempts = Arc::new(AtomicUsize::new(0));
+        let empty_password_attempts = Arc::new(AtomicUsize::new(0));
         let connection_abort_handles = Arc::new(StdMutex::new(Vec::new()));
         let server = FixtureServer {
             options: Arc::new(options),
@@ -175,6 +203,8 @@ impl SshServerFixture {
             pty_requests: Arc::clone(&pty_requests),
             remote_forward_cancellations: Arc::clone(&remote_forward_cancellations),
             remote_forward_request_count: Arc::clone(&remote_forward_request_count),
+            auth_none_attempts: Arc::clone(&auth_none_attempts),
+            empty_password_attempts: Arc::clone(&empty_password_attempts),
         };
         let task_accepted_connections = Arc::clone(&accepted_connections);
         let task_closed_connections = Arc::clone(&closed_connections);
@@ -220,6 +250,8 @@ impl SshServerFixture {
             pty_requests,
             remote_forward_cancellations,
             remote_forward_request_count,
+            auth_none_attempts,
+            empty_password_attempts,
             connection_abort_handles,
             shutdown,
             accept_task: Some(accept_task),
@@ -287,6 +319,8 @@ struct FixtureServer {
     pty_requests: Arc<AtomicUsize>,
     remote_forward_cancellations: Arc<StdMutex<Vec<(String, u32)>>>,
     remote_forward_request_count: Arc<AtomicUsize>,
+    auth_none_attempts: Arc<AtomicUsize>,
+    empty_password_attempts: Arc<AtomicUsize>,
 }
 
 impl server::Server for FixtureServer {
@@ -304,6 +338,8 @@ impl server::Server for FixtureServer {
 
             remote_forward_cancellations: Arc::clone(&self.remote_forward_cancellations),
             remote_forward_request_count: Arc::clone(&self.remote_forward_request_count),
+            auth_none_attempts: Arc::clone(&self.auth_none_attempts),
+            empty_password_attempts: Arc::clone(&self.empty_password_attempts),
         }
     }
 }
@@ -315,20 +351,76 @@ struct FixtureHandler {
     pty_requests: Arc<AtomicUsize>,
     remote_forward_cancellations: Arc<StdMutex<Vec<(String, u32)>>>,
     remote_forward_request_count: Arc<AtomicUsize>,
+    auth_none_attempts: Arc<AtomicUsize>,
+    empty_password_attempts: Arc<AtomicUsize>,
 }
 
 impl server::Handler for FixtureHandler {
     type Error = russh::Error;
 
-    /// 测试用户固定为 kerminal，密码固定为 test-password，不从环境变量读取真实凭据。
+    /// 测试用户固定为 kerminal，密码固定为 test-password，不从环境变量读取真实凭据；
+    /// 空密码仅在显式启用时接受，用来验证显式无认证的一次回退。
     async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
-        Ok(
-            if self.options.accept_password && user == "kerminal" && password == "test-password" {
-                Auth::Accept
-            } else {
-                Auth::reject()
+        if password.is_empty() {
+            self.empty_password_attempts.fetch_add(1, Ordering::Relaxed);
+        }
+        if !self.options.auth_delay.is_zero() {
+            tokio::time::sleep(self.options.auth_delay).await;
+        }
+        if password.is_empty() && self.options.empty_password_partial_success {
+            return Ok(Auth::Reject {
+                proceed_with_methods: Some(russh::MethodSet::from(
+                    &[russh::MethodKind::Password][..],
+                )),
+                partial_success: true,
+            });
+        }
+        let accepts_test = self.options.accept_password && password == "test-password";
+        let accepts_empty = self.options.accept_empty_password && password.is_empty();
+        Ok(if user == "kerminal" && (accepts_test || accepts_empty) {
+            Auth::Accept
+        } else {
+            Auth::reject()
+        })
+    }
+
+    /// 显式无认证请求可配置为直接接受、返回指定剩余方法或部分成功，用于覆盖全部回退分支。
+    async fn auth_none(&mut self, user: &str) -> Result<Auth, Self::Error> {
+        self.auth_none_attempts.fetch_add(1, Ordering::Relaxed);
+        if !self.options.auth_delay.is_zero() {
+            tokio::time::sleep(self.options.auth_delay).await;
+        }
+        if user != "kerminal" {
+            return Ok(Auth::reject());
+        }
+        if self.options.accept_none {
+            return Ok(Auth::Accept);
+        }
+        let proceed_with_methods = self
+            .options
+            .none_rejection_methods
+            .as_ref()
+            .map(|methods| russh::MethodSet::from(methods.as_slice()));
+        if self.options.none_partial_success {
+            return Ok(Auth::Reject {
+                proceed_with_methods,
+                partial_success: true,
+            });
+        }
+        if proceed_with_methods
+            .as_ref()
+            .is_some_and(|methods| methods.contains(&russh::MethodKind::Password))
+            && let Some(cancel) = self.options.cancel_after_none_password_offer.as_ref()
+        {
+            cancel.cancel();
+        }
+        Ok(match proceed_with_methods {
+            Some(methods) => Auth::Reject {
+                proceed_with_methods: Some(methods),
+                partial_success: false,
             },
-        )
+            None => Auth::reject(),
+        })
     }
 
     /// 测试 fixture 只验证公钥认证协议流，不模拟真实服务器的 authorized_keys 策略。
@@ -337,6 +429,9 @@ impl server::Handler for FixtureHandler {
         _user: &str,
         _public_key: russh::server::VerifiedPublicKey<'_>,
     ) -> Result<Auth, Self::Error> {
+        if !self.options.auth_delay.is_zero() {
+            tokio::time::sleep(self.options.auth_delay).await;
+        }
         Ok(if self.options.accept_public_key {
             Auth::Accept
         } else {

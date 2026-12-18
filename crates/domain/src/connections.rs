@@ -154,6 +154,8 @@ pub enum SshAuthentication {
         passphrase: Option<CredentialRef>,
     },
     Agent,
+    /// 显式无认证登录；与 `None` 的未配置/缺凭据语义严格区分。
+    NoAuth,
 }
 
 impl fmt::Debug for SshAuthentication {
@@ -163,6 +165,7 @@ impl fmt::Debug for SshAuthentication {
             Self::Password { .. } => formatter.write_str("Password([redacted])"),
             Self::PrivateKey { .. } => formatter.write_str("PrivateKey([redacted])"),
             Self::Agent => formatter.write_str("Agent"),
+            Self::NoAuth => formatter.write_str("NoAuth"),
         }
     }
 }

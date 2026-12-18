@@ -13,7 +13,7 @@ use std::{
 };
 
 use kerminal_application::{
-    AppError, AppResult, PublicErrorCode,
+    AppError, AppResult, AuthenticationFailureReason, PublicErrorCode,
     connections::{
         CommandEvent, CommandStreamHandle, ConnectionIntent, CredentialResolver, ExecRequest,
         HostKeyIdentity, HostKeyStatus, KnownHostsRepository, OpenSftpRequest,
@@ -31,7 +31,7 @@ use kerminal_domain::{
     connections::{
         ChannelLane, ConnectionCapabilities, CredentialRef, HostConnectionProfile, HostEndpoint,
         ProxyProfile, ProxyProtocol, RemoteProtocol, RemoteShellDialect, SshAuthentication,
-        SshJumpHost, SshRoute,
+        SshJumpHost, SshRoute, TunnelEndpoint,
         credentials::{CredentialKind, CredentialMaterial, CredentialReference, CredentialScope},
     },
     identity::{HostId, PaneId, TabId},
@@ -3053,6 +3053,639 @@ async fn rejected_ordinary_ssh_pty_releases_its_lease() {
     );
     wait_for_all_fixture_connections_closed(&server).await;
     server.shutdown().await;
+}
+
+/// 显式无认证可直接建立终端、exec、SFTP 与 direct-tcpip 隧道，不解析或读取任何凭据。
+/// @author kongweiguang
+#[tokio::test]
+async fn auth_none_accepts_terminal_exec_sftp_and_tunnel() {
+    let server = SshServerFixture::spawn(SshServerOptions {
+        accept_none: true,
+        allow_direct_tcpip: true,
+        ..SshServerOptions::default()
+    })
+    .await
+    .expect("no-auth loopback server starts");
+    let credentials = Arc::new(TestCredentialResolver::default());
+
+    let terminal_profile = profile_for(&server, RemoteProtocol::Ssh, SshAuthentication::NoAuth);
+    let terminal_host_id = terminal_profile.host_id.clone();
+    let terminal_service = connection_service(
+        terminal_profile.clone(),
+        credentials.clone(),
+        trusted_known_hosts(&server, &terminal_profile.endpoint),
+    );
+    let terminal_lease = terminal_service
+        .connect(
+            terminal_host_id,
+            ConnectionIntent::Terminal,
+            CancellationToken::new(),
+        )
+        .await
+        .expect("no-auth terminal connection succeeds");
+    let terminal = terminal_lease
+        .open_terminal(
+            TerminalOpenRequest {
+                term: "xterm-256color".to_owned(),
+                size: TerminalSize::default(),
+                environment: BTreeMap::new(),
+                command: None,
+                program: None,
+                args: Vec::new(),
+                working_directory: None,
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .expect("no-auth terminal PTY and shell open");
+    terminal
+        .control
+        .close()
+        .await
+        .expect("no-auth terminal closes cleanly");
+    drop(terminal);
+    terminal_lease
+        .close("no-auth terminal test complete")
+        .await
+        .expect("terminal lease closes");
+
+    let exec_profile = profile_for(&server, RemoteProtocol::Ssh, SshAuthentication::NoAuth);
+    let exec_host_id = exec_profile.host_id.clone();
+    let exec_service = connection_service(
+        exec_profile.clone(),
+        credentials.clone(),
+        trusted_known_hosts(&server, &exec_profile.endpoint),
+    );
+    let exec_lease = exec_service
+        .connect(
+            exec_host_id,
+            ConnectionIntent::Exec,
+            CancellationToken::new(),
+        )
+        .await
+        .expect("no-auth exec connection succeeds");
+    let mut command = exec_lease
+        .exec_stream(exec_request(), CancellationToken::new())
+        .await
+        .expect("no-auth exec channel opens");
+    let mut events = Vec::new();
+    while let Some(event) = command.next_event().await.expect("exec event read") {
+        events.push(event);
+    }
+    assert!(events.contains(&CommandEvent::Stdout(b"fixture-stdout".to_vec())));
+    command.close().await.expect("exec channel closes");
+    exec_lease
+        .close("no-auth exec test complete")
+        .await
+        .expect("exec lease closes");
+
+    let sftp_profile = profile_for(&server, RemoteProtocol::Sftp, SshAuthentication::NoAuth);
+    let sftp_host_id = sftp_profile.host_id.clone();
+    let sftp_service = connection_service(
+        sftp_profile.clone(),
+        credentials.clone(),
+        trusted_known_hosts(&server, &sftp_profile.endpoint),
+    );
+    let sftp_lease = sftp_service
+        .connect(
+            sftp_host_id,
+            ConnectionIntent::Sftp,
+            CancellationToken::new(),
+        )
+        .await
+        .expect("no-auth SFTP connection succeeds");
+    let sftp = sftp_lease
+        .open_sftp(
+            OpenSftpRequest {
+                lane: ChannelLane::Bulk,
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .expect("no-auth SFTP subsystem opens");
+    drop(sftp);
+    sftp_lease
+        .close("no-auth SFTP test complete")
+        .await
+        .expect("SFTP lease closes");
+
+    let echo = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("echo listener binds");
+    let echo_address = echo.local_addr().expect("echo address");
+    let echo_task = tokio::spawn(async move {
+        let (mut socket, _) = echo.accept().await.expect("echo accepts tunnel");
+        socket.write_all(b"tunnel-ok").await.expect("echo writes");
+    });
+    let tunnel_profile = profile_for(&server, RemoteProtocol::Ssh, SshAuthentication::NoAuth);
+    let tunnel_host_id = tunnel_profile.host_id.clone();
+    let tunnel_service = connection_service(
+        tunnel_profile.clone(),
+        credentials.clone(),
+        trusted_known_hosts(&server, &tunnel_profile.endpoint),
+    );
+    let tunnel_lease = tunnel_service
+        .connect(
+            tunnel_host_id,
+            ConnectionIntent::Tunnel,
+            CancellationToken::new(),
+        )
+        .await
+        .expect("no-auth tunnel connection succeeds");
+    let mut tunnel = tunnel_lease
+        .open_tunnel(
+            TunnelRequest {
+                destination: TunnelEndpoint {
+                    host: "127.0.0.1".to_owned(),
+                    port: echo_address.port(),
+                },
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .expect("no-auth direct-tcpip tunnel opens");
+    let mut payload = [0u8; 9];
+    tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        tunnel.read_exact(&mut payload),
+    )
+    .await
+    .expect("tunnel payload arrives in time")
+    .expect("tunnel payload reads");
+    assert_eq!(&payload, b"tunnel-ok");
+    drop(tunnel);
+    echo_task.await.expect("echo task completes");
+    tunnel_lease
+        .close("no-auth tunnel test complete")
+        .await
+        .expect("tunnel lease closes");
+
+    assert_eq!(server.auth_none_attempts.load(Ordering::Relaxed), 4);
+    assert_eq!(server.empty_password_attempts.load(Ordering::Relaxed), 0);
+    assert_eq!(credentials.resolve_count.load(Ordering::Relaxed), 0);
+    server.shutdown().await;
+}
+
+/// 无认证被拒且服务器公布 password 时只尝试一次空密码，随后继续完成真实连接。
+/// @author kongweiguang
+#[tokio::test]
+async fn auth_none_rejection_with_password_offer_falls_back_to_empty_password_once() {
+    let server = SshServerFixture::spawn(SshServerOptions {
+        accept_none: false,
+        none_rejection_methods: Some(vec![russh::MethodKind::Password]),
+        accept_empty_password: true,
+        ..SshServerOptions::default()
+    })
+    .await
+    .expect("password-fallback fixture starts");
+    let profile = profile_for(&server, RemoteProtocol::Ssh, SshAuthentication::NoAuth);
+    let host_id = profile.host_id.clone();
+    let service = connection_service(
+        profile.clone(),
+        Arc::new(TestCredentialResolver::default()),
+        trusted_known_hosts(&server, &profile.endpoint),
+    );
+    let lease = service
+        .connect(host_id, ConnectionIntent::Exec, CancellationToken::new())
+        .await
+        .expect("empty-password fallback authenticates the session");
+    lease
+        .close("empty-password fallback complete")
+        .await
+        .expect("fallback lease closes");
+    assert_eq!(server.auth_none_attempts.load(Ordering::Relaxed), 1);
+    assert_eq!(server.empty_password_attempts.load(Ordering::Relaxed), 1);
+    server.shutdown().await;
+}
+
+/// 服务器仅公布 PublicKey 时不得发送空密码，并保留脱敏的剩余方法诊断。
+/// @author kongweiguang
+#[tokio::test]
+async fn auth_none_rejection_without_password_offer_does_not_send_empty_password() {
+    let server = SshServerFixture::spawn(SshServerOptions {
+        accept_none: false,
+        none_rejection_methods: Some(vec![russh::MethodKind::PublicKey]),
+        accept_empty_password: true,
+        ..SshServerOptions::default()
+    })
+    .await
+    .expect("publickey-only rejection fixture starts");
+    let profile = profile_for(&server, RemoteProtocol::Ssh, SshAuthentication::NoAuth);
+    let host_id = profile.host_id.clone();
+    let service = connection_service(
+        profile.clone(),
+        Arc::new(TestCredentialResolver::default()),
+        trusted_known_hosts(&server, &profile.endpoint),
+    );
+    let error = service
+        .connect(host_id, ConnectionIntent::Exec, CancellationToken::new())
+        .await
+        .err()
+        .expect("publickey-only server rejects no-auth");
+    assert_eq!(error.public_code(), PublicErrorCode::AuthenticationFailed);
+    let detail = error
+        .authentication_failure_detail()
+        .expect("server methods remain in safe diagnostic");
+    assert_eq!(detail.reason, AuthenticationFailureReason::NoAuthRejected);
+    assert_eq!(detail.remaining_methods, vec!["publickey".to_owned()]);
+    assert_eq!(server.auth_none_attempts.load(Ordering::Relaxed), 1);
+    assert_eq!(server.empty_password_attempts.load(Ordering::Relaxed), 0);
+    server.shutdown().await;
+}
+
+/// partial_success 表示服务器仍要求额外认证，必须立即停止而不能回退空密码。
+/// @author kongweiguang
+#[tokio::test]
+async fn auth_none_partial_success_stops_without_fallback() {
+    let server = SshServerFixture::spawn(SshServerOptions {
+        accept_none: false,
+        none_partial_success: true,
+        none_rejection_methods: Some(vec![russh::MethodKind::Password]),
+        accept_empty_password: true,
+        ..SshServerOptions::default()
+    })
+    .await
+    .expect("partial-success fixture starts");
+    let profile = profile_for(&server, RemoteProtocol::Ssh, SshAuthentication::NoAuth);
+    let host_id = profile.host_id.clone();
+    let service = connection_service(
+        profile.clone(),
+        Arc::new(TestCredentialResolver::default()),
+        trusted_known_hosts(&server, &profile.endpoint),
+    );
+    let error = service
+        .connect(host_id, ConnectionIntent::Exec, CancellationToken::new())
+        .await
+        .err()
+        .expect("partial_success must fail closed");
+    let detail = error
+        .authentication_failure_detail()
+        .expect("partial_success detail is retained");
+    assert_eq!(
+        detail.reason,
+        AuthenticationFailureReason::AdditionalAuthenticationRequired
+    );
+    assert_eq!(detail.remaining_methods, vec!["password".to_owned()]);
+    assert_eq!(server.auth_none_attempts.load(Ordering::Relaxed), 1);
+    assert_eq!(server.empty_password_attempts.load(Ordering::Relaxed), 0);
+    server.shutdown().await;
+}
+
+/// none 拒绝并公布 Password 后立即取消，空密码步骤不得发送任何凭据请求。
+/// @author kongweiguang
+#[tokio::test]
+async fn auth_none_cancelled_password_offer_does_not_send_empty_password() {
+    let cancel = CancellationToken::new();
+    let server = SshServerFixture::spawn(SshServerOptions {
+        accept_none: false,
+        none_rejection_methods: Some(vec![russh::MethodKind::Password]),
+        accept_empty_password: true,
+        cancel_after_none_password_offer: Some(cancel.clone()),
+        ..SshServerOptions::default()
+    })
+    .await
+    .expect("cancelled password-offer fixture starts");
+    let profile = profile_for(&server, RemoteProtocol::Ssh, SshAuthentication::NoAuth);
+    let host_id = profile.host_id.clone();
+    let service = connection_service(
+        profile.clone(),
+        Arc::new(TestCredentialResolver::default()),
+        trusted_known_hosts(&server, &profile.endpoint),
+    );
+    let error = service
+        .connect(host_id, ConnectionIntent::Exec, cancel)
+        .await
+        .err()
+        .expect("cancelled password offer must fail closed");
+    assert_eq!(error.public_code(), PublicErrorCode::Cancelled);
+    assert_eq!(server.auth_none_attempts.load(Ordering::Relaxed), 1);
+    assert_eq!(server.empty_password_attempts.load(Ordering::Relaxed), 0);
+    server.shutdown().await;
+}
+
+/// none 消耗大部分预算后，空密码回退仍受同一绝对 deadline 约束，不能重置新预算。
+/// @author kongweiguang
+#[tokio::test]
+async fn auth_none_empty_password_fallback_shares_absolute_deadline() {
+    let server = SshServerFixture::spawn(SshServerOptions {
+        accept_none: false,
+        none_rejection_methods: Some(vec![russh::MethodKind::Password]),
+        accept_empty_password: true,
+        auth_delay: std::time::Duration::from_millis(350),
+        ..SshServerOptions::default()
+    })
+    .await
+    .expect("shared-deadline fixture starts");
+    let mut profile = profile_for(&server, RemoteProtocol::Ssh, SshAuthentication::NoAuth);
+    profile.connect_timeout_ms = 550;
+    let host_id = profile.host_id.clone();
+    let service = connection_service(
+        profile.clone(),
+        Arc::new(TestCredentialResolver::default()),
+        trusted_known_hosts(&server, &profile.endpoint),
+    );
+    let started = tokio::time::Instant::now();
+    let error = service
+        .connect(host_id, ConnectionIntent::Exec, CancellationToken::new())
+        .await
+        .err()
+        .expect("empty-password fallback must time out on the shared deadline");
+    assert_eq!(error.public_code(), PublicErrorCode::Timeout);
+    assert_eq!(server.auth_none_attempts.load(Ordering::Relaxed), 1);
+    assert_eq!(server.empty_password_attempts.load(Ordering::Relaxed), 1);
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(1_200),
+        "fallback must not receive a fresh timeout budget"
+    );
+    server.shutdown().await;
+}
+
+/// 空密码阶段返回 partial_success 时直接报告额外认证，不得再次尝试空密码。
+/// @author kongweiguang
+#[tokio::test]
+async fn auth_none_empty_password_partial_success_does_not_retry() {
+    let server = SshServerFixture::spawn(SshServerOptions {
+        accept_none: false,
+        none_rejection_methods: Some(vec![russh::MethodKind::Password]),
+        empty_password_partial_success: true,
+        ..SshServerOptions::default()
+    })
+    .await
+    .expect("empty-password partial-success fixture starts");
+    let profile = profile_for(&server, RemoteProtocol::Ssh, SshAuthentication::NoAuth);
+    let host_id = profile.host_id.clone();
+    let service = connection_service(
+        profile.clone(),
+        Arc::new(TestCredentialResolver::default()),
+        trusted_known_hosts(&server, &profile.endpoint),
+    );
+    let error = service
+        .connect(host_id, ConnectionIntent::Exec, CancellationToken::new())
+        .await
+        .err()
+        .expect("empty-password partial_success must fail closed");
+    let detail = error
+        .authentication_failure_detail()
+        .expect("empty-password partial_success detail is retained");
+    assert_eq!(
+        detail.reason,
+        AuthenticationFailureReason::AdditionalAuthenticationRequired
+    );
+    assert_eq!(detail.remaining_methods, vec!["password".to_owned()]);
+    assert_eq!(server.auth_none_attempts.load(Ordering::Relaxed), 1);
+    assert_eq!(server.empty_password_attempts.load(Ordering::Relaxed), 1);
+    server.shutdown().await;
+}
+
+/// 同一 lease 的通道锁等待必须可取消，不能在其它 channel 请求占用 handle 时无限阻塞。
+/// @author kongweiguang
+#[tokio::test]
+async fn channel_lock_wait_is_cancellable_while_peer_busy() {
+    let server = SshServerFixture::spawn(SshServerOptions {
+        accept_remote_forward: true,
+        remote_forward_first_request_delay: std::time::Duration::from_millis(1_000),
+        ..SshServerOptions::default()
+    })
+    .await
+    .expect("busy-peer fixture starts");
+    let (mut profile, credentials) = password_setup(&server);
+    profile.connect_timeout_ms = 5_000;
+    let host_id = profile.host_id.clone();
+    let known_hosts = trusted_known_hosts(&server, &profile.endpoint);
+    let service = connection_service(profile, credentials, known_hosts);
+    let lease = service
+        .connect(host_id, ConnectionIntent::Exec, CancellationToken::new())
+        .await
+        .expect("busy-peer lease connects");
+    let request_lease = lease.clone();
+    let forward_task = tokio::spawn(async move {
+        request_lease
+            .request_remote_forward(
+                RemoteForwardRequest {
+                    bind_host: "127.0.0.1".to_owned(),
+                    bind_port: 30_481,
+                },
+                CancellationToken::new(),
+            )
+            .await
+    });
+    wait_for_counter(&server.remote_forward_request_count, 1).await;
+
+    let cancel = CancellationToken::new();
+    let exec_cancel = cancel.clone();
+    let exec_lease = lease.clone();
+    let exec_task =
+        tokio::spawn(async move { exec_lease.exec_stream(exec_request(), exec_cancel).await });
+    tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+    let started = tokio::time::Instant::now();
+    cancel.cancel();
+    let result = tokio::time::timeout(std::time::Duration::from_millis(300), exec_task)
+        .await
+        .expect("cancelled channel lock wait returns promptly")
+        .expect("channel task does not panic");
+    let error = result.err().expect("cancelled channel lock wait must fail");
+    assert_eq!(error.public_code(), PublicErrorCode::Cancelled);
+    assert!(started.elapsed() < std::time::Duration::from_millis(250));
+
+    forward_task.abort();
+    let _ = forward_task.await;
+    lease
+        .close_until(
+            tokio::time::Instant::now() + std::time::Duration::from_secs(2),
+            "channel lock cancellation test complete",
+        )
+        .await
+        .expect("busy lease closes after cancellation");
+    server
+        .hard_disconnect_accepted_connections()
+        .await
+        .expect("busy server connection cleans up");
+    server.shutdown().await;
+}
+
+/// 缺少认证或私钥来源时必须在任何网络连接前失败，避免静默降级为 Agent 或无认证。
+/// @author kongweiguang
+#[tokio::test]
+async fn missing_or_incomplete_authentication_is_rejected_before_network() {
+    let server = SshServerFixture::spawn(SshServerOptions::default())
+        .await
+        .expect("loopback server starts");
+    for authentication in [
+        None,
+        Some(SshAuthentication::PrivateKey {
+            path: None,
+            secret: None,
+            passphrase: None,
+        }),
+    ] {
+        let mut profile = profile_for(&server, RemoteProtocol::Ssh, SshAuthentication::NoAuth);
+        profile.authentication = authentication;
+        let host_id = profile.host_id.clone();
+        let service = connection_service(
+            profile,
+            Arc::new(TestCredentialResolver::default()),
+            Arc::new(TestKnownHostsRepository::default()),
+        );
+        let error = service
+            .connect(host_id, ConnectionIntent::Exec, CancellationToken::new())
+            .await
+            .err()
+            .expect("incomplete authentication must fail");
+        assert_eq!(error.public_code(), PublicErrorCode::Invalid);
+    }
+    assert_eq!(server.accepted_connections.load(Ordering::Relaxed), 0);
+    server.shutdown().await;
+}
+
+/// 无认证请求超时与取消都必须严格遵守预算并回收握手资源。
+/// @author kongweiguang
+#[tokio::test]
+async fn auth_none_timeout_and_cancel_are_bounded() {
+    let timeout_server = SshServerFixture::spawn(SshServerOptions {
+        accept_none: false,
+        none_rejection_methods: Some(vec![russh::MethodKind::Password]),
+        auth_delay: std::time::Duration::from_millis(400),
+        ..SshServerOptions::default()
+    })
+    .await
+    .expect("timeout fixture starts");
+    let mut timeout_profile = profile_for(
+        &timeout_server,
+        RemoteProtocol::Ssh,
+        SshAuthentication::NoAuth,
+    );
+    timeout_profile.connect_timeout_ms = 120;
+    let timeout_host_id = timeout_profile.host_id.clone();
+    let timeout_service = connection_service(
+        timeout_profile.clone(),
+        Arc::new(TestCredentialResolver::default()),
+        trusted_known_hosts(&timeout_server, &timeout_profile.endpoint),
+    );
+    let error = timeout_service
+        .connect(
+            timeout_host_id,
+            ConnectionIntent::Exec,
+            CancellationToken::new(),
+        )
+        .await
+        .err()
+        .expect("delayed auth must hit the absolute deadline");
+    assert_eq!(error.public_code(), PublicErrorCode::Timeout);
+    timeout_server.shutdown().await;
+
+    let cancel_server = SshServerFixture::spawn(SshServerOptions {
+        accept_none: false,
+        none_rejection_methods: Some(vec![russh::MethodKind::Password]),
+        auth_delay: std::time::Duration::from_millis(500),
+        ..SshServerOptions::default()
+    })
+    .await
+    .expect("cancel fixture starts");
+    let mut cancel_profile = profile_for(
+        &cancel_server,
+        RemoteProtocol::Ssh,
+        SshAuthentication::NoAuth,
+    );
+    cancel_profile.connect_timeout_ms = 5_000;
+    let cancel_host_id = cancel_profile.host_id.clone();
+    let cancel_service = connection_service(
+        cancel_profile.clone(),
+        Arc::new(TestCredentialResolver::default()),
+        trusted_known_hosts(&cancel_server, &cancel_profile.endpoint),
+    );
+    let cancel = CancellationToken::new();
+    let task_cancel = cancel.clone();
+    let task = tokio::spawn(async move {
+        cancel_service
+            .connect(cancel_host_id, ConnectionIntent::Exec, task_cancel)
+            .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while cancel_server.auth_none_attempts.load(Ordering::Relaxed) == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+        }
+    })
+    .await
+    .expect("server receives auth_none before cancellation");
+    cancel.cancel();
+    let result = tokio::time::timeout(std::time::Duration::from_secs(3), task)
+        .await
+        .expect("cancelled auth returns promptly")
+        .expect("connect task does not panic");
+    let error = result.err().expect("cancelled auth must fail");
+    assert_eq!(error.public_code(), PublicErrorCode::Cancelled);
+    cancel_server.shutdown().await;
+}
+
+/// 跳板链同样支持显式无认证，并继续通过已认证跳板的 direct-tcpip 到达目标。
+/// @author kongweiguang
+#[tokio::test]
+async fn auth_none_jump_chain_routes_exec_over_direct_tcpip() {
+    let jump_server = SshServerFixture::spawn(SshServerOptions {
+        accept_none: true,
+        allow_direct_tcpip: true,
+        ..SshServerOptions::default()
+    })
+    .await
+    .expect("jump server starts");
+    let target_server = SshServerFixture::spawn(SshServerOptions {
+        accept_none: true,
+        ..SshServerOptions::default()
+    })
+    .await
+    .expect("target server starts");
+    let mut profile = profile_for(
+        &target_server,
+        RemoteProtocol::Ssh,
+        SshAuthentication::NoAuth,
+    );
+    profile.route.jump_hosts.push(SshJumpHost {
+        endpoint: HostEndpoint {
+            host: "127.0.0.1".to_owned(),
+            port: jump_server.address.port(),
+            username: "kerminal".to_owned(),
+        },
+        authentication: SshAuthentication::NoAuth,
+    });
+    let host_id = profile.host_id.clone();
+    let known_hosts = Arc::new(TestKnownHostsRepository::default());
+    known_hosts.trust_fingerprint(
+        &profile.route.jump_hosts[0].endpoint,
+        "ecdsa-sha2-nistp256",
+        &jump_server.fingerprint_sha256,
+    );
+    known_hosts.trust_fingerprint(
+        &profile.endpoint,
+        "ecdsa-sha2-nistp256",
+        &target_server.fingerprint_sha256,
+    );
+    let service = connection_service(
+        profile,
+        Arc::new(TestCredentialResolver::default()),
+        known_hosts,
+    );
+    let lease = service
+        .connect(host_id, ConnectionIntent::Exec, CancellationToken::new())
+        .await
+        .expect("no-auth jump chain connects to target");
+    let mut command = lease
+        .exec_stream(exec_request(), CancellationToken::new())
+        .await
+        .expect("target exec opens through no-auth jump");
+    let mut events = Vec::new();
+    while let Some(event) = command.next_event().await.expect("event read") {
+        events.push(event);
+    }
+    assert!(events.contains(&CommandEvent::Stdout(b"fixture-stdout".to_vec())));
+    command.close().await.expect("target channel closes");
+    lease
+        .close("no-auth jump chain complete")
+        .await
+        .expect("jump chain lease closes");
+    assert_eq!(jump_server.auth_none_attempts.load(Ordering::Relaxed), 1);
+    assert_eq!(target_server.auth_none_attempts.load(Ordering::Relaxed), 1);
+    target_server.shutdown().await;
+    jump_server.shutdown().await;
 }
 
 struct RetryableOpenFailureConnections {

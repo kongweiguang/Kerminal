@@ -35,7 +35,9 @@ pub use configuration_directory::{
     ConfigurationDirectoryKind, ConfigurationDirectoryService, OpenConfigurationDirectoryResult,
 };
 pub use configuration_sync::ConfigurationSyncService;
-pub use error::{AppError, AppResult, PublicErrorCode};
+pub use error::{
+    AppError, AppResult, AuthenticationFailureDetail, AuthenticationFailureReason, PublicErrorCode,
+};
 pub use executor::ApplicationTaskExecutor;
 pub use preferences::{PreferencesService, ProfileService};
 pub use sessions::SessionService;

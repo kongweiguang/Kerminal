@@ -633,6 +633,11 @@ async fn configuration_guide_examples_pass_the_configuration_validator() {
     );
     fs::write(temp.0.join("hosts/build-host.toml"), host).expect("写入主机示例");
     fs::write(
+        temp.0.join("hosts/anonymous-sftp.toml"),
+        guide_toml_example("no-auth-host"),
+    )
+    .expect("写入无认证主机示例");
+    fs::write(
         temp.0.join("hosts/local-work.toml"),
         guide_toml_example("local-host"),
     )

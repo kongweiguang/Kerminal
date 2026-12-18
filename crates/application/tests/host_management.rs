@@ -24,7 +24,7 @@ use kerminal_application::{
             HostCredentialSlot, HostDocumentRevision, HostDraft, HostGroup,
             HostGroupDeletionReceipt, HostGroupDraft, HostGroupSnapshot, HostManagementRepository,
             HostManagementService, HostRouteSettings, HostSftpOptions, ManagedHost,
-            RdpDisplayOptions, RecoverableHostSaveOutcome,
+            ManagedJumpHost, RdpDisplayOptions, RecoverableHostSaveOutcome,
         },
     },
     plugins::PluginRegistry,
@@ -1386,6 +1386,231 @@ async fn copy_draft_preserves_connection_settings_without_credential_references(
             .await
             .expect("source remains readable")
             .is_some_and(|source| source == host)
+    );
+}
+
+/// 无认证草稿允许缺省或显式 NoAuth，但拒绝混入密码/私钥字段或其他认证模式。
+/// @author kongweiguang
+#[tokio::test]
+async fn no_auth_draft_validation_distinguishes_missing_credentials() {
+    let original = password_host();
+    let repository = MemoryHosts::new(original.clone(), SaveDisposition::Commit);
+    let service = HostManagementService::new(Arc::new(repository.clone()));
+
+    let mut unconfigured = draft_for(&original, "no-auth-unconfigured");
+    unconfigured.authentication_mode = HostAuthenticationMode::NoAuth;
+    unconfigured.authentication = None;
+    let saved_unconfigured = service
+        .save_host(unconfigured, Some(original.revision.clone()))
+        .await
+        .expect("NoAuth with None is a valid unconfigured credential state");
+    assert_eq!(
+        saved_unconfigured.authentication_mode,
+        HostAuthenticationMode::NoAuth
+    );
+    assert_eq!(saved_unconfigured.authentication, None);
+
+    let mut explicit = draft_for(&saved_unconfigured, "no-auth-explicit");
+    explicit.authentication_mode = HostAuthenticationMode::NoAuth;
+    explicit.authentication = Some(SshAuthentication::NoAuth);
+    let saved_explicit = service
+        .save_host(explicit, Some(saved_unconfigured.revision.clone()))
+        .await
+        .expect("NoAuth with Some(NoAuth) is explicit no-authentication");
+    assert_eq!(
+        saved_explicit.authentication_mode,
+        HostAuthenticationMode::NoAuth
+    );
+    assert_eq!(
+        saved_explicit.authentication,
+        Some(SshAuthentication::NoAuth)
+    );
+
+    let password_ref = CredentialRef::new("credential:kerminal:ssh:test:target:password:v1")
+        .expect("valid credential reference");
+    let private_key = Some(SshAuthentication::PrivateKey {
+        path: Some(PathBuf::from("C:/keys/id_ed25519")),
+        secret: None,
+        passphrase: None,
+    });
+    for (mode, authentication) in [
+        (
+            HostAuthenticationMode::NoAuth,
+            Some(SshAuthentication::Password {
+                secret: password_ref.clone(),
+            }),
+        ),
+        (HostAuthenticationMode::NoAuth, private_key.clone()),
+        (
+            HostAuthenticationMode::Password,
+            Some(SshAuthentication::NoAuth),
+        ),
+        (
+            HostAuthenticationMode::Agent,
+            Some(SshAuthentication::NoAuth),
+        ),
+    ] {
+        let mut invalid = draft_for(&saved_explicit, "invalid");
+        invalid.authentication_mode = mode;
+        invalid.authentication = authentication;
+        assert!(
+            service
+                .save_host(invalid, Some(saved_explicit.revision.clone()))
+                .await
+                .is_err(),
+            "mode {mode:?} must reject mismatched NoAuth credentials"
+        );
+    }
+}
+
+/// 非 SSH/SFTP 协议必须在应用草稿校验就拒绝 NoAuth（即使未配置 authentication），避免静默写回 Agent。
+/// @author kongweiguang
+#[tokio::test]
+async fn no_auth_draft_rejects_non_ssh_protocols_without_authentication_material() {
+    for protocol in [
+        RemoteProtocol::Rdp,
+        RemoteProtocol::Telnet,
+        RemoteProtocol::Serial,
+    ] {
+        let original = password_host();
+        let repository = MemoryHosts::new(original.clone(), SaveDisposition::Commit);
+        let service = HostManagementService::new(Arc::new(repository.clone()));
+        let mut draft = draft_for(&original, "invalid no-auth protocol");
+        draft.protocol = protocol;
+        draft.authentication = None;
+        draft.authentication_mode = HostAuthenticationMode::NoAuth;
+        draft.rdp_password = None;
+        match protocol {
+            RemoteProtocol::Rdp => {
+                draft.endpoint.port = 3389;
+            }
+            RemoteProtocol::Telnet => {
+                draft.endpoint.port = 23;
+            }
+            RemoteProtocol::Serial => {
+                draft.endpoint = HostEndpoint {
+                    host: "/dev/ttyUSB0".to_owned(),
+                    port: 0,
+                    username: String::new(),
+                };
+                draft.serial = Some(kerminal_domain::sessions::SerialSessionTarget::new(
+                    PathBuf::from("/dev/ttyUSB0"),
+                ));
+            }
+            _ => unreachable!("test only constructs non-SSH/SFTP protocols"),
+        }
+        let error = service
+            .save_host(draft, Some(original.revision.clone()))
+            .await
+            .expect_err("NoAuth must be rejected for non-SSH/SFTP protocols");
+        assert_eq!(error.public_message(), "只有 SSH 与 SFTP 支持无认证登录");
+        assert_eq!(
+            repository
+                .load_host(&original.id)
+                .await
+                .expect("original host remains readable")
+                .expect("original host remains")
+                .protocol,
+            RemoteProtocol::Ssh
+        );
+    }
+}
+
+/// 切到无认证后旧密码引用随成功提交清理；已知保存失败时保留旧引用供重试。
+/// @author kongweiguang
+#[tokio::test]
+async fn no_auth_save_cleans_old_references_only_after_commit() {
+    let (service, host, vault) = fixture(SaveDisposition::Commit, None).await;
+    let old = old_password_reference(&host.id);
+    let mut draft = draft_for(&host, "no-auth");
+    draft.authentication_mode = HostAuthenticationMode::NoAuth;
+    draft.authentication = Some(SshAuthentication::NoAuth);
+    let receipt = service
+        .save_host_with_credentials(
+            draft,
+            Some(host.revision.clone()),
+            Vec::new(),
+            CancellationToken::new(),
+        )
+        .await
+        .expect("switching to no-auth succeeds");
+    assert_eq!(
+        receipt.host.authentication_mode,
+        HostAuthenticationMode::NoAuth
+    );
+    assert_eq!(receipt.host.authentication, Some(SshAuthentication::NoAuth));
+    assert_eq!(receipt.cleanup, CredentialCleanupStatus::Complete);
+    assert!(!vault.contains(&old).await.expect("vault lookup"));
+
+    let (service, host, vault) = fixture(SaveDisposition::KnownFailure, None).await;
+    let old = old_password_reference(&host.id);
+    let mut draft = draft_for(&host, "no-auth");
+    draft.authentication_mode = HostAuthenticationMode::NoAuth;
+    draft.authentication = Some(SshAuthentication::NoAuth);
+    assert!(
+        service
+            .save_host_with_credentials(
+                draft,
+                Some(host.revision.clone()),
+                Vec::new(),
+                CancellationToken::new(),
+            )
+            .await
+            .is_err()
+    );
+    assert!(vault.contains(&old).await.expect("vault lookup"));
+}
+
+/// 无认证不接受目标或跳板凭据槽位动作，避免通过保存事务回写秘密引用。
+/// @author kongweiguang
+#[tokio::test]
+async fn no_auth_rejects_credential_slots_and_copy_preserves_mode() {
+    let (service, host, vault) = fixture(SaveDisposition::Commit, None).await;
+    let old = old_password_reference(&host.id);
+    let mut draft = draft_for(&host, "no-auth");
+    draft.authentication_mode = HostAuthenticationMode::NoAuth;
+    draft.authentication = Some(SshAuthentication::NoAuth);
+    let result = service
+        .save_host_with_credentials(
+            draft,
+            Some(host.revision.clone()),
+            vec![HostCredentialChange::Replace {
+                slot: HostCredentialSlot::TargetPassword,
+                secret: kerminal_application::connections::credentials::SecretValue::new(
+                    "should-not-save".to_owned(),
+                ),
+            }],
+            CancellationToken::new(),
+        )
+        .await;
+    assert!(result.is_err());
+    assert_eq!(vault.0.lock().await.len(), 1);
+    assert!(vault.contains(&old).await.expect("old credential kept"));
+
+    let mut no_auth_host = host.clone();
+    no_auth_host.authentication_mode = HostAuthenticationMode::NoAuth;
+    no_auth_host.authentication = Some(SshAuthentication::NoAuth);
+    no_auth_host.route.jump_hosts = vec![ManagedJumpHost {
+        name: "no-auth-jump".to_owned(),
+        endpoint: HostEndpoint {
+            host: "jump.example.test".to_owned(),
+            port: 22,
+            username: "jumper".to_owned(),
+        },
+        authentication: Some(SshAuthentication::NoAuth),
+        authentication_mode: HostAuthenticationMode::NoAuth,
+    }];
+    let repository = MemoryHosts::new(no_auth_host.clone(), SaveDisposition::Commit);
+    let copy_service = HostManagementService::new(Arc::new(repository));
+    let copy = copy_service
+        .draft_for_copy(&no_auth_host.id, "copy".to_owned())
+        .await
+        .expect("copy source exists");
+    assert_eq!(copy.authentication_mode, HostAuthenticationMode::NoAuth);
+    assert_eq!(copy.authentication, Some(SshAuthentication::NoAuth));
+    assert_eq!(
+        copy.route.jump_hosts[0].authentication,
+        Some(SshAuthentication::NoAuth)
     );
 }
 

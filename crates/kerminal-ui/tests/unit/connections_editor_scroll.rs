@@ -473,6 +473,12 @@ fn authentication_and_jump_removal_handoff_unmounted_focus(app: &mut TestAppCont
         assert!(panel.read(app).editor_fields_focus.is_focused(window));
     });
     update_panel(&panel, visual, |panel, window, cx| {
+        panel.set_authentication_mode(HostAuthenticationMode::NoAuth, window, cx);
+    });
+    visual.update(|window, app| {
+        assert!(panel.read(app).editor_fields_focus.is_focused(window));
+    });
+    update_panel(&panel, visual, |panel, window, cx| {
         panel.set_authentication_mode(HostAuthenticationMode::PrivateKey, window, cx);
     });
     visual.update(|window, app| {

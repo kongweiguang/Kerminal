@@ -173,6 +173,8 @@ updated_at = "<preserve-existing-timestamp>"
 
 分组项包含 `id`、`name`、`sort_order` 和时间戳；host 的 `group_id` 必须指向现有分组。所有 host 必需 `id`、`name`、`protocol`、`sort_order` 和时间戳；远程主机还需 `auth_type`。远程主机的可选根字段 `note` 最多 4096 个字符，允许多行和制表符但拒绝其它控制字符；应用保存时纯空白备注会省略，有内容时保留用户输入的换行。SSH、SFTP、Telnet、RDP 还必须声明 `host`、`port`、`username`；串口主机改用唯一的 `[serial]` 表保存设备与线路参数，不重复写网络 endpoint。`tags` 只是用户标签，不决定协议，也不能保存串口参数。认证材料只能保存在加密 vault，host 文件只放 `secret_ref` / `key_passphrase_ref` 等引用。
 
+`auth_type` 只能是 `"agent"`、`"password"`、`"key"` 或 `"none"`。SSH/SFTP 支持全部四种认证方式；RDP 只支持 `"agent"` 和 `"password"`；Telnet 与串口只支持 `"agent"`。`auth_type = "none"` 表示显式无认证登录，仅允许 SSH/SFTP，不读取本机 SSH Agent；连接时先尝试无认证登录，只有服务器声明支持密码认证时才在同一连接预算内尝试一次空密码。无认证主机不能声明 `credential_ref`、`secret_ref` 或 `key_passphrase_ref`，也不能与密码或私钥同时配置。`"agent"` 不接受凭据引用；`"password"` 只使用 `secret_ref`，不能携带 `credential_ref` 或 `key_passphrase_ref`；只有 `"key"` 使用 `credential_ref`（私钥路径）、`secret_ref` 与 `key_passphrase_ref`。省略引用表示尚未配置对应凭据，不等同于无认证。
+
 本地主机使用 `protocol = "local"` 和 `[local]` 表，`shell`、`args` 为启动程序及参数，`cwd` 为可选工作目录。主机环境变量快照由应用写入加密 vault，`environment_ref` 仅保存绑定该主机的引用；没有环境覆盖时可省略。不要在主机文件的根表或 `[local]` 中写入 `env`、`environment` 或远程 endpoint 字段，也不要手工伪造环境引用。`migration_origin` 是应用管理的旧数据迁移去重标识，普通编辑不需要填写。
 
 <!-- example:local-host -->
@@ -282,6 +284,23 @@ flow_control = "none"
 ```
 
 Host 示例中的引用遵循 `credential:kerminal:<kind>:<host-id>:<scope>:<material>:v1` 格式：本例 `kind=ssh`、`scope=target`、`material=password`。它只是格式示意，不代表 vault 中存在该条目，也不能直接用于连接。由凭据保存流程创建与当前 host ID 匹配的实际引用。禁止写入 `password`、`credential_secret`、`inline_private_key`、`private_key` 或 `key_passphrase` 正文。
+
+显式无认证登录示例不携带任何凭据引用：
+
+<!-- example:no-auth-host -->
+```toml
+schema_version = 3
+protocol = "sftp"
+id = "anonymous-sftp"
+name = "Anonymous SFTP"
+host = "files.example.invalid"
+port = 22
+username = "anonymous"
+auth_type = "none"
+sort_order = 30
+created_at = "<preserve-existing-timestamp>"
+updated_at = "<preserve-existing-timestamp>"
+```
 
 ## Snippet
 

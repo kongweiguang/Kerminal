@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::AppError;
+use kerminal_application::{AppError, AuthenticationFailureDetail, AuthenticationFailureReason};
 
 use crate::features::connections::panel::localized_error;
 
@@ -26,6 +26,37 @@ fn ssh_key_errors_explain_recovery_without_exposing_source() {
     assert!(refused.contains("username and credentials") || refused.contains("用户名和凭据"));
     assert!(!unreadable.contains("fixture-secret-path"));
     assert!(!invalid.contains("fixture-secret-path"));
+}
+
+/// 无认证失败与 partial_success 必须说明服务器方法或额外认证，不能误导用户检查凭据。
+/// @author kongweiguang
+#[test]
+fn no_auth_and_partial_success_errors_explain_server_methods_without_credential_blame() {
+    let rejected = localized_error(&AppError::authentication_failed_with_detail(
+        AuthenticationFailureDetail::new(
+            AuthenticationFailureReason::NoAuthRejected,
+            vec!["publickey".to_owned()],
+        ),
+    ));
+    assert!(rejected.contains("publickey") || rejected.contains("公钥"));
+    assert!(!rejected.contains("username and credentials"));
+    assert!(!rejected.contains("用户名和凭据"));
+
+    let empty_methods = localized_error(&AppError::authentication_failed_with_detail(
+        AuthenticationFailureDetail::new(AuthenticationFailureReason::NoAuthRejected, Vec::new()),
+    ));
+    assert!(!empty_methods.contains("不支持任何"));
+    assert!(!empty_methods.contains("support any"));
+
+    let partial = localized_error(&AppError::authentication_failed_with_detail(
+        AuthenticationFailureDetail::new(
+            AuthenticationFailureReason::AdditionalAuthenticationRequired,
+            vec!["password".to_owned()],
+        ),
+    ));
+    assert!(partial.contains("额外认证") || partial.contains("additional authentication"));
+    assert!(!partial.contains("Check the username and credentials"));
+    assert!(!partial.contains("检查用户名和凭据"));
 }
 
 /// RDP 依赖错误展示固定安装提示，不把底层执行路径或诊断 source 透给用户。

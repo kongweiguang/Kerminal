@@ -245,6 +245,7 @@ fn project_host(host: &ManagedHost, group_name: Option<&str>) -> Value {
         HostAuthenticationMode::Agent => "agent",
         HostAuthenticationMode::Password => "password",
         HostAuthenticationMode::PrivateKey => "privateKey",
+        HostAuthenticationMode::NoAuth => "none",
     };
     let sftp_enabled = HostSftpOptions::enabled_for(host.protocol, host.sftp_options.enabled);
     json!({

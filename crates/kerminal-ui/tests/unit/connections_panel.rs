@@ -34,6 +34,45 @@ use super::{
     unified_editor_requires_discard, upsert_saved_host_row,
 };
 
+/// 无认证保存门禁允许无秘密输入；普通密码留空仍被拦截，避免把 NoAuth 当成缺凭据。
+/// @author kongweiguang
+#[test]
+fn no_auth_save_gate_allows_no_secret_while_blank_password_is_blocked() {
+    use kerminal_application::connections::management::HostCredentialChange;
+
+    let host = managed_host_snapshot(HostId::new(), "no-auth", "revision");
+    let mut draft = host_draft_from_managed_host(&host);
+    draft.authentication_mode = HostAuthenticationMode::NoAuth;
+    draft.authentication = Some(SshAuthentication::NoAuth);
+    assert!(super::host_authentication_save_issue(&draft, &[]).is_none());
+    draft.authentication = None;
+    assert!(
+        super::host_authentication_save_issue(&draft, &[]).is_none(),
+        "explicit no-auth may stay in the missing-credential state"
+    );
+
+    draft.authentication_mode = HostAuthenticationMode::Password;
+    draft.authentication = None;
+    assert_eq!(
+        super::host_authentication_save_issue(&draft, &[]),
+        Some("密码认证需要输入新口令或保留已有 vault 凭据。")
+    );
+    draft.authentication = Some(SshAuthentication::Password {
+        secret: CredentialRef::new("vault/fixture-password")
+            .expect("valid fixture password reference"),
+    });
+    assert!(super::host_authentication_save_issue(&draft, &[]).is_none());
+    assert_eq!(
+        super::host_authentication_save_issue(
+            &draft,
+            &[HostCredentialChange::Clear {
+                slot: kerminal_application::connections::management::HostCredentialSlot::TargetPassword,
+            }],
+        ),
+        Some("密码认证需要输入新口令或保留已有 vault 凭据。")
+    );
+}
+
 /// 粘贴密钥在 Vault 写入前没有引用；预校验必须同时考虑待写入材料与明确清除意图。
 /// @author kongweiguang
 #[test]

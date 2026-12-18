@@ -134,7 +134,7 @@ fn editor_validation_focus_handle(
         HostEditorField::Authentication => match editor.authentication_mode {
             HostAuthenticationMode::Password => editor.inputs.secret.read(cx).focus_handle(cx),
             HostAuthenticationMode::PrivateKey => editor.private_key_focus_handle(cx),
-            HostAuthenticationMode::Agent => return None,
+            HostAuthenticationMode::Agent | HostAuthenticationMode::NoAuth => return None,
         },
         HostEditorField::PrivateKey => editor.private_key_focus_handle(cx),
         HostEditorField::Note => editor.inputs.note.read(cx).focus_handle(cx),
@@ -598,6 +598,50 @@ fn host_credential_recovery_actions(
             HostCredentialChange::Clear { slot } => (*slot, HostCredentialRecoveryAction::Clear),
         })
         .collect()
+}
+
+/// 保存门禁按认证模式核对凭据动作；NoAuth 与 Agent 只需结构模式，不要求秘密输入。
+/// 密码留空或私钥来源缺失仍必须拦截，避免创建无法认证的连接配置。
+/// @author kongweiguang
+fn host_authentication_save_issue(
+    draft: &HostDraft,
+    changes: &[HostCredentialChange],
+) -> Option<&'static str> {
+    if !matches!(draft.protocol, RemoteProtocol::Ssh | RemoteProtocol::Sftp) {
+        return None;
+    }
+    match draft.authentication_mode {
+        HostAuthenticationMode::Password => {
+            let has_saved_password = matches!(
+                draft.authentication.as_ref(),
+                Some(SshAuthentication::Password { .. })
+            );
+            let replaces_password = changes.iter().any(|change| {
+                matches!(
+                    change,
+                    HostCredentialChange::Replace {
+                        slot: HostCredentialSlot::TargetPassword,
+                        ..
+                    }
+                )
+            });
+            let clears_password = changes.iter().any(|change| {
+                matches!(
+                    change,
+                    HostCredentialChange::Clear {
+                        slot: HostCredentialSlot::TargetPassword
+                    }
+                )
+            });
+            (!replaces_password && (!has_saved_password || clears_password))
+                .then_some("密码认证需要输入新口令或保留已有 vault 凭据。")
+        }
+        HostAuthenticationMode::PrivateKey => {
+            (!private_key_save_has_material(draft.authentication.as_ref(), changes))
+                .then_some("私钥认证需要选择私钥文件、粘贴私钥或保留已保存的私钥。")
+        }
+        HostAuthenticationMode::Agent | HostAuthenticationMode::NoAuth => None,
+    }
 }
 
 /// 保存前按本次凭据动作判断有效私钥来源；新粘贴材料尚无 Vault 引用，不能被旧引用检查误拒。
@@ -5270,57 +5314,10 @@ impl ConnectionsPanel {
             draft.id = Some(host_id.clone());
         }
         let changes = editor.credential_changes(cx);
-        if matches!(draft.protocol, RemoteProtocol::Ssh | RemoteProtocol::Sftp) {
-            match draft.authentication_mode {
-                HostAuthenticationMode::Password => {
-                    let has_saved_password = matches!(
-                        draft.authentication.as_ref(),
-                        Some(SshAuthentication::Password { .. })
-                    );
-                    let replaces_password = changes.iter().any(|change| {
-                        matches!(
-                            change,
-                            HostCredentialChange::Replace {
-                                slot: HostCredentialSlot::TargetPassword,
-                                ..
-                            }
-                        )
-                    });
-                    let clears_password = changes.iter().any(|change| {
-                        matches!(
-                            change,
-                            HostCredentialChange::Clear {
-                                slot: HostCredentialSlot::TargetPassword
-                            }
-                        )
-                    });
-                    if !replaces_password && (!has_saved_password || clears_password) {
-                        self.set_editor_validation_error(
-                            &AppError::invalid("密码认证需要输入新口令或保留已有 vault 凭据。"),
-                            window,
-                            cx,
-                        );
-                        cx.notify();
-                        return;
-                    }
-                }
-                HostAuthenticationMode::PrivateKey => {
-                    let valid_key =
-                        private_key_save_has_material(draft.authentication.as_ref(), &changes);
-                    if !valid_key {
-                        self.set_editor_validation_error(
-                            &AppError::invalid(
-                                "私钥认证需要选择私钥文件、粘贴私钥或保留已保存的私钥。",
-                            ),
-                            window,
-                            cx,
-                        );
-                        cx.notify();
-                        return;
-                    }
-                }
-                _ => {}
-            }
+        if let Some(message) = host_authentication_save_issue(&draft, &changes) {
+            self.set_editor_validation_error(&AppError::invalid(message), window, cx);
+            cx.notify();
+            return;
         }
         let revision = editor.original.as_ref().map(|host| host.revision.clone());
         let recovery = PendingHostSaveRecovery {
@@ -6132,7 +6129,9 @@ impl ConnectionsPanel {
             let focus = match mode {
                 HostAuthenticationMode::Password => editor.inputs.secret.read(cx).focus_handle(cx),
                 HostAuthenticationMode::PrivateKey => editor.private_key_focus_handle(cx),
-                HostAuthenticationMode::Agent => self.editor_fields_focus.clone(),
+                HostAuthenticationMode::Agent | HostAuthenticationMode::NoAuth => {
+                    self.editor_fields_focus.clone()
+                }
             };
             window.focus(&focus, cx);
             cx.notify();
@@ -6409,9 +6408,79 @@ mod rdp_routing_tests;
 #[path = "../../../tests/unit/rdp_status.rs"]
 mod rdp_status_tests;
 
+/// 把已脱敏的服务端方法名转换为可读说明，并保留原始 protocol token 便于核对服务器配置。
+/// @author kongweiguang
+fn localized_authentication_methods(methods: &[String]) -> String {
+    methods
+        .iter()
+        .map(|method| match method.as_str() {
+            "none" => crate::locale::text("无认证（none）", "No authentication (none)").to_string(),
+            "password" => {
+                crate::locale::text("密码（password）", "Password (password)").to_string()
+            }
+            "publickey" => {
+                crate::locale::text("公钥（publickey）", "Public key (publickey)").to_string()
+            }
+            "hostbased" => {
+                crate::locale::text("主机认证（hostbased）", "Host-based (hostbased)").to_string()
+            }
+            "keyboard-interactive" => crate::locale::text(
+                "键盘交互（keyboard-interactive）",
+                "Keyboard-interactive (keyboard-interactive)",
+            )
+            .to_string(),
+            "gssapi-with-mic" => {
+                crate::locale::text("GSSAPI（gssapi-with-mic）", "GSSAPI (gssapi-with-mic)")
+                    .to_string()
+            }
+            other => other.to_owned(),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// 只翻译受控错误文案，让用户从连接详情恢复，同时避免显示凭据、路径或底层错误。
 /// @author kongweiguang
 pub(super) fn localized_error(error: &AppError) -> String {
+    if error.public_code() == PublicErrorCode::AuthenticationFailed
+        && let Some(detail) = error.authentication_failure_detail()
+    {
+        match detail.reason {
+            kerminal_application::AuthenticationFailureReason::AdditionalAuthenticationRequired => {
+                return if detail.remaining_methods.is_empty() {
+                    crate::locale::text(
+                        "服务器暂未完成登录，仍要求额外认证。当前认证方式无法继续。",
+                        "The server did not complete sign-in and still requires additional authentication. This authentication method cannot continue.",
+                    )
+                    .to_string()
+                } else {
+                    let methods = localized_authentication_methods(&detail.remaining_methods);
+                    crate::locale::text(
+                        format!("服务器暂未完成登录，仍要求额外认证（{methods}）。当前认证方式无法继续。"),
+                        format!("The server did not complete sign-in and still requires additional authentication ({methods}). This authentication method cannot continue."),
+                    )
+                    .to_string()
+                };
+            }
+            kerminal_application::AuthenticationFailureReason::NoAuthRejected => {
+                return if detail.remaining_methods.is_empty() {
+                    crate::locale::text(
+                        "无认证登录未成功，未获得可用的后续认证方式。请检查服务器认证配置。",
+                        "No-credential sign-in did not succeed, and no usable follow-up authentication methods were obtained. Check the server's authentication configuration.",
+                    )
+                    .to_string()
+                } else {
+                    let methods = localized_authentication_methods(&detail.remaining_methods);
+                    crate::locale::text(
+                        format!("无认证登录未成功；服务器支持的认证方式：{methods}。请在主机设置中选择匹配的认证方式。"),
+                        format!("No-credential sign-in did not succeed. Authentication methods offered by the server: {methods}. Select a matching authentication method in the host settings."),
+                    )
+                    .to_string()
+                };
+            }
+            kerminal_application::AuthenticationFailureReason::Rejected => {}
+        }
+    }
     if let Some((chinese, english)) = match error.public_message() {
         "SSH known_hosts atomic commit failed" | "SSH known_hosts 写入任务失败" => {
             Some(("无法写入 known_hosts。", "Could not write to known_hosts."))

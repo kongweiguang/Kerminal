@@ -16,7 +16,7 @@ use std::{
 
 use async_trait::async_trait;
 use kerminal_application::{
-    AppResult,
+    AppResult, AuthenticationFailureReason, PublicErrorCode,
     connections::{HostKeyIdentity, HostKeyStatus, KnownHostsRepository},
 };
 use kerminal_domain::connections::HostEndpoint;
@@ -37,8 +37,8 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    ForwardRouter, RusshHandler, RusshPeerSession, authenticate_agent_identities,
-    make_peer_session, ssh_test_keys,
+    ForwardRouter, RusshHandler, RusshPeerSession, acquire_auth_handle,
+    authenticate_agent_identities_until, connect_timeout, make_peer_session, ssh_test_keys,
 };
 
 const AGENT_REQUEST_IDENTITIES: u8 = 11;
@@ -100,12 +100,29 @@ async fn agent_rsa_identity_keeps_legacy_signature_without_sha2_support() {
     );
 }
 
+/// 服务端对公钥认证的应答方式，用于验证客户端轮询收敛边界。
+#[derive(Clone, Copy)]
+enum PublicKeyDecision {
+    Accept,
+    PartialSuccess,
+    RejectWithoutPublicKey,
+}
+
 /// 建立真实 peer 并让假 agent 记录签名标志；结束前显式 abort 并 join 超时任务，
 /// 避免测试通过后仍留下等待帧的后台 future。
 async fn run_agent_authentication(
     preferred_key_algorithms: Option<Vec<Algorithm>>,
 ) -> (AppResult<()>, Vec<u32>) {
-    let server = LoopbackServer::spawn(preferred_key_algorithms).await;
+    run_agent_authentication_with(preferred_key_algorithms, PublicKeyDecision::Accept, 1).await
+}
+
+/// 通用 agent 认证夹具：可配置服务端公钥应答和假 agent 身份数量，用于验证轮询停止条件。
+async fn run_agent_authentication_with(
+    preferred_key_algorithms: Option<Vec<Algorithm>>,
+    decision: PublicKeyDecision,
+    identity_count: usize,
+) -> (AppResult<()>, Vec<u32>) {
+    let server = LoopbackServer::spawn_with_decision(preferred_key_algorithms, decision).await;
     let session = connect_test_peer(&server).await;
 
     let recorded = Arc::new(StdMutex::new(Vec::new()));
@@ -113,21 +130,24 @@ async fn run_agent_authentication(
     let mut agent_task = tokio::spawn(serve_fake_agent(
         agent_stream,
         decode_test_rsa_key(),
+        identity_count,
         Arc::clone(&recorded),
     ));
     let mut agent = AgentClient::connect(client_stream);
 
-    let result = authenticate_agent_identities(
+    let deadline = tokio::time::Instant::now() + connect_timeout(TEST_TIMEOUT_MS);
+    let result = authenticate_agent_identities_until(
         &session,
         &mut agent,
         &CancellationToken::new(),
-        TEST_TIMEOUT_MS,
+        deadline,
     )
     .await;
     let flags = recorded
         .lock()
         .unwrap_or_else(|poison| poison.into_inner())
         .clone();
+    drop(agent);
 
     let agent_finished = match timeout(TEST_BOUND, &mut agent_task).await {
         Ok(joined) => {
@@ -147,6 +167,88 @@ async fn run_agent_authentication(
         "fake agent must finish within the bounded test wait"
     );
     (result, flags)
+}
+
+/// 首把身份返回 partial_success 后必须立即停止，不能再让 agent 为后续身份签名。
+/// @author kongweiguang
+#[tokio::test]
+async fn agent_partial_success_stops_polling_after_first_identity() {
+    let (result, flags) =
+        run_agent_authentication_with(None, PublicKeyDecision::PartialSuccess, 2).await;
+    let error = result.expect_err("partial_success must fail closed");
+    let detail = error
+        .authentication_failure_detail()
+        .expect("partial_success detail is retained");
+    assert_eq!(
+        detail.reason,
+        AuthenticationFailureReason::AdditionalAuthenticationRequired
+    );
+    assert_eq!(
+        flags.len(),
+        1,
+        "agent must not be asked to sign for another identity after partial_success"
+    );
+}
+
+/// 服务端不再公布 publickey 时必须立即停止，不能继续轮询剩余 agent 身份。
+/// @author kongweiguang
+#[tokio::test]
+async fn agent_rejection_without_publickey_stops_polling_after_first_identity() {
+    let (result, flags) =
+        run_agent_authentication_with(None, PublicKeyDecision::RejectWithoutPublicKey, 2).await;
+    let error = result.expect_err("publickey removal must fail closed");
+    let detail = error
+        .authentication_failure_detail()
+        .expect("remaining methods detail is retained");
+    assert_eq!(detail.reason, AuthenticationFailureReason::Rejected);
+    assert_eq!(detail.remaining_methods, vec!["password".to_owned()]);
+    assert_eq!(
+        flags.len(),
+        1,
+        "agent must not be asked to sign after publickey is no longer offered"
+    );
+}
+
+/// 认证 handle 锁竞争必须同时受绝对 deadline 与取消约束，不能在阻塞的认证入口无限等待。
+/// @author kongweiguang
+#[tokio::test]
+async fn auth_handle_lock_wait_respects_deadline_and_cancellation() {
+    let server = LoopbackServer::spawn(None).await;
+    let session = connect_test_peer(&server).await;
+    let guard = session.handle.lock().await;
+    let started = tokio::time::Instant::now();
+    let deadline = started + Duration::from_millis(80);
+    let error = acquire_auth_handle(&session, &CancellationToken::new(), deadline)
+        .await
+        .err()
+        .expect("contended auth handle lock must hit the deadline");
+    assert_eq!(error.public_code(), PublicErrorCode::Timeout);
+    assert!(started.elapsed() < Duration::from_millis(400));
+    drop(guard);
+
+    let guard = session.handle.lock().await;
+    let cancel = CancellationToken::new();
+    let task_cancel = cancel.clone();
+    let task_session = Arc::clone(&session);
+    let task = tokio::spawn(async move {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        acquire_auth_handle(&task_session, &task_cancel, deadline)
+            .await
+            .map(|_| ())
+    });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let started = tokio::time::Instant::now();
+    cancel.cancel();
+    let result = timeout(TEST_BOUND, task)
+        .await
+        .expect("cancelled auth handle lock returns promptly")
+        .expect("lock wait task does not panic");
+    let error = result.expect_err("cancelled auth handle lock must fail");
+    assert_eq!(error.public_code(), PublicErrorCode::Cancelled);
+    assert!(started.elapsed() < Duration::from_millis(300));
+    drop(guard);
+    drop(session);
+    server.shutdown().await;
 }
 
 /// 只完成握手并包装成生产同款 session，使协商逻辑面对真实 russh handle 与扩展信息。
@@ -186,6 +288,14 @@ struct LoopbackServer {
 impl LoopbackServer {
     /// 用 RSA 夹具充当 host key；关闭时先取消 accept，超时则 abort 并 join，杜绝后台遗留。
     async fn spawn(preferred_key_algorithms: Option<Vec<Algorithm>>) -> Self {
+        Self::spawn_with_decision(preferred_key_algorithms, PublicKeyDecision::Accept).await
+    }
+
+    /// 允许用例指定公钥认证应答，直接构造真实 russh AuthResult 以覆盖轮询停止分支。
+    async fn spawn_with_decision(
+        preferred_key_algorithms: Option<Vec<Algorithm>>,
+        decision: PublicKeyDecision,
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind loopback SSH listener");
@@ -195,6 +305,8 @@ impl LoopbackServer {
         let mut config = server::Config::default();
         config.keys.push(decode_test_rsa_key());
         config.inactivity_timeout = None;
+        config.auth_rejection_time = Duration::ZERO;
+        config.auth_rejection_time_initial = Some(Duration::ZERO);
         if let Some(algorithms) = preferred_key_algorithms {
             config.preferred.key = Cow::Owned(algorithms);
         }
@@ -206,7 +318,8 @@ impl LoopbackServer {
                 _ = task_shutdown.cancelled() => {}
                 accepted = listener.accept() => {
                     if let Ok((stream, _)) = accepted {
-                        let _ = server::run_stream(config, stream, AcceptAnyPublicKey).await;
+                        let _ =
+                            server::run_stream(config, stream, AcceptAnyPublicKey { decision }).await;
                     }
                 }
             }
@@ -228,13 +341,15 @@ impl LoopbackServer {
     }
 }
 
-/// 测试 fixture 不校验 authorized_keys，只确认公钥协议流按协商算法完成签名验证。
-struct AcceptAnyPublicKey;
+/// 测试 fixture 默认不校验 authorized_keys；可切换为 partial_success 或移除 publickey 应答。
+struct AcceptAnyPublicKey {
+    decision: PublicKeyDecision,
+}
 
 impl server::Handler for AcceptAnyPublicKey {
     type Error = russh::Error;
 
-    /// 所有公钥都被接受；签名本身仍由 russh 按客户端声明的算法验证。
+    /// 签名本身仍由 russh 按客户端声明的算法验证，本 fixture 只控制认证结果以覆盖轮询边界。
     ///
     /// @author kongweiguang
     async fn auth_publickey(
@@ -242,7 +357,21 @@ impl server::Handler for AcceptAnyPublicKey {
         _user: &str,
         _public_key: server::VerifiedPublicKey<'_>,
     ) -> Result<server::Auth, Self::Error> {
-        Ok(server::Auth::Accept)
+        Ok(match self.decision {
+            PublicKeyDecision::Accept => server::Auth::Accept,
+            PublicKeyDecision::PartialSuccess => server::Auth::Reject {
+                proceed_with_methods: Some(russh::MethodSet::from(
+                    &[russh::MethodKind::PublicKey][..],
+                )),
+                partial_success: true,
+            },
+            PublicKeyDecision::RejectWithoutPublicKey => server::Auth::Reject {
+                proceed_with_methods: Some(russh::MethodSet::from(
+                    &[russh::MethodKind::Password][..],
+                )),
+                partial_success: false,
+            },
+        })
     }
 }
 
@@ -269,6 +398,7 @@ impl KnownHostsRepository for TrustAllKnownHosts {
 async fn serve_fake_agent(
     mut stream: DuplexStream,
     key: PrivateKey,
+    identity_count: usize,
     recorded: Arc<StdMutex<Vec<u32>>>,
 ) {
     let frame = read_frame(&mut stream).await;
@@ -281,45 +411,52 @@ async fn serve_fake_agent(
         .public_key()
         .to_bytes()
         .expect("RSA fixture public key encodes");
-    let mut response = vec![AGENT_IDENTITIES_ANSWER, 0, 0, 0, 1];
-    push_string(&mut response, &public_key);
-    push_string(&mut response, b"kerminal-test-rsa");
+    let mut response = vec![AGENT_IDENTITIES_ANSWER];
+    response.extend_from_slice(&(identity_count as u32).to_be_bytes());
+    for index in 0..identity_count {
+        push_string(&mut response, &public_key);
+        push_string(
+            &mut response,
+            format!("kerminal-test-rsa-{index}").as_bytes(),
+        );
+    }
     write_frame(&mut stream, &response).await;
 
-    let frame = read_frame(&mut stream).await;
-    assert_eq!(
-        frame.first(),
-        Some(&AGENT_SIGN_REQUEST),
-        "agent must receive a sign request"
-    );
-    let mut reader = &frame[1..];
-    let requested_key = take_string(&mut reader);
-    assert_eq!(
-        requested_key,
-        public_key.as_slice(),
-        "client must ask the agent to sign with the advertised identity"
-    );
-    let data = take_string(&mut reader).to_vec();
-    let flags = u32::from_be_bytes(
-        reader
-            .get(..4)
-            .and_then(|bytes| bytes.try_into().ok())
-            .expect("agent sign request carries the hash flag"),
-    );
-    recorded
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner())
-        .push(flags);
+    while let Some(frame) = try_read_frame(&mut stream).await {
+        assert_eq!(
+            frame.first(),
+            Some(&AGENT_SIGN_REQUEST),
+            "agent must only receive sign requests after identity enumeration"
+        );
+        let mut reader = &frame[1..];
+        let requested_key = take_string(&mut reader);
+        assert_eq!(
+            requested_key,
+            public_key.as_slice(),
+            "client must ask the agent to sign with the advertised identity"
+        );
+        let data = take_string(&mut reader).to_vec();
+        let flags = u32::from_be_bytes(
+            reader
+                .get(..4)
+                .and_then(|bytes| bytes.try_into().ok())
+                .expect("agent sign request carries the hash flag"),
+        );
+        recorded
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .push(flags);
 
-    let (algorithm, signature) = sign_with_flags(&key, flags, &data);
-    // agent 响应先包一层 string 承载完整 SSH 签名块，russh 的 write_signature 再从该块里
-    // 解出算法名和签名；少这层包装会被当成协议错误并映射为 “SSH agent signing failed”。
-    let mut signature_blob = Vec::new();
-    push_string(&mut signature_blob, algorithm.as_bytes());
-    push_string(&mut signature_blob, &signature);
-    let mut response = vec![AGENT_SIGN_RESPONSE];
-    push_string(&mut response, &signature_blob);
-    write_frame(&mut stream, &response).await;
+        let (algorithm, signature) = sign_with_flags(&key, flags, &data);
+        // agent 响应先包一层 string 承载完整 SSH 签名块，russh 的 write_signature 再从该块里
+        // 解出算法名和签名；少这层包装会被当成协议错误并映射为 “SSH agent signing failed”。
+        let mut signature_blob = Vec::new();
+        push_string(&mut signature_blob, algorithm.as_bytes());
+        push_string(&mut signature_blob, &signature);
+        let mut response = vec![AGENT_SIGN_RESPONSE];
+        push_string(&mut response, &signature_blob);
+        write_frame(&mut stream, &response).await;
+    }
 }
 
 /// agent 协议用 0/2/4 表示 ssh-rsa、rsa-sha2-256、rsa-sha2-512；按标志签名才能让
@@ -353,17 +490,22 @@ fn decode_test_rsa_key() -> PrivateKey {
 
 /// agent 帧以 u32 大端长度开头；手写编解码可避免依赖 russh 内部未公开的 msg 模块。
 async fn read_frame(stream: &mut DuplexStream) -> Vec<u8> {
+    try_read_frame(stream)
+        .await
+        .expect("agent frame length and body are readable")
+}
+
+/// 读取完整 agent 帧；客户端正常关闭流时返回 None，供多身份假 agent 结束等待。
+async fn try_read_frame(stream: &mut DuplexStream) -> Option<Vec<u8>> {
     let mut length = [0u8; 4];
-    stream
-        .read_exact(&mut length)
-        .await
-        .expect("agent frame length is readable");
+    if stream.read_exact(&mut length).await.is_err() {
+        return None;
+    }
     let mut payload = vec![0u8; u32::from_be_bytes(length) as usize];
-    stream
-        .read_exact(&mut payload)
-        .await
-        .expect("agent frame body is readable");
-    payload
+    if stream.read_exact(&mut payload).await.is_err() {
+        return None;
+    }
+    Some(payload)
 }
 
 /// 写回完整帧并立即 flush，保证客户端不会因缓冲等待而超时。

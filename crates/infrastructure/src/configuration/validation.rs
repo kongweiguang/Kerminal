@@ -8,6 +8,10 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::connections::management::{
+    AuthenticationFieldError, AuthenticationFieldPresence,
+    validate_authentication_fields_for_protocol_name,
+};
 use kerminal_application::AppResult;
 use kerminal_application::connections::host_types::{HostConfigurationCatalog, valid_host_type_id};
 use kerminal_application::connections::management::{
@@ -1217,6 +1221,7 @@ fn validate_host_fields(
         ],
         "主机扩展字段类型无效",
     )?;
+    validate_host_auth_fields(table, protocol)?;
     if table
         .get("note")
         .and_then(toml::Value::as_str)
@@ -1242,6 +1247,35 @@ fn validate_host_fields(
     Ok(())
 }
 
+/// 解析层和启动校验共用同一认证白名单，并拒绝协议或认证模式不接受的凭据字段。
+///
+/// 这里只约束已知引用字段，未知扩展字段继续由原文仓储保留；`none` 仅属于 SSH/SFTP，
+/// 且必须保持完全无凭据引用，避免把显式无认证误解为缺凭据或隐藏旧凭据。
+/// @author kongweiguang
+fn validate_host_auth_fields(
+    table: &toml::map::Map<String, toml::Value>,
+    protocol: &str,
+) -> Result<(), ValidationFailure> {
+    let auth_type = table
+        .get("auth_type")
+        .and_then(toml::Value::as_str)
+        .unwrap_or_default();
+    let fields = AuthenticationFieldPresence::new(
+        table.contains_key("secret_ref"),
+        table.contains_key("credential_ref"),
+        table.contains_key("key_passphrase_ref"),
+    );
+    match validate_authentication_fields_for_protocol_name(protocol, auth_type, fields) {
+        Ok(_) => Ok(()),
+        Err(AuthenticationFieldError::UnsupportedMode) => {
+            Err(invalid_configuration_shape("主机认证方式与协议不匹配"))
+        }
+        Err(AuthenticationFieldError::InvalidFieldCombination) => {
+            Err(invalid_configuration_shape("主机认证字段与认证模式不匹配"))
+        }
+    }
+}
+
 /// 当前选项在文件入口统一校验，避免 UI 能保存但外部编辑绕过约束，仍保留未知扩展字段。
 ///
 /// @author kongweiguang
@@ -1251,9 +1285,59 @@ fn validate_host_connection_options(
     if let Some(ssh) = table.get("ssh_options").and_then(toml::Value::as_table) {
         validate_optional_fields(
             ssh,
-            &[("terminal", ValueKind::Table), ("sftp", ValueKind::Table)],
+            &[
+                ("terminal", ValueKind::Table),
+                ("sftp", ValueKind::Table),
+                ("jump_hosts", ValueKind::TableArray),
+            ],
             "SSH 选项表类型无效",
         )?;
+        if let Some(jump_hosts) = ssh.get("jump_hosts") {
+            let entries = jump_hosts
+                .as_array()
+                .ok_or_else(|| invalid_configuration_shape("跳板主机配置必须为表数组"))?;
+            for jump in entries {
+                let jump = jump
+                    .as_table()
+                    .ok_or_else(|| invalid_configuration_shape("跳板主机配置必须为表"))?;
+                validate_required_fields(
+                    jump,
+                    &[("host", ValueKind::String)],
+                    "跳板主机字段缺失或类型无效",
+                )?;
+                validate_optional_fields(
+                    jump,
+                    &[
+                        ("name", ValueKind::String),
+                        ("port", ValueKind::Integer),
+                        ("username", ValueKind::String),
+                        ("auth_type", ValueKind::String),
+                        ("credential_ref", ValueKind::String),
+                        ("secret_ref", ValueKind::String),
+                        ("key_passphrase_ref", ValueKind::String),
+                    ],
+                    "跳板主机字段类型无效",
+                )?;
+                let auth_type = jump
+                    .get("auth_type")
+                    .and_then(toml::Value::as_str)
+                    .unwrap_or("agent");
+                let fields = AuthenticationFieldPresence::new(
+                    jump.contains_key("secret_ref"),
+                    jump.contains_key("credential_ref"),
+                    jump.contains_key("key_passphrase_ref"),
+                );
+                match validate_authentication_fields_for_protocol_name("ssh", auth_type, fields) {
+                    Ok(_) => {}
+                    Err(AuthenticationFieldError::UnsupportedMode) => {
+                        return Err(invalid_configuration_shape("跳板认证方式与协议不匹配"));
+                    }
+                    Err(AuthenticationFieldError::InvalidFieldCombination) => {
+                        return Err(invalid_configuration_shape("跳板认证字段与认证模式不匹配"));
+                    }
+                }
+            }
+        }
         if let Some(terminal) = ssh.get("terminal").and_then(toml::Value::as_table) {
             validate_optional_fields(
                 terminal,

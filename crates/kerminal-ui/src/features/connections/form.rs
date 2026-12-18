@@ -1746,6 +1746,9 @@ impl HostEditor {
             (RemoteProtocol::Ssh | RemoteProtocol::Sftp, HostAuthenticationMode::Agent) => {
                 Some(SshAuthentication::Agent)
             }
+            (RemoteProtocol::Ssh | RemoteProtocol::Sftp, HostAuthenticationMode::NoAuth) => {
+                Some(SshAuthentication::NoAuth)
+            }
             (RemoteProtocol::Ssh | RemoteProtocol::Sftp, HostAuthenticationMode::Password) => {
                 match original_authentication {
                     Some(SshAuthentication::Password { secret }) => {
@@ -2041,7 +2044,7 @@ impl HostEditor {
                         true,
                     );
                 }
-                HostAuthenticationMode::Agent => {}
+                HostAuthenticationMode::Agent | HostAuthenticationMode::NoAuth => {}
             },
             RemoteProtocol::Rdp => {
                 append_secret_credential_change(
@@ -2056,7 +2059,7 @@ impl HostEditor {
         }
         for (index, jump) in self.jumps.iter_mut().enumerate() {
             match jump.authentication_mode {
-                HostAuthenticationMode::Agent => {}
+                HostAuthenticationMode::Agent | HostAuthenticationMode::NoAuth => {}
                 HostAuthenticationMode::Password => {
                     append_secret_credential_change(
                         &mut changes,
@@ -2407,6 +2410,7 @@ fn authentication_without_credentials(
             passphrase: None,
         }),
         Some(SshAuthentication::Agent) => Some(SshAuthentication::Agent),
+        Some(SshAuthentication::NoAuth) => Some(SshAuthentication::NoAuth),
         None => None,
     }
 }
@@ -2682,6 +2686,7 @@ impl JumpInputs {
             self.original_authentication.clone(),
         ) {
             (HostAuthenticationMode::Agent, _) => Some(SshAuthentication::Agent),
+            (HostAuthenticationMode::NoAuth, _) => Some(SshAuthentication::NoAuth),
             (HostAuthenticationMode::Password, Some(SshAuthentication::Password { secret })) => {
                 Some(SshAuthentication::Password { secret })
             }

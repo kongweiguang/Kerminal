@@ -2,13 +2,15 @@
 //!
 //! @author kongweiguang
 
+use std::path::Path;
+
 use kerminal_application::{
     AppError,
     connections::{
         credentials::{SaveCredentialRequest, SecretValue},
         management::{
             HostAuthenticationMode, HostCredentialChange, HostCredentialSlot, HostDraft,
-            HostManagementService, HostRouteSettings,
+            HostManagementService, HostRouteSettings, ManagedHost,
         },
     },
 };
@@ -90,6 +92,16 @@ pub(crate) async fn dispatch(
         }
         _ => failure(AppError::invalid("Unknown credential tool")),
     }
+}
+
+/// 主机保存时预期使用的认证材料来源；用于保存前拒绝不完整状态并生成真实回执。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum UpsertCredentialSource {
+    PasswordVault,
+    PrivateKeyVault,
+    PrivateKeyFile,
+    Agent,
+    NoAuth,
 }
 
 /// 保持冻结的凭据输入契约并扩展私钥/Agent 认证与免密更新；未声明字段保留既有主机配置。
@@ -179,9 +191,16 @@ async fn upsert_host(
             "agent authentication cannot be combined with password or privateKey",
         ));
     }
+    if authentication_mode == HostAuthenticationMode::NoAuth
+        && (password.is_some() || private_key.is_some() || passphrase.is_some())
+    {
+        return failure(AppError::invalid(
+            "none authentication cannot be combined with password, privateKey, or passphrase",
+        ));
+    }
 
     let mut credential_changes = Vec::new();
-    match authentication_mode {
+    let expected_source = match authentication_mode {
         HostAuthenticationMode::Password => {
             if let Some(secret) = password {
                 let slot = if protocol == RemoteProtocol::Rdp {
@@ -191,15 +210,17 @@ async fn upsert_host(
                 };
                 credential_changes.push(HostCredentialChange::Replace { slot, secret });
             } else {
-                // 仅当既有主机原本就保存了对应密码凭据时才允许省略 password，防止 privateKey -> password 切换绕过校验。
+                // 仅当既有主机原本就在当前协议槽位保存了密码凭据时才允许省略 password。
                 let has_existing_password = existing.as_ref().is_some_and(|host| {
                     if protocol == RemoteProtocol::Rdp {
                         host.rdp_password.is_some()
                     } else {
-                        matches!(
-                            host.authentication,
-                            Some(SshAuthentication::Password { .. })
-                        )
+                        matches!(host.protocol, RemoteProtocol::Ssh | RemoteProtocol::Sftp)
+                            && host.authentication_mode == HostAuthenticationMode::Password
+                            && matches!(
+                                host.authentication,
+                                Some(SshAuthentication::Password { .. })
+                            )
                     }
                 });
                 if !has_existing_password {
@@ -208,6 +229,7 @@ async fn upsert_host(
                     ));
                 }
             }
+            UpsertCredentialSource::PasswordVault
         }
         HostAuthenticationMode::PrivateKey => {
             if let Some(secret) = private_key {
@@ -215,25 +237,47 @@ async fn upsert_host(
                     slot: HostCredentialSlot::TargetPrivateKey,
                     secret,
                 });
-            } else if !existing.as_ref().is_some_and(|host| {
-                matches!(
-                    host.authentication,
-                    Some(SshAuthentication::PrivateKey { .. })
-                )
-            }) {
-                return failure(AppError::invalid(
-                    "privateKey authentication requires privateKey when creating a new host or switching from another authType",
-                ));
-            }
-            if let Some(secret) = passphrase {
-                credential_changes.push(HostCredentialChange::Replace {
-                    slot: HostCredentialSlot::TargetKeyPassphrase,
-                    secret,
-                });
+                if let Some(secret) = passphrase {
+                    credential_changes.push(HostCredentialChange::Replace {
+                        slot: HostCredentialSlot::TargetKeyPassphrase,
+                        secret,
+                    });
+                }
+                UpsertCredentialSource::PrivateKeyVault
+            } else {
+                // 文件私钥与 Vault 私钥都可在未重传 key 时沿用，但无路径且无 Vault 引用的
+                // 既有主机不得保存成功后再返回伪成功回执，必须在任何写入前拒绝。
+                let existing_source =
+                    if matches!(protocol, RemoteProtocol::Ssh | RemoteProtocol::Sftp) {
+                        existing.as_ref().and_then(existing_private_key_source)
+                    } else {
+                        None
+                    };
+                let source = match existing_source {
+                    Some(UpsertCredentialSource::PrivateKeyVault) => {
+                        UpsertCredentialSource::PrivateKeyVault
+                    }
+                    Some(UpsertCredentialSource::PrivateKeyFile) => {
+                        UpsertCredentialSource::PrivateKeyFile
+                    }
+                    _ => {
+                        return failure(AppError::invalid(
+                            "privateKey authentication requires privateKey when creating a new host, switching authType, or when the existing host has no key path or vault credential",
+                        ));
+                    }
+                };
+                if let Some(secret) = passphrase {
+                    credential_changes.push(HostCredentialChange::Replace {
+                        slot: HostCredentialSlot::TargetKeyPassphrase,
+                        secret,
+                    });
+                }
+                source
             }
         }
-        HostAuthenticationMode::Agent => {}
-    }
+        HostAuthenticationMode::Agent => UpsertCredentialSource::Agent,
+        HostAuthenticationMode::NoAuth => UpsertCredentialSource::NoAuth,
+    };
 
     let host_id = existing.as_ref().map(|host| host.id.clone());
     let group_id = requested_group(
@@ -308,8 +352,20 @@ async fn upsert_host(
         Ok(receipt) => receipt,
         Err(error) => return failure(error),
     };
+    let actual_source = saved_host_credential_source(&receipt.host);
+    if receipt.host.authentication_mode != authentication_mode
+        || actual_source != Some(expected_source)
+    {
+        return failure(AppError::infrastructure(
+            "已保存主机的认证来源与请求不一致，配置需要重新读取确认",
+        ));
+    }
     let secret_ref = credential_reference(&receipt.host);
-    if authentication_mode != HostAuthenticationMode::Agent && secret_ref.is_none() {
+    if matches!(
+        expected_source,
+        UpsertCredentialSource::PasswordVault | UpsertCredentialSource::PrivateKeyVault
+    ) && secret_ref.is_none()
+    {
         return failure(AppError::infrastructure(
             "已保存主机缺少凭据引用，配置需要重新读取确认",
         ));
@@ -327,16 +383,21 @@ async fn upsert_host(
         HostAuthenticationMode::Password => "password",
         HostAuthenticationMode::PrivateKey => "privateKey",
         HostAuthenticationMode::Agent => "agent",
+        HostAuthenticationMode::NoAuth => "none",
     };
-    let credential_status = if host.authentication_mode == HostAuthenticationMode::Agent {
-        "agent"
-    } else {
-        "vault"
+    let credential_status = match expected_source {
+        UpsertCredentialSource::PasswordVault | UpsertCredentialSource::PrivateKeyVault => "vault",
+        UpsertCredentialSource::PrivateKeyFile => "file",
+        UpsertCredentialSource::Agent => "agent",
+        UpsertCredentialSource::NoAuth => "none",
     };
-    let summary_detail = if host.authentication_mode == HostAuthenticationMode::Agent {
-        "使用 SSH Agent 认证"
-    } else {
-        "凭据已写入或沿用 encrypted vault"
+    let summary_detail = match expected_source {
+        UpsertCredentialSource::PasswordVault | UpsertCredentialSource::PrivateKeyVault => {
+            "凭据已写入或沿用 encrypted vault"
+        }
+        UpsertCredentialSource::PrivateKeyFile => "使用本机文件私钥认证",
+        UpsertCredentialSource::Agent => "使用 SSH Agent 认证",
+        UpsertCredentialSource::NoAuth => "使用无认证登录",
     };
     success(
         format!(
@@ -527,6 +588,67 @@ fn resolve_authentication_mode(
     }
 }
 
+/// 文件私钥路径必须可写入 TOML 且非空、无控制字符，避免把残缺路径当成有效来源。
+fn valid_private_key_path(path: &Path) -> bool {
+    path.to_str()
+        .is_some_and(|value| !value.trim().is_empty() && !value.chars().any(char::is_control))
+}
+
+/// 判定既有主机的私钥来源；Vault 引用优先于同存的文件路径，与运行时解析顺序一致。
+fn existing_private_key_source(host: &ManagedHost) -> Option<UpsertCredentialSource> {
+    if host.authentication_mode != HostAuthenticationMode::PrivateKey {
+        return None;
+    }
+    match host.authentication.as_ref() {
+        Some(SshAuthentication::PrivateKey {
+            secret: Some(_), ..
+        }) => Some(UpsertCredentialSource::PrivateKeyVault),
+        Some(SshAuthentication::PrivateKey {
+            path: Some(path),
+            secret: None,
+            ..
+        }) if valid_private_key_path(path) => Some(UpsertCredentialSource::PrivateKeyFile),
+        _ => None,
+    }
+}
+
+/// 从保存后的主机快照重新判定真实来源，禁止把文件私钥或缺失材料伪报成 Vault 回执。
+fn saved_host_credential_source(host: &ManagedHost) -> Option<UpsertCredentialSource> {
+    match host.authentication_mode {
+        HostAuthenticationMode::Password => {
+            if host.protocol == RemoteProtocol::Rdp {
+                host.rdp_password
+                    .as_ref()
+                    .map(|_| UpsertCredentialSource::PasswordVault)
+            } else if matches!(host.protocol, RemoteProtocol::Ssh | RemoteProtocol::Sftp) {
+                matches!(
+                    host.authentication.as_ref(),
+                    Some(SshAuthentication::Password { .. })
+                )
+                .then_some(UpsertCredentialSource::PasswordVault)
+            } else {
+                None
+            }
+        }
+        HostAuthenticationMode::PrivateKey
+            if matches!(host.protocol, RemoteProtocol::Ssh | RemoteProtocol::Sftp) =>
+        {
+            existing_private_key_source(host)
+        }
+        HostAuthenticationMode::Agent
+            if matches!(host.authentication, None | Some(SshAuthentication::Agent)) =>
+        {
+            Some(UpsertCredentialSource::Agent)
+        }
+        HostAuthenticationMode::NoAuth
+            if matches!(host.authentication, None | Some(SshAuthentication::NoAuth)) =>
+        {
+            Some(UpsertCredentialSource::NoAuth)
+        }
+        _ => None,
+    }
+}
+
 /// 从成功保存的类型化主机快照取出当前认证模式对应的 opaque 凭据引用。
 fn credential_reference(
     host: &kerminal_application::connections::management::ManagedHost,
@@ -549,3 +671,7 @@ fn secret_value(secret: String) -> Result<SecretValue, AppError> {
     }
     Ok(SecretValue::new(std::mem::take(&mut *secret)))
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/credentials_tools_host.rs"]
+mod host_tests;

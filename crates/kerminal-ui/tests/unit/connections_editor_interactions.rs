@@ -3,6 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::Focusable as _;
+use kerminal_domain::connections::SshAuthentication;
 
 use super::super::super::local_hosts::LocalHostEditorSection;
 use super::*;
@@ -480,6 +481,158 @@ fn private_key_source_radios_keep_one_input_and_transfer_focus(app: &mut TestApp
             });
         }
     }
+}
+
+/// 新建默认仍为密码模式；下拉选择无认证后显示指定说明、隐藏秘密输入并交接焦点，
+/// 保存草稿和凭据动作都不产生秘密字段。
+/// @author kongweiguang
+#[gpui_kit::test]
+fn no_auth_picker_renders_hint_and_produces_no_credential_changes(app: &mut TestAppContext) {
+    let (_runtime, panel, visual) = fixture(app, Vec::new(), Vec::new());
+    visual.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(1400.)));
+    visual.update(|window, _| window.activate_window());
+    update_panel(&panel, visual, |panel, window, cx| {
+        panel.begin_create_host(window, cx);
+    });
+    let password_bounds = visual.update(|window, app| {
+        assert_eq!(
+            panel
+                .read(app)
+                .editor
+                .as_ref()
+                .expect("editor remains open")
+                .authentication_mode,
+            HostAuthenticationMode::Password,
+            "new SSH drafts keep password as the default"
+        );
+        let picker_label = crate::locale::text("认证方式", "Authentication method");
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some(picker_label.as_ref()))
+            .expect("authentication picker is rendered")
+            .bounds()
+    });
+    visual.simulate_click(password_bounds.center(), Default::default());
+    draw(visual);
+    let no_auth_bounds = visual.update(|window, _| {
+        let no_auth_label = crate::locale::text("无认证", "No Auth");
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some(no_auth_label.as_ref()))
+            .expect("no-auth option is present in authentication picker")
+            .bounds()
+    });
+    visual.simulate_click(no_auth_bounds.center(), Default::default());
+    draw(visual);
+    update_panel(&panel, visual, |panel, window, cx| {
+        let editor = panel.editor.as_mut().expect("editor remains open");
+        assert_eq!(editor.authentication_mode, HostAuthenticationMode::NoAuth);
+        assert!(panel.editor_fields_focus.is_focused(window));
+        let draft = editor.to_draft(&[], cx).expect("no-auth draft is valid");
+        assert_eq!(draft.authentication_mode, HostAuthenticationMode::NoAuth);
+        assert_eq!(draft.authentication, Some(SshAuthentication::NoAuth));
+        assert!(editor.credential_changes(cx).is_empty());
+    });
+    visual.update(|window, _| {
+        let hint = crate::locale::text(
+            "先尝试无认证登录，服务器支持密码认证时将尝试一次空密码。",
+            "Tries authentication without credentials first, then falls back to an empty password once if the server accepts password auth.",
+        );
+        let texts = gpui_kit::base::test_support::texts(window);
+        assert!(
+            texts
+                .iter()
+                .any(|snapshot| snapshot.text() == hint.as_ref() && snapshot.visible()),
+            "no-auth hint must be visible in the credential area"
+        );
+        let secret_placeholder = crate::locale::text("输入密码", "Enter password");
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .all(|snapshot| snapshot.placeholder() != Some(secret_placeholder.as_ref())),
+            "secret input is hidden in no-auth mode"
+        );
+    });
+    update_panel(&panel, visual, |panel, window, cx| {
+        panel.set_authentication_mode(HostAuthenticationMode::Password, window, cx);
+    });
+    close_clean_editor(&panel, visual);
+}
+
+/// 已保存无认证主机与跳板回显、复制和格式化草稿都不产生凭据变更。
+/// @author kongweiguang
+#[gpui_kit::test]
+fn no_auth_saved_host_and_jump_copy_without_credential_changes(app: &mut TestAppContext) {
+    use kerminal_application::connections::management::ManagedJumpHost;
+
+    let mut host = existing_host();
+    host.authentication_mode = HostAuthenticationMode::NoAuth;
+    host.authentication = Some(SshAuthentication::NoAuth);
+    host.route.jump_hosts = vec![ManagedJumpHost {
+        name: "no-auth-jump".into(),
+        endpoint: HostEndpoint {
+            host: "jump.example.test".into(),
+            port: 22,
+            username: "jumper".into(),
+        },
+        authentication: Some(SshAuthentication::NoAuth),
+        authentication_mode: HostAuthenticationMode::NoAuth,
+    }];
+    let id = host.id.clone();
+    let (_runtime, panel, visual) = fixture(app, vec![host], Vec::new());
+    visual.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(1400.)));
+    update_panel(&panel, visual, |panel, window, cx| {
+        panel.edit_host(&id, window, cx);
+        panel.select_editor_section(HostEditorSection::JumpHosts, window, cx);
+    });
+    update_panel(&panel, visual, |panel, _, cx| {
+        let editor = panel.editor.as_mut().expect("saved host editor");
+        assert_eq!(editor.authentication_mode, HostAuthenticationMode::NoAuth);
+        assert!(!editor.is_dirty(cx));
+        let draft = editor.to_draft(&[], cx).expect("no-auth saved draft");
+        assert_eq!(draft.authentication_mode, HostAuthenticationMode::NoAuth);
+        assert_eq!(draft.authentication, Some(SshAuthentication::NoAuth));
+        assert_eq!(draft.route.jump_hosts.len(), 1);
+        assert_eq!(
+            draft.route.jump_hosts[0].authentication,
+            Some(SshAuthentication::NoAuth)
+        );
+        assert_eq!(
+            draft.route.jump_hosts[0].authentication_mode,
+            HostAuthenticationMode::NoAuth
+        );
+        assert!(editor.credential_changes(cx).is_empty());
+    });
+    visual.update(|window, _| {
+        let hint = crate::locale::text(
+            "先尝试无认证登录，服务器支持密码认证时将尝试一次空密码。",
+            "Tries authentication without credentials first, then falls back to an empty password once if the server accepts password auth.",
+        );
+        let texts = gpui_kit::base::test_support::texts(window);
+        assert!(
+            texts
+                .iter()
+                .any(|snapshot| snapshot.text() == hint.as_ref() && snapshot.visible()),
+            "jump no-auth mode shows the same secondary hint"
+        );
+    });
+    close_clean_editor(&panel, visual);
+    update_panel(&panel, visual, |panel, window, cx| {
+        panel.duplicate_saved_host(&id, window, cx);
+    });
+    update_panel(&panel, visual, |panel, _, cx| {
+        let editor = panel.editor.as_mut().expect("copy editor");
+        assert!(editor.original.is_none());
+        assert_eq!(editor.authentication_mode, HostAuthenticationMode::NoAuth);
+        let draft = editor.to_draft(&[], cx).expect("copied no-auth draft");
+        assert_eq!(draft.authentication, Some(SshAuthentication::NoAuth));
+        assert_eq!(
+            draft.route.jump_hosts[0].authentication,
+            Some(SshAuthentication::NoAuth)
+        );
+        assert!(editor.credential_changes(cx).is_empty());
+    });
+    close_clean_editor(&panel, visual);
 }
 
 /// 历史配置可同时保留路径和 Vault 正文，来源展示须与运行时优先使用 Vault 的规则一致且不改写旧值。

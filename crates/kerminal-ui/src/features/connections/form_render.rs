@@ -26,7 +26,7 @@ use kerminal_application::connections::management::{HostAuthenticationMode, RdpC
 use kerminal_domain::connections::{RemoteProtocol, SshHostKeyPolicy};
 
 use crate::theme::ThemeTokens;
-use gpui_kit::base::{FocusTrapElement as _, Selectable};
+use gpui_kit::base::{FocusTrapElement as _, Selectable, TestTextExt as _};
 
 use super::{
     form::{HostEditor, HostEditorField, HostEditorSection, JumpInputs, PrivateKeyInputMode},
@@ -2877,6 +2877,10 @@ fn render_ssh_auth(
             HostAuthenticationMode::PrivateKey,
             crate::locale::text("私钥", "Private key"),
         ),
+        (
+            HostAuthenticationMode::NoAuth,
+            crate::locale::text("无认证", "No Auth"),
+        ),
     ];
     let selected_label = options
         .iter()
@@ -2922,6 +2926,16 @@ fn render_ssh_auth(
                 HostEditorField::Authentication,
                 theme,
             ));
+        }
+        HostAuthenticationMode::NoAuth => {
+            section = section
+                .child(with_validation_issue(
+                    mode_field,
+                    editor,
+                    HostEditorField::Authentication,
+                    theme,
+                ))
+                .child(no_auth_hint(theme));
         }
         HostAuthenticationMode::Password => {
             let password_section = div()
@@ -3880,6 +3894,10 @@ fn render_jump(
             HostAuthenticationMode::PrivateKey,
             crate::locale::text("私钥", "Private key"),
         ),
+        (
+            HostAuthenticationMode::NoAuth,
+            crate::locale::text("无认证", "No Auth"),
+        ),
     ];
     card = card.child(
         field_scope.wrap(
@@ -3924,6 +3942,9 @@ fn render_jump(
                 ),
                 theme,
             ))
+        }
+        HostAuthenticationMode::NoAuth => {
+            card = card.child(no_auth_hint(theme));
         }
         HostAuthenticationMode::Password => {
             card = card.child(input_field(
@@ -4151,13 +4172,27 @@ fn section_title(
         .child(label.into())
 }
 
+/// 目标与跳板共享无认证的次级说明，避免中英文文案在两处重复维护。
+/// @author kongweiguang
+fn no_auth_hint(theme: ThemeTokens) -> impl IntoElement {
+    note_card(
+        crate::locale::text(
+            "先尝试无认证登录，服务器支持密码认证时将尝试一次空密码。",
+            "Tries authentication without credentials first, then falls back to an empty password once if the server accepts password auth.",
+        ),
+        theme,
+    )
+}
+
 /// 帮助说明保持与字段行对齐的轻量文字，不再用背景和内边距扩成占位卡片。
 /// @author kongweiguang
 fn note_card(message: impl Into<gpui_kit::SharedString>, theme: ThemeTokens) -> impl IntoElement {
+    let message = message.into();
     div()
         .w_full()
         .max_w(rems(form_field_row_max_width_rems()))
         .text_xs()
         .text_color(theme.muted)
-        .child(message.into())
+        .test_text(message.clone())
+        .child(message)
 }

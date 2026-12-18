@@ -95,6 +95,10 @@ pub enum AppError {
         source: Arc<dyn Error + Send + Sync>,
     },
     AuthenticationFailed,
+    /// 认证失败附带脱敏诊断（拒绝类别与服务端公布方法名），不改变稳定错误码。
+    AuthenticationFailedWithDetail {
+        detail: AuthenticationFailureDetail,
+    },
     Timeout {
         operation: &'static str,
     },
@@ -108,6 +112,34 @@ pub enum AppError {
     ConfigurationCorrupt {
         area: &'static str,
     },
+}
+
+/// 认证失败的可公开脱敏原因；只分类拒绝语义，不携带用户名、密码或底层文本。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AuthenticationFailureReason {
+    /// 密码、私钥或 Agent 凭据被拒绝。
+    Rejected,
+    /// 显式无认证登录被拒绝（服务器公布 password 时已包含一次空密码尝试）。
+    NoAuthRejected,
+    /// 服务端表示当前认证部分成功，仍要求继续完成额外认证。
+    AdditionalAuthenticationRequired,
+}
+
+/// 认证失败诊断只保存稳定原因和服务端公布的方法名，确保可直接展示或审计而不泄露秘密。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AuthenticationFailureDetail {
+    pub reason: AuthenticationFailureReason,
+    pub remaining_methods: Vec<String>,
+}
+
+impl AuthenticationFailureDetail {
+    /// 集中构造脱敏诊断，空方法列表保持为空，不推断“服务器不支持任何方式”。
+    pub fn new(reason: AuthenticationFailureReason, remaining_methods: Vec<String>) -> Self {
+        Self {
+            reason,
+            remaining_methods,
+        }
+    }
 }
 
 /// 用例服务共享的错误返回类型。
@@ -242,6 +274,19 @@ impl AppError {
         Self::AuthenticationFailed
     }
 
+    /// 保留稳定认证失败分类，同时附带脱敏原因和服务端公布方法名供界面差异化提示。
+    pub fn authentication_failed_with_detail(detail: AuthenticationFailureDetail) -> Self {
+        Self::AuthenticationFailedWithDetail { detail }
+    }
+
+    /// 返回认证失败脱敏诊断；通用认证失败或经 `with_source` 包装后返回 None。
+    pub fn authentication_failure_detail(&self) -> Option<&AuthenticationFailureDetail> {
+        match self {
+            Self::AuthenticationFailedWithDetail { detail } => Some(detail),
+            _ => None,
+        }
+    }
+
     /// 区分操作超时和一般网络故障，便于界面提供重试语义。
     pub fn timeout(operation: &'static str) -> Self {
         Self::Timeout { operation }
@@ -308,7 +353,9 @@ impl AppError {
             | Self::RetryableRemoteDisconnect { .. } => PublicErrorCode::Infrastructure,
             Self::OutcomeUnknown { .. } => PublicErrorCode::OutcomeUnknown,
             Self::DiagnosticSource { code, .. } => *code,
-            Self::AuthenticationFailed => PublicErrorCode::AuthenticationFailed,
+            Self::AuthenticationFailed | Self::AuthenticationFailedWithDetail { .. } => {
+                PublicErrorCode::AuthenticationFailed
+            }
             Self::Timeout { .. } | Self::TimeoutDetail { .. } => PublicErrorCode::Timeout,
             Self::RemoteExit { .. } => PublicErrorCode::RemoteExit,
             Self::ConfigurationCorrupt { .. } => PublicErrorCode::ConfigurationCorrupt,
@@ -331,7 +378,9 @@ impl AppError {
             Self::RetryableRemoteDisconnect { .. } => "远端终端连接意外中断，可重试",
             Self::DiagnosticSource { message, .. } => message,
             Self::CapabilityNotSupported { .. } => "当前连接不支持此能力",
-            Self::AuthenticationFailed => "连接认证失败",
+            Self::AuthenticationFailed | Self::AuthenticationFailedWithDetail { .. } => {
+                "连接认证失败"
+            }
             Self::Timeout { .. } | Self::TimeoutDetail { .. } => "操作超时",
             Self::RemoteExit { .. } => "远端命令已退出",
             Self::ConfigurationCorrupt { .. } => "配置文件损坏，需要恢复",

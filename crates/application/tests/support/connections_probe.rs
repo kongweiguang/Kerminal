@@ -30,6 +30,7 @@ fn ssh_draft(mode: HostAuthenticationMode) -> HostDraft {
                 secret: None,
                 passphrase: None,
             }),
+            HostAuthenticationMode::NoAuth => Some(SshAuthentication::NoAuth),
         },
         authentication_mode: mode,
         rdp_password: None,
@@ -42,6 +43,51 @@ fn ssh_draft(mode: HostAuthenticationMode) -> HostDraft {
         terminal_options: Default::default(),
         sftp_options: Default::default(),
         rdp_display: Default::default(),
+    }
+}
+
+/// 显式无认证探测投影为 NoAuth；普通密码留空仍拒绝，NoAuth 也不接受任何认证秘密槽位。
+/// @author kongweiguang
+#[test]
+fn probe_plan_supports_no_auth_and_rejects_secret_slots() {
+    let built = build_probe_target(request(
+        ssh_draft(HostAuthenticationMode::NoAuth),
+        Vec::new(),
+    ))
+    .expect("explicit no-auth probe is valid without credential changes");
+    assert_eq!(
+        built.profile.authentication,
+        Some(SshAuthentication::NoAuth)
+    );
+
+    assert!(
+        build_probe_target(request(
+            ssh_draft(HostAuthenticationMode::Password),
+            Vec::new(),
+        ))
+        .is_err(),
+        "ordinary password still requires a secret"
+    );
+    for change in [
+        HostCredentialChange::Replace {
+            slot: HostCredentialSlot::TargetPassword,
+            secret: SecretValue::new("should-not-apply".to_owned()),
+        },
+        HostCredentialChange::Clear {
+            slot: HostCredentialSlot::TargetPassword,
+        },
+        HostCredentialChange::Clear {
+            slot: HostCredentialSlot::TargetPrivateKey,
+        },
+    ] {
+        assert!(
+            build_probe_target(request(
+                ssh_draft(HostAuthenticationMode::NoAuth),
+                vec![change],
+            ))
+            .is_err(),
+            "no-auth must reject target secret slots"
+        );
     }
 }
 

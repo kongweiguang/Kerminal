@@ -45,6 +45,8 @@ const REVISION_17_GUIDE: &str =
     include_str!("../../../../tests/fixtures/configuration/config-guide-v17.md");
 const REVISION_18_GUIDE: &str =
     include_str!("../../../../tests/fixtures/configuration/config-guide-v18.md");
+const REVISION_22_GUIDE: &str =
+    include_str!("../../../../tests/fixtures/configuration/config-guide-v22.md");
 const HOST_V2_SERIAL: &str =
     include_str!("../../../../tests/fixtures/configuration/host-schema-v2-serial-migration.toml");
 const HOST_V3_SERIAL: &str =
@@ -58,6 +60,10 @@ fn frozen_recent_guides_upgrade_without_overwriting_user_edits() {
         configuration::config_guide_digest(REVISION_18_GUIDE),
         super::CONFIG_GUIDE_REVISION_18_SHA256
     );
+    assert_eq!(
+        configuration::config_guide_digest(REVISION_22_GUIDE),
+        super::CONFIG_GUIDE_REVISION_22_SHA256
+    );
     let root = tempdir().expect("创建隔离配置根");
     let prefix = configuration::CONFIG_GUIDE_MARKER_PREFIX;
     let path = "kerminal-config.md";
@@ -67,6 +73,7 @@ fn frozen_recent_guides_upgrade_without_overwriting_user_edits() {
         (16, REVISION_16_GUIDE),
         (17, REVISION_17_GUIDE),
         (18, REVISION_18_GUIDE),
+        (22, REVISION_22_GUIDE),
     ] {
         let digest = configuration::config_guide_digest(body);
         let marked = format!("{prefix}{revision} sha256={digest} -->\n{body}");

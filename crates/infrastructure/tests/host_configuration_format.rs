@@ -9,13 +9,13 @@ use kerminal_application::{
         HostConnectionRepository,
         management::{
             HostAuthenticationMode, HostDraft, HostManagementRepository, HostManagementService,
-            HostSftpOptions, RdpClientMode, RdpSharedFolder,
+            HostSftpOptions, ManagedJumpHost, RdpClientMode, RdpSharedFolder,
         },
     },
     data_migration::{DataMigrationOutcome, DataMigrationRepository},
 };
 use kerminal_domain::{
-    connections::{HostEndpoint, RemoteProtocol, SshHostKeyPolicy},
+    connections::{HostEndpoint, RemoteProtocol, SshAuthentication, SshHostKeyPolicy},
     identity::HostId,
     preferences::ConfigurationMode,
     sessions::{
@@ -908,4 +908,173 @@ async fn current_nonserial_host_rejects_serial_table() {
             .is_err()
     );
     assert_eq!(fs::read(&path).expect("读取原始文档"), source.as_bytes());
+}
+
+/// 显式无认证主机与无认证跳板经真实文件读写往返，只写 auth_type = "none" 而不产出凭据引用。
+/// @author kongweiguang
+#[tokio::test]
+async fn no_auth_host_and_jump_round_trip_without_credential_references() {
+    let root = tempdir().expect("isolated root");
+    let store = ConfigurationStore::initialize(root.path()).expect("store");
+    let repository = HostConfigurationRepository::new(store);
+    let service = HostManagementService::new(Arc::new(repository.clone()));
+    let host_id = HostId::parse("no-auth-host").expect("valid id");
+    let mut draft = serial_draft(host_id.clone(), Vec::new());
+    draft.protocol = RemoteProtocol::Ssh;
+    draft.serial = None;
+    draft.name = "No auth host".to_owned();
+    draft.endpoint = HostEndpoint {
+        host: "files.example.invalid".to_owned(),
+        port: 22,
+        username: "anonymous".to_owned(),
+    };
+    draft.authentication = Some(SshAuthentication::NoAuth);
+    draft.authentication_mode = HostAuthenticationMode::NoAuth;
+    draft.route.jump_hosts = vec![ManagedJumpHost {
+        name: "no-auth-jump".to_owned(),
+        endpoint: HostEndpoint {
+            host: "jump.example.invalid".to_owned(),
+            port: 22,
+            username: "bootstrap".to_owned(),
+        },
+        authentication: Some(SshAuthentication::NoAuth),
+        authentication_mode: HostAuthenticationMode::NoAuth,
+    }];
+
+    let saved = service
+        .save_host(draft, None)
+        .await
+        .expect("save no-auth host");
+    assert_eq!(saved.authentication_mode, HostAuthenticationMode::NoAuth);
+    assert_eq!(saved.authentication, Some(SshAuthentication::NoAuth));
+    assert_eq!(
+        saved.route.jump_hosts[0].authentication,
+        Some(SshAuthentication::NoAuth)
+    );
+    let path = root.path().join("hosts/no-auth-host.toml");
+    let source = fs::read_to_string(&path).expect("read saved host");
+    assert_eq!(
+        source.matches("auth_type = \"none\"").count(),
+        2,
+        "{source}"
+    );
+    for forbidden in ["credential_ref", "secret_ref", "key_passphrase_ref"] {
+        assert!(
+            !source.contains(forbidden),
+            "no-auth host must not write {forbidden}"
+        );
+    }
+    let reloaded = repository
+        .load_host(&host_id)
+        .await
+        .expect("reload no-auth host")
+        .expect("host exists");
+    assert_eq!(reloaded.authentication_mode, HostAuthenticationMode::NoAuth);
+    assert_eq!(reloaded.authentication, Some(SshAuthentication::NoAuth));
+    assert_eq!(reloaded.route.jump_hosts.len(), 1);
+    assert_eq!(
+        reloaded.route.jump_hosts[0].authentication,
+        Some(SshAuthentication::NoAuth)
+    );
+}
+
+/// 无认证混入引用、用于非 SSH/SFTP 协议或使用未知 auth_type 时不得进入普通读取。
+/// @author kongweiguang
+#[tokio::test]
+async fn invalid_no_auth_and_auth_type_values_are_rejected_without_rewrite() {
+    let cases = [
+        (
+            "ssh",
+            22,
+            "auth_type = \"none\"\nsecret_ref = \"credential:kerminal:ssh:invalid-none:target:password:v1\"\n",
+        ),
+        (
+            "ssh",
+            22,
+            "auth_type = \"none\"\ncredential_ref = \"/tmp/key\"\n",
+        ),
+        (
+            "ssh",
+            22,
+            "auth_type = \"none\"\nkey_passphrase_ref = \"credential:kerminal:ssh:invalid-none:target:key-passphrase:v1\"\n",
+        ),
+        ("rdp", 3389, "auth_type = \"none\"\n"),
+        ("telnet", 23, "auth_type = \"none\"\n"),
+        ("ssh", 22, "auth_type = \"bogus\"\n"),
+    ];
+    for (protocol, port, auth_fields) in cases {
+        let root = tempdir().expect("isolated root");
+        fs::create_dir_all(root.path().join("hosts")).expect("hosts dir");
+        let path = root.path().join("hosts/invalid-none.toml");
+        let source = format!(
+            "schema_version = 3\nprotocol = \"{protocol}\"\nid = \"invalid-none\"\nname = \"Invalid\"\nhost = \"example.invalid\"\nport = {port}\nusername = \"user\"\n{auth_fields}sort_order = 0\ncreated_at = \"1\"\nupdated_at = \"1\"\n"
+        );
+        fs::write(&path, &source).expect("write invalid host");
+        let store = ConfigurationStore::initialize(root.path()).expect("initialize recovery store");
+        assert_eq!(
+            store.recovery_state().mode,
+            ConfigurationMode::ReadOnlyRecovery,
+            "{protocol} case must be rejected"
+        );
+        let repository = HostConfigurationRepository::new(store);
+        assert!(
+            repository
+                .load_host(&HostId::parse("invalid-none").expect("id"))
+                .await
+                .is_err()
+        );
+        assert_eq!(fs::read_to_string(&path).expect("read unchanged"), source);
+    }
+}
+
+/// 跳板认证字段组合与目标共用规则：非法组合在启动校验阶段就拒绝，不进入普通解码。
+/// @author kongweiguang
+#[tokio::test]
+async fn invalid_jump_authentication_fields_are_rejected_without_rewrite() {
+    let cases = [
+        (
+            "auth_type = \"none\"\nsecret_ref = \"credential:kerminal:jump-host:invalid-jump:jump-0:password:v1\"\n",
+            "no-auth jump must reject secret_ref",
+        ),
+        (
+            "auth_type = \"agent\"\ncredential_ref = \"/tmp/key\"\n",
+            "agent jump must reject private key path",
+        ),
+        (
+            "auth_type = \"password\"\ncredential_ref = \"/tmp/key\"\n",
+            "password jump must reject private key path",
+        ),
+        (
+            "auth_type = \"password\"\nkey_passphrase_ref = \"credential:kerminal:jump-host:invalid-jump:jump-0:key-passphrase:v1\"\n",
+            "password jump must reject passphrase ref",
+        ),
+        (
+            "auth_type = \"bogus\"\n",
+            "jump authentication token must be allowlisted",
+        ),
+    ];
+    for (jump_auth, reason) in cases {
+        let root = tempdir().expect("isolated root");
+        fs::create_dir_all(root.path().join("hosts")).expect("hosts dir");
+        let path = root.path().join("hosts/invalid-jump.toml");
+        let source = format!(
+            "schema_version = 3\nprotocol = \"ssh\"\nid = \"invalid-jump\"\nname = \"Invalid Jump\"\nhost = \"target.invalid\"\nport = 22\nusername = \"user\"\nauth_type = \"agent\"\nsort_order = 0\ncreated_at = \"1\"\nupdated_at = \"1\"\n[ssh_options]\n[[ssh_options.jump_hosts]]\nname = \"relay\"\nhost = \"jump.invalid\"\nport = 22\nusername = \"bounce\"\n{jump_auth}"
+        );
+        fs::write(&path, &source).expect("write invalid jump host");
+        let store = ConfigurationStore::initialize(root.path()).expect("initialize recovery store");
+        assert_eq!(
+            store.recovery_state().mode,
+            ConfigurationMode::ReadOnlyRecovery,
+            "{reason}"
+        );
+        let repository = HostConfigurationRepository::new(store);
+        assert!(
+            repository
+                .load_host(&HostId::parse("invalid-jump").expect("id"))
+                .await
+                .is_err(),
+            "{reason}"
+        );
+        assert_eq!(fs::read_to_string(&path).expect("read unchanged"), source);
+    }
 }
