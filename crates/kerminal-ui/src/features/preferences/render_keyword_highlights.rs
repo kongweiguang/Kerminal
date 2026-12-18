@@ -21,15 +21,17 @@ use gpui_kit::{
     px, rems,
 };
 use kerminal_application::preferences::{
-    TerminalKeywordHighlightMatchMode, TerminalKeywordHighlightRule, TerminalKeywordHighlightStyle,
+    KeywordHighlightPresetGroupId, TerminalKeywordHighlightMatchMode, TerminalKeywordHighlightRule,
+    TerminalKeywordHighlightStyle, keyword_highlight_preset_groups,
     settings::TerminalKeywordTriggerAction,
 };
 
 use crate::theme::ThemeTokens;
 
 use super::{
+    DraftStatus,
     panel::PreferencesPanel,
-    panel::terminal::{KEYWORD_RULE_LIMIT, parse_hex_color},
+    panel::terminal::{KEYWORD_RULE_LIMIT, KeywordPresetNotice, parse_hex_color},
 };
 
 /// 关键词高亮在内容区宽于该 `rem` 阈值时启用左右双栏，窄窗或高缩放下自动堆叠。
@@ -132,6 +134,104 @@ fn trigger_label(action: TerminalKeywordTriggerAction) -> gpui_kit::SharedString
     }
 }
 
+/// 预设分组的双语名称只用于菜单/说明，不写入持久化规则。
+///
+/// @author kongweiguang
+fn preset_group_names(id: KeywordHighlightPresetGroupId) -> (&'static str, &'static str) {
+    match id {
+        KeywordHighlightPresetGroupId::LogLevels => ("日志级别", "Log levels"),
+        KeywordHighlightPresetGroupId::FailureMessages => ("故障信息", "Failure messages"),
+        KeywordHighlightPresetGroupId::HttpErrors => ("HTTP 异常", "HTTP errors"),
+    }
+}
+
+/// 菜单展示前预计算的单组状态；渲染阶段只复制三个轻量值，不克隆规则集合或字符串。
+///
+/// @author kongweiguang
+#[derive(Clone, Copy)]
+struct PresetMenuState {
+    id: KeywordHighlightPresetGroupId,
+    missing: usize,
+}
+
+/// 从现有规则一次计算三组剩余待添加条数，供菜单显示及已全部添加勾选态。
+///
+/// @author kongweiguang
+fn preset_menu_states(existing: &[TerminalKeywordHighlightRule]) -> [PresetMenuState; 3] {
+    std::array::from_fn(|index| {
+        let group = &keyword_highlight_preset_groups()[index];
+        PresetMenuState {
+            id: group.id,
+            missing: group.missing_rule_count(existing),
+        }
+    })
+}
+
+/// 菜单标签统一显示「日志级别（推荐）」与剩余条数；已全部添加由勾选列显示 ✓。
+///
+/// @author kongweiguang
+fn preset_import_menu_label(state: PresetMenuState) -> gpui_kit::SharedString {
+    let (name_zh, name_en) = preset_group_names(state.id);
+    let recommended = matches!(state.id, KeywordHighlightPresetGroupId::LogLevels);
+    let base_zh = if recommended {
+        format!("{name_zh}（推荐）")
+    } else {
+        name_zh.to_owned()
+    };
+    let base_en = if recommended {
+        format!("{name_en} (Recommended)")
+    } else {
+        name_en.to_owned()
+    };
+    if state.missing == 0 {
+        crate::locale::text(base_zh, base_en)
+    } else {
+        crate::locale::text(
+            format!("{base_zh} · 待添加 {} 条", state.missing),
+            format!("{base_en} · {} to add", state.missing),
+        )
+    }
+}
+
+/// 复用共享下拉菜单表面构造三个分组入口；导入操作携带窗口以便空状态卸载时交接焦点。
+///
+/// @author kongweiguang
+fn preset_import_menu_button(
+    id: &'static str,
+    label: gpui_kit::SharedString,
+    states: [PresetMenuState; 3],
+    disabled: bool,
+    theme: ThemeTokens,
+    cx: &mut Context<PreferencesPanel>,
+) -> gpui_kit::AnyElement {
+    let owner = cx.entity();
+    Button::new(id)
+        .compact()
+        .outline()
+        .icon(gpui_kit::assets::IconName::ListPlus)
+        .dropdown_caret(true)
+        .label(label)
+        .disabled(disabled)
+        .dropdown_menu(move |mut menu, _, _| {
+            menu = crate::ui_popup::dropdown_menu(menu, theme);
+            for state in states {
+                let group_id = state.id;
+                let owner = owner.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(preset_import_menu_label(state))
+                        .checked(state.missing == 0)
+                        .on_click(move |_, window, app| {
+                            owner.update(app, |panel, cx| {
+                                panel.import_keyword_highlight_preset(group_id, window, cx);
+                            });
+                        }),
+                );
+            }
+            menu
+        })
+        .into_any_element()
+}
+
 /// 新建规则尚无列表行，动作必须随编辑草稿一起提交或取消。
 ///
 /// @author kongweiguang
@@ -221,6 +321,13 @@ impl PreferencesPanel {
         let is_new = session.is_some_and(|session| session.is_new);
         let draft = session.map(|session| session.draft.clone());
         let pending = self.keyword_editor.save_pending.is_some();
+        let preset_notice = self.keyword_preset_notice();
+        let settings_saving = self
+            .settings
+            .as_ref()
+            .is_some_and(|draft| draft.status() == DraftStatus::Saving);
+        let preset_locked = locked || pending || settings_saving;
+        let preset_states = preset_menu_states(&keyword_settings.rules);
         let error = self.keyword_editor.error.clone();
         let undo_receipt = self.keyword_editor.undo_receipt.as_ref().map(|receipt| {
             (
@@ -329,15 +436,43 @@ impl PreferencesPanel {
                                         )
                                     }),
                             )
-                            .child(
+                            .child({
+                                let (message, color) = match preset_notice {
+                                    Some(KeywordPresetNotice::Info(message)) => {
+                                        (message, theme.muted)
+                                    }
+                                    Some(KeywordPresetNotice::Success(message)) => {
+                                        (message, theme.success)
+                                    }
+                                    Some(KeywordPresetNotice::Warning(message)) => {
+                                        (message, theme.warning)
+                                    }
+                                    Some(KeywordPresetNotice::Error(message)) => {
+                                        (message, theme.error)
+                                    }
+                                    None => (
+                                        crate::locale::text(
+                                            "全局匹配普通终端可见文本；靠上的规则优先。",
+                                            "Rules match visible text in regular terminals; earlier rules have priority.",
+                                        )
+                                        .to_string(),
+                                        theme.muted,
+                                    ),
+                                };
                                 div()
+                                    .id("keyword-preset-feedback")
+                                    .debug_selector(|| "keyword-preset-feedback".into())
+                                    .w_full()
+                                    .min_w(px(0.))
+                                    .h(theme.text_xs * 1.5)
+                                    .line_height(theme.text_xs * 1.5)
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
                                     .text_size(theme.text_xs)
-                                    .text_color(theme.muted)
-                                    .child(crate::locale::text(
-                                        "全局匹配普通终端可见文本；靠上的规则优先。",
-                                        "Rules match visible text in regular terminals; earlier rules have priority.",
-                                    )),
-                            ),
+                                    .text_color(color)
+                                    .child(message)
+                            }),
                     )
                     .child(
                         div()
@@ -363,6 +498,14 @@ impl PreferencesPanel {
                                         );
                                     })),
                             )
+                            .child(preset_import_menu_button(
+                                "keyword-preset-menu",
+                                crate::locale::text("添加预设", "Add presets"),
+                                preset_states,
+                                preset_locked,
+                                theme,
+                                cx,
+                            ))
                             .child(
                                 Button::new("keyword-new")
                                     .compact()
@@ -471,15 +614,43 @@ impl PreferencesPanel {
                             )),
                     )
                     .child(
-                        Button::new("keyword-empty-new")
-                            .compact()
-                            .outline()
-                            .icon(gpui_kit::assets::IconName::Plus)
-                            .label(crate::locale::text("新建规则", "New rule"))
-                            .disabled(locked)
-                            .on_click(cx.listener(|panel, _: &ClickEvent, window, cx| {
-                                panel.start_keyword_rule(window, cx);
-                            })),
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_center()
+                            .gap(theme.metrics.gap)
+                            .child(
+                                Button::new("keyword-empty-preset-recommended")
+                                    .compact()
+                                    .outline()
+                                    .icon(gpui_kit::assets::IconName::Sparkles)
+                                    .label(crate::locale::text(
+                                        "添加推荐规则",
+                                        "Add recommended rules",
+                                    ))
+                                    .disabled(preset_locked)
+                                    .on_click(cx.listener(|panel, _: &ClickEvent, window, cx| {
+                                        panel.import_keyword_highlight_preset(
+                                            KeywordHighlightPresetGroupId::LogLevels,
+                                            window,
+                                            cx,
+                                        );
+                                    })),
+                            )
+                            .child(
+                                Button::new("keyword-empty-new")
+                                    .compact()
+                                    .outline()
+                                    .icon(gpui_kit::assets::IconName::Plus)
+                                    .label(crate::locale::text("新建规则", "New rule"))
+                                    .disabled(locked)
+                                    .on_click(cx.listener(
+                                        |panel, _: &ClickEvent, window, cx| {
+                                            panel.start_keyword_rule(window, cx);
+                                        },
+                                    )),
+                            ),
                     ),
             );
         } else {
@@ -990,8 +1161,8 @@ impl PreferencesPanel {
                                     .text_size(theme.text_xs)
                                     .text_color(theme.muted)
                                     .child(crate::locale::text(
-                                        "保存成功后立即应用到所有普通终端；全屏 TUI 不参与高亮。",
-                                        "Saved rules apply to regular terminals; full-screen TUI apps are excluded.",
+                                        "保存成功后立即应用到所有普通终端；使用备用屏幕的全屏应用不参与高亮。",
+                                        "Saved rules apply to regular terminals; fullscreen apps using the alternate screen are excluded.",
                                     )),
                             ),
                     )

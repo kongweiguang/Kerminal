@@ -339,6 +339,7 @@ impl PreferencesPanel {
                             )
                             .ok()
                         });
+                        let mut confirmed_without_resave = None;
                         if let (Some(draft), Some(merged)) = (self.settings.as_mut(), merged) {
                             let snapshot = DraftSnapshot {
                                 value: versioned.settings,
@@ -347,6 +348,9 @@ impl PreferencesPanel {
                             if draft.rebase(snapshot, merged.clone()).is_ok() {
                                 commit_legacy_terminal_theme(resolution, cx);
                                 resave_settings_after_readback = draft.is_dirty();
+                                if !resave_settings_after_readback {
+                                    confirmed_without_resave = Some(merged.clone());
+                                }
                                 self.sync_settings_inputs_preserving_errors(&merged, window, cx);
                                 self.reconcile_keyword_editor(
                                     &merged.terminal.keyword_highlights.rules,
@@ -368,6 +372,9 @@ impl PreferencesPanel {
                                 "设置已在外部更新，但当前草稿无法安全合并；请保留草稿并检查配置。",
                                 "Settings changed outside the app, but the current draft could not be merged safely. Keep the draft and inspect the configuration.",
                             ).to_string());
+                        }
+                        if let Some(confirmed) = confirmed_without_resave {
+                            self.confirm_keyword_rule_saved(&confirmed, window, cx);
                         }
                     }
                     SettingsRevisionAction::ReadOnlyChanged => {

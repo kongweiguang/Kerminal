@@ -20,24 +20,32 @@ use crate::{
     local_shells::{LocalShellCandidate, LocalShellDiscovery, MAX_LOCAL_SHELL_CANDIDATES},
 };
 
+pub mod builtin_keyword_highlights;
 pub mod color_sampler;
 mod profile_scan;
 pub mod settings;
+pub use builtin_keyword_highlights::{
+    KEYWORD_HIGHLIGHT_PRESET_GROUPS, KeywordHighlightPresetGroup, KeywordHighlightPresetGroupId,
+    KeywordHighlightPresetImportOutcome, KeywordHighlightPresetImportPlan,
+    KeywordHighlightPresetLanguage, KeywordHighlightPresetRule, keyword_highlight_preset_group,
+    keyword_highlight_preset_groups, plan_keyword_highlight_preset_import,
+    plan_keyword_highlight_preset_import_localized,
+};
 pub use profile_scan::{ProfileScanConflict, ProfileScanReport};
 pub use settings::{
     AgentLauncherSettings, AppColorScheme, BackgroundFit, CustomAgentDefinition,
     DesktopNotificationSettings, ExternalLaunchSettings, ExternalLaunchToolSetting,
-    InterfaceDensity, InterfaceLanguage, KeybindingPreference, KeybindingScope, SettingsSnapshot,
-    SftpPerformanceSettings, TerminalColorScheme, TerminalCommandSuggestionMenuShortcut,
-    TerminalCommandSuggestionPresentation, TerminalCommandSuggestionRemoteRefresh,
-    TerminalCursorStyle, TerminalFontWeight, TerminalInlineSuggestionAcceptKey,
-    TerminalInlineSuggestionProviderSettings, TerminalInlineSuggestionSettings,
-    TerminalKeywordHighlightColorPair, TerminalKeywordHighlightCustomColors,
-    TerminalKeywordHighlightMatchMode, TerminalKeywordHighlightRule,
-    TerminalKeywordHighlightSettings, TerminalKeywordHighlightStyle, TerminalRightClickBehavior,
-    TerminalSettings, ThemeMode, ToolRailPanelPlacement, ToolRailSettings, ToolRailToolId,
-    ToolbarItemId, ToolbarZone, VersionedSettings, WindowBackdrop, WorkbenchActionItemId,
-    WorkbenchLayoutSettings,
+    InterfaceDensity, InterfaceLanguage, KeybindingPreference, KeybindingScope,
+    MAX_KEYWORD_HIGHLIGHT_RULES, SettingsSnapshot, SftpPerformanceSettings, TerminalColorScheme,
+    TerminalCommandSuggestionMenuShortcut, TerminalCommandSuggestionPresentation,
+    TerminalCommandSuggestionRemoteRefresh, TerminalCursorStyle, TerminalFontWeight,
+    TerminalInlineSuggestionAcceptKey, TerminalInlineSuggestionProviderSettings,
+    TerminalInlineSuggestionSettings, TerminalKeywordHighlightColorPair,
+    TerminalKeywordHighlightCustomColors, TerminalKeywordHighlightMatchMode,
+    TerminalKeywordHighlightRule, TerminalKeywordHighlightSettings, TerminalKeywordHighlightStyle,
+    TerminalRightClickBehavior, TerminalSettings, ThemeMode, ToolRailPanelPlacement,
+    ToolRailSettings, ToolRailToolId, ToolbarItemId, ToolbarZone, VersionedSettings,
+    WindowBackdrop, WorkbenchActionItemId, WorkbenchLayoutSettings,
 };
 
 /// 配置根、MCP 配置指南和本地文档共用的规则正文，避免多个入口维护分叉副本。

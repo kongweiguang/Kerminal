@@ -22,7 +22,7 @@ pub use advanced::{
 pub use keybindings::{KeybindingPreference, KeybindingScope};
 pub use mcp::{McpBindMode, McpSettings};
 pub use terminal::{
-    CustomTerminalColorScheme, TerminalBellMode, TerminalColorScheme,
+    CustomTerminalColorScheme, MAX_KEYWORD_HIGHLIGHT_RULES, TerminalBellMode, TerminalColorScheme,
     TerminalCommandSuggestionMenuShortcut, TerminalCommandSuggestionPresentation,
     TerminalCommandSuggestionRemoteRefresh, TerminalCursorStyle, TerminalFontWeight,
     TerminalInlineSuggestionAcceptKey, TerminalInlineSuggestionProviderSettings,

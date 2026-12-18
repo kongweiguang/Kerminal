@@ -383,10 +383,11 @@ pub fn validate_settings(draft: &SettingsDraft, platform: KeyboardPlatform) -> V
         });
     }
     let rules = &draft.terminal.keyword_highlights.rules;
-    if rules.len() > 64 {
+    if rules.len() > kerminal_application::preferences::MAX_KEYWORD_HIGHLIGHT_RULES {
+        let limit = kerminal_application::preferences::MAX_KEYWORD_HIGHLIGHT_RULES;
         issues.push(keyword_issue(
-            "关键词高亮规则最多保存 64 条。",
-            "At most 64 keyword highlight rules can be saved.",
+            &format!("关键词高亮规则最多保存 {limit} 条。"),
+            &format!("At most {limit} keyword highlight rules can be saved."),
         ));
     }
     let mut keyword_ids = BTreeMap::new();

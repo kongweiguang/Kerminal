@@ -10,6 +10,28 @@ use super::{SettingsAutosaveState, SettingsSaveRequest};
 use crate::features::preferences::{ConfigDraft, DraftSnapshot, DraftStatus};
 use kerminal_domain::preferences::ConfigRevision;
 
+/// 主动保存接管同一编辑代次后使其防抖计时器失效，快速失败后不会在防抖到期时静默重试。
+///
+/// @author kongweiguang
+#[test]
+fn explicit_save_cancels_same_generation_debounce_after_fast_failure() {
+    let mut state = SettingsAutosaveState::default();
+    let generation = state.edited();
+    assert!(state.is_current(generation));
+    let SettingsSaveRequest::Started(ticket) = state.request_save(generation) else {
+        panic!("explicit save should start a request for the current edit")
+    };
+    assert!(!state.is_current(generation));
+    assert_eq!(state.finish_save(ticket, false), None);
+    assert!(!state.is_current(generation));
+
+    // 显式重试仍可接管当前代次；已完成的首次请求不会留下自动重试计时器。
+    let SettingsSaveRequest::Started(retry) = state.request_save(generation) else {
+        panic!("explicit retry should start after a known failure")
+    };
+    assert!(state.is_active(retry));
+}
+
 /// 后续编辑使先前计时器失效，过期代次不能创建保存请求。
 #[test]
 fn later_edit_invalidates_an_older_debounce_generation() {

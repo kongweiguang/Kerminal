@@ -219,6 +219,7 @@ impl PreferencesPanel {
                 let _ = draft.discard_changes();
             }
         }
+        self.clear_keyword_preset_state();
         self.restore_form_inputs(window, cx);
         self.close_external_pages(true, false, cx);
     }

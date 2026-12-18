@@ -24,13 +24,16 @@ pub(super) struct SettingsAutosaveState {
     request_generation: u64,
     in_flight: Option<SettingsSaveTicket>,
     queued_generation: Option<u64>,
+    /// 仍持有防抖计时器的编辑代次；主动保存接手同一代次后即清除。
+    debounce_generation: Option<u64>,
 }
 
 impl SettingsAutosaveState {
-    /// 每次有效编辑推进代次并使旧计时器、旧排队请求失效。
+    /// 每次有效编辑推进代次并使旧计时器、旧排队请求失效，同时为本次编辑登记新的防抖计时器。
     pub(super) fn edited(&mut self) -> u64 {
         self.edit_generation = next_generation(self.edit_generation);
         self.queued_generation = None;
+        self.debounce_generation = Some(self.edit_generation);
         self.edit_generation
     }
 
@@ -39,9 +42,9 @@ impl SettingsAutosaveState {
         self.edit_generation
     }
 
-    /// 只接受最近一次编辑安排的计时器，重载后旧任务不再能提交草稿。
+    /// 只接受最近一次编辑且尚未被主动保存接手的计时器，快速失败或重载后旧任务不再提交草稿。
     pub(super) fn is_current(&self, generation: u64) -> bool {
-        self.edit_generation == generation
+        self.edit_generation == generation && self.debounce_generation == Some(generation)
     }
 
     /// watcher 或未知结果回读后作废旧防抖请求；安全确认的 dirty 草稿可立即用新代次续存。
@@ -50,12 +53,17 @@ impl SettingsAutosaveState {
     pub(super) fn invalidate_pending(&mut self) {
         self.edit_generation = next_generation(self.edit_generation);
         self.queued_generation = None;
+        self.debounce_generation = None;
     }
 
     /// 同一时间只允许一个 CAS 请求；保存期间到期的较新编辑只排队最新代次。
+    /// 主动保存接管当前代次时清除其防抖计时器，避免已知失败后计时器静默重试。
     pub(super) fn request_save(&mut self, generation: u64) -> SettingsSaveRequest {
-        if !self.is_current(generation) {
+        if generation != self.edit_generation {
             return SettingsSaveRequest::Stale;
+        }
+        if self.debounce_generation == Some(generation) {
+            self.debounce_generation = None;
         }
         if let Some(active) = self.in_flight {
             if active.edit_generation != generation {
@@ -111,6 +119,7 @@ impl SettingsAutosaveState {
     /// 新配置安装后失效旧任务；保留请求序号，防止迟到回执与新请求身份重合。
     pub(super) fn reset(&mut self) {
         self.edit_generation = next_generation(self.edit_generation);
+        self.debounce_generation = None;
         self.in_flight = None;
         self.queued_generation = None;
     }

@@ -239,6 +239,9 @@ pub struct TerminalKeywordHighlightCustomColors {
     pub dark: TerminalKeywordHighlightColorPair,
 }
 
+/// 关键词高亮规则总量上限；应用校验、导入规划与设置界面共享同一上限来源。
+pub const MAX_KEYWORD_HIGHLIGHT_RULES: usize = 64;
+
 /// 关键词命中后的轻量动作；默认不触发额外通知。
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -320,8 +323,8 @@ impl Default for TerminalKeywordHighlightSettings {
 impl TerminalKeywordHighlightSettings {
     /// 验证规则身份、长度、regex 运行时边界与主题色，拒绝零宽和回溯特性。
     pub(super) fn validated(mut self) -> AppResult<Self> {
-        if self.rules.len() > 64 {
-            return Err(AppError::invalid("关键词高亮规则不能超过 64 条"));
+        if self.rules.len() > MAX_KEYWORD_HIGHLIGHT_RULES {
+            return Err(AppError::invalid("关键词高亮规则数量超过上限"));
         }
         let mut ids = HashSet::with_capacity(self.rules.len());
         for rule in &mut self.rules {

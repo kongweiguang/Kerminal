@@ -9,7 +9,8 @@ use std::{
 
 use gpui_kit::component::searchable_list::SearchableListItem;
 use gpui_kit::{
-    AppContext as _, Context, Entity, ScrollHandle, SharedString, Subscription, Task, Window,
+    AppContext as _, Context, Entity, Focusable as _, ScrollHandle, SharedString, Subscription,
+    Task, Window,
     component::{
         Colorize as _,
         color_picker::{ColorPickerEvent, ColorPickerState},
@@ -21,19 +22,51 @@ use gpui_kit::{
 use kerminal_application::{
     AppError,
     preferences::{
-        MAX_THEME_IMPORT_BYTES, SettingsSnapshot, TerminalCommandSuggestionPresentation,
+        KeywordHighlightPresetGroupId, KeywordHighlightPresetImportOutcome,
+        KeywordHighlightPresetLanguage, MAX_KEYWORD_HIGHLIGHT_RULES, MAX_THEME_IMPORT_BYTES,
+        SettingsSnapshot, TerminalCommandSuggestionPresentation,
         TerminalCommandSuggestionRemoteRefresh, TerminalInlineSuggestionAcceptKey,
         TerminalKeywordHighlightCustomColors, TerminalKeywordHighlightMatchMode,
         TerminalKeywordHighlightRule, TerminalKeywordHighlightStyle,
-        settings::TerminalKeywordTriggerAction,
+        plan_keyword_highlight_preset_import_localized, settings::TerminalKeywordTriggerAction,
     },
 };
 
+use super::super::DraftStatus;
 use super::super::theme_import::{parse_theme, validate_theme_path};
 use super::forms::{set_input, set_textarea};
 use super::{PreferencesEvent, PreferencesPanel};
 
-pub(in crate::features::preferences) const KEYWORD_RULE_LIMIT: usize = 64;
+/// 预设导入成功反馈与关系统计；仅在真实保存确认后调用。
+///
+/// @author kongweiguang
+fn preset_import_success_message(added: usize, skipped: usize, enabled: bool) -> String {
+    let zh_cn = match (skipped, enabled) {
+        (0, true) => format!("已添加 {added} 条预设规则。"),
+        (skipped, true) => {
+            format!("已添加 {added} 条预设规则，跳过 {skipped} 条已有规则。")
+        }
+        (0, false) => format!("已添加 {added} 条预设规则；功能总开关当前关闭，开启后生效。"),
+        (skipped, false) => format!(
+            "已添加 {added} 条预设规则，跳过 {skipped} 条已有规则；功能总开关当前关闭，开启后生效。"
+        ),
+    };
+    let en_us = match (skipped, enabled) {
+        (0, true) => format!("Added {added} preset rules."),
+        (skipped, true) => {
+            format!("Added {added} preset rules and skipped {skipped} existing ones.")
+        }
+        (0, false) => format!(
+            "Added {added} preset rules. The global switch is off; enable it to apply them."
+        ),
+        (skipped, false) => format!(
+            "Added {added} preset rules and skipped {skipped} existing ones. The global switch is off; enable it to apply them."
+        ),
+    };
+    crate::locale::text(zh_cn, en_us).to_string()
+}
+
+pub(in crate::features::preferences) const KEYWORD_RULE_LIMIT: usize = MAX_KEYWORD_HIGHLIGHT_RULES;
 const KEYWORD_PATTERN_LIMIT: usize = 256;
 const KEYWORD_NOTE_LIMIT: usize = 160;
 const KEYWORD_DELETE_UNDO_WINDOW: Duration = Duration::from_secs(15);
@@ -440,6 +473,26 @@ pub(in crate::features::preferences) struct KeywordDeleteUndoReceipt {
     generation: u64,
 }
 
+/// 预设导入的局部反馈；变体即语义语气，文字自身同时说明结果，不单靠颜色。
+///
+/// @author kongweiguang
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::features::preferences) enum KeywordPresetNotice {
+    Info(String),
+    Success(String),
+    Warning(String),
+    Error(String),
+}
+
+/// 只记录本次批量新增数量，保存成功后用于生成本地化完成反馈。
+///
+/// @author kongweiguang
+#[derive(Clone, Copy, Debug)]
+struct KeywordPresetPending {
+    added: usize,
+    skipped: usize,
+}
+
 /// 将关键词列表、单规则编辑草稿和可撤销删除状态收敛到设置面板的唯一拥有者。
 ///
 /// @author kongweiguang
@@ -452,6 +505,10 @@ pub(in crate::features::preferences) struct KeywordEditorState {
     pub(in crate::features::preferences) session: Option<KeywordEditSession>,
     pub(in crate::features::preferences) save_pending: Option<KeywordPendingSave>,
     pub(in crate::features::preferences) error: Option<String>,
+    /// 非空时只在页头说明槽位呈现最近一次预设导入/校验反馈。
+    preset_notice: Option<KeywordPresetNotice>,
+    /// 存在表示最近一次预设导入的批量保存仍在途或需要显式恢复。
+    preset_pending: Option<KeywordPresetPending>,
     pub(in crate::features::preferences) undo_receipt: Option<KeywordDeleteUndoReceipt>,
     pub(in crate::features::preferences) list_scroll: ScrollHandle,
     pub(in crate::features::preferences) editor_scroll: ScrollHandle,
@@ -577,6 +634,8 @@ impl KeywordEditorState {
             session: None,
             save_pending: None,
             error: None,
+            preset_notice: None,
+            preset_pending: None,
             undo_receipt: None,
             list_scroll: ScrollHandle::default(),
             editor_scroll: ScrollHandle::default(),
@@ -785,6 +844,14 @@ impl PreferencesPanel {
         .detach();
     }
 
+    /// 清理预设本地反馈与未确认追踪；由重载、丢弃与重置统一调用，避免外部直接触碰内部状态。
+    ///
+    /// @author kongweiguang
+    pub(in crate::features::preferences) fn clear_keyword_preset_state(&mut self) {
+        self.keyword_editor.preset_notice = None;
+        self.keyword_editor.preset_pending = None;
+    }
+
     /// 关闭只丢弃未提交编辑；已发出的 CAS 保留所属会话，以便迟到回执仍能核对。
     ///
     /// @author kongweiguang
@@ -817,6 +884,7 @@ impl PreferencesPanel {
             self.keyword_editor.parked_sessions.clear();
         }
         self.keyword_editor.error = None;
+        self.clear_keyword_preset_state();
     }
 
     /// 已保存规则改变时仅同步干净草稿；用户正在编辑的草稿不被后台刷新覆盖。
@@ -905,6 +973,180 @@ impl PreferencesPanel {
         }
     }
 
+    /// 一键导入内置预设分组：去重后按组内顺序追加，并在同一设置事务中整批保存。
+    /// 预设只是普通用户规则来源，不触碰单规则编辑草稿/暂存草稿，也不改写总开关；
+    /// 容量不足或保存无法启动时保持原规则并给出局部原因，失败保存由现有草稿重试恢复。
+    ///
+    /// @author kongweiguang
+    pub(in crate::features::preferences) fn import_keyword_highlight_preset(
+        &mut self,
+        group_id: KeywordHighlightPresetGroupId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings_controls_locked() || self.keyword_editor.save_pending.is_some() {
+            return;
+        }
+        let Some(settings_ref) = self.settings.as_ref() else {
+            return;
+        };
+        if settings_ref.status() == DraftStatus::Saving {
+            return;
+        }
+        let settings_value = settings_ref.value().clone();
+        // 新操作先清理旧失败/提示状态，确保容量不足或重复导入反馈不被历史失败遮挡。
+        self.keyword_editor.preset_notice = None;
+        self.keyword_editor.preset_pending = None;
+        let previous_highlights = settings_value.terminal.keyword_highlights.clone();
+        let empty_state_visible = previous_highlights.rules.is_empty()
+            && !self
+                .keyword_editor
+                .session
+                .as_ref()
+                .is_some_and(|session| session.is_new);
+        let language = match crate::locale::current_language() {
+            crate::locale::UiLanguage::ZhCn => KeywordHighlightPresetLanguage::ZhCn,
+            crate::locale::UiLanguage::EnUs => KeywordHighlightPresetLanguage::EnUs,
+        };
+        let plan = plan_keyword_highlight_preset_import_localized(
+            &previous_highlights.rules,
+            group_id,
+            language,
+        );
+        match &plan.outcome {
+            KeywordHighlightPresetImportOutcome::AlreadyPresent => {
+                self.keyword_editor.preset_notice = Some(KeywordPresetNotice::Info(
+                    crate::locale::text(
+                        "该组预设规则已全部存在，未新增。",
+                        "All preset rules in this group are already present; nothing was added.",
+                    )
+                    .to_string(),
+                ));
+                cx.notify();
+                return;
+            }
+            KeywordHighlightPresetImportOutcome::CapacityExceeded {
+                available,
+                required,
+            } => {
+                self.keyword_editor.preset_notice = Some(KeywordPresetNotice::Error(
+                    crate::locale::text(
+                        format!(
+                            "剩余容量不足：本次需要新增 {required} 条，当前仅可添加 {available} 条。"
+                        ),
+                        format!(
+                            "Not enough capacity: this group needs {required} new rules, but only {available} can be added."
+                        ),
+                    )
+                    .to_string(),
+                ));
+                cx.notify();
+                return;
+            }
+            KeywordHighlightPresetImportOutcome::Imported => {}
+        }
+
+        let added = plan.added();
+        let skipped = plan.skipped;
+        let expected_rule_count = previous_highlights.rules.len() + added;
+        let new_rules = plan.rules;
+        self.edit_settings(
+            |settings| settings.terminal.keyword_highlights.rules = new_rules,
+            cx,
+        );
+        let applied = self.settings.as_ref().is_some_and(|draft| {
+            draft.value().terminal.keyword_highlights.rules.len() == expected_rule_count
+        });
+        if !applied {
+            self.keyword_editor.preset_notice = Some(KeywordPresetNotice::Error(
+                crate::locale::text(
+                    "预设规则未能写入当前设置草稿，请重试。",
+                    "Preset rules could not be written to the current settings draft. Try again.",
+                )
+                .to_string(),
+            ));
+            cx.notify();
+            return;
+        }
+        if !self.save_settings(cx) {
+            let reason = self.status.clone().filter(|message| !message.is_empty());
+            self.edit_settings(
+                |settings| settings.terminal.keyword_highlights = previous_highlights,
+                cx,
+            );
+            let message = match reason {
+                Some(reason) => crate::locale::text(
+                    format!("未能保存预设规则，已恢复原规则：{reason}"),
+                    format!(
+                        "Could not save preset rules; the original rules were restored: {reason}"
+                    ),
+                ),
+                None => crate::locale::text(
+                    "未能保存预设规则，已恢复原规则；请稍后重试。",
+                    "Could not save preset rules. The original rules were restored; try again.",
+                ),
+            };
+            self.keyword_editor.preset_notice =
+                Some(KeywordPresetNotice::Error(message.to_string()));
+            cx.notify();
+            return;
+        }
+        self.keyword_editor.preset_pending = Some(KeywordPresetPending { added, skipped });
+        if empty_state_visible {
+            // 空状态按钮在本帧后卸载；下一帧搜索框重新挂载后再交接焦点，避免焦点停在已移除控件上。
+            let focus = self.keyword_editor.search_input.read(cx).focus_handle(cx);
+            let panel = cx.weak_entity();
+            window.on_next_frame(move |window, cx| {
+                if panel
+                    .upgrade()
+                    .is_some_and(|panel| !panel.read(cx).has_leave_confirmation())
+                {
+                    window.focus(&focus, cx);
+                }
+            });
+        }
+        cx.notify();
+    }
+
+    /// 读取导入反馈：沿用 DraftStatus 呈现保存中/失败/冲突/未知恢复，不重复确认结果。
+    ///
+    /// @author kongweiguang
+    pub(in crate::features::preferences) fn keyword_preset_notice(
+        &self,
+    ) -> Option<KeywordPresetNotice> {
+        if self.keyword_editor.preset_pending.is_some() {
+            let draft = self.settings.as_ref()?;
+            return match draft.status() {
+                DraftStatus::Saving => Some(KeywordPresetNotice::Info(
+                    crate::locale::text("正在保存预设规则…", "Saving preset rules…").to_string(),
+                )),
+                DraftStatus::Failed => Some(KeywordPresetNotice::Error(
+                    crate::locale::text(
+                        "预设规则未保存，规则已保留；可重试保存。",
+                        "Preset rules were not saved. The rules are preserved; retry saving.",
+                    )
+                    .to_string(),
+                )),
+                DraftStatus::ExternalConflict => Some(KeywordPresetNotice::Warning(
+                    crate::locale::text(
+                        "设置已在外部更改，预设规则已保留；请读回核对。",
+                        "Settings changed externally. Preset rules are preserved; read back to verify.",
+                    )
+                    .to_string(),
+                )),
+                DraftStatus::OutcomeUnknown => Some(KeywordPresetNotice::Warning(
+                    crate::locale::text(
+                        "保存结果未确认，预设规则已保留；请读回核对。",
+                        "The save outcome is unconfirmed. Preset rules are preserved; read back to verify.",
+                    )
+                    .to_string(),
+                )),
+                DraftStatus::Ready => self.keyword_editor.preset_notice.clone(),
+            };
+        }
+        self.keyword_editor.preset_notice.clone()
+    }
+
     /// 恢复已有草稿不占用新容量；真正创建或保存新规则仍受数量上限保护。
     ///
     /// @author kongweiguang
@@ -933,8 +1175,8 @@ impl PreferencesPanel {
         {
             self.keyword_editor.error = Some(
                 crate::locale::text(
-                    "关键词规则最多保存 64 条。",
-                    "At most 64 keyword rules can be saved.",
+                    format!("关键词规则最多保存 {KEYWORD_RULE_LIMIT} 条。"),
+                    format!("At most {KEYWORD_RULE_LIMIT} keyword rules can be saved."),
                 )
                 .to_string(),
             );
@@ -974,6 +1216,7 @@ impl PreferencesPanel {
             })
         };
         self.keyword_editor.error = None;
+        self.keyword_editor.preset_notice = None;
         self.keyword_editor
             .editor_scroll
             .set_offset(Default::default());
@@ -1014,6 +1257,7 @@ impl PreferencesPanel {
         self.keyword_editor.park_current_session();
         self.keyword_editor.session = Some(self.keyword_editor.session_for_rule(rule));
         self.keyword_editor.error = None;
+        self.keyword_editor.preset_notice = None;
         self.keyword_editor
             .editor_scroll
             .set_offset(Default::default());
@@ -1026,6 +1270,7 @@ impl PreferencesPanel {
         if let Some(session) = self.keyword_editor.session.as_mut() {
             session.draft.pattern = truncate_chars(value, KEYWORD_PATTERN_LIMIT);
             self.keyword_editor.error = None;
+            self.keyword_editor.preset_notice = None;
             cx.notify();
         }
     }
@@ -1035,6 +1280,7 @@ impl PreferencesPanel {
         if let Some(session) = self.keyword_editor.session.as_mut() {
             session.draft.note = truncate_chars(value, KEYWORD_NOTE_LIMIT);
             self.keyword_editor.error = None;
+            self.keyword_editor.preset_notice = None;
             cx.notify();
         }
     }
@@ -1132,6 +1378,7 @@ impl PreferencesPanel {
         if let Some(session) = self.keyword_editor.session.as_mut() {
             update(&mut session.draft);
             self.keyword_editor.error = None;
+            self.keyword_editor.preset_notice = None;
             cx.notify();
         }
     }
@@ -1243,6 +1490,23 @@ impl PreferencesPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(preset_pending) = self.keyword_editor.preset_pending.take() {
+            let message = preset_import_success_message(
+                preset_pending.added,
+                preset_pending.skipped,
+                saved.terminal.keyword_highlights.enabled,
+            );
+            self.keyword_editor.preset_notice = Some(KeywordPresetNotice::Success(message));
+            cx.notify();
+        } else if self
+            .keyword_editor
+            .preset_notice
+            .as_ref()
+            .is_some_and(|notice| !matches!(notice, KeywordPresetNotice::Success(_)))
+        {
+            self.keyword_editor.preset_notice = None;
+            cx.notify();
+        }
         let Some(pending) = self.keyword_editor.save_pending.as_ref() else {
             return;
         };
@@ -1405,6 +1669,7 @@ impl PreferencesPanel {
             self.keyword_editor.session_for_rule(rule)
         });
         self.keyword_editor.error = None;
+        self.keyword_editor.preset_notice = None;
         self.keyword_editor
             .editor_scroll
             .set_offset(Default::default());
@@ -1680,8 +1945,8 @@ impl PreferencesPanel {
             self.keyword_editor.undo_receipt = Some(receipt);
             self.status = Some(
                 crate::locale::text(
-                    "规则已达 64 条，无法撤销删除。",
-                    "The 64-rule limit prevents restoring this rule.",
+                    format!("规则已达 {KEYWORD_RULE_LIMIT} 条，无法撤销删除。"),
+                    format!("The {KEYWORD_RULE_LIMIT}-rule limit prevents restoring this rule."),
                 )
                 .to_string(),
             );
@@ -1814,8 +2079,8 @@ fn validate_keyword_rule(
     if is_new && stored.len() >= KEYWORD_RULE_LIMIT {
         return Some(
             crate::locale::text(
-                "关键词规则最多保存 64 条。",
-                "At most 64 keyword rules can be saved.",
+                format!("关键词规则最多保存 {KEYWORD_RULE_LIMIT} 条。"),
+                format!("At most {KEYWORD_RULE_LIMIT} keyword rules can be saved."),
             )
             .to_string(),
         );

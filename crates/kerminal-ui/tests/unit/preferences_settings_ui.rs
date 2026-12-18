@@ -777,6 +777,8 @@ fn bounds_within_viewport(bounds: Bounds<Pixels>, viewport: Bounds<Pixels>) -> b
 }
 
 /// 从生产 snapshot 或 debug selector 的实际 bounds 派发事件，避免构造替代观察快照。
+/// 取完 bounds 后不在按下/释放之间重绘，确保事件坐标始终命中与几何来源同一帧的 hitbox；
+/// 进程级 locale 等全局状态被并行用例改动时，重绘导致的布局位移也不会让点击落到别的控件。
 ///
 /// @author kongweiguang
 fn click(visual: &mut VisualTestContext, selector: &str) {
@@ -784,9 +786,7 @@ fn click(visual: &mut VisualTestContext, selector: &str) {
     assert!(visible, "production control {selector} is visible");
     let position = bounds.center();
     visual.simulate_mouse_move(position, None, Default::default());
-    draw(visual);
     visual.simulate_mouse_down(position, MouseButton::Left, Default::default());
-    draw(visual);
     visual.simulate_mouse_up(position, MouseButton::Left, Default::default());
     draw(visual);
 }

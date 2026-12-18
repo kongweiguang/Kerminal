@@ -3,10 +3,33 @@
 //! @author kongweiguang
 
 use super::*;
-use gpui_kit::{Context, IntoElement, Render, Window, base::ElementExt as _, div, prelude::*};
-use kerminal_application::preferences::{InterfaceDensity, TerminalKeywordHighlightRule};
+use crate::features::preferences::panel::terminal::KeywordPresetNotice;
+use gpui_kit::{
+    Context, Focusable as _, IntoElement, Render, Window, base::ElementExt as _, div, prelude::*,
+};
+use kerminal_application::preferences::{
+    InterfaceDensity, KeywordHighlightPresetGroupId, TerminalKeywordHighlightRule,
+};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{cell::Cell, rc::Rc};
+
+/// 测试侧读取反馈文案，避免在生产 src 中保留仅供断言使用的测试专用方法。
+///
+/// @author kongweiguang
+trait KeywordPresetNoticeMessage {
+    fn message(&self) -> &str;
+}
+
+impl KeywordPresetNoticeMessage for KeywordPresetNotice {
+    fn message(&self) -> &str {
+        match self {
+            Self::Info(message)
+            | Self::Success(message)
+            | Self::Warning(message)
+            | Self::Error(message) => message,
+        }
+    }
+}
 
 #[derive(Clone)]
 struct FailOnceSettingsRepository {
@@ -1716,4 +1739,462 @@ fn keyword_rule_list_scrolls_to_last_without_hiding_save(app: &mut TestAppContex
         bounds_within_viewport(save, content),
         "save button must remain inside settings viewport"
     );
+}
+
+/// 通过生产入口触发预设导入，传真实窗口以覆盖空状态卸载后的焦点交接。
+///
+/// @author kongweiguang
+fn import_keyword_preset(
+    visual: &mut VisualTestContext,
+    panel: &Entity<PreferencesPanel>,
+    group: KeywordHighlightPresetGroupId,
+) {
+    visual.update(|window, app| {
+        panel.update(app, |panel, cx| {
+            panel.import_keyword_highlight_preset(group, window, cx);
+        });
+    });
+}
+
+/// 空状态推荐入口应一次生成并保存日志级别规则，同时显示真实保存完成反馈并交接焦点。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn keyword_empty_state_recommended_import_saves_log_levels(app: &mut TestAppContext) {
+    let (runtime, panel, repository, visual) = fixture(app);
+    click(visual, "preferences-nav-keywords");
+    assert_rendered(visual, "keyword-empty-preset-recommended");
+    click(visual, "keyword-empty-preset-recommended");
+    pump_runtime(&runtime, visual);
+
+    let (settings, saves) = repository.snapshot();
+    let highlights = settings.terminal.keyword_highlights;
+    assert_eq!(saves, 1);
+    assert!(highlights.enabled);
+    let patterns = highlights
+        .rules
+        .iter()
+        .map(|rule| rule.pattern.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(patterns, vec!["ERROR", "FATAL", "WARN", "WARNING"]);
+    assert!(highlights.rules.iter().all(|rule| rule.enabled));
+    let notice = visual
+        .update(|_, cx| panel.read(cx).keyword_preset_notice())
+        .expect("successful import must expose local feedback");
+    assert!(matches!(&notice, KeywordPresetNotice::Success(_)));
+    assert!(
+        notice.message().contains('4'),
+        "unexpected feedback: {notice:?}"
+    );
+    assert_rendered(visual, "keyword-preset-feedback");
+    assert_not_rendered(visual, "keyword-empty-state");
+    // 测试平台没有系统帧循环；显式派发导入时登记的下一帧焦点交接。
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        assert!(window.simulate_next_frame(cx) > 0);
+        window.draw(cx).clear(cx);
+    });
+    visual.run_until_parked();
+    assert!(visual.update(|window, cx| {
+        panel
+            .read(cx)
+            .keyword_editor
+            .search_input
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window)
+    }));
+}
+
+/// 重复导入已存在分组应幂等返回提示且不产生额外写入。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn keyword_repeated_preset_import_is_idempotent_without_extra_save(app: &mut TestAppContext) {
+    let (runtime, panel, repository, visual) = fixture(app);
+    click(visual, "preferences-nav-keywords");
+    click(visual, "keyword-empty-preset-recommended");
+    pump_runtime(&runtime, visual);
+    let (before, saves_before) = repository.snapshot();
+    assert_eq!(saves_before, 1);
+
+    import_keyword_preset(visual, &panel, KeywordHighlightPresetGroupId::LogLevels);
+    pump_runtime(&runtime, visual);
+    let (after, saves_after) = repository.snapshot();
+    assert_eq!(saves_after, saves_before);
+    assert_eq!(
+        after.terminal.keyword_highlights.rules,
+        before.terminal.keyword_highlights.rules
+    );
+    let notice = visual
+        .update(|_, cx| panel.read(cx).keyword_preset_notice())
+        .expect("idempotent import must expose local feedback");
+    assert!(matches!(&notice, KeywordPresetNotice::Info(_)));
+    assert!(
+        notice.message().contains("全部存在") || notice.message().contains("already present"),
+        "unexpected feedback: {notice:?}"
+    );
+}
+
+/// 导入预设不能覆盖正在编辑的新规则草稿，也不能丢失已暂存的原有规则草稿。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn keyword_preset_import_preserves_editing_and_parked_drafts(app: &mut TestAppContext) {
+    let (runtime, panel, repository, visual) = fixture(app);
+    click(visual, "preferences-nav-keywords");
+    create_keyword_rule(&runtime, visual, "existing-rule", "", None);
+    let existing_id = repository.snapshot().0.terminal.keyword_highlights.rules[0]
+        .id
+        .clone();
+    select_saved_keyword(visual, &panel, &existing_id, "existing-rule", 8.);
+    replace_keyword_field(
+        visual,
+        "keyword-pattern-field",
+        "keyword-rule-editor-viewport",
+        8.,
+        "parked-draft",
+    );
+    click(visual, "keyword-new");
+    replace_keyword_field(
+        visual,
+        "keyword-pattern-field",
+        "keyword-rule-editor-viewport",
+        8.,
+        "active-new-draft",
+    );
+    let draft_id = visual.update(|_, cx| {
+        panel
+            .read(cx)
+            .keyword_editor
+            .session
+            .as_ref()
+            .expect("new rule draft must remain active")
+            .draft
+            .id
+            .clone()
+    });
+
+    import_keyword_preset(
+        visual,
+        &panel,
+        KeywordHighlightPresetGroupId::FailureMessages,
+    );
+    pump_runtime(&runtime, visual);
+
+    assert_keyword_session(visual, &panel, &draft_id, "active-new-draft");
+    let saved = repository.snapshot().0.terminal.keyword_highlights.rules;
+    assert_eq!(saved.len(), 4);
+    assert_eq!(saved[0].id, existing_id);
+    assert_eq!(saved[0].pattern, "existing-rule");
+    assert_eq!(saved[1].pattern, "Permission denied");
+    let existing_selector = format!("keyword-rule-{existing_id}");
+    scroll_until_visible(visual, &existing_selector, "keyword-rule-list-viewport", 8.);
+    click(visual, &existing_selector);
+    assert_keyword_session(visual, &panel, &existing_id, "parked-draft");
+}
+
+/// 剩余容量不足时整批拒绝并保留原规则与保存次数，同时给出精确容量反馈。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn keyword_preset_capacity_rejection_is_atomic_and_explained(app: &mut TestAppContext) {
+    let (runtime, panel, repository, visual) = fixture(app);
+    click(visual, "preferences-nav-keywords");
+    let rules = (0..63)
+        .map(|index| TerminalKeywordHighlightRule::new(format!("limit-{index:02}"), ""))
+        .collect::<Vec<_>>();
+    visual.update(|_, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.edit_settings(
+                |settings| settings.terminal.keyword_highlights.rules = rules,
+                cx,
+            );
+        });
+    });
+    pump_runtime(&runtime, visual);
+    let (before, saves_before) = repository.snapshot();
+
+    import_keyword_preset(
+        visual,
+        &panel,
+        KeywordHighlightPresetGroupId::FailureMessages,
+    );
+    pump_runtime(&runtime, visual);
+    let (after, saves_after) = repository.snapshot();
+    assert_eq!(saves_after, saves_before);
+    assert_eq!(
+        after.terminal.keyword_highlights.rules,
+        before.terminal.keyword_highlights.rules
+    );
+    assert_eq!(after.terminal.keyword_highlights.rules.len(), 63);
+    let notice = visual
+        .update(|_, cx| panel.read(cx).keyword_preset_notice())
+        .expect("capacity rejection must expose local feedback");
+    assert!(matches!(&notice, KeywordPresetNotice::Error(_)));
+    assert!(
+        notice.message().contains('3') && notice.message().contains('1'),
+        "capacity feedback must include required and available counts: {notice:?}"
+    );
+    assert_rendered(visual, "keyword-preset-feedback");
+}
+
+/// 关闭全局总开关时导入只追加规则并保留关闭状态，反馈中提示开启后生效。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn keyword_preset_import_keeps_global_switch_off(app: &mut TestAppContext) {
+    let (runtime, panel, repository, visual) = fixture(app);
+    click(visual, "preferences-nav-keywords");
+    visual.update(|_, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.edit_settings(
+                |settings| settings.terminal.keyword_highlights.enabled = false,
+                cx,
+            );
+        });
+    });
+    pump_runtime(&runtime, visual);
+    import_keyword_preset(visual, &panel, KeywordHighlightPresetGroupId::HttpErrors);
+    pump_runtime(&runtime, visual);
+    let settings = repository.snapshot().0.terminal.keyword_highlights;
+    assert!(!settings.enabled);
+    assert_eq!(settings.rules.len(), 2);
+    let notice = visual
+        .update(|_, cx| panel.read(cx).keyword_preset_notice())
+        .expect("import feedback must survive disabled switch");
+    assert!(matches!(&notice, KeywordPresetNotice::Success(_)));
+    assert!(
+        notice.message().contains("总开关") || notice.message().contains("global switch"),
+        "feedback must mention disabled global switch: {notice:?}"
+    );
+}
+
+/// 立即保存快速失败后等待完整防抖周期也不静默重试，显式重试后只成功写入一次。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn keyword_preset_save_failure_can_retry_without_duplicates(app: &mut TestAppContext) {
+    let (runtime, panel, repository, visual) = fixture(app);
+    click(visual, "preferences-nav-keywords");
+    repository.fail_next_settings_save();
+    click(visual, "keyword-empty-preset-recommended");
+    pump_runtime(&runtime, visual);
+
+    // pump_runtime 推进超过 400ms 防抖周期；同代次防抖任务必须已被立即保存接管并失效。
+    assert_eq!(repository.save_attempt_count(), 1);
+    assert!(
+        repository
+            .snapshot()
+            .0
+            .terminal
+            .keyword_highlights
+            .rules
+            .is_empty()
+    );
+    let notice = visual
+        .update(|_, cx| panel.read(cx).keyword_preset_notice())
+        .expect("failed preset save must expose local feedback");
+    assert!(matches!(&notice, KeywordPresetNotice::Error(_)));
+    assert!(
+        notice.message().contains("未保存") || notice.message().contains("not saved"),
+        "unexpected feedback: {notice:?}"
+    );
+    assert_rendered(visual, "preferences-retry-save");
+    assert!(visual.update(|_, cx| {
+        panel
+            .read(cx)
+            .settings
+            .as_ref()
+            .expect("settings draft must remain loaded")
+            .status()
+            == crate::features::preferences::DraftStatus::Failed
+    }));
+
+    click(visual, "preferences-retry-save");
+    pump_runtime(&runtime, visual);
+    assert_eq!(repository.save_attempt_count(), 2);
+    let (settings, saves) = repository.snapshot();
+    assert_eq!(saves, 1);
+    assert_eq!(settings.terminal.keyword_highlights.rules.len(), 4);
+    let notice = visual
+        .update(|_, cx| panel.read(cx).keyword_preset_notice())
+        .expect("retry success must update local feedback");
+    assert!(matches!(&notice, KeywordPresetNotice::Success(_)));
+    assert!(
+        notice.message().contains('4'),
+        "unexpected feedback: {notice:?}"
+    );
+    assert_not_rendered(visual, "preferences-retry-save");
+}
+
+/// 导入失败后的新分组操作覆盖旧失败反馈，并从保留草稿继续追加后保存成功。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn keyword_preset_retry_after_failure_and_new_group_overrides_notice(app: &mut TestAppContext) {
+    let (runtime, panel, repository, visual) = fixture(app);
+    click(visual, "preferences-nav-keywords");
+    repository.fail_next_settings_save();
+    import_keyword_preset(visual, &panel, KeywordHighlightPresetGroupId::LogLevels);
+    pump_runtime(&runtime, visual);
+    assert_eq!(repository.save_attempt_count(), 1);
+    assert!(matches!(
+        visual.update(|_, cx| panel.read(cx).keyword_preset_notice()),
+        Some(KeywordPresetNotice::Error(_))
+    ));
+
+    // 失败后重复点击同组：旧失败状态不遮挡幂等反馈，也不会偷偷再发起保存。
+    import_keyword_preset(visual, &panel, KeywordHighlightPresetGroupId::LogLevels);
+    draw(visual);
+    assert_eq!(repository.save_attempt_count(), 1);
+    let notice = visual
+        .update(|_, cx| panel.read(cx).keyword_preset_notice())
+        .expect("idempotent feedback must override the prior failure");
+    assert!(matches!(&notice, KeywordPresetNotice::Info(_)));
+    assert!(
+        notice.message().contains("全部存在") || notice.message().contains("already present"),
+        "unexpected feedback: {notice:?}"
+    );
+
+    // 再选其他分组：在保留草稿上追加并立即重试保存，成功回执更新为完成反馈。
+    import_keyword_preset(
+        visual,
+        &panel,
+        KeywordHighlightPresetGroupId::FailureMessages,
+    );
+    pump_runtime(&runtime, visual);
+    assert_eq!(repository.save_attempt_count(), 2);
+    let (settings, saves) = repository.snapshot();
+    assert_eq!(saves, 1);
+    assert_eq!(settings.terminal.keyword_highlights.rules.len(), 7);
+    let notice = visual
+        .update(|_, cx| panel.read(cx).keyword_preset_notice())
+        .expect("successful retry must expose completion feedback");
+    assert!(matches!(&notice, KeywordPresetNotice::Success(_)));
+}
+
+/// 取消规则编辑与外部重载都会清理预设本地反馈和未确认追踪。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn keyword_preset_notice_clears_on_cancel_and_reload(app: &mut TestAppContext) {
+    let (runtime, panel, repository, visual) = fixture(app);
+    click(visual, "preferences-nav-keywords");
+    click(visual, "keyword-empty-preset-recommended");
+    pump_runtime(&runtime, visual);
+    let rule_id = repository.snapshot().0.terminal.keyword_highlights.rules[0]
+        .id
+        .clone();
+    click(visual, &format!("keyword-rule-{rule_id}"));
+    click(visual, "keyword-cancel");
+    assert!(
+        visual
+            .update(|_, cx| panel.read(cx).keyword_preset_notice())
+            .is_none()
+    );
+
+    import_keyword_preset(
+        visual,
+        &panel,
+        KeywordHighlightPresetGroupId::FailureMessages,
+    );
+    pump_runtime(&runtime, visual);
+    assert!(matches!(
+        visual.update(|_, cx| panel.read(cx).keyword_preset_notice()),
+        Some(KeywordPresetNotice::Success(_))
+    ));
+    {
+        let mut state = repository.state.lock().expect("test repository state");
+        state.settings.theme_mode =
+            if state.settings.theme_mode == kerminal_application::preferences::ThemeMode::Dark {
+                kerminal_application::preferences::ThemeMode::Light
+            } else {
+                kerminal_application::preferences::ThemeMode::Dark
+            };
+        state.revision = Some(ConfigRevision::from_sha256(
+            "preset-reload-settings".to_owned(),
+        ));
+    }
+    visual.update(|_, cx| {
+        panel.update(cx, |panel, cx| panel.sync_from_peer_window(cx));
+    });
+    pump_runtime(&runtime, visual);
+    assert!(
+        visual
+            .update(|_, cx| panel.read(cx).keyword_preset_notice())
+            .is_none()
+    );
+}
+
+/// 导入保存遇到 CAS 冲突后保留预设轨迹，读回合并续存成功才确认完成反馈。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn keyword_preset_conflict_readback_preserves_rules_and_confirms_success(app: &mut TestAppContext) {
+    let (runtime, panel, repository, visual) = fixture(app);
+    click(visual, "preferences-nav-keywords");
+    repository
+        .state
+        .lock()
+        .expect("test repository state")
+        .revision = Some(ConfigRevision::from_sha256(
+        "preset-conflict-settings".to_owned(),
+    ));
+    repository.fail_next_settings_read();
+    import_keyword_preset(visual, &panel, KeywordHighlightPresetGroupId::LogLevels);
+    pump_runtime(&runtime, visual);
+    assert!(visual.update(|_, cx| {
+        panel
+            .read(cx)
+            .settings
+            .as_ref()
+            .expect("settings draft must remain loaded")
+            .status()
+            == crate::features::preferences::DraftStatus::ExternalConflict
+    }));
+    let notice = visual
+        .update(|_, cx| panel.read(cx).keyword_preset_notice())
+        .expect("conflict state must keep preset feedback visible");
+    assert!(matches!(&notice, KeywordPresetNotice::Warning(_)));
+    assert!(
+        notice.message().contains("外部") || notice.message().contains("externally"),
+        "unexpected conflict feedback: {notice:?}"
+    );
+    assert_rendered(visual, "preferences-read-back-settings");
+
+    click(visual, "preferences-read-back-settings");
+    pump_runtime(&runtime, visual);
+    let settings = repository.snapshot().0.terminal.keyword_highlights;
+    assert_eq!(settings.rules.len(), 4);
+    let notice = visual
+        .update(|_, cx| panel.read(cx).keyword_preset_notice())
+        .expect("readback confirmation must expose completion feedback");
+    assert!(matches!(&notice, KeywordPresetNotice::Success(_)));
+}
+
+/// 工具栏预设菜单可打开并复用共享浮层表面，打开菜单不改变草稿状态。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn keyword_preset_menu_opens_in_toolbar(app: &mut TestAppContext) {
+    let (runtime, panel, _repository, visual) = fixture(app);
+    click(visual, "preferences-nav-keywords");
+    click(visual, "keyword-empty-new");
+    pump_runtime(&runtime, visual);
+    assert_rendered(visual, "keyword-preset-menu");
+    click(visual, "keyword-preset-menu");
+    draw(visual);
+    assert!(
+        visual.debug_bounds("rr-popup-menu").is_some(),
+        "preset dropdown must use the shared popup menu surface"
+    );
+    assert!(visual.update(|_, cx| {
+        panel
+            .read(cx)
+            .keyword_editor
+            .session
+            .as_ref()
+            .is_some_and(|session| session.is_new)
+    }));
 }

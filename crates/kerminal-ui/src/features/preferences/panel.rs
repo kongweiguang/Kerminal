@@ -1386,6 +1386,7 @@ impl PreferencesPanel {
             revision: versioned.revision,
         };
         self.settings_autosave.reset();
+        self.clear_keyword_preset_state();
         // reset 会取消在途保存的票据，迟到的保存回执不再进入 finish_settings_save，
         // 来源待确认状态也就永远等不到回读；这里显式结束并说明未切换，避免弹层
         // 长期停在“保存中”或把旧来源误当成新来源。

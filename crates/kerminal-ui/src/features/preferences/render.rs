@@ -271,7 +271,7 @@ fn navigation_targets(
             PreferencesSection::KeywordHighlights,
             "关键词高亮",
             "Keyword highlights",
-            "关键词 高亮 keyword highlight 规则 正则 regex 色板 颜色 预览",
+            "关键词 高亮 keyword highlight 规则 预设 模板 preset regex 色板 颜色 预览",
         ),
         (
             "suggestions",
@@ -421,7 +421,7 @@ fn navigation_targets(
             "settings-keyword-highlights-panel",
             PreferencesSection::KeywordHighlights,
             "关键词高亮规则",
-            "全局终端文本、整词或安全正则高亮规则。 highlight keyword regex word 关键词 高亮 正则 整词 颜色",
+            "全局终端文本、整词或安全正则高亮规则，可从预设模板一键添加。 highlight keyword regex word 关键词 高亮 预设 模板 正则 整词 颜色",
             0,
         ),
         (
