@@ -489,6 +489,9 @@ impl PreferencesPanel {
                                     .disabled(locked)
                                     .label(crate::locale::text("功能总开关", "Enable highlights"))
                                     .on_change(cx.listener(|panel, enabled: &bool, _, cx| {
+                                        // 总开关变化即视为新操作，清除可能矛盾的历史导入成功提示；
+                                        // 在途批次身份仍保留，由回执按权威规则集合核对真实落盘数。
+                                        panel.clear_keyword_preset_notice();
                                         panel.edit_settings(
                                             |settings| {
                                                 settings.terminal.keyword_highlights.enabled =

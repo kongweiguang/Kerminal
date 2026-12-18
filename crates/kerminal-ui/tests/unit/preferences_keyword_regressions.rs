@@ -2173,6 +2173,171 @@ fn keyword_preset_conflict_readback_preserves_rules_and_confirms_success(app: &m
     assert!(matches!(&notice, KeywordPresetNotice::Success(_)));
 }
 
+/// 导入失败后删掉一条新增规则再保存，反馈只按权威快照中仍存在的身份报真实新增数。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn keyword_preset_failed_import_reports_persisted_added_after_draft_delete(
+    app: &mut TestAppContext,
+) {
+    let (runtime, panel, repository, visual) = fixture(app);
+    click(visual, "preferences-nav-keywords");
+    repository.fail_next_settings_save();
+    click(visual, "keyword-empty-preset-recommended");
+    pump_runtime(&runtime, visual);
+    assert_eq!(repository.save_attempt_count(), 1);
+    assert!(
+        repository
+            .snapshot()
+            .0
+            .terminal
+            .keyword_highlights
+            .rules
+            .is_empty()
+    );
+
+    let draft_rules = visual.update(|_, cx| {
+        panel
+            .read(cx)
+            .settings
+            .as_ref()
+            .expect("failed save keeps the draft")
+            .value()
+            .terminal
+            .keyword_highlights
+            .rules
+            .clone()
+    });
+    assert_eq!(draft_rules.len(), 4);
+    let removed_id = draft_rules[0].id.clone();
+    let removed_selector = format!("keyword-rule-{removed_id}");
+    scroll_until_visible(visual, &removed_selector, "keyword-rule-list-viewport", 8.);
+    click(visual, &removed_selector);
+    click(visual, "keyword-delete");
+    pump_runtime(&runtime, visual);
+
+    let saved_rules = repository.snapshot().0.terminal.keyword_highlights.rules;
+    assert_eq!(saved_rules.len(), 3);
+    assert!(saved_rules.iter().all(|rule| rule.id != removed_id));
+    let notice = visual
+        .update(|_, cx| panel.read(cx).keyword_preset_notice())
+        .expect(
+            "successful save after deleting one draft rule must still confirm persisted additions",
+        );
+    assert!(matches!(&notice, KeywordPresetNotice::Success(_)));
+    assert!(
+        notice.message().contains('3') && !notice.message().contains('4'),
+        "feedback must report the 3 rules actually persisted: {notice:?}"
+    );
+}
+
+/// 导入失败后删光新增规则再保存其他设置，保存回执不能伪报预设导入成功。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn keyword_preset_failed_import_with_removed_additions_never_reports_success(
+    app: &mut TestAppContext,
+) {
+    let (runtime, panel, repository, visual) = fixture(app);
+    click(visual, "preferences-nav-keywords");
+    repository.fail_next_settings_save();
+    import_keyword_preset(visual, &panel, KeywordHighlightPresetGroupId::LogLevels);
+    pump_runtime(&runtime, visual);
+    assert_eq!(repository.save_attempt_count(), 1);
+    assert!(matches!(
+        visual.update(|_, cx| panel.read(cx).keyword_preset_notice()),
+        Some(KeywordPresetNotice::Error(_))
+    ));
+
+    let added_ids = visual.update(|_, cx| {
+        panel
+            .read(cx)
+            .settings
+            .as_ref()
+            .expect("failed save keeps the draft")
+            .value()
+            .terminal
+            .keyword_highlights
+            .rules
+            .iter()
+            .map(|rule| rule.id.clone())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(added_ids.len(), 4);
+    for id in &added_ids {
+        let selector = format!("keyword-rule-{id}");
+        scroll_until_visible(visual, &selector, "keyword-rule-list-viewport", 8.);
+        click(visual, &selector);
+        click(visual, "keyword-delete");
+    }
+    assert!(visual.update(|_, cx| {
+        panel
+            .read(cx)
+            .settings
+            .as_ref()
+            .expect("settings draft must remain loaded")
+            .value()
+            .terminal
+            .keyword_highlights
+            .rules
+            .is_empty()
+    }));
+
+    // 修改其他设置触发后续成功保存；权威快照里没有本批新增规则，不能伪造成功反馈。
+    visual.update(|_, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.edit_settings(
+                |settings| {
+                    settings.terminal.confirm_close_tab = !settings.terminal.confirm_close_tab;
+                },
+                cx,
+            );
+        });
+    });
+    pump_runtime(&runtime, visual);
+    let (saved, _) = repository.snapshot();
+    assert!(saved.terminal.keyword_highlights.rules.is_empty());
+    assert!(repository.save_attempt_count() >= 2);
+    let notice = visual.update(|_, cx| panel.read(cx).keyword_preset_notice());
+    assert!(
+        notice.is_none(),
+        "a successful save with zero remaining additions must not report preset success: {notice:?}"
+    );
+}
+
+/// 关闭总开关时导入的提示必须随随后开启总开关消失，不能继续声称总开关当前关闭。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn keyword_preset_disabled_switch_notice_disappears_after_enabling(app: &mut TestAppContext) {
+    let (runtime, panel, repository, visual) = fixture(app);
+    click(visual, "preferences-nav-keywords");
+    click(visual, "keyword-highlights-enabled");
+    pump_runtime(&runtime, visual);
+    assert!(!repository.snapshot().0.terminal.keyword_highlights.enabled);
+
+    import_keyword_preset(visual, &panel, KeywordHighlightPresetGroupId::HttpErrors);
+    pump_runtime(&runtime, visual);
+    let notice = visual
+        .update(|_, cx| panel.read(cx).keyword_preset_notice())
+        .expect("disabled-switch import must show local feedback");
+    assert!(matches!(&notice, KeywordPresetNotice::Success(_)));
+    assert!(
+        notice.message().contains("总开关") || notice.message().contains("global switch"),
+        "disabled switch must be explained: {notice:?}"
+    );
+
+    click(visual, "keyword-highlights-enabled");
+    pump_runtime(&runtime, visual);
+    assert!(repository.snapshot().0.terminal.keyword_highlights.enabled);
+    let notice = visual.update(|_, cx| panel.read(cx).keyword_preset_notice());
+    assert!(
+        notice.is_none(),
+        "enabling the switch must clear the stale disabled-switch notice: {notice:?}"
+    );
+    assert_rendered(visual, "keyword-preset-feedback");
+}
+
 /// 工具栏预设菜单可打开并复用共享浮层表面，打开菜单不改变草稿状态。
 ///
 /// @author kongweiguang
