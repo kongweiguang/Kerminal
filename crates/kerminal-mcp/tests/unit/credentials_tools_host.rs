@@ -337,16 +337,78 @@ impl CredentialVaultRepository for MemoryVault {
     }
 }
 
-/// 将指定主机包装为内存仓储与带凭据服务的 McpServices，供各来源更新场景复用。
-fn fixture_for_host(host: ManagedHost) -> (Arc<MemoryHosts>, McpServices, HostId) {
+impl MemoryVault {
+    /// 复制当前 Vault 内容快照，供拒绝测试确认没有任何隐含写入或覆盖。
+    fn snapshot(&self) -> HashMap<String, String> {
+        self.entries
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .iter()
+            .map(|(reference, secret)| (reference.clone(), secret.as_str().to_owned()))
+            .collect()
+    }
+}
+
+/// 将指定主机与隔离 Vault 包装为内存仓储与服务，供断言 Vault 零变更的场景复用。
+fn fixture_for_host_with_vault(
+    host: ManagedHost,
+    vault: Arc<MemoryVault>,
+) -> (Arc<MemoryHosts>, McpServices, HostId) {
     let id = host.id.clone();
     let repository = MemoryHosts::new(host);
-    let vault = Arc::new(MemoryVault::default());
     let credentials = CredentialService::new(vault);
     let host_service = HostManagementService::with_credentials(repository.clone(), credentials);
     let mut services = McpServices::new(Arc::new(DummySessionService));
     services.host_management = Some(host_service);
     (repository, services, id)
+}
+
+/// 将指定主机包装为内存仓储与带凭据服务的 McpServices，供各来源更新场景复用。
+fn fixture_for_host(host: ManagedHost) -> (Arc<MemoryHosts>, McpServices, HostId) {
+    fixture_for_host_with_vault(host, Arc::new(MemoryVault::default()))
+}
+
+/// 预置带 RDP 密码引用的主机与已加密 Vault 条目，覆盖认证边界拒绝后的零写入断言。
+fn rdp_fixture() -> (Arc<MemoryHosts>, McpServices, HostId, Arc<MemoryVault>) {
+    let reference = "credential:kerminal:rdp-host:rdp-existing:target:password:v1";
+    let vault = Arc::new(MemoryVault::default());
+    vault
+        .entries
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .insert(
+            reference.to_owned(),
+            Zeroizing::new("seed-rdp-secret".to_owned()),
+        );
+    let host = ManagedHost {
+        id: HostId::parse("rdp-existing").expect("valid host id"),
+        group_id: None,
+        name: "Existing RDP".to_owned(),
+        note: None,
+        protocol: RemoteProtocol::Rdp,
+        endpoint: HostEndpoint {
+            host: "rdp.example.invalid".to_owned(),
+            port: 3389,
+            username: "user".to_owned(),
+        },
+        authentication: None,
+        authentication_mode: HostAuthenticationMode::Password,
+        rdp_password: Some(CredentialRef::new(reference).expect("valid RDP reference")),
+        route: HostRouteSettings::default(),
+        serial: None,
+        tags: vec!["seed".to_owned()],
+        sort_order: 0,
+        connect_timeout_ms: 30_000,
+        keepalive_interval_ms: Some(60_000),
+        terminal_options: Default::default(),
+        sftp_options: Default::default(),
+        rdp_display: Default::default(),
+        created_at: "1".to_owned(),
+        updated_at: "1".to_owned(),
+        revision: ConfigRevision::from_sha256("seed-rdp-revision".to_owned()),
+    };
+    let (repository, services, id) = fixture_for_host_with_vault(host, vault.clone());
+    (repository, services, id, vault)
 }
 
 /// 构造指定认证模式与材料的 SSH 夹具主机，供 MCP 更新路径测试复用。
@@ -865,4 +927,104 @@ async fn host_upsert_rejects_explicit_no_auth_auth_type_contract() {
         repository.host(id.as_str()).expect("host remains").name,
         before.name
     );
+}
+
+/// 断言 RDP 主机拒绝指定 authType 时，主机 revision、名称与 Vault 内容均保持原状。
+async fn assert_rdp_rejects_auth_type(auth_type: &str) {
+    let (repository, services, id, vault) = rdp_fixture();
+    let before = repository.host(id.as_str()).expect("seed RDP host");
+    let vault_before = vault.snapshot();
+    let result = upsert(
+        &services,
+        json!({
+            "id": id.as_str(),
+            "name": "Should Not Persist",
+            "host": "rdp.example.invalid",
+            "port": 3389,
+            "username": "user",
+            "authType": auth_type,
+            "password": "replacement-secret-must-not-write"
+        }),
+    )
+    .await;
+    assert_eq!(
+        result.is_error,
+        Some(true),
+        "RDP authType {auth_type:?} must be rejected"
+    );
+    let body = result
+        .structured_content
+        .as_ref()
+        .expect("structured error");
+    assert_eq!(body["errorKind"], "invalid", "authType {auth_type:?}");
+    let after = repository.host(id.as_str()).expect("host remains readable");
+    assert_eq!(after.revision, before.revision, "authType {auth_type:?}");
+    assert_eq!(after.name, before.name, "authType {auth_type:?}");
+    assert_eq!(
+        after.authentication_mode, before.authentication_mode,
+        "authType {auth_type:?}"
+    );
+    assert_eq!(after.rdp_password, before.rdp_password);
+    assert_eq!(vault.snapshot(), vault_before, "authType {auth_type:?}");
+}
+
+/// 既有 RDP 主机省略 protocol 并显式传入 authType=none 时必须在保存前拒绝，不能当作密码写入。
+#[tokio::test]
+async fn host_upsert_rejects_explicit_none_auth_type_for_existing_rdp_without_writes() {
+    assert_rdp_rejects_auth_type("none").await;
+}
+
+/// 既有 RDP 主机对未知、带前后空格或混合大小写的 authType 同样拒绝且零写入。
+#[tokio::test]
+async fn host_upsert_rejects_unknown_or_padded_auth_type_for_existing_rdp_without_writes() {
+    for auth_type in ["kerberos", " password ", " none ", "Password"] {
+        assert_rdp_rejects_auth_type(auth_type).await;
+    }
+}
+
+/// 既有私钥主机的路径为空白或含控制字符时，MCP 更新必须在保存前拒绝且不改写主机。
+#[tokio::test]
+async fn host_upsert_rejects_invalid_private_key_path_before_save() {
+    for invalid_path in [
+        "   ",
+        "/home/tester/.ssh/id_\nkey",
+        "/home/tester/.ssh/id_\u{0007}key",
+    ] {
+        let host = ssh_fixture_host(
+            "invalid-path-existing",
+            HostAuthenticationMode::PrivateKey,
+            Some(SshAuthentication::PrivateKey {
+                path: Some(PathBuf::from(invalid_path)),
+                secret: None,
+                passphrase: None,
+            }),
+        );
+        let (repository, services, id) = fixture_for_host(host);
+        let before = repository.host(id.as_str()).expect("seed host");
+        let result = upsert(
+            &services,
+            json!({
+                "id": id.as_str(),
+                "name": "Should Not Persist",
+                "host": "existing.example.invalid",
+                "port": 22,
+                "username": "user"
+            }),
+        )
+        .await;
+        assert_eq!(
+            result.is_error,
+            Some(true),
+            "invalid private key path {invalid_path:?} must be rejected"
+        );
+        let body = result
+            .structured_content
+            .as_ref()
+            .expect("structured error");
+        assert_eq!(body["errorKind"], "invalid");
+        let after = repository.host(id.as_str()).expect("host remains readable");
+        assert_eq!(after.revision, before.revision);
+        assert_eq!(after.name, before.name);
+        assert_eq!(after.authentication, before.authentication);
+    }
 }

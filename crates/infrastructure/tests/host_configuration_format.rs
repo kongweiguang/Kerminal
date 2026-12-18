@@ -1027,6 +1027,155 @@ async fn invalid_no_auth_and_auth_type_values_are_rejected_without_rewrite() {
     }
 }
 
+/// 主机与跳板的已声明私钥路径必须非空白且无控制字符，否则启动校验进入恢复态且不改写。
+/// @author kongweiguang
+#[tokio::test]
+async fn invalid_private_key_paths_are_rejected_without_rewrite() {
+    let host_cases = [
+        (
+            "auth_type = \"key\"\ncredential_ref = \"   \"\n",
+            "host blank path",
+        ),
+        (
+            "auth_type = \"key\"\ncredential_ref = \"/tmp/\\u0001key\"\n",
+            "host control character path",
+        ),
+    ];
+    for (auth_fields, reason) in host_cases {
+        let root = tempdir().expect("isolated root");
+        fs::create_dir_all(root.path().join("hosts")).expect("hosts dir");
+        let path = root.path().join("hosts/invalid-key-path.toml");
+        let source = format!(
+            "schema_version = 3\nprotocol = \"ssh\"\nid = \"invalid-key-path\"\nname = \"Invalid Key Path\"\nhost = \"example.invalid\"\nport = 22\nusername = \"user\"\n{auth_fields}sort_order = 0\ncreated_at = \"1\"\nupdated_at = \"1\"\n"
+        );
+        fs::write(&path, &source).expect("write invalid host");
+        let store = ConfigurationStore::initialize(root.path()).expect("initialize recovery store");
+        assert_eq!(
+            store.recovery_state().mode,
+            ConfigurationMode::ReadOnlyRecovery,
+            "{reason}"
+        );
+        let repository = HostConfigurationRepository::new(store);
+        assert!(
+            repository
+                .load_host(&HostId::parse("invalid-key-path").expect("id"))
+                .await
+                .is_err(),
+            "{reason}"
+        );
+        assert_eq!(fs::read_to_string(&path).expect("read unchanged"), source);
+    }
+
+    let jump_cases = [
+        (
+            "auth_type = \"key\"\ncredential_ref = \"   \"\n",
+            "jump blank path",
+        ),
+        (
+            "auth_type = \"key\"\ncredential_ref = \"/tmp/\\u0001key\"\n",
+            "jump control character path",
+        ),
+    ];
+    for (jump_auth, reason) in jump_cases {
+        let root = tempdir().expect("isolated root");
+        fs::create_dir_all(root.path().join("hosts")).expect("hosts dir");
+        let path = root.path().join("hosts/invalid-jump-key-path.toml");
+        let source = format!(
+            "schema_version = 3\nprotocol = \"ssh\"\nid = \"invalid-jump-key-path\"\nname = \"Invalid Jump\"\nhost = \"target.invalid\"\nport = 22\nusername = \"user\"\nauth_type = \"agent\"\nsort_order = 0\ncreated_at = \"1\"\nupdated_at = \"1\"\n[ssh_options]\n[[ssh_options.jump_hosts]]\nname = \"relay\"\nhost = \"jump.invalid\"\nport = 22\nusername = \"bounce\"\n{jump_auth}"
+        );
+        fs::write(&path, &source).expect("write invalid jump host");
+        let store = ConfigurationStore::initialize(root.path()).expect("initialize recovery store");
+        assert_eq!(
+            store.recovery_state().mode,
+            ConfigurationMode::ReadOnlyRecovery,
+            "{reason}"
+        );
+        let repository = HostConfigurationRepository::new(store);
+        assert!(
+            repository
+                .load_host(&HostId::parse("invalid-jump-key-path").expect("id"))
+                .await
+                .is_err(),
+            "{reason}"
+        );
+        assert_eq!(fs::read_to_string(&path).expect("read unchanged"), source);
+    }
+}
+
+/// 私钥认证尚未配置路径与凭据材料时仍可正常读取、编辑并保存，不能误判为损坏配置。
+#[tokio::test]
+async fn key_host_without_private_key_material_remains_editable() {
+    let root = tempdir().expect("isolated root");
+    let store = ConfigurationStore::initialize(root.path()).expect("store");
+    let repository = HostConfigurationRepository::new(store);
+    let service = HostManagementService::new(Arc::new(repository.clone()));
+    let id = HostId::parse("empty-key-material").expect("valid id");
+    let mut draft = serial_draft(id.clone(), Vec::new());
+    draft.protocol = RemoteProtocol::Ssh;
+    draft.serial = None;
+    draft.name = "Empty Key Material".to_owned();
+    draft.endpoint = HostEndpoint {
+        host: "key.example.invalid".to_owned(),
+        port: 22,
+        username: "user".to_owned(),
+    };
+    draft.authentication = Some(SshAuthentication::PrivateKey {
+        path: None,
+        secret: None,
+        passphrase: None,
+    });
+    draft.authentication_mode = HostAuthenticationMode::PrivateKey;
+    let saved = service
+        .save_host(draft.clone(), None)
+        .await
+        .expect("save empty key material host");
+    assert_eq!(
+        saved.authentication_mode,
+        HostAuthenticationMode::PrivateKey
+    );
+    assert_eq!(
+        saved.authentication,
+        Some(SshAuthentication::PrivateKey {
+            path: None,
+            secret: None,
+            passphrase: None,
+        })
+    );
+    let path = root.path().join("hosts/empty-key-material.toml");
+    let source = fs::read_to_string(&path).expect("read saved host");
+    assert!(source.contains("auth_type = \"key\""));
+    for absent in ["credential_ref", "secret_ref", "key_passphrase_ref"] {
+        assert!(!source.contains(absent), "{absent} must stay absent");
+    }
+    let loaded = repository
+        .load_host(&id)
+        .await
+        .expect("reload empty key host")
+        .expect("host exists");
+    assert_eq!(
+        loaded.authentication,
+        Some(SshAuthentication::PrivateKey {
+            path: None,
+            secret: None,
+            passphrase: None,
+        })
+    );
+    draft.name = "Edited Empty Key Material".to_owned();
+    let edited = service
+        .save_host(draft, Some(loaded.revision))
+        .await
+        .expect("edit empty key material host");
+    assert_eq!(edited.name, "Edited Empty Key Material");
+    assert_eq!(
+        edited.authentication,
+        Some(SshAuthentication::PrivateKey {
+            path: None,
+            secret: None,
+            passphrase: None,
+        })
+    );
+}
+
 /// 跳板认证字段组合与目标共用规则：非法组合在启动校验阶段就拒绝，不进入普通解码。
 /// @author kongweiguang
 #[tokio::test]

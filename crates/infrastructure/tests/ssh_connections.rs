@@ -6,6 +6,7 @@ mod support;
 
 use std::{
     collections::BTreeMap,
+    path::PathBuf,
     sync::{
         Arc, Mutex as StdMutex,
         atomic::{AtomicUsize, Ordering},
@@ -3532,6 +3533,40 @@ async fn missing_or_incomplete_authentication_is_rejected_before_network() {
             .err()
             .expect("incomplete authentication must fail");
         assert_eq!(error.public_code(), PublicErrorCode::Invalid);
+    }
+    assert_eq!(server.accepted_connections.load(Ordering::Relaxed), 0);
+    server.shutdown().await;
+}
+
+/// 空白或含控制字符的私钥路径在没有 Vault 私钥时必须在联网前被拒绝。
+#[tokio::test]
+async fn invalid_private_key_path_is_rejected_before_network() {
+    let server = SshServerFixture::spawn(SshServerOptions::default())
+        .await
+        .expect("loopback server starts");
+    for path in ["   ", "/tmp/id_\nkey", "/tmp/id_\u{0007}key"] {
+        let mut profile = profile_for(&server, RemoteProtocol::Ssh, SshAuthentication::NoAuth);
+        profile.authentication = Some(SshAuthentication::PrivateKey {
+            path: Some(PathBuf::from(path)),
+            secret: None,
+            passphrase: None,
+        });
+        let host_id = profile.host_id.clone();
+        let service = connection_service(
+            profile,
+            Arc::new(TestCredentialResolver::default()),
+            Arc::new(TestKnownHostsRepository::default()),
+        );
+        let error = service
+            .connect(host_id, ConnectionIntent::Exec, CancellationToken::new())
+            .await
+            .err()
+            .expect("invalid private key path must fail");
+        assert_eq!(
+            error.public_code(),
+            PublicErrorCode::Invalid,
+            "private key path {path:?}"
+        );
     }
     assert_eq!(server.accepted_connections.load(Ordering::Relaxed), 0);
     server.shutdown().await;

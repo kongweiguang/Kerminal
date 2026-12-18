@@ -2,8 +2,6 @@
 //!
 //! @author kongweiguang
 
-use std::path::Path;
-
 use kerminal_application::{
     AppError,
     connections::{
@@ -18,6 +16,7 @@ use kerminal_domain::{
     connections::{
         CredentialRef, RemoteProtocol, SshAuthentication,
         credentials::{CredentialKind, CredentialMaterial, CredentialScope},
+        is_valid_private_key_path,
     },
     identity::HostId,
 };
@@ -545,16 +544,27 @@ fn resolve_authentication_mode(
             "password and privateKey cannot both be provided in the same request",
         ));
     }
+    // 先对所有协议统一严格解析显式 authType；协议能力判断不得把非法 token 静默降级。
+    let requested = parse_requested_authentication_mode(requested)?;
     if protocol == RemoteProtocol::Rdp {
-        if has_private_key || matches!(requested, Some("privateKey" | "agent")) {
+        if has_private_key
+            || matches!(
+                requested,
+                Some(
+                    HostAuthenticationMode::PrivateKey
+                        | HostAuthenticationMode::Agent
+                        | HostAuthenticationMode::NoAuth
+                )
+            )
+        {
             return Err(AppError::invalid(
                 "RDP hosts only support password authentication",
             ));
         }
         return Ok(HostAuthenticationMode::Password);
     }
-    match requested.map(str::trim) {
-        Some("password") => {
+    match requested {
+        Some(HostAuthenticationMode::Password) => {
             if has_private_key {
                 return Err(AppError::invalid(
                     "privateKey is not valid when authType is password",
@@ -562,7 +572,7 @@ fn resolve_authentication_mode(
             }
             Ok(HostAuthenticationMode::Password)
         }
-        Some("privateKey") => {
+        Some(HostAuthenticationMode::PrivateKey) => {
             if has_password {
                 return Err(AppError::invalid(
                     "password is not valid when authType is privateKey",
@@ -570,8 +580,11 @@ fn resolve_authentication_mode(
             }
             Ok(HostAuthenticationMode::PrivateKey)
         }
-        Some("agent") => Ok(HostAuthenticationMode::Agent),
-        Some("") | None => {
+        Some(HostAuthenticationMode::Agent) => Ok(HostAuthenticationMode::Agent),
+        Some(HostAuthenticationMode::NoAuth) => Err(AppError::invalid(
+            "authType must be password, privateKey, or agent",
+        )),
+        None => {
             if has_private_key {
                 Ok(HostAuthenticationMode::PrivateKey)
             } else if has_password {
@@ -582,16 +595,23 @@ fn resolve_authentication_mode(
                 Ok(HostAuthenticationMode::Password)
             }
         }
+    }
+}
+
+/// 显式 authType 白名单只在空串沿用省略语义；不修剪空白，避免 `" none "`
+/// 或未知 token 被静默映射为默认认证模式。
+fn parse_requested_authentication_mode(
+    requested: Option<&str>,
+) -> Result<Option<HostAuthenticationMode>, AppError> {
+    match requested {
+        None | Some("") => Ok(None),
+        Some("password") => Ok(Some(HostAuthenticationMode::Password)),
+        Some("privateKey") => Ok(Some(HostAuthenticationMode::PrivateKey)),
+        Some("agent") => Ok(Some(HostAuthenticationMode::Agent)),
         Some(_) => Err(AppError::invalid(
             "authType must be password, privateKey, or agent",
         )),
     }
-}
-
-/// 文件私钥路径必须可写入 TOML 且非空、无控制字符，避免把残缺路径当成有效来源。
-fn valid_private_key_path(path: &Path) -> bool {
-    path.to_str()
-        .is_some_and(|value| !value.trim().is_empty() && !value.chars().any(char::is_control))
 }
 
 /// 判定既有主机的私钥来源；Vault 引用优先于同存的文件路径，与运行时解析顺序一致。
@@ -607,7 +627,7 @@ fn existing_private_key_source(host: &ManagedHost) -> Option<UpsertCredentialSou
             path: Some(path),
             secret: None,
             ..
-        }) if valid_private_key_path(path) => Some(UpsertCredentialSource::PrivateKeyFile),
+        }) if is_valid_private_key_path(path) => Some(UpsertCredentialSource::PrivateKeyFile),
         _ => None,
     }
 }

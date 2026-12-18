@@ -33,6 +33,7 @@ use kerminal_domain::{
         ConnectionCapabilities, HostConnectionProfile, HostEndpoint, RemoteProtocol,
         SshAuthentication, SshHostKeyPolicy,
         credentials::{CredentialMaterial, CredentialReference},
+        is_valid_private_key_path,
     },
     identity::HostId,
 };
@@ -2430,14 +2431,20 @@ fn peer_specs(profile: &HostConnectionProfile) -> AppResult<Vec<PeerSpec>> {
         // 联网前完成整条路由的认证结构校验；Vault 引用解析仍留到主机密钥可信之后。
         match peer.authentication.as_ref() {
             None => return Err(AppError::invalid("SSH peer has no authentication method")),
-            Some(SshAuthentication::PrivateKey {
-                path: None,
-                secret: None,
-                ..
-            }) => return Err(AppError::invalid("SSH private-key source is missing")),
+            Some(SshAuthentication::PrivateKey { path, secret, .. }) => {
+                // 无效路径即使带有 Vault 私钥也属于损坏引用，不能把联网拒绝推迟到读文件阶段。
+                if path
+                    .as_deref()
+                    .is_some_and(|path| !is_valid_private_key_path(path))
+                {
+                    return Err(AppError::invalid("SSH private-key path is invalid"));
+                }
+                if path.is_none() && secret.is_none() {
+                    return Err(AppError::invalid("SSH private-key source is missing"));
+                }
+            }
             Some(
                 SshAuthentication::Password { .. }
-                | SshAuthentication::PrivateKey { .. }
                 | SshAuthentication::Agent
                 | SshAuthentication::NoAuth,
             ) => {}

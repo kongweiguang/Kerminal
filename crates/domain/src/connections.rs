@@ -4,9 +4,25 @@
 
 pub mod credentials;
 
-use std::{fmt, path::PathBuf};
+use std::{
+    fmt,
+    path::{Path, PathBuf},
+};
 
 use crate::identity::HostId;
+
+/// 私钥文件路径的共享结构约束：非空、非纯空白且不含控制字符。
+///
+/// 配置校验、历史元数据解码、联网前预检和 MCP 更新共用这一入口，避免仅凭 `Some`
+/// 放行空白路径而在真正读取文件时才失败；尚未配置路径时仍由调用方保留 `None` 语义。
+pub fn is_valid_private_key_path_str(value: &str) -> bool {
+    !value.trim().is_empty() && !value.chars().any(char::is_control)
+}
+
+/// [`is_valid_private_key_path_str`] 的路径形态封装；非 UTF-8 路径无法稳定写入 TOML。
+pub fn is_valid_private_key_path(path: &Path) -> bool {
+    path.to_str().is_some_and(is_valid_private_key_path_str)
+}
 
 /// 新建或导入 SSH 主机未显式配置心跳时采用的默认秒数（30 秒），
 /// 以穿透常见内网 NAT、VPN 与防火墙的 30~60 秒空闲回收边界。

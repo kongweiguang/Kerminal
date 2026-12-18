@@ -23,7 +23,7 @@ use kerminal_application::preferences::{
     ConfigurationValidationSeverity,
 };
 use kerminal_domain::{
-    connections::CredentialRef,
+    connections::{CredentialRef, is_valid_private_key_path_str},
     identity::HostId,
     preferences::{
         ConfigDocumentPath, ConfigurationIssue, ConfigurationIssueKind, ConfigurationMode,
@@ -1260,6 +1260,13 @@ fn validate_host_auth_fields(
         .get("auth_type")
         .and_then(toml::Value::as_str)
         .unwrap_or_default();
+    if table
+        .get("credential_ref")
+        .and_then(toml::Value::as_str)
+        .is_some_and(|path| !is_valid_private_key_path_str(path))
+    {
+        return Err(invalid_configuration_shape("主机私钥路径无效"));
+    }
     let fields = AuthenticationFieldPresence::new(
         table.contains_key("secret_ref"),
         table.contains_key("credential_ref"),
@@ -1318,6 +1325,13 @@ fn validate_host_connection_options(
                     ],
                     "跳板主机字段类型无效",
                 )?;
+                if jump
+                    .get("credential_ref")
+                    .and_then(toml::Value::as_str)
+                    .is_some_and(|path| !is_valid_private_key_path_str(path))
+                {
+                    return Err(invalid_configuration_shape("跳板私钥路径无效"));
+                }
                 let auth_type = jump
                     .get("auth_type")
                     .and_then(toml::Value::as_str)

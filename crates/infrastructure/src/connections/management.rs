@@ -33,6 +33,7 @@ use kerminal_domain::{
         CredentialRef, HostConnectionProfile, HostEndpoint, ProxyProfile, ProxyProtocol,
         RemoteProtocol, RemoteShellDialect, SshAuthentication, SshHostKeyPolicy, SshRoute,
         credentials::{CredentialMaterial, CredentialReference},
+        is_valid_private_key_path, is_valid_private_key_path_str,
     },
     identity::HostId,
     preferences::{ConfigDocument, ConfigDocumentPath, ConfigRevision, ConfigurationMode},
@@ -1283,6 +1284,10 @@ fn decode_authentication(
         kind: credential_kind,
         scope,
     } = reference_context;
+    // 已声明的路径必须先通过共享结构校验；缺失路径留给后续编辑，不当成损坏配置。
+    if key_path.is_some_and(|path| !is_valid_private_key_path_str(path)) {
+        return Err(corrupt_host(HostDocumentError::InvalidAuthentication));
+    }
     let fields = AuthenticationFieldPresence::new(
         secret_ref.is_some(),
         key_path.is_some(),
@@ -1971,6 +1976,11 @@ fn write_auth_fields(
             let path = path
                 .as_deref()
                 .map(|path| {
+                    if !is_valid_private_key_path(path) {
+                        return Err(AppError::invalid(
+                            "私钥路径必须非空、非纯空白且不含控制字符",
+                        ));
+                    }
                     path.to_str()
                         .ok_or_else(|| AppError::invalid("私钥路径必须能以 UTF-8 保存"))
                 })
