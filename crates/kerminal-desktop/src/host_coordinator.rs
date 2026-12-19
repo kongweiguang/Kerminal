@@ -879,7 +879,8 @@ fn restart_command_for_paths(
                 inherited_root.canonicalize()?,
             );
         }
-        return Ok(command.args(arguments));
+        command.args(arguments);
+        return Ok(command);
     }
     #[cfg(target_os = "macos")]
     if let Some(bundle_path) = macos_app_bundle_path(executable) {

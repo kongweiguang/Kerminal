@@ -475,6 +475,7 @@ impl StartupRecoveryView {
         }
         #[cfg(not(target_os = "windows"))]
         {
+            let _ = window;
             let view = _cx.entity();
             gpui_kit::component::TitleBar::new()
                 .h(px(36.))

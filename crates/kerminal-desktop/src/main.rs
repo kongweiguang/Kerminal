@@ -177,8 +177,6 @@ struct WorkbenchLaunch {
     report: DataMigrationReport,
     services: AppServices,
     mcp_startup: McpStartupFuture,
-    #[cfg(target_os = "macos")]
-    activation_sender: ActivationQueueSender,
     host_sender: HostCoordinatorSender,
     runtime_handle: tokio::runtime::Handle,
     window_state_repository: Arc<dyn WindowStateRepository>,
@@ -1222,7 +1220,7 @@ fn launch_workbench_inner(
     let composition = Arc::new(tokio::sync::Mutex::new(composition));
     let listener = PrimaryListener::new(
         instance_id.clone(),
-        activation_sender.clone(),
+        activation_sender,
         shared.runtime_handle.clone(),
         primary,
     );
@@ -1243,8 +1241,6 @@ fn launch_workbench_inner(
         report,
         services,
         mcp_startup,
-        #[cfg(target_os = "macos")]
-        activation_sender,
         host_sender,
         runtime_handle: shared.runtime_handle.clone(),
         window_state_repository,
@@ -3071,8 +3067,6 @@ fn open_workbench(
         report,
         services,
         mcp_startup,
-        #[cfg(target_os = "macos")]
-        activation_sender,
         host_sender,
         runtime_handle,
         window_state_repository,
