@@ -584,7 +584,10 @@ impl AgentSessionStore {
             .map_err(join_error)?
     }
 
-    /// 枚举已保存会话并逐一执行 schema 恢复校验，损坏文件不会静默变成空历史。
+    /// 枚举已保存会话并逐一执行 schema 恢复校验；元数据文件存在但内容损坏的会话只跳过该会话
+    /// 并记录警告。元数据缺失或事务恢复存在歧义时仍返回错误，避免把可恢复现场误删。
+    ///
+    /// @author kongweiguang
     pub(super) async fn list_sessions(
         &self,
     ) -> AppResult<Vec<(AgentSession, AgentWorkspaceRevision)>> {
@@ -605,9 +608,23 @@ impl AgentSessionStore {
         // 先完成枚举，再恢复单个会话，避免目录重命名干扰 Windows 枚举器。
         let mut ids = Vec::new();
         while let Some(entry) = entries.next_entry().await.map_err(io_error)? {
-            let entry_type = entry.file_type().await.map_err(io_error)?;
+            let entry_type = match entry.file_type().await {
+                Ok(entry_type) => entry_type,
+                Err(error) => {
+                    tracing::warn!(
+                        path = %entry.path().display(),
+                        error = %error,
+                        "跳过无法读取类型的 Agent 会话目录项"
+                    );
+                    continue;
+                }
+            };
             if entry_type.is_symlink() {
-                return Err(AppError::configuration_corrupt("Agent session directory"));
+                tracing::warn!(
+                    path = %entry.path().display(),
+                    "跳过包含符号链接的 Agent 会话目录项"
+                );
+                continue;
             }
             if !entry_type.is_dir() {
                 continue;
@@ -626,15 +643,38 @@ impl AgentSessionStore {
         drop(entries);
         let mut sessions = Vec::new();
         for id in ids {
+            // 读取前确认 session.toml 是否存在，区分"内容损坏"与"元数据缺失/事务歧义"。
+            let metadata_present = self
+                .session_root(&id)
+                .ok()
+                .map(|root| root.join("session.toml"))
+                .is_some_and(|path| {
+                    sync_fs::symlink_metadata(&path).is_ok_and(|metadata| {
+                        !metadata.file_type().is_symlink() && metadata.is_file()
+                    })
+                });
             match self.read_session_entry(&id).await {
                 Ok(Some((session, revision))) => sessions.push((session, revision)),
                 Ok(None) => {}
-                Err(error)
-                    if error.public_code() == kerminal_application::PublicErrorCode::NotFound =>
-                {
-                    return Err(AppError::configuration_corrupt("Agent session"));
+                Err(error) => {
+                    if metadata_present {
+                        // session.toml 存在但解析/领域校验失败：单会话损坏只跳过，
+                        // 不放大为整个 Agent 列表失败或阻断启动。
+                        tracing::warn!(
+                            session_id = %id.as_str(),
+                            error_code = error.public_code().as_str(),
+                            message = error.public_message(),
+                            "跳过内容损坏的 Agent 会话"
+                        );
+                    } else if error.public_code() == kerminal_application::PublicErrorCode::NotFound
+                    {
+                        // 元数据缺失且无法证明是可回收的未发布创建，保留原错误语义。
+                        return Err(AppError::configuration_corrupt("Agent session"));
+                    } else {
+                        // 事务恢复冲突/结果未知等歧义现场必须显式报错，不能静默跳过。
+                        return Err(error);
+                    }
                 }
-                Err(error) => return Err(error),
             }
         }
         sessions.sort_by(|left, right| right.0.updated_at.cmp(&left.0.updated_at));

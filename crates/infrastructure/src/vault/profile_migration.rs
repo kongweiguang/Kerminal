@@ -25,14 +25,18 @@ use super::{
 };
 
 /// 只返回已加密内容；主密钥在离开规划器之前始终置于自动清零容器。
+/// `failed` 记录因单条数据异常（非法 host ID、环境过大、加密失败）而跳过的 host_id，
+/// 调用方应仅跳过这些项对应的凭据引用，不让单条失败拖垮整批 Profile 迁移。
 pub(crate) struct SealedProfileEnvironments {
     pub(crate) references: BTreeMap<String, String>,
     pub(crate) new_key: Option<Zeroizing<Vec<u8>>>,
     pub(crate) vault_before: Option<Zeroizing<Vec<u8>>>,
     pub(crate) vault_after: Vec<u8>,
+    pub(crate) failed: Vec<String>,
 }
 
 /// 在内存中生成一批引用和密文；只读预检不创建 Vault、目录、锁或密钥文件。
+/// 单条环境加密失败只跳过该条并记录到 `failed`，Vault/密钥结构性问题仍整体返回错误。
 pub(crate) fn seal_profile_environments(
     root: &Path,
     environments: &BTreeMap<String, &BTreeMap<String, String>>,
@@ -59,46 +63,70 @@ pub(crate) fn seal_profile_environments(
 
     let mut references = BTreeMap::new();
     let mut new_entries = Vec::new();
+    let mut failed = Vec::new();
     for (host_id, environment) in environments {
         if environment.is_empty() {
             continue;
         }
-        let host_id_value = HostId::parse(host_id).map_err(|_| VaultError::InvalidData)?;
-        let reference = loop {
-            let scope = format!("environment-{}", Uuid::new_v4().simple());
-            let candidate = CredentialReference::new(
-                CredentialKind::parse("local-host").map_err(|_| VaultError::InvalidData)?,
-                host_id_value.clone(),
-                CredentialScope::parse(&scope).map_err(|_| VaultError::InvalidData)?,
-                CredentialMaterial::Password,
-            )
-            .map_err(|_| VaultError::InvalidData)?;
-            if vault
-                .entries
-                .iter()
-                .all(|entry| entry.id != candidate.reference().as_str())
-                && new_entries
+        // 单条数据异常只跳过该条，不放大为整批失败。
+        let sealed = (|| -> Result<(String, VaultEntry), VaultError> {
+            let host_id_value = HostId::parse(host_id).map_err(|_| VaultError::InvalidData)?;
+            let reference = loop {
+                let scope = format!("environment-{}", Uuid::new_v4().simple());
+                let candidate = CredentialReference::new(
+                    CredentialKind::parse("local-host").map_err(|_| VaultError::InvalidData)?,
+                    host_id_value.clone(),
+                    CredentialScope::parse(&scope).map_err(|_| VaultError::InvalidData)?,
+                    CredentialMaterial::Password,
+                )
+                .map_err(|_| VaultError::InvalidData)?;
+                if vault
+                    .entries
                     .iter()
-                    .all(|entry: &VaultEntry| entry.id != candidate.reference().as_str())
-            {
-                break candidate;
+                    .all(|entry| entry.id != candidate.reference().as_str())
+                    && new_entries
+                        .iter()
+                        .all(|entry: &VaultEntry| entry.id != candidate.reference().as_str())
+                {
+                    break candidate;
+                }
+            };
+            let plaintext = Zeroizing::new(
+                serde_json::to_vec(environment).map_err(|_| VaultError::InvalidData)?,
+            );
+            if plaintext.len() > 4 * 1024 * 1024 {
+                return Err(VaultError::InvalidData);
             }
-        };
-        let plaintext =
-            Zeroizing::new(serde_json::to_vec(environment).map_err(|_| VaultError::InvalidData)?);
-        if plaintext.len() > 4 * 1024 * 1024 {
-            return Err(VaultError::InvalidData);
+            let reference_text = reference.reference().as_str();
+            let entry = format::encrypt(
+                &key,
+                reference_text,
+                reference.kind().as_str(),
+                reference_text.as_bytes(),
+                plaintext.as_slice(),
+            )?;
+            Ok((reference_text.to_owned(), entry))
+        })();
+        match sealed {
+            Ok((reference_text, entry)) => {
+                references.insert(host_id.clone(), reference_text);
+                new_entries.push(entry);
+            }
+            Err(_) => failed.push(host_id.clone()),
         }
-        let reference_text = reference.reference().as_str();
-        let entry = format::encrypt(
-            &key,
-            reference_text,
-            reference.kind().as_str(),
-            reference_text.as_bytes(),
-            plaintext.as_slice(),
-        )?;
-        references.insert(host_id.clone(), reference_text.to_owned());
-        new_entries.push(entry);
+    }
+    if new_entries.is_empty() && !failed.is_empty() {
+        // 所有条目都失败时不改写 Vault，调用方按 failed 逐项降级。
+        let vault_after = vault_contents
+            .map(|bytes| bytes.to_vec())
+            .unwrap_or_default();
+        return Ok(Some(SealedProfileEnvironments {
+            references,
+            new_key: None,
+            vault_before: vault_source,
+            vault_after,
+            failed,
+        }));
     }
     let vault_after = append_entries(vault_contents, &new_entries)?;
     let decoded = parse_vault_bytes(Some(&vault_after))?;
@@ -115,6 +143,7 @@ pub(crate) fn seal_profile_environments(
         new_key,
         vault_before: vault_source,
         vault_after,
+        failed,
     }))
 }
 

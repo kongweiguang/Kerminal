@@ -410,20 +410,43 @@ fn plan_profile_hosts_internal(
             })?;
     let mut references = BTreeMap::new();
     if let Some(sealed) = sealed {
+        // 严格导入模式下单条加密失败仍整体拒绝；自愈迁移只跳过失败项并提示。
+        if !salvage && !sealed.failed.is_empty() {
+            return Err(AppError::conflict(
+                "部分 Profile 环境变量加密失败，严格导入未执行",
+            ));
+        }
+        if salvage {
+            for host_id in &sealed.failed {
+                if let Some((profile, _, _)) = create.iter().find(|(_, id, _)| id == host_id) {
+                    outcome.push_issue(
+                        "profile_environment_seal_failed",
+                        DataMigrationSubsystem::Configuration,
+                        RecoveryImpact::Notice,
+                        Some(format!("profiles/{}.toml", profile.id)),
+                        Some("Profile 环境变量加密失败，已跳过凭据引用但保留主机配置".to_owned()),
+                    );
+                }
+            }
+        }
         references = sealed.references;
-        vault_edits.clear();
-        if let Some(key) = sealed.new_key {
+        // 所有条目均失败时不改写 Vault，避免产生无意义的空事务。
+        let has_new_entries = !references.is_empty() || sealed.new_key.is_some();
+        if has_new_entries || sealed.failed.is_empty() {
+            vault_edits.clear();
+            if let Some(key) = sealed.new_key {
+                vault_edits.push(FileEdit {
+                    relative_path: PathBuf::from("secrets/vault-key.toml"),
+                    before: None,
+                    after: key.as_slice().to_vec(),
+                });
+            }
             vault_edits.push(FileEdit {
-                relative_path: PathBuf::from("secrets/vault-key.toml"),
-                before: None,
-                after: key.as_slice().to_vec(),
+                relative_path: PathBuf::from("secrets/vault.toml"),
+                before: sealed.vault_before.as_ref().map(|bytes| bytes.to_vec()),
+                after: sealed.vault_after,
             });
         }
-        vault_edits.push(FileEdit {
-            relative_path: PathBuf::from("secrets/vault.toml"),
-            before: sealed.vault_before.as_ref().map(|bytes| bytes.to_vec()),
-            after: sealed.vault_after,
-        });
     }
 
     let mut edits = Vec::with_capacity(create.len() + profiles.len());

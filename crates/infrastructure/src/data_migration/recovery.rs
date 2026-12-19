@@ -87,7 +87,6 @@ struct RecoveryReceiptRef<'a> {
     recovery_directory: String,
     completed: bool,
     entries: &'a [RecoveryManifestEntry],
-    degraded_subsystems: &'a [DataMigrationSubsystem],
 }
 
 /// EXDEV detach 前持久化的最小意图；路径均相对数据根，operationId 绑定唯一操作目录。
@@ -141,20 +140,10 @@ struct VerifiedEntry {
 pub(super) fn execute_quarantine(
     root: &Path,
     plans: &[QuarantineItemPlan],
-    degraded_subsystems: Vec<DataMigrationSubsystem>,
 ) -> AppResult<StartupRecoverySummary> {
-    // 纯降级声明没有可备份字节，不能仅为了凑回执创建空恢复目录。
+    // 没有任何待隔离项时不创建空恢复目录。
     if plans.is_empty() {
-        let mut seen_degraded = Vec::new();
-        for subsystem in &degraded_subsystems {
-            if !seen_degraded.contains(subsystem) {
-                seen_degraded.push(*subsystem);
-            }
-        }
-        return Ok(StartupRecoverySummary {
-            degraded_subsystems: seen_degraded,
-            ..StartupRecoverySummary::default()
-        });
+        return Ok(StartupRecoverySummary::default());
     }
     ensure_real_directory(root, "隔离数据根不是安全目录")?;
     let now = Utc::now();
@@ -172,12 +161,6 @@ pub(super) fn execute_quarantine(
     let mut seen = HashSet::new();
     let mut entries = Vec::new();
     let mut recovered_items = Vec::new();
-    let mut seen_degraded = Vec::new();
-    for subsystem in &degraded_subsystems {
-        if !seen_degraded.contains(subsystem) {
-            seen_degraded.push(*subsystem);
-        }
-    }
     let mut renamed_sources: Vec<(PathBuf, PathBuf)> = Vec::new();
     // 跨卷时登记 (staging, live_source, intent)，失败回滚只恢复仍可证明的 detached 源。
     let mut staged_sources: Vec<(PathBuf, PathBuf, PathBuf)> = Vec::new();
@@ -268,9 +251,6 @@ pub(super) fn execute_quarantine(
                 reason_code,
                 impact: plan.impact,
             });
-            if !seen_degraded.contains(&plan.subsystem) {
-                seen_degraded.push(plan.subsystem);
-            }
         }
 
         let manifest = RecoveryManifest {
@@ -292,7 +272,6 @@ pub(super) fn execute_quarantine(
             recovery_directory: recovery_dir_relative_path.clone(),
             completed: true,
             entries: &entries,
-            degraded_subsystems: &seen_degraded,
         };
         write_recovery_json(root, &operation_dir, "receipt.json", &receipt)?;
         // 备份、manifest、receipt 和 detached staging 都已完成，才清除对应 intent。
@@ -314,7 +293,6 @@ pub(super) fn execute_quarantine(
     Ok(StartupRecoverySummary {
         recovery_dir_relative_path: Some(recovery_dir_relative_path),
         items: recovered_items,
-        degraded_subsystems: seen_degraded,
         isolated_workspace: false,
         previous_root_backup_name: None,
     })
@@ -879,12 +857,6 @@ fn write_intent_receipt(
             }
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            let mut degraded = Vec::new();
-            for entry in &manifest.entries {
-                if !degraded.contains(&entry.subsystem) {
-                    degraded.push(entry.subsystem);
-                }
-            }
             let receipt = RecoveryReceiptRef {
                 schema: RECOVERY_SCHEMA,
                 operation_id: &manifest.operation_id,
@@ -892,7 +864,6 @@ fn write_intent_receipt(
                 recovery_directory: portable_relative_path(root, operation_dir)?,
                 completed: true,
                 entries: &manifest.entries,
-                degraded_subsystems: &degraded,
             };
             write_recovery_json(root, operation_dir, "receipt.json", &receipt)
         }
@@ -925,9 +896,6 @@ fn append_reconciled_summary(
         reason_code: entry.reason_code.clone(),
         impact: RecoveryImpact::Notice,
     });
-    if !summary.degraded_subsystems.contains(&entry.subsystem) {
-        summary.degraded_subsystems.push(entry.subsystem);
-    }
     let operation_relative = resolved
         .operation_dir
         .strip_prefix(root)
@@ -949,13 +917,39 @@ pub(super) fn has_pending_backup_receipt(root: &Path) -> AppResult<bool> {
 }
 
 /// 读取并校验 pending backup receipt，返回可安全展示的单一备份目录名。
+///
+/// 该文件只用于历史展示与重启回执交付，损坏、链接或超限时记录告警后忽略，
+/// 绝不因展示型回执损坏而阻断启动；真实未完成的迁移事务仍由 staging/journal 校验保护。
 pub(super) fn read_pending_backup_receipt(root: &Path) -> AppResult<Option<String>> {
     let relative = Path::new(RECOVERY_DIRECTORY).join(PENDING_BACKUP_RECEIPT_FILE);
-    let Some(path) = checked_plan_source(root, &relative)? else {
-        return Ok(None);
+    let path = match checked_plan_source(root, &relative) {
+        Ok(Some(path)) => path,
+        Ok(None) => return Ok(None),
+        Err(error) => {
+            tracing::warn!(
+                error_code = error.public_code().as_str(),
+                "历史备份展示回执路径不安全，已忽略"
+            );
+            return Ok(None);
+        }
     };
-    let receipt: PreviousRootBackupReceipt = read_recovery_json(&path)?;
-    validate_backup_directory_name(&receipt.backup_directory_name)?;
+    let receipt = match read_recovery_json::<PreviousRootBackupReceipt>(&path) {
+        Ok(receipt) => receipt,
+        Err(error) => {
+            tracing::warn!(
+                error_code = error.public_code().as_str(),
+                "历史备份展示回执损坏或不可安全读取，已忽略"
+            );
+            return Ok(None);
+        }
+    };
+    if let Err(error) = validate_backup_directory_name(&receipt.backup_directory_name) {
+        tracing::warn!(
+            error_code = error.public_code().as_str(),
+            "历史备份展示回执目录名无效，已忽略"
+        );
+        return Ok(None);
+    }
     Ok(Some(receipt.backup_directory_name))
 }
 

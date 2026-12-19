@@ -14,8 +14,7 @@ use kerminal_application::{
     connections::host_types::HostConfigurationCatalog,
     data_migration::{
         DataMigrationBlocker, DataMigrationInspection, DataMigrationOutcome,
-        DataMigrationReadiness, DataMigrationReport, DataMigrationService, RecoveryImpact,
-        StartupDisposition,
+        DataMigrationReadiness, DataMigrationReport, DataMigrationService, StartupDisposition,
     },
 };
 use kerminal_infrastructure::data_migration::FileDataMigrationRepository;
@@ -167,8 +166,9 @@ pub(crate) fn run_after_migration<T>(
         .map_err(|failure| failure.error)
 }
 
-/// 无窗口 MCP 只允许已确认当前或全新根启动；旧格式、未来格式和待恢复事务均给出明确维护入口。
-/// Fresh 在写入前再次读取状态，避免把首次检查后的并发旧数据改变静默当成全新初始化。
+/// 无窗口 MCP 允许已确认当前根的局部非阻断异常，并可由调用方退回内置插件；
+/// 旧格式、未来/未知根和无法确认的活动事务仍拒绝写入。Current 根有结构化局部维护证据时，
+/// 先由仓储在锁内归档或前滚再重检；Fresh 在写入前再次读取状态，避免把并发旧数据当成全新初始化。
 ///
 /// @author kongweiguang
 #[allow(dead_code)] // 桌面主程序不使用无头门禁，维护 bin 仍共享同一份源码。
@@ -185,34 +185,38 @@ fn ensure_headless_inspection(
     service: &DataMigrationService,
     inspection: DataMigrationInspection,
 ) -> AppResult<()> {
-    if inspection.recovery_pending
-        || !inspection.plugin_layout.is_settled()
-        || inspection.effective_disposition() == StartupDisposition::RecoveryRequired
-        || !inspection.blockers.is_empty()
-        || !headless_issues_are_harmless(&inspection)
-    {
+    if !headless_inspection_is_readable(&inspection) {
         return Err(headless_recovery_conflict());
     }
     match inspection.readiness {
-        DataMigrationReadiness::Current => Ok(()),
+        DataMigrationReadiness::Current => {
+            if inspection.recovery_pending {
+                // 有局部维护证据的 pending 交给仓储在锁内确认和收敛；裸 pending 仍在入口门禁拒绝。
+                // 迁移失败保留原始 cause，公开错误统一指向显式维护入口，不伪装成已恢复。
+                service
+                    .migrate()
+                    .map_err(|error| headless_recovery_conflict().with_source(error))?;
+                let recheck = service.inspect()?;
+                if recheck.readiness != DataMigrationReadiness::Current
+                    || recheck.recovery_pending
+                    || !headless_inspection_is_readable(&recheck)
+                {
+                    return Err(headless_recovery_conflict());
+                }
+            }
+            Ok(())
+        }
         DataMigrationReadiness::Fresh => {
-            // 第二次预检若已变为 Current，说明另一个入口完成了无害初始化，直接复用即可。
+            // 第二次预检若已变为无 pending 的 Current，说明另一个入口完成了无害初始化，直接复用即可。
             let recheck = service.inspect()?;
             if recheck.readiness == DataMigrationReadiness::Current
-                && recheck.blockers.is_empty()
                 && !recheck.recovery_pending
-                && recheck.plugin_layout.is_settled()
-                && recheck.effective_disposition() != StartupDisposition::RecoveryRequired
-                && headless_issues_are_harmless(&recheck)
+                && headless_inspection_is_readable(&recheck)
             {
                 return Ok(());
             }
             if recheck.readiness != DataMigrationReadiness::Fresh
-                || !recheck.blockers.is_empty()
-                || recheck.recovery_pending
-                || !recheck.plugin_layout.is_settled()
-                || recheck.effective_disposition() == StartupDisposition::RecoveryRequired
-                || !headless_issues_are_harmless(&recheck)
+                || !headless_inspection_is_readable(&recheck)
             {
                 return Err(headless_recovery_conflict());
             }
@@ -234,23 +238,62 @@ fn ensure_headless_inspection(
     }
 }
 
-/// 只有可自动恢复的通知类问题适合无头放行；功能降级和只读配置必须进入桌面恢复流程。
+/// 无头写入只信任根安全底线，不把插件或单文件 issue 重新升级为整根阻断。
+/// 当前根的局部 issue/blocker 由仓储的只读、默认配置和内置插件策略吸收；
+/// 没有任何结构化维护证据的裸 pending 无法区分插件残留与活动事务，必须保守拒绝。
 ///
 /// @author kongweiguang
-fn headless_issues_are_harmless(inspection: &DataMigrationInspection) -> bool {
-    inspection
-        .issues
+fn headless_inspection_is_readable(inspection: &DataMigrationInspection) -> bool {
+    if inspection.effective_disposition() == StartupDisposition::RecoveryRequired
+        || headless_pending_lacks_maintenance_evidence(inspection)
+        || matches!(
+            inspection.readiness,
+            DataMigrationReadiness::Legacy | DataMigrationReadiness::Blocked
+        )
+    {
+        return false;
+    }
+    !inspection
+        .blockers
         .iter()
-        .all(|issue| issue.impact == RecoveryImpact::Notice && issue.auto_recoverable)
+        .any(headless_blocker_requires_recovery)
 }
 
-/// 受保护根的无头错误统一指向桌面恢复窗口和显式维护命令，stdout 仍留给 JSON-RPC。
+/// 只把“没有 issue 也没有 blocker 的 pending”视为无法确认；有结构化证据时才允许仓储进一步核实。
+/// 该判断不替代迁移锁内重扫，也不会自行放行活动事务。
+///
+/// @author kongweiguang
+fn headless_pending_lacks_maintenance_evidence(inspection: &DataMigrationInspection) -> bool {
+    inspection.recovery_pending && inspection.issues.is_empty() && inspection.blockers.is_empty()
+}
+
+/// 旧字段中只有根格式、归属和事务类阻断仍适用于无头写门禁；
+/// 插件布局及单文件冲突交给内置模式、安全默认和仓储保护处理。
+///
+/// @author kongweiguang
+fn headless_blocker_requires_recovery(blocker: &DataMigrationBlocker) -> bool {
+    matches!(
+        blocker,
+        DataMigrationBlocker::MarkerCorrupt
+            | DataMigrationBlocker::FutureDataFormat { .. }
+            | DataMigrationBlocker::UnsupportedDataFormat { .. }
+            | DataMigrationBlocker::FutureMigrationContract { .. }
+            | DataMigrationBlocker::UnsupportedMigrationContract { .. }
+            | DataMigrationBlocker::UnknownNonEmptyRoot
+            | DataMigrationBlocker::PendingLegacyTransaction { .. }
+            | DataMigrationBlocker::CorruptLegacyTransaction { .. }
+            | DataMigrationBlocker::CorruptMigrationJournal
+            | DataMigrationBlocker::OrphanedMigrationData
+    )
+}
+
+/// 受保护根或无法确认事务的无头错误统一指向显式维护命令，stdout 仍留给 JSON-RPC。
 ///
 /// @author kongweiguang
 #[allow(dead_code)]
 fn headless_recovery_conflict() -> AppError {
     AppError::conflict(
-        "数据目录存在受保护、损坏或待恢复状态，请先启动 Kerminal 桌面，或运行 kerminal-migrate --dry-run 核对、--apply 显式迁移",
+        "数据目录存在受保护、未来格式或无法确认的活动事务，请先启动 Kerminal 桌面，或运行 kerminal-migrate --dry-run 核对、--apply 显式迁移",
     )
 }
 

@@ -218,8 +218,9 @@ fn effective_disposition_covers_startup_paths() {
     plugin_blocked.plugin_layout = PluginLayoutReadiness::Blocked;
     assert_eq!(
         plugin_blocked.effective_disposition(),
-        StartupDisposition::RecoveryRequired
+        StartupDisposition::MaintenanceRequired
     );
+    assert!(!plugin_blocked.requires_recovery());
 
     let mut explicit_maintenance = current_inspection();
     explicit_maintenance.disposition = StartupDisposition::MaintenanceRequired;
@@ -266,9 +267,11 @@ fn issues_escalate_disposition_and_recommend_primary_action() {
         detail: None,
         suggested_actions: vec![RecoveryAction::Retry, RecoveryAction::OpenDataDirectory],
     });
+    // 无待执行隔离计划的局部问题只作展示，不阻断 Ready 启动；
+    // 真有待隔离项时由 adapter 显式给出 MaintenanceRequired。
     assert_eq!(
         config_read_only.effective_disposition(),
-        StartupDisposition::MaintenanceRequired
+        StartupDisposition::Ready
     );
     assert_eq!(
         config_read_only.recommended_primary_action(),
@@ -314,7 +317,6 @@ fn issues_escalate_disposition_and_recommend_primary_action() {
 fn recovery_summary_contract_round_trips() {
     let empty = StartupRecoverySummary::default();
     assert!(empty.is_empty());
-    assert!(!empty.uses_builtin_plugins_only());
 
     let summary = StartupRecoverySummary {
         recovery_dir_relative_path: Some(
@@ -330,20 +332,15 @@ fn recovery_summary_contract_round_trips() {
             reason_code: "plugin_legacy_residue".to_owned(),
             impact: RecoveryImpact::FeatureUnavailable,
         }],
-        degraded_subsystems: vec![
-            DataMigrationSubsystem::Plugins,
-            DataMigrationSubsystem::CommandHistory,
-        ],
         isolated_workspace: true,
         previous_root_backup_name: Some(
             ".kerminal-backup-20261218T143000Z-00000000-0000-0000-0000-000000000000".to_owned(),
         ),
     };
     assert!(!summary.is_empty());
-    assert!(summary.uses_builtin_plugins_only());
     let value = serde_json::to_value(&summary).expect("summary must serialize");
     assert_eq!(value["isolatedWorkspace"], true);
-    assert_eq!(value["degradedSubsystems"][0], "plugins");
+    assert!(value.get("degradedSubsystems").is_none());
     assert_eq!(
         value["items"][0]["originalRelativePath"],
         "plugins/legacy-state.json"
@@ -362,9 +359,21 @@ fn recovery_summary_contract_round_trips() {
     assert_eq!(minimal, StartupRecoverySummary::default());
 
     let mut report = already_current_report();
-    report.recovery_summary = Some(summary);
+    report.recovery_summary = Some(summary.clone());
     let value = serde_json::to_value(&report).expect("report with summary must serialize");
-    assert_eq!(value["recoverySummary"]["degradedSubsystems"][0], "plugins");
+    assert!(value["recoverySummary"].get("degradedSubsystems").is_none());
+
+    // 历史回执携带已移除的 degradedSubsystems 字段时仍可安全解码。
+    let legacy: StartupRecoverySummary = serde_json::from_str(
+        r#"{"recoveryDirRelativePath":".kerminal-recovery/a","items":[],"degradedSubsystems":["plugins"],"isolatedWorkspace":false}"#,
+    )
+    .expect("历史降级字段应被忽略");
+    assert_eq!(
+        legacy.recovery_dir_relative_path.as_deref(),
+        Some(".kerminal-recovery/a")
+    );
+    assert!(legacy.items.is_empty());
+    assert!(!legacy.is_empty());
 }
 
 /// 未实现显式恢复操作的仓储用于验证默认端口返回明确 Unsupported 而不是伪成功。

@@ -12,7 +12,6 @@ use kerminal_application::{
     connections::host_types::HostConfigurationCatalog,
     data_migration::{
         DataMigrationInspection, DataMigrationOutcome, DataMigrationReadiness, DataMigrationReport,
-        PluginLayoutOutcome,
     },
 };
 use uuid::Uuid;
@@ -43,32 +42,51 @@ pub(super) fn apply_locked(
     legacy_window_state: &Option<PathBuf>,
     host_types: Option<&HostConfigurationCatalog>,
 ) -> AppResult<DataMigrationReport> {
-    let plugin_report = super::plugins::migrate_locked(root)?;
     let mut inspection_result =
         inspection::inspect_root(root, legacy_window_state.as_deref(), host_types)?;
-    if inspection_result.readiness == DataMigrationReadiness::Blocked
-        || inspection_result.requires_recovery()
-    {
+    if inspection_result.requires_recovery() {
         return Err(AppError::conflict("用户数据迁移预检存在阻断项"));
     }
     if inspection_result.readiness == DataMigrationReadiness::Current
         && !inspection_result.recovery_pending
     {
         // 隔离自愈后当前根可能已无待升级计划，只需检查冻结指南或直接幂等返回。
-        let mut current_report = match super::configuration::plan_current_config_guide_edit(root)? {
-            Some(guide_edit) => apply_current_guide_locked(root, guide_edit)?,
-            None => report(DataMigrationOutcome::AlreadyCurrent, 0, false, None),
+        // 指南更新失败只影响辅助文档同步，记录告警后跳过，不得阻断工作台启动。
+        let current_report = match super::configuration::plan_current_config_guide_edit(root) {
+            Ok(Some(guide_edit)) => match apply_current_guide_locked(root, guide_edit) {
+                Ok(report) => report,
+                Err(error) => {
+                    tracing::warn!(
+                        error_code = error.public_code().as_str(),
+                        message = error.public_message(),
+                        "当前配置指南更新失败，已跳过"
+                    );
+                    report(DataMigrationOutcome::AlreadyCurrent, 0, false, None)
+                }
+            },
+            Ok(None) => report(DataMigrationOutcome::AlreadyCurrent, 0, false, None),
+            Err(error) => {
+                tracing::warn!(
+                    error_code = error.public_code().as_str(),
+                    message = error.public_message(),
+                    "当前配置指南规划失败，已跳过"
+                );
+                report(DataMigrationOutcome::AlreadyCurrent, 0, false, None)
+            }
         };
-        if plugin_report.outcome != PluginLayoutOutcome::AlreadyCurrent {
-            current_report.plugin_layout = Some(plugin_report);
-        }
-        return with_retained_backups(root, current_report);
+        return match with_retained_backups(root, current_report) {
+            Ok(report) => Ok(report),
+            Err(error) => {
+                tracing::warn!(
+                    error_code = error.public_code().as_str(),
+                    message = error.public_message(),
+                    "当前根恢复材料汇总失败，保留基础幂等回执"
+                );
+                Ok(report(DataMigrationOutcome::AlreadyCurrent, 0, false, None))
+            }
+        };
     }
     let mut recovered = report(DataMigrationOutcome::AlreadyCurrent, 0, false, None);
-    // 回执只描述本次真正执行的插件步骤；Fresh/Current 的幂等读回保持缺省。
-    if plugin_report.outcome != PluginLayoutOutcome::AlreadyCurrent {
-        recovered.plugin_layout = Some(plugin_report.clone());
-    }
     let mut previous_committed = None;
     if let Some(mut active) = journal::read_active_journal(root)? {
         if active.state != JournalState::Committed {
@@ -85,9 +103,7 @@ pub(super) fn apply_locked(
         {
             return with_retained_backups(root, recovered);
         }
-        if inspection_result.readiness == DataMigrationReadiness::Blocked
-            || inspection_result.requires_recovery()
-        {
+        if inspection_result.requires_recovery() {
             return Err(AppError::conflict("旧迁移已恢复，但新契约预检仍存在阻断项"));
         }
         // 已提交的旧契约可能已被用户正常编辑，不能把历史业务 after 当成当前配置的锁。
@@ -115,7 +131,6 @@ pub(super) fn apply_locked(
     }
     migrated.changed_file_count += recovered.changed_file_count;
     migrated.resumed |= recovered.resumed;
-    migrated.plugin_layout = recovered.plugin_layout.clone();
     if migrated.resumed {
         migrated.outcome = DataMigrationOutcome::Resumed;
     }
@@ -163,24 +178,37 @@ fn apply_new_transaction(
     previous_committed: Option<&MigrationJournal>,
     host_types: Option<&HostConfigurationCatalog>,
 ) -> AppResult<DataMigrationReport> {
-    let mut edits = inspection::collect_plan(
+    let mut edits = match inspection::collect_plan(
         root,
         legacy_window_state.as_deref(),
         host_types,
         inspection_result.migration_contract,
-    )
-    .map_err(|_| AppError::conflict("用户数据不满足当前迁移规则"))?;
+    ) {
+        Ok(edits) => edits,
+        Err(blocker) => {
+            tracing::warn!(?blocker, "迁移关键计划无法安全执行，已保留原文件");
+            return Err(AppError::conflict("用户数据不满足当前迁移规则"));
+        }
+    };
     if inspection_result.readiness == DataMigrationReadiness::Fresh {
-        edits.extend(super::profile_hosts::plan_initial_profiles()?);
+        match super::profile_hosts::plan_initial_profiles() {
+            Ok(profiles) => edits.extend(profiles),
+            Err(error) => {
+                tracing::warn!(
+                    error_code = error.public_code().as_str(),
+                    message = error.public_message(),
+                    "初始 Profile 规划失败，已跳过"
+                );
+            }
+        }
     }
+    edits = inspection::retain_valid_edits(root, edits);
     edits.retain(|edit| {
         edit.before.as_deref() != Some(edit.after.as_slice())
             || edit.relative_path.starts_with("profiles")
             || edit.relative_path == Path::new(operational_state::LEGACY_FORWARDS)
             || edit.relative_path == Path::new("data/port-forwards/definitions.json")
     });
-    inspection::validate_edits(root, &edits)
-        .map_err(|_| AppError::conflict("迁移文件路径或原始内容已变化"))?;
     let marker_before = marker_before_upgrade(root)?;
 
     let operation_id = Uuid::new_v4().to_string();
@@ -201,12 +229,9 @@ fn apply_new_transaction(
     });
     let outcome = match inspection_result.readiness {
         DataMigrationReadiness::Fresh => DataMigrationOutcome::Initialized,
-        DataMigrationReadiness::Current | DataMigrationReadiness::Legacy => {
-            DataMigrationOutcome::Migrated
-        }
-        DataMigrationReadiness::Blocked => {
-            return Err(AppError::conflict("用户数据迁移预检存在阻断项"));
-        }
+        DataMigrationReadiness::Current
+        | DataMigrationReadiness::Legacy
+        | DataMigrationReadiness::Blocked => DataMigrationOutcome::Migrated,
     };
     let mut report = apply_prepared_transaction(
         root,

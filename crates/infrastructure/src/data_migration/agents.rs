@@ -355,6 +355,15 @@ pub(super) fn plan_agent_migration_with_profiles_outcome(
                     true,
                 );
             }
+            SessionSalvageResult::Skipped(detail) => {
+                outcome.push_issue(
+                    "agent_session_skipped",
+                    DataMigrationSubsystem::Agents,
+                    RecoveryImpact::Notice,
+                    Some(relative_entry.to_string_lossy().replace('\\', "/")),
+                    Some(detail.to_owned()),
+                );
+            }
         }
     }
     Ok(outcome)
@@ -369,6 +378,22 @@ struct SessionSalvage {
 enum SessionSalvageResult {
     Salvaged(SessionSalvage),
     Corrupt(&'static str),
+    /// 资源保护或暂时性 I/O 限制：跳过该会话并记录 Notice，不归档、不误判为损坏。
+    Skipped(&'static str),
+}
+
+/// 文档读取失败分类：真实数据损坏与资源保护/暂时性 I/O 必须区分，
+/// 否则预算耗尽或单文件超限会被误归类为 Corrupt 并隔离正常会话。
+#[derive(Debug)]
+enum DocumentReadError {
+    /// 路径越界、符号链接、非普通文件等结构性损坏，可安全归档。
+    Corrupt,
+    /// 单文件超过大小上限，属于资源保护而非数据损坏。
+    TooLarge,
+    /// 累计读取预算耗尽，剩余项应跳过而非隔离。
+    BudgetExceeded,
+    /// 暂时性 I/O 或权限错误，保留原文件并提示。
+    Io,
 }
 
 /// 会话根与 context 目录中的 Agent Store 临时文件先备份隔离，避免在混合提交态上继续规划。
@@ -523,7 +548,21 @@ fn plan_one_session_salvage(
         read_bytes,
     ) {
         Ok(Some(bytes)) => bytes,
-        _ => return SessionSalvageResult::Corrupt("Agent 会话元数据缺失或不可读取"),
+        Ok(None) => {
+            return SessionSalvageResult::Corrupt("Agent 会话元数据缺失");
+        }
+        Err(DocumentReadError::Corrupt) => {
+            return SessionSalvageResult::Corrupt("Agent 会话元数据路径不安全");
+        }
+        Err(DocumentReadError::TooLarge) => {
+            return SessionSalvageResult::Skipped("Agent 会话元数据超出单文件大小上限，已跳过");
+        }
+        Err(DocumentReadError::BudgetExceeded) => {
+            return SessionSalvageResult::Skipped("Agent 迁移读取预算耗尽，剩余会话已跳过");
+        }
+        Err(DocumentReadError::Io) => {
+            return SessionSalvageResult::Skipped("Agent 会话元数据暂时不可读取，已跳过");
+        }
     };
     let Ok(session_text) = std::str::from_utf8(&session_bytes) else {
         return SessionSalvageResult::Corrupt("Agent 会话元数据不是有效 UTF-8");
@@ -551,7 +590,12 @@ fn plan_one_session_salvage(
     ) {
         Ok(Some(provider_edit)) => edits.push(provider_edit),
         Ok(None) => {}
-        Err(_) => return SessionSalvageResult::Corrupt("Agent provider 元数据损坏"),
+        Err(ProviderMigrationError::Corrupt) => {
+            return SessionSalvageResult::Corrupt("Agent provider 元数据损坏");
+        }
+        Err(ProviderMigrationError::Skipped(detail)) => {
+            return SessionSalvageResult::Skipped(detail);
+        }
     }
 
     if scope_was_missing {
@@ -652,6 +696,22 @@ fn plan_one_session_salvage(
                     remove_after_backup: true,
                 });
             }
+            ContextSalvage::Skipped(detail) => {
+                issues.push(DataMigrationIssue {
+                    code: "agent_context_skipped".to_owned(),
+                    subsystem: DataMigrationSubsystem::Agents,
+                    impact: RecoveryImpact::Notice,
+                    relative_path: Some(
+                        relative_session
+                            .join(relative)
+                            .to_string_lossy()
+                            .replace('\\', "/"),
+                    ),
+                    auto_recoverable: true,
+                    detail: Some(detail.to_owned()),
+                    suggested_actions: vec![],
+                });
+            }
             ContextSalvage::UnsafePath => issues.push(DataMigrationIssue {
                 code: "unsafe_agent_context_path".to_owned(),
                 subsystem: DataMigrationSubsystem::Agents,
@@ -681,10 +741,12 @@ fn plan_one_session_salvage(
 enum ContextSalvage {
     Clean,
     Quarantine,
+    /// 资源保护或暂时性 I/O：跳过该上下文并记录 Notice，不归档。
+    Skipped(&'static str),
     UnsafePath,
 }
 
-/// 单个 context 文件独立转换；读取/解析失败只返回该文件隔离结果，不影响会话主体。
+/// 单个 context 文件独立转换；真实损坏只隔离该文件，资源保护/暂时 I/O 只跳过并提示。
 fn plan_context_salvage(
     canonical_root: &Path,
     session_root: &Path,
@@ -710,12 +772,21 @@ fn plan_context_salvage(
             Ok(None) => ContextSalvage::Clean,
             Err(_) => ContextSalvage::Quarantine,
         },
-        Err(_) => {
+        Err(DocumentReadError::Corrupt) => {
             if is_regular_file_without_symlink(&session_root.join(relative_path)) {
                 ContextSalvage::Quarantine
             } else {
                 ContextSalvage::UnsafePath
             }
+        }
+        Err(DocumentReadError::TooLarge) => {
+            ContextSalvage::Skipped("Agent 上下文文件超出大小上限，已跳过")
+        }
+        Err(DocumentReadError::BudgetExceeded) => {
+            ContextSalvage::Skipped("Agent 迁移读取预算耗尽，剩余上下文已跳过")
+        }
+        Err(DocumentReadError::Io) => {
+            ContextSalvage::Skipped("Agent 上下文文件暂时不可读取，已跳过")
         }
     }
 }
@@ -888,6 +959,12 @@ fn normalize_scope_table_alias(table: &mut impl TableLike) -> AppResult<bool> {
     Ok(true)
 }
 
+/// provider 迁移失败分类：结构性损坏可归档整会话，资源保护/暂时 I/O 只跳过。
+enum ProviderMigrationError {
+    Corrupt,
+    Skipped(&'static str),
+}
+
 /// 一次迁移创建缺失 provider 文件，或补齐可由当前启动策略恢复的 builtin 字段。
 ///
 /// @author kongweiguang
@@ -897,37 +974,56 @@ fn provider_document_migration(
     expected_id: &AgentSessionId,
     session: &AgentSession,
     read_bytes: &mut usize,
-) -> AppResult<Option<FileEdit>> {
-    let before = read_optional_document(
+) -> Result<Option<FileEdit>, ProviderMigrationError> {
+    let before = match read_optional_document(
         canonical_root,
         session_root,
         Path::new("provider.toml"),
         MAX_SESSION_FILE_BYTES,
         read_bytes,
-    )?;
+    ) {
+        Ok(before) => before,
+        Err(DocumentReadError::Corrupt) => return Err(ProviderMigrationError::Corrupt),
+        Err(DocumentReadError::TooLarge) => {
+            return Err(ProviderMigrationError::Skipped(
+                "Agent provider 文件超出大小上限，已跳过",
+            ));
+        }
+        Err(DocumentReadError::BudgetExceeded) => {
+            return Err(ProviderMigrationError::Skipped(
+                "Agent 迁移读取预算耗尽，provider 已跳过",
+            ));
+        }
+        Err(DocumentReadError::Io) => {
+            return Err(ProviderMigrationError::Skipped(
+                "Agent provider 文件暂时不可读取，已跳过",
+            ));
+        }
+    };
     let was_missing = before.is_none();
     let mut provider = if let Some(bytes) = before.as_ref() {
-        let text = std::str::from_utf8(bytes).map_err(|_| migration_corrupt())?;
-        toml::from_str::<AgentProviderSession>(text).map_err(|_| migration_corrupt())?
+        let text = std::str::from_utf8(bytes).map_err(|_| ProviderMigrationError::Corrupt)?;
+        toml::from_str::<AgentProviderSession>(text).map_err(|_| ProviderMigrationError::Corrupt)?
     } else {
         initial_provider_session(session.agent_id)
     };
-    provider.validate().map_err(|_| migration_corrupt())?;
+    provider
+        .validate()
+        .map_err(|_| ProviderMigrationError::Corrupt)?;
     if provider.provider != session.agent_id {
-        return Err(migration_corrupt());
+        return Err(ProviderMigrationError::Corrupt);
     }
     let normalized = if was_missing {
         false
     } else {
-        normalize_missing_builtin_resume_command(&mut provider)?
+        normalize_missing_builtin_resume_command(&mut provider)
+            .map_err(|_| ProviderMigrationError::Corrupt)?
     };
     if !was_missing && !normalized {
         return Ok(None);
     }
     let serialized = toml::to_string_pretty(&provider)
-        .map_err(|error| {
-            AppError::infrastructure_with_source("Agent provider migration encoding failed", error)
-        })?
+        .map_err(|_| ProviderMigrationError::Corrupt)?
         .into_bytes();
     let edit = if let Some(before) = before {
         file_edit(expected_id, Path::new("provider.toml"), before, serialized)
@@ -957,7 +1053,9 @@ fn normalize_missing_builtin_resume_command(
     Ok(true)
 }
 
-/// 缺失固定 context/provider 文件保持缺失；任何已存在的非普通文件、超限或越界路径均失败。
+/// 缺失固定 context/provider 文件保持缺失；结构性损坏返回 Corrupt，
+/// 单文件超限/预算耗尽/暂时 I/O 分别返回 TooLarge/BudgetExceeded/Io，
+/// 调用方据此决定跳过而非误归类为损坏归档。
 ///
 /// @author kongweiguang
 fn read_optional_document(
@@ -966,57 +1064,64 @@ fn read_optional_document(
     relative_path: &Path,
     maximum_bytes: u64,
     total_bytes: &mut usize,
-) -> AppResult<Option<Vec<u8>>> {
+) -> Result<Option<Vec<u8>>, DocumentReadError> {
     let mut current = session_root.to_path_buf();
     let components = relative_path.components().collect::<Vec<_>>();
     if components.is_empty() {
-        return Err(migration_corrupt());
+        return Err(DocumentReadError::Corrupt);
     }
     for (index, component) in components.iter().enumerate() {
         let Component::Normal(name) = component else {
-            return Err(migration_corrupt());
+            return Err(DocumentReadError::Corrupt);
         };
         current.push(name);
         let metadata = match fs::symlink_metadata(&current) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(migration_io_error(error)),
+            Err(_) => return Err(DocumentReadError::Io),
         };
         let is_file = index + 1 == components.len();
-        if metadata.file_type().is_symlink()
-            || if is_file {
-                !metadata.is_file() || metadata.len() > maximum_bytes
-            } else {
-                !metadata.is_dir()
-            }
-        {
-            return Err(migration_corrupt());
-        }
-        let canonical = fs::canonicalize(&current).map_err(migration_io_error)?;
-        if !canonical.starts_with(canonical_root) || !canonical.starts_with(session_root) {
-            return Err(migration_corrupt());
+        if metadata.file_type().is_symlink() {
+            return Err(DocumentReadError::Corrupt);
         }
         if is_file {
-            let file = fs::File::open(&current).map_err(migration_io_error)?;
-            let opened = file.metadata().map_err(migration_io_error)?;
-            if !opened.is_file() || opened.len() > maximum_bytes {
-                return Err(migration_corrupt());
+            if !metadata.is_file() {
+                return Err(DocumentReadError::Corrupt);
+            }
+            if metadata.len() > maximum_bytes {
+                return Err(DocumentReadError::TooLarge);
+            }
+        } else if !metadata.is_dir() {
+            return Err(DocumentReadError::Corrupt);
+        }
+        let canonical = fs::canonicalize(&current).map_err(|_| DocumentReadError::Io)?;
+        if !canonical.starts_with(canonical_root) || !canonical.starts_with(session_root) {
+            return Err(DocumentReadError::Corrupt);
+        }
+        if is_file {
+            let file = fs::File::open(&current).map_err(|_| DocumentReadError::Io)?;
+            let opened = file.metadata().map_err(|_| DocumentReadError::Io)?;
+            if !opened.is_file() {
+                return Err(DocumentReadError::Corrupt);
+            }
+            if opened.len() > maximum_bytes {
+                return Err(DocumentReadError::TooLarge);
             }
             let mut bytes = Vec::with_capacity(opened.len() as usize);
             file.take(maximum_bytes.saturating_add(1))
                 .read_to_end(&mut bytes)
-                .map_err(migration_io_error)?;
+                .map_err(|_| DocumentReadError::Io)?;
             if bytes.len() as u64 > maximum_bytes {
-                return Err(migration_corrupt());
+                return Err(DocumentReadError::TooLarge);
             }
-            *total_bytes = total_bytes
-                .checked_add(bytes.len())
-                .filter(|total| *total <= MAX_TOTAL_READ_BYTES)
-                .ok_or_else(migration_corrupt)?;
+            *total_bytes = match total_bytes.checked_add(bytes.len()) {
+                Some(total) if total <= MAX_TOTAL_READ_BYTES => total,
+                _ => return Err(DocumentReadError::BudgetExceeded),
+            };
             return Ok(Some(bytes));
         }
     }
-    Err(migration_corrupt())
+    Err(DocumentReadError::Corrupt)
 }
 
 /// 将合法的旧全局或本会话 scoped loopback endpoint 归空；其它 authority/path 一律保留并报错。

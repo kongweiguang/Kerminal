@@ -1,4 +1,4 @@
-//! 子 planner 的统一非阻断规划结果：编辑、隔离计划、提示问题与降级子系统一次收口。
+//! 子 planner 的统一非阻断规划结果：编辑、隔离计划与提示问题一次收口。
 //!
 //! 迁移核心只消费该结构，损坏文件不再以业务错误形式中断整根迁移；每个问题都带固定
 //! 受控路径与稳定 reason code，后续由恢复引擎先复制校验再清理原项。
@@ -19,7 +19,6 @@ pub(crate) struct PlannerOutcome {
     pub edits: Vec<FileEdit>,
     pub quarantine: Vec<QuarantineItemPlan>,
     pub issues: Vec<DataMigrationIssue>,
-    pub degraded_subsystems: Vec<DataMigrationSubsystem>,
     pub notices: Vec<DataMigrationNotice>,
 }
 
@@ -77,13 +76,6 @@ impl PlannerOutcome {
         });
     }
 
-    /// 标记功能级降级；与隔离计划重复的子系统会在汇总时去重。
-    pub(crate) fn degrade(&mut self, subsystem: DataMigrationSubsystem) {
-        if !self.degraded_subsystems.contains(&subsystem) {
-            self.degraded_subsystems.push(subsystem);
-        }
-    }
-
     /// 保留预检范围的兼容提示，例如 WAL 存在。
     pub(crate) fn push_notice(&mut self, notice: DataMigrationNotice) {
         if !self.notices.contains(&notice) {
@@ -95,9 +87,6 @@ impl PlannerOutcome {
     pub(crate) fn extend(&mut self, mut other: PlannerOutcome) {
         self.edits.append(&mut other.edits);
         self.issues.append(&mut other.issues);
-        for subsystem in other.degraded_subsystems.drain(..) {
-            self.degrade(subsystem);
-        }
         for notice in other.notices.drain(..) {
             self.push_notice(notice);
         }

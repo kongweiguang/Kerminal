@@ -3613,15 +3613,6 @@ pub(super) fn render_workbench(
     ) {
         workbench_body = workbench_body.child(feedback);
     }
-    if let Some(notice) = super::startup_recovery_notice::render_startup_recovery_notice(
-        root,
-        theme,
-        layout_plan.right_rail_width,
-        window,
-        cx,
-    ) {
-        workbench_body = workbench_body.child(notice);
-    }
     if let Some(tool_rail) = tool_rail {
         workbench_body = workbench_body.child(tool_rail);
     }

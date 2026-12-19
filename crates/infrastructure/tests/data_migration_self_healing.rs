@@ -881,11 +881,7 @@ fn data_migration_corrupt_vault_pair_is_archived_atomically_and_startup_continue
         key
     );
     let summary = report.recovery_summary.as_ref().unwrap();
-    assert!(
-        summary
-            .degraded_subsystems
-            .contains(&DataMigrationSubsystem::Vault)
-    );
+    assert!(!summary.items.is_empty());
     assert_eq!(
         repository.inspect().unwrap().readiness,
         DataMigrationReadiness::Current
@@ -919,6 +915,260 @@ fn create_healthy_current_database(path: &Path) -> Vec<u8> {
     let bytes = fs::read(path).expect("read healthy current database");
     assert_eq!(u32::from_be_bytes(bytes[60..64].try_into().unwrap()), 3);
     bytes
+}
+
+/// 混合异常旧数据一次升级启动回归：正常主机+损坏主机、正常 Agent 会话+损坏 context/临时文件、
+/// 损坏 window_state/workspace、插件残留同时存在。验证迁移一次成功完成、正常数据完整保留、
+/// 损坏子项静默归档到 `.kerminal-recovery/`，再次执行幂等不重复归档。
+///
+/// @author kongweiguang
+#[test]
+fn data_migration_mixed_anomalies_single_upgrade_self_heals_and_is_idempotent() {
+    let root = tempfile::tempdir().unwrap();
+    write_previous_marker(root.path(), 2);
+
+    // --- 正常 Profile（迁移后生成有效主机快照）+ 1 个损坏主机 ---
+    write_bytes(
+        root.path(),
+        "profiles/good-profile.toml",
+        legacy_profile("good-profile", None).as_bytes(),
+    );
+    let bad_host = b"schema_version = [BROKEN";
+    write_bytes(root.path(), "hosts/bad-host.toml", bad_host);
+
+    // --- 正常 Agent 会话 ---
+    let valid_session = legacy_session("mixed-valid-session");
+    write_bytes(
+        root.path(),
+        "agents/sessions/mixed-valid-session/session.toml",
+        valid_session.as_bytes(),
+    );
+    write_bytes(
+        root.path(),
+        "agents/sessions/mixed-valid-session/transcript.jsonl",
+        b"{\"role\":\"user\",\"text\":\"keep me\"}\n",
+    );
+
+    // --- 损坏 Agent context（会话主体保留，仅 context 归档）---
+    write_bytes(
+        root.path(),
+        "agents/sessions/mixed-valid-session/context/mcp-endpoint.json",
+        b"{broken context",
+    );
+
+    // --- Agent 临时残留文件 ---
+    write_bytes(
+        root.path(),
+        "agents/sessions/mixed-valid-session/.agent-workspace-transaction.json",
+        b"{\"pending\":true}",
+    );
+
+    // --- 完全损坏的 Agent 会话 ---
+    write_bytes(
+        root.path(),
+        "agents/sessions/mixed-bad-session/session.toml",
+        b"{broken session",
+    );
+
+    // --- 损坏 window_state ---
+    let bad_window = b"{broken window";
+    write_bytes(root.path(), "window-state.json", bad_window);
+
+    // --- 损坏 workspace ---
+    let bad_workspace = b"{broken workspace";
+    write_bytes(root.path(), "workspace/session.json", bad_workspace);
+
+    // --- 插件残留目录 ---
+    fs::create_dir_all(root.path().join("plugins/.migration")).unwrap();
+    write_bytes(root.path(), "plugins/.migration/stale.txt", b"stale");
+
+    // --- 损坏的配置片段 ---
+    let bad_snippet = b"schema_version = [BROKEN";
+    write_bytes(root.path(), "snippets/bad-snippet.toml", bad_snippet);
+
+    let repository = FileDataMigrationRepository::new(root.path());
+    let inspection = repository.inspect().unwrap();
+    assert!(
+        inspection.blockers.is_empty(),
+        "mixed anomalies must not produce blockers: {:?}",
+        inspection.blockers
+    );
+
+    // 第一次迁移：必须成功完成，不报错阻断。
+    let report = repository
+        .migrate()
+        .expect("mixed anomalies must not block migration");
+    assert_eq!(report.outcome, DataMigrationOutcome::Migrated);
+
+    // 正常 Profile 迁移生成对应主机快照。
+    let host_id = format!("local-{}", sha256_for_test(b"good-profile"));
+    let good_host_path = root.path().join("hosts").join(format!("{host_id}.toml"));
+    assert!(
+        good_host_path.exists(),
+        "valid profile must generate host snapshot"
+    );
+    let good_host_bytes = fs::read(&good_host_path).unwrap();
+
+    // 正常 Agent 会话完整保留（含 provider.toml 自动补齐）。
+    assert!(
+        root.path()
+            .join("agents/sessions/mixed-valid-session/session.toml")
+            .exists()
+    );
+    assert!(
+        root.path()
+            .join("agents/sessions/mixed-valid-session/provider.toml")
+            .exists()
+    );
+    assert_eq!(
+        fs::read(
+            root.path()
+                .join("agents/sessions/mixed-valid-session/transcript.jsonl")
+        )
+        .unwrap(),
+        b"{\"role\":\"user\",\"text\":\"keep me\"}\n"
+    );
+
+    // 正常 Profile 迁移生成对应主机快照，损坏子项已归档到 .kerminal-recovery/。
+    // 损坏子项已归档到 .kerminal-recovery/（可能跨多个批次目录）。
+    let summary = report.recovery_summary.as_ref().unwrap();
+    let find_backup = |relative: &str| -> PathBuf {
+        // 整目录归档时 item 的 original_relative_path 是目录本身，
+        // 需要同时匹配目录前缀和精确文件路径。
+        summary
+            .items
+            .iter()
+            .find(|item| {
+                item.original_relative_path == relative
+                    || relative.starts_with(&format!("{}/", item.original_relative_path))
+            })
+            .map(|item| {
+                let backup = root.path().join(&item.backup_relative_path);
+                if item.original_relative_path == relative {
+                    backup
+                } else {
+                    backup.join(
+                        relative
+                            .strip_prefix(&format!("{}/", item.original_relative_path))
+                            .unwrap(),
+                    )
+                }
+            })
+            .unwrap_or_else(|| panic!("missing recovery item for {relative}"))
+    };
+
+    // 损坏主机已归档。
+    assert!(!root.path().join("hosts/bad-host.toml").exists());
+    assert_eq!(
+        fs::read(find_backup("hosts/bad-host.toml")).unwrap(),
+        bad_host
+    );
+
+    // 损坏 Agent 会话已整体归档。
+    assert!(
+        !root
+            .path()
+            .join("agents/sessions/mixed-bad-session")
+            .exists()
+    );
+    assert_eq!(
+        fs::read(find_backup(
+            "agents/sessions/mixed-bad-session/session.toml"
+        ))
+        .unwrap(),
+        b"{broken session"
+    );
+
+    // 损坏 context 已单独归档，会话主体保留。
+    assert!(
+        !root
+            .path()
+            .join("agents/sessions/mixed-valid-session/context/mcp-endpoint.json")
+            .exists()
+    );
+    assert_eq!(
+        fs::read(find_backup(
+            "agents/sessions/mixed-valid-session/context/mcp-endpoint.json"
+        ))
+        .unwrap(),
+        b"{broken context"
+    );
+
+    // Agent 临时文件已归档。
+    assert!(
+        !root
+            .path()
+            .join("agents/sessions/mixed-valid-session/.agent-workspace-transaction.json")
+            .exists()
+    );
+    assert_eq!(
+        fs::read(find_backup(
+            "agents/sessions/mixed-valid-session/.agent-workspace-transaction.json"
+        ))
+        .unwrap(),
+        b"{\"pending\":true}"
+    );
+
+    // 损坏 window_state 已归档。
+    assert!(!root.path().join("window-state.json").exists());
+    assert_eq!(
+        fs::read(find_backup("window-state.json")).unwrap(),
+        bad_window
+    );
+
+    // 损坏 workspace 已归档。
+    assert!(!root.path().join("workspace/session.json").exists());
+    assert_eq!(
+        fs::read(find_backup("workspace/session.json")).unwrap(),
+        bad_workspace
+    );
+
+    // 損坏 snippet 已归档。
+    assert!(!root.path().join("snippets/bad-snippet.toml").exists());
+    assert_eq!(
+        fs::read(find_backup("snippets/bad-snippet.toml")).unwrap(),
+        bad_snippet
+    );
+
+    // 插件残留已清理。
+    assert!(!root.path().join("plugins/.migration").exists());
+
+    // 记录第一次迁移后的恢复摘要条目数。
+    let first_item_count = report
+        .recovery_summary
+        .as_ref()
+        .map(|summary| summary.items.len())
+        .unwrap_or(0);
+    assert!(
+        first_item_count > 0,
+        "first migration must quarantine items"
+    );
+
+    // 第二次执行：幂等，不重复归档、不报错。
+    let second_report = repository
+        .migrate()
+        .expect("second migration must be idempotent");
+    assert_eq!(second_report.outcome, DataMigrationOutcome::AlreadyCurrent);
+    let second_item_count = second_report
+        .recovery_summary
+        .as_ref()
+        .map(|summary| summary.items.len())
+        .unwrap_or(0);
+    assert_eq!(
+        second_item_count, 0,
+        "idempotent re-run must not quarantine again"
+    );
+
+    // 正常数据在第二次执行后仍完整保留。
+    assert_eq!(
+        fs::read(root.path().join("hosts").join(format!("{host_id}.toml"))).unwrap(),
+        good_host_bytes
+    );
+    assert!(
+        root.path()
+            .join("agents/sessions/mixed-valid-session/session.toml")
+            .exists()
+    );
 }
 
 /// 创建首 100 字节完整但第二页 B-tree 已损坏的 SQLite 文件，覆盖深检回归。

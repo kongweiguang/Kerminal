@@ -5,8 +5,9 @@
 use std::{fs, path::Path};
 
 use kerminal_application::data_migration::{
-    DataMigrationOutcome, DataMigrationReadiness, DataMigrationRepository, DataMigrationSubsystem,
-    RecoveryAction, RecoveryImpact, StartupDisposition, StartupRecoverySummary,
+    DataMigrationBlocker, DataMigrationOutcome, DataMigrationReadiness, DataMigrationRepository,
+    DataMigrationSubsystem, RecoveryAction, RecoveryImpact, StartupDisposition,
+    StartupRecoverySummary,
 };
 use serde_json::Value;
 
@@ -163,7 +164,6 @@ fn quarantine_renames_verifies_manifest_and_removes_original() {
             file_plan("broken.toml", true),
             file_plan("broken.toml", true),
         ],
-        vec![DataMigrationSubsystem::Configuration],
     )
     .expect("隔离执行成功");
     let recovery_dir = summary
@@ -176,10 +176,6 @@ fn quarantine_renames_verifies_manifest_and_removes_original() {
     assert_eq!(item.original_relative_path, "broken.toml");
     assert_eq!(item.reason_code, "corrupt_configuration");
     assert_eq!(item.impact, RecoveryImpact::Notice);
-    assert_eq!(
-        summary.degraded_subsystems,
-        vec![DataMigrationSubsystem::Configuration]
-    );
     let backup = root.path().join(&item.backup_relative_path);
     assert_eq!(fs::read(&backup).expect("备份可读"), bytes);
     assert!(!root.path().join("broken.toml").exists());
@@ -225,7 +221,7 @@ fn quarantine_renames_verifies_manifest_and_removes_original() {
 #[test]
 fn empty_quarantine_is_noop() {
     let root = tempfile::tempdir().expect("隔离根可创建");
-    let summary = execute_quarantine(root.path(), &[], Vec::new()).expect("空隔离无错");
+    let summary = execute_quarantine(root.path(), &[]).expect("空隔离无错");
     assert!(summary.is_empty());
     assert!(!root.path().join(RECOVERY_DIRECTORY).exists());
 }
@@ -235,8 +231,8 @@ fn empty_quarantine_is_noop() {
 fn backup_only_plan_keeps_original_in_place() {
     let root = tempfile::tempdir().expect("隔离根可创建");
     fs::write(root.path().join("keep.toml"), b"keep").unwrap();
-    let summary = execute_quarantine(root.path(), &[file_plan("keep.toml", false)], Vec::new())
-        .expect("仅备份成功");
+    let summary =
+        execute_quarantine(root.path(), &[file_plan("keep.toml", false)]).expect("仅备份成功");
     assert_eq!(root.path().join("keep.toml"), root.path().join("keep.toml"));
     assert_eq!(fs::read(root.path().join("keep.toml")).unwrap(), b"keep");
     let backup = root.path().join(&summary.items[0].backup_relative_path);
@@ -250,9 +246,7 @@ fn failed_backup_preserves_original_and_rejects_escape() {
     fs::write(root.path().join("original.toml"), b"original").unwrap();
     // 用同名普通文件占住 `.kerminal-recovery`，使恢复目录无法创建，模拟备份前失败。
     fs::write(root.path().join(RECOVERY_DIRECTORY), b"blocked").unwrap();
-    assert!(
-        execute_quarantine(root.path(), &[file_plan("original.toml", true)], Vec::new()).is_err()
-    );
+    assert!(execute_quarantine(root.path(), &[file_plan("original.toml", true)]).is_err());
     assert_eq!(
         fs::read(root.path().join("original.toml")).unwrap(),
         b"original"
@@ -269,16 +263,12 @@ fn failed_backup_preserves_original_and_rejects_escape() {
         "../{}/outside.toml",
         escape.path().file_name().unwrap().to_string_lossy()
     );
-    assert!(execute_quarantine(root.path(), &[file_plan(&relative, true)], Vec::new()).is_err());
+    assert!(execute_quarantine(root.path(), &[file_plan(&relative, true)]).is_err());
     assert_eq!(fs::read(&outside).unwrap(), b"outside");
 
     let missing = tempfile::tempdir().expect("缺失目标根可创建");
-    let summary = execute_quarantine(
-        missing.path(),
-        &[file_plan("missing.toml", true)],
-        Vec::new(),
-    )
-    .expect("缺失目标安全跳过");
+    let summary = execute_quarantine(missing.path(), &[file_plan("missing.toml", true)])
+        .expect("缺失目标安全跳过");
     assert!(summary.items.is_empty());
 }
 
@@ -549,31 +539,135 @@ fn current_fast_path_skips_corrupt_historical_committed_receipt() {
     );
 }
 
-/// 无任何 Kerminal 签名的非空根保留原文件并按新根初始化，不再阻断。
+/// 历史展示型备份回执损坏时只忽略，不让启动 fail closed。
 #[test]
-fn unknown_non_empty_root_initializes_without_touching_foreign_files() {
+fn corrupt_pending_backup_receipt_is_ignored_without_blocking_startup() {
+    let root = tempfile::tempdir().expect("隔离根可创建");
+    fs::write(
+        root.path().join(marker::MARKER_FILE_NAME),
+        marker::current_marker_bytes(),
+    )
+    .unwrap();
+    fs::create_dir_all(root.path().join(".kerminal-recovery")).unwrap();
+    let corrupt = b"{broken historical receipt";
+    fs::write(
+        root.path()
+            .join(".kerminal-recovery/previous-root-backup.json"),
+        corrupt,
+    )
+    .unwrap();
+    let repository = FileDataMigrationRepository::new(root.path());
+    let inspection = repository.inspect().expect("损坏展示回执不影响只读预检");
+    assert_eq!(inspection.readiness, DataMigrationReadiness::Current);
+    assert!(!inspection.requires_recovery());
+    let report = repository
+        .migrate()
+        .expect("损坏的备份展示回执不得阻断启动");
+    assert_eq!(report.outcome, DataMigrationOutcome::AlreadyCurrent);
+    assert_eq!(
+        fs::read(
+            root.path()
+                .join(".kerminal-recovery/previous-root-backup.json")
+        )
+        .unwrap(),
+        corrupt
+    );
+}
+
+/// 无关联的孤立 staging 文件属于无害残留，不得被误判为陌生非空根。
+#[test]
+fn orphan_staging_residue_is_ignored_without_root_protection() {
+    let orphan_name = format!(".kerminal-quarantine-{TEST_STAGING_ID}.staging");
+    let current = tempfile::tempdir().expect("隔离根可创建");
+    fs::write(
+        current.path().join(marker::MARKER_FILE_NAME),
+        marker::current_marker_bytes(),
+    )
+    .unwrap();
+    write_file(current.path(), &orphan_name, b"orphan staging");
+    let current_repo = FileDataMigrationRepository::new(current.path());
+    assert_eq!(
+        current_repo.inspect().unwrap().readiness,
+        DataMigrationReadiness::Current
+    );
+    assert_eq!(
+        current_repo
+            .migrate()
+            .expect("孤立 staging 不阻断当前根")
+            .outcome,
+        DataMigrationOutcome::AlreadyCurrent
+    );
+    assert!(current.path().join(&orphan_name).exists());
+
+    let fresh = tempfile::tempdir().expect("隔离根可创建");
+    write_file(fresh.path(), &orphan_name, b"orphan staging");
+    let fresh_repo = FileDataMigrationRepository::new(fresh.path());
+    let inspection = fresh_repo.inspect().expect("孤立 staging 不触发根保护");
+    assert_eq!(inspection.readiness, DataMigrationReadiness::Fresh);
+    assert!(!inspection.requires_recovery());
+    assert_eq!(
+        fresh_repo
+            .migrate()
+            .expect("保留孤立残留并初始化新根")
+            .outcome,
+        DataMigrationOutcome::Initialized
+    );
+    assert!(fresh.path().join(&orphan_name).exists());
+}
+
+/// 当前根仅有可静默跳过的局部提示时保持 Ready，不制造维护或恢复阻断。
+#[test]
+fn current_informational_issue_stays_ready_without_blocking() {
+    let root = tempfile::tempdir().expect("隔离根可创建");
+    fs::write(
+        root.path().join(marker::MARKER_FILE_NAME),
+        marker::current_marker_bytes(),
+    )
+    .unwrap();
+    fs::create_dir_all(root.path().join("data/transfer-recovery.json")).unwrap();
+    let repository = FileDataMigrationRepository::new(root.path());
+    let inspection = repository.inspect().expect("局部路径异常只转为提示");
+    assert_eq!(inspection.readiness, DataMigrationReadiness::Current);
+    assert!(inspection.blockers.is_empty());
+    assert!(!inspection.issues.is_empty());
+    assert_eq!(inspection.disposition, StartupDisposition::Ready);
+    assert!(!inspection.requires_recovery());
+    assert!(!inspection.is_blocked());
+    assert_eq!(
+        repository.migrate().expect("提示类问题不阻断").outcome,
+        DataMigrationOutcome::AlreadyCurrent
+    );
+}
+
+/// 完全陌生且非空的目录必须保留根保护，不误接管用户其它目录。
+#[test]
+fn unknown_non_empty_root_is_root_protected_and_untouched() {
     let root = tempfile::tempdir().expect("隔离根可创建");
     fs::write(root.path().join("notes.txt"), b"foreign").unwrap();
     fs::write(root.path().join(".DS_Store"), b"mac-junk").unwrap();
     let repository = FileDataMigrationRepository::new(root.path());
     let inspection = repository.inspect().expect("未知根预检");
-    assert_eq!(inspection.readiness, DataMigrationReadiness::Fresh);
-    assert!(inspection.blockers.is_empty());
-    assert!(inspection.issues.is_empty());
-    let report = repository.migrate().expect("未知根应正常初始化");
+    assert_eq!(inspection.readiness, DataMigrationReadiness::Blocked);
+    assert_eq!(inspection.disposition, StartupDisposition::RecoveryRequired);
+    assert!(inspection.requires_recovery());
     assert_eq!(
-        report.outcome,
-        kerminal_application::data_migration::DataMigrationOutcome::Initialized
+        inspection.blockers,
+        vec![DataMigrationBlocker::UnknownNonEmptyRoot]
     );
+    assert!(
+        inspection
+            .issues
+            .iter()
+            .any(|issue| issue.impact == RecoveryImpact::RootProtected)
+    );
+    assert!(repository.migrate().is_err());
     assert_eq!(fs::read(root.path().join("notes.txt")).unwrap(), b"foreign");
     assert_eq!(
         fs::read(root.path().join(".DS_Store")).unwrap(),
         b"mac-junk"
     );
-    assert_eq!(
-        marker::read_marker(root.path()).unwrap(),
-        marker::MarkerRead::Current
-    );
+    assert!(!root.path().join(marker::MARKER_FILE_NAME).exists());
+    assert!(!root.path().join(RECOVERY_DIRECTORY).exists());
 }
 
 /// 损坏旧存储清单与存档材料在迁移前隔离备份，不再阻断且保留恢复证据。
@@ -615,24 +709,14 @@ fn corrupt_legacy_storage_transaction_is_quarantined_and_migrates() {
     );
 }
 
-/// 纯降级声明不创建恢复目录，只保留子系统降级摘要。
+/// 无待隔离项时保持零写入，不再构造纯降级声明或空恢复目录。
 #[test]
-fn degraded_only_quarantine_is_noop_without_directory() {
+fn empty_quarantine_summary_has_no_degraded_marker() {
     let root = tempfile::tempdir().expect("隔离根可创建");
-    let summary = execute_quarantine(
-        root.path(),
-        &[],
-        vec![
-            DataMigrationSubsystem::Plugins,
-            DataMigrationSubsystem::Plugins,
-        ],
-    )
-    .expect("纯降级声明可返回");
+    let summary = execute_quarantine(root.path(), &[]).expect("空隔离可返回");
+    assert!(summary.is_empty());
     assert!(summary.recovery_dir_relative_path.is_none());
-    assert_eq!(
-        summary.degraded_subsystems,
-        vec![DataMigrationSubsystem::Plugins]
-    );
+    assert!(summary.items.is_empty());
     assert!(!root.path().join(RECOVERY_DIRECTORY).exists());
 }
 
@@ -818,8 +902,8 @@ fn quarantine_rename_moves_whole_tree_and_preserves_siblings() {
     let root = tempfile::tempdir().expect("隔离根可创建");
     write_file(root.path(), "live/original.txt", b"original");
     write_file(root.path(), "live/concurrent.txt", b"concurrent");
-    let summary = execute_quarantine(root.path(), &[file_plan("live", true)], Vec::new())
-        .expect("目录隔离成功");
+    let summary =
+        execute_quarantine(root.path(), &[file_plan("live", true)]).expect("目录隔离成功");
     assert!(!root.path().join("live").exists());
     let originals = root
         .path()

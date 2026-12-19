@@ -95,7 +95,6 @@ mod sidebar_containers;
 mod snippet_editor;
 mod split_target_picker;
 mod ssh_file_drop;
-mod startup_recovery_notice;
 mod suggestion_overlay;
 mod tab_agent_panels;
 mod tab_tool_contents;
@@ -167,7 +166,6 @@ use gpui_kit::{
 };
 use kerminal_application::{
     AppError,
-    data_migration::StartupRecoverySummary,
     platform::external_launch::{ExternalActivation, ExternalLaunchOutcome},
     preferences::{
         InterfaceLanguage, SettingsSnapshot, TerminalColorScheme, TerminalSettings, ThemeMode,
@@ -733,14 +731,6 @@ pub struct RootView {
     is_creating_session: bool,
     pending_terminal_creation_owner: Option<PendingTerminalCreationOwner>,
     status: Option<SharedString>,
-    /// 启动自愈/隔离/备份重启后的可关闭提示；只存展示摘要，不持有路径 I/O 能力。
-    startup_recovery_summary: Option<StartupRecoverySummary>,
-    startup_recovery_notice_dismissed: bool,
-    startup_recovery_directory_handler: Option<crate::recovery::StartupRecoveryDirectoryHandler>,
-    /// 桌面后台打开目录失败时的可读原因； Some 时提示内联显示复制路径回退。
-    startup_recovery_open_error: Option<String>,
-    /// 桌面已解析的备份目录展示路径；缺失时复制按钮回退到摘要中的相对路径或目录名。
-    startup_recovery_backup_display_path: Option<String>,
     /// 短提示按已观察消息分代，迟到的自动关闭不能清除之后的提示。
     status_toast_revision: u64,
     status_toast_observed: Option<String>,
@@ -4476,11 +4466,6 @@ impl RootView {
             is_creating_session: false,
             pending_terminal_creation_owner: None,
             status: memory_error.or(content_registration_error),
-            startup_recovery_summary: None,
-            startup_recovery_notice_dismissed: false,
-            startup_recovery_directory_handler: None,
-            startup_recovery_open_error: None,
-            startup_recovery_backup_display_path: None,
             status_toast_revision: 0,
             status_toast_observed: None,
             configuration_recovery,

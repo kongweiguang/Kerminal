@@ -4,7 +4,7 @@
 //!
 //! @author kongweiguang
 
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 
 use gpui_kit::{
     AnyElement, ClickEvent, ClipboardItem, Context, EventEmitter, FocusHandle, IntoElement,
@@ -31,9 +31,7 @@ use crate::{
 
 mod presentation;
 
-pub(crate) use presentation::{
-    RecoveryHeadline, RecoveryTone, WorkbenchRecoveryNotice, workbench_notice,
-};
+pub(crate) use presentation::{RecoveryHeadline, RecoveryTone};
 
 /// 启动恢复时数据目录的真实变更状态；文案必须跟随状态，不能把部分变更说成完全未修改。
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -133,7 +131,7 @@ impl StartupRecoveryFeedback {
     }
 }
 
-/// 工作台自愈提示请求打开的具体备份目录；由桌面宿主解析真实路径。
+/// 恢复窗口请求打开的具体备份目录；由桌面宿主解析真实路径。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum StartupRecoveryBackupTarget {
     /// 数据根内的隔离/恢复目录相对路径。
@@ -141,9 +139,6 @@ pub enum StartupRecoveryBackupTarget {
     /// 与数据根同级的旧根备份目录名。
     PreviousRootBackup(String),
 }
-
-/// 桌面宿主注入的打开目录回调；UI 不直接启动文件管理器。
-pub type StartupRecoveryDirectoryHandler = Arc<dyn Fn(StartupRecoveryBackupTarget) + Send + Sync>;
 
 /// 独立启动恢复视图；可独立于普通工作台、日志和设置服务创建。
 pub struct StartupRecoveryView {

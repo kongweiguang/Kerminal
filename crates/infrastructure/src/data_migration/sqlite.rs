@@ -566,11 +566,7 @@ fn quarantine_command_history_unit(
         RecoveryImpact::FeatureUnavailable,
         Some(detail),
     );
-    let summary = recovery::execute_quarantine(
-        root,
-        &outcome.quarantine,
-        vec![DataMigrationSubsystem::CommandHistory],
-    )?;
+    let summary = recovery::execute_quarantine(root, &outcome.quarantine)?;
     Ok(PreparedSqliteMigration {
         journal: None,
         changed: false,
@@ -578,7 +574,7 @@ fn quarantine_command_history_unit(
     })
 }
 
-/// 当前根隔离只登记实际存在的普通文件，并按调用契约不附加降级子系统声明。
+/// 当前根隔离只登记实际存在的普通文件。
 fn quarantine_current_command_history_unit(
     root: &Path,
     has_database: bool,
@@ -608,7 +604,7 @@ fn quarantine_current_command_history_unit(
         RecoveryImpact::FeatureUnavailable,
         Some(detail),
     );
-    recovery::execute_quarantine(root, &outcome.quarantine, vec![])
+    recovery::execute_quarantine(root, &outcome.quarantine)
 }
 
 /// 只读检查把可恢复布局与已完成布局区分开，外层事务据此决定是否继续提交 marker。

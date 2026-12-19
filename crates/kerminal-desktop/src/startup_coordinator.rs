@@ -22,7 +22,6 @@ use kerminal_application::{
     connections::host_types::HostConfigurationCatalog,
     data_migration::{
         DataMigrationInspection, DataMigrationReport, DataMigrationService, RecoveryAction,
-        StartupRecoverySummary,
     },
 };
 use kerminal_ui::{
@@ -32,9 +31,7 @@ use kerminal_ui::{
 
 use crate::{bootstrap::StartupMigrationError, config_root::ConfigRoot};
 
-pub(crate) use crate::recovery_directory::{
-    RecoveryOpenError, open_directory_in_background, workbench_directory_handler,
-};
+pub(crate) use crate::recovery_directory::{RecoveryOpenError, open_directory_in_background};
 pub(crate) use crate::recovery_support::{RecoveryContextState, presentation_for_parts_with_state};
 pub(crate) use crate::recovery_text::{localized_app_error, localized_recovery_text};
 
@@ -132,25 +129,11 @@ impl StartupContext {
         }
     }
 
-    /// 将成功回执中的变更和备份名并入跨重试状态，供后续失败展示与 Workbench 摘要复用。
+    /// 将成功回执中的变更和备份名并入跨重试状态，供后续恢复窗口失败展示复用。
     ///
     /// @author kongweiguang
     pub fn observe_report(&mut self, report: &DataMigrationReport) {
         self.recovery_state.observe_report(report);
-    }
-
-    /// 成功初始化清除.pending 回执后，仍把已确认的旧根备份名补进最终 Workbench 摘要。
-    ///
-    /// @author kongweiguang
-    pub fn preserve_report_summary(&self, report: &mut DataMigrationReport) {
-        let Some(backup_directory_name) = self.recovery_state.previous_root_backup_name.clone()
-        else {
-            return;
-        };
-        let summary = report.recovery_summary.get_or_insert_with(Default::default);
-        if summary.previous_root_backup_name.is_none() {
-            summary.previous_root_backup_name = Some(backup_directory_name);
-        }
     }
 }
 
@@ -329,13 +312,6 @@ pub(crate) fn presentation_with_error(
     }))
     .unwrap_or_else(|_| "{\"error\":\"diagnostic serialization unavailable\"}".to_owned());
     projected
-}
-
-/// 供调用方根据摘要选择内置插件模式；空摘要不改变正常插件启动契约。
-///
-/// @author kongweiguang
-pub(crate) fn summary_requires_builtin_plugins(summary: Option<&StartupRecoverySummary>) -> bool {
-    summary.is_some_and(StartupRecoverySummary::uses_builtin_plugins_only)
 }
 
 /// 将动作映射到视图忙态，目录、复制和退出不占用迁移事务状态。

@@ -1,4 +1,4 @@
-//! 启动恢复窗口与工作台自愈提示的纯展示投影。
+//! 启动恢复窗口的纯展示投影。
 //!
 //! 只把受控 DTO 转成人类可读的双语说明，不访问文件系统，也不推导新的恢复策略。
 //!
@@ -8,15 +8,12 @@ use gpui_kit::{SharedString, assets::IconName};
 use kerminal_application::data_migration::{
     DataMigrationBlocker, DataMigrationInspection, DataMigrationIssue, DataMigrationReadiness,
     DataMigrationSubsystem, PluginLayoutReadiness, RecoveryAction, RecoveryImpact,
-    StartupDisposition, StartupRecoverySummary,
+    StartupDisposition,
 };
 
 use crate::locale::text;
 
-use super::{
-    StartupRecoveryBackupTarget, StartupRecoveryBusyState, StartupRecoveryDataState,
-    StartupRecoveryPresentation,
-};
+use super::{StartupRecoveryBusyState, StartupRecoveryDataState, StartupRecoveryPresentation};
 
 /// 恢复窗口标题区的语义语气；颜色只从当前主题令牌解析。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -41,15 +38,6 @@ pub(crate) struct RecoveryIssueRow {
     pub subsystem: SharedString,
     pub description: SharedString,
     pub relative_path: Option<String>,
-}
-
-/// 工作台自愈提示的展示投影，不持有任何文件系统或窗口能力。
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct WorkbenchRecoveryNotice {
-    pub lines: Vec<SharedString>,
-    pub degraded: Option<SharedString>,
-    pub backup_name: Option<String>,
-    pub backup_target: Option<StartupRecoveryBackupTarget>,
 }
 
 /// 将恢复动作映射为界面短标签；打开确认步骤的动作保留单字符省略号。
@@ -168,30 +156,6 @@ fn action_is_offered(presentation: &StartupRecoveryPresentation, action: Recover
     presentation.inspection.as_ref().is_none_or(|inspection| {
         inspection.available_actions.is_empty() || inspection.available_actions.contains(&action)
     })
-}
-
-/// 从受控摘要解析桌面宿主应打开的备份目标；备份重置优先指向同级旧根备份。
-///
-/// @author kongweiguang
-pub(crate) fn backup_target(
-    summary: &StartupRecoverySummary,
-) -> Option<StartupRecoveryBackupTarget> {
-    if let Some(name) = summary
-        .previous_root_backup_name
-        .as_deref()
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-    {
-        return Some(StartupRecoveryBackupTarget::PreviousRootBackup(
-            name.to_owned(),
-        ));
-    }
-    summary
-        .recovery_dir_relative_path
-        .as_deref()
-        .map(str::trim)
-        .filter(|path| !path.is_empty())
-        .map(|path| StartupRecoveryBackupTarget::RecoveryDirectory(path.to_owned()))
 }
 
 /// 恢复窗口标题区文案；只有 `Untouched` 才声明原始文件未被修改，不把内部代码放进标题。
@@ -327,20 +291,6 @@ pub(crate) fn headline(presentation: &StartupRecoveryPresentation) -> RecoveryHe
             .issues
             .iter()
             .any(|issue| issue.code.eq_ignore_ascii_case("unknown_non_empty_root"));
-    let plugin_layout = inspection.plugin_layout == PluginLayoutReadiness::Blocked
-        || inspection.blockers.iter().any(|blocker| {
-            matches!(
-                blocker,
-                DataMigrationBlocker::PluginLayoutUnsupportedMaterial
-                    | DataMigrationBlocker::PluginLayoutStateInvalid { .. }
-                    | DataMigrationBlocker::PluginLayoutResidualMaterial
-            )
-        })
-        || inspection
-            .issues
-            .iter()
-            .any(|issue| issue.subsystem == DataMigrationSubsystem::Plugins);
-
     if future_version {
         return RecoveryHeadline {
             tone: RecoveryTone::Warning,
@@ -376,17 +326,6 @@ pub(crate) fn headline(presentation: &StartupRecoveryPresentation) -> RecoveryHe
             body: text(
                 "这个目录不是空的，也不是 Kerminal 能识别的数据目录，因此已暂停启动。",
                 "This folder isn't empty and isn't a recognized Kerminal data folder, so startup was paused.",
-            ),
-            reassurance,
-        };
-    }
-    if plugin_layout {
-        return RecoveryHeadline {
-            tone: RecoveryTone::Warning,
-            title: text("插件数据需要检查", "Plugin data needs attention"),
-            body: text(
-                "部分插件文件无法安全迁移或归属不明确，Kerminal 已暂停启动。",
-                "Some plugin files can't be migrated safely or have unclear ownership, so startup was paused.",
             ),
             reassurance,
         };
@@ -586,7 +525,7 @@ fn push_issue_row(rows: &mut Vec<RecoveryIssueRow>, row: RecoveryIssueRow) {
     rows.push(row);
 }
 
-/// 子系统使用统一产品术语，和状态摘要、详情列表、工作台降级提示共用同一词典。
+/// 子系统使用统一产品术语，供恢复状态摘要与详情列表共享同一词典。
 ///
 /// @author kongweiguang
 fn subsystem_label_pair(subsystem: DataMigrationSubsystem) -> (&'static str, &'static str) {
@@ -951,85 +890,4 @@ pub(crate) fn sanitize_relative_path(value: &str) -> Option<String> {
         return None;
     }
     Some(components.join("/"))
-}
-
-/// 工作台自愈提示把隔离、独立目录、备份重启与降级子系统合并为一条安静摘要。
-///
-/// @author kongweiguang
-pub(crate) fn workbench_notice(summary: &StartupRecoverySummary) -> WorkbenchRecoveryNotice {
-    let mut lines = Vec::new();
-    if summary
-        .previous_root_backup_name
-        .as_deref()
-        .is_some_and(|name| !name.trim().is_empty())
-    {
-        lines.push(text(
-            "已备份原数据并初始化全新工作区",
-            "Original data was backed up and a fresh workspace was initialized",
-        ));
-    }
-    if summary.isolated_workspace {
-        lines.push(text(
-            "已使用独立数据目录启动，原有目录保持原位。",
-            "Started with a separate data folder; the original folder remains in place.",
-        ));
-    }
-    if !summary.items.is_empty() {
-        let count = summary.items.len();
-        lines.push(text(
-            format!("已自动隔离 {count} 个异常文件，原文件已安全保留"),
-            if count == 1 {
-                "Quarantined 1 abnormal file; the original is safely preserved".to_owned()
-            } else {
-                format!("Quarantined {count} abnormal files; originals are safely preserved")
-            },
-        ));
-    }
-    let mut degraded = if summary.degraded_subsystems.is_empty() {
-        None
-    } else if summary.uses_builtin_plugins_only() && summary.degraded_subsystems.len() == 1 {
-        Some(text(
-            "外部插件已停用，仅使用内置插件",
-            "External plugins are disabled; built-in plugins only",
-        ))
-    } else {
-        let zh = summary
-            .degraded_subsystems
-            .iter()
-            .map(|subsystem| subsystem_label_pair(*subsystem).0)
-            .collect::<Vec<_>>()
-            .join("、");
-        let en = summary
-            .degraded_subsystems
-            .iter()
-            .map(|subsystem| subsystem_label_pair(*subsystem).1)
-            .collect::<Vec<_>>()
-            .join(", ");
-        Some(text(
-            format!("部分功能已降级：{zh}"),
-            format!("Some features are degraded: {en}"),
-        ))
-    };
-    if lines.is_empty() {
-        if let Some(degraded_line) = degraded.take() {
-            lines.push(degraded_line);
-        } else {
-            lines.push(text(
-                "已自动恢复启动数据",
-                "Startup data was recovered automatically",
-            ));
-        }
-    }
-    let backup_name = summary
-        .previous_root_backup_name
-        .as_deref()
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .map(str::to_owned);
-    WorkbenchRecoveryNotice {
-        lines,
-        degraded,
-        backup_name,
-        backup_target: backup_target(summary),
-    }
 }

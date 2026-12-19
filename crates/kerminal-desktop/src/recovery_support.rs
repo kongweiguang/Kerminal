@@ -17,7 +17,7 @@ use kerminal_application::{
 };
 use kerminal_ui::{StartupRecoveryDataState, StartupRecoveryPresentation};
 
-/// 跨重试保留的桌面恢复事实；展示状态由这些证据推导，不把未知失败伪装成未修改。
+/// 跨重试保留的桌面恢复事实；恢复窗口展示状态由这些证据推导，不把未知失败伪装成未修改。
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Default)]

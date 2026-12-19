@@ -126,18 +126,14 @@ impl PluginQuarantineReport {
             .collect()
     }
 
-    /// 生成工作台恢复摘要；受保护布局即使没有隔离项也要标记插件子系统降级。
+    /// 生成工作台恢复摘要；内置模式由 `PluginLayoutInspection::requires_builtin_only()` 单独表达，
+    /// 不再混入恢复摘要制造全局降级标记。
     ///
     /// @author kongweiguang
     pub fn recovery_summary(&self) -> StartupRecoverySummary {
         StartupRecoverySummary {
             recovery_dir_relative_path: self.recovery_dir_relative_path.clone(),
             items: self.recovered_items(),
-            degraded_subsystems: if self.builtin_only {
-                vec![DataMigrationSubsystem::Plugins]
-            } else {
-                Vec::new()
-            },
             isolated_workspace: false,
             previous_root_backup_name: None,
         }

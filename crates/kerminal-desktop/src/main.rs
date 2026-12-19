@@ -78,9 +78,7 @@ use gpui_pre::{
 };
 use kerminal_application::{
     AppError, AppResult,
-    data_migration::{
-        DataMigrationInspection, DataMigrationReport, DataMigrationSubsystem, RecoveryAction,
-    },
+    data_migration::{DataMigrationInspection, DataMigrationReport, RecoveryAction},
     platform::ExternalActivation,
     platform::window_state::{
         WindowStateLoad, WindowStateRepository, WindowStateUnavailableReason,
@@ -116,7 +114,7 @@ use crate::startup_coordinator::{
     DesktopStartupCoordinator, DesktopStartupPhase, RecoveryOpenError, RecoveryWindow,
     StartupContext, busy_state_for, localized_app_error, open_directory_in_background,
     open_recovery_window, presentation_for_context, presentation_for_failure,
-    presentation_with_error, summary_requires_builtin_plugins, workbench_directory_handler,
+    presentation_with_error,
 };
 #[cfg(target_os = "macos")]
 use gpui_kit::{
@@ -188,14 +186,14 @@ struct WorkbenchLaunch {
     host_list_telemetry: Option<Arc<Mutex<serde_json::Value>>>,
 }
 
-/// 窗口已创建但尚未提交的工作台；日志初始化完成后才关闭恢复窗口并切换实例身份。
+/// 窗口已创建但尚未提交的工作台；日志初始化尝试结束后关闭恢复窗口并切换实例身份，失败不阻断。
 struct PendingWorkbenchOpen {
-    window: gpui_kit::AnyWindowHandle,
+    _window: gpui_kit::AnyWindowHandle,
     context: StartupContext,
     presentation: StartupRecoveryPresentation,
     instance_id: String,
     switch_instance: bool,
-    logging_task: tokio::task::JoinHandle<AppResult<()>>,
+    logging_task: tokio::task::JoinHandle<()>,
 }
 
 /// 初次启动只有两种可见结果：已装配的工作台，或不装配任何运行态服务的恢复会话。
@@ -694,7 +692,7 @@ fn run_application(
             Ok(())
         }
         SingleApplication::PrimaryInstance(primary) => {
-            // 根与 marker 门禁先于外部插件枚举；降级不能绕过迁移或变成系统致命弹窗。
+            // 根与 marker 门禁先于外部插件枚举；内置模式不能绕过迁移或变成系统致命弹窗。
             let legacy_window_state = bootstrap::legacy_window_state_path(false);
             let prepared_migration = bootstrap::prepare_migration_service(
                 config_root.as_path(),
@@ -885,9 +883,7 @@ async fn prepare_composition(
     host_list_acceptance: bool,
 ) -> Result<PreparedComposition, Box<StartupPreparationError>> {
     let mut context = context;
-    let mut report = report;
     context.observe_report(&report);
-    context.preserve_report_summary(&mut report);
     let failure_context = context.clone();
     prepare_composition_inner(
         runtime,
@@ -916,24 +912,13 @@ async fn prepare_composition(
 async fn prepare_composition_inner(
     runtime: tokio::runtime::Handle,
     context: StartupContext,
-    mut report: DataMigrationReport,
+    report: DataMigrationReport,
     instance_id: String,
     #[cfg(all(feature = "acceptance-metrics", feature = "right-rail-acceptance"))]
     host_list_acceptance: bool,
 ) -> AppResult<PreparedComposition> {
-    let builtin_plugins_only = startup_requires_builtin_plugins(&context, &report)?;
-    if builtin_plugins_only {
-        let summary = report.recovery_summary.get_or_insert_with(Default::default);
-        if !summary
-            .degraded_subsystems
-            .contains(&DataMigrationSubsystem::Plugins)
-        {
-            summary
-                .degraded_subsystems
-                .push(DataMigrationSubsystem::Plugins);
-        }
-    }
     let (options, _) = plugins::arguments::PluginStartupOptions::current()?;
+    let builtin_plugins_only = startup_requires_builtin_plugins(&context, options.safe_mode)?;
     let storage = kerminal_infrastructure::storage::StorageCoordinator::new(context.root.as_path());
     let startup_plugins = if builtin_plugins_only {
         Arc::new(
@@ -977,6 +962,8 @@ async fn prepare_composition_inner(
         }
         return Err(error);
     }
+    // 设置读取失败时 install_external_plugins 会安静保留内置工作台；同样不得提交外置首帧健康标记。
+    let builtin_plugins_only = builtin_plugins_only || !composition.has_external_plugins();
     let window_state_repository: Arc<dyn WindowStateRepository> =
         Arc::new(WindowStateStore::new(composition.storage_coordinator()));
     let window_state_load = match window_state_repository.load().await {
@@ -1016,20 +1003,28 @@ async fn prepare_composition_inner(
     })
 }
 
-/// 汇总恢复摘要、受保护布局和只读外部目录降级，选择真正的内置插件启动而非普通 boot 事务。
+/// 以插件目录的实际只读检查结果选择内置模式；显式 safe-mode 优先，恢复摘要不参与该决策。
+/// 自动安全模式仍由 `StartupPlugins` 的启动事务判定，避免把崩溃恢复状态固化成用户参数。
+/// 调用前根迁移门禁已经完成，因此插件检查本身失败只保守退回内置能力，不把局部目录问题升级成恢复窗口。
 ///
 /// @author kongweiguang
-fn startup_requires_builtin_plugins(
-    context: &StartupContext,
-    report: &DataMigrationReport,
-) -> AppResult<bool> {
-    if summary_requires_builtin_plugins(report.recovery_summary.as_ref()) {
+fn startup_requires_builtin_plugins(context: &StartupContext, safe_mode: bool) -> AppResult<bool> {
+    if safe_mode {
         return Ok(true);
     }
-    if kerminal_infrastructure::data_migration::plugins::inspect(context.root.as_path())
-        .map_err(|source| AppError::infrastructure_with_source("检查插件启动模式失败", source))?
-        .requires_builtin_only()
-    {
+    let inspection =
+        match kerminal_infrastructure::plugins::inspection::inspect(context.root.as_path()) {
+            Ok(inspection) => inspection,
+            Err(error) => {
+                tracing::warn!(
+                    event = "PLUGIN_STARTUP_BUILTIN_FALLBACK",
+                    code = error.public_code().as_str(),
+                    "插件启动模式检查失败，本次仅启动内置能力"
+                );
+                return Ok(true);
+            }
+        };
+    if inspection.requires_builtin_only() {
         return Ok(true);
     }
     match plugin_catalogs::offline_catalogs(context.root.as_path()) {
@@ -1038,31 +1033,46 @@ fn startup_requires_builtin_plugins(
             tracing::warn!(
                 event = "PLUGIN_STARTUP_BUILTIN_FALLBACK",
                 code = error.public_code().as_str(),
-                "外部插件只读目录降级，本次仅启动内置能力"
+                "外部插件只读目录不可用，本次仅启动内置能力"
             );
             Ok(true)
         }
     }
 }
 
-/// 进程只初始化一次文件日志；保护根在迁移成功前不会进入此函数，重试也不会重复注册 subscriber。
+/// 进程只初始化一次文件日志；失败时回退到 stderr，绝不把可恢复的日志问题升级成启动阻断。
+/// 返回是否已有可用的 tracing subscriber，供迁移摘要选择结构化日志或直接 stderr 输出。
 ///
 /// @author kongweiguang
-fn initialize_logging_once(root: &Path, logging: &SharedLogGuard) -> AppResult<()> {
-    let mut slot = logging
-        .lock()
-        .map_err(|_| AppError::infrastructure("桌面日志状态不可用"))?;
+fn initialize_logging_once(root: &Path, logging: &SharedLogGuard) -> bool {
+    let mut slot = match logging.lock() {
+        Ok(slot) => slot,
+        Err(poisoned) => poisoned.into_inner(),
+    };
     if slot.is_some() {
-        return Ok(());
+        return true;
     }
-    let guard = logging::initialize(root).map_err(|error| {
-        AppError::infrastructure_with_source(
-            "Kerminal 无法初始化诊断日志",
-            io::Error::other(error.to_string()),
-        )
-    })?;
-    *slot = Some(guard);
-    Ok(())
+    match logging::initialize(root) {
+        Ok(guard) => {
+            *slot = Some(guard);
+            true
+        }
+        Err(_) => {
+            // 错误正文可能含完整用户路径，因此只记录固定事件码，不回显底层 error。
+            eprintln!("Kerminal 文件日志初始化失败，回退到 stderr。");
+            tracing::warn!(
+                event = "DESKTOP_FILE_LOGGING_UNAVAILABLE",
+                code = "infrastructure"
+            );
+            match logging::initialize_stderr() {
+                Ok(()) => true,
+                Err(_) => {
+                    eprintln!("Kerminal stderr 日志初始化失败，使用直接 stderr 诊断。");
+                    false
+                }
+            }
+        }
+    }
 }
 
 /// 在宿主接管前回收装配服务；任何提前返回都不能只 drop 存储和运行时句柄。
@@ -1941,14 +1951,7 @@ fn run_native_ui(
                         let presentation = launch.presentation.clone();
                         set_startup_phase(&shared, DesktopStartupPhase::Composing);
                         match open_workbench(launch, &shared, cx) {
-                            Ok(pending) => complete_workbench_open(
-                                pending,
-                                &shared,
-                                None,
-                                context,
-                                presentation,
-                                cx,
-                            ),
+                            Ok(pending) => complete_workbench_open(pending, &shared, None, cx),
                             Err(open_error) => {
                                 set_startup_phase(&shared, DesktopStartupPhase::Recovering);
                                 track_host_cleanup(&shared);
@@ -2550,7 +2553,7 @@ fn track_primary_cleanup(
     shared.launch_state.borrow_mut().cleanup_tasks.push(task);
 }
 
-/// 只有工作台窗口及最终日志初始化成功后才切换身份；旧监听器使用独立预算异步回收。
+/// 工作台窗口创建且日志初始化尝试结束后切换身份；日志失败不阻断，旧监听器使用独立预算异步回收。
 ///
 /// @author kongweiguang
 fn commit_workbench_instance(shared: &UiShared, instance_id: &str, switch_instance: bool) {
@@ -2657,19 +2660,7 @@ fn handle_recovery_result(
                     set_startup_phase(&shared, DesktopStartupPhase::Composing);
                     match open_workbench(launch, &shared, cx) {
                         Ok(pending) => {
-                            let (failure_context, failure_presentation) = if switch_instance {
-                                (previous_context, previous_presentation)
-                            } else {
-                                (context, presentation)
-                            };
-                            complete_workbench_open(
-                                pending,
-                                &shared,
-                                Some(session.clone()),
-                                failure_context,
-                                failure_presentation,
-                                cx,
-                            );
+                            complete_workbench_open(pending, &shared, Some(session.clone()), cx);
                         }
                         Err(open_error) => {
                             set_startup_phase(&shared, DesktopStartupPhase::Recovering);
@@ -3111,21 +3102,6 @@ fn open_workbench(
         root.update(cx, |root, _| {
             root.set_window_coordinator(desktop_windows.borrow().coordinator.clone())
         });
-        if let Some(summary) = report
-            .recovery_summary
-            .clone()
-            .filter(|summary| !summary.is_empty())
-        {
-            let handler = workbench_directory_handler(
-                context.root.as_path().to_path_buf(),
-                runtime_handle.clone(),
-                &root,
-                cx,
-            );
-            root.update(cx, |root, cx| {
-                root.set_startup_recovery_notice(Some(summary), Some(handler), cx);
-            });
-        }
         desktop_windows.borrow_mut().primary = Some((root.downgrade(), window.window_handle()));
         // 性能驱动只在显式报告环境变量下运行，复用正式实例与共享执行器。
         #[cfg(all(feature = "acceptance-metrics", feature = "right-rail-acceptance"))]
@@ -3417,13 +3393,14 @@ fn open_workbench(
             ));
         }
     };
-    let logging = shared.logging.clone();
+    let log_state = shared.logging.clone();
     let root = pending_context.root.clone();
-    let logging_task = shared
-        .runtime_handle
-        .spawn_blocking(move || initialize_logging_once(root.as_path(), &logging));
+    let logging_task = shared.runtime_handle.spawn_blocking(move || {
+        let tracing_ready = initialize_logging_once(root.as_path(), &log_state);
+        logging::report_migration(&report, tracing_ready);
+    });
     Ok(PendingWorkbenchOpen {
-        window,
+        _window: window,
         context: pending_context,
         presentation: pending_presentation,
         instance_id,
@@ -3432,80 +3409,41 @@ fn open_workbench(
     })
 }
 
-/// 等待最终根的日志初始化；只有成功回执才提交实例并关闭恢复窗口。
+/// 等待日志初始化回执；日志失败只降级诊断输出，工作台仍提交实例并关闭恢复窗口。
 ///
 /// @author kongweiguang
 fn complete_workbench_open(
     pending: PendingWorkbenchOpen,
     shared: &UiShared,
     recovery: Option<Rc<RefCell<RecoverySession>>>,
-    failure_context: StartupContext,
-    failure_presentation: StartupRecoveryPresentation,
     cx: &mut App,
 ) {
-    let failure_language = failure_presentation.preferred_language;
     let shared = shared.clone();
     cx.spawn(async move |cx| {
         let PendingWorkbenchOpen {
-            window,
+            _window,
             context,
             presentation,
             instance_id,
             switch_instance,
             logging_task,
         } = pending;
-        let result = logging_task.await;
+        let logging_result = logging_task.await;
         cx.update(|cx| {
-            let result = match result {
-                Ok(Ok(())) => Ok(()),
-                Ok(Err(error)) => Err(localized_app_error(&error, failure_language)),
-                Err(_) => {
-                    let error = AppError::infrastructure("日志初始化任务意外终止");
-                    Err(localized_app_error(&error, failure_language))
-                }
-            };
-            match result {
-                Ok(()) => {
-                    commit_workbench_instance(&shared, &instance_id, switch_instance);
-                    if let Some(session) = recovery {
-                        session.borrow_mut().context = context;
-                        session.borrow_mut().presentation = presentation;
-                        let window = session.borrow_mut().window.take();
-                        if let Some(window) = window {
-                            window.close(cx);
-                        }
-                    }
-                    set_startup_phase(&shared, DesktopStartupPhase::Running);
-                }
-                Err(message) => {
-                    let _ = window.update(cx, |_, window, _| window.remove_window());
-                    set_startup_phase(&shared, DesktopStartupPhase::Recovering);
-                    track_host_cleanup(&shared);
-                    let error = AppError::infrastructure("工作台日志初始化失败");
-                    let presentation = presentation_with_error(&failure_presentation, &error);
-                    if let Some(session) = recovery {
-                        apply_recovery_failure(
-                            &session,
-                            failure_context,
-                            presentation,
-                            message,
-                            cx,
-                        );
-                    } else {
-                        match show_recovery_session(&shared, failure_context, presentation, cx) {
-                            Ok(session) => set_recovery_feedback(
-                                &session,
-                                StartupRecoveryFeedback::error(message),
-                                cx,
-                            ),
-                            Err(error) => {
-                                record_startup_error(&shared.startup_error, error);
-                                cx.quit();
-                            }
-                        }
-                    }
+            if logging_result.is_err() {
+                // JoinError 不包含可安全记录的用户数据；直接stderr即可，不能因此关闭工作台。
+                eprintln!("Kerminal 启动日志任务意外终止，工作台继续运行。");
+            }
+            commit_workbench_instance(&shared, &instance_id, switch_instance);
+            if let Some(session) = recovery {
+                session.borrow_mut().context = context;
+                session.borrow_mut().presentation = presentation;
+                let window = session.borrow_mut().window.take();
+                if let Some(window) = window {
+                    window.close(cx);
                 }
             }
+            set_startup_phase(&shared, DesktopStartupPhase::Running);
         });
     })
     .detach();

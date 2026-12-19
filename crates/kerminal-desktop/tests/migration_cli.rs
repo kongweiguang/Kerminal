@@ -462,7 +462,7 @@ fn blocked_dry_run_reports_failure_without_modifying_unknown_data() {
     assert_eq!(snapshot(root.path()), before);
 }
 
-/// 没有 Kerminal 签名的非空根不再被旧的 UnknownNonEmptyRoot 规则误阻断，外国文件原样保留。
+/// 非空且无法确认归属的根仍进入保护分流，dry-run/apply 都不能初始化或改写外国文件。
 ///
 /// @author kongweiguang
 #[test]
@@ -474,19 +474,66 @@ fn unknown_non_empty_root_dry_run_and_apply_preserve_foreign_files() {
 
     let dry_run = run_migration(root.path(), "--dry-run");
     let dry_document = document(&dry_run);
-    assert!(dry_run.status.success());
-    assert_eq!(dry_document["ok"], true);
-    assert_eq!(dry_document["inspection"]["readiness"], "fresh");
+    assert!(!dry_run.status.success());
+    assert_eq!(dry_document["ok"], false);
+    assert_eq!(dry_document["disposition"], "recoveryRequired");
+    assert_eq!(dry_document["inspection"]["readiness"], "blocked");
     assert_eq!(snapshot(root.path()), before);
 
     let apply = run_migration(root.path(), "--apply");
     let apply_document = document(&apply);
-    assert!(apply.status.success());
-    assert_eq!(apply_document["ok"], true);
-    assert_eq!(apply_document["report"]["outcome"], "initialized");
-    assert!(apply_document.get("recoverySummary").is_some());
+    assert!(!apply.status.success());
+    assert_eq!(apply_document["ok"], false);
+    assert_eq!(apply_document["recoverySummary"], Value::Null);
     assert_eq!(fs::read(&foreign).expect("foreign bytes"), b"foreign-data");
-    assert!(root.path().join(".kerminal-format.toml").is_file());
+    assert!(!root.path().join(".kerminal-format.toml").exists());
+    assert_eq!(snapshot(root.path()), before);
+}
+
+/// apply 的恢复回执只保留隔离统计和受控字段，不扩展工作台展示契约。
+///
+/// @author kongweiguang
+#[test]
+fn apply_recovery_summary_keeps_compact_quarantine_shape() {
+    let root = tempfile::tempdir().expect("isolated recovery summary root");
+    fs::write(
+        root.path().join(".kerminal-format.toml"),
+        b"data_format = 4\nmigration_contract = 5\n",
+    )
+    .expect("current marker");
+    fs::create_dir_all(root.path().join("plugins").join(".migration"))
+        .expect("legacy plugin residue directory");
+    fs::write(
+        root.path()
+            .join("plugins")
+            .join(".migration")
+            .join("old.txt"),
+        b"legacy plugin residue",
+    )
+    .expect("local plugin residue fixture");
+
+    let output = run_migration(root.path(), "--apply");
+    let document = document(&output);
+    assert!(
+        output.status.success(),
+        "local damage must not block apply: {document}"
+    );
+    let summary = document["recoverySummary"]
+        .as_object()
+        .expect("quarantine should return a recovery summary");
+    assert!(summary["items"].is_array());
+    for key in summary.keys() {
+        assert!(
+            matches!(
+                key.as_str(),
+                "recoveryDirRelativePath"
+                    | "items"
+                    | "isolatedWorkspace"
+                    | "previousRootBackupName"
+            ),
+            "unexpected recovery summary field: {key}"
+        );
+    }
 }
 
 /// 契约 3 是已知旧格式：dry-run 可读，apply 真正升级，而不是走已删除的 beta 豁免。

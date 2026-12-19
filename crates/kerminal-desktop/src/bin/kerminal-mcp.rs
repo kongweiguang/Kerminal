@@ -229,8 +229,8 @@ fn run_stdio_server(explicit_root: Option<PathBuf>) -> AppResult<()> {
 
 /// 只读加载当前存储根下的插件注册表、主机配置目录与已启用外部插件清单。
 ///
-/// 复用 `PluginStore::read_static_catalog` 与 `plugin_catalogs::catalogs_for_plugins`，绝不写入
-/// 桌面启动事务或安全模式标记，并向无头组合根提供已启用插件列表以暴露 `contributes.mcp_tools`。
+/// 外部插件布局、包或声明异常只回退到内置目录，不写启动事务、状态或恢复材料；
+/// 根目录门禁已在调用前完成，因此这里不会把未来根或未知根误当成可降级插件问题。
 ///
 /// @author kongweiguang
 fn load_headless_plugins(
@@ -240,16 +240,53 @@ fn load_headless_plugins(
     crate::plugin_catalogs::PluginCatalogs,
     Vec<Arc<PreparedPlugin>>,
 )> {
+    let inspection = match kerminal_infrastructure::plugins::inspection::inspect(storage.root()) {
+        Ok(inspection) => inspection,
+        Err(error) => {
+            // 根门禁已在调用前完成；插件目录读取失败只关闭外置能力，不能反向放行受保护根。
+            tracing::warn!(
+                event = "HEADLESS_PLUGIN_BUILTIN_FALLBACK",
+                code = error.public_code().as_str(),
+            );
+            return builtin_headless_plugins();
+        }
+    };
+    if inspection.requires_builtin_only()
+        || !inspection.readiness().is_settled()
+        || !inspection.issues().is_empty()
+    {
+        tracing::warn!(
+            event = "HEADLESS_PLUGIN_BUILTIN_FALLBACK",
+            code = "conflict",
+        );
+        return builtin_headless_plugins();
+    }
+
     let store = PluginStore::new(storage)
         .map_err(|source| AppError::infrastructure_with_source("读取插件存储失败", source))?;
-    let platform =
-        Platform::current().ok_or_else(|| AppError::unsupported("当前平台不支持独立插件"))?;
-    let snapshot = store
-        .read_static_catalog(&ProtocolBootValidator {
-            host_api: HOST_API_VERSION.into(),
-            platform,
-        })
-        .map_err(|source| AppError::infrastructure_with_source("读取插件只读快照失败", source))?;
+    let Some(platform) = Platform::current() else {
+        return builtin_headless_plugins();
+    };
+    let snapshot = match store.read_static_catalog(&ProtocolBootValidator {
+        host_api: HOST_API_VERSION.into(),
+        platform,
+    }) {
+        Ok(snapshot) => snapshot,
+        Err(_) => {
+            tracing::warn!(
+                event = "HEADLESS_PLUGIN_BUILTIN_FALLBACK",
+                code = "infrastructure",
+            );
+            return builtin_headless_plugins();
+        }
+    };
+    if !snapshot.rejected.is_empty() {
+        tracing::warn!(
+            event = "HEADLESS_PLUGIN_BUILTIN_FALLBACK",
+            code = "configuration_corrupt",
+        );
+        return builtin_headless_plugins();
+    }
     let all_plugins = snapshot
         .plugins
         .iter()
@@ -261,8 +298,28 @@ fn load_headless_plugins(
         .filter(|plugin| plugin.enabled)
         .map(|plugin| Arc::new(plugin.manifest.clone()))
         .collect::<Vec<_>>();
-    let catalogs = plugin_catalogs::catalogs_for_plugins(&all_plugins, &enabled_plugins, locale)?;
+    let catalogs =
+        match plugin_catalogs::catalogs_for_plugins(&all_plugins, &enabled_plugins, locale) {
+            Ok(catalogs) => catalogs,
+            Err(_) => {
+                tracing::warn!(
+                    event = "HEADLESS_PLUGIN_BUILTIN_FALLBACK",
+                    code = "configuration_corrupt",
+                );
+                return builtin_headless_plugins();
+            }
+        };
     Ok((catalogs, enabled_plugins))
+}
+
+/// 构造零外部插件的无头目录；该路径不创建插件目录、锁、boot marker 或恢复文件。
+///
+/// @author kongweiguang
+fn builtin_headless_plugins() -> AppResult<(
+    crate::plugin_catalogs::PluginCatalogs,
+    Vec<Arc<PreparedPlugin>>,
+)> {
+    Ok((plugin_catalogs::builtin_catalogs()?, Vec::new()))
 }
 
 /// 监听中断、终止与控制台/会话关闭信号并转发为统一取消令牌，确保客户端终止进程时能有序释放 PTY 与 SSH 资源。

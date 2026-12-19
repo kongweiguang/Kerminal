@@ -114,7 +114,7 @@ impl HeadlessCoreComposition {
         runtime: Handle,
         plugins: Arc<PluginRegistry>,
         host_types: Arc<HostConfigurationCatalog>,
-        enabled_plugins: Vec<Arc<PreparedPlugin>>,
+        mut enabled_plugins: Vec<Arc<PreparedPlugin>>,
         locale: String,
         storage: StorageCoordinator,
     ) -> AppResult<Self> {
@@ -182,8 +182,12 @@ impl HeadlessCoreComposition {
         )))
         .with_local_environment_resolver(vault_credential_resolver);
 
-        let (sftp_settings, auto_reconnect_enabled, theme_name) =
+        let (sftp_settings, auto_reconnect_enabled, theme_name, settings_available) =
             initial_headless_settings(&preferences, writable).await?;
+        if !settings_available {
+            // 设置不可读或仓储处于只读恢复态时，只保留内置能力，不启动外置进程。
+            enabled_plugins.clear();
+        }
         let sftp_transfer_policy = SftpTransferPolicyStore::new(sftp_settings)?;
 
         let session_logs = SessionLogStore::open(storage.clone())?;
@@ -593,17 +597,28 @@ fn build_headless_process_specs(
 async fn initial_headless_settings(
     preferences: &PreferencesService,
     writable: bool,
-) -> AppResult<(SftpPerformanceSettings, bool, &'static str)> {
+) -> AppResult<(SftpPerformanceSettings, bool, &'static str, bool)> {
     if !writable {
-        return Ok((SftpPerformanceSettings::default(), false, "dark"));
+        return Ok((SftpPerformanceSettings::default(), false, "dark", false));
     }
-    let settings = preferences.load_settings().await?.settings;
+    let settings = match preferences.load_settings().await {
+        Ok(loaded) => loaded.settings,
+        Err(error) => {
+            // 无头入口同样不能因局部设置损坏而拒绝启动；默认关闭自动重连，
+            // 且不把默认快照写回原文件，仓储仍保留原有的只读与 CAS 保护。
+            tracing::warn!(
+                event = "DESKTOP_SETTINGS_LOAD_FALLBACK",
+                code = error.public_code().as_str(),
+            );
+            return Ok((SftpPerformanceSettings::default(), false, "dark", false));
+        }
+    };
     let theme = match settings.theme_mode {
         ThemeMode::Dark => "dark",
         ThemeMode::Light => "light",
         ThemeMode::System => "system",
     };
-    Ok((settings.sftp, settings.terminal.auto_reconnect, theme))
+    Ok((settings.sftp, settings.terminal.auto_reconnect, theme, true))
 }
 
 /// 统一记录固定资源名的脱敏退出诊断，避免把路径或底层错误正文写入日志。

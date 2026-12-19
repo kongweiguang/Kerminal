@@ -7,9 +7,13 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use kerminal_application::data_migration::{
+    DataMigrationOutcome, DataMigrationReport, DataMigrationSubsystem, RecoveredItem,
+    RecoveryImpact, StartupRecoverySummary,
+};
 use tracing_subscriber::{EnvFilter, fmt::MakeWriter};
 
-use super::RedactedFields;
+use super::{RedactedFields, report_migration};
 
 /// 固定宿主阶段及回执两端经真实格式器仍可检索；动态错误正文保持脱敏，不扩张敏感边界。
 ///
@@ -170,6 +174,82 @@ fn ime_diagnostics_preserve_stages_without_text_or_resource_identity() {
     }
     assert!(!output.contains("synthetic-private"));
     assert!(!output.contains("987654"));
+}
+
+/// 迁移摘要只保留计数、subsystem 和安全 reason_code，恢复路径与正文一律不出现在日志中。
+///
+/// @author kongweiguang
+#[test]
+fn migration_summary_preserves_counts_without_recovery_paths_or_payloads() {
+    let output = Arc::new(Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::fmt()
+        .with_env_filter(EnvFilter::new("trace"))
+        .fmt_fields(RedactedFields)
+        .with_writer(BufferFactory(Arc::clone(&output)))
+        .finish();
+    let report = DataMigrationReport {
+        outcome: DataMigrationOutcome::Migrated,
+        changed_file_count: 3,
+        resumed: true,
+        backup_relative_path: Some(".kerminal-recovery/private-backup".to_owned()),
+        backup_relative_paths: vec![".kerminal-recovery/private-backup".to_owned()],
+        plugin_layout: None,
+        recovery_summary: Some(StartupRecoverySummary {
+            recovery_dir_relative_path: Some(".kerminal-recovery/private-backup".to_owned()),
+            items: vec![
+                RecoveredItem {
+                    subsystem: DataMigrationSubsystem::Plugins,
+                    original_relative_path: "plugins/private-manifest.json".to_owned(),
+                    backup_relative_path: ".kerminal-recovery/private-manifest.json".to_owned(),
+                    reason_code: "plugin_legacy_residue".to_owned(),
+                    impact: RecoveryImpact::Notice,
+                },
+                RecoveredItem {
+                    subsystem: DataMigrationSubsystem::Configuration,
+                    original_relative_path: "settings.toml".to_owned(),
+                    backup_relative_path: ".kerminal-recovery/settings.toml".to_owned(),
+                    reason_code: "../private-reason".to_owned(),
+                    impact: RecoveryImpact::ConfigurationReadOnly,
+                },
+            ],
+            isolated_workspace: true,
+            previous_root_backup_name: Some("private-root-backup".to_owned()),
+        }),
+    };
+
+    tracing::subscriber::with_default(subscriber, || report_migration(&report, true));
+    let output = String::from_utf8(output.lock().expect("log buffer").clone()).expect("UTF-8 logs");
+    for field in [
+        "event=DATA_MIGRATION_RECOVERY_SUMMARY",
+        "changed_file_count=3",
+        "resumed_count=1",
+        "backup_count=1",
+        "recovery_item_count=2",
+        "recovery_directory_count=1",
+        "isolated_workspace_count=1",
+        "previous_root_backup_count=1",
+        "subsystem=plugins",
+        "subsystem=configuration",
+        "reason_code=plugin_legacy_residue",
+        "reason_code=invalid",
+    ] {
+        assert!(
+            output.contains(field),
+            "safe migration field missing: {field}"
+        );
+    }
+    for private in [
+        "private-backup",
+        "private-manifest",
+        "private-root-backup",
+        "private-reason",
+        "settings.toml",
+    ] {
+        assert!(
+            !output.contains(private),
+            "private migration data leaked: {private}"
+        );
+    }
 }
 
 #[derive(Clone)]

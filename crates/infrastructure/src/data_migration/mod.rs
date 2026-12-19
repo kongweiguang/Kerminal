@@ -39,6 +39,9 @@ use kerminal_application::{
 use crate::storage::{RootLease, StorageCoordinator, StorageLock};
 use zeroize::Zeroize;
 
+/// 隔离收敛最多复核轮次；实际循环以隔离计划集合不再变化或活动根无移除进展提前退出。
+const MAX_QUARANTINE_ROUNDS: usize = 8;
+
 /// 业务 planner 对单个固定相对路径提出的 CAS 内容变更。
 ///
 /// `None` 表示该文件按预期缺失；实际提交前 core 仍会重新读取并核对。
@@ -199,15 +202,13 @@ impl FileDataMigrationRepository {
             self.legacy_window_state.as_deref(),
             self.host_types.as_deref(),
         )?;
-        if initial.inspection.requires_recovery()
-            || initial.inspection.readiness == DataMigrationReadiness::Blocked
-        {
+        if initial.inspection.requires_recovery() {
             return Err(AppError::conflict("用户数据迁移预检存在阻断项"));
         }
         // 插件布局迁移与数据 marker 不是同一格式代：旧插件目录必须先迁移，不能走 guide-only 快路径。
         let plugin_gate = plugins::inspect(&self.root)?;
         if !plugin_gate.blockers.is_empty() {
-            return Err(AppError::conflict("用户数据迁移预检存在阻断项"));
+            tracing::warn!("插件布局预检包含局部问题，已交由自动维护处理");
         }
         let plugin_settled =
             plugin_gate.readiness().is_settled() && !plugin_gate.requires_migration();
@@ -219,11 +220,19 @@ impl FileDataMigrationRepository {
             && !staging_pending
             && !backup_receipt_pending
             && !sqlite_material_present;
-        if plugin_settled
-            && clean_current
-            && let Some(report) = self.migrate_current_guide_only(exclusive_lease)?
-        {
-            return Ok(report);
+        if plugin_settled && clean_current {
+            match self.migrate_current_guide_only(exclusive_lease) {
+                Ok(Some(report)) => return Ok(report),
+                Ok(None) => {}
+                Err(error) => {
+                    // 指南同步仅是可选的辅助更新，失败不得阻断启动。
+                    tracing::warn!(
+                        error_code = error.public_code().as_str(),
+                        message = error.public_message(),
+                        "当前配置指南更新失败，已跳过"
+                    );
+                }
+            }
         }
         let _storage_guard = self.lock_storage(exclusive_lease)?;
         // 锁内再次验证物理边界；旧根离线检查和 intent 恢复都必须在这道门禁之后。
@@ -251,9 +260,7 @@ impl FileDataMigrationRepository {
             self.legacy_window_state.as_deref(),
             self.host_types.as_deref(),
         )?;
-        if under_lock.inspection.requires_recovery()
-            || under_lock.inspection.readiness == DataMigrationReadiness::Blocked
-        {
+        if under_lock.inspection.requires_recovery() {
             return Err(AppError::conflict("用户数据迁移预检存在阻断项"));
         }
         // 无 intent 的普通旧根仍在首次写入前完成同一离线检查。
@@ -267,60 +274,51 @@ impl FileDataMigrationRepository {
         {
             offline_guard::ensure_legacy_instance_stopped()?;
         }
-        // 插件自愈隔离与内置降级先于数据格式迁移执行，并把 Pi-5 的安全摘要合入总回执。
+        // 插件自愈隔离先于数据格式迁移执行；外层与事务内只维护一次，避免重复扫描和归档。
         let plugin_snapshot = plugins::inspect(&self.root)?;
         if !plugin_snapshot.blockers.is_empty() {
-            return Err(AppError::conflict("用户数据迁移预检存在阻断项"));
+            tracing::warn!("插件布局预检包含局部问题，已交由自动维护处理");
         }
-        if plugin_snapshot.requires_builtin_only() {
-            merge_recovery_summary(
-                &mut recovery_summary,
-                StartupRecoverySummary {
-                    degraded_subsystems: vec![DataMigrationSubsystem::Plugins],
-                    ..StartupRecoverySummary::default()
-                },
-            );
-        } else if plugin_snapshot.requires_migration() {
+        if plugin_snapshot.requires_migration() {
             let plugin_report = plugin_snapshot.reconcile_with_quarantine()?;
             merge_recovery_summary(&mut recovery_summary, plugin_report.recovery_summary());
         }
-        for _ in 0..32 {
+        let mut previous_plan_keys: Option<Vec<String>> = None;
+        for _ in 0..MAX_QUARANTINE_ROUNDS {
             let detailed = inspection::inspect_root_detailed(
                 &self.root,
                 self.legacy_window_state.as_deref(),
                 self.host_types.as_deref(),
             )?;
-            if detailed.inspection.requires_recovery()
-                || detailed.inspection.readiness == DataMigrationReadiness::Blocked
-            {
+            if detailed.inspection.requires_recovery() {
                 return Err(AppError::conflict("用户数据迁移预检存在阻断项"));
             }
             if detailed.quarantine.is_empty() {
-                // 无待隔离文件时只合并降级声明，绝不为降级创建空恢复目录。
-                if !detailed.degraded_subsystems.is_empty() {
-                    merge_recovery_summary(
-                        &mut recovery_summary,
-                        StartupRecoverySummary {
-                            degraded_subsystems: detailed.degraded_subsystems,
-                            ..StartupRecoverySummary::default()
-                        },
-                    );
-                }
                 break;
             }
-            let summary = recovery::execute_quarantine(
-                &self.root,
-                &detailed.quarantine,
-                detailed.degraded_subsystems.clone(),
-            )?;
-            // 只有实际隔离出条目才算进展；纯降级声明或缺失目标不重复建恢复目录。
-            let made_progress = !summary.items.is_empty();
+            let mut plan_keys = detailed
+                .quarantine
+                .iter()
+                .map(|plan| plan.relative_path.to_string_lossy().replace('\\', "/"))
+                .collect::<Vec<_>>();
+            plan_keys.sort();
+            plan_keys.dedup();
+            if previous_plan_keys.as_deref() == Some(plan_keys.as_slice()) {
+                break;
+            }
+            previous_plan_keys = Some(plan_keys);
+            let summary = recovery::execute_quarantine(&self.root, &detailed.quarantine)?;
+            // 以活动根实际移出项判定进展；仅备份不入驻或目标缺失不再重复建恢复目录。
+            let made_progress = summary.items.iter().any(|item| {
+                std::fs::symlink_metadata(self.root.join(Path::new(&item.original_relative_path)))
+                    .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+            });
             merge_recovery_summary(&mut recovery_summary, summary);
             if !made_progress {
                 break;
             }
         }
-        // 当前根且无 active journal 时，在同一把存储锁内完成 Pi-6 的 SQLite 深检与自愈。
+        // 当前根且无 active journal 时，在同一把存储锁内完成 SQLite 深检与自愈。
         let current = inspection::inspect_root_detailed(
             &self.root,
             self.legacy_window_state.as_deref(),
@@ -421,9 +419,7 @@ impl FileDataMigrationRepository {
         }
         let source_inspection =
             inspection::inspect_root(&source, None, self.host_types.as_deref())?;
-        if source_inspection.readiness == DataMigrationReadiness::Blocked
-            || source_inspection.recovery_pending
-        {
+        if source_inspection.requires_recovery() || source_inspection.recovery_pending {
             return Err(AppError::conflict("导入来源需要先完成旧事务恢复"));
         }
         let current = inspection::inspect_current_fast_path(&self.root)?
@@ -453,7 +449,18 @@ impl FileDataMigrationRepository {
         &self,
         exclusive_lease: Option<&RootLease>,
     ) -> AppResult<Option<DataMigrationReport>> {
-        if configuration::plan_current_config_guide_edit(&self.root)?.is_none() {
+        let guide_plan = match configuration::plan_current_config_guide_edit(&self.root) {
+            Ok(plan) => plan,
+            Err(error) => {
+                tracing::warn!(
+                    error_code = error.public_code().as_str(),
+                    message = error.public_message(),
+                    "当前配置指南规划失败，已跳过"
+                );
+                return Ok(Some(already_current_report()));
+            }
+        };
+        if guide_plan.is_none() {
             return Ok(Some(already_current_report()));
         }
 
@@ -471,7 +478,7 @@ impl FileDataMigrationRepository {
         let Some(current) = inspection::inspect_current_fast_path(&self.root)? else {
             return Ok(None);
         };
-        if current.readiness == DataMigrationReadiness::Blocked {
+        if current.requires_recovery() {
             return Err(AppError::conflict("用户数据迁移预检存在阻断项"));
         }
         if current.readiness != DataMigrationReadiness::Current
@@ -482,10 +489,29 @@ impl FileDataMigrationRepository {
             return Ok(None);
         }
 
-        let Some(guide_edit) = configuration::plan_current_config_guide_edit(&self.root)? else {
-            return Ok(Some(already_current_report()));
+        let guide_edit = match configuration::plan_current_config_guide_edit(&self.root) {
+            Ok(Some(edit)) => edit,
+            Ok(None) => return Ok(Some(already_current_report())),
+            Err(error) => {
+                tracing::warn!(
+                    error_code = error.public_code().as_str(),
+                    message = error.public_message(),
+                    "当前配置指南规划失败，已跳过"
+                );
+                return Ok(Some(already_current_report()));
+            }
         };
-        transaction::apply_current_guide_locked(&self.root, guide_edit).map(Some)
+        match transaction::apply_current_guide_locked(&self.root, guide_edit) {
+            Ok(report) => Ok(Some(report)),
+            Err(error) => {
+                tracing::warn!(
+                    error_code = error.public_code().as_str(),
+                    message = error.public_message(),
+                    "当前配置指南更新失败，已跳过"
+                );
+                Ok(Some(already_current_report()))
+            }
+        }
     }
 }
 
@@ -504,11 +530,6 @@ fn merge_recovery_summary(
             let existing_dir = existing.recovery_dir_relative_path.clone();
             let next_dir = next.recovery_dir_relative_path.clone();
             existing.items.extend(next.items);
-            for subsystem in next.degraded_subsystems {
-                if !existing.degraded_subsystems.contains(&subsystem) {
-                    existing.degraded_subsystems.push(subsystem);
-                }
-            }
             existing.recovery_dir_relative_path = match (existing_dir, next_dir) {
                 (Some(left), Some(right)) if left != right => {
                     Some(recovery::RECOVERY_DIRECTORY.to_owned())

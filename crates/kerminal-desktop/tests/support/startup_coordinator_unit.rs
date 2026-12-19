@@ -252,11 +252,11 @@ fn recovery_data_state_reads_pending_previous_root_backup_receipt() {
     }
 }
 
-/// 即使.pending 回执已清除，context 中的备份名仍可进入后续 Workbench 报告。
+/// 即使.pending 回执已清除，context 中的备份名仍可供后续恢复窗口展示。
 ///
 /// @author kongweiguang
 #[test]
-fn previous_backup_name_survives_retry_and_reaches_workbench_summary() {
+fn previous_backup_name_survives_retry_for_recovery_presentation() {
     let fixture = tempfile::tempdir().expect("backup context fixture");
     let root = fixture.path().join("root");
     std::fs::create_dir(&root).expect("create root");
@@ -277,15 +277,6 @@ fn previous_backup_name_survives_retry_and_reaches_workbench_summary() {
         presentation.data_state,
         StartupRecoveryDataState::PreviousRootBackedUp { .. }
     ));
-    let mut report = empty_report();
-    context.preserve_report_summary(&mut report);
-    assert_eq!(
-        report
-            .recovery_summary
-            .and_then(|summary| summary.previous_root_backup_name)
-            .as_deref(),
-        Some("root-backup-retry")
-    );
 }
 
 /// 已提交的历史 journal 不能单独把后续只读阻断包装成中途变更。

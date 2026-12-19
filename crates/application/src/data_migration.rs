@@ -226,39 +226,31 @@ pub struct DataMigrationInspection {
 }
 
 impl DataMigrationInspection {
-    /// 统一计算真实启动分流，既尊重显式 `disposition`，也把旧 readiness/blocker 字段和
-    /// RootProtected 问题保守升级到更高严重度，避免旧 JSON 缺省 `Ready` 时误放行受保护根。
+    /// 计算真实启动分流：只有根目录安全底线（未来格式、受保护根/标记、无法自动恢复的活跃未知事务）
+    /// 才进入 RecoveryRequired；普通 issues、局部可跳过异常和旧阻断字段只表示需要自动维护。
+    /// 旧 JSON 缺少 `disposition` 时结合 readiness/blocker 字段保守推导，避免误放行受保护根。
     ///
     /// @author kongweiguang
     pub fn effective_disposition(&self) -> StartupDisposition {
-        if self.disposition == StartupDisposition::RecoveryRequired
-            || self
-                .issues
-                .iter()
-                .any(|issue| issue.impact == RecoveryImpact::RootProtected)
-            || self.readiness == DataMigrationReadiness::Blocked
-            || !self.blockers.is_empty()
-            || self.plugin_layout == PluginLayoutReadiness::Blocked
-        {
+        if self.has_root_protected_signal() {
             return StartupDisposition::RecoveryRequired;
         }
         if self.disposition == StartupDisposition::MaintenanceRequired
-            || !self.issues.is_empty()
-            || self.recovery_pending
             || self.readiness != DataMigrationReadiness::Current
+            || self.recovery_pending
+            || !self.blockers.is_empty()
+            || self.plugin_layout == PluginLayoutReadiness::Blocked
         {
             return StartupDisposition::MaintenanceRequired;
         }
         StartupDisposition::Ready
     }
 
-    /// 与启动屏障共享同一阻断语义：进入恢复窗口或仍存在旧阻断字段时都视为被阻断。
+    /// 只有根目录安全底线才视为被阻断；局部数据问题由自动维护或跳过处理，不再阻断启动。
     ///
     /// @author kongweiguang
     pub fn is_blocked(&self) -> bool {
         self.requires_recovery()
-            || self.readiness == DataMigrationReadiness::Blocked
-            || !self.blockers.is_empty()
     }
 
     /// 只有真正需要用户显式处理的受保护根才要求恢复窗口，自动维护与事务前滚不算恢复阻断。
@@ -266,6 +258,33 @@ impl DataMigrationInspection {
     /// @author kongweiguang
     pub fn requires_recovery(&self) -> bool {
         self.effective_disposition() == StartupDisposition::RecoveryRequired
+    }
+
+    /// 判定旧阻断字段或结构化问题是否属于不可自动触碰的根目录底线。
+    ///
+    /// 大号不可分类 marker 由结构化的 `RootProtected` 问题表达；旧 JSON 缺少 issues 时
+    /// 只有 readiness=Blocked 与 MarkerCorrupt 组合仍被视为无法排除未来格式的受保护标记。
+    ///
+    /// @author kongweiguang
+    fn has_root_protected_signal(&self) -> bool {
+        self.disposition == StartupDisposition::RecoveryRequired
+            || self
+                .issues
+                .iter()
+                .any(|issue| issue.impact == RecoveryImpact::RootProtected)
+            || self.blockers.iter().any(|blocker| {
+                matches!(
+                    blocker,
+                    DataMigrationBlocker::UnknownNonEmptyRoot
+                        | DataMigrationBlocker::FutureDataFormat { .. }
+                        | DataMigrationBlocker::FutureMigrationContract { .. }
+                )
+            })
+            || (self.readiness == DataMigrationReadiness::Blocked
+                && self
+                    .blockers
+                    .iter()
+                    .any(|blocker| matches!(blocker, DataMigrationBlocker::MarkerCorrupt)))
     }
 
     /// 由预检字段统一推导恢复窗口主按钮：优先保留事务前滚，再选最高严重度问题建议动作，
@@ -323,7 +342,8 @@ pub struct RecoveredItem {
     pub impact: RecoveryImpact,
 }
 
-/// 进入工作台后展示的自愈摘要；隔离启动与备份重启也复用该结构标记降级子系统。
+/// 进入工作台后展示的自愈摘要；隔离启动与备份重启也复用该结构。
+/// 历史 JSON 中已移除的 `degradedSubsystems` 字段按默认未知字段忽略，保持旧回执可解码。
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StartupRecoverySummary {
@@ -331,8 +351,6 @@ pub struct StartupRecoverySummary {
     pub recovery_dir_relative_path: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub items: Vec<RecoveredItem>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub degraded_subsystems: Vec<DataMigrationSubsystem>,
     #[serde(default)]
     pub isolated_workspace: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -340,23 +358,14 @@ pub struct StartupRecoverySummary {
 }
 
 impl StartupRecoverySummary {
-    /// 摘要只承载需要展示的恢复/降级信息，避免空对象在工作台制造无意义提示。
+    /// 摘要只承载需要展示的恢复信息，避免空对象在工作台制造无意义提示。
     ///
     /// @author kongweiguang
     pub fn is_empty(&self) -> bool {
         self.recovery_dir_relative_path.is_none()
             && self.items.is_empty()
-            && self.degraded_subsystems.is_empty()
             && !self.isolated_workspace
             && self.previous_root_backup_name.is_none()
-    }
-
-    /// 外部插件降级统一以 Plugins 子系统表达，避免增量布尔字段与摘要列表产生两套事实源。
-    ///
-    /// @author kongweiguang
-    pub fn uses_builtin_plugins_only(&self) -> bool {
-        self.degraded_subsystems
-            .contains(&DataMigrationSubsystem::Plugins)
     }
 }
 

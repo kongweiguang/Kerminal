@@ -1,4 +1,4 @@
-//! 启动恢复窗口的纯展示投影、键盘门禁与自愈摘要回归。
+//! 启动恢复窗口的纯展示投影与键盘门禁回归。
 //!
 //! @author kongweiguang
 
@@ -10,13 +10,13 @@ use gpui_kit::{
 };
 use kerminal_application::data_migration::{
     DataMigrationBlocker, DataMigrationInspection, DataMigrationIssue, DataMigrationReadiness,
-    DataMigrationSubsystem, PluginLayoutReadiness, RecoveredItem, RecoveryAction, RecoveryImpact,
-    StartupDisposition, StartupRecoverySummary,
+    DataMigrationSubsystem, PluginLayoutReadiness, RecoveryAction, RecoveryImpact,
+    StartupDisposition,
 };
 
 use super::{
-    StartupRecoveryBackupTarget, StartupRecoveryBusyState, StartupRecoveryDataState,
-    StartupRecoveryEvent, StartupRecoveryPresentation, StartupRecoveryView, presentation,
+    StartupRecoveryBusyState, StartupRecoveryDataState, StartupRecoveryEvent,
+    StartupRecoveryPresentation, StartupRecoveryView, presentation,
 };
 
 /// 基线预检只放需要验证的阻断或问题，避免每个测试复制无关字段。
@@ -301,94 +301,6 @@ fn technical_details_translate_blockers_and_sanitize_paths() {
     assert_eq!(headline.tone, presentation::RecoveryTone::Error);
     assert!(headline.body.contains("占用"));
     assert_reassurance(&headline.reassurance);
-}
-
-/// 工作台自愈摘要覆盖隔离文件、独立目录、备份重启与降级子系统，并解析打开目录目标。
-#[test]
-fn workbench_notice_summarizes_self_healing_and_backup_target() {
-    let summary = StartupRecoverySummary {
-        recovery_dir_relative_path: Some(".kerminal-recovery/20261218T143000Z".into()),
-        items: vec![
-            RecoveredItem {
-                subsystem: DataMigrationSubsystem::Plugins,
-                original_relative_path: "plugins/legacy-state.json".into(),
-                backup_relative_path:
-                    ".kerminal-recovery/20261218T143000Z/plugins/legacy-state.json".into(),
-                reason_code: "plugin_legacy_residue".into(),
-                impact: RecoveryImpact::FeatureUnavailable,
-            },
-            RecoveredItem {
-                subsystem: DataMigrationSubsystem::Configuration,
-                original_relative_path: "settings.toml".into(),
-                backup_relative_path: ".kerminal-recovery/20261218T143000Z/settings.toml".into(),
-                reason_code: "corrupt_settings".into(),
-                impact: RecoveryImpact::ConfigurationReadOnly,
-            },
-        ],
-        degraded_subsystems: vec![
-            DataMigrationSubsystem::Plugins,
-            DataMigrationSubsystem::CommandHistory,
-        ],
-        isolated_workspace: false,
-        previous_root_backup_name: None,
-    };
-    let notice = presentation::workbench_notice(&summary);
-    assert!(
-        notice
-            .lines
-            .iter()
-            .any(|line| line.contains('2')
-                && (line.contains("隔离") || line.contains("Quarantined")))
-    );
-    assert!(notice.degraded.is_some());
-    assert_eq!(
-        notice.backup_target,
-        Some(StartupRecoveryBackupTarget::RecoveryDirectory(
-            ".kerminal-recovery/20261218T143000Z".into()
-        ))
-    );
-
-    let isolated = StartupRecoverySummary {
-        isolated_workspace: true,
-        ..Default::default()
-    };
-    let notice = presentation::workbench_notice(&isolated);
-    assert!(
-        notice
-            .lines
-            .iter()
-            .any(|line| line.contains("独立") || line.contains("separate"))
-    );
-    assert!(
-        notice
-            .lines
-            .iter()
-            .all(|line| !line.contains("未被修改") && !line.contains("untouched")),
-        "独立目录提示不能假装原目录只读或完全未修改"
-    );
-    assert_eq!(notice.backup_target, None);
-
-    let backup = StartupRecoverySummary {
-        previous_root_backup_name: Some(".kerminal-backup-20261218T143000Z".into()),
-        ..Default::default()
-    };
-    let notice = presentation::workbench_notice(&backup);
-    assert_eq!(
-        notice.backup_target,
-        Some(StartupRecoveryBackupTarget::PreviousRootBackup(
-            ".kerminal-backup-20261218T143000Z".into()
-        ))
-    );
-    assert_eq!(
-        notice.backup_name.as_deref(),
-        Some(".kerminal-backup-20261218T143000Z")
-    );
-    assert!(
-        notice
-            .lines
-            .iter()
-            .any(|line| line.contains("备份") || line.contains("backed up"))
-    );
 }
 
 /// 备份重置必须先打开内联确认条；Escape 取消不产生事件，确认后才派发原始动作。

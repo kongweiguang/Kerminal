@@ -510,6 +510,41 @@ fn stdio_binary_respects_persisted_plugin_state_without_writing_state() {
     );
 }
 
+/// 外部插件未来 schema 只触发内置模式，不拒绝无头启动，也不改写插件状态。
+///
+/// @author kongweiguang
+#[test]
+fn stdio_binary_uses_builtins_for_future_plugin_schema_without_writes() {
+    let root = TempDir::new().expect("create isolated plugin root");
+    {
+        let mut bootstrap = StdioMcpProcess::spawn(root.path());
+        bootstrap.initialize();
+        assert!(bootstrap.close_and_wait().success());
+    }
+    let state_path = root.path().join("plugins").join("state.toml");
+    fs::create_dir_all(state_path.parent().expect("plugin directory"))
+        .expect("create plugin directory");
+    fs::write(
+        &state_path,
+        "schema = 99\nmarketplace_sources = []\n\n[enabled]\n\n[dev_links]\n",
+    )
+    .expect("write future plugin schema");
+    let before = fs::read(&state_path).expect("read future plugin state");
+
+    let mut client = StdioMcpProcess::spawn(root.path());
+    client.initialize();
+    let tools = client.request("tools/list", json!({}));
+    assert!(
+        tools["result"]["tools"]
+            .as_array()
+            .expect("tools array")
+            .iter()
+            .any(|tool| tool["name"] == "host_list")
+    );
+    assert!(client.close_and_wait().success());
+    assert_eq!(fs::read(&state_path).expect("re-read plugin state"), before);
+}
+
 /// 未来格式等真正受保护的配置根必须只读拒绝，绝不污染 stdout 或覆盖原有文件。
 ///
 /// @author kongweiguang
@@ -572,22 +607,27 @@ fn stdio_binary_rejects_legacy_contract_without_migrating() {
     assert_eq!(fs::read(&marker).expect("legacy marker preserved"), before);
 }
 
-/// 无 Kerminal 签名的外国文件不会触发旧的未知根阻断；无头初始化只添加自己的格式文件。
+/// 非空未知根仍拒绝无头写入，外国 sentinel 和目录状态必须原样保留。
 ///
 /// @author kongweiguang
 #[test]
-fn stdio_binary_initializes_foreign_non_empty_root_without_touching_sentinel() {
+fn stdio_binary_rejects_foreign_non_empty_root_without_touching_sentinel() {
     let root = TempDir::new().expect("create isolated foreign root");
     let sentinel = root.path().join("notes.txt");
     fs::write(&sentinel, "foreign-data").expect("write foreign sentinel");
-    let mut client = StdioMcpProcess::spawn(root.path());
-    client.initialize();
-    assert!(client.close_and_wait().success());
+    let output = Command::new(env!("CARGO_BIN_EXE_kerminal-mcp"))
+        .arg("--config-root")
+        .arg(root.path())
+        .stdin(Stdio::null())
+        .output()
+        .expect("run kerminal-mcp on unknown root");
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
     assert_eq!(
         fs::read_to_string(&sentinel).expect("foreign sentinel preserved"),
         "foreign-data"
     );
-    assert!(root.path().join(".kerminal-format.toml").is_file());
+    assert!(!root.path().join(".kerminal-format.toml").exists());
 }
 
 /// 同一个隔离配置根并发运行两个 `kerminal-mcp` 子进程时，各自会话严格隔离不串台。

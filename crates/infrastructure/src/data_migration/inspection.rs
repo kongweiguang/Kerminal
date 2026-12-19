@@ -35,7 +35,6 @@ const MAX_STORAGE_LOCK_BYTES: u64 = 4 * 1024;
 pub(super) struct RootInspection {
     pub inspection: DataMigrationInspection,
     pub quarantine: Vec<QuarantineItemPlan>,
-    pub degraded_subsystems: Vec<DataMigrationSubsystem>,
 }
 
 /// 已知上一契约走显式 planner，当前契约校验新增持久状态；所有检查保持无写入与无数据库连接。
@@ -51,7 +50,7 @@ pub(super) fn inspect_root(
         .map(|root_inspection| root_inspection.inspection)
 }
 
-/// 与 inspect_root 共用同一分类路径，同时返回待执行隔离计划与降级子系统。
+/// 与 inspect_root 共用同一分类路径，同时返回待执行隔离计划。
 ///
 /// @author kongweiguang
 pub(super) fn inspect_root_detailed(
@@ -121,7 +120,6 @@ fn inspect_root_inner(
     // marker 非未来代后才允许探测插件布局，避免未来根被误判成插件问题。
     let plugin = plugins::inspect(root)?;
     let plugin_issues = plugin.issues();
-    let plugin_builtin_only = plugin.requires_builtin_only();
     let plugin_layout = plugin.readiness();
     let plugin_migration = plugin.requires_migration();
     let plugin_notices = plugin.notices;
@@ -141,10 +139,6 @@ fn inspect_root_inner(
     let observed_contract = marker_details.fields.migration_contract;
     let mut plans = Vec::new();
     let mut extra_issues = plugin_issues;
-    let mut degraded = Vec::new();
-    if plugin_builtin_only {
-        degraded.push(DataMigrationSubsystem::Plugins);
-    }
     let mut notices = plugin_notices;
     let marker_state = match marker_details.state.clone() {
         marker::MarkerRead::Blocked(blocker) => {
@@ -163,38 +157,33 @@ fn inspect_root_inner(
             if !recovery_pending {
                 // 有效 active journal 待前滚时，所有独立 planner 扫描都让位于 resume_journal()，
                 // 避免把事务正在使用的 SQLite/工作区/Vault 文件误判为损坏并提前隔离。
-                let workspace_outcome = workspace::validate_current_workspace_outcome(root)?;
-                extend_inspection_outcome(
+                extend_planner_result(
                     &mut plans,
                     &mut extra_issues,
                     &mut notices,
-                    &mut degraded,
-                    workspace_outcome,
+                    "workspace",
+                    workspace::validate_current_workspace_outcome(root),
                 );
-                let operational_outcome =
-                    operational_state::plan_current_operational_state_outcome(root)?;
-                extend_inspection_outcome(
+                extend_planner_result(
                     &mut plans,
                     &mut extra_issues,
                     &mut notices,
-                    &mut degraded,
-                    operational_outcome,
+                    "operational_state",
+                    operational_state::plan_current_operational_state_outcome(root),
                 );
-                let vault_outcome = vault::inspect_current_vault_outcome(root)?;
-                extend_inspection_outcome(
+                extend_planner_result(
                     &mut plans,
                     &mut extra_issues,
                     &mut notices,
-                    &mut degraded,
-                    vault_outcome,
+                    "vault",
+                    vault::inspect_current_vault_outcome(root),
                 );
-                let sqlite_outcome = sqlite::inspect_legacy_command_history_outcome(root)?;
-                extend_inspection_outcome(
+                extend_planner_result(
                     &mut plans,
                     &mut extra_issues,
                     &mut notices,
-                    &mut degraded,
-                    sqlite_outcome,
+                    "command_history",
+                    sqlite::inspect_legacy_command_history_outcome(root),
                 );
             }
             Ok(Some(assemble_inspection(InspectionParts {
@@ -206,7 +195,6 @@ fn inspect_root_inner(
                 plugin_layout,
                 plans,
                 extra_issues,
-                degraded,
                 ..InspectionParts::default()
             })))
         }
@@ -216,13 +204,12 @@ fn inspect_root_inner(
             // 上一契约根同样不得扫描当前运行态独占的 `.storage-transactions/`。
             let recovery_pending = scan.recovery_pending;
             if !recovery_pending {
-                let sqlite_outcome = sqlite::inspect_legacy_command_history_outcome(root)?;
-                extend_inspection_outcome(
+                extend_planner_result(
                     &mut plans,
                     &mut extra_issues,
                     &mut notices,
-                    &mut degraded,
-                    sqlite_outcome,
+                    "command_history",
+                    sqlite::inspect_legacy_command_history_outcome(root),
                 );
                 match collect_plan_outcome(root, legacy_window_state, host_types, Some(contract)) {
                     Ok(mut outcome) => {
@@ -231,7 +218,6 @@ fn inspect_root_inner(
                             &mut plans,
                             &mut extra_issues,
                             &mut notices,
-                            &mut degraded,
                             outcome,
                         );
                         if let Err(blocker) = validate_edits(root, &edits) {
@@ -257,7 +243,6 @@ fn inspect_root_inner(
                 plugin_layout,
                 plans,
                 extra_issues,
-                degraded,
                 ..InspectionParts::default()
             })))
         }
@@ -265,8 +250,14 @@ fn inspect_root_inner(
             let scan = transaction::inspect_journals(root)?;
             plans.extend(scan.quarantine_plans);
             // 只有无 marker 的旧根才允许扫描旧 storage-manifest/.storage-transactions；
-            // 函数内部会跳过当前运行态独占的恢复文件。
-            append_legacy_storage_recovery(root, &mut plans)?;
+            // 函数内部会跳过当前运行态独占的恢复文件，单个旧材料不可读时告警跳过。
+            if let Err(error) = append_legacy_storage_recovery(root, &mut plans) {
+                tracing::warn!(
+                    error_code = error.public_code().as_str(),
+                    message = error.public_message(),
+                    "旧存储恢复材料检查失败，已跳过"
+                );
+            }
             let recovery_pending = scan.recovery_pending;
             if recovery_pending {
                 // active journal 待前滚时绝不执行独立 SQLite 扫描，避免提前隔离事务中的库文件。
@@ -279,21 +270,21 @@ fn inspect_root_inner(
                     plugin_layout,
                     plans,
                     extra_issues,
-                    degraded,
                     ..InspectionParts::default()
                 })));
             }
-            let sqlite_outcome = sqlite::inspect_legacy_command_history_outcome(root)?;
-            extend_inspection_outcome(
+            extend_planner_result(
                 &mut plans,
                 &mut extra_issues,
                 &mut notices,
-                &mut degraded,
-                sqlite_outcome,
+                "command_history",
+                sqlite::inspect_legacy_command_history_outcome(root),
             );
             let entries = read_root_entries(root)?;
-            if entries.is_empty() || !has_kerminal_signature(root, &entries, plugin_layout)? {
-                // 无可识别签名（或仅未知残留）绝不当阻断项；保留原文并当作新根初始化。
+            let marker_plan = plans
+                .iter()
+                .any(|plan| plan.relative_path == Path::new(marker::MARKER_FILE_NAME));
+            if entries.is_empty() {
                 return Ok(Some(assemble_inspection(InspectionParts {
                     readiness: DataMigrationReadiness::Fresh,
                     data_format: observed_data_format,
@@ -303,20 +294,32 @@ fn inspect_root_inner(
                     plugin_layout,
                     plans,
                     extra_issues,
-                    degraded,
+                    ..InspectionParts::default()
+                })));
+            }
+            let has_signature = has_kerminal_signature(root, &entries, plugin_layout)?;
+            let known_root = has_signature || marker_plan || has_kerminal_recovery_history(root)?;
+            if !known_root {
+                return Ok(Some(unknown_non_empty_root_inspection()));
+            }
+            if !has_signature {
+                // 损坏 marker 或历史恢复目录证明归属，但没有其它旧数据时按新根初始化。
+                return Ok(Some(assemble_inspection(InspectionParts {
+                    readiness: DataMigrationReadiness::Fresh,
+                    data_format: observed_data_format,
+                    migration_contract: observed_contract,
+                    notices,
+                    recovery_pending: plugin_migration,
+                    plugin_layout,
+                    plans,
+                    extra_issues,
                     ..InspectionParts::default()
                 })));
             }
             match collect_plan_outcome(root, legacy_window_state, host_types, None) {
                 Ok(mut outcome) => {
                     let edits = std::mem::take(&mut outcome.edits);
-                    extend_inspection_outcome(
-                        &mut plans,
-                        &mut extra_issues,
-                        &mut notices,
-                        &mut degraded,
-                        outcome,
-                    );
+                    extend_inspection_outcome(&mut plans, &mut extra_issues, &mut notices, outcome);
                     if let Err(blocker) = validate_edits(root, &edits) {
                         append_recoverable_blocker(root, &blocker, &mut plans, &mut extra_issues);
                     }
@@ -334,7 +337,6 @@ fn inspect_root_inner(
                 plugin_layout,
                 plans,
                 extra_issues,
-                degraded,
                 ..InspectionParts::default()
             })))
         }
@@ -355,7 +357,8 @@ pub(super) fn collect_plan(
         .map(|outcome| outcome.edits)
 }
 
-/// 收集全部子 planner 的编辑、隔离计划、问题与降级；损坏项不再以业务错误中断其余迁移。
+/// 收集全部子 planner 的编辑、隔离计划与问题；单个非关键子模块无法规划时记录告警并局部跳过，
+/// 不再把局部异常升级成全局阻断错误。
 ///
 /// @author kongweiguang
 fn collect_plan_outcome(
@@ -378,85 +381,50 @@ fn collect_plan_outcome(
     let mut vault_edits = std::mem::take(&mut vault_outcome.edits);
     combined.extend(vault_outcome);
 
-    let mut profiles = match profile_hosts::plan_profile_hosts_outcome(
-        root,
-        root,
-        &mut vault_edits,
-        &Default::default(),
-        profile_hosts::ProfileHostMode::InPlace {
-            create_missing: source_contract
-                .is_none_or(|contract| contract < marker::PROFILE_HOST_SPLIT_CONTRACT),
-        },
-    ) {
-        Ok(plan) => plan,
-        Err(error) => {
-            tracing::warn!(
-                stage = "profile_hosts",
-                error_code = error.public_code().as_str(),
-                message = error.public_message(),
-                "数据迁移规划失败"
-            );
-            if combined.has_quarantine() {
-                return Ok(combined);
+    let mapping: std::collections::BTreeMap<String, String> =
+        match profile_hosts::plan_profile_hosts_outcome(
+            root,
+            root,
+            &mut vault_edits,
+            &Default::default(),
+            profile_hosts::ProfileHostMode::InPlace {
+                create_missing: source_contract
+                    .is_none_or(|contract| contract < marker::PROFILE_HOST_SPLIT_CONTRACT),
+            },
+        ) {
+            Ok(plan) => {
+                combined.extend(plan.outcome);
+                plan.mapping
             }
-            return Err(DataMigrationBlocker::ConfigurationNotMigratable);
-        }
-    };
-    let mapping = std::mem::take(&mut profiles.mapping);
-    combined.extend(profiles.outcome);
+            Err(error) => {
+                warn_planner_failure("profile_hosts", &error);
+                if combined.has_quarantine() {
+                    return Ok(combined);
+                }
+                return Err(DataMigrationBlocker::ConfigurationNotMigratable);
+            }
+        };
 
     match configuration::plan_configuration_migration_outcome(root, host_types) {
         Ok(outcome) => combined.extend(outcome),
-        Err(error) => {
-            tracing::warn!(
-                stage = "configuration",
-                error_code = error.public_code().as_str(),
-                message = error.public_message(),
-                "数据迁移规划失败"
-            );
-            if combined.has_quarantine() {
-                return Ok(combined);
-            }
-            return Err(DataMigrationBlocker::ConfigurationNotMigratable);
-        }
+        Err(error) => warn_planner_failure("configuration", &error),
     }
     match agents::plan_agent_migration_with_profiles_outcome(root, &mapping) {
         Ok(outcome) => combined.extend(outcome),
-        Err(error) => {
-            tracing::warn!(
-                stage = "agent_workspace",
-                error_code = error.public_code().as_str(),
-                message = error.public_message(),
-                "数据迁移规划失败"
-            );
-            if combined.has_quarantine() {
-                return Ok(combined);
-            }
-            return Err(DataMigrationBlocker::AgentWorkspaceNotMigratable);
-        }
+        Err(error) => warn_planner_failure("agent_workspace", &error),
     }
     match workspace::plan_workspace_migration_outcome(root, &mapping) {
         Ok(outcome) => combined.extend(outcome),
-        Err(_) => {
-            if combined.has_quarantine() {
-                return Ok(combined);
-            }
-            return Err(DataMigrationBlocker::ManagedDataInvalid {
-                relative_path: "workspace/session.json".to_owned(),
-            });
-        }
+        Err(error) => warn_planner_failure("workspace", &error),
     }
-    combined.extend(
-        window_state::plan_window_state_migration_outcome(root, legacy_window_state)
-            .map_err(|_| DataMigrationBlocker::WindowStateNotMigratable)?,
-    );
-    combined.extend(
-        operational_state::plan_operational_state_migration_outcome(root).map_err(|_| {
-            DataMigrationBlocker::ManagedDataInvalid {
-                relative_path: operational_state::LEGACY_FORWARDS.to_owned(),
-            }
-        })?,
-    );
+    match window_state::plan_window_state_migration_outcome(root, legacy_window_state) {
+        Ok(outcome) => combined.extend(outcome),
+        Err(error) => warn_planner_failure("window_state", &error),
+    }
+    match operational_state::plan_operational_state_migration_outcome(root) {
+        Ok(outcome) => combined.extend(outcome),
+        Err(error) => warn_planner_failure("operational_state", &error),
+    }
     combined.edits.extend(vault_edits);
     // 契约 5 彻底移除旧版 Git CLI 同步；若根目录仍存在历史 `.git/`，保留其原样不删除，
     // 仅生成确定性一次性过渡提示文件供新版同步界面引导用户重新配置。
@@ -474,12 +442,11 @@ fn collect_plan_outcome(
     Ok(combined)
 }
 
-/// 将子 planner 结果并入当前预检，按规范化路径去重隔离项并保留全部问题/提示/降级。
+/// 将子 planner 结果并入当前预检，按规范化路径去重隔离项并保留全部问题/提示。
 fn extend_inspection_outcome(
     plans: &mut Vec<QuarantineItemPlan>,
     extra_issues: &mut Vec<DataMigrationIssue>,
     notices: &mut Vec<DataMigrationNotice>,
-    degraded: &mut Vec<DataMigrationSubsystem>,
     mut outcome: PlannerOutcome,
 ) {
     outcome.dedup_quarantine();
@@ -498,91 +465,143 @@ fn extend_inspection_outcome(
             notices.push(notice);
         }
     }
-    for subsystem in outcome.degraded_subsystems {
-        if !degraded.contains(&subsystem) {
-            degraded.push(subsystem);
-        }
+}
+
+/// 将一次子 planner 调用并入预检；局部失败只告警跳过，不把整个预检变成错误。
+fn extend_planner_result(
+    plans: &mut Vec<QuarantineItemPlan>,
+    extra_issues: &mut Vec<DataMigrationIssue>,
+    notices: &mut Vec<DataMigrationNotice>,
+    stage: &'static str,
+    result: AppResult<PlannerOutcome>,
+) {
+    match result {
+        Ok(outcome) => extend_inspection_outcome(plans, extra_issues, notices, outcome),
+        Err(error) => warn_planner_failure(stage, &error),
     }
+}
+
+/// 子 planner 的局部失败只记录受控告警并跳过，不回显用户路径或配置正文。
+fn warn_planner_failure(stage: &'static str, error: &AppError) {
+    tracing::warn!(
+        stage,
+        error_code = error.public_code().as_str(),
+        message = error.public_message(),
+        "数据迁移子模块规划失败，已局部跳过"
+    );
 }
 /// 仅允许受控配置与稳定运行定义；旧转发摘要作为原文 CAS/备份项，不能被修改。
 pub(super) fn validate_edits(root: &Path, edits: &[FileEdit]) -> Result<(), DataMigrationBlocker> {
     let mut seen = std::collections::BTreeSet::new();
     for edit in edits {
-        let path = &edit.relative_path;
-        let normalized = path.to_string_lossy().replace('\\', "/");
-        let safe_components = path
-            .components()
-            .all(|part| matches!(part, Component::Normal(_)));
-        let agent_path = Path::new(&normalized);
-        let agent_parts = agent_path.components().collect::<Vec<_>>();
-        let agent_shape = match agent_parts.as_slice() {
-            [
-                Component::Normal(agents),
-                Component::Normal(sessions),
-                Component::Normal(id),
-                Component::Normal(file),
-            ] if agents.to_str() == Some("agents")
-                && sessions.to_str() == Some("sessions")
-                && !id.is_empty() =>
-            {
-                matches!(file.to_str(), Some("session.toml" | "provider.toml"))
+        validate_edit(root, edit, &mut seen)?;
+    }
+    Ok(())
+}
+
+/// 逐项校验并保留合法编辑；单个子模块产出的非法编辑只记录告警并跳过，
+/// 不把局部异常升级成整个根迁移的全局失败。
+pub(super) fn retain_valid_edits(root: &Path, edits: Vec<FileEdit>) -> Vec<FileEdit> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut kept = Vec::new();
+    for edit in edits {
+        match validate_edit(root, &edit, &mut seen) {
+            Ok(()) => kept.push(edit),
+            Err(blocker) => {
+                let relative_path = match &blocker {
+                    DataMigrationBlocker::ManagedDataInvalid { relative_path }
+                    | DataMigrationBlocker::InputConflict { relative_path } => {
+                        relative_path.as_str()
+                    }
+                    _ => "managed-path",
+                };
+                tracing::warn!(relative_path, "迁移编辑未通过安全校验，已局部跳过");
             }
-            [
-                Component::Normal(agents),
-                Component::Normal(sessions),
-                Component::Normal(id),
-                Component::Normal(context),
-                Component::Normal(file),
-            ] if agents.to_str() == Some("agents")
-                && sessions.to_str() == Some("sessions")
-                && context.to_str() == Some("context")
-                && !id.is_empty() =>
-            {
-                matches!(
-                    file.to_str(),
-                    Some("mcp-endpoint.json" | "target-binding.json" | "terminal-snapshot.json")
-                )
-            }
-            _ => false,
-        };
-        let config_path = match agent_parts.as_slice() {
-            [Component::Normal(directory), Component::Normal(file)]
-                if matches!(
-                    directory.to_str(),
-                    Some("profiles" | "hosts" | "snippets" | "workflows")
-                ) =>
-            {
-                file.to_str().is_some_and(|name| {
-                    name.ends_with(".toml") && name != ".toml" && name != "groups.toml"
-                })
-            }
-            _ => false,
-        };
-        let allowed = config_path
-            || normalized == "settings.toml"
-            || normalized == "hosts/groups.toml"
-            || normalized == "secrets/vault.toml"
-            || normalized == "secrets/vault-key.toml" && edit.before.is_none()
-            || normalized == "kerminal-config.md"
-            || normalized == marker::MARKER_FILE_NAME
-            || agent_shape
-            || normalized == "workspace/session.json"
-            || normalized == "window-state.json";
-        let allowed = allowed
-            || normalized == "data/port-forwards/definitions.json"
-            || normalized == "sync/legacy-git-notice.json"
-            || (normalized == operational_state::LEGACY_FORWARDS
-                && edit.before.as_deref() == Some(edit.after.as_slice()));
-        if !safe_components
-            || !allowed
-            || !seen.insert(normalized.clone())
-            || !edit_path_is_safe(root, path, edit.before.as_deref())
-        {
-            return Err(DataMigrationBlocker::ManagedDataInvalid {
-                relative_path: safe_relative_path(&normalized)
-                    .unwrap_or_else(|| "managed-path".to_owned()),
-            });
         }
+    }
+    kept
+}
+
+/// 单个编辑的路径白名单、去重与 before 状态核验。
+fn validate_edit(
+    root: &Path,
+    edit: &FileEdit,
+    seen: &mut std::collections::BTreeSet<String>,
+) -> Result<(), DataMigrationBlocker> {
+    let path = &edit.relative_path;
+    let normalized = path.to_string_lossy().replace('\\', "/");
+    let safe_components = path
+        .components()
+        .all(|part| matches!(part, Component::Normal(_)));
+    let agent_path = Path::new(&normalized);
+    let agent_parts = agent_path.components().collect::<Vec<_>>();
+    let agent_shape = match agent_parts.as_slice() {
+        [
+            Component::Normal(agents),
+            Component::Normal(sessions),
+            Component::Normal(id),
+            Component::Normal(file),
+        ] if agents.to_str() == Some("agents")
+            && sessions.to_str() == Some("sessions")
+            && !id.is_empty() =>
+        {
+            matches!(file.to_str(), Some("session.toml" | "provider.toml"))
+        }
+        [
+            Component::Normal(agents),
+            Component::Normal(sessions),
+            Component::Normal(id),
+            Component::Normal(context),
+            Component::Normal(file),
+        ] if agents.to_str() == Some("agents")
+            && sessions.to_str() == Some("sessions")
+            && context.to_str() == Some("context")
+            && !id.is_empty() =>
+        {
+            matches!(
+                file.to_str(),
+                Some("mcp-endpoint.json" | "target-binding.json" | "terminal-snapshot.json")
+            )
+        }
+        _ => false,
+    };
+    let config_path = match agent_parts.as_slice() {
+        [Component::Normal(directory), Component::Normal(file)]
+            if matches!(
+                directory.to_str(),
+                Some("profiles" | "hosts" | "snippets" | "workflows")
+            ) =>
+        {
+            file.to_str().is_some_and(|name| {
+                name.ends_with(".toml") && name != ".toml" && name != "groups.toml"
+            })
+        }
+        _ => false,
+    };
+    let allowed = config_path
+        || normalized == "settings.toml"
+        || normalized == "hosts/groups.toml"
+        || normalized == "secrets/vault.toml"
+        || normalized == "secrets/vault-key.toml" && edit.before.is_none()
+        || normalized == "kerminal-config.md"
+        || normalized == marker::MARKER_FILE_NAME
+        || agent_shape
+        || normalized == "workspace/session.json"
+        || normalized == "window-state.json";
+    let allowed = allowed
+        || normalized == "data/port-forwards/definitions.json"
+        || normalized == "sync/legacy-git-notice.json"
+        || (normalized == operational_state::LEGACY_FORWARDS
+            && edit.before.as_deref() == Some(edit.after.as_slice()));
+    if !safe_components
+        || !allowed
+        || !edit_path_is_safe(root, path, edit.before.as_deref())
+        || !seen.insert(normalized.clone())
+    {
+        return Err(DataMigrationBlocker::ManagedDataInvalid {
+            relative_path: safe_relative_path(&normalized)
+                .unwrap_or_else(|| "managed-path".to_owned()),
+        });
     }
     Ok(())
 }
@@ -603,6 +622,7 @@ fn has_kerminal_signature(
         "settings.toml",
         "storage-manifest.toml",
         ".storage-transactions",
+        ".kerminal-migration",
         "logs",
         "agents",
         "sync",
@@ -642,7 +662,23 @@ fn has_kerminal_signature(
     Ok(false)
 }
 
-/// 当前运行态独占的 `.storage-transactions/` 条目；无 marker 旧根扫描时也必须原样保留。
+/// 恢复目录的存在本身即 Kerminal 归属证据；损坏 marker 被隔离后仍不能把
+/// 原根误判为陌生目录，避免隔离动作反而触发根保护。
+fn has_kerminal_recovery_history(root: &Path) -> AppResult<bool> {
+    Ok(matches!(
+        std::fs::symlink_metadata(root.join(".kerminal-recovery")),
+        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink()
+    ))
+}
+
+/// 仅忽略崩溃遗留的无关联 staging 文件；其它未知用户材料仍参与根归属判定。
+fn is_orphan_staging_residue(name: &str) -> bool {
+    name.strip_prefix(".kerminal-quarantine-")
+        .and_then(|rest| rest.strip_suffix(".staging"))
+        .is_some_and(|id| !id.is_empty())
+}
+
+/// 当前运行态独占的 `.storage-transactions/` 条目；无 marker 旧根扫描时必须原样保留。
 pub(super) fn is_always_preserved_runtime_entry(name: &str) -> bool {
     matches!(
         name,
@@ -975,6 +1011,9 @@ fn read_root_entries(root: &Path) -> AppResult<Vec<String>> {
         if name == ".kerminal-migration" && is_empty_migration_directory(root)? {
             continue;
         }
+        if is_orphan_staging_residue(&name) {
+            continue;
+        }
         entries.push(name);
     }
     Ok(entries)
@@ -1168,7 +1207,6 @@ struct InspectionParts {
     recovery_pending: bool,
     plugin_layout: PluginLayoutReadiness,
     plans: Vec<QuarantineItemPlan>,
-    degraded: Vec<DataMigrationSubsystem>,
 }
 
 impl Default for InspectionParts {
@@ -1184,12 +1222,11 @@ impl Default for InspectionParts {
             recovery_pending: false,
             plugin_layout: PluginLayoutReadiness::Fresh,
             plans: Vec::new(),
-            degraded: Vec::new(),
         }
     }
 }
 
-/// 所有非未来阻断都映射成结构化 issue；只有根保护与未来格式保持 RecoveryRequired。
+/// 所有局部异常都映射成结构化 issue；只有根保护与未来格式保持 RecoveryRequired。
 fn assemble_inspection(parts: InspectionParts) -> RootInspection {
     let mut issues = Vec::new();
     for blocker in &parts.blockers {
@@ -1199,28 +1236,18 @@ fn assemble_inspection(parts: InspectionParts) -> RootInspection {
     for plan in &parts.plans {
         issues.push(issue_for_plan(plan));
     }
-    let mut degraded_subsystems = Vec::new();
-    for subsystem in parts
-        .degraded
-        .into_iter()
-        .chain(parts.plans.iter().map(|plan| plan.subsystem))
-    {
-        if !degraded_subsystems.contains(&subsystem) {
-            degraded_subsystems.push(subsystem);
-        }
-    }
-    let recovery_required = !parts.blockers.is_empty()
+    let root_protected = issues
+        .iter()
+        .any(|issue| issue.impact == RecoveryImpact::RootProtected)
+        || parts.blockers.iter().any(blocker_is_root_protected);
+    let has_pending_work = parts.recovery_pending
+        || !parts.plans.is_empty()
+        || !parts.blockers.is_empty()
         || parts.plugin_layout == PluginLayoutReadiness::Blocked
-        || parts.readiness == DataMigrationReadiness::Blocked
-        || issues
-            .iter()
-            .any(|issue| issue.impact == RecoveryImpact::RootProtected);
-    let disposition = if recovery_required {
+        || parts.readiness != DataMigrationReadiness::Current;
+    let disposition = if root_protected {
         StartupDisposition::RecoveryRequired
-    } else if parts.recovery_pending
-        || !issues.is_empty()
-        || parts.readiness != DataMigrationReadiness::Current
-    {
+    } else if has_pending_work {
         StartupDisposition::MaintenanceRequired
     } else {
         StartupDisposition::Ready
@@ -1244,8 +1271,22 @@ fn assemble_inspection(parts: InspectionParts) -> RootInspection {
             available_actions,
         },
         quarantine: parts.plans,
-        degraded_subsystems,
     }
+}
+
+/// 根目录受保护信号的唯一分类来源，与 `effective_disposition` 保持同一安全底线。
+fn blocker_is_root_protected(blocker: &DataMigrationBlocker) -> bool {
+    matches!(
+        blocker,
+        DataMigrationBlocker::UnknownNonEmptyRoot
+            | DataMigrationBlocker::FutureDataFormat { .. }
+            | DataMigrationBlocker::FutureMigrationContract { .. }
+    )
+}
+
+/// 非空且无法确认归属 Kerminal 的陌生目录保留现场并进入恢复窗口。
+fn unknown_non_empty_root_inspection() -> RootInspection {
+    root_protected_inspection("数据根目录非空且无法确认归属 Kerminal，原文件已保留")
 }
 
 /// 物理根保护统一进入恢复窗口，同时保留兼容的 UnknownNonEmptyRoot 阻断字段。
@@ -1274,7 +1315,6 @@ fn root_protected_inspection(detail: &str) -> RootInspection {
             available_actions: actions,
         },
         quarantine: Vec::new(),
-        degraded_subsystems: Vec::new(),
     }
 }
 
@@ -1318,7 +1358,6 @@ fn future_marker_inspection(
             available_actions: actions,
         },
         quarantine: Vec::new(),
-        degraded_subsystems: Vec::new(),
     }
 }
 
@@ -1348,7 +1387,6 @@ fn protected_marker_inspection(fields: marker::MarkerFields) -> RootInspection {
             available_actions: actions,
         },
         quarantine: Vec::new(),
-        degraded_subsystems: Vec::new(),
     }
 }
 

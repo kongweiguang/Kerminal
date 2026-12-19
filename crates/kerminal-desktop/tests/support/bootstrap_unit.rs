@@ -14,8 +14,9 @@ use std::{
 use kerminal_application::{
     AppError, AppResult,
     data_migration::{
-        DataMigrationInspection, DataMigrationOutcome, DataMigrationReadiness, DataMigrationReport,
-        DataMigrationRepository, DataMigrationService, PluginLayoutReadiness, StartupDisposition,
+        DataMigrationBlocker, DataMigrationInspection, DataMigrationIssue, DataMigrationOutcome,
+        DataMigrationReadiness, DataMigrationReport, DataMigrationRepository, DataMigrationService,
+        DataMigrationSubsystem, PluginLayoutReadiness, RecoveryImpact, StartupDisposition,
     },
 };
 
@@ -327,11 +328,11 @@ fn headless_fresh_recheck_rejects_concurrent_legacy_mutation() {
     assert!(!migrate_called.load(Ordering::SeqCst));
 }
 
-/// Current 的无害维护标记不会让 MCP 反复初始化，真正的 RecoveryRequired 仍会拒绝。
+/// Current 的非根维护标记不会让 MCP 反复初始化，真正的 RecoveryRequired 仍会拒绝。
 ///
 /// @author kongweiguang
 #[test]
-fn headless_current_allows_only_non_recovery_maintenance() {
+fn headless_current_allows_non_recovery_maintenance() {
     let migrate_called = Arc::new(AtomicBool::new(false));
     let service = DataMigrationService::new(Arc::new(SequenceMigration {
         inspections: Mutex::new(VecDeque::from([inspection(
@@ -343,6 +344,96 @@ fn headless_current_allows_only_non_recovery_maintenance() {
         migrate_called: Arc::clone(&migrate_called),
     }));
     ensure_headless_ready(&service).expect("harmless current maintenance is readable");
+    assert!(!migrate_called.load(Ordering::SeqCst));
+}
+
+/// 当前根的单文件异常与插件布局异常不再拒绝无头启动，也不触发迁移写入。
+///
+/// @author kongweiguang
+#[test]
+fn headless_current_allows_local_issues_without_writing() {
+    let migrate_called = Arc::new(AtomicBool::new(false));
+    let mut local = inspection(
+        DataMigrationReadiness::Current,
+        Some(5),
+        false,
+        StartupDisposition::MaintenanceRequired,
+    );
+    local.plugin_layout = PluginLayoutReadiness::Blocked;
+    local
+        .blockers
+        .push(DataMigrationBlocker::ManagedDataInvalid {
+            relative_path: "settings.toml".to_owned(),
+        });
+    local.issues.push(DataMigrationIssue {
+        code: "plugin_future_schema".to_owned(),
+        subsystem: DataMigrationSubsystem::Plugins,
+        impact: RecoveryImpact::FeatureUnavailable,
+        relative_path: Some("plugins/state.toml".to_owned()),
+        auto_recoverable: false,
+        detail: None,
+        suggested_actions: Vec::new(),
+    });
+    let service = DataMigrationService::new(Arc::new(SequenceMigration {
+        inspections: Mutex::new(VecDeque::from([local])),
+        migrate_called: Arc::clone(&migrate_called),
+    }));
+    ensure_headless_ready(&service).expect("local issues must not block headless startup");
+    assert!(!migrate_called.load(Ordering::SeqCst));
+}
+
+/// 有结构化局部维护证据的 pending 先由仓储收敛，再重检当前根，不能直接带进普通写服务。
+///
+/// @author kongweiguang
+#[test]
+fn headless_current_resolves_structured_local_pending_before_starting() {
+    let migrate_called = Arc::new(AtomicBool::new(false));
+    let mut pending = inspection(
+        DataMigrationReadiness::Current,
+        Some(5),
+        true,
+        StartupDisposition::MaintenanceRequired,
+    );
+    pending.issues.push(DataMigrationIssue {
+        code: "plugin_legacy_residue".to_owned(),
+        subsystem: DataMigrationSubsystem::Plugins,
+        impact: RecoveryImpact::Notice,
+        relative_path: Some("plugins/.migration".to_owned()),
+        auto_recoverable: true,
+        detail: None,
+        suggested_actions: Vec::new(),
+    });
+    let clean = inspection(
+        DataMigrationReadiness::Current,
+        Some(5),
+        false,
+        StartupDisposition::Ready,
+    );
+    let service = DataMigrationService::new(Arc::new(SequenceMigration {
+        inspections: Mutex::new(VecDeque::from([pending, clean])),
+        migrate_called: Arc::clone(&migrate_called),
+    }));
+    ensure_headless_ready(&service).expect("structured local maintenance must converge first");
+    assert!(migrate_called.load(Ordering::SeqCst));
+}
+
+/// 无法确认的活动事务仍然拒绝无头写服务，不能把 pending 当成普通局部提示。
+///
+/// @author kongweiguang
+#[test]
+fn headless_current_rejects_unconfirmed_active_transaction() {
+    let migrate_called = Arc::new(AtomicBool::new(false));
+    let service = DataMigrationService::new(Arc::new(SequenceMigration {
+        inspections: Mutex::new(VecDeque::from([inspection(
+            DataMigrationReadiness::Current,
+            Some(5),
+            true,
+            StartupDisposition::MaintenanceRequired,
+        )])),
+        migrate_called: Arc::clone(&migrate_called),
+    }));
+    let error = ensure_headless_ready(&service).expect_err("active transaction must fail closed");
+    assert_eq!(error.public_code(), AppError::conflict("x").public_code());
     assert!(!migrate_called.load(Ordering::SeqCst));
 }
 

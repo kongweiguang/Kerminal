@@ -15,6 +15,11 @@ use tracing_subscriber::{
     fmt::format::{FormatFields, Writer},
 };
 
+#[path = "logging/migration.rs"]
+mod migration;
+#[allow(unused_imports)]
+pub(crate) use migration::report_migration;
+
 const LOG_DIRECTORY: &str = "logs";
 const LOG_FILE_PREFIX: &str = "kerminal";
 const LOG_FILE_SUFFIX: &str = "log";
@@ -124,6 +129,14 @@ const SAFE_EVENTS: &[&str] = &[
     "HEADLESS_MCP_SHUTDOWN_BEGIN",
     "HEADLESS_MCP_SHUTDOWN_COMPLETE",
     "HEADLESS_MCP_SHUTDOWN_FAILED",
+    // 迁移结果只记录计数、受控 subsystem 与 reason_code，绝不记录路径或文件正文。
+    "DATA_MIGRATION_SUMMARY",
+    "DATA_MIGRATION_RECOVERY_SUMMARY",
+    "DATA_MIGRATION_RECOVERY_ITEM",
+    "DESKTOP_FILE_LOGGING_UNAVAILABLE",
+    "DESKTOP_SETTINGS_LOAD_FALLBACK",
+    "PLUGIN_STARTUP_BUILTIN_FALLBACK",
+    "HEADLESS_PLUGIN_BUILTIN_FALLBACK",
 ];
 const SAFE_ERROR_CODES: &[&str] = &[
     "invalid",
@@ -140,6 +153,13 @@ const SAFE_ERROR_CODES: &[&str] = &[
     "configuration_corrupt",
 ];
 const SAFE_NUMERIC_FIELDS: &[&str] = &[
+    "changed_file_count",
+    "resumed_count",
+    "backup_count",
+    "recovery_item_count",
+    "recovery_directory_count",
+    "isolated_workspace_count",
+    "previous_root_backup_count",
     "raw_os_error",
     "errno",
     "win32_code",
@@ -212,7 +232,7 @@ impl DesktopLogGuard {
     }
 }
 
-/// 初始化进程唯一的文件日志 subscriber；目录或全局 subscriber 初始化失败时拒绝静默启动。
+/// 初始化进程唯一的文件日志 subscriber；失败由桌面入口降级到 stderr，不阻断工作台。
 #[allow(dead_code)] // 桌面进程使用文件日志；无窗口 stdio MCP 改走 stderr 脱敏日志。
 pub fn initialize(config_root: &Path) -> Result<DesktopLogGuard, Box<dyn Error + Send + Sync>> {
     let log_directory = config_root.join(LOG_DIRECTORY);
@@ -248,10 +268,10 @@ pub fn initialize(config_root: &Path) -> Result<DesktopLogGuard, Box<dyn Error +
     Ok(DesktopLogGuard { worker })
 }
 
-/// 为无窗口 stdio MCP 初始化脱敏 stderr 日志，绝不写入 stdout 且避免多进程竞争滚动日志文件。
+/// 为无窗口 stdio MCP 或桌面文件日志失败回退初始化脱敏 stderr 日志，绝不写入 stdout。
 ///
 /// @author kongweiguang
-#[allow(dead_code)] // 仅 kerminal-mcp 控制台入口使用，桌面主程序继续写脱敏滚动文件。
+#[allow(dead_code)] // 无窗口入口与桌面日志失败回退共用此函数。
 pub fn initialize_stderr() -> Result<(), Box<dyn Error + Send + Sync>> {
     let filter = std::env::var("KERMINAL_MCP_LOG")
         .ok()
@@ -320,6 +340,8 @@ impl Visit for RedactedFieldVisitor<'_> {
             "event" if SAFE_EVENTS.contains(&value) => value,
             "code" if SAFE_ERROR_CODES.contains(&value) => value,
             "shutdown_resource" if SAFE_SHUTDOWN_RESOURCES.contains(&value) => value,
+            "subsystem" if migration::is_safe_subsystem(value) => value,
+            "reason_code" if migration::is_safe_reason_code(value) => value,
             "task_source" if is_rust_source_basename(value) => value,
             _ => "<redacted>",
         };

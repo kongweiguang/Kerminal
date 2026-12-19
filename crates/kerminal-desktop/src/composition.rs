@@ -917,7 +917,18 @@ impl DesktopComposition {
             .unwrap_or_else(|| "en".into());
         // 一次读取同时供主题和插件目录来源使用，避免两次加载之间设置被改写后
         // 组合根拿到不一致的配置。
-        let settings = self.preferences.load_settings().await?.settings;
+        let settings = match self.preferences.load_settings().await {
+            Ok(loaded) => loaded.settings,
+            Err(error) => {
+                // 设置读取失败不能让已经打开的主工作台回退到恢复窗口；不装配外部插件，
+                // 比用默认目录地址误启动外置代码更安全，原文件仍由仓储 CAS/恢复门禁保护。
+                tracing::warn!(
+                    event = "DESKTOP_SETTINGS_LOAD_FALLBACK",
+                    code = error.public_code().as_str(),
+                );
+                return Ok(());
+            }
+        };
         let theme = match settings.theme_mode {
             kerminal_application::preferences::settings::ThemeMode::Dark => "dark",
             kerminal_application::preferences::settings::ThemeMode::Light => "light",
@@ -1011,6 +1022,13 @@ impl DesktopComposition {
         crate::plugins::native_ui::install(&mut self.app_services, plugins, &locale)?;
         plugins.activate_startup().await;
         Ok(())
+    }
+
+    /// 返回外部插件是否已完整装配；设置读取失败时主入口据此抑制首帧标记和外置运行态。
+    ///
+    /// @author kongweiguang
+    pub fn has_external_plugins(&self) -> bool {
+        self.external_plugins.is_some()
     }
 
     /// 返回与所有持久化适配器共用的配置根协调器，供桌面侧安全装配后续能力。
@@ -1282,7 +1300,25 @@ async fn initial_runtime_settings(
             false,
         ));
     }
-    let settings = preferences.load_settings().await?.settings;
+    let settings = match preferences.load_settings().await {
+        Ok(loaded) => loaded.settings,
+        Err(error) => {
+            // 只使用禁用外发、通知和自动重连的安全默认策略；不构造保存请求，
+            // 因而不会把默认快照覆盖回受限或损坏的原 settings 文件。
+            tracing::warn!(
+                event = "DESKTOP_SETTINGS_LOAD_FALLBACK",
+                code = error.public_code().as_str(),
+            );
+            return Ok((
+                disabled_external_launch_settings(),
+                disabled_notification_settings(),
+                None,
+                disabled_remote_suggestion_policy(),
+                SftpPerformanceSettings::default(),
+                false,
+            ));
+        }
+    };
     let remote_suggestion_policy = RemoteSuggestionPolicy::new(true);
     let sftp_settings = settings.sftp;
     let auto_reconnect_enabled = settings.terminal.auto_reconnect;

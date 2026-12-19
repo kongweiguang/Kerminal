@@ -1,23 +1,21 @@
-//! 恢复目录的词法边界、后台打开与 Workbench 结果回调。
+//! 恢复目录的词法边界与后台打开能力。
 //!
 //! @author kongweiguang
 
 use std::{
     path::{Component, Path, PathBuf},
     process::Command,
-    sync::Arc,
 };
 
-use gpui_kit::{App, Entity};
 use kerminal_application::preferences::InterfaceLanguage;
-use kerminal_ui::{RootView, StartupRecoveryBackupTarget, StartupRecoveryDirectoryHandler};
+use kerminal_ui::StartupRecoveryBackupTarget;
 
 use crate::recovery_support::{
     is_plain_directory, normalized_active_root, valid_backup_directory_name,
 };
 use crate::recovery_text::localized_recovery_text;
 
-/// 验证工作台摘要中的目录目标，拒绝绝对路径、父目录、多段备份名和任何越根路径。
+/// 验证恢复窗口中的目录目标，拒绝绝对路径、父目录、多段备份名和任何越根路径。
 ///
 /// @author kongweiguang
 pub(crate) fn resolve_backup_target(
@@ -128,42 +126,7 @@ impl From<String> for RecoveryOpenError {
     }
 }
 
-/// 构造工作台目录回调；worker 只发送结果，GPUI task 负责成功清除和失败反馈。
-///
-/// @author kongweiguang
-pub(crate) fn workbench_directory_handler(
-    active_root: PathBuf,
-    runtime: tokio::runtime::Handle,
-    root: &Entity<RootView>,
-    cx: &mut App,
-) -> StartupRecoveryDirectoryHandler {
-    let (sender, mut receiver) =
-        tokio::sync::mpsc::unbounded_channel::<Result<(), RecoveryOpenError>>();
-    let weak_root = root.downgrade();
-    cx.spawn(async move |cx| {
-        while let Some(result) = receiver.recv().await {
-            let error = result.err().map(|error| error.localized());
-            let _ = weak_root.update(cx, |root, cx| {
-                root.report_startup_recovery_open_error(error, cx);
-            });
-        }
-    })
-    .detach();
-    Arc::new(move |target| {
-        let root = active_root.clone();
-        let runtime = runtime.clone();
-        let sender = sender.clone();
-        drop(runtime.spawn_blocking(move || {
-            let result = open_directory(&root, Some(&target));
-            if let Err(error) = &result {
-                tracing::warn!(event = "STARTUP_RECOVERY_DIRECTORY_OPEN_FAILED", reason = %error.zh_cn);
-            }
-            let _ = sender.send(result);
-        }));
-    })
-}
-
-/// 在后台打开恢复目录或工作台备份目录；不等待文件管理器退出，避免 UI 线程阻塞。
+/// 在后台打开恢复目录或备份目录；不等待文件管理器退出，避免 UI 线程阻塞。
 ///
 /// @author kongweiguang
 pub(crate) fn open_directory_in_background(

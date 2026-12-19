@@ -39,12 +39,11 @@ pub(crate) mod root_commands_service;
 #[cfg(feature = "right-rail-acceptance")]
 pub use features::files::{RightRailSftpTransferItem, RightRailSftpTransferTarget};
 pub use features::{editor::FileEditorWorkspace, preferences::PreferencesPanel};
-pub use kerminal_application::data_migration::StartupRecoverySummary;
 pub use keybindings::KeybindingPlatform;
 pub use recovery::{
     StartupRecoveryBackupTarget, StartupRecoveryBusyState, StartupRecoveryDataState,
-    StartupRecoveryDirectoryHandler, StartupRecoveryEvent, StartupRecoveryFeedback,
-    StartupRecoveryPresentation, StartupRecoveryView,
+    StartupRecoveryEvent, StartupRecoveryFeedback, StartupRecoveryPresentation,
+    StartupRecoveryView,
 };
 #[cfg(feature = "right-rail-acceptance")]
 pub use root::RightRailAcceptanceShellSnapshot;
