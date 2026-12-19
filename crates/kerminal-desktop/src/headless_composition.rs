@@ -7,6 +7,7 @@
 
 use std::{error::Error, fmt, future::Future, path::Path, pin::Pin, sync::Arc, time::Duration};
 
+use crate::session_log_runtime::SessionLogRuntime;
 use kerminal_application::{
     AppError, AppResult, SessionService,
     commands::{
@@ -38,7 +39,7 @@ use kerminal_application::{
         ProfileRepository, ProfileService,
         settings::{SftpPerformanceSettings, ThemeMode},
     },
-    sessions::{SessionTransportFactory, logging::SessionOutputRecorder},
+    sessions::SessionTransportFactory,
     transfers::{
         InMemoryTransferRecoveryRepository, SftpTransferPolicyStore, TransferBackend,
         TransferQueueOptions, TransferService,
@@ -70,7 +71,6 @@ use kerminal_infrastructure::{
         process::{OneshotProcessSpec, PluginProcessSpec},
         supervisor::ProcessSupervisor,
     },
-    session_logs::SessionLogStore,
     sessions::{
         CompositeSessionTransportFactory, SessionManager, SessionRuntimeConfig, SessionTargetKind,
     },
@@ -85,19 +85,38 @@ use serde_json::Value;
 use tokio::{runtime::Handle, time::Instant};
 use tokio_util::sync::CancellationToken;
 
+/// 单次无头构造的失败分类；只有外部插件阶段才允许外层切换到全新内置目录。
+enum HeadlessBuildFailure {
+    Core(AppError),
+    External(AppError),
+}
+
+impl From<AppError> for HeadlessBuildFailure {
+    /// 核心服务错误不伪装成可选插件故障，避免外层吞掉真正的启动失败。
+    fn from(error: AppError) -> Self {
+        Self::Core(error)
+    }
+}
+
+/// 已完整构造的无头外部插件 owner；只有全部阶段成功后才进入组合根。
+struct HeadlessExternalPlugins {
+    process: Arc<dyn PluginProcessPort>,
+    host_api: Arc<PluginHostApiService>,
+    _runtime: Arc<PluginRuntimeService>,
+}
+
 /// 无窗口 MCP 进程的服务组合根；进程内保持唯一执行器、会话注册表、连接池与无头插件运行时，并在退出时按同一截止时间回收。
 ///
 /// @author kongweiguang
 pub struct HeadlessCoreComposition {
     task_executor: ApplicationTaskExecutor,
-    plugin_process: Arc<dyn PluginProcessPort>,
-    plugin_host_api: Arc<PluginHostApiService>,
+    external_plugins: Option<HeadlessExternalPlugins>,
     sessions: Arc<SessionManager>,
     remote_connection_backend: Arc<RusshRemoteConnectionService>,
     pooled_remote_connections: Arc<PooledRemoteConnectionService>,
     operations: Arc<OperationsService>,
     transfers: TransferService,
-    session_logs: SessionLogStore,
+    session_logs: SessionLogRuntime,
     mcp_services: McpServices,
     // 保留 Vault 所有权，确保凭据解析与写入生命周期覆盖整个进程运行期。
     _vault: Arc<VaultStore>,
@@ -114,12 +133,89 @@ impl HeadlessCoreComposition {
         runtime: Handle,
         plugins: Arc<PluginRegistry>,
         host_types: Arc<HostConfigurationCatalog>,
-        mut enabled_plugins: Vec<Arc<PreparedPlugin>>,
+        enabled_plugins: Vec<Arc<PreparedPlugin>>,
         locale: String,
         storage: StorageCoordinator,
     ) -> AppResult<Self> {
-        kerminal_infrastructure::ensure_rustls_ring_provider();
+        // 内层返回后局部 owner 已释放，外层才能安全地用同一根创建全新内置组合。
+        let fallback_runtime = runtime.clone();
+        let fallback_locale = locale.clone();
+        let fallback_storage = storage.clone();
+        if let Err(error) = crate::plugin_catalogs::validate_host_catalog(&plugins, &host_types) {
+            if enabled_plugins.is_empty() {
+                return Err(error);
+            }
+            tracing::warn!(
+                event = "HEADLESS_PLUGIN_BUILTIN_FALLBACK",
+                code = error.public_code().as_str(),
+            );
+            return Self::build_builtin_fallback(
+                fallback_runtime,
+                fallback_locale,
+                fallback_storage,
+            )
+            .await;
+        }
+        match Self::build_with_plugins_inner(
+            runtime,
+            plugins,
+            host_types,
+            enabled_plugins,
+            locale,
+            storage,
+        )
+        .await
+        {
+            Ok(composition) => Ok(composition),
+            Err(HeadlessBuildFailure::Core(error)) => Err(error),
+            Err(HeadlessBuildFailure::External(error)) => {
+                tracing::warn!(
+                    event = "HEADLESS_PLUGIN_BUILTIN_FALLBACK",
+                    code = error.public_code().as_str(),
+                );
+                Self::build_builtin_fallback(fallback_runtime, fallback_locale, fallback_storage)
+                    .await
+            }
+        }
+    }
+
+    /// 外部失败后使用全新内置目录构造；内置自身失败仍直接返回，不形成重试循环。
+    ///
+    /// @author kongweiguang
+    async fn build_builtin_fallback(
+        runtime: Handle,
+        locale: String,
+        storage: StorageCoordinator,
+    ) -> AppResult<Self> {
+        let (plugins, host_types) = crate::plugin_catalogs::builtin_catalogs()?;
         crate::plugin_catalogs::validate_host_catalog(&plugins, &host_types)?;
+        match Self::build_with_plugins_inner(
+            runtime,
+            plugins,
+            host_types,
+            Vec::new(),
+            locale,
+            storage,
+        )
+        .await
+        {
+            Ok(composition) => Ok(composition),
+            Err(HeadlessBuildFailure::Core(error) | HeadlessBuildFailure::External(error)) => {
+                Err(error)
+            }
+        }
+    }
+
+    /// 单次构造核心服务和可选外部 Runtime；外部失败会清理候选及临时核心 owner。
+    async fn build_with_plugins_inner(
+        runtime: Handle,
+        plugins: Arc<PluginRegistry>,
+        host_types: Arc<HostConfigurationCatalog>,
+        mut enabled_plugins: Vec<Arc<PreparedPlugin>>,
+        locale: String,
+        storage: StorageCoordinator,
+    ) -> Result<Self, HeadlessBuildFailure> {
+        kerminal_infrastructure::ensure_rustls_ring_provider();
         let config_root = storage.root().to_path_buf();
         let configuration = ConfigurationStore::initialize_with_host_types_and_storage(
             &config_root,
@@ -190,8 +286,8 @@ impl HeadlessCoreComposition {
         }
         let sftp_transfer_policy = SftpTransferPolicyStore::new(sftp_settings)?;
 
-        let session_logs = SessionLogStore::open(storage.clone())?;
-        let session_recorder: Arc<dyn SessionOutputRecorder> = Arc::new(session_logs.clone());
+        let session_logs = SessionLogRuntime::open(storage.clone());
+        let session_recorder = session_logs.recorder();
         let local_transport: Arc<dyn SessionTransportFactory> =
             Arc::new(LocalPtySessionTransportFactory::new());
         let ssh_transport: Arc<dyn SessionTransportFactory> = Arc::new(
@@ -321,93 +417,145 @@ impl HeadlessCoreComposition {
         )?;
 
         let task_executor = ApplicationTaskExecutor::new(runtime);
-        let raw_plugin_root = configuration.root().to_path_buf();
-        let plugin_root = if raw_plugin_root.is_absolute() {
-            raw_plugin_root
-        } else {
-            std::env::current_dir()
-                .map_err(|source| {
-                    AppError::infrastructure_with_source(
-                        "无法读取当前工作目录以解析插件配置根",
-                        source,
-                    )
-                })?
-                .join(raw_plugin_root)
-        };
-        let (sidecar_specs, oneshot_specs) =
-            build_headless_process_specs(&enabled_plugins, &plugin_root, &locale, theme_name)?;
-        let plugin_process: Arc<dyn PluginProcessPort> =
-            Arc::new(ProcessSupervisor::new_with_oneshot(
-                sidecar_specs,
-                oneshot_specs,
-                task_executor.clone(),
-            )?);
-        let plugin_settings = PluginSettingsService::new(
-            Arc::new(configuration.clone()),
-            Arc::new(configuration.clone()),
-            vault.clone(),
-        );
-        let plugin_events = Arc::new(PluginEventSubscriptions::new(plugin_process.clone()));
-        let plugin_host_api = Arc::new(
-            PluginHostApiService::new(
-                enabled_plugins.clone(),
-                plugin_settings,
-                Arc::new(host_management.clone()),
-                Arc::new(HeadlessPluginUiPort),
-                plugin_events,
-            )?
-            .with_sessions(session_service.clone())
-            .with_profiles(profiles.clone())
-            .with_remote_connections(remote_connections.clone())
-            .with_files(files.clone())
-            .with_port_forwards(operations.port_forwards.clone())
-            .with_external_browser(Arc::new(SystemExternalBrowserAdapter::new()))
-            .with_process_port(plugin_process.clone())
-            .with_executor(task_executor.clone()),
-        );
-        plugin_host_api.start_process_cleanup_monitor();
-        let plugin_runtime = PluginRuntimeService::new(
-            enabled_plugins
-                .into_iter()
-                .map(PluginRuntimeDescriptor::from_prepared)
-                .collect(),
-            plugin_process.clone(),
-            plugin_host_api.clone(),
-            task_executor.clone(),
-        )?;
-
-        let configuration_validation = ConfigurationValidationService::new(Arc::new(configuration));
-        let mcp_services = McpServices::new(session_service)
+        let configuration_validation =
+            ConfigurationValidationService::new(Arc::new(configuration.clone()));
+        // 核心 MCP 先不持有外部 Runtime；候选失败时可以整组销毁并换全新内置目录。
+        let mcp_services = McpServices::new(session_service.clone())
             .with_transport_mode(McpTransportMode::HeadlessStdio)
             .with_task_executor(task_executor.clone())
-            .with_connections(remote_connections, host_management, credential_service)
-            .with_files(files)
+            .with_connections(
+                remote_connections.clone(),
+                host_management.clone(),
+                credential_service,
+            )
+            .with_files(files.clone())
             .with_transfers(transfers.clone())
             .with_operations(operations.as_ref().clone())
             .with_commands(commands.as_ref().clone())
-            .with_profiles(profiles)
+            .with_profiles(profiles.clone())
             .with_configuration_validation(configuration_validation)
             .with_preferences(preferences)
-            .with_plugins(plugins)
-            .with_plugin_runtime(plugin_runtime)
-            .with_plugin_locale(locale);
+            .with_plugins(plugins);
         mcp_services.validate_headless().map_err(|source| {
             AppError::infrastructure_with_source("无头 MCP 服务装配不完整", source)
         })?;
 
-        Ok(Self {
-            task_executor,
-            plugin_process,
-            plugin_host_api,
+        let mut composition = Self {
+            task_executor: task_executor.clone(),
+            external_plugins: None,
             sessions,
             remote_connection_backend,
             pooled_remote_connections,
-            operations,
+            operations: operations.clone(),
             transfers,
             session_logs,
             mcp_services,
-            _vault: vault,
-        })
+            _vault: vault.clone(),
+        };
+        if enabled_plugins.is_empty() {
+            return Ok(composition);
+        }
+
+        let mut candidate_process: Option<Arc<dyn PluginProcessPort>> = None;
+        let mut candidate_host_api: Option<Arc<PluginHostApiService>> = None;
+        let external_result: AppResult<HeadlessExternalPlugins> = async {
+            let raw_plugin_root = configuration.root().to_path_buf();
+            let plugin_root = if raw_plugin_root.is_absolute() {
+                raw_plugin_root
+            } else {
+                std::env::current_dir()
+                    .map_err(|source| {
+                        AppError::infrastructure_with_source(
+                            "无法读取当前工作目录以解析插件配置根",
+                            source,
+                        )
+                    })?
+                    .join(raw_plugin_root)
+            };
+            let (sidecar_specs, oneshot_specs) =
+                build_headless_process_specs(&enabled_plugins, &plugin_root, &locale, theme_name)?;
+            let process: Arc<dyn PluginProcessPort> =
+                Arc::new(ProcessSupervisor::new_with_oneshot(
+                    sidecar_specs,
+                    oneshot_specs,
+                    task_executor.clone(),
+                )?);
+            candidate_process = Some(process.clone());
+            let plugin_settings = PluginSettingsService::new(
+                Arc::new(configuration.clone()),
+                Arc::new(configuration.clone()),
+                vault.clone(),
+            );
+            let plugin_events = Arc::new(PluginEventSubscriptions::new(process.clone()));
+            let host_api = Arc::new(
+                PluginHostApiService::new(
+                    enabled_plugins.clone(),
+                    plugin_settings,
+                    Arc::new(host_management.clone()),
+                    Arc::new(HeadlessPluginUiPort),
+                    plugin_events,
+                )?
+                .with_sessions(session_service.clone())
+                .with_profiles(profiles.clone())
+                .with_remote_connections(remote_connections.clone())
+                .with_files(files.clone())
+                .with_port_forwards(operations.port_forwards.clone())
+                .with_external_browser(Arc::new(SystemExternalBrowserAdapter::new()))
+                .with_process_port(process.clone())
+                .with_executor(task_executor.clone()),
+            );
+            candidate_host_api = Some(host_api.clone());
+            host_api.start_process_cleanup_monitor();
+            let runtime = PluginRuntimeService::new(
+                enabled_plugins
+                    .iter()
+                    .cloned()
+                    .map(PluginRuntimeDescriptor::from_prepared)
+                    .collect(),
+                process.clone(),
+                host_api.clone(),
+                task_executor.clone(),
+            )?;
+            Ok(HeadlessExternalPlugins {
+                process,
+                host_api,
+                _runtime: runtime,
+            })
+        }
+        .await;
+
+        match external_result {
+            Ok(external) => {
+                // 没有后续可失败步骤，Runtime 与 owner 在同一提交点发布。
+                composition
+                    .mcp_services
+                    .set_plugin_runtime(external._runtime.clone(), locale);
+                composition.external_plugins = Some(external);
+                Ok(composition)
+            }
+            Err(error) => {
+                let deadline = Instant::now() + Duration::from_secs(12);
+                if let Err(cleanup) = cleanup_headless_candidate(
+                    &mut candidate_process,
+                    &mut candidate_host_api,
+                    deadline,
+                )
+                .await
+                {
+                    tracing::warn!(
+                        event = "HEADLESS_PLUGIN_CLEANUP_FAILED",
+                        code = cleanup.public_code().as_str(),
+                    );
+                }
+                if let Err(cleanup) = composition.shutdown_until(deadline).await {
+                    tracing::warn!(
+                        event = "HEADLESS_PLUGIN_CLEANUP_FAILED",
+                        code = cleanup.public_code().as_str(),
+                    );
+                }
+                Err(HeadlessBuildFailure::External(error))
+            }
+        }
     }
 
     /// 返回绑定当前无头运行时的 MCP 服务句柄。
@@ -417,30 +565,39 @@ impl HeadlessCoreComposition {
         self.mcp_services.clone()
     }
 
+    /// 返回外部 Runtime 是否已完整提交；内置兜底实例始终为 false。
+    ///
+    /// @author kongweiguang
+    #[allow(dead_code)] // 供共享 headless 模块的组合测试及其他 bin 调用。
+    pub fn has_external_plugins(&self) -> bool {
+        self.external_plugins.is_some()
+    }
+
     /// 先停掉后台插件清理监听，再停止无头插件运行时并回收全部插件会话/转发，随后用同一绝对截止时间并行回收其余资源。
     /// 任意子系统失败或超时均保留原始原因并继续回收其余资源，不静默伪造退出成功。
     ///
     /// @author kongweiguang
     pub async fn shutdown_until(&mut self, deadline: Instant) -> AppResult<()> {
         let mut failures = Vec::new();
-        // 先停掉后台进程状态清理监听，避免 plugin_process.shutdown_until 广播触发独立的 5 秒后台清理竞态。
-        self.plugin_host_api.cancel_process_cleanup_monitor();
-        // 插件子进程及在途 Oneshot 依赖共享任务执行器清理回调，必须先于 task_executor.begin_shutdown() 停止。
-        record_shutdown_result(
-            &mut failures,
-            "plugins",
-            self.plugin_process
-                .shutdown_until(deadline.into_std())
-                .await,
-        );
-        record_shutdown_result(
-            &mut failures,
-            "plugin_sessions",
-            self.plugin_host_api
-                .cleanup_all_plugin_sessions_until(deadline)
-                .await
-                .map(|_| ()),
-        );
+        if let Some(external) = self.external_plugins.as_mut() {
+            // 先停掉后台进程状态清理监听，避免进程监督器广播触发独立的清理竞态。
+            external.host_api.cancel_process_cleanup_monitor();
+            // 插件子进程及在途 Oneshot 依赖共享任务执行器清理回调，必须先于 task_executor 关闭。
+            record_shutdown_result(
+                &mut failures,
+                "plugins",
+                external.process.shutdown_until(deadline.into_std()).await,
+            );
+            record_shutdown_result(
+                &mut failures,
+                "plugin_sessions",
+                external
+                    .host_api
+                    .cleanup_all_plugin_sessions_until(deadline)
+                    .await
+                    .map(|_| ()),
+            );
+        }
         record_shutdown_result(
             &mut failures,
             "task_executor",
@@ -491,6 +648,38 @@ impl HeadlessCoreComposition {
                 "无窗口 MCP 退出时有后台资源未能完成回收",
                 HeadlessShutdownFailures(failures),
             ))
+        }
+    }
+}
+
+/// 回收尚未提交的无头插件候选；失败仍返回类型化错误，不能把超时冒充为已回收。
+///
+/// @author kongweiguang
+async fn cleanup_headless_candidate(
+    process: &mut Option<Arc<dyn PluginProcessPort>>,
+    host_api: &mut Option<Arc<PluginHostApiService>>,
+    deadline: Instant,
+) -> AppResult<()> {
+    let mut first_error = None;
+    if let Some(host_api) = host_api.as_ref() {
+        host_api.cancel_process_cleanup_monitor();
+    }
+    if let Some(process) = process.as_ref()
+        && let Err(error) = process.shutdown_until(deadline.into_std()).await
+    {
+        first_error.get_or_insert(error);
+    }
+    if let Some(host_api) = host_api.as_ref()
+        && let Err(error) = host_api.cleanup_all_plugin_sessions_until(deadline).await
+    {
+        first_error.get_or_insert(error);
+    }
+    match first_error {
+        Some(error) => Err(error),
+        None => {
+            *process = None;
+            *host_api = None;
+            Ok(())
         }
     }
 }

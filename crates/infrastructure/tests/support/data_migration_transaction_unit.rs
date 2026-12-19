@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 use super::super::{DataMigrationRepository, FileDataMigrationRepository};
 use super::*;
+use crate::data_migration::workspace::outcome::AgentBatch;
 
 const PREVIOUS_GUIDE_V6: &str =
     include_str!("../../../../tests/fixtures/configuration/config-guide-v6.md");
@@ -494,7 +495,7 @@ fn fresh_root_migrates_and_then_is_idempotent() {
     assert_eq!(second.changed_file_count, 0);
 }
 
-/// 未完成的事务目录丢失时扫描转为隔离计划，恢复入口绝不能新建空目录伪装可恢复。
+/// 未完成的事务目录丢失时进入根保护，恢复入口绝不能新建空目录或归档证据伪装可恢复。
 #[test]
 fn missing_operation_directory_is_not_recreated_by_resume() {
     let root = tempfile::tempdir().expect("隔离迁移根可创建");
@@ -505,7 +506,8 @@ fn missing_operation_directory_is_not_recreated_by_resume() {
 
     let scan = journal::inspect_journals(root.path()).expect("journal scanner 返回状态");
     assert!(scan.blockers.is_empty());
-    assert!(!scan.quarantine_plans.is_empty());
+    assert!(scan.has_root_protected());
+    assert!(scan.quarantine_plans.is_empty());
     assert!(matches!(
         resume_journal(root.path(), journal_value),
         Err(AppError::Conflict { .. })
@@ -1167,4 +1169,192 @@ fn recovery_pending_sqlite_journal_skips_standalone_scan_and_resumes_after_wal_m
         .expect("读取 WAL 中的业务记录");
     assert_eq!(version, 3);
     assert_eq!(command, "printf wal-marker");
+}
+
+#[test]
+fn agent_batch_commit_preserves_legacy_marker_and_records_completed_session() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(
+        root.path().join(marker::MARKER_FILE_NAME),
+        marker::previous_marker_bytes(),
+    )
+    .unwrap();
+    for (id, bytes) in [
+        ("a", b"session-a".as_slice()),
+        ("b", b"session-b".as_slice()),
+    ] {
+        let path = root
+            .path()
+            .join("agents/sessions")
+            .join(id)
+            .join("session.toml");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+    let edits = vec![
+        FileEdit {
+            relative_path: "agents/sessions/a/session.toml".into(),
+            before: Some(b"session-a".to_vec()),
+            after: b"session-a-after".to_vec(),
+        },
+        FileEdit {
+            relative_path: "agents/sessions/b/session.toml".into(),
+            before: Some(b"session-b".to_vec()),
+            after: b"session-b-after".to_vec(),
+        },
+    ];
+    let plan = PlannerOutcome {
+        edits,
+        completion: PlannerCompletion::BatchRequired,
+        agent_batches: vec![
+            AgentBatch {
+                session_id: "a".to_owned(),
+                edit_range: 0..1,
+            },
+            AgentBatch {
+                session_id: "b".to_owned(),
+                edit_range: 1..2,
+            },
+        ],
+        ..PlannerOutcome::default()
+    };
+    let (report, session_id) = commit_next_agent_batch(root.path(), plan, None)
+        .expect("first complete agent batch")
+        .expect("batch exists");
+    assert_eq!(session_id, "a");
+    assert_eq!(report.changed_file_count, 1);
+    assert_eq!(
+        marker::read_marker(root.path()).unwrap(),
+        marker::MarkerRead::PreviousSupported(marker::PREVIOUS_MIGRATION_CONTRACT)
+    );
+    assert_eq!(
+        fs::read(root.path().join("agents/sessions/a/session.toml")).unwrap(),
+        b"session-a-after"
+    );
+    assert_eq!(
+        fs::read(root.path().join("agents/sessions/b/session.toml")).unwrap(),
+        b"session-b"
+    );
+    let completed = journal::completed_agent_session_ids(root.path()).unwrap();
+    assert!(completed.contains("a"));
+    assert!(!completed.contains("b"));
+}
+
+#[test]
+fn invalid_associated_edit_set_is_rejected_before_any_journal_or_file_write() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(
+        root.path().join(marker::MARKER_FILE_NAME),
+        marker::previous_marker_bytes(),
+    )
+    .unwrap();
+    fs::write(root.path().join("settings.toml"), b"schema_version = 1\n").unwrap();
+    let original_settings = fs::read(root.path().join("settings.toml")).unwrap();
+    let inspection_result = inspection::inspect_root(root.path(), None, None).unwrap();
+    let plan = PlannerOutcome {
+        edits: vec![
+            FileEdit {
+                relative_path: "settings.toml".into(),
+                before: Some(b"external-change".to_vec()),
+                after: b"schema_version = 1\n# migrated\n".to_vec(),
+            },
+            FileEdit {
+                relative_path: "profiles/good.toml".into(),
+                before: None,
+                after: b"schema_version = 1\nid = \"good\"\n".to_vec(),
+            },
+        ],
+        ..PlannerOutcome::default()
+    };
+    assert!(apply_new_transaction_with_plan(root.path(), inspection_result, plan, None).is_err());
+    assert_eq!(
+        fs::read(root.path().join("settings.toml")).unwrap(),
+        original_settings
+    );
+    assert!(!root.path().join("profiles/good.toml").exists());
+    assert!(!root.path().join(journal::MIGRATION_DIRECTORY).exists());
+}
+
+#[test]
+fn guide_failure_after_publish_is_not_disguised_and_preserves_active_evidence() {
+    let root = tempfile::tempdir().unwrap();
+    let marker_bytes = marker::current_marker_bytes();
+    fs::write(root.path().join(marker::MARKER_FILE_NAME), &marker_bytes).unwrap();
+    fs::write(root.path().join("kerminal-config.md"), PREVIOUS_GUIDE_V6).unwrap();
+    let guide_edit = super::super::configuration::plan_current_config_guide_edit(root.path())
+        .unwrap()
+        .expect("frozen guide plan");
+    let result = apply_current_guide_locked_inner_with_fault(root.path(), guide_edit, || {
+        Err(AppError::infrastructure("injected post-publish failure"))
+    });
+    assert!(matches!(result, Err(GuideApplyError::Published(_))));
+    let active = journal::read_active_journal(root.path())
+        .unwrap()
+        .expect("published guide journal must remain");
+    assert_ne!(active.state, JournalState::Committed);
+    assert!(journal::operation_directory(root.path(), &active.operation_id).is_dir());
+    assert_eq!(
+        fs::read(root.path().join("kerminal-config.md")).unwrap(),
+        PREVIOUS_GUIDE_V6.as_bytes()
+    );
+    assert_eq!(
+        fs::read(root.path().join(marker::MARKER_FILE_NAME)).unwrap(),
+        marker_bytes
+    );
+}
+
+/// 非 Agent planner 故障必须保留旧 marker；同一根解除故障后应能重新规划并完成升级。
+#[test]
+fn non_agent_planner_failure_defers_marker_and_retry_converges() {
+    for stage in [
+        "configuration",
+        "workspace",
+        "window_state",
+        "operational_state",
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let marker_path = root.path().join(marker::MARKER_FILE_NAME);
+        fs::write(&marker_path, marker::previous_marker_bytes()).unwrap();
+        let session_path = root.path().join("agents/sessions/ags-fixture/session.toml");
+        fs::create_dir_all(session_path.parent().unwrap()).unwrap();
+        let session_bytes =
+            include_bytes!("../../../../tests/fixtures/agents/agent_session_v0_3_45.toml");
+        fs::write(&session_path, session_bytes).unwrap();
+        let fault = |candidate: &'static str| {
+            if candidate == stage {
+                Some(AppError::infrastructure(
+                    "injected critical planner failure",
+                ))
+            } else {
+                None
+            }
+        };
+
+        let first = apply_locked_with_planner_fault(root.path(), &None, None, &fault);
+        assert!(first.is_err(), "{stage} should defer migration");
+        assert_eq!(
+            fs::read(&marker_path).unwrap(),
+            marker::previous_marker_bytes(),
+            "{stage} must not advance the marker"
+        );
+        assert!(
+            journal::read_active_journal(root.path()).unwrap().is_none(),
+            "{stage} must not publish a transaction"
+        );
+        assert_eq!(
+            fs::read(&session_path).unwrap(),
+            session_bytes,
+            "{stage} must not partially commit Agent edits"
+        );
+
+        let report = FileDataMigrationRepository::new(root.path())
+            .migrate()
+            .unwrap_or_else(|error| panic!("{stage} retry failed: {error:?}"));
+        assert_eq!(report.outcome, DataMigrationOutcome::Migrated, "{stage}");
+        assert_eq!(
+            fs::read(&marker_path).unwrap(),
+            marker::current_marker_bytes(),
+            "{stage} retry should converge"
+        );
+    }
 }

@@ -200,6 +200,14 @@ fn data_state_copy_never_claims_untouched_after_mutation() {
     assert!(!is_untouched_reassurance(&partial.reassurance));
     assert!(partial.reassurance.contains(backup_location));
     assert!(partial.body.contains("中间状态") || partial.body.contains("intermediate"));
+    presentation.inspection = Some(inspection(
+        vec![DataMigrationBlocker::FutureDataFormat { data_format: 9 }],
+        Vec::new(),
+        Vec::new(),
+    ));
+    let partial_status = presentation::status_summary(&presentation).to_string();
+    assert!(!partial_status.contains("原文件已保留"));
+    assert!(!partial_status.contains("original files are preserved"));
 
     presentation.data_state = StartupRecoveryDataState::PartialMutation {
         backup_location: None,
@@ -216,6 +224,9 @@ fn data_state_copy_never_claims_untouched_after_mutation() {
     assert!(!is_untouched_reassurance(&backed_up.reassurance));
     assert!(backed_up.reassurance.contains(backup_name));
     assert!(backed_up.body.contains("备份") || backed_up.body.contains("backup"));
+    let backed_up_status = presentation::status_summary(&presentation).to_string();
+    assert!(!backed_up_status.contains("原文件已保留"));
+    assert!(!backed_up_status.contains("original files are preserved"));
 }
 
 /// 宿主允许独立目录时，即使预检只声明重试/打开目录，也必须保留这一安全出口。
@@ -295,6 +306,20 @@ fn technical_details_translate_blockers_and_sanitize_paths() {
     assert_eq!(headline.tone, presentation::RecoveryTone::Warning);
     assert!(!headline.title.contains("internal_secret_code"));
     assert_reassurance(&headline.reassurance);
+    let status = presentation::status_summary(&presentation).to_string();
+    assert!(!status.contains("迁移契约"));
+    assert!(!status.contains("Migration contract"));
+    assert!(!status.contains("数据格式 9"));
+    assert!(!status.contains("Data format 9"));
+    let technical = presentation::technical_summary(
+        presentation
+            .inspection
+            .as_ref()
+            .expect("inspection fixture"),
+    )
+    .to_string();
+    assert!(technical.contains("迁移契约 5") || technical.contains("Migration contract 5"));
+    assert!(technical.contains("数据格式 9") || technical.contains("Data format 9"));
     presentation.inspection = None;
     presentation.headline_error = Some("目录正被另一个进程占用。".into());
     let headline = presentation::headline(&presentation);
@@ -477,6 +502,12 @@ fn diagnostics_copy_details_disclosure_and_bounded_block(app: &mut TestAppContex
 
     click(visual, "startup-recovery-details-toggle");
     assert!(view.read_with(visual, |view, _| view.is_details_expanded()));
+    assert!(visual.update(|window, app| {
+        window.draw(app).clear(app);
+        window
+            .debug_selector_bounds("startup-recovery-technical-summary")
+            .is_some()
+    }));
     let diagnostic_height = visual.update(|window, app| {
         window.draw(app).clear(app);
         window

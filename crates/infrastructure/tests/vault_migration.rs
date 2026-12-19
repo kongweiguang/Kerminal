@@ -285,6 +285,66 @@ fn invalid_nonempty_aad_is_quarantined_without_overwrite() {
     }
 }
 
+#[test]
+fn corrupt_key_is_structurally_quarantined_before_profile_environment_sealing() {
+    let root = tempfile::tempdir().expect("隔离迁移根可创建");
+    fs::write(
+        root.path().join(".kerminal-format.toml"),
+        b"data_format = 4\nmigration_contract = 2\n",
+    )
+    .unwrap();
+    let profile = concat!(
+        "schema_version = 1\nid = \"legacy-shell\"\nname = \"Legacy Shell\"\n",
+        "shell = \"powershell.exe\"\nargs = [\"-NoLogo\"]\ncwd = \"C:/work\"\n",
+        "env = { PASSWORD = \"test-secret-value\" }\n",
+        "is_default = true\nsort_order = 2\ncreated_at = \"1\"\nupdated_at = \"2\"\n",
+    );
+    fs::create_dir_all(root.path().join("profiles")).unwrap();
+    fs::write(root.path().join("profiles/legacy-shell.toml"), profile).unwrap();
+    let corrupt_key = b"schema_version = [broken key";
+    fs::create_dir_all(root.path().join("secrets")).unwrap();
+    fs::write(root.path().join("secrets/vault-key.toml"), corrupt_key).unwrap();
+
+    let repository = FileDataMigrationRepository::new(root.path());
+    let inspection = repository.inspect().expect(" corrupt key preflight");
+    assert!(
+        !inspection
+            .issues
+            .iter()
+            .any(|issue| issue.code == "configuration_not_migratable")
+    );
+    let report = repository
+        .migrate()
+        .expect("corrupt key must not turn profile migration into a global conflict");
+    assert_eq!(report.outcome, DataMigrationOutcome::Migrated);
+    let summary = report
+        .recovery_summary
+        .as_ref()
+        .expect("key recovery summary");
+    let key_item = summary
+        .items
+        .iter()
+        .find(|item| item.original_relative_path == "secrets/vault-key.toml")
+        .expect("corrupt key evidence");
+    assert_eq!(
+        fs::read(root.path().join(&key_item.backup_relative_path)).unwrap(),
+        corrupt_key
+    );
+    assert!(root.path().join("secrets/vault-key.toml").is_file());
+    assert!(root.path().join("secrets/vault.toml").is_file());
+    let hosts = fs::read_dir(root.path().join("hosts"))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(hosts.len(), 1);
+    let host = fs::read_to_string(hosts[0].path()).unwrap();
+    assert!(host.contains("environment_ref"));
+    assert_eq!(
+        fs::read_to_string(root.path().join("profiles/legacy-shell.toml")).unwrap(),
+        profile
+    );
+}
+
 /// 校验未来 vault schema 先验证备份再隔离，不被重序列化或覆盖。
 #[test]
 fn future_vault_schema_is_quarantined_without_overwrite() {

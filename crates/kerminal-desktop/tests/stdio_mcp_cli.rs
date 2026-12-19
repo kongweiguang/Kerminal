@@ -15,6 +15,9 @@ use kerminal_infrastructure::{plugins::store::PluginStore, storage::StorageCoord
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
+#[path = "support/stdio_mcp_log_recovery.rs"]
+mod stdio_mcp_log_recovery;
+
 const PROTOCOL_VERSION: &str = "2025-11-25";
 
 struct StdioMcpProcess {

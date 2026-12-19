@@ -15,7 +15,10 @@ use kerminal_application::data_migration::{
     DataMigrationOutcome, DataMigrationReadiness, DataMigrationRepository, DataMigrationSubsystem,
     RecoveryImpact,
 };
-use kerminal_infrastructure::data_migration::FileDataMigrationRepository;
+use kerminal_domain::preferences::ConfigurationMode;
+use kerminal_infrastructure::{
+    configuration::ConfigurationStore, data_migration::FileDataMigrationRepository,
+};
 use rusqlite::Connection;
 
 fn write_bytes(root: &Path, relative: &str, bytes: &[u8]) {
@@ -1232,4 +1235,267 @@ fn sha256_for_test(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(bytes);
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[test]
+fn current_root_configuration_window_and_agents_self_heal_without_readonly_state() {
+    let root = tempfile::tempdir().unwrap();
+    write_bytes(
+        root.path(),
+        ".kerminal-format.toml",
+        b"data_format = 4\nmigration_contract = 5\n",
+    );
+    let good_profile = legacy_profile("good", None);
+    write_bytes(root.path(), "profiles/good.toml", good_profile.as_bytes());
+    let bad_settings = b"schema_version = [broken";
+    let bad_host = b"schema_version = [broken";
+    let bad_window = b"{broken window";
+    write_bytes(root.path(), "settings.toml", bad_settings);
+    write_bytes(root.path(), "hosts/bad.toml", bad_host);
+    write_bytes(root.path(), "window-state.json", bad_window);
+    write_bytes(
+        root.path(),
+        "agents/sessions/good/session.toml",
+        legacy_session("good").as_bytes(),
+    );
+    write_bytes(
+        root.path(),
+        "agents/sessions/good/context/mcp-endpoint.json",
+        b"{broken context",
+    );
+    write_bytes(
+        root.path(),
+        "agents/sessions/bad/session.toml",
+        b"{broken session",
+    );
+
+    let repository = FileDataMigrationRepository::new(root.path());
+    let report = repository
+        .migrate()
+        .expect("current root local damage must self heal");
+    assert_eq!(report.outcome, DataMigrationOutcome::AlreadyCurrent);
+    assert!(!root.path().join("settings.toml").exists());
+    assert!(!root.path().join("hosts/bad.toml").exists());
+    assert!(!root.path().join("window-state.json").exists());
+    assert!(!root.path().join("agents/sessions/bad").exists());
+    assert!(
+        !root
+            .path()
+            .join("agents/sessions/good/context/mcp-endpoint.json")
+            .exists()
+    );
+    assert_eq!(
+        fs::read_to_string(root.path().join("profiles/good.toml")).unwrap(),
+        good_profile
+    );
+    assert!(
+        root.path()
+            .join("agents/sessions/good/session.toml")
+            .exists()
+    );
+    let configuration = ConfigurationStore::initialize(root.path())
+        .expect("healed configuration must initialize normally");
+    assert_eq!(
+        configuration.recovery_state().mode,
+        ConfigurationMode::ReadWrite
+    );
+
+    let second = repository
+        .migrate()
+        .expect("healed current root is idempotent");
+    assert_eq!(second.outcome, DataMigrationOutcome::AlreadyCurrent);
+    assert!(second.recovery_summary.is_none());
+}
+
+/// Current 根的受管文件若被普通目录占位，应整体备份归档而不是永久留在只读恢复态。
+#[test]
+fn current_root_configuration_directories_are_archived_and_configuration_becomes_writable() {
+    let root = tempfile::tempdir().unwrap();
+    write_bytes(
+        root.path(),
+        ".kerminal-format.toml",
+        b"data_format = 4\nmigration_contract = 5\n",
+    );
+    for (relative, nested) in [
+        ("settings.toml", "settings-nested.txt"),
+        ("hosts/groups.toml", "groups-nested.txt"),
+        ("hosts/legacy.toml", "host-nested.txt"),
+    ] {
+        let directory = root.path().join(relative);
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join(nested), format!("evidence:{relative}")).unwrap();
+    }
+
+    let report = FileDataMigrationRepository::new(root.path())
+        .migrate()
+        .expect("ordinary configuration directories must be recoverable");
+    assert_eq!(report.outcome, DataMigrationOutcome::AlreadyCurrent);
+    let summary = report.recovery_summary.as_ref().expect("recovery summary");
+    for relative in ["settings.toml", "hosts/groups.toml", "hosts/legacy.toml"] {
+        assert!(!root.path().join(relative).exists(), "{relative}");
+        let item = summary
+            .items
+            .iter()
+            .find(|item| item.original_relative_path == relative)
+            .unwrap_or_else(|| panic!("missing recovery item for {relative}"));
+        let backup = root.path().join(&item.backup_relative_path);
+        assert!(
+            backup.is_dir(),
+            "{relative} should be archived as a directory"
+        );
+        let nested_name = match relative {
+            "settings.toml" => "settings-nested.txt",
+            "hosts/groups.toml" => "groups-nested.txt",
+            _ => "host-nested.txt",
+        };
+        assert_eq!(
+            fs::read(backup.join(nested_name)).unwrap(),
+            format!("evidence:{relative}").as_bytes()
+        );
+    }
+
+    let configuration = ConfigurationStore::initialize(root.path())
+        .expect("healed configuration must initialize normally");
+    assert_eq!(
+        configuration.recovery_state().mode,
+        ConfigurationMode::ReadWrite
+    );
+}
+
+#[test]
+fn current_root_agent_transaction_evidence_is_not_quarantined() {
+    let root = tempfile::tempdir().unwrap();
+    write_bytes(
+        root.path(),
+        ".kerminal-format.toml",
+        b"data_format = 4\nmigration_contract = 5\n",
+    );
+    let evidence = b"{\"schemaVersion\":1,\"phase\":\"prepared\"}";
+    write_bytes(
+        root.path(),
+        "agents/sessions/live/.agent-workspace-transaction.json",
+        evidence,
+    );
+    let report = FileDataMigrationRepository::new(root.path())
+        .migrate()
+        .expect("Agent runtime evidence must not block or be archived by data migration");
+    assert_eq!(report.outcome, DataMigrationOutcome::AlreadyCurrent);
+    assert_eq!(
+        fs::read(
+            root.path()
+                .join("agents/sessions/live/.agent-workspace-transaction.json")
+        )
+        .unwrap(),
+        evidence
+    );
+    assert!(report.recovery_summary.is_none());
+}
+
+#[test]
+fn historical_recovery_symlink_is_skipped_when_no_transaction_is_active() {
+    let root = tempfile::tempdir().unwrap();
+    write_bytes(
+        root.path(),
+        ".kerminal-format.toml",
+        b"data_format = 4\nmigration_contract = 5\n",
+    );
+    let archive = root.path().join(".kerminal-recovery/archive");
+    let outside = root.path().join("outside");
+    fs::create_dir_all(&archive).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    let link = archive.join("illegal-link");
+    #[cfg(windows)]
+    let linked = std::os::windows::fs::symlink_dir(&outside, &link).is_ok();
+    #[cfg(unix)]
+    let linked = std::os::unix::fs::symlink(&outside, &link).is_ok();
+    if !linked {
+        // Windows 未授予符号链接权限时，普通文件场景由上一个回归覆盖。
+        return;
+    }
+    let report = FileDataMigrationRepository::new(root.path())
+        .migrate()
+        .expect("historical recovery damage must not block current root");
+    assert_eq!(report.outcome, DataMigrationOutcome::AlreadyCurrent);
+    assert!(fs::symlink_metadata(link).unwrap().file_type().is_symlink());
+}
+
+#[test]
+fn agent_read_budget_converges_in_batches_without_premature_current_marker() {
+    let root = tempfile::tempdir().unwrap();
+    write_previous_marker(root.path(), 2);
+    let session_count = 34;
+    for index in 0..session_count {
+        let id = format!("budget-{index:03}");
+        write_bytes(
+            root.path(),
+            &format!("agents/sessions/{id}/session.toml"),
+            legacy_session(&id).as_bytes(),
+        );
+        // 用合法大 context 触发真实 128 MiB 预算，避免用超大 TOML commentary 拖慢测试。
+        let output = "x".repeat(4 * 1024 * 1024 - 1024);
+        let context = serde_json::json!({
+            "schemaVersion": 1,
+            "agentSessionId": id,
+            "generatedAt": "100",
+            "targetTerminalSessionId": null,
+            "capturedBytes": output.len(),
+            "maxBytes": output.len(),
+            "output": output,
+            "truncated": false,
+            "redacted": false,
+        });
+        write_bytes(
+            root.path(),
+            &format!("agents/sessions/{id}/context/terminal-snapshot.json"),
+            &serde_json::to_vec(&context).unwrap(),
+        );
+    }
+    let repository = FileDataMigrationRepository::new(root.path());
+    let report = repository
+        .migrate()
+        .expect("budget-limited agent migration must converge");
+    assert_eq!(report.outcome, DataMigrationOutcome::Migrated);
+    assert!(
+        report.backup_relative_paths.len() >= 2,
+        "expected an intermediate agent batch and the final transaction: {:?}",
+        report.backup_relative_paths
+    );
+    for index in 0..session_count {
+        let id = format!("budget-{index:03}");
+        assert!(
+            root.path()
+                .join(format!("agents/sessions/{id}/provider.toml"))
+                .is_file(),
+            "session {id} was forgotten after budget convergence"
+        );
+    }
+    assert_eq!(
+        fs::read(root.path().join(".kerminal-format.toml")).unwrap(),
+        b"data_format = 4\nmigration_contract = 5\n"
+    );
+    assert_eq!(
+        repository.migrate().unwrap().outcome,
+        DataMigrationOutcome::AlreadyCurrent
+    );
+}
+
+#[test]
+fn current_root_nonregular_sqlite_and_recovery_file_do_not_block_startup() {
+    let root = tempfile::tempdir().unwrap();
+    write_bytes(
+        root.path(),
+        ".kerminal-format.toml",
+        b"data_format = 4\nmigration_contract = 5\n",
+    );
+    fs::create_dir_all(root.path().join("data/command.sqlite")).unwrap();
+    fs::write(root.path().join(".kerminal-recovery"), b"historical file").unwrap();
+    let report = FileDataMigrationRepository::new(root.path())
+        .migrate()
+        .expect("optional local state must not block current root");
+    assert_eq!(report.outcome, DataMigrationOutcome::AlreadyCurrent);
+    assert!(root.path().join("data/command.sqlite").is_dir());
+    assert_eq!(
+        fs::read(root.path().join(".kerminal-recovery")).unwrap(),
+        b"historical file"
+    );
 }

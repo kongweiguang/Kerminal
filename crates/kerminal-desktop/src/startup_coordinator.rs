@@ -37,15 +37,13 @@ pub(crate) use crate::recovery_text::{localized_app_error, localized_recovery_te
 
 // 恢复测试沿用统一的 super::* 入口，正式二进制不引入仅测试使用的重导出。
 #[cfg(test)]
-pub(crate) use crate::recovery_directory::resolve_backup_target;
-#[cfg(test)]
 #[allow(unused_imports)] // 保留给共享恢复测试的既有 super::* 契约。
 pub(crate) use crate::recovery_support::{
     MIGRATION_DIRECTORY_NAME, PENDING_BACKUP_RECEIPT_NAME, RECOVERY_DIRECTORY_NAME,
-    data_root_display, is_plain_directory, normalized_active_root, valid_backup_directory_name,
+    data_root_display, is_plain_directory, normalized_active_root,
 };
 #[cfg(test)]
-pub(crate) use kerminal_ui::{StartupRecoveryBackupTarget, StartupRecoveryDataState};
+pub(crate) use kerminal_ui::StartupRecoveryDataState;
 
 /// 启动协调器的显式生命周期；恢复重试可以回到 Maintaining，但不会创建第二个 GPUI application。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

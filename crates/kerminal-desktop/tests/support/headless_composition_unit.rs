@@ -5,7 +5,7 @@
 use std::{collections::BTreeMap, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use kerminal_application::{
-    external_contributions::PreparedPlugin, plugin_host_api::PluginUiPort,
+    SessionService, external_contributions::PreparedPlugin, plugin_host_api::PluginUiPort,
     plugin_ports::PluginViewIdentity, plugins::HOST_API_VERSION,
 };
 use kerminal_domain::plugins::{PluginId, PluginVersion};
@@ -267,4 +267,123 @@ async fn headless_core_composition_builds_with_plugins_and_shuts_down() {
         .shutdown_until(deadline)
         .await
         .expect("HeadlessCoreComposition shuts down cleanly");
+}
+
+/// 外部候选失败后，无头 MCP 必须用全新内置目录重建，不能残留外部工具或 Runtime。
+///
+/// @author kongweiguang
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn headless_external_candidate_failure_recovers_with_builtin_mcp() {
+    if Platform::current().is_none() {
+        return;
+    }
+    let temp = TempDir::new().expect("create headless failure fixture");
+    let plugin = prepared_plugin_in(
+        temp.path().join("plugin-pkg"),
+        "acme.headless-failure",
+        json!({ "kind": "none" }),
+    );
+    let all_plugins = vec![plugin.clone()];
+    let (plugins, host_types) =
+        crate::plugin_catalogs::catalogs_for_plugins(&all_plugins, &all_plugins, "en")
+            .expect("external catalog fixture");
+    let mut composition = HeadlessCoreComposition::build_with_plugins(
+        Handle::current(),
+        plugins,
+        host_types,
+        // Host API 会在候选 process 已创建后拒绝重复身份，外层必须切换内置目录。
+        vec![plugin.clone(), plugin],
+        "en".to_owned(),
+        StorageCoordinator::new(temp.path()),
+    )
+    .await
+    .expect("external candidate failure must fall back to builtin MCP");
+    assert!(!composition.has_external_plugins());
+    assert!(composition.external_plugins.is_none());
+    assert!(composition.mcp_services().validate_headless().is_ok());
+    let sessions = composition
+        .sessions
+        .list(Default::default())
+        .await
+        .expect("core terminal registry remains usable");
+    assert!(sessions.is_empty());
+
+    let mut server = McpServer::start(
+        &Handle::current(),
+        composition.mcp_services(),
+        McpServerConfig::new("127.0.0.1:0".parse::<SocketAddr>().expect("loopback"))
+            .expect("valid loopback config"),
+    )
+    .await
+    .expect("builtin MCP server starts after candidate rollback");
+    let client = ClientConfig::default()
+        .serve(StreamableHttpClientTransport::from_config(
+            StreamableHttpClientTransportConfig::with_uri(server.endpoint()),
+        ))
+        .await
+        .expect("MCP client connects after candidate rollback");
+    let tools = client
+        .peer()
+        .list_tools(None)
+        .await
+        .expect("list builtin tools")
+        .tools;
+    assert!(
+        !tools.iter().any(|tool| {
+            tool.name.contains("headless-failure") || tool.name.contains("headless_failure")
+        }),
+        "failed external declarations must not remain in the builtin MCP catalog: {tools:?}"
+    );
+    let _ = client.cancel().await;
+    server.shutdown().await.expect("MCP server shuts down");
+    composition
+        .shutdown_until(Instant::now() + Duration::from_secs(30))
+        .await
+        .expect("builtin headless composition shuts down after rollback");
+}
+
+/// 无头 MCP 同样只降级录制能力，logs 目录异常不能终止核心服务装配。
+///
+/// @author kongweiguang
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn headless_composition_survives_session_log_path_obstructions() {
+    for obstruct_sessions_directory in [false, true] {
+        let fixture = tempfile::tempdir().expect("isolated headless log fixture");
+        if obstruct_sessions_directory {
+            std::fs::create_dir(fixture.path().join("logs")).expect("create logs directory");
+            std::fs::write(fixture.path().join("logs/sessions"), b"not a directory")
+                .expect("obstruct sessions directory");
+        } else {
+            std::fs::write(fixture.path().join("logs"), b"not a directory")
+                .expect("obstruct logs directory");
+        }
+        let (plugins, host_types) =
+            crate::plugin_catalogs::builtin_catalogs().expect("builtin headless catalogs");
+
+        let mut composition = HeadlessCoreComposition::build_with_plugins(
+            Handle::current(),
+            plugins,
+            host_types,
+            Vec::new(),
+            "en".to_owned(),
+            StorageCoordinator::new(fixture.path()),
+        )
+        .await
+        .expect("headless MCP must survive optional log storage failure");
+        assert!(
+            composition.mcp_services().validate_headless().is_ok(),
+            "core headless MCP capabilities remain valid"
+        );
+        let sessions = composition
+            .sessions
+            .list(Default::default())
+            .await
+            .expect("core terminal registry remains usable");
+        assert!(sessions.is_empty());
+
+        composition
+            .shutdown_until(Instant::now() + Duration::from_secs(30))
+            .await
+            .expect("headless composition shuts down after local log degradation");
+    }
 }

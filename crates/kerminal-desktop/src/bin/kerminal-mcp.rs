@@ -16,6 +16,8 @@ mod logging;
 mod plugin_catalogs;
 #[path = "../runtime.rs"]
 mod runtime;
+#[path = "../session_log_runtime.rs"]
+mod session_log_runtime;
 
 use std::{
     ffi::OsString,
@@ -262,8 +264,18 @@ fn load_headless_plugins(
         return builtin_headless_plugins();
     }
 
-    let store = PluginStore::new(storage)
-        .map_err(|source| AppError::infrastructure_with_source("读取插件存储失败", source))?;
+    let store = match PluginStore::new(storage) {
+        Ok(store) => store,
+        Err(error) => {
+            // 插件存储只是可选外部能力；核心 MCP 稍后仍使用全新内置目录装配。
+            let error = AppError::infrastructure_with_source("读取插件存储失败", error);
+            tracing::warn!(
+                event = "HEADLESS_PLUGIN_BUILTIN_FALLBACK",
+                code = error.public_code().as_str(),
+            );
+            return builtin_headless_plugins();
+        }
+    };
     let Some(platform) = Platform::current() else {
         return builtin_headless_plugins();
     };

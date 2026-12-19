@@ -41,9 +41,8 @@ pub use features::files::{RightRailSftpTransferItem, RightRailSftpTransferTarget
 pub use features::{editor::FileEditorWorkspace, preferences::PreferencesPanel};
 pub use keybindings::KeybindingPlatform;
 pub use recovery::{
-    StartupRecoveryBackupTarget, StartupRecoveryBusyState, StartupRecoveryDataState,
-    StartupRecoveryEvent, StartupRecoveryFeedback, StartupRecoveryPresentation,
-    StartupRecoveryView,
+    StartupRecoveryBusyState, StartupRecoveryDataState, StartupRecoveryEvent,
+    StartupRecoveryFeedback, StartupRecoveryPresentation, StartupRecoveryView,
 };
 #[cfg(feature = "right-rail-acceptance")]
 pub use root::RightRailAcceptanceShellSnapshot;

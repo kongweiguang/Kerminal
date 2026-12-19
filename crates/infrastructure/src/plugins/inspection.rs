@@ -732,6 +732,23 @@ fn protected_inspection(root: &Path, issue: DataMigrationIssue) -> PluginLayoutI
     }
 }
 
+/// 插件目录的局部 I/O 失败只降级外部插件，不能把数据迁移预检变成整根错误。
+/// 调用方保留原始 error source 到 tracing；该返回值不携带路径或目录正文。
+pub(crate) fn builtin_fallback_inspection(root: &Path) -> PluginLayoutInspection {
+    protected_inspection(
+        root,
+        DataMigrationIssue {
+            code: "plugin_inspection_unavailable".to_owned(),
+            subsystem: DataMigrationSubsystem::Plugins,
+            impact: RecoveryImpact::FeatureUnavailable,
+            relative_path: Some(layout::PLUGINS_DIRECTORY.to_owned()),
+            auto_recoverable: false,
+            detail: Some("插件目录暂时不可读，本次迁移仅使用内置插件能力".to_owned()),
+            suggested_actions: Vec::new(),
+        },
+    )
+}
+
 /// Windows/macOS 的大小写不敏感文件系统上，控制文件名按 ASCII 忽略大小写比较；
 /// 读取与隔离仍使用目录项返回的真实路径。
 fn control_name_eq(actual: &str, expected: &str) -> bool {

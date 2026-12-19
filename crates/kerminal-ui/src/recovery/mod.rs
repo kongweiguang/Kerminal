@@ -131,15 +131,6 @@ impl StartupRecoveryFeedback {
     }
 }
 
-/// 恢复窗口请求打开的具体备份目录；由桌面宿主解析真实路径。
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum StartupRecoveryBackupTarget {
-    /// 数据根内的隔离/恢复目录相对路径。
-    RecoveryDirectory(String),
-    /// 与数据根同级的旧根备份目录名。
-    PreviousRootBackup(String),
-}
-
 /// 独立启动恢复视图；可独立于普通工作台、日志和设置服务创建。
 pub struct StartupRecoveryView {
     presentation: StartupRecoveryPresentation,
@@ -611,14 +602,14 @@ impl StartupRecoveryView {
                             .flex_shrink_0()
                             .text_size(theme.text_xs)
                             .text_color(theme.muted)
-                            .child(text("状态摘要", "Status")),
+                            .child(text("当前状态", "Current status")),
                     )
                     .child(
                         div()
                             .id("startup-recovery-status")
                             .flex_1()
                             .min_w(px(0.))
-                            .text_size(theme.text_xs)
+                            .text_size(theme.text_sm)
                             .text_color(theme.foreground)
                             .child(status),
                     ),
@@ -697,7 +688,7 @@ impl StartupRecoveryView {
         mono_font: &SharedString,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let toggle_label = text("查看技术详情", "Technical details");
+        let toggle_label = text("技术诊断", "Technical diagnostics");
         let toggle_icon = if self.details_expanded {
             IconName::ChevronDown
         } else {
@@ -745,6 +736,23 @@ impl StartupRecoveryView {
             .p(theme.metrics.panel_padding)
             .rounded(theme.radius)
             .bg(theme.muted_surface());
+        if let Some(summary) = self
+            .presentation
+            .inspection
+            .as_ref()
+            .map(presentation::technical_summary)
+        {
+            details = details.child(
+                div()
+                    .id("startup-recovery-technical-summary")
+                    .debug_selector(|| "startup-recovery-technical-summary".to_owned())
+                    .w_full()
+                    .min_w(px(0.))
+                    .text_size(theme.text_xs)
+                    .text_color(theme.muted)
+                    .child(summary),
+            );
+        }
         if rows.is_empty() {
             details = details.child(
                 div()

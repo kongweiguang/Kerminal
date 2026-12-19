@@ -16,8 +16,9 @@ use kerminal_domain::connections::{
 use serde::Deserialize;
 use toml_edit::{DocumentMut, Item, Value};
 
-use super::FileEdit;
-use super::workspace::outcome::PlannerOutcome;
+use super::workspace::outcome::{PlannerCompletion, PlannerOutcome};
+use super::{FileEdit, profile_hosts};
+use crate::vault::profile_migration::{self, MigrationKeyHealth};
 
 const VAULT_RELATIVE_PATH: &str = "secrets/vault.toml";
 const VAULT_KEY_RELATIVE_PATH: &str = "secrets/vault-key.toml";
@@ -61,7 +62,12 @@ struct AadUpdate {
 pub(super) fn plan_vault_migration_outcome(root: &Path) -> AppResult<PlannerOutcome> {
     let mut outcome = PlannerOutcome::new();
     match inspect_vault_source(root)? {
-        VaultSourceState::Missing => return Ok(outcome),
+        VaultSourceState::Missing => {
+            if let Some(failure) = vault_key_pair_failure(root, false) {
+                return Ok(failure);
+            }
+            return Ok(outcome);
+        }
         VaultSourceState::Unsafe(detail) => {
             outcome.push_issue(
                 "unsafe_vault_path",
@@ -70,11 +76,19 @@ pub(super) fn plan_vault_migration_outcome(root: &Path) -> AppResult<PlannerOutc
                 Some(VAULT_RELATIVE_PATH.to_owned()),
                 Some(detail.to_owned()),
             );
+            outcome.require_completion(PlannerCompletion::Deferred);
             return Ok(outcome);
         }
         VaultSourceState::Regular(before) => match plan_vault_bytes(before) {
-            Ok(Some(edit)) => outcome.push_edit(edit),
-            Ok(None) => {}
+            Ok(edit) => {
+                // 只有结构有效的 vault 才检查配套 key；损坏 vault 沿用原有整对保留策略。
+                if let Some(failure) = vault_key_pair_failure(root, true) {
+                    return Ok(failure);
+                }
+                if let Some(edit) = edit {
+                    outcome.push_edit(edit);
+                }
+            }
             Err(_) => {
                 outcome.push_quarantine(
                     DataMigrationSubsystem::Vault,
@@ -106,17 +120,27 @@ pub(super) fn plan_vault_migration_outcome(root: &Path) -> AppResult<PlannerOutc
 pub(super) fn inspect_current_vault_outcome(root: &Path) -> AppResult<PlannerOutcome> {
     let mut outcome = PlannerOutcome::new();
     match inspect_vault_source(root)? {
-        VaultSourceState::Missing => {}
-        VaultSourceState::Unsafe(detail) => outcome.push_issue(
-            "unsafe_vault_path",
-            DataMigrationSubsystem::Vault,
-            RecoveryImpact::FeatureUnavailable,
-            Some(VAULT_RELATIVE_PATH.to_owned()),
-            Some(detail.to_owned()),
-        ),
+        VaultSourceState::Missing => {
+            if let Some(failure) = vault_key_pair_failure(root, false) {
+                return Ok(failure);
+            }
+        }
+        VaultSourceState::Unsafe(detail) => {
+            outcome.push_issue(
+                "unsafe_vault_path",
+                DataMigrationSubsystem::Vault,
+                RecoveryImpact::FeatureUnavailable,
+                Some(VAULT_RELATIVE_PATH.to_owned()),
+                Some(detail.to_owned()),
+            );
+            outcome.require_completion(PlannerCompletion::Deferred);
+        }
         VaultSourceState::Regular(before) => {
             if let Ok(before) = plan_vault_bytes(before) {
                 let _ = before;
+                if let Some(failure) = vault_key_pair_failure(root, true) {
+                    return Ok(failure);
+                }
             } else {
                 outcome.push_quarantine(
                     DataMigrationSubsystem::Vault,
@@ -140,6 +164,58 @@ pub(super) fn inspect_current_vault_outcome(root: &Path) -> AppResult<PlannerOut
         }
     }
     Ok(outcome)
+}
+
+///损坏 key 会使已有 vault 无法安全续写；将有效 vault 一并隔离，避免下一轮误判为可新建密钥。
+fn vault_key_pair_failure(root: &Path, vault_present: bool) -> Option<PlannerOutcome> {
+    let health = profile_migration::inspect_migration_key_health(root);
+    match health {
+        MigrationKeyHealth::Missing | MigrationKeyHealth::Valid => None,
+        MigrationKeyHealth::Corrupt
+            if !vault_present && !profile_hosts::profiles_require_credentials(root) =>
+        {
+            // 已归档损坏 vault 后留下的孤立 key 只作历史证据；没有环境需要密封时无需删除。
+            None
+        }
+        MigrationKeyHealth::Corrupt => {
+            let mut outcome = PlannerOutcome::new();
+            outcome.push_quarantine(
+                DataMigrationSubsystem::Vault,
+                VAULT_KEY_RELATIVE_PATH,
+                "corrupt_vault_key",
+                RecoveryImpact::FeatureUnavailable,
+                Some("凭据密钥结构损坏，已保留原件".to_owned()),
+                true,
+            );
+            if vault_present {
+                outcome.push_quarantine(
+                    DataMigrationSubsystem::Vault,
+                    VAULT_RELATIVE_PATH,
+                    "vault_pair_invalidated",
+                    RecoveryImpact::FeatureUnavailable,
+                    Some("密钥损坏使配对密文不可安全续写，已共同保留".to_owned()),
+                    true,
+                );
+            }
+            Some(outcome)
+        }
+        MigrationKeyHealth::Unsafe | MigrationKeyHealth::Unreadable => {
+            let mut outcome = PlannerOutcome::new();
+            outcome.push_issue(
+                if health == MigrationKeyHealth::Unsafe {
+                    "unsafe_vault_key_path"
+                } else {
+                    "vault_key_check_deferred"
+                },
+                DataMigrationSubsystem::Vault,
+                RecoveryImpact::FeatureUnavailable,
+                Some(VAULT_KEY_RELATIVE_PATH.to_owned()),
+                Some("凭据密钥无法安全读取，原文件已保留".to_owned()),
+            );
+            outcome.require_completion(PlannerCompletion::Deferred);
+            Some(outcome)
+        }
+    }
 }
 
 enum VaultSourceState {

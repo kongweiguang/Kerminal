@@ -22,6 +22,100 @@ use crate::platform::window_state::validate_current_window_state;
 const CURRENT_FILE_NAME: &str = "window-state.json";
 const MAX_STATE_BYTES: u64 = 16 * 1024;
 
+/// Current 根窗口状态只做局部健康自愈；未来版本、链接和暂时不可读绝不误归档。
+pub(super) fn inspect_current_window_state_outcome(root: &Path) -> AppResult<PlannerOutcome> {
+    let mut outcome = PlannerOutcome::new();
+    let current_path = root.join(CURRENT_FILE_NAME);
+    let metadata = match fs::symlink_metadata(&current_path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(outcome),
+        Err(_) => {
+            outcome.push_issue(
+                "unsafe_window_state_path",
+                DataMigrationSubsystem::WindowState,
+                RecoveryImpact::FeatureUnavailable,
+                Some(CURRENT_FILE_NAME.to_owned()),
+                Some("窗口状态暂时不可读，原文件已保留".to_owned()),
+            );
+            return Ok(outcome);
+        }
+    };
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        outcome.push_issue(
+            "unsafe_window_state_path",
+            DataMigrationSubsystem::WindowState,
+            RecoveryImpact::FeatureUnavailable,
+            Some(CURRENT_FILE_NAME.to_owned()),
+            Some("窗口状态路径不是安全普通文件，原路径已保留".to_owned()),
+        );
+        return Ok(outcome);
+    }
+    if metadata.len() > MAX_STATE_BYTES {
+        outcome.push_issue(
+            "unsupported_window_state",
+            DataMigrationSubsystem::WindowState,
+            RecoveryImpact::FeatureUnavailable,
+            Some(CURRENT_FILE_NAME.to_owned()),
+            Some("窗口状态超出健康检查上限，原文件已保留".to_owned()),
+        );
+        return Ok(outcome);
+    }
+    let bytes = match fs::read(&current_path) {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            outcome.push_issue(
+                "unsafe_window_state_path",
+                DataMigrationSubsystem::WindowState,
+                RecoveryImpact::FeatureUnavailable,
+                Some(CURRENT_FILE_NAME.to_owned()),
+                Some("窗口状态暂时不可读，原文件已保留".to_owned()),
+            );
+            return Ok(outcome);
+        }
+    };
+    let document = match serde_json::from_slice::<serde_json::Value>(&bytes) {
+        Ok(document) => document,
+        Err(_) => {
+            outcome.push_quarantine(
+                DataMigrationSubsystem::WindowState,
+                CURRENT_FILE_NAME,
+                "corrupt_window_state",
+                RecoveryImpact::Notice,
+                Some("窗口状态 JSON 损坏，已单独归档".to_owned()),
+                true,
+            );
+            return Ok(outcome);
+        }
+    };
+    if document
+        .get("schema_version")
+        .and_then(serde_json::Value::as_u64)
+        .is_some_and(|version| version > 1)
+    {
+        outcome.push_issue(
+            "unsupported_window_state",
+            DataMigrationSubsystem::WindowState,
+            RecoveryImpact::FeatureUnavailable,
+            Some(CURRENT_FILE_NAME.to_owned()),
+            Some("窗口状态使用未来 schema，原文件已保留".to_owned()),
+        );
+        return Ok(outcome);
+    }
+    match validate_current_window_state(&current_path) {
+        Ok(true) => {}
+        Ok(false) => {}
+        Err(_) => outcome.push_quarantine(
+            DataMigrationSubsystem::WindowState,
+            CURRENT_FILE_NAME,
+            "corrupt_window_state",
+            RecoveryImpact::Notice,
+            Some("窗口状态内容损坏，已单独归档".to_owned()),
+            true,
+        ),
+    }
+    Ok(outcome)
+}
+
 /// 窗口状态永远不阻断迁移：损坏当前文件先校验备份再隔离，无效旧源直接跳过并给出提示。
 ///
 /// @author kongweiguang

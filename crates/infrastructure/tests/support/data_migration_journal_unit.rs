@@ -110,27 +110,95 @@ fn unknown_with_matching_readback_is_confirmed_committed() {
     assert!(same_journal(&actual, &journal));
 }
 
-/// active 文件损坏或其 UUID 目录丢失时转为隔离计划，不再阻断启动。
+/// active 文件损坏或其 UUID 目录丢失时必须根保护，绝不能归档证据后放行普通服务。
 #[test]
-fn malformed_active_and_missing_operation_are_quarantined() {
+fn malformed_active_and_missing_operation_are_root_protected() {
     let root = tempfile::tempdir().expect("隔离迁移根可创建");
     let migration_root = root.path().join(MIGRATION_DIRECTORY);
     ensure_directory(root.path(), &migration_root).expect("迁移目录可创建");
     fs::create_dir(migration_root.join(ACTIVE_JOURNAL)).expect("用目录模拟非法 active");
     let scan = inspect_journals(root.path()).expect("扫描返回状态");
-    assert!(scan.blockers.is_empty());
-    assert!(!scan.quarantine_plans.is_empty());
+    assert!(scan.has_root_protected());
+    assert!(scan.quarantine_plans.is_empty());
+    assert!(migration_root.join(ACTIVE_JOURNAL).is_dir());
 
     fs::remove_dir(migration_root.join(ACTIVE_JOURNAL)).expect("移除非法 active");
     let journal = valid_journal();
-    fs::write(
-        migration_root.join(ACTIVE_JOURNAL),
-        serde_json::to_vec(&journal).expect("journal 可序列化"),
-    )
-    .expect("创建有效 active 内容");
+    let bytes = serde_json::to_vec(&journal).expect("journal 可序列化");
+    fs::write(migration_root.join(ACTIVE_JOURNAL), &bytes).expect("创建有效 active 内容");
     let scan = inspect_journals(root.path()).expect("扫描返回状态");
-    assert!(scan.blockers.is_empty());
-    assert!(!scan.quarantine_plans.is_empty());
+    assert!(scan.has_root_protected());
+    assert!(scan.quarantine_plans.is_empty());
+    assert_eq!(
+        fs::read(migration_root.join(ACTIVE_JOURNAL)).unwrap(),
+        bytes
+    );
+}
+
+#[test]
+fn current_root_with_unfinished_previous_contract_active_is_root_protected() {
+    let root = tempfile::tempdir().expect("隔离迁移根可创建");
+    fs::write(
+        root.path().join(marker::MARKER_FILE_NAME),
+        marker::current_marker_bytes(),
+    )
+    .unwrap();
+    let mut journal = valid_journal();
+    journal.files.last_mut().expect("marker entry").after_sha256 =
+        sha256(&marker::previous_marker_bytes());
+    assert!(validate_journal(&journal));
+    ensure_directory(
+        root.path(),
+        &operation_directory(root.path(), &journal.operation_id),
+    )
+    .unwrap();
+    let bytes = serde_json::to_vec(&journal).unwrap();
+    fs::write(
+        root.path().join(MIGRATION_DIRECTORY).join(ACTIVE_JOURNAL),
+        &bytes,
+    )
+    .unwrap();
+    let scan = inspect_active_journals(root.path()).expect("current journal scan");
+    assert!(scan.has_root_protected());
+    assert!(scan.quarantine_plans.is_empty());
+    assert_eq!(
+        fs::read(root.path().join(MIGRATION_DIRECTORY).join(ACTIVE_JOURNAL)).unwrap(),
+        bytes
+    );
+}
+
+#[test]
+fn current_root_with_unverifiable_same_value_active_target_is_root_protected() {
+    let root = tempfile::tempdir().expect("隔离迁移根可创建");
+    fs::write(
+        root.path().join(marker::MARKER_FILE_NAME),
+        marker::current_marker_bytes(),
+    )
+    .unwrap();
+    let mut journal = valid_journal();
+    let unknown = sha256(b"unverifiable same-value marker");
+    let marker_entry = journal.files.last_mut().expect("marker entry");
+    marker_entry.before_sha256 = Some(unknown.clone());
+    marker_entry.after_sha256 = unknown;
+    assert!(validate_journal(&journal));
+    ensure_directory(
+        root.path(),
+        &operation_directory(root.path(), &journal.operation_id),
+    )
+    .unwrap();
+    let bytes = serde_json::to_vec(&journal).unwrap();
+    fs::write(
+        root.path().join(MIGRATION_DIRECTORY).join(ACTIVE_JOURNAL),
+        &bytes,
+    )
+    .unwrap();
+    let scan = inspect_active_journals(root.path()).expect("current journal scan");
+    assert!(scan.has_root_protected());
+    assert!(scan.quarantine_plans.is_empty());
+    assert_eq!(
+        fs::read(root.path().join(MIGRATION_DIRECTORY).join(ACTIVE_JOURNAL)).unwrap(),
+        bytes
+    );
 }
 
 /// 已发布旧契约 journal 的 after 摘要固定不变，不能为了新版本恢复而重写原计划。

@@ -372,6 +372,26 @@ fn legacy_directories_and_crash_temps_are_quarantined_as_notices() {
 
 /// 系统垃圾文件在只读预检中被忽略，不产生问题、不阻塞、也不被移走。
 #[test]
+fn plugin_local_io_error_uses_builtin_fallback_instead_of_aborting_preflight() {
+    let root = tempfile::tempdir().unwrap();
+    let inspection = inspect_for_migration_with(root.path(), |_| {
+        Err(kerminal_application::AppError::infrastructure(
+            "injected plugin directory I/O failure",
+        ))
+    });
+    assert!(inspection.requires_builtin_only());
+    assert!(!inspection.requires_migration());
+    assert!(inspection.blockers.is_empty());
+    assert_eq!(inspection.readiness(), PluginLayoutReadiness::Current);
+    assert!(
+        inspection
+            .issues
+            .iter()
+            .any(|issue| issue.code == "plugin_inspection_unavailable")
+    );
+}
+
+#[test]
 fn os_junk_only_layout_is_fresh_and_untouched() {
     let temp = tempfile::tempdir().expect("隔离数据根");
     let root = temp.path();

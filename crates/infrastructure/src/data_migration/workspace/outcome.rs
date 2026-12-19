@@ -5,13 +5,31 @@
 //!
 //! @author kongweiguang
 
-use std::path::PathBuf;
+use std::{ops::Range, path::PathBuf};
 
 use kerminal_application::data_migration::{
     DataMigrationIssue, DataMigrationNotice, DataMigrationSubsystem, RecoveryAction, RecoveryImpact,
 };
 
 use super::super::{FileEdit, recovery::QuarantineItemPlan};
+
+/// 规划完成度独立于文件编辑数量：预算分批和暂时性不可读都不能被标记成已收敛。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum PlannerCompletion {
+    #[default]
+    Complete,
+    /// 当前批次可以提交，但仍有旧会话等待下一轮扫描。
+    BatchRequired,
+    /// 存在暂时不可读或受保护输入，最终 marker 必须继续保持旧契约。
+    Deferred,
+}
+
+/// 一个 Agent 会话的关联编辑范围；空范围也代表已成功检查、需要持久化的会话。
+#[derive(Clone, Debug)]
+pub(crate) struct AgentBatch {
+    pub session_id: String,
+    pub edit_range: Range<usize>,
+}
 
 /// 单个子系统在一次只读规划中的完整结论；所有字段都保持确定性顺序。
 #[derive(Default)]
@@ -20,6 +38,9 @@ pub(crate) struct PlannerOutcome {
     pub quarantine: Vec<QuarantineItemPlan>,
     pub issues: Vec<DataMigrationIssue>,
     pub notices: Vec<DataMigrationNotice>,
+    pub completion: PlannerCompletion,
+    /// 范围始终指向当前 `edits`，合并 planner 时同步偏移，避免关联编辑被拆散。
+    pub agent_batches: Vec<AgentBatch>,
 }
 
 impl PlannerOutcome {
@@ -85,7 +106,15 @@ impl PlannerOutcome {
 
     /// 合并另一个子 planner 的结果，并在当前结果内按相对路径去重隔离计划。
     pub(crate) fn extend(&mut self, mut other: PlannerOutcome) {
+        let edit_offset = self.edits.len();
         self.edits.append(&mut other.edits);
+        self.agent_batches
+            .extend(other.agent_batches.drain(..).map(|batch| AgentBatch {
+                session_id: batch.session_id,
+                edit_range: batch.edit_range.start + edit_offset
+                    ..batch.edit_range.end + edit_offset,
+            }));
+        self.completion = self.completion.max(other.completion);
         self.issues.append(&mut other.issues);
         for notice in other.notices.drain(..) {
             self.push_notice(notice);
@@ -106,6 +135,19 @@ impl PlannerOutcome {
             return;
         }
         self.quarantine.push(plan);
+    }
+
+    /// 记录一轮扫描的未收敛原因，绝不让后续 `extend` 意外降低已有的保护级别。
+    pub(crate) fn require_completion(&mut self, completion: PlannerCompletion) {
+        self.completion = self.completion.max(completion);
+    }
+
+    /// 登记一个会话的完整编辑范围；空范围用于记录无需改写的会话也已检查完成。
+    pub(crate) fn push_agent_batch(&mut self, session_id: String, edit_range: Range<usize>) {
+        self.agent_batches.push(AgentBatch {
+            session_id,
+            edit_range,
+        });
     }
 
     /// 某轮规划是否包含必须先执行的隔离项；核心据此在提交前先完成自愈循环。

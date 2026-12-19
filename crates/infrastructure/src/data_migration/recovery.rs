@@ -311,61 +311,135 @@ pub(super) fn has_staging_intents(root: &Path) -> AppResult<bool> {
     Ok(!staging_intent_paths(root)?.is_empty())
 }
 
+/// 扫描结果把“历史目录损坏”和“可能仍未完成的 intent”分开，避免用全局 `?`误阻断启动。
+#[derive(Default)]
+struct StagingIntentScan {
+    paths: Vec<PathBuf>,
+    degraded: Option<AppError>,
+    active_evidence: bool,
+}
+
+impl StagingIntentScan {
+    /// 只保留第一个底层错误作诊断源；后续损坏项继续扫描，寻找真正的活动证据。
+    fn record(&mut self, error: AppError, active_evidence: bool) {
+        self.active_evidence |= active_evidence;
+        if self.degraded.is_none() {
+            self.degraded = Some(error);
+        }
+    }
+}
+
 /// 扫描恢复目录中的 intent，跳过 originals 备份正文且绝不跟随链接。
 fn staging_intent_paths(root: &Path) -> AppResult<Vec<PathBuf>> {
     let recovery_root = root.join(RECOVERY_DIRECTORY);
+    let mut scan = StagingIntentScan::default();
     match fs::symlink_metadata(&recovery_root) {
         Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
-            return Err(AppError::conflict("恢复目录不是普通目录"));
+            scan.record(
+                AppError::conflict("恢复目录不是普通目录"),
+                active_migration_transaction(root),
+            );
+            return finish_staging_intent_scan(root, scan);
         }
         Ok(_) => {}
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(source) => {
-            return Err(AppError::infrastructure_with_source(
-                "检查恢复目录失败",
-                source,
-            ));
+            scan.record(
+                AppError::infrastructure_with_source("检查恢复目录失败", source),
+                active_migration_transaction(root),
+            );
+            return finish_staging_intent_scan(root, scan);
         }
     }
-    let mut paths = Vec::new();
-    collect_staging_intent_paths(&recovery_root, 0, &mut paths)?;
+    collect_staging_intent_paths(&recovery_root, 0, &mut scan);
+    finish_staging_intent_scan(root, scan)
+}
+
+/// 没有活动事务时，历史恢复目录的局部损坏只告警跳过；有 intent 或活跃 journal 时仍 fail closed。
+fn finish_staging_intent_scan(root: &Path, scan: StagingIntentScan) -> AppResult<Vec<PathBuf>> {
+    let StagingIntentScan {
+        mut paths,
+        degraded,
+        active_evidence,
+    } = scan;
     paths.sort();
+    if let Some(error) = degraded {
+        if active_evidence || !paths.is_empty() || active_migration_transaction(root) {
+            return Err(error);
+        }
+        tracing::warn!(
+            error_code = error.public_code().as_str(),
+            message = error.public_message(),
+            "历史恢复目录局部损坏，已跳过且不阻断启动"
+        );
+    }
     Ok(paths)
 }
 
-fn collect_staging_intent_paths(
-    directory: &Path,
-    depth: usize,
-    paths: &mut Vec<PathBuf>,
-) -> AppResult<()> {
-    if depth >= 3 {
-        return Ok(());
+/// 活跃 migration journal 是恢复目录降级的独立保护信号；读取失败按未知活动事务处理。
+fn active_migration_transaction(root: &Path) -> bool {
+    match journal::read_active_journal(root) {
+        Ok(Some(journal)) => journal.state != journal::JournalState::Committed,
+        Ok(None) => false,
+        Err(_) => true,
     }
-    let entries = fs::read_dir(directory)
-        .map_err(|source| AppError::infrastructure_with_source("读取恢复目录失败", source))?;
-    for entry in entries {
-        let entry = entry
-            .map_err(|source| AppError::infrastructure_with_source("读取恢复目录失败", source))?;
-        let path = entry.path();
-        let metadata = fs::symlink_metadata(&path)
-            .map_err(|source| AppError::infrastructure_with_source("检查恢复目录项失败", source))?;
-        if metadata.file_type().is_symlink() {
-            return Err(AppError::conflict("恢复目录包含链接"));
+}
+
+fn collect_staging_intent_paths(directory: &Path, depth: usize, scan: &mut StagingIntentScan) {
+    if depth >= 3 {
+        return;
+    }
+    let entries = match fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(source) => {
+            scan.record(
+                AppError::infrastructure_with_source("读取恢复目录失败", source),
+                false,
+            );
+            return;
         }
-        let name = entry.file_name();
-        if metadata.is_dir() {
-            if name.to_string_lossy() == "originals" {
+    };
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(source) => {
+                scan.record(
+                    AppError::infrastructure_with_source("读取恢复目录失败", source),
+                    false,
+                );
                 continue;
             }
-            collect_staging_intent_paths(&path, depth + 1, paths)?;
-        } else if metadata.is_file() {
-            let name = name.to_string_lossy();
-            if name.starts_with(STAGING_INTENT_PREFIX) && name.ends_with(STAGING_INTENT_SUFFIX) {
-                paths.push(path);
+        };
+        let path = entry.path();
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(source) => {
+                scan.record(
+                    AppError::infrastructure_with_source("检查恢复目录项失败", source),
+                    false,
+                );
+                continue;
             }
+        };
+        let name = entry.file_name();
+        let name_text = name.to_string_lossy();
+        let intent_name = name_text.starts_with(STAGING_INTENT_PREFIX)
+            && name_text.ends_with(STAGING_INTENT_SUFFIX);
+        if metadata.file_type().is_symlink() {
+            // intent 同名链接可能隐藏未完成事务；普通历史归档链接则只降级跳过。
+            scan.record(AppError::conflict("恢复目录包含链接"), intent_name);
+            continue;
+        }
+        if metadata.is_dir() {
+            if name_text == "originals" {
+                continue;
+            }
+            collect_staging_intent_paths(&path, depth + 1, scan);
+        } else if metadata.is_file() && intent_name {
+            scan.active_evidence = true;
+            scan.paths.push(path);
         }
     }
-    Ok(())
 }
 
 /// 读取 intent 并验证操作目录、UUID staging 名及三条路径之间的固定关系。

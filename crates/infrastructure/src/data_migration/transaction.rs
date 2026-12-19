@@ -3,6 +3,7 @@
 //! @author kongweiguang
 
 use std::{
+    collections::BTreeSet,
     fs, io,
     path::{Component, Path, PathBuf},
 };
@@ -21,7 +22,8 @@ use crate::storage::{AtomicCommitError, CommitMode, commit_staged_file};
 use super::{
     FileEdit, inspection,
     journal::{self, FileJournalEntry, JournalState, MigrationJournal},
-    marker, operational_state, sqlite,
+    marker, operational_state, recovery, sqlite,
+    workspace::outcome::{PlannerCompletion, PlannerOutcome},
 };
 
 /// 暴露只读 journal scan 给 inspection；当前格式只检查自己的恢复目录，不碰业务事务。
@@ -42,6 +44,21 @@ pub(super) fn apply_locked(
     legacy_window_state: &Option<PathBuf>,
     host_types: Option<&HostConfigurationCatalog>,
 ) -> AppResult<DataMigrationReport> {
+    apply_locked_with_planner_fault(root, legacy_window_state, host_types, &|_: &'static str| {
+        None
+    })
+}
+
+/// 与正式事务共用同一状态机，故障闭包仅用于验证关键 planner 的 Deferred 收口。
+fn apply_locked_with_planner_fault<F>(
+    root: &Path,
+    legacy_window_state: &Option<PathBuf>,
+    host_types: Option<&HostConfigurationCatalog>,
+    fault: &F,
+) -> AppResult<DataMigrationReport>
+where
+    F: Fn(&'static str) -> Option<AppError> + ?Sized,
+{
     let mut inspection_result =
         inspection::inspect_root(root, legacy_window_state.as_deref(), host_types)?;
     if inspection_result.requires_recovery() {
@@ -50,20 +67,9 @@ pub(super) fn apply_locked(
     if inspection_result.readiness == DataMigrationReadiness::Current
         && !inspection_result.recovery_pending
     {
-        // 隔离自愈后当前根可能已无待升级计划，只需检查冻结指南或直接幂等返回。
-        // 指南更新失败只影响辅助文档同步，记录告警后跳过，不得阻断工作台启动。
+        // 只有指南规划阶段的辅助失败可以跳过；apply 返回的任何事务错误都原样向上返回。
         let current_report = match super::configuration::plan_current_config_guide_edit(root) {
-            Ok(Some(guide_edit)) => match apply_current_guide_locked(root, guide_edit) {
-                Ok(report) => report,
-                Err(error) => {
-                    tracing::warn!(
-                        error_code = error.public_code().as_str(),
-                        message = error.public_message(),
-                        "当前配置指南更新失败，已跳过"
-                    );
-                    report(DataMigrationOutcome::AlreadyCurrent, 0, false, None)
-                }
-            },
+            Ok(Some(guide_edit)) => apply_current_guide_locked(root, guide_edit)?,
             Ok(None) => report(DataMigrationOutcome::AlreadyCurrent, 0, false, None),
             Err(error) => {
                 tracing::warn!(
@@ -74,71 +80,251 @@ pub(super) fn apply_locked(
                 report(DataMigrationOutcome::AlreadyCurrent, 0, false, None)
             }
         };
-        return match with_retained_backups(root, current_report) {
-            Ok(report) => Ok(report),
-            Err(error) => {
-                tracing::warn!(
-                    error_code = error.public_code().as_str(),
-                    message = error.public_message(),
-                    "当前根恢复材料汇总失败，保留基础幂等回执"
-                );
-                Ok(report(DataMigrationOutcome::AlreadyCurrent, 0, false, None))
-            }
-        };
-    }
-    let mut recovered = report(DataMigrationOutcome::AlreadyCurrent, 0, false, None);
-    let mut previous_committed = None;
-    if let Some(mut active) = journal::read_active_journal(root)? {
-        if active.state != JournalState::Committed {
-            let changed = changed_file_count(&active) + usize::from(active.sqlite.is_some());
-            let backup = backup_relative_path(&active.operation_id);
-            resume_journal(root, active.clone())?;
-            active.state = JournalState::Committed;
-            recovered = report(DataMigrationOutcome::Resumed, changed, true, Some(backup));
-        }
-        inspection_result =
-            inspection::inspect_root(root, legacy_window_state.as_deref(), host_types)?;
-        if inspection_result.readiness == DataMigrationReadiness::Current
-            && !inspection_result.recovery_pending
-        {
-            return with_retained_backups(root, recovered);
-        }
-        if inspection_result.requires_recovery() {
-            return Err(AppError::conflict("旧迁移已恢复，但新契约预检仍存在阻断项"));
-        }
-        // 已提交的旧契约可能已被用户正常编辑，不能把历史业务 after 当成当前配置的锁。
-        journal::archive_committed_journal(root, &active)?;
-        let previous_backup = backup_relative_path(&active.operation_id);
-        if !recovered.backup_relative_paths.contains(&previous_backup) {
-            recovered.backup_relative_paths.push(previous_backup);
-        }
-        previous_committed = Some(active);
+        return with_retained_backups(root, current_report);
     }
 
-    let mut migrated = apply_new_transaction(
-        root,
-        legacy_window_state,
-        inspection_result,
-        previous_committed.as_ref(),
-        host_types,
-    )?;
-    let final_inspection =
-        inspection::inspect_root(root, legacy_window_state.as_deref(), host_types)?;
-    if final_inspection.readiness != DataMigrationReadiness::Current
-        || final_inspection.recovery_pending
+    const MAX_BATCH_ROUNDS: usize = 16_384;
+    const MAX_MAINTENANCE_ROUNDS: usize = 8;
+
+    let original_readiness = inspection_result.readiness;
+    let mut accumulated = report(DataMigrationOutcome::AlreadyCurrent, 0, false, None);
+    let mut previous_committed = None;
+    let mut completed_batch_sessions = BTreeSet::new();
+    let mut batch_rounds = 0usize;
+    let mut maintenance_rounds = 0usize;
+
+    loop {
+        // 每轮都重新读取 active：分批提交后的 Committed journal 是下一轮的进度证据。
+        if let Some(mut active) = journal::read_active_journal(root)? {
+            if active.state != JournalState::Committed {
+                let changed = changed_file_count(&active) + usize::from(active.sqlite.is_some());
+                let backup = backup_relative_path(&active.operation_id);
+                resume_journal(root, active.clone())?;
+                active.state = JournalState::Committed;
+                absorb_report(
+                    &mut accumulated,
+                    report(DataMigrationOutcome::Resumed, changed, true, Some(backup)),
+                );
+            }
+            inspection_result =
+                inspection::inspect_root(root, legacy_window_state.as_deref(), host_types)?;
+            if inspection_result.requires_recovery() {
+                return Err(AppError::conflict("旧迁移已恢复，但新契约预检仍存在阻断项"));
+            }
+            if inspection_result.readiness == DataMigrationReadiness::Current
+                && !inspection_result.recovery_pending
+            {
+                if accumulated.resumed {
+                    accumulated.outcome = DataMigrationOutcome::Resumed;
+                }
+                return with_retained_backups(root, accumulated);
+            }
+            // 已提交的旧契约可能已被用户正常编辑，不能把历史业务 after 当成当前配置的锁。
+            journal::archive_committed_journal(root, &active)?;
+            let previous_backup = backup_relative_path(&active.operation_id);
+            if !accumulated.backup_relative_paths.contains(&previous_backup) {
+                accumulated.backup_relative_paths.push(previous_backup);
+            }
+            previous_committed = Some(active);
+        }
+
+        let plan = inspection::collect_plan_detailed_with(
+            root,
+            legacy_window_state.as_deref(),
+            host_types,
+            inspection_result.migration_contract,
+            fault,
+        )
+        .map_err(|blocker| {
+            tracing::warn!(?blocker, "迁移关键计划无法安全执行，已保留原文件");
+            AppError::conflict("用户数据不满足当前迁移规则")
+        })?;
+        // 分批过程中新发现的损坏项也在同一把锁内收敛，不能留到 final marker 之后。
+        if !plan.quarantine.is_empty() {
+            maintenance_rounds += 1;
+            if maintenance_rounds > MAX_MAINTENANCE_ROUNDS {
+                return Err(AppError::outcome_unknown("迁移隔离计划未能收敛"));
+            }
+            let summary = recovery::execute_quarantine(root, &plan.quarantine)?;
+            absorb_report(
+                &mut accumulated,
+                DataMigrationReport {
+                    recovery_summary: Some(summary),
+                    ..report(DataMigrationOutcome::AlreadyCurrent, 0, false, None)
+                },
+            );
+            inspection_result =
+                inspection::inspect_root(root, legacy_window_state.as_deref(), host_types)?;
+            continue;
+        }
+
+        // 任意关键 planner 的 Deferred 都禁止进入批次或最终事务；解除故障后重新规划即可收敛。
+        if plan.completion == PlannerCompletion::Deferred {
+            return Err(AppError::conflict(
+                "关键迁移 planner 尚未收敛，已保留旧格式标记，可重试",
+            ));
+        }
+
+        // 批次提交前也校验整份计划，避免先提交 Agent 再发现 Profile/Vault 的 before 冲突。
+        inspection::validate_edits(root, &plan.edits).map_err(|blocker| {
+            tracing::warn!(?blocker, "迁移关联编辑在提交前发生变化");
+            AppError::conflict("迁移文件路径或原始内容已变化")
+        })?;
+
+        if plan.completion == PlannerCompletion::BatchRequired {
+            batch_rounds += 1;
+            if batch_rounds > MAX_BATCH_ROUNDS {
+                return Err(AppError::outcome_unknown("Agent 分批迁移未能收敛"));
+            }
+            let Some((batch_report, session_id)) =
+                commit_next_agent_batch(root, plan, previous_committed.as_ref())?
+            else {
+                // 没有可提交的完整会话批次时，保留旧 marker 并要求重试/人工处理。
+                return Err(AppError::conflict("迁移尚未收敛，未提交当前格式标记"));
+            };
+            if !completed_batch_sessions.insert(session_id) {
+                return Err(AppError::outcome_unknown("Agent 分批迁移没有取得新进度"));
+            }
+            absorb_report(&mut accumulated, batch_report);
+            inspection_result =
+                inspection::inspect_root(root, legacy_window_state.as_deref(), host_types)?;
+            continue;
+        }
+
+        let migrated = apply_new_transaction_with_plan(
+            root,
+            inspection_result,
+            plan,
+            previous_committed.as_ref(),
+        )?;
+        let final_inspection =
+            inspection::inspect_root_detailed(root, legacy_window_state.as_deref(), host_types)?;
+        if final_inspection.inspection.readiness != DataMigrationReadiness::Current
+            || final_inspection.inspection.recovery_pending
+            || final_inspection.inspection.requires_recovery()
+            || !final_inspection.quarantine.is_empty()
+        {
+            return Err(AppError::outcome_unknown("迁移提交后尚未达到完整当前契约"));
+        }
+        let final_outcome =
+            if original_readiness == DataMigrationReadiness::Fresh && !accumulated.resumed {
+                DataMigrationOutcome::Initialized
+            } else {
+                migrated.outcome
+            };
+        // 先恢复/先批次的备份排在最终事务之前，回执顺序同时也是提交顺序。
+        let mut combined = accumulated;
+        absorb_report(&mut combined, migrated);
+        combined.outcome = if combined.resumed {
+            DataMigrationOutcome::Resumed
+        } else {
+            final_outcome
+        };
+        return with_retained_backups(root, combined);
+    }
+}
+
+/// 累加恢复、批次和最终事务回执，不让先提交的批次从最终报告中消失。
+fn absorb_report(target: &mut DataMigrationReport, next: DataMigrationReport) {
+    target.changed_file_count += next.changed_file_count;
+    target.resumed |= next.resumed;
+    if let Some(path) = next.backup_relative_path {
+        if !target.backup_relative_paths.contains(&path) {
+            target.backup_relative_paths.push(path.clone());
+        }
+        target.backup_relative_path = Some(path);
+    }
+    for path in next.backup_relative_paths {
+        if !target.backup_relative_paths.contains(&path) {
+            target.backup_relative_paths.push(path);
+        }
+    }
+    if next.plugin_layout.is_some() {
+        target.plugin_layout = next.plugin_layout;
+    }
+    if let Some(summary) = next.recovery_summary {
+        super::merge_recovery_summary(&mut target.recovery_summary, summary);
+    }
+}
+
+/// 提交一个完整 Agent 会话批次；marker 只推进到可恢复的旧契约，绝不提前变成 Current。
+fn commit_next_agent_batch(
+    root: &Path,
+    plan: PlannerOutcome,
+    previous_committed: Option<&MigrationJournal>,
+) -> AppResult<Option<(DataMigrationReport, String)>> {
+    let Some(batch) = plan.agent_batches.first().cloned() else {
+        return Ok(None);
+    };
+    if batch.edit_range.start > batch.edit_range.end || batch.edit_range.end > plan.edits.len() {
+        return Err(AppError::conflict("Agent 批次编辑范围无效"));
+    }
+    let session_prefix = PathBuf::from("agents/sessions").join(&batch.session_id);
+    let mut edits = plan.edits;
+    let mut batch_edits = edits.drain(batch.edit_range).collect::<Vec<_>>();
+    if batch_edits
+        .iter()
+        .any(|edit| !edit.relative_path.starts_with(&session_prefix))
     {
-        return Err(AppError::outcome_unknown("迁移提交后尚未达到完整当前契约"));
+        return Err(AppError::conflict("Agent 批次包含其他会话的关联编辑"));
     }
-    migrated.changed_file_count += recovered.changed_file_count;
-    migrated.resumed |= recovered.resumed;
-    if migrated.resumed {
-        migrated.outcome = DataMigrationOutcome::Resumed;
+    if batch_edits.is_empty() {
+        // 无改会话也写入同值 CAS 哨兵，随后的 journal receipt 可证明它已检查完成。
+        let relative_path = session_prefix.join("session.toml");
+        let bytes = fs::read(root.join(&relative_path)).map_err(|source| {
+            AppError::infrastructure_with_source("读取 Agent 会话批次哨兵失败", source)
+        })?;
+        batch_edits.push(FileEdit {
+            relative_path,
+            before: Some(bytes.clone()),
+            after: bytes,
+        });
     }
-    recovered
-        .backup_relative_paths
-        .append(&mut migrated.backup_relative_paths);
-    migrated.backup_relative_paths = recovered.backup_relative_paths;
-    with_retained_backups(root, migrated)
+    batch_edits.push(agent_batch_marker_edit(root)?);
+    inspection::validate_edits(root, &batch_edits)
+        .map_err(|_| AppError::conflict("Agent 批次文件路径或原始内容已变化"))?;
+
+    if let Some(previous) = previous_committed {
+        journal::archive_committed_journal(root, previous)?;
+    }
+    let operation_id = Uuid::new_v4().to_string();
+    let operation_dir = journal::operation_directory(root, &operation_id);
+    journal::ensure_directory(root, &operation_dir)?;
+    secure_operation_directory(root, &operation_dir)?;
+    let report = apply_prepared_transaction(
+        root,
+        &operation_id,
+        batch_edits,
+        None,
+        false,
+        DataMigrationOutcome::Migrated,
+        previous_committed,
+    )?;
+    Ok(Some((report, batch.session_id)))
+}
+
+/// 无 marker 的全新根先落到最早可恢复契约；已有旧 marker 则逐字节保持同值。
+fn agent_batch_marker_edit(root: &Path) -> AppResult<FileEdit> {
+    match marker::read_marker(root)? {
+        marker::MarkerRead::Missing => Ok(FileEdit {
+            relative_path: PathBuf::from(marker::MARKER_FILE_NAME),
+            before: None,
+            after: marker::earliest_marker_bytes(),
+        }),
+        marker::MarkerRead::PreviousSupported(_) => {
+            let before = fs::read(root.join(marker::MARKER_FILE_NAME)).map_err(|source| {
+                AppError::infrastructure_with_source("读取 Agent 批次格式标记失败", source)
+            })?;
+            Ok(FileEdit {
+                relative_path: PathBuf::from(marker::MARKER_FILE_NAME),
+                before: Some(before.clone()),
+                after: before,
+            })
+        }
+        marker::MarkerRead::Current | marker::MarkerRead::Blocked(_) => {
+            Err(AppError::conflict("Agent 分批期间格式标记已变化"))
+        }
+    }
 }
 
 /// 后续升级本身再中断时，成功恢复回执仍列出先前事务的备份，不只显示当前 active 的目录。
@@ -147,14 +333,11 @@ fn with_retained_backups(
     mut report: DataMigrationReport,
 ) -> AppResult<DataMigrationReport> {
     let scan = journal::inspect_journals(root)?;
-    if !scan.blockers.is_empty() || scan.recovery_pending {
+    if !scan.blockers.is_empty() || scan.recovery_pending || scan.has_root_protected() {
         return Err(AppError::outcome_unknown("迁移完成后的恢复材料状态不一致"));
     }
-    let mut retained = scan
-        .archived_operation_ids
-        .iter()
-        .map(|id| backup_relative_path(id))
-        .collect::<Vec<_>>();
+    // 回执已有提交顺序时优先保留它；仅把未引用的历史目录追加到末尾，避免 UUID 排序打乱批次顺序。
+    let mut retained = Vec::new();
     for path in report.backup_relative_paths {
         if !retained.contains(&path) {
             retained.push(path);
@@ -164,6 +347,12 @@ fn with_retained_backups(
         retained.retain(|retained| retained != path);
         retained.push(path.clone());
     }
+    for id in &scan.archived_operation_ids {
+        let path = backup_relative_path(id);
+        if !retained.contains(&path) {
+            retained.push(path);
+        }
+    }
     report.backup_relative_paths = retained;
     Ok(report)
 }
@@ -171,6 +360,7 @@ fn with_retained_backups(
 /// 新契约使用独立事务和独立 before 备份，不修改旧 journal 已发布的恢复计划。
 ///
 /// @author kongweiguang
+#[allow(dead_code)]
 fn apply_new_transaction(
     root: &Path,
     legacy_window_state: &Option<PathBuf>,
@@ -178,18 +368,30 @@ fn apply_new_transaction(
     previous_committed: Option<&MigrationJournal>,
     host_types: Option<&HostConfigurationCatalog>,
 ) -> AppResult<DataMigrationReport> {
-    let mut edits = match inspection::collect_plan(
+    let plan = inspection::collect_plan_detailed(
         root,
         legacy_window_state.as_deref(),
         host_types,
         inspection_result.migration_contract,
-    ) {
-        Ok(edits) => edits,
-        Err(blocker) => {
-            tracing::warn!(?blocker, "迁移关键计划无法安全执行，已保留原文件");
-            return Err(AppError::conflict("用户数据不满足当前迁移规则"));
-        }
-    };
+    )
+    .map_err(|blocker| {
+        tracing::warn!(?blocker, "迁移关键计划无法安全执行，已保留原文件");
+        AppError::conflict("用户数据不满足当前迁移规则")
+    })?;
+    apply_new_transaction_with_plan(root, inspection_result, plan, previous_committed)
+}
+
+/// 最终事务只接受 Complete 计划；BatchRequired/Deferred 必须先由外层完成或显式停止。
+fn apply_new_transaction_with_plan(
+    root: &Path,
+    inspection_result: DataMigrationInspection,
+    plan: PlannerOutcome,
+    previous_committed: Option<&MigrationJournal>,
+) -> AppResult<DataMigrationReport> {
+    if plan.completion != PlannerCompletion::Complete || !plan.quarantine.is_empty() {
+        return Err(AppError::conflict("迁移计划尚未收敛，禁止提交最终 marker"));
+    }
+    let mut edits = plan.edits;
     if inspection_result.readiness == DataMigrationReadiness::Fresh {
         match super::profile_hosts::plan_initial_profiles() {
             Ok(profiles) => edits.extend(profiles),
@@ -202,7 +404,9 @@ fn apply_new_transaction(
             }
         }
     }
-    edits = inspection::retain_valid_edits(root, edits);
+    // 关联编辑是一个不可分割的 CAS 集合；任何 path/before 冲突都在发布 journal 前整体拒绝。
+    inspection::validate_edits(root, &edits)
+        .map_err(|_| AppError::conflict("迁移文件路径或原始内容已变化"))?;
     edits.retain(|edit| {
         edit.before.as_deref() != Some(edit.after.as_slice())
             || edit.relative_path.starts_with("profiles")
@@ -255,22 +459,63 @@ pub(super) fn apply_current_guide_locked(
     root: &Path,
     guide_edit: FileEdit,
 ) -> AppResult<DataMigrationReport> {
+    match apply_current_guide_locked_inner(root, guide_edit) {
+        Ok(report) => Ok(report),
+        Err(GuideApplyError::BeforePublish(error)) => {
+            // 只有尚未发布新 active 的辅助规划/暂存失败可以降级；现场已由 inner 清理。
+            tracing::warn!(
+                error_code = error.public_code().as_str(),
+                message = error.public_message(),
+                "当前配置指南发布前更新失败，已跳过"
+            );
+            Ok(report(DataMigrationOutcome::AlreadyCurrent, 0, false, None))
+        }
+        Err(GuideApplyError::Published(error) | GuideApplyError::Fatal(error)) => Err(error),
+    }
+}
+
+#[derive(Debug)]
+enum GuideApplyError {
+    BeforePublish(AppError),
+    Published(AppError),
+    Fatal(AppError),
+}
+
+/// 将“发布前”和“发布后”显式分开，避免调用方用错误兜底吞掉已持久化的事务故障。
+fn apply_current_guide_locked_inner(
+    root: &Path,
+    guide_edit: FileEdit,
+) -> Result<DataMigrationReport, GuideApplyError> {
+    apply_current_guide_locked_inner_with_fault(root, guide_edit, || Ok(()))
+}
+
+/// 故障钩子只用于验证发布边界；生产调用恒成功，真实提交仍走同一份 journal。
+fn apply_current_guide_locked_inner_with_fault(
+    root: &Path,
+    guide_edit: FileEdit,
+    mut fault: impl FnMut() -> AppResult<()>,
+) -> Result<DataMigrationReport, GuideApplyError> {
     if guide_edit.relative_path != Path::new("kerminal-config.md")
         || guide_edit.before.is_none()
         || guide_edit.after != crate::configuration::managed_config_guide()
     {
-        return Err(AppError::conflict("当前格式指南编辑不符合冻结计划"));
+        return Err(GuideApplyError::Fatal(AppError::conflict(
+            "当前格式指南编辑不符合冻结计划",
+        )));
     }
-    let marker_before = fs::read(root.join(marker::MARKER_FILE_NAME))
-        .map_err(|source| AppError::infrastructure_with_source("读取当前格式标记失败", source))?;
-    // 同契约维护保留用户 marker 原文（包括 CRLF/注释），仅以语义分类确认仍为当前格式。
-    if !matches!(
-        marker::classify_marker_bytes(&marker_before)?,
-        marker::MarkerRead::Current
-    ) {
-        return Err(AppError::conflict("指南更新准备时格式标记已变化"));
+    let marker_before = fs::read(root.join(marker::MARKER_FILE_NAME)).map_err(|source| {
+        GuideApplyError::BeforePublish(AppError::infrastructure_with_source(
+            "读取当前格式标记失败",
+            source,
+        ))
+    })?;
+    let marker_state =
+        marker::classify_marker_bytes(&marker_before).map_err(GuideApplyError::BeforePublish)?;
+    if !matches!(marker_state, marker::MarkerRead::Current) {
+        return Err(GuideApplyError::Fatal(AppError::conflict(
+            "指南更新准备时格式标记已变化",
+        )));
     }
-
     let edits = vec![
         guide_edit,
         FileEdit {
@@ -279,31 +524,73 @@ pub(super) fn apply_current_guide_locked(
             after: marker_before,
         },
     ];
-    inspection::validate_edits(root, &edits)
-        .map_err(|_| AppError::conflict("当前格式指南或标记在预检后发生变化"))?;
+    inspection::validate_edits(root, &edits).map_err(|_| {
+        GuideApplyError::Fatal(AppError::conflict("当前格式指南或标记在预检后发生变化"))
+    })?;
 
-    let previous_committed = match journal::read_active_journal(root)? {
-        Some(active) if active.state == JournalState::Committed => {
-            journal::archive_committed_journal(root, &active)?;
-            Some(active)
-        }
-        Some(_) => return Err(AppError::conflict("当前格式仍有待恢复的迁移事务")),
-        None => None,
-    };
+    let previous_committed =
+        match journal::read_active_journal(root).map_err(GuideApplyError::Published)? {
+            Some(active) if active.state == JournalState::Committed => {
+                journal::archive_committed_journal(root, &active)
+                    .map_err(GuideApplyError::Published)?;
+                Some(active)
+            }
+            Some(_) => {
+                return Err(GuideApplyError::Fatal(AppError::conflict(
+                    "当前格式仍有待恢复的迁移事务",
+                )));
+            }
+            None => None,
+        };
     let operation_id = Uuid::new_v4().to_string();
     let operation_dir = journal::operation_directory(root, &operation_id);
-    journal::ensure_directory(root, &operation_dir)?;
-    secure_operation_directory(root, &operation_dir)?;
-    let report = apply_prepared_transaction(
-        root,
-        &operation_id,
-        edits,
-        None,
-        false,
+    if let Err(error) = journal::ensure_directory(root, &operation_dir)
+        .and_then(|()| secure_operation_directory(root, &operation_dir))
+    {
+        cleanup_unpublished_operation(root, &operation_id);
+        return Err(GuideApplyError::BeforePublish(error));
+    }
+    let journal = match prepare_file_journal(root, &operation_id, edits, None) {
+        Ok(journal) => journal,
+        Err(error) => {
+            cleanup_unpublished_operation(root, &operation_id);
+            return Err(GuideApplyError::BeforePublish(error));
+        }
+    };
+    let changed = changed_file_count(&journal);
+    let publish = match previous_committed.as_ref() {
+        Some(previous) => journal::replace_archived_journal(root, previous, &journal),
+        None => journal::write_journal(root, &journal, true),
+    };
+    if let Err(error) = publish {
+        // 已有 Committed、OutcomeUnknown 或可回读到本操作 active 都按已发布处理。
+        let published = previous_committed.is_some()
+            || matches!(error, AppError::OutcomeUnknown { .. })
+            || match journal::read_active_journal(root) {
+                Ok(Some(active)) => {
+                    active.operation_id == journal.operation_id
+                        && serde_json::to_vec(&active).ok() == serde_json::to_vec(&journal).ok()
+                }
+                Ok(None) => false,
+                Err(_) => true,
+            };
+        if published {
+            return Err(GuideApplyError::Published(error));
+        }
+        cleanup_unpublished_operation(root, &operation_id);
+        return Err(GuideApplyError::BeforePublish(error));
+    }
+
+    // 发布成功后的任何写入、回读或收据失败都不得再变成 AlreadyCurrent。
+    fault().map_err(GuideApplyError::Published)?;
+    resume_journal(root, journal).map_err(GuideApplyError::Published)?;
+    let report = report(
         DataMigrationOutcome::Migrated,
-        previous_committed.as_ref(),
-    )?;
-    with_retained_backups(root, report)
+        changed,
+        false,
+        Some(backup_relative_path(&operation_id)),
+    );
+    with_retained_backups(root, report).map_err(GuideApplyError::Published)
 }
 
 /// 显式导入使用当前 marker 的同值哨兵，保留原文和已提交事务的完整备份。

@@ -499,6 +499,20 @@ fn plan_profile_hosts_internal(
     outcome.edits.extend(edits);
     Ok(ProfileHostSalvagePlan { mapping, outcome })
 }
+/// 判断本轮是否真的需要读取 Vault；无环境 Profile 不应因孤立的历史 key 被迫归档。
+pub(super) fn profiles_require_credentials(root: &Path) -> bool {
+    match read_legacy_profiles(root) {
+        Ok(profiles) => profiles.iter().any(|profile| !profile.env.is_empty()),
+        Err(_) => fs::read_dir(root.join("profiles"))
+            .map(|entries| {
+                entries
+                    .filter_map(Result::ok)
+                    .any(|entry| entry.path().extension() == Some(OsStr::new("toml")))
+            })
+            .unwrap_or(false),
+    }
+}
+
 /// 只接受根内普通 Profile 文件和稳定文件名，不能通过链接迁入外部文件。
 fn read_legacy_profiles(root: &Path) -> AppResult<Vec<LegacyProfile>> {
     let directory = root.join("profiles");

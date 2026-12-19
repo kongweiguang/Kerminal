@@ -35,6 +35,39 @@ pub(crate) struct SealedProfileEnvironments {
     pub(crate) failed: Vec<String>,
 }
 
+/// 迁移前只暴露 key 的结构健康状态，绝不把主密钥字节跨过模块边界。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MigrationKeyHealth {
+    Missing,
+    Valid,
+    Corrupt,
+    Unsafe,
+    Unreadable,
+}
+
+/// 在 Profile planner 之前完成 key 的普通文件、UTF-8/TOML 和密码学结构检查。
+pub(crate) fn inspect_migration_key_health(root: &Path) -> MigrationKeyHealth {
+    let path = root.join("secrets/vault-key.toml");
+    let metadata = match fs::symlink_metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return MigrationKeyHealth::Missing;
+        }
+        Err(_) => return MigrationKeyHealth::Unreadable,
+    };
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return MigrationKeyHealth::Unsafe;
+    }
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(_) => return MigrationKeyHealth::Unreadable,
+    };
+    match parse_key_bytes(&bytes) {
+        Ok(_) => MigrationKeyHealth::Valid,
+        Err(_) => MigrationKeyHealth::Corrupt,
+    }
+}
+
 /// 在内存中生成一批引用和密文；只读预检不创建 Vault、目录、锁或密钥文件。
 /// 单条环境加密失败只跳过该条并记录到 `failed`，Vault/密钥结构性问题仍整体返回错误。
 pub(crate) fn seal_profile_environments(

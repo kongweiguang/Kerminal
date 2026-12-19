@@ -23,7 +23,10 @@ use super::{
     FileEdit, agents, configuration, marker, operational_state, plugins, profile_hosts,
     recovery::QuarantineItemPlan,
     sqlite, transaction, vault, window_state,
-    workspace::{self, outcome::PlannerOutcome},
+    workspace::{
+        self,
+        outcome::{PlannerCompletion, PlannerOutcome},
+    },
 };
 
 mod legacy_transactions;
@@ -118,7 +121,7 @@ fn inspect_root_inner(
     }
 
     // marker 非未来代后才允许探测插件布局，避免未来根被误判成插件问题。
-    let plugin = plugins::inspect(root)?;
+    let plugin = plugins::inspect_for_migration(root);
     let plugin_issues = plugin.issues();
     let plugin_layout = plugin.readiness();
     let plugin_migration = plugin.requires_migration();
@@ -151,12 +154,35 @@ fn inspect_root_inner(
     match marker_state {
         marker::MarkerRead::Current => {
             let scan = transaction::inspect_active_journals(root)?;
+            extra_issues.extend(scan.issues);
             plans.extend(scan.quarantine_plans);
             // Current 根的 `.storage-transactions/` 由运行态子系统独占，绝不能在这里扫描或隔离。
             let recovery_pending = scan.recovery_pending;
             if !recovery_pending {
                 // 有效 active journal 待前滚时，所有独立 planner 扫描都让位于 resume_journal()，
                 // 避免把事务正在使用的 SQLite/工作区/Vault 文件误判为损坏并提前隔离。
+                // Current 根同时覆盖配置、Agent 和窗口状态，避免运行时才发现只读恢复横幅。
+                extend_planner_result(
+                    &mut plans,
+                    &mut extra_issues,
+                    &mut notices,
+                    "configuration",
+                    configuration::inspect_current_configuration_outcome(root, host_types),
+                );
+                extend_planner_result(
+                    &mut plans,
+                    &mut extra_issues,
+                    &mut notices,
+                    "agents",
+                    agents::inspect_current_agents_outcome(root),
+                );
+                extend_planner_result(
+                    &mut plans,
+                    &mut extra_issues,
+                    &mut notices,
+                    "window_state",
+                    window_state::inspect_current_window_state_outcome(root),
+                );
                 extend_planner_result(
                     &mut plans,
                     &mut extra_issues,
@@ -200,6 +226,7 @@ fn inspect_root_inner(
         }
         marker::MarkerRead::PreviousSupported(contract) => {
             let scan = transaction::inspect_journals(root)?;
+            extra_issues.extend(scan.issues);
             plans.extend(scan.quarantine_plans);
             // 上一契约根同样不得扫描当前运行态独占的 `.storage-transactions/`。
             let recovery_pending = scan.recovery_pending;
@@ -221,16 +248,11 @@ fn inspect_root_inner(
                             outcome,
                         );
                         if let Err(blocker) = validate_edits(root, &edits) {
-                            append_recoverable_blocker(
-                                root,
-                                &blocker,
-                                &mut plans,
-                                &mut extra_issues,
-                            );
+                            append_planning_conflict(&blocker, &mut extra_issues);
                         }
                     }
                     Err(blocker) => {
-                        append_recoverable_blocker(root, &blocker, &mut plans, &mut extra_issues);
+                        append_planning_conflict(&blocker, &mut extra_issues);
                     }
                 }
             }
@@ -248,6 +270,7 @@ fn inspect_root_inner(
         }
         marker::MarkerRead::Missing => {
             let scan = transaction::inspect_journals(root)?;
+            extra_issues.extend(scan.issues);
             plans.extend(scan.quarantine_plans);
             // 只有无 marker 的旧根才允许扫描旧 storage-manifest/.storage-transactions；
             // 函数内部会跳过当前运行态独占的恢复文件，单个旧材料不可读时告警跳过。
@@ -321,11 +344,11 @@ fn inspect_root_inner(
                     let edits = std::mem::take(&mut outcome.edits);
                     extend_inspection_outcome(&mut plans, &mut extra_issues, &mut notices, outcome);
                     if let Err(blocker) = validate_edits(root, &edits) {
-                        append_recoverable_blocker(root, &blocker, &mut plans, &mut extra_issues);
+                        append_planning_conflict(&blocker, &mut extra_issues);
                     }
                 }
                 Err(blocker) => {
-                    append_recoverable_blocker(root, &blocker, &mut plans, &mut extra_issues);
+                    append_planning_conflict(&blocker, &mut extra_issues);
                 }
             }
             Ok(Some(assemble_inspection(InspectionParts {
@@ -347,18 +370,53 @@ fn inspect_root_inner(
 /// 合并各业务 planner 的变更；按已完成契约区分首次拆分与后续升级。
 /// 日志只含公开错误码和受控文案，阻断项 DTO 保持原有兼容格式。
 /// @author kongweiguang
+#[allow(dead_code)]
 pub(super) fn collect_plan(
     root: &Path,
     legacy_window_state: Option<&Path>,
     host_types: Option<&HostConfigurationCatalog>,
     source_contract: Option<u32>,
 ) -> Result<Vec<FileEdit>, DataMigrationBlocker> {
-    collect_plan_outcome(root, legacy_window_state, host_types, source_contract)
-        .map(|outcome| outcome.edits)
+    let outcome = collect_plan_outcome(root, legacy_window_state, host_types, source_contract)?;
+    if outcome.completion != PlannerCompletion::Complete {
+        // 兼容入口没有批次元数据，不能把 Deferred/BatchRequired 的部分编辑交给旧调用方提交。
+        return Err(DataMigrationBlocker::ConfigurationNotMigratable);
+    }
+    Ok(outcome.edits)
 }
 
-/// 收集全部子 planner 的编辑、隔离计划与问题；单个非关键子模块无法规划时记录告警并局部跳过，
-/// 不再把局部异常升级成全局阻断错误。
+/// 事务提交需要完整的完成度与 Agent 批次元数据，不能只提取 edits 后丢失未收敛信号。
+pub(super) fn collect_plan_detailed(
+    root: &Path,
+    legacy_window_state: Option<&Path>,
+    host_types: Option<&HostConfigurationCatalog>,
+    source_contract: Option<u32>,
+) -> Result<PlannerOutcome, DataMigrationBlocker> {
+    collect_plan_outcome(root, legacy_window_state, host_types, source_contract)
+}
+
+/// 与正式规划共用同一汇聚逻辑，允许事务测试在指定 planner 边界注入可恢复故障。
+pub(super) fn collect_plan_detailed_with<F>(
+    root: &Path,
+    legacy_window_state: Option<&Path>,
+    host_types: Option<&HostConfigurationCatalog>,
+    source_contract: Option<u32>,
+    fault: &F,
+) -> Result<PlannerOutcome, DataMigrationBlocker>
+where
+    F: Fn(&'static str) -> Option<AppError> + ?Sized,
+{
+    collect_plan_outcome_with(
+        root,
+        legacy_window_state,
+        host_types,
+        source_contract,
+        fault,
+    )
+}
+
+/// 收集全部子 planner 的编辑、隔离计划与问题；关键 planner 失败必须留下 Deferred，
+/// 不能在丢失未迁移输入的情况下把根提升为最终 Current。
 ///
 /// @author kongweiguang
 fn collect_plan_outcome(
@@ -367,6 +425,26 @@ fn collect_plan_outcome(
     host_types: Option<&HostConfigurationCatalog>,
     source_contract: Option<u32>,
 ) -> Result<PlannerOutcome, DataMigrationBlocker> {
+    collect_plan_outcome_with(
+        root,
+        legacy_window_state,
+        host_types,
+        source_contract,
+        &|_: &'static str| None,
+    )
+}
+
+/// planner 故障注入只改变结果来源，正式调用传入恒为 None 的闭包。
+fn collect_plan_outcome_with<F>(
+    root: &Path,
+    legacy_window_state: Option<&Path>,
+    host_types: Option<&HostConfigurationCatalog>,
+    source_contract: Option<u32>,
+    fault: &F,
+) -> Result<PlannerOutcome, DataMigrationBlocker>
+where
+    F: Fn(&'static str) -> Option<AppError> + ?Sized,
+{
     let mut combined = PlannerOutcome::new();
     let mut vault_outcome = vault::plan_vault_migration_outcome(root).map_err(|_| {
         DataMigrationBlocker::ManagedDataInvalid {
@@ -375,7 +453,7 @@ fn collect_plan_outcome(
     })?;
     // 损坏 vault 与配套 key 必须在本轮先完成验证备份隔离；否则 profile host 环境密封
     // 会读取损坏密文或与隔离计划产生同一路径的 CAS 冲突。
-    if vault_outcome.has_quarantine() {
+    if vault_outcome.has_quarantine() || vault_outcome.completion != PlannerCompletion::Complete {
         return Ok(vault_outcome);
     }
     let mut vault_edits = std::mem::take(&mut vault_outcome.edits);
@@ -397,34 +475,70 @@ fn collect_plan_outcome(
                 plan.mapping
             }
             Err(error) => {
-                warn_planner_failure("profile_hosts", &error);
                 if combined.has_quarantine() {
+                    extend_critical_planner_result(
+                        &mut combined,
+                        "profile_hosts",
+                        DataMigrationSubsystem::Configuration,
+                        Err(error),
+                    );
                     return Ok(combined);
                 }
+                warn_planner_failure("profile_hosts", &error);
                 return Err(DataMigrationBlocker::ConfigurationNotMigratable);
             }
         };
 
-    match configuration::plan_configuration_migration_outcome(root, host_types) {
-        Ok(outcome) => combined.extend(outcome),
-        Err(error) => warn_planner_failure("configuration", &error),
-    }
-    match agents::plan_agent_migration_with_profiles_outcome(root, &mapping) {
-        Ok(outcome) => combined.extend(outcome),
-        Err(error) => warn_planner_failure("agent_workspace", &error),
-    }
-    match workspace::plan_workspace_migration_outcome(root, &mapping) {
-        Ok(outcome) => combined.extend(outcome),
-        Err(error) => warn_planner_failure("workspace", &error),
-    }
-    match window_state::plan_window_state_migration_outcome(root, legacy_window_state) {
-        Ok(outcome) => combined.extend(outcome),
-        Err(error) => warn_planner_failure("window_state", &error),
-    }
-    match operational_state::plan_operational_state_migration_outcome(root) {
-        Ok(outcome) => combined.extend(outcome),
-        Err(error) => warn_planner_failure("operational_state", &error),
-    }
+    let configuration_result = match fault("configuration") {
+        Some(error) => Err(error),
+        None => configuration::plan_configuration_migration_outcome(root, host_types),
+    };
+    extend_critical_planner_result(
+        &mut combined,
+        "configuration",
+        DataMigrationSubsystem::Configuration,
+        configuration_result,
+    );
+    let agent_result = match fault("agent_workspace") {
+        Some(error) => Err(error),
+        None => agents::plan_agent_migration_with_profiles_outcome(root, &mapping),
+    };
+    extend_critical_planner_result(
+        &mut combined,
+        "agent_workspace",
+        DataMigrationSubsystem::Agents,
+        agent_result,
+    );
+    let workspace_result = match fault("workspace") {
+        Some(error) => Err(error),
+        None => workspace::plan_workspace_migration_outcome(root, &mapping),
+    };
+    extend_critical_planner_result(
+        &mut combined,
+        "workspace",
+        DataMigrationSubsystem::Workspace,
+        workspace_result,
+    );
+    let window_state_result = match fault("window_state") {
+        Some(error) => Err(error),
+        None => window_state::plan_window_state_migration_outcome(root, legacy_window_state),
+    };
+    extend_critical_planner_result(
+        &mut combined,
+        "window_state",
+        DataMigrationSubsystem::WindowState,
+        window_state_result,
+    );
+    let operational_state_result = match fault("operational_state") {
+        Some(error) => Err(error),
+        None => operational_state::plan_operational_state_migration_outcome(root),
+    };
+    extend_critical_planner_result(
+        &mut combined,
+        "operational_state",
+        DataMigrationSubsystem::OperationalState,
+        operational_state_result,
+    );
     combined.edits.extend(vault_edits);
     // 契约 5 彻底移除旧版 Git CLI 同步；若根目录仍存在历史 `.git/`，保留其原样不删除，
     // 仅生成确定性一次性过渡提示文件供新版同步界面引导用户重新配置。
@@ -440,6 +554,29 @@ fn collect_plan_outcome(
     }
     combined.dedup_quarantine();
     Ok(combined)
+}
+
+/// 关键 planner 的 Err 不能只记录日志后丢失；统一保留可重试问题并将完成度降为 Deferred。
+fn extend_critical_planner_result(
+    combined: &mut PlannerOutcome,
+    stage: &'static str,
+    subsystem: DataMigrationSubsystem,
+    result: AppResult<PlannerOutcome>,
+) {
+    match result {
+        Ok(outcome) => combined.extend(outcome),
+        Err(error) => {
+            warn_planner_failure(stage, &error);
+            combined.push_issue(
+                "planner_deferred",
+                subsystem,
+                RecoveryImpact::Notice,
+                None,
+                Some(format!("{stage} 规划失败，已保留旧格式标记，可重试")),
+            );
+            combined.require_completion(PlannerCompletion::Deferred);
+        }
+    }
 }
 
 /// 将子 planner 结果并入当前预检，按规范化路径去重隔离项并保留全部问题/提示。
@@ -497,29 +634,6 @@ pub(super) fn validate_edits(root: &Path, edits: &[FileEdit]) -> Result<(), Data
         validate_edit(root, edit, &mut seen)?;
     }
     Ok(())
-}
-
-/// 逐项校验并保留合法编辑；单个子模块产出的非法编辑只记录告警并跳过，
-/// 不把局部异常升级成整个根迁移的全局失败。
-pub(super) fn retain_valid_edits(root: &Path, edits: Vec<FileEdit>) -> Vec<FileEdit> {
-    let mut seen = std::collections::BTreeSet::new();
-    let mut kept = Vec::new();
-    for edit in edits {
-        match validate_edit(root, &edit, &mut seen) {
-            Ok(()) => kept.push(edit),
-            Err(blocker) => {
-                let relative_path = match &blocker {
-                    DataMigrationBlocker::ManagedDataInvalid { relative_path }
-                    | DataMigrationBlocker::InputConflict { relative_path } => {
-                        relative_path.as_str()
-                    }
-                    _ => "managed-path",
-                };
-                tracing::warn!(relative_path, "迁移编辑未通过安全校验，已局部跳过");
-            }
-        }
-    }
-    kept
 }
 
 /// 单个编辑的路径白名单、去重与 before 状态核验。
@@ -1621,6 +1735,15 @@ fn issue_for_plan(plan: &QuarantineItemPlan) -> DataMigrationIssue {
         detail: plan.detail.clone(),
         suggested_actions,
     }
+}
+
+/// 编辑集合冲突不能转成单文件隔离：否则外层自愈会删掉冲突文件后提交其余关联编辑。
+fn append_planning_conflict(
+    blocker: &DataMigrationBlocker,
+    extra_issues: &mut Vec<DataMigrationIssue>,
+) {
+    tracing::warn!(?blocker, "迁移关联编辑校验冲突，保留全部原文件且不提交");
+    extra_issues.push(issue_for_blocker(blocker));
 }
 
 /// 非未来阻断都转成隔离计划；pathless 阻断仅保留结构化问题，不再阻断启动。

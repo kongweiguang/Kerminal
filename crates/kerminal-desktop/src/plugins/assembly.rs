@@ -10,10 +10,11 @@ use std::{
 use kerminal_application::{
     AppError, AppResult,
     connections::{
-        host_types::{ExternalHostProvider, HostConfigurationCatalog},
+        host_types::{ExternalHostProvider, HostConfigurationCatalog, HostTypeProvider},
         management::HostManagementService,
     },
     executor::ApplicationTaskExecutor,
+    external_contributions::PreparedPlugin,
     plugin_host_api::{PluginEventSubscriptions, PluginHostApiService},
     plugin_ports::PluginProcessPort,
     plugin_runtime::{PluginRuntimeDescriptor, PluginRuntimeService},
@@ -39,6 +40,9 @@ use super::{
     view_runtime::DesktopViewRuntime,
 };
 
+/// 构造失败时临时进程与 Host API 的独立清理预算。
+const CONSTRUCTION_CLEANUP_BUDGET: Duration = Duration::from_secs(12);
+
 /// 进程与订阅任务必须由组合根持有到实际回收，不能随着 UI 工厂被释放而脱管。
 pub struct DesktopPlugins {
     pub runtime: Arc<PluginRuntimeService>,
@@ -50,6 +54,9 @@ pub struct DesktopPlugins {
     pub startup: Arc<StartupPlugins>,
     pub host_types: Arc<HostConfigurationCatalog>,
     pub vault: Arc<VaultStore>,
+    /// 主机 provider 先保留为候选规格，提交前才写入共享配置目录。
+    host_provider_specs: Vec<(Arc<PreparedPlugin>, String)>,
+    locale: String,
     process: Arc<dyn PluginProcessPort>,
     cancellation: CancellationToken,
     settings_task: Option<JoinHandle<AppResult<()>>>,
@@ -62,7 +69,7 @@ impl DesktopPlugins {
     ///
     /// @author kongweiguang
     #[allow(clippy::too_many_arguments)]
-    pub fn new_with<F>(
+    pub async fn new_with<F>(
         startup: Arc<StartupPlugins>,
         configuration: ConfigurationStore,
         vault: Arc<VaultStore>,
@@ -88,20 +95,26 @@ impl DesktopPlugins {
             Arc::new(configuration),
             vault.clone(),
         );
-        let ui = PluginUiBridge::new()?;
+        let ui = match PluginUiBridge::new() {
+            Ok(ui) => ui,
+            Err(error) => return fail_construction(error, &process, None).await,
+        };
         let events = Arc::new(PluginEventSubscriptions::new(process.clone()));
-        let api = PluginHostApiService::new(
+        let api = match PluginHostApiService::new(
             startup.enabled.clone(),
             settings.clone(),
             Arc::new(hosts),
             ui.clone(),
             events.clone(),
-        )?
-        .with_process_port(process.clone())
-        .with_executor(executor.clone());
+        ) {
+            Ok(api) => api,
+            Err(error) => return fail_construction(error, &process, None).await,
+        };
+        let api = api
+            .with_process_port(process.clone())
+            .with_executor(executor.clone());
         let api = Arc::new(configure_api(api));
-        api.start_process_cleanup_monitor();
-        let runtime = PluginRuntimeService::new(
+        let runtime = match PluginRuntimeService::new(
             startup
                 .enabled
                 .iter()
@@ -111,25 +124,22 @@ impl DesktopPlugins {
             process.clone(),
             api.clone(),
             executor.clone(),
-        )?;
+        ) {
+            Ok(runtime) => runtime,
+            Err(error) => return fail_construction(error, &process, Some(&api)).await,
+        };
+        // 只收集不可变规格；共享目录绑定延迟到组合根确认整个候选成功后执行。
+        let mut host_provider_specs = Vec::new();
         for plugin in &startup.enabled {
             for host in &plugin.package.manifest.contributes.host_types {
-                let provider = ExternalHostProvider::new(
-                    plugin.clone(),
-                    Arc::downgrade(&runtime),
-                    host.id.clone(),
-                    locale.clone(),
-                    vault.clone(),
-                )?;
-                host_types.bind_runtime_provider(
-                    plugin.id.as_str(),
-                    &format!("{}/{}", plugin.id.as_str(), host.id),
-                    Arc::new(provider),
-                )?;
+                host_provider_specs.push((plugin.clone(), host.id.clone()));
             }
         }
         let reloader =
-            DevPluginReloader::start(&startup, &root, runtime.clone(), executor.clone())?;
+            match DevPluginReloader::start(&startup, &root, runtime.clone(), executor.clone()) {
+                Ok(reloader) => reloader,
+                Err(error) => return fail_construction(error, &process, Some(&api)).await,
+            };
         let views = Arc::new(DesktopViewRuntime::new(
             runtime.clone(),
             process.clone(),
@@ -198,6 +208,8 @@ impl DesktopPlugins {
                 }
             }).await
         });
+        // 监听器放在所有可失败步骤之后；此前失败只需回收 process/API，不会遗漏后台 task。
+        api.start_process_cleanup_monitor();
         Ok(Self {
             runtime,
             views,
@@ -208,6 +220,8 @@ impl DesktopPlugins {
             startup,
             host_types,
             vault,
+            host_provider_specs,
+            locale,
             process,
             cancellation,
             settings_task: Some(settings_task),
@@ -222,8 +236,55 @@ impl DesktopPlugins {
         self.process.clone()
     }
 
-    /// 声明为 startup 的进程在所有宿主服务可用后启动；失败保留监督器的可重试状态。
-    pub async fn activate_startup(&self) {
+    /// 先构造并预检全部主机 provider，再写入共享目录；候选失败不会留下已绑定 provider。
+    ///
+    /// @author kongweiguang
+    pub fn bind_host_providers(&self) -> AppResult<()> {
+        let providers = self
+            .host_provider_specs
+            .iter()
+            .map(|(plugin, local_type)| {
+                let provider = ExternalHostProvider::new(
+                    plugin.clone(),
+                    Arc::downgrade(&self.runtime),
+                    local_type.clone(),
+                    self.locale.clone(),
+                    self.vault.clone(),
+                )?;
+                let type_id = format!("{}/{}", plugin.id.as_str(), local_type);
+                Ok((
+                    plugin.id.as_str().to_owned(),
+                    type_id,
+                    Arc::new(provider) as Arc<dyn HostTypeProvider>,
+                ))
+            })
+            .collect::<AppResult<Vec<_>>>()?;
+        // 所有身份和重复项先统一检查，确定性失败发生在任何共享写入之前。
+        for (provider_id, type_id, _) in &providers {
+            if self.host_types.get(provider_id, type_id).is_none() {
+                return Err(AppError::not_found("主机类型未注册"));
+            }
+            if self
+                .host_types
+                .runtime_provider(provider_id, type_id)?
+                .is_some()
+            {
+                return Err(AppError::conflict("主机运行提供方重复注册"));
+            }
+        }
+        for (provider_id, type_id, provider) in providers {
+            self.host_types
+                .bind_runtime_provider(&provider_id, &type_id, provider)?;
+        }
+        Ok(())
+    }
+
+    /// 声明为 startup 的进程在所有宿主服务可用后启动；全部尝试后返回首个失败，
+    /// 调用方据此回收候选运行时，而不是把失败插件误提交为健康首帧。
+    ///
+    /// @author kongweiguang
+    pub async fn activate_startup(&self) -> AppResult<()> {
+        let mut first_error = None;
         for plugin in &self.startup.enabled {
             if matches!(
                 plugin.package.manifest.runtime,
@@ -237,7 +298,12 @@ impl DesktopPlugins {
                 .await
             {
                 tracing::warn!(event = "PLUGIN_STARTUP_FAILED", plugin = %plugin.id, code = error.public_code().as_str());
+                first_error.get_or_insert(error);
             }
+        }
+        match first_error {
+            Some(error) => Err(error),
+            None => Ok(()),
         }
     }
 
@@ -292,6 +358,35 @@ impl DesktopPlugins {
             None => Ok(()),
         }
     }
+}
+
+/// 构造失败时显式回收已创建的进程与 Host API，并保留原始错误码供调用方做内置降级。
+///
+/// @author kongweiguang
+async fn fail_construction<T>(
+    error: AppError,
+    process: &Arc<dyn PluginProcessPort>,
+    api: Option<&Arc<PluginHostApiService>>,
+) -> AppResult<T> {
+    let deadline = Instant::now() + CONSTRUCTION_CLEANUP_BUDGET;
+    if let Some(api) = api {
+        api.cancel_process_cleanup_monitor();
+    }
+    if let Err(cleanup) = process.shutdown_until(deadline).await {
+        tracing::warn!(
+            event = "PLUGIN_STARTUP_CLEANUP_FAILED",
+            code = cleanup.public_code().as_str(),
+        );
+    }
+    if let Some(api) = api
+        && let Err(cleanup) = api.cleanup_all_plugin_sessions_until(deadline.into()).await
+    {
+        tracing::warn!(
+            event = "PLUGIN_STARTUP_CLEANUP_FAILED",
+            code = cleanup.public_code().as_str(),
+        );
+    }
+    Err(error)
 }
 
 /// 只解析锁定版本内的入口，Sidecar 与 Oneshot 均不会意外回退到 PATH 或另一平台程序。

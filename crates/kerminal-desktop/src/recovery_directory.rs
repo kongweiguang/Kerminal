@@ -1,64 +1,16 @@
-//! 恢复目录的词法边界与后台打开能力。
+//! 恢复窗口“打开数据目录”的后台能力。
 //!
 //! @author kongweiguang
 
 use std::{
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     process::Command,
 };
 
 use kerminal_application::preferences::InterfaceLanguage;
-use kerminal_ui::StartupRecoveryBackupTarget;
 
-use crate::recovery_support::{
-    is_plain_directory, normalized_active_root, valid_backup_directory_name,
-};
+use crate::recovery_support::{is_plain_directory, normalized_active_root};
 use crate::recovery_text::localized_recovery_text;
-
-/// 验证恢复窗口中的目录目标，拒绝绝对路径、父目录、多段备份名和任何越根路径。
-///
-/// @author kongweiguang
-pub(crate) fn resolve_backup_target(
-    active_root: &Path,
-    target: &StartupRecoveryBackupTarget,
-) -> Result<PathBuf, String> {
-    let active_root = normalized_active_root(active_root)?;
-    match target {
-        StartupRecoveryBackupTarget::RecoveryDirectory(relative) => {
-            let relative_path = Path::new(relative);
-            if relative.trim().is_empty()
-                || relative_path.is_absolute()
-                || relative.contains('\\')
-                || relative.contains(':')
-                || relative_path
-                    .components()
-                    .any(|component| !matches!(component, Component::Normal(_)))
-            {
-                return Err("恢复目录路径无效".to_owned());
-            }
-            let candidate = active_root.join(relative_path);
-            if !candidate.starts_with(&active_root) || candidate == active_root {
-                return Err("恢复目录必须位于当前数据根内".to_owned());
-            }
-            Ok(candidate)
-        }
-        StartupRecoveryBackupTarget::PreviousRootBackup(name) => {
-            let path = Path::new(name);
-            let valid = valid_backup_directory_name(name);
-            if !valid {
-                return Err("旧根备份目录名无效".to_owned());
-            }
-            let parent = active_root
-                .parent()
-                .ok_or_else(|| "当前数据根没有父目录".to_owned())?;
-            let candidate = parent.join(path);
-            if candidate == active_root {
-                return Err("旧根备份不能指向当前数据根".to_owned());
-            }
-            Ok(candidate)
-        }
-    }
-}
 
 /// 目录打开失败保留双语文案，实际选择语言延迟到 GPUI 回执线程。
 ///
@@ -70,35 +22,18 @@ pub(crate) struct RecoveryOpenError {
 }
 
 impl RecoveryOpenError {
+    /// 将稳定中文错误映射为双语文案，未知错误使用通用恢复提示。
+    ///
+    /// @author kongweiguang
     pub(crate) fn from_zh(zh_cn: String) -> Self {
         let en_us = match zh_cn.as_str() {
-            "恢复目录路径无效" => "The recovery folder path is invalid.",
-            "恢复目录必须位于当前数据根内" => {
-                "The recovery folder must stay inside the current data folder."
-            }
-            "旧根备份目录名无效" => "The previous-root backup folder name is invalid.",
-            "当前数据根没有父目录" => "The current data folder has no parent folder.",
-            "旧根备份不能指向当前数据根" => {
-                "The previous-root backup cannot point to the current data folder."
-            }
             "数据目录及其父目录都不可用" => {
                 "Neither the data folder nor its parent folder is available."
             }
-            "目标备份目录不存在或不是普通目录" => {
-                "The backup folder does not exist or is not a regular directory."
+            "数据目录不存在或不是普通目录" => {
+                "The data folder does not exist or is not a regular directory."
             }
             "无法启动系统文件管理器" => "Could not start the system file manager.",
-            "当前数据根无法解析" => "The current data folder could not be resolved.",
-            "目标目录无法解析" => "The target folder could not be resolved.",
-            "恢复目录不能越过当前数据根" => {
-                "The recovery folder cannot escape the current data folder."
-            }
-            "当前数据根的父目录无法解析" => {
-                "The current data folder's parent could not be resolved."
-            }
-            "旧根备份必须位于当前数据根的同级目录" => {
-                "The previous-root backup must be a sibling of the current data folder."
-            }
             "无法解析当前数据根的绝对路径" => {
                 "Could not resolve the current data folder's absolute path."
             }
@@ -111,60 +46,52 @@ impl RecoveryOpenError {
         Self { zh_cn, en_us }
     }
 
+    /// 按当前界面语言返回可展示的目录打开错误。
+    ///
+    /// @author kongweiguang
     pub fn localized(&self) -> String {
         self.localized_with(None)
     }
 
+    /// 按调用方已读取的语言偏好返回错误，避免后台线程猜测 UI locale。
+    ///
+    /// @author kongweiguang
     pub fn localized_with(&self, language: Option<InterfaceLanguage>) -> String {
         localized_recovery_text(&self.zh_cn, &self.en_us, language)
     }
 }
 
-impl From<String> for RecoveryOpenError {
-    fn from(message: String) -> Self {
-        Self::from_zh(message)
-    }
-}
-
-/// 在后台打开恢复目录或备份目录；不等待文件管理器退出，避免 UI 线程阻塞。
+/// 在后台打开当前数据目录；不等待文件管理器退出，避免 UI 线程阻塞。
 ///
 /// @author kongweiguang
 pub(crate) fn open_directory_in_background(
     runtime: &tokio::runtime::Handle,
     active_root: PathBuf,
-    target: Option<StartupRecoveryBackupTarget>,
 ) -> tokio::task::JoinHandle<Result<(), RecoveryOpenError>> {
-    runtime.spawn_blocking(move || open_directory(&active_root, target.as_ref()))
+    runtime.spawn_blocking(move || open_directory(&active_root))
 }
 
-/// 校验目录真实存在后启动系统文件管理器；根目录不存在时仅对“打开数据目录”回退到父目录。
+/// 校验目录真实存在后启动系统文件管理器；根目录不存在时回退到普通父目录。
 ///
 /// @author kongweiguang
-fn open_directory(
-    active_root: &Path,
-    target: Option<&StartupRecoveryBackupTarget>,
-) -> Result<(), RecoveryOpenError> {
-    let active_root = normalized_active_root(active_root)?;
+fn open_directory(active_root: &Path) -> Result<(), RecoveryOpenError> {
+    let active_root = normalized_active_root(active_root).map_err(RecoveryOpenError::from_zh)?;
     let active_root = active_root.as_path();
-    let candidate = match target {
-        Some(target) => resolve_backup_target(active_root, target)?,
-        None => {
-            if is_plain_directory(active_root) {
-                active_root.to_path_buf()
-            } else if let Some(parent) = active_root.parent()
-                && is_plain_directory(parent)
-            {
-                parent.to_path_buf()
-            } else {
-                return Err("数据目录及其父目录都不可用".to_owned().into());
-            }
-        }
+    let candidate = if is_plain_directory(active_root) {
+        active_root.to_path_buf()
+    } else if let Some(parent) = active_root.parent()
+        && is_plain_directory(parent)
+    {
+        parent.to_path_buf()
+    } else {
+        return Err(RecoveryOpenError::from_zh(
+            "数据目录及其父目录都不可用".to_owned(),
+        ));
     };
     if !is_plain_directory(&candidate) {
-        return Err("目标备份目录不存在或不是普通目录".to_owned().into());
-    }
-    if let Some(target) = target {
-        validate_resolved_directory_target(active_root, &candidate, target)?;
+        return Err(RecoveryOpenError::from_zh(
+            "数据目录不存在或不是普通目录".to_owned(),
+        ));
     }
     #[cfg(target_os = "windows")]
     let mut command = Command::new("explorer.exe");
@@ -179,40 +106,4 @@ fn open_directory(
         .spawn()
         .map(|_| ())
         .map_err(|_| RecoveryOpenError::from_zh("无法启动系统文件管理器".to_owned()))
-}
-
-/// 词法检查后再解析真实目录，阻止中间目录链接把恢复路径带到根外；备份兄弟目录只允许同父目录。
-///
-/// @author kongweiguang
-fn validate_resolved_directory_target(
-    active_root: &Path,
-    candidate: &Path,
-    target: &StartupRecoveryBackupTarget,
-) -> Result<(), String> {
-    let resolved_root =
-        std::fs::canonicalize(active_root).map_err(|_| "当前数据根无法解析".to_owned())?;
-    let resolved_candidate =
-        std::fs::canonicalize(candidate).map_err(|_| "目标目录无法解析".to_owned())?;
-    match target {
-        StartupRecoveryBackupTarget::RecoveryDirectory(_) => {
-            if !resolved_candidate.starts_with(&resolved_root)
-                || resolved_candidate == resolved_root
-            {
-                return Err("恢复目录不能越过当前数据根".to_owned());
-            }
-        }
-        StartupRecoveryBackupTarget::PreviousRootBackup(_) => {
-            let parent = active_root
-                .parent()
-                .ok_or_else(|| "当前数据根没有父目录".to_owned())?;
-            let resolved_parent = std::fs::canonicalize(parent)
-                .map_err(|_| "当前数据根的父目录无法解析".to_owned())?;
-            if resolved_candidate == resolved_root
-                || resolved_candidate.parent() != Some(resolved_parent.as_path())
-            {
-                return Err("旧根备份必须位于当前数据根的同级目录".to_owned());
-            }
-        }
-    }
-    Ok(())
 }

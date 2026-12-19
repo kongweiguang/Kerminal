@@ -77,7 +77,20 @@ pub(super) fn inspect_legacy_command_history_outcome(root: &Path) -> AppResult<P
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(outcome),
         Err(error) => {
-            return Err(io_error("检查命令历史目录失败")(error));
+            let error = io_error("检查命令历史目录失败")(error);
+            outcome.push_issue(
+                "unsafe_command_history_path",
+                DataMigrationSubsystem::CommandHistory,
+                RecoveryImpact::FeatureUnavailable,
+                Some(DATABASE_RELATIVE_PATH.to_owned()),
+                Some("命令历史目录暂时不可读，已保留原路径".to_owned()),
+            );
+            tracing::warn!(
+                error_code = error.public_code().as_str(),
+                message = error.public_message(),
+                "命令历史目录检查失败，已跳过本地自愈"
+            );
+            return Ok(outcome);
         }
     }
 
@@ -171,7 +184,7 @@ pub(super) fn inspect_legacy_command_history_outcome(root: &Path) -> AppResult<P
 /// 在当前格式根（`data_format = 4, migration_contract = 5`）持有存储锁且无待恢复迁移 journal 时，
 /// 对已存在的 `data/command.sqlite` 做深层 B-tree 与 WAL schema 核验；
 /// 仅在确认数据库损坏或 WAL 包含更高 schema 版本时将完整 SQLite 单元隔离到 `.kerminal-recovery/`，
-/// 瞬态 I/O、锁忙或磁盘满继续按错误返回且保留原文件。
+/// 当前根的瞬态 I/O、锁忙或磁盘满只告警并跳过可选自愈；活性事务仍由事务入口 fail closed。
 ///
 /// @author kongweiguang
 pub(super) fn heal_current_command_history_locked(
@@ -179,9 +192,39 @@ pub(super) fn heal_current_command_history_locked(
 ) -> AppResult<Option<StartupRecoverySummary>> {
     let data_directory = root.join("data");
     let database_path = data_directory.join(DATABASE_FILE_NAME);
-    let database = locked_file_presence(&database_path)?;
-    let wal = locked_file_presence(&sidecar_path(&database_path, "-wal"))?;
-    let shm = locked_file_presence(&sidecar_path(&database_path, "-shm"))?;
+    let database = match locked_file_presence(&database_path) {
+        Ok(presence) => presence,
+        Err(error) => {
+            tracing::warn!(
+                error_code = error.public_code().as_str(),
+                message = error.public_message(),
+                "当前命令历史状态不可读，跳过 SQLite 自愈并保留原路径"
+            );
+            return Ok(None);
+        }
+    };
+    let wal = match locked_file_presence(&sidecar_path(&database_path, "-wal")) {
+        Ok(presence) => presence,
+        Err(error) => {
+            tracing::warn!(
+                error_code = error.public_code().as_str(),
+                message = error.public_message(),
+                "当前命令历史 WAL 状态不可读，跳过 SQLite 自愈"
+            );
+            return Ok(None);
+        }
+    };
+    let shm = match locked_file_presence(&sidecar_path(&database_path, "-shm")) {
+        Ok(presence) => presence,
+        Err(error) => {
+            tracing::warn!(
+                error_code = error.public_code().as_str(),
+                message = error.public_message(),
+                "当前命令历史 SHM 状态不可读，跳过 SQLite 自愈"
+            );
+            return Ok(None);
+        }
+    };
 
     // 三个固定路径都不存在时不构造计划、不创建临时目录，当前根快速路径保持零开销。
     if matches!(database, FilePresence::Missing)
@@ -194,9 +237,10 @@ pub(super) fn heal_current_command_history_locked(
         .into_iter()
         .any(|presence| matches!(presence, FilePresence::Unsafe))
     {
-        return Err(AppError::conflict(
-            "当前命令历史包含链接或非普通文件，已保留原文件",
-        ));
+        // 目录、链接和特殊文件不是可安全归档的 SQLite 普通文件；运行时自行降级，
+        // 不能让可选命令历史反过来阻断整个 Current 根启动。
+        tracing::warn!("当前命令历史包含非普通文件，跳过 SQLite 自愈并保留原路径");
+        return Ok(None);
     }
 
     let has_database = matches!(database, FilePresence::Regular);
@@ -225,8 +269,18 @@ pub(super) fn heal_current_command_history_locked(
         .map(Some);
     }
 
-    // 头部读取失败可能是瞬态 I/O 或权限错误，必须向上返回而不能转成损坏隔离。
-    let prefix = read_database_prefix(&database_path, 100)?;
+    // 当前根的命令历史是可选功能：读取失败只降级自愈，绝不能转成损坏隔离或阻断启动。
+    let prefix = match read_database_prefix(&database_path, 100) {
+        Ok(prefix) => prefix,
+        Err(error) => {
+            tracing::warn!(
+                error_code = error.public_code().as_str(),
+                message = error.public_message(),
+                "当前命令历史头部不可读，跳过 SQLite 自愈并保留原文件"
+            );
+            return Ok(None);
+        }
+    };
     if prefix.len() < 100 || !prefix.starts_with(SQLITE_HEADER) {
         return quarantine_current_command_history_unit(
             root,
@@ -253,10 +307,21 @@ pub(super) fn heal_current_command_history_locked(
     }
 
     // 无 WAL 时直接 immutable 读取原库；有 WAL 时才在锁内复制到 OS 临时目录。
-    let check = if has_wal {
-        deep_check_command_history(&data_directory, true)?
+    // 深检的 I/O/锁错误同样只影响可选命令历史，不能让当前根启动失败。
+    let check = match if has_wal {
+        deep_check_command_history(&data_directory, true)
     } else {
-        check_database_immutable(&database_path)?
+        check_database_immutable(&database_path)
+    } {
+        Ok(check) => check,
+        Err(error) => {
+            tracing::warn!(
+                error_code = error.public_code().as_str(),
+                message = error.public_message(),
+                "当前命令历史深检失败，跳过 SQLite 自愈并保留原文件"
+            );
+            return Ok(None);
+        }
     };
     match check {
         SqliteDeepCheck::Healthy { .. } => Ok(None),

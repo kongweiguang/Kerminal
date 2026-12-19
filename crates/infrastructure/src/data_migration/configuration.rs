@@ -112,7 +112,7 @@ pub(super) fn plan_configuration_migration_outcome(
     host_types: Option<&HostConfigurationCatalog>,
 ) -> AppResult<PlannerOutcome> {
     let mut outcome = PlannerOutcome::new();
-    let mut sources = collect_configuration_sources_salvage(root, &mut outcome)?;
+    let mut sources = collect_configuration_sources_salvage(root, &mut outcome, true)?;
     sources.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
     for source in sources {
         let relative = source.relative_path.clone();
@@ -148,10 +148,93 @@ pub(super) fn plan_configuration_migration_outcome(
     Ok(outcome)
 }
 
+/// Current 根只做健康自愈，不在这里重新执行格式升级；有效文件零写入，普通损坏逐文件归档。
+pub(super) fn inspect_current_configuration_outcome(
+    root: &Path,
+    host_types: Option<&HostConfigurationCatalog>,
+) -> AppResult<PlannerOutcome> {
+    let mut outcome = PlannerOutcome::new();
+    let sources = collect_configuration_sources_salvage(root, &mut outcome, false)?;
+    for source in sources {
+        let relative = source.relative_path.clone();
+        match validate_current_document_source(&source, host_types) {
+            Ok(CurrentDocumentHealth::Healthy) => {}
+            Ok(CurrentDocumentHealth::Future) => {
+                outcome.push_issue(
+                    "unsupported_configuration_document",
+                    DataMigrationSubsystem::Configuration,
+                    RecoveryImpact::FeatureUnavailable,
+                    Some(relative.to_string_lossy().replace('\\', "/")),
+                    Some("配置使用未来 schema，原文件已保留".to_owned()),
+                );
+            }
+            Err(_) => outcome.push_quarantine(
+                DataMigrationSubsystem::Configuration,
+                relative,
+                "corrupt_configuration_document",
+                RecoveryImpact::Notice,
+                Some("当前配置文件损坏，已单独归档".to_owned()),
+                true,
+            ),
+        }
+    }
+    Ok(outcome)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CurrentDocumentHealth {
+    Healthy,
+    Future,
+}
+
+/// 未来 schema 必须先于完整业务校验识别，避免把新版本字段误归档成普通损坏。
+fn validate_current_document_source(
+    source: &DocumentSource,
+    host_types: Option<&HostConfigurationCatalog>,
+) -> AppResult<CurrentDocumentHealth> {
+    let original = std::str::from_utf8(&source.bytes)
+        .map_err(|error| storage_error("配置文件不是有效 UTF-8", error))?;
+    let document = original
+        .parse::<DocumentMut>()
+        .map_err(|error| storage_error("配置文件不是有效 TOML", error))?;
+    let schema_version = document
+        .get("schema_version")
+        .and_then(Item::as_integer)
+        .ok_or_else(|| AppError::invalid("现有配置文件缺少有效 schema_version"))?;
+    let expected = if source.kind == DocumentKind::Host {
+        HOST_SCHEMA_V3
+    } else {
+        DOCUMENT_SCHEMA_V1
+    };
+    if schema_version > expected {
+        return Ok(CurrentDocumentHealth::Future);
+    }
+    if schema_version != expected {
+        return Err(AppError::invalid("当前根配置 schema 与 marker 不一致"));
+    }
+    validate_document_identity(&source.document_path, &document)?;
+    validate_migrated_document(&source.document_path, original, host_types)?;
+    Ok(CurrentDocumentHealth::Healthy)
+}
+
+/// 受管文件位置出现普通目录时，将整个目录交给恢复引擎验证备份后移出活动根。
+/// 符号链接和特殊文件不进入该分支，仍由调用方原样保留。
+fn push_configuration_directory_plan(outcome: &mut PlannerOutcome, relative_path: PathBuf) {
+    outcome.push_quarantine(
+        DataMigrationSubsystem::Configuration,
+        relative_path,
+        "corrupt_configuration_document",
+        RecoveryImpact::Notice,
+        Some("受管配置路径是普通目录，已整体归档".to_owned()),
+        true,
+    );
+}
+
 /// 枚举受管配置文档时对单个文件读取/命名错误逐项隔离或提示，不再因一份文件中断整组迁移。
 fn collect_configuration_sources_salvage(
     root: &Path,
     outcome: &mut PlannerOutcome,
+    quarantine_oversized: bool,
 ) -> AppResult<Vec<DocumentSource>> {
     let mut sources = Vec::new();
     push_fixed_source_salvage(
@@ -161,6 +244,7 @@ fn collect_configuration_sources_salvage(
         DocumentKind::Settings,
         &mut sources,
         outcome,
+        quarantine_oversized,
     )?;
     push_fixed_source_salvage(
         root,
@@ -169,6 +253,7 @@ fn collect_configuration_sources_salvage(
         DocumentKind::HostGroups,
         &mut sources,
         outcome,
+        quarantine_oversized,
     )?;
     for (directory, kind) in [
         ("profiles", DocumentKind::Profile),
@@ -240,6 +325,10 @@ fn collect_configuration_sources_salvage(
                 Ok(file_type) => file_type,
                 Err(_) => continue,
             };
+            if file_type.is_dir() && !file_type.is_symlink() {
+                push_configuration_directory_plan(outcome, relative_path);
+                continue;
+            }
             if file_type.is_symlink() || !file_type.is_file() {
                 outcome.push_issue(
                     "unsafe_configuration_path",
@@ -295,14 +384,24 @@ fn collect_configuration_sources_salvage(
                 Err(_) => continue,
             };
             if metadata.len() > 16 * 1024 * 1024 {
-                outcome.push_quarantine(
-                    DataMigrationSubsystem::Configuration,
-                    relative_path,
-                    "corrupt_configuration_document",
-                    RecoveryImpact::Notice,
-                    Some("配置文件超出迁移大小限制".to_owned()),
-                    true,
-                );
+                if quarantine_oversized {
+                    outcome.push_quarantine(
+                        DataMigrationSubsystem::Configuration,
+                        relative_path,
+                        "corrupt_configuration_document",
+                        RecoveryImpact::Notice,
+                        Some("配置文件超出迁移大小限制".to_owned()),
+                        true,
+                    );
+                } else {
+                    outcome.push_issue(
+                        "unsupported_configuration_document",
+                        DataMigrationSubsystem::Configuration,
+                        RecoveryImpact::FeatureUnavailable,
+                        Some(relative_text),
+                        Some("配置文件超出当前健康检查上限，原文件已保留".to_owned()),
+                    );
+                }
                 continue;
             }
             let bytes = match fs::read(&path) {
@@ -337,6 +436,7 @@ fn push_fixed_source_salvage(
     kind: DocumentKind,
     sources: &mut Vec<DocumentSource>,
     outcome: &mut PlannerOutcome,
+    quarantine_oversized: bool,
 ) -> AppResult<()> {
     let absolute_path = root.join(&relative_path);
     let relative_text = relative_path.to_string_lossy().replace('\\', "/");
@@ -354,6 +454,10 @@ fn push_fixed_source_salvage(
             return Ok(());
         }
     };
+    if metadata.is_dir() && !metadata.file_type().is_symlink() {
+        push_configuration_directory_plan(outcome, relative_path);
+        return Ok(());
+    }
     if metadata.file_type().is_symlink() || !metadata.is_file() {
         outcome.push_issue(
             "unsafe_configuration_path",
@@ -365,14 +469,24 @@ fn push_fixed_source_salvage(
         return Ok(());
     }
     if metadata.len() > 16 * 1024 * 1024 {
-        outcome.push_quarantine(
-            DataMigrationSubsystem::Configuration,
-            relative_path,
-            "corrupt_configuration_document",
-            RecoveryImpact::Notice,
-            Some("配置文件超出迁移大小限制".to_owned()),
-            true,
-        );
+        if quarantine_oversized {
+            outcome.push_quarantine(
+                DataMigrationSubsystem::Configuration,
+                relative_path,
+                "corrupt_configuration_document",
+                RecoveryImpact::Notice,
+                Some("配置文件超出迁移大小限制".to_owned()),
+                true,
+            );
+        } else {
+            outcome.push_issue(
+                "unsupported_configuration_document",
+                DataMigrationSubsystem::Configuration,
+                RecoveryImpact::FeatureUnavailable,
+                Some(relative_text),
+                Some("配置文件超出当前健康检查上限，原文件已保留".to_owned()),
+            );
+        }
         return Ok(());
     }
     let bytes = match fs::read(&absolute_path) {

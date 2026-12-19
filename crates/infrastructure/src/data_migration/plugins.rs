@@ -19,11 +19,34 @@ pub use crate::plugins::inspection::{
     QuarantinedPluginItem, inspect, reconcile_with_quarantine,
 };
 
+/// 数据迁移使用的插件门禁：目录枚举的局部失败降级为内置模式，而不是提前终止预检。
+pub fn inspect_for_migration(root: &Path) -> PluginLayoutInspection {
+    inspect_for_migration_with(root, inspect)
+}
+
+/// 将分类器注入为边界，生产使用真实只读扫描，测试可精确验证 I/O 降级策略。
+fn inspect_for_migration_with(
+    root: &Path,
+    inspect_impl: impl FnOnce(&Path) -> AppResult<PluginLayoutInspection>,
+) -> PluginLayoutInspection {
+    match inspect_impl(root) {
+        Ok(inspection) => inspection,
+        Err(error) => {
+            tracing::warn!(
+                error_code = error.public_code().as_str(),
+                message = error.public_message(),
+                "插件布局预检局部失败，已切换内置模式"
+            );
+            crate::plugins::inspection::builtin_fallback_inspection(root)
+        }
+    }
+}
+
 /// 锁内检查插件布局门禁；只有显式阻断项才停止后续迁移，可恢复材料在此完成隔离。
 ///
 /// @author kongweiguang
 pub fn migrate_locked(root: &Path) -> AppResult<PluginLayoutReport> {
-    let inspection = inspect(root)?;
+    let inspection = inspect_for_migration(root);
     if !inspection.blockers.is_empty() {
         return Err(AppError::conflict("插件布局预检存在阻断项"));
     }

@@ -37,6 +37,20 @@ impl ConfigRoot {
         Ok(Self(path))
     }
 
+    /// 返回当前构建未受环境变量影响时的默认根，供导出配置比较实际生效根。
+    ///
+    /// @author kongweiguang
+    #[allow(dead_code)] // 仅桌面组合根使用，维护 bin 共享编译此模块。
+    pub(crate) fn default_root() -> Result<PathBuf, ConfigRootError> {
+        let formal_build = Self::uses_formal_default();
+        let home = if formal_build {
+            dirs::home_dir()
+        } else {
+            development_home_dir()
+        };
+        resolve_from_inputs(None, home, formal_build)
+    }
+
     /// 普通开发构建和任何预发布包都不触碰旧版正式根；是否安装不依赖可执行文件路径猜测。
     pub(crate) const fn uses_formal_default() -> bool {
         !cfg!(debug_assertions) && env!("CARGO_PKG_VERSION_PRE").is_empty()
@@ -438,6 +452,21 @@ fn normalize_instance_prefix(path: PathBuf) -> PathBuf {
         }
     }
     identity
+}
+
+/// 只在能够证明两个路径身份相同时返回 true；未知身份按不同路径处理，导出时保守携带实际根。
+///
+/// @author kongweiguang
+#[allow(dead_code)] // 仅桌面组合根使用，维护 bin 共享编译此模块。
+pub(crate) fn paths_match(left: &Path, right: &Path) -> bool {
+    let current_dir = env::current_dir().ok();
+    let Some(left) = resolved_path_identity(left, current_dir.as_deref()) else {
+        return false;
+    };
+    let Some(right) = resolved_path_identity(right, current_dir.as_deref()) else {
+        return false;
+    };
+    paths_strictly_match_default(&left, &right)
 }
 
 /// 单实例身份与迁移来源判断共用现有词法规则；Windows 只统一 disk/UNC 前缀，不访问或重开路径。

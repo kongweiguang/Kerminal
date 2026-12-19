@@ -474,9 +474,9 @@ fn future_marker_with_unknown_fields_blocks_before_plugin_probe() {
     );
 }
 
-/// 当前根损坏 active 与孤儿目录在锁内隔离后继续正常当前格式。
+/// 当前根损坏 active 与关联现场必须完整保留并进入 RecoveryRequired。
 #[test]
-fn corrupt_active_and_orphan_journal_are_quarantined_without_blocking() {
+fn corrupt_active_and_orphan_journal_are_root_protected_without_evidence_loss() {
     let root = tempfile::tempdir().expect("隔离根可创建");
     fs::write(
         root.path().join(marker::MARKER_FILE_NAME),
@@ -489,27 +489,23 @@ fn corrupt_active_and_orphan_journal_are_quarantined_without_blocking() {
     fs::write(migration.join("not-a-uuid/keep.txt"), b"orphan").unwrap();
     let repository = FileDataMigrationRepository::new(root.path());
     let inspection = repository.inspect().expect("当前根预检");
-    assert!(inspection.blockers.is_empty());
-    assert!(!inspection.requires_recovery());
-    assert!(!inspection.issues.is_empty());
-    let report = repository.migrate().expect("隔离损坏 journal 后正常返回");
-    assert_eq!(
-        report.outcome,
-        kerminal_application::data_migration::DataMigrationOutcome::AlreadyCurrent
+    assert!(inspection.requires_recovery());
+    assert!(
+        inspection
+            .issues
+            .iter()
+            .any(|issue| issue.impact == RecoveryImpact::RootProtected)
     );
-    let summary = report.recovery_summary.expect("返回隔离摘要");
-    let original_paths = summary
-        .items
-        .iter()
-        .map(|item| item.original_relative_path.as_str())
-        .collect::<Vec<_>>();
-    assert!(original_paths.contains(&".kerminal-migration/active.json"));
-    assert!(original_paths.contains(&".kerminal-migration/not-a-uuid"));
-    assert!(!migration.join("active.json").exists());
-    assert!(!migration.join("not-a-uuid").exists());
-    for item in &summary.items {
-        assert!(root.path().join(&item.backup_relative_path).exists());
-    }
+    assert!(repository.migrate().is_err());
+    assert_eq!(
+        fs::read(migration.join("active.json")).unwrap(),
+        b"{invalid"
+    );
+    assert_eq!(
+        fs::read(migration.join("not-a-uuid/keep.txt")).unwrap(),
+        b"orphan"
+    );
+    assert!(!root.path().join(RECOVERY_DIRECTORY).exists());
 }
 
 /// 当前快速路径忽略历史完成存档内容，即使收据损坏也不阻断或触发隔离。

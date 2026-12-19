@@ -50,6 +50,15 @@ pub(super) struct AgentSessionStore {
     storage: StorageCoordinator,
 }
 
+/// 锁内按真实读取阶段分类单会话结果，避免调用方再用文件存在性反推错误根因。
+enum SessionEntryLoad {
+    Loaded(Box<(AgentSession, AgentWorkspaceRevision)>),
+    EmptyOrUnpublished,
+    CorruptMetadata(AppError),
+    TemporarilyUnavailable(AppError),
+    TransactionProtected(AppError),
+}
+
 /// 已校验的固定 kind、目标路径、正文与读取时 CAS 基线。
 pub(super) struct AgentWorkspaceFile {
     pub kind: AgentWorkspaceFileKind,
@@ -479,23 +488,26 @@ impl AgentSessionStore {
             .map_err(join_error)?
     }
 
-    /// 按路径安全检查读取并恢复一个 session.toml。
+    /// 按路径安全检查读取并恢复一个 session.toml；单会话访问保留所有显式错误。
     pub(super) async fn read_session(
         &self,
         id: &AgentSessionId,
     ) -> AppResult<(AgentSession, AgentWorkspaceRevision)> {
-        self.read_session_entry(id)
-            .await?
-            .ok_or_else(|| AppError::not_found("Agent session not found"))
+        match self.read_session_entry(id).await? {
+            SessionEntryLoad::Loaded(entry) => Ok(*entry),
+            SessionEntryLoad::EmptyOrUnpublished => {
+                Err(AppError::not_found("Agent session not found"))
+            }
+            SessionEntryLoad::CorruptMetadata(error)
+            | SessionEntryLoad::TemporarilyUnavailable(error)
+            | SessionEntryLoad::TransactionProtected(error) => Err(error),
+        }
     }
 
-    /// 将已证实未提交并回收的预留与缺少元数据的损坏会话区分开。
+    /// 在同一存储锁内按事务恢复、元数据 I/O 和领域解析的真实阶段分类，不猜测错误原因。
     ///
     /// @author kongweiguang
-    async fn read_session_entry(
-        &self,
-        id: &AgentSessionId,
-    ) -> AppResult<Option<(AgentSession, AgentWorkspaceRevision)>> {
+    async fn read_session_entry(&self, id: &AgentSessionId) -> AppResult<SessionEntryLoad> {
         let store = self.clone();
         let id = id.clone();
         tokio::task::spawn_blocking(move || store.read_session_blocking(&id))
@@ -584,8 +596,8 @@ impl AgentSessionStore {
             .map_err(join_error)?
     }
 
-    /// 枚举已保存会话并逐一执行 schema 恢复校验；元数据文件存在但内容损坏的会话只跳过该会话
-    /// 并记录警告。元数据缺失或事务恢复存在歧义时仍返回错误，避免把可恢复现场误删。
+    /// 枚举已保存会话并逐一执行 schema 恢复校验；明确的空目录、普通元数据损坏和临时 I/O
+    /// 只跳过当前会话并记录警告，受保护事务现场仍 fail-closed，绝不吞成普通内容损坏。
     ///
     /// @author kongweiguang
     pub(super) async fn list_sessions(
@@ -643,38 +655,31 @@ impl AgentSessionStore {
         drop(entries);
         let mut sessions = Vec::new();
         for id in ids {
-            // 读取前确认 session.toml 是否存在，区分"内容损坏"与"元数据缺失/事务歧义"。
-            let metadata_present = self
-                .session_root(&id)
-                .ok()
-                .map(|root| root.join("session.toml"))
-                .is_some_and(|path| {
-                    sync_fs::symlink_metadata(&path).is_ok_and(|metadata| {
-                        !metadata.file_type().is_symlink() && metadata.is_file()
-                    })
-                });
-            match self.read_session_entry(&id).await {
-                Ok(Some((session, revision))) => sessions.push((session, revision)),
-                Ok(None) => {}
-                Err(error) => {
-                    if metadata_present {
-                        // session.toml 存在但解析/领域校验失败：单会话损坏只跳过，
-                        // 不放大为整个 Agent 列表失败或阻断启动。
-                        tracing::warn!(
-                            session_id = %id.as_str(),
-                            error_code = error.public_code().as_str(),
-                            message = error.public_message(),
-                            "跳过内容损坏的 Agent 会话"
-                        );
-                    } else if error.public_code() == kerminal_application::PublicErrorCode::NotFound
-                    {
-                        // 元数据缺失且无法证明是可回收的未发布创建，保留原错误语义。
-                        return Err(AppError::configuration_corrupt("Agent session"));
-                    } else {
-                        // 事务恢复冲突/结果未知等歧义现场必须显式报错，不能静默跳过。
-                        return Err(error);
-                    }
+            match self.read_session_entry(&id).await? {
+                SessionEntryLoad::Loaded(entry) => sessions.push(*entry),
+                SessionEntryLoad::EmptyOrUnpublished => {
+                    tracing::warn!(
+                        session_id = %id.as_str(),
+                        "跳过没有已发布元数据的空 Agent 会话目录"
+                    );
                 }
+                SessionEntryLoad::CorruptMetadata(error) => {
+                    tracing::warn!(
+                        session_id = %id.as_str(),
+                        error_code = error.public_code().as_str(),
+                        message = error.public_message(),
+                        "跳过元数据损坏的 Agent 会话"
+                    );
+                }
+                SessionEntryLoad::TemporarilyUnavailable(error) => {
+                    tracing::warn!(
+                        session_id = %id.as_str(),
+                        error_code = error.public_code().as_str(),
+                        message = error.public_message(),
+                        "暂时跳过无法读取的 Agent 会话"
+                    );
+                }
+                SessionEntryLoad::TransactionProtected(error) => return Err(error),
             }
         }
         sessions.sort_by(|left, right| right.0.updated_at.cmp(&left.0.updated_at));
@@ -724,39 +729,56 @@ impl AgentSessionStore {
         Ok(())
     }
 
-    /// journal 回读、预留回收与 session 读取共享锁，避免列表看见中间状态。
+    /// journal 回读、预留回收与 session 读取共享锁；恢复阶段的任何错误都保持事务保护边界。
     ///
     /// @author kongweiguang
-    fn read_session_blocking(
-        &self,
-        id: &AgentSessionId,
-    ) -> AppResult<Option<(AgentSession, AgentWorkspaceRevision)>> {
+    fn read_session_blocking(&self, id: &AgentSessionId) -> AppResult<SessionEntryLoad> {
         let Some(root) = self.canonical_root_if_present()? else {
-            return Ok(None);
+            return Ok(SessionEntryLoad::EmptyOrUnpublished);
         };
         let _lock = self.storage.lock().map_err(storage_lock_error)?;
         let session_root = self.session_root(id)?;
         match ensure_existing_session_directory(&root, &session_root) {
             Ok(()) => {}
-            Err(error) if error.public_code() == PublicErrorCode::NotFound => return Ok(None),
-            Err(error) => return Err(error),
+            Err(error) if error.public_code() == PublicErrorCode::NotFound => {
+                return Ok(SessionEntryLoad::EmptyOrUnpublished);
+            }
+            Err(error) => return classify_metadata_error(error),
         }
-        if discard_unpublished_creation(&root, &session_root, id, None)? {
-            return Ok(None);
+        match discard_unpublished_creation(&root, &session_root, id, None) {
+            Ok(true) => return Ok(SessionEntryLoad::EmptyOrUnpublished),
+            Ok(false) => {}
+            // 清理尚未移动会话目录时的确定 I/O 失败可稍后重试；未知提交结果仍受保护。
+            Err(error)
+                if matches!(
+                    error.public_code(),
+                    PublicErrorCode::Infrastructure | PublicErrorCode::Timeout
+                ) =>
+            {
+                return Ok(SessionEntryLoad::TemporarilyUnavailable(error));
+            }
+            Err(error) => return Ok(SessionEntryLoad::TransactionProtected(error)),
         }
-        recover_workspace_transaction(&root, &session_root, id)?;
+        if let Err(error) = recover_workspace_transaction(&root, &session_root, id) {
+            return Ok(SessionEntryLoad::TransactionProtected(error));
+        }
+
         let metadata_path = session_root.join("session.toml");
-        let bytes = read_required_file(&root, &session_root, &metadata_path)?;
+        let bytes = match read_required_file(&root, &session_root, &metadata_path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.public_code() == PublicErrorCode::NotFound => {
+                return Ok(classify_missing_session_directory(&session_root));
+            }
+            Err(error) => return classify_metadata_error(error),
+        };
         let revision = revision_for_bytes(&bytes);
-        let text = std::str::from_utf8(&bytes)
-            .map_err(|error| AppError::configuration_corrupt("Agent session").with_source(error))?;
-        let file = toml::from_str::<AgentSessionFile>(text)
-            .map_err(|error| AppError::configuration_corrupt("Agent session").with_source(error))?;
-        let session = file.restore()?;
-        if session.agent_session_id != *id {
-            return Err(AppError::configuration_corrupt("Agent session"));
-        }
-        Ok(Some((session, revision)))
+        let session = match parse_agent_session_file(&bytes)
+            .and_then(|session| ensure_session_id(session, id))
+        {
+            Ok(session) => session,
+            Err(error) => return classify_metadata_error(error),
+        };
+        Ok(SessionEntryLoad::Loaded(Box::new((session, revision))))
     }
 
     /// 在同一锁内读取 session 与 provider，确保状态、路径和 revision 指向同一磁盘快照。
@@ -2228,6 +2250,71 @@ fn read_optional_file(root: &Path, session_root: &Path, path: &Path) -> AppResul
 fn read_required_file(root: &Path, session_root: &Path, path: &Path) -> AppResult<Vec<u8>> {
     read_optional_file(root, session_root, path)?
         .ok_or_else(|| AppError::not_found("Agent session not found"))
+}
+
+/// 只把确认属于元数据阶段的错误降级为可跳过分类，意外错误和事务错误仍显式传播。
+///
+/// @author kongweiguang
+fn classify_metadata_error(error: AppError) -> AppResult<SessionEntryLoad> {
+    match error.public_code() {
+        PublicErrorCode::ConfigurationCorrupt | PublicErrorCode::Unsupported => {
+            Ok(SessionEntryLoad::CorruptMetadata(error))
+        }
+        PublicErrorCode::Infrastructure | PublicErrorCode::Timeout => {
+            Ok(SessionEntryLoad::TemporarilyUnavailable(error))
+        }
+        PublicErrorCode::Conflict | PublicErrorCode::OutcomeUnknown => {
+            Ok(SessionEntryLoad::TransactionProtected(error))
+        }
+        _ => Err(error),
+    }
+}
+
+/// 缺少元数据时必须先确认目录内容：真正空目录可跳过，事务残留必须继续保护。
+///
+/// @author kongweiguang
+fn classify_missing_session_directory(session_root: &Path) -> SessionEntryLoad {
+    match inspect_missing_session_directory(session_root) {
+        Ok((_, true)) => SessionEntryLoad::TransactionProtected(AppError::configuration_corrupt(
+            "Agent workspace transaction journal",
+        )),
+        Ok((false, false)) => SessionEntryLoad::EmptyOrUnpublished,
+        Ok((true, false)) => {
+            SessionEntryLoad::CorruptMetadata(AppError::configuration_corrupt("Agent session"))
+        }
+        Err(error) => SessionEntryLoad::TemporarilyUnavailable(io_error_with_context(
+            "Agent session directory classification failed",
+            error,
+        )),
+    }
+}
+
+/// 不跟随符号链接递归检查缺失元数据目录，返回“有任意目录项”和“有事务残留”两个事实。
+///
+/// @author kongweiguang
+fn inspect_missing_session_directory(directory: &Path) -> std::io::Result<(bool, bool)> {
+    let mut has_entries = false;
+    for entry in sync_fs::read_dir(directory)? {
+        let entry = entry?;
+        has_entries = true;
+        let name = entry.file_name();
+        if name == std::ffi::OsStr::new(JOURNAL_FILE)
+            || name == std::ffi::OsStr::new(RESUME_CHECKPOINT_FILE)
+            || name.to_string_lossy().ends_with(".agent-stage")
+        {
+            return Ok((true, true));
+        }
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() && !file_type.is_symlink() {
+            let (nested_entries, nested_transaction) =
+                inspect_missing_session_directory(&entry.path())?;
+            has_entries |= nested_entries;
+            if nested_transaction {
+                return Ok((true, true));
+            }
+        }
+    }
+    Ok((has_entries, false))
 }
 
 /// 读取 session 根时逐段拒绝链接或非目录，并确认 canonical path 留在用户数据根内。

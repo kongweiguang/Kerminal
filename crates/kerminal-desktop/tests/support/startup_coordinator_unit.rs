@@ -61,53 +61,6 @@ impl DataMigrationRepository for StubMigration {
     }
 }
 
-/// 相对恢复目录可以解析，父目录和绝对路径不能越过当前根。
-///
-/// @author kongweiguang
-#[test]
-fn backup_targets_stay_inside_their_allowed_parent() {
-    let root = Path::new(if cfg!(windows) {
-        r"C:\owned\root"
-    } else {
-        "/owned/root"
-    });
-    assert!(
-        resolve_backup_target(
-            root,
-            &StartupRecoveryBackupTarget::RecoveryDirectory("recovery/item".to_owned())
-        )
-        .is_ok()
-    );
-    assert!(
-        resolve_backup_target(
-            root,
-            &StartupRecoveryBackupTarget::RecoveryDirectory("../outside".to_owned())
-        )
-        .is_err()
-    );
-    assert!(
-        resolve_backup_target(
-            root,
-            &StartupRecoveryBackupTarget::PreviousRootBackup("root-backup".to_owned())
-        )
-        .is_ok()
-    );
-    assert!(
-        resolve_backup_target(
-            root,
-            &StartupRecoveryBackupTarget::PreviousRootBackup("../outside".to_owned())
-        )
-        .is_err()
-    );
-    assert!(
-        resolve_backup_target(
-            root,
-            &StartupRecoveryBackupTarget::PreviousRootBackup("root".to_owned())
-        )
-        .is_err()
-    );
-}
-
 /// 单实例身份计算对尚不存在的根只能读取父前缀，绝不能提前创建目录。
 ///
 /// @author kongweiguang

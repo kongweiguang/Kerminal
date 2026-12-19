@@ -3,6 +3,7 @@
 //! @author kongweiguang
 
 use std::{
+    collections::BTreeSet,
     fs,
     io::{self, Write},
     path::{Component, Path, PathBuf},
@@ -10,7 +11,10 @@ use std::{
 
 use kerminal_application::{
     AppError, AppResult,
-    data_migration::{DataMigrationBlocker, DataMigrationSubsystem, RecoveryImpact},
+    data_migration::{
+        DataMigrationBlocker, DataMigrationIssue, DataMigrationSubsystem, RecoveryAction,
+        RecoveryImpact,
+    },
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -64,9 +68,21 @@ pub(super) struct JournalScan {
     pub target_migration_contract: Option<u32>,
     pub archived_operation_ids: Vec<String>,
     pub quarantine_plans: Vec<QuarantineItemPlan>,
+    /// 已发布但无法证明结果的事务不能用隔离计划表示；该现场必须原样进入根保护。
+    pub issues: Vec<DataMigrationIssue>,
 }
 
-/// 全量扫描迁移控制目录，把损坏 active、未发布 staging 与孤儿条目转成可自动隔离计划。
+impl JournalScan {
+    /// 根保护信号同时供事务收尾复核使用，避免扫描结果在不同入口被重新解释。
+    pub(super) fn has_root_protected(&self) -> bool {
+        self.issues
+            .iter()
+            .any(|issue| issue.impact == RecoveryImpact::RootProtected)
+    }
+}
+
+/// 全量扫描迁移控制目录。无害未发布残留和已确认完成的历史材料可隔离；
+/// 损坏 active、缺失操作目录及契约不一致的未完成事务则完整保留并进入根保护。
 /// 历史 `committed.json` 只按存在性识别为完成存档，不在启动扫描中反复验证内容或阻断启动。
 ///
 /// @author kongweiguang
@@ -89,64 +105,78 @@ fn inspect_journals_inner(root: &Path, current_only: bool) -> AppResult<JournalS
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             return Ok(JournalScan::default());
         }
-        Err(source) => return Err(io_error("读取迁移恢复目录失败", source)),
+        Err(_) => {
+            let mut scan = JournalScan::default();
+            protect_active_transaction(&mut scan, "迁移恢复目录状态不可读，无法排除活跃事务");
+            return Ok(scan);
+        }
     };
     let mut scan = JournalScan::default();
     if metadata.file_type().is_symlink() || !metadata.is_dir() {
-        scan.quarantine_plans.push(journal_plan(
-            MIGRATION_DIRECTORY.to_owned(),
-            "corrupt_migration_journal",
-            Some("迁移控制目录不是普通目录".to_owned()),
-        ));
+        protect_active_transaction(&mut scan, "迁移控制目录不是普通目录，无法排除活跃事务");
         return Ok(scan);
     }
 
     let mut items = Vec::new();
-    for item in
-        fs::read_dir(&migration_root).map_err(|source| io_error("读取迁移恢复目录失败", source))?
-    {
-        let item = item.map_err(|source| io_error("读取迁移恢复目录失败", source))?;
+    let read_dir = match fs::read_dir(&migration_root) {
+        Ok(read_dir) => read_dir,
+        Err(_) => {
+            protect_active_transaction(&mut scan, "迁移控制目录不可读，无法排除活跃事务");
+            return Ok(scan);
+        }
+    };
+    for item in read_dir {
+        let item = match item {
+            Ok(item) => item,
+            Err(_) => {
+                protect_active_transaction(&mut scan, "迁移控制目录条目不可读，保留全部现场");
+                return Ok(scan);
+            }
+        };
         let name = item.file_name().to_string_lossy().into_owned();
-        let file_type = item
-            .file_type()
-            .map_err(|source| io_error("读取迁移 journal 类型失败", source))?;
+        let file_type = match item.file_type() {
+            Ok(file_type) => file_type,
+            Err(_) => {
+                protect_active_transaction(&mut scan, "迁移 journal 类型不可确认，保留全部现场");
+                return Ok(scan);
+            }
+        };
         items.push((name, item.path(), file_type));
     }
     items.sort_by(|left, right| left.0.cmp(&right.0));
 
     let mut active_op_id = None;
+    let mut protected = false;
     for (name, _path, file_type) in &items {
         if name != ACTIVE_JOURNAL {
             continue;
         }
         if file_type.is_symlink() || !file_type.is_file() {
-            scan.quarantine_plans.push(journal_plan(
-                format!("{MIGRATION_DIRECTORY}/{ACTIVE_JOURNAL}"),
-                "corrupt_migration_journal",
-                Some("active journal 不是普通文件".to_owned()),
-            ));
+            protect_active_transaction(&mut scan, "active journal 不是普通文件，结果无法确认");
+            protected = true;
             continue;
         }
         match read_active_journal(root) {
             Ok(Some(journal)) => {
                 if require_operation_directory(root, &journal.operation_id).is_err() {
-                    scan.quarantine_plans.push(journal_plan(
-                        format!("{MIGRATION_DIRECTORY}/{ACTIVE_JOURNAL}"),
-                        "corrupt_migration_journal",
-                        Some("active journal 的操作目录缺失或不安全".to_owned()),
-                    ));
+                    protect_active_transaction(
+                        &mut scan,
+                        "active journal 的操作目录缺失或不安全，恢复证据不完整",
+                    );
+                    protected = true;
                     continue;
                 }
-                let target = target_migration_contract(&journal);
-                if current_only
-                    && journal.state != JournalState::Committed
-                    && target != Some(marker::CURRENT_MIGRATION_CONTRACT)
+                let target = target_migration_contract(root, &journal);
+                if target.is_none()
+                    || current_only
+                        && journal.state != JournalState::Committed
+                        && target != Some(marker::CURRENT_MIGRATION_CONTRACT)
                 {
-                    scan.quarantine_plans.push(journal_plan(
-                        format!("{MIGRATION_DIRECTORY}/{ACTIVE_JOURNAL}"),
-                        "corrupt_migration_journal",
-                        Some("当前格式根遗留旧契约恢复计划".to_owned()),
-                    ));
+                    protect_active_transaction(
+                        &mut scan,
+                        "active journal 的目标契约无法确认或与当前根不一致",
+                    );
+                    protected = true;
                     continue;
                 }
                 scan.recovery_pending = journal.state != JournalState::Committed;
@@ -155,11 +185,10 @@ fn inspect_journals_inner(root: &Path, current_only: bool) -> AppResult<JournalS
                 active_op_id = Some(journal.operation_id.clone());
             }
             Ok(None) => {}
-            Err(_) => scan.quarantine_plans.push(journal_plan(
-                format!("{MIGRATION_DIRECTORY}/{ACTIVE_JOURNAL}"),
-                "corrupt_migration_journal",
-                Some("active journal 无法安全解析".to_owned()),
-            )),
+            Err(_) => {
+                protect_active_transaction(&mut scan, "active journal 无法安全解析，结果未知");
+                protected = true;
+            }
         }
     }
 
@@ -202,24 +231,74 @@ fn inspect_journals_inner(root: &Path, current_only: bool) -> AppResult<JournalS
             ));
         }
     }
+    // 活跃事务的恢复目录是完整证据集；不要在前滚前删除相邻 staging 或孤儿目录。
+    if protected || scan.recovery_pending {
+        scan.quarantine_plans.clear();
+        scan.recovery_pending = true;
+    }
     Ok(scan)
 }
 
+/// 已发布事务的未知结果只能升级为根保护，绝不能降级成普通隔离计划。
+fn protect_active_transaction(scan: &mut JournalScan, detail: &'static str) {
+    scan.recovery_pending = true;
+    scan.quarantine_plans.clear();
+    if scan.has_root_protected() {
+        return;
+    }
+    scan.issues.push(DataMigrationIssue {
+        code: "active_migration_transaction_protected".to_owned(),
+        subsystem: DataMigrationSubsystem::MigrationJournal,
+        impact: RecoveryImpact::RootProtected,
+        relative_path: Some(format!("{MIGRATION_DIRECTORY}/{ACTIVE_JOURNAL}")),
+        auto_recoverable: false,
+        detail: Some(detail.to_owned()),
+        suggested_actions: vec![
+            RecoveryAction::OpenIsolatedWorkspace,
+            RecoveryAction::BackupAndInitialize,
+            RecoveryAction::OpenDataDirectory,
+            RecoveryAction::CopyDiagnostics,
+            RecoveryAction::Exit,
+        ],
+    });
+}
+
 /// 从 journal 最后的 marker after 摘要还原目标契约，供旧事务前滚后继续升级。
-fn target_migration_contract(journal: &MigrationJournal) -> Option<u32> {
-    journal.files.last().map(|entry| {
-        if entry.after_sha256 == sha256(&marker::earliest_marker_bytes()) {
-            marker::EARLIEST_MIGRATION_CONTRACT
-        } else if entry.after_sha256 == sha256(&marker::previous_marker_bytes()) {
-            marker::PREVIOUS_MIGRATION_CONTRACT
-        } else if entry.after_sha256 == sha256(&marker::file_tabs_marker_bytes()) {
-            marker::FILE_TABS_MIGRATION_CONTRACT
-        } else if entry.after_sha256 == sha256(&marker::legacy_git_sync_marker_bytes()) {
-            marker::LEGACY_GIT_SYNC_MIGRATION_CONTRACT
-        } else {
-            marker::CURRENT_MIGRATION_CONTRACT
-        }
-    })
+/// 同值哨兵没有 canonical 摘要可依赖，必须用当前根的实际 marker 字节确认，不能默认成 Current。
+fn target_migration_contract(root: &Path, journal: &MigrationJournal) -> Option<u32> {
+    let entry = journal.files.last()?;
+    if entry.after_sha256 == sha256(&marker::current_marker_bytes()) {
+        return Some(marker::CURRENT_MIGRATION_CONTRACT);
+    }
+    if entry.after_sha256 == sha256(&marker::earliest_marker_bytes()) {
+        return Some(marker::EARLIEST_MIGRATION_CONTRACT);
+    }
+    if entry.after_sha256 == sha256(&marker::previous_marker_bytes()) {
+        return Some(marker::PREVIOUS_MIGRATION_CONTRACT);
+    }
+    if entry.after_sha256 == sha256(&marker::file_tabs_marker_bytes()) {
+        return Some(marker::FILE_TABS_MIGRATION_CONTRACT);
+    }
+    if entry.after_sha256 == sha256(&marker::legacy_git_sync_marker_bytes()) {
+        return Some(marker::LEGACY_GIT_SYNC_MIGRATION_CONTRACT);
+    }
+    if entry.before_sha256.as_deref() != Some(entry.after_sha256.as_str()) {
+        return None;
+    }
+    let path = root.join(marker::MARKER_FILE_NAME);
+    let metadata = fs::symlink_metadata(path).ok()?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return None;
+    }
+    let bytes = fs::read(root.join(marker::MARKER_FILE_NAME)).ok()?;
+    if sha256(&bytes) != entry.after_sha256 {
+        return None;
+    }
+    match marker::classify_marker_bytes(&bytes).ok()? {
+        marker::MarkerRead::Current => Some(marker::CURRENT_MIGRATION_CONTRACT),
+        marker::MarkerRead::PreviousSupported(contract) => Some(contract),
+        marker::MarkerRead::Missing | marker::MarkerRead::Blocked(_) => None,
+    }
 }
 
 /// 构造只读扫描得到的隔离计划；默认移出活动根前先校验复制与 manifest。
@@ -667,6 +746,67 @@ fn valid_hash(hash: &str) -> bool {
         && hash
             .bytes()
             .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+}
+
+/// 返回已确认提交的 Agent 会话 IDs，供预算分批续扫时跳过已经完成的会话。
+/// 只信任 Committed active 或完整 committed receipt； Prepared/Committing 绝不算完成。
+pub(super) fn completed_agent_session_ids(root: &Path) -> AppResult<BTreeSet<String>> {
+    let mut completed = BTreeSet::new();
+    let migration_root = root.join(MIGRATION_DIRECTORY);
+    match fs::symlink_metadata(&migration_root) {
+        Ok(metadata) if !metadata.file_type().is_symlink() && metadata.is_dir() => {}
+        Ok(_) => return Err(AppError::conflict("迁移控制目录不安全")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(completed),
+        Err(source) => return Err(io_error("读取迁移恢复目录失败", source)),
+    }
+    if let Some(active) = read_active_journal(root)?
+        && active.state == JournalState::Committed
+    {
+        require_operation_directory(root, &active.operation_id)?;
+        collect_completed_agent_ids(&active, &mut completed);
+    }
+    for item in
+        fs::read_dir(&migration_root).map_err(|source| io_error("读取迁移恢复目录失败", source))?
+    {
+        let item = item.map_err(|source| io_error("读取迁移恢复目录失败", source))?;
+        let name = item.file_name().to_string_lossy().into_owned();
+        if Uuid::parse_str(&name).is_err()
+            || !item
+                .file_type()
+                .map_err(|source| io_error("读取迁移 journal 类型失败", source))?
+                .is_dir()
+        {
+            continue;
+        }
+        match read_committed_receipt(root, &name) {
+            Ok(Some(receipt)) => collect_completed_agent_ids(&receipt, &mut completed),
+            Ok(None) => {}
+            Err(error) => {
+                // 历史收据损坏不能阻断其它子系统，但也绝不能据此跳过会话。
+                tracing::warn!(
+                    error_code = error.public_code().as_str(),
+                    message = error.public_message(),
+                    "历史 Agent 事务收据不可读，保留会话待重新规划"
+                );
+            }
+        }
+    }
+    Ok(completed)
+}
+
+/// 从 journal 的受管路径提取会话身份，不读取会话正文或凭据。
+fn collect_completed_agent_ids(journal: &MigrationJournal, completed: &mut BTreeSet<String>) {
+    for entry in &journal.files {
+        let mut parts = entry.relative_path.split('/');
+        if parts.next() == Some("agents")
+            && parts.next() == Some("sessions")
+            && let Some(id) = parts.next()
+            && !id.is_empty()
+            && parts.next().is_some()
+        {
+            completed.insert(id.to_owned());
+        }
+    }
 }
 
 /// 保留底层 I/O source 供诊断，同时不在公开错误里带出用户路径。

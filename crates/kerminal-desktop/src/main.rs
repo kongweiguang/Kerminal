@@ -50,6 +50,7 @@ mod recovery_text;
 #[cfg(feature = "right-rail-acceptance")]
 mod right_rail_acceptance;
 mod runtime;
+mod session_log_runtime;
 #[cfg(feature = "right-rail-acceptance")]
 mod settings_acceptance;
 mod startup_coordinator;
@@ -918,29 +919,75 @@ async fn prepare_composition_inner(
     host_list_acceptance: bool,
 ) -> AppResult<PreparedComposition> {
     let (options, _) = plugins::arguments::PluginStartupOptions::current()?;
-    let builtin_plugins_only = startup_requires_builtin_plugins(&context, options.safe_mode)?;
+    let mut builtin_plugins_only = startup_requires_builtin_plugins(&context, options.safe_mode)?;
     let storage = kerminal_infrastructure::storage::StorageCoordinator::new(context.root.as_path());
-    let startup_plugins = if builtin_plugins_only {
+    let mut startup_plugins = if builtin_plugins_only {
         Arc::new(
             plugins::startup::StartupPlugins::start_builtin_only_with_storage(
                 storage.clone(),
-                options,
+                options.clone(),
             )?,
         )
     } else {
-        Arc::new(plugins::startup::StartupPlugins::load_with_storage(
-            storage.clone(),
-            options,
-        )?)
+        match plugins::startup::StartupPlugins::load_with_storage(storage.clone(), options.clone())
+        {
+            Ok(startup) => Arc::new(startup),
+            Err(error) => {
+                tracing::warn!(
+                    event = "PLUGIN_STARTUP_BUILTIN_FALLBACK",
+                    code = error.public_code().as_str(),
+                );
+                builtin_plugins_only = true;
+                Arc::new(
+                    plugins::startup::StartupPlugins::start_builtin_only_with_storage(
+                        storage.clone(),
+                        options.clone(),
+                    )?,
+                )
+            }
+        }
     };
-    #[cfg(all(feature = "acceptance-metrics", feature = "right-rail-acceptance"))]
-    let catalogs = if host_list_acceptance {
-        plugin_performance_acceptance::acceptance_catalogs(&startup_plugins, "zh-CN")?
-    } else {
-        startup_plugins.catalogs("zh-CN")?
+    let catalogs_for = |startup: &Arc<plugins::startup::StartupPlugins>, _builtin: bool| {
+        #[cfg(all(feature = "acceptance-metrics", feature = "right-rail-acceptance"))]
+        if !_builtin && host_list_acceptance {
+            return plugin_performance_acceptance::acceptance_catalogs(startup, "zh-CN");
+        }
+        startup.catalogs("zh-CN")
     };
-    #[cfg(not(all(feature = "acceptance-metrics", feature = "right-rail-acceptance")))]
-    let catalogs = startup_plugins.catalogs("zh-CN")?;
+    let mut catalogs = match catalogs_for(&startup_plugins, builtin_plugins_only) {
+        Ok(catalogs) => catalogs,
+        Err(error) if !builtin_plugins_only => {
+            tracing::warn!(
+                event = "PLUGIN_STARTUP_BUILTIN_FALLBACK",
+                code = error.public_code().as_str(),
+            );
+            builtin_plugins_only = true;
+            startup_plugins = Arc::new(
+                plugins::startup::StartupPlugins::start_builtin_only_with_storage(
+                    storage.clone(),
+                    options.clone(),
+                )?,
+            );
+            catalogs_for(&startup_plugins, true)?
+        }
+        Err(error) => return Err(error),
+    };
+    if !builtin_plugins_only
+        && let Err(error) = crate::plugin_catalogs::validate_host_catalog(&catalogs.0, &catalogs.1)
+    {
+        tracing::warn!(
+            event = "PLUGIN_STARTUP_BUILTIN_FALLBACK",
+            code = error.public_code().as_str(),
+        );
+        builtin_plugins_only = true;
+        startup_plugins = Arc::new(
+            plugins::startup::StartupPlugins::start_builtin_only_with_storage(
+                storage.clone(),
+                options.clone(),
+            )?,
+        );
+        catalogs = catalogs_for(&startup_plugins, true)?;
+    }
     let mut composition = DesktopComposition::build_with_plugin_catalogs_and_storage(
         runtime.clone(),
         None,
@@ -949,20 +996,18 @@ async fn prepare_composition_inner(
         storage,
     )
     .await?;
-    if let Err(error) = composition
-        .install_external_plugins(startup_plugins.clone())
-        .await
+    if !builtin_plugins_only
+        && let Err(error) = composition
+            .install_external_plugins(startup_plugins.clone())
+            .await
     {
-        let deadline = TokioInstant::now() + SHUTDOWN_TIMEOUT;
-        if let Err(cleanup) = composition.shutdown_until(deadline).await {
-            tracing::error!(
-                event = "PLUGIN_STARTUP_CLEANUP_FAILED",
-                code = cleanup.public_code().as_str()
-            );
-        }
-        return Err(error);
+        // 外部插件是可选能力；候选构造已在组合根内回收，核心工作台不能因此外部失败而关闭。
+        tracing::warn!(
+            event = "PLUGIN_STARTUP_BUILTIN_FALLBACK",
+            code = error.public_code().as_str(),
+        );
     }
-    // 设置读取失败时 install_external_plugins 会安静保留内置工作台；同样不得提交外置首帧健康标记。
+    // 内置模式不创建空外部 Runtime；外部装配失败或设置读取失败也不得提交首帧健康标记。
     let builtin_plugins_only = builtin_plugins_only || !composition.has_external_plugins();
     let window_state_repository: Arc<dyn WindowStateRepository> =
         Arc::new(WindowStateStore::new(composition.storage_coordinator()));
@@ -2190,7 +2235,7 @@ fn handle_recovery_open_directory(session: &Rc<RefCell<RecoverySession>>, cx: &m
         )
     };
     let task_session = session.clone();
-    let task = open_directory_in_background(&runtime, root, None);
+    let task = open_directory_in_background(&runtime, root);
     cx.spawn(async move |cx| {
         let result = task.await;
         cx.update(|cx| {

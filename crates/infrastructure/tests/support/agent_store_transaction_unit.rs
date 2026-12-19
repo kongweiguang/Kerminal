@@ -8,8 +8,11 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use kerminal_application::agents::AgentWorkspaceDocumentKind;
-use kerminal_domain::identity::AgentSessionId;
+use kerminal_application::agents::{AgentWorkspaceDocumentKind, AgentWorkspaceRevision};
+use kerminal_domain::{
+    agents::{AgentProvider, AgentSession, AgentSessionLaunch, AgentSessionScope},
+    identity::AgentSessionId,
+};
 use uuid::Uuid;
 
 use super::*;
@@ -44,10 +47,7 @@ impl Drop for TestRoot {
 /// @author kongweiguang
 #[test]
 fn permission_mode_round_trips_and_legacy_files_infer_from_launch_args() {
-    use kerminal_domain::agents::{
-        AgentLaunchPermissionMode, AgentProvider, AgentSession, AgentSessionLaunch,
-        AgentSessionScope,
-    };
+    use kerminal_domain::agents::AgentLaunchPermissionMode;
 
     let session = AgentSession::new(
         AgentSessionId::new(),
@@ -99,6 +99,39 @@ async fn prepare_store() -> (
         .expect("session directory is created");
     let canonical_root = fs::canonicalize(&root.0).expect("root canonicalizes");
     (root, store, id, canonical_root, session_root)
+}
+
+/// 向已创建的隔离目录写入合法 session，为列表分类测试提供真实领域校验输入。
+///
+/// @author kongweiguang
+fn write_valid_session(
+    store: &AgentSessionStore,
+    id: &AgentSessionId,
+    session_root: &Path,
+) -> (AgentSession, AgentWorkspaceRevision) {
+    let session_root_text = session_root.to_string_lossy().into_owned();
+    let session = AgentSession::new(
+        id.clone(),
+        AgentProvider::Codex,
+        None,
+        "Store classification test".to_owned(),
+        "2026-10-27T00:00:00Z".to_owned(),
+        store.workspace_root().to_string_lossy().into_owned(),
+        session_root_text.clone(),
+        AgentSessionLaunch {
+            command_label: "Codex".to_owned(),
+            shell: "codex".to_owned(),
+            args: Vec::new(),
+            cwd: session_root_text,
+        },
+        Some(AgentSessionScope::Global),
+        None,
+    )
+    .expect("test session satisfies domain invariants");
+    let contents = encode_agent_session_document(&session).expect("session encodes");
+    let revision = revision_for_bytes(&contents);
+    fs::write(session_root.join("session.toml"), contents).expect("valid session is written");
+    (session, revision)
 }
 
 /// 生成固定 kind 对应的同目录兄弟 staging，并将正文和目录项同步后再建 journal。
@@ -283,14 +316,175 @@ async fn list_reclaims_only_proven_unpublished_creation() {
                 .create_session_root(&id)
                 .await
                 .expect("bare directory simulates missing metadata");
-            assert_eq!(
+            assert!(
                 store
                     .list_sessions()
                     .await
-                    .expect_err("cannot prove a bare directory is abandoned")
-                    .public_code(),
-                PublicErrorCode::ConfigurationCorrupt
+                    .expect("a confirmed empty directory is skipped")
+                    .is_empty()
             );
+        }
+    }
+}
+
+/// 合法会话混入无元数据、无 journal 的空目录时，空目录不能拖垮整个列表。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn list_skips_empty_directory_and_preserves_valid_sessions() {
+    let (_root, store, valid_id, _canonical_root, valid_root) = prepare_store().await;
+    write_valid_session(&store, &valid_id, &valid_root);
+    let empty_id = AgentSessionId::new();
+    let empty_root = store
+        .create_session_root(&empty_id)
+        .await
+        .expect("empty session directory is created");
+
+    let sessions = store
+        .list_sessions()
+        .await
+        .expect("an empty directory does not poison the valid session list");
+
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].0.agent_session_id, valid_id);
+    assert!(
+        empty_root.exists(),
+        "classification must not delete user data"
+    );
+}
+
+/// 坏 session.toml 只隔离当前会话，合法会话仍完整返回且坏文件不被改写。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn list_skips_corrupt_metadata_and_preserves_valid_sessions() {
+    let (_root, store, valid_id, _canonical_root, valid_root) = prepare_store().await;
+    write_valid_session(&store, &valid_id, &valid_root);
+    let corrupt_id = AgentSessionId::new();
+    let corrupt_root = store
+        .create_session_root(&corrupt_id)
+        .await
+        .expect("corrupt session directory is created");
+    let corrupt_path = corrupt_root.join("session.toml");
+    fs::write(&corrupt_path, b"this is not valid TOML = [").expect("bad TOML is written");
+
+    let sessions = store
+        .list_sessions()
+        .await
+        .expect("bad metadata is isolated to its own session");
+
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].0.agent_session_id, valid_id);
+    assert_eq!(
+        fs::read(corrupt_path).expect("corrupt metadata remains readable"),
+        b"this is not valid TOML = ["
+    );
+}
+
+/// session.toml 存在不能掩盖事务阶段错误；列表和单会话读写删都必须保留保护边界。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn protected_transaction_errors_are_not_classified_as_metadata_corruption() {
+    #[derive(Clone, Copy)]
+    enum Scenario {
+        Conflict,
+        OutcomeUnknown,
+        CorruptJournal,
+    }
+
+    let scenarios = [
+        (Scenario::Conflict, PublicErrorCode::Conflict),
+        (Scenario::OutcomeUnknown, PublicErrorCode::OutcomeUnknown),
+        (
+            Scenario::CorruptJournal,
+            PublicErrorCode::ConfigurationCorrupt,
+        ),
+    ];
+    for (scenario, expected_code) in scenarios {
+        let (_root, store, id, _canonical_root, session_root) = prepare_store().await;
+        let (session, revision) = write_valid_session(&store, &id, &session_root);
+        let session_path = session_root.join("session.toml");
+        let original_session = fs::read(&session_path).expect("original session is readable");
+        let (entry, target, stage) = staged_entry(
+            &session_root,
+            AgentWorkspaceDocumentKind::AgentInstructions,
+            Some(b"before instructions"),
+            b"prepared instructions",
+        );
+        let journal = WorkspaceTransactionJournal {
+            schema_version: JOURNAL_SCHEMA_VERSION,
+            agent_session_id: id.clone(),
+            phase: WorkspaceTransactionPhase::Prepared,
+            resume_attempt_id: None,
+            entries: vec![entry],
+        };
+        let journal_path = session_root.join(JOURNAL_FILE);
+        match scenario {
+            Scenario::Conflict => {
+                write_journal(&session_root, &journal, CommitMode::CreateNew)
+                    .expect("prepared journal is durable");
+                fs::write(&target, b"external instructions").expect("third hash causes conflict");
+            }
+            Scenario::OutcomeUnknown => {
+                write_journal(&session_root, &journal, CommitMode::CreateNew)
+                    .expect("prepared journal is durable");
+                fs::remove_file(&stage).expect("missing stage makes commit outcome unknown");
+            }
+            Scenario::CorruptJournal => {
+                fs::write(&journal_path, b"{ not valid JSON").expect("journal is corrupted");
+            }
+        }
+        let original_journal = fs::read(&journal_path).expect("protected journal is readable");
+
+        let list_error = store
+            .list_sessions()
+            .await
+            .expect_err("list must fail closed for a protected transaction");
+        assert_eq!(list_error.public_code(), expected_code);
+        let read_error = store
+            .read_session(&id)
+            .await
+            .expect_err("single-session read must return the transaction error");
+        assert_eq!(read_error.public_code(), expected_code);
+
+        let mut updated = session;
+        updated.title = "must not overwrite protected session".to_owned();
+        let write_error = store
+            .write_files(
+                id.clone(),
+                vec![AgentWorkspaceFile {
+                    kind: AgentWorkspaceFileKind::Document(AgentWorkspaceDocumentKind::Session),
+                    path: session_path.clone(),
+                    contents: encode_agent_session_document(&updated).expect("update encodes"),
+                    expected_revision: revision,
+                }],
+            )
+            .await
+            .expect_err("write must not overwrite a protected session");
+        assert_eq!(write_error.public_code(), expected_code);
+        let delete_error = store
+            .remove_created_session_root(&id)
+            .await
+            .expect_err("delete must not remove a protected session");
+        assert_eq!(delete_error.public_code(), expected_code);
+
+        assert_eq!(
+            fs::read(&session_path).expect("session remains readable"),
+            original_session
+        );
+        assert_eq!(
+            fs::read(&journal_path).expect("journal remains readable"),
+            original_journal
+        );
+        assert!(session_root.exists());
+        match scenario {
+            Scenario::Conflict => assert_eq!(
+                fs::read(target).expect("external edit remains readable"),
+                b"external instructions"
+            ),
+            Scenario::OutcomeUnknown => assert!(!stage.exists()),
+            Scenario::CorruptJournal => assert!(stage.exists()),
         }
     }
 }

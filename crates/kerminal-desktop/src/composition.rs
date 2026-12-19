@@ -2,8 +2,17 @@
 //!
 //! @author kongweiguang
 
-use std::{error::Error, fmt, future::Future, path::Path, pin::Pin, sync::Arc, time::Duration};
+use std::{
+    error::Error,
+    fmt,
+    future::Future,
+    path::{Path, PathBuf},
+    pin::Pin,
+    sync::Arc,
+    time::Duration,
+};
 
+use crate::session_log_runtime::SessionLogRuntime;
 use kerminal_application::{
     AppError, AppResult, SessionService,
     agents::{AgentService, AgentSessionService, AgentWorkspaceRepository},
@@ -53,10 +62,7 @@ use kerminal_application::{
             TerminalSettings,
         },
     },
-    sessions::{
-        SessionTransportFactory,
-        logging::{SessionLogRepository, SessionLogService, SessionOutputRecorder},
-    },
+    sessions::{SessionTransportFactory, logging::SessionLogService},
     transfers::{SftpTransferPolicyStore, TransferBackend, TransferQueueOptions, TransferService},
     updates::UpdateService,
     workspace::{WorkspaceService, WorkspaceSessionRepository, WorkspaceSessionService},
@@ -102,7 +108,6 @@ use kerminal_infrastructure::{
         rdp_clipboard::SystemRdpClipboard,
     },
     plugins::{catalog::CatalogClient, installer::PackageInstaller},
-    session_logs::SessionLogStore,
     sessions::{
         CompositeSessionTransportFactory, SessionManager, SessionRuntimeConfig, SessionTargetKind,
     },
@@ -133,7 +138,8 @@ use notification_bridge::NotificationBridge;
 #[path = "builtin_plugins.rs"]
 pub(crate) mod builtin_plugins;
 
-const STARTUP_CLEANUP_BUDGET: Duration = Duration::from_secs(12);
+/// 外部插件候选构造失败时，临时进程与订阅任务使用独立的短清理预算。
+const EXTERNAL_PLUGIN_CLEANUP_BUDGET: Duration = Duration::from_secs(12);
 
 /// PowerShell 单引号字面量以重复单引号转义，路径中的空格和元字符不会改变命令结构。
 ///
@@ -155,7 +161,38 @@ fn configuration_validator_command(executable: &Path, configuration_root: &Path)
     ))
 }
 
-/// 由主程序同目录推导随包分发的 `kerminal-mcp` 绝对路径，仅在显式覆盖根时携带环境变量。
+/// 将词法路径转为绝对路径，避免外部 MCP 子进程因工作目录不同而回落到原配置根。
+///
+/// @author kongweiguang
+fn normalized_absolute_path(path: &Path) -> Option<PathBuf> {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().ok()?.join(path)
+    };
+    Some(crate::config_root::normalize_path(&absolute))
+}
+
+/// 默认根且没有显式环境覆盖时省略环境变量；独立根或显式覆盖一律携带当前实际根。
+///
+/// @author kongweiguang
+fn mcp_config_root_override(
+    configuration_root: &Path,
+    default_root: Option<&Path>,
+    environment_override: bool,
+) -> Option<String> {
+    let is_default = default_root.is_some_and(|default_root| {
+        crate::config_root::paths_match(configuration_root, default_root)
+    });
+    if !environment_override && is_default {
+        return None;
+    }
+    normalized_absolute_path(configuration_root)?
+        .to_str()
+        .map(str::to_owned)
+}
+
+/// 由主程序同目录推导随包分发的 `kerminal-mcp` 绝对路径，并闭环传递当前实际配置根。
 ///
 /// 统一移除 Windows `\\?\` verbatim 前缀，避免外部 AI 客户端把 verbatim 路径直接传给子进程失败。
 ///
@@ -170,13 +207,14 @@ fn mcp_stdio_launch_info(configuration_root: &Path) -> Option<McpStdioLaunchInfo
         }));
     let executable_exists = sibling.is_file();
     let command = sibling.to_str()?.to_owned();
-    let config_root_override = std::env::var_os(crate::config_root::CONFIG_ROOT_ENV)
-        .filter(|value| !value.is_empty())
-        .and_then(|_| {
-            crate::config_root::normalize_path(configuration_root)
-                .to_str()
-                .map(str::to_owned)
-        });
+    let environment_override = std::env::var_os(crate::config_root::CONFIG_ROOT_ENV)
+        .is_some_and(|value| !value.is_empty());
+    let default_root = crate::config_root::ConfigRoot::default_root().ok();
+    let config_root_override = mcp_config_root_override(
+        configuration_root,
+        default_root.as_deref(),
+        environment_override,
+    );
     Some(McpStdioLaunchInfo {
         command,
         config_root_override,
@@ -215,8 +253,8 @@ pub struct DesktopComposition {
     pooled_remote_connections: Arc<PooledRemoteConnectionService>,
     operations: Arc<OperationsService>,
     transfers: TransferService,
-    session_logs: SessionLogStore,
-    rdp_platform: Arc<SystemRdpPlatformLauncher>,
+    session_logs: SessionLogRuntime,
+    rdp_platform: Option<Arc<SystemRdpPlatformLauncher>>,
     /// 与 RDP 应用服务共享 owner；超时后保留原会话以供再次等待。
     rdp_embedded_factory: Arc<IronRdpSessionFactory>,
     agent_manager: Arc<AgentSessionService>,
@@ -231,7 +269,7 @@ pub struct DesktopComposition {
     remote_command_suggestions: Arc<RemoteCommandSuggestionProvider>,
     remote_suggestion_policy: RemoteSuggestionPolicy,
     sftp_transfer_policy: SftpTransferPolicyStore,
-    update_service: UpdateService,
+    update_service: Option<UpdateService>,
     mcp_controller: Arc<McpRuntimeController>,
     mcp_runtime: Arc<dyn McpRuntimeControl>,
 }
@@ -360,24 +398,8 @@ impl DesktopComposition {
             AppError::infrastructure_with_source("初始化 Kerminal 配置根失败", source)
         })?;
         let update_service = match update_service {
-            Some(service) => service,
-            None => {
-                // 更新信任根有误只禁用升级；工作台和既有更新恢复记录仍须能够启动。
-                let settings = match crate::update_configuration::production_updater_settings() {
-                    Ok(settings) => settings,
-                    Err(error) => {
-                        tracing::warn!(
-                            event = "UPDATER_BUILD_CONFIGURATION_UNAVAILABLE",
-                            code = error.public_code().as_str(),
-                        );
-                        None
-                    }
-                };
-                UpdateService::new(Arc::new(CargoPackagerUpdater::new(
-                    settings,
-                    config_root.join("updates").join("recovery"),
-                )?))
-            }
+            Some(service) => Some(service),
+            None => default_update_service(&config_root),
         };
         let storage = configuration.storage_coordinator();
         let writable = configuration.recovery_state().mode == ConfigurationMode::ReadWrite;
@@ -485,13 +507,11 @@ impl DesktopComposition {
             terminal_notification_settings.as_ref(),
         )?);
 
-        let rdp_cache_root = dirs::cache_dir().ok_or_else(|| {
-            AppError::unsupported("无法确定用户级缓存目录，RDP 临时文件服务不可用")
-        })?;
-        let rdp_platform = Arc::new(SystemRdpPlatformLauncher::new(
-            rdp_cache_root.join("Kerminal").join("runtime").join("rdp"),
-        )?);
-        let rdp_platform_port: Arc<dyn RdpPlatformLauncher> = rdp_platform.clone();
+        // RDP 外部启动器只是可选平台能力；缓存目录或进程监督器不可用时保留内置会话和主工作台。
+        let rdp_platform = build_rdp_platform(
+            dirs::cache_dir()
+                .map(|cache_root| cache_root.join("Kerminal").join("runtime").join("rdp")),
+        );
         // 内置与外部模式共用保存的主机、Vault 和冻结插件门禁，避免入口间状态分叉。
         let rdp_embedded_factory = Arc::new(IronRdpSessionFactory::new());
         let rdp_sessions = Arc::new(
@@ -502,17 +522,20 @@ impl DesktopComposition {
             )
             .with_plugins(plugins.clone()),
         );
-        let rdp_launch = Arc::new(
-            RdpLaunchService::new(
-                saved_hosts.clone(),
-                vault_credential_resolver.clone(),
-                rdp_platform_port,
+        let rdp_launch = rdp_platform.as_ref().map(|platform| {
+            let rdp_platform_port: Arc<dyn RdpPlatformLauncher> = platform.clone();
+            Arc::new(
+                RdpLaunchService::new(
+                    saved_hosts.clone(),
+                    vault_credential_resolver.clone(),
+                    rdp_platform_port,
+                )
+                .with_host_management(host_management.clone()),
             )
-            .with_host_management(host_management.clone()),
-        );
+        });
 
-        let session_logs = SessionLogStore::open(storage.clone())?;
-        let session_recorder: Arc<dyn SessionOutputRecorder> = Arc::new(session_logs.clone());
+        let session_logs = SessionLogRuntime::open(storage.clone());
+        let session_recorder = session_logs.recorder();
         let serial_ports = create_serial_port_service();
         let local_transport: Arc<dyn SessionTransportFactory> =
             Arc::new(LocalPtySessionTransportFactory::new());
@@ -684,12 +707,16 @@ impl DesktopComposition {
             )),
             Some(Arc::new(host_management.clone())),
         )?;
-        let file_clipboard_port: Arc<dyn FileClipboardPort> = Arc::new(SystemFileClipboard::new()?);
-        let file_clipboard_download = FileClipboardDownloadService::new(
-            files.clone(),
-            transfers.clone(),
-            file_clipboard_port,
-        );
+        // 下载目录不可用只关闭文件剪贴板下载，不影响普通文件与传输服务。
+        let file_clipboard_download =
+            available_file_clipboard(SystemFileClipboard::new()).map(|clipboard| {
+                let file_clipboard_port: Arc<dyn FileClipboardPort> = Arc::new(clipboard);
+                FileClipboardDownloadService::new(
+                    files.clone(),
+                    transfers.clone(),
+                    file_clipboard_port,
+                )
+            });
 
         let workspace_storage = WorkspaceSessionStore::new(storage.clone(), writable);
         let workspace_repository: Arc<dyn WorkspaceSessionRepository> = Arc::new(workspace_storage);
@@ -707,7 +734,7 @@ impl DesktopComposition {
         );
         let configuration_sync = ConfigurationSyncService::new(sync_repository);
 
-        let session_log_repository: Arc<dyn SessionLogRepository> = Arc::new(session_logs.clone());
+        let session_log_repository = session_logs.repository();
         let session_log_service = SessionLogService::new(session_log_repository);
         let agent_workspace_repository: Arc<dyn AgentWorkspaceRepository> =
             Arc::new(FileAgentWorkspaceRepository::with_storage_coordinator(
@@ -780,7 +807,6 @@ impl DesktopComposition {
             kerminal_infrastructure::platform::color_sampler::PlatformScreenColorSampler,
         ))
         .with_workspace_sessions(workspace_sessions)
-        .with_file_clipboard_download(file_clipboard_download)
         .with_files(
             files.clone(),
             transfers.clone(),
@@ -801,7 +827,7 @@ impl DesktopComposition {
         .with_connections(
             host_management.clone(),
             remote_connections.clone(),
-            Some(rdp_launch),
+            rdp_launch,
         )
         .with_connection_probe_service(connection_probe_service)
         .with_ssh_config_import(Arc::new(FileSshConfigImportService))
@@ -816,15 +842,20 @@ impl DesktopComposition {
         .with_mcp_runtime(mcp_runtime.clone())
         .with_mcp_stdio_launch(mcp_stdio_launch_info(&config_root))
         .with_external_launch(external_launch.clone())
-        .with_update_service(Some(update_service.clone()))
+        .with_update_service(update_service.clone())
         .with_rdp_sessions(rdp_sessions)
         .with_rdp_clipboard(Arc::new(SystemRdpClipboard))
-        .with_rdp_launch_status(rdp_platform.status_service())
         .with_operations(operations.clone())
         .with_agents(agent_service.clone())
         .with_session_logs(session_log_service.clone())
         .with_configuration_sync(configuration_sync.clone())
         .with_configuration_changes(configuration_changes.clone());
+        if let Some(file_clipboard_download) = file_clipboard_download {
+            app_services = app_services.with_file_clipboard_download(file_clipboard_download);
+        }
+        if let Some(platform) = rdp_platform.as_ref() {
+            app_services = app_services.with_rdp_launch_status(platform.status_service());
+        }
         if let Some(locale) = sys_locale::get_locale() {
             app_services = app_services.with_system_locale(locale);
         }
@@ -880,7 +911,13 @@ impl DesktopComposition {
         composition.start_settings_refresh_worker();
         match ConfigurationChangeWatcher::start(composition.configuration.clone()) {
             Ok(watcher) => composition.watcher = Some(watcher),
-            Err(error) => return Err(composition.cleanup_startup_failure(error).await),
+            Err(error) => {
+                // 文件监听只是热刷新辅助能力；失效时保留手动读取与完整工作台。
+                tracing::warn!(
+                    event = "CONFIGURATION_WATCHER_UNAVAILABLE",
+                    code = error.public_code().as_str(),
+                );
+            }
         }
         composition.auto_sync = Some(AutoSyncCoordinator::start(
             composition.configuration_sync.clone(),
@@ -960,7 +997,7 @@ impl DesktopComposition {
             workspace_sessions: self.app_services.workspace_sessions.clone(),
             sessions: session_service.clone(),
         });
-        let plugins = crate::plugins::assembly::DesktopPlugins::new_with(
+        let mut plugins = crate::plugins::assembly::DesktopPlugins::new_with(
             startup.clone(),
             self.configuration.clone(),
             self._vault.clone(),
@@ -982,7 +1019,8 @@ impl DesktopComposition {
                 }
                 api
             },
-        )?;
+        )
+        .await?;
         let installer = Arc::new(
             PackageInstaller::new(
                 startup.store.clone(),
@@ -1004,23 +1042,37 @@ impl DesktopComposition {
             (true, false) => ExternalPluginStartupMode::AutomaticSafeMode,
             (true, true) => ExternalPluginStartupMode::ExplicitSafeMode,
         };
-        self.app_services.extensions = Some(Arc::new(
+        // 候选服务只在局部克隆上累积外部字段；任何失败都不会污染正在运行的内置组合根。
+        let mut candidate_services = self.app_services.clone();
+        candidate_services.extensions = Some(Arc::new(
             ExtensionsService::new(catalog, installer).with_startup_mode(startup_mode),
         ));
-        self.app_services.plugin_ui = Some(plugins.ui.clone());
-        self.app_services.external_plugin_runtime = Some(plugins.runtime.clone());
-        self.app_services.external_plugin_settings = Some(plugins.settings.clone());
-        self.app_services.external_plugins = startup.enabled.clone();
-        self.app_services.plugin_events = Some(plugins.events.clone());
+        candidate_services.plugin_ui = Some(plugins.ui.clone());
+        candidate_services.external_plugin_runtime = Some(plugins.runtime.clone());
+        candidate_services.external_plugin_settings = Some(plugins.settings.clone());
+        candidate_services.external_plugins = startup.enabled.clone();
+        candidate_services.plugin_events = Some(plugins.events.clone());
+        let installation = async {
+            crate::plugins::native_ui::install(&mut candidate_services, &plugins, &locale)?;
+            plugins.activate_startup().await?;
+            plugins.bind_host_providers()
+        }
+        .await;
+        if let Err(error) = installation {
+            let deadline = Instant::now() + EXTERNAL_PLUGIN_CLEANUP_BUDGET;
+            if let Err(cleanup) = plugins.shutdown_until(deadline.into_std()).await {
+                tracing::warn!(
+                    event = "PLUGIN_STARTUP_CLEANUP_FAILED",
+                    code = cleanup.public_code().as_str(),
+                );
+            }
+            return Err(error);
+        }
+        // 所有可失败步骤均已完成，最后才发布共享 runtime 和候选服务，形成单一提交点。
         self.mcp_controller
             .set_plugin_runtime(plugins.runtime.clone(), locale.clone());
+        self.app_services = candidate_services;
         self.external_plugins = Some(plugins);
-        let plugins = self
-            .external_plugins
-            .as_ref()
-            .ok_or_else(|| AppError::not_found("外部插件服务"))?;
-        crate::plugins::native_ui::install(&mut self.app_services, plugins, &locale)?;
-        plugins.activate_startup().await;
         Ok(())
     }
 
@@ -1036,9 +1088,9 @@ impl DesktopComposition {
         self.storage.clone()
     }
 
-    /// 返回同一更新服务；即使当前构建无 feed，也保留恢复记录读取与确认能力。
+    /// 返回同一更新服务；无 feed 仍保留恢复记录能力，恢复目录不可用时显式返回 None。
     pub fn update_service(&self) -> Option<&UpdateService> {
-        Some(&self.update_service)
+        self.update_service.as_ref()
     }
 
     /// 返回共享 MCP runtime 的已发布快照；未启用自动启动时，桌面启动保持 Stopped。
@@ -1085,7 +1137,7 @@ impl DesktopComposition {
         let pooled_remote_connections = &self.pooled_remote_connections;
         let connection_probe_backend = &self.connection_probe_backend;
         let sessions = &self.sessions;
-        let rdp_platform = &self.rdp_platform;
+        let rdp_platform = self.rdp_platform.as_deref();
         let rdp_embedded_factory = &self.rdp_embedded_factory;
         let session_logs = &self.session_logs;
 
@@ -1251,19 +1303,73 @@ impl DesktopComposition {
             );
         }
     }
+}
 
-    /// 启动阶段出错时复用正式 shutdown 顺序，避免 MCP、transfer 或 watcher 留下后台 owner。
-    async fn cleanup_startup_failure(&mut self, startup_error: AppError) -> AppError {
-        let deadline = Instant::now() + STARTUP_CLEANUP_BUDGET;
-        match self.shutdown_until(deadline).await {
-            Ok(()) => startup_error,
-            Err(cleanup_error) => AppError::infrastructure_with_source(
-                "桌面启动失败，且部分后台资源未能完成清理",
-                StartupCleanupFailure {
-                    startup: startup_error,
-                    cleanup: cleanup_error,
-                },
-            ),
+/// RDP 外部启动器失败时返回 None，调用方保留内置 RDP 会话并跳过对应关闭资源。
+///
+/// @author kongweiguang
+fn build_rdp_platform(
+    runtime_directory: Option<PathBuf>,
+) -> Option<Arc<SystemRdpPlatformLauncher>> {
+    let Some(runtime_directory) = runtime_directory else {
+        tracing::warn!(
+            event = "RDP_PLATFORM_UNAVAILABLE",
+            code = "capability_not_supported",
+        );
+        return None;
+    };
+    match SystemRdpPlatformLauncher::new(runtime_directory) {
+        Ok(platform) => Some(Arc::new(platform)),
+        Err(error) => {
+            tracing::warn!(
+                event = "RDP_PLATFORM_UNAVAILABLE",
+                code = error.public_code().as_str(),
+            );
+            None
+        }
+    }
+}
+
+/// 文件剪贴板构造失败只撤销该可选适配器，错误码保留在脱敏日志中。
+///
+/// @author kongweiguang
+fn available_file_clipboard(
+    clipboard: AppResult<SystemFileClipboard>,
+) -> Option<SystemFileClipboard> {
+    match clipboard {
+        Ok(clipboard) => Some(clipboard),
+        Err(error) => {
+            tracing::warn!(
+                event = "FILE_CLIPBOARD_UNAVAILABLE",
+                code = error.public_code().as_str(),
+            );
+            None
+        }
+    }
+}
+
+/// 更新源或恢复目录不可用时只关闭更新能力，不把可选目录故障升级为整窗恢复。
+///
+/// @author kongweiguang
+fn default_update_service(config_root: &Path) -> Option<UpdateService> {
+    let settings = match crate::update_configuration::production_updater_settings() {
+        Ok(settings) => settings,
+        Err(error) => {
+            tracing::warn!(
+                event = "UPDATER_BUILD_CONFIGURATION_UNAVAILABLE",
+                code = error.public_code().as_str(),
+            );
+            None
+        }
+    };
+    match CargoPackagerUpdater::new(settings, config_root.join("updates").join("recovery")) {
+        Ok(updater) => Some(UpdateService::new(Arc::new(updater))),
+        Err(error) => {
+            tracing::warn!(
+                event = "UPDATER_RECOVERY_UNAVAILABLE",
+                code = error.public_code().as_str(),
+            );
+            None
         }
     }
 }
@@ -1678,9 +1784,12 @@ async fn join_settings_refresh_task(
     })?
 }
 
-/// 将 RDP 正在监管的客户端进程纳入与其它服务相同的绝对退出预算。
-async fn shutdown_rdp(rdp: &SystemRdpPlatformLauncher, deadline: Instant) -> AppResult<()> {
-    rdp.shutdown_until(deadline).await.map(|_| ())
+/// 将 RDP 正在监管的客户端进程纳入与其它服务相同的绝对退出预算；未构造时无资源可回收。
+async fn shutdown_rdp(rdp: Option<&SystemRdpPlatformLauncher>, deadline: Instant) -> AppResult<()> {
+    match rdp {
+        Some(rdp) => rdp.shutdown_until(deadline).await.map(|_| ()),
+        None => Ok(()),
+    }
 }
 
 /// 并行等待依赖同一会话资源的后台任务、PTY 和两种 RDP owner，避免互相等待导致超时。
@@ -1799,32 +1908,6 @@ impl Error for ShutdownFailures {
     /// 将首个有类型的失败保留在标准错误链中；其余失败仍留在聚合 source 中。
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         self.0.first().map(|error| error as &(dyn Error + 'static))
-    }
-}
-
-/// 启动失败后的清理错误与原始失败共同保留，避免清理异常覆盖根因。
-#[derive(Debug)]
-struct StartupCleanupFailure {
-    startup: AppError,
-    cleanup: AppError,
-}
-
-impl fmt::Display for StartupCleanupFailure {
-    /// 只公开稳定错误码，保留启动与清理两种原因，不泄露底层错误正文。
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "桌面启动和后台资源清理均未完成（启动错误码：{}，清理错误码：{}）",
-            self.startup.public_code().as_str(),
-            self.cleanup.public_code().as_str(),
-        )
-    }
-}
-
-impl Error for StartupCleanupFailure {
-    /// 保留启动原始错误作为首要 cause；cleanup cause 仍随本聚合对象保存。
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        Some(&self.startup)
     }
 }
 
@@ -2020,3 +2103,7 @@ mod mcp_live_acceptance;
 #[cfg(test)]
 #[path = "../tests/support/mcp_configuration.rs"]
 mod mcp_configuration_tests;
+
+#[cfg(test)]
+#[path = "../tests/support/composition_startup_unit.rs"]
+mod composition_startup_unit;

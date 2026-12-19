@@ -206,7 +206,7 @@ impl FileDataMigrationRepository {
             return Err(AppError::conflict("用户数据迁移预检存在阻断项"));
         }
         // 插件布局迁移与数据 marker 不是同一格式代：旧插件目录必须先迁移，不能走 guide-only 快路径。
-        let plugin_gate = plugins::inspect(&self.root)?;
+        let plugin_gate = plugins::inspect_for_migration(&self.root);
         if !plugin_gate.blockers.is_empty() {
             tracing::warn!("插件布局预检包含局部问题，已交由自动维护处理");
         }
@@ -224,14 +224,8 @@ impl FileDataMigrationRepository {
             match self.migrate_current_guide_only(exclusive_lease) {
                 Ok(Some(report)) => return Ok(report),
                 Ok(None) => {}
-                Err(error) => {
-                    // 指南同步仅是可选的辅助更新，失败不得阻断启动。
-                    tracing::warn!(
-                        error_code = error.public_code().as_str(),
-                        message = error.public_message(),
-                        "当前配置指南更新失败，已跳过"
-                    );
-                }
+                // 一旦 guide journal 已发布，错误必须保留给恢复流程，不能伪装成幂等成功。
+                Err(error) => return Err(error),
             }
         }
         let _storage_guard = self.lock_storage(exclusive_lease)?;
@@ -275,7 +269,7 @@ impl FileDataMigrationRepository {
             offline_guard::ensure_legacy_instance_stopped()?;
         }
         // 插件自愈隔离先于数据格式迁移执行；外层与事务内只维护一次，避免重复扫描和归档。
-        let plugin_snapshot = plugins::inspect(&self.root)?;
+        let plugin_snapshot = plugins::inspect_for_migration(&self.root);
         if !plugin_snapshot.blockers.is_empty() {
             tracing::warn!("插件布局预检包含局部问题，已交由自动维护处理");
         }
@@ -471,7 +465,7 @@ impl FileDataMigrationRepository {
             return Ok(None);
         }
         // 快路径在锁内也必须重检插件布局，避免预检后出现待迁移或恢复材料。
-        let plugin_gate = plugins::inspect(&self.root)?;
+        let plugin_gate = plugins::inspect_for_migration(&self.root);
         if !plugin_gate.blockers.is_empty() || plugin_gate.requires_migration() {
             return Ok(None);
         }
@@ -501,17 +495,7 @@ impl FileDataMigrationRepository {
                 return Ok(Some(already_current_report()));
             }
         };
-        match transaction::apply_current_guide_locked(&self.root, guide_edit) {
-            Ok(report) => Ok(Some(report)),
-            Err(error) => {
-                tracing::warn!(
-                    error_code = error.public_code().as_str(),
-                    message = error.public_message(),
-                    "当前配置指南更新失败，已跳过"
-                );
-                Ok(Some(already_current_report()))
-            }
-        }
+        transaction::apply_current_guide_locked(&self.root, guide_edit).map(Some)
     }
 }
 

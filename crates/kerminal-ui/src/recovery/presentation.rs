@@ -377,13 +377,45 @@ pub(crate) fn tone_icon(tone: RecoveryTone) -> IconName {
     }
 }
 
-/// 状态摘要只使用人类可读的格式编号与受影响子系统，不暴露内部错误码。
+/// 首屏只保留用户需要理解的当前状态，格式编号与内部子系统留在折叠诊断区。
 ///
 /// @author kongweiguang
 pub(crate) fn status_summary(presentation: &StartupRecoveryPresentation) -> SharedString {
     let Some(inspection) = presentation.inspection.as_ref() else {
-        return text("检查未完成", "Check incomplete");
+        return text("目录检查尚未完成", "Folder check is incomplete");
     };
+    if inspection.recovery_pending {
+        return text(
+            "上次恢复尚未完成，可以继续",
+            "Previous recovery is unfinished; you can continue",
+        );
+    }
+    if !inspection.blockers.is_empty()
+        || !inspection.issues.is_empty()
+        || inspection.requires_recovery()
+    {
+        return if matches!(
+            &presentation.data_state,
+            StartupRecoveryDataState::Untouched
+        ) {
+            text(
+                "部分数据需要确认，原文件已保留",
+                "Some data needs confirmation; original files are preserved",
+            )
+        } else {
+            text(
+                "部分数据需要确认，请保留当前目录",
+                "Some data needs confirmation; keep the current folder intact",
+            )
+        };
+    }
+    text("数据目录需要确认", "Data folder needs confirmation")
+}
+
+/// 折叠的技术诊断保留格式版本、迁移契约与受影响范围，供排查问题时按需展开。
+///
+/// @author kongweiguang
+pub(crate) fn technical_summary(inspection: &DataMigrationInspection) -> SharedString {
     let mut parts = Vec::new();
     if let Some(format) = inspection.data_format {
         parts.push(text(
@@ -415,7 +447,7 @@ pub(crate) fn status_summary(presentation: &StartupRecoveryPresentation) -> Shar
         parts.push(text(format!("受影响：{zh}"), format!("Affected: {en}")));
     }
     if parts.is_empty() {
-        parts.push(text("需要检查", "Needs review"));
+        parts.push(text("暂无额外技术摘要", "No additional technical summary"));
     }
     parts
         .into_iter()
