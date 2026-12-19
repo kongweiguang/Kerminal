@@ -27,7 +27,7 @@ use serde::de::{Deserialize, Deserializer, MapAccess, Visitor};
 
 use super::{
     layout::{self, LayoutError},
-    store::{PluginStore, PluginStoreError, PluginStoreSnapshot, layout_error},
+    store::{PluginStore, PluginStoreError, PluginStoreSnapshot, empty_snapshot, layout_error},
 };
 use crate::storage::remove_file_with_parent_sync;
 
@@ -375,6 +375,8 @@ pub struct BootPlugin<M> {
 pub struct BootSnapshot<M> {
     pub boot_id: String,
     pub safe_mode: bool,
+    /// 本次启动是否完全绕过磁盘启动事务，仅加载内置能力。
+    pub builtin_only: bool,
     pub store: PluginStoreSnapshot,
     pub plugins: Vec<BootPlugin<M>>,
     pub rejected: BTreeMap<PluginId, BootPackageError>,
@@ -504,12 +506,41 @@ impl PluginStore {
             Ok(BootSnapshot {
                 boot_id,
                 safe_mode,
+                builtin_only: false,
                 store,
                 plugins,
                 rejected,
                 cleanup_failed,
             })
         })
+    }
+
+    /// 纯内存的内置模式快照：不读取、创建或清理 `plugins/` 任何条目，
+    /// 因此未来 schema、分叉恢复记录或不安全目录保持 100% 原样。
+    ///
+    /// @author kongweiguang
+    pub fn builtin_only_snapshot<M>(&self, requested_safe_mode: bool) -> BootSnapshot<M> {
+        BootSnapshot {
+            boot_id: uuid::Uuid::new_v4().to_string(),
+            safe_mode: requested_safe_mode,
+            builtin_only: true,
+            store: empty_snapshot(),
+            plugins: Vec::new(),
+            rejected: BTreeMap::new(),
+            cleanup_failed: false,
+        }
+    }
+
+    /// 与正常启动对称的内置模式入口；保留校验器参数只为调用方统一装配，
+    /// 绝不调用 `begin_startup()`、不写 `.boot.toml` 或状态文件。
+    ///
+    /// @author kongweiguang
+    pub fn begin_builtin_only_startup<V: BootPackageValidator>(
+        &self,
+        _validator: &V,
+        requested_safe_mode: bool,
+    ) -> Result<BootSnapshot<V::Manifest>, PluginStoreError> {
+        Ok(self.builtin_only_snapshot(requested_safe_mode))
     }
 }
 

@@ -110,19 +110,16 @@ fn unknown_with_matching_readback_is_confirmed_committed() {
     assert!(same_journal(&actual, &journal));
 }
 
-/// active 文件损坏或其 UUID 目录丢失时必须阻断，不能误判为无迁移记录。
+/// active 文件损坏或其 UUID 目录丢失时转为隔离计划，不再阻断启动。
 #[test]
-fn malformed_active_and_missing_operation_are_blocked() {
+fn malformed_active_and_missing_operation_are_quarantined() {
     let root = tempfile::tempdir().expect("隔离迁移根可创建");
     let migration_root = root.path().join(MIGRATION_DIRECTORY);
     ensure_directory(root.path(), &migration_root).expect("迁移目录可创建");
     fs::create_dir(migration_root.join(ACTIVE_JOURNAL)).expect("用目录模拟非法 active");
-    assert!(
-        !inspect_journals(root.path())
-            .expect("扫描返回状态")
-            .blockers
-            .is_empty()
-    );
+    let scan = inspect_journals(root.path()).expect("扫描返回状态");
+    assert!(scan.blockers.is_empty());
+    assert!(!scan.quarantine_plans.is_empty());
 
     fs::remove_dir(migration_root.join(ACTIVE_JOURNAL)).expect("移除非法 active");
     let journal = valid_journal();
@@ -131,12 +128,9 @@ fn malformed_active_and_missing_operation_are_blocked() {
         serde_json::to_vec(&journal).expect("journal 可序列化"),
     )
     .expect("创建有效 active 内容");
-    assert!(
-        !inspect_journals(root.path())
-            .expect("扫描返回状态")
-            .blockers
-            .is_empty()
-    );
+    let scan = inspect_journals(root.path()).expect("扫描返回状态");
+    assert!(scan.blockers.is_empty());
+    assert!(!scan.quarantine_plans.is_empty());
 }
 
 /// 已发布旧契约 journal 的 after 摘要固定不变，不能为了新版本恢复而重写原计划。
@@ -191,13 +185,28 @@ fn archived_committed_operations_are_not_mistaken_for_orphans() {
     assert!(scan.recovery_pending);
     let receipt = operation_directory(root.path(), &previous.operation_id).join(COMMITTED_RECEIPT);
     fs::write(&receipt, b"{}").expect("注入被篡改收据");
-    assert!(
-        !inspect_journals(root.path())
-            .expect("坏收据可扫描")
-            .blockers
-            .is_empty()
-    );
+    let scan = inspect_journals(root.path()).expect("坏收据可扫描");
+    assert!(scan.blockers.is_empty());
+    assert!(scan.quarantine_plans.is_empty());
     assert_eq!(fs::read(receipt).expect("保留坏收据供恢复"), b"{}");
+}
+
+/// 当前契约同值 marker 哨兵允许 CRLF 等用户原文，validate_journal 不能误拒。
+#[test]
+fn crlf_current_marker_same_value_sentinel_is_valid_journal() {
+    let mut journal = valid_journal();
+    let crlf_marker = b"data_format = 4\r\nmigration_contract = 5\r\n";
+    let marker = journal.files.last_mut().expect("存在 marker 项");
+    marker.before_sha256 = Some(sha256(crlf_marker));
+    marker.after_sha256 = sha256(crlf_marker);
+    assert!(validate_journal(&journal));
+    let mut upgrade = journal.clone();
+    upgrade
+        .files
+        .last_mut()
+        .expect("存在 marker 项")
+        .before_sha256 = None;
+    assert!(!validate_journal(&upgrade));
 }
 
 /// 旧摘要只作为原字节备份和 CAS 哨兵，journal 不能借此改写历史运行记录。

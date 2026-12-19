@@ -296,49 +296,81 @@ fn dependency_report_requires_license_sections() {
     assert!(command::validate_third_party_report("<html></html>").is_err());
 }
 
-/// 稳定版的只读预检嵌入当前目标二进制；预发布与其他平台不改变安装行为。
+/// Windows 自定义覆盖安装模板与解耦预检段只在 Windows 目标启用，不读取用户数据。
 ///
 /// @author kongweiguang
 #[test]
-fn stable_windows_preflight_uses_current_target_helper() {
-    let release = PathBuf::from("release-with-$-name");
-    let template = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../packaging/cargo-packager-nsis/installer.nsi");
-    let mut stable: toml::map::Map<String, toml::Value> =
+fn windows_installer_configuration_applies_only_to_windows_targets() {
+    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let template = workspace.join("packaging/cargo-packager-nsis/installer.nsi");
+    let section_file = workspace.join("packaging/stable-preinstall.nsi");
+    let section = fs::read_to_string(&section_file).expect("read Windows preinstall section");
+    let expected_template = template
+        .canonicalize()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+
+    let mut windows: toml::map::Map<String, toml::Value> =
         toml::from_str("[nsis]\ninstallMode = 'currentUser'\n").unwrap();
-    command::configure_stable_windows_preflight(
-        &mut stable,
-        "x86_64-pc-windows-msvc",
-        "0.4.0+build-with-dash",
-        &release,
-        &template,
-    )
-    .unwrap();
-    let section = stable["nsis"]["preinstallSection"].as_str().unwrap();
-    assert!(section.contains("release-with-$$-name"));
-    assert!(section.contains("!insertmacro CheckMainAppRunning \"preflight\" 60"));
-    assert!(section.contains("kerminal-migrate.exe\" --installer-dry-run"));
-    assert!(section.contains("'\"readiness\":\"legacy\"'"));
-    assert!(section.contains("'\"recoveryPending\":true'"));
-    assert!(section.contains("!insertmacro CheckHelperAppsRunning \"preflight\""));
+    command::configure_windows_installer(&mut windows, "x86_64-pc-windows-msvc", &template)
+        .unwrap();
+    assert_eq!(
+        windows["nsis"]["template"].as_str(),
+        Some(expected_template.as_str())
+    );
+    assert_eq!(
+        windows["nsis"]["preinstallSection"].as_str(),
+        Some(section.as_str())
+    );
+    assert!(
+        command::configure_windows_installer(&mut windows, "x86_64-pc-windows-msvc", &template)
+            .is_err()
+    );
+
+    for target in [
+        "x86_64-unknown-linux-gnu",
+        "x86_64-apple-darwin",
+        "aarch64-apple-darwin",
+    ] {
+        let mut config = toml::map::Map::new();
+        command::configure_windows_installer(&mut config, target, &template).unwrap();
+        assert!(config.is_empty(), "{target} must not configure NSIS");
+    }
+
+    // 安装段只等待主程序退出，不再执行数据预检、解析 JSON 或在数据异常时中止安装。
+    assert!(section.contains(r#"!insertmacro CheckMainAppRunning "preflight" 60"#));
+    assert!(!section.contains("kerminal-migrate"));
+    assert!(!section.contains("--installer-dry-run"));
+    assert!(!section.contains("readiness"));
+    assert!(!section.contains("recoveryPending"));
+    assert!(!section.contains("CheckHelperAppsRunning"));
+    assert!(!section.contains("Abort"));
+    assert!(!section.contains("SetErrorLevel"));
+    assert!(!section.contains("MessageBox"));
     assert!(!section.contains("powershell.exe"));
-    assert!(!section.contains("--apply"));
-    assert!(section.contains("SetErrorLevel 1"));
-    assert!(section.contains("SetDetailsView show"));
-    assert!(section.contains("DetailPrint \"$1\""));
-    assert!(section.contains("No preflight report was returned"));
-    assert!(section.contains("-1073741515"));
-    assert!(section.contains("STATUS_DLL_NOT_FOUND"));
     // cargo-packager 的 unescape_newlines 会把 preinstallSection 中的 $\n 替换成真实换行符，
     // 若在单行字符串字面量里出现 $\n 会导致 makensis 报 unterminated string。
     assert!(!section.contains("$\\n"));
-    assert_eq!(
-        stable["nsis"]["template"].as_str(),
-        template.canonicalize().unwrap().to_str()
-    );
+
     let template_text = fs::read_to_string(&template).unwrap();
-    assert!(!template_text.contains("Page custom PageReinstall PageLeaveReinstall"));
-    assert!(!template_text.contains("nsis_tauri_utils::KillProcess"));
+    assert_eq!(
+        template_text.matches(r#"!include "StrFunc.nsh""#).count(),
+        1
+    );
+    assert_eq!(template_text.matches("Var PassiveMode").count(), 1);
+    let passive_declaration = template_text
+        .find("Var PassiveMode")
+        .expect("PassiveMode declaration");
+    for (reference, _) in template_text.match_indices("$PassiveMode") {
+        assert!(
+            passive_declaration < reference,
+            "Var PassiveMode must be declared before the reference at byte {reference}"
+        );
+    }
+    assert!(!template_text.contains("Page custom PageReinstall"));
+    assert!(!template_text.contains("KillProcess"));
     assert!(template_text.contains("nsis_tauri_utils::SemverCompare $R0 \"0.0.0\""));
     assert!(template_text.contains("nsis_tauri_utils::SemverCompare \"${VERSION}\" $R0"));
     assert!(template_text.contains("EnsureProcessStopped \"${SCOPE}_mcp\" \"kerminal-mcp.exe\""));
@@ -346,16 +378,108 @@ fn stable_windows_preflight_uses_current_target_helper() {
         template_text.contains("EnsureProcessStopped \"${SCOPE}_plugin\" \"kerminal-plugin.exe\"")
     );
     assert!(template_text.contains("MB_RETRYCANCEL|MB_ICONEXCLAMATION"));
+    // 每个交互式失败 MessageBox 前都必须同时尊重静默与 passive (/P) 模式。
+    for (silent_jump, guarded_label) in [
+        ("IfSilent early_checks_abort 0", "early_checks_abort"),
+        (
+            "IfSilent kerminal_abort_${LABEL_ID} 0",
+            "kerminal_abort_${LABEL_ID}",
+        ),
+        (
+            "IfSilent kerminal_stage_abort_${LABEL_ID} 0",
+            "kerminal_stage_abort_${LABEL_ID}",
+        ),
+        (
+            "IfSilent reinst_uninstall_abort 0",
+            "reinst_uninstall_abort",
+        ),
+    ] {
+        assert!(template_text.contains(silent_jump), "missing {silent_jump}");
+        let passive_guard =
+            format!("${{IfThen}} $PassiveMode == 1 ${{|}} Goto {guarded_label} ${{|}}");
+        assert!(
+            template_text.contains(&passive_guard),
+            "missing passive guard for {guarded_label}"
+        );
+    }
     assert!(template_text.contains("!insertmacro CheckMainAppRunning \"install\" 10"));
     assert!(template_text.contains("!insertmacro CleanupStaleBinaries"));
+    assert!(template_text.contains("Var StagedMcpOld"));
+    assert!(template_text.contains("Var StagedPluginOld"));
+    assert!(template_text.contains("!macro RollbackStagedHelperBinary"));
+    assert!(template_text.contains("!insertmacro RollbackStagedHelperBinaries"));
+    assert!(template_text.contains("!macro FinalizeStagedHelperBinary"));
+    assert!(template_text.contains("!insertmacro FinalizeStagedHelperBinaries"));
+    assert!(template_text.contains(r#"Rename "${STAGED_PATH_VAR}" "$INSTDIR\${FILENAME}""#));
+    assert!(template_text.contains(
+        r#"!insertmacro StageLockedHelperBinary "mcp" "kerminal-mcp.exe" $StagedMcpOld"#
+    ));
+    assert!(template_text.contains(
+        r#"!insertmacro StageLockedHelperBinary "plugin" "kerminal-plugin.exe" $StagedPluginOld"#
+    ));
+    assert!(template_text.contains(r#"Delete /REBOOTOK "${STAGED_PATH_VAR}""#));
+
+    // P0-8：所有替换二进制必须先落盘并通过检查，Finalize 才能登记旧文件删除。
+    let main_extract = template_text
+        .find(r#"File "${MAINBINARYSRCPATH}""#)
+        .expect("main binary extraction");
+    let helper_extract = template_text
+        .find(r#"File /a "/oname={{this}}" "{{@key}}""#)
+        .expect("helper binary extraction");
+    let finalize = template_text
+        .find("!insertmacro FinalizeStagedHelperBinaries")
+        .expect("staged helper finalization");
+    let resources = template_text
+        .find("{{#each resources}}")
+        .expect("resource extraction");
+    assert!(main_extract < helper_extract);
     assert!(
-        template_text.contains("!insertmacro StageLockedHelperBinary \"mcp\" \"kerminal-mcp.exe\"")
+        helper_extract < finalize,
+        "finalization must happen after every replacement binary is extracted"
     );
     assert!(
-        template_text
-            .contains("!insertmacro StageLockedHelperBinary \"plugin\" \"kerminal-plugin.exe\"")
+        finalize < resources,
+        "replacement binaries must be finalized before resource extraction"
     );
-    assert!(template_text.contains("Delete /REBOOTOK \"$INSTDIR\\.stale\\${FILENAME}.$R2.old\""));
+    assert!(template_text.matches("${If} ${Errors}").count() >= 2);
+    assert!(template_text.contains(r#"${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe""#));
+    assert!(template_text.contains(r#"${If} ${FileExists} "$INSTDIR\\{{this}}""#));
+    assert!(template_text.contains("Function .onInstFailed"));
+    let failed_start = template_text.find("Function .onInstFailed").unwrap();
+    let failed_end = template_text[failed_start..].find("FunctionEnd").unwrap() + failed_start;
+    assert!(
+        template_text[failed_start..failed_end]
+            .contains("!insertmacro RollbackStagedHelperBinaries")
+    );
+    let rollback_start = template_text
+        .find("!macro RollbackStagedHelperBinary ")
+        .unwrap();
+    let rollback_end = template_text[rollback_start..].find("!macroend").unwrap() + rollback_start;
+    let rollback_body = &template_text[rollback_start..rollback_end];
+    let delete_partial = rollback_body
+        .find(r#"Delete "$INSTDIR\${FILENAME}""#)
+        .expect("partial replacement cleanup");
+    let restore_original = rollback_body
+        .find(r#"Rename "${STAGED_PATH_VAR}""#)
+        .expect("staged original restore");
+    assert!(delete_partial < restore_original);
+
+    // P1-6：passive 卸载必须跳过确认页，不能停在模态确认对话框。
+    let confirm_page = template_text
+        .find("!insertmacro MUI_UNPAGE_CONFIRM")
+        .expect("uninstall confirmation page");
+    let passive_pre = template_text
+        .find("!define MUI_PAGE_CUSTOMFUNCTION_PRE un.SkipPageIfPassive")
+        .expect("passive uninstall pre-page callback");
+    assert!(passive_pre < confirm_page);
+    let skip_start = template_text
+        .find("Function un.SkipPageIfPassive")
+        .expect("passive uninstall skip function");
+    let skip_end = template_text[skip_start..].find("FunctionEnd").unwrap() + skip_start;
+    let skip_body = &template_text[skip_start..skip_end];
+    assert!(skip_body.contains("${If} $PassiveMode == 1"));
+    assert!(skip_body.contains("Abort"));
+
     assert!(template_text.contains("!insertmacro CheckMainAppRunning \"uninstall\" 10"));
     assert!(template_text.contains("!insertmacro CheckHelperAppsRunning \"uninstall\""));
     let protocol_command = r#"$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""#;
@@ -365,32 +489,6 @@ fn stable_windows_preflight_uses_current_target_helper() {
         .expect("协议注册命令存在");
     assert!(registration.ends_with(&format!("\"{protocol_command}\"")));
     assert!(template_text.contains(&format!("${{If}} $R7 == \"{protocol_command}\"")));
-    assert!(
-        command::configure_stable_windows_preflight(
-            &mut stable,
-            "x86_64-pc-windows-msvc",
-            "0.4.0",
-            &release,
-            &template,
-        )
-        .is_err()
-    );
-
-    for (target, version) in [
-        ("x86_64-pc-windows-msvc", "0.4.0-beta.7"),
-        ("x86_64-unknown-linux-gnu", "0.4.0"),
-    ] {
-        let mut config = toml::map::Map::new();
-        command::configure_stable_windows_preflight(
-            &mut config,
-            target,
-            version,
-            &release,
-            &template,
-        )
-        .unwrap();
-        assert!(config.is_empty());
-    }
 }
 
 /// 验证同一 target 的桌面与插件程序来自同一 release 根，且任何 helper 缺失都会阻止打包。
@@ -401,7 +499,14 @@ fn generated_packager_config_resolves_workspace_inputs_and_target_binary() {
     let temporary_root = TemporaryPackageRoot::create();
     let root = &temporary_root.0;
     fs::create_dir_all(root.join("packaging")).expect("create packaging config directory");
+    fs::create_dir_all(root.join("packaging/cargo-packager-nsis"))
+        .expect("create NSIS template fixture directory");
     fs::create_dir_all(root.join("resources")).expect("create resource directory");
+    fs::write(
+        root.join("packaging/cargo-packager-nsis/installer.nsi"),
+        "; fixture NSIS template\n",
+    )
+    .expect("write NSIS template fixture");
     fs::create_dir_all(root.join("licenses")).expect("create licenses directory");
     fs::create_dir_all(root.join("target/package-output")).expect("create output directory");
 
@@ -476,6 +581,9 @@ main = false
 path = "kerminal-mcp"
 main = false
 
+[nsis]
+installMode = "currentUser"
+
 [[deep-link-protocols]]
 schemes = ["kerminal"]
 role = "viewer"
@@ -502,11 +610,29 @@ role = "viewer"
             .to_string_lossy()
             .into_owned()
     };
+    let expected_preinstall = fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../packaging/stable-preinstall.nsi"),
+    )
+    .expect("read stable Windows preinstall section");
+    let expected_nsis_template = absolute("packaging/cargo-packager-nsis/installer.nsi");
+    let assert_windows_nsis = |config: &toml::Value, label: &str| {
+        assert_eq!(
+            config["nsis"]["template"].as_str(),
+            Some(expected_nsis_template.as_str()),
+            "{label} must use the custom Windows installer template"
+        );
+        assert_eq!(
+            config["nsis"]["preinstallSection"].as_str(),
+            Some(expected_preinstall.as_str()),
+            "{label} must use the decoupled Windows preinstall section"
+        );
+    };
 
     assert_eq!(
         generated.get("version").and_then(toml::Value::as_str),
         Some("0.4.0-dev.0")
     );
+    assert_windows_nsis(&generated, "prerelease dev");
     assert_eq!(
         generated.get("name").and_then(toml::Value::as_str),
         Some("kerminal-desktop")
@@ -625,6 +751,33 @@ role = "viewer"
             .and_then(toml::Value::as_str),
         Some("kerminal")
     );
+
+    // 稳定版与预发布 Windows 目标都必须启用自定义模板和解耦预检段。
+    for (version, label) in [("0.4.22", "stable"), ("0.4.23-beta.1", "prerelease")] {
+        fs::write(
+            root.join("Cargo.toml"),
+            format!("[workspace.package]\nversion = \"{version}\"\n"),
+        )
+        .expect("write workspace version fixture");
+        let prepared_for_version = command::prepare_packager_config_at(
+            root,
+            "x86_64-pc-windows-msvc",
+            "Packager.windows.toml",
+            &release_directory,
+        )
+        .expect("prepare config for version fixture");
+        let config_for_version: toml::Value = toml::from_str(
+            &fs::read_to_string(&prepared_for_version.path).expect("read versioned config"),
+        )
+        .expect("parse versioned config");
+        assert_eq!(
+            config_for_version
+                .get("version")
+                .and_then(toml::Value::as_str),
+            Some(version)
+        );
+        assert_windows_nsis(&config_for_version, label);
+    }
 
     let generated_path = prepared.path.clone();
     drop(prepared);
@@ -815,4 +968,37 @@ fn windows_packaging_requires_static_crt_and_rejects_dynamic_vcruntime_imports()
     let invalid_pe = temporary_root.0.join("invalid.exe");
     fs::write(&invalid_pe, b"not-a-pe").expect("write invalid PE fixture");
     assert!(command::validate_windows_binary_crt_imports(&invalid_pe).is_err());
+}
+
+/// Windows 发行目录的四个可执行文件都必须通过静态 CRT 校验，任一动态依赖都必须阻止打包。
+///
+/// @author kongweiguang
+#[test]
+fn windows_release_crt_validation_covers_all_four_executables() {
+    let temporary_root = TemporaryPackageRoot::create();
+    let release_directory = temporary_root.0.join("release");
+    fs::create_dir_all(&release_directory).expect("create Windows release fixture directory");
+    let names = [
+        "kerminal.exe",
+        "kerminal-mcp.exe",
+        "kerminal-plugin.exe",
+        "kerminal-migrate.exe",
+    ];
+    let clean = build_minimal_pe64_with_imports(&["KERNEL32.dll", "ntdll.dll"]);
+    let dynamic = build_minimal_pe64_with_imports(&["KERNEL32.dll", "VCRUNTIME140.dll"]);
+    for name in names {
+        fs::write(release_directory.join(name), &clean).expect("write clean release binary");
+    }
+    assert!(command::validate_windows_release_binaries_crt(&release_directory).is_ok());
+    for name in names {
+        fs::write(release_directory.join(name), &dynamic)
+            .expect("write dynamic CRT release binary");
+        let error = command::validate_windows_release_binaries_crt(&release_directory)
+            .expect_err("dynamic CRT dependency in any release binary must be rejected");
+        assert!(
+            error.to_string().contains(name),
+            "missing diagnostic for {name}: {error}"
+        );
+        fs::write(release_directory.join(name), &clean).expect("restore clean release binary");
+    }
 }

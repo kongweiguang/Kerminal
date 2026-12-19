@@ -16,6 +16,7 @@ use super::{
     HostCommand, HostCoordinatorSender, HostRequest, HostResponse, PrimaryListener,
     PrimaryListenerRecovery, UpdateCompletionPath, classify_install_result, macos_app_bundle_path,
     macos_bundle_restart_command, restart_arguments, restart_extensions_until,
+    set_restart_config_root,
 };
 use crate::external_activation::{ActivationRequest, activation_queue, encode_message};
 
@@ -88,6 +89,7 @@ fn extensions_restart_rejects_an_expired_shutdown_deadline() {
     let error = restart_extensions_until(
         Instant::now() - Duration::from_millis(1),
         &crate::plugins::arguments::PluginStartupOptions::default(),
+        None,
         None,
     )
     .expect_err("expired restart must not spawn");
@@ -408,4 +410,42 @@ fn macos_bundle_restart_command_preserves_env_and_args() {
             OsString::from("--safe-mode"),
         ]
     );
+}
+
+/// 隔离工作台重启必须显式携带活动根，不能继承原保护根或默认根。
+///
+/// @author kongweiguang
+#[test]
+fn restart_command_carries_active_isolated_config_root() {
+    use std::{ffi::OsStr, path::Path, process::Command};
+
+    let root = std::env::current_dir()
+        .expect("test working directory")
+        .join("isolated-restart-root");
+    let mut command = Command::new("kerminal-restart-test");
+    set_restart_config_root(&mut command, &root, Path::new("unused-working-directory"));
+    assert!(
+        command.get_envs().any(|(key, value)| {
+            key == OsStr::new(crate::config_root::CONFIG_ROOT_ENV)
+                && value == Some(root.as_os_str())
+        }),
+        "restart command must contain KERMINAL_CONFIG_ROOT=<isolated_root>"
+    );
+
+    #[cfg(windows)]
+    {
+        let command = super::restart_command(
+            &crate::plugins::arguments::PluginStartupOptions::default(),
+            Some(Path::new("kerminal-restart-test.exe")),
+            Some(&root),
+        )
+        .expect("build Windows restart command without spawning");
+        assert!(
+            command.get_envs().any(|(key, value)| {
+                key == OsStr::new(crate::config_root::CONFIG_ROOT_ENV)
+                    && value == Some(root.as_os_str())
+            }),
+            "Windows restart must preserve the isolated root"
+        );
+    }
 }

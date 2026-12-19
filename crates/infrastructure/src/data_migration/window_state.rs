@@ -10,31 +10,77 @@ use std::{
 
 use kerminal_application::{
     AppError, AppResult,
+    data_migration::{DataMigrationSubsystem, RecoveryImpact},
     platform::window_state::{WindowRect, WindowStateSnapshot},
 };
 use serde::Deserialize;
 
 use super::FileEdit;
+use super::workspace::outcome::PlannerOutcome;
 use crate::platform::window_state::validate_current_window_state;
 
 const CURRENT_FILE_NAME: &str = "window-state.json";
 const MAX_STATE_BYTES: u64 = 16 * 1024;
 
-/// 当前文件优先且必须有效；旧源只生成 before=None 的新文件计划，真正备份、CAS 和提交统一交 core。
+/// 窗口状态永远不阻断迁移：损坏当前文件先校验备份再隔离，无效旧源直接跳过并给出提示。
 ///
 /// @author kongweiguang
-pub(super) fn plan_window_state_migration(
+pub(super) fn plan_window_state_migration_outcome(
     root: &Path,
     legacy_path: Option<&Path>,
-) -> AppResult<Vec<FileEdit>> {
-    if validate_current_window_state(&root.join(CURRENT_FILE_NAME))? {
-        return Ok(Vec::new());
+) -> AppResult<PlannerOutcome> {
+    let mut outcome = PlannerOutcome::new();
+    let current_path = root.join(CURRENT_FILE_NAME);
+    match validate_current_window_state(&current_path) {
+        Ok(true) => return Ok(outcome),
+        Ok(false) => {}
+        Err(_) => {
+            // 链接、非普通文件或损坏内容都只能隔离可安全复制的普通文件。
+            match fs::symlink_metadata(&current_path) {
+                Ok(metadata) if !metadata.file_type().is_symlink() && metadata.is_file() => {
+                    outcome.push_quarantine(
+                        DataMigrationSubsystem::WindowState,
+                        CURRENT_FILE_NAME,
+                        "corrupt_window_state",
+                        RecoveryImpact::Notice,
+                        Some("窗口状态文件损坏或版本不受支持".to_owned()),
+                        true,
+                    );
+                }
+                Ok(_) => outcome.push_issue(
+                    "unsafe_window_state_path",
+                    DataMigrationSubsystem::WindowState,
+                    RecoveryImpact::Notice,
+                    Some(CURRENT_FILE_NAME.to_owned()),
+                    Some("窗口状态路径不是可安全隔离的普通文件".to_owned()),
+                ),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(_) => outcome.push_issue(
+                    "unsafe_window_state_path",
+                    DataMigrationSubsystem::WindowState,
+                    RecoveryImpact::Notice,
+                    Some(CURRENT_FILE_NAME.to_owned()),
+                    Some("窗口状态存储暂不可读取".to_owned()),
+                ),
+            }
+            return Ok(outcome);
+        }
     }
     let Some(legacy_path) = legacy_path else {
-        return Ok(Vec::new());
+        return Ok(outcome);
     };
-    let Some(snapshot) = read_legacy_file(legacy_path)? else {
-        return Ok(Vec::new());
+    let snapshot = match read_legacy_file(legacy_path) {
+        Ok(Some(snapshot)) => snapshot,
+        Ok(None) | Err(_) => {
+            outcome.push_issue(
+                "window_state_legacy_skipped",
+                DataMigrationSubsystem::WindowState,
+                RecoveryImpact::Notice,
+                None,
+                Some("旧版窗口状态缺失或无效，已跳过导入".to_owned()),
+            );
+            return Ok(outcome);
+        }
     };
     let mut after = serde_json::to_vec(&serde_json::json!({
         "schema_version": 1,
@@ -47,11 +93,12 @@ pub(super) fn plan_window_state_migration(
     }))
     .map_err(|_| AppError::infrastructure("无法编码迁移后的窗口状态"))?;
     after.push(b'\n');
-    Ok(vec![FileEdit {
+    outcome.push_edit(FileEdit {
         relative_path: PathBuf::from(CURRENT_FILE_NAME),
         before: None,
         after,
-    }])
+    });
+    Ok(outcome)
 }
 
 #[derive(Deserialize)]

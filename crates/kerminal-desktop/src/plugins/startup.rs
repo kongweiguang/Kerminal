@@ -1,9 +1,7 @@
 //! 单实例取得所有权后冻结插件版本；开发目录不进入正式安装状态。
 //! @author kongweiguang
 
-#[cfg(any(test, feature = "right-rail-acceptance"))]
-use std::path::Path;
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 use kerminal_application::{AppError, AppResult, external_contributions::PreparedPlugin};
 use kerminal_domain::plugins::{PluginBootPhase, PluginId, PluginSource, PluginVersion};
@@ -33,6 +31,8 @@ pub struct StartupPlugins {
     pub enabled: Vec<Arc<PreparedPlugin>>,
     /// 本次实际生效的选项：自动安全模式会打开 safe_mode 并抑制开发插件。
     pub options: PluginStartupOptions,
+    /// 本次是否绕过插件写事务，仅加载内置能力；受保护布局或显式内置入口都会置位。
+    pub builtin_only: bool,
     /// 用户显式请求的选项；受管重启据此恢复原意，不能把自动恢复固化成参数。
     requested_options: PluginStartupOptions,
 }
@@ -51,6 +51,10 @@ impl StartupPlugins {
 
     /// 声明先于配置扫描冻结；当前阶段的主机 codec 由同一启动目录装配，不能动态替换。
     pub fn catalogs(&self, locale: &str) -> AppResult<crate::plugin_catalogs::PluginCatalogs> {
+        // 内置模式不读取、也不写 `.boot.toml` 或任何外部插件状态。
+        if self.builtin_only {
+            return crate::plugin_catalogs::builtin_catalogs();
+        }
         // 开发插件覆盖相同身份的已安装版本；禁用包只为静态扫描提供声明。
         let mut plugins = self
             .snapshot
@@ -96,6 +100,12 @@ impl StartupPlugins {
         let requested_options = options.clone();
         let store = PluginStore::new(storage)
             .map_err(|source| AppError::infrastructure_with_source("初始化插件存储失败", source))?;
+        // 未来 schema、分叉恢复记录或不安全目录必须在任何写事务前降级为内置模式。
+        let layout = kerminal_infrastructure::data_migration::plugins::inspect(store.root())
+            .map_err(|source| AppError::infrastructure_with_source("检查插件布局失败", source))?;
+        if layout.requires_builtin_only() {
+            return Ok(Self::builtin_only_from_store(store, options));
+        }
         let validator = ProtocolBootValidator {
             host_api: HOST_API.into(),
             platform: current_platform()?,
@@ -138,8 +148,74 @@ impl StartupPlugins {
             snapshot,
             enabled: enabled.into_values().collect(),
             options,
+            builtin_only: false,
             requested_options,
         })
+    }
+
+    /// 明确进入真正内置模式：完全绕过 `PluginStore::begin_startup()`，不写
+    /// `.staging/`、`.trash/`、`.pending/`、`state.toml` 或 `.boot.toml`，
+    /// 只保留内置插件与 codec，供保护/未来插件布局下的桌面继续工作。
+    ///
+    /// @author kongweiguang
+    pub fn start_builtin_only(root: &Path, options: PluginStartupOptions) -> AppResult<Self> {
+        Self::start_builtin_only_with_storage(StorageCoordinator::new(root), options)
+    }
+
+    /// 与正式启动共享唯一存储协调器的内置模式入口；构造只校验路径，不触碰磁盘。
+    ///
+    /// @author kongweiguang
+    pub fn start_builtin_only_with_storage(
+        storage: StorageCoordinator,
+        options: PluginStartupOptions,
+    ) -> AppResult<Self> {
+        let store = PluginStore::new(storage)
+            .map_err(|source| AppError::infrastructure_with_source("初始化插件存储失败", source))?;
+        Ok(Self::builtin_only_from_store(store, options))
+    }
+
+    /// 与 `start_builtin_only` 等价的兼容命名，方便调用方按 load 语义选择入口。
+    ///
+    /// @author kongweiguang
+    #[allow(dead_code)]
+    pub fn load_builtin_only(root: &Path, options: PluginStartupOptions) -> AppResult<Self> {
+        Self::start_builtin_only(root, options)
+    }
+
+    /// 与 `start_builtin_only_with_storage` 等价的兼容命名。
+    ///
+    /// @author kongweiguang
+    #[allow(dead_code)]
+    pub fn load_builtin_only_with_storage(
+        storage: StorageCoordinator,
+        options: PluginStartupOptions,
+    ) -> AppResult<Self> {
+        Self::start_builtin_only_with_storage(storage, options)
+    }
+
+    /// 返回本次启动是否为真正内置模式，便于组合根记录降级事实。
+    ///
+    /// @author kongweiguang
+    #[allow(dead_code)]
+    pub fn is_builtin_only(&self) -> bool {
+        self.builtin_only
+    }
+
+    /// 内置模式统一清空外部插件与开发目录目标，且不调用任何存储锁或启动事务。
+    ///
+    /// @author kongweiguang
+    fn builtin_only_from_store(store: PluginStore, mut options: PluginStartupOptions) -> Self {
+        let requested_options = options.clone();
+        let snapshot = store.builtin_only_snapshot::<PreparedPlugin>(options.safe_mode);
+        options.dev_plugin = None;
+        Self {
+            store,
+            snapshot,
+            enabled: Vec::new(),
+            options,
+            builtin_only: true,
+            requested_options,
+        }
     }
 }
 

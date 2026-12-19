@@ -8,14 +8,17 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use kerminal_application::{AppError, AppResult, data_migration::DataMigrationBlocker};
+use kerminal_application::{
+    AppError, AppResult,
+    data_migration::{DataMigrationBlocker, DataMigrationSubsystem, RecoveryImpact},
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::storage::{AtomicCommitError, CommitMode, commit_staged_file};
 
-use super::{FileEdit, marker, sqlite};
+use super::{FileEdit, marker, recovery::QuarantineItemPlan, sqlite};
 
 pub(super) const MIGRATION_DIRECTORY: &str = ".kerminal-migration";
 const ACTIVE_JOURNAL: &str = "active.json";
@@ -52,7 +55,7 @@ pub(super) struct FileJournalEntry {
     pub after_sha256: String,
 }
 
-/// 迁移根扫描结果只包含受控状态，不包含用户路径或文件内容。
+/// 迁移根扫描结果只包含受控状态与隔离计划，不包含用户路径或文件内容。
 #[derive(Default)]
 pub(super) struct JournalScan {
     pub blockers: Vec<DataMigrationBlocker>,
@@ -60,11 +63,26 @@ pub(super) struct JournalScan {
     pub committed: bool,
     pub target_migration_contract: Option<u32>,
     pub archived_operation_ids: Vec<String>,
+    pub quarantine_plans: Vec<QuarantineItemPlan>,
 }
 
-/// 只接受唯一 active 与有不可变完成收据的历史 UUID 目录，保留连续契约升级的所有备份。
+/// 全量扫描迁移控制目录，把损坏 active、未发布 staging 与孤儿条目转成可自动隔离计划。
+/// 历史 `committed.json` 只按存在性识别为完成存档，不在启动扫描中反复验证内容或阻断启动。
+///
 /// @author kongweiguang
 pub(super) fn inspect_journals(root: &Path) -> AppResult<JournalScan> {
+    inspect_journals_inner(root, false)
+}
+
+/// 当前格式快速路径只核对 active 与 `.active-*.tmp` 等未完成控制材料，不重放历史备份。
+///
+/// @author kongweiguang
+pub(super) fn inspect_active_journals(root: &Path) -> AppResult<JournalScan> {
+    inspect_journals_inner(root, true)
+}
+
+/// 两个公开扫描入口共享同一分类逻辑，仅对当前契约根的旧合同待恢复 active 更严格。
+fn inspect_journals_inner(root: &Path, current_only: bool) -> AppResult<JournalScan> {
     let migration_root = root.join(MIGRATION_DIRECTORY);
     let metadata = match fs::symlink_metadata(&migration_root) {
         Ok(metadata) => metadata,
@@ -73,81 +91,150 @@ pub(super) fn inspect_journals(root: &Path) -> AppResult<JournalScan> {
         }
         Err(source) => return Err(io_error("读取迁移恢复目录失败", source)),
     };
+    let mut scan = JournalScan::default();
     if metadata.file_type().is_symlink() || !metadata.is_dir() {
-        return Ok(blocked_scan(DataMigrationBlocker::CorruptMigrationJournal));
+        scan.quarantine_plans.push(journal_plan(
+            MIGRATION_DIRECTORY.to_owned(),
+            "corrupt_migration_journal",
+            Some("迁移控制目录不是普通目录".to_owned()),
+        ));
+        return Ok(scan);
     }
 
-    let mut operation_ids = std::collections::BTreeSet::new();
+    let mut items = Vec::new();
     for item in
         fs::read_dir(&migration_root).map_err(|source| io_error("读取迁移恢复目录失败", source))?
     {
         let item = item.map_err(|source| io_error("读取迁移恢复目录失败", source))?;
-        let name = item.file_name();
-        if name == ACTIVE_JOURNAL {
-            let file_type = item
-                .file_type()
-                .map_err(|source| io_error("读取迁移 journal 类型失败", source))?;
-            if file_type.is_symlink() || !file_type.is_file() {
-                return Ok(blocked_scan(DataMigrationBlocker::CorruptMigrationJournal));
-            }
-            continue;
-        }
+        let name = item.file_name().to_string_lossy().into_owned();
         let file_type = item
             .file_type()
-            .map_err(|source| io_error("读取迁移恢复目录失败", source))?;
-        if !file_type.is_dir() || Uuid::parse_str(&name.to_string_lossy()).is_err() {
-            return Ok(blocked_scan(DataMigrationBlocker::OrphanedMigrationData));
+            .map_err(|source| io_error("读取迁移 journal 类型失败", source))?;
+        items.push((name, item.path(), file_type));
+    }
+    items.sort_by(|left, right| left.0.cmp(&right.0));
+
+    let mut active_op_id = None;
+    for (name, _path, file_type) in &items {
+        if name != ACTIVE_JOURNAL {
+            continue;
         }
-        operation_ids.insert(name.to_string_lossy().into_owned());
+        if file_type.is_symlink() || !file_type.is_file() {
+            scan.quarantine_plans.push(journal_plan(
+                format!("{MIGRATION_DIRECTORY}/{ACTIVE_JOURNAL}"),
+                "corrupt_migration_journal",
+                Some("active journal 不是普通文件".to_owned()),
+            ));
+            continue;
+        }
+        match read_active_journal(root) {
+            Ok(Some(journal)) => {
+                if require_operation_directory(root, &journal.operation_id).is_err() {
+                    scan.quarantine_plans.push(journal_plan(
+                        format!("{MIGRATION_DIRECTORY}/{ACTIVE_JOURNAL}"),
+                        "corrupt_migration_journal",
+                        Some("active journal 的操作目录缺失或不安全".to_owned()),
+                    ));
+                    continue;
+                }
+                let target = target_migration_contract(&journal);
+                if current_only
+                    && journal.state != JournalState::Committed
+                    && target != Some(marker::CURRENT_MIGRATION_CONTRACT)
+                {
+                    scan.quarantine_plans.push(journal_plan(
+                        format!("{MIGRATION_DIRECTORY}/{ACTIVE_JOURNAL}"),
+                        "corrupt_migration_journal",
+                        Some("当前格式根遗留旧契约恢复计划".to_owned()),
+                    ));
+                    continue;
+                }
+                scan.recovery_pending = journal.state != JournalState::Committed;
+                scan.committed = journal.state == JournalState::Committed;
+                scan.target_migration_contract = target;
+                active_op_id = Some(journal.operation_id.clone());
+            }
+            Ok(None) => {}
+            Err(_) => scan.quarantine_plans.push(journal_plan(
+                format!("{MIGRATION_DIRECTORY}/{ACTIVE_JOURNAL}"),
+                "corrupt_migration_journal",
+                Some("active journal 无法安全解析".to_owned()),
+            )),
+        }
     }
 
-    match read_active_journal(root) {
-        Err(_) => Ok(blocked_scan(DataMigrationBlocker::CorruptMigrationJournal)),
-        Ok(Some(journal)) if operation_ids.contains(&journal.operation_id) => {
-            if require_operation_directory(root, &journal.operation_id).is_err()
-                || operation_ids.iter().any(|id| {
-                    if id == &journal.operation_id {
-                        match read_committed_receipt(root, id) {
-                            Ok(None) => false,
-                            Ok(Some(receipt)) => !same_journal(&receipt, &journal),
-                            Err(_) => true,
-                        }
-                    } else {
-                        !matches!(read_committed_receipt(root, id), Ok(Some(_)))
-                    }
-                })
-            {
-                return Ok(blocked_scan(DataMigrationBlocker::CorruptMigrationJournal));
+    for (name, path, file_type) in &items {
+        if name == ACTIVE_JOURNAL {
+            continue;
+        }
+        if name.starts_with(".active-") && name.ends_with(".tmp") {
+            scan.quarantine_plans.push(journal_plan(
+                format!("{MIGRATION_DIRECTORY}/{name}"),
+                "corrupt_migration_journal",
+                Some("未发布的迁移 staging 文件".to_owned()),
+            ));
+            continue;
+        }
+        let relative = format!("{MIGRATION_DIRECTORY}/{name}");
+        if file_type.is_dir() && !file_type.is_symlink() && Uuid::parse_str(name).is_ok() {
+            if active_op_id.as_deref() == Some(name.as_str()) {
+                continue;
             }
-            Ok(JournalScan {
-                blockers: Vec::new(),
-                recovery_pending: journal.state != JournalState::Committed,
-                committed: journal.state == JournalState::Committed,
-                target_migration_contract: journal.files.last().map(|entry| {
-                    if entry.after_sha256 == sha256(&marker::earliest_marker_bytes()) {
-                        marker::EARLIEST_MIGRATION_CONTRACT
-                    } else if entry.after_sha256 == sha256(&marker::previous_marker_bytes()) {
-                        marker::PREVIOUS_MIGRATION_CONTRACT
-                    } else if entry.after_sha256 == sha256(&marker::file_tabs_marker_bytes()) {
-                        marker::FILE_TABS_MIGRATION_CONTRACT
-                    } else if entry.after_sha256 == sha256(&marker::legacy_git_sync_marker_bytes())
-                    {
-                        marker::LEGACY_GIT_SYNC_MIGRATION_CONTRACT
-                    } else {
-                        marker::CURRENT_MIGRATION_CONTRACT
-                    }
-                }),
-                archived_operation_ids: operation_ids
-                    .into_iter()
-                    .filter(|id| id != &journal.operation_id)
-                    .collect(),
-            })
+            let receipt = path.join(COMMITTED_RECEIPT);
+            let historical_archive = matches!(
+                fs::symlink_metadata(&receipt),
+                Ok(meta) if !meta.file_type().is_symlink() && meta.is_file()
+            );
+            if historical_archive {
+                scan.archived_operation_ids.push(name.clone());
+            } else {
+                scan.quarantine_plans.push(journal_plan(
+                    relative,
+                    "orphaned_migration_data",
+                    Some("未被 active journal 引用的迁移材料".to_owned()),
+                ));
+            }
+        } else {
+            scan.quarantine_plans.push(journal_plan(
+                relative,
+                "orphaned_migration_data",
+                Some("迁移目录内的未知条目".to_owned()),
+            ));
         }
-        Ok(Some(_)) => Ok(blocked_scan(DataMigrationBlocker::CorruptMigrationJournal)),
-        Ok(None) if !operation_ids.is_empty() => {
-            Ok(blocked_scan(DataMigrationBlocker::OrphanedMigrationData))
+    }
+    Ok(scan)
+}
+
+/// 从 journal 最后的 marker after 摘要还原目标契约，供旧事务前滚后继续升级。
+fn target_migration_contract(journal: &MigrationJournal) -> Option<u32> {
+    journal.files.last().map(|entry| {
+        if entry.after_sha256 == sha256(&marker::earliest_marker_bytes()) {
+            marker::EARLIEST_MIGRATION_CONTRACT
+        } else if entry.after_sha256 == sha256(&marker::previous_marker_bytes()) {
+            marker::PREVIOUS_MIGRATION_CONTRACT
+        } else if entry.after_sha256 == sha256(&marker::file_tabs_marker_bytes()) {
+            marker::FILE_TABS_MIGRATION_CONTRACT
+        } else if entry.after_sha256 == sha256(&marker::legacy_git_sync_marker_bytes()) {
+            marker::LEGACY_GIT_SYNC_MIGRATION_CONTRACT
+        } else {
+            marker::CURRENT_MIGRATION_CONTRACT
         }
-        Ok(None) => Ok(JournalScan::default()),
+    })
+}
+
+/// 构造只读扫描得到的隔离计划；默认移出活动根前先校验复制与 manifest。
+fn journal_plan(
+    relative_path: String,
+    reason_code: &str,
+    detail: Option<String>,
+) -> QuarantineItemPlan {
+    QuarantineItemPlan {
+        subsystem: DataMigrationSubsystem::MigrationJournal,
+        relative_path: PathBuf::from(relative_path),
+        reason_code: reason_code.to_owned(),
+        impact: RecoveryImpact::Notice,
+        detail,
+        remove_after_backup: true,
     }
 }
 
@@ -402,12 +489,17 @@ pub(super) fn validate_journal(journal: &MigrationJournal) -> bool {
     let previous_after = marker_entry.after_sha256 == sha256(&marker::previous_marker_bytes());
     let file_tabs_after = marker_entry.after_sha256 == sha256(&marker::file_tabs_marker_bytes());
     let earliest_after = marker_entry.after_sha256 == sha256(&marker::earliest_marker_bytes());
+    // 当前契约维护事务保留用户原始 marker 字节（含 CRLF/注释），通过同值哨兵与其摘要校验；
+    // 真正升级仍必须把 after 固定为已发布 canonical 摘要之一。
+    let same_value_sentinel =
+        marker_entry.before_sha256.as_deref() == Some(marker_entry.after_sha256.as_str());
     if marker_entry.relative_path != marker::MARKER_FILE_NAME
         || !current_after
             && !legacy_git_sync_after
             && !previous_after
             && !earliest_after
             && !file_tabs_after
+            && !same_value_sentinel
         || earliest_after && marker_entry.before_sha256.is_some()
     {
         return false;
@@ -575,17 +667,6 @@ fn valid_hash(hash: &str) -> bool {
         && hash
             .bytes()
             .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-}
-
-/// 创建单项阻断结果，供只读扫描保留恢复材料并明确拒绝自动继续。
-fn blocked_scan(blocker: DataMigrationBlocker) -> JournalScan {
-    JournalScan {
-        blockers: vec![blocker],
-        recovery_pending: false,
-        committed: false,
-        target_migration_contract: None,
-        archived_operation_ids: Vec::new(),
-    }
 }
 
 /// 保留底层 I/O source 供诊断，同时不在公开错误里带出用户路径。

@@ -8,7 +8,7 @@ use kerminal_application::preferences::{CONFIG_GUIDE, CONFIG_GUIDE_REVISION};
 use tempfile::tempdir;
 
 use super::super::FileEdit;
-use super::plan_configuration_migration_with_host_types;
+use super::plan_configuration_migration_outcome;
 use crate::configuration;
 
 const PREVIOUS_GUIDE: &str =
@@ -106,7 +106,16 @@ fn frozen_recent_guides_upgrade_without_overwriting_user_edits() {
 fn plan_configuration_migration(
     root: &std::path::Path,
 ) -> kerminal_application::AppResult<Vec<FileEdit>> {
-    plan_configuration_migration_with_host_types(root, None)
+    let mut outcome = plan_configuration_migration_outcome(root, None)?;
+    if !outcome.quarantine.is_empty() || !outcome.issues.is_empty() {
+        return Err(kerminal_application::AppError::configuration_corrupt(
+            "配置迁移",
+        ));
+    }
+    outcome
+        .edits
+        .sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
+    Ok(outcome.edits)
 }
 
 /// 写入隔离配置 fixture；父目录只在测试临时根下创建。

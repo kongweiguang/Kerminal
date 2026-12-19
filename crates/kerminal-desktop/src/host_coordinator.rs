@@ -146,6 +146,7 @@ impl HostCoordinator {
         update_service: Option<UpdateService>,
         listener: PrimaryListener,
         restart_options: PluginStartupOptions,
+        config_root: Option<PathBuf>,
     ) -> Self {
         let (sender, receiver) = mpsc::channel(HOST_QUEUE_CAPACITY);
         let sender = HostCoordinatorSender { sender };
@@ -159,6 +160,7 @@ impl HostCoordinator {
             listener.clone(),
             restart_options,
             startup_executable,
+            config_root,
         ));
         Self {
             sender,
@@ -446,6 +448,7 @@ async fn run_host_coordinator(
     listener: std::sync::Arc<AsyncMutex<PrimaryListener>>,
     restart_options: PluginStartupOptions,
     startup_executable: Option<PathBuf>,
+    config_root: Option<PathBuf>,
 ) {
     let mut quiesced = false;
     while let Some(request) = receiver.recv().await {
@@ -485,6 +488,7 @@ async fn run_host_coordinator(
                         deadline,
                         &restart_options,
                         startup_executable.as_deref(),
+                        config_root.as_deref(),
                     )
                 }
                 .await;
@@ -519,6 +523,7 @@ async fn run_host_coordinator(
                         listener: &listener,
                         restart_options: &restart_options,
                         startup_executable: startup_executable.as_deref(),
+                        config_root: config_root.as_deref(),
                     },
                 )
                 .await;
@@ -638,6 +643,7 @@ struct InstallUpdateContext<'a> {
     listener: &'a std::sync::Arc<AsyncMutex<PrimaryListener>>,
     restart_options: &'a PluginStartupOptions,
     startup_executable: Option<&'a Path>,
+    config_root: Option<&'a Path>,
 }
 
 /// 安装重试复用已收尾宿主；Unix 保留单实例入口到安装确认成功，Windows 由安装器安排新版启动。
@@ -656,6 +662,7 @@ async fn install_update(
         listener,
         restart_options,
         startup_executable,
+        config_root,
     } = context;
     if retry {
         if !*quiesced {
@@ -728,14 +735,14 @@ async fn install_update(
             #[cfg(not(target_os = "windows"))]
             {
                 restart_after_install(listener, || {
-                    restart_current_process(restart_options, startup_executable)
+                    restart_current_process(restart_options, startup_executable, config_root)
                 })
                 .await
             }
         }
     };
 
-    let _ = (deadline, restart_options, startup_executable);
+    let _ = (deadline, restart_options, startup_executable, config_root);
     HostResponse::UpdateCompleted {
         update_id,
         version,
@@ -803,11 +810,12 @@ fn restart_extensions_until(
     deadline: Instant,
     options: &PluginStartupOptions,
     startup_executable: Option<&Path>,
+    config_root: Option<&Path>,
 ) -> AppResult<()> {
     if Instant::now() >= deadline {
         return Err(AppError::timeout("等待扩展变更重启"));
     }
-    restart_current_process(options, startup_executable).map_err(|source| {
+    restart_current_process(options, startup_executable, config_root).map_err(|source| {
         AppError::infrastructure_with_source("应用服务已停止，但未能启动 Kerminal。", source)
     })
 }
@@ -821,44 +829,88 @@ fn restart_extensions_until(
 fn restart_current_process(
     options: &PluginStartupOptions,
     startup_executable: Option<&Path>,
+    config_root: Option<&Path>,
 ) -> std::io::Result<()> {
+    restart_command(options, startup_executable, config_root)?
+        .spawn()
+        .map(|_| ())
+}
+
+/// 构造重启命令但不启动进程，便于验证各平台都保留当前活动配置根。
+///
+/// @author kongweiguang
+fn restart_command(
+    options: &PluginStartupOptions,
+    startup_executable: Option<&Path>,
+    config_root: Option<&Path>,
+) -> std::io::Result<Command> {
     let executable = match startup_executable {
         Some(path) => path.to_path_buf(),
         None => std::env::current_exe()?,
     };
     let working_directory = std::env::current_dir()?;
     let arguments = restart_arguments(options)?;
+    restart_command_for_paths(&executable, &working_directory, arguments, config_root)
+}
+
+/// 按当前平台组装命令；显式活动根优先于继承环境，相对根以重启工作目录绝对化。
+///
+/// @author kongweiguang
+fn restart_command_for_paths(
+    executable: &Path,
+    working_directory: &Path,
+    arguments: Vec<OsString>,
+    config_root: Option<&Path>,
+) -> std::io::Result<Command> {
     #[cfg(target_os = "linux")]
     if let Some(mut command) = kerminal_infrastructure::platform::appimage::restart_command(
-        &executable,
+        executable,
         std::env::var_os("APPIMAGE").as_deref(),
-        &working_directory,
+        working_directory,
     )? {
-        let config_root_variable = crate::config_root::CONFIG_ROOT_ENV;
-        if let Some(config_root) =
-            std::env::var_os(config_root_variable).map(std::path::PathBuf::from)
-            && config_root.is_relative()
+        if let Some(root) = config_root {
+            set_restart_config_root(&mut command, root, working_directory);
+        } else if let Some(inherited_root) =
+            std::env::var_os(crate::config_root::CONFIG_ROOT_ENV).map(PathBuf::from)
+            && inherited_root.is_relative()
         {
-            command.env(config_root_variable, config_root.canonicalize()?);
+            command.env(
+                crate::config_root::CONFIG_ROOT_ENV,
+                inherited_root.canonicalize()?,
+            );
         }
-        return command.args(arguments).spawn().map(|_| ());
+        return Ok(command.args(arguments));
     }
     #[cfg(target_os = "macos")]
-    if let Some(bundle_path) = macos_app_bundle_path(&executable) {
-        let config_root = std::env::var_os(crate::config_root::CONFIG_ROOT_ENV);
-        let mut command = macos_bundle_restart_command(
+    if let Some(bundle_path) = macos_app_bundle_path(executable) {
+        let config_root = config_root
+            .map(|root| root.as_os_str().to_os_string())
+            .or_else(|| std::env::var_os(crate::config_root::CONFIG_ROOT_ENV));
+        return macos_bundle_restart_command(
             &bundle_path,
             &arguments,
             config_root.as_deref(),
-            &working_directory,
-        )?;
-        return command.spawn().map(|_| ());
+            working_directory,
+        );
     }
-    Command::new(executable)
-        .args(arguments)
-        .current_dir(working_directory)
-        .spawn()
-        .map(|_| ())
+    let mut command = Command::new(executable);
+    command.args(arguments).current_dir(working_directory);
+    if let Some(root) = config_root {
+        set_restart_config_root(&mut command, root, working_directory);
+    }
+    Ok(command)
+}
+
+/// 为普通及 AppImage 重启命令写入绝对活动根，避免子进程回到原始保护根。
+///
+/// @author kongweiguang
+fn set_restart_config_root(command: &mut Command, root: &Path, working_directory: &Path) {
+    let absolute_root = if root.is_absolute() {
+        root.to_path_buf()
+    } else {
+        working_directory.join(root)
+    };
+    command.env(crate::config_root::CONFIG_ROOT_ENV, absolute_root);
 }
 
 /// 从可执行文件路径识别标准 macOS `<App>.app/Contents/MacOS/<bin>` 包根；非包形态返回 `None`。

@@ -5,7 +5,10 @@
 use std::{collections::HashSet, fs, io, path::Path, str};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use kerminal_application::{AppError, AppResult};
+use kerminal_application::{
+    AppError, AppResult,
+    data_migration::{DataMigrationSubsystem, RecoveryImpact},
+};
 use kerminal_domain::connections::{
     CredentialRef,
     credentials::{CredentialKind, CredentialReference},
@@ -14,8 +17,10 @@ use serde::Deserialize;
 use toml_edit::{DocumentMut, Item, Value};
 
 use super::FileEdit;
+use super::workspace::outcome::PlannerOutcome;
 
 const VAULT_RELATIVE_PATH: &str = "secrets/vault.toml";
+const VAULT_KEY_RELATIVE_PATH: &str = "secrets/vault-key.toml";
 const CURRENT_ALGORITHM: &str = "xchacha20poly1305";
 const NONCE_BYTES: usize = 24;
 const AUTH_TAG_BYTES: usize = 16;
@@ -49,13 +54,153 @@ struct AadUpdate {
     encoded: String,
 }
 
-/// 对固定 vault 文件规划最窄编辑；磁盘备份、CAS 和提交统一由 migration transaction 执行。
+/// 一次迁移中的 vault 规划：损坏库与配套 key 作为同一原子恢复对备份，
+/// 只移除损坏的 vault.toml，让启动以空库继续且保留全部原密文供人工恢复。
 ///
 /// @author kongweiguang
-pub(super) fn plan_vault_migration(root: &Path) -> AppResult<Vec<FileEdit>> {
-    let Some(before) = read_vault(root)? else {
-        return Ok(Vec::new());
+pub(super) fn plan_vault_migration_outcome(root: &Path) -> AppResult<PlannerOutcome> {
+    let mut outcome = PlannerOutcome::new();
+    match inspect_vault_source(root)? {
+        VaultSourceState::Missing => return Ok(outcome),
+        VaultSourceState::Unsafe(detail) => {
+            outcome.push_issue(
+                "unsafe_vault_path",
+                DataMigrationSubsystem::Vault,
+                RecoveryImpact::FeatureUnavailable,
+                Some(VAULT_RELATIVE_PATH.to_owned()),
+                Some(detail.to_owned()),
+            );
+            return Ok(outcome);
+        }
+        VaultSourceState::Regular(before) => match plan_vault_bytes(before) {
+            Ok(Some(edit)) => outcome.push_edit(edit),
+            Ok(None) => {}
+            Err(_) => {
+                outcome.push_quarantine(
+                    DataMigrationSubsystem::Vault,
+                    VAULT_RELATIVE_PATH,
+                    "corrupt_vault",
+                    RecoveryImpact::FeatureUnavailable,
+                    Some("凭据库无法解析或不符合当前格式，已保留原密文".to_owned()),
+                    true,
+                );
+                if has_regular_key_file(root) {
+                    outcome.push_quarantine(
+                        DataMigrationSubsystem::Vault,
+                        VAULT_KEY_RELATIVE_PATH,
+                        "vault_key_preserved",
+                        RecoveryImpact::FeatureUnavailable,
+                        Some("凭据库密钥已随损坏库一起归档".to_owned()),
+                        false,
+                    );
+                }
+            }
+        },
+    }
+    Ok(outcome)
+}
+
+/// 当前 marker 路径只验证 vault 是否可识别；有效库不产生格式迁移编辑，损坏时仍安全隔离。
+///
+/// @author kongweiguang
+pub(super) fn inspect_current_vault_outcome(root: &Path) -> AppResult<PlannerOutcome> {
+    let mut outcome = PlannerOutcome::new();
+    match inspect_vault_source(root)? {
+        VaultSourceState::Missing => {}
+        VaultSourceState::Unsafe(detail) => outcome.push_issue(
+            "unsafe_vault_path",
+            DataMigrationSubsystem::Vault,
+            RecoveryImpact::FeatureUnavailable,
+            Some(VAULT_RELATIVE_PATH.to_owned()),
+            Some(detail.to_owned()),
+        ),
+        VaultSourceState::Regular(before) => {
+            if let Ok(before) = plan_vault_bytes(before) {
+                let _ = before;
+            } else {
+                outcome.push_quarantine(
+                    DataMigrationSubsystem::Vault,
+                    VAULT_RELATIVE_PATH,
+                    "corrupt_vault",
+                    RecoveryImpact::FeatureUnavailable,
+                    Some("凭据库无法解析或不符合当前格式，已保留原密文".to_owned()),
+                    true,
+                );
+                if has_regular_key_file(root) {
+                    outcome.push_quarantine(
+                        DataMigrationSubsystem::Vault,
+                        VAULT_KEY_RELATIVE_PATH,
+                        "vault_key_preserved",
+                        RecoveryImpact::FeatureUnavailable,
+                        Some("凭据库密钥已随损坏库一起归档".to_owned()),
+                        false,
+                    );
+                }
+            }
+        }
+    }
+    Ok(outcome)
+}
+
+enum VaultSourceState {
+    Missing,
+    Unsafe(&'static str),
+    Regular(Vec<u8>),
+}
+
+/// 只读分类 vault 源；路径链接或非普通目录都转为可见提示，不在这里抛错阻断启动。
+fn inspect_vault_source(root: &Path) -> AppResult<VaultSourceState> {
+    let root_metadata = match fs::symlink_metadata(root) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(VaultSourceState::Missing);
+        }
+        Err(error) => return Err(storage_error("读取凭据库根目录失败", error)),
     };
+    if root_metadata.file_type().is_symlink() || !root_metadata.is_dir() {
+        return Ok(VaultSourceState::Unsafe("凭据数据根不是安全目录"));
+    }
+    let secrets_path = root.join("secrets");
+    let secrets_metadata = match fs::symlink_metadata(&secrets_path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(VaultSourceState::Missing);
+        }
+        Err(error) => return Err(storage_error("读取凭据目录失败", error)),
+    };
+    if secrets_metadata.file_type().is_symlink() || !secrets_metadata.is_dir() {
+        return Ok(VaultSourceState::Unsafe("凭据目录不是安全目录"));
+    }
+    let vault_path = root.join(VAULT_RELATIVE_PATH);
+    let vault_metadata = match fs::symlink_metadata(&vault_path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(VaultSourceState::Missing);
+        }
+        Err(error) => return Err(storage_error("读取凭据库文件状态失败", error)),
+    };
+    if vault_metadata.file_type().is_symlink() || !vault_metadata.is_file() {
+        return Ok(VaultSourceState::Unsafe(
+            "凭据库路径不是可安全读取的普通文件",
+        ));
+    }
+    let source = match fs::read(&vault_path) {
+        Ok(source) => source,
+        Err(_) => return Ok(VaultSourceState::Unsafe("凭据库文件不可读取")),
+    };
+    Ok(VaultSourceState::Regular(source))
+}
+
+/// 仅普通文件 key 可进入同一恢复操作；链接或缺失 key 不伪造配对归档。
+fn has_regular_key_file(root: &Path) -> bool {
+    fs::symlink_metadata(root.join(VAULT_KEY_RELATIVE_PATH))
+        .is_ok_and(|metadata| !metadata.file_type().is_symlink() && metadata.is_file())
+}
+
+/// 对已读取的 vault 字节执行现有 schema 1 AAD 规划，供迁移入口与结果分类共用。
+///
+/// @author kongweiguang
+fn plan_vault_bytes(before: Vec<u8>) -> AppResult<Option<FileEdit>> {
     let source = str::from_utf8(&before).map_err(|_| invalid_vault())?;
     let parsed: VaultDocument = toml::from_str(source).map_err(|_| invalid_vault())?;
     if parsed.schema_version != 1 {
@@ -76,7 +221,7 @@ pub(super) fn plan_vault_migration(root: &Path) -> AppResult<Vec<FileEdit>> {
         }
     }
     if updates.is_empty() {
-        return Ok(Vec::new());
+        return Ok(None);
     }
 
     let mut document = source.parse::<DocumentMut>().map_err(|_| invalid_vault())?;
@@ -85,11 +230,11 @@ pub(super) fn plan_vault_migration(root: &Path) -> AppResult<Vec<FileEdit>> {
     if after == before {
         return Err(invalid_vault());
     }
-    Ok(vec![FileEdit {
+    Ok(Some(FileEdit {
         relative_path: VAULT_RELATIVE_PATH.into(),
         before: Some(before),
         after,
-    }])
+    }))
 }
 
 /// 校验每条密文引用与 host 值对象，并仅为缺失 AAD 生成当前 writer 的等价编码。
@@ -238,43 +383,6 @@ fn set_inline_string(table: &mut toml_edit::InlineTable, key: &str, replacement:
     } else {
         table.insert(key, Value::from(replacement));
     }
-}
-
-/// 仅读取 secrets/vault.toml；不打开或推导 vault-key.toml，保证无 key 也能完成元数据迁移。
-///
-/// @author kongweiguang
-fn read_vault(root: &Path) -> AppResult<Option<Vec<u8>>> {
-    let root_metadata = match fs::symlink_metadata(root) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(storage_error("读取凭据库根目录失败", error)),
-    };
-    if root_metadata.file_type().is_symlink() || !root_metadata.is_dir() {
-        return Err(invalid_vault());
-    }
-
-    let secrets_path = root.join("secrets");
-    let secrets_metadata = match fs::symlink_metadata(&secrets_path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(storage_error("读取凭据目录失败", error)),
-    };
-    if secrets_metadata.file_type().is_symlink() || !secrets_metadata.is_dir() {
-        return Err(invalid_vault());
-    }
-
-    let vault_path = root.join(VAULT_RELATIVE_PATH);
-    let vault_metadata = match fs::symlink_metadata(&vault_path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(storage_error("读取凭据库文件状态失败", error)),
-    };
-    if vault_metadata.file_type().is_symlink() || !vault_metadata.is_file() {
-        return Err(invalid_vault());
-    }
-    let source =
-        fs::read(vault_path).map_err(|error| storage_error("读取凭据库文件失败", error))?;
-    Ok(Some(source))
 }
 
 /// 迁移错误只输出静态分类，不把 credential ref、密文或本机路径写入日志。

@@ -8,7 +8,8 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use kerminal_application::{
     connections::{CredentialResolver, ResolvedCredential},
     data_migration::{
-        DataMigrationBlocker, DataMigrationOutcome, DataMigrationReadiness, DataMigrationRepository,
+        DataMigrationOutcome, DataMigrationReadiness, DataMigrationRepository,
+        DataMigrationSubsystem,
     },
 };
 use kerminal_domain::connections::CredentialRef;
@@ -247,9 +248,9 @@ fn absent_aad_field_is_added_without_reserializing_other_fields() {
     assert_eq!(without_new_aad, source);
 }
 
-/// 校验非空错误 AAD 不会被 planner 改写、备份或发布格式标记。
+/// 校验非空错误 AAD 与损坏密文会先验证备份再隔离，启动迁移继续且原件保留。
 #[test]
-fn invalid_nonempty_aad_blocks_migration_without_overwrite() {
+fn invalid_nonempty_aad_is_quarantined_without_overwrite() {
     let original = std::str::from_utf8(FIXTURE_VAULT).expect("fixture 为 UTF-8");
     let expected_aad = BASE64.encode(FIXTURE_REFERENCE.as_bytes());
     let wrong_aad = BASE64.encode(b"credential:kerminal:ssh-host:other-host:target:password:v1");
@@ -262,25 +263,31 @@ fn invalid_nonempty_aad_blocks_migration_without_overwrite() {
         let original_bytes = fs::read(&vault_path).expect("保存错误输入");
         let repository = FileDataMigrationRepository::new(root.path());
 
-        let inspection = repository.inspect().expect("坏 AAD 应转成预检阻断");
-        assert_eq!(inspection.readiness, DataMigrationReadiness::Blocked);
-        assert!(inspection.blockers.iter().any(|blocker| matches!(
-            blocker,
-            DataMigrationBlocker::ManagedDataInvalid { relative_path }
-                if relative_path == "secrets/vault.toml"
-        )));
-        assert!(repository.migrate().is_err());
+        let inspection = repository.inspect().expect("坏 AAD 应转成自愈问题");
+        assert_eq!(inspection.readiness, DataMigrationReadiness::Legacy);
+        assert!(inspection.blockers.is_empty());
+        assert!(inspection.issues.iter().any(|issue| {
+            issue.subsystem == DataMigrationSubsystem::Vault && issue.code == "corrupt_vault"
+        }));
+        let report = repository.migrate().expect("坏 AAD 应自愈隔离");
+        let originals = report
+            .recovery_summary
+            .as_ref()
+            .and_then(|summary| summary.recovery_dir_relative_path.as_deref())
+            .map(|dir| root.path().join(dir).join("originals"))
+            .expect("损坏 vault 应进入恢复目录");
         assert_eq!(
-            fs::read(vault_path).expect("错误输入仍保留"),
+            fs::read(originals.join("secrets/vault.toml")).expect("错误输入备份保留"),
             original_bytes
         );
-        assert!(!root.path().join(".kerminal-format.toml").exists());
+        assert!(!vault_path.exists());
+        assert!(root.path().join(".kerminal-format.toml").exists());
     }
 }
 
-/// 校验未来 vault schema 进入可见阻断状态，不被一次性迁移重序列化或覆盖。
+/// 校验未来 vault schema 先验证备份再隔离，不被重序列化或覆盖。
 #[test]
-fn future_vault_schema_blocks_migration_without_overwrite() {
+fn future_vault_schema_is_quarantined_without_overwrite() {
     let root = tempfile::tempdir().expect("隔离迁移根可创建");
     let original = std::str::from_utf8(FIXTURE_VAULT).expect("fixture 为 UTF-8");
     let source = original.replacen("schema_version = 1", "schema_version = 2", 1);
@@ -289,12 +296,23 @@ fn future_vault_schema_blocks_migration_without_overwrite() {
     let original_bytes = fs::read(&vault_path).expect("保存未来 schema 输入");
     let repository = FileDataMigrationRepository::new(root.path());
 
-    let inspection = repository.inspect().expect("未来 schema 应转成预检阻断");
-    assert_eq!(inspection.readiness, DataMigrationReadiness::Blocked);
-    assert!(repository.migrate().is_err());
+    let inspection = repository.inspect().expect("未来 schema 应转成自愈问题");
+    assert_eq!(inspection.readiness, DataMigrationReadiness::Legacy);
+    assert!(inspection.blockers.is_empty());
+    assert!(inspection.issues.iter().any(|issue| {
+        issue.subsystem == DataMigrationSubsystem::Vault && issue.code == "corrupt_vault"
+    }));
+    let report = repository.migrate().expect("未来 schema 应自愈隔离");
+    let originals = report
+        .recovery_summary
+        .as_ref()
+        .and_then(|summary| summary.recovery_dir_relative_path.as_deref())
+        .map(|dir| root.path().join(dir).join("originals"))
+        .expect("未来 vault 应进入恢复目录");
     assert_eq!(
-        fs::read(vault_path).expect("未来格式文件仍保留"),
+        fs::read(originals.join("secrets/vault.toml")).expect("未来格式备份保留"),
         original_bytes
     );
-    assert!(!root.path().join(".kerminal-format.toml").exists());
+    assert!(!vault_path.exists());
+    assert!(root.path().join(".kerminal-format.toml").exists());
 }

@@ -13,6 +13,7 @@ use std::{
 use kerminal_application::{
     AppError, AppResult,
     agents::{builtin_resume_argv, initial_provider_session},
+    data_migration::{DataMigrationIssue, DataMigrationSubsystem, RecoveryImpact},
 };
 use kerminal_domain::{
     agents::{
@@ -26,7 +27,8 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 use toml_edit::{DocumentMut, Item, TableLike, Value as TomlValue, value};
 
-use super::FileEdit;
+use super::workspace::outcome::PlannerOutcome;
+use super::{FileEdit, recovery::QuarantineItemPlan};
 
 const SESSIONS_RELATIVE: &str = "agents/sessions";
 const JOURNAL_FILE: &str = ".agent-workspace-transaction.json";
@@ -172,64 +174,277 @@ impl From<AgentSessionTargetDocument> for AgentTargetBinding {
     }
 }
 
-/// 已知 Profile 映射贯穿每个会话；未知 Agent 扩展与引用仍保留原文。
-pub(super) fn plan_agent_migration_with_profiles(
+/// 已知 Profile 映射贯穿每个会话；损坏会话/上下文/临时文件逐项验证备份隔离，其他会话正常迁移。
+///
+/// @author kongweiguang
+pub(super) fn plan_agent_migration_with_profiles_outcome(
     root: &Path,
     profile_mapping: &BTreeMap<String, String>,
-) -> AppResult<Vec<FileEdit>> {
+) -> AppResult<PlannerOutcome> {
+    let mut outcome = PlannerOutcome::new();
     let Some(canonical_root) = canonical_root_if_present(root)? else {
-        return Ok(Vec::new());
+        return Ok(outcome);
     };
-    let Some(agents_root) = existing_directory(&canonical_root.join("agents"), &canonical_root)?
-    else {
-        return Ok(Vec::new());
+    let agents_root = match existing_directory(&canonical_root.join("agents"), &canonical_root) {
+        Ok(Some(dir)) => dir,
+        Ok(None) => return Ok(outcome),
+        Err(_) => {
+            outcome.push_issue(
+                "unsafe_agent_root",
+                DataMigrationSubsystem::Agents,
+                RecoveryImpact::Notice,
+                Some("agents".to_owned()),
+                Some("Agent 数据目录不是安全目录".to_owned()),
+            );
+            return Ok(outcome);
+        }
     };
-    let Some(sessions_root) = existing_directory(&agents_root.join("sessions"), &canonical_root)?
-    else {
-        return Ok(Vec::new());
+    let sessions_root = match existing_directory(&agents_root.join("sessions"), &canonical_root) {
+        Ok(Some(dir)) => dir,
+        Ok(None) => return Ok(outcome),
+        Err(_) => {
+            outcome.push_issue(
+                "unsafe_agent_root",
+                DataMigrationSubsystem::Agents,
+                RecoveryImpact::Notice,
+                Some(SESSIONS_RELATIVE.to_owned()),
+                Some("Agent 会话目录不是安全目录".to_owned()),
+            );
+            return Ok(outcome);
+        }
     };
 
     let mut entries = Vec::new();
-    for entry in fs::read_dir(&sessions_root).map_err(migration_io_error)? {
-        let entry = entry.map_err(migration_io_error)?;
-        if entries.len() >= MAX_SESSION_COUNT {
-            return Err(migration_corrupt());
+    match fs::read_dir(&sessions_root) {
+        Ok(reader) => {
+            for entry in reader {
+                let Ok(entry) = entry else {
+                    continue;
+                };
+                if entries.len() >= MAX_SESSION_COUNT {
+                    outcome.push_issue(
+                        "agent_session_limit_exceeded",
+                        DataMigrationSubsystem::Agents,
+                        RecoveryImpact::Notice,
+                        Some(SESSIONS_RELATIVE.to_owned()),
+                        Some("Agent 会话数量超出迁移上限，其余会话已跳过".to_owned()),
+                    );
+                    break;
+                }
+                entries.push(entry);
+            }
         }
-        entries.push(entry);
+        Err(_) => {
+            outcome.push_issue(
+                "unsafe_agent_root",
+                DataMigrationSubsystem::Agents,
+                RecoveryImpact::Notice,
+                Some(SESSIONS_RELATIVE.to_owned()),
+                Some("Agent 会话目录不可读取".to_owned()),
+            );
+            return Ok(outcome);
+        }
     }
     entries.sort_by_key(|entry| entry.file_name());
 
-    let mut edits = Vec::new();
     let mut read_bytes = 0usize;
     for entry in entries {
-        let file_type = entry.file_type().map_err(migration_io_error)?;
+        let Some(raw_id) = entry.file_name().into_string().ok() else {
+            outcome.push_issue(
+                "unsafe_agent_session_entry",
+                DataMigrationSubsystem::Agents,
+                RecoveryImpact::Notice,
+                Some(SESSIONS_RELATIVE.to_owned()),
+                Some("Agent 会话目录名不是有效文本".to_owned()),
+            );
+            continue;
+        };
+        let relative_entry = PathBuf::from(SESSIONS_RELATIVE).join(&raw_id);
+        let file_type = match entry.file_type() {
+            Ok(file_type) => file_type,
+            Err(_) => continue,
+        };
         if file_type.is_symlink() {
-            return Err(migration_corrupt());
-        }
-        if !file_type.is_dir() {
+            outcome.push_issue(
+                "unsafe_agent_session_entry",
+                DataMigrationSubsystem::Agents,
+                RecoveryImpact::Notice,
+                Some(relative_entry.to_string_lossy().replace('\\', "/")),
+                Some("Agent 会话路径包含符号链接".to_owned()),
+            );
             continue;
         }
-        let raw_id = entry
-            .file_name()
-            .into_string()
-            .map_err(|_| migration_corrupt())?;
-        let id = AgentSessionId::parse(&raw_id).map_err(|_| migration_corrupt())?;
-        validate_session_path_id(&id)?;
-        let session_root = fs::canonicalize(entry.path()).map_err(migration_io_error)?;
-        if !session_root.starts_with(&canonical_root) || !session_root.starts_with(&sessions_root) {
-            return Err(migration_corrupt());
+        if !file_type.is_dir() {
+            if is_agent_temp_name(&raw_id) {
+                push_agent_temp_plan(&mut outcome, &relative_entry, &raw_id);
+            } else {
+                outcome.push_quarantine(
+                    DataMigrationSubsystem::Agents,
+                    relative_entry,
+                    "unexpected_agent_session_entry",
+                    RecoveryImpact::Notice,
+                    Some("Agent 会话目录下存在未识别的文件，已归档".to_owned()),
+                    true,
+                );
+            }
+            continue;
         }
-        reject_pending_agent_transaction(&session_root, &canonical_root)?;
-        plan_one_session(
+        let id = match AgentSessionId::parse(&raw_id) {
+            Ok(id) if validate_session_path_id(&id).is_ok() => id,
+            _ => {
+                if is_safe_relative_component(&raw_id) {
+                    outcome.push_quarantine(
+                        DataMigrationSubsystem::Agents,
+                        relative_entry,
+                        "corrupt_agent_session",
+                        RecoveryImpact::FeatureUnavailable,
+                        Some("Agent 会话标识无效，已整体归档".to_owned()),
+                        true,
+                    );
+                }
+                continue;
+            }
+        };
+        let session_root = match fs::canonicalize(entry.path()) {
+            Ok(path) if path.starts_with(&canonical_root) && path.starts_with(&sessions_root) => {
+                path
+            }
+            _ => {
+                outcome.push_issue(
+                    "unsafe_agent_session_entry",
+                    DataMigrationSubsystem::Agents,
+                    RecoveryImpact::Notice,
+                    Some(relative_entry.to_string_lossy().replace('\\', "/")),
+                    Some("Agent 会话目录越过数据根或不可读取".to_owned()),
+                );
+                continue;
+            }
+        };
+
+        if quarantine_stale_agent_temp_files(
             &canonical_root,
             &session_root,
+            &relative_entry,
+            &mut outcome,
+        ) {
+            // 暂存/事务文件已进入本轮隔离计划，下一轮会在干净会话目录上重新规划。
+            continue;
+        }
+        match plan_one_session_salvage(
+            &canonical_root,
+            &session_root,
+            &relative_entry,
             &id,
             &mut read_bytes,
-            &mut edits,
             profile_mapping,
-        )?;
+        ) {
+            SessionSalvageResult::Salvaged(salvage) => {
+                outcome.edits.extend(salvage.edits);
+                for plan in salvage.quarantine {
+                    outcome.push_quarantine_plan(plan);
+                }
+                outcome.issues.extend(salvage.issues);
+            }
+            SessionSalvageResult::Corrupt(detail) => {
+                outcome.push_quarantine(
+                    DataMigrationSubsystem::Agents,
+                    relative_entry,
+                    "corrupt_agent_session",
+                    RecoveryImpact::FeatureUnavailable,
+                    Some(detail.to_owned()),
+                    true,
+                );
+            }
+        }
     }
-    Ok(edits)
+    Ok(outcome)
+}
+
+struct SessionSalvage {
+    edits: Vec<FileEdit>,
+    quarantine: Vec<QuarantineItemPlan>,
+    issues: Vec<DataMigrationIssue>,
+}
+
+enum SessionSalvageResult {
+    Salvaged(SessionSalvage),
+    Corrupt(&'static str),
+}
+
+/// 会话根与 context 目录中的 Agent Store 临时文件先备份隔离，避免在混合提交态上继续规划。
+fn quarantine_stale_agent_temp_files(
+    canonical_root: &Path,
+    session_root: &Path,
+    relative_session: &Path,
+    outcome: &mut PlannerOutcome,
+) -> bool {
+    let mut found = false;
+    let mut directories = vec![(session_root.to_path_buf(), relative_session.to_path_buf())];
+    if let Ok(Some(context_root)) =
+        existing_directory(&session_root.join("context"), canonical_root)
+    {
+        directories.push((context_root, relative_session.join("context")));
+    }
+    for (directory, relative_directory) in directories {
+        let Ok(entries) = fs::read_dir(&directory) else {
+            continue;
+        };
+        let mut entries = entries.filter_map(Result::ok).collect::<Vec<_>>();
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            let Some(name) = entry.file_name().into_string().ok() else {
+                continue;
+            };
+            if !is_agent_temp_name(&name) {
+                continue;
+            }
+            found = true;
+            let relative = relative_directory.join(&name);
+            match entry.file_type() {
+                Ok(file_type) if !file_type.is_symlink() && file_type.is_file() => {
+                    push_agent_temp_plan(outcome, &relative, &name);
+                }
+                Ok(_) => outcome.push_issue(
+                    "unsafe_agent_temp_path",
+                    DataMigrationSubsystem::Agents,
+                    RecoveryImpact::Notice,
+                    Some(relative.to_string_lossy().replace('\\', "/")),
+                    Some("Agent 临时文件不是可安全归档的普通文件".to_owned()),
+                ),
+                Err(_) => {}
+            }
+        }
+    }
+    found
+}
+
+fn is_agent_temp_name(name: &str) -> bool {
+    name == JOURNAL_FILE || name.ends_with(STAGE_SUFFIX)
+}
+
+fn push_agent_temp_plan(outcome: &mut PlannerOutcome, relative: &Path, name: &str) {
+    let reason = if name == JOURNAL_FILE {
+        "stale_agent_workspace_transaction"
+    } else {
+        "stale_agent_stage"
+    };
+    outcome.push_quarantine(
+        DataMigrationSubsystem::Agents,
+        relative,
+        reason,
+        RecoveryImpact::Notice,
+        Some("未完成的 Agent 临时文件已归档并清理".to_owned()),
+        true,
+    );
+}
+
+fn is_safe_relative_component(value: &str) -> bool {
+    !value.is_empty()
+        && value != "."
+        && value != ".."
+        && !value.contains('/')
+        && !value.contains('\\')
+        && !value.contains(':')
 }
 
 /// 只接受可作为单一路径组件的 session id，保持 Store 的旧标识语义并阻断路径跳转。
@@ -287,75 +502,56 @@ fn canonical_root_if_present(root: &Path) -> AppResult<Option<PathBuf>> {
     }
 }
 
-/// 一个 session 内只读取固定元数据/context 文件，并先拒绝未恢复的 Agent Store journal 或 staging。
+/// 单会话 salvage：session/provider 不可恢复时隔离整个目录，仅 context 损坏时只隔离该上下文。
+///
+/// 先完成会话名称身份校验再读取固定文件；所有中间编辑只存在于返回值，失败时不泄漏半成品。
 ///
 /// @author kongweiguang
-fn reject_pending_agent_transaction(session_root: &Path, canonical_root: &Path) -> AppResult<()> {
-    let journal = session_root.join(JOURNAL_FILE);
-    match fs::symlink_metadata(&journal) {
-        Ok(_) => return Err(migration_corrupt()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(migration_io_error(error)),
-    }
-    if contains_agent_stage(session_root)? {
-        return Err(migration_corrupt());
-    }
-    if let Some(context_root) = existing_directory(&session_root.join("context"), canonical_root)?
-        && contains_agent_stage(&context_root)?
-    {
-        return Err(migration_corrupt());
-    }
-    Ok(())
-}
-
-/// 只检查 Agent Store 保留的 stage 后缀，不递归扫描工作区或第三方 Agent 文件。
-///
-/// @author kongweiguang
-fn contains_agent_stage(directory: &Path) -> AppResult<bool> {
-    for entry in fs::read_dir(directory).map_err(migration_io_error)? {
-        let entry = entry.map_err(migration_io_error)?;
-        let name = entry.file_name();
-        if name.to_string_lossy().ends_with(STAGE_SUFFIX) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-/// 先校验 session/provider 身份和权限一致性，再为旧字段与运行态引用生成精确 CAS edit。
-///
-/// @author kongweiguang
-fn plan_one_session(
+fn plan_one_session_salvage(
     canonical_root: &Path,
     session_root: &Path,
+    relative_session: &Path,
     expected_id: &AgentSessionId,
     read_bytes: &mut usize,
-    edits: &mut Vec<FileEdit>,
     profile_mapping: &BTreeMap<String, String>,
-) -> AppResult<()> {
-    let session_bytes = read_required_document(
+) -> SessionSalvageResult {
+    let session_bytes = match read_optional_document(
         canonical_root,
         session_root,
         Path::new("session.toml"),
         MAX_SESSION_FILE_BYTES,
         read_bytes,
-    )?;
-    let session_text = std::str::from_utf8(&session_bytes).map_err(|_| migration_corrupt())?;
-    let session_file: AgentSessionDocument =
-        toml::from_str(session_text).map_err(|_| migration_corrupt())?;
+    ) {
+        Ok(Some(bytes)) => bytes,
+        _ => return SessionSalvageResult::Corrupt("Agent 会话元数据缺失或不可读取"),
+    };
+    let Ok(session_text) = std::str::from_utf8(&session_bytes) else {
+        return SessionSalvageResult::Corrupt("Agent 会话元数据不是有效 UTF-8");
+    };
+    let session_file: AgentSessionDocument = match toml::from_str(session_text) {
+        Ok(document) => document,
+        Err(_) => return SessionSalvageResult::Corrupt("Agent 会话元数据无法解析"),
+    };
     let scope_was_missing = session_file.scope.is_none();
-    let mut session = session_file.restore()?;
+    let mut session = match session_file.restore() {
+        Ok(session) => session,
+        Err(_) => return SessionSalvageResult::Corrupt("Agent 会话领域校验失败"),
+    };
     if session.agent_session_id.as_str() != expected_id.as_str() {
-        return Err(migration_corrupt());
+        return SessionSalvageResult::Corrupt("Agent 会话身份与目录不一致");
     }
-    if let Some(provider_edit) = provider_document_migration(
+
+    let mut edits = Vec::new();
+    match provider_document_migration(
         canonical_root,
         session_root,
         expected_id,
         &session,
         read_bytes,
-    )? {
-        edits.push(provider_edit);
+    ) {
+        Ok(Some(provider_edit)) => edits.push(provider_edit),
+        Ok(None) => {}
+        Err(_) => return SessionSalvageResult::Corrupt("Agent provider 元数据损坏"),
     }
 
     if scope_was_missing {
@@ -368,18 +564,30 @@ fn plan_one_session(
         session.scope = Some(scope);
     }
 
-    let mut document = session_text
-        .parse::<DocumentMut>()
-        .map_err(|_| migration_corrupt())?;
-    let mut session_changed = normalize_target_aliases(&mut document)?;
-    session_changed |= remap_session_profile_target(&mut document, profile_mapping)?;
-    session_changed |= normalize_session_scope(
-        &mut document,
-        session.scope.as_ref().ok_or_else(migration_corrupt)?,
-        scope_was_missing,
-    )?;
+    let mut document = match session_text.parse::<DocumentMut>() {
+        Ok(document) => document,
+        Err(_) => return SessionSalvageResult::Corrupt("Agent 会话元数据无法解析"),
+    };
+    let mut session_changed = match normalize_target_aliases(&mut document) {
+        Ok(changed) => changed,
+        Err(_) => return SessionSalvageResult::Corrupt("Agent 会话目标字段不兼容"),
+    };
+    session_changed |= match remap_session_profile_target(&mut document, profile_mapping) {
+        Ok(changed) => changed,
+        Err(_) => return SessionSalvageResult::Corrupt("Agent 会话目标字段不兼容"),
+    };
+    let Some(scope) = session.scope.as_ref() else {
+        return SessionSalvageResult::Corrupt("Agent 会话缺少目标归属");
+    };
+    session_changed |= match normalize_session_scope(&mut document, scope, scope_was_missing) {
+        Ok(changed) => changed,
+        Err(_) => return SessionSalvageResult::Corrupt("Agent 会话目标归属不兼容"),
+    };
     if session.status == AgentSessionStatus::Active {
-        session.mark_cli_stale(unix_timestamp_seconds()?);
+        let Ok(now) = unix_timestamp_seconds() else {
+            return SessionSalvageResult::Corrupt("Agent 迁移时钟不可用");
+        };
+        session.mark_cli_stale(now);
         document["status"] = value("stale");
         document["updated_at"] = value(session.updated_at.clone());
         session_changed = true;
@@ -393,34 +601,128 @@ fn plan_one_session(
         ));
     }
 
-    plan_context_edit(
-        canonical_root,
-        session_root,
-        expected_id,
+    let mut quarantine = Vec::new();
+    let mut issues = Vec::new();
+    let contexts = [
         Path::new("context/mcp-endpoint.json"),
-        read_bytes,
-        edits,
-        migrate_mcp_endpoint_context,
-    )?;
-    plan_context_edit(
-        canonical_root,
-        session_root,
-        expected_id,
         Path::new("context/target-binding.json"),
-        read_bytes,
+        Path::new("context/terminal-snapshot.json"),
+    ];
+    for relative in contexts {
+        let transform_result = match relative.to_str() {
+            Some("context/mcp-endpoint.json") => plan_context_salvage(
+                canonical_root,
+                session_root,
+                expected_id,
+                relative,
+                read_bytes,
+                &mut edits,
+                migrate_mcp_endpoint_context,
+            ),
+            Some("context/target-binding.json") => plan_context_salvage(
+                canonical_root,
+                session_root,
+                expected_id,
+                relative,
+                read_bytes,
+                &mut edits,
+                |bytes, id| {
+                    migrate_target_binding_context_with_profiles(bytes, id, profile_mapping)
+                },
+            ),
+            _ => plan_context_salvage(
+                canonical_root,
+                session_root,
+                expected_id,
+                relative,
+                read_bytes,
+                &mut edits,
+                migrate_terminal_snapshot_context,
+            ),
+        };
+        match transform_result {
+            ContextSalvage::Clean => {}
+            ContextSalvage::Quarantine => {
+                quarantine.push(QuarantineItemPlan {
+                    subsystem: DataMigrationSubsystem::Agents,
+                    relative_path: relative_session.join(relative),
+                    reason_code: "corrupt_agent_context".to_owned(),
+                    impact: RecoveryImpact::Notice,
+                    detail: Some("Agent 会话上下文损坏或不兼容，已单独归档".to_owned()),
+                    remove_after_backup: true,
+                });
+            }
+            ContextSalvage::UnsafePath => issues.push(DataMigrationIssue {
+                code: "unsafe_agent_context_path".to_owned(),
+                subsystem: DataMigrationSubsystem::Agents,
+                impact: RecoveryImpact::Notice,
+                relative_path: Some(
+                    relative_session
+                        .join(relative)
+                        .to_string_lossy()
+                        .replace('\\', "/"),
+                ),
+                auto_recoverable: true,
+                detail: Some("Agent 会话上下文路径不是可安全归档的普通文件".to_owned()),
+                suggested_actions: vec![
+                    kerminal_application::data_migration::RecoveryAction::Retry,
+                    kerminal_application::data_migration::RecoveryAction::OpenDataDirectory,
+                ],
+            }),
+        }
+    }
+    SessionSalvageResult::Salvaged(SessionSalvage {
         edits,
-        |bytes, id| migrate_target_binding_context_with_profiles(bytes, id, profile_mapping),
-    )?;
-    plan_context_edit(
+        quarantine,
+        issues,
+    })
+}
+
+enum ContextSalvage {
+    Clean,
+    Quarantine,
+    UnsafePath,
+}
+
+/// 单个 context 文件独立转换；读取/解析失败只返回该文件隔离结果，不影响会话主体。
+fn plan_context_salvage(
+    canonical_root: &Path,
+    session_root: &Path,
+    id: &AgentSessionId,
+    relative_path: &Path,
+    read_bytes: &mut usize,
+    edits: &mut Vec<FileEdit>,
+    transform: impl FnOnce(&[u8], &AgentSessionId) -> AppResult<Option<Vec<u8>>>,
+) -> ContextSalvage {
+    match read_optional_document(
         canonical_root,
         session_root,
-        expected_id,
-        Path::new("context/terminal-snapshot.json"),
+        relative_path,
+        MAX_CONTEXT_FILE_BYTES,
         read_bytes,
-        edits,
-        migrate_terminal_snapshot_context,
-    )?;
-    Ok(())
+    ) {
+        Ok(None) => ContextSalvage::Clean,
+        Ok(Some(before)) => match transform(&before, id) {
+            Ok(Some(after)) => {
+                edits.push(file_edit(id, relative_path, before, after));
+                ContextSalvage::Clean
+            }
+            Ok(None) => ContextSalvage::Clean,
+            Err(_) => ContextSalvage::Quarantine,
+        },
+        Err(_) => {
+            if is_regular_file_without_symlink(&session_root.join(relative_path)) {
+                ContextSalvage::Quarantine
+            } else {
+                ContextSalvage::UnsafePath
+            }
+        }
+    }
+}
+
+fn is_regular_file_without_symlink(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .is_ok_and(|metadata| !metadata.file_type().is_symlink() && metadata.is_file())
 }
 
 /// 会话只改明确的 profile: 目标并保留 TOML 注释，其他 target_ref 不按字符串猜测。
@@ -653,54 +955,6 @@ fn normalize_missing_builtin_resume_command(
     builtin_resume_argv(provider.provider, provider.provider_session_id.as_deref())?;
     provider.resume_command = Some(command);
     Ok(true)
-}
-
-/// 读取固定文档并在需要改写时保留原字节作为 core 的 CAS 基线。
-///
-/// @author kongweiguang
-fn plan_context_edit(
-    canonical_root: &Path,
-    session_root: &Path,
-    id: &AgentSessionId,
-    relative_path: &Path,
-    read_bytes: &mut usize,
-    edits: &mut Vec<FileEdit>,
-    transform: impl FnOnce(&[u8], &AgentSessionId) -> AppResult<Option<Vec<u8>>>,
-) -> AppResult<()> {
-    let Some(before) = read_optional_document(
-        canonical_root,
-        session_root,
-        relative_path,
-        MAX_CONTEXT_FILE_BYTES,
-        read_bytes,
-    )?
-    else {
-        return Ok(());
-    };
-    if let Some(after) = transform(&before, id)? {
-        edits.push(file_edit(id, relative_path, before, after));
-    }
-    Ok(())
-}
-
-/// 仅按固定相对路径读取普通文件，验证大小和 canonical containment，不创建目录或写入任何内容。
-///
-/// @author kongweiguang
-fn read_required_document(
-    canonical_root: &Path,
-    session_root: &Path,
-    relative_path: &Path,
-    maximum_bytes: u64,
-    total_bytes: &mut usize,
-) -> AppResult<Vec<u8>> {
-    read_optional_document(
-        canonical_root,
-        session_root,
-        relative_path,
-        maximum_bytes,
-        total_bytes,
-    )?
-    .ok_or_else(migration_corrupt)
 }
 
 /// 缺失固定 context/provider 文件保持缺失；任何已存在的非普通文件、超限或越界路径均失败。

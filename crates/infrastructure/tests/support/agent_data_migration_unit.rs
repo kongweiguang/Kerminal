@@ -20,7 +20,14 @@ use crate::agents::FileAgentWorkspaceRepository;
 ///
 /// @author kongweiguang
 fn plan_agent_migration(root: &Path) -> kerminal_application::AppResult<Vec<super::FileEdit>> {
-    super::plan_agent_migration_with_profiles(root, &std::collections::BTreeMap::new())
+    let outcome = super::plan_agent_migration_with_profiles_outcome(
+        root,
+        &std::collections::BTreeMap::new(),
+    )?;
+    if !outcome.quarantine.is_empty() || !outcome.issues.is_empty() {
+        return Err(super::migration_corrupt());
+    }
+    Ok(outcome.edits)
 }
 
 /// 在临时根下写入当前 Store 可读取的 session.toml，并返回固定会话目录。
@@ -1202,7 +1209,8 @@ async fn pi_resume_migration_rejects_recorded_id_without_rewriting_provider_file
 
     let error = plan_agent_migration(root)
         .expect_err("Pi identity must not be normalized into an unusable default command");
-    assert_eq!(error.public_code(), PublicErrorCode::Unsupported);
+    // 自愈改造后旧严格入口将损坏/不可迁移会话归类为配置损坏；核心迁移改为隔离该会话目录。
+    assert_eq!(error.public_code(), PublicErrorCode::ConfigurationCorrupt);
     assert_eq!(
         fs::read(&session_path).expect("Pi session bytes remain unchanged"),
         pi_session.as_bytes()

@@ -11,6 +11,7 @@ use std::{
 
 use kerminal_application::{
     AppError, AppResult,
+    data_migration::{DataMigrationSubsystem, RecoveryImpact},
     local_shells::{LocalShellCandidate, LocalShellDiscovery},
     preferences::DefaultLocalShellProvider,
 };
@@ -19,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroize;
 
+use super::workspace::outcome::PlannerOutcome;
 use super::{FileEdit, journal};
 use crate::{
     configuration,
@@ -48,6 +50,8 @@ struct LegacyProfile {
     updated_at: String,
     #[serde(skip)]
     source: Vec<u8>,
+    #[serde(skip)]
+    had_group_field: bool,
 }
 
 impl Drop for LegacyProfile {
@@ -116,8 +120,15 @@ pub(super) enum ProfileHostMode {
 
 /// 同一映射供 workspace、Agent 与主机快照共同使用，避免独立生成不同 ID。
 pub(super) struct ProfileHostPlan {
+    #[allow(dead_code)]
     pub(super) mapping: BTreeMap<String, String>,
     pub(super) edits: Vec<FileEdit>,
+}
+
+/// 原地迁移的 salvage 结果：保留稳定映射，同时携带损坏文件隔离计划与提示。
+pub(super) struct ProfileHostSalvagePlan {
+    pub(super) mapping: BTreeMap<String, String>,
+    pub(super) outcome: PlannerOutcome,
 }
 
 #[derive(Serialize)]
@@ -225,18 +236,98 @@ pub(super) fn plan_profile_hosts(
     imported_groups: &BTreeSet<String>,
     mode: ProfileHostMode,
 ) -> AppResult<ProfileHostPlan> {
-    let profiles = read_legacy_profiles(source_root)?;
+    let plan = plan_profile_hosts_internal(
+        source_root,
+        target_root,
+        vault_edits,
+        imported_groups,
+        mode,
+        false,
+    )?;
+    if !plan.outcome.quarantine.is_empty() {
+        return Err(AppError::conflict(
+            "Profile 或主机分组迁移存在不可自动隔离的损坏项",
+        ));
+    }
+    Ok(ProfileHostPlan {
+        mapping: plan.mapping,
+        edits: plan.outcome.edits,
+    })
+}
+
+/// 原地迁移逐文件 salvages：损坏 Profile/分组独立隔离，悬空分组引用清除为未分组，其他配置继续迁移。
+///
+/// @author kongweiguang
+pub(super) fn plan_profile_hosts_outcome(
+    source_root: &Path,
+    target_root: &Path,
+    vault_edits: &mut Vec<FileEdit>,
+    imported_groups: &BTreeSet<String>,
+    mode: ProfileHostMode,
+) -> AppResult<ProfileHostSalvagePlan> {
+    plan_profile_hosts_internal(
+        source_root,
+        target_root,
+        vault_edits,
+        imported_groups,
+        mode,
+        true,
+    )
+}
+
+/// 同一映射与主机创建逻辑由严格导入和自愈迁移共用，仅损坏文件处理策略不同。
+#[allow(clippy::too_many_arguments)]
+fn plan_profile_hosts_internal(
+    source_root: &Path,
+    target_root: &Path,
+    vault_edits: &mut Vec<FileEdit>,
+    imported_groups: &BTreeSet<String>,
+    mode: ProfileHostMode,
+    salvage: bool,
+) -> AppResult<ProfileHostSalvagePlan> {
+    let mut outcome = PlannerOutcome::new();
+    let mut profiles = if salvage {
+        read_legacy_profiles_salvage(source_root, &mut outcome)
+    } else {
+        read_legacy_profiles(source_root)?
+    };
+    let source_identity = source_identity(source_root)?;
+    let (mut groups, quarantined_hosts) = if salvage {
+        let groups = group_ids_salvage(target_root, &mut outcome);
+        let quarantined_hosts = scan_corrupt_host_files(target_root, &mut outcome);
+        (groups, quarantined_hosts)
+    } else {
+        (group_ids(target_root)?, BTreeSet::new())
+    };
+    // 后续读取现有主机时必须跳过这些已进入隔离计划的文件，同时 occupied 仍保留其 stem ID，
+    // 避免损坏的 local-* 文件阻断有效 Profile 迁移或造成文件名冲突。
+    groups.extend(imported_groups.iter().cloned());
+    if salvage {
+        for profile in &mut profiles {
+            if profile
+                .sidebar_group_id
+                .as_ref()
+                .is_some_and(|id| !groups.contains(id))
+            {
+                profile.sidebar_group_id = None;
+                outcome.push_issue(
+                    "dangling_profile_group_cleared",
+                    DataMigrationSubsystem::Configuration,
+                    RecoveryImpact::Notice,
+                    Some(format!("profiles/{}.toml", profile.id)),
+                    Some("Profile 引用的主机分组不存在，已清除分组引用".to_owned()),
+                );
+            }
+        }
+    }
     if profiles.is_empty() {
-        return Ok(ProfileHostPlan {
+        return Ok(ProfileHostSalvagePlan {
             mapping: BTreeMap::new(),
-            edits: Vec::new(),
+            outcome,
         });
     }
-    let source_identity = source_identity(source_root)?;
-    let mut groups = group_ids(target_root)?;
-    groups.extend(imported_groups.iter().cloned());
     let mut occupied = existing_host_paths(target_root)?;
-    let existing_hosts = existing_migrated_hosts(&occupied)?;
+    let existing_hosts = existing_migrated_hosts(&occupied, &quarantined_hosts)?;
     let normalized_vault = vault_edits.first().map(|edit| edit.after.as_slice());
     let mut mapping = BTreeMap::new();
     let mut create = Vec::new();
@@ -269,10 +360,11 @@ pub(super) fn plan_profile_hosts(
         ) {
             continue;
         }
-        if profile
-            .sidebar_group_id
-            .as_ref()
-            .is_some_and(|id| !groups.contains(id))
+        if !salvage
+            && profile
+                .sidebar_group_id
+                .as_ref()
+                .is_some_and(|id| !groups.contains(id))
         {
             return Err(AppError::conflict("本地主机的旧分组不存在，迁移未执行"));
         }
@@ -367,7 +459,9 @@ pub(super) fn plan_profile_hosts(
     }
     if matches!(mode, ProfileHostMode::InPlace { .. }) {
         for profile in &profiles {
-            if profile.sidebar_group_id.is_none() {
+            // 仅原本就没有分组字段的 Profile 生成无改写哨兵；有字段的由配置迁移统一移除，
+            // 避免同一路径出现两份 CAS 编辑，也确保悬空分组字段被清零。
+            if profile.sidebar_group_id.is_none() && !profile.had_group_field {
                 let path = ConfigDocumentPath::Profile(profile.id.clone());
                 edits.push(FileEdit {
                     relative_path: path
@@ -379,9 +473,9 @@ pub(super) fn plan_profile_hosts(
             }
         }
     }
-    Ok(ProfileHostPlan { mapping, edits })
+    outcome.edits.extend(edits);
+    Ok(ProfileHostSalvagePlan { mapping, outcome })
 }
-
 /// 只接受根内普通 Profile 文件和稳定文件名，不能通过链接迁入外部文件。
 fn read_legacy_profiles(root: &Path) -> AppResult<Vec<LegacyProfile>> {
     let directory = root.join("profiles");
@@ -442,7 +536,7 @@ fn read_legacy_profiles(root: &Path) -> AppResult<Vec<LegacyProfile>> {
         let mut template = text
             .parse::<toml_edit::DocumentMut>()
             .map_err(|_| AppError::invalid("Profile 结构无效"))?;
-        template.remove("sidebar_group_id");
+        profile.had_group_field = template.remove("sidebar_group_id").is_some();
         configuration::validate_current_configuration_document(&path, &template.to_string())?;
         profile.source = source.to_vec();
         profiles.push(profile);
@@ -451,6 +545,286 @@ fn read_legacy_profiles(root: &Path) -> AppResult<Vec<LegacyProfile>> {
     Ok(profiles)
 }
 
+/// 损坏的单份 Profile 只隔离该文件并继续处理其他 Profile；目录链接只给提示不跟进。
+fn read_legacy_profiles_salvage(root: &Path, outcome: &mut PlannerOutcome) -> Vec<LegacyProfile> {
+    let directory = root.join("profiles");
+    match fs::symlink_metadata(&directory) {
+        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Vec::new(),
+        _ => {
+            outcome.push_issue(
+                "unsafe_profile_directory",
+                DataMigrationSubsystem::Configuration,
+                RecoveryImpact::Notice,
+                Some("profiles".to_owned()),
+                Some("Profile 目录不是安全目录，已跳过".to_owned()),
+            );
+            return Vec::new();
+        }
+    }
+    let mut entries = match fs::read_dir(&directory) {
+        Ok(entries) => entries.filter_map(Result::ok).collect::<Vec<_>>(),
+        Err(_) => {
+            outcome.push_issue(
+                "unsafe_profile_directory",
+                DataMigrationSubsystem::Configuration,
+                RecoveryImpact::Notice,
+                Some("profiles".to_owned()),
+                Some("Profile 目录不可读取".to_owned()),
+            );
+            return Vec::new();
+        }
+    };
+    entries.sort_by_key(|entry| entry.file_name());
+    let mut profiles = Vec::new();
+    for entry in entries {
+        if entry.path().extension() != Some(OsStr::new("toml")) {
+            continue;
+        }
+        if profiles.len() >= MAX_PROFILE_COUNT {
+            outcome.push_issue(
+                "profile_limit_exceeded",
+                DataMigrationSubsystem::Configuration,
+                RecoveryImpact::Notice,
+                Some("profiles".to_owned()),
+                Some("Profile 数量超出迁移限制，其余文件已跳过".to_owned()),
+            );
+            break;
+        }
+        let file_name = entry.file_name().to_string_lossy().into_owned();
+        let relative = PathBuf::from("profiles").join(&file_name);
+        let relative_text = relative.to_string_lossy().replace('\\', "/");
+        let file_type = match entry.file_type() {
+            Ok(file_type) => file_type,
+            Err(_) => continue,
+        };
+        if file_type.is_symlink() || !file_type.is_file() {
+            outcome.push_issue(
+                "unsafe_profile_path",
+                DataMigrationSubsystem::Configuration,
+                RecoveryImpact::Notice,
+                Some(relative_text),
+                Some("Profile 路径包含链接或非普通文件，已跳过".to_owned()),
+            );
+            continue;
+        }
+        let mut corrupt = false;
+        let profile = (|| -> AppResult<Option<LegacyProfile>> {
+            let metadata = fs::symlink_metadata(entry.path()).map_err(|source| {
+                AppError::infrastructure_with_source("读取 Profile 元数据失败", source)
+            })?;
+            if metadata.len() > 16 * 1024 * 1024 {
+                return Ok(None);
+            }
+            let source = zeroize::Zeroizing::new(fs::read(entry.path()).map_err(|source| {
+                AppError::infrastructure_with_source("读取 Profile 失败", source)
+            })?);
+            let id = Path::new(&file_name)
+                .file_stem()
+                .and_then(OsStr::to_str)
+                .ok_or_else(|| AppError::invalid("Profile 文件名无效"))?;
+            let path = ConfigDocumentPath::Profile(id.to_owned());
+            if path
+                .relative_path()
+                .map_err(|_| AppError::invalid("Profile ID 无效"))?
+                != relative
+            {
+                return Err(AppError::invalid("Profile 文件名与 ID 不一致"));
+            }
+            let text = std::str::from_utf8(source.as_slice())
+                .map_err(|_| AppError::invalid("Profile 不是有效 UTF-8"))?;
+            let mut profile: LegacyProfile =
+                toml::from_str(text).map_err(|_| AppError::invalid("Profile 结构无效"))?;
+            if profile.id != id {
+                return Err(AppError::invalid("Profile 文件名与 ID 不一致"));
+            }
+            let mut template = text
+                .parse::<toml_edit::DocumentMut>()
+                .map_err(|_| AppError::invalid("Profile 结构无效"))?;
+            profile.had_group_field = template.remove("sidebar_group_id").is_some();
+            configuration::validate_current_configuration_document(&path, &template.to_string())?;
+            profile.source = source.to_vec();
+            Ok(Some(profile))
+        })();
+        let profile = match profile {
+            Ok(Some(profile)) => Some(profile),
+            Ok(None) | Err(_) => {
+                corrupt = true;
+                None
+            }
+        };
+        if let Some(profile) = profile {
+            profiles.push(profile);
+        }
+        if corrupt {
+            outcome.push_quarantine(
+                DataMigrationSubsystem::Configuration,
+                relative,
+                "corrupt_profile",
+                RecoveryImpact::Notice,
+                Some("Profile 无法解析或不符合当前格式，已归档".to_owned()),
+                true,
+            );
+        }
+    }
+    profiles
+}
+
+/// 读取主机分组；损坏或不可读时隔离该单文件并返回空集合，让 Profile 分组引用安全清空。
+fn group_ids_salvage(root: &Path, outcome: &mut PlannerOutcome) -> BTreeSet<String> {
+    let directory = root.join("hosts");
+    match fs::symlink_metadata(&directory) {
+        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return BTreeSet::new(),
+        _ => {
+            outcome.push_issue(
+                "unsafe_host_directory",
+                DataMigrationSubsystem::Configuration,
+                RecoveryImpact::Notice,
+                Some("hosts".to_owned()),
+                Some("主机目录不是安全目录，已跳过".to_owned()),
+            );
+            return BTreeSet::new();
+        }
+    }
+    let relative = PathBuf::from("hosts/groups.toml");
+    let path = root.join(&relative);
+    let metadata = match fs::symlink_metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return BTreeSet::new(),
+        Err(_) => {
+            outcome.push_issue(
+                "unsafe_host_groups_path",
+                DataMigrationSubsystem::Configuration,
+                RecoveryImpact::Notice,
+                Some("hosts/groups.toml".to_owned()),
+                Some("主机分组路径不可读取".to_owned()),
+            );
+            return BTreeSet::new();
+        }
+    };
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        outcome.push_issue(
+            "unsafe_host_groups_path",
+            DataMigrationSubsystem::Configuration,
+            RecoveryImpact::Notice,
+            Some("hosts/groups.toml".to_owned()),
+            Some("主机分组路径不是可安全归档的普通文件".to_owned()),
+        );
+        return BTreeSet::new();
+    }
+    let valid = metadata.len() <= 16 * 1024 * 1024
+        && fs::read(&path).ok().is_some_and(|bytes| {
+            let Ok(text) = std::str::from_utf8(&bytes) else {
+                return false;
+            };
+            configuration::validate_current_configuration_document(
+                &ConfigDocumentPath::HostGroups,
+                text,
+            )
+            .is_ok()
+                && toml::from_str::<toml::Value>(text).is_ok()
+        });
+    if !valid {
+        outcome.push_quarantine(
+            DataMigrationSubsystem::Configuration,
+            relative,
+            "corrupt_host_groups",
+            RecoveryImpact::Notice,
+            Some("主机分组文件无法解析或不符合当前格式，已归档".to_owned()),
+            true,
+        );
+        return BTreeSet::new();
+    }
+    let Ok(bytes) = fs::read(&path) else {
+        return BTreeSet::new();
+    };
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        return BTreeSet::new();
+    };
+    let Ok(value) = toml::from_str::<toml::Value>(text) else {
+        return BTreeSet::new();
+    };
+    value
+        .get("groups")
+        .and_then(toml::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|group| {
+            group
+                .get("id")
+                .and_then(toml::Value::as_str)
+                .map(str::to_owned)
+        })
+        .collect()
+}
+
+/// 扫描明显损坏或非普通的主机文件；具体 schema 迁移仍由 configuration planner 继续逐文件处理。
+fn scan_corrupt_host_files(root: &Path, outcome: &mut PlannerOutcome) -> BTreeSet<PathBuf> {
+    let mut quarantined = BTreeSet::new();
+    let directory = root.join("hosts");
+    let Ok(metadata) = fs::symlink_metadata(&directory) else {
+        return quarantined;
+    };
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return quarantined;
+    }
+    let Ok(entries) = fs::read_dir(&directory) else {
+        return quarantined;
+    };
+    let mut entries = entries.filter_map(Result::ok).collect::<Vec<_>>();
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let path = entry.path();
+        if path.extension() != Some(OsStr::new("toml")) {
+            continue;
+        }
+        if entry.file_name() == OsStr::new("groups.toml") {
+            continue;
+        }
+        let Some(file_name) = entry.file_name().into_string().ok() else {
+            continue;
+        };
+        let relative = PathBuf::from("hosts").join(&file_name);
+        let relative_text = relative.to_string_lossy().replace('\\', "/");
+        let file_type = match entry.file_type() {
+            Ok(file_type) => file_type,
+            Err(_) => continue,
+        };
+        if file_type.is_symlink() || !file_type.is_file() {
+            outcome.push_issue(
+                "unsafe_host_path",
+                DataMigrationSubsystem::Configuration,
+                RecoveryImpact::Notice,
+                Some(relative_text),
+                Some("主机配置路径包含链接或非普通文件，已跳过".to_owned()),
+            );
+            continue;
+        }
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(_) => continue,
+        };
+        let corrupt = metadata.len() > 16 * 1024 * 1024
+            || fs::read(&path).ok().is_none_or(|bytes| {
+                std::str::from_utf8(&bytes)
+                    .ok()
+                    .is_none_or(|text| toml::from_str::<toml::Value>(text).is_err())
+            });
+        if corrupt {
+            quarantined.insert(path.clone());
+            outcome.push_quarantine(
+                DataMigrationSubsystem::Configuration,
+                relative,
+                "corrupt_host_configuration",
+                RecoveryImpact::Notice,
+                Some("主机配置无法解析，已归档".to_owned()),
+                true,
+            );
+        }
+    }
+    quarantined
+}
 /// 以规范化源根身份区分不同导入来源，相同来源的重复导入产生同一摘要。
 fn source_identity(root: &Path) -> AppResult<String> {
     let canonical = fs::canonicalize(root)
@@ -552,10 +926,15 @@ fn existing_host_paths(root: &Path) -> AppResult<BTreeMap<String, PathBuf>> {
 /// @author kongweiguang
 fn existing_migrated_hosts(
     occupied: &BTreeMap<String, PathBuf>,
+    quarantined_paths: &BTreeSet<PathBuf>,
 ) -> AppResult<BTreeMap<String, Vec<ExistingLocalHost>>> {
     let mut hosts: BTreeMap<String, Vec<ExistingLocalHost>> = BTreeMap::new();
     for (id, path) in occupied {
         if !id.starts_with("local-") {
+            continue;
+        }
+        // 已计划隔离的损坏 local-* 文件不能再次阻断读取；occupied 已保留其 stem ID。
+        if quarantined_paths.contains(path) {
             continue;
         }
         let metadata =

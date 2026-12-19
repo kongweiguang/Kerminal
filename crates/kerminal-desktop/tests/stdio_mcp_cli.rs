@@ -510,21 +510,28 @@ fn stdio_binary_respects_persisted_plugin_state_without_writing_state() {
     );
 }
 
-/// 损坏或未知非空配置根必须只读拒绝，绝不污染 stdout 或覆盖原有文件。
+/// 未来格式等真正受保护的配置根必须只读拒绝，绝不污染 stdout 或覆盖原有文件。
 ///
 /// @author kongweiguang
 #[test]
 fn stdio_binary_rejects_corrupt_or_unmigrated_root_without_modifying_files() {
     let root = TempDir::new().expect("create isolated root");
+    let marker = root.path().join(".kerminal-format.toml");
+    fs::write(
+        &marker,
+        "data_format = 99\nmigration_contract = 5\nfuture_field = true\n",
+    )
+    .expect("write future format marker");
     let sentinel = root.path().join("legacy-unknown.txt");
     fs::write(&sentinel, "do-not-touch").expect("write sentinel file");
+    let marker_before = fs::read(&marker).expect("read marker before startup");
 
     let output = Command::new(env!("CARGO_BIN_EXE_kerminal-mcp"))
         .arg("--config-root")
         .arg(root.path())
         .stdin(Stdio::null())
         .output()
-        .expect("run kerminal-mcp on unknown non-empty root");
+        .expect("run kerminal-mcp on protected root");
 
     assert!(!output.status.success());
     assert!(
@@ -540,6 +547,47 @@ fn stdio_binary_rejects_corrupt_or_unmigrated_root_without_modifying_files() {
         fs::read_to_string(&sentinel).expect("sentinel file preserved"),
         "do-not-touch"
     );
+    assert_eq!(fs::read(&marker).expect("marker preserved"), marker_before);
+}
+
+/// 契约 3 仍由桌面或显式迁移命令处理，无头 MCP 不能重新引入旧 beta 豁免。
+///
+/// @author kongweiguang
+#[test]
+fn stdio_binary_rejects_legacy_contract_without_migrating() {
+    let root = TempDir::new().expect("create isolated legacy root");
+    let marker = root.path().join(".kerminal-format.toml");
+    fs::write(&marker, "data_format = 4\nmigration_contract = 3\n")
+        .expect("write contract three marker");
+    let before = fs::read(&marker).expect("read legacy marker");
+    let output = Command::new(env!("CARGO_BIN_EXE_kerminal-mcp"))
+        .arg("--config-root")
+        .arg(root.path())
+        .stdin(Stdio::null())
+        .output()
+        .expect("run kerminal-mcp on legacy root");
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("kerminal-migrate"));
+    assert_eq!(fs::read(&marker).expect("legacy marker preserved"), before);
+}
+
+/// 无 Kerminal 签名的外国文件不会触发旧的未知根阻断；无头初始化只添加自己的格式文件。
+///
+/// @author kongweiguang
+#[test]
+fn stdio_binary_initializes_foreign_non_empty_root_without_touching_sentinel() {
+    let root = TempDir::new().expect("create isolated foreign root");
+    let sentinel = root.path().join("notes.txt");
+    fs::write(&sentinel, "foreign-data").expect("write foreign sentinel");
+    let mut client = StdioMcpProcess::spawn(root.path());
+    client.initialize();
+    assert!(client.close_and_wait().success());
+    assert_eq!(
+        fs::read_to_string(&sentinel).expect("foreign sentinel preserved"),
+        "foreign-data"
+    );
+    assert!(root.path().join(".kerminal-format.toml").is_file());
 }
 
 /// 同一个隔离配置根并发运行两个 `kerminal-mcp` 子进程时，各自会话严格隔离不串台。

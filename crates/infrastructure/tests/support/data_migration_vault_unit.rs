@@ -10,6 +10,15 @@ const HOST_ID: &str =
     "credential:kerminal:ssh-host:11111111-1111-4111-8111-111111111111:target:password:v1";
 const SERVICE_ID: &str = "service:kerminal:mcp-token:v1";
 
+/// 测试便捷入口：复用生产 outcome，并将隔离计划映射回旧单元测试期望的业务错误。
+fn plan_vault_migration(root: &Path) -> kerminal_application::AppResult<Vec<super::FileEdit>> {
+    let outcome = super::plan_vault_migration_outcome(root)?;
+    if !outcome.quarantine.is_empty() {
+        return Err(super::invalid_vault());
+    }
+    Ok(outcome.edits)
+}
+
 /// 合成 vault 不包含可解密材料，只验证迁移元数据边界。
 ///
 /// @author kongweiguang

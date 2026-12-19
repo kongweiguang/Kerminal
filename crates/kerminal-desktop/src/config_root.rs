@@ -10,6 +10,9 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+#[cfg(windows)]
+use std::ffi::OsStr;
+
 pub(crate) const CONFIG_ROOT_ENV: &str = "KERMINAL_CONFIG_ROOT";
 
 /// 已解析的数据根；保留类型边界，避免调用方把工作目录误当成持久化目录。
@@ -44,11 +47,39 @@ impl ConfigRoot {
         &self.0
     }
 
+    /// 恢复成功后切换到隔离根时保留同一类型边界，不把任意路径隐式当成已验证配置。
+    ///
+    /// @author kongweiguang
+    #[allow(dead_code)] // 仅主程序恢复隔离根时使用，维护 bin 共享编译此模块。
+    pub(crate) fn from_path(path: PathBuf) -> Self {
+        Self(path)
+    }
+
     /// 显式路径也可能经由 junction 或符号链接指向正式根；身份检查只解析现存路径，不创建目录。
     ///
     /// @author kongweiguang
     pub(crate) fn points_to_formal_default(path: &Path) -> bool {
         points_to_formal_default_from_inputs(path, dirs::home_dir(), env::current_dir().ok())
+    }
+
+    /// 备份策略使用严格身份匹配：无法解析或无法证明相等时返回 false，不为任意外部目录开放整根改名。
+    /// 正式与开发默认根都认可，且整个过程只读取现存路径元数据。
+    ///
+    /// @author kongweiguang
+    #[allow(dead_code)] // 备份策略仅由桌面主程序消费。
+    pub(crate) fn points_to_default(path: &Path) -> bool {
+        let current_dir = env::current_dir().ok();
+        points_to_named_default(path, dirs::home_dir(), current_dir.as_deref(), ".kerminal")
+            || points_to_named_default(
+                path,
+                if Self::uses_formal_default() {
+                    dirs::home_dir()
+                } else {
+                    development_home_dir()
+                },
+                current_dir.as_deref(),
+                ".kerminal-gpui",
+            )
     }
 }
 
@@ -107,6 +138,32 @@ fn points_to_formal_default_from_inputs(
         return true;
     };
     paths_may_match_formal_root(&path, &formal_root)
+}
+
+/// 严格比较某个命名默认根；与旧实例检查的保守 true 分支不同，这里不确定就禁止高风险操作。
+///
+/// @author kongweiguang
+#[allow(dead_code)]
+fn points_to_named_default(
+    path: &Path,
+    home_dir: Option<PathBuf>,
+    current_dir: Option<&Path>,
+    directory_name: &str,
+) -> bool {
+    let Some(home_dir) = home_dir else {
+        return false;
+    };
+    let default_root = home_dir.join(directory_name);
+    if !default_root.is_absolute() {
+        return false;
+    }
+    let Some(path) = resolved_path_identity(path, current_dir) else {
+        return false;
+    };
+    let Some(default_root) = resolved_path_identity(&default_root, current_dir) else {
+        return false;
+    };
+    paths_strictly_match_default(&path, &default_root)
 }
 
 /// 按文件系统顺序解析正式根身份，避免把 symlink/junction 后面的 `..` 错当作纯词法路径。
@@ -183,6 +240,206 @@ pub(crate) fn resolved_path_identity(path: &Path, current_dir: Option<&Path>) ->
     Some(normalize_path(&resolved))
 }
 
+/// 单实例身份在普通路径解析之上保留文件系统的大小写语义。
+/// 已存在组件继续 canonicalize；缺失后缀按最近既有父目录的 case flag 归一，避免首次创建前后换身份。
+///
+/// @author kongweiguang
+#[allow(dead_code)] // 桌面主程序使用；维护 bin 共享编译此模块。
+pub(crate) fn resolved_instance_identity(
+    path: &Path,
+    current_dir: Option<&Path>,
+) -> Option<PathBuf> {
+    let resolved = resolved_path_identity(path, current_dir)?;
+    #[cfg(windows)]
+    let resolved = match normalize_windows_instance_identity(&resolved) {
+        Some(identity) => identity,
+        None => normalize_instance_prefix(resolved),
+    };
+    Some(resolved)
+}
+
+/// 最终哈希前统一前缀；解析失败时也只做保守的词法归一，不猜测目录大小写。
+///
+/// @author kongweiguang
+#[allow(dead_code)] // 桌面主程序使用；维护 bin 共享编译此模块。
+pub(crate) fn normalize_instance_identity(path: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    {
+        normalize_instance_prefix(path)
+    }
+    #[cfg(not(windows))]
+    {
+        normalize_path(&path)
+    }
+}
+
+/// 输入已经经过 `resolved_path_identity` 的逐段 canonicalize；这里只做大小写投影。
+/// 若文件系统在两次读取间改变了父目录，返回保守原文，不追赶不断变化的链接。
+///
+/// @author kongweiguang
+#[allow(dead_code)] // 仅桌面单实例身份调用。
+#[cfg(windows)]
+fn normalize_windows_instance_identity(path: &Path) -> Option<PathBuf> {
+    let mut current = PathBuf::new();
+    let mut identity = PathBuf::new();
+    let mut missing_case_sensitive = None;
+
+    for component in path.components() {
+        match component {
+            Component::Prefix(_) | Component::RootDir => {
+                if missing_case_sensitive.is_some() {
+                    return None;
+                }
+                current.push(component.as_os_str());
+                identity.push(component.as_os_str());
+            }
+            Component::CurDir => {}
+            Component::ParentDir => return None,
+            Component::Normal(name) => {
+                if let Some(case_sensitive) = missing_case_sensitive {
+                    identity.push(identity_component(name, case_sensitive));
+                    continue;
+                }
+                let candidate = current.join(name);
+                match std::fs::symlink_metadata(&candidate) {
+                    Ok(_) => {
+                        let canonical = std::fs::canonicalize(&candidate).ok()?;
+                        if canonical.parent().map(normalize_path) != Some(normalize_path(&current))
+                        {
+                            return None;
+                        }
+                        let case_sensitive = directory_case_sensitive(&current).unwrap_or(true);
+                        let actual_name = canonical.file_name()?;
+                        identity.push(identity_component(actual_name, case_sensitive));
+                        current = canonical;
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        // 缺失目录继承最近既有父目录的规则；查询失败宁可拆分也不误合并。
+                        let case_sensitive = directory_case_sensitive(&current).unwrap_or(true);
+                        missing_case_sensitive = Some(case_sensitive);
+                        identity.push(identity_component(name, case_sensitive));
+                    }
+                    Err(_) => return None,
+                }
+            }
+        }
+    }
+    Some(normalize_instance_prefix(identity))
+}
+
+/// 以只读方式打开目录并读取 Windows 的逐目录大小写标志；不创建文件、不修改重解析点。
+///
+/// @author kongweiguang
+#[allow(dead_code)] // 仅桌面单实例身份调用。
+#[cfg(windows)]
+fn directory_case_sensitive(path: &Path) -> Option<bool> {
+    use std::{
+        mem::size_of,
+        os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_CASE_SENSITIVE_INFO, FILE_FLAG_BACKUP_SEMANTICS, FileCaseSensitiveInfo,
+        GetFileInformationByHandleEx,
+    };
+
+    let file = std::fs::OpenOptions::new()
+        .access_mode(0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)
+        .ok()?;
+    let mut info = FILE_CASE_SENSITIVE_INFO::default();
+    // SAFETY: `info` 是可写且长度准确的输出缓冲，`file` 在调用期间保持有效句柄。
+    let result = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileCaseSensitiveInfo,
+            (&mut info as *mut FILE_CASE_SENSITIVE_INFO).cast(),
+            size_of::<FILE_CASE_SENSITIVE_INFO>() as u32,
+        )
+    };
+    // 未知 flag 也按保守的“区分大小写”处理，不假设未来位的含义。
+    (result != 0).then_some(info.Flags != 0)
+}
+
+/// 只折叠已证明不区分大小写的组件。Unicode 使用 Windows 不变量大写，并用 Ordinal 比较回查；
+/// 映射无法证明时保留原文，避免把 Windows 认为不同的名称合并。
+///
+/// @author kongweiguang
+#[allow(dead_code)] // 仅桌面单实例身份调用。
+#[cfg(windows)]
+fn identity_component(component: &OsStr, case_sensitive: bool) -> OsString {
+    if case_sensitive {
+        return component.to_os_string();
+    }
+    if let Some(value) = component.to_str().filter(|value| value.is_ascii()) {
+        return OsString::from(value.to_ascii_uppercase());
+    }
+    windows_case_key(component).unwrap_or_else(|| component.to_os_string())
+}
+
+/// 生成大写候选后，只接受 Windows Ordinal 忽略大小写比较确认等价的映射。
+///
+/// @author kongweiguang
+#[allow(dead_code)] // 仅桌面单实例身份调用。
+#[cfg(windows)]
+fn windows_case_key(component: &OsStr) -> Option<OsString> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Globalization::{CSTR_EQUAL, CompareStringOrdinal};
+
+    let source: Vec<u16> = component.encode_wide().collect();
+    let mapped = component.to_str()?.to_uppercase();
+    let mapped_wide: Vec<u16> = mapped.encode_utf16().collect();
+    if source.is_empty()
+        || source.contains(&0)
+        || mapped_wide.is_empty()
+        || mapped_wide.contains(&0)
+    {
+        return None;
+    }
+    let source_len = i32::try_from(source.len()).ok()?;
+    let mapped_len = i32::try_from(mapped_wide.len()).ok()?;
+    // SAFETY: 两个 UTF-16 缓冲均在调用期间有效，显式长度不依赖 NUL 终止。
+    let comparison = unsafe {
+        CompareStringOrdinal(
+            source.as_ptr(),
+            source_len,
+            mapped_wide.as_ptr(),
+            mapped_len,
+            1,
+        )
+    };
+    (comparison == CSTR_EQUAL).then(|| OsString::from(mapped))
+}
+
+/// 盘符和 UNC 服务器/共享名本身不随目录 case flag 变化，单独统一其 ASCII 大小写与前缀形式。
+///
+/// @author kongweiguang
+#[allow(dead_code)] // 仅桌面单实例身份调用。
+#[cfg(windows)]
+fn normalize_instance_prefix(path: PathBuf) -> PathBuf {
+    let normalized = normalize_path(&path);
+    let mut identity = PathBuf::new();
+    for component in normalized.components() {
+        match component {
+            Component::Prefix(prefix) => match prefix.kind() {
+                std::path::Prefix::Disk(drive) => {
+                    identity.push(format!("{}:", char::from(drive).to_ascii_uppercase()));
+                }
+                std::path::Prefix::UNC(server, share) => {
+                    let mut unc = OsString::from(r"\\");
+                    unc.push(identity_component(server, false));
+                    unc.push(r"\");
+                    unc.push(identity_component(share, false));
+                    identity.push(unc);
+                }
+                _ => identity.push(prefix.as_os_str()),
+            },
+            other => identity.push(other.as_os_str()),
+        }
+    }
+    identity
+}
+
 /// 单实例身份与迁移来源判断共用现有词法规则；Windows 只统一 disk/UNC 前缀，不访问或重开路径。
 ///
 /// @author kongweiguang
@@ -242,6 +499,31 @@ fn paths_may_match_formal_root(left: &Path, right: &Path) -> bool {
 /// @author kongweiguang
 #[cfg(not(windows))]
 fn paths_may_match_formal_root(left: &Path, right: &Path) -> bool {
+    left == right
+}
+
+/// 备份授权不复用旧实例检查的“不确定也算匹配”分支；非 ASCII 大小写无法证明时直接拒绝。
+///
+/// @author kongweiguang
+#[cfg(windows)]
+fn paths_strictly_match_default(left: &Path, right: &Path) -> bool {
+    let left: Vec<_> = left.components().collect();
+    let right: Vec<_> = right.components().collect();
+    if left.len() != right.len() {
+        return false;
+    }
+    left.into_iter().zip(right).all(|(left, right)| {
+        let left = left.as_os_str().as_encoded_bytes();
+        let right = right.as_os_str().as_encoded_bytes();
+        left == right || (left.is_ascii() && right.is_ascii() && left.eq_ignore_ascii_case(right))
+    })
+}
+
+/// Unix 的严格比较与正式根比较相同，均按大小写敏感路径相等。
+///
+/// @author kongweiguang
+#[cfg(not(windows))]
+fn paths_strictly_match_default(left: &Path, right: &Path) -> bool {
     left == right
 }
 

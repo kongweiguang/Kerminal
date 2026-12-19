@@ -480,11 +480,9 @@ pub(super) fn prepare_packager_config_at(
 
     absolutize_packager_input_paths(table, &root, config_directory)?;
     append_migration_helper_resource(table, target, &release_directory)?;
-    configure_stable_windows_preflight(
+    configure_windows_installer(
         table,
         target,
-        version,
-        &release_directory,
         &root.join("packaging/cargo-packager-nsis/installer.nsi"),
     )?;
     validate_packager_binary(table, target, &release_directory)?;
@@ -509,54 +507,45 @@ pub(super) fn prepare_packager_config_at(
     Ok(temporary_config)
 }
 
-/// 稳定版 Windows 固定使用本仓库维护的覆盖安装模板，并在替换文件前运行随包 helper 的只读预检。
-/// 路径作为 NSIS 编译期常量插入，禁止换行和引号并转义变量标记，避免被解释为脚本。
+/// 所有 Windows 构建（含预发布）固定使用本仓库维护的覆盖安装模板与主程序退出检查段。
+/// 安装阶段不读取、不判定用户数据，也不携带迁移 helper 路径；首次启动由新版程序自愈迁移或进入原生恢复窗口。
 ///
 /// @author kongweiguang
-pub(super) fn configure_stable_windows_preflight(
+pub(super) fn configure_windows_installer(
     config: &mut toml::map::Map<String, toml::Value>,
     target: &str,
-    version: &str,
-    release_directory: &Path,
     template: &Path,
 ) -> Result<(), Box<dyn Error>> {
-    let precedence = version.split('+').next().unwrap_or(version);
-    if target != "x86_64-pc-windows-msvc" || precedence.contains('-') {
+    if target != "x86_64-pc-windows-msvc" {
         return Ok(());
     }
-    let helper = release_directory.join("kerminal-migrate.exe");
-    let helper = path_to_utf8(&helper)?;
-    if helper.contains(['\r', '\n', '"']) {
-        return Err("migration helper path cannot be embedded in NSIS".into());
+    let section = include_str!("../../packaging/stable-preinstall.nsi");
+    if section.contains("$\\n") {
+        return Err("Windows preinstall section cannot contain NSIS newline escapes".into());
     }
-    let escaped_helper = helper.replace('$', "$$");
-    if escaped_helper.contains("$\\n") {
-        return Err("migration helper path conflicts with NSIS template escaping".into());
-    }
-    let section = include_str!("../../packaging/stable-preinstall.nsi")
-        .replace("@MIGRATION_HELPER@", &escaped_helper);
     let nsis = config
         .get_mut("nsis")
         .and_then(toml::Value::as_table_mut)
-        .ok_or("stable Windows packaging requires nsis configuration")?;
+        .ok_or("Windows packaging requires nsis configuration")?;
     if nsis.contains_key("template")
         || nsis.contains_key("preinstallSection")
         || nsis.contains_key("preinstall-section")
         || nsis.contains_key("preinstall_section")
     {
-        return Err(
-            "stable Windows NSIS template or preinstall section is already configured".into(),
-        );
+        return Err("Windows NSIS template or preinstall section is already configured".into());
     }
     if !fs::symlink_metadata(template)?.file_type().is_file() {
-        return Err("stable Windows NSIS template must be a regular file".into());
+        return Err("Windows NSIS template must be a regular file".into());
     }
     let template = template.canonicalize()?;
     nsis.insert(
         "template".to_owned(),
         toml::Value::String(path_to_utf8(&template)?.to_owned()),
     );
-    nsis.insert("preinstallSection".to_owned(), toml::Value::String(section));
+    nsis.insert(
+        "preinstallSection".to_owned(),
+        toml::Value::String(section.to_owned()),
+    );
     Ok(())
 }
 
@@ -777,7 +766,9 @@ fn validate_packager_binary(
 /// 防止未预装 Visual C++ Redistributable 的全新 Windows 电脑在安装或启动时直接报 0xC0000135。
 ///
 /// @author kongweiguang
-fn validate_windows_release_binaries_crt(release_directory: &Path) -> Result<(), Box<dyn Error>> {
+pub(super) fn validate_windows_release_binaries_crt(
+    release_directory: &Path,
+) -> Result<(), Box<dyn Error>> {
     for binary in [
         "kerminal.exe",
         "kerminal-mcp.exe",

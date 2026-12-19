@@ -18,10 +18,10 @@ use tokio_util::sync::CancellationToken;
 const CURRENT_WORKSPACE_FIXTURE: &str =
     include_str!("../../../tests/fixtures/workspace_session_v3.json");
 
-/// 当前契约不能夹带旧顶层文件标签，inspection 与失败迁移都必须只读保留原文。
+/// 当前契约不能夹带旧顶层文件标签；自愈入口先验证备份原文再隔离，让工作台以空工作区启动。
 /// @author kongweiguang
 #[test]
-fn current_marker_with_legacy_file_tabs_is_blocked_without_rewriting() {
+fn current_marker_with_legacy_file_tabs_is_quarantined_without_blocking() {
     let root = tempfile::tempdir().expect("创建隔离根");
     fs::create_dir_all(root.path().join("workspace")).unwrap();
     let bytes = CURRENT_WORKSPACE_FIXTURE.as_bytes();
@@ -33,13 +33,17 @@ fn current_marker_with_legacy_file_tabs_is_blocked_without_rewriting() {
     .unwrap();
     let repository = FileDataMigrationRepository::new(root.path());
     let inspection = repository.inspect().unwrap();
-    assert_eq!(inspection.readiness, DataMigrationReadiness::Blocked);
-    assert!(!inspection.blockers.is_empty());
-    assert!(repository.migrate().is_err());
-    assert_eq!(
-        fs::read(root.path().join("workspace/session.json")).unwrap(),
-        bytes
-    );
+    assert_eq!(inspection.readiness, DataMigrationReadiness::Current);
+    assert!(inspection.blockers.is_empty());
+    assert!(!inspection.issues.is_empty());
+    let report = repository.migrate().expect("损坏工作区应自愈隔离");
+    let recovery = report.recovery_summary.expect("隔离摘要");
+    let backup = root
+        .path()
+        .join(recovery.recovery_dir_relative_path.unwrap())
+        .join("originals/workspace/session.json");
+    assert_eq!(fs::read(backup).unwrap(), bytes);
+    assert!(!root.path().join("workspace/session.json").exists());
     assert!(!root.path().join(".kerminal-migration").exists());
     assert!(!root.path().join(".storage.lock").exists());
 }

@@ -30,6 +30,11 @@ pub(super) fn inspect_journals(root: &Path) -> AppResult<journal::JournalScan> {
     journal::inspect_journals(root)
 }
 
+/// 当前格式快速路径只核对 active 与未发布 staging，跳过历史完成存档重验。
+pub(super) fn inspect_active_journals(root: &Path) -> AppResult<journal::JournalScan> {
+    journal::inspect_active_journals(root)
+}
+
 /// 同一根锁内先恢复插件布局或执行 schema 1 转换，再恢复数据 journal 并重检升级。
 ///
 /// 插件布局结果未知时停止数据迁移，保留各自 journal；marker 仍然最后提交。
@@ -41,8 +46,23 @@ pub(super) fn apply_locked(
     let plugin_report = super::plugins::migrate_locked(root)?;
     let mut inspection_result =
         inspection::inspect_root(root, legacy_window_state.as_deref(), host_types)?;
-    if inspection_result.readiness == DataMigrationReadiness::Blocked {
+    if inspection_result.readiness == DataMigrationReadiness::Blocked
+        || inspection_result.requires_recovery()
+    {
         return Err(AppError::conflict("用户数据迁移预检存在阻断项"));
+    }
+    if inspection_result.readiness == DataMigrationReadiness::Current
+        && !inspection_result.recovery_pending
+    {
+        // 隔离自愈后当前根可能已无待升级计划，只需检查冻结指南或直接幂等返回。
+        let mut current_report = match super::configuration::plan_current_config_guide_edit(root)? {
+            Some(guide_edit) => apply_current_guide_locked(root, guide_edit)?,
+            None => report(DataMigrationOutcome::AlreadyCurrent, 0, false, None),
+        };
+        if plugin_report.outcome != PluginLayoutOutcome::AlreadyCurrent {
+            current_report.plugin_layout = Some(plugin_report);
+        }
+        return with_retained_backups(root, current_report);
     }
     let mut recovered = report(DataMigrationOutcome::AlreadyCurrent, 0, false, None);
     // 回执只描述本次真正执行的插件步骤；Fresh/Current 的幂等读回保持缺省。
@@ -65,7 +85,9 @@ pub(super) fn apply_locked(
         {
             return with_retained_backups(root, recovered);
         }
-        if inspection_result.readiness == DataMigrationReadiness::Blocked {
+        if inspection_result.readiness == DataMigrationReadiness::Blocked
+            || inspection_result.requires_recovery()
+        {
             return Err(AppError::conflict("旧迁移已恢复，但新契约预检仍存在阻断项"));
         }
         // 已提交的旧契约可能已被用户正常编辑，不能把历史业务 after 当成当前配置的锁。
@@ -186,7 +208,7 @@ fn apply_new_transaction(
             return Err(AppError::conflict("用户数据迁移预检存在阻断项"));
         }
     };
-    apply_prepared_transaction(
+    let mut report = apply_prepared_transaction(
         root,
         &operation_id,
         edits,
@@ -194,7 +216,10 @@ fn apply_new_transaction(
         prepared_sqlite.changed,
         outcome,
         previous_committed,
-    )
+    )?;
+    // apply 深检可能已完成整单元隔离；摘要必须随同一迁移回执返回，不能丢失。
+    report.recovery_summary = prepared_sqlite.recovery_summary;
+    Ok(report)
 }
 
 /// A current-contract guide correction uses the same journal, backup, CAS and recovery path while
@@ -213,12 +238,7 @@ pub(super) fn apply_current_guide_locked(
     }
     let marker_before = fs::read(root.join(marker::MARKER_FILE_NAME))
         .map_err(|source| AppError::infrastructure_with_source("读取当前格式标记失败", source))?;
-    let canonical_marker = marker::current_marker_bytes();
-    if marker_before != canonical_marker {
-        return Err(AppError::conflict(
-            "当前格式标记包含非规范字节；为保留原文，本次未自动更新指南。请手动将配置指南 Settings 示例的六个外观字段移入 [appearance]。",
-        ));
-    }
+    // 同契约维护保留用户 marker 原文（包括 CRLF/注释），仅以语义分类确认仍为当前格式。
     if !matches!(
         marker::classify_marker_bytes(&marker_before)?,
         marker::MarkerRead::Current
@@ -278,10 +298,11 @@ pub(super) fn apply_current_profile_import_locked(
         .map_err(|_| AppError::conflict("导入目标在预检后发生变化"))?;
     let before = fs::read(root.join(marker::MARKER_FILE_NAME))
         .map_err(|source| AppError::infrastructure_with_source("读取当前格式标记失败", source))?;
-    if before != marker::current_marker_bytes() {
-        return Err(AppError::conflict(
-            "当前格式标记含非规范内容，导入未改写该文件",
-        ));
+    if !matches!(
+        marker::classify_marker_bytes(&before)?,
+        marker::MarkerRead::Current
+    ) {
+        return Err(AppError::conflict("当前格式标记已变化，导入未改写该文件"));
     }
     edits.push(FileEdit {
         relative_path: PathBuf::from(marker::MARKER_FILE_NAME),
@@ -394,7 +415,19 @@ fn prepare_file_journal(
     edits: Vec<FileEdit>,
     sqlite_entry: Option<sqlite::SqliteJournalEntry>,
 ) -> AppResult<MigrationJournal> {
-    let current_marker_bytes = marker::current_marker_bytes();
+    // 同契约维护与导入只要求 marker 语义仍为当前代并保留原字节作为同值哨兵；
+    // CRLF、注释与字段顺序属于用户原文，不能因非 canonical 而拒绝或重写。
+    let same_value_current_marker = |edit: &FileEdit| -> bool {
+        edit.relative_path == Path::new(marker::MARKER_FILE_NAME)
+            && edit.before.is_some()
+            && edit.before.as_deref() == Some(edit.after.as_slice())
+            && edit.before.as_deref().is_some_and(|bytes| {
+                matches!(
+                    marker::classify_marker_bytes(bytes),
+                    Ok(marker::MarkerRead::Current)
+                )
+            })
+    };
     let current_guide_transaction = if sqlite_entry.is_none() && edits.len() == 2 {
         let guide_edit = edits
             .iter()
@@ -410,8 +443,7 @@ fn prepare_file_journal(
             (Some(guide_edit), Some(marker_edit), Some(planned)) => {
                 guide_edit.before.as_deref() == planned.before.as_deref()
                     && guide_edit.after.as_slice() == planned.after.as_slice()
-                    && marker_edit.before.as_deref() == Some(current_marker_bytes.as_slice())
-                    && marker_edit.after.as_slice() == current_marker_bytes.as_slice()
+                    && same_value_current_marker(marker_edit)
             }
             _ => false,
         }
@@ -429,10 +461,7 @@ fn prepare_file_journal(
         && edits
             .iter()
             .find(|edit| edit.relative_path == Path::new(marker::MARKER_FILE_NAME))
-            .is_some_and(|edit| {
-                edit.before.as_deref() == Some(current_marker_bytes.as_slice())
-                    && edit.after.as_slice() == current_marker_bytes.as_slice()
-            });
+            .is_some_and(same_value_current_marker);
     let operation_dir = journal::operation_directory(root, operation_id);
     let mut entries = Vec::with_capacity(edits.len());
     for edit in edits {
@@ -444,8 +473,7 @@ fn prepare_file_journal(
                     marker::classify_marker_bytes(bytes),
                     Ok(marker::MarkerRead::PreviousSupported(_))
                 ) || (current_guide_transaction || current_profile_import)
-                    && bytes == current_marker_bytes.as_slice()
-                    && edit.before.as_deref() == Some(edit.after.as_slice())
+                    && same_value_current_marker(&edit)
             }
         };
         if !journal::is_managed_path(&entry.relative_path)
@@ -624,26 +652,23 @@ fn verify_marker_before(
     let bytes = fs::read(backup_path(operation_dir, marker::MARKER_FILE_NAME)?)
         .map_err(|source| AppError::infrastructure_with_source("读取旧格式标记备份失败", source))?;
     let marker_state = marker::classify_marker_bytes(&bytes)?;
-    let current_marker_hash = journal::sha256(&marker::current_marker_bytes());
     let current_guide_hash = journal::sha256(&crate::configuration::managed_config_guide());
     let guide_entry = journal_value
         .files
         .iter()
         .find(|candidate| candidate.relative_path == "kerminal-config.md");
-    let same_current_guide_transaction = matches!(&marker_state, marker::MarkerRead::Current)
+    let same_value_current = matches!(&marker_state, marker::MarkerRead::Current)
+        && entry.before_sha256.as_deref() == Some(entry.after_sha256.as_str());
+    let same_current_guide_transaction = same_value_current
         && journal_value.sqlite.is_none()
         && journal_value.files.len() == 2
-        && entry.before_sha256.as_deref() == Some(current_marker_hash.as_str())
-        && entry.after_sha256 == current_marker_hash
         && guide_entry.is_some_and(|guide| {
             guide.before_sha256.is_some()
                 && guide.before_sha256.as_deref() != Some(guide.after_sha256.as_str())
                 && guide.after_sha256 == current_guide_hash
         });
-    let same_current_profile_import = matches!(&marker_state, marker::MarkerRead::Current)
+    let same_current_profile_import = same_value_current
         && journal_value.sqlite.is_none()
-        && entry.before_sha256.as_deref() == Some(current_marker_hash.as_str())
-        && entry.after_sha256 == current_marker_hash
         && journal_value
             .files
             .iter()
@@ -1076,6 +1101,7 @@ fn report(
         backup_relative_paths: backup_relative_path.iter().cloned().collect(),
         backup_relative_path,
         plugin_layout: None,
+        recovery_summary: None,
     }
 }
 

@@ -1,18 +1,15 @@
-//! 迁移与只读目录测试：验证 v3 状态与破坏/不支持材质拦截的纯只读行为。
+//! 迁移与只读目录测试：验证只读装配的零写入回退、结构化插件问题与真正内置启动模式。
 //!
 //! @author kongweiguang
 
 use std::path::Path;
 
-/// 只读迁移目录在任何有效、损坏或不支持的配置根下都绝不写入磁盘、不建锁；
-/// 当存在不支持/损坏的插件材料时退回内置目录，并同步保证数据迁移预检报告 `Blocked`。
+/// 只读迁移目录在全新、当前、损坏或未来配置根下都绝不写入磁盘、不建锁；
+/// 无法证明的外界插件材料退回内置目录，但不阻断上层预检输出。
 ///
 /// @author kongweiguang
 #[test]
 fn migration_catalogs_never_write_to_the_root() {
-    use kerminal_application::data_migration::{DataMigrationReadiness, DataMigrationRepository};
-    use kerminal_infrastructure::data_migration::FileDataMigrationRepository;
-
     for case in [
         "fresh",
         "v3-empty",
@@ -71,13 +68,14 @@ fn migration_catalogs_never_write_to_the_root() {
                         .all(|provider| provider.source.is_builtin()),
                     "{case} 退回内置目录时不应包含外部插件"
                 );
-                let inspection = FileDataMigrationRepository::new(&root)
-                    .inspect()
+                let inspection = kerminal_infrastructure::data_migration::plugins::inspect(&root)
                     .expect("只读预检");
+                assert!(inspection.blockers.is_empty(), "{case}");
+                assert!(!inspection.issues().is_empty(), "{case}");
                 assert_eq!(
-                    inspection.readiness,
-                    DataMigrationReadiness::Blocked,
-                    "{case} 预检必须报告 Blocked"
+                    inspection.requires_builtin_only(),
+                    case == "schema-99",
+                    "{case}"
                 );
             }
             _ => unreachable!(),
@@ -112,32 +110,74 @@ fn snapshot(root: &Path) -> Vec<(String, Vec<u8>)> {
     entries
 }
 
-/// 损坏或未来 `schema` 的 `state.toml` 在 `migration_catalogs` 中退回纯内置目录（便于上层输出报告），
-/// 同时 `FileDataMigrationRepository::inspect` 必须判定为 `Blocked` 且不改写磁盘。
+/// 损坏或未来 `schema` 的 `state.toml` 在 `migration_catalogs` 中退回纯内置目录且零写入；
+/// 插件布局分类给出明确问题，未来 schema 触发内置模式而不是永久阻断整棵应用。
 ///
 /// @author kongweiguang
 #[test]
-fn broken_state_is_reported_instead_of_falling_back() {
-    use kerminal_application::data_migration::{DataMigrationReadiness, DataMigrationRepository};
-    use kerminal_infrastructure::data_migration::FileDataMigrationRepository;
+fn broken_state_is_reported_instead_of_bricking_startup() {
+    for (case, content, expects_builtin_only) in [
+        ("corrupt", "not valid toml [", false),
+        ("schema-99", "schema = 99", true),
+    ] {
+        let temp = tempfile::tempdir().expect("隔离配置根");
+        let root = temp.path();
+        std::fs::create_dir_all(root.join("plugins")).expect("创建插件目录");
+        std::fs::write(root.join("plugins/state.toml"), content).expect("写入异常状态");
+        let before = snapshot(root);
+        let catalogs = crate::plugin_catalogs::migration_catalogs(root).expect("退回内置目录");
+        assert!(
+            catalogs
+                .0
+                .providers()
+                .iter()
+                .all(|provider| provider.source.is_builtin()),
+            "{case} 退回内置目录时绝不能加载外部插件"
+        );
+        assert_eq!(snapshot(root), before, "{case} 不得写盘");
+        assert!(!root.join(".storage.lock").exists(), "{case}");
+        let inspection =
+            kerminal_infrastructure::data_migration::plugins::inspect(root).expect("只读预检");
+        assert!(inspection.blockers.is_empty(), "{case}");
+        assert!(!inspection.issues().is_empty(), "{case}");
+        assert_eq!(
+            inspection.requires_builtin_only(),
+            expects_builtin_only,
+            "{case}"
+        );
+    }
+}
 
+/// 合法状态下的损坏外部插件也不得让迁移目录装配失败；退回内置目录且保持零写入。
+///
+/// @author kongweiguang
+#[test]
+fn broken_external_plugin_falls_back_to_builtins_without_writes() {
     let temp = tempfile::tempdir().expect("隔离配置根");
     let root = temp.path();
-    std::fs::create_dir_all(root.join("plugins")).expect("创建插件目录");
-    std::fs::write(root.join("plugins/state.toml"), "schema = 99").expect("写入未来 schema");
+    let plugins = root.join("plugins");
+    std::fs::create_dir_all(plugins.join("acme.broken")).expect("创建插件目录");
+    std::fs::write(
+        plugins.join("state.toml"),
+        "schema = 3\nmarketplace_sources = []\n\n[enabled]\n\"acme.broken\" = true\n\n[dev_links]\n",
+    )
+    .expect("写入合法状态");
+    std::fs::write(
+        plugins.join("acme.broken/kerminal-plugin.json"),
+        r#"{"schema":1,"id":"acme.broken"}"#,
+    )
+    .expect("写入损坏清单");
+    let before = snapshot(root);
     let catalogs = crate::plugin_catalogs::migration_catalogs(root).expect("退回内置目录");
     assert!(
         catalogs
             .0
             .providers()
             .iter()
-            .all(|provider| provider.source.is_builtin()),
-        "未来 schema 退回内置目录时绝不能加载外部插件"
+            .all(|provider| provider.source.is_builtin())
     );
-    let inspection = FileDataMigrationRepository::new(root)
-        .inspect()
-        .expect("预检只读");
-    assert_eq!(inspection.readiness, DataMigrationReadiness::Blocked);
+    assert_eq!(snapshot(root), before);
+    assert!(!root.join(".storage.lock").exists());
 }
 
 /// 新能力插件（api `>=1.1.0 <2.0.0`）必须按权威宿主契约被目录装配接受。

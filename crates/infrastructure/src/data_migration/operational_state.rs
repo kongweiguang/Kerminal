@@ -5,7 +5,9 @@
 use std::{collections::BTreeSet, path::Path};
 
 use kerminal_application::{
-    AppError, AppResult, data_migration::DataMigrationBlocker, operations::PortForwardDefinition,
+    AppError, AppResult,
+    data_migration::{DataMigrationSubsystem, RecoveryImpact},
+    operations::PortForwardDefinition,
 };
 use kerminal_domain::{
     identity::HostId,
@@ -17,7 +19,7 @@ use kerminal_domain::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{FileEdit, inspection::read_optional_regular_file};
+use super::{FileEdit, inspection::read_optional_regular_file, workspace::outcome::PlannerOutcome};
 
 pub(super) const LEGACY_FORWARDS: &str = "data/port-forwards/sessions.json";
 const CURRENT_FORWARDS: &str = "data/port-forwards/definitions.json";
@@ -31,13 +33,6 @@ const MAX_FORWARD_DEFINITIONS: usize = 2048;
 struct ForwardDefinitionsDocument {
     schema_version: u32,
     definitions: Vec<PortForwardDefinition>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct LegacyForwardDocument {
-    schema_version: u32,
-    sessions: Vec<LegacyForwardSummary>,
 }
 
 /// 仅稳定字段进入新定义；仍严格解码旧摘要已知的运行字段以阻断损坏或未来记录。
@@ -151,92 +146,202 @@ enum LegacyRuntimeMode {
     Restored,
 }
 
-/// 转发只转换为停止态定义；原摘要作为无写入的 CAS 项备份，旧运行信息永远不自动复活。
-pub(super) fn plan_operational_state_migration(root: &Path) -> AppResult<Vec<FileEdit>> {
-    validate_current_operational_state(root)
-        .map_err(|_| AppError::conflict("当前转发定义或传输恢复记录预检失败"))?;
-    let Some(original) =
-        read_optional_regular_file(root, Path::new(LEGACY_FORWARDS), MAX_FORWARD_BYTES)?
-    else {
-        return Ok(Vec::new());
-    };
-    let legacy: LegacyForwardDocument = serde_json::from_slice(&original)
-        .map_err(|_| AppError::invalid("旧转发摘要不是受支持的完整文档"))?;
-    if legacy.schema_version != 1 || legacy.sessions.len() > MAX_FORWARD_DEFINITIONS {
-        return Err(AppError::invalid("旧转发摘要版本或数量不受支持"));
+/// 转发只转换为停止态定义；损坏的当前定义/恢复记录与无法整体解析的旧摘要都先备份再隔离，
+/// 部分不受支持的旧记录保留受支持定义并给出可关闭提示，绝不阻断整根启动。
+///
+/// @author kongweiguang
+pub(super) fn plan_operational_state_migration_outcome(root: &Path) -> AppResult<PlannerOutcome> {
+    let mut outcome = PlannerOutcome::new();
+    inspect_current_documents(root, &mut outcome)?;
+    if outcome.has_quarantine() {
+        return Ok(outcome);
     }
-    let mut definitions = legacy
-        .sessions
-        .into_iter()
-        .map(convert_legacy_forward)
-        .collect::<AppResult<Vec<_>>>()?;
-    definitions.sort_by(|left, right| left.id.cmp(&right.id));
-    let current = ForwardDefinitionsDocument {
-        schema_version: 1,
-        definitions,
-    };
-    let after = serde_json::to_vec_pretty(&current)
-        .map_err(|_| AppError::infrastructure("编码当前转发定义失败"))?;
-    validate_forward_definitions(&after)?;
-    let before = read_optional_regular_file(root, Path::new(CURRENT_FORWARDS), MAX_FORWARD_BYTES)?;
-    let mut edits = vec![FileEdit {
-        relative_path: LEGACY_FORWARDS.into(),
-        before: Some(original.clone()),
-        after: original,
-    }];
-    if let Some(ref bytes) = before {
-        let mut existing = validate_forward_definitions(bytes)?;
-        existing
-            .definitions
-            .sort_by(|left, right| left.id.cmp(&right.id));
-        if existing.definitions != current.definitions {
-            return Err(AppError::conflict(
-                "当前转发定义与旧摘要冲突，未覆盖任何定义",
-            ));
+    let original =
+        match read_optional_regular_file(root, Path::new(LEGACY_FORWARDS), MAX_FORWARD_BYTES) {
+            Ok(Some(original)) => original,
+            Ok(None) => return Ok(outcome),
+            Err(_) => {
+                outcome.push_issue(
+                    "unsafe_legacy_port_forward_path",
+                    DataMigrationSubsystem::OperationalState,
+                    RecoveryImpact::Notice,
+                    Some(LEGACY_FORWARDS.to_owned()),
+                    Some("旧转发摘要路径不是可安全读取的普通文件".to_owned()),
+                );
+                return Ok(outcome);
+            }
+        };
+    let value: Value = match serde_json::from_slice(&original) {
+        Ok(value) => value,
+        Err(_) => {
+            quarantine_legacy_forwards(&mut outcome);
+            return Ok(outcome);
         }
-        edits.push(FileEdit {
-            relative_path: CURRENT_FORWARDS.into(),
-            before: Some(bytes.clone()),
-            after: bytes.clone(),
+    };
+    if value.get("schema_version").and_then(Value::as_u64) != Some(1) {
+        quarantine_legacy_forwards(&mut outcome);
+        return Ok(outcome);
+    }
+    let Some(sessions) = value.get("sessions").and_then(Value::as_array) else {
+        quarantine_legacy_forwards(&mut outcome);
+        return Ok(outcome);
+    };
+    if sessions.len() > MAX_FORWARD_DEFINITIONS {
+        quarantine_legacy_forwards(&mut outcome);
+        return Ok(outcome);
+    }
+
+    let mut definitions = Vec::new();
+    let mut seen_ids = BTreeSet::new();
+    let mut skipped = 0usize;
+    for session in sessions {
+        let converted = serde_json::from_value::<LegacyForwardSummary>(session.clone())
+            .map_err(|_| AppError::invalid("旧转发记录字段不完整"))
+            .and_then(convert_legacy_forward);
+        match converted {
+            Ok(definition) if seen_ids.insert(definition.id.clone()) => {
+                definitions.push(definition);
+            }
+            Ok(_) | Err(_) => skipped += 1,
+        }
+    }
+    definitions.sort_by(|left, right| left.id.cmp(&right.id));
+
+    let existing_before =
+        read_optional_regular_file(root, Path::new(CURRENT_FORWARDS), MAX_FORWARD_BYTES)
+            .map_err(|_| AppError::conflict("当前转发定义路径不可安全读取"))?;
+    let merged_definitions = if let Some(bytes) = existing_before.as_ref() {
+        let existing = validate_forward_definitions(bytes)?;
+        let mut merged = existing.definitions;
+        for definition in &definitions {
+            if merged.iter().all(|item| item.id != definition.id) {
+                merged.push(definition.clone());
+            }
+        }
+        merged.sort_by(|left, right| left.id.cmp(&right.id));
+        merged
+    } else {
+        definitions
+    };
+
+    if skipped == 0 {
+        // 全部旧记录可转换时保留旧文件原文作为 CAS/备份哨兵，旧运行信息永远不自动复活。
+        outcome.push_edit(FileEdit {
+            relative_path: LEGACY_FORWARDS.into(),
+            before: Some(original.clone()),
+            after: original,
         });
     } else {
-        edits.push(FileEdit {
+        outcome.push_issue(
+            "legacy_port_forwards_skipped",
+            DataMigrationSubsystem::OperationalState,
+            RecoveryImpact::Notice,
+            Some(LEGACY_FORWARDS.to_owned()),
+            Some(format!(
+                "旧转发摘要中有 {skipped} 条记录不受支持或字段不完整，已跳过并保留原文件"
+            )),
+        );
+    }
+
+    let should_write_definitions = match existing_before.as_ref() {
+        Some(bytes) => {
+            let existing = validate_forward_definitions(bytes)?;
+            existing.definitions != merged_definitions
+        }
+        None => !merged_definitions.is_empty(),
+    };
+    if should_write_definitions {
+        let current = ForwardDefinitionsDocument {
+            schema_version: 1,
+            definitions: merged_definitions,
+        };
+        let after = serde_json::to_vec_pretty(&current)
+            .map_err(|_| AppError::infrastructure("编码当前转发定义失败"))?;
+        validate_forward_definitions(&after)?;
+        outcome.push_edit(FileEdit {
             relative_path: CURRENT_FORWARDS.into(),
-            before,
+            before: existing_before,
             after,
         });
     }
-    Ok(edits)
+    Ok(outcome)
 }
 
-/// 当前恢复记录只做完整校验，不把旧 PID、旧传输 checkpoint 或未知提交猜成可重试任务。
-pub(super) fn validate_current_operational_state(root: &Path) -> Result<(), DataMigrationBlocker> {
-    if let Some(bytes) =
-        read_optional_regular_file(root, Path::new(CURRENT_FORWARDS), MAX_FORWARD_BYTES)
-            .map_err(|_| invalid_document(CURRENT_FORWARDS))?
-    {
-        validate_forward_definitions(&bytes).map_err(|_| invalid_document(CURRENT_FORWARDS))?;
+/// 当前 marker 的只读校验：损坏的转发定义或传输恢复记录转为隔离计划而非阻断。
+///
+/// @author kongweiguang
+pub(super) fn plan_current_operational_state_outcome(root: &Path) -> AppResult<PlannerOutcome> {
+    let mut outcome = PlannerOutcome::new();
+    inspect_current_documents(root, &mut outcome)?;
+    Ok(outcome)
+}
+
+/// 校验当前定义与恢复记录；任何无法解析的普通文件都进入验证备份隔离计划。
+fn inspect_current_documents(root: &Path, outcome: &mut PlannerOutcome) -> AppResult<()> {
+    match read_optional_regular_file(root, Path::new(CURRENT_FORWARDS), MAX_FORWARD_BYTES) {
+        Ok(Some(bytes)) => {
+            if validate_forward_definitions(&bytes).is_err() {
+                outcome.push_quarantine(
+                    DataMigrationSubsystem::OperationalState,
+                    CURRENT_FORWARDS,
+                    "corrupt_port_forward_definitions",
+                    RecoveryImpact::FeatureUnavailable,
+                    Some("端口转发定义无法解析或不符合当前格式".to_owned()),
+                    true,
+                );
+            }
+        }
+        Ok(None) => {}
+        Err(_) => outcome.push_issue(
+            "unsafe_port_forward_definitions_path",
+            DataMigrationSubsystem::OperationalState,
+            RecoveryImpact::Notice,
+            Some(CURRENT_FORWARDS.to_owned()),
+            Some("端口转发定义路径不是可安全读取的普通文件".to_owned()),
+        ),
     }
-    if let Some(bytes) = read_optional_regular_file(
+    match read_optional_regular_file(
         root,
         Path::new(TRANSFER_RECOVERY),
         MAX_TRANSFER_RECOVERY_BYTES,
-    )
-    .map_err(|_| invalid_document(TRANSFER_RECOVERY))?
-    {
-        let source =
-            std::str::from_utf8(&bytes).map_err(|_| invalid_document(TRANSFER_RECOVERY))?;
-        crate::files::validate_transfer_recovery_document(source)
-            .map_err(|_| invalid_document(TRANSFER_RECOVERY))?;
+    ) {
+        Ok(Some(bytes)) => {
+            let valid = std::str::from_utf8(&bytes).ok().is_some_and(|source| {
+                crate::files::validate_transfer_recovery_document(source).is_ok()
+            });
+            if !valid {
+                outcome.push_quarantine(
+                    DataMigrationSubsystem::OperationalState,
+                    TRANSFER_RECOVERY,
+                    "corrupt_transfer_recovery",
+                    RecoveryImpact::Notice,
+                    Some("传输恢复记录无法解析或不符合当前格式".to_owned()),
+                    true,
+                );
+            }
+        }
+        Ok(None) => {}
+        Err(_) => outcome.push_issue(
+            "unsafe_transfer_recovery_path",
+            DataMigrationSubsystem::OperationalState,
+            RecoveryImpact::Notice,
+            Some(TRANSFER_RECOVERY.to_owned()),
+            Some("传输恢复记录路径不是可安全读取的普通文件".to_owned()),
+        ),
     }
     Ok(())
 }
 
-/// 只返回固定受管路径，不把解析器错误中的用户内容或绝对路径带入公开预检结果。
-fn invalid_document(relative_path: &'static str) -> DataMigrationBlocker {
-    DataMigrationBlocker::ManagedDataInvalid {
-        relative_path: relative_path.to_owned(),
-    }
+/// 无法整体解析的旧摘要直接隔离原文件，让运行态以空转发列表重新开始。
+fn quarantine_legacy_forwards(outcome: &mut PlannerOutcome) {
+    outcome.push_quarantine(
+        DataMigrationSubsystem::OperationalState,
+        LEGACY_FORWARDS,
+        "corrupt_legacy_port_forwards",
+        RecoveryImpact::Notice,
+        Some("旧转发摘要无法解析，已保留原文件".to_owned()),
+        true,
+    );
 }
 
 /// 新文档拒绝未知字段及重复 ID，避免 serde 的忽略策略把未来配置静默降级成当前格式。

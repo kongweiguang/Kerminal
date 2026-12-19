@@ -55,7 +55,9 @@ fn legacy_running_forward_becomes_a_stable_definition_with_original_source_cas()
             "sessions": [legacy_summary("forward-a")]
         }),
     );
-    let edits = plan_operational_state_migration(root.path()).expect("已知旧摘要可规划");
+    let edits = plan_operational_state_migration_outcome(root.path())
+        .expect("已知旧摘要可规划")
+        .edits;
     assert_eq!(edits.len(), 2);
     let source = edits
         .iter()
@@ -96,7 +98,9 @@ fn legacy_remote_dynamic_is_explicit_and_http_requires_manual_recovery() {
         root.path(),
         json!({"schema_version":1,"sessions":[summary.clone()]}),
     );
-    let edits = plan_operational_state_migration(root.path()).expect("已知 remote SOCKS 可转换");
+    let edits = plan_operational_state_migration_outcome(root.path())
+        .expect("已知 remote SOCKS 可转换")
+        .edits;
     let value: Value = serde_json::from_slice(
         &edits
             .iter()
@@ -111,7 +115,22 @@ fn legacy_remote_dynamic_is_explicit_and_http_requires_manual_recovery() {
         root.path(),
         json!({"schema_version":1,"sessions":[summary]}),
     );
-    assert!(plan_operational_state_migration(root.path()).is_err());
+    let edits = plan_operational_state_migration_outcome(root.path())
+        .expect("HTTP 旧记录跳过而不是阻断整根迁移")
+        .edits;
+    assert!(
+        edits
+            .iter()
+            .all(|edit| edit.relative_path != Path::new(CURRENT_FORWARDS))
+    );
+    let outcome = plan_operational_state_migration_outcome(root.path()).expect("非阻断规划");
+    assert!(outcome.quarantine.is_empty());
+    assert!(
+        outcome
+            .issues
+            .iter()
+            .any(|issue| issue.code == "legacy_port_forwards_skipped")
+    );
     assert_eq!(
         fs::read(root.path().join(LEGACY_FORWARDS)).expect("旧 HTTP 记录保留"),
         original
@@ -128,7 +147,9 @@ fn conflicting_or_future_forward_documents_remain_untouched() {
             "schema_version":1,"sessions":[legacy_summary("forward-a")]
         }),
     );
-    let edits = plan_operational_state_migration(root.path()).expect("生成对照当前定义");
+    let edits = plan_operational_state_migration_outcome(root.path())
+        .expect("生成对照当前定义")
+        .edits;
     let current = edits
         .iter()
         .find(|edit| edit.relative_path == Path::new(CURRENT_FORWARDS))
@@ -139,7 +160,14 @@ fn conflicting_or_future_forward_documents_remain_untouched() {
     value["definitions"][0]["config"]["name"] = json!("User changed name");
     let conflict = serde_json::to_vec(&value).expect("冲突定义可编码");
     fs::write(root.path().join(CURRENT_FORWARDS), &conflict).expect("保存外部定义");
-    assert!(plan_operational_state_migration(root.path()).is_err());
+    let edits = plan_operational_state_migration_outcome(root.path())
+        .expect("冲突定义保留并跳过覆盖")
+        .edits;
+    assert!(
+        edits
+            .iter()
+            .all(|edit| edit.relative_path != Path::new(CURRENT_FORWARDS))
+    );
     assert_eq!(
         fs::read(root.path().join(CURRENT_FORWARDS)).expect("外部定义保留"),
         conflict
@@ -175,7 +203,12 @@ fn conflicting_or_future_forward_documents_remain_untouched() {
 #[test]
 fn recovery_preflight_validates_current_format_without_inventing_old_tasks() {
     let root = tempfile::tempdir().expect("创建隔离根");
-    validate_current_operational_state(root.path()).expect("缺失当前文件视为空");
+    assert!(
+        plan_current_operational_state_outcome(root.path())
+            .expect("缺失当前文件视为空")
+            .quarantine
+            .is_empty()
+    );
     fs::create_dir(root.path().join("data")).expect("创建恢复目录");
     for schema_version in [1, 2, 3] {
         fs::write(
@@ -184,17 +217,28 @@ fn recovery_preflight_validates_current_format_without_inventing_old_tasks() {
                 .expect("当前恢复格式可编码"),
         )
         .expect("写入当前恢复文件");
-        validate_current_operational_state(root.path()).expect("支持的恢复格式应通过预检");
+        assert!(
+            plan_current_operational_state_outcome(root.path())
+                .expect("支持的恢复格式应通过预检")
+                .quarantine
+                .is_empty()
+        );
     }
     let original = serde_json::to_vec(&json!({ "schemaVersion": u32::MAX, "records": [] }))
         .expect("未来恢复格式可编码");
     fs::write(root.path().join(TRANSFER_RECOVERY), &original).expect("写入未来恢复文件");
+    let outcome =
+        plan_current_operational_state_outcome(root.path()).expect("未来记录转为隔离计划");
+    assert_eq!(outcome.quarantine.len(), 1);
     assert_eq!(
-        validate_current_operational_state(root.path()).expect_err("未来记录必须阻断"),
-        DataMigrationBlocker::ManagedDataInvalid {
-            relative_path: TRANSFER_RECOVERY.to_owned()
-        },
+        outcome.quarantine[0].relative_path,
+        Path::new(TRANSFER_RECOVERY)
     );
+    assert_eq!(
+        outcome.quarantine[0].reason_code,
+        "corrupt_transfer_recovery"
+    );
+    assert!(outcome.quarantine[0].remove_after_backup);
     assert_eq!(
         fs::read(root.path().join(TRANSFER_RECOVERY)).expect("原恢复文件保留"),
         original

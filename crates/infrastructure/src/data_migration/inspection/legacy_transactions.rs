@@ -8,39 +8,48 @@ use super::*;
 
 const TRANSACTION_ROOT: &str = ".storage-transactions";
 
-/// 未知、活动或混合恢复材料继续阻断；旧版删除 staged 文件后留下的空目录不代表未完成事务。
+/// 未知、活动或混合恢复材料转隔离计划；旧版删除 staged 文件后留下的空目录不代表未完成事务。
 /// @author kongweiguang
 pub(super) fn inspect_archives(
     root: &Path,
-    blockers: &mut Vec<DataMigrationBlocker>,
+    manifest: Option<&OldStorageManifest>,
+    plans: &mut Vec<QuarantineItemPlan>,
 ) -> AppResult<()> {
-    let manifest =
-        read_optional_regular_file(root, Path::new("storage-manifest.toml"), MAX_DOCUMENT_BYTES)?
-            .and_then(|bytes| {
-                std::str::from_utf8(&bytes)
-                    .ok()
-                    .and_then(|source| toml::from_str::<OldStorageManifest>(source).ok())
-            });
-    for entry in
-        fs::read_dir(root.join(TRANSACTION_ROOT)).map_err(io_error("读取旧事务目录失败"))?
-    {
-        let entry = entry.map_err(io_error("读取旧事务目录失败"))?;
+    let transactions = root.join(TRANSACTION_ROOT);
+    let entries = match fs::read_dir(&transactions) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(source) => return Err(io_error("读取旧事务目录失败")(source)),
+    };
+    let mut entries = entries
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(io_error("读取旧事务目录失败"))?;
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
         let name = entry.file_name();
+        let name_text = name.to_string_lossy().into_owned();
         if matches!(
-            name.to_str(),
-            Some("profile-default.json" | "host-group.json")
-        ) {
+            name_text.as_str(),
+            "profile-default.json" | "host-group.json"
+        ) || is_always_preserved_runtime_entry(&name_text)
+        {
             continue;
         }
+        let relative_root = format!("{TRANSACTION_ROOT}/{name_text}");
         let metadata = entry.file_type().map_err(io_error("读取旧事务目录失败"))?;
         if !metadata.is_dir() || metadata.is_symlink() {
-            blockers.push(pending_archive());
+            plans.push(legacy_plan(
+                &relative_root,
+                "corrupt_legacy_transaction",
+                Some("旧事务条目不是普通目录".to_owned()),
+            ));
             continue;
         }
-        let children = fs::read_dir(entry.path())
+        let mut children = fs::read_dir(entry.path())
             .map_err(io_error("读取旧事务存档失败"))?
             .collect::<Result<Vec<_>, _>>()
             .map_err(io_error("读取旧事务存档失败"))?;
+        children.sort_by_key(|child| child.file_name());
         let receipts: Vec<_> = children
             .iter()
             .filter(|child| {
@@ -51,31 +60,18 @@ pub(super) fn inspect_archives(
             })
             .collect();
         let [receipt] = receipts.as_slice() else {
-            blockers.push(pending_archive());
+            plans.push(legacy_plan(
+                &relative_root,
+                "pending_legacy_transaction",
+                Some("旧事务存档缺少唯一终态收据".to_owned()),
+            ));
             continue;
         };
-        let mut unexpected = false;
-        for child in &children {
-            if child.path() == receipt.path() {
-                continue;
-            }
-            if child.file_name() != "staged" || !empty_directory_tree(&child.path())? {
-                unexpected = true;
-                break;
-            }
-        }
-        if unexpected {
-            blockers.push(pending_archive());
-            continue;
-        }
         let receipt_name = receipt.file_name();
         let (phase, status) = match receipt_name.to_str() {
             Some("committed.toml") => ("committed", "applied"),
             Some("rolled-back.toml") => ("rolled_back", "repaired"),
-            _ => {
-                blockers.push(pending_archive());
-                continue;
-            }
+            _ => unreachable!("receipt filter only accepts known names"),
         };
         let relative = Path::new(TRANSACTION_ROOT).join(&name).join(&receipt_name);
         let journal = read_optional_regular_file(root, &relative, MAX_DOCUMENT_BYTES)
@@ -86,12 +82,47 @@ pub(super) fn inspect_archives(
                     .ok()
                     .and_then(|source| toml::from_str::<TerminalJournal>(source).ok())
             });
-        if !journal.as_ref().is_some_and(|journal| {
-            valid_archive(journal, name.to_str(), phase, status, manifest.as_ref())
-        }) {
-            blockers.push(DataMigrationBlocker::CorruptLegacyTransaction {
-                relative_path: TRANSACTION_ROOT.to_owned(),
-            });
+        let valid = journal
+            .as_ref()
+            .is_some_and(|journal| valid_archive(journal, name.to_str(), phase, status, manifest));
+        if !valid {
+            plans.push(legacy_plan(
+                &relative_root,
+                "corrupt_legacy_transaction",
+                Some("旧事务终态收据与总清单不匹配".to_owned()),
+            ));
+            continue;
+        }
+        for child in &children {
+            if child.path() == receipt.path() {
+                continue;
+            }
+            let child_name = child.file_name();
+            let child_text = child_name.to_string_lossy();
+            let child_relative = format!("{relative_root}/{child_text}");
+            if child_text == "staged" {
+                let child_meta = fs::symlink_metadata(child.path())
+                    .map_err(io_error("读取旧事务暂存目录失败"))?;
+                if child_meta.file_type().is_symlink() || !child_meta.is_dir() {
+                    plans.push(legacy_plan(
+                        &child_relative,
+                        "pending_legacy_transaction",
+                        Some("旧事务暂存路径不是普通目录".to_owned()),
+                    ));
+                } else if !empty_directory_tree(&child.path())? {
+                    plans.push(legacy_plan(
+                        &child_relative,
+                        "pending_legacy_transaction",
+                        Some("旧事务暂存目录仍含未清理材料".to_owned()),
+                    ));
+                }
+            } else {
+                plans.push(legacy_plan(
+                    &child_relative,
+                    "pending_legacy_transaction",
+                    Some("旧事务存档目录含未知材料".to_owned()),
+                ));
+            }
         }
     }
     Ok(())
@@ -118,13 +149,6 @@ fn empty_directory_tree(root: &Path) -> AppResult<bool> {
         }
     }
     Ok(true)
-}
-
-/// 统一使用固定相对目录提示，未知条目和未完成事务都保留原材料交由旧版恢复。
-fn pending_archive() -> DataMigrationBlocker {
-    DataMigrationBlocker::PendingLegacyTransaction {
-        relative_path: TRANSACTION_ROOT.to_owned(),
-    }
 }
 
 /// 历史目标可能已被后续事务修改，因此核对收据身份与清单，不拿旧 after 摘要要求当前文件回退。

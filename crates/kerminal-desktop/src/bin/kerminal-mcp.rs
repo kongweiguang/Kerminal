@@ -159,11 +159,9 @@ fn run_stdio_server(explicit_root: Option<PathBuf>) -> AppResult<()> {
 
     // 迁移屏障必须先于任何普通读写服务和运行态资源装配执行。
     let legacy = bootstrap::legacy_window_state_path(explicit);
-    let (_, migration_host_types) = plugin_catalogs::migration_catalogs(&root)?;
-    let migration_service =
-        bootstrap::migration_service(&root, legacy.as_deref(), migration_host_types);
-    let allow_beta_contract = !ConfigRoot::uses_formal_default();
-    bootstrap::ensure_headless_ready(&migration_service, allow_beta_contract)?;
+    let prepared = bootstrap::prepare_migration_service(&root, legacy.as_deref())?;
+    let migration_service = prepared.service;
+    bootstrap::ensure_headless_ready(&migration_service)?;
 
     let storage = StorageCoordinator::new(&root);
     let locale = sys_locale::get_locale().unwrap_or_else(|| "en".to_owned());

@@ -28,11 +28,343 @@ use crate::storage::{
 
 const MAX_STATE_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_RECOVERY_BYTES: u64 = MAX_STATE_BYTES + 4096;
-const MAX_BOOT_MARKER_BYTES: u64 = 64 * 1024;
+/// `.boot.toml` 当前显式 schema；旧标记没有 schema 字段，按当前代隐式接受。
+pub const PLUGIN_BOOT_MARKER_SCHEMA: u64 = 1;
+/// 启动标记有界读取上限；超过上限视为不可分类的受保护状态。
+pub const MAX_BOOT_MARKER_BYTES: u64 = 64 * 1024;
 const MAX_RECOVERIES_PER_LIST: usize = 1024;
 const MAX_PLUGINS: usize = 4096;
 const MAX_MARKETPLACE_SOURCES: usize = 256;
 const MAX_SOURCE_URL_BYTES: usize = 2048;
+
+/// `.boot.toml` 的共享只读探测结果；store 与布局分类器必须使用同一份解析规则。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum BootMarkerProbe {
+    Missing,
+    Valid(PluginBootMarker),
+    Corrupt,
+    Oversized,
+    FutureSchema,
+}
+
+/// TOML 顶层整数 token 的原始分类；先于 TOML 解析器识别 i64/u64 溢出。
+pub(crate) enum TomlIntegerToken {
+    Value(u64),
+    Overflow(String),
+    NotInteger,
+}
+
+/// JSON schema 数字的原始分类；`as_u64() == None` 不再一律等于损坏。
+pub(crate) enum JsonSchemaNumber {
+    Value(u64),
+    Future(String),
+    Invalid,
+}
+
+/// 扫描 TOML 顶层指定键的十进制整数 token，避免解析器在整数溢出时丢失未来 schema 证据。
+///
+/// @author kongweiguang
+pub(crate) fn scan_top_level_toml_integer(text: &str, key: &str) -> Option<TomlIntegerToken> {
+    let mut in_table = false;
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('[') {
+            in_table = true;
+            continue;
+        }
+        if in_table {
+            continue;
+        }
+        let Some(rest) = strip_toml_key(line, key) else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        let Some(rest) = rest.strip_prefix('=') else {
+            continue;
+        };
+        let value = rest.trim_start();
+        let end = value
+            .find(|character: char| character.is_whitespace() || character == '#')
+            .unwrap_or(value.len());
+        let token = &value[..end];
+        let normalized = token
+            .chars()
+            .filter(|character| *character != '_')
+            .collect::<String>();
+        let digits = normalized.strip_prefix('+').unwrap_or(&normalized);
+        if digits.is_empty()
+            || digits.starts_with('-')
+            || !digits.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            return Some(TomlIntegerToken::NotInteger);
+        }
+        return Some(match digits.parse::<u128>() {
+            Ok(value) if value <= u64::MAX as u128 => TomlIntegerToken::Value(value as u64),
+            Ok(_) | Err(_) => TomlIntegerToken::Overflow(digits.to_owned()),
+        });
+    }
+    None
+}
+
+/// 找到 TOML 双引号键的闭合引号，跳过反斜杠转义。
+fn toml_double_quoted_key_end(line: &str) -> Option<usize> {
+    let bytes = line.as_bytes();
+    let mut index = 1;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\\' => index = index.saturating_add(2),
+            b'\"' => return Some(index + 1),
+            _ => index += 1,
+        }
+    }
+    None
+}
+
+/// 通过 TOML 解析器解码双引号键，覆盖 `\uXXXX` 等转义。
+fn decode_toml_double_quoted_key(raw_key: &str) -> Option<String> {
+    let document = format!("v = {raw_key}");
+    let value: toml::Value = toml::from_str(&document).ok()?;
+    value.get("v")?.as_str().map(str::to_owned)
+}
+
+/// 裸键、双引号键与单引号键共用同一顶层 TOML 键匹配规则。
+fn strip_toml_key<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+    if let Some(rest) = line.strip_prefix(key)
+        && rest
+            .chars()
+            .next()
+            .is_none_or(|character| character.is_whitespace() || character == '=')
+    {
+        return Some(rest);
+    }
+    if line.starts_with('\"') {
+        let end = toml_double_quoted_key_end(line)?;
+        let raw_key = &line[..end];
+        return (decode_toml_double_quoted_key(raw_key).as_deref() == Some(key))
+            .then_some(&line[end..]);
+    }
+    if let Some(rest) = line.strip_prefix('\'') {
+        let closing = rest.find('\'')?;
+        return (&rest[..closing] == key).then_some(&rest[closing + 1..]);
+    }
+    None
+}
+
+/// 将 ASCII 数字 token 分类为 u64 值或溢出未来代。
+fn json_digits_to_number(digits: &str) -> JsonSchemaNumber {
+    match digits.parse::<u128>() {
+        Ok(value) if value <= u64::MAX as u128 => JsonSchemaNumber::Value(value as u64),
+        Ok(_) | Err(_) => JsonSchemaNumber::Future(digits.to_owned()),
+    }
+}
+
+/// 跳过 JSON 字符串并返回闭合引号后的字节索引。
+fn skip_json_string(bytes: &[u8], start: usize) -> Option<usize> {
+    if bytes.get(start) != Some(&b'\"') {
+        return None;
+    }
+    let mut index = start + 1;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\\' => index = index.saturating_add(2),
+            b'\"' => return Some(index + 1),
+            _ => index += 1,
+        }
+    }
+    None
+}
+
+/// 当 serde_json 因超大整数直接失败时，从顶层对象原文恢复 `"schema"` 正整数证据。
+///
+/// @author kongweiguang
+pub(crate) fn scan_top_level_json_integer(text: &str, key: &str) -> Option<JsonSchemaNumber> {
+    let bytes = text.as_bytes();
+    let mut containers: Vec<u8> = Vec::new();
+    let mut expect_key = false;
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\"' => {
+                let end = skip_json_string(bytes, index)?;
+                if containers.len() == 1 && containers[0] == b'{' && expect_key {
+                    let raw_key = &text[index..end];
+                    let decoded_key = serde_json::from_str::<String>(raw_key).ok();
+                    if decoded_key.as_deref() == Some(key) {
+                        let mut cursor = end;
+                        while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+                            cursor += 1;
+                        }
+                        if bytes.get(cursor) != Some(&b':') {
+                            return Some(JsonSchemaNumber::Invalid);
+                        }
+                        cursor += 1;
+                        while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+                            cursor += 1;
+                        }
+                        if cursor >= bytes.len() || !bytes[cursor].is_ascii_digit() {
+                            return Some(JsonSchemaNumber::Invalid);
+                        }
+                        let start = cursor;
+                        while cursor < bytes.len() && bytes[cursor].is_ascii_digit() {
+                            cursor += 1;
+                        }
+                        let digits = &text[start..cursor];
+                        while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+                            cursor += 1;
+                        }
+                        if cursor < bytes.len() && !matches!(bytes[cursor], b',' | b'}') {
+                            return Some(JsonSchemaNumber::Invalid);
+                        }
+                        return Some(json_digits_to_number(digits));
+                    }
+                    expect_key = false;
+                }
+                index = end;
+            }
+            b'{' | b'[' => {
+                containers.push(bytes[index]);
+                if containers.len() == 1 && bytes[index] == b'{' {
+                    expect_key = true;
+                }
+                index += 1;
+            }
+            b'}' | b']' => {
+                containers.pop();
+                expect_key = false;
+                index += 1;
+            }
+            b',' => {
+                if containers.len() == 1 && containers[0] == b'{' {
+                    expect_key = true;
+                }
+                index += 1;
+            }
+            b':' => {
+                if containers.len() == 1 && containers[0] == b'{' {
+                    expect_key = false;
+                }
+                index += 1;
+            }
+            _ => index += 1,
+        }
+    }
+    None
+}
+
+/// 分类 JSON schema 数字；超出 u64 的正整数 literal 或等价大浮点都视为未来代。
+///
+/// @author kongweiguang
+pub(crate) fn probe_json_schema_number(value: &serde_json::Value) -> Option<JsonSchemaNumber> {
+    let serde_json::Value::Number(number) = value else {
+        return None;
+    };
+    if let Some(value) = number.as_u64() {
+        return Some(JsonSchemaNumber::Value(value));
+    }
+    let literal = number.to_string();
+    if !literal.is_empty() && literal.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Some(json_digits_to_number(&literal));
+    }
+    let float = number.as_f64()?;
+    if float.is_finite() && float > 0.0 && float.fract() == 0.0 && float >= u64::MAX as f64 {
+        return Some(JsonSchemaNumber::Future(literal));
+    }
+    Some(JsonSchemaNumber::Invalid)
+}
+
+/// 显式 schema 可选；当前写入仍沿用无 schema 字段的隐式当前格式。
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BootMarkerDocument {
+    #[serde(default)]
+    schema: Option<i64>,
+    id: String,
+    phase: PluginBootPhase,
+    consecutive_early_crashes: u8,
+}
+
+/// 有界、no-follow 读取并验证 `.boot.toml`；不创建目录、锁或任何写入。
+///
+/// @author kongweiguang
+pub(crate) fn probe_boot_marker(path: &Path) -> io::Result<BootMarkerProbe> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(BootMarkerProbe::Missing);
+        }
+        Err(error) => return Err(error),
+    };
+    if !metadata.is_file() || !safe_metadata(&metadata) {
+        return Ok(BootMarkerProbe::Corrupt);
+    }
+    if metadata.len() > MAX_BOOT_MARKER_BYTES {
+        return Ok(BootMarkerProbe::Oversized);
+    }
+    let file = open_read_no_follow(path)?;
+    let opened = file.metadata()?;
+    if !opened.is_file() || !safe_metadata(&opened) {
+        return Ok(BootMarkerProbe::Corrupt);
+    }
+    if opened.len() > MAX_BOOT_MARKER_BYTES {
+        return Ok(BootMarkerProbe::Oversized);
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_BOOT_MARKER_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_BOOT_MARKER_BYTES {
+        return Ok(BootMarkerProbe::Oversized);
+    }
+    let text = match std::str::from_utf8(&bytes) {
+        Ok(text) => text,
+        Err(_) => return Ok(BootMarkerProbe::Corrupt),
+    };
+    // 裸键整数溢出时 TOML 解析器会直接失败；先保留未来 schema 证据。
+    match scan_top_level_toml_integer(text, "schema") {
+        Some(TomlIntegerToken::Overflow(_)) => return Ok(BootMarkerProbe::FutureSchema),
+        Some(TomlIntegerToken::Value(schema)) => {
+            if schema > PLUGIN_BOOT_MARKER_SCHEMA {
+                return Ok(BootMarkerProbe::FutureSchema);
+            }
+            if schema < PLUGIN_BOOT_MARKER_SCHEMA {
+                return Ok(BootMarkerProbe::Corrupt);
+            }
+        }
+        Some(TomlIntegerToken::NotInteger) | None => {}
+    }
+    let value: toml::Value = match toml::from_str(text) {
+        Ok(value) => value,
+        Err(_) => return Ok(BootMarkerProbe::Corrupt),
+    };
+    // 先于字段解析识别未来 schema，避免把未来标记误归档为损坏文件。
+    if let Some(schema) = value.get("schema") {
+        match schema.as_integer() {
+            Some(schema) if schema == PLUGIN_BOOT_MARKER_SCHEMA as i64 => {}
+            Some(schema) if schema > PLUGIN_BOOT_MARKER_SCHEMA as i64 => {
+                return Ok(BootMarkerProbe::FutureSchema);
+            }
+            _ => return Ok(BootMarkerProbe::Corrupt),
+        }
+    }
+    let document: BootMarkerDocument = match toml::from_str(text) {
+        Ok(document) => document,
+        Err(_) => return Ok(BootMarkerProbe::Corrupt),
+    };
+    if document
+        .schema
+        .is_some_and(|schema| schema != PLUGIN_BOOT_MARKER_SCHEMA as i64)
+        || uuid::Uuid::parse_str(&document.id).is_err()
+    {
+        return Ok(BootMarkerProbe::Corrupt);
+    }
+    Ok(BootMarkerProbe::Valid(PluginBootMarker {
+        id: document.id,
+        phase: document.phase,
+        consecutive_early_crashes: document.consecutive_early_crashes,
+    }))
+}
 
 /// 明确区分损坏、冲突与未知提交，调用方不得把任何一种当成空状态重试。
 #[derive(Debug, Error)]
@@ -291,6 +623,17 @@ impl PluginStore {
         self.inspect_recovery_unlocked(path)
     }
 
+    /// 纯只读检查恢复记录：不获取存储锁、不创建锁文件，供预检分类器判断
+    /// `Applied`/`NotApplied`/`Diverged`/`Indeterminate` 而不产生任何磁盘副作用。
+    ///
+    /// @author kongweiguang
+    pub fn inspect_recovery_readonly(
+        &self,
+        path: &Path,
+    ) -> Result<PluginRecoveryInspection, PluginStoreError> {
+        self.inspect_recovery_unlocked(path)
+    }
+
     /// 显式接受当前权威状态并移除已核对的记录；绝不重放或覆盖候选。
     pub fn resolve_recovery(
         &self,
@@ -522,36 +865,13 @@ impl PluginStore {
             Err(error) => return Err(error),
         };
         let path = directory.join(layout::BOOT_MARKER_FILE);
-        let metadata = match fs::symlink_metadata(&path) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(PluginStoreError::Io(error)),
-        };
-        if !metadata.is_file()
-            || !safe_metadata(&metadata)
-            || metadata.len() > MAX_BOOT_MARKER_BYTES
-        {
-            return Err(PluginStoreError::InvalidState);
+        match probe_boot_marker(&path).map_err(PluginStoreError::Io)? {
+            BootMarkerProbe::Missing => Ok(None),
+            BootMarkerProbe::Valid(marker) => Ok(Some(marker)),
+            BootMarkerProbe::Corrupt
+            | BootMarkerProbe::Oversized
+            | BootMarkerProbe::FutureSchema => Err(PluginStoreError::InvalidState),
         }
-        let file = open_read_no_follow(&path).map_err(PluginStoreError::Io)?;
-        let opened = file.metadata().map_err(PluginStoreError::Io)?;
-        if !opened.is_file() || !safe_metadata(&opened) || opened.len() > MAX_BOOT_MARKER_BYTES {
-            return Err(PluginStoreError::InvalidState);
-        }
-        let mut bytes = Vec::new();
-        file.take(MAX_BOOT_MARKER_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(PluginStoreError::Io)?;
-        if bytes.len() as u64 > MAX_BOOT_MARKER_BYTES {
-            return Err(PluginStoreError::InvalidState);
-        }
-        let text = std::str::from_utf8(&bytes).map_err(|_| PluginStoreError::InvalidState)?;
-        let marker: PluginBootMarker =
-            toml::from_str(text).map_err(|_| PluginStoreError::InvalidState)?;
-        if uuid::Uuid::parse_str(&marker.id).is_err() {
-            return Err(PluginStoreError::InvalidState);
-        }
-        Ok(Some(marker))
     }
 
     /// 在已持锁下原子写入启动阶段标记 `plugins/.boot.toml`。
@@ -852,11 +1172,14 @@ pub(crate) fn parse_legacy_json_v2_state(
 ) -> Result<PluginStoreState, PluginStoreError> {
     let probe: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|_| PluginStoreError::InvalidState)?;
-    let schema = probe
-        .get("schema")
-        .and_then(serde_json::Value::as_u64)
-        .and_then(|value| u32::try_from(value).ok())
-        .ok_or(PluginStoreError::InvalidState)?;
+    let schema = match probe.get("schema").and_then(probe_json_schema_number) {
+        Some(JsonSchemaNumber::Value(value)) => {
+            u32::try_from(value).map_err(|_| PluginStoreError::InvalidState)?
+        }
+        Some(JsonSchemaNumber::Future(_)) | Some(JsonSchemaNumber::Invalid) | None => {
+            return Err(PluginStoreError::InvalidState);
+        }
+    };
     if schema != 2 {
         return Err(PluginStoreError::InvalidState);
     }
@@ -1031,11 +1354,23 @@ fn safe_metadata(metadata: &fs::Metadata) -> bool {
 }
 
 /// 缺失状态的指纹凭据为 None，首次创建必须采用 no-clobber 提交。
-fn empty_snapshot() -> PluginStoreSnapshot {
+pub(super) fn empty_snapshot() -> PluginStoreSnapshot {
     PluginStoreSnapshot {
         state: PluginStoreState::default(),
         fingerprint: None,
     }
+}
+
+/// 不要求根路径绝对化的只读恢复检查入口；分类器只做预检，不能因解析路径
+/// 创建锁或改动用户数据根。
+pub(crate) fn inspect_recovery_readonly_at(
+    root: &Path,
+    path: &Path,
+) -> Result<PluginRecoveryInspection, PluginStoreError> {
+    let store = PluginStore {
+        storage: StorageCoordinator::new(root),
+    };
+    store.inspect_recovery_unlocked(path)
 }
 
 /// 校验 v3 状态字段上限与格式合法性。

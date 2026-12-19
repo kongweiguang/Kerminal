@@ -6,9 +6,9 @@
 
 .DESCRIPTION
 只用已暂存并校验摘要的安装器运行 /S 静默安装；读取真实 HKCU 卸载项和 kerminal 协议键，
-先做新版全新安装并卸载，再安装 v0.3.48 后用新版覆盖升级，最后只启动新版，用短隔离目录和
-合成 0.3 settings fixture 检查格式标记、迁移备份、设置读回和首帧，然后回收进程、安装目录、
-注册表和隔离数据。
+先做新版全新安装并卸载，再在 legacy/blocked 数据根夹具上验证安装器不中止也不改写用户数据，
+随后安装 v0.3.48 后用新版覆盖升级，最后只启动新版，用短隔离目录和合成 0.3 settings fixture
+检查格式标记、迁移备份、设置读回和首帧，然后回收进程、安装目录、注册表和隔离数据。
 
 脚本硬性拒绝在 GitHub-hosted 之外执行，避免在本机安装或覆盖真实用户数据。下载内容不进入
 可信 harness 检出；安装器必须位于检出之外的独立暂存目录。
@@ -94,6 +94,7 @@ $script:CleanupErrors = [Collections.Generic.List[string]]::new()
 $script:SavedConfigRoot = [Environment]::GetEnvironmentVariable('KERMINAL_CONFIG_ROOT', 'Process')
 # 空字符串与缺失不同：把它当成“未设置”才能避免 finally 再次写回无效覆盖。
 if ([string]::IsNullOrEmpty($script:SavedConfigRoot)) { $script:SavedConfigRoot = $null }
+$script:FormalRootFixtureOwned = $false
 $script:Failure = $null
 
 function Write-JsonFile {
@@ -498,6 +499,58 @@ function Invoke-Installer {
     }
 }
 
+function Invoke-MigrationDryRun {
+    <#
+    用新安装的 migration helper 对夹具执行只读 dry-run；受保护根必须以非零退出和结构化 disposition 返回。
+    @author kongweiguang
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$Executable,
+        [Parameter(Mandatory = $true)][string]$Root,
+        [int]$TimeoutSeconds = 60
+    )
+
+    Assert-True (Test-Path -LiteralPath $Executable -PathType Leaf) "迁移 helper 不存在：$Executable"
+    $startInfo = [Diagnostics.ProcessStartInfo]::new()
+    $startInfo.FileName = $Executable
+    $startInfo.ArgumentList.Add('--dry-run')
+    $startInfo.ArgumentList.Add('--root')
+    $startInfo.ArgumentList.Add($Root)
+    $startInfo.WorkingDirectory = Split-Path -Parent $Executable
+    $startInfo.UseShellExecute = $false
+    $startInfo.CreateNoWindow = $true
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+    $startInfo.StandardOutputEncoding = [Text.UTF8Encoding]::new($false)
+    $startInfo.StandardErrorEncoding = [Text.UTF8Encoding]::new($false)
+    $process = [Diagnostics.Process]::new()
+    $process.StartInfo = $startInfo
+    $stdoutTask = $null
+    $stderrTask = $null
+    try {
+        if (-not $process.Start()) { throw "无法启动迁移 helper：$Executable" }
+        $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+        $stderrTask = $process.StandardError.ReadToEndAsync()
+        if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
+            try { $process.Kill($true) } catch { }
+            [void]$process.WaitForExit(10000)
+            throw "迁移 dry-run 超时（${TimeoutSeconds}s）：$Executable"
+        }
+        $stdout = Limit-Text (Get-CompletedText $stdoutTask)
+        $stderr = Limit-Text (Get-CompletedText $stderrTask)
+        $document = $null
+        try { $document = $stdout | ConvertFrom-Json -Depth 30 } catch { }
+        return [pscustomobject]@{
+            ExitCode = $process.ExitCode
+            Stdout   = $stdout
+            Stderr   = $stderr
+            Document = $document
+        }
+    } finally {
+        $process.Dispose()
+    }
+}
+
 function Assert-ProtocolRegistration {
     <#
     协议必须指向本次安装目录的 kerminal.exe，且保留 URL Protocol 和 %1 参数；
@@ -608,7 +661,7 @@ function Assert-Installation {
 function Assert-CleanRunner {
     <#
     全新安装和卸载后都要求真实 HKCU/HKLM、默认目录、协议、固定快捷方式和正式数据根保持干净；
-    正式数据根存在时拒绝继续，避免安装预检或迁移触碰真实用户数据。
+    正式数据根存在时拒绝继续，保证验收只在干净 runner 上执行且隔离启动有可比较基线。
     @author kongweiguang
     #>
     param([switch]$RequireFormalRootAbsent)
@@ -652,6 +705,100 @@ function Remove-DirectoryWithRetry {
         }
     }
     Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction Stop
+}
+
+function Get-DirectorySnapshot {
+    <#
+    记录数据根内相对路径、类型和文件摘要；安装前后逐项比较，证明安装器不读取也不改写用户数据。
+    @author kongweiguang
+    #>
+    param([Parameter(Mandatory = $true)][string]$Path)
+
+    if (-not (Test-Path -LiteralPath $Path)) { return @() }
+    $root = [IO.Path]::GetFullPath($Path)
+    return @(Get-ChildItem -LiteralPath $root -Recurse -Force | Sort-Object FullName | ForEach-Object {
+            $relative = [IO.Path]::GetRelativePath($root, $_.FullName)
+            if ($_.PSIsContainer) {
+                [pscustomobject]@{ relativePath = $relative; kind = 'directory'; sha256 = $null }
+            } else {
+                [pscustomobject]@{ relativePath = $relative; kind = 'file'; sha256 = Get-Sha256Hex -Path $_.FullName }
+            }
+        })
+}
+
+function Format-DirectorySnapshot {
+    <#
+    用稳定文本序列化快照，避免只比较对象引用或属性枚举顺序造成假通过。
+    @author kongweiguang
+    #>
+    param([object[]]$Snapshot)
+
+    $lines = @(foreach ($entry in @($Snapshot)) {
+            if ([string]$entry.kind -eq 'directory') {
+                "D|$($entry.relativePath)"
+            } else {
+                "F|$($entry.relativePath)|$($entry.sha256)"
+            }
+        })
+    return (@($lines | Sort-Object) -join "`n")
+}
+
+function Assert-DirectorySnapshotUnchanged {
+    <#
+    安装器不得因用户数据状态中止，也不得在安装阶段改写数据根；前后完整快照一致才放行。
+    @author kongweiguang
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][object[]]$Before,
+        [Parameter(Mandatory = $true)][string]$Label
+    )
+
+    $after = @(Get-DirectorySnapshot -Path $Path)
+    $expected = Format-DirectorySnapshot -Snapshot $Before
+    $actual = Format-DirectorySnapshot -Snapshot $after
+    Assert-True ($actual -ceq $expected) "$Label 改动了用户数据目录：$Path"
+}
+
+function Seed-FormalRootData {
+    <#
+    只在干净 runner 的正式数据根放置 legacy 或 blocked 夹具，验证安装器完全不因用户数据状态中止或改写。
+    @author kongweiguang
+    #>
+    param(
+        [Parameter(Mandatory = $true)][ValidateSet('legacy', 'blocked')][string]$Kind,
+        [Parameter(Mandatory = $true)][string]$FixtureSettings
+    )
+
+    $root = Join-Path $script:RealUserProfile '.kerminal'
+    Assert-True (-not (Test-Path -LiteralPath $root)) "正式数据根已存在，拒绝覆盖种子夹具：$root"
+    New-Directory -Path $root
+    if ($Kind -eq 'legacy') {
+        Copy-Item -LiteralPath $FixtureSettings -Destination (Join-Path $root 'settings.toml') -Force
+    } else {
+        # 未来格式标记必须真实触发 RecoveryRequired/blocked；外国 sentinel 同时证明 dry-run 和安装器都不会改写它。
+        $marker = Join-Path $root '.kerminal-format.toml'
+        [IO.File]::WriteAllText($marker, "data_format = 5`nmigration_contract = 6`n", [Text.UTF8Encoding]::new($false))
+        $sentinel = Join-Path $root 'sentinel.txt'
+        [IO.File]::WriteAllText($sentinel, "blocked-user-data-sentinel`n", [Text.UTF8Encoding]::new($false))
+    }
+    $script:FormalRootFixtureOwned = $true
+    return $root
+}
+
+function Remove-FormalRootDataFixture {
+    <#
+    只清理本次验收创建的正式数据根夹具；清理失败进入统一错误列表，避免残留正式数据。
+    @author kongweiguang
+    #>
+    if (-not $script:FormalRootFixtureOwned) { return }
+    $root = Join-Path $script:RealUserProfile '.kerminal'
+    try {
+        Remove-DirectoryWithRetry -Path $root
+        $script:FormalRootFixtureOwned = $false
+    } catch {
+        $script:CleanupErrors.Add("删除正式数据根夹具失败：$($_.Exception.Message)")
+    }
 }
 
 function Get-KerminalShortcutPaths {
@@ -1194,8 +1341,17 @@ function Save-Report {
     if ($null -ne $script:Report.scenarios.old) {
         $lines.Add("- Old install: ``$($script:Report.scenarios.old.path)`` version $($script:Report.scenarios.old.version); old app not launched")
     }
+    if ($null -ne $script:Report.scenarios.legacyData) {
+        $lines.Add("- Legacy data install: version $($script:Report.scenarios.legacyData.installVersion) installed without touching legacy data")
+    }
     if ($null -ne $script:Report.scenarios.upgrade) {
         $lines.Add("- Upgrade: version $($script:Report.scenarios.upgrade.version) kept path ``$($script:Report.scenarios.upgrade.path)``; protocol points to it")
+        if ($script:Report.scenarios.upgrade.Contains('dataRootState')) {
+            $lines.Add("- Upgrade data root: state=$($script:Report.scenarios.upgrade.dataRootState) unchanged=$($script:Report.scenarios.upgrade.dataRootUnchanged)")
+        }
+        if ($script:Report.scenarios.upgrade.Contains('dryRunReadiness')) {
+            $lines.Add("- Blocked fixture dry-run: exit=$($script:Report.scenarios.upgrade.dryRunExitCode) readiness=$($script:Report.scenarios.upgrade.dryRunReadiness) disposition=$($script:Report.scenarios.upgrade.dryRunDisposition)")
+        }
     }
     if ($null -ne $script:Report.appLaunch) {
         $app = $script:Report.appLaunch
@@ -1262,9 +1418,10 @@ $script:Report = [ordered]@{
         old = [ordered]@{ path = $OldInstaller; version = $ExpectedOldVersion; sha256 = $oldHash }
     }
     scenarios   = [ordered]@{
-        fresh   = $null
-        old     = $null
-        upgrade = $null
+        fresh      = $null
+        legacyData = $null
+        old        = $null
+        upgrade    = $null
     }
     appLaunch   = $null
     cleanup     = $null
@@ -1273,14 +1430,13 @@ $script:Report = [ordered]@{
 }
 
 try {
-    # PowerShell 把 $null 传给 .NET string 参数会写成空值；空值仍会被安装器预检当作无效覆盖并中止。
-    # 必须真正移除变量，让安装器读取正式默认数据根。
+    # 安装器已与用户数据预检解耦，不再读取 KERMINAL_CONFIG_ROOT；仍真正移除变量，避免后续子进程继承外部数据根。
     Remove-Item Env:KERMINAL_CONFIG_ROOT -ErrorAction SilentlyContinue
 
     Invoke-Step -Name 'preflight' -Action {
         Assert-CleanRunner -RequireFormalRootAbsent
-        # 空字符串也会进入子进程环境；确认变量确实不存在，避免安装器预检把空覆盖读成无效根。
-        Assert-True ($null -eq [Environment]::GetEnvironmentVariable('KERMINAL_CONFIG_ROOT', 'Process')) 'KERMINAL_CONFIG_ROOT 必须真正移除，空值会让安装器预检失败'
+        # 空字符串也会进入子进程环境；确认变量确实不存在，保持验收环境与默认数据根一致。
+        Assert-True ($null -eq [Environment]::GetEnvironmentVariable('KERMINAL_CONFIG_ROOT', 'Process')) 'KERMINAL_CONFIG_ROOT 必须真正移除，避免继承外部数据根'
         [ordered]@{ clean = $true; defaultInstallDir = $script:DefaultInstallDir }
     } | Out-Null
 
@@ -1301,6 +1457,30 @@ try {
         Assert-CleanRunner -RequireFormalRootAbsent
         [ordered]@{ removed = $true }
     } | Out-Null
+
+    $script:Report.scenarios.legacyData = Invoke-Step -Name 'legacy-data-install' -Action {
+        $script:InstalledDirs.Add($script:DefaultInstallDir) | Out-Null
+        $legacyRoot = Seed-FormalRootData -Kind 'legacy' -FixtureSettings $FixtureSettings
+        $legacyBefore = @(Get-DirectorySnapshot -Path $legacyRoot)
+        Invoke-Installer -Path $NewInstaller -Label 'legacy-data-install' -TimeoutSeconds 300
+        Wait-For -Description 'legacy 数据存在时新版 HKCU 安装完成' -TimeoutSeconds 90 -Condition {
+            $entries = @(Get-InstalledKerminal -Hive HKCU)
+            return ($entries.Count -eq 1 -and [string]$entries[0].DisplayVersion -eq $ExpectedNewVersion)
+        }
+        $entry = Assert-Installation -ExpectedVersion $ExpectedNewVersion -ExpectedPath $script:DefaultInstallDir -RequireProtocol -RequireMigrationResources -VerifyManufacturerKey
+        Assert-DirectorySnapshotUnchanged -Path $legacyRoot -Before $legacyBefore -Label 'legacy-data-install'
+        Remove-Installation -InstallDir $script:DefaultInstallDir -Label 'legacy-data-uninstall'
+        Assert-NoCleanupErrors
+        Assert-DirectorySnapshotUnchanged -Path $legacyRoot -Before $legacyBefore -Label 'legacy-data-uninstall'
+        Remove-FormalRootDataFixture
+        Assert-NoCleanupErrors
+        Assert-CleanRunner -RequireFormalRootAbsent
+        return [ordered]@{
+            installVersion = $entry.DisplayVersion
+            dataRoot       = $legacyRoot
+            dataUnchanged  = $true
+        }
+    }
 
     $script:Report.scenarios.old = Invoke-Step -Name 'old-install' -Action {
         $script:InstalledDirs.Add($script:DefaultInstallDir) | Out-Null
@@ -1329,6 +1509,8 @@ try {
         Wait-For -Description '升级前旧版进程全部退出' -TimeoutSeconds 60 -Condition {
             return (@(Get-KerminalProcessesForPath -ExecutablePath (Join-Path $oldPath $script:ExeName)).Count -eq 0)
         }
+        $blockedRoot = Seed-FormalRootData -Kind 'blocked' -FixtureSettings $FixtureSettings
+        $blockedBefore = @(Get-DirectorySnapshot -Path $blockedRoot)
         Invoke-Installer -Path $NewInstaller -Label 'upgrade-install' -TimeoutSeconds 300
         Wait-For -Description '覆盖升级后 HKCU 版本变为 0.4.0' -TimeoutSeconds 90 -Condition {
             $entries = @(Get-InstalledKerminal -Hive HKCU)
@@ -1337,6 +1519,20 @@ try {
         $entry = Assert-Installation -ExpectedVersion $ExpectedNewVersion -ExpectedPath $oldPath -RequireProtocol -RequireMigrationResources -VerifyManufacturerKey
         $newExeHash = Get-Sha256Hex -Path (Join-Path $oldPath $script:ExeName)
         Assert-True ($newExeHash -ne [string]$script:Report.scenarios.old.exeSha256) '覆盖升级后主程序摘要未变化'
+        Assert-DirectorySnapshotUnchanged -Path $blockedRoot -Before $blockedBefore -Label 'blocked-data-upgrade'
+
+        # 用刚安装的 helper 复核同一份未变夹具：未来格式必须报告 blocked/recoveryRequired，且 dry-run 只读。
+        $dryRun = Invoke-MigrationDryRun -Executable (Join-Path $oldPath 'migration\kerminal-migrate.exe') -Root $blockedRoot
+        Assert-True ($dryRun.ExitCode -ne 0) "blocked 夹具 dry-run 应以非零退出，实际：$($dryRun.ExitCode)"
+        Assert-True ($null -ne $dryRun.Document) "blocked 夹具 dry-run 未返回 JSON：$($dryRun.Stdout) $($dryRun.Stderr)"
+        $inspection = $dryRun.Document.inspection
+        Assert-True ($null -ne $inspection) 'blocked 夹具 dry-run 缺少 inspection'
+        Assert-True ((Get-PropertyString -Object $inspection -Name 'readiness') -ceq 'blocked') "blocked 夹具 readiness 不是 blocked：$($dryRun.Stdout)"
+        Assert-True ((Get-PropertyString -Object $dryRun.Document -Name 'disposition') -ceq 'recoveryRequired') "blocked 夹具 disposition 不是 recoveryRequired：$($dryRun.Stdout)"
+        Assert-DirectorySnapshotUnchanged -Path $blockedRoot -Before $blockedBefore -Label 'blocked-data-dry-run'
+
+        Remove-FormalRootDataFixture
+        Assert-NoCleanupErrors
         return [ordered]@{
             path                = $oldPath
             version             = $entry.DisplayVersion
@@ -1344,6 +1540,11 @@ try {
             protocol            = Get-DefaultRegistryValue -Path (Join-Path $script:ProtocolKey 'shell\open\command')
             protocolDescription = $entry.ProtocolDescription
             oldVersion          = $script:Report.scenarios.old.version
+            dataRootState       = 'blocked'
+            dataRootUnchanged   = $true
+            dryRunExitCode      = $dryRun.ExitCode
+            dryRunReadiness     = Get-PropertyString -Object $inspection -Name 'readiness'
+            dryRunDisposition   = Get-PropertyString -Object $dryRun.Document -Name 'disposition'
         }
     }
 
@@ -1384,6 +1585,9 @@ try {
         } catch {
             $script:CleanupErrors.Add("删除隔离数据根失败：$($_.Exception.Message)")
         }
+    }
+    if ($script:FormalRootFixtureOwned) {
+        Remove-FormalRootDataFixture
     }
     if ($null -ne $script:SavedConfigRoot) {
         [Environment]::SetEnvironmentVariable('KERMINAL_CONFIG_ROOT', $script:SavedConfigRoot, 'Process')

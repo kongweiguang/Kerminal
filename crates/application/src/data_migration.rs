@@ -2,7 +2,10 @@
 //!
 //! @author kongweiguang
 
-use std::{path::Path, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -111,6 +114,93 @@ pub enum PluginLayoutOutcome {
     AlreadyCurrent,
 }
 
+/// 启动入口的三种分流结论；UI 与桌面屏障只消费该判定，不再各自解释底层阻断字段。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StartupDisposition {
+    /// 无需维护或恢复，直接打开工作台。
+    #[default]
+    Ready,
+    /// 可在后台安全执行迁移、自愈隔离或事务前滚，不阻塞用户进入工作台。
+    MaintenanceRequired,
+    /// 根目录受保护、未来格式或严重安全边界，必须进入原生恢复窗口由用户显式选择。
+    RecoveryRequired,
+}
+
+/// 单个问题对启动能力和用户体验的影响等级，用于恢复窗口排序与工作台降级提示。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RecoveryImpact {
+    /// 非关键文件已自愈或隔离，应用正常启动并展示可关闭提示。
+    Notice,
+    /// 特定可选功能降级，例如外部插件仅内置模式或命令历史不可用。
+    FeatureUnavailable,
+    /// 单个损坏配置已保留现场，工作台进入只读配置恢复态。
+    ConfigurationReadOnly,
+    /// 无法安全自动打开或改写该根目录，必须由用户在恢复窗口显式选择。
+    RootProtected,
+}
+
+impl RecoveryImpact {
+    /// 为多个问题共存的预检提供稳定的严重度顺序，避免依赖 Vec 插入顺序决定主动作。
+    fn recovery_priority(self) -> u8 {
+        match self {
+            Self::RootProtected => 3,
+            Self::ConfigurationReadOnly => 2,
+            Self::FeatureUnavailable => 1,
+            Self::Notice => 0,
+        }
+    }
+}
+
+/// 受保护根内的稳定数据子系统分类，供问题定位、自愈摘要和降级提示复用同一份枚举。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DataMigrationSubsystem {
+    Root,
+    FormatMarker,
+    MigrationJournal,
+    LegacyTransaction,
+    Plugins,
+    Configuration,
+    Vault,
+    Workspace,
+    WindowState,
+    OperationalState,
+    Agents,
+    CommandHistory,
+    Sync,
+}
+
+/// 恢复窗口允许用户显式触发的动作集合；自动分支只消费 `recommended_primary_action`。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RecoveryAction {
+    Retry,
+    ResumeTransaction,
+    OpenIsolatedWorkspace,
+    BackupAndInitialize,
+    OpenDataDirectory,
+    CopyDiagnostics,
+    Exit,
+}
+
+/// 安全、可序列化的单条启动问题；相对路径只能是受控数据根内路径，禁止携带宿主机绝对路径或秘密。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DataMigrationIssue {
+    pub code: String,
+    pub subsystem: DataMigrationSubsystem,
+    pub impact: RecoveryImpact,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relative_path: Option<String>,
+    pub auto_recoverable: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub suggested_actions: Vec<RecoveryAction>,
+}
+
 /// 描述格式标记与迁移可行性预检；不承诺 SQLite 全面健康，`recovery_pending` 表示可按原 journal 前滚。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -124,6 +214,92 @@ pub struct DataMigrationInspection {
     /// 插件布局单独分类；旧插件留在旧目录时数据格式也不能被认为已完整当前。
     #[serde(default)]
     pub plugin_layout: PluginLayoutReadiness,
+    /// 结构化启动分流结论；旧 JSON 缺省为 Ready，有效判定仍会结合旧阻断字段保守升级。
+    #[serde(default)]
+    pub disposition: StartupDisposition,
+    /// 安全分类的问题列表；仅携带受控相对路径和稳定诊断码。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub issues: Vec<DataMigrationIssue>,
+    /// 当前恢复窗口可提供的动作清单，顺序表示建议优先级。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub available_actions: Vec<RecoveryAction>,
+}
+
+impl DataMigrationInspection {
+    /// 统一计算真实启动分流，既尊重显式 `disposition`，也把旧 readiness/blocker 字段和
+    /// RootProtected 问题保守升级到更高严重度，避免旧 JSON 缺省 `Ready` 时误放行受保护根。
+    ///
+    /// @author kongweiguang
+    pub fn effective_disposition(&self) -> StartupDisposition {
+        if self.disposition == StartupDisposition::RecoveryRequired
+            || self
+                .issues
+                .iter()
+                .any(|issue| issue.impact == RecoveryImpact::RootProtected)
+            || self.readiness == DataMigrationReadiness::Blocked
+            || !self.blockers.is_empty()
+            || self.plugin_layout == PluginLayoutReadiness::Blocked
+        {
+            return StartupDisposition::RecoveryRequired;
+        }
+        if self.disposition == StartupDisposition::MaintenanceRequired
+            || !self.issues.is_empty()
+            || self.recovery_pending
+            || self.readiness != DataMigrationReadiness::Current
+        {
+            return StartupDisposition::MaintenanceRequired;
+        }
+        StartupDisposition::Ready
+    }
+
+    /// 与启动屏障共享同一阻断语义：进入恢复窗口或仍存在旧阻断字段时都视为被阻断。
+    ///
+    /// @author kongweiguang
+    pub fn is_blocked(&self) -> bool {
+        self.requires_recovery()
+            || self.readiness == DataMigrationReadiness::Blocked
+            || !self.blockers.is_empty()
+    }
+
+    /// 只有真正需要用户显式处理的受保护根才要求恢复窗口，自动维护与事务前滚不算恢复阻断。
+    ///
+    /// @author kongweiguang
+    pub fn requires_recovery(&self) -> bool {
+        self.effective_disposition() == StartupDisposition::RecoveryRequired
+    }
+
+    /// 由预检字段统一推导恢复窗口主按钮：优先保留事务前滚，再选最高严重度问题建议动作，
+    /// 其次采用仓储声明的可用动作顺序，最后提供安全回退动作，避免界面各自硬编码策略。
+    ///
+    /// @author kongweiguang
+    pub fn recommended_primary_action(&self) -> RecoveryAction {
+        let disposition = self.effective_disposition();
+        if disposition == StartupDisposition::MaintenanceRequired && self.recovery_pending {
+            return RecoveryAction::ResumeTransaction;
+        }
+        let mut best: Option<(u8, RecoveryAction)> = None;
+        for issue in &self.issues {
+            let Some(action) = issue.suggested_actions.first().copied() else {
+                continue;
+            };
+            let priority = issue.impact.recovery_priority();
+            if best.is_none_or(|(current, _)| priority > current) {
+                best = Some((priority, action));
+            }
+        }
+        if let Some((_, action)) = best {
+            return action;
+        }
+        if let Some(action) = self.available_actions.first().copied() {
+            return action;
+        }
+        match disposition {
+            StartupDisposition::RecoveryRequired => RecoveryAction::OpenDataDirectory,
+            StartupDisposition::MaintenanceRequired | StartupDisposition::Ready => {
+                RecoveryAction::Retry
+            }
+        }
+    }
 }
 
 /// 标记当前数据代、已知旧数据、干净新根或必须人工处理的安全状态。
@@ -134,6 +310,54 @@ pub enum DataMigrationReadiness {
     Current,
     Legacy,
     Blocked,
+}
+
+/// 单条被自愈隔离文件的恢复记录；只保留受控相对路径和分类码，供工作台摘要展示。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecoveredItem {
+    pub subsystem: DataMigrationSubsystem,
+    pub original_relative_path: String,
+    pub backup_relative_path: String,
+    pub reason_code: String,
+    pub impact: RecoveryImpact,
+}
+
+/// 进入工作台后展示的自愈摘要；隔离启动与备份重启也复用该结构标记降级子系统。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartupRecoverySummary {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery_dir_relative_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<RecoveredItem>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub degraded_subsystems: Vec<DataMigrationSubsystem>,
+    #[serde(default)]
+    pub isolated_workspace: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_root_backup_name: Option<String>,
+}
+
+impl StartupRecoverySummary {
+    /// 摘要只承载需要展示的恢复/降级信息，避免空对象在工作台制造无意义提示。
+    ///
+    /// @author kongweiguang
+    pub fn is_empty(&self) -> bool {
+        self.recovery_dir_relative_path.is_none()
+            && self.items.is_empty()
+            && self.degraded_subsystems.is_empty()
+            && !self.isolated_workspace
+            && self.previous_root_backup_name.is_none()
+    }
+
+    /// 外部插件降级统一以 Plugins 子系统表达，避免增量布尔字段与摘要列表产生两套事实源。
+    ///
+    /// @author kongweiguang
+    pub fn uses_builtin_plugins_only(&self) -> bool {
+        self.degraded_subsystems
+            .contains(&DataMigrationSubsystem::Plugins)
+    }
 }
 
 /// 迁移回执只返回变更数量和根目录内的恢复材料相对路径，不回传文件正文或绝对路径。
@@ -150,6 +374,9 @@ pub struct DataMigrationReport {
     /// 本次调用同时完成的插件布局步骤；纯数据迁移或幂等读回时缺省。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugin_layout: Option<PluginLayoutReport>,
+    /// 自愈隔离或用户确认恢复后的摘要；普通迁移与幂等读回缺省以保持旧 JSON 形状。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery_summary: Option<StartupRecoverySummary>,
 }
 
 /// 预演仅暴露数量和是否需要更新密文，不包含配置正文、路径或凭据。
@@ -173,6 +400,22 @@ pub enum DataMigrationOutcome {
     Resumed,
 }
 
+/// 用户确认“备份并全新启动”后的安全回执；仅暴露相邻备份目录名与初始化报告。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupAndInitializeReport {
+    pub backup_directory_name: String,
+    pub migration_report: DataMigrationReport,
+}
+
+/// 用户确认“使用新目录启动”后的结果；隔离根是新建的独立私有数据根，不改写原根。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IsolatedWorkspaceReport {
+    pub isolated_root: PathBuf,
+    pub migration_report: DataMigrationReport,
+}
+
 /// 桌面与 console 共用的同步迁移入口；检查和迁移在 runtime 服务装配前执行。
 pub trait DataMigrationRepository: Send + Sync + 'static {
     /// 只读取根目录和格式状态，禁止创建目录、锁、日志、备份或 SQLite 辅助文件。
@@ -192,6 +435,20 @@ pub trait DataMigrationRepository: Send + Sync + 'static {
     fn import_legacy_profiles(&self, _source_root: &Path) -> AppResult<DataMigrationReport> {
         Err(crate::AppError::unsupported(
             "当前数据仓储不支持旧 Profile 导入",
+        ))
+    }
+
+    /// 仅由用户显式确认后执行备份原根并初始化全新数据根；默认端口明确返回未实现。
+    fn backup_and_initialize(&self) -> AppResult<BackupAndInitializeReport> {
+        Err(crate::AppError::unsupported(
+            "当前数据仓储不支持备份并全新初始化",
+        ))
+    }
+
+    /// 仅由用户显式确认后创建独立隔离根；默认端口明确返回未实现，避免伪成功。
+    fn create_isolated_workspace(&self) -> AppResult<IsolatedWorkspaceReport> {
+        Err(crate::AppError::unsupported(
+            "当前数据仓储不支持创建隔离工作区",
         ))
     }
 }
@@ -226,6 +483,16 @@ impl DataMigrationService {
     /// 由已选择的源根触发导入；冲突和结果未知分类由唯一仓储原样返回。
     pub fn import_legacy_profiles(&self, source_root: &Path) -> AppResult<DataMigrationReport> {
         self.repository.import_legacy_profiles(source_root)
+    }
+
+    /// 转发用户确认的“备份并全新启动”，由唯一仓储在共享锁内完成备份、校验和初始化。
+    pub fn backup_and_initialize(&self) -> AppResult<BackupAndInitializeReport> {
+        self.repository.backup_and_initialize()
+    }
+
+    /// 转发用户确认的“使用新目录启动”，隔离根创建与初始化细节留在基础设施 adapter。
+    pub fn create_isolated_workspace(&self) -> AppResult<IsolatedWorkspaceReport> {
+        self.repository.create_isolated_workspace()
     }
 }
 

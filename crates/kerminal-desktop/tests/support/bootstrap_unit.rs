@@ -1,41 +1,113 @@
-//! 迁移门禁与旧来源权限回归；不装配 runtime、日志、单实例或窗口。
+//! 迁移门禁、恢复策略与旧来源权限回归；不装配 runtime、日志、单实例或窗口。
 //!
 //! @author kongweiguang
 
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    collections::VecDeque,
+    path::Path,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use kerminal_application::{
     AppError, AppResult,
     data_migration::{
         DataMigrationInspection, DataMigrationOutcome, DataMigrationReadiness, DataMigrationReport,
-        DataMigrationRepository, DataMigrationService,
+        DataMigrationRepository, DataMigrationService, PluginLayoutReadiness, StartupDisposition,
     },
 };
 
-use super::{legacy_window_state_enabled, migration_service, run_after_migration};
+use super::{
+    allow_backup_and_initialize, ensure_headless_ready, legacy_window_state_enabled,
+    migration_service, run_startup_migration,
+};
+
+/// 构造完整的预检 DTO，避免测试缺字段时意外依赖 serde 默认值。
+///
+/// @author kongweiguang
+fn inspection(
+    readiness: DataMigrationReadiness,
+    migration_contract: Option<u32>,
+    recovery_pending: bool,
+    disposition: StartupDisposition,
+) -> DataMigrationInspection {
+    DataMigrationInspection {
+        readiness,
+        data_format: Some(4),
+        migration_contract,
+        blockers: Vec::new(),
+        notices: Vec::new(),
+        recovery_pending,
+        plugin_layout: PluginLayoutReadiness::Current,
+        disposition,
+        issues: Vec::new(),
+        available_actions: Vec::new(),
+    }
+}
+
+/// 构造完整迁移回执，重点保留 outcome 以区分真实迁移和旧豁免伪造的 AlreadyCurrent。
+///
+/// @author kongweiguang
+fn report(outcome: DataMigrationOutcome) -> DataMigrationReport {
+    DataMigrationReport {
+        outcome,
+        changed_file_count: usize::from(outcome != DataMigrationOutcome::AlreadyCurrent),
+        resumed: outcome == DataMigrationOutcome::Resumed,
+        backup_relative_path: None,
+        backup_relative_paths: Vec::new(),
+        plugin_layout: None,
+        recovery_summary: None,
+    }
+}
 
 struct RejectingMigration {
     called: Arc<AtomicBool>,
     error: AppError,
+    inspection: DataMigrationInspection,
 }
 
 impl DataMigrationRepository for RejectingMigration {
-    /// 启动门禁必须调用 migrate，不能只检查后继续装配；不应调用的端口直接使测试失败。
+    /// 失败后允许启动屏障读取丰富预检，但不能把这次读取当成迁移成功。
     ///
     /// @author kongweiguang
     fn inspect(&self) -> AppResult<DataMigrationInspection> {
-        panic!("startup must complete migration rather than only inspect");
+        Ok(self.inspection.clone())
     }
 
-    /// 精确保留仓储的确定失败、冲突或未知分类，让启动层只承担失败时停止装配的责任。
+    /// 精确保留仓储的确定失败、冲突或未知分类。
     ///
     /// @author kongweiguang
     fn migrate(&self) -> AppResult<DataMigrationReport> {
         self.called.store(true, Ordering::SeqCst);
         Err(self.error.clone())
+    }
+}
+
+struct ContractThreeMigration {
+    called: Arc<AtomicBool>,
+}
+
+impl DataMigrationRepository for ContractThreeMigration {
+    /// 契约 3 是已知 PreviousSupported，预检应明确属于 Legacy。
+    ///
+    /// @author kongweiguang
+    fn inspect(&self) -> AppResult<DataMigrationInspection> {
+        Ok(inspection(
+            DataMigrationReadiness::Legacy,
+            Some(3),
+            false,
+            StartupDisposition::MaintenanceRequired,
+        ))
+    }
+
+    /// 真实仓储执行升级；启动层不得再合成无变更回执。
+    ///
+    /// @author kongweiguang
+    fn migrate(&self) -> AppResult<DataMigrationReport> {
+        self.called.store(true, Ordering::SeqCst);
+        Ok(report(DataMigrationOutcome::Migrated))
     }
 }
 
@@ -63,7 +135,7 @@ fn legacy_source_is_only_enabled_for_the_formal_default_root() {
     }
 }
 
-/// 损坏、未来格式、锁冲突和未知提交都必须阻断后继资源构造，且不能把原始分类变成成功。
+/// 损坏、未来格式、锁冲突和未知提交都必须保留原始错误及预检，且不能启动后继资源。
 ///
 /// @author kongweiguang
 #[test]
@@ -75,21 +147,73 @@ fn failed_or_unknown_migration_never_starts_desktop_resources() {
         AppError::outcome_unknown("迁移提交待确认"),
     ] {
         let called = Arc::new(AtomicBool::new(false));
-        let started = AtomicBool::new(false);
         let expected_code = error.public_code();
         let expected_message = error.public_message();
         let service = DataMigrationService::new(Arc::new(RejectingMigration {
             called: Arc::clone(&called),
             error,
+            inspection: inspection(
+                DataMigrationReadiness::Blocked,
+                Some(3),
+                false,
+                StartupDisposition::RecoveryRequired,
+            ),
         }));
-        let result =
-            run_after_migration(&service, false, |_| started.store(true, Ordering::SeqCst));
-        let error = result.expect_err("migration failure must stop startup");
+        let failure =
+            run_startup_migration(&service).expect_err("migration failure must stop startup");
         assert!(called.load(Ordering::SeqCst));
-        assert!(!started.load(Ordering::SeqCst));
-        assert_eq!(error.public_code(), expected_code);
-        assert_eq!(error.public_message(), expected_message);
+        assert_eq!(failure.public_code(), expected_code);
+        assert_eq!(failure.public_message(), expected_message);
+        assert_eq!(
+            failure
+                .inspection
+                .as_ref()
+                .and_then(|inspection| inspection.migration_contract),
+            Some(3),
+            "rich inspection must survive the original failure"
+        );
     }
+}
+
+/// 契约 3 必须走真实迁移，旧的 beta 豁免不能把失败或升级伪装成 AlreadyCurrent。
+///
+/// @author kongweiguang
+#[test]
+fn contract_three_migrates_cleanly_without_an_exemption() {
+    let called = Arc::new(AtomicBool::new(false));
+    let service = DataMigrationService::new(Arc::new(ContractThreeMigration {
+        called: Arc::clone(&called),
+    }));
+    let report =
+        run_startup_migration(&service).expect("contract 3 is a supported previous format");
+    assert!(called.load(Ordering::SeqCst));
+    assert_eq!(report.outcome, DataMigrationOutcome::Migrated);
+    assert_eq!(report.changed_file_count, 1);
+}
+
+/// 即使调用方保留旧兼容参数，瞬时冲突也不能被吞掉；待恢复事务必须仍然可见。
+///
+/// @author kongweiguang
+#[test]
+fn pending_recovery_and_transient_errors_are_never_swallowed() {
+    let called = Arc::new(AtomicBool::new(false));
+    let service = DataMigrationService::new(Arc::new(RejectingMigration {
+        called: Arc::clone(&called),
+        error: AppError::conflict("迁移锁正忙"),
+        inspection: inspection(
+            DataMigrationReadiness::Current,
+            Some(3),
+            true,
+            StartupDisposition::MaintenanceRequired,
+        ),
+    }));
+    let failure = run_startup_migration(&service).expect_err("pending recovery must block");
+    assert_eq!(failure.public_code(), AppError::conflict("x").public_code());
+    assert!(
+        failure
+            .inspection
+            .is_some_and(|inspection| inspection.recovery_pending)
+    );
 }
 
 /// 成功屏障必须先把真实临时根提交为 Current，再允许调用方进入普通桌面装配。
@@ -101,19 +225,15 @@ fn successful_migration_commits_before_the_start_callback() {
     let root = fixture.path().join("new-current-root");
     let (_, host_types) = crate::plugin_catalogs::builtin_catalogs().expect("冻结内置目录");
     let service = migration_service(&root, None, host_types);
-    let started = AtomicBool::new(false);
-    run_after_migration(&service, false, |_| {
-        assert!(matches!(
-            service
-                .inspect()
-                .expect("committed migration inspection")
-                .readiness,
-            DataMigrationReadiness::Current,
-        ));
-        started.store(true, Ordering::SeqCst);
-    })
-    .expect("migration succeeded");
-    assert!(started.load(Ordering::SeqCst));
+    let report = run_startup_migration(&service).expect("migration succeeded");
+    assert_eq!(report.outcome, DataMigrationOutcome::Initialized);
+    assert_eq!(
+        service
+            .inspect()
+            .expect("committed migration inspection")
+            .readiness,
+        DataMigrationReadiness::Current,
+    );
 }
 
 /// 已安装提供方的 codec 必须进入迁移预检；缺失提供方时保留同一份原文。
@@ -140,84 +260,149 @@ fn migration_service_uses_the_supplied_host_catalog() {
         HostConfigurationType::new("example.plugin", "example-host", codec).expect("扩展类型");
     let known = host_configuration_catalog(vec![extension]).expect("扩展目录");
 
-    assert_eq!(
-        migration_service(fixture.path(), None, known)
-            .inspect()
-            .expect("已安装预检")
-            .readiness,
-        DataMigrationReadiness::Blocked
-    );
-    assert_eq!(
-        migration_service(fixture.path(), None, unknown)
-            .inspect()
-            .expect("缺失提供方预检")
-            .readiness,
-        DataMigrationReadiness::Legacy
+    let known_inspection = migration_service(fixture.path(), None, known)
+        .inspect()
+        .expect("已安装预检");
+    let unknown_inspection = migration_service(fixture.path(), None, unknown)
+        .inspect()
+        .expect("缺失提供方预检");
+    assert_ne!(
+        known_inspection, unknown_inspection,
+        "the supplied codec must change migration planning"
     );
     assert_eq!(std::fs::read_to_string(path).expect("原文未改写"), raw);
 }
 
-/// GPUI beta 根仍以契约 3 写入；正式发版前允许按原数据启动，不留迁移写入口。
-struct BetaContractMigration {
-    called: Arc<AtomicBool>,
-    recovery_pending: bool,
+struct SequenceMigration {
+    inspections: Mutex<VecDeque<DataMigrationInspection>>,
+    migrate_called: Arc<AtomicBool>,
 }
 
-impl DataMigrationRepository for BetaContractMigration {
-    /// 阻断来自“无法迁移”而非格式未知；调用方据此区分同代 beta 数据与真正的损坏。
+impl DataMigrationRepository for SequenceMigration {
+    ///依次返回预检，模拟 Fresh 检查后的并发状态变化。
+    ///
+    /// @author kongweiguang
     fn inspect(&self) -> AppResult<DataMigrationInspection> {
-        Ok(DataMigrationInspection {
-            readiness: DataMigrationReadiness::Blocked,
-            data_format: Some(4),
-            migration_contract: Some(3),
-            blockers: Vec::new(),
-            notices: Vec::new(),
-            recovery_pending: self.recovery_pending,
-            plugin_layout: kerminal_application::data_migration::PluginLayoutReadiness::Current,
-        })
+        let mut inspections = self.inspections.lock().expect("inspection queue");
+        inspections
+            .pop_front()
+            .or_else(|| inspections.front().cloned())
+            .ok_or_else(|| AppError::infrastructure("missing test inspection"))
     }
 
-    /// 契约 3 的 beta 根不再执行迁移；测试记录调用以证明门禁先询问了真实结果。
+    /// 重检发现 Legacy 后不应调用此方法。
+    ///
+    /// @author kongweiguang
     fn migrate(&self) -> AppResult<DataMigrationReport> {
-        self.called.store(true, Ordering::SeqCst);
-        Err(AppError::conflict("用户数据迁移预检存在阻断项"))
+        self.migrate_called.store(true, Ordering::SeqCst);
+        Ok(report(DataMigrationOutcome::Migrated))
     }
 }
 
-/// 无恢复事务的契约 3 根可直接进入装配；错误回执不被伪装成迁移成功。
+/// Fresh 必须重检；并发出现的旧数据不能被无头入口静默当成全新根迁移。
 ///
 /// @author kongweiguang
 #[test]
-fn beta_contract_three_starts_without_running_migration() {
-    let called = Arc::new(AtomicBool::new(false));
-    let service = DataMigrationService::new(Arc::new(BetaContractMigration {
-        called: Arc::clone(&called),
-        recovery_pending: false,
+fn headless_fresh_recheck_rejects_concurrent_legacy_mutation() {
+    let migrate_called = Arc::new(AtomicBool::new(false));
+    let service = DataMigrationService::new(Arc::new(SequenceMigration {
+        inspections: Mutex::new(VecDeque::from([
+            inspection(
+                DataMigrationReadiness::Fresh,
+                None,
+                false,
+                StartupDisposition::MaintenanceRequired,
+            ),
+            inspection(
+                DataMigrationReadiness::Legacy,
+                Some(3),
+                false,
+                StartupDisposition::MaintenanceRequired,
+            ),
+        ])),
+        migrate_called: Arc::clone(&migrate_called),
     }));
-    let started = AtomicBool::new(false);
-    let report = run_after_migration(&service, true, |report| {
-        started.store(true, Ordering::SeqCst);
-        report
-    })
-    .expect("同代 beta 数据不阻断启动");
-    assert!(called.load(Ordering::SeqCst));
-    assert!(started.load(Ordering::SeqCst));
-    assert_eq!(report.outcome, DataMigrationOutcome::AlreadyCurrent);
-    assert_eq!(report.changed_file_count, 0);
+    let error = ensure_headless_ready(&service).expect_err("legacy recheck must be rejected");
+    assert_eq!(error.public_code(), AppError::conflict("x").public_code());
+    assert!(!migrate_called.load(Ordering::SeqCst));
 }
 
-/// 存在未完成恢复事务时仍必须阻断；豁免只覆盖可证明无前滚风险的同代数据。
+/// Current 的无害维护标记不会让 MCP 反复初始化，真正的 RecoveryRequired 仍会拒绝。
 ///
 /// @author kongweiguang
 #[test]
-fn beta_contract_with_pending_recovery_still_blocks() {
-    let service = DataMigrationService::new(Arc::new(BetaContractMigration {
-        called: Arc::new(AtomicBool::new(false)),
-        recovery_pending: true,
+fn headless_current_allows_only_non_recovery_maintenance() {
+    let migrate_called = Arc::new(AtomicBool::new(false));
+    let service = DataMigrationService::new(Arc::new(SequenceMigration {
+        inspections: Mutex::new(VecDeque::from([inspection(
+            DataMigrationReadiness::Current,
+            Some(5),
+            false,
+            StartupDisposition::MaintenanceRequired,
+        )])),
+        migrate_called: Arc::clone(&migrate_called),
     }));
-    let started = AtomicBool::new(false);
-    let error = run_after_migration(&service, true, |_| started.store(true, Ordering::SeqCst))
-        .expect_err("未完成恢复必须阻断");
-    assert_eq!(error.public_code(), AppError::conflict("x").public_code());
-    assert!(!started.load(Ordering::SeqCst));
+    ensure_headless_ready(&service).expect("harmless current maintenance is readable");
+    assert!(!migrate_called.load(Ordering::SeqCst));
+}
+
+/// 整根备份只开放给有 Kerminal 归属证据的普通目录，外国目录和文件路径一律拒绝。
+///
+/// @author kongweiguang
+#[test]
+fn backup_initialization_requires_verified_root_ownership() {
+    let fixture = tempfile::tempdir().expect("isolated backup policy fixture");
+    let foreign = fixture.path().join("Documents");
+    std::fs::create_dir(&foreign).expect("foreign directory");
+    std::fs::write(foreign.join("notes.txt"), b"foreign").expect("foreign file");
+    assert!(!allow_backup_and_initialize(&foreign, None));
+
+    let generic_settings = fixture.path().join("generic-settings");
+    std::fs::create_dir(&generic_settings).expect("generic settings directory");
+    std::fs::write(generic_settings.join("settings.toml"), b"theme = 'system'")
+        .expect("generic settings file");
+    assert!(!allow_backup_and_initialize(&generic_settings, None));
+
+    let owned = fixture.path().join("owned");
+    std::fs::create_dir_all(owned.join("hosts")).expect("owned directory");
+    std::fs::write(owned.join("hosts/groups.toml"), b"groups = []").expect("Kerminal file");
+    assert!(allow_backup_and_initialize(&owned, None));
+
+    let formatted = fixture.path().join("formatted");
+    std::fs::create_dir(&formatted).expect("formatted directory");
+    let mut formatted_inspection = inspection(
+        DataMigrationReadiness::Current,
+        Some(5),
+        false,
+        StartupDisposition::Ready,
+    );
+    formatted_inspection.data_format = Some(4);
+    assert!(allow_backup_and_initialize(
+        &formatted,
+        Some(&formatted_inspection)
+    ));
+
+    let file = fixture.path().join("not-a-directory");
+    std::fs::write(&file, b"file").expect("file fixture");
+    assert!(!allow_backup_and_initialize(
+        &file,
+        Some(&formatted_inspection)
+    ));
+    assert!(!allow_backup_and_initialize(
+        Path::new("/"),
+        Some(&formatted_inspection)
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn backup_initialization_rejects_symlink_roots() {
+    let fixture = tempfile::tempdir().expect("isolated symlink policy fixture");
+    let target = fixture.path().join("target");
+    std::fs::create_dir(&target).expect("target directory");
+    std::fs::create_dir_all(target.join("hosts")).expect("ownership directory");
+    std::fs::write(target.join("hosts/groups.toml"), b"groups = []").expect("ownership file");
+    let link = fixture.path().join("link");
+    std::os::unix::fs::symlink(&target, &link).expect("directory symlink");
+    assert!(!allow_backup_and_initialize(&link, None));
 }

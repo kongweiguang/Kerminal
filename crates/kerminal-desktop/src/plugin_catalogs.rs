@@ -119,20 +119,61 @@ pub(crate) fn catalogs_for_plugins_inner(
     Ok((registry, hosts))
 }
 
-/// 迁移前只读冻结目录：当前布局走静态只读快照，未知/损坏布局退回内置目录让预检报告阻断。
+/// 迁移前只读冻结目录：当前布局走静态只读快照；全新、降级或任何外部插件读取失败
+/// 都退回内置目录，保证预检与启动不被外部插件问题拖垮，同时绝不写入数据根。
 ///
 /// 阶段 2 已移除 schema 1 布局迁移；只读静态快照可直接兼容解析 `schema = 2/3` 状态，
 /// 不写盘也不改变用户目录。
 ///
 /// @author kongweiguang
 pub(crate) fn migration_catalogs(root: &Path) -> AppResult<PluginCatalogs> {
-    let absolute = absolute_root(root)?;
-    let inspection = plugin_layout::inspect(&absolute)?;
-    match inspection.class {
-        plugin_layout::PluginLayoutClass::Fresh => builtin_catalogs(),
-        plugin_layout::PluginLayoutClass::Current => offline_catalogs(&absolute),
-        // 预检本身会返回固定 blocker；先用内置 codec 让 CLI 能把阻断结果完整输出。
-        plugin_layout::PluginLayoutClass::Recovery => builtin_catalogs(),
+    let absolute = match absolute_root(root) {
+        Ok(absolute) => absolute,
+        Err(error) => {
+            tracing::warn!(
+                event = "PLUGIN_CATALOGS_FALLBACK",
+                code = error.public_code().as_str(),
+                reason = "root_unavailable",
+                "迁移插件目录解析根失败，退回内置目录"
+            );
+            return builtin_catalogs();
+        }
+    };
+    let inspection = match plugin_layout::inspect(&absolute) {
+        Ok(inspection) => inspection,
+        Err(error) => {
+            tracing::warn!(
+                event = "PLUGIN_CATALOGS_FALLBACK",
+                code = error.public_code().as_str(),
+                reason = "layout_inspection_failed",
+                "迁移插件布局预检失败，退回内置目录"
+            );
+            return builtin_catalogs();
+        }
+    };
+    if inspection.requires_builtin_only()
+        || !matches!(inspection.class, plugin_layout::PluginLayoutClass::Current)
+    {
+        if inspection.requires_builtin_only() {
+            tracing::warn!(
+                event = "PLUGIN_CATALOGS_FALLBACK",
+                reason = "builtin_only_protected",
+                "插件布局受保护，迁移目录退回内置模式"
+            );
+        }
+        return builtin_catalogs();
+    }
+    match offline_catalogs(&absolute) {
+        Ok(catalogs) => Ok(catalogs),
+        Err(error) => {
+            tracing::warn!(
+                event = "PLUGIN_CATALOGS_FALLBACK",
+                code = error.public_code().as_str(),
+                reason = "external_plugin_load_failed",
+                "外部插件静态声明读取失败，退回内置目录"
+            );
+            builtin_catalogs()
+        }
     }
 }
 

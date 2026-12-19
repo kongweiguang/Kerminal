@@ -1,4 +1,4 @@
-//! 迁移规划错误必须可诊断，同时不能把用户配置或绝对路径写入日志。
+//! 迁移自愈诊断必须脱敏，并且不能让损坏辅助文件阻断启动。
 //!
 //! @author kongweiguang
 
@@ -10,7 +10,7 @@ use std::{
 };
 
 use kerminal_application::data_migration::{
-    DataMigrationBlocker, DataMigrationReadiness, DataMigrationRepository,
+    DataMigrationReadiness, DataMigrationRepository, DataMigrationSubsystem,
 };
 use kerminal_infrastructure::data_migration::FileDataMigrationRepository;
 
@@ -24,7 +24,7 @@ impl Write for LogCapture {
         Ok(bytes.len())
     }
 
-    /// 内存缓冲无需额外刷新，避免测试依赖文件或全局日志配置。
+    /// 内存缓冲区无需额外刷新，避免测试依赖文件或全局日志配置。
     fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
     }
@@ -37,25 +37,25 @@ fn write_invalid_fixture(root: &Path, relative: &str) {
     fs::write(path, "schema_version = [VERY_SECRET_CONFIG_TOKEN\n").unwrap();
 }
 
-/// 三类规划失败都保留既有 blocker，并只记录公开码与受控阶段，不泄露正文和绝对路径。
+/// 三类损坏规划输入都只生成可自愈问题条目与隔离计划，且日志不泄露正文和绝对路径。
 /// @author kongweiguang
 #[test]
-fn data_migration_planner_warnings_are_sanitized_and_keep_blockers() {
-    for (stage, relative, blocker) in [
+fn data_migration_planner_failures_are_sanitized_and_self_heal() {
+    for (relative, expected_code, subsystem) in [
         (
-            "profile_hosts",
             "profiles/example.toml",
-            DataMigrationBlocker::ConfigurationNotMigratable,
+            "corrupt_profile",
+            DataMigrationSubsystem::Configuration,
         ),
         (
-            "configuration",
             "settings.toml",
-            DataMigrationBlocker::ConfigurationNotMigratable,
+            "corrupt_configuration_document",
+            DataMigrationSubsystem::Configuration,
         ),
         (
-            "agent_workspace",
             "agents/sessions/session-1/session.toml",
-            DataMigrationBlocker::AgentWorkspaceNotMigratable,
+            "corrupt_agent_session",
+            DataMigrationSubsystem::Agents,
         ),
     ] {
         let root = tempfile::Builder::new()
@@ -78,18 +78,35 @@ fn data_migration_planner_warnings_are_sanitized_and_keep_blockers() {
                 move || capture.clone()
             })
             .finish();
-        let inspection = tracing::subscriber::with_default(subscriber, || {
-            FileDataMigrationRepository::new(root.path())
-                .inspect()
-                .unwrap()
-        });
-        assert_eq!(inspection.readiness, DataMigrationReadiness::Blocked);
-        assert_eq!(inspection.blockers, vec![blocker]);
+        let repository = FileDataMigrationRepository::new(root.path());
+        let inspection =
+            tracing::subscriber::with_default(subscriber, || repository.inspect().unwrap());
+        assert_eq!(inspection.readiness, DataMigrationReadiness::Legacy);
+        assert!(inspection.blockers.is_empty(), "{relative}");
+        assert!(
+            inspection
+                .issues
+                .iter()
+                .any(|issue| { issue.code == expected_code && issue.subsystem == subsystem }),
+            "{relative}: {:?}",
+            inspection.issues
+        );
         let log = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
-        assert!(log.contains(stage), "missing stage in {log}");
-        assert!(log.contains("error_code"), "missing public code in {log}");
         assert!(!log.contains("VERY_SECRET_CONFIG_TOKEN"));
         assert!(!log.contains(&root.path().to_string_lossy().to_string()));
         assert!(!root.path().join(".storage.lock").exists());
+
+        let report = repository.migrate().expect("损坏辅助文件应自愈");
+        let originals = report
+            .recovery_summary
+            .as_ref()
+            .and_then(|summary| summary.recovery_dir_relative_path.as_deref())
+            .map(|dir| root.path().join(dir).join("originals"))
+            .expect("损坏文件应进入恢复目录");
+        assert_eq!(
+            fs::read(originals.join(relative)).unwrap(),
+            b"schema_version = [VERY_SECRET_CONFIG_TOKEN\n"
+        );
+        assert!(!root.path().join(relative).exists());
     }
 }

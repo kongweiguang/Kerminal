@@ -152,31 +152,59 @@ pending_failures = []
     }
 }
 
-/// 未知或不支持的插件布局材料（包括 `schema < 2`、`schema > 3` 与非插件散落文件）必须阻断，且不能覆盖原文。
+/// 旧 schema 1、损坏状态与未知普通材料自动隔离并保留副本；未来 schema 保持零写入并降级内置模式。
 #[test]
-fn unsupported_schema_and_unknown_material_block_without_overwriting() {
+fn unsupported_schema_and_unknown_material_are_handled_without_bricking() {
     for (relative, bytes) in [
         ("plugins/state.json", br#"{"schema":1}"#.as_slice()),
         ("plugins/state.toml", b"schema = 1\n".as_slice()),
-        ("plugins/state.toml", b"schema = 4\n".as_slice()),
         ("plugins/notes.txt", b"do-not-touch".as_slice()),
     ] {
         let temp = tempfile::tempdir().expect("隔离数据根");
         let root = temp.path();
         let target = root.join(relative);
         std::fs::create_dir_all(target.parent().unwrap()).expect("父目录");
-        std::fs::write(&target, bytes).expect("写入未知材料");
+        std::fs::write(&target, bytes).expect("写入旧版材料");
 
-        let repository = FileDataMigrationRepository::new(root);
-        assert_eq!(
-            repository.inspect().expect("只读预检").readiness,
-            DataMigrationReadiness::Blocked,
-            "{relative}"
+        let inspection =
+            kerminal_infrastructure::data_migration::plugins::inspect(root).expect("只读预检");
+        assert!(!inspection.requires_builtin_only(), "{relative}");
+        assert!(inspection.blockers.is_empty(), "{relative}");
+        assert!(
+            inspection
+                .issues()
+                .iter()
+                .all(|issue| issue.auto_recoverable)
         );
-        assert!(repository.migrate().is_err(), "{relative}");
-        assert!(!root.join(".kerminal-format.toml").exists(), "{relative}");
-        assert_eq!(std::fs::read(&target).expect("原文保留"), bytes);
+        kerminal_infrastructure::data_migration::plugins::migrate_locked(root).expect("自动隔离");
+        assert!(!target.exists(), "{relative}");
+        let preserved = std::fs::read_dir(root.join(".kerminal-recovery"))
+            .expect("恢复目录")
+            .filter_map(Result::ok)
+            .map(|entry| entry.path().join("originals").join(relative))
+            .find(|path| path.exists())
+            .expect("恢复副本");
+        assert_eq!(std::fs::read(preserved).expect("副本可读"), bytes);
     }
+
+    let temp = tempfile::tempdir().expect("隔离数据根");
+    let root = temp.path();
+    let target = root.join("plugins/state.toml");
+    std::fs::create_dir_all(target.parent().unwrap()).expect("父目录");
+    std::fs::write(&target, b"schema = 4\n").expect("写入未来 schema");
+    let before = std::fs::read(&target).expect("未来状态原文");
+    let inspection =
+        kerminal_infrastructure::data_migration::plugins::inspect(root).expect("只读预检");
+    assert!(inspection.requires_builtin_only());
+    assert!(inspection.issues().iter().any(|issue| {
+        issue.code == "plugin_future_schema"
+            && issue.impact
+                == kerminal_application::data_migration::RecoveryImpact::FeatureUnavailable
+    }));
+    kerminal_infrastructure::data_migration::plugins::migrate_locked(root)
+        .expect("受保护布局不阻断");
+    assert_eq!(std::fs::read(&target).expect("原文保留"), before);
+    assert!(!root.join(".kerminal-recovery").exists());
 }
 
 /// 5 步启动收敛必须在 `.staging/`、`.trash/`、`.pending/<id>` 和 `.pending/<id>.remove` 共存时保持幂等。

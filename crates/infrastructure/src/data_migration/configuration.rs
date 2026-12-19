@@ -10,12 +10,14 @@ use std::path::{Component, Path, PathBuf};
 use kerminal_application::{
     AppError, AppResult,
     connections::{host_types::HostConfigurationCatalog, management::is_reserved_serial_host_tag},
+    data_migration::{DataMigrationSubsystem, RecoveryImpact},
     preferences::{KeybindingPreference, SettingsSnapshot},
 };
-use kerminal_domain::preferences::{ConfigDocumentPath, ConfigurationIssueKind, ConfigurationMode};
+use kerminal_domain::preferences::ConfigDocumentPath;
 use serde::Deserialize;
 use toml_edit::{DocumentMut, InlineTable, Item, Key, Table, Value};
 
+use super::workspace::outcome::PlannerOutcome;
 use crate::configuration;
 
 const HOST_SCHEMA_V1: i64 = 1;
@@ -101,51 +103,73 @@ struct DocumentSource {
     bytes: Vec<u8>,
 }
 
-/// 迁移规划携带冻结目录；缺失提供方的合法文档保留原文，已安装 codec 仍须通过。
-pub(super) fn plan_configuration_migration_with_host_types(
-    root: &Path,
-    host_types: Option<&HostConfigurationCatalog>,
-) -> AppResult<Vec<super::FileEdit>> {
-    let mut sources = collect_configuration_sources(root)?;
-    sources.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
-    ensure_recovery_state_is_migratable(root, &sources, host_types)?;
-
-    let mut edits = Vec::new();
-    for source in sources {
-        if let Some(edit) = plan_document_edit(source, host_types)? {
-            if path_contains_symlink(root, &edit.relative_path)? {
-                return Err(AppError::conflict(
-                    "需要迁移的配置路径经过符号链接，迁移已拒绝",
-                ));
-            }
-            edits.push(edit);
-        }
-    }
-    plan_config_guide_edit(root, &mut edits)?;
-    edits.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
-    Ok(edits)
-}
-
-/// 只枚举应用拥有的 TOML 路径；未知目录和本机状态由其他迁移边界处理。
+/// 逐文件迁移配置：每份有效文档按原规则升级，任意损坏/非 UTF-8/不支持 schema 的单文件
+/// 先进入验证备份隔离计划，其他配置继续迁移，避免一份坏配置阻断启动。
 ///
 /// @author kongweiguang
-fn collect_configuration_sources(root: &Path) -> AppResult<Vec<DocumentSource>> {
+pub(super) fn plan_configuration_migration_outcome(
+    root: &Path,
+    host_types: Option<&HostConfigurationCatalog>,
+) -> AppResult<PlannerOutcome> {
+    let mut outcome = PlannerOutcome::new();
+    let mut sources = collect_configuration_sources_salvage(root, &mut outcome)?;
+    sources.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
+    for source in sources {
+        let relative = source.relative_path.clone();
+        match plan_document_edit(source, host_types) {
+            Ok(Some(edit)) => {
+                if path_contains_symlink(root, &edit.relative_path)? {
+                    outcome.push_issue(
+                        "unsafe_configuration_path",
+                        DataMigrationSubsystem::Configuration,
+                        RecoveryImpact::Notice,
+                        Some(relative.to_string_lossy().replace('\\', "/")),
+                        Some("配置路径包含符号链接，迁移已跳过".to_owned()),
+                    );
+                } else {
+                    outcome.push_edit(edit);
+                }
+            }
+            Ok(None) => {}
+            Err(_) => outcome.push_quarantine(
+                DataMigrationSubsystem::Configuration,
+                relative,
+                "corrupt_configuration_document",
+                RecoveryImpact::Notice,
+                Some("配置文件无法解析或不符合当前格式，已归档".to_owned()),
+                true,
+            ),
+        }
+    }
+    let mut guide_edits = Vec::new();
+    if plan_config_guide_edit(root, &mut guide_edits).is_ok() {
+        outcome.edits.extend(guide_edits);
+    }
+    Ok(outcome)
+}
+
+/// 枚举受管配置文档时对单个文件读取/命名错误逐项隔离或提示，不再因一份文件中断整组迁移。
+fn collect_configuration_sources_salvage(
+    root: &Path,
+    outcome: &mut PlannerOutcome,
+) -> AppResult<Vec<DocumentSource>> {
     let mut sources = Vec::new();
-    push_fixed_source(
+    push_fixed_source_salvage(
         root,
         PathBuf::from("settings.toml"),
         ConfigDocumentPath::Settings,
         DocumentKind::Settings,
         &mut sources,
+        outcome,
     )?;
-    push_fixed_source(
+    push_fixed_source_salvage(
         root,
         PathBuf::from("hosts/groups.toml"),
         ConfigDocumentPath::HostGroups,
         DocumentKind::HostGroups,
         &mut sources,
+        outcome,
     )?;
-
     for (directory, kind) in [
         ("profiles", DocumentKind::Profile),
         ("hosts", DocumentKind::Host),
@@ -153,21 +177,45 @@ fn collect_configuration_sources(root: &Path) -> AppResult<Vec<DocumentSource>> 
         ("workflows", DocumentKind::Workflow),
     ] {
         let absolute_directory = root.join(directory);
-        let metadata = match fs::metadata(&absolute_directory) {
+        let metadata = match fs::symlink_metadata(&absolute_directory) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(storage_error("读取配置目录失败", error)),
+            Err(_) => {
+                outcome.push_issue(
+                    "unsafe_configuration_directory",
+                    DataMigrationSubsystem::Configuration,
+                    RecoveryImpact::Notice,
+                    Some(directory.to_owned()),
+                    Some("配置目录不可读取".to_owned()),
+                );
+                continue;
+            }
         };
-        if !metadata.is_dir() {
-            return Err(AppError::invalid("配置目录不是可读取目录"));
+        if metadata.file_type().is_symlink() || !metadata.is_dir() {
+            outcome.push_issue(
+                "unsafe_configuration_directory",
+                DataMigrationSubsystem::Configuration,
+                RecoveryImpact::Notice,
+                Some(directory.to_owned()),
+                Some("配置目录不是安全目录".to_owned()),
+            );
+            continue;
         }
-        let entries = fs::read_dir(&absolute_directory)
-            .map_err(|error| storage_error("读取配置目录失败", error))?;
-        let mut entries = entries
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|error| storage_error("读取配置文件列表失败", error))?;
+        let entries = match fs::read_dir(&absolute_directory) {
+            Ok(entries) => entries.filter_map(Result::ok).collect::<Vec<_>>(),
+            Err(_) => {
+                outcome.push_issue(
+                    "unsafe_configuration_directory",
+                    DataMigrationSubsystem::Configuration,
+                    RecoveryImpact::Notice,
+                    Some(directory.to_owned()),
+                    Some("配置目录不可读取".to_owned()),
+                );
+                continue;
+            }
+        };
+        let mut entries = entries;
         entries.sort_by_key(|entry| entry.file_name());
-
         for entry in entries {
             let path = entry.path();
             if path.extension() != Some(OsStr::new("toml")) {
@@ -176,30 +224,100 @@ fn collect_configuration_sources(root: &Path) -> AppResult<Vec<DocumentSource>> 
             if kind == DocumentKind::Host && entry.file_name() == OsStr::new("groups.toml") {
                 continue;
             }
-            let file_type = entry
-                .file_type()
-                .map_err(|error| storage_error("检查配置文件类型失败", error))?;
-            if !file_type.is_file() && !file_type.is_symlink() {
-                return Err(AppError::invalid("配置路径不是普通文件"));
-            }
-            let file_name = entry
-                .file_name()
-                .into_string()
-                .map_err(|_| AppError::invalid("配置文件名不是有效文本"))?;
-            let id = Path::new(&file_name)
-                .file_stem()
-                .and_then(OsStr::to_str)
-                .ok_or_else(|| AppError::invalid("配置文件名缺少有效 ID"))?;
-            let document_path = document_path_for_id(kind, id)?;
+            let Some(file_name) = entry.file_name().into_string().ok() else {
+                outcome.push_issue(
+                    "unsafe_configuration_path",
+                    DataMigrationSubsystem::Configuration,
+                    RecoveryImpact::Notice,
+                    Some(directory.to_owned()),
+                    Some("配置文件名不是有效文本".to_owned()),
+                );
+                continue;
+            };
             let relative_path = PathBuf::from(directory).join(&file_name);
+            let relative_text = relative_path.to_string_lossy().replace('\\', "/");
+            let file_type = match entry.file_type() {
+                Ok(file_type) => file_type,
+                Err(_) => continue,
+            };
+            if file_type.is_symlink() || !file_type.is_file() {
+                outcome.push_issue(
+                    "unsafe_configuration_path",
+                    DataMigrationSubsystem::Configuration,
+                    RecoveryImpact::Notice,
+                    Some(relative_text),
+                    Some("配置路径包含链接或非普通文件，已跳过".to_owned()),
+                );
+                continue;
+            }
+            let Some(id) = Path::new(&file_name).file_stem().and_then(OsStr::to_str) else {
+                outcome.push_quarantine(
+                    DataMigrationSubsystem::Configuration,
+                    relative_path,
+                    "corrupt_configuration_document",
+                    RecoveryImpact::Notice,
+                    Some("配置文件名缺少有效 ID".to_owned()),
+                    true,
+                );
+                continue;
+            };
+            let document_path = match document_path_for_id(kind, id) {
+                Ok(path) => path,
+                Err(_) => {
+                    outcome.push_quarantine(
+                        DataMigrationSubsystem::Configuration,
+                        relative_path,
+                        "corrupt_configuration_document",
+                        RecoveryImpact::Notice,
+                        Some("配置文件 ID 无效".to_owned()),
+                        true,
+                    );
+                    continue;
+                }
+            };
             if document_path
                 .relative_path()
                 .map_err(|_| AppError::invalid("配置文件 ID 无效"))?
                 != relative_path
             {
-                return Err(AppError::invalid("配置文件名与受支持路径不匹配"));
+                outcome.push_quarantine(
+                    DataMigrationSubsystem::Configuration,
+                    relative_path,
+                    "corrupt_configuration_document",
+                    RecoveryImpact::Notice,
+                    Some("文件名与受支持文档路径不匹配".to_owned()),
+                    true,
+                );
+                continue;
             }
-            let bytes = read_required_file(root, &relative_path)?;
+            let metadata = match fs::symlink_metadata(&path) {
+                Ok(metadata) => metadata,
+                Err(_) => continue,
+            };
+            if metadata.len() > 16 * 1024 * 1024 {
+                outcome.push_quarantine(
+                    DataMigrationSubsystem::Configuration,
+                    relative_path,
+                    "corrupt_configuration_document",
+                    RecoveryImpact::Notice,
+                    Some("配置文件超出迁移大小限制".to_owned()),
+                    true,
+                );
+                continue;
+            }
+            let bytes = match fs::read(&path) {
+                Ok(bytes) => bytes,
+                Err(_) => {
+                    outcome.push_issue(
+                        "unsafe_configuration_path",
+                        DataMigrationSubsystem::Configuration,
+                        RecoveryImpact::Notice,
+                        Some(relative_text),
+                        Some("配置文件不可读取，已跳过".to_owned()),
+                    );
+                    continue;
+                }
+            };
             sources.push(DocumentSource {
                 relative_path,
                 document_path,
@@ -211,24 +329,71 @@ fn collect_configuration_sources(root: &Path) -> AppResult<Vec<DocumentSource>> 
     Ok(sources)
 }
 
-/// 读取固定路径文档；文件缺失代表尚未创建，不自动播种默认数据。
-///
-/// @author kongweiguang
-fn push_fixed_source(
+/// 固定路径配置文件缺失表示未创建；链接/非普通文件只提示跳过，普通损坏内容稍后规划隔离。
+fn push_fixed_source_salvage(
     root: &Path,
     relative_path: PathBuf,
     document_path: ConfigDocumentPath,
     kind: DocumentKind,
     sources: &mut Vec<DocumentSource>,
+    outcome: &mut PlannerOutcome,
 ) -> AppResult<()> {
-    if let Some(bytes) = read_optional_file(root, &relative_path)? {
-        sources.push(DocumentSource {
-            relative_path,
-            document_path,
-            kind,
-            bytes,
-        });
+    let absolute_path = root.join(&relative_path);
+    let relative_text = relative_path.to_string_lossy().replace('\\', "/");
+    let metadata = match fs::symlink_metadata(&absolute_path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(_) => {
+            outcome.push_issue(
+                "unsafe_configuration_path",
+                DataMigrationSubsystem::Configuration,
+                RecoveryImpact::Notice,
+                Some(relative_text),
+                Some("配置文件状态不可读取，已跳过".to_owned()),
+            );
+            return Ok(());
+        }
+    };
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        outcome.push_issue(
+            "unsafe_configuration_path",
+            DataMigrationSubsystem::Configuration,
+            RecoveryImpact::Notice,
+            Some(relative_text),
+            Some("配置路径包含链接或非普通文件，已跳过".to_owned()),
+        );
+        return Ok(());
     }
+    if metadata.len() > 16 * 1024 * 1024 {
+        outcome.push_quarantine(
+            DataMigrationSubsystem::Configuration,
+            relative_path,
+            "corrupt_configuration_document",
+            RecoveryImpact::Notice,
+            Some("配置文件超出迁移大小限制".to_owned()),
+            true,
+        );
+        return Ok(());
+    }
+    let bytes = match fs::read(&absolute_path) {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            outcome.push_issue(
+                "unsafe_configuration_path",
+                DataMigrationSubsystem::Configuration,
+                RecoveryImpact::Notice,
+                Some(relative_text),
+                Some("配置文件不可读取，已跳过".to_owned()),
+            );
+            return Ok(());
+        }
+    };
+    sources.push(DocumentSource {
+        relative_path,
+        document_path,
+        kind,
+        bytes,
+    });
     Ok(())
 }
 
@@ -248,38 +413,6 @@ fn document_path_for_id(kind: DocumentKind, id: &str) -> AppResult<ConfigDocumen
     path.relative_path()
         .map_err(|_| AppError::invalid("配置文件 ID 无效"))?;
     Ok(path)
-}
-
-/// 检查目标和文件类型后读取原始字节；坏链接和非普通文件都阻断迁移。
-///
-/// @author kongweiguang
-fn read_optional_file(root: &Path, relative_path: &Path) -> AppResult<Option<Vec<u8>>> {
-    let absolute_path = root.join(relative_path);
-    let link_metadata = match fs::symlink_metadata(&absolute_path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(storage_error("读取配置文件元数据失败", error)),
-    };
-    let metadata = if link_metadata.file_type().is_symlink() {
-        fs::metadata(&absolute_path)
-            .map_err(|error| storage_error("读取配置链接目标失败", error))?
-    } else {
-        link_metadata
-    };
-    if !metadata.is_file() {
-        return Err(AppError::invalid("配置路径不是普通文件"));
-    }
-    fs::read(absolute_path)
-        .map(Some)
-        .map_err(|error| storage_error("读取配置文件失败", error))
-}
-
-/// 固定路径只读迁移与目录枚举共用同一文件读取边界。
-///
-/// @author kongweiguang
-fn read_required_file(root: &Path, relative_path: &Path) -> AppResult<Vec<u8>> {
-    read_optional_file(root, relative_path)?
-        .ok_or_else(|| AppError::conflict("配置文件在迁移预检期间消失"))
 }
 
 /// 只在文件确实需要改写时阻断链接路径，避免提交阶段替换链接或写入根外目录。
@@ -302,76 +435,6 @@ fn path_contains_symlink(root: &Path, relative_path: &Path) -> AppResult<bool> {
         }
     }
     Ok(false)
-}
-
-/// 只允许旧 host schema 与 snippet canonical rename 可解释的预检诊断；输出仍逐文档校验。
-///
-/// @author kongweiguang
-fn ensure_recovery_state_is_migratable(
-    root: &Path,
-    sources: &[DocumentSource],
-    host_types: Option<&HostConfigurationCatalog>,
-) -> AppResult<()> {
-    let recovery = match host_types {
-        Some(host_types) => {
-            configuration::inspect_current_configuration_with_host_types(root, host_types)
-        }
-        None => configuration::inspect_current_configuration(root),
-    };
-    if recovery.mode == ConfigurationMode::ReadWrite {
-        return Ok(());
-    }
-    for issue in recovery.issues {
-        let has_migratable_source = sources.iter().any(|source| {
-            if normalized_path(&source.relative_path) != issue.relative_path {
-                return false;
-            }
-            let known_profile_group = source.kind == DocumentKind::Profile
-                && source_schema_version(&source.bytes) == Some(DOCUMENT_SCHEMA_V1)
-                && legacy_profile_without_group_is_valid(source);
-            known_profile_group
-                || matches!(
-                    (
-                        source.kind,
-                        source_schema_version(&source.bytes),
-                        issue.kind
-                    ),
-                    (
-                        DocumentKind::Host,
-                        Some(HOST_SCHEMA_V1 | HOST_SCHEMA_V2),
-                        ConfigurationIssueKind::UnsupportedSchema,
-                    ) | (
-                        DocumentKind::Snippet,
-                        Some(DOCUMENT_SCHEMA_V1),
-                        ConfigurationIssueKind::MalformedToml,
-                    )
-                )
-        });
-        if !has_migratable_source {
-            return Err(AppError::conflict(
-                "配置根包含无效或不支持的文档，迁移未执行",
-            ));
-        }
-    }
-    Ok(())
-}
-
-/// 只有删除旧分组字段后能通过当前校验的 Profile 才能跨过恢复门禁。
-fn legacy_profile_without_group_is_valid(source: &DocumentSource) -> bool {
-    let Ok(text) = std::str::from_utf8(&source.bytes) else {
-        return false;
-    };
-    let Ok(mut document) = text.parse::<DocumentMut>() else {
-        return false;
-    };
-    if document.remove("sidebar_group_id").is_none() {
-        return false;
-    }
-    configuration::validate_current_configuration_document(
-        &source.document_path,
-        &document.to_string(),
-    )
-    .is_ok()
 }
 
 /// 在只读源上规划一份配置文件编辑，并用当前 validator 检查输出文档。
@@ -1432,22 +1495,6 @@ fn known_previous_guide_digest(revision: u32) -> Option<&'static str> {
         22 => Some(CONFIG_GUIDE_REVISION_22_SHA256),
         _ => None,
     }
-}
-
-/// 读取 schema 版本只用于区分可升级 host 与其它被当前 validator 拒绝的文档。
-///
-/// @author kongweiguang
-fn source_schema_version(source: &[u8]) -> Option<i64> {
-    let source = std::str::from_utf8(source).ok()?;
-    let document = source.parse::<DocumentMut>().ok()?;
-    document.get("schema_version").and_then(Item::as_integer)
-}
-
-/// 规范化路径分隔符以匹配 validator 面向用户的相对路径诊断。
-///
-/// @author kongweiguang
-fn normalized_path(path: &Path) -> String {
-    path.to_string_lossy().replace('\\', "/")
 }
 
 /// 保留底层文件系统原因供迁移入口记录，同时不给错误文案拼入文件内容。

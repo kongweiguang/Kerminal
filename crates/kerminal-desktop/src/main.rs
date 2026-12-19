@@ -44,11 +44,15 @@ mod plugin_performance_acceptance;
 mod plugin_restart_acceptance;
 mod plugins;
 mod profile_import;
+mod recovery_directory;
+mod recovery_support;
+mod recovery_text;
 #[cfg(feature = "right-rail-acceptance")]
 mod right_rail_acceptance;
 mod runtime;
 #[cfg(feature = "right-rail-acceptance")]
 mod settings_acceptance;
+mod startup_coordinator;
 mod update_configuration;
 
 use std::{
@@ -59,6 +63,7 @@ use std::{
     io,
     panic::{AssertUnwindSafe, catch_unwind},
     path::Path,
+    pin::Pin,
     rc::Rc,
     sync::{Arc, Mutex},
     time::Duration,
@@ -73,6 +78,9 @@ use gpui_pre::{
 };
 use kerminal_application::{
     AppError, AppResult,
+    data_migration::{
+        DataMigrationInspection, DataMigrationReport, DataMigrationSubsystem, RecoveryAction,
+    },
     platform::ExternalActivation,
     platform::window_state::{
         WindowStateLoad, WindowStateRepository, WindowStateUnavailableReason,
@@ -80,8 +88,9 @@ use kerminal_application::{
 };
 use kerminal_infrastructure::platform::window_state::WindowStateStore;
 use kerminal_ui::{
-    AppServices, DetachedTabTransfer, QuitIntent, RootView, RootViewEvent, WindowCoordinator,
-    WindowRole,
+    AppServices, DetachedTabTransfer, QuitIntent, RootView, RootViewEvent,
+    StartupRecoveryBusyState, StartupRecoveryEvent, StartupRecoveryFeedback,
+    StartupRecoveryPresentation, WindowCoordinator, WindowRole,
     window_state::{WindowStateBinding, restored_window_bounds},
 };
 use sha2::{Digest, Sha256};
@@ -92,11 +101,9 @@ use tokio::{
 };
 
 use crate::composition::DesktopComposition;
-use crate::config_root::normalize_path;
-#[cfg(target_os = "macos")]
-use crate::external_activation::ActivationQueueSender;
+use crate::config_root::ConfigRoot;
 use crate::external_activation::{
-    ActivationRequest, activation_from_os, activation_queue, encode_message,
+    ActivationQueueSender, ActivationRequest, activation_from_os, activation_queue, encode_message,
 };
 #[cfg(target_os = "windows")]
 use crate::host_coordinator::PrimaryListenerRecovery;
@@ -105,6 +112,12 @@ use crate::host_coordinator::{
     UpdateHostAction,
 };
 use crate::runtime::ApplicationRuntime;
+use crate::startup_coordinator::{
+    DesktopStartupCoordinator, DesktopStartupPhase, RecoveryOpenError, RecoveryWindow,
+    StartupContext, busy_state_for, localized_app_error, open_directory_in_background,
+    open_recovery_window, presentation_for_context, presentation_for_failure,
+    presentation_with_error, summary_requires_builtin_plugins, workbench_directory_handler,
+};
 #[cfg(target_os = "macos")]
 use gpui_kit::{
     KeyBinding, KeyBindingContextPredicate, Menu, MenuItem, NoAction, OsAction, SystemMenuType,
@@ -114,8 +127,129 @@ const APPLICATION_ID: &str = "io.github.kongweiguang.kerminal";
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(12);
 const WINDOW_STATE_FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
 const SINGLE_INSTANCE_SEND_TIMEOUT: Duration = Duration::from_secs(2);
+const PENDING_ACTIVATION_CAPACITY: usize = 16;
 
 type StartupError = Arc<Mutex<Option<String>>>;
+type SharedLogGuard = Arc<Mutex<Option<logging::DesktopLogGuard>>>;
+type SharedLaunchState = Rc<RefCell<DesktopLaunchState>>;
+type CleanupTask = tokio::task::JoinHandle<AppResult<()>>;
+type McpStartupFuture = Pin<
+    Box<
+        dyn Future<Output = AppResult<kerminal_application::mcp_runtime::McpRuntimeSnapshot>>
+            + 'static,
+    >,
+>;
+
+/// 单实例、激活队列和宿主 owner 在恢复与工作台之间共享；PrimaryInstance 只在真正进入工作台时移交。
+struct DesktopLaunchState {
+    instance_id: String,
+    primary: Option<PrimaryInstance<String>>,
+    activation_sender: ActivationQueueSender,
+    activation_receiver: Option<mpsc::Receiver<ActivationRequest>>,
+    activation_target: Option<(gpui_kit::Entity<RootView>, gpui_kit::AnyWindowHandle)>,
+    activation_listener_started: bool,
+    pending_activations: Vec<ActivationRequest>,
+    initial_activation: Option<ExternalActivation>,
+    host: Option<HostCoordinator>,
+    cleanup_tasks: CleanupTaskQueue,
+    cleanup_deadline: Option<TokioInstant>,
+}
+
+/// 后台已经完成迁移、插件冻结和服务装配的结果；AppServices 仍在 GPUI 线程投影，避免跨线程传递视图适配器。
+struct PreparedComposition {
+    context: StartupContext,
+    instance_id: String,
+    report: DataMigrationReport,
+    composition: DesktopComposition,
+    startup_plugins: Arc<plugins::startup::StartupPlugins>,
+    window_state_repository: Arc<dyn WindowStateRepository>,
+    window_state_load: WindowStateLoad,
+    builtin_plugins_only: bool,
+    presentation: StartupRecoveryPresentation,
+    reacquired_primary: Option<PrimaryInstance<String>>,
+}
+
+/// GPUI 线程所需的一次工作台启动输入；宿主协调器另由 DesktopLaunchState 保存到最终收尾。
+struct WorkbenchLaunch {
+    context: StartupContext,
+    instance_id: String,
+    switch_instance: bool,
+    report: DataMigrationReport,
+    services: AppServices,
+    mcp_startup: McpStartupFuture,
+    #[cfg(target_os = "macos")]
+    activation_sender: ActivationQueueSender,
+    host_sender: HostCoordinatorSender,
+    runtime_handle: tokio::runtime::Handle,
+    window_state_repository: Arc<dyn WindowStateRepository>,
+    window_state_load: WindowStateLoad,
+    startup_plugins: Arc<plugins::startup::StartupPlugins>,
+    builtin_plugins_only: bool,
+    presentation: StartupRecoveryPresentation,
+    #[cfg(all(feature = "acceptance-metrics", feature = "right-rail-acceptance"))]
+    host_list_telemetry: Option<Arc<Mutex<serde_json::Value>>>,
+}
+
+/// 窗口已创建但尚未提交的工作台；日志初始化完成后才关闭恢复窗口并切换实例身份。
+struct PendingWorkbenchOpen {
+    window: gpui_kit::AnyWindowHandle,
+    context: StartupContext,
+    presentation: StartupRecoveryPresentation,
+    instance_id: String,
+    switch_instance: bool,
+    logging_task: tokio::task::JoinHandle<AppResult<()>>,
+}
+
+/// 初次启动只有两种可见结果：已装配的工作台，或不装配任何运行态服务的恢复会话。
+struct RecoveryStartup {
+    context: StartupContext,
+    presentation: StartupRecoveryPresentation,
+}
+
+enum CoordinatedStartup {
+    Ready(Box<PreparedComposition>),
+    Recovery(Box<RecoveryStartup>),
+}
+
+/// 装配失败也保留当时的根和预检，失败后可以原地重试，不应退回 Win32 MessageBox。
+struct StartupPreparationError {
+    context: StartupContext,
+    presentation: StartupRecoveryPresentation,
+    error: AppError,
+}
+
+/// 后台恢复动作的统一失败回执；JoinError 和取消也会转换成可见的类型化错误。
+struct RecoveryFailure {
+    context: StartupContext,
+    presentation: StartupRecoveryPresentation,
+    error: AppError,
+    pending_primary_cleanup: Option<PrimaryInstance<String>>,
+}
+
+/// GPUI 线程共享的宿主能力；后台闭包只克隆其中 Send 的 runtime、日志和单实例字段。
+#[derive(Clone)]
+struct UiShared {
+    runtime_handle: tokio::runtime::Handle,
+    launch_state: SharedLaunchState,
+    logging: SharedLogGuard,
+    startup_error: StartupError,
+    coordinator: Rc<RefCell<DesktopStartupCoordinator>>,
+    #[cfg(target_os = "macos")]
+    reopen_window_handle: Arc<Mutex<Option<gpui_kit::AnyWindowHandle>>>,
+    #[cfg(target_os = "macos")]
+    macos_quit_root: Rc<RefCell<Option<gpui_kit::WeakEntity<RootView>>>>,
+    #[cfg(all(feature = "acceptance-metrics", feature = "right-rail-acceptance"))]
+    host_list_acceptance: bool,
+}
+
+/// 当前恢复窗口的上下文和操作代次；迟到的后台回执不能覆盖更新后的根或新操作。
+struct RecoverySession {
+    shared: UiShared,
+    context: StartupContext,
+    presentation: StartupRecoveryPresentation,
+    window: Option<RecoveryWindow>,
+    generation: u64,
+}
 
 /// macOS 菜单退出动作只桥接到 Root 关闭门禁，不直接结束 GPUI 应用。
 /// @author kongweiguang
@@ -553,6 +687,7 @@ fn run_application(
         )
         .into());
     }
+    // 单实例身份只做只读路径解析；缺失根必须留给迁移屏障，不能在这里提前创建。
     let instance_id = single_instance_id(config_root.as_path())?;
     let activation = current_process_external_activation()?;
     match acquire_single_instance(runtime, &instance_id)? {
@@ -561,47 +696,90 @@ fn run_application(
             Ok(())
         }
         SingleApplication::PrimaryInstance(primary) => {
-            // 迁移只读快照先冻结主机 codec；不能在迁移前 StartupPlugins::load 或写冻结标记。
-            let migration_catalogs = plugin_catalogs::migration_catalogs(config_root.as_path())?;
+            // 根与 marker 门禁先于外部插件枚举；降级不能绕过迁移或变成系统致命弹窗。
             let legacy_window_state = bootstrap::legacy_window_state_path(false);
-            let migration = bootstrap::migration_service(
+            let prepared_migration = bootstrap::prepare_migration_service(
                 config_root.as_path(),
                 legacy_window_state.as_deref(),
-                migration_catalogs.1.clone(),
+            )?;
+            let initial_inspection = prepared_migration.inspection.clone();
+            let initial_inspection_error = prepared_migration.inspection_error.clone();
+            let mut context = StartupContext::new(
+                config_root,
+                prepared_migration.service,
+                legacy_window_state,
+                prepared_migration.host_types,
             );
-            let allow_beta_contract = !config_root::ConfigRoot::uses_formal_default()
-                && !config_root::ConfigRoot::points_to_formal_default(config_root.as_path());
-            bootstrap::run_after_migration(&migration, allow_beta_contract, |_| {
-                // 先建立已验证的数据格式，避免新建日志目录让干净根变成未知非空根。
-                *log_guard = Some(logging::initialize(config_root.as_path()).map_err(|error| {
-                    io::Error::other(format!("Kerminal 无法初始化诊断日志：{error}"))
-                })?);
-                let (options, _) = plugins::arguments::PluginStartupOptions::current()?;
-                // 组合根先建立唯一存储协调器并传给插件启动与配置装配，避免同进程
-                // 两个协调器各自抢根锁；跨协调器等待有上限，后台写入可能因此失败。
-                let storage =
-                    kerminal_infrastructure::storage::StorageCoordinator::new(config_root.as_path());
-                let startup_plugins = Arc::new(plugins::startup::StartupPlugins::load_with_storage(
-                    storage.clone(),
-                    options,
-                )?);
+            if let Some(inspection) = initial_inspection.as_ref() {
+                context.recovery_state.observe_inspection(inspection);
+            }
+            if initial_inspection_error.is_some() {
+                context.recovery_state.read_only_failure = true;
+            }
+            let migration_result = match initial_inspection_error {
+                Some(error) => Err(Box::new(bootstrap::StartupMigrationError {
+                    inspection: initial_inspection,
+                    error,
+                })),
+                None => bootstrap::run_startup_migration(&context.migration),
+            };
+            let (activation_sender, activation_receiver) = activation_queue();
+            let launch_state = Rc::new(RefCell::new(DesktopLaunchState {
+                instance_id: instance_id.clone(),
+                primary: Some(primary),
+                activation_sender,
+                activation_receiver: Some(activation_receiver),
+                activation_target: None,
+                activation_listener_started: false,
+                pending_activations: Vec::new(),
+                initial_activation: activation,
+                host: None,
+                cleanup_tasks: CleanupTaskQueue::default(),
+                cleanup_deadline: None,
+            }));
+            let shared_logging = Arc::new(Mutex::new(None));
+            let startup = match migration_result {
+                Ok(report) => {
+                    match runtime.block_on(prepare_composition(
+                        runtime.handle(),
+                        context.clone(),
+                        report,
+                        instance_id.clone(),
+                        #[cfg(all(
+                            feature = "acceptance-metrics",
+                            feature = "right-rail-acceptance"
+                        ))]
+                        host_list_acceptance,
+                    )) {
+                        Ok(prepared) => CoordinatedStartup::Ready(Box::new(prepared)),
+                        Err(failure) => CoordinatedStartup::Recovery(Box::new(RecoveryStartup {
+                            context: failure.context,
+                            presentation: failure.presentation,
+                        })),
+                    }
+                }
+                Err(failure) => {
+                    let presentation = presentation_for_failure(&mut context, &failure);
+                    CoordinatedStartup::Recovery(Box::new(RecoveryStartup {
+                        context,
+                        presentation,
+                    }))
+                }
+            };
+            let result = run_native_ui(
+                runtime,
+                startup,
+                launch_state,
+                shared_logging.clone(),
                 #[cfg(all(feature = "acceptance-metrics", feature = "right-rail-acceptance"))]
-                let catalogs = if host_list_acceptance {
-                    plugin_performance_acceptance::acceptance_catalogs(&startup_plugins, "zh-CN")?
-                } else {
-                    startup_plugins.catalogs("zh-CN")?
-                };
-                #[cfg(not(all(feature = "acceptance-metrics", feature = "right-rail-acceptance")))]
-                let catalogs = startup_plugins.catalogs("zh-CN")?;
-                run_primary_instance(runtime, instance_id, primary, activation, catalogs, startup_plugins, storage,
-                    #[cfg(all(feature = "acceptance-metrics", feature = "right-rail-acceptance"))]
-                    host_list_acceptance)
-            })
-            // 当前格式也会进入完整性检查，不能从预检报错推断存在历史版本迁移。
-            .map_err(|error| io::Error::other(format!(
-                "Kerminal 无法确认用户数据可安全打开：{}。请运行安装包内 migration 脚本做只读预检并保留恢复材料。",
-                error.public_message()
-            )))?
+                host_list_acceptance,
+            );
+            // 日志 guard 必须晚于宿主与 runtime 清理再由 run_desktop flush。
+            *log_guard = shared_logging
+                .lock()
+                .ok()
+                .and_then(|mut guard| guard.take());
+            result
         }
     }
 }
@@ -627,14 +805,24 @@ fn acquire_single_instance(
     runtime: &ApplicationRuntime,
     instance_id: &str,
 ) -> Result<SingleApplication<String>, io::Error> {
+    acquire_single_instance_on_handle(&runtime.handle(), instance_id)
+}
+
+/// 供恢复 worker 在没有 ApplicationRuntime 引用时复用同一单实例边界。
+///
+/// @author kongweiguang
+fn acquire_single_instance_on_handle(
+    runtime: &tokio::runtime::Handle,
+    instance_id: &str,
+) -> Result<SingleApplication<String>, io::Error> {
     catch_unwind(AssertUnwindSafe(|| {
         runtime.block_on(async { SingleApplication::<String>::new(instance_id) })
     }))
     .map_err(|_| io::Error::other("无法取得 Kerminal 单实例监听器"))
 }
 
-/// Windows 隔离根先建立真实目录再规范化，避免大小写或 extended-path 别名争用不同实例。
-/// 首次启动也必须得到可解析的目录；准备或解析失败直接拒绝启动，不能退回有歧义的字符串身份。
+/// 所有平台都只解析现存前缀并规范化缺失后缀；单实例身份绝不能为了首次启动创建数据根。
+/// Windows 与 Unix 共用同一策略，交给迁移屏障处理文件、链接、未来格式和不可写根。
 /// debug/release 都按数据根区分实例，避免 GPUI 测试版复用旧版正式身份而无法同时运行。
 ///
 /// @author kongweiguang
@@ -644,25 +832,11 @@ fn single_instance_id(config_root: &Path) -> Result<String, io::Error> {
     } else {
         std::env::current_dir()?.join(config_root)
     };
-    #[cfg(windows)]
-    let absolute_root = {
-        std::fs::create_dir_all(&absolute_root).map_err(|error| {
-            io::Error::new(error.kind(), format!("无法为单实例准备配置目录：{error}"))
-        })?;
-        std::fs::canonicalize(&absolute_root).map_err(|error| {
-            io::Error::new(
-                error.kind(),
-                format!("无法确认单实例配置目录的真实路径：{error}"),
-            )
-        })?
-    };
-    #[cfg(unix)]
-    let absolute_root = {
-        let current_dir = std::env::current_dir().ok();
-        config_root::resolved_path_identity(&absolute_root, current_dir.as_deref())
-            .unwrap_or(absolute_root)
-    };
-    let normalized_root = normalize_path(&absolute_root);
+    let current_dir = std::env::current_dir().ok();
+    let absolute_root =
+        config_root::resolved_instance_identity(&absolute_root, current_dir.as_deref())
+            .unwrap_or(absolute_root);
+    let normalized_root = config_root::normalize_instance_identity(absolute_root);
     let digest = Sha256::digest(normalized_root.to_string_lossy().as_bytes());
     let suffix = digest[..12]
         .iter()
@@ -700,42 +874,294 @@ fn activate_existing_instance(
     Ok(())
 }
 
-/// 主实例沿用迁移目录并只绑定当前窗口文件；运行中恢复故障保持可见。
+/// 在调用线程同步执行装配；正式入口在 GPUI 前调用，恢复入口只在 spawn_blocking 中调用。
+/// 任何失败都回带当前 context 和最新只读预检，恢复窗口可以原地重试。
 ///
 /// @author kongweiguang
-fn run_primary_instance(
-    runtime: &ApplicationRuntime,
+async fn prepare_composition(
+    runtime: tokio::runtime::Handle,
+    context: StartupContext,
+    report: DataMigrationReport,
     instance_id: String,
-    primary: PrimaryInstance<String>,
-    initial_activation: Option<ExternalActivation>,
-    catalogs: plugin_catalogs::PluginCatalogs,
-    startup_plugins: Arc<plugins::startup::StartupPlugins>,
-    storage: kerminal_infrastructure::storage::StorageCoordinator,
     #[cfg(all(feature = "acceptance-metrics", feature = "right-rail-acceptance"))]
     host_list_acceptance: bool,
-) -> Result<(), Box<dyn Error>> {
-    let mut composition =
-        runtime.block_on(DesktopComposition::build_with_plugin_catalogs_and_storage(
-            runtime.handle(),
-            None,
-            catalogs.0,
-            catalogs.1,
-            storage,
-        ))?;
-    if let Err(error) =
-        runtime.block_on(composition.install_external_plugins(startup_plugins.clone()))
+) -> Result<PreparedComposition, Box<StartupPreparationError>> {
+    let mut context = context;
+    let mut report = report;
+    context.observe_report(&report);
+    context.preserve_report_summary(&mut report);
+    let failure_context = context.clone();
+    prepare_composition_inner(
+        runtime,
+        context,
+        report,
+        instance_id,
+        #[cfg(all(feature = "acceptance-metrics", feature = "right-rail-acceptance"))]
+        host_list_acceptance,
+    )
+    .await
+    .map_err(|error| {
+        let inspection = failure_context.migration.inspect().ok();
+        let presentation =
+            presentation_for_context(&failure_context, inspection.clone(), error.clone());
+        Box::new(StartupPreparationError {
+            context: failure_context,
+            presentation,
+            error,
+        })
+    })
+}
+
+/// 装配的实际步骤只在迁移成功后执行；内置模式不调用 begin_startup，也不会推进 FirstFrame。
+///
+/// @author kongweiguang
+async fn prepare_composition_inner(
+    runtime: tokio::runtime::Handle,
+    context: StartupContext,
+    mut report: DataMigrationReport,
+    instance_id: String,
+    #[cfg(all(feature = "acceptance-metrics", feature = "right-rail-acceptance"))]
+    host_list_acceptance: bool,
+) -> AppResult<PreparedComposition> {
+    let builtin_plugins_only = startup_requires_builtin_plugins(&context, &report)?;
+    if builtin_plugins_only {
+        let summary = report.recovery_summary.get_or_insert_with(Default::default);
+        if !summary
+            .degraded_subsystems
+            .contains(&DataMigrationSubsystem::Plugins)
+        {
+            summary
+                .degraded_subsystems
+                .push(DataMigrationSubsystem::Plugins);
+        }
+    }
+    let (options, _) = plugins::arguments::PluginStartupOptions::current()?;
+    let storage = kerminal_infrastructure::storage::StorageCoordinator::new(context.root.as_path());
+    let startup_plugins = if builtin_plugins_only {
+        Arc::new(
+            plugins::startup::StartupPlugins::start_builtin_only_with_storage(
+                storage.clone(),
+                options,
+            )?,
+        )
+    } else {
+        Arc::new(plugins::startup::StartupPlugins::load_with_storage(
+            storage.clone(),
+            options,
+        )?)
+    };
+    #[cfg(all(feature = "acceptance-metrics", feature = "right-rail-acceptance"))]
+    let catalogs = if host_list_acceptance {
+        plugin_performance_acceptance::acceptance_catalogs(&startup_plugins, "zh-CN")?
+    } else {
+        startup_plugins.catalogs("zh-CN")?
+    };
+    #[cfg(not(all(feature = "acceptance-metrics", feature = "right-rail-acceptance")))]
+    let catalogs = startup_plugins.catalogs("zh-CN")?;
+    let mut composition = DesktopComposition::build_with_plugin_catalogs_and_storage(
+        runtime.clone(),
+        None,
+        catalogs.0,
+        catalogs.1,
+        storage,
+    )
+    .await?;
+    if let Err(error) = composition
+        .install_external_plugins(startup_plugins.clone())
+        .await
     {
-        let cleanup =
-            runtime.block_on(composition.shutdown_until(TokioInstant::now() + SHUTDOWN_TIMEOUT));
-        if let Err(cleanup) = cleanup {
+        let deadline = TokioInstant::now() + SHUTDOWN_TIMEOUT;
+        if let Err(cleanup) = composition.shutdown_until(deadline).await {
             tracing::error!(
                 event = "PLUGIN_STARTUP_CLEANUP_FAILED",
                 code = cleanup.public_code().as_str()
             );
         }
-        return Err(error.into());
+        return Err(error);
     }
-    let mcp_startup = composition.restore_mcp_runtime();
+    let window_state_repository: Arc<dyn WindowStateRepository> =
+        Arc::new(WindowStateStore::new(composition.storage_coordinator()));
+    let window_state_load = match window_state_repository.load().await {
+        Ok(load) => load,
+        Err(error) => {
+            if let Some(raw_os_error) = source_raw_os_error(&error) {
+                tracing::warn!(
+                    event = "WINDOW_STATE_LOAD_FAILED",
+                    code = error.public_code().as_str(),
+                    raw_os_error,
+                );
+            } else {
+                tracing::warn!(
+                    event = "WINDOW_STATE_LOAD_FAILED",
+                    code = error.public_code().as_str(),
+                );
+            }
+            WindowStateLoad::Unavailable {
+                reason: WindowStateUnavailableReason::StorageUnavailable,
+            }
+        }
+    };
+    let inspection = context.migration.inspect().ok();
+    let presentation =
+        presentation_for_context(&context, inspection, AppError::conflict("数据目录需要确认"));
+    Ok(PreparedComposition {
+        context,
+        instance_id,
+        report,
+        composition,
+        startup_plugins,
+        window_state_repository,
+        window_state_load,
+        builtin_plugins_only,
+        presentation,
+        reacquired_primary: None,
+    })
+}
+
+/// 汇总恢复摘要、受保护布局和只读外部目录降级，选择真正的内置插件启动而非普通 boot 事务。
+///
+/// @author kongweiguang
+fn startup_requires_builtin_plugins(
+    context: &StartupContext,
+    report: &DataMigrationReport,
+) -> AppResult<bool> {
+    if summary_requires_builtin_plugins(report.recovery_summary.as_ref()) {
+        return Ok(true);
+    }
+    if kerminal_infrastructure::data_migration::plugins::inspect(context.root.as_path())
+        .map_err(|source| AppError::infrastructure_with_source("检查插件启动模式失败", source))?
+        .requires_builtin_only()
+    {
+        return Ok(true);
+    }
+    match plugin_catalogs::offline_catalogs(context.root.as_path()) {
+        Ok(_) => Ok(false),
+        Err(error) => {
+            tracing::warn!(
+                event = "PLUGIN_STARTUP_BUILTIN_FALLBACK",
+                code = error.public_code().as_str(),
+                "外部插件只读目录降级，本次仅启动内置能力"
+            );
+            Ok(true)
+        }
+    }
+}
+
+/// 进程只初始化一次文件日志；保护根在迁移成功前不会进入此函数，重试也不会重复注册 subscriber。
+///
+/// @author kongweiguang
+fn initialize_logging_once(root: &Path, logging: &SharedLogGuard) -> AppResult<()> {
+    let mut slot = logging
+        .lock()
+        .map_err(|_| AppError::infrastructure("桌面日志状态不可用"))?;
+    if slot.is_some() {
+        return Ok(());
+    }
+    let guard = logging::initialize(root).map_err(|error| {
+        AppError::infrastructure_with_source(
+            "Kerminal 无法初始化诊断日志",
+            io::Error::other(error.to_string()),
+        )
+    })?;
+    *slot = Some(guard);
+    Ok(())
+}
+
+/// 在宿主接管前回收装配服务；任何提前返回都不能只 drop 存储和运行时句柄。
+///
+/// @author kongweiguang
+struct CompositionCleanupGuard {
+    composition: Option<DesktopComposition>,
+    shared: UiShared,
+}
+
+impl CompositionCleanupGuard {
+    fn new(composition: DesktopComposition, shared: &UiShared) -> Self {
+        Self {
+            composition: Some(composition),
+            shared: shared.clone(),
+        }
+    }
+
+    fn take(&mut self) -> DesktopComposition {
+        self.composition
+            .take()
+            .expect("composition cleanup guard must contain composition")
+    }
+}
+
+impl Drop for CompositionCleanupGuard {
+    fn drop(&mut self) {
+        let Some(composition) = self.composition.take() else {
+            return;
+        };
+        let task = spawn_composition_cleanup(
+            composition,
+            self.shared.runtime_handle.clone(),
+            TokioInstant::now() + SHUTDOWN_TIMEOUT,
+        );
+        self.shared
+            .launch_state
+            .borrow_mut()
+            .cleanup_tasks
+            .push(task);
+    }
+}
+
+/// 把后台准备好的 composition 投影为 GPUI 输入，并在这之后才移交 PrimaryInstance 和启动宿主。
+///
+/// @author kongweiguang
+fn launch_workbench(
+    mut prepared: PreparedComposition,
+    shared: &UiShared,
+) -> Result<WorkbenchLaunch, Box<StartupPreparationError>> {
+    let failure_context = prepared.context.clone();
+    let failure_presentation = prepared.presentation.clone();
+    let mut reacquired_primary = prepared.reacquired_primary.take();
+    match launch_workbench_inner(prepared, shared, &mut reacquired_primary) {
+        Ok(launch) => Ok(launch),
+        Err(error) => {
+            if let Some(primary) = reacquired_primary.take() {
+                track_primary_cleanup(shared, primary, "恢复主实例监听器收尾失败");
+            }
+            let presentation = presentation_with_error(&failure_presentation, &error);
+            Err(Box::new(StartupPreparationError {
+                context: failure_context,
+                presentation,
+                error,
+            }))
+        }
+    }
+}
+
+/// 实际投影不执行磁盘迁移或 runtime.block_on；验收清理同样派发到后台，避免 UI 线程等待 IO。
+///
+/// @author kongweiguang
+fn launch_workbench_inner(
+    prepared: PreparedComposition,
+    shared: &UiShared,
+    reacquired_primary: &mut Option<PrimaryInstance<String>>,
+) -> AppResult<WorkbenchLaunch> {
+    let PreparedComposition {
+        context,
+        report,
+        composition,
+        startup_plugins,
+        window_state_repository,
+        window_state_load,
+        builtin_plugins_only,
+        presentation,
+        instance_id,
+        reacquired_primary: _,
+    } = prepared;
+    let mut composition_guard = CompositionCleanupGuard::new(composition, shared);
+    let composition = composition_guard
+        .composition
+        .as_mut()
+        .expect("composition cleanup guard must contain composition");
+    // 新的工作台尝试开始新的清理代；不能让上次失败尝试的截止时间影响本次正常运行后的退出。
+    shared.launch_state.borrow_mut().cleanup_deadline = None;
+    let mcp_startup: McpStartupFuture = Box::pin(composition.restore_mcp_runtime());
     let mcp_snapshot = composition.mcp_runtime_snapshot();
     let mcp_state_event = match mcp_snapshot.state {
         kerminal_application::mcp_runtime::McpRuntimeState::Unavailable => {
@@ -759,94 +1185,142 @@ fn run_primary_instance(
         kerminal_application::mcp_runtime::McpRuntimeState::Failed => "MCP_RUNTIME_INITIAL_FAILED",
     };
     tracing::info!(event = mcp_state_event);
-    let window_state_repository: Arc<dyn WindowStateRepository> =
-        Arc::new(WindowStateStore::new(composition.storage_coordinator()));
-    let window_state_load = match runtime.block_on(window_state_repository.load()) {
-        Ok(load) => load,
-        Err(error) => {
-            if let Some(raw_os_error) = source_raw_os_error(&error) {
-                tracing::warn!(
-                    event = "WINDOW_STATE_LOAD_FAILED",
-                    code = error.public_code().as_str(),
-                    raw_os_error,
-                );
-            } else {
-                tracing::warn!(
-                    event = "WINDOW_STATE_LOAD_FAILED",
-                    code = error.public_code().as_str(),
-                );
-            }
-            WindowStateLoad::Unavailable {
-                reason: WindowStateUnavailableReason::StorageUnavailable,
-            }
-        }
-    };
     let services = composition.app_services();
     #[cfg(all(feature = "acceptance-metrics", feature = "right-rail-acceptance"))]
-    let (services, host_list_telemetry) =
-        match plugin_performance_acceptance::prepare_services(services, host_list_acceptance) {
-            Ok(prepared) => prepared,
-            Err(error) => {
-                if let Err(cleanup) = runtime
-                    .block_on(composition.shutdown_until(TokioInstant::now() + SHUTDOWN_TIMEOUT))
-                {
-                    tracing::error!(
-                        event = "PLUGIN_ACCEPTANCE_CLEANUP_FAILED",
-                        code = cleanup.public_code().as_str()
-                    );
-                }
-                return Err(error.into());
-            }
-        };
+    let (services, host_list_telemetry) = match plugin_performance_acceptance::prepare_services(
+        services,
+        shared.host_list_acceptance,
+    ) {
+        Ok(prepared) => prepared,
+        Err(error) => {
+            return Err(error);
+        }
+    };
     let update_service = composition.update_service().cloned();
+    let (activation_sender, state_instance_id) = {
+        let mut state = shared.launch_state.borrow_mut();
+        let activation_sender = state.activation_sender.clone();
+        if let Some(activation) = state.initial_activation.clone() {
+            activation_sender.try_submit(ActivationRequest::External(activation))?;
+            state.initial_activation = None;
+        }
+        (activation_sender, state.instance_id.clone())
+    };
+    let switch_instance = state_instance_id != instance_id;
+    let primary = {
+        let mut state = shared.launch_state.borrow_mut();
+        if let Some(primary) = reacquired_primary.take() {
+            primary
+        } else {
+            state
+                .primary
+                .take()
+                .ok_or_else(|| AppError::conflict("单实例监听器尚未就绪，请重新检查启动状态"))?
+        }
+    };
+    let composition = composition_guard.take();
     let composition = Arc::new(tokio::sync::Mutex::new(composition));
-    let (activation_sender, activation_receiver) = activation_queue();
-    if let Some(activation) = initial_activation {
-        activation_sender.try_submit(ActivationRequest::External(activation))?;
-    }
     let listener = PrimaryListener::new(
-        instance_id,
+        instance_id.clone(),
         activation_sender.clone(),
-        runtime.handle().clone(),
+        shared.runtime_handle.clone(),
         primary,
     );
-    let mut host = HostCoordinator::start(
-        runtime.handle(),
+    let host = HostCoordinator::start(
+        shared.runtime_handle.clone(),
         composition,
         update_service,
         listener,
         startup_plugins.restart_options(),
+        Some(context.root.as_path().to_path_buf()),
     );
-    let startup_error = Arc::new(Mutex::new(None));
-    let ui_result = catch_unwind(AssertUnwindSafe(|| {
-        run_native_ui(
-            services,
-            mcp_startup,
-            #[cfg(target_os = "macos")]
-            activation_sender,
-            activation_receiver,
-            host.sender(),
-            runtime.handle(),
-            window_state_repository,
-            window_state_load,
-            startup_error.clone(),
-            startup_plugins,
-            #[cfg(all(feature = "acceptance-metrics", feature = "right-rail-acceptance"))]
-            host_list_telemetry,
-        );
-    }));
-    tracing::info!(event = "DESKTOP_NATIVE_UI_RETURNED");
-    let shutdown_deadline = TokioInstant::now() + SHUTDOWN_TIMEOUT;
-    tracing::info!(event = "DESKTOP_HOST_FINALIZE_BEGIN");
-    runtime.block_on(host.finalize(shutdown_deadline))?;
-    tracing::info!(event = "DESKTOP_HOST_FINALIZE_COMPLETE");
-    if ui_result.is_err() {
-        return Err(io::Error::other("GPUI 桌面事件循环意外终止").into());
-    }
-    if let Some(error) = take_startup_error(&startup_error) {
-        return Err(io::Error::other(error).into());
-    }
-    Ok(())
+    let host_sender = host.sender();
+    shared.launch_state.borrow_mut().host = Some(host);
+    Ok(WorkbenchLaunch {
+        context,
+        instance_id,
+        switch_instance,
+        report,
+        services,
+        mcp_startup,
+        #[cfg(target_os = "macos")]
+        activation_sender,
+        host_sender,
+        runtime_handle: shared.runtime_handle.clone(),
+        window_state_repository,
+        window_state_load,
+        startup_plugins,
+        #[cfg(all(feature = "acceptance-metrics", feature = "right-rail-acceptance"))]
+        host_list_telemetry,
+        builtin_plugins_only,
+        presentation,
+    })
+}
+
+/// 装配失败后的清理不占用 GPUI 线程，且仍使用统一的绝对关闭预算。
+///
+/// @author kongweiguang
+#[allow(dead_code)] // 默认构建没有验收服务准备分支，保留给对应 feature 的统一清理路径。
+fn spawn_composition_cleanup(
+    mut composition: DesktopComposition,
+    runtime: tokio::runtime::Handle,
+    deadline: TokioInstant,
+) -> tokio::task::JoinHandle<AppResult<()>> {
+    let block_on_runtime = runtime.clone();
+    runtime.spawn_blocking(move || {
+        let result = block_on_runtime.block_on(composition.shutdown_until(deadline));
+        if let Err(error) = &result {
+            tracing::error!(
+                event = "DESKTOP_COMPOSITION_CLEANUP_FAILED",
+                code = error.public_code().as_str()
+            );
+        }
+        result
+    })
+}
+
+/// 失效代次的成功装配不能进入工作台，但在后台完整回收，避免取消/连点恢复动作泄漏服务。
+///
+/// @author kongweiguang
+fn spawn_prepared_cleanup(
+    prepared: PreparedComposition,
+    shared: &UiShared,
+) -> tokio::task::JoinHandle<AppResult<()>> {
+    let runtime = shared.runtime_handle.clone();
+    let worker_runtime = runtime.clone();
+    let deadline = TokioInstant::now() + SHUTDOWN_TIMEOUT;
+    runtime.spawn_blocking(move || {
+        let PreparedComposition {
+            composition,
+            reacquired_primary,
+            ..
+        } = prepared;
+        let mut composition = composition;
+        let mut first_error: Option<AppError> = None;
+        if let Some(primary) = reacquired_primary
+            && let Err(error) =
+                worker_runtime.block_on(primary.shutdown_handle().shutdown_until(deadline))
+        {
+            tracing::warn!(event = "STALE_RECOVERY_PRIMARY_CLEANUP_FAILED", error = %error);
+            first_error = Some(AppError::infrastructure_with_source(
+                "失效恢复主实例收尾失败",
+                error,
+            ));
+        }
+        if let Err(error) = worker_runtime.block_on(composition.shutdown_until(deadline)) {
+            tracing::warn!(
+                event = "STALE_RECOVERY_COMPOSITION_CLEANUP_FAILED",
+                code = error.public_code().as_str()
+            );
+            if first_error.is_none() {
+                first_error = Some(error);
+            }
+        }
+        match first_error {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    })
 }
 
 /// 无可恢复的已保存位置时，按主显示器可用区域居中创建有边距的合理首窗。
@@ -1382,43 +1856,44 @@ fn begin_global_window_close(
     drive_global_window_close(windows, app);
 }
 
-/// macOS Dock reopen 复用已创建的窗口；GPUI 初始窗口在启动回调中同步创建，重开回调只恢复已持有句柄。
-/// Linux 在首窗前注册匹配平台 Han fallback 的简中字体，再注册 Kit 图标，避免首帧缺字或缺图。
-/// 宿主回执消费先于 app.update 单独记录，区分前台 future 未恢复与原生退出尚未入队。
-/// 验收构建在此登记真实窗口线程的 profiler 句柄，后台退出采样不会猜测 Tokio worker 身份。
-/// 验收窗口可使用独立标题，避免并行工作区把同名窗口误认成自己的目标。
-/// 验收配置错误仅输出固定原因码，预热时长错误也不能回显原始环境值。
-/// macOS 额外持有 activation 发送端，平台条件参数导致计数超过默认上限；组合根仍保留显式注入。
+/// 整个桌面进程只调用一次 GPUI `application.run`；健康启动和恢复重试共用这个事件循环。
+///
 /// @author kongweiguang
-#[allow(clippy::too_many_arguments)]
 fn run_native_ui(
-    services: AppServices,
-    mcp_startup: impl Future<Output = AppResult<kerminal_application::mcp_runtime::McpRuntimeSnapshot>>
-    + 'static,
-    #[cfg(target_os = "macos")] activation_sender: ActivationQueueSender,
-    activation_receiver: mpsc::Receiver<ActivationRequest>,
-    host_sender: HostCoordinatorSender,
-    runtime_handle: tokio::runtime::Handle,
-    window_state_repository: Arc<dyn WindowStateRepository>,
-    window_state_load: WindowStateLoad,
-    startup_error: StartupError,
-    startup_plugins: Arc<plugins::startup::StartupPlugins>,
+    runtime: &ApplicationRuntime,
+    startup: CoordinatedStartup,
+    launch_state: SharedLaunchState,
+    logging: SharedLogGuard,
     #[cfg(all(feature = "acceptance-metrics", feature = "right-rail-acceptance"))]
-    host_list_telemetry: Option<Arc<Mutex<serde_json::Value>>>,
-) {
+    host_list_acceptance: bool,
+) -> Result<(), Box<dyn Error>> {
     #[cfg(all(target_os = "windows", feature = "acceptance-metrics"))]
     set_diagnostic_process_identity();
     #[cfg(feature = "acceptance-metrics")]
     host_coordinator::quit_diagnostics::register_main_thread();
     let application = gpui_kit::application().with_assets(gpui_kit::assets::AllAssets);
+    let startup_error = Arc::new(Mutex::new(None));
     #[cfg(target_os = "macos")]
     let reopen_window_handle = Arc::new(Mutex::new(None::<gpui_kit::AnyWindowHandle>));
     #[cfg(target_os = "macos")]
     let macos_quit_root: Rc<RefCell<Option<gpui_kit::WeakEntity<RootView>>>> =
         Rc::new(RefCell::new(None));
+    let shared = UiShared {
+        runtime_handle: runtime.handle(),
+        launch_state: launch_state.clone(),
+        logging,
+        startup_error: startup_error.clone(),
+        coordinator: Rc::new(RefCell::new(DesktopStartupCoordinator::new())),
+        #[cfg(target_os = "macos")]
+        reopen_window_handle,
+        #[cfg(target_os = "macos")]
+        macos_quit_root,
+        #[cfg(all(feature = "acceptance-metrics", feature = "right-rail-acceptance"))]
+        host_list_acceptance,
+    };
     #[cfg(target_os = "macos")]
     {
-        let quit_root = macos_quit_root.clone();
+        let quit_root = shared.macos_quit_root.clone();
         application.on_quit_requested(move |cx| {
             let Some(root) = quit_root.borrow().as_ref().and_then(|weak| weak.upgrade()) else {
                 return false;
@@ -1429,8 +1904,7 @@ fn run_native_ui(
             });
             true
         });
-
-        let reopen_window_handle = reopen_window_handle.clone();
+        let reopen_window_handle = shared.reopen_window_handle.clone();
         application.on_reopen(move |cx| {
             let window_handle = *reopen_window_handle
                 .lock()
@@ -1445,110 +1919,1315 @@ fn run_native_ui(
                 Err(_) => tracing::warn!(event = "MACOS_DOCK_REOPEN_WINDOW_INVALIDATED"),
             }
         });
+        let activation_sender = launch_state.borrow().activation_sender.clone();
+        install_open_url_listener(&application, activation_sender, runtime.handle());
     }
-    #[cfg(target_os = "macos")]
-    install_open_url_listener(&application, activation_sender, runtime_handle.clone());
+    let final_shared = shared.clone();
     application.run(move |cx| {
         #[cfg(target_os = "linux")]
         if let Err(error) = fonts::register_noto_sans_cjk_sc(cx.text_system()) {
             record_startup_error(
-                &startup_error,
+                &shared.startup_error,
                 format!("无法注册 Linux 简体中文字体：{error}"),
             );
             cx.quit();
             return;
         }
         kerminal_ui::init(cx);
+        set_startup_phase(&shared, DesktopStartupPhase::Maintaining);
+        match startup {
+            CoordinatedStartup::Ready(prepared) => {
+                let prepared = *prepared;
+                set_startup_phase(&shared, DesktopStartupPhase::Composing);
+                match launch_workbench(prepared, &shared) {
+                    Ok(launch) => {
+                        let context = launch.context.clone();
+                        let presentation = launch.presentation.clone();
+                        set_startup_phase(&shared, DesktopStartupPhase::Composing);
+                        match open_workbench(launch, &shared, cx) {
+                            Ok(pending) => complete_workbench_open(
+                                pending,
+                                &shared,
+                                None,
+                                context,
+                                presentation,
+                                cx,
+                            ),
+                            Err(open_error) => {
+                                set_startup_phase(&shared, DesktopStartupPhase::Recovering);
+                                track_host_cleanup(&shared);
+                                let message =
+                                    open_error.localized_with(presentation.preferred_language);
+                                let error = AppError::infrastructure("工作台窗口打开失败");
+                                let presentation = presentation_with_error(&presentation, &error);
+                                match show_recovery_session(&shared, context, presentation, cx) {
+                                    Ok(session) => set_recovery_feedback(
+                                        &session,
+                                        StartupRecoveryFeedback::error(message),
+                                        cx,
+                                    ),
+                                    Err(error) => {
+                                        record_startup_error(&shared.startup_error, error);
+                                        cx.quit();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Err(failure) => {
+                        set_startup_phase(&shared, DesktopStartupPhase::Recovering);
+                        let message = recovery_error_message(&failure.error, &failure.presentation);
+                        match show_recovery_session(
+                            &shared,
+                            failure.context,
+                            failure.presentation,
+                            cx,
+                        ) {
+                            Ok(session) => set_recovery_feedback(
+                                &session,
+                                StartupRecoveryFeedback::error(message),
+                                cx,
+                            ),
+                            Err(error) => {
+                                record_startup_error(&shared.startup_error, error);
+                                cx.quit();
+                            }
+                        }
+                    }
+                }
+            }
+            CoordinatedStartup::Recovery(recovery) => {
+                let RecoveryStartup {
+                    context,
+                    presentation,
+                } = *recovery;
+                set_startup_phase(&shared, DesktopStartupPhase::Recovering);
+                let feedback = presentation.headline_error.clone();
+                match show_recovery_session(&shared, context, presentation, cx) {
+                    Ok(session) => {
+                        if let Some(message) = feedback {
+                            set_recovery_feedback(
+                                &session,
+                                StartupRecoveryFeedback::error(message),
+                                cx,
+                            );
+                        }
+                    }
+                    Err(error) => {
+                        record_startup_error(&shared.startup_error, error);
+                        cx.quit();
+                    }
+                }
+            }
+        }
+    });
+    tracing::info!(event = "DESKTOP_NATIVE_UI_RETURNED");
+    set_startup_phase(&final_shared, DesktopStartupPhase::Closing);
+    tracing::info!(
+        event = "DESKTOP_STARTUP_FINAL_PHASE",
+        phase = ?final_shared.coordinator.borrow().phase()
+    );
+    finalize_desktop_launch(&final_shared, runtime)?;
+    if let Some(error) = take_startup_error(&startup_error) {
+        return Err(io::Error::other(error).into());
+    }
+    Ok(())
+}
 
-        #[cfg(feature = "acceptance-metrics")]
-        let window_title = acceptance_metrics::diagnostic_window_title()
-            .unwrap_or_else(|| "Kerminal".to_owned());
-        #[cfg(not(feature = "acceptance-metrics"))]
-        let window_title = "Kerminal";
-        let desktop_windows = Rc::new(RefCell::new(DesktopWindows {
-            coordinator: Rc::new(RefCell::new(WindowCoordinator::default())),
-            primary: None,
-            secondary: BTreeMap::new(),
-            pending_quit: None,
-        }));
-        let window_options = WindowOptions {
-            window_background: WindowBackgroundAppearance::Opaque,
-            window_bounds: restored_window_bounds(&window_state_load, cx)
-                .or_else(|| first_run_window_bounds(cx)),
-            titlebar: Some(kerminal_title_bar_options(window_title)),
-            #[cfg(target_os = "linux")]
-            window_decorations: Some(WindowDecorations::Client),
-            ..TitleBar::window_options()
-        };
-        if let Err(error) = gpui_kit::open_window(window_options, cx, |window, cx| {
-            let root = cx.new(|cx| RootView::new(services.clone(), window, cx));
-            root.update(cx, |root, _| root.set_window_coordinator(desktop_windows.borrow().coordinator.clone()));
-            desktop_windows.borrow_mut().primary = Some((root.downgrade(), window.window_handle()));
-            // 性能驱动只在显式报告环境变量下运行，复用正式实例与共享执行器。
+/// 只修改协调器阶段，不在持有 RefCell borrow 时打开窗口或派发事件，避免重入借用 panic。
+///
+/// @author kongweiguang
+fn set_startup_phase(shared: &UiShared, phase: DesktopStartupPhase) {
+    shared.coordinator.borrow_mut().transition(phase);
+}
+
+/// 创建恢复会话；订阅句柄由 RecoveryWindow 持有，成功切换后 drops 订阅并打破会话引用环。
+///
+/// @author kongweiguang
+fn show_recovery_session(
+    shared: &UiShared,
+    context: StartupContext,
+    presentation: StartupRecoveryPresentation,
+    cx: &mut App,
+) -> Result<Rc<RefCell<RecoverySession>>, String> {
+    let session = Rc::new(RefCell::new(RecoverySession {
+        shared: shared.clone(),
+        context,
+        presentation: presentation.clone(),
+        window: None,
+        generation: 0,
+    }));
+    let event_session = session.clone();
+    let window = open_recovery_window(cx, presentation, move |event, cx| {
+        handle_recovery_event(&event_session, event, cx);
+    })?;
+    session.borrow_mut().window = Some(window);
+    Ok(session)
+}
+
+/// 恢复视图只发出意图；所有可能访问磁盘或启动服务的分支都在这里转入后台任务。
+///
+/// @author kongweiguang
+fn handle_recovery_event(
+    session: &Rc<RefCell<RecoverySession>>,
+    event: StartupRecoveryEvent,
+    cx: &mut App,
+) {
+    match event {
+        StartupRecoveryEvent::OpenDirectoryRequested => {
+            handle_recovery_open_directory(session, cx);
+        }
+        StartupRecoveryEvent::ActionRequested(RecoveryAction::Exit) => {
+            let shared = session.borrow().shared.clone();
+            set_startup_phase(&shared, DesktopStartupPhase::Closing);
+            cx.quit();
+        }
+        StartupRecoveryEvent::ActionRequested(RecoveryAction::OpenDataDirectory) => {
+            handle_recovery_open_directory(session, cx);
+        }
+        StartupRecoveryEvent::ActionRequested(RecoveryAction::CopyDiagnostics) => {}
+        StartupRecoveryEvent::ActionRequested(action) => {
+            let (shared, context, window, generation, reacquire_primary, instance_id) = {
+                let mut session = session.borrow_mut();
+                let Some(window) = session.window.clone() else {
+                    return;
+                };
+                if window.busy_state(cx) != Some(StartupRecoveryBusyState::Idle) {
+                    return;
+                }
+                session.generation = session.generation.wrapping_add(1);
+                let generation = session.generation;
+                let shared = session.shared.clone();
+                let reacquire_primary = shared.launch_state.borrow().primary.is_none();
+                let instance_id = shared.launch_state.borrow().instance_id.clone();
+                (
+                    shared,
+                    session.context.clone(),
+                    window,
+                    generation,
+                    reacquire_primary,
+                    instance_id,
+                )
+            };
+            window.set_busy(busy_state_for(action), cx);
+            set_startup_phase(&shared, DesktopStartupPhase::Maintaining);
+            let runtime = shared.runtime_handle.clone();
+            let logging = shared.logging.clone();
+            let task_session = session.clone();
             #[cfg(all(feature = "acceptance-metrics", feature = "right-rail-acceptance"))]
-            if let Err(error) = plugin_performance_acceptance::install(
-                services.clone(), root.clone(), host_list_telemetry.clone(), window, cx,
-            ) {
-                record_startup_error(&startup_error, error.public_message().to_owned());
-                cx.quit();
-                return root;
+            let host_list_acceptance = shared.host_list_acceptance;
+            let cleanup_queue = shared.launch_state.borrow().cleanup_tasks.clone();
+            // 恢复等待使用独立预算，不能提前消耗之后活动工作台的关闭截止时间。
+            let cleanup_deadline = TokioInstant::now() + SHUTDOWN_TIMEOUT;
+            let (cleanup_receiver, cleanup_gate_id) = spawn_cleanup_gate(
+                &shared.runtime_handle,
+                cleanup_queue.clone(),
+                cleanup_deadline,
+            );
+            cx.spawn(async move |cx| {
+                let cleanup_failure = match cleanup_receiver.await {
+                    Ok(failure) => failure,
+                    Err(_) => Some(AppError::infrastructure("桌面清理任务未返回结果")),
+                };
+                if let Some(error) = cleanup_failure.as_ref() {
+                    cleanup_queue.record_failure(error.clone());
+                }
+                cleanup_queue.reap(cleanup_gate_id);
+                if let Some(error) = cleanup_failure {
+                    cx.update(|cx| {
+                        if task_session.borrow().generation == generation {
+                            let (context, presentation) = {
+                                let session = task_session.borrow();
+                                (session.context.clone(), session.presentation.clone())
+                            };
+                            let message = recovery_error_message(&error, &presentation);
+                            apply_recovery_failure(
+                                &task_session,
+                                context,
+                                presentation_with_error(&presentation, &error),
+                                message,
+                                cx,
+                            );
+                        }
+                    });
+                    return;
+                }
+                let task_runtime = runtime.clone();
+                let task = runtime.spawn_blocking(move || {
+                    perform_recovery_action(
+                        task_runtime.clone(),
+                        context,
+                        action,
+                        logging,
+                        reacquire_primary,
+                        instance_id,
+                        #[cfg(all(
+                            feature = "acceptance-metrics",
+                            feature = "right-rail-acceptance"
+                        ))]
+                        host_list_acceptance,
+                    )
+                });
+                let result = task.await;
+                cx.update(|cx| {
+                    handle_recovery_result(&task_session, generation, result, cx);
+                });
+            })
+            .detach();
+        }
+    }
+}
+
+/// 打开目录也放到后台验证真实目录类型；完成回执只更新固定反馈槽。
+///
+/// @author kongweiguang
+fn handle_recovery_open_directory(session: &Rc<RefCell<RecoverySession>>, cx: &mut App) {
+    let (runtime, root, generation) = {
+        let session = session.borrow();
+        (
+            session.shared.runtime_handle.clone(),
+            session.context.root.as_path().to_path_buf(),
+            session.generation,
+        )
+    };
+    let task_session = session.clone();
+    let task = open_directory_in_background(&runtime, root, None);
+    cx.spawn(async move |cx| {
+        let result = task.await;
+        cx.update(|cx| {
+            if task_session.borrow().generation != generation {
+                return;
             }
-            // 重启验收复用普通主入口和 HostCoordinator，显式隔离环境变量之外不建立任务。
-            #[cfg(all(windows, feature = "right-rail-acceptance"))]
-            if let Err(error) = plugin_restart_acceptance::install(
-                services.clone(), root.clone(), window, cx, startup_plugins.clone(),
-            ) {
-                record_startup_error(&startup_error, error.public_message().to_owned());
-                cx.quit();
-                return root;
+            let feedback = match result {
+                Ok(Ok(())) => StartupRecoveryFeedback::info(
+                    kerminal_ui::locale::text(
+                        "已请求系统文件管理器打开数据目录。",
+                        "The system file manager was asked to open the data folder.",
+                    )
+                    .to_string(),
+                ),
+                Ok(Err(error)) => StartupRecoveryFeedback::error(error.localized()),
+                Err(_) => StartupRecoveryFeedback::error(
+                    kerminal_ui::locale::text(
+                        "目录打开任务意外终止，请重试。",
+                        "The folder-open task stopped unexpectedly. Please retry.",
+                    )
+                    .to_string(),
+                ),
+            };
+            set_recovery_feedback(&task_session, feedback, cx);
+        });
+    })
+    .detach();
+}
+
+/// 后台执行一个恢复动作并完成服务装配；此函数绝不在 GPUI 线程调用。
+/// 日志守卫检查与动作判断合并为短路条件，保持原有执行顺序。
+///
+/// @author kongweiguang
+fn perform_recovery_action(
+    runtime: tokio::runtime::Handle,
+    context: StartupContext,
+    action: RecoveryAction,
+    logging: SharedLogGuard,
+    reacquire_primary: bool,
+    instance_id: String,
+    #[cfg(all(feature = "acceptance-metrics", feature = "right-rail-acceptance"))]
+    host_list_acceptance: bool,
+) -> Result<PreparedComposition, Box<RecoveryFailure>> {
+    let original_context = context.clone();
+    let mut context = context;
+    let mut reacquired_primary = None;
+    let mut action_instance_id = instance_id.clone();
+    let mut switch_instance = false;
+
+    // 所有可能改写原根的动作都先取得监听器；二次实例必须在仓储检查或迁移前拒绝。
+    let mutates_original_root = matches!(
+        action,
+        RecoveryAction::Retry
+            | RecoveryAction::ResumeTransaction
+            | RecoveryAction::BackupAndInitialize
+    );
+    if mutates_original_root {
+        if action == RecoveryAction::BackupAndInitialize
+            && let Err(error) = ensure_no_open_log_guard(&logging)
+        {
+            return Err(recovery_action_failure(
+                &runtime,
+                &mut reacquired_primary,
+                &original_context,
+                None,
+                error,
+            ));
+        }
+        if reacquire_primary {
+            match acquire_recovery_primary(&runtime, &instance_id) {
+                Ok(primary) => reacquired_primary = Some(primary),
+                Err(error) => {
+                    return Err(recovery_action_failure(
+                        &runtime,
+                        &mut reacquired_primary,
+                        &original_context,
+                        None,
+                        error,
+                    ));
+                }
             }
-            // 首帧之后再恢复监听，工作区同步变慢时窗口仍可操作。
-            let mcp_root = root.downgrade();
-            window.on_next_frame(move |_, app| {
-                app.spawn(async move |app| {
-                    if let Err(error) = mcp_startup.await {
-                        tracing::warn!(
-                            event = "MCP_RUNTIME_RESTORE_FAILED",
-                            code = error.public_code().as_str(),
+        }
+    }
+
+    let (context, report) = match action {
+        RecoveryAction::Retry | RecoveryAction::ResumeTransaction => {
+            let inspection = match context.migration.inspect() {
+                Ok(inspection) => inspection,
+                Err(error) => {
+                    context.recovery_state.read_only_failure = true;
+                    return Err(recovery_action_failure(
+                        &runtime,
+                        &mut reacquired_primary,
+                        &context,
+                        None,
+                        error,
+                    ));
+                }
+            };
+            context.recovery_state.read_only_failure = false;
+            context.recovery_state.observe_inspection(&inspection);
+            if inspection.is_blocked() && !inspection.recovery_pending {
+                return Err(recovery_action_failure(
+                    &runtime,
+                    &mut reacquired_primary,
+                    &context,
+                    Some(inspection),
+                    AppError::conflict("用户数据迁移预检存在阻断项"),
+                ));
+            }
+            context.recovery_state.mutation_attempted = true;
+            let report = match bootstrap::run_startup_migration(&context.migration) {
+                Ok(report) => report,
+                Err(failure) => {
+                    return Err(recovery_action_failure(
+                        &runtime,
+                        &mut reacquired_primary,
+                        &context,
+                        failure.inspection,
+                        failure.error,
+                    ));
+                }
+            };
+            (context.clone(), report)
+        }
+        RecoveryAction::OpenIsolatedWorkspace => {
+            let isolated = match context.migration.create_isolated_workspace() {
+                Ok(report) => report,
+                Err(error) => {
+                    return Err(recovery_action_failure(
+                        &runtime,
+                        &mut reacquired_primary,
+                        &original_context,
+                        original_context.migration.inspect().ok(),
+                        error,
+                    ));
+                }
+            };
+            let new_instance_id = match single_instance_id(&isolated.isolated_root) {
+                Ok(instance_id) => instance_id,
+                Err(error) => {
+                    return Err(recovery_action_failure(
+                        &runtime,
+                        &mut reacquired_primary,
+                        &original_context,
+                        None,
+                        AppError::infrastructure_with_source("无法计算隔离工作区单实例身份", error),
+                    ));
+                }
+            };
+            // 新根监听器必须在装配和开窗前取得；二次实例说明新根已有主实例，不能切换。
+            match acquire_recovery_primary(&runtime, &new_instance_id) {
+                Ok(primary) => reacquired_primary = Some(primary),
+                Err(error) => {
+                    return Err(recovery_action_failure(
+                        &runtime,
+                        &mut reacquired_primary,
+                        &original_context,
+                        None,
+                        error,
+                    ));
+                }
+            }
+            action_instance_id = new_instance_id;
+            switch_instance = true;
+            let prepared_migration =
+                match bootstrap::prepare_migration_service(&isolated.isolated_root, None) {
+                    Ok(prepared) => prepared,
+                    Err(error) => {
+                        return Err(recovery_action_failure(
+                            &runtime,
+                            &mut reacquired_primary,
+                            &original_context,
+                            None,
+                            error,
+                        ));
+                    }
+                };
+            let next_context = StartupContext::new(
+                ConfigRoot::from_path(isolated.isolated_root.clone()),
+                prepared_migration.service,
+                None,
+                prepared_migration.host_types,
+            );
+            (next_context, isolated.migration_report)
+        }
+        RecoveryAction::BackupAndInitialize => {
+            context.recovery_state.backup_attempted = true;
+            let backup = match context.migration.backup_and_initialize() {
+                Ok(report) => report,
+                Err(error) => {
+                    return Err(recovery_action_failure(
+                        &runtime,
+                        &mut reacquired_primary,
+                        &context,
+                        context.migration.inspect().ok(),
+                        error,
+                    ));
+                }
+            };
+            // 整根改名后重新绑定同一路径的仓储，保留旧窗口来源与主机 codec 的显式策略。
+            let migration = bootstrap::migration_service(
+                context.root.as_path(),
+                context.legacy_window_state.as_deref(),
+                context.host_types.clone(),
+            );
+            let mut next_context = StartupContext::new(
+                context.root.clone(),
+                migration,
+                context.legacy_window_state.clone(),
+                context.host_types.clone(),
+            );
+            next_context.recovery_state = context.recovery_state.clone();
+            next_context.recovery_state.previous_root_backup_name =
+                Some(backup.backup_directory_name.clone());
+            next_context.recovery_state.mutation_attempted = true;
+            next_context.recovery_state.backup_attempted = false;
+            (next_context, backup.migration_report)
+        }
+        RecoveryAction::OpenDataDirectory
+        | RecoveryAction::CopyDiagnostics
+        | RecoveryAction::Exit => {
+            return Err(recovery_action_failure(
+                &runtime,
+                &mut reacquired_primary,
+                &context,
+                None,
+                AppError::invalid("该恢复动作不需要后台迁移"),
+            ));
+        }
+    };
+
+    let mut prepared = match runtime.block_on(prepare_composition(
+        runtime.clone(),
+        context.clone(),
+        report,
+        action_instance_id,
+        #[cfg(all(feature = "acceptance-metrics", feature = "right-rail-acceptance"))]
+        host_list_acceptance,
+    )) {
+        Ok(prepared) => prepared,
+        Err(failure) => {
+            if switch_instance {
+                return Err(recovery_action_failure(
+                    &runtime,
+                    &mut reacquired_primary,
+                    &original_context,
+                    original_context.migration.inspect().ok(),
+                    failure.error,
+                ));
+            }
+            return Err(Box::new(RecoveryFailure {
+                context: failure.context,
+                presentation: failure.presentation,
+                error: failure.error,
+                pending_primary_cleanup: reacquired_primary.take(),
+            }));
+        }
+    };
+    prepared.reacquired_primary = reacquired_primary;
+    Ok(prepared)
+}
+
+/// 备份前拒绝仍持有旧根日志的 worker；正常恢复态尚未初始化文件日志。
+///
+/// @author kongweiguang
+fn ensure_no_open_log_guard(logging: &SharedLogGuard) -> AppResult<()> {
+    let guard = logging
+        .lock()
+        .map_err(|_| AppError::infrastructure("桌面日志状态不可用"))?;
+    if guard.is_some() {
+        return Err(AppError::conflict(
+            "旧工作台日志仍持有数据根，请先完成清理后重试",
+        ));
+    }
+    Ok(())
+}
+
+/// 在恢复 worker 中取得监听器；二次实例是明确冲突，不能静默接管其他根。
+///
+/// @author kongweiguang
+fn acquire_recovery_primary(
+    runtime: &tokio::runtime::Handle,
+    instance_id: &str,
+) -> AppResult<PrimaryInstance<String>> {
+    match acquire_single_instance_on_handle(runtime, instance_id) {
+        Ok(SingleApplication::PrimaryInstance(primary)) => Ok(primary),
+        Ok(SingleApplication::SecondaryInstance(_)) => Err(AppError::conflict(
+            "另一个 Kerminal 实例已占用当前数据根，请先切换到该实例",
+        )),
+        Err(error) => Err(AppError::infrastructure_with_source(
+            "无法恢复单实例监听器",
+            error,
+        )),
+    }
+}
+
+/// 清理尚未移交的新监听器，并保留调用方选择的原恢复上下文。
+///
+/// @author kongweiguang
+fn recovery_action_failure(
+    _runtime: &tokio::runtime::Handle,
+    primary: &mut Option<PrimaryInstance<String>>,
+    context: &StartupContext,
+    inspection: Option<DataMigrationInspection>,
+    error: AppError,
+) -> Box<RecoveryFailure> {
+    let mut context = context.clone();
+    context
+        .recovery_state
+        .observe_error(inspection.as_ref(), &error);
+    let presentation = presentation_for_context(&context, inspection, error.clone());
+    Box::new(RecoveryFailure {
+        context,
+        presentation,
+        error,
+        pending_primary_cleanup: primary.take(),
+    })
+}
+
+/// 将失败回执中的未移交监听器交给 GPUI owner异步回收，worker 不再 block_on。
+///
+/// @author kongweiguang
+fn track_recovery_failure_primary(shared: &UiShared, failure: &mut RecoveryFailure) {
+    if let Some(primary) = failure.pending_primary_cleanup.take() {
+        track_primary_cleanup(shared, primary, "恢复主实例监听器收尾失败");
+    }
+}
+
+/// 在共享 runtime 上异步关闭监听器，GPUI 不 block_on，失败由跟踪任务向后传播。
+///
+/// @author kongweiguang
+fn spawn_primary_cleanup(
+    runtime: &tokio::runtime::Handle,
+    primary: PrimaryInstance<String>,
+    context: &'static str,
+) -> CleanupTask {
+    let deadline = TokioInstant::now() + SHUTDOWN_TIMEOUT;
+    let worker_runtime = runtime.clone();
+    runtime.spawn_blocking(move || {
+        let result = worker_runtime
+            .block_on(primary.shutdown_handle().shutdown_until(deadline))
+            .map_err(|error| AppError::infrastructure_with_source(context, error));
+        if let Err(error) = &result {
+            tracing::warn!(event = "PRIMARY_INSTANCE_CLEANUP_FAILED", error = %error);
+        }
+        result
+    })
+}
+
+/// 登记监听器清理任务，保留错误供下一次恢复门禁或最终收尾检查。
+///
+/// @author kongweiguang
+fn track_primary_cleanup(
+    shared: &UiShared,
+    primary: PrimaryInstance<String>,
+    context: &'static str,
+) {
+    let task = spawn_primary_cleanup(&shared.runtime_handle, primary, context);
+    shared.launch_state.borrow_mut().cleanup_tasks.push(task);
+}
+
+/// 只有工作台窗口及最终日志初始化成功后才切换身份；旧监听器使用独立预算异步回收。
+///
+/// @author kongweiguang
+fn commit_workbench_instance(shared: &UiShared, instance_id: &str, switch_instance: bool) {
+    if !switch_instance {
+        return;
+    }
+    let previous = {
+        let mut state = shared.launch_state.borrow_mut();
+        state.instance_id = instance_id.to_owned();
+        state.primary.take()
+    };
+    let Some(primary) = previous else {
+        return;
+    };
+    track_primary_cleanup(shared, primary, "旧单实例监听器收尾失败");
+}
+
+/// 将后台回执应用到当前代次；成功时才关闭恢复窗口，失败时保留窗口和最新上下文。
+///
+/// @author kongweiguang
+fn handle_recovery_result(
+    session: &Rc<RefCell<RecoverySession>>,
+    generation: u64,
+    result: Result<Result<PreparedComposition, Box<RecoveryFailure>>, tokio::task::JoinError>,
+    cx: &mut App,
+) {
+    if session.borrow().generation != generation {
+        // 旧动作即使已经成功装配也不能静默 drop：其运行时、插件和重取得的监听器仍需按截止时间回收。
+        let shared = session.borrow().shared.clone();
+        match result {
+            Ok(Ok(prepared)) => {
+                let task = spawn_prepared_cleanup(prepared, &shared);
+                shared.launch_state.borrow_mut().cleanup_tasks.push(task);
+            }
+            Ok(Err(mut failure)) => track_recovery_failure_primary(&shared, &mut failure),
+            Err(_) => {}
+        }
+        return;
+    }
+    match result {
+        Err(_) => {
+            let (context, presentation) = {
+                let session = session.borrow();
+                (session.context.clone(), session.presentation.clone())
+            };
+            let error = AppError::infrastructure("恢复后台任务意外终止");
+            let message = recovery_error_message(&error, &presentation);
+            apply_recovery_failure(
+                session,
+                context,
+                presentation_with_error(&presentation, &error),
+                message,
+                cx,
+            );
+        }
+        Ok(Err(failure)) => {
+            let mut failure = *failure;
+            let shared = session.borrow().shared.clone();
+            track_recovery_failure_primary(&shared, &mut failure);
+            let message = recovery_error_message(&failure.error, &failure.presentation);
+            apply_recovery_failure(session, failure.context, failure.presentation, message, cx);
+        }
+        Ok(Ok(prepared)) => {
+            let shared = session.borrow().shared.clone();
+            let (previous_context, previous_presentation, switching_instance) = {
+                let session = session.borrow();
+                let switching_instance =
+                    prepared.instance_id != session.shared.launch_state.borrow().instance_id;
+                (
+                    session.context.clone(),
+                    session.presentation.clone(),
+                    switching_instance,
+                )
+            };
+            session.borrow_mut().context = prepared.context.clone();
+            set_startup_phase(&shared, DesktopStartupPhase::Composing);
+            match launch_workbench(prepared, &shared) {
+                Err(failure) => {
+                    if switching_instance {
+                        let message =
+                            recovery_error_message(&failure.error, &previous_presentation);
+                        apply_recovery_failure(
+                            session,
+                            previous_context,
+                            presentation_with_error(&previous_presentation, &failure.error),
+                            message,
+                            cx,
+                        );
+                    } else {
+                        let message = recovery_error_message(&failure.error, &failure.presentation);
+                        apply_recovery_failure(
+                            session,
+                            failure.context,
+                            failure.presentation,
+                            message,
+                            cx,
                         );
                     }
-                    let _ = mcp_root.update(app, |root, cx| root.refresh_mcp_runtime(cx));
-                }).detach();
+                }
+                Ok(launch) => {
+                    let switch_instance = launch.switch_instance;
+                    let context = launch.context.clone();
+                    let presentation = launch.presentation.clone();
+                    set_startup_phase(&shared, DesktopStartupPhase::Composing);
+                    match open_workbench(launch, &shared, cx) {
+                        Ok(pending) => {
+                            let (failure_context, failure_presentation) = if switch_instance {
+                                (previous_context, previous_presentation)
+                            } else {
+                                (context, presentation)
+                            };
+                            complete_workbench_open(
+                                pending,
+                                &shared,
+                                Some(session.clone()),
+                                failure_context,
+                                failure_presentation,
+                                cx,
+                            );
+                        }
+                        Err(open_error) => {
+                            set_startup_phase(&shared, DesktopStartupPhase::Recovering);
+                            track_host_cleanup(&shared);
+                            let error = AppError::infrastructure("工作台窗口打开失败");
+                            if switch_instance {
+                                let message = open_error
+                                    .localized_with(previous_presentation.preferred_language);
+                                apply_recovery_failure(
+                                    session,
+                                    previous_context,
+                                    presentation_with_error(&previous_presentation, &error),
+                                    message,
+                                    cx,
+                                );
+                            } else {
+                                let message =
+                                    open_error.localized_with(presentation.preferred_language);
+                                apply_recovery_failure(
+                                    session,
+                                    context,
+                                    presentation_with_error(&presentation, &error),
+                                    message,
+                                    cx,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 恢复内联错误跟随当前展示的语言偏好，避免中文 AppError 泄漏到英文界面。
+///
+/// @author kongweiguang
+fn recovery_error_message(error: &AppError, presentation: &StartupRecoveryPresentation) -> String {
+    localized_app_error(error, presentation.preferred_language)
+}
+
+/// 失败回执原地更新恢复窗口，绝不留下零窗口或静默崩溃。
+///
+/// @author kongweiguang
+fn apply_recovery_failure(
+    session: &Rc<RefCell<RecoverySession>>,
+    context: StartupContext,
+    presentation: StartupRecoveryPresentation,
+    message: String,
+    cx: &mut App,
+) {
+    let (shared, window) = {
+        let mut session = session.borrow_mut();
+        session.context = context;
+        session.presentation = presentation.clone();
+        (session.shared.clone(), session.window.clone())
+    };
+    set_startup_phase(&shared, DesktopStartupPhase::Recovering);
+    if let Some(window) = window {
+        window.set_busy(StartupRecoveryBusyState::Idle, cx);
+        window.update_presentation(presentation, cx);
+        window.set_feedback(Some(StartupRecoveryFeedback::error(message)), cx);
+    }
+}
+
+/// 更新当前恢复窗口的内联反馈；窗口已经关闭时只保留会话状态，不假装用户已看到消息。
+///
+/// @author kongweiguang
+fn set_recovery_feedback(
+    session: &Rc<RefCell<RecoverySession>>,
+    feedback: StartupRecoveryFeedback,
+    cx: &mut App,
+) {
+    let window = session.borrow().window.clone();
+    if let Some(window) = window {
+        window.set_feedback(Some(feedback), cx);
+    }
+}
+
+/// 整个启动实例只计算一次清理截止时间，失败重试与最终退出不会分别延长同一资源的等待预算。
+///
+/// @author kongweiguang
+fn shared_cleanup_deadline(shared: &UiShared) -> TokioInstant {
+    let mut state = shared.launch_state.borrow_mut();
+    *state
+        .cleanup_deadline
+        .get_or_insert_with(|| TokioInstant::now() + SHUTDOWN_TIMEOUT)
+}
+
+/// 清理句柄可在 GPUI 与 Tokio 之间共享；join gate 自身也留在队列中，取消回执不会丢失未完成工作。
+///
+/// @author kongweiguang
+#[derive(Clone, Default)]
+struct CleanupTaskQueue {
+    tasks: Arc<Mutex<Vec<CleanupTask>>>,
+    failures: Arc<Mutex<Vec<AppError>>>,
+}
+
+impl CleanupTaskQueue {
+    /// 登记一个清理或 join gate 句柄；锁只保护队列，绝不跨 await 持有。
+    ///
+    /// @author kongweiguang
+    fn push(&self, task: CleanupTask) {
+        self.tasks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(task);
+    }
+
+    /// 取出待等待句柄，并可排除当前 gate，避免 gate 等待自己形成死锁。
+    ///
+    /// @author kongweiguang
+    fn take(&self, exclude: Option<tokio::task::Id>) -> Vec<CleanupTask> {
+        let mut tasks = self
+            .tasks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(exclude) = exclude else {
+            return std::mem::take(&mut *tasks);
+        };
+        let mut taken = Vec::new();
+        let mut index = 0;
+        while index < tasks.len() {
+            if tasks[index].id() == exclude {
+                index += 1;
+            } else {
+                taken.push(tasks.remove(index));
+            }
+        }
+        taken
+    }
+
+    /// 把超时或尚未轮询的句柄交还队列，保留后续重试和最终收尾的所有权。
+    ///
+    /// @author kongweiguang
+    fn requeue(&self, tasks: Vec<CleanupTask>) {
+        if tasks.is_empty() {
+            return;
+        }
+        self.tasks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .extend(tasks);
+    }
+
+    /// 保留已展示的清理失败，最终收尾仍能返回，不会因 gate 句柄回收而丢失。
+    ///
+    /// @author kongweiguang
+    fn record_failure(&self, error: AppError) {
+        let mut failures = self
+            .failures
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if failures.is_empty() {
+            failures.push(error);
+        }
+    }
+
+    /// 取出待最终收尾传播的首个清理失败。
+    ///
+    /// @author kongweiguang
+    fn take_failures(&self) -> Vec<AppError> {
+        std::mem::take(
+            &mut *self
+                .failures
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        )
+    }
+
+    /// 正常收到 gate 回执后移除已完成 gate；取消时不执行此操作，句柄仍由队列保留。
+    ///
+    /// @author kongweiguang
+    fn reap(&self, gate_id: tokio::task::Id) {
+        self.tasks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .retain(|task| task.id() != gate_id);
+    }
+}
+
+struct CleanupJoinOutcome {
+    tasks: Vec<CleanupTask>,
+    failure: Option<AppError>,
+}
+
+/// 真正的等待逻辑只在 Tokio runtime 内调用；超时句柄留在 inputs 中由调用方重新入队。
+///
+/// @author kongweiguang
+async fn join_cleanup_tasks_inner(
+    tasks: &mut Vec<CleanupTask>,
+    deadline: TokioInstant,
+) -> Option<AppError> {
+    let mut failure = None;
+    let mut index = 0;
+    while index < tasks.len() {
+        match tokio::time::timeout_at(deadline, &mut tasks[index]).await {
+            Ok(Ok(Ok(()))) => {
+                tasks.remove(index);
+            }
+            Ok(Ok(Err(error))) => {
+                tasks.remove(index);
+                if failure.is_none() {
+                    failure = Some(error);
+                }
+            }
+            Ok(Err(error)) => {
+                tasks.remove(index);
+                if failure.is_none() {
+                    failure = Some(AppError::infrastructure_with_source(
+                        "桌面后台清理任务失败",
+                        error,
+                    ));
+                }
+            }
+            Err(_) => {
+                if failure.is_none() {
+                    failure = Some(AppError::timeout("桌面后台清理任务"));
+                }
+                index += 1;
+            }
+        }
+    }
+    failure
+}
+
+/// 在 runtime 内等待初始句柄及先前 gate 重新入队的工作；自己 gate 不会被再次取出。
+///
+/// @author kongweiguang
+async fn join_cleanup_queue(
+    queue: &CleanupTaskQueue,
+    mut tasks: Vec<CleanupTask>,
+    own_gate: Option<tokio::task::Id>,
+    deadline: TokioInstant,
+) -> CleanupJoinOutcome {
+    let mut failure = None;
+    loop {
+        tasks.extend(queue.take(own_gate));
+        if tasks.is_empty() {
+            break;
+        }
+        let next_failure = join_cleanup_tasks_inner(&mut tasks, deadline).await;
+        if failure.is_none() {
+            failure = next_failure;
+        }
+        if !tasks.is_empty() {
+            break;
+        }
+    }
+    CleanupJoinOutcome { tasks, failure }
+}
+
+/// 从任意线程发起清理等待；timer 和 JoinHandle 轮询均发生在共享 Tokio runtime 中。
+///
+/// @author kongweiguang
+fn join_cleanup_tasks(
+    runtime: &tokio::runtime::Handle,
+    queue: CleanupTaskQueue,
+    tasks: Vec<CleanupTask>,
+    own_gate: Option<tokio::task::Id>,
+    deadline: TokioInstant,
+) -> tokio::task::JoinHandle<CleanupJoinOutcome> {
+    runtime.spawn(async move { join_cleanup_queue(&queue, tasks, own_gate, deadline).await })
+}
+
+/// 在共享 runtime 中运行清理 gate，GPUI 只等待 oneshot；gate 句柄仍由队列持有以抵抗取消。
+///
+/// @author kongweiguang
+fn spawn_cleanup_gate(
+    runtime: &tokio::runtime::Handle,
+    queue: CleanupTaskQueue,
+    deadline: TokioInstant,
+) -> (oneshot::Receiver<Option<AppError>>, tokio::task::Id) {
+    let tasks = queue.take(None);
+    let (sender, receiver) = oneshot::channel();
+    let gate_queue = queue.clone();
+    let gate = runtime.spawn(async move {
+        let own_gate = tokio::task::id();
+        let outcome = join_cleanup_queue(&gate_queue, tasks, Some(own_gate), deadline).await;
+        gate_queue.requeue(outcome.tasks);
+        let failure = outcome.failure;
+        let result = match failure.clone() {
+            Some(error) => Err(error),
+            None => Ok(()),
+        };
+        let _ = sender.send(failure);
+        result
+    });
+    let gate_id = gate.id();
+    queue.push(gate);
+    (receiver, gate_id)
+}
+
+/// 统一回收工作台宿主、恢复态主实例和后台清理任务，全部使用同一个绝对截止时间。
+///
+/// @author kongweiguang
+fn finalize_desktop_launch(shared: &UiShared, runtime: &ApplicationRuntime) -> AppResult<()> {
+    let deadline = shared_cleanup_deadline(shared);
+    let queue = shared.launch_state.borrow().cleanup_tasks.clone();
+    let (host, primary) = {
+        let mut state = shared.launch_state.borrow_mut();
+        state.activation_target = None;
+        (state.host.take(), state.primary.take())
+    };
+    let tasks = queue.take(None);
+    let cleanup_runtime = runtime.handle();
+    let failure = runtime.block_on(async move {
+        let mut failure = None;
+        if let Some(mut host) = host {
+            tracing::info!(event = "DESKTOP_HOST_FINALIZE_BEGIN");
+            if let Err(error) = host.finalize(deadline).await {
+                failure = Some(error);
+            }
+            tracing::info!(event = "DESKTOP_HOST_FINALIZE_COMPLETE");
+        } else if let Some(primary) = primary
+            && let Err(error) = primary.shutdown_handle().shutdown_until(deadline).await
+        {
+            failure = Some(AppError::infrastructure_with_source(
+                "恢复窗口的单实例监听器收尾失败",
+                error,
+            ));
+        }
+        match join_cleanup_tasks(&cleanup_runtime, queue.clone(), tasks, None, deadline).await {
+            Ok(outcome) => {
+                queue.requeue(outcome.tasks);
+                if failure.is_none() {
+                    failure = outcome.failure;
+                }
+            }
+            Err(error) => {
+                if failure.is_none() {
+                    failure = Some(AppError::infrastructure_with_source(
+                        "桌面清理等待任务失败",
+                        error,
+                    ));
+                }
+            }
+        }
+        if failure.is_none() {
+            failure = queue.take_failures().into_iter().next();
+        }
+        failure
+    });
+    match failure {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
+/// 工作台打开失败后异步回收宿主；恢复窗口仍可显示错误，后续重试会重新取得单实例。
+///
+/// @author kongweiguang
+fn spawn_host_cleanup(shared: &UiShared) -> tokio::task::JoinHandle<AppResult<()>> {
+    shared.launch_state.borrow_mut().activation_target = None;
+    let host = shared.launch_state.borrow_mut().host.take();
+    let runtime = shared.runtime_handle.clone();
+    let Some(mut host) = host else {
+        return runtime.spawn_blocking(|| Ok(()));
+    };
+    // 只有真实工作台宿主开始关闭时才分配共享截止时间。
+    let deadline = shared_cleanup_deadline(shared);
+    let block_on_runtime = runtime.clone();
+    runtime.spawn_blocking(move || {
+        let result = block_on_runtime.block_on(host.finalize(deadline));
+        if let Err(error) = &result {
+            tracing::error!(
+                event = "DESKTOP_HOST_CLEANUP_FAILED",
+                code = error.public_code().as_str()
+            );
+        }
+        result
+    })
+}
+
+/// 登记宿主清理任务，保留内部 AppError 供最终收尾和下一次恢复动作检查。
+///
+/// @author kongweiguang
+fn track_host_cleanup(shared: &UiShared) {
+    let task = spawn_host_cleanup(shared);
+    shared.launch_state.borrow_mut().cleanup_tasks.push(task);
+}
+
+/// 在已经运行的 GPUI loop 中打开工作台；不创建 Application，也不执行迁移或阻塞性服务装配。
+///
+/// @author kongweiguang
+fn open_workbench(
+    launch: WorkbenchLaunch,
+    shared: &UiShared,
+    cx: &mut App,
+) -> Result<PendingWorkbenchOpen, RecoveryOpenError> {
+    let WorkbenchLaunch {
+        context,
+        instance_id,
+        switch_instance,
+        report,
+        services,
+        mcp_startup,
+        #[cfg(target_os = "macos")]
+        activation_sender,
+        host_sender,
+        runtime_handle,
+        window_state_repository,
+        window_state_load,
+        startup_plugins,
+        builtin_plugins_only,
+        presentation,
+        #[cfg(all(feature = "acceptance-metrics", feature = "right-rail-acceptance"))]
+        host_list_telemetry,
+    } = launch;
+    let startup_error = shared.startup_error.clone();
+    let _ = &startup_error;
+    #[cfg(target_os = "macos")]
+    let reopen_window_handle = shared.reopen_window_handle.clone();
+    #[cfg(target_os = "macos")]
+    let macos_quit_root = shared.macos_quit_root.clone();
+
+    #[cfg(feature = "acceptance-metrics")]
+    let window_title =
+        acceptance_metrics::diagnostic_window_title().unwrap_or_else(|| "Kerminal".to_owned());
+    #[cfg(not(feature = "acceptance-metrics"))]
+    let window_title = "Kerminal";
+    let desktop_windows = Rc::new(RefCell::new(DesktopWindows {
+        coordinator: Rc::new(RefCell::new(WindowCoordinator::default())),
+        primary: None,
+        secondary: BTreeMap::new(),
+        pending_quit: None,
+    }));
+    let window_options = WindowOptions {
+        window_background: WindowBackgroundAppearance::Opaque,
+        window_bounds: restored_window_bounds(&window_state_load, cx)
+            .or_else(|| first_run_window_bounds(cx)),
+        titlebar: Some(kerminal_title_bar_options(window_title)),
+        #[cfg(target_os = "linux")]
+        window_decorations: Some(WindowDecorations::Client),
+        ..TitleBar::window_options()
+    };
+    let pending_context = context.clone();
+    let pending_presentation = presentation.clone();
+    let opened = gpui_kit::open_window(window_options, cx, |window, cx| {
+        let root = cx.new(|cx| RootView::new(services.clone(), window, cx));
+        root.update(cx, |root, _| {
+            root.set_window_coordinator(desktop_windows.borrow().coordinator.clone())
+        });
+        if let Some(summary) = report
+            .recovery_summary
+            .clone()
+            .filter(|summary| !summary.is_empty())
+        {
+            let handler = workbench_directory_handler(
+                context.root.as_path().to_path_buf(),
+                runtime_handle.clone(),
+                &root,
+                cx,
+            );
+            root.update(cx, |root, cx| {
+                root.set_startup_recovery_notice(Some(summary), Some(handler), cx);
             });
-            // 只有真实窗口完成首轮绘制后才提交健康标记；磁盘提交交给共享后台执行器。
+        }
+        desktop_windows.borrow_mut().primary = Some((root.downgrade(), window.window_handle()));
+        // 性能驱动只在显式报告环境变量下运行，复用正式实例与共享执行器。
+        #[cfg(all(feature = "acceptance-metrics", feature = "right-rail-acceptance"))]
+        if let Err(error) = plugin_performance_acceptance::install(
+            services.clone(),
+            root.clone(),
+            host_list_telemetry.clone(),
+            window,
+            cx,
+        ) {
+            record_startup_error(&startup_error, error.public_message().to_owned());
+            cx.quit();
+            return root;
+        }
+        // 重启验收复用普通主入口和 HostCoordinator，显式隔离环境变量之外不建立任务。
+        #[cfg(all(windows, feature = "right-rail-acceptance"))]
+        if let Err(error) = plugin_restart_acceptance::install(
+            services.clone(),
+            root.clone(),
+            window,
+            cx,
+            startup_plugins.clone(),
+        ) {
+            record_startup_error(&startup_error, error.public_message().to_owned());
+            cx.quit();
+            return root;
+        }
+        // 首帧之后再恢复监听，工作区同步变慢时窗口仍可操作。
+        let mcp_root = root.downgrade();
+        window.on_next_frame(move |_, app| {
+            app.spawn(async move |app| {
+                if let Err(error) = mcp_startup.await {
+                    tracing::warn!(
+                        event = "MCP_RUNTIME_RESTORE_FAILED",
+                        code = error.public_code().as_str(),
+                    );
+                }
+                let _ = mcp_root.update(app, |root, cx| root.refresh_mcp_runtime(cx));
+            })
+            .detach();
+        });
+        // 只有正常插件模式的真实首帧才提交健康标记；恢复窗口和内置模式绝不写 .boot.toml。
+        if !builtin_plugins_only {
             let boot = startup_plugins.clone();
             let executor = services.executor.clone();
             window.on_next_frame(move |_, app| {
                 app.spawn(async move |_| {
-                    let result = executor.run(move |_| async move {
-                        tokio::task::spawn_blocking(move || {
-                            boot.store.mark_boot_phase(&boot.snapshot.boot_id, kerminal_domain::plugins::PluginBootPhase::FirstFrame)
-                                .map_err(|source| AppError::infrastructure_with_source("插件首帧标记失败", source))
-                        }).await.map_err(|source| AppError::infrastructure_with_source("插件首帧标记任务失败", source))??;
-                        Ok(())
-                    }).await;
+                    let result = executor
+                        .run(move |_| async move {
+                            tokio::task::spawn_blocking(move || {
+                                boot.store
+                                    .mark_boot_phase(
+                                        &boot.snapshot.boot_id,
+                                        kerminal_domain::plugins::PluginBootPhase::FirstFrame,
+                                    )
+                                    .map_err(|source| {
+                                        AppError::infrastructure_with_source(
+                                            "插件首帧标记失败",
+                                            source,
+                                        )
+                                    })
+                            })
+                            .await
+                            .map_err(|source| {
+                                AppError::infrastructure_with_source("插件首帧标记任务失败", source)
+                            })??;
+                            Ok(())
+                        })
+                        .await;
                     if let Err(error) = result {
-                        tracing::error!(event = "PLUGIN_FIRST_FRAME_COMMIT_FAILED", code = error.public_code().as_str());
+                        tracing::error!(
+                            event = "PLUGIN_FIRST_FRAME_COMMIT_FAILED",
+                            code = error.public_code().as_str()
+                        );
                     }
-                }).detach();
+                })
+                .detach();
             });
-            #[cfg(target_os = "macos")]
-            {
-                *reopen_window_handle
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(window.window_handle());
-                *macos_quit_root.borrow_mut() = Some(root.downgrade());
+        }
+        #[cfg(target_os = "macos")]
+        {
+            *reopen_window_handle
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(window.window_handle());
+            *macos_quit_root.borrow_mut() = Some(root.downgrade());
 
-                install_macos_menus(desktop_windows.clone(), root.clone(), cx);
+            install_macos_menus(desktop_windows.clone(), root.clone(), cx);
+        }
+        #[cfg(feature = "acceptance-metrics")]
+        match acceptance_metrics::install(window, cx, services.executor.clone()) {
+            Ok(acceptance_metrics::InstallDisposition::Disabled) => {}
+            Ok(acceptance_metrics::InstallDisposition::Scheduled) => {
+                tracing::info!(event = "ACCEPTANCE_METRICS_SCHEDULED");
             }
-            #[cfg(feature = "acceptance-metrics")]
-            match acceptance_metrics::install(window, cx, services.executor.clone()) {
-                Ok(acceptance_metrics::InstallDisposition::Disabled) => {}
-                Ok(acceptance_metrics::InstallDisposition::Scheduled) => {
-                    tracing::info!(event = "ACCEPTANCE_METRICS_SCHEDULED");
-                }
-                Err(error) => {
-                    let reason = match error {
+            Err(error) => {
+                let reason = match error {
                         acceptance_metrics::AcceptanceMetricsConfigError::InvalidEnableValue => {
                             "invalid_enable_value"
                         }
@@ -1583,151 +3262,259 @@ fn run_native_ui(
                             "expected_session_count_must_be_1_10_or_50"
                         }
                     };
-                    tracing::warn!(
-                        event = "ACCEPTANCE_METRICS_CONFIGURATION_REJECTED",
-                        reason = reason,
+                tracing::warn!(
+                    event = "ACCEPTANCE_METRICS_CONFIGURATION_REJECTED",
+                    reason = reason,
+                );
+            }
+        }
+        let window_state_binding = root.update(cx, |root_view, root_cx| {
+            WindowStateBinding::install(
+                root_view,
+                window,
+                services.executor.clone(),
+                window_state_repository.clone(),
+                window_state_load.clone(),
+                services.notifications.clone(),
+                root_cx,
+            )
+        });
+        let window_state_handle = window_state_binding.handle();
+        cx.set_global(window_state_binding);
+        register_workbench_activation_target(shared, &root, window.window_handle(), cx);
+        let completion_signal = host_sender.clone();
+        let routing_windows = desktop_windows.clone();
+        let routing_services = services.clone();
+        let primary_handle = window.window_handle();
+        let completion_subscription = cx.subscribe(&root, move |root_entity, event, app| {
+            let event = event.clone();
+            match &event {
+                RootViewEvent::OpenNewWindow => {
+                    open_secondary_window(
+                        routing_windows.clone(),
+                        routing_services.clone(),
+                        root_entity.clone(),
+                        primary_handle,
+                        None,
+                        app,
                     );
+                    return;
+                }
+                RootViewEvent::DetachTabToNewWindow(transfer) => {
+                    open_secondary_window(
+                        routing_windows.clone(),
+                        routing_services.clone(),
+                        root_entity.clone(),
+                        primary_handle,
+                        Some(transfer.clone()),
+                        app,
+                    );
+                    return;
+                }
+                RootViewEvent::PreferencesCommitted => {
+                    broadcast_peer_window_sync(&routing_windows, primary_handle, true, app);
+                    return;
+                }
+                RootViewEvent::HostDirectoryCommitted => {
+                    broadcast_peer_window_sync(&routing_windows, primary_handle, false, app);
+                    return;
+                }
+                RootViewEvent::CoordinateGlobalQuit { intent, .. } => {
+                    begin_global_window_close(routing_windows.clone(), intent.clone(), app);
+                    return;
+                }
+                RootViewEvent::QuitReady { .. }
+                | RootViewEvent::InstallReady { .. }
+                | RootViewEvent::RetryInstallReady { .. } => {}
+                _ => {
+                    tracing::warn!(event = "PRIMARY_UNEXPECTED_WINDOW_EVENT");
+                    return;
                 }
             }
-            let window_state_binding = root.update(cx, |root_view, root_cx| {
-                WindowStateBinding::install(
-                    root_view,
-                    window,
-                    services.executor.clone(),
-                    window_state_repository.clone(),
-                    window_state_load.clone(),
-                    services.notifications.clone(),
-                    root_cx,
+            let Some((command, deadline)) = try_host_command_from_root_event(&event) else {
+                return;
+            };
+            let should_flush_window_state =
+                !matches!(&event, RootViewEvent::RetryInstallReady { .. });
+            let root_entity = root_entity.clone();
+            let request_sender = completion_signal.clone();
+            // 每次事件各持有独立句柄，避免把订阅回调借用的 flush future 逃逸到 runtime。
+            let flush_handle = window_state_handle.clone();
+            if should_flush_window_state {
+                root_entity.update(app, |root, cx| flush_handle.capture_navigation(root, cx));
+            }
+            let flush_receipt = should_flush_window_state.then(|| {
+                spawn_window_state_flush(
+                    runtime_handle.clone(),
+                    async move { flush_handle.flush().await },
+                    deadline,
                 )
             });
-            let window_state_handle = window_state_binding.handle();
-            cx.set_global(window_state_binding);
-            install_activation_listener(
-                activation_receiver,
-                root.clone(),
-                window.window_handle(),
-                cx,
-            );
-            let completion_signal = host_sender.clone();
-            let routing_windows = desktop_windows.clone();
-            let routing_services = services.clone();
-            let primary_handle = window.window_handle();
-            let completion_subscription = cx.subscribe(&root, move |root_entity, event, app| {
-                let event = event.clone();
-                match &event {
-                    RootViewEvent::OpenNewWindow => {
-                        open_secondary_window(routing_windows.clone(), routing_services.clone(), root_entity.clone(), primary_handle, None, app);
-                        return;
-                    }
-                    RootViewEvent::DetachTabToNewWindow(transfer) => {
-                        open_secondary_window(routing_windows.clone(), routing_services.clone(), root_entity.clone(), primary_handle, Some(transfer.clone()), app);
-                        return;
-                    }
-                    RootViewEvent::PreferencesCommitted => {
-                        broadcast_peer_window_sync(&routing_windows, primary_handle, true, app);
-                        return;
-                    }
-                    RootViewEvent::HostDirectoryCommitted => {
-                        broadcast_peer_window_sync(&routing_windows, primary_handle, false, app);
-                        return;
-                    }
-                    RootViewEvent::CoordinateGlobalQuit { intent, .. } => {
-                        begin_global_window_close(routing_windows.clone(), intent.clone(), app);
-                        return;
-                    }
-                    RootViewEvent::QuitReady { .. } | RootViewEvent::InstallReady { .. } | RootViewEvent::RetryInstallReady { .. } => {}
-                    _ => {
-                        tracing::warn!(event = "PRIMARY_UNEXPECTED_WINDOW_EVENT");
-                        return;
-                    }
-                }
-                let Some((command, deadline)) = try_host_command_from_root_event(&event) else { return; };
-                let should_flush_window_state =
-                    !matches!(&event, RootViewEvent::RetryInstallReady { .. });
-                let root_entity = root_entity.clone();
-                let request_sender = completion_signal.clone();
-                // 每次事件各持有独立句柄，避免把订阅回调借用的 flush future 逃逸到 runtime。
-                let flush_handle = window_state_handle.clone();
-                if should_flush_window_state {
-                    root_entity.update(app, |root, cx| flush_handle.capture_navigation(root, cx));
-                }
-                let flush_receipt = should_flush_window_state.then(|| {
-                    spawn_window_state_flush(
-                        runtime_handle.clone(),
-                        async move { flush_handle.flush().await },
-                        deadline,
-                    )
-                });
-                app.spawn(async move |app| {
-                    if let Some(flush_receipt) = flush_receipt {
-                        let failure_message = match flush_receipt.await {
-                            Ok(message) => message,
-                            Err(_) => Some(
-                                "关闭前窗口状态保存任务意外终止；将保留原状态并继续关闭。"
-                                    .to_owned(),
-                            ),
-                        };
-                        if let Some(message) = failure_message {
-                            app.update(|app| {
-                                root_entity.update(app, |root, cx| {
-                                    root.report_host_status(message, cx);
-                                });
+            app.spawn(async move |app| {
+                if let Some(flush_receipt) = flush_receipt {
+                    let failure_message = match flush_receipt.await {
+                        Ok(message) => message,
+                        Err(_) => Some(
+                            "关闭前窗口状态保存任务意外终止；将保留原状态并继续关闭。".to_owned(),
+                        ),
+                    };
+                    if let Some(message) = failure_message {
+                        app.update(|app| {
+                            root_entity.update(app, |root, cx| {
+                                root.report_host_status(message, cx);
                             });
+                        });
+                    }
+                }
+                let response = request_sender.submit(command).await;
+                if response.is_ok() {
+                    tracing::info!(event = "DESKTOP_HOST_RESPONSE_RECEIVED");
+                }
+                app.update(|app| {
+                    apply_host_response(root_entity, event, response, app);
+                });
+            })
+            .detach();
+        });
+        completion_subscription.detach();
+        let tray_owner_installed =
+            match platform_lifecycle::install(cx, root.clone(), window.window_handle()) {
+                Ok(receipt) => {
+                    let event = match receipt.availability {
+                        kerminal_application::platform::PlatformAvailability::Available => {
+                            "NATIVE_TRAY_SETUP_FINISHED"
                         }
+                        kerminal_application::platform::PlatformAvailability::Conditional {
+                            ..
+                        } => "NATIVE_TRAY_CONDITIONAL",
+                        kerminal_application::platform::PlatformAvailability::Unsupported {
+                            ..
+                        } => "NATIVE_TRAY_UNSUPPORTED",
+                    };
+                    tracing::info!(event = event);
+                    receipt.owner_installed
+                }
+                Err(error) => {
+                    if let Some(raw_os_error) = source_raw_os_error(&error) {
+                        tracing::warn!(
+                            event = "NATIVE_TRAY_INSTALL_FAILED",
+                            code = error.public_code().as_str(),
+                            raw_os_error,
+                        );
+                    } else {
+                        tracing::warn!(
+                            event = "NATIVE_TRAY_INSTALL_FAILED",
+                            code = error.public_code().as_str(),
+                        );
                     }
-                    let response = request_sender.submit(command).await;
-                    if response.is_ok() {
-                        tracing::info!(event = "DESKTOP_HOST_RESPONSE_RECEIVED");
-                    }
-                    app.update(|app| {
-                        apply_host_response(root_entity, event, response, app);
-                    });
-                })
-                .detach();
-            });
-            completion_subscription.detach();
-            let tray_owner_installed =
-                match platform_lifecycle::install(cx, root.clone(), window.window_handle()) {
-                    Ok(receipt) => {
-                        let event = match receipt.availability {
-                            kerminal_application::platform::PlatformAvailability::Available => {
-                                "NATIVE_TRAY_SETUP_FINISHED"
-                            }
-                            kerminal_application::platform::PlatformAvailability::Conditional {
-                                ..
-                            } => "NATIVE_TRAY_CONDITIONAL",
-                            kerminal_application::platform::PlatformAvailability::Unsupported {
-                                ..
-                            } => "NATIVE_TRAY_UNSUPPORTED",
-                        };
-                        tracing::info!(event = event);
-                        receipt.owner_installed
-                    }
-                    Err(error) => {
-                        if let Some(raw_os_error) = source_raw_os_error(&error) {
-                            tracing::warn!(
-                                event = "NATIVE_TRAY_INSTALL_FAILED",
-                                code = error.public_code().as_str(),
-                                raw_os_error,
-                            );
-                        } else {
-                            tracing::warn!(
-                                event = "NATIVE_TRAY_INSTALL_FAILED",
-                                code = error.public_code().as_str(),
-                            );
-                        }
-                        false
-                    }
-                };
-            root.update(cx, |root_view, root_cx| {
-                root_view.set_tray_owner_installed(tray_owner_installed, root_cx);
-            });
-            root
-        }) {
-            record_startup_error(&startup_error, format!("无法打开 Kerminal 主窗口：{error}"));
-            cx.quit();
-        }
+                    false
+                }
+            };
+        root.update(cx, |root_view, root_cx| {
+            root_view.set_tray_owner_installed(tray_owner_installed, root_cx);
+        });
+        root
     });
+    let (window, _) = match opened {
+        Ok(opened) => opened,
+        Err(_) => {
+            return Err(RecoveryOpenError::from_zh(
+                "无法打开 Kerminal 主窗口，请重试。".to_owned(),
+            ));
+        }
+    };
+    let logging = shared.logging.clone();
+    let root = pending_context.root.clone();
+    let logging_task = shared
+        .runtime_handle
+        .spawn_blocking(move || initialize_logging_once(root.as_path(), &logging));
+    Ok(PendingWorkbenchOpen {
+        window,
+        context: pending_context,
+        presentation: pending_presentation,
+        instance_id,
+        switch_instance,
+        logging_task,
+    })
+}
+
+/// 等待最终根的日志初始化；只有成功回执才提交实例并关闭恢复窗口。
+///
+/// @author kongweiguang
+fn complete_workbench_open(
+    pending: PendingWorkbenchOpen,
+    shared: &UiShared,
+    recovery: Option<Rc<RefCell<RecoverySession>>>,
+    failure_context: StartupContext,
+    failure_presentation: StartupRecoveryPresentation,
+    cx: &mut App,
+) {
+    let failure_language = failure_presentation.preferred_language;
+    let shared = shared.clone();
+    cx.spawn(async move |cx| {
+        let PendingWorkbenchOpen {
+            window,
+            context,
+            presentation,
+            instance_id,
+            switch_instance,
+            logging_task,
+        } = pending;
+        let result = logging_task.await;
+        cx.update(|cx| {
+            let result = match result {
+                Ok(Ok(())) => Ok(()),
+                Ok(Err(error)) => Err(localized_app_error(&error, failure_language)),
+                Err(_) => {
+                    let error = AppError::infrastructure("日志初始化任务意外终止");
+                    Err(localized_app_error(&error, failure_language))
+                }
+            };
+            match result {
+                Ok(()) => {
+                    commit_workbench_instance(&shared, &instance_id, switch_instance);
+                    if let Some(session) = recovery {
+                        session.borrow_mut().context = context;
+                        session.borrow_mut().presentation = presentation;
+                        let window = session.borrow_mut().window.take();
+                        if let Some(window) = window {
+                            window.close(cx);
+                        }
+                    }
+                    set_startup_phase(&shared, DesktopStartupPhase::Running);
+                }
+                Err(message) => {
+                    let _ = window.update(cx, |_, window, _| window.remove_window());
+                    set_startup_phase(&shared, DesktopStartupPhase::Recovering);
+                    track_host_cleanup(&shared);
+                    let error = AppError::infrastructure("工作台日志初始化失败");
+                    let presentation = presentation_with_error(&failure_presentation, &error);
+                    if let Some(session) = recovery {
+                        apply_recovery_failure(
+                            &session,
+                            failure_context,
+                            presentation,
+                            message,
+                            cx,
+                        );
+                    } else {
+                        match show_recovery_session(&shared, failure_context, presentation, cx) {
+                            Ok(session) => set_recovery_feedback(
+                                &session,
+                                StartupRecoveryFeedback::error(message),
+                                cx,
+                            ),
+                            Err(error) => {
+                                record_startup_error(&shared.startup_error, error);
+                                cx.quit();
+                            }
+                        }
+                    }
+                }
+            }
+        });
+    })
+    .detach();
 }
 
 /// 显式验收实例使用进程独立的 Windows 身份，避免继承启动宿主的 AppUserModelID，
@@ -2043,15 +3830,63 @@ fn build_macos_menus() -> [Menu; 3] {
     ]
 }
 
-/// 首次启动、二次启动和系统 URL 共用 Root 用例；显式检查拒收，避免把排队失败当成受理。
-fn install_activation_listener(
-    mut receiver: mpsc::Receiver<ActivationRequest>,
-    root: gpui_kit::Entity<RootView>,
+/// 登记当前工作台目标并启动一次持久激活分派；失败窗口清空目标后，重试不会丢失 receiver。
+///
+/// @author kongweiguang
+fn register_workbench_activation_target(
+    shared: &UiShared,
+    root: &gpui_kit::Entity<RootView>,
     window: gpui_kit::AnyWindowHandle,
     cx: &mut App,
 ) {
+    let (pending, sender) = {
+        let mut state = shared.launch_state.borrow_mut();
+        state.activation_target = Some((root.clone(), window));
+        (
+            std::mem::take(&mut state.pending_activations),
+            state.activation_sender.clone(),
+        )
+    };
+    for request in pending {
+        if let Err(error) = sender.try_submit(request) {
+            tracing::warn!(
+                event = "ACTIVATION_REPLAY_REJECTED",
+                code = error.public_code().as_str()
+            );
+        }
+    }
+    install_activation_listener(shared.launch_state.clone(), cx);
+}
+
+/// 首次启动、二次启动和系统 URL 共用同一个 Root 分派任务；没有活动工作台时请求有界暂存。
+///
+/// @author kongweiguang
+fn install_activation_listener(launch_state: SharedLaunchState, cx: &mut App) {
+    let receiver = {
+        let mut state = launch_state.borrow_mut();
+        if state.activation_listener_started {
+            return;
+        }
+        state.activation_listener_started = true;
+        state.activation_receiver.take()
+    };
+    let Some(mut receiver) = receiver else {
+        launch_state.borrow_mut().activation_listener_started = false;
+        tracing::warn!(event = "ACTIVATION_LISTENER_RECEIVER_UNAVAILABLE");
+        return;
+    };
     cx.spawn(async move |cx| {
         while let Some(request) = receiver.recv().await {
+            let target = launch_state.borrow().activation_target.clone();
+            let Some((root, window)) = target else {
+                let mut state = launch_state.borrow_mut();
+                if state.pending_activations.len() < PENDING_ACTIVATION_CAPACITY {
+                    state.pending_activations.push(request);
+                } else {
+                    tracing::warn!(event = "ACTIVATION_PENDING_QUEUE_FULL");
+                }
+                continue;
+            };
             match request {
                 ActivationRequest::FocusWindow => {
                     match window.update(cx, |_, window, app| show_and_activate_window(window, app))

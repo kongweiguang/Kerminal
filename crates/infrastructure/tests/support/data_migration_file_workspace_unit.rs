@@ -4,10 +4,7 @@
 
 use super::{plan_workspace_migration, validate_current_workspace_bytes};
 use crate::data_migration::FileDataMigrationRepository;
-use kerminal_application::{
-    AppError,
-    data_migration::{DataMigrationBlocker, DataMigrationReadiness, DataMigrationRepository},
-};
+use kerminal_application::{AppError, data_migration::DataMigrationRepository};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs};
 
@@ -266,21 +263,23 @@ fn mismatched_source_blocks_legacy_and_current_migration_without_changing_data()
             fs::write(&marker_path, marker.as_bytes()).unwrap();
             let repository = FileDataMigrationRepository::new(root.path());
             let inspection = repository.inspect().unwrap();
-            assert_eq!(inspection.readiness, DataMigrationReadiness::Blocked);
+            assert!(inspection.blockers.is_empty(), "损坏工作区不应阻断启动");
+            assert!(inspection.issues.iter().any(|issue| issue.subsystem
+                == kerminal_application::data_migration::DataMigrationSubsystem::Workspace));
+            let report = repository.migrate().expect("损坏工作区应隔离后继续迁移");
+            assert!(!session_path.exists(), "损坏工作区隔离后不应留在活动根");
+            let recovery = report.recovery_summary.expect("隔离操作应返回恢复摘要");
             assert!(
-                inspection
-                    .blockers
-                    .contains(&DataMigrationBlocker::ManagedDataInvalid {
-                        relative_path: "workspace/session.json".to_owned(),
-                    })
+                recovery
+                    .items
+                    .iter()
+                    .any(|item| { item.original_relative_path == "workspace/session.json" })
             );
-            assert!(matches!(
-                repository.migrate(),
-                Err(AppError::Conflict { .. })
-            ));
-            assert_eq!(fs::read(session_path).unwrap(), bytes);
-            assert_eq!(fs::read(marker_path).unwrap(), marker.into_bytes());
-            assert!(!root.path().join(".kerminal-migration").exists());
+            let backup = root
+                .path()
+                .join(recovery.recovery_dir_relative_path.expect("恢复目录"))
+                .join("originals/workspace/session.json");
+            assert_eq!(fs::read(backup).expect("损坏工作区原始字节保留"), bytes);
             assert!(!root.path().join(".storage.lock").exists());
         }
     }

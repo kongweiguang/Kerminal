@@ -9,6 +9,7 @@ use std::{
 
 use crate::storage::StorageCoordinator;
 use kerminal_application::{AppError, data_migration::DataMigrationOutcome};
+use rusqlite::{Connection, OpenFlags};
 use uuid::Uuid;
 
 use super::super::{DataMigrationRepository, FileDataMigrationRepository};
@@ -16,6 +17,55 @@ use super::*;
 
 const PREVIOUS_GUIDE_V6: &str =
     include_str!("../../../../tests/fixtures/configuration/config-guide-v6.md");
+const LEGACY_V1_SCHEMA: &str = include_str!("../../../../tests/fixtures/command_history/v1.sql");
+const LEGACY_V2_MIGRATION: &str =
+    include_str!("../../../../tests/fixtures/command_history/v2-from-v1.sql");
+
+/// 构造 schema 2 旧库，供 active SQLite journal 恢复测试使用。
+fn create_schema_two_database(path: &Path) {
+    fs::create_dir_all(path.parent().expect("database parent")).expect("create database parent");
+    let connection = Connection::open(path).expect("create legacy database");
+    connection
+        .execute_batch(LEGACY_V1_SCHEMA)
+        .expect("create schema 1");
+    connection
+        .execute_batch(LEGACY_V2_MIGRATION)
+        .expect("migrate fixture to schema 2");
+    connection
+        .pragma_update(None, "user_version", 2_u32)
+        .expect("mark schema 2");
+}
+
+/// 按 SQLite 的固定后缀构造 sidecar 路径，不解析或 canonicalize 用户路径。
+fn sidecar_path(path: &Path, suffix: &str) -> PathBuf {
+    let mut value = path.as_os_str().to_os_string();
+    value.push(suffix);
+    PathBuf::from(value)
+}
+
+/// 复制带未 checkpoint WAL 的旧库，确保恢复测试经过真实 SQLite sidecar 状态。
+fn create_uncheckpointed_wal_database(root: &Path) {
+    let live = root.join("live-writer/command.sqlite");
+    create_schema_two_database(&live);
+    let writer = Connection::open(&live).expect("open live WAL source");
+    writer
+        .execute_batch("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;")
+        .expect("enable WAL");
+    writer
+        .execute(
+            "INSERT INTO command_history(id, command, source, target) VALUES ('wal-only-row', 'printf wal-marker', 'user', 'local')",
+            [],
+        )
+        .expect("insert WAL-only row");
+    let target = root.join("data/command.sqlite");
+    fs::create_dir_all(target.parent().expect("target parent")).expect("create target parent");
+    fs::copy(&live, &target).expect("copy main database");
+    for suffix in ["-wal", "-shm"] {
+        fs::copy(sidecar_path(&live, suffix), sidecar_path(&target, suffix)).expect("copy sidecar");
+    }
+    drop(writer);
+    fs::remove_dir_all(root.join("live-writer")).expect("remove live writer fixture");
+}
 
 /// 创建一个可真实恢复的 settings 变更，并在提交前发布同一 journal。
 fn prepared_transaction(root: &Path) -> MigrationJournal {
@@ -444,7 +494,7 @@ fn fresh_root_migrates_and_then_is_idempotent() {
     assert_eq!(second.changed_file_count, 0);
 }
 
-/// 未完成的事务目录丢失时只读扫描必须阻断，不能在恢复入口新建空目录伪装可恢复。
+/// 未完成的事务目录丢失时扫描转为隔离计划，恢复入口绝不能新建空目录伪装可恢复。
 #[test]
 fn missing_operation_directory_is_not_recreated_by_resume() {
     let root = tempfile::tempdir().expect("隔离迁移根可创建");
@@ -453,12 +503,9 @@ fn missing_operation_directory_is_not_recreated_by_resume() {
     let operation_dir = journal::operation_directory(root.path(), &operation_id);
     fs::remove_dir_all(&operation_dir).expect("模拟恢复材料丢失");
 
-    assert!(
-        !journal::inspect_journals(root.path())
-            .expect("journal scanner 返回阻断状态")
-            .blockers
-            .is_empty()
-    );
+    let scan = journal::inspect_journals(root.path()).expect("journal scanner 返回状态");
+    assert!(scan.blockers.is_empty());
+    assert!(!scan.quarantine_plans.is_empty());
     assert!(matches!(
         resume_journal(root.path(), journal_value),
         Err(AppError::Conflict { .. })
@@ -558,33 +605,44 @@ fn current_contract_root_preserves_user_edited_guide() {
     assert!(!root.path().join(journal::MIGRATION_DIRECTORY).exists());
 }
 
-/// Noncanonical current markers are preserved instead of entering a journal the current validator cannot verify.
+/// Noncanonical current markers (CRLF/comments) are preserved while the frozen guide updates.
 ///
 /// @author kongweiguang
 #[test]
-fn current_guide_update_preserves_noncanonical_marker_with_manual_guidance() {
-    let root = tempfile::tempdir().expect("隔离迁移根可创建");
-    let mut marker_bytes = marker::current_marker_bytes();
-    marker_bytes.extend_from_slice(b"# keep user marker formatting\n");
-    fs::write(root.path().join(marker::MARKER_FILE_NAME), &marker_bytes)
-        .expect("带注释 current marker 可写入");
-    fs::write(root.path().join("kerminal-config.md"), PREVIOUS_GUIDE_V6).expect("冻结旧指南可写入");
-    let repository = FileDataMigrationRepository::new(root.path());
+fn current_guide_update_preserves_noncanonical_marker_exact_bytes() {
+    for suffix in [
+        b"# keep user marker formatting\n".as_slice(),
+        b"\r\n# crlf comment\r\n".as_slice(),
+    ] {
+        let root = tempfile::tempdir().expect("隔离迁移根可创建");
+        let mut marker_bytes = b"migration_contract = 5\r\ndata_format = 4\r\n".to_vec();
+        marker_bytes.extend_from_slice(suffix);
+        fs::write(root.path().join(marker::MARKER_FILE_NAME), &marker_bytes)
+            .expect("带注释 current marker 可写入");
+        fs::write(root.path().join("kerminal-config.md"), PREVIOUS_GUIDE_V6)
+            .expect("冻结旧指南可写入");
+        let repository = FileDataMigrationRepository::new(root.path());
 
-    let error = match repository.migrate() {
-        Ok(_) => panic!("非规范 marker 不应启动指南事务"),
-        Err(error) => error,
-    };
-    assert!(error.to_string().contains("[appearance]"));
-    assert_eq!(
-        fs::read(root.path().join(marker::MARKER_FILE_NAME)).expect("原 marker 保留"),
-        marker_bytes
-    );
-    assert_eq!(
-        fs::read(root.path().join("kerminal-config.md")).expect("旧指南保留"),
-        PREVIOUS_GUIDE_V6.as_bytes()
-    );
-    assert!(!root.path().join(journal::MIGRATION_DIRECTORY).exists());
+        let report = repository
+            .migrate()
+            .expect("非规范 current marker 也应更新指南");
+        assert_eq!(report.outcome, DataMigrationOutcome::Migrated);
+        assert_eq!(report.changed_file_count, 1);
+        assert_eq!(
+            fs::read(root.path().join(marker::MARKER_FILE_NAME)).expect("原 marker 保留"),
+            marker_bytes
+        );
+        assert_eq!(
+            fs::read(root.path().join("kerminal-config.md")).expect("指南已更新"),
+            crate::configuration::managed_config_guide()
+        );
+        let repeated = repository.migrate().expect("再次调用幂等");
+        assert_eq!(repeated.outcome, DataMigrationOutcome::AlreadyCurrent);
+        assert_eq!(
+            fs::read(root.path().join(marker::MARKER_FILE_NAME)).expect("marker 仍保留"),
+            marker_bytes
+        );
+    }
 }
 
 /// A current-marker guide journal interrupted after publishing its pending sibling resumes in place.
@@ -914,9 +972,9 @@ fn completed_previous_journal_does_not_overwrite_later_user_edits() {
     );
 }
 
-/// 当前 marker 不能绕过损坏恢复文档预检，失败保持文件原文且不新建 journal 或备份。
+/// 当前 marker 下损坏恢复文档进入隔离备份，迁移成功并保持原件安全。
 #[test]
-fn current_marker_with_invalid_transfer_recovery_is_blocked_without_writes() {
+fn current_marker_with_invalid_transfer_recovery_is_quarantined_and_migrates() {
     let root = tempfile::tempdir().expect("创建隔离根");
     fs::write(
         root.path().join(marker::MARKER_FILE_NAME),
@@ -927,15 +985,21 @@ fn current_marker_with_invalid_transfer_recovery_is_blocked_without_writes() {
     let original = b"{\"schemaVersion\":999,\"records\":[]}";
     fs::write(root.path().join("data/transfer-recovery.json"), original).expect("写入未来恢复记录");
     let repository = FileDataMigrationRepository::new(root.path());
+    let inspection = repository.inspect().expect("预检返回可自愈状态");
+    assert_eq!(inspection.readiness, DataMigrationReadiness::Current);
+    assert!(inspection.blockers.is_empty());
+    assert!(!inspection.issues.is_empty());
+    assert!(!inspection.requires_recovery());
+    let report = repository.migrate().expect("自愈隔离不阻断启动");
+    let summary = report.recovery_summary.expect("返回隔离摘要");
+    assert_eq!(summary.items.len(), 1);
     assert_eq!(
-        repository.inspect().expect("预检返回阻断").readiness,
-        DataMigrationReadiness::Blocked
+        summary.items[0].original_relative_path,
+        "data/transfer-recovery.json"
     );
-    assert!(repository.migrate().is_err());
-    assert_eq!(
-        fs::read(root.path().join("data/transfer-recovery.json")).expect("未来记录保留"),
-        original
-    );
+    let backup = root.path().join(&summary.items[0].backup_relative_path);
+    assert_eq!(fs::read(backup).expect("备份保留原文"), original);
+    assert!(!root.path().join("data/transfer-recovery.json").exists());
     assert!(!root.path().join(journal::MIGRATION_DIRECTORY).exists());
 }
 
@@ -961,9 +1025,9 @@ fn migration_report_backup_collection_is_backward_compatible() {
     );
 }
 
-/// marker 与 active 的契约不一致不能被快速路径当成功，防止手工换 marker 跳过已发布计划。
+/// 已提交的旧契约 active 与当前 marker 共存时不阻断启动，历史证据仍保持原样。
 #[test]
-fn current_marker_cannot_bypass_a_previous_contract_active_journal() {
+fn current_marker_with_committed_previous_active_journal_stays_current() {
     let root = tempfile::tempdir().expect("创建隔离根");
     let previous = previous_contract_transaction(root.path());
     resume_journal(root.path(), previous.clone()).expect("旧契约已提交");
@@ -971,13 +1035,16 @@ fn current_marker_cannot_bypass_a_previous_contract_active_journal() {
         root.path().join(marker::MARKER_FILE_NAME),
         marker::current_marker_bytes(),
     )
-    .expect("注入不匹配的当前 marker");
+    .expect("注入当前 marker");
     let repository = FileDataMigrationRepository::new(root.path());
     assert_eq!(
-        repository.inspect().expect("不匹配可预检").readiness,
-        DataMigrationReadiness::Blocked
+        repository.inspect().expect("当前可预检").readiness,
+        DataMigrationReadiness::Current
     );
-    assert!(repository.migrate().is_err());
+    assert_eq!(
+        repository.migrate().expect("已提交旧事务不阻断").outcome,
+        DataMigrationOutcome::AlreadyCurrent
+    );
     assert_eq!(
         journal::read_active_journal(root.path())
             .expect("旧证据保留")
@@ -1036,4 +1103,68 @@ fn interrupted_second_contract_keeps_the_first_backup_in_the_recovery_report() {
         report.backup_relative_path,
         Some(backup_relative_path(&next_id))
     );
+}
+
+/// active journal 的 recovery_pending 必须跳过独立 SQLite 扫描，由 resume 处理 WAL/SHM 中断。
+#[test]
+fn recovery_pending_sqlite_journal_skips_standalone_scan_and_resumes_after_wal_move() {
+    let root = tempfile::tempdir().expect("迁移根可创建");
+    create_uncheckpointed_wal_database(root.path());
+    let operation_id = Uuid::new_v4().to_string();
+    let operation_dir = journal::operation_directory(root.path(), &operation_id);
+    journal::ensure_directory(root.path(), &operation_dir).expect("操作目录可创建");
+    let prepared = sqlite::prepare(root.path(), &operation_dir).expect("准备 SQLite 迁移");
+    let sqlite_entry = prepared.journal.expect("旧库生成 SQLite journal");
+    let journal_value = prepare_file_journal(
+        root.path(),
+        &operation_id,
+        vec![FileEdit {
+            relative_path: marker::MARKER_FILE_NAME.into(),
+            before: None,
+            after: marker::current_marker_bytes(),
+        }],
+        Some(sqlite_entry),
+    )
+    .expect("构造包含 SQLite 的 active journal");
+    journal::write_journal(root.path(), &journal_value, true).expect("发布 active journal");
+
+    // 模拟 WAL 已移入 before 备份、SHM 尚未移动的崩溃点；根内 SHM 仍保留。
+    let raw_wal = operation_dir.join("sqlite/before/raw-sidecars/command.sqlite-wal");
+    let root_wal = root.path().join("data/command.sqlite-wal");
+    commit_staged_file(&root_wal, &raw_wal, CommitMode::MoveNoReplace)
+        .expect("模拟 WAL 移动后中断");
+    assert!(!root_wal.exists());
+    assert!(raw_wal.exists());
+    assert!(root.path().join("data/command.sqlite-shm").exists());
+
+    let repository = FileDataMigrationRepository::new(root.path());
+    let inspection = repository.inspect().expect("active journal 预检");
+    assert!(inspection.recovery_pending);
+    assert!(inspection.blockers.is_empty());
+    let report = repository.migrate().expect("active journal 应前滚恢复");
+    assert!(report.recovery_summary.is_none());
+    assert_eq!(
+        marker::read_marker(root.path()).unwrap(),
+        marker::MarkerRead::Current
+    );
+    assert!(!root_wal.exists());
+    assert!(!root.path().join("data/command.sqlite-shm").exists());
+
+    let connection = Connection::open_with_flags(
+        root.path().join("data/command.sqlite"),
+        OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .expect("打开恢复后的数据库");
+    let version: u32 = connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .expect("读取恢复后的 schema");
+    let command: String = connection
+        .query_row(
+            "SELECT command FROM command_history WHERE id='wal-only-row'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("读取 WAL 中的业务记录");
+    assert_eq!(version, 3);
+    assert_eq!(command, "printf wal-marker");
 }

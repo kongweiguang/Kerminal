@@ -170,9 +170,13 @@ fn missing_key_for_existing_vault_blocks_profile_migration() {
     let vault = include_str!("../../../../tests/fixtures/vault/vault-v1.toml");
     fs::write(root.path().join("secrets/vault.toml"), vault).unwrap();
     let repository = FileDataMigrationRepository::new(root.path());
-    assert_eq!(
-        repository.inspect().unwrap().readiness,
-        DataMigrationReadiness::Blocked
+    let inspection = repository.inspect().unwrap();
+    assert_eq!(inspection.readiness, DataMigrationReadiness::Legacy);
+    assert!(
+        inspection
+            .issues
+            .iter()
+            .any(|issue| issue.code == "configuration_not_migratable")
     );
     assert!(repository.migrate().is_err());
     assert_eq!(

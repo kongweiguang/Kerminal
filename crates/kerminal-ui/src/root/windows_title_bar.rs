@@ -20,7 +20,7 @@ const TITLE_BAR_DRAG_WIDTH: f32 = 64.0;
 /// 既保证 64px 拖动区与系统按钮互不覆盖，又让顶栏右侧图标紧贴最小化按钮左侧排布。
 ///
 /// @author kongweiguang
-pub(super) fn windows_workbench_title_bar(
+pub(crate) fn windows_workbench_title_bar(
     content: AnyElement,
     right_toolbar: Option<AnyElement>,
     background: Hsla,

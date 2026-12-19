@@ -16,7 +16,6 @@ Unicode true
 !include WordFunc.nsh
 !include "FileAssociation.nsh"
 !include "StrFunc.nsh"
-!include "StrFunc.nsh"
 ${StrCase}
 ${StrLoc}
 
@@ -132,6 +131,8 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 ; 4. Custom page to ask user if he wants to reinstall/uninstall
 ;    only if a previous installtion was detected
 Var ReinstallPageCheck
+Var PassiveMode
+; PassiveMode 必须在任何页面回调或函数首次引用它之前声明，避免 NSIS warning 6000。
 ; 正式版使用覆盖升级，不调用旧卸载器；保留上游函数便于核对后续版本差异。
 Function PageReinstall
   ; Uninstall previous WiX installation if exists.
@@ -286,7 +287,10 @@ Function PageLeaveReinstall
           Quit ; ...yes, already installed, we are done
         Abort
       ${EndIf}
+      IfSilent reinst_uninstall_abort 0
+      ${IfThen} $PassiveMode == 1 ${|} Goto reinst_uninstall_abort ${|}
       MessageBox MB_ICONEXCLAMATION "$(unableToUninstall)"
+      reinst_uninstall_abort:
       Abort
     ${Else}
       StrCpy $0 $R1 1
@@ -346,6 +350,13 @@ Function un.ConfirmLeave
     SendMessage $DeleteAppDataCheckbox ${BM_GETCHECK} 0 0 $DeleteAppDataCheckboxState
 FunctionEnd
 {{/if}}
+Function un.SkipPageIfPassive
+  ${If} $PassiveMode == 1
+    Abort
+  ${EndIf}
+FunctionEnd
+!undef MUI_PAGE_CUSTOMFUNCTION_PRE
+!define MUI_PAGE_CUSTOMFUNCTION_PRE un.SkipPageIfPassive
 !insertmacro MUI_UNPAGE_CONFIRM
 
 ; 2. Uninstalling Page
@@ -378,7 +389,6 @@ FunctionEnd
   ${EndIf}
 !macroend
 
-Var PassiveMode
 Function .onInit
   ${GetOptions} $CMDLINE "/P" $PassiveMode
   IfErrors +2 0
@@ -436,8 +446,10 @@ Section EarlyChecks
     ${AndIf} $R2 != 1
       SetDetailsView show
       DetailPrint "Installed Kerminal version '$R0' is newer than '${VERSION}' or cannot be verified."
-      IfSilent +2 0
-        MessageBox MB_OK|MB_ICONSTOP "The installed Kerminal version ($R0) is newer than ${VERSION} or cannot be verified. Installation stopped."
+      IfSilent early_checks_abort 0
+      ${IfThen} $PassiveMode == 1 ${|} Goto early_checks_abort ${|}
+      MessageBox MB_OK|MB_ICONSTOP "The installed Kerminal version ($R0) is newer than ${VERSION} or cannot be verified. Installation stopped."
+      early_checks_abort:
       SetErrorLevel 1
       Abort
     ${EndIf}
@@ -457,6 +469,7 @@ SectionEnd
       SetDetailsView show
       DetailPrint "${DETAIL_MSG}"
       IfSilent kerminal_abort_${LABEL_ID} 0
+      ${IfThen} $PassiveMode == 1 ${|} Goto kerminal_abort_${LABEL_ID} ${|}
       MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${PROMPT_MSG}" /SD IDCANCEL IDRETRY kerminal_retry_${LABEL_ID}
       Goto kerminal_abort_${LABEL_ID}
       kerminal_retry_${LABEL_ID}:
@@ -483,7 +496,7 @@ SectionEnd
 !macro CheckHelperAppsRunning SCOPE
   !insertmacro EnsureProcessStopped "${SCOPE}_mcp" "kerminal-mcp.exe" 10 \
     "kerminal-mcp.exe is still running (often started by external AI/MCP clients or background shells)." \
-    "Background MCP helper (kerminal-mcp.exe) is still running.$\r$\n$\r$\nA data format migration or uninstall requires stopping it first. Please close external AI/MCP clients (such as Claude Code, Codex, or Cursor) or stop kerminal-mcp.exe, then click Retry to continue, or Cancel to abort without changing your existing installation."
+    "Background MCP helper (kerminal-mcp.exe) is still running.$\r$\n$\r$\nUninstall requires stopping it first. Please close external AI/MCP clients (such as Claude Code, Codex, or Cursor) or stop kerminal-mcp.exe, then click Retry to continue, or Cancel to abort without changing your existing installation."
   !insertmacro EnsureProcessStopped "${SCOPE}_plugin" "kerminal-plugin.exe" 10 \
     "kerminal-plugin.exe is still running. Close any running plugin CLI process before continuing." \
     "Kerminal plugin CLI (kerminal-plugin.exe) is still running.$\r$\n$\r$\nPlease close any running kerminal-plugin.exe process, then click Retry to continue, or Cancel to abort without changing your existing installation."
@@ -495,9 +508,48 @@ SectionEnd
   RMDir "$INSTDIR\.stale"
 !macroend
 
+Var StagedMcpOld
+Var StagedPluginOld
+
+; 将已暂存到 .stale 的旧辅助二进制改回原位；仅在安装失败中止前调用，确保不留下半安装状态。
+!macro RollbackStagedHelperBinary STAGED_PATH_VAR FILENAME
+  ${If} ${STAGED_PATH_VAR} != ""
+    ; 只有暂存了原文件才删除可能已部分落盘的替换文件，再把原文件改回原位。
+    Delete "$INSTDIR\${FILENAME}"
+    ClearErrors
+    Rename "${STAGED_PATH_VAR}" "$INSTDIR\${FILENAME}"
+    ${If} ${Errors}
+      DetailPrint "Failed to restore ${FILENAME} from ${STAGED_PATH_VAR}; the previous version remains in .stale."
+    ${Else}
+      DetailPrint "Restored ${FILENAME} after staging rollback."
+      StrCpy ${STAGED_PATH_VAR} ""
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+!macro RollbackStagedHelperBinaries
+  !insertmacro RollbackStagedHelperBinary $StagedMcpOld "kerminal-mcp.exe"
+  !insertmacro RollbackStagedHelperBinary $StagedPluginOld "kerminal-plugin.exe"
+!macroend
+
+; 所有替换二进制落盘并通过检查后才登记重启删除，保证中途失败时可以完整回滚旧文件。
+!macro FinalizeStagedHelperBinary STAGED_PATH_VAR
+  ${If} ${STAGED_PATH_VAR} != ""
+    Delete /REBOOTOK "${STAGED_PATH_VAR}"
+    ; 提交点之后清空暂存标记，避免后续安装失败误触发回滚。
+    StrCpy ${STAGED_PATH_VAR} ""
+  ${EndIf}
+!macroend
+
+!macro FinalizeStagedHelperBinaries
+  !insertmacro FinalizeStagedHelperBinary $StagedMcpOld
+  !insertmacro FinalizeStagedHelperBinary $StagedPluginOld
+!macroend
+
 ; 支持在外部 MCP/插件客户端持续运行期间无中断更新：若辅助二进制当前被占用，原子重命名到同卷 .stale
-; 目录并登记重启删除，腾出原路径供新版直接写入；已连接的 MCP 会话保持在线，新建会话自动使用新版。
-!macro StageLockedHelperBinary LABEL_ID FILENAME
+; 目录腾出原路径供新版直接写入；已连接的 MCP 会话保持在线，新建会话自动使用新版，提交后统一登记重启删除。
+; 暂存后的路径记录到变量中，后续任一辅助二进制暂存失败时先回滚已改名的旧文件再中止安装。
+!macro StageLockedHelperBinary LABEL_ID FILENAME STAGED_PATH_VAR
   ${If} ${FileExists} "$INSTDIR\${FILENAME}"
     SetFileAttributes "$INSTDIR\${FILENAME}" NORMAL
     kerminal_stage_try_${LABEL_ID}:
@@ -522,6 +574,7 @@ SectionEnd
             SetDetailsView show
             DetailPrint "Cannot replace locked ${FILENAME} (in-place staging failed)."
             IfSilent kerminal_stage_abort_${LABEL_ID} 0
+            ${IfThen} $PassiveMode == 1 ${|} Goto kerminal_stage_abort_${LABEL_ID} ${|}
             MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Unable to replace ${FILENAME} while it is in use.$\r$\n$\r$\nPlease close external AI/MCP clients or stop ${FILENAME}, then click Retry to continue, or Cancel to abort without changing your existing installation." /SD IDCANCEL IDRETRY kerminal_stage_retry_${LABEL_ID}
             Goto kerminal_stage_abort_${LABEL_ID}
             kerminal_stage_retry_${LABEL_ID}:
@@ -529,11 +582,12 @@ SectionEnd
               Sleep 500
               Goto kerminal_stage_try_${LABEL_ID}
             kerminal_stage_abort_${LABEL_ID}:
+              !insertmacro RollbackStagedHelperBinaries
               DetailPrint "Setup cancelled because ${FILENAME} could not be replaced. Your existing installation has not been changed."
               SetErrorLevel 1
               Abort
           ${Else}
-            Delete /REBOOTOK "$INSTDIR\.stale\${FILENAME}.$R2.old"
+            StrCpy ${STAGED_PATH_VAR} "$INSTDIR\.stale\${FILENAME}.$R2.old"
             DetailPrint "Staged active ${FILENAME} for seamless update; running sessions continue uninterrupted."
           ${EndIf}
       ${Else}
@@ -550,12 +604,52 @@ Section Install
   SetOutPath $INSTDIR
 
   !insertmacro CheckMainAppRunning "install" 10
+  StrCpy $StagedMcpOld ""
+  StrCpy $StagedPluginOld ""
   !insertmacro CleanupStaleBinaries
-  !insertmacro StageLockedHelperBinary "mcp" "kerminal-mcp.exe"
-  !insertmacro StageLockedHelperBinary "plugin" "kerminal-plugin.exe"
+  !insertmacro StageLockedHelperBinary "mcp" "kerminal-mcp.exe" $StagedMcpOld
+  !insertmacro StageLockedHelperBinary "plugin" "kerminal-plugin.exe" $StagedPluginOld
 
-  ; Copy main executable
+  ; 先提取并校验主程序；失败时回滚已暂存辅助程序后中止，绝不留下缺失替换文件的半安装状态。
+  ClearErrors
   File "${MAINBINARYSRCPATH}"
+  ${If} ${Errors}
+    !insertmacro RollbackStagedHelperBinaries
+    DetailPrint "Failed to extract ${MAINBINARYNAME}.exe; staged helpers were restored."
+    SetErrorLevel 1
+    Abort
+  ${EndIf}
+  ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+    DetailPrint "Verified replacement ${MAINBINARYNAME}.exe."
+  ${Else}
+    !insertmacro RollbackStagedHelperBinaries
+    DetailPrint "${MAINBINARYNAME}.exe is missing after extraction; staged helpers were restored."
+    SetErrorLevel 1
+    Abort
+  ${EndIf}
+
+  ; 所有外部辅助二进制必须先于资源完成提取并存在，才能提交热替换。
+  {{#each binaries}}
+    ClearErrors
+    File /a "/oname={{this}}" "{{@key}}"
+    ${If} ${Errors}
+      !insertmacro RollbackStagedHelperBinaries
+      DetailPrint "Failed to extract {{this}}; staged helpers were restored."
+      SetErrorLevel 1
+      Abort
+    ${EndIf}
+    ${If} ${FileExists} "$INSTDIR\\{{this}}"
+      DetailPrint "Verified replacement {{this}}."
+    ${Else}
+      !insertmacro RollbackStagedHelperBinaries
+      DetailPrint "{{this}} is missing after extraction; staged helpers were restored."
+      SetErrorLevel 1
+      Abort
+    ${EndIf}
+  {{/each}}
+
+  ; 所有替换二进制已落盘并通过存在性检查，才登记旧辅助程序的重启删除。
+  !insertmacro FinalizeStagedHelperBinaries
 
   ; Create resources directory structure
   {{#each resources_dirs}}
@@ -564,11 +658,6 @@ Section Install
 
   ; Copy resources
   {{#each resources}}
-    File /a "/oname={{this}}" "{{@key}}"
-  {{/each}}
-
-  ; Copy external binaries
-  {{#each binaries}}
     File /a "/oname={{this}}" "{{@key}}"
   {{/each}}
 
@@ -632,6 +721,11 @@ Section Install
   ${IfThen} $PassiveMode == 1 ${|} SetAutoClose true ${|}
 SectionEnd
 
+Function .onInstFailed
+  ; 提交前取消或失败时回滚已暂存的旧辅助程序；Finalize 已清空标记，提交后不会误回滚。
+  !insertmacro RollbackStagedHelperBinaries
+FunctionEnd
+
 Function .onInstSuccess
   ; Check for `/R` flag only in silent and passive installers because
   ; GUI installer has a toggle for the user to (re)start the app
@@ -646,6 +740,10 @@ Function .onInstSuccess
 FunctionEnd
 
 Function un.onInit
+  ${GetOptions} $CMDLINE "/P" $PassiveMode
+  IfErrors +2 0
+    StrCpy $PassiveMode 1
+
   !insertmacro SetContext
 
   !if "${INSTALLMODE}" == "both"

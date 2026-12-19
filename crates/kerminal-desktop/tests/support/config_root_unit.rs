@@ -10,7 +10,10 @@ use std::{
 #[cfg(windows)]
 use std::{os::windows::process::CommandExt, process::Command};
 
-use super::{ConfigRootError, points_to_formal_default_from_inputs, resolve_from_inputs};
+use super::{
+    ConfigRootError, points_to_formal_default_from_inputs, points_to_named_default,
+    resolve_from_inputs,
+};
 
 /// 使用隔离临时路径覆盖显式根来源判断，不读取或修改真实用户配置。
 ///
@@ -329,6 +332,30 @@ fn defaults_separate_stable_and_development_data() {
         );
         assert!(!root.exists());
     }
+}
+
+/// 备份策略的严格默认根比较也只解析现存前缀，缺失根不会被创建，身份不明则保守拒绝。
+///
+/// @author kongweiguang
+#[test]
+fn strict_default_root_identity_is_read_only_and_conservative() {
+    let fixture = tempfile::tempdir().expect("isolated strict identity fixture");
+    let home = fixture.path().join("home");
+    fs::create_dir(&home).expect("isolated home");
+    let root = home.join(".kerminal-gpui");
+    assert!(points_to_named_default(
+        &root,
+        Some(home.clone()),
+        Some(fixture.path()),
+        ".kerminal-gpui",
+    ));
+    assert!(!root.exists());
+    assert!(!points_to_named_default(
+        Path::new("relative"),
+        None,
+        None,
+        ".kerminal-gpui",
+    ));
 }
 
 /// home 不可用时拒绝默认启动，但显式隔离根仍可用，避免静默写入其它账户目录。

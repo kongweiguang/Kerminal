@@ -18,7 +18,7 @@ use std::{
     process::ExitCode,
 };
 
-use kerminal_application::{AppError, AppResult, data_migration::DataMigrationReadiness};
+use kerminal_application::{AppError, AppResult};
 use serde_json::{Value, json};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -153,32 +153,86 @@ fn run_command(arguments: impl IntoIterator<Item = OsString>) -> AppResult<Comma
             .map_err(|_| AppError::invalid("无法解析迁移数据目录"))?,
     };
     let legacy = bootstrap::legacy_window_state_path(explicit_root);
-    let (_, host_types) = plugin_catalogs::migration_catalogs(&root)?;
-    let service = bootstrap::migration_service(&root, legacy.as_deref(), host_types);
+    let prepared = bootstrap::prepare_migration_service(&root, legacy.as_deref())?;
+    let service = prepared.service;
     match arguments.action {
         MigrationAction::DryRun => {
             let inspection = service.inspect()?;
-            let success = !matches!(&inspection.readiness, DataMigrationReadiness::Blocked);
+            let success = !inspection.is_blocked();
+            let disposition = inspection.effective_disposition();
+            let issues = inspection.issues.clone();
+            let available_actions = inspection.available_actions.clone();
             Ok(CommandOutput {
                 success,
-                document: json!({"ok": success, "mode": "dry_run", "inspection": inspection}),
+                document: json!({
+                    "ok": success,
+                    "mode": "dry_run",
+                    "inspection": inspection,
+                    "disposition": disposition,
+                    "issues": issues,
+                    "availableActions": available_actions,
+                }),
             })
         }
         #[cfg(windows)]
         MigrationAction::InstallerDryRun => {
             let inspection = service.inspect()?;
-            let success = !matches!(&inspection.readiness, DataMigrationReadiness::Blocked);
+            let success = !inspection.is_blocked();
+            let disposition = inspection.effective_disposition();
+            let issues = inspection.issues.clone();
+            let available_actions = inspection.available_actions.clone();
             Ok(CommandOutput {
                 success,
-                document: json!({"ok": success, "mode": "dry_run", "inspection": inspection}),
+                document: json!({
+                    "ok": success,
+                    "mode": "dry_run",
+                    "inspection": inspection,
+                    "disposition": disposition,
+                    "issues": issues,
+                    "availableActions": available_actions,
+                }),
             })
         }
-        MigrationAction::Apply => {
-            bootstrap::run_after_migration(&service, false, |report| CommandOutput {
-                success: true,
-                document: json!({"ok": true, "mode": "apply", "report": report}),
-            })
-        }
+        MigrationAction::Apply => match bootstrap::run_startup_migration(&service) {
+            Ok(report) => {
+                let recovery_summary = report.recovery_summary.clone();
+                Ok(CommandOutput {
+                    success: true,
+                    document: json!({
+                        "ok": true,
+                        "mode": "apply",
+                        "report": report,
+                        "recoverySummary": recovery_summary,
+                    }),
+                })
+            }
+            Err(failure) => {
+                let inspection = failure.inspection.clone();
+                let disposition = inspection
+                    .as_ref()
+                    .map(|inspection| inspection.effective_disposition());
+                let issues = inspection
+                    .as_ref()
+                    .map(|inspection| inspection.issues.clone());
+                let available_actions = inspection
+                    .as_ref()
+                    .map(|inspection| inspection.available_actions.clone());
+                Ok(CommandOutput {
+                    success: false,
+                    document: json!({
+                        "ok": false,
+                        "mode": "apply",
+                        "code": failure.public_code().as_str(),
+                        "message": failure.public_message(),
+                        "inspection": inspection,
+                        "disposition": disposition,
+                        "issues": issues,
+                        "availableActions": available_actions,
+                        "recoverySummary": Value::Null,
+                    }),
+                })
+            }
+        },
     }
 }
 

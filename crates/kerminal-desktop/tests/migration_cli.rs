@@ -427,12 +427,17 @@ fn invalid_mode_fails_without_creating_or_echoing_the_root() {
     assert!(!root.exists());
 }
 
-/// 不明非空根必须以 Blocked 失败退出，预检不能创建恢复材料或在 JSON 中回显原始文件正文。
+/// 未来格式是真正的保护根：dry-run 返回结构化恢复信息，且不能创建恢复材料或回显文件正文。
 ///
 /// @author kongweiguang
 #[test]
 fn blocked_dry_run_reports_failure_without_modifying_unknown_data() {
-    let root = tempfile::tempdir().expect("isolated unknown root");
+    let root = tempfile::tempdir().expect("isolated protected root");
+    fs::write(
+        root.path().join(".kerminal-format.toml"),
+        b"data_format = 99\nmigration_contract = 5\nfuture_field = true\n",
+    )
+    .expect("future format marker");
     fs::write(
         root.path().join("unknown-data.txt"),
         b"PUBLIC_UNKNOWN_FIXTURE_CONTENT",
@@ -445,6 +450,9 @@ fn blocked_dry_run_reports_failure_without_modifying_unknown_data() {
     assert_eq!(document["ok"], false);
     assert_eq!(document["mode"], "dry_run");
     assert_eq!(document["inspection"]["readiness"], "blocked");
+    assert_eq!(document["disposition"], "recoveryRequired");
+    assert!(document["issues"].is_array());
+    assert!(document["availableActions"].is_array());
     assert!(
         document["inspection"]["blockers"]
             .as_array()
@@ -452,6 +460,63 @@ fn blocked_dry_run_reports_failure_without_modifying_unknown_data() {
     );
     assert!(!String::from_utf8_lossy(&output.stdout).contains("PUBLIC_UNKNOWN_FIXTURE_CONTENT"));
     assert_eq!(snapshot(root.path()), before);
+}
+
+/// 没有 Kerminal 签名的非空根不再被旧的 UnknownNonEmptyRoot 规则误阻断，外国文件原样保留。
+///
+/// @author kongweiguang
+#[test]
+fn unknown_non_empty_root_dry_run_and_apply_preserve_foreign_files() {
+    let root = tempfile::tempdir().expect("isolated foreign root");
+    let foreign = root.path().join("notes.txt");
+    fs::write(&foreign, b"foreign-data").expect("foreign fixture");
+    let before = snapshot(root.path());
+
+    let dry_run = run_migration(root.path(), "--dry-run");
+    let dry_document = document(&dry_run);
+    assert!(dry_run.status.success());
+    assert_eq!(dry_document["ok"], true);
+    assert_eq!(dry_document["inspection"]["readiness"], "fresh");
+    assert_eq!(snapshot(root.path()), before);
+
+    let apply = run_migration(root.path(), "--apply");
+    let apply_document = document(&apply);
+    assert!(apply.status.success());
+    assert_eq!(apply_document["ok"], true);
+    assert_eq!(apply_document["report"]["outcome"], "initialized");
+    assert!(apply_document.get("recoverySummary").is_some());
+    assert_eq!(fs::read(&foreign).expect("foreign bytes"), b"foreign-data");
+    assert!(root.path().join(".kerminal-format.toml").is_file());
+}
+
+/// 契约 3 是已知旧格式：dry-run 可读，apply 真正升级，而不是走已删除的 beta 豁免。
+///
+/// @author kongweiguang
+#[test]
+fn contract_three_dry_run_and_apply_migrate_cleanly() {
+    let root = tempfile::tempdir().expect("isolated contract three root");
+    fs::write(
+        root.path().join(".kerminal-format.toml"),
+        b"data_format = 4\nmigration_contract = 3\n",
+    )
+    .expect("contract three marker");
+
+    let dry_run = run_migration(root.path(), "--dry-run");
+    let dry_document = document(&dry_run);
+    assert!(dry_run.status.success());
+    assert_eq!(dry_document["inspection"]["readiness"], "legacy");
+    assert_eq!(dry_document["inspection"]["migrationContract"], 3);
+
+    let apply = run_migration(root.path(), "--apply");
+    let apply_document = document(&apply);
+    assert!(apply.status.success());
+    assert_eq!(apply_document["report"]["outcome"], "migrated");
+    let marker =
+        fs::read_to_string(root.path().join(".kerminal-format.toml")).expect("current marker");
+    assert!(marker.contains("migration_contract = 5"));
+    let current = run_migration(root.path(), "--dry-run");
+    assert!(current.status.success());
+    assert_eq!(document(&current)["inspection"]["readiness"], "current");
 }
 
 /// Fresh 初始化和后续幂等 apply 由同一真实用例完成，第二次不能改写已经提交的数据。

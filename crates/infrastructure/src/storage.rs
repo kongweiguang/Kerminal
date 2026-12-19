@@ -4,20 +4,33 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use sysinfo::{Pid, System};
 use uuid::Uuid;
 
 const STORAGE_LOCK_FILE: &str = ".storage.lock";
 const STORAGE_LOCK_SCHEMA_VERSION: u32 = 1;
 const MAX_STORAGE_LOCK_BYTES: u64 = 4 * 1024;
+#[cfg(windows)]
+const ROOT_LEASE_DIRECTORY: &str = "root-leases";
+#[cfg(unix)]
+const ROOT_LEASE_FALLBACK_PREFIX: &str = "kerminal-root-leases";
+const ROOT_LEASE_FILE_PREFIX: &str = "root-lease-";
 
 #[cfg(windows)]
 const WINDOWS_LOCK_SENTINEL_OFFSET_HIGH: u32 = 0x4000_0000;
+
+/// 根外租约句柄；文件位于用户私有临时目录，root rename 不会移动或释放它。
+/// 共享租约允许普通存储写者并发，独占租约则排除所有共享租约持有者。
+pub(crate) struct RootLease {
+    // 关闭句柄即释放 OS 租约；无需另一套可能失败的 unlock 协议。
+    _file: File,
+}
 
 /// 多个持久化 adapter 共用一个锁文件，避免配置、vault 与数据库迁移互相踩写。
 #[derive(Clone)]
@@ -41,7 +54,28 @@ impl StorageCoordinator {
     }
 
     /// 按旧版可读的 v1 owner metadata 发布根目录锁，跨版本进程对活锁与陈旧锁作出相同判断。
+    /// 普通写者先持有根外共享租约，再取得 `.storage.lock`，整根备份因此不能穿过此窗口。
     pub fn lock(&self) -> Result<StorageLock<'_>, StorageLockError> {
+        // 保留原有“锁不存在根时创建目录”的行为，但根本身要等共享租约取得后再创建。
+        // 租约目录由临时目录中的私有目录统一创建，绝不在 root 父目录留下兄弟文件。
+        let root_lease = acquire_root_lease_shared(self.root())?;
+        self.lock_inner(Some(root_lease))
+    }
+
+    /// 调用方已持有同一 root 的独占租约时使用；跳过共享租约，避免 Windows 上自锁。
+    /// 该方法只供整根备份的内部迁移调用，绝不能替代普通 `lock()` 的租约门禁。
+    pub(crate) fn lock_under_exclusive_lease<'a>(
+        &'a self,
+        _exclusive_lease: &RootLease,
+    ) -> Result<StorageLock<'a>, StorageLockError> {
+        self.lock_inner(None)
+    }
+
+    /// 通用锁内流程；`root_lease` 为 None 仅表示调用方已持有外部独占租约。
+    fn lock_inner<'a>(
+        &'a self,
+        root_lease: Option<RootLease>,
+    ) -> Result<StorageLock<'a>, StorageLockError> {
         let process_guard = self
             .process_lock
             .lock()
@@ -100,6 +134,8 @@ impl StorageCoordinator {
         }
         Ok(StorageLock {
             file,
+            // 正常路径必须同时持有根外共享租约；内部独占路径由 recovery 外部守卫持有。
+            _root_lease: root_lease,
             _process_guard: process_guard,
             path,
             nonce: owner.nonce,
@@ -107,10 +143,232 @@ impl StorageCoordinator {
     }
 }
 
+/// 派生用户私有临时目录中的确定性租约路径；根身份在根尚未创建时也保持稳定。
+pub(crate) fn root_lease_path(root: &Path) -> Result<PathBuf, StorageLockError> {
+    let identity = canonical_root_identity(root)?;
+    Ok(root_lease_directory()?.join(root_lease_file_name(&identity)))
+}
+
+/// 租约使用固定的 OS 每用户目录，绝不读取 TMPDIR/TEMP/XDG_STATE_HOME/HOME，也不在配置根父目录创建兄弟项。
+fn root_lease_directory() -> Result<PathBuf, StorageLockError> {
+    #[cfg(windows)]
+    let directory = dirs::data_local_dir()
+        .map(|dir| dir.join("Kerminal").join(ROOT_LEASE_DIRECTORY))
+        .or_else(|| dirs::home_dir().map(|dir| dir.join(".kerminal-leases")));
+
+    // Unix 使用有效 UID 而非真实 UID，setuid 场景也不能把租约切到另一个用户。
+    // 固定 /tmp 路径同时免疫 TMPDIR、XDG_STATE_HOME 和 HOME 的进程间漂移。
+    #[cfg(unix)]
+    let directory =
+        Some(PathBuf::from("/tmp").join(format!("{ROOT_LEASE_FALLBACK_PREFIX}-{}", current_uid())));
+
+    #[cfg(not(any(windows, unix)))]
+    let directory = dirs::home_dir().map(|dir| dir.join(".kerminal-leases"));
+
+    directory.ok_or_else(|| {
+        StorageLockError::Io(io::Error::new(
+            ErrorKind::NotFound,
+            "no stable per-user root lease directory is available",
+        ))
+    })
+}
+
+#[cfg(unix)]
+fn current_uid() -> u32 {
+    // SAFETY: geteuid 不接收指针或缓冲区，只返回当前进程的有效用户 ID。
+    unsafe { libc::geteuid() }
+}
+
+/// 逐组件解析已有前缀，再把尚不存在后缀接回，供文件名求全量 SHA-256。
+/// 关键约束：不能在 canonicalize 之前折叠 `..`，否则 symlink/../root 会解析到错误根。
+fn canonical_root_identity(root: &Path) -> Result<PathBuf, StorageLockError> {
+    // `absolute` 只补全当前目录并保留 `..`；真正的解析必须按组件访问文件系统。
+    let absolute = std::path::absolute(root).map_err(StorageLockError::Io)?;
+    let mut resolved = PathBuf::new();
+    let mut missing = Vec::new();
+    for component in absolute.components() {
+        match component {
+            Component::Prefix(_) | Component::RootDir => {
+                resolved.push(component.as_os_str());
+            }
+            Component::CurDir => {}
+            Component::Normal(part) => {
+                if !missing.is_empty() {
+                    // 首个缺失组件之后仍处于尚不存在后缀，不能提前解析后续路径。
+                    missing.push(part.to_os_string());
+                    continue;
+                }
+                let candidate = resolved.join(part);
+                match fs::canonicalize(&candidate) {
+                    Ok(canonical) => resolved = canonical,
+                    Err(error) if error.kind() == ErrorKind::NotFound => {
+                        // dangling symlink 是存在但不可解析的路径，不能当成普通缺失后缀。
+                        match fs::symlink_metadata(&candidate) {
+                            Ok(_) => return Err(StorageLockError::Io(error)),
+                            Err(metadata_error) if metadata_error.kind() == ErrorKind::NotFound => {
+                                missing.push(part.to_os_string());
+                            }
+                            Err(metadata_error) => {
+                                return Err(StorageLockError::Io(metadata_error));
+                            }
+                        }
+                    }
+                    Err(error) => return Err(StorageLockError::Io(error)),
+                }
+            }
+            Component::ParentDir => {
+                if !missing.is_empty() {
+                    // 缺失后缀中的 `..` 只做词法出栈；已有前缀已经 canonicalize。
+                    missing.pop();
+                } else {
+                    // 已有前缀中的 `..` 必须由 OS 在 symlink 解析后求值。
+                    resolved =
+                        fs::canonicalize(resolved.join("..")).map_err(StorageLockError::Io)?;
+                }
+            }
+        }
+    }
+    let mut identity = fs::canonicalize(&resolved).map_err(StorageLockError::Io)?;
+    for part in missing {
+        identity.push(part);
+    }
+    Ok(identity)
+}
+
+/// Windows 路径不区分驱动器字母、目录大小写和扩展命名空间前缀；Unix 保留原始字节。
+fn root_identity_bytes(identity: &Path) -> Vec<u8> {
+    #[cfg(windows)]
+    let bytes = normalize_windows_root_identity(identity).into_bytes();
+    #[cfg(unix)]
+    let bytes = {
+        use std::os::unix::ffi::OsStrExt;
+        identity.as_os_str().as_bytes().to_vec()
+    };
+    #[cfg(not(any(windows, unix)))]
+    let bytes = identity.to_string_lossy().as_bytes().to_vec();
+    bytes
+}
+
+/// 统一 Windows 分隔符、扩展前缀、尾部分隔符和大小写，避免同一根派生出不同锁名。
+#[cfg(windows)]
+fn normalize_windows_root_identity(identity: &Path) -> String {
+    let mut normalized = identity.to_string_lossy().replace('/', "\\");
+    if normalized
+        .get(..8)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("\\\\?\\UNC\\"))
+    {
+        normalized = format!("\\\\{}", &normalized[8..]);
+    } else if normalized.get(..4).is_some_and(|prefix| {
+        prefix.eq_ignore_ascii_case("\\\\?\\") || prefix.eq_ignore_ascii_case("\\\\.\\")
+    }) {
+        normalized = normalized[4..].to_owned();
+    }
+    while normalized.len() > 3 && normalized.ends_with('\\') {
+        normalized.pop();
+    }
+    normalized.to_lowercase()
+}
+
+/// 对规范根身份求全量 SHA-256，并使用固定的 `root-lease-<digest>.lock` 文件名。
+fn root_lease_file_name(identity: &Path) -> String {
+    let digest = Sha256::digest(root_identity_bytes(identity));
+    format!(
+        "{ROOT_LEASE_FILE_PREFIX}{}.lock",
+        root_lease_hex(&digest[..])
+    )
+}
+
+/// 租约路径摘要使用本地小写十六进制编码，避免依赖引用方 crate root 的辅助函数。
+fn root_lease_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// 创建并校验每用户私有租约目录；Unix 同时检查所有者、非链接和精确 0700 权限。
+fn ensure_root_lease_directory() -> Result<PathBuf, StorageLockError> {
+    let directory = root_lease_directory()?;
+    #[cfg(unix)]
+    let create_result = {
+        use std::os::unix::fs::DirBuilderExt;
+        let mut builder = fs::DirBuilder::new();
+        builder.recursive(true).mode(0o700);
+        builder.create(&directory)
+    };
+    #[cfg(not(unix))]
+    let create_result = fs::create_dir_all(&directory);
+    match create_result {
+        Ok(()) => {}
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(StorageLockError::Io(error)),
+    }
+    let metadata = fs::symlink_metadata(&directory).map_err(StorageLockError::Io)?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(StorageLockError::UnsafeLockPath);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        // 已存在目录必须已经是当前有效用户的私有目录；不 chmod 或写入他人/放宽权限的目录。
+        if metadata.uid() != current_uid() || metadata.permissions().mode() & 0o7777 != 0o700 {
+            return Err(StorageLockError::UnsafeLockPath);
+        }
+        let verified = fs::symlink_metadata(&directory).map_err(StorageLockError::Io)?;
+        if verified.file_type().is_symlink()
+            || !verified.is_dir()
+            || verified.uid() != current_uid()
+            || verified.permissions().mode() & 0o7777 != 0o700
+        {
+            return Err(StorageLockError::UnsafeLockPath);
+        }
+    }
+    Ok(directory)
+}
+
+/// 取得根外共享租约；多个普通 StorageCoordinator 可以同时持有，独占备份不能穿过。
+pub(crate) fn acquire_root_lease_shared(root: &Path) -> Result<RootLease, StorageLockError> {
+    acquire_root_lease(root, true)
+}
+
+/// 取得根外独占租约；任何共享或独占持有者都会让本次获取以 Locked 失败。
+pub(crate) fn acquire_root_lease_exclusive(root: &Path) -> Result<RootLease, StorageLockError> {
+    acquire_root_lease(root, false)
+}
+
+/// 统一打开并锁定每用户目录中的租约文件，拒绝链接路径，并把竞争明确映射为 Locked。
+fn acquire_root_lease(root: &Path, shared: bool) -> Result<RootLease, StorageLockError> {
+    let path = root_lease_path(root)?;
+    let directory = ensure_root_lease_directory()?;
+    // 每用户目录若在派生与创建之间变化，宁可失败也不锁到另一个目录。
+    if path.parent() != Some(directory.as_path()) {
+        return Err(StorageLockError::UnsafeLockPath);
+    }
+    ensure_safe_lock_path(&path)?;
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options.open(&path).map_err(StorageLockError::Io)?;
+    // 打开后再次检查目录项，降低路径在检查与打开之间被替换的窗口。
+    ensure_safe_lock_path(&path)?;
+    let result = if shared {
+        file.try_lock_shared()
+    } else {
+        file.try_lock()
+    };
+    match result {
+        Ok(()) => Ok(RootLease { _file: file }),
+        Err(fs::TryLockError::WouldBlock) => Err(StorageLockError::Locked),
+        Err(fs::TryLockError::Error(error)) => Err(StorageLockError::Io(error)),
+    }
+}
+
 /// 持有期间阻止本进程与其他使用同一锁文件的进程执行存储写事务。
 pub struct StorageLock<'a> {
-    // 先声明 OS 锁句柄，Drop 体完成后先释放跨进程锁，再放开同 coordinator 的进程锁。
+    // 先声明 OS 锁句柄，Drop 体完成后先释放跨进程锁，再释放根外租约和进程锁。
     file: LockedStorageFile,
+    _root_lease: Option<RootLease>,
     _process_guard: MutexGuard<'a, ()>,
     path: PathBuf,
     nonce: String,

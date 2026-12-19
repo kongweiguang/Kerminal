@@ -4,9 +4,7 @@
 
 use std::{fs, path::Path};
 
-use kerminal_application::data_migration::{
-    DataMigrationBlocker, DataMigrationReadiness, DataMigrationRepository,
-};
+use kerminal_application::data_migration::{DataMigrationReadiness, DataMigrationRepository};
 use kerminal_infrastructure::data_migration::FileDataMigrationRepository;
 
 const CHANGE_ID: &str = "profiles-legacy-fixture";
@@ -91,13 +89,14 @@ fn completed_legacy_archives_migrate_without_replaying_or_deleting_them() {
     }
 }
 
-/// 即使存在终态收据，同目录的 pending、未知材料或暂存文件也不能被误当作历史存档。
+/// 终态收据旁的 pending/未知/暂存材料先校验复制到 `.kerminal-recovery/`，再移除活动原项；
+/// 有效历史存档与 manifest 保持原字节，迁移随后正常完成。
 /// @author kongweiguang
 #[test]
-fn pending_or_unknown_material_beside_terminal_receipt_still_blocks() {
+fn pending_or_unknown_material_beside_terminal_receipt_is_quarantined_and_migrates() {
     for name in ["pending.toml", "unknown.txt", "staged"] {
         let root = tempfile::tempdir().expect("创建隔离根");
-        terminal_archive(root.path(), false);
+        let (manifest, journal) = terminal_archive(root.path(), false);
         let extra = root
             .path()
             .join(".storage-transactions")
@@ -111,20 +110,65 @@ fn pending_or_unknown_material_beside_terminal_receipt_still_blocks() {
         }
         let repository = FileDataMigrationRepository::new(root.path());
         let inspection = repository.inspect().unwrap();
-        assert_eq!(inspection.readiness, DataMigrationReadiness::Blocked);
-        assert!(inspection.blockers.iter().any(|blocker| matches!(
-            blocker,
-            DataMigrationBlocker::PendingLegacyTransaction { .. }
-        )));
-        assert!(repository.migrate().is_err());
-        assert!(extra.exists());
-        assert!(!root.path().join(".kerminal-format.toml").exists());
+        assert_eq!(inspection.readiness, DataMigrationReadiness::Legacy);
+        assert!(inspection.blockers.is_empty(), "{name}");
+        assert!(!inspection.requires_recovery(), "{name}");
+        assert!(!inspection.issues.is_empty(), "{name}");
+
+        let report = repository
+            .migrate()
+            .unwrap_or_else(|error| panic!("迁移不应阻断 {name}: {error}"));
+        let summary = report
+            .recovery_summary
+            .as_ref()
+            .unwrap_or_else(|| panic!("缺少隔离摘要 {name}"));
+        let relative = if name == "staged" {
+            format!(".storage-transactions/{CHANGE_ID}/staged")
+        } else {
+            format!(".storage-transactions/{CHANGE_ID}/{name}")
+        };
+        let item = summary
+            .items
+            .iter()
+            .find(|item| item.original_relative_path == relative)
+            .unwrap_or_else(|| panic!("缺少隔离项 {relative}: {:?}", summary.items));
+        let backup = root.path().join(&item.backup_relative_path);
+        if name == "staged" {
+            assert_eq!(
+                fs::read(backup.join("pending-data")).unwrap(),
+                b"preserve recovery evidence"
+            );
+        } else {
+            assert_eq!(fs::read(backup).unwrap(), b"preserve recovery evidence");
+        }
+        assert!(!extra.exists(), "{name}");
+        assert_eq!(
+            fs::read_to_string(root.path().join("storage-manifest.toml")).unwrap(),
+            manifest,
+            "{name}"
+        );
+        assert_eq!(
+            fs::read_to_string(
+                root.path()
+                    .join(".storage-transactions")
+                    .join(CHANGE_ID)
+                    .join("committed.toml")
+            )
+            .unwrap(),
+            journal,
+            "{name}"
+        );
+        assert_eq!(
+            repository.inspect().unwrap().readiness,
+            DataMigrationReadiness::Current,
+            "{name}"
+        );
     }
 }
 
-/// 终态文件必须与总清单、目录身份及已知 schema 一致，不能仅凭 committed 文件名放行。
+/// 无法与总清单/目录身份核对的终态收据整目录隔离备份，迁移仍完成且原字节保留在恢复目录。
 #[test]
-fn unverified_terminal_receipts_remain_blocked() {
+fn unverified_terminal_receipts_are_quarantined_and_migration_completes() {
     for defect in [
         "phase",
         "id",
@@ -155,9 +199,10 @@ fn unverified_terminal_receipts_remain_blocked() {
             "missing_manifest" => {}
             _ => unreachable!(),
         }
-        fs::write(root.path().join("storage-manifest.toml"), &manifest).unwrap();
+        let manifest_path = root.path().join("storage-manifest.toml");
+        fs::write(&manifest_path, &manifest).unwrap();
         if defect == "missing_manifest" {
-            fs::remove_file(root.path().join("storage-manifest.toml")).unwrap();
+            fs::remove_file(&manifest_path).unwrap();
         }
         let receipt = root
             .path()
@@ -166,13 +211,43 @@ fn unverified_terminal_receipts_remain_blocked() {
             .join("committed.toml");
         fs::write(&receipt, &journal).unwrap();
         let repository = FileDataMigrationRepository::new(root.path());
+        let inspection = repository.inspect().unwrap();
+        assert!(inspection.blockers.is_empty(), "{defect}");
+        assert!(!inspection.requires_recovery(), "{defect}");
+        assert!(!inspection.issues.is_empty(), "{defect}");
+
+        let report = repository
+            .migrate()
+            .unwrap_or_else(|error| panic!("迁移不应阻断 {defect}: {error}"));
+        let summary = report
+            .recovery_summary
+            .as_ref()
+            .unwrap_or_else(|| panic!("缺少隔离摘要 {defect}"));
+        let relative = format!(".storage-transactions/{CHANGE_ID}");
+        let item = summary
+            .items
+            .iter()
+            .find(|item| item.original_relative_path == relative)
+            .unwrap_or_else(|| panic!("缺少隔离项 {relative}: {:?}", summary.items));
+        let backup = root
+            .path()
+            .join(&item.backup_relative_path)
+            .join("committed.toml");
+        assert_eq!(fs::read(backup).unwrap(), journal.as_bytes(), "{defect}");
+        assert!(!receipt.exists(), "{defect}");
+        if defect == "missing_manifest" {
+            assert!(!manifest_path.exists(), "{defect}");
+        } else {
+            assert_eq!(
+                fs::read_to_string(manifest_path).unwrap(),
+                manifest,
+                "{defect}"
+            );
+        }
         assert_eq!(
             repository.inspect().unwrap().readiness,
-            DataMigrationReadiness::Blocked,
+            DataMigrationReadiness::Current,
             "{defect}"
         );
-        assert!(repository.migrate().is_err(), "{defect}");
-        assert_eq!(fs::read_to_string(receipt).unwrap(), journal);
-        assert!(!root.path().join(".kerminal-format.toml").exists());
     }
 }

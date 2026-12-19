@@ -23,8 +23,7 @@ const LEGACY_INSTANCE_STATUS_UNKNOWN: &str = "无法确认旧版 Kerminal 是否
 enum ProbeStatus {
     Stopped,
     Running,
-    /// Linux 用错误上下文表达不可判定状态，不构造该变体；其它平台由分类函数产生。
-    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    /// 总线、权限或平台探测失败时的不可判定状态，必须 fail closed。
     Unknown,
 }
 
@@ -134,17 +133,30 @@ fn probe_windows_mutex(mutex_name: &str) -> AppResult<ProbeStatus> {
     Ok(ProbeStatus::Running)
 }
 
-/// 只有不存在旧版 socket 路径才视为未发现实例；存在时不连接、不删除，也不触发旧版回调。
+/// 通过有界 UnixStream::connect 探测旧版 socket；已拒绝或不存在视为残留（不阻断），其它错误保守未知。
 ///
-/// 该路径可能是异常退出留下的 socket，因此冲突提示要求人工检查；本工具不会据此擅自清理。
+/// 不删除、不修复 socket 文件，也不触发旧版回调；连接成功即关闭探针连接。
 ///
 /// @author kongweiguang
 #[cfg(target_os = "macos")]
 fn probe_macos_instance() -> AppResult<ProbeStatus> {
-    use std::fs;
+    use std::{fs, os::unix::net::UnixStream};
 
     match fs::symlink_metadata(MACOS_SOCKET_PATH) {
-        Ok(_) => Ok(ProbeStatus::Running),
+        Ok(_) => match UnixStream::connect(MACOS_SOCKET_PATH) {
+            Ok(stream) => {
+                drop(stream);
+                Ok(ProbeStatus::Running)
+            }
+            Err(error) => match classify_macos_socket_error(error.kind()) {
+                ProbeStatus::Stopped => Ok(ProbeStatus::Stopped),
+                ProbeStatus::Running => Ok(ProbeStatus::Running),
+                ProbeStatus::Unknown => Err(AppError::infrastructure_with_source(
+                    LEGACY_INSTANCE_STATUS_UNKNOWN,
+                    error,
+                )),
+            },
+        },
         Err(error) if classify_macos_socket_error(error.kind()) == ProbeStatus::Stopped => {
             Ok(ProbeStatus::Stopped)
         }
@@ -155,15 +167,16 @@ fn probe_macos_instance() -> AppResult<ProbeStatus> {
     }
 }
 
-/// 将 socket 路径元数据查询错误映射为保守状态，测试可用合成错误验证而不触碰真实 socket。
+/// 将 socket 路径/连接错误映射为保守状态：NotFound 与 ConnectionRefused 都是可判定的“未运行”。
 ///
 /// @author kongweiguang
 #[cfg(any(test, target_os = "macos"))]
 fn classify_macos_socket_error(error_kind: std::io::ErrorKind) -> ProbeStatus {
-    if error_kind == std::io::ErrorKind::NotFound {
-        ProbeStatus::Stopped
-    } else {
-        ProbeStatus::Unknown
+    match error_kind {
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused => {
+            ProbeStatus::Stopped
+        }
+        _ => ProbeStatus::Unknown,
     }
 }
 
@@ -187,18 +200,23 @@ fn probe_linux_instance() -> AppResult<ProbeStatus> {
         runtime.block_on(async {
             use zbus::{Connection, fdo::DBusProxy, names::BusName};
 
-            let connection = Connection::session().await.map_err(|error| {
-                AppError::infrastructure_with_source(LEGACY_INSTANCE_STATUS_UNKNOWN, error)
-            })?;
-            let proxy = DBusProxy::new(&connection).await.map_err(|error| {
-                AppError::infrastructure_with_source(LEGACY_INSTANCE_STATUS_UNKNOWN, error)
-            })?;
+            // 无 session bus（headless / SSH / 环境缺少地址）不能证明旧版已退出；
+            // 旧版 Tauri 根迁移必须 fail closed，隔离工作区仍可由调用方显式选择。
+            let connection = match Connection::session().await {
+                Ok(connection) => connection,
+                Err(_) => return Ok(ProbeStatus::Unknown),
+            };
+            let proxy = match DBusProxy::new(&connection).await {
+                Ok(proxy) => proxy,
+                Err(_) => return Ok(ProbeStatus::Unknown),
+            };
             let name = BusName::try_from(LINUX_DBUS_NAME).map_err(|error| {
                 AppError::infrastructure_with_source(LEGACY_INSTANCE_STATUS_UNKNOWN, error)
             })?;
-            let has_owner = proxy.name_has_owner(name).await.map_err(|error| {
-                AppError::infrastructure_with_source(LEGACY_INSTANCE_STATUS_UNKNOWN, error)
-            })?;
+            let has_owner = match proxy.name_has_owner(name).await {
+                Ok(has_owner) => has_owner,
+                Err(_) => return Ok(ProbeStatus::Unknown),
+            };
 
             Ok(classify_linux_name_owner(has_owner))
         })

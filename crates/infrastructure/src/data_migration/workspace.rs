@@ -7,11 +7,19 @@ use std::{collections::BTreeMap, path::PathBuf};
 use kerminal_application::{AppError, AppResult, workspace::WorkspaceSessionDocument};
 use serde_json::{Value, json};
 
-use super::FileEdit;
+use std::path::Path;
+
+use kerminal_application::data_migration::{DataMigrationSubsystem, RecoveryImpact};
+
+use super::{FileEdit, inspection::read_optional_regular_file};
 
 mod file_workspace;
+pub(crate) mod outcome;
+
+use outcome::PlannerOutcome;
 
 const SESSION_RELATIVE_PATH: &str = "workspace/session.json";
+const MAX_SESSION_BYTES: u64 = 16 * 1024 * 1024;
 
 /// 只在独立迁移中补齐已知缺省并聚合旧文件标签；普通 reader 不承担兼容写入。
 ///
@@ -106,6 +114,72 @@ pub(super) fn plan_workspace_migration(
         before: Some(before),
         after,
     }))
+}
+
+/// 迁移规划把损坏、旧版本、缺失字段或重复文件标签都转为验证备份后的自动隔离，
+/// 让工作台直接以空工作区启动而不是阻断整根启动。
+///
+/// @author kongweiguang
+pub(super) fn plan_workspace_migration_outcome(
+    root: &Path,
+    profile_mapping: &BTreeMap<String, String>,
+) -> AppResult<PlannerOutcome> {
+    let mut outcome = PlannerOutcome::new();
+    let relative = Path::new(SESSION_RELATIVE_PATH);
+    match read_optional_regular_file(root, relative, MAX_SESSION_BYTES) {
+        Ok(None) => return Ok(outcome),
+        Ok(Some(before)) => match plan_workspace_migration(Some(before), profile_mapping) {
+            Ok(Some(edit)) => outcome.push_edit(edit),
+            Ok(None) => {}
+            Err(_) => outcome.push_quarantine(
+                DataMigrationSubsystem::Workspace,
+                relative,
+                "corrupt_workspace_session",
+                RecoveryImpact::Notice,
+                Some("工作区会话无法解析或不受当前格式支持".to_owned()),
+                true,
+            ),
+        },
+        Err(_) => outcome.push_issue(
+            "unsafe_workspace_session_path",
+            DataMigrationSubsystem::Workspace,
+            RecoveryImpact::Notice,
+            Some(SESSION_RELATIVE_PATH.to_owned()),
+            Some("工作区会话路径不是可安全读取的普通文件".to_owned()),
+        ),
+    }
+    Ok(outcome)
+}
+
+/// 当前 marker 只读校验工作区：旧文件标签或不兼容文档安全隔离，绝不阻断工作台启动。
+///
+/// @author kongweiguang
+pub(super) fn validate_current_workspace_outcome(root: &Path) -> AppResult<PlannerOutcome> {
+    let mut outcome = PlannerOutcome::new();
+    let relative = Path::new(SESSION_RELATIVE_PATH);
+    match read_optional_regular_file(root, relative, MAX_SESSION_BYTES) {
+        Ok(Some(bytes)) => {
+            if validate_current_workspace_bytes(&bytes).is_err() {
+                outcome.push_quarantine(
+                    DataMigrationSubsystem::Workspace,
+                    relative,
+                    "incompatible_workspace_session",
+                    RecoveryImpact::Notice,
+                    Some("当前工作区会话包含不兼容内容".to_owned()),
+                    true,
+                );
+            }
+        }
+        Ok(None) => {}
+        Err(_) => outcome.push_issue(
+            "unsafe_workspace_session_path",
+            DataMigrationSubsystem::Workspace,
+            RecoveryImpact::Notice,
+            Some(SESSION_RELATIVE_PATH.to_owned()),
+            Some("工作区会话路径不是可安全读取的普通文件".to_owned()),
+        ),
+    }
+    Ok(outcome)
 }
 
 /// 只改已知本地主机身份；未知 ID、远程目标与共享 machine-local 原样保留。

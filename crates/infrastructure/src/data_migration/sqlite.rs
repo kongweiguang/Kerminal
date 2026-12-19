@@ -9,17 +9,25 @@ use std::{
     time::Duration,
 };
 
-use kerminal_application::{AppError, AppResult};
-use rusqlite::{Connection, OpenFlags, backup::Backup};
+use kerminal_application::{
+    AppError, AppResult,
+    data_migration::{DataMigrationSubsystem, RecoveryImpact, StartupRecoverySummary},
+};
+use rusqlite::{Connection, ErrorCode, OpenFlags, backup::Backup};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use super::{recovery, workspace::outcome::PlannerOutcome};
 use crate::{
     command_history::{CommandHistoryMigrationResult, migrate_legacy_command_history},
     storage::{AtomicCommitError, CommitMode, commit_staged_file},
 };
 
 const DATABASE_RELATIVE_PATH: &str = "data/command.sqlite";
+const DATABASE_WAL_RELATIVE_PATH: &str = "data/command.sqlite-wal";
+const DATABASE_SHM_RELATIVE_PATH: &str = "data/command.sqlite-shm";
+const SQLITE_HEADER: &[u8] = b"SQLite format 3\0";
+const CURRENT_SQLITE_SCHEMA: u32 = 3;
 const SQLITE_PRIVATE_DIRECTORY: &str = "sqlite";
 const BEFORE_DIRECTORY: &str = "before";
 const STAGED_DIRECTORY: &str = "staged";
@@ -32,6 +40,8 @@ const SQLITE_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 pub(crate) struct PreparedSqliteMigration {
     pub(crate) journal: Option<SqliteJournalEntry>,
     pub(crate) changed: bool,
+    /// apply 阶段发现的损坏单元已经隔离时，随事务回执返回恢复摘要。
+    pub(crate) recovery_summary: Option<StartupRecoverySummary>,
 }
 
 /// SQLite 文件提交的 CAS 材料只记录固定 schema 与 SHA-256，不允许日志指定路径。
@@ -44,6 +54,561 @@ pub(crate) struct SqliteJournalEntry {
     pub(crate) staged_database_sha256: String,
     pub(crate) source_wal_sha256: Option<String>,
     pub(crate) source_shm_sha256: Option<String>,
+}
+
+/// 只读分类命令历史数据库单元：损坏、孤儿 sidecar、缺 WAL 的 SHM 或未来 schema 都整体隔离，
+/// 保持主库与 WAL/SHM 原件作为同一操作归档，让运行态重新初始化新库而不阻断启动。
+///
+/// @author kongweiguang
+pub(super) fn inspect_legacy_command_history_outcome(root: &Path) -> AppResult<PlannerOutcome> {
+    let mut outcome = PlannerOutcome::new();
+    let data_directory = root.join("data");
+    match fs::symlink_metadata(&data_directory) {
+        Ok(metadata) if !metadata.file_type().is_symlink() && metadata.is_dir() => {}
+        Ok(_) => {
+            outcome.push_issue(
+                "unsafe_command_history_path",
+                DataMigrationSubsystem::CommandHistory,
+                RecoveryImpact::FeatureUnavailable,
+                Some(DATABASE_RELATIVE_PATH.to_owned()),
+                Some("命令历史目录不是安全目录".to_owned()),
+            );
+            return Ok(outcome);
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(outcome),
+        Err(error) => {
+            return Err(io_error("检查命令历史目录失败")(error));
+        }
+    }
+
+    let database = database_presence(&data_directory.join("command.sqlite"), &mut outcome);
+    let wal = database_presence(&data_directory.join("command.sqlite-wal"), &mut outcome);
+    let shm = database_presence(&data_directory.join("command.sqlite-shm"), &mut outcome);
+    let has_database = matches!(database, FilePresence::Regular);
+    let has_wal = matches!(wal, FilePresence::Regular);
+    let has_shm = matches!(shm, FilePresence::Regular);
+
+    if !has_database {
+        if has_wal {
+            push_unit_plan(
+                &mut outcome,
+                &[DATABASE_WAL_RELATIVE_PATH],
+                "orphan_command_history_sidecar",
+                RecoveryImpact::FeatureUnavailable,
+                Some("命令历史存在孤儿 WAL 文件".to_owned()),
+            );
+        }
+        if has_shm {
+            push_unit_plan(
+                &mut outcome,
+                &[DATABASE_SHM_RELATIVE_PATH],
+                "orphan_command_history_sidecar",
+                RecoveryImpact::FeatureUnavailable,
+                Some("命令历史存在孤儿 SHM 文件".to_owned()),
+            );
+        }
+        return Ok(outcome);
+    }
+
+    // inspect 只读取固定头部；读取失败可能是暂时性 I/O、权限或锁错误，不能冒充损坏。
+    let prefix = match read_database_prefix(&data_directory.join("command.sqlite"), 100) {
+        Ok(prefix) => prefix,
+        Err(_) => {
+            outcome.push_issue(
+                "command_history_check_deferred",
+                DataMigrationSubsystem::CommandHistory,
+                RecoveryImpact::Notice,
+                Some(DATABASE_RELATIVE_PATH.to_owned()),
+                Some("命令历史头部暂不可读，已保留原文件".to_owned()),
+            );
+            return Ok(outcome);
+        }
+    };
+    if prefix.len() < 100 || !prefix.starts_with(SQLITE_HEADER) {
+        push_complete_unit_plan(
+            &mut outcome,
+            has_wal,
+            has_shm,
+            "corrupt_command_history_database",
+            RecoveryImpact::FeatureUnavailable,
+            Some("命令历史数据库头部损坏".to_owned()),
+        );
+        return Ok(outcome);
+    }
+    let header_schema_version =
+        u32::from_be_bytes([prefix[60], prefix[61], prefix[62], prefix[63]]);
+    if has_shm && !has_wal {
+        push_complete_unit_plan(
+            &mut outcome,
+            has_wal,
+            has_shm,
+            "corrupt_command_history_database",
+            RecoveryImpact::FeatureUnavailable,
+            Some("命令历史 SHM 缺少对应 WAL".to_owned()),
+        );
+        return Ok(outcome);
+    }
+    // 头部能确认的未来 schema 仍在只读阶段隔离；B-tree 与 WAL 深检延后到 apply。
+    if header_schema_version > CURRENT_SQLITE_SCHEMA {
+        push_complete_unit_plan(
+            &mut outcome,
+            has_wal,
+            has_shm,
+            "unsupported_command_history_schema",
+            RecoveryImpact::FeatureUnavailable,
+            Some(format!("detected schema version {header_schema_version}")),
+        );
+        return Ok(outcome);
+    }
+    if has_wal {
+        outcome.push_notice(
+            kerminal_application::data_migration::DataMigrationNotice::SqliteWalPresent,
+        );
+    }
+    Ok(outcome)
+}
+
+/// 在当前格式根（`data_format = 4, migration_contract = 5`）持有存储锁且无待恢复迁移 journal 时，
+/// 对已存在的 `data/command.sqlite` 做深层 B-tree 与 WAL schema 核验；
+/// 仅在确认数据库损坏或 WAL 包含更高 schema 版本时将完整 SQLite 单元隔离到 `.kerminal-recovery/`，
+/// 瞬态 I/O、锁忙或磁盘满继续按错误返回且保留原文件。
+///
+/// @author kongweiguang
+pub(super) fn heal_current_command_history_locked(
+    root: &Path,
+) -> AppResult<Option<StartupRecoverySummary>> {
+    let data_directory = root.join("data");
+    let database_path = data_directory.join(DATABASE_FILE_NAME);
+    let database = locked_file_presence(&database_path)?;
+    let wal = locked_file_presence(&sidecar_path(&database_path, "-wal"))?;
+    let shm = locked_file_presence(&sidecar_path(&database_path, "-shm"))?;
+
+    // 三个固定路径都不存在时不构造计划、不创建临时目录，当前根快速路径保持零开销。
+    if matches!(database, FilePresence::Missing)
+        && matches!(wal, FilePresence::Missing)
+        && matches!(shm, FilePresence::Missing)
+    {
+        return Ok(None);
+    }
+    if [database, wal, shm]
+        .into_iter()
+        .any(|presence| matches!(presence, FilePresence::Unsafe))
+    {
+        return Err(AppError::conflict(
+            "当前命令历史包含链接或非普通文件，已保留原文件",
+        ));
+    }
+
+    let has_database = matches!(database, FilePresence::Regular);
+    let has_wal = matches!(wal, FilePresence::Regular);
+    let has_shm = matches!(shm, FilePresence::Regular);
+    if !has_database {
+        return quarantine_current_command_history_unit(
+            root,
+            has_database,
+            has_wal,
+            has_shm,
+            "orphan_command_history_sidecar",
+            "命令历史主库缺失，sidecar 为孤儿文件".to_owned(),
+        )
+        .map(Some);
+    }
+    if has_shm && !has_wal {
+        return quarantine_current_command_history_unit(
+            root,
+            has_database,
+            has_wal,
+            has_shm,
+            "corrupt_command_history_database",
+            "命令历史 SHM 缺少对应 WAL".to_owned(),
+        )
+        .map(Some);
+    }
+
+    // 头部读取失败可能是瞬态 I/O 或权限错误，必须向上返回而不能转成损坏隔离。
+    let prefix = read_database_prefix(&database_path, 100)?;
+    if prefix.len() < 100 || !prefix.starts_with(SQLITE_HEADER) {
+        return quarantine_current_command_history_unit(
+            root,
+            has_database,
+            has_wal,
+            has_shm,
+            "corrupt_command_history_database",
+            "命令历史数据库头部损坏".to_owned(),
+        )
+        .map(Some);
+    }
+    let header_schema_version =
+        u32::from_be_bytes([prefix[60], prefix[61], prefix[62], prefix[63]]);
+    if header_schema_version > CURRENT_SQLITE_SCHEMA {
+        return quarantine_current_command_history_unit(
+            root,
+            has_database,
+            has_wal,
+            has_shm,
+            "unsupported_command_history_schema",
+            format!("detected schema version {header_schema_version}"),
+        )
+        .map(Some);
+    }
+
+    // 无 WAL 时直接 immutable 读取原库；有 WAL 时才在锁内复制到 OS 临时目录。
+    let check = if has_wal {
+        deep_check_command_history(&data_directory, true)?
+    } else {
+        check_database_immutable(&database_path)?
+    };
+    match check {
+        SqliteDeepCheck::Healthy { .. } => Ok(None),
+        SqliteDeepCheck::Corrupt => quarantine_current_command_history_unit(
+            root,
+            has_database,
+            has_wal,
+            has_shm,
+            "corrupt_command_history_database",
+            "命令历史数据库完整性校验失败".to_owned(),
+        )
+        .map(Some),
+        SqliteDeepCheck::UnsupportedSchema(schema_version) => {
+            quarantine_current_command_history_unit(
+                root,
+                has_database,
+                has_wal,
+                has_shm,
+                "unsupported_command_history_schema",
+                format!("detected schema version {schema_version}"),
+            )
+            .map(Some)
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SqliteDeepCheck {
+    Healthy { schema_version: u32 },
+    Corrupt,
+    UnsupportedSchema(u32),
+}
+
+/// 仅在 apply 的独占锁内复制到根外临时目录，运行 user_version 与 quick_check(1)。
+/// inspect 不调用此函数；复制、连接及 busy/I/O 失败原样返回，不能转成损坏隔离。
+///
+/// @author kongweiguang
+fn deep_check_command_history(data_directory: &Path, has_wal: bool) -> AppResult<SqliteDeepCheck> {
+    let temporary = tempfile::tempdir().map_err(io_error("创建命令历史隔离检查目录失败"))?;
+    // 先只检查主库副本：即使 WAL 副本无法打开，也能确认主库自身的 B-tree 是否损坏。
+    let main_directory = temporary.path().join("main");
+    let main_check = check_database_copy(data_directory, &main_directory, false)?;
+    if !matches!(main_check, SqliteDeepCheck::Healthy { .. }) || !has_wal {
+        return Ok(main_check);
+    }
+    // 主库健康时再带 WAL 副本检查，捕获 WAL 中的未来 user_version 或 WAL 自身损坏。
+    let wal_directory = temporary.path().join("with-wal");
+    check_database_copy(data_directory, &wal_directory, true)
+}
+
+/// 复制到根目录外的临时目录后运行 user_version 与 quick_check(1)。
+fn check_database_copy(
+    source_directory: &Path,
+    destination_directory: &Path,
+    include_wal: bool,
+) -> AppResult<SqliteDeepCheck> {
+    fs::create_dir_all(destination_directory).map_err(io_error("创建命令历史隔离副本目录失败"))?;
+    let source_database = source_directory.join(DATABASE_FILE_NAME);
+    let temporary_database = destination_directory.join(DATABASE_FILE_NAME);
+    copy_file_stable(&source_database, &temporary_database)?;
+    if include_wal {
+        let source_wal = source_directory.join(format!("{DATABASE_FILE_NAME}-wal"));
+        let temporary_wal = destination_directory.join(format!("{DATABASE_FILE_NAME}-wal"));
+        copy_file_stable(&source_wal, &temporary_wal)?;
+    }
+
+    // 优先只读打开；WAL 需要重建 shm 时只回退到临时副本的读写打开，根目录始终不被写入。
+    let connection =
+        match Connection::open_with_flags(&temporary_database, OpenFlags::SQLITE_OPEN_READ_ONLY) {
+            Ok(connection) => connection,
+            Err(read_only_error) => {
+                if matches!(
+                    read_only_error.sqlite_error_code(),
+                    Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase)
+                ) {
+                    return Ok(SqliteDeepCheck::Corrupt);
+                }
+                match Connection::open(&temporary_database) {
+                    Ok(connection) => connection,
+                    Err(error) => {
+                        return classify_sqlite_error(error, "打开命令历史隔离副本失败");
+                    }
+                }
+            }
+        };
+    check_database_connection(&connection)
+}
+
+/// 无 WAL 时直接以 immutable 只读方式打开原库，避免在 root/data 创建任何 SQLite 辅助文件。
+fn check_database_immutable(database: &Path) -> AppResult<SqliteDeepCheck> {
+    let uri = immutable_database_uri(database)?;
+    let connection = match Connection::open_with_flags(
+        uri,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+    ) {
+        Ok(connection) => connection,
+        Err(error) => {
+            return classify_sqlite_error(error, "打开当前命令历史数据库失败");
+        }
+    };
+    check_database_connection(&connection)
+}
+
+/// 将原路径逐字节编码为 immutable URI，避免空格、中文、#、% 被 SQLite 当作 URI 语法。
+fn immutable_database_uri(path: &Path) -> AppResult<String> {
+    let absolute = std::path::absolute(path).map_err(io_error("解析命令数据库不可变路径失败"))?;
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut uri = String::from("file:");
+    for byte in absolute.as_os_str().as_encoded_bytes() {
+        uri.push('%');
+        uri.push(char::from(HEX[usize::from(byte >> 4)]));
+        uri.push(char::from(HEX[usize::from(byte & 0x0f)]));
+    }
+    uri.push_str("?immutable=1");
+    Ok(uri)
+}
+
+/// 统一执行 schema 与 B-tree 检查；调用方决定连接指向原库 immutable 视图还是根外副本。
+fn check_database_connection(connection: &Connection) -> AppResult<SqliteDeepCheck> {
+    connection
+        .busy_timeout(SQLITE_BUSY_TIMEOUT)
+        .map_err(sqlite_error("设置命令历史检查忙等待失败"))?;
+    let schema_version =
+        match connection.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)) {
+            Ok(version) => version,
+            Err(error) => {
+                return classify_sqlite_error(error, "读取命令历史 schema 失败");
+            }
+        };
+    let Ok(schema_version) = u32::try_from(schema_version) else {
+        return Ok(SqliteDeepCheck::Corrupt);
+    };
+    if schema_version > CURRENT_SQLITE_SCHEMA {
+        return Ok(SqliteDeepCheck::UnsupportedSchema(schema_version));
+    }
+    let quick_check =
+        match connection.query_row("PRAGMA quick_check(1)", [], |row| row.get::<_, String>(0)) {
+            Ok(result) => result,
+            Err(error) => {
+                return classify_sqlite_error(error, "检查命令历史完整性失败");
+            }
+        };
+    if quick_check.trim() != "ok" {
+        return Ok(SqliteDeepCheck::Corrupt);
+    }
+    Ok(SqliteDeepCheck::Healthy { schema_version })
+}
+
+/// 只接受复制前后源文件长度与修改时间都不变的快照，避免把并发写入误判成损坏。
+fn copy_file_stable(source: &Path, destination: &Path) -> AppResult<()> {
+    let before = fs::symlink_metadata(source).map_err(io_error("读取命令历史复制源失败"))?;
+    if before.file_type().is_symlink() || !before.is_file() {
+        return Err(AppError::conflict("命令历史复制源不是普通文件"));
+    }
+    fs::copy(source, destination).map_err(io_error("复制命令历史隔离副本失败"))?;
+    let after = fs::symlink_metadata(source).map_err(io_error("复核命令历史复制源失败"))?;
+    let copied = fs::metadata(destination).map_err(io_error("复核命令历史隔离副本失败"))?;
+    if before.len() != after.len()
+        || before.modified().ok() != after.modified().ok()
+        || copied.len() != before.len()
+    {
+        return Err(AppError::conflict("命令历史在隔离复制期间发生变化"));
+    }
+    Ok(())
+}
+
+/// 只把 SQLite 明确报告的损坏/非数据库错误归为确认损坏；其余错误保留原始类型。
+fn classify_sqlite_error(
+    error: rusqlite::Error,
+    context: &'static str,
+) -> AppResult<SqliteDeepCheck> {
+    match error.sqlite_error_code() {
+        Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase) => Ok(SqliteDeepCheck::Corrupt),
+        _ => Err(sqlite_error(context)(error)),
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FilePresence {
+    Missing,
+    Regular,
+    Unsafe,
+}
+
+/// 逐项检查固定路径；链接或特殊文件只给提示而不能进入普通文件隔离备份。
+fn database_presence(path: &Path, outcome: &mut PlannerOutcome) -> FilePresence {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if !metadata.file_type().is_symlink() && metadata.is_file() => {
+            FilePresence::Regular
+        }
+        Ok(_) => {
+            let relative = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map(|name| format!("data/{name}"))
+                .unwrap_or_else(|| DATABASE_RELATIVE_PATH.to_owned());
+            outcome.push_issue(
+                "unsafe_command_history_path",
+                DataMigrationSubsystem::CommandHistory,
+                RecoveryImpact::FeatureUnavailable,
+                Some(relative),
+                Some("命令历史文件路径包含链接或非普通文件".to_owned()),
+            );
+            FilePresence::Unsafe
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => FilePresence::Missing,
+        Err(_) => FilePresence::Unsafe,
+    }
+}
+
+/// 锁内检查固定路径；元数据 I/O 错误明确返回，链接和特殊文件绝不跟随或静默视为缺失。
+fn locked_file_presence(path: &Path) -> AppResult<FilePresence> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if !metadata.file_type().is_symlink() && metadata.is_file() => {
+            Ok(FilePresence::Regular)
+        }
+        Ok(_) => Ok(FilePresence::Unsafe),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(FilePresence::Missing),
+        Err(error) => Err(io_error("检查当前命令历史文件失败")(error)),
+    }
+}
+
+/// 读取数据库固定长度头部，不创建连接、不做 WAL/SHM 辅助写入。
+fn read_database_prefix(path: &Path, count: usize) -> AppResult<Vec<u8>> {
+    let metadata = fs::symlink_metadata(path).map_err(io_error("读取命令历史头部失败"))?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err(AppError::conflict("命令历史路径不是普通文件"));
+    }
+    let mut file = File::open(path).map_err(io_error("读取命令历史头部失败"))?;
+    let mut bytes = vec![0; count];
+    let mut read = 0;
+    while read < count {
+        let amount = file
+            .read(&mut bytes[read..])
+            .map_err(io_error("读取命令历史头部失败"))?;
+        if amount == 0 {
+            break;
+        }
+        read += amount;
+    }
+    bytes.truncate(read);
+    Ok(bytes)
+}
+
+/// 将主库及所有存在的 sidecar 纳入同一隔离操作，保持 WAL 内容完整。
+fn push_complete_unit_plan(
+    outcome: &mut PlannerOutcome,
+    has_wal: bool,
+    has_shm: bool,
+    reason_code: &str,
+    impact: RecoveryImpact,
+    detail: Option<String>,
+) {
+    let mut paths = vec![DATABASE_RELATIVE_PATH];
+    if has_wal {
+        paths.push(DATABASE_WAL_RELATIVE_PATH);
+    }
+    if has_shm {
+        paths.push(DATABASE_SHM_RELATIVE_PATH);
+    }
+    push_unit_plan(outcome, &paths, reason_code, impact, detail);
+}
+
+fn push_unit_plan(
+    outcome: &mut PlannerOutcome,
+    paths: &[&str],
+    reason_code: &str,
+    impact: RecoveryImpact,
+    detail: Option<String>,
+) {
+    for path in paths {
+        outcome.push_quarantine(
+            DataMigrationSubsystem::CommandHistory,
+            *path,
+            reason_code,
+            impact,
+            detail.clone(),
+            true,
+        );
+    }
+}
+
+/// 只把普通文件纳入 apply 隔离单元；链接、特殊文件及元数据错误都不能被静默当成损坏。
+fn regular_file_present(path: &Path) -> AppResult<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => Ok(false),
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(io_error("检查命令历史 sidecar 失败")(error)),
+    }
+}
+
+/// apply 确认损坏后，通过统一恢复引擎保留主库和全部普通 sidecar，再让事务继续。
+fn quarantine_command_history_unit(
+    root: &Path,
+    has_wal: bool,
+    has_shm: bool,
+    reason_code: &str,
+    detail: String,
+) -> AppResult<PreparedSqliteMigration> {
+    let mut outcome = PlannerOutcome::new();
+    push_complete_unit_plan(
+        &mut outcome,
+        has_wal,
+        has_shm,
+        reason_code,
+        RecoveryImpact::FeatureUnavailable,
+        Some(detail),
+    );
+    let summary = recovery::execute_quarantine(
+        root,
+        &outcome.quarantine,
+        vec![DataMigrationSubsystem::CommandHistory],
+    )?;
+    Ok(PreparedSqliteMigration {
+        journal: None,
+        changed: false,
+        recovery_summary: Some(summary),
+    })
+}
+
+/// 当前根隔离只登记实际存在的普通文件，并按调用契约不附加降级子系统声明。
+fn quarantine_current_command_history_unit(
+    root: &Path,
+    has_database: bool,
+    has_wal: bool,
+    has_shm: bool,
+    reason_code: &str,
+    detail: String,
+) -> AppResult<StartupRecoverySummary> {
+    let mut paths = Vec::with_capacity(3);
+    if has_database {
+        paths.push(DATABASE_RELATIVE_PATH);
+    }
+    if has_wal {
+        paths.push(DATABASE_WAL_RELATIVE_PATH);
+    }
+    if has_shm {
+        paths.push(DATABASE_SHM_RELATIVE_PATH);
+    }
+    if paths.is_empty() {
+        return Err(AppError::conflict("当前命令历史没有可隔离的普通文件"));
+    }
+    let mut outcome = PlannerOutcome::new();
+    push_unit_plan(
+        &mut outcome,
+        &paths,
+        reason_code,
+        RecoveryImpact::FeatureUnavailable,
+        Some(detail),
+    );
+    recovery::execute_quarantine(root, &outcome.quarantine, vec![])
 }
 
 /// 只读检查把可恢复布局与已完成布局区分开，外层事务据此决定是否继续提交 marker。
@@ -79,8 +644,43 @@ pub(crate) fn prepare(root: &Path, operation_dir: &Path) -> AppResult<PreparedSq
         return Ok(PreparedSqliteMigration {
             journal: None,
             changed: false,
+            recovery_summary: None,
         });
     };
+
+    // 深检只在 apply 的独占锁内执行；确认损坏时整单元隔离，暂时性错误仍向上返回。
+    let has_wal = regular_file_present(&sidecar_path(&database, "-wal"))?;
+    let has_shm = regular_file_present(&sidecar_path(&database, "-shm"))?;
+    if has_shm && !has_wal {
+        return quarantine_command_history_unit(
+            root,
+            has_wal,
+            has_shm,
+            "corrupt_command_history_database",
+            "命令历史 SHM 缺少对应 WAL".to_owned(),
+        );
+    }
+    match deep_check_command_history(&root.join("data"), has_wal)? {
+        SqliteDeepCheck::Healthy { .. } => {}
+        SqliteDeepCheck::Corrupt => {
+            return quarantine_command_history_unit(
+                root,
+                has_wal,
+                has_shm,
+                "corrupt_command_history_database",
+                "命令历史数据库完整性校验失败".to_owned(),
+            );
+        }
+        SqliteDeepCheck::UnsupportedSchema(schema_version) => {
+            return quarantine_command_history_unit(
+                root,
+                has_wal,
+                has_shm,
+                "unsupported_command_history_schema",
+                format!("detected schema version {schema_version}"),
+            );
+        }
+    }
 
     let (before_database, staged_database) = private_database_paths(operation_dir);
     let (before_wal, before_shm) = private_sidecar_paths(operation_dir);
@@ -124,6 +724,7 @@ pub(crate) fn prepare(root: &Path, operation_dir: &Path) -> AppResult<PreparedSq
             return Ok(PreparedSqliteMigration {
                 journal: None,
                 changed: false,
+                recovery_summary: None,
             });
         }
 
@@ -139,6 +740,7 @@ pub(crate) fn prepare(root: &Path, operation_dir: &Path) -> AppResult<PreparedSq
         Ok(PreparedSqliteMigration {
             journal: Some(entry),
             changed: true,
+            recovery_summary: None,
         })
     })();
 
@@ -409,16 +1011,7 @@ fn create_consistent_before(
     let mut source = if source_wal_present {
         Connection::open_with_flags(source_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
     } else {
-        let absolute =
-            std::path::absolute(source_path).map_err(io_error("解析命令数据库快照路径失败"))?;
-        const HEX: &[u8; 16] = b"0123456789ABCDEF";
-        let mut uri = String::from("file:");
-        for byte in absolute.as_os_str().as_encoded_bytes() {
-            uri.push('%');
-            uri.push(char::from(HEX[usize::from(byte >> 4)]));
-            uri.push(char::from(HEX[usize::from(byte & 0x0f)]));
-        }
-        uri.push_str("?immutable=1");
+        let uri = immutable_database_uri(source_path)?;
         Connection::open_with_flags(
             uri,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
@@ -574,13 +1167,30 @@ fn source_fingerprint(root: &Path) -> AppResult<Option<SourceFingerprint>> {
         return Ok(None);
     }
     let database = root.join(DATABASE_RELATIVE_PATH);
+    let metadata = match fs::symlink_metadata(&database) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(io_error("读取命令数据库状态失败")(error)),
+    };
+    // 链接或特殊文件属于命令历史不可用状态，不在迁移准备阶段改写成阻断错误。
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Ok(None);
+    }
     let Some(database_sha256) = optional_regular_file_hash(&database)? else {
         return Ok(None);
     };
     Ok(Some(SourceFingerprint {
         database_sha256,
-        wal_sha256: optional_regular_file_hash(&sidecar_path(&database, "-wal"))?,
+        wal_sha256: optional_sidecar_hash(&sidecar_path(&database, "-wal"))?,
     }))
+}
+
+/// sidecar 若是链接或非普通文件则视作缺失，避免迁移准备因不可信链接直接失败。
+fn optional_sidecar_hash(path: &Path) -> AppResult<Option<String>> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => Ok(None),
+        _ => optional_regular_file_hash(path),
+    }
 }
 
 /// 确认 operation_dir 是根目录下由核心创建的 UUID 目录，避免 pending 文件名受外部路径影响。

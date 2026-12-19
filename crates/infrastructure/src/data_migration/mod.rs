@@ -12,6 +12,7 @@ mod operational_state;
 pub mod plugins;
 mod profile_hosts;
 mod profile_import;
+mod recovery;
 mod sqlite;
 mod transaction;
 mod vault;
@@ -28,12 +29,14 @@ use kerminal_application::{
     AppError, AppResult,
     connections::host_types::HostConfigurationCatalog,
     data_migration::{
-        DataMigrationInspection, DataMigrationOutcome, DataMigrationReadiness, DataMigrationReport,
-        DataMigrationRepository, ProfileImportPreview,
+        BackupAndInitializeReport, DataMigrationBlocker, DataMigrationInspection,
+        DataMigrationOutcome, DataMigrationReadiness, DataMigrationReport, DataMigrationRepository,
+        DataMigrationSubsystem, IsolatedWorkspaceReport, ProfileImportPreview,
+        StartupRecoverySummary,
     },
 };
 
-use crate::storage::StorageCoordinator;
+use crate::storage::{RootLease, StorageCoordinator, StorageLock};
 use zeroize::Zeroize;
 
 /// 业务 planner 对单个固定相对路径提出的 CAS 内容变更。
@@ -121,65 +124,22 @@ impl DataMigrationRepository for FileDataMigrationRepository {
         )
     }
 
-    /// apply 先取得共享根锁并重扫；current 根只允许按冻结正文更新指南，不进入业务旧格式 planner。
+    /// apply 先取得共享根锁并重扫；当前 marker 与物理边界先于插件探测，
+    /// 自动可恢复的材料在锁内完成校验备份隔离后再执行格式迁移或幂等读回。
     ///
     /// @author kongweiguang
     fn migrate(&self) -> AppResult<DataMigrationReport> {
-        self.ensure_host_types()?;
-        // 插件布局迁移与数据 marker 不是同一格式代：旧插件目录必须先迁移，不能走 guide-only 快路径。
-        let plugin_gate = plugins::inspect(&self.root)?;
-        if !plugin_gate.blockers.is_empty() {
-            return Err(AppError::conflict("用户数据迁移预检存在阻断项"));
-        }
-        let plugin_settled =
-            plugin_gate.readiness().is_settled() && !plugin_gate.requires_migration();
-        if plugin_settled && let Some(fast) = inspection::inspect_current_fast_path(&self.root)? {
-            if fast.readiness == DataMigrationReadiness::Current
-                && !fast.recovery_pending
-                && let Some(report) = self.migrate_current_guide_only()?
-            {
-                return Ok(report);
-            }
-            if fast.readiness == DataMigrationReadiness::Blocked {
-                return Err(AppError::conflict("用户数据迁移预检存在阻断项"));
-            }
-        }
-        let initial = inspection::inspect_root(
-            &self.root,
-            self.legacy_window_state.as_deref(),
-            self.host_types.as_deref(),
-        )?;
-        if plugin_settled
-            && initial.readiness == DataMigrationReadiness::Current
-            && !initial.recovery_pending
-            && let Some(report) = self.migrate_current_guide_only()?
-        {
-            return Ok(report);
-        }
-        if initial.readiness == DataMigrationReadiness::Blocked {
-            return Err(AppError::conflict("用户数据迁移预检存在阻断项"));
-        }
-        let _storage_guard = self
-            .storage
-            .lock()
-            .map_err(|_| AppError::infrastructure("用户数据迁移存储锁不可用"))?;
-        // 锁内重检后由 transaction 先完成插件布局，再按重检结果执行数据迁移；marker 最后。
-        let inspection = inspection::inspect_root(
-            &self.root,
-            self.legacy_window_state.as_deref(),
-            self.host_types.as_deref(),
-        )?;
-        if inspection.readiness == DataMigrationReadiness::Blocked {
-            return Err(AppError::conflict("用户数据迁移预检存在阻断项"));
-        }
-        if self.legacy_instance_check && inspection.readiness != DataMigrationReadiness::Fresh {
-            offline_guard::ensure_legacy_instance_stopped()?;
-        }
-        transaction::apply_locked(
-            &self.root,
-            &self.legacy_window_state,
-            self.host_types.as_deref(),
-        )
+        self.migrate_inner(None)
+    }
+
+    /// 用户显式确认后整根备份并初始化新根，转发到唯一隔离引擎实现。
+    fn backup_and_initialize(&self) -> AppResult<BackupAndInitializeReport> {
+        recovery::backup_and_initialize(self)
+    }
+
+    /// 用户显式确认后创建并初始化独立隔离根，转发到唯一隔离引擎实现。
+    fn create_isolated_workspace(&self) -> AppResult<IsolatedWorkspaceReport> {
+        recovery::create_isolated_workspace(self)
     }
 
     /// 预演仅读取两个指定根并复用实际规划，随机密钥仅在内存中生成并随计划清除。
@@ -216,6 +176,209 @@ impl DataMigrationRepository for FileDataMigrationRepository {
 }
 
 impl FileDataMigrationRepository {
+    /// 整根备份已持有独占根租约时初始化新根；内部存储锁不再重复申请共享租约。
+    pub(crate) fn migrate_under_exclusive_lease(
+        &self,
+        exclusive_lease: &RootLease,
+    ) -> AppResult<DataMigrationReport> {
+        self.migrate_inner(Some(exclusive_lease))
+    }
+
+    /// 普通迁移传 None 并取得共享根租约；独占备份传 Some 并复用调用方租约。
+    fn migrate_inner(&self, exclusive_lease: Option<&RootLease>) -> AppResult<DataMigrationReport> {
+        self.ensure_host_types()?;
+        // 物理根与未来/超大 marker 是零写入门禁，必须早于根租约、.storage.lock 和 intent 恢复。
+        ensure_migration_root_precheck(&self.root)?;
+        recovery::validate_staging_intents(&self.root)?;
+        let staging_pending = recovery::has_staging_intents(&self.root)?;
+        let backup_receipt_pending = recovery::has_pending_backup_receipt(&self.root)?;
+        let mut recovery_summary: Option<StartupRecoverySummary> = None;
+        let sqlite_material_present = has_sqlite_material(&self.root);
+        let initial = inspection::inspect_root_detailed(
+            &self.root,
+            self.legacy_window_state.as_deref(),
+            self.host_types.as_deref(),
+        )?;
+        if initial.inspection.requires_recovery()
+            || initial.inspection.readiness == DataMigrationReadiness::Blocked
+        {
+            return Err(AppError::conflict("用户数据迁移预检存在阻断项"));
+        }
+        // 插件布局迁移与数据 marker 不是同一格式代：旧插件目录必须先迁移，不能走 guide-only 快路径。
+        let plugin_gate = plugins::inspect(&self.root)?;
+        if !plugin_gate.blockers.is_empty() {
+            return Err(AppError::conflict("用户数据迁移预检存在阻断项"));
+        }
+        let plugin_settled =
+            plugin_gate.readiness().is_settled() && !plugin_gate.requires_migration();
+        let clean_current = initial.inspection.readiness == DataMigrationReadiness::Current
+            && !initial.inspection.recovery_pending
+            && initial.inspection.issues.is_empty()
+            && initial.inspection.blockers.is_empty()
+            && initial.quarantine.is_empty()
+            && !staging_pending
+            && !backup_receipt_pending
+            && !sqlite_material_present;
+        if plugin_settled
+            && clean_current
+            && let Some(report) = self.migrate_current_guide_only(exclusive_lease)?
+        {
+            return Ok(report);
+        }
+        let _storage_guard = self.lock_storage(exclusive_lease)?;
+        // 锁内再次验证物理边界；旧根离线检查和 intent 恢复都必须在这道门禁之后。
+        ensure_migration_root_precheck(&self.root)?;
+        recovery::validate_staging_intents(&self.root)?;
+        let staging_under_lock = recovery::has_staging_intents(&self.root)?;
+        let marker_before_recovery = marker::read_marker(&self.root)?;
+        let mut offline_checked = false;
+        if self.legacy_instance_check
+            && matches!(marker_before_recovery, marker::MarkerRead::Missing)
+            && (staging_under_lock || initial.inspection.readiness != DataMigrationReadiness::Fresh)
+        {
+            // 有 pending intent 的无 marker 根也保守探测，避免把正式旧根误分类后先删除暂存数据。
+            offline_guard::ensure_legacy_instance_stopped()?;
+            offline_checked = true;
+        }
+        if staging_under_lock {
+            // 只有物理根、protected marker 和旧版离线检查全部通过，才允许恢复并删除 staging。
+            let summary = recovery::reconcile_staging_intents(&self.root)?;
+            merge_recovery_summary(&mut recovery_summary, summary);
+        }
+        // reconciler 改变根内容后重新扫描，绝不沿用锁前的 quarantine.plan。
+        let under_lock = inspection::inspect_root_detailed(
+            &self.root,
+            self.legacy_window_state.as_deref(),
+            self.host_types.as_deref(),
+        )?;
+        if under_lock.inspection.requires_recovery()
+            || under_lock.inspection.readiness == DataMigrationReadiness::Blocked
+        {
+            return Err(AppError::conflict("用户数据迁移预检存在阻断项"));
+        }
+        // 无 intent 的普通旧根仍在首次写入前完成同一离线检查。
+        if self.legacy_instance_check
+            && !offline_checked
+            && under_lock.inspection.readiness != DataMigrationReadiness::Fresh
+            && matches!(
+                marker::read_marker(&self.root)?,
+                marker::MarkerRead::Missing
+            )
+        {
+            offline_guard::ensure_legacy_instance_stopped()?;
+        }
+        // 插件自愈隔离与内置降级先于数据格式迁移执行，并把 Pi-5 的安全摘要合入总回执。
+        let plugin_snapshot = plugins::inspect(&self.root)?;
+        if !plugin_snapshot.blockers.is_empty() {
+            return Err(AppError::conflict("用户数据迁移预检存在阻断项"));
+        }
+        if plugin_snapshot.requires_builtin_only() {
+            merge_recovery_summary(
+                &mut recovery_summary,
+                StartupRecoverySummary {
+                    degraded_subsystems: vec![DataMigrationSubsystem::Plugins],
+                    ..StartupRecoverySummary::default()
+                },
+            );
+        } else if plugin_snapshot.requires_migration() {
+            let plugin_report = plugin_snapshot.reconcile_with_quarantine()?;
+            merge_recovery_summary(&mut recovery_summary, plugin_report.recovery_summary());
+        }
+        for _ in 0..32 {
+            let detailed = inspection::inspect_root_detailed(
+                &self.root,
+                self.legacy_window_state.as_deref(),
+                self.host_types.as_deref(),
+            )?;
+            if detailed.inspection.requires_recovery()
+                || detailed.inspection.readiness == DataMigrationReadiness::Blocked
+            {
+                return Err(AppError::conflict("用户数据迁移预检存在阻断项"));
+            }
+            if detailed.quarantine.is_empty() {
+                // 无待隔离文件时只合并降级声明，绝不为降级创建空恢复目录。
+                if !detailed.degraded_subsystems.is_empty() {
+                    merge_recovery_summary(
+                        &mut recovery_summary,
+                        StartupRecoverySummary {
+                            degraded_subsystems: detailed.degraded_subsystems,
+                            ..StartupRecoverySummary::default()
+                        },
+                    );
+                }
+                break;
+            }
+            let summary = recovery::execute_quarantine(
+                &self.root,
+                &detailed.quarantine,
+                detailed.degraded_subsystems.clone(),
+            )?;
+            // 只有实际隔离出条目才算进展；纯降级声明或缺失目标不重复建恢复目录。
+            let made_progress = !summary.items.is_empty();
+            merge_recovery_summary(&mut recovery_summary, summary);
+            if !made_progress {
+                break;
+            }
+        }
+        // 当前根且无 active journal 时，在同一把存储锁内完成 Pi-6 的 SQLite 深检与自愈。
+        let current = inspection::inspect_root_detailed(
+            &self.root,
+            self.legacy_window_state.as_deref(),
+            self.host_types.as_deref(),
+        )?;
+        let command_history_quarantine_pending = current
+            .quarantine
+            .iter()
+            .any(|plan| plan.subsystem == DataMigrationSubsystem::CommandHistory);
+        if current.inspection.readiness == DataMigrationReadiness::Current
+            && !current.inspection.requires_recovery()
+            && current.inspection.blockers.is_empty()
+            && !current.inspection.recovery_pending
+            && !command_history_quarantine_pending
+            && has_sqlite_material(&self.root)
+            && let Some(summary) = sqlite::heal_current_command_history_locked(&self.root)?
+        {
+            merge_recovery_summary(&mut recovery_summary, summary);
+        }
+        let mut report = transaction::apply_locked(
+            &self.root,
+            &self.legacy_window_state,
+            self.host_types.as_deref(),
+        )?;
+        // apply 阶段也可能产生 SQLite 隔离摘要；与预检阶段合并，避免后写覆盖先写。
+        if let Some(apply_summary) = report.recovery_summary.take() {
+            merge_recovery_summary(&mut recovery_summary, apply_summary);
+        }
+        let pending_backup = recovery::read_pending_backup_receipt(&self.root)?;
+        if let Some(backup_directory_name) = pending_backup.as_deref() {
+            merge_recovery_summary(
+                &mut recovery_summary,
+                StartupRecoverySummary {
+                    previous_root_backup_name: Some(backup_directory_name.to_owned()),
+                    ..StartupRecoverySummary::default()
+                },
+            );
+        }
+        report.recovery_summary = recovery_summary;
+        // 只有成功报告已经携带备份名，才允许清除 pending receipt。
+        if pending_backup.is_some() {
+            recovery::clear_pending_backup_receipt(&self.root)?;
+        }
+        Ok(report)
+    }
+
+    /// 按调用方租约模式取得存储锁，独占分支由 recovery 的外部守卫继续排除其他写者。
+    fn lock_storage<'a>(
+        &'a self,
+        exclusive_lease: Option<&RootLease>,
+    ) -> AppResult<StorageLock<'a>> {
+        match exclusive_lease {
+            Some(lease) => self.storage.lock_under_exclusive_lease(lease),
+            None => self.storage.lock(),
+        }
+        .map_err(|_| AppError::infrastructure("用户数据迁移存储锁不可用"))
+    }
+
     /// 在任何迁移扫描或写入前验证内置 codec 身份，与配置仓储使用相同门禁。
     fn ensure_host_types(&self) -> AppResult<()> {
         if let Some(host_types) = self.host_types.as_deref() {
@@ -238,14 +401,23 @@ impl FileDataMigrationRepository {
         if source.starts_with(&target) || target.starts_with(&source) {
             return Err(AppError::invalid("导入来源与目标不能相同或互相嵌套"));
         }
-        match marker::read_marker(&source)? {
+        let source_marker = marker::read_marker_detailed(&source)?;
+        if source_marker.protected_unclassifiable {
+            return Err(AppError::invalid("导入来源的格式标记超出安全读取范围"));
+        }
+        match source_marker.state {
             marker::MarkerRead::Missing | marker::MarkerRead::PreviousSupported(_) => {}
             marker::MarkerRead::Current => {
                 return Err(AppError::invalid("来源已是当前格式，请选择旧版数据根"));
             }
-            marker::MarkerRead::Blocked(_) => {
+            marker::MarkerRead::Blocked(
+                DataMigrationBlocker::FutureDataFormat { .. }
+                | DataMigrationBlocker::FutureMigrationContract { .. },
+            ) => {
                 return Err(AppError::invalid("导入来源的数据格式不受支持"));
             }
+            // 可隔离的损坏/旧标记来源会在显式迁移中先备份再尽力迁移。
+            marker::MarkerRead::Blocked(_) => {}
         }
         let source_inspection =
             inspection::inspect_root(&source, None, self.host_types.as_deref())?;
@@ -277,15 +449,20 @@ impl FileDataMigrationRepository {
     /// shared root lock so a stale read cannot overwrite user edits or bypass pending recovery.
     ///
     /// @author kongweiguang
-    fn migrate_current_guide_only(&self) -> AppResult<Option<DataMigrationReport>> {
+    fn migrate_current_guide_only(
+        &self,
+        exclusive_lease: Option<&RootLease>,
+    ) -> AppResult<Option<DataMigrationReport>> {
         if configuration::plan_current_config_guide_edit(&self.root)?.is_none() {
             return Ok(Some(already_current_report()));
         }
 
-        let _storage_guard = self
-            .storage
-            .lock()
-            .map_err(|_| AppError::infrastructure("用户数据迁移存储锁不可用"))?;
+        let _storage_guard = self.lock_storage(exclusive_lease)?;
+        // 快路径也有同一把零写入门禁；锁前出现 intent 时退回主流程，不能越过 reconciler。
+        ensure_migration_root_precheck(&self.root)?;
+        if recovery::has_staging_intents(&self.root)? {
+            return Ok(None);
+        }
         // 快路径在锁内也必须重检插件布局，避免预检后出现待迁移或恢复材料。
         let plugin_gate = plugins::inspect(&self.root)?;
         if !plugin_gate.blockers.is_empty() || plugin_gate.requires_migration() {
@@ -297,7 +474,11 @@ impl FileDataMigrationRepository {
         if current.readiness == DataMigrationReadiness::Blocked {
             return Err(AppError::conflict("用户数据迁移预检存在阻断项"));
         }
-        if current.readiness != DataMigrationReadiness::Current || current.recovery_pending {
+        if current.readiness != DataMigrationReadiness::Current
+            || current.recovery_pending
+            || !current.issues.is_empty()
+            || !current.blockers.is_empty()
+        {
             return Ok(None);
         }
 
@@ -306,6 +487,83 @@ impl FileDataMigrationRepository {
         };
         transaction::apply_current_guide_locked(&self.root, guide_edit).map(Some)
     }
+}
+
+/// 合并多轮隔离操作摘要；不同批次目录并存时指向 `.kerminal-recovery` 公共父目录，
+/// 避免工作台按钮只看到最后一次隔离而隐藏 earlier backups。
+fn merge_recovery_summary(
+    target: &mut Option<StartupRecoverySummary>,
+    next: StartupRecoverySummary,
+) {
+    if next.is_empty() {
+        return;
+    }
+    match target {
+        None => *target = Some(next),
+        Some(existing) => {
+            let existing_dir = existing.recovery_dir_relative_path.clone();
+            let next_dir = next.recovery_dir_relative_path.clone();
+            existing.items.extend(next.items);
+            for subsystem in next.degraded_subsystems {
+                if !existing.degraded_subsystems.contains(&subsystem) {
+                    existing.degraded_subsystems.push(subsystem);
+                }
+            }
+            existing.recovery_dir_relative_path = match (existing_dir, next_dir) {
+                (Some(left), Some(right)) if left != right => {
+                    Some(recovery::RECOVERY_DIRECTORY.to_owned())
+                }
+                (Some(left), _) => Some(left),
+                (None, right) => right,
+            };
+            existing.isolated_workspace |= next.isolated_workspace;
+            if next.previous_root_backup_name.is_some() {
+                existing.previous_root_backup_name = next.previous_root_backup_name;
+            }
+        }
+    }
+}
+
+/// 迁移写入前的只读物理根/protected marker 门禁；缺失根仍可由后续锁初始化。
+/// 链接、非目录、未来代和超大 marker 都返回 conflict，且此函数不创建任何文件或目录。
+fn ensure_migration_root_precheck(root: &Path) -> AppResult<()> {
+    let metadata = match std::fs::symlink_metadata(root) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(_) => return Err(AppError::conflict("用户数据根物理边界无法确认")),
+    };
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(AppError::conflict("用户数据根不是普通目录"));
+    }
+    let details = marker::read_marker_detailed(root)?;
+    let future = matches!(
+        &details.state,
+        marker::MarkerRead::Blocked(
+            DataMigrationBlocker::FutureDataFormat { .. }
+                | DataMigrationBlocker::FutureMigrationContract { .. }
+        )
+    );
+    if details.protected_unclassifiable || future {
+        return Err(AppError::conflict("受保护或未来格式的数据根禁止迁移"));
+    }
+    Ok(())
+}
+
+/// 快路径只有在主库及 sidecar 都不存在时才可跳过 SQLite 深检；任何读取错误都保守走锁内路径。
+fn has_sqlite_material(root: &Path) -> bool {
+    [
+        "data/command.sqlite",
+        "data/command.sqlite-wal",
+        "data/command.sqlite-shm",
+    ]
+    .into_iter()
+    .any(
+        |relative| match std::fs::symlink_metadata(root.join(relative)) {
+            Ok(_) => true,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+            Err(_) => true,
+        },
+    )
 }
 
 /// 统一当前格式幂等回执，且不为只读路径创建根锁或本地文件。
@@ -317,5 +575,6 @@ fn already_current_report() -> DataMigrationReport {
         backup_relative_path: None,
         backup_relative_paths: Vec::new(),
         plugin_layout: None,
+        recovery_summary: None,
     }
 }
