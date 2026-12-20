@@ -385,6 +385,11 @@ fn windows_installer_configuration_applies_only_to_windows_targets() {
             "IfSilent kerminal_abort_${LABEL_ID} 0",
             "kerminal_abort_${LABEL_ID}",
         ),
+        ("IfSilent kerminal_main_abort 0", "kerminal_main_abort"),
+        (
+            "IfSilent kerminal_main_rename_abort 0",
+            "kerminal_main_rename_abort",
+        ),
         (
             "IfSilent kerminal_stage_abort_${LABEL_ID} 0",
             "kerminal_stage_abort_${LABEL_ID}",
@@ -402,6 +407,69 @@ fn windows_installer_configuration_applies_only_to_windows_targets() {
             "missing passive guard for {guarded_label}"
         );
     }
+
+    let passive_option_reads = template_text
+        .lines()
+        .map(str::trim)
+        .collect::<Vec<_>>()
+        .windows(2)
+        .filter(|pair| {
+            pair[0] == "ClearErrors" && pair[1] == "${GetOptions} $CMDLINE \"/P\" $PassiveMode"
+        })
+        .count();
+    assert_eq!(
+        passive_option_reads, 2,
+        "installer and uninstaller must clear stale errors immediately before reading /P"
+    );
+
+    let abort_invocation = "!insertmacro AbortCurrentOperation";
+    let abort_macro_start = template_text
+        .find("!macro AbortCurrentOperation")
+        .expect("shared abort macro");
+    let abort_macro_end = template_text[abort_macro_start..]
+        .find("!macroend")
+        .unwrap()
+        + abort_macro_start;
+    let abort_macro_body = &template_text[abort_macro_start..abort_macro_end];
+    let instruction_position = |instruction: &str| {
+        abort_macro_body
+            .lines()
+            .position(|line| line.trim() == instruction)
+            .unwrap_or_else(|| panic!("missing {instruction} in AbortCurrentOperation"))
+    };
+    let set_error_level = instruction_position("SetErrorLevel 1");
+    let passive_mode = instruction_position("${If} $PassiveMode == 1");
+    let quit = instruction_position("Quit");
+    let abort = instruction_position("Abort");
+    assert!(
+        set_error_level < passive_mode && passive_mode < quit && quit < abort,
+        "AbortCurrentOperation must set the exit code, quit passive mode, then abort other modes"
+    );
+    assert!(
+        template_text.matches(abort_invocation).count() >= 10,
+        "all section abort sites must use AbortCurrentOperation"
+    );
+    // 注释中的说明不计入；可执行的 SetErrorLevel 1 只能保留在共享宏中。
+    assert_eq!(
+        template_text
+            .lines()
+            .filter(|line| line.trim() == "SetErrorLevel 1")
+            .count(),
+        1,
+        "SetErrorLevel 1 must only be an executable instruction in AbortCurrentOperation"
+    );
+
+    let early_checks_start = template_text
+        .find("Section EarlyChecks")
+        .expect("early checks section");
+    let early_checks_end = template_text[early_checks_start..]
+        .find("SectionEnd")
+        .unwrap()
+        + early_checks_start;
+    assert!(
+        template_text[early_checks_start..early_checks_end].contains(abort_invocation),
+        "EarlyChecks must use AbortCurrentOperation"
+    );
     assert!(template_text.contains("!insertmacro CheckMainAppRunning \"install\" 10"));
 
     // 进程退出判定必须失败关闭：只有 FindProcess 明确返回 1 才继续，不能把非零值都当成已退出。
@@ -410,6 +478,11 @@ fn windows_installer_configuration_applies_only_to_windows_targets() {
         .expect("process-stop macro");
     let ensure_end = template_text[ensure_start..].find("!macroend").unwrap() + ensure_start;
     let ensure_body = &template_text[ensure_start..ensure_end];
+    assert_eq!(
+        ensure_body.matches(abort_invocation).count(),
+        2,
+        "both EnsureProcessStopped failure paths must use AbortCurrentOperation"
+    );
     assert!(ensure_body.contains("${If} $R0 == 1"));
     assert!(ensure_body.contains("${ElseIf} $R0 == 0"));
     assert!(!ensure_body.contains("${If} $R0 != 0"));
@@ -435,6 +508,11 @@ fn windows_installer_configuration_applies_only_to_windows_targets() {
     let stage_main_end =
         template_text[stage_main_start..].find("!macroend").unwrap() + stage_main_start;
     let stage_main_body = &template_text[stage_main_start..stage_main_end];
+    assert_eq!(
+        stage_main_body.matches(abort_invocation).count(),
+        2,
+        "both StageMainBinary failure paths must use AbortCurrentOperation"
+    );
     let probe = stage_main_body
         .find(r#"FileOpen $R1 "$INSTDIR\${MAINBINARYNAME}.exe" a"#)
         .expect("main binary write probe");
@@ -456,6 +534,20 @@ fn windows_installer_configuration_applies_only_to_windows_targets() {
     assert!(
         stage_main_body
             .contains(r#"StrCpy $StagedMainOld "$INSTDIR\.stale\${MAINBINARYNAME}.exe.$R2.old""#)
+    );
+
+    let stage_helper_start = template_text
+        .find("!macro StageLockedHelperBinary ")
+        .expect("helper binary staging macro");
+    let stage_helper_end = template_text[stage_helper_start..]
+        .find("!macroend")
+        .unwrap()
+        + stage_helper_start;
+    let stage_helper_body = &template_text[stage_helper_start..stage_helper_end];
+    assert_eq!(
+        stage_helper_body.matches(abort_invocation).count(),
+        1,
+        "StageLockedHelperBinary must use AbortCurrentOperation"
     );
 
     let rollback_all_start = template_text
@@ -566,11 +658,25 @@ fn windows_installer_configuration_applies_only_to_windows_targets() {
         "both main extraction failure branches must roll back"
     );
     assert!(
+        install_body[main_extract..helper_extract]
+            .matches(abort_invocation)
+            .count()
+            >= 2,
+        "both main extraction failure branches must use AbortCurrentOperation"
+    );
+    assert!(
         install_body[helper_extract..overwrite_on]
             .matches("!insertmacro RollbackStagedBinaries")
             .count()
             >= 2,
         "both helper extraction failure branches must roll back"
+    );
+    assert!(
+        install_body[helper_extract..overwrite_on]
+            .matches(abort_invocation)
+            .count()
+            >= 2,
+        "both helper extraction failure branches must use AbortCurrentOperation"
     );
 
     let resources = install_body

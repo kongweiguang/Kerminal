@@ -390,6 +390,7 @@ FunctionEnd
 !macroend
 
 Function .onInit
+  ClearErrors
   ${GetOptions} $CMDLINE "/P" $PassiveMode
   IfErrors +2 0
     StrCpy $PassiveMode 1
@@ -427,6 +428,16 @@ Function .onInit
   !endif
 FunctionEnd
 
+; 统一处理中止退出：静默模式由 Abort 立即返回非零；/P 被动模式没有交互关闭按钮，
+; 在 Section 中仅调用 Abort 会停留在 InstFiles 页面等待人工点 Close，因此显式 SetErrorLevel 1 + Quit 立即退出。
+; 调用方在暂存过旧二进制后必须先执行 RollbackStagedBinaries，因为 Quit 不会触发 .onInstFailed。
+!macro AbortCurrentOperation
+  SetErrorLevel 1
+  ${If} $PassiveMode == 1
+    Quit
+  ${EndIf}
+  Abort
+!macroend
 
 Section EarlyChecks
   ; 所有安装模式均读取版本；已有卸载记录但缺失或无法比较版本时不猜测是否允许覆盖。
@@ -450,8 +461,7 @@ Section EarlyChecks
       ${IfThen} $PassiveMode == 1 ${|} Goto early_checks_abort ${|}
       MessageBox MB_OK|MB_ICONSTOP "The installed Kerminal version ($R0) is newer than ${VERSION} or cannot be verified. Installation stopped."
       early_checks_abort:
-      SetErrorLevel 1
-      Abort
+      !insertmacro AbortCurrentOperation
     ${EndIf}
   ${EndIf}
 SectionEnd
@@ -479,8 +489,7 @@ SectionEnd
           Goto kerminal_wait_${LABEL_ID}
         kerminal_abort_${LABEL_ID}:
           DetailPrint "Setup cancelled while ${PROCESS_NAME} was still running. Your existing installation has not been changed."
-          SetErrorLevel 1
-          Abort
+          !insertmacro AbortCurrentOperation
       ${EndIf}
       Sleep 500
       IntOp $1 $1 + 1
@@ -488,8 +497,7 @@ SectionEnd
     ${Else}
       SetDetailsView show
       DetailPrint "FindProcess returned unexpected status '$R0' for ${PROCESS_NAME}; expected 0 (running) or 1 (absent). Setup cannot continue safely."
-      SetErrorLevel 1
-      Abort
+      !insertmacro AbortCurrentOperation
     ${EndIf}
   kerminal_done_${LABEL_ID}:
 !macroend
@@ -603,8 +611,7 @@ Var StagedPluginOld
       kerminal_main_abort:
         !insertmacro RollbackStagedBinaries
         DetailPrint "Setup cancelled because ${MAINBINARYNAME}.exe is running or could not be verified. Your existing installation has not been changed."
-        SetErrorLevel 1
-        Abort
+        !insertmacro AbortCurrentOperation
     ${EndIf}
 
     ; 进程确认 Absent 后，旧文件即使可写也统一改名，保证 File 前 live path 不存在。
@@ -636,8 +643,7 @@ Var StagedPluginOld
         kerminal_main_rename_abort:
           !insertmacro RollbackStagedBinaries
           DetailPrint "Setup cancelled because ${MAINBINARYNAME}.exe could not be replaced. Your existing installation has not been changed."
-          SetErrorLevel 1
-          Abort
+          !insertmacro AbortCurrentOperation
       ${Else}
         StrCpy $StagedMainOld "$INSTDIR\.stale\${MAINBINARYNAME}.exe.$R2.old"
         DetailPrint "Staged ${MAINBINARYNAME}.exe for seamless update; the live path is clear for verified extraction."
@@ -688,8 +694,7 @@ Var StagedPluginOld
           kerminal_stage_abort_${LABEL_ID}:
             !insertmacro RollbackStagedBinaries
             DetailPrint "Setup cancelled because ${FILENAME} could not be replaced. Your existing installation has not been changed."
-            SetErrorLevel 1
-            Abort
+            !insertmacro AbortCurrentOperation
         ${Else}
           StrCpy ${STAGED_PATH_VAR} "$INSTDIR\.stale\${FILENAME}.$R2.old"
           DetailPrint "Staged ${FILENAME} for seamless update; running sessions continue uninterrupted."
@@ -720,16 +725,14 @@ Section Install
   ${If} ${Errors}
     !insertmacro RollbackStagedBinaries
     DetailPrint "Failed to extract ${MAINBINARYNAME}.exe; staged binaries were restored."
-    SetErrorLevel 1
-    Abort
+    !insertmacro AbortCurrentOperation
   ${EndIf}
   ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
     DetailPrint "Verified replacement ${MAINBINARYNAME}.exe."
   ${Else}
     !insertmacro RollbackStagedBinaries
     DetailPrint "${MAINBINARYNAME}.exe is missing after extraction; staged binaries were restored."
-    SetErrorLevel 1
-    Abort
+    !insertmacro AbortCurrentOperation
   ${EndIf}
 
   ; 所有外部辅助二进制必须先于资源完成提取并存在，才能提交热替换。
@@ -739,16 +742,14 @@ Section Install
     ${If} ${Errors}
       !insertmacro RollbackStagedBinaries
       DetailPrint "Failed to extract {{this}}; staged binaries were restored."
-      SetErrorLevel 1
-      Abort
+      !insertmacro AbortCurrentOperation
     ${EndIf}
     ${If} ${FileExists} "$INSTDIR\\{{this}}"
       DetailPrint "Verified replacement {{this}}."
     ${Else}
       !insertmacro RollbackStagedBinaries
       DetailPrint "{{this}} is missing after extraction; staged binaries were restored."
-      SetErrorLevel 1
-      Abort
+      !insertmacro AbortCurrentOperation
     ${EndIf}
   {{/each}}
   SetOverwrite on
@@ -845,6 +846,7 @@ Function .onInstSuccess
 FunctionEnd
 
 Function un.onInit
+  ClearErrors
   ${GetOptions} $CMDLINE "/P" $PassiveMode
   IfErrors +2 0
     StrCpy $PassiveMode 1
