@@ -1052,10 +1052,19 @@ impl X11Client {
                         // hence we fall back to handle_event
                         log::error!("XIMClientError: {}", err);
                         let mut state = self.0.borrow_mut();
+                        let was_composing = state.composing;
+                        let xim_window = state.xim_handler.as_ref().map(|handler| handler.window);
+                        state.composing = false;
                         state.take_xim();
                         // 连接已失效，在途转发不会再回调；保留标记只会污染之后的按键。
                         state.forwarded_key_presses.clear();
                         drop(state);
+                        // 先保存组合窗口再拆除 XIM，释放借用后删除标记，避免 RefCell 重复借用。
+                        if was_composing {
+                            if let Some(window) = xim_window.and_then(|win| self.get_window(win)) {
+                                window.handle_ime_delete();
+                            }
+                        }
                         self.handle_event_with_repeat(event, key_press_is_repeat);
                     }
                 }
@@ -1134,7 +1143,9 @@ impl X11Client {
             compose_state.reset();
         }
         if let Some(mut ximc) = state.ximc.take() {
-            if let Some(xim_handler) = state.xim_handler.as_ref() {
+            if let Some(xim_handler) = state.xim_handler.as_mut() {
+                // 重置 IC 前清空增量缓冲，避免后续回复沿用已经失效的字符偏移。
+                xim_handler.clear_preedit();
                 ximc.reset_ic(xim_handler.im_id, xim_handler.ic_id).ok();
             } else {
                 log::error!("bug: xim handler not set in reset_ime");
@@ -1833,6 +1844,9 @@ impl X11Client {
             XimCallbackEvent::XimPreeditEvent(window, text) => {
                 self.xim_handle_preedit(window, text);
             }
+            XimCallbackEvent::XimPreeditDone(window) => {
+                self.xim_handle_preedit_done(window);
+            }
         };
     }
 
@@ -1945,6 +1959,16 @@ impl X11Client {
         let mut state = self.0.borrow_mut();
         state.restore_xim(ximc, xim_handler);
         drop(state);
+        Some(())
+    }
+
+    /// 预编辑结束时清除组合状态并删除标记文本；窗口不存在也不能残留 composing。
+    fn xim_handle_preedit_done(&self, window: xproto::Window) -> Option<()> {
+        let mut state = self.0.borrow_mut();
+        state.composing = false;
+        drop(state);
+        let window = self.get_window(window)?;
+        window.handle_ime_delete();
         Some(())
     }
 

@@ -27,6 +27,9 @@
 
 extern crate alloc;
 
+use alloc::vec;
+use alloc::vec::Vec;
+
 #[cfg(feature = "std")]
 extern crate std;
 
@@ -54,6 +57,23 @@ pub use crate::server::{
 pub type AHashMap<K, V> = hashbrown::HashMap<K, V, ahash::RandomState>;
 pub use xim_parser::*;
 
+/// 将客户端消息拆成 20 字节帧；最后一帧补零，空输入也生成一帧协议消息。
+pub(crate) fn client_message_frames(buf: &[u8]) -> Vec<(bool, [u8; 20])> {
+    if buf.is_empty() {
+        return vec![(false, [0; 20])];
+    }
+
+    let mut frames = Vec::new();
+    let mut chunks = buf.chunks(20).peekable();
+    while let Some(chunk) = chunks.next() {
+        let is_more = chunks.peek().is_some();
+        let mut frame = [0; 20];
+        frame[..chunk.len()].copy_from_slice(chunk);
+        frames.push((is_more, frame));
+    }
+    frames
+}
+
 #[allow(non_snake_case, dead_code)]
 struct Atoms<Atom> {
     XIM_SERVERS: Atom,
@@ -61,9 +81,11 @@ struct Atoms<Atom> {
     TRANSPORT: Atom,
     XIM_XCONNECT: Atom,
     XIM_PROTOCOL: Atom,
+    XIM_MOREDATA: Atom,
 }
 
 impl<Atom> Atoms<Atom> {
+    /// 使用不带 NUL 的名称初始化 XIM 原子，包含多帧消息所需的 MOREDATA。
     #[allow(unused)]
     pub fn new<E, F>(f: F) -> Result<Self, E>
     where
@@ -75,9 +97,11 @@ impl<Atom> Atoms<Atom> {
             TRANSPORT: f("TRANSPORT")?,
             XIM_XCONNECT: f("_XIM_XCONNECT")?,
             XIM_PROTOCOL: f("_XIM_PROTOCOL")?,
+            XIM_MOREDATA: f("_XIM_MOREDATA")?,
         })
     }
 
+    /// 使用以 NUL 结尾的名称初始化 XIM 原子，供 Xlib 查询接口复用。
     #[allow(unused)]
     pub fn new_null<E, F>(f: F) -> Result<Self, E>
     where
@@ -89,6 +113,65 @@ impl<Atom> Atoms<Atom> {
             TRANSPORT: f("TRANSPORT\0")?,
             XIM_XCONNECT: f("_XIM_XCONNECT\0")?,
             XIM_PROTOCOL: f("_XIM_PROTOCOL\0")?,
+            XIM_MOREDATA: f("_XIM_MOREDATA\0")?,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::client_message_frames;
+    use alloc::vec::Vec;
+
+    /// 构造测试期望的补零帧，保持边界断言独立于生产分帧逻辑。
+    fn padded_frame(bytes: &[u8]) -> [u8; 20] {
+        let mut frame = [0; 20];
+        frame[..bytes.len()].copy_from_slice(bytes);
+        frame
+    }
+
+    /// 覆盖空输入、整帧边界和多帧尾部补零及 MOREDATA 标记。
+    #[test]
+    fn client_message_frames_cover_boundary_lengths() {
+        let cases = [(0usize, 1usize), (1, 1), (20, 1), (21, 2), (40, 2), (45, 3)];
+
+        for &(len, expected_count) in &cases {
+            let input: Vec<u8> = (0..len).map(|index| (index % 251) as u8).collect();
+            let frames = client_message_frames(&input);
+            assert_eq!(
+                frames.len(),
+                expected_count,
+                "unexpected frame count for length {}",
+                len
+            );
+
+            for (index, (is_more, frame)) in frames.iter().enumerate() {
+                assert_eq!(
+                    *is_more,
+                    index + 1 < expected_count,
+                    "unexpected MOREDATA flag for length {} frame {}",
+                    len,
+                    index
+                );
+
+                let start = index * 20;
+                let end = core::cmp::min(start + 20, len);
+                let expected = padded_frame(&input[start..end]);
+                assert_eq!(
+                    frame, &expected,
+                    "unexpected payload for length {} frame {}",
+                    len, index
+                );
+
+                if end - start < 20 {
+                    assert!(
+                        frame[end - start..].iter().all(|byte| *byte == 0),
+                        "missing zero padding for length {} frame {}",
+                        len,
+                        index
+                    );
+                }
+            }
+        }
     }
 }

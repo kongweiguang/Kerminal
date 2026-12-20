@@ -40,6 +40,9 @@ matching nonzero axis delta was dispatched (using the 0.3.14
 creation prefers a 24-bit opaque visual when `_NET_WM_CM_S<screen>` confirms no
 compositor is present, and `X11Window` implements `supports_visibility_control`
 and `set_window_visibility` via `map_window` / `unmap_window`.
+The XIM patch applies incremental preedit draws by character index, handles
+`PreeditDone`, and clears stale preedit/composing state on reset, disconnect,
+and error teardown.
 
 Protocol behavior was checked against `wayland-protocols` `xdg-shell.xml` and
 upstream `gpui-pre-linux 0.3.14`. The original crate manifest, source files,

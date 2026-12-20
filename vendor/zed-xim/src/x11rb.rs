@@ -8,7 +8,7 @@
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use std::{convert::TryInto, rc::Rc, sync::Arc};
+use std::{rc::Rc, sync::Arc};
 use x11rb::protocol::xproto::EventMask;
 
 #[cfg(feature = "x11rb-client")]
@@ -22,7 +22,7 @@ use crate::AHashMap;
 #[cfg(feature = "x11rb-client")]
 use xim_parser::{Attr, AttributeName};
 
-use crate::Atoms;
+use crate::{client_message_frames, Atoms};
 
 #[cfg(feature = "x11rb-xcb")]
 use x11rb::xcb_ffi::XCBConnection;
@@ -282,7 +282,7 @@ impl<C: HasConnection> X11rbServer<C> {
                         ClientMessageEvent {
                             format: 32,
                             type_: self.atoms.XIM_XCONNECT,
-                            data: [com_win, 0, 0, 0, 0].into(),
+                            data: [com_win, 0, 0, 20, 0].into(),
                             response_type: CLIENT_MESSAGE_EVENT,
                             sequence: 0,
                             window: client_win,
@@ -686,6 +686,7 @@ impl<C: HasConnection> ClientCore for X11rbClient<C> {
     }
 }
 
+/// 小消息按 20 字节帧发送，大消息沿用属性传输，避免截断或转换 panic。
 fn send_req_impl<C: HasConnection, E: From<ConnectionError> + From<ReplyError>>(
     c: &C,
     atoms: &Atoms<Atom>,
@@ -704,24 +705,25 @@ fn send_req_impl<C: HasConnection, E: From<ConnectionError> + From<ReplyError>>(
     xim_parser::write(req, buf);
 
     if buf.len() < transport_max {
-        if buf.len() > 20 {
-            todo!("multi-CM");
+        for (is_more, frame) in client_message_frames(buf.as_slice()) {
+            c.conn().send_event(
+                false,
+                target,
+                EventMask::NO_EVENT,
+                ClientMessageEvent {
+                    response_type: CLIENT_MESSAGE_EVENT,
+                    data: frame.into(),
+                    format: 8,
+                    sequence: 0,
+                    type_: if is_more {
+                        atoms.XIM_MOREDATA
+                    } else {
+                        atoms.XIM_PROTOCOL
+                    },
+                    window: target,
+                },
+            )?;
         }
-        buf.resize(20, 0);
-        let buf: [u8; 20] = buf.as_slice().try_into().unwrap();
-        c.conn().send_event(
-            false,
-            target,
-            EventMask::NO_EVENT,
-            ClientMessageEvent {
-                response_type: CLIENT_MESSAGE_EVENT,
-                data: buf.into(),
-                format: 8,
-                sequence: 0,
-                type_: atoms.XIM_PROTOCOL,
-                window: target,
-            },
-        )?;
     } else {
         let prop = c
             .conn()

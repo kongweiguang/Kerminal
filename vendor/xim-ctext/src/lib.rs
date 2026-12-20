@@ -208,7 +208,8 @@ fn decode_gr_pair(
 /// 按当前 G0 集合解码一个 GL 字节；JIS Roman 仅映射日元符和上划线。
 ///
 /// 其余可打印字符与 ASCII 相同；这样既保留 JIS X 0201 Roman 的两个标准差异，
-/// 又避免把反斜杠和波浪线静默误码。
+/// 又避免把反斜杠和波浪线静默误码。0x20 在所有 G0 集合中都是 ASCII 空格，
+/// 必须先于 94x94 双字节解码处理，避免被误判为非法前导字节。
 fn decode_gl(
     charset: GlCharset,
     bytes: &[u8],
@@ -218,6 +219,10 @@ fn decode_gl(
     let first = *bytes.get(index).ok_or(DecodeError::InvalidEncoding)?;
     if !matches!(first, 0x20..=0x7E) {
         return Err(DecodeError::InvalidEncoding);
+    }
+    if first == 0x20 {
+        output.push(' ');
+        return Ok(index + 1);
     }
 
     match charset {
@@ -303,7 +308,8 @@ fn decode_utf8_segment(
 /// 解析一个 escape 序列并只修改其明确指定的 G0 或 G1 状态。
 ///
 /// 已知前缀缺少最终字节视为 InvalidEncoding；完整但未知的 designation 视为
-/// UnsupportedEncoding。扩展段不尝试按 UTF-8 或私有编码猜测解码。
+/// UnsupportedEncoding。0x24 分支同时支持三字节 G0 和四字节 G0/G1 形式；
+/// 扩展段不尝试按 UTF-8 或私有编码猜测解码。
 fn parse_escape(
     bytes: &[u8],
     index: usize,
@@ -333,8 +339,17 @@ fn parse_escape(
         }
         0x24 => {
             let intermediate = *bytes.get(index + 2).ok_or(DecodeError::InvalidEncoding)?;
-            if !matches!(intermediate, 0x28 | 0x29) {
-                return Err(DecodeError::UnsupportedEncoding);
+            match intermediate {
+                0x41 => {
+                    *gl = GlCharset::Gb2312;
+                    return Ok(index + 3);
+                }
+                0x42 | 0x40 => {
+                    *gl = GlCharset::JisX0208;
+                    return Ok(index + 3);
+                }
+                0x28 | 0x29 => {}
+                _ => return Err(DecodeError::UnsupportedEncoding),
             }
             let final_byte = *bytes.get(index + 3).ok_or(DecodeError::InvalidEncoding)?;
             if intermediate == 0x28 {
@@ -378,15 +393,18 @@ fn parse_escape(
 
 /// 以独立的 G0/GL 和 G1/GR 状态逐段解码整段 X11 Compound Text。
 ///
-/// 无 ESC 时保留裸 UTF-8 快速路径。含 ESC 时，C0（不含 ESC、SI、SO）和 DEL
-/// 保留为同码位控制字符；不支持的锁定移位返回 UnsupportedEncoding，C1 字节及
-/// 非法 charset 字节返回 InvalidEncoding，避免把控制序列误当作可见文本。
+/// 无 ESC 时优先尝试裸 UTF-8，失败后回退到同一初始状态机以接受 Latin-1。
+/// 状态机中 C0（不含 ESC、SI、SO）和 DEL 保留为同码位控制字符；不支持的锁定
+/// 移位返回 UnsupportedEncoding，C1 字节及非法 charset 字节返回 InvalidEncoding，
+/// 避免把控制序列误当作可见文本。
 pub fn compound_text_to_utf8(bytes: &[u8]) -> Result<String, DecodeError> {
     if bytes.is_empty() {
         return Ok(String::new());
     }
     if !bytes.contains(&ESC) {
-        return Ok(String::from_utf8(bytes.to_vec())?);
+        if let Ok(text) = String::from_utf8(bytes.to_vec()) {
+            return Ok(text);
+        }
     }
 
     let mut output = String::with_capacity(bytes.len());
@@ -440,7 +458,7 @@ mod tests {
         assert_eq!(crate::compound_text_to_utf8(COMP).unwrap(), UTF8);
     }
 
-    /// 验证空输入、普通 ASCII、无 ESC 的裸 UTF-8 及裸输入的 UTF-8 错误。
+    /// 验证空输入、裸 UTF-8 优先、无 ESC 的 Latin-1 回退及 C1 拒绝。
     #[test]
     fn empty_ascii_and_bare_utf8() {
         assert_eq!(crate::compound_text_to_utf8(b"").unwrap(), "");
@@ -452,10 +470,36 @@ mod tests {
             crate::compound_text_to_utf8("你好，世界".as_bytes()).unwrap(),
             "你好，世界"
         );
-        assert!(matches!(
-            crate::compound_text_to_utf8(&[0xFF]),
-            Err(crate::DecodeError::Utf8Error(_))
-        ));
+        assert_eq!(crate::compound_text_to_utf8(b"caf\xE9").unwrap(), "café");
+        assert_eq!(crate::compound_text_to_utf8(&[0xFF]).unwrap(), "\u{00FF}");
+        for &byte in &[0x80, 0x9F] {
+            assert!(matches!(
+                crate::compound_text_to_utf8(&[byte]),
+                Err(crate::DecodeError::InvalidEncoding)
+            ));
+        }
+    }
+
+    /// 验证三字节 G0 designation 与既有四字节形式解码相同文本。
+    #[test]
+    fn three_byte_g0_designations() {
+        const GB2312: &[u8] = &[0x1B, 0x24, 0x41, 0x56, 0x50, 0x4E, 0x44];
+        const JIS_B: &[u8] = &[0x1B, 0x24, 0x42, 0x45, 0x6C, 0x35, 0x7E];
+        const JIS_AT: &[u8] = &[0x1B, 0x24, 0x40, 0x45, 0x6C, 0x35, 0x7E];
+        assert_eq!(crate::compound_text_to_utf8(GB2312).unwrap(), "中文");
+        assert_eq!(crate::compound_text_to_utf8(JIS_B).unwrap(), "東京");
+        assert_eq!(crate::compound_text_to_utf8(JIS_AT).unwrap(), "東京");
+    }
+
+    /// 验证 94x94 GL 集合中的 0x20 始终解码为 ASCII 空格。
+    #[test]
+    fn gl_spaces_in_multibyte_charsets() {
+        const GB2312: &[u8] = &[0x1B, 0x24, 0x28, 0x41, 0x56, 0x50, 0x20, 0x4E, 0x44];
+        const JIS: &[u8] = &[0x1B, 0x24, 0x28, 0x42, 0x45, 0x6C, 0x20, 0x35, 0x7E];
+        const KOREAN: &[u8] = &[0x1B, 0x24, 0x28, 0x43, 0x30, 0x21, 0x20, 0x33, 0x2A];
+        assert_eq!(crate::compound_text_to_utf8(GB2312).unwrap(), "中 文");
+        assert_eq!(crate::compound_text_to_utf8(JIS).unwrap(), "東 京");
+        assert_eq!(crate::compound_text_to_utf8(KOREAN).unwrap(), "가 나");
     }
 
     /// 验证 GB2312 的 GL 高位转换和 GR 直接双字节解码。

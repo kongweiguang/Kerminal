@@ -25,6 +25,7 @@ exclude = [
     "vendor/single-application",
     "vendor/cargo-packager-updater",
     "vendor/xim-ctext",
+    "vendor/xim-parser",
     "vendor/zed-xim",
 ]
 
@@ -229,5 +230,6 @@ portable-pty = { path = "vendor/portable-pty" }
 russh = { path = "vendor/russh" }
 single-application = { path = "vendor/single-application" }
 xim-ctext = { path = "vendor/xim-ctext" }
+xim-parser = { path = "vendor/xim-parser" }
 zed-xim = { path = "vendor/zed-xim" }
 

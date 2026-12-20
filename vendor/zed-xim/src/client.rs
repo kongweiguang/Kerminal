@@ -28,20 +28,34 @@ fn decode_compound_text(context: &str, bytes: &[u8]) -> Option<String> {
     }
 }
 
-/// 按 XIM 同步提交约定回复服务端；非同步事件不产生额外请求。
-fn send_sync_reply_if_needed<C: ClientCore>(
+/// 同步请求即使处理失败也尝试回复；双错误时记录回复失败并优先返回处理器错误。
+fn finish_synchronous<C: ClientCore>(
     client: &mut C,
     input_method_id: u16,
     input_context_id: u16,
-    syncronous: bool,
+    synchronous: bool,
+    handler_result: Result<(), ClientError>,
+    context: &str,
 ) -> Result<(), ClientError> {
-    if syncronous {
-        client.send_req(Request::SyncReply {
-            input_method_id,
-            input_context_id,
-        })
-    } else {
-        Ok(())
+    if !synchronous {
+        return handler_result;
+    }
+
+    let sync_result = client.send_req(Request::SyncReply {
+        input_method_id,
+        input_context_id,
+    });
+    match (handler_result, sync_result) {
+        (Err(err), Err(sync_err)) => {
+            log::warn!(
+                "Failed to send XIM SyncReply for {} after handler error: {}",
+                context,
+                sync_err
+            );
+            Err(err)
+        }
+        (Err(err), _) => Err(err),
+        (Ok(()), sync_result) => sync_result,
     }
 }
 
@@ -178,8 +192,7 @@ pub fn handle_request<C: ClientCore>(
                 Some(text) => text,
                 None => return Ok(()),
             };
-            handler.handle_reset_ic(client, input_method_id, input_context_id, &preedit_string);
-            Ok(())
+            handler.handle_reset_ic(client, input_method_id, input_context_id, &preedit_string)
         }
         Request::Error { code, detail, .. } => Err(ClientError::XimError(code, detail)),
         Request::ForwardEvent {
@@ -189,22 +202,21 @@ pub fn handle_request<C: ClientCore>(
             flag,
             ..
         } => {
-            handler.handle_forward_event(
+            let handler_result = handler.handle_forward_event(
                 client,
                 input_method_id,
                 input_context_id,
                 flag,
                 client.deserialize_event(&xev),
-            )?;
-
-            if flag.contains(ForwardEventFlag::SYNCHRONOUS) {
-                client.send_req(Request::SyncReply {
-                    input_method_id,
-                    input_context_id,
-                })?;
-            }
-
-            Ok(())
+            );
+            finish_synchronous(
+                client,
+                input_method_id,
+                input_context_id,
+                flag.contains(ForwardEventFlag::SYNCHRONOUS),
+                handler_result,
+                "ForwardEvent",
+            )
         }
         Request::Commit {
             input_method_id,
@@ -216,7 +228,14 @@ pub fn handle_request<C: ClientCore>(
                 syncronous,
             } => {
                 log::warn!("Keysym commit is not supported");
-                send_sync_reply_if_needed(client, input_method_id, input_context_id, syncronous)
+                finish_synchronous(
+                    client,
+                    input_method_id,
+                    input_context_id,
+                    syncronous,
+                    Ok(()),
+                    "Commit",
+                )
             }
             CommitData::Chars {
                 commited,
@@ -228,32 +247,46 @@ pub fn handle_request<C: ClientCore>(
                     }
                     None => Ok(()),
                 };
-
-                if syncronous {
-                    // 同步提交即使解码或回调失败也必须尝试回复，避免服务端持续等待。
-                    let sync_result = client.send_req(Request::SyncReply {
+                finish_synchronous(
+                    client,
+                    input_method_id,
+                    input_context_id,
+                    syncronous,
+                    handler_result,
+                    "Commit",
+                )
+            }
+            CommitData::Both {
+                keysym: _,
+                commited,
+                syncronous,
+            } => {
+                if !commited.is_empty() {
+                    let handler_result = match decode_compound_text("Commit", &commited) {
+                        Some(text) => {
+                            handler.handle_commit(client, input_method_id, input_context_id, &text)
+                        }
+                        None => Ok(()),
+                    };
+                    finish_synchronous(
+                        client,
                         input_method_id,
                         input_context_id,
-                    });
-                    return match (handler_result, sync_result) {
-                        // 双错误时保留处理器错误，同时记录同步回复失败，避免静默丢失传输故障。
-                        (Err(err), Err(sync_err)) => {
-                            log::warn!(
-                                "Failed to send XIM SyncReply after commit handler error: {}",
-                                sync_err
-                            );
-                            Err(err)
-                        }
-                        (Err(err), _) => Err(err),
-                        (Ok(()), res) => res,
-                    };
+                        syncronous,
+                        handler_result,
+                        "Commit",
+                    )
+                } else {
+                    log::warn!("Both commit data without text is not supported");
+                    finish_synchronous(
+                        client,
+                        input_method_id,
+                        input_context_id,
+                        syncronous,
+                        Ok(()),
+                        "Commit",
+                    )
                 }
-
-                handler_result
-            }
-            CommitData::Both { syncronous, .. } => {
-                log::warn!("Both commit data is not supported");
-                send_sync_reply_if_needed(client, input_method_id, input_context_id, syncronous)
             }
         },
         Request::Sync {
@@ -714,6 +747,31 @@ mod tests {
         }
     }
 
+    /// 构造用于验证同步转发回复的请求和固定 XEvent。
+    fn forward_event_request(flag: ForwardEventFlag) -> Request {
+        Request::ForwardEvent {
+            input_method_id: INPUT_METHOD_ID,
+            input_context_id: INPUT_CONTEXT_ID,
+            flag,
+            serial_number: 0,
+            xev: xim_parser::XEvent {
+                response_type: 0,
+                detail: 0,
+                sequence: 0,
+                time: 0,
+                root: 0,
+                event: 0,
+                child: 0,
+                root_x: 0,
+                root_y: 0,
+                event_x: 0,
+                event_y: 0,
+                state: 0,
+                same_screen: false,
+            },
+        }
+    }
+
     /// 构造测试期望的同步回复请求。
     fn sync_reply_request() -> Request {
         Request::SyncReply {
@@ -731,8 +789,17 @@ mod tests {
         }
     }
 
+    /// 断言处理器返回的 InvalidReply，避免与 MockClient 的传输错误混淆。
+    fn assert_invalid_reply(result: Result<(), ClientError>) {
+        match result {
+            Err(ClientError::InvalidReply) => {}
+            _ => panic!("expected InvalidReply"),
+        }
+    }
+
     struct MockClient {
         sent_requests: Vec<Request>,
+        fail_sync_reply: bool,
         ic_attributes: AHashMap<AttributeName, u16>,
         im_attributes: AHashMap<AttributeName, u16>,
     }
@@ -742,6 +809,7 @@ mod tests {
         fn new() -> Self {
             Self {
                 sent_requests: Vec::new(),
+                fail_sync_reply: false,
                 ic_attributes: AHashMap::default(),
                 im_attributes: AHashMap::default(),
             }
@@ -770,8 +838,16 @@ mod tests {
         }
 
         fn send_req(&mut self, req: Request) -> Result<(), ClientError> {
+            let is_sync_reply = match &req {
+                Request::SyncReply { .. } => true,
+                _ => false,
+            };
             self.sent_requests.push(req);
-            Ok(())
+            if self.fail_sync_reply && is_sync_reply {
+                Err(ClientError::UnsupportedTransport)
+            } else {
+                Ok(())
+            }
         }
     }
 
@@ -780,7 +856,10 @@ mod tests {
         commits: Vec<String>,
         preedit_draws: Vec<String>,
         reset_ic_calls: Vec<String>,
+        forward_event_calls: usize,
         fail_commit: bool,
+        fail_forward_event: bool,
+        fail_reset_ic: bool,
     }
 
     impl ClientHandler<MockClient> for MockHandler {
@@ -793,6 +872,22 @@ mod tests {
         ) -> Result<(), ClientError> {
             self.commits.push(text.into());
             if self.fail_commit {
+                Err(ClientError::InvalidReply)
+            } else {
+                Ok(())
+            }
+        }
+
+        fn handle_forward_event(
+            &mut self,
+            _client: &mut MockClient,
+            _input_method_id: u16,
+            _input_context_id: u16,
+            _flag: ForwardEventFlag,
+            _xev: xim_parser::XEvent,
+        ) -> Result<(), ClientError> {
+            self.forward_event_calls += 1;
+            if self.fail_forward_event {
                 Err(ClientError::InvalidReply)
             } else {
                 Ok(())
@@ -823,7 +918,11 @@ mod tests {
             preedit_text: &str,
         ) -> Result<(), ClientError> {
             self.reset_ic_calls.push(preedit_text.into());
-            Ok(())
+            if self.fail_reset_ic {
+                Err(ClientError::InvalidReply)
+            } else {
+                Ok(())
+            }
         }
     }
 
@@ -928,52 +1027,204 @@ mod tests {
         assert_sync_reply(&client, true);
     }
 
-    /// Keysym 和 Both 变体遵循相同的同步回复开关，且不调用字符提交回调。
+    /// Keysym 仍不支持文本回调，但必须遵守同步回复开关。
     #[test]
-    fn unsupported_commit_variants_preserve_sync_reply_semantics() {
-        let cases = vec![
-            (
-                CommitData::Keysym {
-                    keysym: 1,
-                    syncronous: true,
-                },
-                true,
-            ),
-            (
-                CommitData::Keysym {
-                    keysym: 1,
-                    syncronous: false,
-                },
-                false,
-            ),
-            (
-                CommitData::Both {
-                    keysym: 1,
-                    commited: vec![0xff],
-                    syncronous: true,
-                },
-                true,
-            ),
-            (
-                CommitData::Both {
-                    keysym: 1,
-                    commited: vec![0xff],
-                    syncronous: false,
-                },
-                false,
-            ),
-        ];
-
-        for (data, synchronous) in cases {
+    fn keysym_commit_preserves_sync_reply_semantics() {
+        for &syncronous in &[false, true] {
             let mut client = MockClient::new();
             let mut handler = MockHandler::default();
 
-            let result = handle_request(&mut client, &mut handler, commit_request(data));
+            let result = handle_request(
+                &mut client,
+                &mut handler,
+                commit_request(CommitData::Keysym {
+                    keysym: 1,
+                    syncronous,
+                }),
+            );
 
             assert!(result.is_ok());
             assert!(handler.commits.is_empty());
-            assert_sync_reply(&client, synchronous);
+            assert_sync_reply(&client, syncronous);
         }
+    }
+
+    /// ResetIcReply 必须把处理器错误返回给调用方。
+    #[test]
+    fn reset_ic_reply_propagates_handler_error() {
+        let mut client = MockClient::new();
+        let mut handler = MockHandler {
+            fail_reset_ic: true,
+            ..MockHandler::default()
+        };
+        let text = "reset";
+        let encoded = xim_ctext::utf8_to_compound_text(text);
+
+        let result = handle_request(&mut client, &mut handler, reset_ic_request(&encoded));
+
+        assert_invalid_reply(result);
+        assert_eq!(handler.reset_ic_calls, vec![String::from(text)]);
+        assert_sync_reply(&client, false);
+    }
+
+    /// 同步 ForwardEvent 在处理器失败后仍必须尝试 SyncReply。
+    #[test]
+    fn synchronous_forward_event_replies_after_handler_error() {
+        let mut client = MockClient::new();
+        let mut handler = MockHandler {
+            fail_forward_event: true,
+            ..MockHandler::default()
+        };
+
+        let result = handle_request(
+            &mut client,
+            &mut handler,
+            forward_event_request(ForwardEventFlag::SYNCHRONOUS),
+        );
+
+        assert_invalid_reply(result);
+        assert_eq!(handler.forward_event_calls, 1);
+        assert_sync_reply(&client, true);
+    }
+
+    /// 非同步 ForwardEvent 不发送 SyncReply，并保留处理器错误。
+    #[test]
+    fn non_synchronous_forward_event_does_not_reply() {
+        let mut client = MockClient::new();
+        let mut handler = MockHandler {
+            fail_forward_event: true,
+            ..MockHandler::default()
+        };
+
+        let result = handle_request(
+            &mut client,
+            &mut handler,
+            forward_event_request(ForwardEventFlag::empty()),
+        );
+
+        assert_invalid_reply(result);
+        assert_eq!(handler.forward_event_calls, 1);
+        assert_sync_reply(&client, false);
+    }
+
+    /// Both 的有效文本应进入提交回调，并分别尊重同步和非同步语义。
+    #[test]
+    fn both_commit_dispatches_valid_text_and_respects_synchronous() {
+        for &syncronous in &[false, true] {
+            let mut client = MockClient::new();
+            let mut handler = MockHandler::default();
+            let text = "both text";
+
+            let result = handle_request(
+                &mut client,
+                &mut handler,
+                commit_request(CommitData::Both {
+                    keysym: 1,
+                    commited: xim_ctext::utf8_to_compound_text(text),
+                    syncronous,
+                }),
+            );
+
+            assert!(result.is_ok());
+            assert_eq!(handler.commits, vec![String::from(text)]);
+            assert_sync_reply(&client, syncronous);
+        }
+    }
+
+    /// Both 的不可解码文本应跳过回调，但同步时仍发送 SyncReply。
+    #[test]
+    fn both_commit_skips_undecodable_text_and_replies() {
+        for bytes in undecodable_samples() {
+            let mut client = MockClient::new();
+            let mut handler = MockHandler::default();
+
+            let result = handle_request(
+                &mut client,
+                &mut handler,
+                commit_request(CommitData::Both {
+                    keysym: 1,
+                    commited: bytes.to_vec(),
+                    syncronous: true,
+                }),
+            );
+
+            assert!(result.is_ok());
+            assert!(handler.commits.is_empty());
+            assert_sync_reply(&client, true);
+        }
+    }
+
+    /// Both 的空文本应跳过回调，但同步时仍发送 SyncReply。
+    #[test]
+    fn both_commit_without_text_still_replies() {
+        let mut client = MockClient::new();
+        let mut handler = MockHandler::default();
+
+        let result = handle_request(
+            &mut client,
+            &mut handler,
+            commit_request(CommitData::Both {
+                keysym: 1,
+                commited: Vec::new(),
+                syncronous: true,
+            }),
+        );
+
+        assert!(result.is_ok());
+        assert!(handler.commits.is_empty());
+        assert_sync_reply(&client, true);
+    }
+
+    /// Both 的有效文本在处理器失败时仍必须发送 SyncReply。
+    #[test]
+    fn both_commit_handler_error_still_replies() {
+        let mut client = MockClient::new();
+        let mut handler = MockHandler {
+            fail_commit: true,
+            ..MockHandler::default()
+        };
+        let text = "both failure";
+
+        let result = handle_request(
+            &mut client,
+            &mut handler,
+            commit_request(CommitData::Both {
+                keysym: 1,
+                commited: xim_ctext::utf8_to_compound_text(text),
+                syncronous: true,
+            }),
+        );
+
+        assert_invalid_reply(result);
+        assert_eq!(handler.commits, vec![String::from(text)]);
+        assert_sync_reply(&client, true);
+    }
+
+    /// 处理器与 SyncReply 同时失败时，必须保留处理器错误。
+    #[test]
+    fn double_error_preserves_handler_error() {
+        let mut client = MockClient {
+            fail_sync_reply: true,
+            ..MockClient::new()
+        };
+        let mut handler = MockHandler {
+            fail_commit: true,
+            ..MockHandler::default()
+        };
+        let text = "double failure";
+
+        let result = handle_request(
+            &mut client,
+            &mut handler,
+            commit_request(CommitData::Chars {
+                commited: xim_ctext::utf8_to_compound_text(text),
+                syncronous: true,
+            }),
+        );
+
+        assert_invalid_reply(result);
+        assert_eq!(handler.commits, vec![String::from(text)]);
+        assert_sync_reply(&client, true);
     }
 
     /// 合法 UTF-8 复合文本仍按原文传递给三类处理器。

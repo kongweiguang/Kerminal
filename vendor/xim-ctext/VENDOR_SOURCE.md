@@ -16,6 +16,11 @@ silently inserting replacement characters. The public API and UTF-8 encoder
 remain unchanged. An empty `[workspace]` table keeps this vendored crate's
 locked builds independent of the enclosing workspace.
 
+When no ESC is present, failed bare UTF-8 decoding falls back to the initial
+ASCII/Latin-1 Compound Text state. GL `0x20` is always treated as ASCII space,
+and the 3-byte `ESC $ A`, `ESC $ B`, and `ESC $ @` G0 designations are accepted
+alongside the existing 4-byte forms.
+
 For ISO-8859-9, the decoder uses `encoding_rs::WINDOWS_1254` because
 `encoding_rs` does not export `ISO_8859_9`; the two mappings are identical for
 the accepted GR range `0xA0..=0xFF`.
