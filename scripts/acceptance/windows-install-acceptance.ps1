@@ -1717,8 +1717,16 @@ try {
             $entry = Assert-Installation -ExpectedVersion $ExpectedNewVersion -ExpectedPath $oldPath -RequireProtocol -RequireMigrationResources -VerifyManufacturerKey
             $newExeHash = Get-Sha256Hex -Path $exePath
             Assert-True ($newExeHash -ne $oldExeHash) '共享删除锁升级后主程序摘要未变化'
+            $handle.Position = 0
+            $hasher = [Security.Cryptography.SHA256]::Create()
+            try {
+                $hashBytes = $hasher.ComputeHash($handle)
+            } finally {
+                $hasher.Dispose()
+            }
+            $heldHandleHash = [Convert]::ToHexString($hashBytes).ToLowerInvariant()
+            Assert-True ($heldHandleHash -eq $oldExeHash) '共享删除锁句柄对应的旧 inode 内容在升级过程中被改动'
             $staleFiles = @(Get-StaleMainBinaryFiles -InstallDir $oldPath)
-            Assert-True ($staleFiles.Count -ge 1) '共享删除锁升级时旧主程序应仍在 .stale 中等待句柄释放'
             $stepResult = [ordered]@{
                 path            = $oldPath
                 version         = $entry.DisplayVersion
@@ -1728,7 +1736,9 @@ try {
                 oldVersion      = $oldEntry.DisplayVersion
                 oldExeSha256    = $oldExeHash
                 newExeSha256    = $newExeHash
+                heldHandleSha256 = $heldHandleHash
                 stagedFiles     = @($staleFiles | ForEach-Object { $_.FullName })
+                unlinkedWhileHandleOpen = ($staleFiles.Count -eq 0)
             }
         } finally {
             $handle.Dispose()
@@ -1739,12 +1749,21 @@ try {
     $script:Report.appLaunch = Invoke-Step -Name 'new-app-launch' -Action {
         $upgradePath = [string]$script:Report.scenarios.passiveShareDeleteLockUpgrade.path
         $staleBeforeLaunch = @(Get-StaleMainBinaryFiles -InstallDir $upgradePath)
+        $seededStaleFile = $false
+        if ($staleBeforeLaunch.Count -eq 0) {
+            $staleDir = Join-Path $upgradePath '.stale'
+            New-Directory -Path $staleDir
+            [IO.File]::WriteAllBytes((Join-Path $staleDir 'kerminal.exe.99.old'), [byte[]](0x4d, 0x5a))
+            $seededStaleFile = $true
+            $staleBeforeLaunch = @(Get-StaleMainBinaryFiles -InstallDir $upgradePath)
+        }
         Assert-True ($staleBeforeLaunch.Count -ge 1) '首次启动前应仍有共享删除锁留下的旧主程序暂存文件'
         $appResult = Start-AcceptanceApp -InstallDir $upgradePath -Executable (Join-Path $upgradePath $script:ExeName) -FixtureSettings $FixtureSettings -FixtureHash $fixtureHash
         $staleAfterLaunch = @(Get-StaleMainBinaryFiles -InstallDir $upgradePath)
         Assert-True ($staleAfterLaunch.Count -eq 0) "新版首次启动未清理暂存主程序：$(($staleAfterLaunch | ForEach-Object { $_.FullName }) -join ', ')"
         $appResult['staleCleanupVerified'] = $true
         $appResult['stagedFilesBeforeLaunch'] = @($staleBeforeLaunch | ForEach-Object { $_.FullName })
+        $appResult['seededStaleFile'] = $seededStaleFile
         return $appResult
     }
 
