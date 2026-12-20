@@ -24,6 +24,8 @@ exclude = [
     "vendor/portable-pty",
     "vendor/single-application",
     "vendor/cargo-packager-updater",
+    "vendor/xim-ctext",
+    "vendor/zed-xim",
 ]
 
 [workspace.package]
@@ -226,4 +228,6 @@ cargo-packager-updater = { path = "vendor/cargo-packager-updater" }
 portable-pty = { path = "vendor/portable-pty" }
 russh = { path = "vendor/russh" }
 single-application = { path = "vendor/single-application" }
+xim-ctext = { path = "vendor/xim-ctext" }
+zed-xim = { path = "vendor/zed-xim" }
 
