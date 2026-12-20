@@ -403,59 +403,227 @@ fn windows_installer_configuration_applies_only_to_windows_targets() {
         );
     }
     assert!(template_text.contains("!insertmacro CheckMainAppRunning \"install\" 10"));
-    assert!(template_text.contains("!insertmacro CleanupStaleBinaries"));
-    assert!(template_text.contains("Var StagedMcpOld"));
-    assert!(template_text.contains("Var StagedPluginOld"));
-    assert!(template_text.contains("!macro RollbackStagedHelperBinary"));
-    assert!(template_text.contains("!insertmacro RollbackStagedHelperBinaries"));
-    assert!(template_text.contains("!macro FinalizeStagedHelperBinary"));
-    assert!(template_text.contains("!insertmacro FinalizeStagedHelperBinaries"));
-    assert!(template_text.contains(r#"Rename "${STAGED_PATH_VAR}" "$INSTDIR\${FILENAME}""#));
+
+    // 进程退出判定必须失败关闭：只有 FindProcess 明确返回 1 才继续，不能把非零值都当成已退出。
+    let ensure_start = template_text
+        .find("!macro EnsureProcessStopped ")
+        .expect("process-stop macro");
+    let ensure_end = template_text[ensure_start..].find("!macroend").unwrap() + ensure_start;
+    let ensure_body = &template_text[ensure_start..ensure_end];
+    assert!(ensure_body.contains("${If} $R0 == 1"));
+    assert!(ensure_body.contains("${ElseIf} $R0 == 0"));
+    assert!(!ensure_body.contains("${If} $R0 != 0"));
+
+    for declaration in [
+        "Var StagedMainOld",
+        "Var StagedMcpOld",
+        "Var StagedPluginOld",
+    ] {
+        assert_eq!(
+            template_text.matches(declaration).count(),
+            1,
+            "missing or duplicate declaration: {declaration}"
+        );
+    }
+    assert!(!template_text.contains("RollbackStagedHelper"));
+    assert!(!template_text.contains("FinalizeStagedHelper"));
+
+    // 主程序先写探测、再重新确认进程；!= 1 的失败分支等价于只允许 == 1（Absent）继续。
+    let stage_main_start = template_text
+        .find("!macro StageMainBinary")
+        .expect("main binary staging macro");
+    let stage_main_end =
+        template_text[stage_main_start..].find("!macroend").unwrap() + stage_main_start;
+    let stage_main_body = &template_text[stage_main_start..stage_main_end];
+    let probe = stage_main_body
+        .find(r#"FileOpen $R1 "$INSTDIR\${MAINBINARYNAME}.exe" a"#)
+        .expect("main binary write probe");
+    let find_process = stage_main_body
+        .find(r#"nsis_tauri_utils::FindProcess "${MAINBINARYNAME}.exe""#)
+        .expect("main binary process re-check");
+    assert!(
+        probe < find_process,
+        "the process state must be re-checked after the write probe"
+    );
+    assert!(
+        stage_main_body[find_process..].contains("${If} $R0 != 1"),
+        "main staging must abort unless FindProcess returns 1 (absent)"
+    );
+    assert!(!stage_main_body[find_process..].contains("${If} $R0 != 0"));
+    assert!(stage_main_body.contains(
+        r#"Rename "$INSTDIR\${MAINBINARYNAME}.exe" "$INSTDIR\.stale\${MAINBINARYNAME}.exe.$R2.old""#
+    ));
+    assert!(
+        stage_main_body
+            .contains(r#"StrCpy $StagedMainOld "$INSTDIR\.stale\${MAINBINARYNAME}.exe.$R2.old""#)
+    );
+
+    let rollback_all_start = template_text
+        .find("!macro RollbackStagedBinaries")
+        .expect("collective rollback macro");
+    let rollback_all_end = template_text[rollback_all_start..]
+        .find("!macroend")
+        .unwrap()
+        + rollback_all_start;
+    let rollback_all_body = &template_text[rollback_all_start..rollback_all_end];
+    for invocation in [
+        r#"!insertmacro RollbackStagedBinary $StagedMainOld "${MAINBINARYNAME}.exe""#,
+        r#"!insertmacro RollbackStagedBinary $StagedMcpOld "kerminal-mcp.exe""#,
+        r#"!insertmacro RollbackStagedBinary $StagedPluginOld "kerminal-plugin.exe""#,
+    ] {
+        assert!(
+            rollback_all_body.contains(invocation),
+            "missing {invocation}"
+        );
+    }
+
+    let finalize_one_start = template_text
+        .find("!macro FinalizeStagedBinary ")
+        .expect("single staged binary finalization macro");
+    let finalize_one_end = template_text[finalize_one_start..]
+        .find("!macroend")
+        .unwrap()
+        + finalize_one_start;
+    let finalize_one_body = &template_text[finalize_one_start..finalize_one_end];
+    let immediate_delete = finalize_one_body
+        .find(r#"Delete "${STAGED_PATH_VAR}""#)
+        .expect("immediate staged-file delete");
+    let reboot_delete = finalize_one_body
+        .find(r#"Delete /REBOOTOK "${STAGED_PATH_VAR}""#)
+        .expect("reboot staged-file delete");
+    assert!(immediate_delete < reboot_delete);
+    let clear_marker = finalize_one_body
+        .find("StrCpy ${STAGED_PATH_VAR} \"\"")
+        .expect("staged marker cleanup");
+    assert!(reboot_delete < clear_marker);
+
+    let finalize_all_start = template_text
+        .find("!macro FinalizeStagedBinaries")
+        .expect("collective finalization macro");
+    let finalize_all_end = template_text[finalize_all_start..]
+        .find("!macroend")
+        .unwrap()
+        + finalize_all_start;
+    let finalize_all_body = &template_text[finalize_all_start..finalize_all_end];
+    for variable in ["$StagedMainOld", "$StagedMcpOld", "$StagedPluginOld"] {
+        let invocation = format!("!insertmacro FinalizeStagedBinary {variable}");
+        assert!(
+            finalize_all_body.contains(&invocation),
+            "missing {invocation}"
+        );
+    }
+    assert!(finalize_all_body.contains(r#"RMDir "$INSTDIR\.stale""#));
+
     assert!(template_text.contains(
         r#"!insertmacro StageLockedHelperBinary "mcp" "kerminal-mcp.exe" $StagedMcpOld"#
     ));
     assert!(template_text.contains(
         r#"!insertmacro StageLockedHelperBinary "plugin" "kerminal-plugin.exe" $StagedPluginOld"#
     ));
-    assert!(template_text.contains(r#"Delete /REBOOTOK "${STAGED_PATH_VAR}""#));
 
-    // P0-8：所有替换二进制必须先落盘并通过检查，Finalize 才能登记旧文件删除。
-    let main_extract = template_text
+    // P0-8：替换二进制先在 try 模式下落盘并检查；所有安装产物完成后才提交暂存删除。
+    let install_start = template_text
+        .find("Section Install")
+        .expect("install section");
+    let install_end = template_text[install_start..].find("SectionEnd").unwrap() + install_start;
+    let install_body = &template_text[install_start..install_end];
+    let cleanup = install_body
+        .find("!insertmacro CleanupStaleBinaries")
+        .expect("stale binary cleanup");
+    let stage_main_call = install_body
+        .find("!insertmacro StageMainBinary")
+        .expect("main staging call");
+    assert!(cleanup < stage_main_call);
+    assert_eq!(
+        install_body[cleanup..stage_main_call]
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .count(),
+        1,
+        "StageMainBinary must immediately follow CleanupStaleBinaries"
+    );
+
+    let overwrite_try = install_body
+        .find("SetOverwrite try")
+        .expect("try overwrite mode");
+    let main_extract = install_body
         .find(r#"File "${MAINBINARYSRCPATH}""#)
         .expect("main binary extraction");
-    let helper_extract = template_text
+    let helper_extract = install_body
         .find(r#"File /a "/oname={{this}}" "{{@key}}""#)
         .expect("helper binary extraction");
-    let finalize = template_text
-        .find("!insertmacro FinalizeStagedHelperBinaries")
-        .expect("staged helper finalization");
-    let resources = template_text
+    let overwrite_on = install_body
+        .find("SetOverwrite on")
+        .expect("overwrite mode restore");
+    assert!(overwrite_try < main_extract);
+    assert!(main_extract < helper_extract);
+    assert!(helper_extract < overwrite_on);
+    assert!(
+        install_body[main_extract..helper_extract]
+            .matches("!insertmacro RollbackStagedBinaries")
+            .count()
+            >= 2,
+        "both main extraction failure branches must roll back"
+    );
+    assert!(
+        install_body[helper_extract..overwrite_on]
+            .matches("!insertmacro RollbackStagedBinaries")
+            .count()
+            >= 2,
+        "both helper extraction failure branches must roll back"
+    );
+
+    let resources = install_body
         .find("{{#each resources}}")
         .expect("resource extraction");
-    assert!(main_extract < helper_extract);
+    assert!(overwrite_on < resources);
+    let finalize = install_body
+        .find("!insertmacro FinalizeStagedBinaries")
+        .expect("staged binary finalization");
+    for (marker, description) in [
+        ("{{#each resources}}", "resources"),
+        ("{{#each file_associations", "file associations"),
+        ("{{#each deep_link_protocols", "deep links"),
+        ("WriteUninstaller ", "uninstaller"),
+        (
+            "WriteRegStr SHCTX \"${UNINSTKEY}\" \"DisplayName\"",
+            "registry",
+        ),
+        ("shortcuts_done:", "shortcuts"),
+    ] {
+        let position = install_body
+            .find(marker)
+            .unwrap_or_else(|| panic!("missing {description}"));
+        assert!(
+            position < finalize,
+            "{description} must be completed before staged binary finalization"
+        );
+    }
+    let auto_close = install_body
+        .find("SetAutoClose true")
+        .expect("passive auto-close");
     assert!(
-        helper_extract < finalize,
-        "finalization must happen after every replacement binary is extracted"
+        finalize < auto_close,
+        "finalization must stay near the section end"
     );
-    assert!(
-        finalize < resources,
-        "replacement binaries must be finalized before resource extraction"
-    );
+
     assert!(template_text.matches("${If} ${Errors}").count() >= 2);
     assert!(template_text.contains(r#"${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe""#));
     assert!(template_text.contains(r#"${If} ${FileExists} "$INSTDIR\\{{this}}""#));
-    assert!(template_text.contains("Function .onInstFailed"));
-    let failed_start = template_text.find("Function .onInstFailed").unwrap();
+    let failed_start = template_text
+        .find("Function .onInstFailed")
+        .expect("install failure callback");
     let failed_end = template_text[failed_start..].find("FunctionEnd").unwrap() + failed_start;
     assert!(
-        template_text[failed_start..failed_end]
-            .contains("!insertmacro RollbackStagedHelperBinaries")
+        template_text[failed_start..failed_end].contains("!insertmacro RollbackStagedBinaries")
     );
+
     let rollback_start = template_text
-        .find("!macro RollbackStagedHelperBinary ")
-        .unwrap();
+        .find("!macro RollbackStagedBinary ")
+        .expect("single staged binary rollback macro");
     let rollback_end = template_text[rollback_start..].find("!macroend").unwrap() + rollback_start;
     let rollback_body = &template_text[rollback_start..rollback_end];
+    assert!(rollback_body.contains(r#"Rename "${STAGED_PATH_VAR}" "$INSTDIR\${FILENAME}""#));
     let delete_partial = rollback_body
         .find(r#"Delete "$INSTDIR\${FILENAME}""#)
         .expect("partial replacement cleanup");

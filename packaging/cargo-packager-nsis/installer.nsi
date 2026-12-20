@@ -462,28 +462,35 @@ SectionEnd
   kerminal_wait_${LABEL_ID}:
     nsis_tauri_utils::FindProcess "${PROCESS_NAME}"
     Pop $R0
-    ${If} $R0 != 0
+    ; FindProcess 仅返回 0（运行中）或 1（已退出）；其他返回值必须失败关闭，不能误判为可安装。
+    ${If} $R0 == 1
       Goto kerminal_done_${LABEL_ID}
-    ${EndIf}
-    ${If} $1 >= ${WAIT_STEPS}
+    ${ElseIf} $R0 == 0
+      ${If} $1 >= ${WAIT_STEPS}
+        SetDetailsView show
+        DetailPrint "${DETAIL_MSG}"
+        IfSilent kerminal_abort_${LABEL_ID} 0
+        ${IfThen} $PassiveMode == 1 ${|} Goto kerminal_abort_${LABEL_ID} ${|}
+        MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${PROMPT_MSG}" /SD IDCANCEL IDRETRY kerminal_retry_${LABEL_ID}
+        Goto kerminal_abort_${LABEL_ID}
+        kerminal_retry_${LABEL_ID}:
+          DetailPrint "Retrying check for ${PROCESS_NAME}..."
+          IntOp $1 ${WAIT_STEPS} - 4
+          Goto kerminal_wait_${LABEL_ID}
+        kerminal_abort_${LABEL_ID}:
+          DetailPrint "Setup cancelled while ${PROCESS_NAME} was still running. Your existing installation has not been changed."
+          SetErrorLevel 1
+          Abort
+      ${EndIf}
+      Sleep 500
+      IntOp $1 $1 + 1
+      Goto kerminal_wait_${LABEL_ID}
+    ${Else}
       SetDetailsView show
-      DetailPrint "${DETAIL_MSG}"
-      IfSilent kerminal_abort_${LABEL_ID} 0
-      ${IfThen} $PassiveMode == 1 ${|} Goto kerminal_abort_${LABEL_ID} ${|}
-      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${PROMPT_MSG}" /SD IDCANCEL IDRETRY kerminal_retry_${LABEL_ID}
-      Goto kerminal_abort_${LABEL_ID}
-      kerminal_retry_${LABEL_ID}:
-        DetailPrint "Retrying check for ${PROCESS_NAME}..."
-        IntOp $1 ${WAIT_STEPS} - 4
-        Goto kerminal_wait_${LABEL_ID}
-      kerminal_abort_${LABEL_ID}:
-        DetailPrint "Setup cancelled while ${PROCESS_NAME} was still running. Your existing installation has not been changed."
-        SetErrorLevel 1
-        Abort
+      DetailPrint "FindProcess returned unexpected status '$R0' for ${PROCESS_NAME}; expected 0 (running) or 1 (absent). Setup cannot continue safely."
+      SetErrorLevel 1
+      Abort
     ${EndIf}
-    Sleep 500
-    IntOp $1 $1 + 1
-    Goto kerminal_wait_${LABEL_ID}
   kerminal_done_${LABEL_ID}:
 !macroend
 
@@ -502,17 +509,18 @@ SectionEnd
     "Kerminal plugin CLI (kerminal-plugin.exe) is still running.$\r$\n$\r$\nPlease close any running kerminal-plugin.exe process, then click Retry to continue, or Cancel to abort without changing your existing installation."
 !macroend
 
-; 尽力清理历次热替换遗留且已释放锁的旧辅助二进制与空目录，仍在运行的文件静默保留待下次清理。
+; 尽力清理历次热替换遗留且已释放锁的旧二进制与空目录，仍在运行的文件静默保留待下次清理。
 !macro CleanupStaleBinaries
   Delete "$INSTDIR\.stale\*.old"
   RMDir "$INSTDIR\.stale"
 !macroend
 
+Var StagedMainOld
 Var StagedMcpOld
 Var StagedPluginOld
 
-; 将已暂存到 .stale 的旧辅助二进制改回原位；仅在安装失败中止前调用，确保不留下半安装状态。
-!macro RollbackStagedHelperBinary STAGED_PATH_VAR FILENAME
+; 将已暂存到 .stale 的旧二进制改回原位；仅在安装失败中止前调用，确保不留下半安装状态。
+!macro RollbackStagedBinary STAGED_PATH_VAR FILENAME
   ${If} ${STAGED_PATH_VAR} != ""
     ; 只有暂存了原文件才删除可能已部分落盘的替换文件，再把原文件改回原位。
     Delete "$INSTDIR\${FILENAME}"
@@ -527,28 +535,119 @@ Var StagedPluginOld
   ${EndIf}
 !macroend
 
-!macro RollbackStagedHelperBinaries
-  !insertmacro RollbackStagedHelperBinary $StagedMcpOld "kerminal-mcp.exe"
-  !insertmacro RollbackStagedHelperBinary $StagedPluginOld "kerminal-plugin.exe"
+!macro RollbackStagedBinaries
+  !insertmacro RollbackStagedBinary $StagedMainOld "${MAINBINARYNAME}.exe"
+  !insertmacro RollbackStagedBinary $StagedMcpOld "kerminal-mcp.exe"
+  !insertmacro RollbackStagedBinary $StagedPluginOld "kerminal-plugin.exe"
 !macroend
 
-; 所有替换二进制落盘并通过检查后才登记重启删除，保证中途失败时可以完整回滚旧文件。
-!macro FinalizeStagedHelperBinary STAGED_PATH_VAR
+; 所有安装步骤完成后才清理暂存旧文件；删除仍被占用时登记重启删除，并始终清空回滚标记。
+!macro FinalizeStagedBinary STAGED_PATH_VAR
   ${If} ${STAGED_PATH_VAR} != ""
-    Delete /REBOOTOK "${STAGED_PATH_VAR}"
+    Delete "${STAGED_PATH_VAR}"
+    ${If} ${FileExists} "${STAGED_PATH_VAR}"
+      Delete /REBOOTOK "${STAGED_PATH_VAR}"
+    ${EndIf}
     ; 提交点之后清空暂存标记，避免后续安装失败误触发回滚。
     StrCpy ${STAGED_PATH_VAR} ""
   ${EndIf}
 !macroend
 
-!macro FinalizeStagedHelperBinaries
-  !insertmacro FinalizeStagedHelperBinary $StagedMcpOld
-  !insertmacro FinalizeStagedHelperBinary $StagedPluginOld
+!macro FinalizeStagedBinaries
+  !insertmacro FinalizeStagedBinary $StagedMainOld
+  !insertmacro FinalizeStagedBinary $StagedMcpOld
+  !insertmacro FinalizeStagedBinary $StagedPluginOld
+  ; 目录非空或仍被占用时静默保留，由下次启动或卸载继续清理。
+  RMDir "$INSTDIR\.stale"
 !macroend
 
-; 支持在外部 MCP/插件客户端持续运行期间无中断更新：若辅助二进制当前被占用，原子重命名到同卷 .stale
-; 目录腾出原路径供新版直接写入；已连接的 MCP 会话保持在线，新建会话自动使用新版，提交后统一登记重启删除。
-; 暂存后的路径记录到变量中，后续任一辅助二进制暂存失败时先回滚已改名的旧文件再中止安装。
+; 主程序绝不重命名仍在运行的进程。写探测只用于等待短暂锁；确认进程退出后即使探测成功也先原子移入
+; .stale，消除探测与 File 之间的竞争窗口，并保留旧文件供后续失败完整回滚。
+!macro StageMainBinary
+  ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+    SetFileAttributes "$INSTDIR\${MAINBINARYNAME}.exe" NORMAL
+    kerminal_main_probe_start:
+      ; 首次探测后最多重试 15 次，每次间隔 200ms，最多等待约 3 秒。
+      StrCpy $R3 0
+    kerminal_main_probe:
+      ClearErrors
+      FileOpen $R1 "$INSTDIR\${MAINBINARYNAME}.exe" a
+      ${If} ${Errors}
+        ${If} $R3 < 15
+          Sleep 200
+          IntOp $R3 $R3 + 1
+          Goto kerminal_main_probe
+        ${EndIf}
+      ${Else}
+        FileClose $R1
+      ${EndIf}
+
+    ; 无论探测结果如何都重新确认进程；只有明确返回 1（Absent）才允许改名。
+    ClearErrors
+    nsis_tauri_utils::FindProcess "${MAINBINARYNAME}.exe"
+    Pop $R0
+    ${If} $R0 != 1
+      SetDetailsView show
+      ${If} $R0 == 0
+        DetailPrint "${MAINBINARYNAME}.exe is still running; refusing to rename an active main binary."
+      ${Else}
+        DetailPrint "FindProcess returned unexpected status '$R0' for ${MAINBINARYNAME}.exe; expected 0 (running) or 1 (absent)."
+      ${EndIf}
+      IfSilent kerminal_main_abort 0
+      ${IfThen} $PassiveMode == 1 ${|} Goto kerminal_main_abort ${|}
+      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Kerminal (${MAINBINARYNAME}.exe) is still running or its process state could not be verified.$\r$\n$\r$\nPlease close all Kerminal windows, then click Retry to check again, or Cancel to abort without changing your existing installation." /SD IDCANCEL IDRETRY kerminal_main_retry
+      Goto kerminal_main_abort
+      kerminal_main_retry:
+        DetailPrint "Retrying process and lock checks for ${MAINBINARYNAME}.exe..."
+        Goto kerminal_main_probe_start
+      kerminal_main_abort:
+        !insertmacro RollbackStagedBinaries
+        DetailPrint "Setup cancelled because ${MAINBINARYNAME}.exe is running or could not be verified. Your existing installation has not been changed."
+        SetErrorLevel 1
+        Abort
+    ${EndIf}
+
+    ; 进程确认 Absent 后，旧文件即使可写也统一改名，保证 File 前 live path 不存在。
+    CreateDirectory "$INSTDIR\.stale"
+    StrCpy $R2 0
+    kerminal_main_slot:
+      ${If} ${FileExists} "$INSTDIR\.stale\${MAINBINARYNAME}.exe.$R2.old"
+        Delete "$INSTDIR\.stale\${MAINBINARYNAME}.exe.$R2.old"
+        ${If} ${FileExists} "$INSTDIR\.stale\${MAINBINARYNAME}.exe.$R2.old"
+          IntOp $R2 $R2 + 1
+          ${If} $R2 < 100
+            Goto kerminal_main_slot
+          ${EndIf}
+        ${EndIf}
+      ${EndIf}
+      ClearErrors
+      Rename "$INSTDIR\${MAINBINARYNAME}.exe" "$INSTDIR\.stale\${MAINBINARYNAME}.exe.$R2.old"
+      ${If} ${Errors}
+        SetDetailsView show
+        DetailPrint "Cannot replace locked ${MAINBINARYNAME}.exe (in-place staging failed)."
+        IfSilent kerminal_main_rename_abort 0
+        ${IfThen} $PassiveMode == 1 ${|} Goto kerminal_main_rename_abort ${|}
+        MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Unable to replace ${MAINBINARYNAME}.exe while it is in use.$\r$\n$\r$\nPlease close Kerminal, then click Retry to continue, or Cancel to abort without changing your existing installation." /SD IDCANCEL IDRETRY kerminal_main_rename_retry
+        Goto kerminal_main_rename_abort
+        kerminal_main_rename_retry:
+          DetailPrint "Retrying replacement for ${MAINBINARYNAME}.exe..."
+          Sleep 500
+          Goto kerminal_main_probe_start
+        kerminal_main_rename_abort:
+          !insertmacro RollbackStagedBinaries
+          DetailPrint "Setup cancelled because ${MAINBINARYNAME}.exe could not be replaced. Your existing installation has not been changed."
+          SetErrorLevel 1
+          Abort
+      ${Else}
+        StrCpy $StagedMainOld "$INSTDIR\.stale\${MAINBINARYNAME}.exe.$R2.old"
+        DetailPrint "Staged ${MAINBINARYNAME}.exe for seamless update; the live path is clear for verified extraction."
+      ${EndIf}
+  ${EndIf}
+!macroend
+
+; 支持在外部 MCP/插件客户端持续运行期间无中断更新：旧辅助二进制统一原子重命名到同卷 .stale，
+; 腾出原路径供新版写入；已连接的会话保持在线。即使写探测成功也先改名，统一保留回滚副本并消除竞争窗口。
+; 暂存后的路径记录到变量中，后续任一二进制暂存失败时先回滚已改名的旧文件再中止安装。
 !macro StageLockedHelperBinary LABEL_ID FILENAME STAGED_PATH_VAR
   ${If} ${FileExists} "$INSTDIR\${FILENAME}"
     SetFileAttributes "$INSTDIR\${FILENAME}" NORMAL
@@ -556,43 +655,45 @@ Var StagedPluginOld
       ClearErrors
       FileOpen $R1 "$INSTDIR\${FILENAME}" a
       ${If} ${Errors}
-        CreateDirectory "$INSTDIR\.stale"
-        StrCpy $R2 0
-        kerminal_stage_slot_${LABEL_ID}:
-          ${If} ${FileExists} "$INSTDIR\.stale\${FILENAME}.$R2.old"
-            Delete "$INSTDIR\.stale\${FILENAME}.$R2.old"
-            ${If} ${FileExists} "$INSTDIR\.stale\${FILENAME}.$R2.old"
-              IntOp $R2 $R2 + 1
-              ${If} $R2 < 100
-                Goto kerminal_stage_slot_${LABEL_ID}
-              ${EndIf}
-            ${EndIf}
-          ${EndIf}
-          ClearErrors
-          Rename "$INSTDIR\${FILENAME}" "$INSTDIR\.stale\${FILENAME}.$R2.old"
-          ${If} ${Errors}
-            SetDetailsView show
-            DetailPrint "Cannot replace locked ${FILENAME} (in-place staging failed)."
-            IfSilent kerminal_stage_abort_${LABEL_ID} 0
-            ${IfThen} $PassiveMode == 1 ${|} Goto kerminal_stage_abort_${LABEL_ID} ${|}
-            MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Unable to replace ${FILENAME} while it is in use.$\r$\n$\r$\nPlease close external AI/MCP clients or stop ${FILENAME}, then click Retry to continue, or Cancel to abort without changing your existing installation." /SD IDCANCEL IDRETRY kerminal_stage_retry_${LABEL_ID}
-            Goto kerminal_stage_abort_${LABEL_ID}
-            kerminal_stage_retry_${LABEL_ID}:
-              DetailPrint "Retrying replacement for ${FILENAME}..."
-              Sleep 500
-              Goto kerminal_stage_try_${LABEL_ID}
-            kerminal_stage_abort_${LABEL_ID}:
-              !insertmacro RollbackStagedHelperBinaries
-              DetailPrint "Setup cancelled because ${FILENAME} could not be replaced. Your existing installation has not been changed."
-              SetErrorLevel 1
-              Abort
-          ${Else}
-            StrCpy ${STAGED_PATH_VAR} "$INSTDIR\.stale\${FILENAME}.$R2.old"
-            DetailPrint "Staged active ${FILENAME} for seamless update; running sessions continue uninterrupted."
-          ${EndIf}
+        Goto kerminal_stage_rename_${LABEL_ID}
       ${Else}
         FileClose $R1
       ${EndIf}
+    kerminal_stage_rename_${LABEL_ID}:
+      CreateDirectory "$INSTDIR\.stale"
+      StrCpy $R2 0
+      kerminal_stage_slot_${LABEL_ID}:
+        ${If} ${FileExists} "$INSTDIR\.stale\${FILENAME}.$R2.old"
+          Delete "$INSTDIR\.stale\${FILENAME}.$R2.old"
+          ${If} ${FileExists} "$INSTDIR\.stale\${FILENAME}.$R2.old"
+            IntOp $R2 $R2 + 1
+            ${If} $R2 < 100
+              Goto kerminal_stage_slot_${LABEL_ID}
+            ${EndIf}
+          ${EndIf}
+        ${EndIf}
+        ClearErrors
+        Rename "$INSTDIR\${FILENAME}" "$INSTDIR\.stale\${FILENAME}.$R2.old"
+        ${If} ${Errors}
+          SetDetailsView show
+          DetailPrint "Cannot replace locked ${FILENAME} (in-place staging failed)."
+          IfSilent kerminal_stage_abort_${LABEL_ID} 0
+          ${IfThen} $PassiveMode == 1 ${|} Goto kerminal_stage_abort_${LABEL_ID} ${|}
+          MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Unable to replace ${FILENAME} while it is in use.$\r$\n$\r$\nPlease close external AI/MCP clients or stop ${FILENAME}, then click Retry to continue, or Cancel to abort without changing your existing installation." /SD IDCANCEL IDRETRY kerminal_stage_retry_${LABEL_ID}
+          Goto kerminal_stage_abort_${LABEL_ID}
+          kerminal_stage_retry_${LABEL_ID}:
+            DetailPrint "Retrying replacement for ${FILENAME}..."
+            Sleep 500
+            Goto kerminal_stage_try_${LABEL_ID}
+          kerminal_stage_abort_${LABEL_ID}:
+            !insertmacro RollbackStagedBinaries
+            DetailPrint "Setup cancelled because ${FILENAME} could not be replaced. Your existing installation has not been changed."
+            SetErrorLevel 1
+            Abort
+        ${Else}
+          StrCpy ${STAGED_PATH_VAR} "$INSTDIR\.stale\${FILENAME}.$R2.old"
+          DetailPrint "Staged ${FILENAME} for seamless update; running sessions continue uninterrupted."
+        ${EndIf}
   ${EndIf}
 !macroend
 
@@ -604,26 +705,29 @@ Section Install
   SetOutPath $INSTDIR
 
   !insertmacro CheckMainAppRunning "install" 10
+  StrCpy $StagedMainOld ""
   StrCpy $StagedMcpOld ""
   StrCpy $StagedPluginOld ""
   !insertmacro CleanupStaleBinaries
+  !insertmacro StageMainBinary
   !insertmacro StageLockedHelperBinary "mcp" "kerminal-mcp.exe" $StagedMcpOld
   !insertmacro StageLockedHelperBinary "plugin" "kerminal-plugin.exe" $StagedPluginOld
 
-  ; 先提取并校验主程序；失败时回滚已暂存辅助程序后中止，绝不留下缺失替换文件的半安装状态。
+  ; try 抑制原生 Abort/Retry/Ignore；Errors 与 FileExists 双重检查确保提取失败时完整回滚。
   ClearErrors
+  SetOverwrite try
   File "${MAINBINARYSRCPATH}"
   ${If} ${Errors}
-    !insertmacro RollbackStagedHelperBinaries
-    DetailPrint "Failed to extract ${MAINBINARYNAME}.exe; staged helpers were restored."
+    !insertmacro RollbackStagedBinaries
+    DetailPrint "Failed to extract ${MAINBINARYNAME}.exe; staged binaries were restored."
     SetErrorLevel 1
     Abort
   ${EndIf}
   ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
     DetailPrint "Verified replacement ${MAINBINARYNAME}.exe."
   ${Else}
-    !insertmacro RollbackStagedHelperBinaries
-    DetailPrint "${MAINBINARYNAME}.exe is missing after extraction; staged helpers were restored."
+    !insertmacro RollbackStagedBinaries
+    DetailPrint "${MAINBINARYNAME}.exe is missing after extraction; staged binaries were restored."
     SetErrorLevel 1
     Abort
   ${EndIf}
@@ -633,23 +737,21 @@ Section Install
     ClearErrors
     File /a "/oname={{this}}" "{{@key}}"
     ${If} ${Errors}
-      !insertmacro RollbackStagedHelperBinaries
-      DetailPrint "Failed to extract {{this}}; staged helpers were restored."
+      !insertmacro RollbackStagedBinaries
+      DetailPrint "Failed to extract {{this}}; staged binaries were restored."
       SetErrorLevel 1
       Abort
     ${EndIf}
     ${If} ${FileExists} "$INSTDIR\\{{this}}"
       DetailPrint "Verified replacement {{this}}."
     ${Else}
-      !insertmacro RollbackStagedHelperBinaries
-      DetailPrint "{{this}} is missing after extraction; staged helpers were restored."
+      !insertmacro RollbackStagedBinaries
+      DetailPrint "{{this}} is missing after extraction; staged binaries were restored."
       SetErrorLevel 1
       Abort
     ${EndIf}
   {{/each}}
-
-  ; 所有替换二进制已落盘并通过存在性检查，才登记旧辅助程序的重启删除。
-  !insertmacro FinalizeStagedHelperBinaries
+  SetOverwrite on
 
   ; Create resources directory structure
   {{#each resources_dirs}}
@@ -717,13 +819,16 @@ Section Install
       Call CreateStartMenuShortcut
   shortcuts_done:
 
+  ; 所有资源、关联、卸载器、注册表和快捷方式完成后才提交，此前任何失败均可回滚全部旧二进制。
+  !insertmacro FinalizeStagedBinaries
+
   ; Auto close this page for passive mode
   ${IfThen} $PassiveMode == 1 ${|} SetAutoClose true ${|}
 SectionEnd
 
 Function .onInstFailed
-  ; 提交前取消或失败时回滚已暂存的旧辅助程序；Finalize 已清空标记，提交后不会误回滚。
-  !insertmacro RollbackStagedHelperBinaries
+  ; 提交前取消或失败时回滚全部暂存旧二进制；Finalize 已清空标记，提交后不会误回滚。
+  !insertmacro RollbackStagedBinaries
 FunctionEnd
 
 Function .onInstSuccess

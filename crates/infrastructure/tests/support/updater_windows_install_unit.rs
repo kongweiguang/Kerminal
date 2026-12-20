@@ -65,6 +65,38 @@ fn stale_cleanup_removes_released_old_files_and_empty_directory() {
     assert!(!stale_dir.exists());
 }
 
+/// 主程序暂存文件与其他可释放的同目录文件一并清理；锁定的 `.old` 文件跳过且不阻断清理。
+///
+/// @author kongweiguang
+#[test]
+fn stale_cleanup_removes_unlocked_main_and_skips_locked_sibling() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let root = tempfile::tempdir().expect("isolated stale cleanup fixture");
+    let stale_dir = root.path().join(".stale");
+    std::fs::create_dir_all(&stale_dir).expect("create .stale dir");
+    let old_main = stale_dir.join("kerminal.exe.0.old");
+    let locked_old = stale_dir.join("kerminal-mcp.exe.1.old");
+    let unlocked_sibling = stale_dir.join("kerminal-plugin.exe.2.old");
+    std::fs::write(&old_main, b"old-main").expect("write old main");
+    std::fs::write(&locked_old, b"locked-mcp").expect("write locked mcp");
+    std::fs::write(&unlocked_sibling, b"old-plugin").expect("write old plugin");
+    let locked_file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .share_mode(0)
+        .open(&locked_old)
+        .expect("hold an exclusive Windows file lock");
+
+    cleanup_stale_directory(root.path());
+
+    assert!(!old_main.exists());
+    assert!(!unlocked_sibling.exists());
+    assert!(locked_old.exists());
+    assert!(stale_dir.exists());
+    drop(locked_file);
+}
+
 /// `.stale` 中若包含非 `.old` 文件则不误删，且非空 `.stale` 目录保留不报错。
 ///
 /// @author kongweiguang

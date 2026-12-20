@@ -169,6 +169,70 @@ pub use reqwest;
 pub use semver;
 pub use url;
 
+/// Windows FILETIME 的原始布局，用于读取当前进程的 UTC 创建时刻。
+#[cfg(windows)]
+#[repr(C)]
+struct FileTime {
+    low_date_time: u32,
+    high_date_time: u32,
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+#[allow(non_snake_case)]
+extern "system" {
+    fn GetCurrentProcess() -> *mut core::ffi::c_void;
+    fn GetProcessTimes(
+        h_process: *mut core::ffi::c_void,
+        lp_creation_time: *mut FileTime,
+        lp_exit_time: *mut FileTime,
+        lp_kernel_time: *mut FileTime,
+        lp_user_time: *mut FileTime,
+    ) -> i32;
+}
+
+/// 返回 PID 和进程创建时间的 UTC FILETIME，避免 PID 被回收后误等到另一个进程。
+///
+/// 单独 PID 不能唯一标识进程；创建时间与 PID 同时匹配时，PowerShell 才能确认等待的是
+/// 启动安装器前的同一个 Kerminal 进程，而不是后续重用该 PID 的无关进程。
+#[cfg(windows)]
+fn current_process_identity() -> Option<(u32, u64)> {
+    let mut creation_time = FileTime {
+        low_date_time: 0,
+        high_date_time: 0,
+    };
+    let mut exit_time = FileTime {
+        low_date_time: 0,
+        high_date_time: 0,
+    };
+    let mut kernel_time = FileTime {
+        low_date_time: 0,
+        high_date_time: 0,
+    };
+    let mut user_time = FileTime {
+        low_date_time: 0,
+        high_date_time: 0,
+    };
+
+    // SAFETY: 伪句柄来自当前进程，四个输出指针均指向可写的栈上 FILETIME。
+    let succeeded = unsafe {
+        GetProcessTimes(
+            GetCurrentProcess(),
+            &mut creation_time,
+            &mut exit_time,
+            &mut kernel_time,
+            &mut user_time,
+        )
+    };
+    if succeeded == 0 {
+        return None;
+    }
+
+    let creation_filetime =
+        (u64::from(creation_time.high_date_time) << 32) | u64::from(creation_time.low_date_time);
+    Some((std::process::id(), creation_filetime))
+}
+
 /// 将动态文本编码为 PowerShell 单引号字面量，避免路径或参数改变命令结构。
 ///
 /// Windows 路径原生是 UTF-16；逐段保留 UTF-16 单元，避免 `to_string_lossy` 破坏无法往返为 UTF-8 的路径。
@@ -252,12 +316,27 @@ fn is_nsis_install_directory_argument(argument: &str) -> bool {
 
 /// 将路径和每个 NSIS 参数分别编码为安全的 PowerShell 字面量。
 ///
-/// Start-Process 会扁平化 ArgumentList；普通参数先按 Windows 命令行规则引用。NSIS 的 /D= 必须最后且不得带双引号，因此对该开关显式校验并保留原值。
+/// 无父进程身份时保留原有命令形式；需要等待时由下方扩展 helper 添加前置逻辑。
 // @author kongweiguang
 #[cfg(windows)]
 fn nsis_start_process_script(
     executable: &std::ffi::OsStr,
     installer_args: &[&str],
+) -> crate::Result<std::ffi::OsString> {
+    nsis_start_process_script_with_parent_wait(executable, installer_args, None, 0)
+}
+
+/// 构造 NSIS 启动脚本，可选地先等待指定 PID 且创建时间匹配的父进程退出。
+///
+/// 等待循环仅使用 PowerShell 5.1 支持的单行语句：进程消失、身份不匹配或读取时间失败时
+/// 停止等待，超时返回 1，避免安装器与仍在退出的应用争抢同一个安装目录。
+// @author kongweiguang
+#[cfg(windows)]
+fn nsis_start_process_script_with_parent_wait(
+    executable: &std::ffi::OsStr,
+    installer_args: &[&str],
+    parent_identity: Option<(u32, u64)>,
+    wait_timeout_secs: u64,
 ) -> crate::Result<std::ffi::OsString> {
     let directory_arg_count = installer_args
         .iter()
@@ -278,7 +357,17 @@ fn nsis_start_process_script(
         .into());
     }
 
-    let mut script = std::ffi::OsString::from("Start-Process -FilePath ");
+    let mut script = std::ffi::OsString::new();
+    if let Some((pid, expected_filetime)) = parent_identity {
+        script.push("$kerminalDeadline = [DateTime]::UtcNow.AddSeconds(");
+        script.push(wait_timeout_secs.to_string());
+        script.push("); while ($true) { $kerminalParent = Get-Process -Id ");
+        script.push(pid.to_string());
+        script.push(" -ErrorAction SilentlyContinue; if ($null -eq $kerminalParent) { break }; try { if ($kerminalParent.StartTime.ToFileTimeUtc() -ne ");
+        script.push(expected_filetime.to_string());
+        script.push(") { break } } catch { break }; if ([DateTime]::UtcNow -ge $kerminalDeadline) { exit 1 }; Start-Sleep -Milliseconds 100 }; Start-Sleep -Milliseconds 200; ");
+    }
+    script.push("Start-Process -FilePath ");
     script.push(powershell_single_quoted(executable));
     if !installer_args.is_empty() {
         script.push(" -ArgumentList @(");
@@ -791,6 +880,88 @@ pub struct Update {
     pub format: UpdateFormat,
 }
 
+/// 在目标父目录内暂存并替换 AppImage，避免跨文件系统重命名和直接截断当前文件。
+///
+/// 新文件先完成写入、同步及权限设置，再与原文件交换位置；第二次重命名失败时尝试恢复
+/// 备份。若恢复本身也失败，保留暂存目录中的唯一备份供人工恢复，而不是在 drop 时删除。
+// @author kongweiguang
+#[cfg(any(unix, test))]
+fn replace_appimage_atomically(extract_path: &Path, bytes: &[u8]) -> Result<()> {
+    replace_appimage_atomically_with(extract_path, bytes, |source, destination| {
+        std::fs::rename(source, destination)
+    })
+}
+
+/// 把重命名操作收敛到可注入边界，以便跨平台测试失败回滚而不依赖目标操作系统权限。
+#[cfg(any(unix, test))]
+fn replace_appimage_atomically_with<F>(extract_path: &Path, bytes: &[u8], rename: F) -> Result<()>
+where
+    F: Fn(&Path, &Path) -> std::io::Result<()>,
+{
+    use std::io::Write;
+
+    let parent = extract_path
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .ok_or(Error::FailedToDetermineExtractPath)?;
+    let metadata = std::fs::metadata(extract_path)?;
+    let mut staging_dir = tempfile::Builder::new()
+        .prefix(".kerminal-update-")
+        .tempdir_in(parent)?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let mut permissions = staging_dir.path().metadata()?.permissions();
+        permissions.set_mode(0o700);
+        std::fs::set_permissions(staging_dir.path(), permissions)?;
+    }
+
+    let staged_path = staging_dir.path().join("new.AppImage");
+    let mut staged_file = std::fs::File::create(&staged_path)?;
+    staged_file.write_all(bytes)?;
+    staged_file.sync_all()?;
+
+    #[cfg(unix)]
+    let permissions = {
+        use std::os::unix::fs::PermissionsExt;
+
+        let mut permissions = metadata.permissions();
+        let mode = permissions.mode();
+        permissions.set_mode((mode & 0o7777) | 0o100);
+        permissions
+    };
+    #[cfg(not(unix))]
+    let permissions = metadata.permissions();
+    staged_file.set_permissions(permissions)?;
+    staged_file.sync_all()?;
+    drop(staged_file);
+
+    let backup_path = staging_dir.path().join("old.AppImage");
+    rename(extract_path, &backup_path)?;
+
+    if let Err(error) = rename(&staged_path, extract_path) {
+        if let Err(restore_error) = rename(&backup_path, extract_path) {
+            log::error!(
+                "failed to restore AppImage backup {} after replacement error {}; restore error: {}",
+                backup_path.display(),
+                error,
+                restore_error
+            );
+            // 恢复失败时不能让 TempDir 删除唯一备份，保留整个暂存目录供人工恢复。
+            staging_dir.disable_cleanup(true);
+        }
+        return Err(error.into());
+    }
+
+    // 目录同步仅尽力而为；部分 Unix 文件系统对目录 sync_all 返回 EINVAL 或不支持。
+    #[cfg(unix)]
+    let _ = std::fs::File::open(parent).and_then(|directory| directory.sync_all());
+
+    Ok(())
+}
+
 impl Update {
     /// Downloads the updater package, verifies it then return it as bytes.
     ///
@@ -925,6 +1096,7 @@ impl Update {
     /// 保留 SDK 安装器流程，同时向 PowerShell 传入完整、可正确解析的命令字符串。
     ///
     /// 分散传入命令令牌会被 `powershell.exe` 当作启动参数处理并自然退出，因此这里仅调整启动适配，不改安装器和验签路径。
+    /// NSIS 先等待父进程身份退出；安装器启动后返回 `Ok(())`，由调用方在主线程完成退出，避免 worker 线程直接终止进程。
     #[cfg(windows)]
     fn install_inner(&self, bytes: Vec<u8>) -> Result<()> {
         use std::{io::Write, os::windows::process::CommandExt, process::Command};
@@ -977,13 +1149,14 @@ impl Update {
                 let mut cmd = Command::new(powershell_path);
                 cmd.creation_flags(CREATE_NO_WINDOW)
                     .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command"])
-                    .arg(nsis_start_process_script(
+                    .arg(nsis_start_process_script_with_parent_wait(
                         path.as_os_str(),
                         &installer_args,
+                        current_process_identity(),
+                        15,
                     )?);
-                cmd.spawn().expect("installer failed to start");
-
-                std::process::exit(0);
+                cmd.spawn()?;
+                Ok(())
             }
             UpdateFormat::Wix => {
                 {
@@ -1043,15 +1216,16 @@ impl Update {
                             |_| "msiexec.exe".to_string(),
                             |p| format!("{p}\\System32\\msiexec.exe"),
                         );
-                        let _ = Command::new(msiexec_path)
+                        // 回退同样必须报告启动失败，不能在返回 Ok(()) 前吞掉错误。
+                        Command::new(msiexec_path)
                             .arg("/i")
                             .arg(mis_path)
                             .args(installer_args)
                             .arg("/promptrestart")
-                            .spawn();
+                            .spawn()?;
                     }
 
-                    std::process::exit(0);
+                    Ok(())
                 }
             }
             _ => unreachable!(),
@@ -1064,10 +1238,7 @@ impl Update {
     // ├── [AppName]_[version]_amd64.AppImage.tar.gz    # GZ generated by cargo-packager
     // │   └──[AppName]_[version]_amd64.AppImage        # Application AppImage
     // └── ...
-    //
-    // We should have an AppImage already installed to be able to copy and install
-    // the extract_path is the current AppImage path
-    // tmp_dir is where our new AppImage is found
+    /// AppImage 的暂存目录固定建于目标父目录，写入失败或父目录不可写时原文件保持不动。
     #[cfg(any(
         target_os = "linux",
         target_os = "dragonfly",
@@ -1076,57 +1247,12 @@ impl Update {
         target_os = "openbsd"
     ))]
     fn install_inner(&self, bytes: Vec<u8>) -> Result<()> {
-        use std::fs;
-
         match self.format {
             UpdateFormat::AppImage => {}
             _ => return Err(crate::Error::UnsupportedUpdateFormat),
         };
 
-        let extract_path_metadata = self.extract_path.metadata()?;
-        let tmp_dir_locations = vec![
-            Box::new(|| Some(std::env::temp_dir())) as Box<dyn FnOnce() -> Option<PathBuf>>,
-            Box::new(dirs::cache_dir),
-            Box::new(|| Some(self.extract_path.parent().unwrap().to_path_buf())),
-        ];
-
-        for tmp_dir_location in tmp_dir_locations {
-            if let Some(tmp_dir_root) = tmp_dir_location() {
-                use std::os::unix::fs::{MetadataExt, PermissionsExt};
-
-                let tmp_dir = tempfile::Builder::new()
-                    .prefix("current_app")
-                    .tempdir_in(tmp_dir_root)?;
-                let tmp_dir_metadata = tmp_dir.path().metadata()?;
-
-                if extract_path_metadata.dev() == tmp_dir_metadata.dev() {
-                    let mut perms = tmp_dir_metadata.permissions();
-                    perms.set_mode(0o700);
-                    fs::set_permissions(&tmp_dir, perms)?;
-
-                    let tmp_app_image = tmp_dir.path().join("current_app.AppImage");
-
-                    // get metadata to restore later
-                    let metadata = self.extract_path.metadata()?;
-
-                    // create a backup of our current app image
-                    fs::rename(&self.extract_path, &tmp_app_image)?;
-
-                    // if something went wrong during the extraction, we should restore previous app
-                    if let Err(err) = fs::write(&self.extract_path, bytes).and_then(|_| {
-                        fs::set_permissions(&self.extract_path, metadata.permissions())
-                    }) {
-                        fs::rename(tmp_app_image, &self.extract_path)?;
-                        return Err(err.into());
-                    }
-
-                    // early finish we have everything we need here
-                    return Ok(());
-                }
-            }
-        }
-
-        Err(Error::TempDirNotOnSameMountPoint)
+        replace_appimage_atomically(&self.extract_path, &bytes)
     }
 
     // MacOS
@@ -1137,25 +1263,23 @@ impl Update {
     // │      └── Contents                          # Application contents...
     // │          └── ...
     // └── ...
-    /// macOS 提权安装时把动态路径作为参数传给 AppleScript，避免路径内容参与脚本解析。
-    ///
-    /// 提权命令和回滚分支保持原有顺序；仅改变路径跨越 osascript 与 shell 的编码边界。
+    /// macOS 优先在目标父目录暂存；普通替换失败会恢复原 app，提权替换使用同目录备份。
     // @author kongweiguang
     #[cfg(target_os = "macos")]
     fn install_inner(&self, bytes: Vec<u8>) -> Result<()> {
         use flate2::read::GzDecoder;
 
+        let parent = self
+            .extract_path
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .ok_or(Error::FailedToDetermineExtractPath)?;
         let cursor = Cursor::new(bytes);
         let mut extracted_files: Vec<PathBuf> = Vec::new();
 
-        // Create temp directories for backup and extraction
-        let tmp_backup_dir = tempfile::Builder::new()
-            .prefix("packager_current_app")
-            .tempdir()?;
-
-        let tmp_extract_dir = tempfile::Builder::new()
-            .prefix("packager_updated_app")
-            .tempdir()?;
+        // 父目录不可写时才退回系统临时目录，后续提权分支另行使用目标同目录备份。
+        let mut tmp_backup_dir = macos_staging_dir(parent, "packager_current_app")?;
+        let tmp_extract_dir = macos_staging_dir(parent, "packager_updated_app")?;
 
         let decoder = GzDecoder::new(cursor);
         let mut archive = tar::Archive::new(decoder);
@@ -1172,50 +1296,69 @@ impl Update {
             }
 
             if let Err(err) = entry.unpack(&extraction_path) {
-                // Cleanup on error
-                std::fs::remove_dir_all(tmp_extract_dir.path()).ok();
                 return Err(err.into());
             }
             extracted_files.push(extraction_path);
         }
 
-        // Try to move the current app to backup
-        let move_result = std::fs::rename(
-            &self.extract_path,
-            tmp_backup_dir.path().join("current_app"),
-        );
-        let need_authorization = if let Err(err) = move_result {
-            if err.kind() == std::io::ErrorKind::PermissionDenied {
-                true
-            } else {
-                std::fs::remove_dir_all(tmp_extract_dir.path()).ok();
-                return Err(err.into());
-            }
-        } else {
-            false
+        // 先尝试把当前 app 移入备份目录；权限不足时保留原位置并进入提权分支。
+        let backup_app = tmp_backup_dir.path().join("current_app");
+        let need_authorization = match std::fs::rename(&self.extract_path, &backup_app) {
+            Ok(()) => false,
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => true,
+            Err(error) => return Err(error.into()),
         };
 
         if need_authorization {
             log::debug!("app installation needs admin privileges");
-            // Use AppleScript to perform moves with admin privileges
-            let res =
-                macos_elevated_install_command(&self.extract_path, tmp_extract_dir.path()).status();
+            let unique_suffix =
+                match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+                    Ok(duration) => duration.as_nanos(),
+                    Err(_) => 0,
+                };
+            let backup_path =
+                macos_elevated_backup_path(&self.extract_path, &unique_suffix.to_string())?;
 
-            if res.is_err() || !res.unwrap().success() {
-                log::error!("failed to install update using AppleScript");
-                std::fs::remove_dir_all(tmp_extract_dir.path()).ok();
-                return Err(Error::Io(std::io::Error::new(
-                    std::io::ErrorKind::PermissionDenied,
-                    "Failed to move the new app into place",
-                )));
+            // 三个路径均通过独立 argv 传递；失败时保留同目录备份，不删除无法确认的恢复材料。
+            match macos_elevated_install_command(
+                &self.extract_path,
+                tmp_extract_dir.path(),
+                &backup_path,
+            )
+            .status()
+            {
+                Ok(status) if status.success() => {}
+                Ok(status) => {
+                    log::error!(
+                        "failed to install update using AppleScript with status {status}; backup: {}",
+                        backup_path.display()
+                    );
+                    return Err(Error::Io(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        "Failed to move the new app into place",
+                    )));
+                }
+                Err(error) => {
+                    log::error!(
+                        "failed to run AppleScript installer: {error}; backup: {}",
+                        backup_path.display()
+                    );
+                    return Err(error.into());
+                }
             }
-        } else {
-            // Remove existing directory if it exists
-            if self.extract_path.exists() {
-                std::fs::remove_dir_all(&self.extract_path)?;
+        } else if let Err(error) = std::fs::rename(tmp_extract_dir.path(), &self.extract_path) {
+            // 目标已移到 backup_app，不能在此处删除 extract_path；失败时必须移回原 app。
+            if let Err(restore_error) = std::fs::rename(&backup_app, &self.extract_path) {
+                log::error!(
+                    "failed to restore macOS app backup {} after replacement error {}; restore error: {}",
+                    backup_app.display(),
+                    error,
+                    restore_error
+                );
+                // 恢复失败时保留备份目录，避免 TempDir drop 删除唯一可恢复副本。
+                tmp_backup_dir.disable_cleanup(true);
             }
-            // Move the new app to the target path
-            std::fs::rename(tmp_extract_dir.path(), &self.extract_path)?;
+            return Err(error.into());
         }
 
         let _ = std::process::Command::new("touch")
@@ -1226,29 +1369,60 @@ impl Update {
     }
 }
 
-// 固定脚本从 argv 读取路径，并在进入 shell 前通过 AppleScript `quoted form of` 引用。
+/// 优先在 app 的父目录创建暂存目录，只有权限不足时才退回系统临时目录。
+#[cfg(any(target_os = "macos", test))]
+fn macos_staging_dir(parent: &Path, prefix: &str) -> Result<tempfile::TempDir> {
+    match tempfile::Builder::new().prefix(prefix).tempdir_in(parent) {
+        Ok(directory) => Ok(directory),
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            Ok(tempfile::Builder::new().prefix(prefix).tempdir()?)
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// 构造目标同目录的唯一提权备份路径，脚本会拒绝覆盖已经存在的路径。
+#[cfg(any(target_os = "macos", test))]
+fn macos_elevated_backup_path(source: &Path, unique_suffix: &str) -> Result<PathBuf> {
+    let parent = source
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .ok_or(Error::FailedToDetermineExtractPath)?;
+    Ok(parent.join(format!(
+        ".kerminal-backup-{}-{unique_suffix}.app",
+        std::process::id()
+    )))
+}
+
+// 固定脚本从 argv 读取三个路径，并在进入 shell 前通过 AppleScript `quoted form of` 引用。
 #[cfg(any(target_os = "macos", test))]
 const MACOS_ELEVATED_INSTALL_SCRIPT: &str = r#"on run argv
     set quotedSource to quoted form of (item 1 of argv)
     set quotedStaged to quoted form of (item 2 of argv)
-    set installCommand to "rm -rf " & quotedSource & " && mv -f " & quotedStaged & " " & quotedSource
+    set quotedBackup to quoted form of (item 3 of argv)
+    set installCommand to "[ ! -e " & quotedBackup & " ] && mv -f " & quotedSource & " " & quotedBackup & " && (mv -f " & quotedStaged & " " & quotedSource & " || { mv -f " & quotedBackup & " " & quotedSource & "; exit 1; }) && rm -rf " & quotedBackup
     do shell script installCommand with administrator privileges
 end run"#;
 
-/// 构造固定 AppleScript 命令，并将路径留在独立 argv 中供脚本以 `quoted form of` 引用。
+/// 构造固定 AppleScript 命令，source、staged、backup 全部留在独立 argv 中。
 ///
-/// `osascript --` 后的参数由 AppleScript `on run(argv)` 接收；这样引号、换行和 shell 元字符
-/// 不会进入脚本文本，也不会改变原有的 rm/mv 提权操作。
+/// 脚本先确认备份路径不存在，再移动原 app；新 app 移动失败时恢复备份，成功后才清理备份。
+/// 引号、换行和 shell 元字符不会进入脚本文本，也不会改变参数边界。
 // @author kongweiguang
 #[cfg(any(target_os = "macos", test))]
-fn macos_elevated_install_command(source: &Path, staged: &Path) -> std::process::Command {
+fn macos_elevated_install_command(
+    source: &Path,
+    staged: &Path,
+    backup: &Path,
+) -> std::process::Command {
     let mut command = std::process::Command::new("osascript");
     command
         .arg("-e")
         .arg(MACOS_ELEVATED_INSTALL_SCRIPT)
         .arg("--")
         .arg(source)
-        .arg(staged);
+        .arg(staged)
+        .arg(backup);
     command
 }
 

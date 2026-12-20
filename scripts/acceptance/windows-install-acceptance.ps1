@@ -2,13 +2,14 @@
 # @author kongweiguang
 <#
 .SYNOPSIS
-在一次性 GitHub-hosted Windows runner 上执行真实 NSIS 全新安装、覆盖升级和首次启动验收。
+在一次性 GitHub-hosted Windows runner 上执行真实 NSIS 全新安装、覆盖升级、passive 锁定文件回归和首次启动验收。
 
 .DESCRIPTION
-只用已暂存并校验摘要的安装器运行 /S 静默安装；读取真实 HKCU 卸载项和 kerminal 协议键，
+使用已暂存并校验摘要的安装器运行 /S 和 /P；既有全新安装、卸载和 /S 覆盖升级断言保持不变，
+/P 另验证运行中主程序、独占锁及 FILE_SHARE_DELETE 共享删除锁，并读取真实 HKCU 卸载项和协议键。
 先做新版全新安装并卸载，再在 legacy/blocked 数据根夹具上验证安装器不中止也不改写用户数据，
-随后安装 v0.3.48 后用新版覆盖升级，最后只启动新版，用短隔离目录和合成 0.3 settings fixture
-检查格式标记、迁移备份、设置读回和首帧，然后回收进程、安装目录、注册表和隔离数据。
+随后安装 v0.3.48 并执行 passive 回归与新版覆盖升级。完整应用验收只启动新版，旧版仅在短隔离目录中
+用于运行中锁定场景；最后检查格式标记、迁移备份、设置读回、首帧和暂存清理，再回收所有资源。
 
 脚本硬性拒绝在 GitHub-hosted 之外执行，避免在本机安装或覆盖真实用户数据。下载内容不进入
 可信 harness 检出；安装器必须位于检出之外的独立暂存目录。
@@ -213,6 +214,19 @@ function Get-Sha256Hex {
     param([Parameter(Mandatory = $true)][string]$Path)
 
     return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+
+function Get-StaleMainBinaryFiles {
+    <#
+    统一枚举主程序暂存文件，避免三个 passive 场景和首次启动清理验证各自使用不同通配符。
+    目录不存在时返回空数组；目录存在但枚举失败则直接暴露错误，不能伪装成清理成功。
+    @author kongweiguang
+    #>
+    param([Parameter(Mandatory = $true)][string]$InstallDir)
+
+    $staleDirectory = Join-Path $InstallDir '.stale'
+    if (-not (Test-Path -LiteralPath $staleDirectory -PathType Container)) { return @() }
+    return @(Get-ChildItem -LiteralPath $staleDirectory -Filter ($script:ExeName + '.*.old') -File -ErrorAction Stop | Sort-Object FullName)
 }
 
 function Limit-Text {
@@ -445,7 +459,9 @@ function Assert-InstallerFileVersion {
 
 function Invoke-Installer {
     <#
-    只用 /S（NSIS 静默）和当前用户默认安装模式；不传 /D，以实际走默认路径和真实 HKCU 注册表。
+    默认仍只用 /S（NSIS 静默）和当前用户默认安装模式；不传 /D，以实际走默认路径和真实 HKCU 注册表。
+    passive 回归可显式传入 /P。AllowNonZeroExit 返回包含退出码、超时状态和耗时的结构化结果，
+    但超时仍然抛错；仅该开关调用产生返回值，既有默认调用的无输出契约保持不变。
     安装器从独立暂存目录运行，工作目录也固定在暂存目录，绝不从下载目录启动。
     @author kongweiguang
     #>
@@ -453,7 +469,9 @@ function Invoke-Installer {
         [Parameter(Mandatory = $true)][string]$Path,
         [Parameter(Mandatory = $true)][string]$Label,
         [int]$TimeoutSeconds = 300,
-        [string]$WorkingDirectory
+        [string]$WorkingDirectory,
+        [string[]]$Arguments = @('/S'),
+        [switch]$AllowNonZeroExit
     )
 
     $safeLabel = $Label -replace '[^A-Za-z0-9._-]', '-'
@@ -461,7 +479,7 @@ function Invoke-Installer {
     $stderrPath = Join-Path $script:InstallEvidence "installer-$safeLabel.stderr.log"
     $startInfo = [Diagnostics.ProcessStartInfo]::new()
     $startInfo.FileName = $Path
-    $startInfo.Arguments = '/S'
+    $startInfo.Arguments = $Arguments -join ' '
     # 安装器固定从暂存目录启动；卸载器改在 TEMP 运行，避免卸载器自身的工作目录锁住待删除的安装目录。
     $startInfo.WorkingDirectory = if (-not [string]::IsNullOrWhiteSpace($WorkingDirectory)) {
         $WorkingDirectory
@@ -478,6 +496,7 @@ function Invoke-Installer {
     $process.StartInfo = $startInfo
     $stdoutTask = $null
     $stderrTask = $null
+    $timer = [Diagnostics.Stopwatch]::StartNew()
     try {
         if (-not $process.Start()) { throw "无法启动安装器：$Path" }
         $stdoutTask = $process.StandardOutput.ReadToEndAsync()
@@ -491,10 +510,23 @@ function Invoke-Installer {
         $stderr = Limit-Text (Get-CompletedText $stderrTask)
         [IO.File]::WriteAllText($stdoutPath, $stdout, [Text.UTF8Encoding]::new($false))
         [IO.File]::WriteAllText($stderrPath, $stderr, [Text.UTF8Encoding]::new($false))
-        if ($process.ExitCode -ne 0) {
+        $timer.Stop()
+        $result = [pscustomobject][ordered]@{
+            exitCode        = $process.ExitCode
+            timedOut        = $false
+            durationSeconds = [math]::Round($timer.Elapsed.TotalSeconds, 3)
+            arguments       = @($Arguments)
+            stdout          = $stdout
+            stderr          = $stderr
+            stdoutPath      = $stdoutPath
+            stderrPath      = $stderrPath
+        }
+        if ($process.ExitCode -ne 0 -and -not $AllowNonZeroExit) {
             throw "$Label 安装器退出码 $($process.ExitCode)。stderr: $stderr"
         }
+        if ($AllowNonZeroExit) { return $result }
     } finally {
+        $timer.Stop()
         $process.Dispose()
     }
 }
@@ -1339,7 +1371,7 @@ function Save-Report {
         }
     }
     if ($null -ne $script:Report.scenarios.old) {
-        $lines.Add("- Old install: ``$($script:Report.scenarios.old.path)`` version $($script:Report.scenarios.old.version); old app not launched")
+        $lines.Add("- Old install: ``$($script:Report.scenarios.old.path)`` version $($script:Report.scenarios.old.version); running-lock regression uses an isolated config root")
     }
     if ($null -ne $script:Report.scenarios.legacyData) {
         $lines.Add("- Legacy data install: version $($script:Report.scenarios.legacyData.installVersion) installed without touching legacy data")
@@ -1356,6 +1388,9 @@ function Save-Report {
     if ($null -ne $script:Report.appLaunch) {
         $app = $script:Report.appLaunch
         $lines.Add("- New app launch: firstFrame=$($app.firstFrameObserved) marker=$($app.formatMarker) backup=$($app.migrationBackup) settingsReadback=$($app.settingsReadback)")
+        if ($app.Contains('staleCleanupVerified')) {
+            $lines.Add("- Passive stale cleanup: first startup removed $($app.stagedFilesBeforeLaunch.Count) staged main binary file(s)")
+        }
         # 明确区分关闭消息正常退出与超时强制回收，避免把强杀记录成正常关闭。
         $lines.Add("- New app shutdown: mode=$($app.exitMode) exit=$($app.exitCode) forced=$($app.forcedTermination)")
         $lines.Add("- Migrated settings SHA-256: ``$($app.migratedSettingsSha256)``; original ``$($app.originalSettingsSha256)``")
@@ -1418,10 +1453,13 @@ $script:Report = [ordered]@{
         old = [ordered]@{ path = $OldInstaller; version = $ExpectedOldVersion; sha256 = $oldHash }
     }
     scenarios   = [ordered]@{
-        fresh      = $null
-        legacyData = $null
-        old        = $null
-        upgrade    = $null
+        fresh                        = $null
+        legacyData                   = $null
+        old                          = $null
+        passiveRunningMainBlocked    = $null
+        passiveExclusiveLockBlocked  = $null
+        upgrade                      = $null
+        passiveShareDeleteLockUpgrade = $null
     }
     appLaunch   = $null
     cleanup     = $null
@@ -1494,7 +1532,8 @@ try {
         Assert-True (-not [string]::IsNullOrWhiteSpace($oldPath)) '旧版安装器未写 InstallLocation'
         Assert-True (Test-PathEqual -Path $oldPath -Expected $script:DefaultInstallDir) "旧版安装路径 $oldPath 与当前用户默认路径 $script:DefaultInstallDir 不一致"
         $entry = Assert-Installation -ExpectedVersion $ExpectedOldVersion -ExpectedPath $oldPath -RequireProtocol:$false -RequireMigrationResources:$false -VerifyManufacturerKey:$false
-        # 旧版应用不应被启动；若旧安装器仍自动拉起，只终止本安装目录的进程，绝不执行旧应用验收。
+        # old-install 自身不启动旧版应用；若旧安装器仍自动拉起，只终止本安装目录的进程。
+        # 后续运行中锁定场景才会在独立隔离根下短暂启动旧版，不执行旧版完整应用验收。
         $stoppedCount = [int](Stop-KerminalProcessesForPath -ExecutablePath (Join-Path $oldPath $script:ExeName))
         return [ordered]@{
             path             = $oldPath
@@ -1502,6 +1541,103 @@ try {
             exeSha256        = Get-Sha256Hex -Path (Join-Path $oldPath $script:ExeName)
             stoppedProcesses = $stoppedCount
         }
+    }
+
+    $script:Report.scenarios.passiveRunningMainBlocked = Invoke-Step -Name 'passive-running-main-blocked' -Action {
+        $oldPath = [string]$script:Report.scenarios.old.path
+        $exePath = Join-Path $oldPath $script:ExeName
+        $caseRoot = Join-Path $script:RealLocalAppData ('klp-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        Assert-True ($caseRoot.Length -le 100) "passive 隔离数据根过长：$caseRoot"
+        $dataRoot = Join-Path $caseRoot 'data'
+        New-Directory -Path $dataRoot
+        $script:CaseRoot = $caseRoot
+        $savedConfigRoot = [Environment]::GetEnvironmentVariable('KERMINAL_CONFIG_ROOT', 'Process')
+        $process = $null
+        $stepResult = $null
+        try {
+            # 只有旧版子进程继承隔离根；Start-Process 返回后立即恢复，避免安装器或后续步骤继承该目录。
+            try {
+                [Environment]::SetEnvironmentVariable('KERMINAL_CONFIG_ROOT', $dataRoot, 'Process')
+                $process = Start-Process -FilePath $exePath -WorkingDirectory $oldPath -PassThru
+            } finally {
+                if ($null -eq $savedConfigRoot) {
+                    Remove-Item Env:KERMINAL_CONFIG_ROOT -ErrorAction SilentlyContinue
+                } else {
+                    [Environment]::SetEnvironmentVariable('KERMINAL_CONFIG_ROOT', $savedConfigRoot, 'Process')
+                }
+            }
+
+            Assert-True ($null -ne $process) '旧版主程序未返回进程对象'
+            Wait-For -Description '旧版主程序进入运行状态' -TimeoutSeconds 15 -Condition {
+                return (-not $process.HasExited -and $null -ne (Get-Process -Id $process.Id -ErrorAction SilentlyContinue))
+            }
+            # Windows Server 上给旧版主窗口和镜像句柄留出稳定化时间，确认它没有启动后立即退出。
+            Start-Sleep -Seconds 2
+            Assert-True (-not $process.HasExited) "旧版主程序在 passive 安装前已退出：PID $($process.Id)"
+            $oldExeHash = Get-Sha256Hex -Path $exePath
+            $installer = Invoke-Installer -Path $NewInstaller -Arguments @('/P') -AllowNonZeroExit -Label 'passive-running-main-blocked' -TimeoutSeconds 90
+            Assert-True ($installer.exitCode -ne 0) "运行中主程序应阻止 passive 升级，实际退出码：$($installer.exitCode)"
+            Assert-True ($installer.timedOut -eq $false) '运行中主程序场景不能因模态对话框而超时'
+            Assert-True ((Get-Sha256Hex -Path $exePath) -eq $oldExeHash) '运行中主程序场景改动了旧版 kerminal.exe'
+            Assert-True (-not $process.HasExited) 'passive 安装器终止了用户的旧版主程序会话'
+            Assert-True ($null -ne (Get-Process -Id $process.Id -ErrorAction SilentlyContinue)) '旧版主程序在 passive 安装后已消失'
+            $stepResult = [ordered]@{
+                exitCode        = $installer.exitCode
+                timedOut        = $installer.timedOut
+                durationSeconds = $installer.durationSeconds
+                oldExeSha256    = $oldExeHash
+                oldProcessAlive = (-not $process.HasExited)
+                processId       = $process.Id
+                configRoot      = $dataRoot
+            }
+        } finally {
+            [void](Stop-KerminalProcessesForPath -ExecutablePath $exePath)
+            $remaining = @(Get-KerminalProcessesForPath -ExecutablePath $exePath)
+            if ($remaining.Count -gt 0) {
+                $script:CleanupErrors.Add("passive-running-main-blocked 仍有 $($remaining.Count) 个进程未回收")
+            }
+            if ($null -ne $process) { $process.Dispose() }
+            try {
+                Remove-DirectoryWithRetry -Path $caseRoot
+                $script:CaseRoot = $null
+            } catch {
+                $script:CleanupErrors.Add("删除 passive-running-main-blocked 隔离根失败：$($_.Exception.Message)")
+            }
+        }
+        Assert-NoCleanupErrors
+        return $stepResult
+    }
+
+    $script:Report.scenarios.passiveExclusiveLockBlocked = Invoke-Step -Name 'passive-exclusive-lock-blocked' -Action {
+        $oldPath = [string]$script:Report.scenarios.old.path
+        $exePath = Join-Path $oldPath $script:ExeName
+        Wait-For -Description '独占锁场景前旧版进程全部退出' -TimeoutSeconds 60 -Condition {
+            return (@(Get-KerminalProcessesForPath -ExecutablePath $exePath).Count -eq 0)
+        }
+
+        # 只共享读取，拒绝后续写入和删除；finally 确保任何断言失败都不会留下句柄。
+        $handle = [IO.File]::Open($exePath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+        $stepResult = $null
+        try {
+            $oldExeHash = Get-Sha256Hex -Path $exePath
+            $installer = Invoke-Installer -Path $NewInstaller -Arguments @('/P') -AllowNonZeroExit -Label 'passive-exclusive-lock-blocked' -TimeoutSeconds 60
+            Assert-True ($installer.exitCode -ne 0) "独占锁应阻止 passive 升级，实际退出码：$($installer.exitCode)"
+            Assert-True ($installer.timedOut -eq $false) '独占锁场景不能因模态对话框而超时'
+            Assert-True ((Get-Sha256Hex -Path $exePath) -eq $oldExeHash) '独占锁场景改动了旧版 kerminal.exe'
+            $staleFiles = @(Get-StaleMainBinaryFiles -InstallDir $oldPath)
+            Assert-True ($staleFiles.Count -eq 0) "独占锁失败后仍留下主程序暂存文件：$(($staleFiles | ForEach-Object { $_.FullName }) -join ', ')"
+            $stepResult = [ordered]@{
+                exitCode        = $installer.exitCode
+                timedOut        = $installer.timedOut
+                durationSeconds = $installer.durationSeconds
+                oldExeSha256    = $oldExeHash
+                staleFileCount  = $staleFiles.Count
+            }
+        } finally {
+            $handle.Dispose()
+        }
+        Assert-True (@(Get-StaleMainBinaryFiles -InstallDir $oldPath).Count -eq 0) '独占锁句柄释放后仍存在主程序暂存文件'
+        return $stepResult
     }
 
     $script:Report.scenarios.upgrade = Invoke-Step -Name 'upgrade-install' -Action {
@@ -1548,9 +1684,68 @@ try {
         }
     }
 
+    $script:Report.scenarios.passiveShareDeleteLockUpgrade = Invoke-Step -Name 'passive-share-delete-lock-stages-and-upgrades' -Action {
+        $oldPath = [string]$script:Report.scenarios.old.path
+        $exePath = Join-Path $oldPath $script:ExeName
+
+        # 已有的 /S 升级断言保持不变；这里清理并重装旧版，让 C 仍是真实的 old -> new /P 升级，
+        # 且紧邻首次启动验证，中间没有其他安装器提前清走 .stale 证据。
+        Remove-Installation -InstallDir $oldPath -Label 'passive-share-delete-old-reset'
+        Assert-NoCleanupErrors
+        Assert-CleanRunner -RequireFormalRootAbsent
+        Invoke-Installer -Path $OldInstaller -Label 'passive-share-delete-old-install' -TimeoutSeconds 300
+        Wait-For -Description 'passive 场景重装后的旧版 HKCU 卸载项' -TimeoutSeconds 90 -Condition {
+            $entries = @(Get-InstalledKerminal -Hive HKCU)
+            return ($entries.Count -eq 1 -and [string]$entries[0].DisplayVersion -eq $ExpectedOldVersion)
+        }
+        $oldEntry = Assert-Installation -ExpectedVersion $ExpectedOldVersion -ExpectedPath $oldPath -RequireProtocol:$false -RequireMigrationResources:$false -VerifyManufacturerKey:$false
+        [void](Stop-KerminalProcessesForPath -ExecutablePath $exePath)
+        Wait-For -Description '共享删除锁场景前旧版进程全部退出' -TimeoutSeconds 60 -Condition {
+            return (@(Get-KerminalProcessesForPath -ExecutablePath $exePath).Count -eq 0)
+        }
+
+        # 共享读取和删除、但不共享写入，模拟 AV/Defender 或内核 SEC_IMAGE 读句柄。
+        $handle = [IO.File]::Open($exePath, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::Read -bor [IO.FileShare]::Delete))
+        $stepResult = $null
+        try {
+            $oldExeHash = Get-Sha256Hex -Path $exePath
+            Assert-True ($oldExeHash -eq [string]$script:Report.scenarios.old.exeSha256) 'passive 场景重装的旧版主程序摘要与 old-install 不一致'
+            # 同样捕获结构化结果以便记录耗时，但此处立即要求退出码 0，没有放宽成功判定。
+            $installer = Invoke-Installer -Path $NewInstaller -Arguments @('/P') -AllowNonZeroExit -Label 'passive-share-delete-lock-stages-and-upgrades' -TimeoutSeconds 120
+            Assert-True ($installer.exitCode -eq 0) "共享删除锁应允许暂存并完成升级，实际退出码：$($installer.exitCode)；stderr: $($installer.stderr)"
+            Assert-True ($installer.timedOut -eq $false) '共享删除锁升级不能因模态对话框而超时'
+            $entry = Assert-Installation -ExpectedVersion $ExpectedNewVersion -ExpectedPath $oldPath -RequireProtocol -RequireMigrationResources -VerifyManufacturerKey
+            $newExeHash = Get-Sha256Hex -Path $exePath
+            Assert-True ($newExeHash -ne $oldExeHash) '共享删除锁升级后主程序摘要未变化'
+            $staleFiles = @(Get-StaleMainBinaryFiles -InstallDir $oldPath)
+            Assert-True ($staleFiles.Count -ge 1) '共享删除锁升级时旧主程序应仍在 .stale 中等待句柄释放'
+            $stepResult = [ordered]@{
+                path            = $oldPath
+                version         = $entry.DisplayVersion
+                exitCode        = $installer.exitCode
+                timedOut        = $installer.timedOut
+                durationSeconds = $installer.durationSeconds
+                oldVersion      = $oldEntry.DisplayVersion
+                oldExeSha256    = $oldExeHash
+                newExeSha256    = $newExeHash
+                stagedFiles     = @($staleFiles | ForEach-Object { $_.FullName })
+            }
+        } finally {
+            $handle.Dispose()
+        }
+        return $stepResult
+    }
+
     $script:Report.appLaunch = Invoke-Step -Name 'new-app-launch' -Action {
-        $upgradePath = [string]$script:Report.scenarios.upgrade.path
-        return (Start-AcceptanceApp -InstallDir $upgradePath -Executable (Join-Path $upgradePath $script:ExeName) -FixtureSettings $FixtureSettings -FixtureHash $fixtureHash)
+        $upgradePath = [string]$script:Report.scenarios.passiveShareDeleteLockUpgrade.path
+        $staleBeforeLaunch = @(Get-StaleMainBinaryFiles -InstallDir $upgradePath)
+        Assert-True ($staleBeforeLaunch.Count -ge 1) '首次启动前应仍有共享删除锁留下的旧主程序暂存文件'
+        $appResult = Start-AcceptanceApp -InstallDir $upgradePath -Executable (Join-Path $upgradePath $script:ExeName) -FixtureSettings $FixtureSettings -FixtureHash $fixtureHash
+        $staleAfterLaunch = @(Get-StaleMainBinaryFiles -InstallDir $upgradePath)
+        Assert-True ($staleAfterLaunch.Count -eq 0) "新版首次启动未清理暂存主程序：$(($staleAfterLaunch | ForEach-Object { $_.FullName }) -join ', ')"
+        $appResult['staleCleanupVerified'] = $true
+        $appResult['stagedFilesBeforeLaunch'] = @($staleBeforeLaunch | ForEach-Object { $_.FullName })
+        return $appResult
     }
 
     Invoke-Step -Name 'upgrade-uninstall' -Action {

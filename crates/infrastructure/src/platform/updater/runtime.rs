@@ -22,7 +22,7 @@ use tokio_util::sync::CancellationToken;
 #[cfg(target_os = "linux")]
 use sha2::{Digest, Sha256};
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use kerminal_application::UpdateInstallDisposition;
 
 #[cfg(target_os = "linux")]
@@ -700,19 +700,18 @@ fn perform_install(plan: InstallPlan, bytes: Vec<u8>) -> InstallOutcome {
             };
         }
         return match plan.update.install(bytes) {
-            // SDK 0.2.3 的 NSIS 分支只在创建、写入暂存安装器时返回 Err；启动失败会 panic，
-            // 成功启动后立即 process::exit。因此此处的 Err 可证明安装进程尚未启动。
+            // 修订后的 SDK 会启动 PowerShell launcher；launcher 按父进程 PID 和 UTC 创建
+            // FILETIME 等待当前进程退出，再启动 NSIS。暂存或 launcher 启动失败均转换为 Err。
             Err(error) => InstallOutcome {
                 result: UpdateInstallResult::NotStarted(AppError::infrastructure_with_source(
                     "NSIS 安装器未启动",
                     error,
                 )),
             },
-            // 固定 SDK 在成功启动后应退出进程；若未来返回，不能据此假定安装已完成。
+            // Ok(()) 表示等待 launcher 已成功启动，SDK 不再代替调用方退出进程。
+            // 桌面 host 随后在 GPUI 主线程通过 app.quit() 优雅退出，NSIS 会在旧进程退出后启动。
             Ok(()) => InstallOutcome {
-                result: UpdateInstallResult::OutcomeUnknown(AppError::outcome_unknown(
-                    "NSIS 安装器已返回但应用仍在运行，安装状态需要确认",
-                )),
+                result: UpdateInstallResult::Installed(UpdateInstallDisposition::RestartRequired),
             },
         };
     }

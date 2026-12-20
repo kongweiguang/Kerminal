@@ -440,45 +440,117 @@ async fn linux_appimage_install_child() {
         "successful cleanup must not scan history"
     );
 }
-/// 在隔离子进程检查旧宿主退出及实际安装参数，避免只因 PowerShell 启动就认为更新会重启。
+/// 在隔离子进程验证 SDK 返回后宿主可有序退出，且 inert installer 只在子进程退出后启动。
 #[cfg(windows)]
 #[test]
-fn windows_sdk_installer_exit_is_contained_in_child_process() {
+fn windows_sdk_install_waits_for_child_exit_before_launching_installer() {
     use std::{process::Command, thread};
+
+    const POLL_INTERVAL: Duration = Duration::from_millis(20);
+    const OBSERVATION_WINDOW: Duration = Duration::from_millis(400);
+    const CHILD_DEADLINE: Duration = Duration::from_secs(20);
+    const INSTALLER_DEADLINE: Duration = Duration::from_secs(20);
 
     let root = tempfile::tempdir().expect("create isolated Windows SDK test directory");
     let installer = compile_noop_windows_installer(root.path());
     let shutdown_marker = root.path().join("executor-shutdown.marker");
     let install_started_marker = root.path().join("installer-started.marker");
+    let child_returned_marker = root.path().join("child-returned-ok.marker");
+    let child_exit_approval = root.path().join("child-exit-approval.marker");
     let test_binary = std::env::current_exe().expect("locate current Rust test binary");
-    let status = Command::new(test_binary)
-        .arg("windows_sdk_install_exit_child")
-        .arg("--nocapture")
+    let mut child = Command::new(test_binary)
+        .args([
+            "--exact",
+            "platform::updater::runtime::acceptance_tests::windows_sdk_install_exit_child",
+            "--nocapture",
+        ])
         .env("KERMINAL_TEST_UPDATER_CHILD_SHUTDOWN", &shutdown_marker)
         .env("KERMINAL_TEST_UPDATER_CHILD_INSTALLER", &installer)
         .env(
             "KERMINAL_TEST_UPDATER_INSTALLER_MARKER",
             &install_started_marker,
         )
-        .status()
+        .env(
+            "KERMINAL_TEST_UPDATER_CHILD_RETURNED_OK",
+            &child_returned_marker,
+        )
+        .env(
+            "KERMINAL_TEST_UPDATER_CHILD_EXIT_APPROVAL",
+            &child_exit_approval,
+        )
+        .spawn()
         .expect("start isolated SDK child test");
 
+    // 子进程在收到放行前不能退出；这段时间内出现安装器回执就能确定等待逻辑失效，
+    // 不必依赖父测与 PowerShell 的调度时序。所有等待均有独立 deadline。
+    let deadline = Instant::now() + CHILD_DEADLINE;
+    let mut returned_at = None;
+    let mut exit_approved = false;
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("poll isolated SDK child") {
+            break status;
+        }
+        if !exit_approved && install_started_marker.exists() {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("NSIS installer started before the child was allowed to exit");
+        }
+        if returned_at.is_none() && child_returned_marker.exists() {
+            returned_at = Some(Instant::now());
+        }
+        if !exit_approved
+            && returned_at.is_some_and(|returned| returned.elapsed() >= OBSERVATION_WINDOW)
+        {
+            if let Err(error) = std::fs::write(&child_exit_approval, b"exit") {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("failed to release SDK child: {error}");
+            }
+            exit_approved = true;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("timed out waiting for isolated SDK child");
+        }
+        thread::sleep(POLL_INTERVAL);
+    };
+
     assert!(
-        status.success(),
-        "SDK child should exit through its NSIS path"
+        returned_at.is_some(),
+        "SDK child exited before update.install returned Ok(())"
+    );
+    assert!(
+        exit_approved,
+        "SDK child exited before the parent completed its pre-exit observation"
+    );
+    assert_eq!(
+        status.code(),
+        Some(0),
+        "SDK child should exit normally after Ok(())"
     );
     assert_eq!(
         std::fs::read(&shutdown_marker).expect("read pre-install shutdown marker"),
         b"executor-shutdown"
     );
-    let deadline = Instant::now() + Duration::from_secs(5);
+    assert_eq!(
+        std::fs::read(&child_returned_marker).expect("read SDK return marker"),
+        b"sdk-returned-ok"
+    );
+
+    // SDK 的父进程等待上限为 15s，因此回执等待必须留出完整的启动和调度预算。
+    let installer_deadline = Instant::now() + INSTALLER_DEADLINE;
     let args = loop {
         match std::fs::read_to_string(&install_started_marker) {
             Ok(args) => break args,
             Err(error)
-                if error.kind() == std::io::ErrorKind::NotFound && Instant::now() < deadline =>
+                if error.kind() == std::io::ErrorKind::NotFound
+                    && Instant::now() < installer_deadline =>
             {
-                thread::sleep(Duration::from_millis(20));
+                thread::sleep(POLL_INTERVAL);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                panic!("timed out waiting for inert installer arguments: {error}");
             }
             Err(error) => panic!("SDK did not record the inert installer's arguments: {error}"),
         }
@@ -486,7 +558,7 @@ fn windows_sdk_installer_exit_is_contained_in_child_process() {
     assert_eq!(args.lines().collect::<Vec<_>>(), ["/P", "/R"]);
 }
 
-/// 子进程只在父测设置隔离路径后运行，并在 SDK exit 前确认任务入口已关闭且队列已收尾。
+/// 子进程只在父测设置隔离路径后运行；SDK 返回 Ok 后留标记、睡眠，再等待父测放行退出。
 ///
 /// 夹具只覆盖需要验证的 Passive 安装选项，其余 SDK 配置保留默认，避免耦合无关字段。
 #[cfg(windows)]
@@ -499,13 +571,24 @@ fn windows_sdk_install_exit_child() {
     use kerminal_application::ApplicationTaskExecutor;
     use std::time::Duration;
 
-    let (Some(shutdown_marker), Some(installer_path), Some(installer_marker)) = (
+    let (
+        Some(shutdown_marker),
+        Some(installer_path),
+        Some(installer_marker),
+        Some(child_returned_marker),
+        Some(child_exit_approval),
+    ) = (
         std::env::var_os("KERMINAL_TEST_UPDATER_CHILD_SHUTDOWN"),
         std::env::var_os("KERMINAL_TEST_UPDATER_CHILD_INSTALLER"),
         std::env::var_os("KERMINAL_TEST_UPDATER_INSTALLER_MARKER"),
-    ) else {
+        std::env::var_os("KERMINAL_TEST_UPDATER_CHILD_RETURNED_OK"),
+        std::env::var_os("KERMINAL_TEST_UPDATER_CHILD_EXIT_APPROVAL"),
+    )
+    else {
         return;
     };
+    let child_returned_marker = PathBuf::from(child_returned_marker);
+    let child_exit_approval = PathBuf::from(child_exit_approval);
 
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -550,8 +633,19 @@ fn windows_sdk_install_exit_child() {
     };
     update
         .install(installer_bytes)
-        .expect("start inert SDK installer");
-    panic!("cargo-packager-updater NSIS install is expected to exit the child process");
+        .expect("SDK should return after spawning the waiting launcher");
+    std::fs::write(&child_returned_marker, b"sdk-returned-ok")
+        .expect("record that the SDK returned Ok(())");
+    std::thread::sleep(Duration::from_millis(300));
+
+    // 父测确认安装器尚未启动后才创建此文件；超时兜底避免孤儿子进程永久挂起。
+    let approval_deadline = Instant::now() + Duration::from_secs(30);
+    while !child_exit_approval.exists() {
+        if Instant::now() >= approval_deadline {
+            panic!("parent did not approve the SDK child exit before its deadline");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// 由当前 Windows Rust 工具链生成无副作用 installer stub，子进程不会修改安装目录或注册表。

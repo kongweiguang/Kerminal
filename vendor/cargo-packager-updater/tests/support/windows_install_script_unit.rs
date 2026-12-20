@@ -1,7 +1,7 @@
 // @author kongweiguang
 use super::{
-    is_nsis_install_directory_argument, nsis_start_process_script, powershell_single_quoted,
-    windows_process_argument,
+    current_process_identity, is_nsis_install_directory_argument, nsis_start_process_script,
+    nsis_start_process_script_with_parent_wait, powershell_single_quoted, windows_process_argument,
 };
 use std::ffi::{OsStr, OsString};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
@@ -113,4 +113,49 @@ fn nsis_script_omits_empty_argument_array() {
         nsis_start_process_script(OsStr::new("C:\\Temp\\update.exe"), &[]).unwrap(),
         OsString::from("Start-Process -FilePath 'C:\\Temp\\update.exe'"),
     );
+}
+
+/// 验证无父进程身份时扩展 helper 与原 helper 生成完全相同的命令。
+#[test]
+fn nsis_parent_wait_helper_preserves_legacy_script_when_disabled() {
+    let executable = OsStr::new("C:\\Temp\\update.exe");
+    let args = ["/S", "/R"];
+
+    assert_eq!(
+        nsis_start_process_script(executable, &args).unwrap(),
+        nsis_start_process_script_with_parent_wait(executable, &args, None, 0).unwrap(),
+    );
+}
+
+/// 验证等待块绑定 PID 和创建时间，并保留 deadline、轮询、settle sleep 及原引号规则。
+#[test]
+fn nsis_parent_wait_binds_identity_deadline_and_quoted_start_process() {
+    let script = nsis_start_process_script_with_parent_wait(
+        OsStr::new("C:\\Temp\\setup files\\update.exe"),
+        &["/S", "--directory=用户目录 with space"],
+        Some((4242, 133485930240000000)),
+        15,
+    )
+    .unwrap();
+    let script = script.to_string_lossy();
+
+    assert!(script.starts_with("$kerminalDeadline = [DateTime]::UtcNow.AddSeconds(15);"));
+    assert!(script.contains("Get-Process -Id 4242 -ErrorAction SilentlyContinue"));
+    assert!(script.contains("$kerminalParent.StartTime.ToFileTimeUtc() -ne 133485930240000000"));
+    assert!(script.contains("if ([DateTime]::UtcNow -ge $kerminalDeadline) { exit 1 }"));
+    assert!(script.contains("Start-Sleep -Milliseconds 100"));
+    assert!(script.contains("Start-Sleep -Milliseconds 200; Start-Process"));
+    assert!(script.ends_with(
+        r#"Start-Process -FilePath 'C:\Temp\setup files\update.exe' -ArgumentList @('/S', '"--directory=用户目录 with space"')"#,
+    ));
+}
+
+/// 验证当前进程身份来自真实的 Windows 进程信息，而不是只构造一个测试值。
+#[test]
+fn current_process_identity_returns_pid_and_nonzero_creation_filetime() {
+    let (pid, creation_filetime) =
+        current_process_identity().expect("current process times should be available");
+
+    assert_eq!(pid, std::process::id());
+    assert!(creation_filetime > 0);
 }

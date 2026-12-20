@@ -103,10 +103,11 @@ fn installed_binary_matches(executable: &Path, registered_directory: &Path) -> b
     actual_directory == expected_directory
 }
 
-/// 清理当前正式安装目录下因热替换旧 `kerminal-mcp`/`kerminal-plugin` 遗留且已释放锁的 `.stale/*.old` 文件。
+/// 清理当前正式安装目录下 NSIS 热替换暂存且已释放锁的 `.stale/*.old` 文件，包括
+/// `kerminal.exe.*.old`、`kerminal-mcp.exe.*.old` 和 `kerminal-plugin.exe.*.old`。
 ///
 /// 只在当前可执行文件确实位于已登记安装目录时执行，不触碰开发目录，不跟随符号链接，
-/// 仍被活跃 MCP 进程占用的文件静默跳过，待下次启动或系统重启后回收。
+/// 仍被活跃主程序、MCP 或插件进程占用的文件静默跳过，待下次启动或系统重启后回收。
 ///
 /// @author kongweiguang
 pub(super) fn cleanup_stale_helper_binaries() {
@@ -122,7 +123,9 @@ pub(super) fn cleanup_stale_helper_binaries() {
     cleanup_stale_directory(&directory);
 }
 
-/// 仅删除 `<install_dir>/.stale` 内非符号链接的 `.old` 常规文件，目录清空后一并移除。
+/// 仅删除 `<install_dir>/.stale` 内非符号链接的 `.old` 常规文件，包括
+/// `kerminal.exe.*.old`、`kerminal-mcp.exe.*.old` 和 `kerminal-plugin.exe.*.old`；
+/// 单个锁定文件删除失败不阻止其他文件清理，目录清空后一并移除。
 ///
 /// @author kongweiguang
 fn cleanup_stale_directory(install_dir: &Path) {
