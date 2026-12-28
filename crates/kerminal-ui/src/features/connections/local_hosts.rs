@@ -2559,7 +2559,6 @@ impl ConnectionsPanel {
         let args = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .placeholder(crate::locale::text("每行一个参数", "One argument per line"))
-                .auto_grow(2, 5)
         });
         args.update(cx, |state, cx| {
             state.set_value(baseline.args.clone(), window, cx)
@@ -2570,7 +2569,6 @@ impl ConnectionsPanel {
                     "每行一个 KEY=VALUE",
                     "One KEY=VALUE per line",
                 ))
-                .auto_grow(2, 5)
         });
         env.update(cx, |state, cx| {
             state.set_value(baseline.env.clone(), window, cx)
