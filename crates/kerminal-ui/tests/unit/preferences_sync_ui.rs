@@ -5,7 +5,7 @@
 use std::{
     sync::{
         Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -39,7 +39,13 @@ use tokio::runtime::{Builder, Runtime};
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
-use super::super::panel::{PreferencesPanel, PreferencesPanelServices, PreferencesSection};
+use super::{
+    super::{
+        panel::{PreferencesPanel, PreferencesPanelServices, PreferencesSection},
+        render_sync_setup::{SyncSetupFeedback, resolve_sync_setup_feedback},
+    },
+    sync_outcome_unknown_text, sync_service_unavailable_text,
+};
 
 struct EmptyConfiguration;
 
@@ -128,6 +134,8 @@ impl DefaultLocalShellProvider for EmptyConfiguration {
 
 struct SyncFixture {
     status: Mutex<SyncStatusSnapshot>,
+    probe_remote_initialized: AtomicBool,
+    setup_error: Mutex<Option<AppError>>,
     sync_calls: AtomicUsize,
     resolve_calls: AtomicUsize,
     dismiss_calls: AtomicUsize,
@@ -137,10 +145,22 @@ impl SyncFixture {
     fn new(status: SyncStatusSnapshot) -> Self {
         Self {
             status: Mutex::new(status),
+            probe_remote_initialized: AtomicBool::new(false),
+            setup_error: Mutex::new(None),
             sync_calls: AtomicUsize::new(0),
             resolve_calls: AtomicUsize::new(0),
             dismiss_calls: AtomicUsize::new(0),
         }
+    }
+
+    fn with_probe_remote_initialized(self, initialized: bool) -> Self {
+        self.probe_remote_initialized
+            .store(initialized, Ordering::SeqCst);
+        self
+    }
+
+    fn set_setup_error(&self, error: Option<AppError>) {
+        *self.setup_error.lock().expect("setup error lock") = error;
     }
 }
 
@@ -153,7 +173,7 @@ impl ConfigurationSyncRepository for SyncFixture {
     async fn probe(&self, _: SyncProbeRequest, _: CancellationToken) -> AppResult<SyncProbeResult> {
         Ok(SyncProbeResult {
             reachable: true,
-            remote_initialized: false,
+            remote_initialized: self.probe_remote_initialized.load(Ordering::SeqCst),
             remote_revision: None,
             summary: "连接成功。".to_owned(),
         })
@@ -164,6 +184,9 @@ impl ConfigurationSyncRepository for SyncFixture {
         request: SyncSetupRequest,
         _: CancellationToken,
     ) -> AppResult<SyncRunReport> {
+        if let Some(error) = self.setup_error.lock().expect("setup error lock").clone() {
+            return Err(error);
+        }
         let mut status = self.status.lock().expect("status lock");
         status.configured = true;
         status.enabled = true;
@@ -399,4 +422,313 @@ fn sync_panel_renders_conflict_controls_and_dismisses_legacy_git_notice(app: &mu
     click(visual, "workspace-sync-run");
     settle(&runtime, visual);
     assert_eq!(fixture.sync_calls.load(Ordering::SeqCst), 1);
+}
+
+fn unconfigured_status() -> SyncStatusSnapshot {
+    SyncStatusSnapshot {
+        configured: false,
+        enabled: false,
+        writable: true,
+        backend: None,
+        preferences: SyncPreferences::default(),
+        device_id: "dev-setup-ui".to_owned(),
+        last_sync_at: None,
+        last_revision: None,
+        entity_counts: SyncEntityCounts {
+            hosts: 0,
+            host_groups: 0,
+            credentials: 0,
+            snippets: 0,
+            workflows: 0,
+            profiles: 0,
+            settings: false,
+        },
+        conflicts: Vec::new(),
+        outcome_unknown: false,
+        legacy_git_notice: false,
+        encryption_label: "XChaCha20-Poly1305".to_owned(),
+        workspace_root: "/tmp/kerminal".to_owned(),
+        vault_key_path: "/tmp/kerminal/secrets/vault-key.toml".to_owned(),
+    }
+}
+
+fn sample_probe(summary: &str) -> SyncProbeResult {
+    SyncProbeResult {
+        reachable: true,
+        remote_initialized: true,
+        remote_revision: Some(2),
+        summary: summary.to_owned(),
+    }
+}
+
+fn sample_report(outcome: SyncOutcome, summary: &str) -> SyncRunReport {
+    SyncRunReport {
+        outcome,
+        summary: summary.to_owned(),
+        uploaded_count: 0,
+        downloaded_count: 0,
+        deleted_count: 0,
+        conflict_count: 0,
+        revision: None,
+        conflicts: Vec::new(),
+    }
+}
+
+/// 验证引导卡片内联反馈槽的 6 级严格优先级及 `OutcomeUnknown` 摘要选择规则。
+///
+/// @author kongweiguang
+#[test]
+fn sync_setup_feedback_priority_order_is_strict() {
+    let probe = sample_probe("连接成功。");
+    let blocked_report = sample_report(SyncOutcome::Blocked, "已阻止同步。");
+    let unknown_report = sample_report(
+        SyncOutcome::OutcomeUnknown,
+        "远端清单提交结果未知，请先执行状态核对再重试。",
+    );
+
+    // 全部为空时不渲染任何反馈占位。
+    assert_eq!(
+        resolve_sync_setup_feedback(false, None, None, false, None, None),
+        None
+    );
+
+    // 1. service_missing 压过其余全部状态。
+    assert_eq!(
+        resolve_sync_setup_feedback(
+            true,
+            Some("sync err"),
+            Some("probe err"),
+            true,
+            Some(&blocked_report),
+            Some(&probe),
+        ),
+        Some(SyncSetupFeedback::Error(sync_service_unavailable_text()))
+    );
+
+    // 2. sync_error 压过 probe_error、outcome_unknown、run_result 与过期绿色 probe_result。
+    assert_eq!(
+        resolve_sync_setup_feedback(
+            false,
+            Some("sync err"),
+            Some("probe err"),
+            true,
+            Some(&blocked_report),
+            Some(&probe),
+        ),
+        Some(SyncSetupFeedback::Error("sync err".into()))
+    );
+
+    // 3. probe_error 压过 outcome_unknown、run_result 与 probe_result。
+    assert_eq!(
+        resolve_sync_setup_feedback(
+            false,
+            None,
+            Some("probe err"),
+            true,
+            Some(&blocked_report),
+            Some(&probe),
+        ),
+        Some(SyncSetupFeedback::Error("probe err".into()))
+    );
+
+    // 4a. outcome_unknown 且本次回执为 OutcomeUnknown 时优先展示具体摘要（仍为 Warning）。
+    assert_eq!(
+        resolve_sync_setup_feedback(false, None, None, true, Some(&unknown_report), Some(&probe),),
+        Some(SyncSetupFeedback::Warning(unknown_report.summary.into()))
+    );
+
+    // 4b. outcome_unknown 但无对应回执（或回执不是 OutcomeUnknown）时回退通用核对警告。
+    assert_eq!(
+        resolve_sync_setup_feedback(false, None, None, true, Some(&blocked_report), Some(&probe),),
+        Some(SyncSetupFeedback::Warning(sync_outcome_unknown_text()))
+    );
+
+    // 5. sync_run_result 压过过期 probe_result。
+    assert_eq!(
+        resolve_sync_setup_feedback(
+            false,
+            None,
+            None,
+            false,
+            Some(&blocked_report),
+            Some(&probe),
+        ),
+        Some(SyncSetupFeedback::RunResult {
+            summary: blocked_report.summary.clone(),
+            outcome: SyncOutcome::Blocked,
+        })
+    );
+
+    // 6. 仅剩 probe_result 时展示绿色探测成功提示。
+    assert_eq!(
+        resolve_sync_setup_feedback(false, None, None, false, None, Some(&probe)),
+        Some(SyncSetupFeedback::ProbeSuccess("连接成功。".into()))
+    );
+}
+
+/// 验证真实 GPUI 引导卡片中：提交失败错误紧贴按钮上方呈现、不再被卡片外吞没或被过期绿条遮蔽，
+/// 同时保留 `remote_initialized` 探测状态，且再次探测与切换后端能彻底清理陈旧状态。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn sync_setup_card_shows_submit_error_inline_above_actions_and_clears_stale_state(
+    app: &mut TestAppContext,
+) {
+    app.update(|app| {
+        crate::init(app);
+        app.set_reduce_motion(true);
+    });
+    let runtime = Builder::new_current_thread().enable_all().build().unwrap();
+    let fixture =
+        Arc::new(SyncFixture::new(unconfigured_status()).with_probe_remote_initialized(true));
+    let configuration = Arc::new(EmptyConfiguration);
+    let services = PreferencesPanelServices {
+        preferences: PreferencesService::new(configuration.clone()),
+        profiles: ProfileService::new(configuration.clone(), configuration),
+        vault_keys: None,
+        configuration_sync: Some(ConfigurationSyncService::new(fixture.clone())),
+        configuration_changes: None,
+        external_protocol: None,
+        configuration_directory: None,
+        mcp_runtime_available: false,
+        mcp_runtime: None,
+        executor: ApplicationTaskExecutor::new(runtime.handle().clone()),
+    };
+    let mounted = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let mounted_panel = mounted.clone();
+    let (_, visual) = app.add_window_view(move |window, cx| {
+        let panel: Entity<PreferencesPanel> =
+            cx.new(|cx| PreferencesPanel::new(services, window, cx));
+        *mounted_panel.borrow_mut() = Some(panel.clone());
+        gpui_kit::base::Root::new(panel, window, cx)
+    });
+    let panel = mounted.borrow_mut().take().unwrap();
+    visual.simulate_resize(size(px(1280.), px(960.)));
+    settle(&runtime, visual);
+    visual.update(|window, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.section = PreferencesSection::ConfigurationSync;
+            panel.sync_panel.folder_path.update(cx, |state, cx| {
+                state.set_value("/tmp/kerminal-sync-test".to_owned(), window, cx);
+            });
+            panel.sync_panel.passphrase.update(cx, |state, cx| {
+                state.set_value("wrong-passphrase-123".to_owned(), window, cx);
+            });
+            cx.notify();
+        });
+    });
+    settle(&runtime, visual);
+
+    // 1. 切换至同步文件夹并测试连接成功（remote_initialized = true）。
+    click(visual, "sync-kind-folder");
+    settle(&runtime, visual);
+    click(visual, "sync-probe-connection");
+    settle(&runtime, visual);
+
+    visual.update(|window, _| {
+        let feedback = window
+            .debug_selector_bounds("sync-setup-feedback-probe-success")
+            .expect("probe success feedback must be rendered inside setup card");
+        let actions = window
+            .debug_selector_bounds("sync-setup-actions")
+            .expect("setup actions row must be rendered");
+        assert!(feedback.bottom() <= actions.top());
+        assert!(
+            window
+                .debug_selector_bounds("sync-external-feedback-error")
+                .is_none()
+        );
+    });
+
+    // 2. 注入过期 probe_error，并让「启用并同步」失败；确认失败错误留在卡片内操作行正上方、
+    //    probe_error 被清、probe_result 仍保留给 remote_initialized 口令提示使用。
+    fixture.set_setup_error(Some(AppError::invalid("同步口令不正确")));
+    visual.update(|_, cx| {
+        panel.update(cx, |panel, _| {
+            panel.sync_panel.probe_error = Some("旧探测错误".to_owned());
+        });
+    });
+    click(visual, "sync-setup-submit");
+    settle(&runtime, visual);
+
+    visual.update(|window, cx| {
+        let state = panel.read(cx);
+        assert!(
+            state.sync_error.is_some(),
+            "submit error must survive status refresh"
+        );
+        assert!(
+            state.sync_panel.probe_error.is_none(),
+            "stale probe error must be cleared on submit"
+        );
+        assert!(
+            state
+                .sync_panel
+                .probe_result
+                .as_ref()
+                .is_some_and(|p| p.remote_initialized),
+            "probe_result must stay in state to keep remote_initialized passphrase hint"
+        );
+        let feedback = window
+            .debug_selector_bounds("sync-setup-feedback-error")
+            .expect("submit error must be rendered inline inside setup card");
+        let actions = window
+            .debug_selector_bounds("sync-setup-actions")
+            .expect("setup actions row must be rendered");
+        assert!(feedback.bottom() <= actions.top());
+        assert!(
+            window
+                .debug_selector_bounds("sync-setup-feedback-probe-success")
+                .is_none(),
+            "stale green probe banner must be suppressed by sync_error"
+        );
+        assert!(
+            window
+                .debug_selector_bounds("sync-external-feedback-error")
+                .is_none(),
+            "setup mode must not render duplicate external error notice"
+        );
+    });
+
+    // 3. 重新探测连接时必须清掉旧的 sync_run_result，防止优先级 5 遮蔽最新绿色探测成功提示。
+    visual.update(|_, cx| {
+        panel.update(cx, |panel, _| {
+            panel.connectivity.sync_run_result =
+                Some(sample_report(SyncOutcome::Blocked, "旧阻断报告。"));
+        });
+    });
+    click(visual, "sync-probe-connection");
+    settle(&runtime, visual);
+    visual.update(|window, cx| {
+        assert!(panel.read(cx).connectivity.sync_run_result.is_none());
+        assert!(
+            window
+                .debug_selector_bounds("sync-setup-feedback-probe-success")
+                .is_some()
+        );
+    });
+
+    // 4. 切换存储后端时清空全部陈旧反馈字段（probe_result / probe_error / sync_error / sync_run_result）。
+    visual.update(|_, cx| {
+        panel.update(cx, |panel, _| {
+            panel.sync_panel.probe_error = Some("旧探测错误".to_owned());
+            panel.sync_error = Some("旧提交错误".to_owned());
+            panel.connectivity.sync_run_result =
+                Some(sample_report(SyncOutcome::Blocked, "旧报告。"));
+        });
+    });
+    click(visual, "sync-kind-s3");
+    settle(&runtime, visual);
+    visual.update(|window, cx| {
+        let state = panel.read(cx);
+        assert!(state.sync_panel.probe_result.is_none());
+        assert!(state.sync_panel.probe_error.is_none());
+        assert!(state.sync_error.is_none());
+        assert!(state.connectivity.sync_run_result.is_none());
+        assert!(
+            window
+                .debug_selector_bounds("sync-setup-feedback")
+                .is_none()
+        );
+    });
 }

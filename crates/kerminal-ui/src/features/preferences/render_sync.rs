@@ -141,35 +141,43 @@ impl PreferencesPanel {
                     page
                 }
             })
-            .when(service_missing, |page| {
-                page.child(settings_block().child(sync_note(
-                    crate::locale::text(
-                        "数据同步服务未由应用装配。",
-                        "The data sync service is unavailable.",
+            .when(!show_setup && service_missing, |page| {
+                page.child(
+                    settings_block().child(
+                        sync_note(sync_service_unavailable_text(), theme.error, theme)
+                            .id("sync-external-feedback-service-missing")
+                            .debug_selector(|| "sync-external-feedback-service-missing".into()),
                     ),
-                    theme.error,
-                    theme,
-                )))
+                )
             })
-            .when(self.sync_outcome_unknown, |page| {
-                page.child(settings_block().child(sync_note(
-                    crate::locale::text(
-                        "上次同步结果尚未确认；请先点击「核对状态」确认远端与本地一致，再继续同步。",
-                        "The previous sync outcome is unknown. Click Verify status before syncing again.",
+            .when(!show_setup && self.sync_outcome_unknown, |page| {
+                page.child(
+                    settings_block().child(
+                        sync_note(sync_outcome_unknown_text(), theme.warning, theme)
+                            .id("sync-external-feedback-outcome-unknown")
+                            .debug_selector(|| "sync-external-feedback-outcome-unknown".into()),
                     ),
-                    theme.warning,
-                    theme,
-                )))
+                )
             })
-            .when_some(self.sync_error.clone(), |page, error| {
-                page.child(settings_block().child(sync_note(error, theme.error, theme)))
-            })
-            .when_some(standalone_result.cloned(), |page, result| {
-                page.child(settings_block().child(sync_run_result(
-                    &result.summary,
-                    result.outcome,
-                    theme,
-                )))
+            .when(!show_setup, |page| {
+                page.when_some(self.sync_error.clone(), |page, error| {
+                    page.child(
+                        settings_block().child(
+                            sync_note(error, theme.error, theme)
+                                .id("sync-external-feedback-error")
+                                .debug_selector(|| "sync-external-feedback-error".into()),
+                        ),
+                    )
+                })
+                .when_some(standalone_result.cloned(), |page, result| {
+                    page.child(
+                        settings_block().child(
+                            sync_run_result(&result.summary, result.outcome, theme)
+                                .id("sync-external-feedback-result")
+                                .debug_selector(|| "sync-external-feedback-result".into()),
+                        ),
+                    )
+                })
             })
             .child(settings_block().child(self.render_workspace_and_key_disclosure(
                 status.as_ref(),
@@ -394,6 +402,8 @@ impl PreferencesPanel {
                                     panel.sync_panel.editing_config = true;
                                     panel.sync_panel.probe_result = None;
                                     panel.sync_panel.probe_error = None;
+                                    // 进入编辑表单时清掉总览页上一次同步的瞬态摘要，避免误导为当前表单结果。
+                                    panel.connectivity.sync_run_result = None;
                                     cx.notify();
                                 })),
                         )
@@ -1450,10 +1460,34 @@ pub(super) fn toggle_row(
         )
 }
 
+/// 同步服务未装配的共享提示文案，引导页与工作态共用单一来源避免措辞漂移。
+///
+/// @author kongweiguang
+pub(super) fn sync_service_unavailable_text() -> SharedString {
+    crate::locale::text(
+        "数据同步服务未由应用装配。",
+        "The data sync service is unavailable.",
+    )
+}
+
+/// 上次同步结果未知时的共享引导文案，引导页与工作态共用单一来源。
+///
+/// @author kongweiguang
+pub(super) fn sync_outcome_unknown_text() -> SharedString {
+    crate::locale::text(
+        "上次同步结果尚未确认；请先点击「核对状态」确认远端与本地一致，再继续同步。",
+        "The previous sync outcome is unknown. Click Verify status before syncing again.",
+    )
+}
+
 /// 将单次同步执行结果映射为统一页内状态提示条。
 ///
 /// @author kongweiguang
-fn sync_run_result(summary: &str, outcome: SyncOutcome, theme: ThemeTokens) -> impl IntoElement {
+pub(super) fn sync_run_result(
+    summary: &str,
+    outcome: SyncOutcome,
+    theme: ThemeTokens,
+) -> gpui_kit::Div {
     let (icon, color) = match outcome {
         SyncOutcome::Succeeded | SyncOutcome::NoChanges => (IconName::Check, theme.success),
         SyncOutcome::Conflict | SyncOutcome::OutcomeUnknown => (IconName::CircleAlert, theme.error),
@@ -1469,7 +1503,7 @@ pub(super) fn sync_note(
     text: impl Into<SharedString>,
     color: Hsla,
     theme: ThemeTokens,
-) -> impl IntoElement {
+) -> gpui_kit::Div {
     let icon = if color == theme.error {
         IconName::CircleAlert
     } else if color == theme.warning {

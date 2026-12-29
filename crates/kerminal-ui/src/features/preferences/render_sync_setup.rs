@@ -7,7 +7,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{
-    ClickEvent, Context, FontWeight, IntoElement,
+    ClickEvent, Context, FontWeight, IntoElement, SharedString,
     assets::IconName,
     component::{
         Disableable, Icon, Selectable as _,
@@ -18,7 +18,9 @@ use gpui_kit::{
     prelude::*,
     px, rems,
 };
-use kerminal_application::configuration_sync::{SyncBackendKind, SyncStatusSnapshot};
+use kerminal_application::configuration_sync::{
+    SyncBackendKind, SyncOutcome, SyncProbeResult, SyncRunReport, SyncStatusSnapshot,
+};
 
 use crate::theme::ThemeTokens;
 
@@ -26,9 +28,117 @@ use super::{
     panel::PreferencesPanel,
     render_settings::settings_input,
     render_sync::{
-        field_label, labeled_input, sync_backend_icon, sync_card, sync_note, toggle_row,
+        field_label, labeled_input, sync_backend_icon, sync_card, sync_note,
+        sync_outcome_unknown_text, sync_run_result, sync_service_unavailable_text, toggle_row,
     },
 };
+
+/// 引导/编辑同步连接卡片底部内联反馈槽的唯一解析结果（按严格优先级最多展示一条）。
+///
+/// @author kongweiguang
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum SyncSetupFeedback {
+    Error(SharedString),
+    Warning(SharedString),
+    RunResult {
+        summary: String,
+        outcome: SyncOutcome,
+    },
+    ProbeSuccess(SharedString),
+}
+
+/// 按严格优先级从多组状态中选出最需要用户关注的单一反馈，避免多条矛盾提示并存。
+///
+/// 优先级顺序：
+/// 1. `service_missing`（同步服务未装配）
+/// 2. `sync_error`（启用/保存/同步等提交阶段错误）
+/// 3. `probe_error`（测试连接错误）
+/// 4. `sync_outcome_unknown`（上次同步结果未知，需先核对）
+/// 5. `sync_run_result`（单次同步结果报告）
+/// 6. `probe_result`（测试连接成功提示）
+///
+/// 刻意不在 `sync_error` 发生时清空 `probe_result`，以保留 `remote_initialized`
+/// 口令提示语义；此处仅在存在更高优先级反馈时抑制过期的绿色探测成功条。
+/// 当 `sync_outcome_unknown` 为真且本次回执本身就是带具体说明的 `OutcomeUnknown` 报告时，
+/// 复用 `report.summary` 并以警告色呈现，既保留“远端清单/本地应用/密钥信封”具体原因，
+/// 又与第 4 级警告语义保持一致。
+///
+/// @author kongweiguang
+pub(super) fn resolve_sync_setup_feedback(
+    service_missing: bool,
+    sync_error: Option<&str>,
+    probe_error: Option<&str>,
+    sync_outcome_unknown: bool,
+    sync_run_result: Option<&SyncRunReport>,
+    probe_result: Option<&SyncProbeResult>,
+) -> Option<SyncSetupFeedback> {
+    if service_missing {
+        return Some(SyncSetupFeedback::Error(sync_service_unavailable_text()));
+    }
+    if let Some(error) = sync_error {
+        return Some(SyncSetupFeedback::Error(SharedString::from(
+            error.to_owned(),
+        )));
+    }
+    if let Some(error) = probe_error {
+        return Some(SyncSetupFeedback::Error(SharedString::from(
+            error.to_owned(),
+        )));
+    }
+    if sync_outcome_unknown {
+        let message = sync_run_result
+            .filter(|report| {
+                report.outcome == SyncOutcome::OutcomeUnknown && !report.summary.trim().is_empty()
+            })
+            .map(|report| SharedString::from(report.summary.clone()))
+            .unwrap_or_else(sync_outcome_unknown_text);
+        return Some(SyncSetupFeedback::Warning(message));
+    }
+    if let Some(report) = sync_run_result {
+        return Some(SyncSetupFeedback::RunResult {
+            summary: report.summary.clone(),
+            outcome: report.outcome,
+        });
+    }
+    probe_result
+        .map(|probe| SyncSetupFeedback::ProbeSuccess(SharedString::from(probe.summary.clone())))
+}
+
+/// 渲染引导/编辑同步连接卡片底部按钮正上方的唯一内联反馈条；无反馈时不占用任何空间。
+///
+/// @author kongweiguang
+fn render_sync_setup_feedback(
+    feedback: Option<SyncSetupFeedback>,
+    theme: ThemeTokens,
+) -> Option<impl IntoElement> {
+    let feedback = feedback?;
+    let (selector, notice) = match feedback {
+        SyncSetupFeedback::Error(message) => (
+            "sync-setup-feedback-error",
+            sync_note(message, theme.error, theme),
+        ),
+        SyncSetupFeedback::Warning(message) => (
+            "sync-setup-feedback-warning",
+            sync_note(message, theme.warning, theme),
+        ),
+        SyncSetupFeedback::RunResult { summary, outcome } => (
+            "sync-setup-feedback-result",
+            sync_run_result(&summary, outcome, theme),
+        ),
+        SyncSetupFeedback::ProbeSuccess(message) => (
+            "sync-setup-feedback-probe-success",
+            sync_note(message, theme.success, theme),
+        ),
+    };
+    Some(
+        div()
+            .id("sync-setup-feedback")
+            .debug_selector(|| "sync-setup-feedback".into())
+            .w_full()
+            .min_w(px(0.))
+            .child(notice.id(selector).debug_selector(move || selector.into())),
+    )
+}
 
 impl PreferencesPanel {
     /// 引导配置与编辑连接卡片：选后端 -> 填连接信息 + 测试连接 -> 口令/恢复码 -> 启用并同步。
@@ -399,6 +509,15 @@ impl PreferencesPanel {
             )
         };
 
+        let feedback = resolve_sync_setup_feedback(
+            service_missing,
+            self.sync_error.as_deref(),
+            self.sync_panel.probe_error.as_deref(),
+            self.sync_outcome_unknown,
+            self.connectivity.sync_run_result.as_ref(),
+            self.sync_panel.probe_result.as_ref(),
+        );
+
         card = card
             .child(
                 div()
@@ -519,16 +638,15 @@ impl PreferencesPanel {
                             .child(passphrase_hint),
                     ),
             )
-            // 探测反馈
-            .when_some(self.sync_panel.probe_result.clone(), |c, probe| {
-                c.child(sync_note(probe.summary, theme.success, theme))
-            })
-            .when_some(self.sync_panel.probe_error.clone(), |c, error| {
-                c.child(sync_note(error, theme.error, theme))
+            // 统一内联反馈槽（按严格优先级在操作行正上方最多展示一条）
+            .when_some(render_sync_setup_feedback(feedback, theme), |c, banner| {
+                c.child(banner)
             })
             // 4. 底部明确操作行
             .child(
                 div()
+                    .id("sync-setup-actions")
+                    .debug_selector(|| "sync-setup-actions".into())
                     .w_full()
                     .flex()
                     .flex_wrap()

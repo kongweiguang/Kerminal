@@ -265,23 +265,35 @@ impl PreferencesPanel {
         &mut self,
         cx: &mut Context<Self>,
     ) {
+        self.refresh_configuration_sync_inner(true, cx);
+    }
+
+    /// 内部状态刷新入口：`clear_error == false` 用于写操作回执后的状态回读，
+    /// 避免紧随其后的只读刷新抹掉刚展示给用户的失败原因，也防止二次读失败覆盖主错误。
+    ///
+    /// @author kongweiguang
+    fn refresh_configuration_sync_inner(&mut self, clear_error: bool, cx: &mut Context<Self>) {
         if self.sync_loading || self.connectivity.sync_running || self.connectivity.key_saving {
             return;
         }
         let Some(service) = self.configuration_sync.clone() else {
-            self.sync_error = Some(
-                crate::locale::text(
-                    "数据同步服务未由应用装配。",
-                    "The data sync service is unavailable.",
-                )
-                .to_string(),
-            );
-            cx.notify();
+            if clear_error || self.sync_error.is_none() {
+                self.sync_error = Some(
+                    crate::locale::text(
+                        "数据同步服务未由应用装配。",
+                        "The data sync service is unavailable.",
+                    )
+                    .to_string(),
+                );
+                cx.notify();
+            }
             return;
         };
 
         self.sync_loading = true;
-        self.sync_error = None;
+        if clear_error {
+            self.sync_error = None;
+        }
         let executor = self.executor.clone();
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -295,9 +307,15 @@ impl PreferencesPanel {
                         panel.sync_outcome_unknown = status.outcome_unknown;
                         panel.sync_panel.hydrate_from_status(&status, window, cx);
                         panel.sync_status = Some(status);
-                        panel.sync_error = None;
+                        if clear_error {
+                            panel.sync_error = None;
+                        }
                     }
-                    Err(error) => panel.sync_error = Some(super::localized_error(&error)),
+                    Err(error) => {
+                        if clear_error || panel.sync_error.is_none() {
+                            panel.sync_error = Some(super::localized_error(&error));
+                        }
+                    }
                 }
                 cx.notify();
             });
@@ -305,7 +323,9 @@ impl PreferencesPanel {
         .detach();
     }
 
-    /// 切换同步提供方（WebDAV / S3 / 同步文件夹）并清除过期的连通性探测反馈。
+    /// 切换同步提供方（WebDAV / S3 / 同步文件夹）并清除上一个后端残留的探测与提交反馈。
+    ///
+    /// @author kongweiguang
     pub(in crate::features::preferences) fn select_sync_backend_kind(
         &mut self,
         kind: SyncBackendKind,
@@ -318,10 +338,14 @@ impl PreferencesPanel {
         self.sync_panel.probe_result = None;
         self.sync_panel.probe_error = None;
         self.sync_error = None;
+        self.connectivity.sync_run_result = None;
         cx.notify();
     }
 
-    /// 切换 S3 兼容后端的路径风格开关（MinIO / R2 开启；阿里云 OSS / AWS S3 关闭）。
+    /// 切换 S3 兼容后端的路径风格开关（MinIO / R2 开启；阿里云 OSS / AWS S3 关闭），
+    /// 同时清除基于旧访问风格产生的探测与提交反馈。
+    ///
+    /// @author kongweiguang
     pub(in crate::features::preferences) fn set_s3_force_path_style(
         &mut self,
         enabled: bool,
@@ -333,6 +357,8 @@ impl PreferencesPanel {
         self.sync_panel.s3_force_path_style = enabled;
         self.sync_panel.probe_result = None;
         self.sync_panel.probe_error = None;
+        self.sync_error = None;
+        self.connectivity.sync_run_result = None;
         cx.notify();
     }
 
@@ -361,6 +387,8 @@ impl PreferencesPanel {
                         return;
                     };
                     let Some(path) = path.to_str().map(str::to_owned) else {
+                        panel.sync_error = None;
+                        panel.connectivity.sync_run_result = None;
                         panel.sync_panel.probe_error = Some(
                             crate::locale::text(
                                 "所选目录路径无法保存为当前配置支持的文本路径。",
@@ -374,10 +402,14 @@ impl PreferencesPanel {
                     set_input(&panel.sync_panel.folder_path, path, window, cx);
                     panel.sync_panel.probe_result = None;
                     panel.sync_panel.probe_error = None;
+                    panel.sync_error = None;
+                    panel.connectivity.sync_run_result = None;
                     cx.notify();
                 }
                 Ok(Ok(None)) => {}
                 Ok(Err(_)) => {
+                    panel.sync_error = None;
+                    panel.connectivity.sync_run_result = None;
                     panel.sync_panel.probe_error = Some(
                         crate::locale::text(
                             "系统目录选择器暂不可用，请检查桌面文件选择服务。",
@@ -388,6 +420,8 @@ impl PreferencesPanel {
                     cx.notify();
                 }
                 Err(_) => {
+                    panel.sync_error = None;
+                    panel.connectivity.sync_run_result = None;
                     panel.sync_panel.probe_error = Some(
                         crate::locale::text(
                             "目录选择器未返回结果，请重试。",
@@ -420,6 +454,8 @@ impl PreferencesPanel {
         self.sync_panel.probe_result = None;
         self.sync_panel.probe_error = None;
         self.sync_error = None;
+        // 清空旧同步报告，防止内联反馈槽按优先级 5 > 6 遮蔽本次最新的探测成功提示。
+        self.connectivity.sync_run_result = None;
         let executor = self.executor.clone();
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -595,6 +631,8 @@ impl PreferencesPanel {
         self.sync_panel.active_cancellation = Some(cancel.clone());
         self.connectivity.sync_running = true;
         self.connectivity.sync_run_result = None;
+        // 提交时保留 `probe_result` 以维持 `remote_initialized` 口令提示语义，仅清掉过期错误。
+        self.sync_panel.probe_error = None;
         self.sync_error = None;
         let executor = self.executor.clone();
         cx.notify();
@@ -625,6 +663,8 @@ impl PreferencesPanel {
                             SyncOutcome::Succeeded | SyncOutcome::NoChanges | SyncOutcome::Conflict
                         ) {
                             panel.sync_panel.editing_config = false;
+                            panel.sync_panel.probe_result = None;
+                            panel.sync_panel.probe_error = None;
                             panel.sync_panel.generated_recovery_code = None;
                             panel.sync_panel.copied_recovery_code = false;
                             set_input(&panel.sync_panel.passphrase, String::new(), window, cx);
@@ -645,7 +685,10 @@ impl PreferencesPanel {
                     }
                 }
                 cx.notify();
-                panel.refresh_configuration_sync(cx);
+                // 失败后保留刚写入的 `sync_error`；结果未知时不回读覆盖内存保护态。
+                if !panel.sync_outcome_unknown {
+                    panel.refresh_configuration_sync_inner(false, cx);
+                }
             });
         })
         .detach();
@@ -715,7 +758,7 @@ impl PreferencesPanel {
                     cx,
                 );
                 if !panel.sync_outcome_unknown {
-                    panel.refresh_configuration_sync(cx);
+                    panel.refresh_configuration_sync_inner(false, cx);
                 }
             });
         })
@@ -827,7 +870,9 @@ impl PreferencesPanel {
                     }
                 }
                 cx.notify();
-                panel.refresh_configuration_sync(cx);
+                if !panel.sync_outcome_unknown {
+                    panel.refresh_configuration_sync_inner(false, cx);
+                }
             });
         })
         .detach();
