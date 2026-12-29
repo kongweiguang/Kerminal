@@ -34,7 +34,8 @@ pub trait ConfigurationSyncRepository: Send + Sync + 'static {
     /// 只读查询本机同步状态快照，不发起网络请求。
     async fn status(&self) -> AppResult<SyncStatusSnapshot>;
 
-    /// 测试指定后端连接连通性并探测远端是否已存在加密信封，不修改远端或本地业务文件。
+    /// 测试指定后端的连通性与写权限，并探测远端是否已存在加密信封。
+    /// 写权限检查会按需创建远端基础目录并写删一个临时对象，不修改业务文件。
     async fn probe(
         &self,
         request: SyncProbeRequest,

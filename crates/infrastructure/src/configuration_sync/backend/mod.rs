@@ -17,6 +17,7 @@ use kerminal_application::{
     configuration_sync::{SyncBackendConfig, SyncBackendCredentials},
 };
 use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
 
 use super::secrets::StoredSyncSecrets;
 
@@ -54,6 +55,31 @@ pub(crate) enum PutOutcome {
 pub(crate) trait SyncBackend: Send + Sync {
     /// 测试连通性与凭据是否有效，不修改任何远端业务对象。
     async fn probe(&self, cancellation: CancellationToken) -> AppResult<()>;
+
+    /// 写入并删除一个临时对象以核实写权限；只读凭据能通过 `probe`，必须靠实际写入发现。
+    ///
+    /// 会按需创建远端基础目录，否则 WebDAV 空间尚未建目录时写入必然失败。
+    async fn verify_write_access(&self, cancellation: CancellationToken) -> AppResult<()> {
+        self.ensure_namespace(cancellation.clone()).await?;
+        let key = format!(".kerminal-write-probe-{}.tmp", Uuid::new_v4());
+        let written = self
+            .put(
+                &key,
+                b"kerminal".to_vec(),
+                PutPrecondition::Unconditional,
+                cancellation,
+            )
+            .await;
+        // 写入超时或被取消时服务端仍可能已落盘，因此无论结果如何都用独立令牌尽力清理。
+        // 同步引擎本身容忍删除失败，这里同样不因清理失败判定连接不可用。
+        let _ = self.delete(&key, CancellationToken::new()).await;
+        match written? {
+            PutOutcome::Written { .. } => Ok(()),
+            PutOutcome::PreconditionFailed => {
+                Err(AppError::infrastructure("远端拒绝写入连接测试对象"))
+            }
+        }
+    }
 
     /// 确保远端命名空间/基础目录存在（如 WebDAV `MKCOL`、本地目录 `create_dir_all`）。
     async fn ensure_namespace(&self, cancellation: CancellationToken) -> AppResult<()>;

@@ -708,6 +708,99 @@ async fn webdav_and_s3_backends_complete_end_to_end_sync_over_http() {
     server_handle.abort();
 }
 
+/// 模拟只读令牌：读请求正常，任何写请求一律 403。
+#[tokio::test]
+async fn probe_rejects_read_only_credentials() {
+    let app = Router::new()
+        .route("/", any(|| async { StatusCode::OK }))
+        .route(
+            "/{*path}",
+            any(|method: Method| async move {
+                match method.as_str() {
+                    "PROPFIND" | "HEAD" => StatusCode::OK,
+                    "GET" => StatusCode::NOT_FOUND,
+                    _ => StatusCode::FORBIDDEN,
+                }
+            }),
+        );
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("绑定本地端口");
+    let base_url = format!("http://{}", listener.local_addr().expect("读取监听地址"));
+    let server_handle = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let device = TestDevice::new("read-only-probe");
+    let requests = [
+        (
+            SyncBackendConfig::S3(S3BackendConfig {
+                endpoint_url: base_url.clone(),
+                bucket: "kerminal-bucket".to_owned(),
+                region: "auto".to_owned(),
+                access_key_id: "AKIA_TEST".to_owned(),
+                prefix: "sync-v1".to_owned(),
+                force_path_style: true,
+            }),
+            SyncBackendCredentials::S3 {
+                secret_access_key: Some(Zeroizing::new("SECRET_TEST_KEY".to_owned())),
+            },
+        ),
+        (
+            SyncBackendConfig::WebDav(WebDavBackendConfig {
+                endpoint_url: base_url,
+                username: "alice".to_owned(),
+                remote_path: "/dav-space".to_owned(),
+            }),
+            SyncBackendCredentials::WebDav {
+                password: Some(Zeroizing::new("app-pwd".to_owned())),
+            },
+        ),
+    ];
+    for (backend, credentials) in requests {
+        let result = device
+            .sync
+            .probe(
+                SyncProbeRequest {
+                    backend,
+                    credentials,
+                },
+                CancellationToken::new(),
+            )
+            .await;
+        assert!(result.is_err(), "只读凭据不得通过连接测试");
+    }
+
+    server_handle.abort();
+}
+
+/// 连接测试写入的临时对象必须在返回前删除。
+#[tokio::test]
+async fn probe_leaves_no_temporary_object_behind() {
+    let remote = TempDir::new("probe-clean-remote");
+    let device = TestDevice::new("probe-clean-dev");
+    device
+        .sync
+        .probe(
+            SyncProbeRequest {
+                backend: SyncBackendConfig::Folder(FolderBackendConfig {
+                    directory_path: remote.path().display().to_string(),
+                }),
+                credentials: SyncBackendCredentials::Folder,
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .expect("可写目录通过连接测试");
+
+    let leftovers: Vec<_> = fs::read_dir(remote.path())
+        .expect("读取远端目录")
+        .map(|entry| entry.expect("读取目录项").path())
+        .filter(|path| path.is_file())
+        .collect();
+    assert!(leftovers.is_empty(), "残留文件: {leftovers:?}");
+}
+
 #[tokio::test]
 async fn contract_4_with_legacy_git_migrates_to_contract_5_and_preserves_git_dir() {
     let dir = TempDir::new("contract4-git-migrate");

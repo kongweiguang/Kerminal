@@ -188,6 +188,7 @@ impl ConfigurationSyncRepository for EntitySyncRepository {
             stored.as_ref(),
         )?;
         backend.probe(cancellation.clone()).await?;
+        backend.verify_write_access(cancellation.clone()).await?;
 
         let envelope = backend
             .get(KEY_ENVELOPE_OBJECT_KEY, cancellation.clone())
