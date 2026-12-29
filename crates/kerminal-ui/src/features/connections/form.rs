@@ -680,18 +680,22 @@ impl HostEditor {
             .map(|path| path.to_string_lossy().into_owned())
             .unwrap_or_default();
         let private_key = cx.new(|cx| {
+            // 固定高度表单字段保留 Tab / Shift-Tab 焦点导航，避免切换 PlainText 后吞掉 Tab。
             TextareaState::new(window, cx)
                 .placeholder(crate::locale::text(
                     "粘贴私钥正文（与文件路径二选一）",
                     "Paste private key text (choose this or a key file)",
                 ))
+                .tab_indent(false)
         });
         let note = cx.new(|cx| {
+            // 固定高度表单字段保留 Tab / Shift-Tab 焦点导航，避免切换 PlainText 后吞掉 Tab。
             TextareaState::new(window, cx)
                 .placeholder(crate::locale::text(
                     "主机备注（可选）",
                     "Host note (optional)",
                 ))
+                .tab_indent(false)
         });
         note.update(cx, |state, cx| {
             state.set_value(
@@ -2250,18 +2254,22 @@ impl HostEditor {
         let name = self.inputs.name.clone();
         let tags = self.inputs.tags.clone();
         let private_key = cx.new(|cx| {
+            // 固定高度表单字段保留 Tab / Shift-Tab 焦点导航，避免切换 PlainText 后吞掉 Tab。
             TextareaState::new(window, cx)
                 .placeholder(crate::locale::text(
                     "粘贴私钥正文（与文件路径二选一）",
                     "Paste private key text (choose this or a key file)",
                 ))
+                .tab_indent(false)
         });
         let note = cx.new(|cx| {
+            // 固定高度表单字段保留 Tab / Shift-Tab 焦点导航，避免切换 PlainText 后吞掉 Tab。
             TextareaState::new(window, cx)
                 .placeholder(crate::locale::text(
                     "主机备注（可选）",
                     "Host note (optional)",
                 ))
+                .tab_indent(false)
         });
         HostEditorInputs {
             name,

@@ -2557,18 +2557,22 @@ impl ConnectionsPanel {
             false,
         );
         let args = cx.new(|cx| {
+            // 固定高度表单字段保留 Tab / Shift-Tab 焦点导航，避免切换 PlainText 后吞掉 Tab。
             TextareaState::new(window, cx)
                 .placeholder(crate::locale::text("每行一个参数", "One argument per line"))
+                .tab_indent(false)
         });
         args.update(cx, |state, cx| {
             state.set_value(baseline.args.clone(), window, cx)
         });
         let env = cx.new(|cx| {
+            // 固定高度表单字段保留 Tab / Shift-Tab 焦点导航，避免切换 PlainText 后吞掉 Tab。
             TextareaState::new(window, cx)
                 .placeholder(crate::locale::text(
                     "每行一个 KEY=VALUE",
                     "One KEY=VALUE per line",
                 ))
+                .tab_indent(false)
         });
         env.update(cx, |state, cx| {
             state.set_value(baseline.env.clone(), window, cx)

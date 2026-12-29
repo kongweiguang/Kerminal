@@ -798,12 +798,14 @@ impl CommandsView {
         let snippet_catalog_focus = cx.focus_handle().tab_stop(true);
         let snippet_manager_focus = cx.focus_handle().tab_stop(true);
         let snippet_command = cx.new(|cx| {
+            // 宽态与紧凑态均在 `snippet_dialog.rs` 中显式固定高度，去掉 `auto_grow` 防止内容撑破边框，
+            // 并关闭 `tab_indent` 保留表单 `Tab` / `Shift-Tab` 焦点导航。
             TextareaState::new(window, cx)
                 .placeholder(crate::locale::text(
                     "命令模板；变量写作 {{name}}",
                     "Command template; variables use {{name}}",
                 ))
-                .auto_grow(3, 8)
+                .tab_indent(false)
         });
         let workflow_title = cx.new(|cx| {
             InputState::new(window, cx)
@@ -4806,3 +4808,7 @@ mod send_operation_tests;
 #[cfg(test)]
 #[path = "../../tests/unit/commands_workflow_progress.rs"]
 mod workflow_progress_tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/textarea_fixed_height.rs"]
+mod textarea_fixed_height_tests;

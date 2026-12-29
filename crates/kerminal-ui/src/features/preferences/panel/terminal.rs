@@ -563,12 +563,14 @@ impl KeywordEditorState {
             ))
         });
         let note_input = cx.new(|cx| {
+            // 渲染层在 `render_keyword_highlights.rs` 中通过 `.h(px(56.))` 固定高度，去掉 `auto_grow` 防止备注溢出遮挡下方控件，
+            // 并关闭 `tab_indent` 保留表单 `Tab` / `Shift-Tab` 焦点导航。
             TextareaState::new(window, cx)
                 .placeholder(crate::locale::text(
                     "可选，用于说明规则用途",
                     "Optional rule note",
                 ))
-                .auto_grow(2, 5)
+                .tab_indent(false)
         });
 
         let mut subscriptions = vec![

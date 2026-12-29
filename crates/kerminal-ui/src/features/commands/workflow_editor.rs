@@ -787,13 +787,15 @@ fn new_step_editor(
         definition,
         title: cx.new(|cx| InputState::new(window, cx).default_value(title_value)),
         command: cx.new(|cx| {
+            // 渲染层通过 `.h(px(120.))` 固定步骤脚本高度，去掉 `auto_grow` 防止内容撑破边框遮挡后续字段，
+            // 并关闭 `tab_indent` 保留表单 `Tab` / `Shift-Tab` 焦点导航。
             TextareaState::new(window, cx)
                 .placeholder(crate::locale::text(
                     "完整 shell 脚本；保留换行、引号和 heredoc",
                     "Full shell script; preserves newlines, quotes, and heredocs",
                 ))
                 .default_value(command_value)
-                .auto_grow(4, 16)
+                .tab_indent(false)
         }),
     }
 }

@@ -255,7 +255,11 @@ impl<M: InputModeKind> InputBaseState<M> {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.is_editable() || !self.is_multi_line() || !self.mode.is_indentable() {
+        if !self.is_editable()
+            || !self.is_multi_line()
+            || !self.mode.is_indentable()
+            || (!block && !self.tab_indent)
+        {
             cx.propagate();
             return;
         }
@@ -514,6 +518,21 @@ impl<M: crate::input::MultiLineMode> InputBaseState<M> {
             | LayoutMode::CodeEditor { tab: value, .. } => *value = tab,
             _ => {}
         }
+        cx.notify();
+    }
+
+    /// 控制 `Tab` / `Shift-Tab` 是否执行行内缩进（默认 `true`）。
+    ///
+    /// 固定高度表单 `Textarea` 可设为 `false`，让 `Tab` 与 `Shift-Tab` 沿用 GPUI 焦点导航，
+    /// 而不影响显式块级缩进快捷键（`Cmd/Ctrl + ]` / `[`）。
+    pub fn tab_indent(mut self, enabled: bool) -> Self {
+        self.tab_indent = enabled;
+        self
+    }
+
+    /// 运行期切换 `Tab` / `Shift-Tab` 是否执行行内缩进。
+    pub fn set_tab_indent(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.tab_indent = enabled;
         cx.notify();
     }
 }

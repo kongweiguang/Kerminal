@@ -164,12 +164,14 @@ impl CustomAgentLauncherManager {
             ))
         });
         let command = cx.new(|cx| {
+            // 渲染层通过 `.h(theme.metrics.control_height * 3.)` 固定高度，去掉 `auto_grow` 防止内容溢出边框，
+            // 并关闭 `tab_indent` 保留表单 `Tab` / `Shift-Tab` 焦点导航。
             TextareaState::new(window, cx)
                 .placeholder(crate::locale::text(
                     "例如：pi --model provider/model",
                     "For example: pi --model provider/model",
                 ))
-                .auto_grow(3, 6)
+                .tab_indent(false)
         });
         let name_subscription =
             cx.subscribe(&name, |manager, _, event: &InputEvent, cx| match event {

@@ -474,6 +474,7 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(super) replaceable: bool,
     pub(super) soft_wrap: bool,
     pub(super) wrapping_indent: WrappingIndent,
+    pub(super) tab_indent: bool,
     pub(super) scroll_beyond_last_line: Option<usize>,
     pub(super) cursor_surrounding_lines: Option<usize>,
     pub(super) blink_cursor: Entity<BlinkCursor>,
@@ -1011,6 +1012,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             replaceable: true,
             soft_wrap: true,
             wrapping_indent: WrappingIndent::default(),
+            tab_indent: true,
             scroll_beyond_last_line: None,
             cursor_surrounding_lines: None,
             blink_cursor,
@@ -13072,6 +13074,34 @@ mod tests {
 
                 assert_eq!(state.value(), "ab\ncd\n");
                 assert_eq!(state.selections.iter().copied().collect::<Vec<_>>(), before);
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn test_textarea_tab_indent_disabled_propagates_inline_indent(cx: &mut TestAppContext) {
+        let default_view = InputView::build_textarea(cx, |state| state);
+        let mut default_cx = VisualTestContext::from_window(default_view.window_handle.into(), cx);
+        let default_input = default_view.input;
+        default_cx.update(|window, cx| {
+            default_input.update(cx, |state, cx| {
+                state.set_value("ab", window, cx);
+                state.indent_inline(&IndentInline, window, cx);
+                assert_eq!(state.value(), "  ab");
+            });
+        });
+
+        let form_view = InputView::build_textarea(cx, |state| state.tab_indent(false));
+        let mut form_cx = VisualTestContext::from_window(form_view.window_handle.into(), cx);
+        let form_input = form_view.input;
+        form_cx.update(|window, cx| {
+            form_input.update(cx, |state, cx| {
+                state.set_value("ab", window, cx);
+                state.indent_inline(&IndentInline, window, cx);
+                state.outdent_inline(&OutdentInline, window, cx);
+                assert_eq!(state.value(), "ab");
+                state.indent_block(&Indent, window, cx);
+                assert_eq!(state.value(), "  ab");
             });
         });
     }

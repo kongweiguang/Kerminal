@@ -10,6 +10,13 @@
 - The patch does not change VT parsing, terminal rendering, input encoding, in-range cell movement, or scrollback capacity. Direct `Grid::scroll_up` calls above the region height are clamped once so storage movement and the reported origin agree; normal `Term` callers already apply this bound.
 - Regression command for the upstream unit tests added with this patch: `cargo test --manifest-path vendor/alacritty_terminal/Cargo.toml coordinate_watermarks --lib --offline`.
 
+## `gpui-base` 0.11.0
+
+- Added `InputBaseState::tab_indent` (default `true`) and multi-line builder/setter methods `tab_indent(bool)` / `set_tab_indent(bool, cx)` to decouple `PlainText` fixed-height layout from `Tab` / `Shift-Tab` indentation.
+- When `tab_indent` is `false`, `apply_indent` propagates inline `Tab` / `Shift-Tab` (`block == false`) so form focus navigation works on fixed-height `Textarea` fields, while explicit block-indent shortcuts (`Cmd/Ctrl + ]` / `[`) and default `TextareaState` / `EditorState` behavior stay unchanged.
+- Implementation: `vendor/gpui-base/src/input/base/state.rs` and `vendor/gpui-base/src/input/editor/indent.rs`.
+- Regression command: `cargo test --locked -p kerminal-ui --lib -- textarea_fixed_height local_terminal_tab_reveals_environment_with_the_owned_scroll_handle` (unit test `test_textarea_tab_indent_disabled_propagates_inline_indent` also lives in `vendor/gpui-base/src/input/base/state.rs`).
+
 ## `gpui-component` 0.7.3
 
 - Upstream source revision: <https://github.com/longbridge/gpui-kit/tree/67265a36e260ffe03c5aaebdcd8d654dbf892eab> (recorded in `.agents/skills/gpui-kit/SKILL.md`).

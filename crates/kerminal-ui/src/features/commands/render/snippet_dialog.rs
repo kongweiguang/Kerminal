@@ -295,11 +295,13 @@ impl CommandsView {
                     .child(metadata)
                     .child(field_label(
                         crate::locale::text("命令模板", "Command template"),
+                        // 宽态与紧凑态统一显式固定高度，避免去掉 `auto_grow` 后桌面端塌缩成单行。
                         Textarea::new(&self.snippet_command)
                             .disabled(!writable || self.snippet_saving || send_in_flight)
                             .w_full()
+                            .h(px(128.))
                             .when(compact_layout, |field| {
-                                compact_snippet_control(field.h(px(128.)), theme)
+                                compact_snippet_control(field, theme)
                             }),
                         theme,
                         compact_layout,
