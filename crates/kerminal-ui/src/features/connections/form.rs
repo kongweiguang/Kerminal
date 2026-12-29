@@ -685,7 +685,6 @@ impl HostEditor {
                     "粘贴私钥正文（与文件路径二选一）",
                     "Paste private key text (choose this or a key file)",
                 ))
-                .auto_grow(3, 8)
         });
         let note = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -693,7 +692,6 @@ impl HostEditor {
                     "主机备注（可选）",
                     "Host note (optional)",
                 ))
-                .auto_grow(2, 5)
         });
         note.update(cx, |state, cx| {
             state.set_value(
@@ -2257,7 +2255,6 @@ impl HostEditor {
                     "粘贴私钥正文（与文件路径二选一）",
                     "Paste private key text (choose this or a key file)",
                 ))
-                .auto_grow(3, 8)
         });
         let note = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -2265,7 +2262,6 @@ impl HostEditor {
                     "主机备注（可选）",
                     "Host note (optional)",
                 ))
-                .auto_grow(2, 5)
         });
         HostEditorInputs {
             name,
