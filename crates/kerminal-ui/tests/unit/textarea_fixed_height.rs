@@ -191,6 +191,21 @@ fn fixed_height_textarea_stays_bounded_and_scrolls_internally(cx: &mut TestAppCo
         value_after_tab, content_for_assert,
         "Tab must not insert indentation into fixed-height form textarea"
     );
+
+    visual.update(|window, app| window.focus(&textarea_focus, app));
+    settle_frames(visual);
+    visual.simulate_keystrokes("shift-tab");
+    settle_frames(visual);
+    assert!(
+        visual.update(|window, _| sibling_focus.is_focused(window)),
+        "Shift-Tab must move focus backward from fixed-height form textarea"
+    );
+    let value_after_shift_tab =
+        visual.update(|_, app| textarea.read_with(app, |state, _| state.value().to_string()));
+    assert_eq!(
+        value_after_shift_tab, content_for_assert,
+        "Shift-Tab must not outdent or alter fixed-height form textarea text"
+    );
 }
 
 /// 静态防回归：已改成固定高度的 `TextareaState` 构造文件不得重新引入 `.auto_grow(`。

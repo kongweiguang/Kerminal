@@ -13086,6 +13086,7 @@ mod tests {
         default_cx.update(|window, cx| {
             default_input.update(cx, |state, cx| {
                 state.set_value("ab", window, cx);
+                state.set_selection(0, 0);
                 state.indent_inline(&IndentInline, window, cx);
                 assert_eq!(state.value(), "  ab");
             });
@@ -13097,6 +13098,7 @@ mod tests {
         form_cx.update(|window, cx| {
             form_input.update(cx, |state, cx| {
                 state.set_value("ab", window, cx);
+                state.set_selection(0, 0);
                 state.indent_inline(&IndentInline, window, cx);
                 state.outdent_inline(&OutdentInline, window, cx);
                 assert_eq!(state.value(), "ab");
