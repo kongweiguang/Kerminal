@@ -135,6 +135,7 @@ impl DefaultLocalShellProvider for EmptyConfiguration {
 struct SyncFixture {
     status: Mutex<SyncStatusSnapshot>,
     probe_remote_initialized: AtomicBool,
+    probe_wait_for_cancel: AtomicBool,
     setup_error: Mutex<Option<AppError>>,
     sync_calls: AtomicUsize,
     resolve_calls: AtomicUsize,
@@ -146,6 +147,7 @@ impl SyncFixture {
         Self {
             status: Mutex::new(status),
             probe_remote_initialized: AtomicBool::new(false),
+            probe_wait_for_cancel: AtomicBool::new(false),
             setup_error: Mutex::new(None),
             sync_calls: AtomicUsize::new(0),
             resolve_calls: AtomicUsize::new(0),
@@ -159,6 +161,10 @@ impl SyncFixture {
         self
     }
 
+    fn set_probe_wait_for_cancel(&self, waiting: bool) {
+        self.probe_wait_for_cancel.store(waiting, Ordering::SeqCst);
+    }
+
     fn set_setup_error(&self, error: Option<AppError>) {
         *self.setup_error.lock().expect("setup error lock") = error;
     }
@@ -170,7 +176,15 @@ impl ConfigurationSyncRepository for SyncFixture {
         Ok(self.status.lock().expect("status lock").clone())
     }
 
-    async fn probe(&self, _: SyncProbeRequest, _: CancellationToken) -> AppResult<SyncProbeResult> {
+    async fn probe(
+        &self,
+        _: SyncProbeRequest,
+        cancellation: CancellationToken,
+    ) -> AppResult<SyncProbeResult> {
+        if self.probe_wait_for_cancel.load(Ordering::SeqCst) {
+            cancellation.cancelled().await;
+            return Err(AppError::cancelled("已取消连接测试"));
+        }
         Ok(SyncProbeResult {
             reachable: true,
             remote_initialized: self.probe_remote_initialized.load(Ordering::SeqCst),
@@ -488,13 +502,14 @@ fn sync_setup_feedback_priority_order_is_strict() {
 
     // 全部为空时不渲染任何反馈占位。
     assert_eq!(
-        resolve_sync_setup_feedback(false, None, None, false, None, None),
+        resolve_sync_setup_feedback(false, false, None, None, false, None, None),
         None
     );
 
     // 1. service_missing 压过其余全部状态。
     assert_eq!(
         resolve_sync_setup_feedback(
+            false,
             true,
             Some("sync err"),
             Some("probe err"),
@@ -509,6 +524,7 @@ fn sync_setup_feedback_priority_order_is_strict() {
     assert_eq!(
         resolve_sync_setup_feedback(
             false,
+            false,
             Some("sync err"),
             Some("probe err"),
             true,
@@ -522,6 +538,7 @@ fn sync_setup_feedback_priority_order_is_strict() {
     assert_eq!(
         resolve_sync_setup_feedback(
             false,
+            false,
             None,
             Some("probe err"),
             true,
@@ -533,19 +550,57 @@ fn sync_setup_feedback_priority_order_is_strict() {
 
     // 4a. outcome_unknown 且本次回执为 OutcomeUnknown 时优先展示具体摘要（仍为 Warning）。
     assert_eq!(
-        resolve_sync_setup_feedback(false, None, None, true, Some(&unknown_report), Some(&probe),),
+        resolve_sync_setup_feedback(
+            false,
+            false,
+            None,
+            None,
+            true,
+            Some(&unknown_report),
+            Some(&probe),
+        ),
         Some(SyncSetupFeedback::Warning(unknown_report.summary.into()))
     );
 
-    // 4b. outcome_unknown 但无对应回执（或回执不是 OutcomeUnknown）时回退通用核对警告。
+    // 4b. 已启用态 outcome_unknown 无对应回执时回退“核对状态”引导文案。
     assert_eq!(
-        resolve_sync_setup_feedback(false, None, None, true, Some(&blocked_report), Some(&probe),),
+        resolve_sync_setup_feedback(
+            true,
+            false,
+            None,
+            None,
+            true,
+            Some(&blocked_report),
+            Some(&probe),
+        ),
         Some(SyncSetupFeedback::Warning(sync_outcome_unknown_text()))
     );
+
+    // 4c. 首次未配置引导态无「核对状态」按钮，应引导用户先点击「测试连接」。
+    let setup_unknown = resolve_sync_setup_feedback(
+        false,
+        false,
+        None,
+        None,
+        true,
+        Some(&blocked_report),
+        Some(&probe),
+    );
+    match setup_unknown {
+        Some(SyncSetupFeedback::Warning(message)) => {
+            assert_ne!(message, sync_outcome_unknown_text());
+            assert!(
+                message.contains("测试连接") || message.contains("Test connection"),
+                "setup outcome_unknown guidance must point to Test connection: {message}"
+            );
+        }
+        other => panic!("expected Warning for setup outcome_unknown, got {other:?}"),
+    }
 
     // 5. sync_run_result 压过过期 probe_result。
     assert_eq!(
         resolve_sync_setup_feedback(
+            false,
             false,
             None,
             None,
@@ -561,7 +616,7 @@ fn sync_setup_feedback_priority_order_is_strict() {
 
     // 6. 仅剩 probe_result 时展示绿色探测成功提示。
     assert_eq!(
-        resolve_sync_setup_feedback(false, None, None, false, None, Some(&probe)),
+        resolve_sync_setup_feedback(false, false, None, None, false, None, Some(&probe)),
         Some(SyncSetupFeedback::ProbeSuccess("连接成功。".into()))
     );
 }
@@ -729,6 +784,59 @@ fn sync_setup_card_shows_submit_error_inline_above_actions_and_clears_stale_stat
             window
                 .debug_selector_bounds("sync-setup-feedback")
                 .is_none()
+        );
+    });
+
+    // 5. 切回已填写路径的同步文件夹，模拟探测连接挂起时应展示取消按钮，取消后不残留红色错误横幅。
+    click(visual, "sync-kind-folder");
+    settle(&runtime, visual);
+    fixture.set_probe_wait_for_cancel(true);
+    click(visual, "sync-probe-connection");
+    settle(&runtime, visual);
+    visual.update(|window, cx| {
+        assert!(panel.read(cx).sync_panel.probing);
+        assert!(
+            window
+                .debug_selector_bounds("sync-setup-cancel-active")
+                .is_some(),
+            "Cancel button must appear while probing"
+        );
+    });
+    click(visual, "sync-setup-cancel-active");
+    settle(&runtime, visual);
+    visual.update(|window, cx| {
+        let state = panel.read(cx);
+        assert!(!state.sync_panel.probing);
+        assert!(state.sync_panel.probe_error.is_none());
+        assert!(state.sync_panel.active_cancellation.is_none());
+        assert!(
+            window
+                .debug_selector_bounds("sync-setup-feedback-error")
+                .is_none(),
+            "cancelling probe must not show an error banner"
+        );
+    });
+
+    // 6. 未配置引导态下进入 sync_outcome_unknown 后，再次测试连接成功应自动解除保护态。
+    fixture.set_probe_wait_for_cancel(false);
+    visual.update(|_, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.sync_outcome_unknown = true;
+            cx.notify();
+        });
+    });
+    settle(&runtime, visual);
+    click(visual, "sync-probe-connection");
+    settle(&runtime, visual);
+    visual.update(|window, cx| {
+        assert!(
+            !panel.read(cx).sync_outcome_unknown,
+            "successful probe in unconfigured setup state must clear outcome_unknown"
+        );
+        assert!(
+            window
+                .debug_selector_bounds("sync-setup-feedback-probe-success")
+                .is_some()
         );
     });
 }

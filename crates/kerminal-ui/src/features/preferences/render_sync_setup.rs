@@ -61,10 +61,11 @@ pub(super) enum SyncSetupFeedback {
 /// 口令提示语义；此处仅在存在更高优先级反馈时抑制过期的绿色探测成功条。
 /// 当 `sync_outcome_unknown` 为真且本次回执本身就是带具体说明的 `OutcomeUnknown` 报告时，
 /// 复用 `report.summary` 并以警告色呈现，既保留“远端清单/本地应用/密钥信封”具体原因，
-/// 又与第 4 级警告语义保持一致。
+/// 又与第 4 级警告语义保持一致；无具体摘要时按是否已启用同步给出当前页面真实可执行的操作。
 ///
 /// @author kongweiguang
 pub(super) fn resolve_sync_setup_feedback(
+    configured_enabled: bool,
     service_missing: bool,
     sync_error: Option<&str>,
     probe_error: Option<&str>,
@@ -91,7 +92,16 @@ pub(super) fn resolve_sync_setup_feedback(
                 report.outcome == SyncOutcome::OutcomeUnknown && !report.summary.trim().is_empty()
             })
             .map(|report| SharedString::from(report.summary.clone()))
-            .unwrap_or_else(sync_outcome_unknown_text);
+            .unwrap_or_else(|| {
+                if configured_enabled {
+                    sync_outcome_unknown_text()
+                } else {
+                    crate::locale::text(
+                        "上次启用同步结果尚未确认；请先点击「测试连接」检查远端状态，再重新启用同步。",
+                        "The previous setup outcome is unknown. Click Test connection to check remote state before trying again.",
+                    )
+                }
+            });
         return Some(SyncSetupFeedback::Warning(message));
     }
     if let Some(report) = sync_run_result {
@@ -229,11 +239,12 @@ impl PreferencesPanel {
                                 .compact()
                                 .outline()
                                 .label(crate::locale::text("返回状态", "Back"))
-                                .disabled(busy)
+                                .disabled(busy || probing)
                                 .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
                                     panel.sync_panel.editing_config = false;
                                     panel.sync_panel.probe_result = None;
                                     panel.sync_panel.probe_error = None;
+                                    panel.sync_error = None;
                                     cx.notify();
                                 })),
                         )
@@ -510,6 +521,7 @@ impl PreferencesPanel {
         };
 
         let feedback = resolve_sync_setup_feedback(
+            configured_enabled,
             service_missing,
             self.sync_error.as_deref(),
             self.sync_panel.probe_error.as_deref(),
@@ -674,9 +686,10 @@ impl PreferencesPanel {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .when(busy, |row| {
+                            .when(busy || probing, |row| {
                                 row.child(
                                     Button::new("sync-setup-cancel-active")
+                                        .debug_selector(|| "sync-setup-cancel-active".into())
                                         .compact()
                                         .outline()
                                         .label(crate::locale::text("取消", "Cancel"))

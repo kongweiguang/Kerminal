@@ -450,6 +450,8 @@ impl PreferencesPanel {
             return;
         };
         let (backend, credentials) = self.sync_panel.build_backend_and_credentials(cx);
+        let cancel = CancellationToken::new();
+        self.sync_panel.active_cancellation = Some(cancel.clone());
         self.sync_panel.probing = true;
         self.sync_panel.probe_result = None;
         self.sync_panel.probe_error = None;
@@ -460,7 +462,7 @@ impl PreferencesPanel {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = executor
-                .run(move |cancellation| async move {
+                .run_cancellable(cancel, move |cancellation| async move {
                     service
                         .probe(
                             SyncProbeRequest {
@@ -474,9 +476,22 @@ impl PreferencesPanel {
                 .await;
             let _ = this.update(cx, |panel, cx| {
                 panel.sync_panel.probing = false;
+                panel.sync_panel.active_cancellation = None;
                 match result {
                     Ok(probe) => {
                         panel.sync_panel.probe_result = Some(probe);
+                        panel.sync_panel.probe_error = None;
+                        // 尚未启用同步时，探测成功已重新确认远端可达状态，解除旧的启用超时保护态。
+                        if panel
+                            .sync_status
+                            .as_ref()
+                            .is_none_or(|status| !status.configured || !status.enabled)
+                        {
+                            panel.sync_outcome_unknown = false;
+                        }
+                    }
+                    Err(error) if error.public_code() == PublicErrorCode::Cancelled => {
+                        // 用户主动取消探测属于正常中止，不挂红色错误横幅。
                         panel.sync_panel.probe_error = None;
                     }
                     Err(error) => {
@@ -1013,7 +1028,10 @@ impl PreferencesPanel {
                     }
                 }
                 cx.notify();
-                panel.refresh_configuration_sync(cx);
+                // 失败后保留刚写入的 `passphrase_error` / `sync_error`；结果未知时不回读覆盖内存保护态。
+                if !panel.sync_outcome_unknown {
+                    panel.refresh_configuration_sync_inner(false, cx);
+                }
             });
         })
         .detach();
