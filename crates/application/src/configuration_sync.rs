@@ -35,7 +35,9 @@ pub trait ConfigurationSyncRepository: Send + Sync + 'static {
     async fn status(&self) -> AppResult<SyncStatusSnapshot>;
 
     /// 测试指定后端的连通性与写权限，并探测远端是否已存在加密信封。
-    /// 写权限检查会按需创建远端基础目录并写删一个临时对象，不修改业务文件。
+    ///
+    /// 写权限检查会按需确保远端基础目录存在，并写入后立即删除一个临时探测对象；
+    /// 不会创建 `blobs/` 业务子目录，也不会修改任何已有业务文件。
     async fn probe(
         &self,
         request: SyncProbeRequest,

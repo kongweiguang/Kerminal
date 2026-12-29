@@ -54,6 +54,7 @@ impl FolderBackend {
 
 #[async_trait]
 impl SyncBackend for FolderBackend {
+    /// 只校验同步目录路径（或其最近已存在父级）合法性，不做任何磁盘写入，也不创建 `blobs/`。
     async fn probe(&self, cancellation: CancellationToken) -> AppResult<()> {
         if cancellation.is_cancelled() {
             return Err(AppError::cancelled("已取消同步文件夹检查"));
@@ -62,6 +63,17 @@ impl SyncBackend for FolderBackend {
         task::spawn_blocking(move || probe_directory(&root))
             .await
             .map_err(|_| AppError::infrastructure("检查同步文件夹任务异常终止"))?
+    }
+
+    /// 按需创建目标基础目录（不创建 `blobs/`），并写删单个无前导点临时文件验证写权限。
+    async fn verify_write_access(&self, cancellation: CancellationToken) -> AppResult<()> {
+        if cancellation.is_cancelled() {
+            return Err(AppError::cancelled("已取消同步文件夹写权限检查"));
+        }
+        let root = self.root.clone();
+        task::spawn_blocking(move || verify_directory_writable(&root))
+            .await
+            .map_err(|_| AppError::infrastructure("检查同步文件夹写权限任务异常终止"))?
     }
 
     async fn ensure_namespace(&self, cancellation: CancellationToken) -> AppResult<()> {
@@ -137,8 +149,60 @@ enum OwnedPrecondition {
     IfMatch(String),
 }
 
-/// 验证目标同步目录存在（或父级可创建）且具备读写权限，不修改已有同步内容。
+/// 仅校验目标同步路径及其最近已存在父级是否为非符号链接的普通目录，不产生磁盘写入。
 fn probe_directory(root: &Path) -> AppResult<()> {
+    match fs::symlink_metadata(root) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            Err(AppError::invalid("同步文件夹路径不能是符号链接"))
+        }
+        Ok(meta) if !meta.is_dir() => Err(AppError::invalid("所选同步路径不是文件夹")),
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            validate_missing_directory_ancestor(root)
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotADirectory => {
+            Err(AppError::invalid("所选同步路径的父级不是文件夹"))
+        }
+        Err(source) => Err(AppError::infrastructure_with_source(
+            "无法访问指定的同步文件夹",
+            source,
+        )),
+    }
+}
+
+/// 当目标目录尚不存在时，向上查找最近已存在的父级并校验其为非符号链接目录。
+///
+/// 避免在 `probe` 阶段提前创建目录，同时在 `verify_write_access` 建目录前拦截非法父级。
+fn validate_missing_directory_ancestor(root: &Path) -> AppResult<()> {
+    for ancestor in root.ancestors().skip(1) {
+        if ancestor.as_os_str().is_empty() {
+            break;
+        }
+        match fs::symlink_metadata(ancestor) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(AppError::invalid("同步文件夹路径不能位于符号链接下"));
+            }
+            Ok(meta) if !meta.is_dir() => {
+                return Err(AppError::invalid("所选同步路径的父级不是文件夹"));
+            }
+            Ok(_) => return Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(source) => {
+                return Err(AppError::infrastructure_with_source(
+                    "无法访问指定的同步文件夹父级目录",
+                    source,
+                ));
+            }
+        }
+    }
+    Err(AppError::infrastructure("无法找到可用的同步文件夹父级目录"))
+}
+
+/// 在不创建 `blobs/` 子目录的前提下，确保基础目录存在并写删单个无前导点探测文件。
+///
+/// 与远端对象后端保持一致：即使单独调用 `verify_write_access` 也能自包含完成安全校验，
+/// 且在 Windows 下先关闭文件句柄再删除，防止残留临时探测文件。
+fn verify_directory_writable(root: &Path) -> AppResult<()> {
     match fs::symlink_metadata(root) {
         Ok(meta) if meta.file_type().is_symlink() => {
             return Err(AppError::invalid("同步文件夹路径不能是符号链接"));
@@ -148,9 +212,13 @@ fn probe_directory(root: &Path) -> AppResult<()> {
         }
         Ok(_) => {}
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            validate_missing_directory_ancestor(root)?;
             fs::create_dir_all(root).map_err(|source| {
                 AppError::infrastructure_with_source("无法创建指定的同步文件夹", source)
             })?;
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotADirectory => {
+            return Err(AppError::invalid("所选同步路径的父级不是文件夹"));
         }
         Err(source) => {
             return Err(AppError::infrastructure_with_source(
@@ -159,14 +227,17 @@ fn probe_directory(root: &Path) -> AppResult<()> {
             ));
         }
     }
-    // 写入并立即移除探测临时文件，核实当前用户确实具有写权限。
-    let probe_file = root.join(format!(".kerminal-probe-{}.tmp", Uuid::new_v4()));
-    fs::OpenOptions::new()
+    let probe_file = root.join(format!("kerminal-write-probe-{}.tmp", Uuid::new_v4()));
+    let mut file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&probe_file)
         .map_err(|source| AppError::infrastructure_with_source("同步文件夹不可写", source))?;
+    let write_result = io::Write::write_all(&mut file, b"kerminal");
+    drop(file);
     let _ = fs::remove_file(&probe_file);
+    write_result
+        .map_err(|source| AppError::infrastructure_with_source("写入连接测试文件失败", source))?;
     Ok(())
 }
 

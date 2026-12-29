@@ -708,21 +708,80 @@ async fn webdav_and_s3_backends_complete_end_to_end_sync_over_http() {
     server_handle.abort();
 }
 
-/// 模拟只读令牌：读请求正常，任何写请求一律 403。
-#[tokio::test]
-async fn probe_rejects_read_only_credentials() {
+/// 记录请求路径与方法的 Mock 对象存储状态，便于验证写权限探测无多余 `DELETE` 或 `blobs/` 泄漏。
+#[derive(Clone, Default)]
+struct ProbeMockState {
+    objects: Arc<Mutex<HashMap<String, MockObjectEntry>>>,
+    seq: Arc<Mutex<u64>>,
+    requests: Arc<Mutex<Vec<(String, String)>>>,
+}
+
+impl ProbeMockState {
+    fn record(&self, method: &Method, path: &str) {
+        self.requests
+            .lock()
+            .expect("requests lock")
+            .push((method.as_str().to_owned(), path.to_owned()));
+    }
+
+    fn paths_for(&self, method: &str) -> Vec<String> {
+        self.requests
+            .lock()
+            .expect("requests lock")
+            .iter()
+            .filter(|(m, _)| m == method)
+            .map(|(_, p)| p.clone())
+            .collect()
+    }
+
+    fn object_count(&self) -> usize {
+        self.objects.lock().expect("objects lock").len()
+    }
+}
+
+async fn spawn_probe_mock_server<F, Fut>(
+    handler: F,
+) -> (String, ProbeMockState, tokio::task::JoinHandle<()>)
+where
+    F: Fn(ProbeMockState, Method, String, HeaderMap, Bytes) -> Fut + Clone + Send + Sync + 'static,
+    Fut: std::future::Future<Output = (StatusCode, HeaderMap, Bytes)> + Send + 'static,
+{
+    let state = ProbeMockState::default();
+    let root_handler = handler.clone();
     let app = Router::new()
-        .route("/", any(|| async { StatusCode::OK }))
+        .route(
+            "/",
+            any(
+                move |State(st): State<ProbeMockState>,
+                      method: Method,
+                      headers: HeaderMap,
+                      body: Bytes| {
+                    let root_handler = root_handler.clone();
+                    async move {
+                        st.record(&method, "/");
+                        root_handler(st, method, "/".to_owned(), headers, body).await
+                    }
+                },
+            ),
+        )
         .route(
             "/{*path}",
-            any(|method: Method| async move {
-                match method.as_str() {
-                    "PROPFIND" | "HEAD" => StatusCode::OK,
-                    "GET" => StatusCode::NOT_FOUND,
-                    _ => StatusCode::FORBIDDEN,
-                }
-            }),
-        );
+            any(
+                move |State(st): State<ProbeMockState>,
+                      method: Method,
+                      AxumPath(path): AxumPath<String>,
+                      headers: HeaderMap,
+                      body: Bytes| {
+                    let handler = handler.clone();
+                    async move {
+                        let normalized = path.trim_matches('/').to_owned();
+                        st.record(&method, &normalized);
+                        handler(st, method, normalized, headers, body).await
+                    }
+                },
+            ),
+        )
+        .with_state(state.clone());
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .expect("绑定本地端口");
@@ -730,51 +789,285 @@ async fn probe_rejects_read_only_credentials() {
     let server_handle = tokio::spawn(async move {
         let _ = axum::serve(listener, app).await;
     });
-
-    let device = TestDevice::new("read-only-probe");
-    let requests = [
-        (
-            SyncBackendConfig::S3(S3BackendConfig {
-                endpoint_url: base_url.clone(),
-                bucket: "kerminal-bucket".to_owned(),
-                region: "auto".to_owned(),
-                access_key_id: "AKIA_TEST".to_owned(),
-                prefix: "sync-v1".to_owned(),
-                force_path_style: true,
-            }),
-            SyncBackendCredentials::S3 {
-                secret_access_key: Some(Zeroizing::new("SECRET_TEST_KEY".to_owned())),
-            },
-        ),
-        (
-            SyncBackendConfig::WebDav(WebDavBackendConfig {
-                endpoint_url: base_url,
-                username: "alice".to_owned(),
-                remote_path: "/dav-space".to_owned(),
-            }),
-            SyncBackendCredentials::WebDav {
-                password: Some(Zeroizing::new("app-pwd".to_owned())),
-            },
-        ),
-    ];
-    for (backend, credentials) in requests {
-        let result = device
-            .sync
-            .probe(
-                SyncProbeRequest {
-                    backend,
-                    credentials,
-                },
-                CancellationToken::new(),
-            )
-            .await;
-        assert!(result.is_err(), "只读凭据不得通过连接测试");
-    }
-
-    server_handle.abort();
+    (base_url, state, server_handle)
 }
 
-/// 连接测试写入的临时对象必须在返回前删除。
+/// 模拟只读令牌或无建目录权限：均须拒绝探测且绝不发出多余 `DELETE` 请求。
+#[tokio::test]
+async fn probe_rejects_read_only_credentials_without_redundant_delete() {
+    let device = TestDevice::new("read-only-probe");
+
+    // 1. S3 只读令牌：HEAD -> 200，PUT -> 403，不得发送 DELETE。
+    let (s3_url, s3_state, s3_handle) =
+        spawn_probe_mock_server(|_st, method, _path, _headers, _body| async move {
+            let status = match method.as_str() {
+                "HEAD" => StatusCode::OK,
+                "GET" => StatusCode::NOT_FOUND,
+                _ => StatusCode::FORBIDDEN,
+            };
+            (status, HeaderMap::new(), Bytes::new())
+        })
+        .await;
+    let s3_res = device
+        .sync
+        .probe(
+            SyncProbeRequest {
+                backend: SyncBackendConfig::S3(S3BackendConfig {
+                    endpoint_url: s3_url,
+                    bucket: "kerminal-bucket".to_owned(),
+                    region: "auto".to_owned(),
+                    access_key_id: "AKIA_TEST".to_owned(),
+                    prefix: "sync-v1".to_owned(),
+                    force_path_style: true,
+                }),
+                credentials: SyncBackendCredentials::S3 {
+                    secret_access_key: Some(Zeroizing::new("SECRET_TEST_KEY".to_owned())),
+                },
+            },
+            CancellationToken::new(),
+        )
+        .await;
+    assert!(s3_res.is_err(), "S3 只读凭据不得通过连接测试");
+    assert_eq!(
+        s3_state.paths_for("PUT").len(),
+        1,
+        "S3 应实际尝试写入探测对象"
+    );
+    assert!(
+        s3_state.paths_for("DELETE").is_empty(),
+        "S3 PUT 返回 403 时不得发送多余 DELETE"
+    );
+    s3_handle.abort();
+
+    // 2. WebDAV 目录已存在但只读：PROPFIND -> 200，MKCOL -> 405，PUT -> 403，不得发送 DELETE。
+    let (dav_ro_url, dav_ro_state, dav_ro_handle) =
+        spawn_probe_mock_server(|_st, method, _path, _headers, _body| async move {
+            let status = match method.as_str() {
+                "PROPFIND" => StatusCode::OK,
+                "MKCOL" => StatusCode::METHOD_NOT_ALLOWED,
+                "GET" => StatusCode::NOT_FOUND,
+                _ => StatusCode::FORBIDDEN,
+            };
+            (status, HeaderMap::new(), Bytes::new())
+        })
+        .await;
+    let dav_ro_res = device
+        .sync
+        .probe(
+            SyncProbeRequest {
+                backend: SyncBackendConfig::WebDav(WebDavBackendConfig {
+                    endpoint_url: dav_ro_url,
+                    username: "alice".to_owned(),
+                    remote_path: "/dav-space".to_owned(),
+                }),
+                credentials: SyncBackendCredentials::WebDav {
+                    password: Some(Zeroizing::new("app-pwd".to_owned())),
+                },
+            },
+            CancellationToken::new(),
+        )
+        .await;
+    assert!(dav_ro_res.is_err(), "WebDAV 只读目录不得通过连接测试");
+    assert_eq!(
+        dav_ro_state.paths_for("MKCOL"),
+        vec!["dav-space".to_owned()],
+        "WebDAV 只应尝试确认基础目录，不得触碰 blobs/"
+    );
+    assert_eq!(
+        dav_ro_state.paths_for("PUT").len(),
+        1,
+        "WebDAV MKCOL 返回 405 后应继续尝试写入探测对象"
+    );
+    assert!(
+        dav_ro_state.paths_for("DELETE").is_empty(),
+        "WebDAV PUT 返回 403 时不得发送多余 DELETE"
+    );
+    dav_ro_handle.abort();
+
+    // 3. WebDAV 远端目录尚不存在且无建目录权限：PROPFIND /dav-space -> 404，PROPFIND / -> 200，MKCOL -> 403。
+    let (dav_nomk_url, dav_nomk_state, dav_nomk_handle) =
+        spawn_probe_mock_server(|_st, method, path, _headers, _body| async move {
+            let status = match (method.as_str(), path.as_str()) {
+                ("PROPFIND", "/") => StatusCode::OK,
+                ("PROPFIND", _) => StatusCode::NOT_FOUND,
+                _ => StatusCode::FORBIDDEN,
+            };
+            (status, HeaderMap::new(), Bytes::new())
+        })
+        .await;
+    let dav_nomk_res = device
+        .sync
+        .probe(
+            SyncProbeRequest {
+                backend: SyncBackendConfig::WebDav(WebDavBackendConfig {
+                    endpoint_url: dav_nomk_url,
+                    username: "alice".to_owned(),
+                    remote_path: "/dav-space".to_owned(),
+                }),
+                credentials: SyncBackendCredentials::WebDav {
+                    password: Some(Zeroizing::new("app-pwd".to_owned())),
+                },
+            },
+            CancellationToken::new(),
+        )
+        .await;
+    assert!(dav_nomk_res.is_err(), "WebDAV 无建目录权限不得通过连接测试");
+    assert_eq!(
+        dav_nomk_state.paths_for("MKCOL"),
+        vec!["dav-space".to_owned()]
+    );
+    assert!(
+        dav_nomk_state.paths_for("PUT").is_empty(),
+        "MKCOL 被拒绝后不应再发出 PUT"
+    );
+    assert!(
+        dav_nomk_state.paths_for("DELETE").is_empty(),
+        "未写入探测对象时不得发出 DELETE"
+    );
+    dav_nomk_handle.abort();
+}
+
+/// 可写 WebDAV / S3 探测只创建基础目录（绝不创建 `blobs/`）、使用无前导点临时名并在返回前清空。
+#[tokio::test]
+async fn writable_remote_probe_avoids_blobs_dir_dotfiles_and_leftovers() {
+    let device = TestDevice::new("writable-remote-probe");
+
+    // 可写 WebDAV：远端基础目录不存在（PROPFIND /dav-space -> 404，/ -> 200）。
+    let (dav_url, dav_state, dav_handle) =
+        spawn_probe_mock_server(|st, method, path, _headers, body| async move {
+            match (method.as_str(), path.as_str()) {
+                ("PROPFIND", "/") => (StatusCode::OK, HeaderMap::new(), Bytes::new()),
+                ("PROPFIND", _) => (StatusCode::NOT_FOUND, HeaderMap::new(), Bytes::new()),
+                ("MKCOL", _) => (StatusCode::CREATED, HeaderMap::new(), Bytes::new()),
+                ("GET", _) => (StatusCode::NOT_FOUND, HeaderMap::new(), Bytes::new()),
+                ("PUT", _) => {
+                    let mut seq = st.seq.lock().expect("seq");
+                    *seq += 1;
+                    let etag = format!("\"v{}\"", *seq);
+                    st.objects
+                        .lock()
+                        .expect("objects")
+                        .insert(path, (body.to_vec(), etag.clone()));
+                    let mut headers = HeaderMap::new();
+                    if let Ok(val) = etag.parse() {
+                        headers.insert("etag", val);
+                    }
+                    (StatusCode::CREATED, headers, Bytes::new())
+                }
+                ("DELETE", _) => {
+                    st.objects.lock().expect("objects").remove(&path);
+                    (StatusCode::NO_CONTENT, HeaderMap::new(), Bytes::new())
+                }
+                _ => (
+                    StatusCode::METHOD_NOT_ALLOWED,
+                    HeaderMap::new(),
+                    Bytes::new(),
+                ),
+            }
+        })
+        .await;
+
+    let dav_res = device
+        .sync
+        .probe(
+            SyncProbeRequest {
+                backend: SyncBackendConfig::WebDav(WebDavBackendConfig {
+                    endpoint_url: dav_url.clone(),
+                    username: "alice".to_owned(),
+                    remote_path: "/dav-space".to_owned(),
+                }),
+                credentials: SyncBackendCredentials::WebDav {
+                    password: Some(Zeroizing::new("app-pwd".to_owned())),
+                },
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .expect("可写 WebDAV 应通过连接测试");
+    assert!(dav_res.reachable && !dav_res.remote_initialized);
+    assert_eq!(
+        dav_state.paths_for("MKCOL"),
+        vec!["dav-space".to_owned()],
+        "WebDAV probe 只允许创建基础目录，绝不能创建 blobs/"
+    );
+    let dav_puts = dav_state.paths_for("PUT");
+    assert_eq!(dav_puts.len(), 1);
+    let dav_probe_name = dav_puts[0].rsplit('/').next().unwrap_or(&dav_puts[0]);
+    assert!(
+        !dav_probe_name.starts_with('.'),
+        "探测临时对象名不得以点号开头: {dav_probe_name}"
+    );
+    assert_eq!(dav_state.paths_for("DELETE"), dav_puts);
+    assert_eq!(dav_state.object_count(), 0, "probe 返回后远端对象应已清空");
+    dav_handle.abort();
+
+    // 可写 S3：不应调用 MKCOL，探测临时对象无前导点且返回后已清空。
+    let (s3_url, s3_state, s3_handle) =
+        spawn_probe_mock_server(|st, method, path, _headers, body| async move {
+            match method.as_str() {
+                "HEAD" => (StatusCode::OK, HeaderMap::new(), Bytes::new()),
+                "GET" => (StatusCode::NOT_FOUND, HeaderMap::new(), Bytes::new()),
+                "PUT" => {
+                    let mut seq = st.seq.lock().expect("seq");
+                    *seq += 1;
+                    let etag = format!("\"v{}\"", *seq);
+                    st.objects
+                        .lock()
+                        .expect("objects")
+                        .insert(path, (body.to_vec(), etag.clone()));
+                    let mut headers = HeaderMap::new();
+                    if let Ok(val) = etag.parse() {
+                        headers.insert("etag", val);
+                    }
+                    (StatusCode::OK, headers, Bytes::new())
+                }
+                "DELETE" => {
+                    st.objects.lock().expect("objects").remove(&path);
+                    (StatusCode::NO_CONTENT, HeaderMap::new(), Bytes::new())
+                }
+                _ => (
+                    StatusCode::METHOD_NOT_ALLOWED,
+                    HeaderMap::new(),
+                    Bytes::new(),
+                ),
+            }
+        })
+        .await;
+    let s3_res = device
+        .sync
+        .probe(
+            SyncProbeRequest {
+                backend: SyncBackendConfig::S3(S3BackendConfig {
+                    endpoint_url: s3_url,
+                    bucket: "kerminal-bucket".to_owned(),
+                    region: "auto".to_owned(),
+                    access_key_id: "AKIA_TEST".to_owned(),
+                    prefix: "sync-v1".to_owned(),
+                    force_path_style: true,
+                }),
+                credentials: SyncBackendCredentials::S3 {
+                    secret_access_key: Some(Zeroizing::new("SECRET_TEST_KEY".to_owned())),
+                },
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .expect("可写 S3 应通过连接测试");
+    assert!(s3_res.reachable && !s3_res.remote_initialized);
+    assert!(s3_state.paths_for("MKCOL").is_empty());
+    let s3_puts = s3_state.paths_for("PUT");
+    assert_eq!(s3_puts.len(), 1);
+    let s3_probe_name = s3_puts[0].rsplit('/').next().unwrap_or(&s3_puts[0]);
+    assert!(
+        !s3_probe_name.starts_with('.'),
+        "探测临时对象名不得以点号开头: {s3_probe_name}"
+    );
+    assert_eq!(s3_state.paths_for("DELETE"), s3_puts);
+    assert_eq!(s3_state.object_count(), 0, "probe 返回后远端对象应已清空");
+    s3_handle.abort();
+}
+
+/// 连接测试写入的临时对象必须在返回前删除，且不得残留 `blobs/` 子目录。
 #[tokio::test]
 async fn probe_leaves_no_temporary_object_behind() {
     let remote = TempDir::new("probe-clean-remote");
@@ -796,9 +1089,64 @@ async fn probe_leaves_no_temporary_object_behind() {
     let leftovers: Vec<_> = fs::read_dir(remote.path())
         .expect("读取远端目录")
         .map(|entry| entry.expect("读取目录项").path())
-        .filter(|path| path.is_file())
         .collect();
-    assert!(leftovers.is_empty(), "残留文件: {leftovers:?}");
+    assert!(leftovers.is_empty(), "残留项: {leftovers:?}");
+}
+
+/// 本地目录不存在或指向文件时，`probe` 与写权限检查应分别正确放行基础目录或拒绝非法路径。
+#[tokio::test]
+async fn folder_probe_handles_missing_subdir_and_rejects_non_directory_paths() {
+    let parent = TempDir::new("probe-folder-cases");
+    let device = TestDevice::new("probe-folder-dev");
+
+    // 1. 尚不存在的子目录：仅创建基础目录，不创建 blobs/，不残留探测临时文件。
+    let nested = parent.path().join("sync-root").join("nested");
+    let probe_res = device
+        .sync
+        .probe(
+            SyncProbeRequest {
+                backend: SyncBackendConfig::Folder(FolderBackendConfig {
+                    directory_path: nested.display().to_string(),
+                }),
+                credentials: SyncBackendCredentials::Folder,
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .expect("合法父级下尚不存在的子目录应通过测试");
+    assert!(probe_res.reachable && !probe_res.remote_initialized);
+    assert!(nested.is_dir());
+    let nested_entries: Vec<_> = fs::read_dir(&nested)
+        .expect("读取新建目录")
+        .map(|entry| entry.expect("读取目录项").path())
+        .collect();
+    assert!(
+        nested_entries.is_empty(),
+        "不得残留临时文件或 blobs/: {nested_entries:?}"
+    );
+
+    // 2. 目标路径是普通文件，以及父级是普通文件的不存在子路径，都必须被拒绝。
+    let file_path = parent.path().join("not-a-dir");
+    fs::write(&file_path, b"hello").expect("写入占位文件");
+    for bad_path in [file_path.clone(), file_path.join("child")] {
+        let err = device
+            .sync
+            .probe(
+                SyncProbeRequest {
+                    backend: SyncBackendConfig::Folder(FolderBackendConfig {
+                        directory_path: bad_path.display().to_string(),
+                    }),
+                    credentials: SyncBackendCredentials::Folder,
+                },
+                CancellationToken::new(),
+            )
+            .await;
+        assert!(
+            err.is_err(),
+            "非法目录路径必须被拒绝: {}",
+            bad_path.display()
+        );
+    }
 }
 
 #[tokio::test]

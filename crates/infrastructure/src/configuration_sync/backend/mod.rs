@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use kerminal_application::{
-    AppError, AppResult,
+    AppError, AppResult, PublicErrorCode,
     configuration_sync::{SyncBackendConfig, SyncBackendCredentials},
 };
 use tokio_util::sync::CancellationToken;
@@ -24,6 +24,8 @@ use super::secrets::StoredSyncSecrets;
 /// 单次网络请求的统一超时预算，避免网络黑洞永久挂死同步单飞门禁。
 pub(crate) const HTTP_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const HTTP_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// 写权限探测临时对象的清理超时预算，避免请求取消或远端异常时再额外阻塞 30 秒。
+const WRITE_PROBE_CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// 从远端读取到的对象字节及可选版本标签（ETag 或 SHA-256）。
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -53,35 +55,18 @@ pub(crate) enum PutOutcome {
 /// 同步存储后端最小原语端口；所有实现必须拒绝路径穿越并遵循 `CancellationToken`。
 #[async_trait]
 pub(crate) trait SyncBackend: Send + Sync {
-    /// 测试连通性与凭据是否有效，不修改任何远端业务对象。
+    /// 检查连通性、凭据与路径有效性；不得创建 `blobs/` 子目录或修改任何远端业务对象。
     async fn probe(&self, cancellation: CancellationToken) -> AppResult<()>;
 
-    /// 写入并删除一个临时对象以核实写权限；只读凭据能通过 `probe`，必须靠实际写入发现。
+    /// 验证实际写权限；不创建 `blobs/` 业务子目录，也不残留临时探测对象。
     ///
-    /// 会按需创建远端基础目录，否则 WebDAV 空间尚未建目录时写入必然失败。
+    /// 默认按扁平对象存储处理，直接执行临时对象写删；需要预先确保基础目录存在的
+    /// 后端（如 WebDAV、Folder）自行覆写本方法。
     async fn verify_write_access(&self, cancellation: CancellationToken) -> AppResult<()> {
-        self.ensure_namespace(cancellation.clone()).await?;
-        let key = format!(".kerminal-write-probe-{}.tmp", Uuid::new_v4());
-        let written = self
-            .put(
-                &key,
-                b"kerminal".to_vec(),
-                PutPrecondition::Unconditional,
-                cancellation,
-            )
-            .await;
-        // 写入超时或被取消时服务端仍可能已落盘，因此无论结果如何都用独立令牌尽力清理。
-        // 同步引擎本身容忍删除失败，这里同样不因清理失败判定连接不可用。
-        let _ = self.delete(&key, CancellationToken::new()).await;
-        match written? {
-            PutOutcome::Written { .. } => Ok(()),
-            PutOutcome::PreconditionFailed => {
-                Err(AppError::infrastructure("远端拒绝写入连接测试对象"))
-            }
-        }
+        verify_object_write_access(self, cancellation).await
     }
 
-    /// 确保远端命名空间/基础目录存在（如 WebDAV `MKCOL`、本地目录 `create_dir_all`）。
+    /// 仅在真实启用同步（`setup_and_enable`）时调用，用于创建含 `blobs/` 的完整目录结构。
     async fn ensure_namespace(&self, cancellation: CancellationToken) -> AppResult<()>;
 
     /// 读取相对键对象；不存在返回 `Ok(None)`。
@@ -102,6 +87,48 @@ pub(crate) trait SyncBackend: Send + Sync {
 
     /// 幂等删除相对键对象；对象已不存在视为成功。
     async fn delete(&self, key: &str, cancellation: CancellationToken) -> AppResult<()>;
+}
+
+/// 写入并按需清理无前导点临时对象以核实远端写权限。
+///
+/// 不调用 `ensure_namespace`，避免连通性测试提前创建 `blobs/` 业务子目录；
+/// 仅在写入已落盘或结果不确定（超时/取消/`OutcomeUnknown`）时才在独立短超时内尝试清理，
+/// 避免对 401/403 等明确拒绝写入的响应发出多余 `DELETE` 或在取消后再次长时间阻塞。
+pub(super) async fn verify_object_write_access<B: SyncBackend + ?Sized>(
+    backend: &B,
+    cancellation: CancellationToken,
+) -> AppResult<()> {
+    let key = format!("kerminal-write-probe-{}.tmp", Uuid::new_v4());
+    let written = backend
+        .put(
+            &key,
+            b"kerminal".to_vec(),
+            PutPrecondition::Unconditional,
+            cancellation,
+        )
+        .await;
+    let should_cleanup = matches!(&written, Ok(PutOutcome::Written { .. }))
+        || matches!(
+            &written,
+            Err(error)
+                if matches!(
+                    error.public_code(),
+                    PublicErrorCode::OutcomeUnknown
+                        | PublicErrorCode::Cancelled
+                        | PublicErrorCode::Timeout
+                )
+        );
+    if should_cleanup {
+        let _ = tokio::time::timeout(
+            WRITE_PROBE_CLEANUP_TIMEOUT,
+            backend.delete(&key, CancellationToken::new()),
+        )
+        .await;
+    }
+    match written? {
+        PutOutcome::Written { .. } => Ok(()),
+        PutOutcome::PreconditionFailed => Err(AppError::infrastructure("远端拒绝写入连接测试对象")),
+    }
 }
 
 /// 校验并规范化远端对象相对键，阻止绝对路径、反斜杠或 `..` 路径穿越。

@@ -17,7 +17,7 @@ use zeroize::Zeroizing;
 
 use super::{
     HTTP_CONNECT_TIMEOUT, HTTP_REQUEST_TIMEOUT, PutOutcome, PutPrecondition, RemoteObject,
-    SyncBackend, run_cancellable, validate_object_key,
+    SyncBackend, run_cancellable, validate_object_key, verify_object_write_access,
 };
 
 /// URL 路径段编码字符集（保留 RFC 3986 非保留字符）。
@@ -205,6 +205,12 @@ impl SyncBackend for WebDavBackend {
             }
         })
         .await
+    }
+
+    /// 仅按需创建配置的 `remote_path` 基础集合，不创建 `blobs/`，随后执行无前导点临时对象写删探测。
+    async fn verify_write_access(&self, cancellation: CancellationToken) -> AppResult<()> {
+        run_cancellable(&cancellation, self.ensure_collection(&[])).await?;
+        verify_object_write_access(self, cancellation).await
     }
 
     async fn ensure_namespace(&self, cancellation: CancellationToken) -> AppResult<()> {
