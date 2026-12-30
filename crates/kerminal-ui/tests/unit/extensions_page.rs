@@ -5040,6 +5040,58 @@ fn catalog_source_cancel_and_reopen_clears_stale_source_error(app: &mut TestAppC
     });
 }
 
+/// 扩展详情正文容器必须将长简介与 Markdown README 约束在右侧详情栏宽度内自动换行，
+/// 不能因缺少 `min_w(0)` 在 flex 行容器内撑开到无换行内容宽度而水平裁切。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn detail_body_wraps_long_overview_and_readme_within_pane(app: &mut TestAppContext) {
+    let (runtime, page, visual) = page_fixture(
+        app,
+        Arc::new(FakeStore::new(ExtensionsOverview::default(), Vec::new())),
+        Arc::new(FakeCatalog::default()),
+    );
+    let long_description = "在本机选择共享目录，用浏览器在同一局域网内浏览、上传与下载文件。HTTP 明文传输，请只在受信任的局域网内使用，并确认右侧正文在窄窗下不会水平裁切。".repeat(3);
+    let long_readme = format!(
+        "# 局域网文件传输\n\n{}\n\n- 市场安装（推荐）：打开 Kerminal，进入「设置 → 扩展」，搜索局域网文件传输并点击安装，重启后即可在右侧工具栏直接开启共享服务。",
+        "局域网文件传输 (LAN File Transfer) 是一款 Kerminal 外部插件 (Rust Sidecar)，支持在 Kerminal 内一键选择本机目录并生成局域网二维码访问链接。".repeat(3)
+    );
+    let mut snapshot = catalog_snapshot(vec![catalog_plugin("kongweiguang.lan-transfer")]);
+    snapshot.catalog.plugins[0]
+        .description
+        .insert("zh-CN".to_owned(), long_description);
+    let id = snapshot.catalog.plugins[0].id.clone();
+
+    visual.update(|_, app| {
+        page.update(app, |page, cx| {
+            page.catalog = Some(snapshot);
+            page.overview = Some(ExtensionsOverview::default());
+            page.active = true;
+            page.selected = Some(SelectedEntry::Plugin(id.clone()));
+            page.readme_plugin = Some(id);
+            page.readme = Some(long_readme);
+            cx.notify();
+        });
+    });
+    pump(&runtime, visual);
+
+    visual.update(|_, app| {
+        let scroll = &page.read(app).detail_scroll;
+        let viewport = scroll.bounds();
+        let max_offset = scroll.max_offset();
+        assert!(
+            viewport.size.width > px(100.) && viewport.size.width <= px(700.),
+            "详情正文视口宽度必须受限于右侧详情栏，实际: {:?}",
+            viewport.size
+        );
+        assert!(
+            max_offset.x <= px(1.),
+            "详情正文不得因长文本横向撑出裁切，max_offset: {:?}",
+            max_offset
+        );
+    });
+}
+
 /// 测试与验收读取当前生效来源；运行态只能经设置保存回执切换，不暴露可变入口。
 ///
 /// 访问器只服务断言，放在测试模块里，生产源码不必为测试构建保留入口。

@@ -330,6 +330,7 @@ impl ExtensionsPage {
         self.readme.as_ref().map(|readme| {
             div()
                 .w_full()
+                .min_w(px(0.))
                 .flex()
                 .flex_col()
                 .gap(theme.metrics.section_gap)

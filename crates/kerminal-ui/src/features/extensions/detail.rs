@@ -96,6 +96,7 @@ impl ExtensionsPage {
         let scroll = div()
             .id("extension-detail-body")
             .flex_1()
+            .min_w(px(0.))
             .min_h(px(0.))
             .overflow_y_scroll()
             .track_scroll(&self.detail_scroll)
@@ -501,6 +502,7 @@ impl ExtensionsPage {
                     scroll = scroll.child(
                         div()
                             .w_full()
+                            .min_w(px(0.))
                             .text_size(theme.text_sm)
                             .line_height(relative(1.65))
                             .text_color(theme.foreground)
