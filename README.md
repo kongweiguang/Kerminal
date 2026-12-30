@@ -40,7 +40,7 @@ xattr -dr com.apple.quarantine /Applications/Kerminal.app
 
 Prefix with `sudo` if needed. On Apple Silicon, if it still fails to launch due to a missing signature, run `codesign --force --deep --sign - /Applications/Kerminal.app`.
 
-**Upgrading from 0.3.x.** Quit the old app completely (including its tray process) and back up your data directory before installing. On first launch, the 0.4 stable release checks and migrates supported formats in `~/.kerminal`. Keep the backup under `.kerminal-migration/` because older versions cannot read migrated data. Development and beta builds use `~/.kerminal-gpui` and do not automatically merge formal data.
+**Upgrading from 0.3.x & updates.** Quit the old app completely (including its tray process) and back up your data directory before installing. On first launch, the 0.4 stable release checks and migrates supported formats in `~/.kerminal`, backing up any incompatible or corrupted legacy files under `.kerminal-recovery/` and opening a native recovery window only for unresolvable root conflicts. Keep backups under `.kerminal-recovery/` (or `.kerminal-migration/` from earlier builds) because older versions cannot read migrated data. Development and beta builds use `~/.kerminal-gpui` and do not automatically merge formal data. Silent background update checks surface a titlebar indicator when a newer release is ready.
 
 ## Quick start
 
@@ -53,9 +53,9 @@ Prefix with `sudo` if needed. On Apple Silicon, if it still fails to launch due 
 
 ### Terminals & multi-protocol connections
 
-- **Unified multi-protocol workbench.** Manage local shells (profile templates), SSH, standalone SFTP, Telnet, serial devices (with a dedicated serial toolbar), and **embedded native RDP**. SSH supports passwords, private keys, SSH agents, proxies, multi-hop jump hosts, configurable `known_hosts` policies, and an `~/.ssh/config` import wizard.
+- **Unified multi-protocol workbench.** Manage local shells (profile templates), SSH, standalone SFTP, Telnet, serial devices (with a dedicated serial toolbar), and **embedded native RDP**. SSH supports passwords, private keys, SSH agents, explicit no-auth login, proxies, multi-hop jump hosts, auxiliary connection pooling, configurable `known_hosts` policies, and an `~/.ssh/config` import wizard.
 - **Embedded native RDP.** Powered by IronRDP with MS-RDPEGFX and hardware H.264, bidirectional clipboard and file streaming (CLIPRDR), local shared folder redirection (RDPDR), canvas file drag-and-drop, exclusive fullscreen with an auto-hiding HUD, standalone window detach/re-attach, or optional external client mode per host.
-- **Power-user terminal features.** Colored tab groups (preset + HSV custom colors), nested splits and Pane Zoom, multi-window zero-disconnect tab detach/merge, Vi Copy Mode, Quick Select (highlight and copy visible paths, URLs, and tokens), shell prompt jumping and copy-last-output, safe multiline paste preview, asciicast session recording, cursor-anchored command suggestions, keyword highlighting, synchronized broadcast input to selected panes, auto-reconnect, Quick Open, and Command Palette.
+- **Power-user terminal features.** Colored tab groups (preset + HSV custom colors), nested splits and Pane Zoom, multi-window zero-disconnect tab detach/merge, Vi Copy Mode, Quick Select (highlight and copy visible paths, URLs, and tokens), shell prompt jumping and copy-last-output, safe multiline paste preview, asciicast session recording, cursor-anchored command suggestions, keyword highlighting with one-click built-in presets, synchronized broadcast input to selected panes, auto-reconnect, Quick Open, and Command Palette.
 
 ### File transfers, built-in editor & remote ops
 
@@ -67,7 +67,7 @@ Prefix with `sudo` if needed. On Apple Silicon, if it still fails to launch due 
 
 - **Frameless Settings workspace tab.** Settings opens as a full-height singleton workspace tab so you can switch freely with terminal tabs, preview shell changes live, and rely on automatic saving.
 - **Six-zone customizable toolbar.** Drag and reorder actions and tool buttons directly across six anchor zones (titlebar left/right, sidebar bottom-left/bottom-right, right rail upper/lower), toggle visibility, and choose each tool's panel placement (attached right, left, top, bottom, or floating window). Empty zones collapse automatically to reclaim canvas space.
-- **Themes, TOML config & encrypted sync.** Light, dark, or system mode × 6 app palettes (Kerminal, JetBrains, Fleet, Xcode, Claude, VS Code), independent terminal color schemes with zero-dependency `.itermcolors` / `.toml` import, 3 UI density presets, window opacity and wallpaper materials, per-platform shortcuts, human-editable TOML configs, an `XChaCha20-Poly1305` encrypted credential vault, and end-to-end encrypted Git config sync. See the [configuration guide](crates/application/resources/config-guide.md).
+- **Themes, TOML config & encrypted sync.** Light, dark, or system mode × 6 app palettes (Kerminal, JetBrains, Fleet, Xcode, Claude, VS Code), independent terminal color schemes with zero-dependency `.itermcolors` / `.toml` import, 3 UI density presets, window opacity, frosted blur backdrop and wallpaper materials, per-platform shortcuts, human-editable TOML configs, an `XChaCha20-Poly1305` encrypted credential vault, and end-to-end encrypted Git config sync with write-permission probing. See the [configuration guide](crates/application/resources/config-guide.md).
 
 <details>
 <summary>See light appearance settings and six-zone toolbar customization</summary>
@@ -92,7 +92,7 @@ Prefix with `sudo` if needed. On Apple Silicon, if it still fails to launch due 
 
 - **Headless stdio (`kerminal-mcp`).** Bundled with the installer and launched directly by external MCP clients (Claude Code, Codex, PI Agent, etc.) **without opening the Kerminal desktop window**; copy ready-to-paste client configs from **Settings → MCP**.
 - **Desktop Streamable HTTP.** Start or stop the local HTTP endpoint from **Settings → MCP** (default `http://127.0.0.1:37657/mcp`, remembering your auto-start preference); optional LAN mode enforces encrypted vault bearer-token auth (for trusted networks only).
-- **Full runtime tool catalog.** Call `kerminal.help` and `kerminal.runtime_snapshot` to discover available tools covering background/interactive PTYs, SSH execution, SFTP file transfer, Docker / Podman / Compose, tmux, port forwarding, server monitoring, command history, config validation & diagnostics, and **bridged plugin MCP tools (`plugin.<id>.<tool>`)**. Permissions and approvals are managed by the MCP host. See [MCP tool definitions](crates/kerminal-mcp/resources/tool_catalog.json).
+- **Full runtime tool catalog.** Call `kerminal_help` and `kerminal_runtime_snapshot` to discover available tools covering background/interactive PTYs, SSH execution, SFTP file transfer, Docker / Podman / Compose, tmux, port forwarding, server monitoring, command history, config validation & diagnostics, and **bridged plugin MCP tools (`plugin_<publisher>_<name>_<tool>`)**. Permissions and approvals are managed by the MCP host. See [MCP tool definitions](crates/kerminal-mcp/resources/tool_catalog.json).
 
 ## Pure-native plugin system
 
@@ -105,9 +105,9 @@ Kerminal ships a **zero-WebView, pure-GPUI native plugin system** whose extensio
 - **Extension points:**
   - **Custom host & connection types** (`host.test` / `host.open`), returning either a native plugin workspace tab or a controlled local terminal intent;
   - **UI surfaces** across the tool rail/sidebar, workspace tabs, settings pages, commands, and shortcuts;
-  - **AI / MCP tool bridge** via `contributes.mcp_tools`, automatically exposing schema-validated `plugin.<id>.<tool>` entries over both desktop HTTP and headless stdio MCP;
+  - **AI / MCP tool bridge** via `contributes.mcp_tools`, automatically exposing schema-validated `plugin_<publisher>_<name>_<tool>` entries over both desktop HTTP and headless stdio MCP;
   - **Host APIs** including `workspace.context`, plugin-owned `terminal.*`, `ssh.exec`, `sftp.*`, `port_forward.*`, `state.*`, and validated `shell.openExternal`.
-- **Built-in marketplace & pure Rust SDK.** Search, install, update, uninstall, or drop in local packages under **Settings → Extensions** from the official or custom JSON catalog (installation and enablement changes take effect after restart; Sidecar and Oneshot plugins run with your user privileges, so enable only trusted plugins). Build cross-platform plugins with zero JS runtime using the pure-Rust `kerminal-plugin` CLI (`create` / `build` / `check` / `package`). See the [plugin catalog](https://github.com/kongweiguang/Kerminal/releases/tag/plugins-catalog-v1) and [developer examples](sdk/examples/README.md).
+- **Built-in marketplace & pure Rust SDK.** Search, install, update, uninstall, or drop in local packages under **Settings → Extensions** from the official or custom JSON catalog (installation and enablement changes take effect after restart; Sidecar and Oneshot plugins run with your user privileges, so enable only trusted plugins). Build cross-platform plugins with zero JS runtime using the pure-Rust `kerminal-plugin` CLI (`create` / `build` / `check` / `package`). See the [plugin catalog](https://github.com/kongweiguang/Kerminal-Plugins) and [developer examples](sdk/examples/README.md).
 
 ## Architecture
 

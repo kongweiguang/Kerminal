@@ -40,7 +40,7 @@ xattr -dr com.apple.quarantine /Applications/Kerminal.app
 
 如果权限不足可在前面加 `sudo`；若在 Apple Silicon 上仍提示签名无效或闪退，可补执行 `codesign --force --deep --sign - /Applications/Kerminal.app`。
 
-**从 0.3.x 升级。** 安装前完全退出旧版（包括托盘进程）并备份原数据目录。0.4 正式版首次启动会检查并迁移 `~/.kerminal` 中受支持的旧格式，请保留 `.kerminal-migration/` 下的备份（旧版无法读取迁移后的数据）。开发版和 Beta 默认使用 `~/.kerminal-gpui`，不会自动合并正式数据。
+**从 0.3.x 升级与版本更新。** 安装前完全退出旧版（包括托盘进程）并备份原数据目录。0.4 正式版首次启动会检查并迁移 `~/.kerminal` 中受支持的旧格式，无法识别或损坏的旧残留会先备份到 `.kerminal-recovery/` 再按新状态启动，仅在严重目录冲突时进入原生恢复窗口；请保留 `.kerminal-recovery/`（以及早期版本遗留的 `.kerminal-migration/`）下的备份（旧版无法读取迁移后的数据）。开发版和 Beta 默认使用 `~/.kerminal-gpui`，不会自动合并正式数据。应用同时支持后台静默更新检查与标题栏更新提示。
 
 ## 快速开始
 
@@ -53,9 +53,9 @@ xattr -dr com.apple.quarantine /Applications/Kerminal.app
 
 ### 终端与多协议连接
 
-- **多协议原生接入。** 统一管理本机 Shell（Profile 模板）、SSH、独立 SFTP、Telnet、串口（配专用串口工具栏）与**嵌入式原生 RDP**。SSH 支持密码、私钥、SSH Agent、代理、多级跳板、`known_hosts` 策略配置与 `~/.ssh/config` 导入向导。
+- **多协议原生接入。** 统一管理本机 Shell（Profile 模板）、SSH、独立 SFTP、Telnet、串口（配专用串口工具栏）与**嵌入式原生 RDP**。SSH 支持密码、私钥、SSH Agent、显式无认证登录、代理、多级跳板、辅助连接池、`known_hosts` 策略配置与 `~/.ssh/config` 导入向导。
 - **嵌入式 RDP 远程桌面。** 基于 IronRDP 原生渲染，支持 MS-RDPEGFX 与硬件 H.264、双向剪贴板与文件传输、本地共享文件夹重定向（RDPDR）、画布文件拖拽、独占全屏与自动收起 HUD、独立窗口分离/重附，亦可按主机切换外部客户端。
-- **高效率终端体验。** 支持彩色标签组（预设色 + HSV 自定义色）、多级分屏与分屏放大、多窗口与不断连标签分离/合并、Vi 复制模式、Quick Select（快速高亮复制路径/URL/标识）、Shell 提示符跳转与复制上一条命令输出、多行安全粘贴预览、会话录制（asciicast）、光标锚定命令提示、关键词高亮、选中分屏同步广播输入、自动重连与快速打开 / 命令面板。
+- **高效率终端体验。** 支持彩色标签组（预设色 + HSV 自定义色）、多级分屏与分屏放大、多窗口与不断连标签分离/合并、Vi 复制模式、Quick Select（快速高亮复制路径/URL/标识）、Shell 提示符跳转与复制上一条命令输出、多行安全粘贴预览、会话录制（asciicast）、光标锚定命令提示、关键词高亮与内置预设模板一键导入、选中分屏同步广播输入、自动重连与快速打开 / 命令面板。
 
 ### 文件传输、编辑器与远端运维
 
@@ -67,7 +67,7 @@ xattr -dr com.apple.quarantine /Applications/Kerminal.app
 
 - **单例「设置」工作区标签。** 设置以全高无外框标签页呈现，可与终端标签自由切换、即时预览外壳变化并自动保存。
 - **六区自定义工具栏。** 支持在顶部导航栏左右、左边栏底部左右、右边栏上下共六个锚点区直接拖拽调整图标位置与显隐，并为各工具面板独立设置停靠方向（贴靠右栏、左侧、顶部、底部或自由浮窗）；空区域自动收起归还画布空间。
-- **主题、配置与加密同步。** 浅色 / 深色 / 跟随系统 × 6 套应用配色（Kerminal、JetBrains、Fleet、Xcode、Claude、VS Code），独立终端色盘并支持零依赖导入 `.itermcolors` / `.toml` 主题；支持 3 档界面密度、窗口透明度与背景图材质、全平台自定义快捷键、人类可读的 TOML 配置文件、`XChaCha20-Poly1305` 加密凭据 Vault 与端到端加密 Git 配置同步。详见[配置指南](crates/application/resources/config-guide.md)。
+- **主题、配置与加密同步。** 浅色 / 深色 / 跟随系统 × 6 套应用配色（Kerminal、JetBrains、Fleet、Xcode、Claude、VS Code），独立终端色盘并支持零依赖导入 `.itermcolors` / `.toml` 主题；支持 3 档界面密度、窗口透明度、磨砂模糊与背景图材质、全平台自定义快捷键、人类可读的 TOML 配置文件、`XChaCha20-Poly1305` 加密凭据 Vault 与带写权限探测的端到端加密 Git 配置同步。详见[配置指南](crates/application/resources/config-guide.md)。
 
 <details>
 <summary>查看浅色外观设置与六区自定义工具栏截图</summary>
@@ -92,7 +92,7 @@ xattr -dr com.apple.quarantine /Applications/Kerminal.app
 
 - **无窗口 stdio 模式（`kerminal-mcp`）。** 随安装包一起分发，**无需先打开 Kerminal 桌面窗口**即可由 Claude Code、Codex、PI Agent 等 MCP 客户端按需拉起；在「设置 → MCP」可一键复制对应客户端配置。
 - **桌面 Streamable HTTP 模式。** 在「设置 → MCP」点击启动即可开启本地服务（默认 `http://127.0.0.1:37657/mcp`，自动记住开机自启偏好）；可选局域网监听模式并强制启用加密 Vault 令牌鉴权（仅建议用于可信网络）。
-- **开箱即用的运行态工具族。** 连接后调用 `kerminal.help` 与 `kerminal.runtime_snapshot` 即可自发现可用能力，覆盖后台/交互式终端 PTY、SSH 命令执行、SFTP 文件读写与传输、Docker / Podman / Compose、tmux、端口转发、服务器监控、命令历史查询、配置校验与诊断，以及**外部插件桥接的 MCP 工具（`plugin.<id>.<tool>`）**。操作审批与权限边界由 MCP 客户端宿主管理。见 [MCP 工具目录](crates/kerminal-mcp/resources/tool_catalog.json)。
+- **开箱即用的运行态工具族。** 连接后调用 `kerminal_help` 与 `kerminal_runtime_snapshot` 即可自发现可用能力，覆盖后台/交互式终端 PTY、SSH 命令执行、SFTP 文件读写与传输、Docker / Podman / Compose、tmux、端口转发、服务器监控、命令历史查询、配置校验与诊断，以及**外部插件桥接的 MCP 工具（`plugin_<publisher>_<name>_<tool>`）**。操作审批与权限边界由 MCP 客户端宿主管理。见 [MCP 工具目录](crates/kerminal-mcp/resources/tool_catalog.json)。
 
 ## 纯原生插件与扩展系统
 
@@ -105,9 +105,9 @@ Kerminal 内置**零 WebView 的纯 GPUI 原生插件系统**，让扩展与主�
 - **丰富的扩展能力：**
   - **自定义主机与连接类型**：实现 `host.test` / `host.open`，可打开插件原生标签页，或返回受控本地终端打开意图；
   - **原生界面扩展**：向工具栏/侧栏、工作区标签页、设置页面及命令面板/快捷键注册入口；
-  - **AI / MCP 工具桥接**：通过 `contributes.mcp_tools` 声明工具与 JSON Schema，自动以 `plugin.<id>.<tool>` 暴露给桌面 HTTP 与无窗口 stdio MCP 客户端；
+  - **AI / MCP 工具桥接**：通过 `contributes.mcp_tools` 声明工具与 JSON Schema，自动以 `plugin_<publisher>_<name>_<tool>` 暴露给桌面 HTTP 与无窗口 stdio MCP 客户端；
   - **开放 Host API**：提供 `workspace.context`、插件归属 `terminal.*`、`ssh.exec`、`sftp.*`、`port_forward.*`、`state.*` 与受控 `shell.openExternal`。
-- **内置扩展市场与纯 Rust SDK。** 在「设置 → 扩展」可直接搜索、安装、更新、卸载官方或自定义 JSON 商店源中的插件，或从本地安装包导入（安装与启停后重启生效；Sidecar 与 Oneshot 以当前用户权限运行，请仅启用信任的插件）。开发者可使用纯 Rust 的 `kerminal-plugin` CLI（`create` / `build` / `check` / `package`）零 JS 运行时开发跨平台插件。见[插件目录](https://github.com/kongweiguang/Kerminal/releases/tag/plugins-catalog-v1)与[插件开发示例](sdk/examples/README.md)。
+- **内置扩展市场与纯 Rust SDK。** 在「设置 → 扩展」可直接搜索、安装、更新、卸载官方或自定义 JSON 商店源中的插件，或从本地安装包导入（安装与启停后重启生效；Sidecar 与 Oneshot 以当前用户权限运行，请仅启用信任的插件）。开发者可使用纯 Rust 的 `kerminal-plugin` CLI（`create` / `build` / `check` / `package`）零 JS 运行时开发跨平台插件。见[插件目录](https://github.com/kongweiguang/Kerminal-Plugins)与[插件开发示例](sdk/examples/README.md)。
 
 ## 系统架构
 
