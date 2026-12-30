@@ -17610,6 +17610,9 @@ mod tests {
                 state.indent_inline(&IndentInline, window, cx);
                 state.outdent_inline(&OutdentInline, window, cx);
                 assert_eq!(state.value(), "ab");
+                state.set_indent_with_tab(false, cx);
+                state.indent_inline(&IndentInline, window, cx);
+                assert_eq!(state.value(), "ab");
                 state.indent_block(&Indent, window, cx);
                 assert_eq!(state.value(), "  ab");
             });

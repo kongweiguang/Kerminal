@@ -251,6 +251,13 @@ impl ContentHost {
             .map(|entry| entry.content_id.as_str())
     }
 
+    /// 返回当前作用域已登记的内容代次，供调用方按代次比对异步建窗归属。
+    ///
+    /// @author kongweiguang
+    pub fn identity(&self, scope: &ContentScope) -> Option<&ContentInstanceIdentity> {
+        self.instances.get(scope).map(|entry| &entry.identity)
+    }
+
     /// 只接受仍可编辑的原实例通知，关闭或重建后旧动作不能更新新标签状态。
     pub fn matches_identity(&self, identity: &ContentInstanceIdentity) -> bool {
         self.instances.get(identity.scope()).is_some_and(|entry| {

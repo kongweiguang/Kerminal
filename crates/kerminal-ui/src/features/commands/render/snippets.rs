@@ -1135,6 +1135,7 @@ impl CommandsView {
                             .custom(row_button_variant)
                             .flex_1()
                             .min_w(px(0.))
+                            .h_auto()
                             .min_h(theme.metrics.row_height)
                             .px(theme.metrics.gap / 2.)
                             .py(theme.metrics.gap / 2.)

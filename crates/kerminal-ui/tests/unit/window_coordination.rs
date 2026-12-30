@@ -1210,3 +1210,16 @@ fn secondary_window_seeds_initial_settings_without_clobbering_global_locale(
         assert!(secondary.settings_snapshot.is_some());
     });
 }
+
+/// 异步副窗口建窗落地前可精确查询预留身份是否仍有效，避免已撤销预留继续插入窗口表。
+///
+/// @author kongweiguang
+#[test]
+fn window_coordinator_tracks_reserved_secondary_membership() {
+    let mut coordinator = WindowCoordinator::default();
+    let id = coordinator.reserve_secondary().expect("first reservation");
+    assert!(coordinator.contains_secondary(id));
+    assert!(!coordinator.contains_secondary(id + 1));
+    assert!(coordinator.remove_secondary(id));
+    assert!(!coordinator.contains_secondary(id));
+}

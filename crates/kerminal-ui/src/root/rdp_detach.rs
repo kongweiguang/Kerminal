@@ -271,7 +271,7 @@ impl RootView {
             self.reattach_rdp(&action.identity, window, cx);
             return;
         }
-        if self.rdp_detaching.contains(tab_id) {
+        if self.rdp_detaching.contains_key(tab_id) {
             return;
         }
         let scope = ContentScope::Tab(tab_id.clone());
@@ -333,7 +333,8 @@ impl RootView {
         let identity = action.identity.clone();
         let action_identity = action.identity.clone();
         let tab_id = tab_id.clone();
-        self.rdp_detaching.insert(tab_id.clone());
+        self.rdp_detaching
+            .insert(tab_id.clone(), action_identity.clone());
         cx.notify();
         let host_name = snapshot.host_name;
         let detached_view = view.clone();
@@ -364,7 +365,8 @@ impl RootView {
                 Ok((handle, _)) => {
                     let should_close = weak_self
                         .update(cx, |root, cx| {
-                            let still_pending = root.rdp_detaching.remove(&tab_id);
+                            let still_pending =
+                                root.take_matching_rdp_detaching(&tab_id, &action_identity);
                             if !still_pending
                                 || root.host_shutdown_requested
                                 || !root.content_host.matches_identity(&action_identity)
@@ -390,25 +392,58 @@ impl RootView {
                     }
                 }
                 Err(error) => {
-                    let _ = main_window.update(cx, |_, window, app| {
-                        view.update(app, |view, cx| {
-                            view.rebind_window(window, false, cx);
-                            let _ = view.visibility_changed(true, window.is_window_active(), cx);
+                    let restore_visibility = weak_self
+                        .update(cx, |root, cx| {
+                            if !root.take_matching_rdp_detaching(&tab_id, &action_identity) {
+                                return None;
+                            }
+                            root.status = Some(crate::locale::text(
+                                "无法打开 RDP 独立窗口。",
+                                "Could not open the RDP window.",
+                            ));
+                            tracing::warn!(%error, "could not open RDP window");
+                            cx.notify();
+                            if root.host_shutdown_requested
+                                || !root.content_host.matches_identity(&action_identity)
+                            {
+                                return None;
+                            }
+                            Some(
+                                root.center_panel == CenterPanel::Contributed
+                                    && root.visible_workspace_tab_id().as_ref() == Some(&tab_id),
+                            )
+                        })
+                        .ok()
+                        .flatten();
+                    if let Some(visible) = restore_visibility {
+                        let _ = main_window.update(cx, |_, window, app| {
+                            view.update(app, |view, cx| {
+                                view.rebind_window(window, false, cx);
+                                let _ =
+                                    view.visibility_changed(visible, window.is_window_active(), cx);
+                            });
                         });
-                    });
-                    let _ = weak_self.update(cx, |root, cx| {
-                        root.rdp_detaching.remove(&tab_id);
-                        root.status = Some(crate::locale::text(
-                            "无法打开 RDP 独立窗口。",
-                            "Could not open the RDP window.",
-                        ));
-                        tracing::warn!(%error, "could not open RDP window");
-                        cx.notify();
-                    });
+                    }
                 }
             }
         })
         .detach();
+    }
+
+    /// 仅当待拆出记录与本次异步建窗的内容代次一致时才移除，防止过期任务清掉新代次的保护。
+    ///
+    /// @author kongweiguang
+    pub(super) fn take_matching_rdp_detaching(
+        &mut self,
+        tab_id: &kerminal_domain::identity::TabId,
+        identity: &ContentInstanceIdentity,
+    ) -> bool {
+        if self.rdp_detaching.get(tab_id) == Some(identity) {
+            self.rdp_detaching.remove(tab_id);
+            true
+        } else {
+            false
+        }
     }
 
     /// 先释放独立窗口的 atlas，再把同一实体迁回主窗口并销毁独立窗口。
@@ -492,7 +527,7 @@ impl RootView {
             return None;
         };
         let Some(state) = self.rdp_detached.get(tab_id) else {
-            if !self.rdp_detaching.contains(tab_id) {
+            if !self.rdp_detaching.contains_key(tab_id) {
                 return None;
             }
             return Some(

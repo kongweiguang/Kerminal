@@ -226,13 +226,13 @@ impl From<Event> for PendingX11Event {
 /// KeyPress 误标为 held。焦点丢失或窗口销毁可能永远收不到 KeyRelease，必须清空。
 struct KeyRepeatTracker {
     /// 已收到 KeyPress、尚未收到 KeyRelease 的键码。
-    pressed: HashSet<u8>,
+    pressed: FxHashSet<u8>,
 }
 
 impl KeyRepeatTracker {
     fn new() -> Self {
         Self {
-            pressed: HashSet::new(),
+            pressed: FxHashSet::default(),
         }
     }
 

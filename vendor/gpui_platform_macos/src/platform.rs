@@ -1485,13 +1485,16 @@ extern "C" fn stop_application_run_loop(_: *mut c_void) {
     }
 }
 
-/// 仅执行一次 GPUI 退出回调，避免 `will_terminate` 与 `run()` 正常返回重复关闭应用。
+/// 仅执行一次 GPUI 退出回调，避免 `will_terminate` 与 `run()` 正常返回重复关闭应用；
+/// 若回调因 `AppCell` 正被借用返回 `false`，则放回回调以便 `run()` 返回后补做收尾。
 ///
 /// @author kongweiguang
 fn run_quit_callback(platform: &MacPlatform) {
     let callback = platform.0.lock().quit.take();
-    if let Some(mut callback) = callback {
-        callback();
+    if let Some(mut callback) = callback
+        && !callback()
+    {
+        platform.0.lock().quit.get_or_insert(callback);
     }
 }
 

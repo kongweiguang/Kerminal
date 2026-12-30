@@ -1124,7 +1124,6 @@ impl WaylandWindowStatePtr {
         state.resize_throttle = false;
         state.pending_frame_callback.take();
         self.frame_loop.set(FrameLoop::Parked);
-        self.scheduled_frame_at.set(None);
 
         // XDG shell defines a null-buffer commit as unmapping; the surface and renderer remain
         // alive so the next show can reuse the same GPUI window and session state.
@@ -1223,7 +1222,6 @@ impl WaylandWindowStatePtr {
         state.presentation = PresentationState::RetryBeforeFirstPresent;
         state.pending_frame_callback.take();
         self.frame_loop.set(FrameLoop::Unconfigured);
-        self.scheduled_frame_at.set(None);
 
         // The first commit after unmap must remain bufferless; xdg_surface.configure and ack
         // will authorize the renderer's first buffer commit.

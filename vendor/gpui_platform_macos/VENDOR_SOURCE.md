@@ -14,11 +14,12 @@
 
 ## Local patches retained on 0.3.0
 
-1. **Graceful macOS run-loop quit & external quit gate** (`src/platform.rs`):
+1. **Graceful macOS run-loop quit & external quit gate** (`src/platform.rs`, `Cargo.toml`):
    - `MacPlatform::quit` stops the AppKit run loop (`-[NSApplication stop:]` +
-     synthetic `ApplicationDefined` event) instead of invoking
-     `-[NSApplication terminate:]`, and `MacPlatform::run` runs the GPUI quit
-     callback once after `-[NSApplication run]` returns.
+     synthetic `ApplicationDefined` event, enabling `objc2-app-kit/NSGraphicsContext`)
+     instead of invoking `-[NSApplication terminate:]`, and `MacPlatform::run` runs
+     the GPUI quit callback once after `-[NSApplication run]` returns (re-storing it
+     if `AppCell` was temporarily borrowed during `will_terminate`).
    - `GPUIApplicationDelegate::applicationShouldTerminate:` forwards external
      macOS termination (e.g. Dock Quit) through `Platform::on_quit_requested`.
 2. **Services menu fix** (`src/platform.rs`):

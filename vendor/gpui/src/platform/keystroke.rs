@@ -423,7 +423,7 @@ impl KeybindingKeystroke {
 ///
 /// Kerminal 本地补丁：Windows 原生 Tab/Enter 的 `key_char` 为空是控制字符被过滤的结果，
 /// 不代表死键或预编辑；真正活动的组合由输入处理器状态单独报告，不能靠伪造文本标记绕过。
-/// 上游快照来源保持 `gpui-pre 0.3.14`（zed `f126950`）。
+/// 上游快照来源保持 `gpui 0.3.0`（zed `531fd5d`）。
 ///
 /// @author kongweiguang
 fn is_printable_key(key: &str) -> bool {

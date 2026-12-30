@@ -162,6 +162,7 @@ features = [
     "NSDraggingItem",
     "NSEvent",
     "NSGraphics",
+    "NSGraphicsContext",
     "NSImage",
     "NSMenu",
     "NSMenuItem",

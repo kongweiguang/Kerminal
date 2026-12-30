@@ -192,7 +192,7 @@ impl TooltipRequest {
 
 /// Delays tooltip child prepaint until its original managed trigger survives this frame.
 ///
-/// Note: `gpui-pre 0.3.14` provides a blanket `IntoElement` impl for all `Element` types.
+/// Note: `gpui 0.3.0` provides a blanket `IntoElement` impl for all `Element` types.
 ///
 /// @author kongweiguang
 struct TooltipSourceGuard {

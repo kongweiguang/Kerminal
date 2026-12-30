@@ -269,7 +269,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             return;
         }
         if !self.indent_with_tab {
-            if !self.is_editable() {
+            if !self.is_editable() || !self.tab_indent {
                 cx.propagate();
                 return;
             }

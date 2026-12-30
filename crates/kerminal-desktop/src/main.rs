@@ -1591,6 +1591,28 @@ fn open_secondary_window(
                     return;
                 }
             };
+            // 异步建窗期间若全局退出已开始或预留已撤销，立即销毁新窗并回滚未落地的标签转移。
+            let stale_or_closing = windows.borrow().pending_quit.is_some()
+                || !coordinator.borrow().contains_secondary(window_id);
+            if stale_or_closing {
+                let _ = handle.update(app, |_, window, _| window.remove_window());
+                coordinator.borrow_mut().remove_secondary(window_id);
+                if let Some(transfer) = &transfer {
+                    let restored =
+                        update_window_root(&source, source_handle, app, |root, window, cx| {
+                            root.rollback_window_transfer(transfer, window, cx)
+                        });
+                    if !restored {
+                        source.update(app, |root, cx| {
+                            root.report_host_status(
+                                "应用正在退出，终端恢复尚未完成，请保留当前窗口。",
+                                cx,
+                            )
+                        });
+                    }
+                }
+                return;
+            }
             windows
                 .borrow_mut()
                 .secondary

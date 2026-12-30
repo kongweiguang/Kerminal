@@ -370,3 +370,45 @@ fn rdp_application_quit_reclaims_detached_window(app: &mut TestAppContext) {
     assert_eq!(handle.closes.load(Ordering::SeqCst), 1);
     assert_eq!(handle.subscriptions.load(Ordering::SeqCst), 1);
 }
+
+/// 异步拆出记录按内容代次匹配移除，避免过期建窗失败清除较新代次的并发保护。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn rdp_detaching_guard_requires_matching_identity_and_clears_on_complete(app: &mut TestAppContext) {
+    let (_runtime, root, visual, _, first, _) = fixture(app);
+    visual.update(|window, app| {
+        root.update(app, |root, cx| {
+            let current = root
+                .content_host
+                .identity(&ContentScope::Tab(first.clone()))
+                .expect("active rdp identity")
+                .clone();
+            let extra_tab = TabId::new();
+            let extra_state = crate::plugins::content::ContentSavedState {
+                version: 1,
+                value: serde_json::json!({"host_id": "other-rdp"}),
+            };
+            root.content_host
+                .open(
+                    ContentScope::Tab(extra_tab.clone()),
+                    crate::features::rdp::content::RDP_SESSION_CONTENT_ID,
+                    Some(&extra_state),
+                    window,
+                    cx,
+                )
+                .expect("open second rdp identity");
+            let other = root
+                .content_host
+                .identity(&ContentScope::Tab(extra_tab))
+                .expect("second rdp identity")
+                .clone();
+            assert_ne!(current, other);
+            root.rdp_detaching.insert(first.clone(), current.clone());
+            assert!(!root.take_matching_rdp_detaching(&first, &other));
+            assert!(root.rdp_detaching.contains_key(&first));
+            assert!(root.take_matching_rdp_detaching(&first, &current));
+            assert!(root.rdp_detaching.is_empty());
+        });
+    });
+}

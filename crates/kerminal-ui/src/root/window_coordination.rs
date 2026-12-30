@@ -383,6 +383,13 @@ impl WindowCoordinator {
         true
     }
 
+    /// 确认该副窗口身份仍在协调器登记中，供异步建窗落地前识别已被取消的预留。
+    ///
+    /// @author kongweiguang
+    pub fn contains_secondary(&self, id: u64) -> bool {
+        self.secondaries.contains(&id)
+    }
+
     /// 普通运行路径只判断当前真实副窗口数量，不从视图标签推断窗口存活。
     ///
     /// @author kongweiguang
