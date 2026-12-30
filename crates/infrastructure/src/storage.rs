@@ -787,27 +787,25 @@ impl StaleLockRecovery {
 /// 锁协议里只表示“路径正在换主”，重试即可。调用方必须保留有界重试，耗尽后把原始错误
 /// 交还，避免把真正的 ACL 或磁盘故障伪装成锁竞争。
 fn is_transient_path_conflict(error: &io::Error) -> bool {
-    if error.kind() == ErrorKind::NotFound {
-        return true;
-    }
     #[cfg(windows)]
     {
         use windows_sys::Win32::Foundation::{
             ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND,
             ERROR_SHARING_VIOLATION,
         };
-        matches!(
-            error.raw_os_error(),
-            Some(code)
-                if code == ERROR_ACCESS_DENIED as i32
-                    || code == ERROR_FILE_NOT_FOUND as i32
-                    || code == ERROR_PATH_NOT_FOUND as i32
-                    || code == ERROR_SHARING_VIOLATION as i32
-        )
+        error.kind() == ErrorKind::NotFound
+            || matches!(
+                error.raw_os_error(),
+                Some(code)
+                    if code == ERROR_ACCESS_DENIED as i32
+                        || code == ERROR_FILE_NOT_FOUND as i32
+                        || code == ERROR_PATH_NOT_FOUND as i32
+                        || code == ERROR_SHARING_VIOLATION as i32
+            )
     }
     #[cfg(not(windows))]
     {
-        false
+        error.kind() == ErrorKind::NotFound
     }
 }
 
