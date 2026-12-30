@@ -1,15 +1,26 @@
 pub use crate::component_traits::{Collapsible, Disableable, Selectable};
 pub use crate::sizing::{Sizable, Size, StyleSized};
 use gpui::{
-    App, BoxShadow, Corners, Edges, Hsla, InteractiveElement as _, ParentElement, Pixels,
-    StyleRefinement, Styled, Window, div, hsla, prelude::FluentBuilder as _, px,
+    AnyElement, App, Bounds, BoxShadow, Corners, Div, Edges, Element, ElementId, FocusHandle,
+    GlobalElementId, Hsla, InspectorElementId, InteractiveElement, IntoElement, LayoutId,
+    ParentElement, Pixels, StyleRefinement, Styled, Window, canvas, div, hsla,
+    prelude::FluentBuilder as _, px,
 };
 pub use gpui_base::{FocusableExt, RoleOverride, StyledExt, box_shadow, h_flex, v_flex};
+use std::{cell::RefCell, rc::Rc};
 
 use crate::ActiveTheme as _;
 
 pub(crate) const FOCUS_RING_WIDTH: Pixels = px(3.);
 pub(crate) const FOCUS_RING_OPACITY: f32 = 0.5;
+/// Opacity of a disabled control, which looks as if the whole enabled control
+/// had been composited once at it.
+///
+/// GPUI's element opacity multiplies the alpha of each primitive instead, so it
+/// gives that look only to parts that do not overlap. A mark or text on a fill
+/// takes its color from [`disabled_on_fill`], and a border in the color of its
+/// fill is not drawn.
+pub(crate) const DISABLED_OPACITY: f32 = 0.5;
 /// Gap between a borderless element's edge and a focus line drawn off it, in rem.
 const FOCUS_LINE_GAP: f32 = 0.125;
 
@@ -26,6 +37,113 @@ const SURFACE_SHADOW_INK: f32 = 0.1;
 /// shadow below it. An opaque border cannot reproduce that — a border composites
 /// over the element's own background, not over the shadow.
 const POPOVER_RING_INK: f32 = 0.1;
+
+/// Corner radius for a surface nested `inset` inside a frame whose corners
+/// have radius `outer`, so the two read as concentric shapes: the band between
+/// them stays even around the corner (design guide: `max(0, outer - gap)`).
+pub(crate) fn concentric_radius(outer: Pixels, inset: Pixels) -> Pixels {
+    (outer - inset).max(px(0.))
+}
+
+/// The disabled look of a mark or text drawn on a fill: opaque, so that the
+/// faded fill does not show through. It assumes the control sits on the theme
+/// background.
+pub(crate) fn disabled_on_fill(color: Hsla, cx: &App) -> Hsla {
+    opaque_background(cx).blend(color.opacity(DISABLED_OPACITY))
+}
+
+/// The theme background without its transparency, which a theme for a translucent
+/// window may give it.
+pub(crate) fn opaque_background(cx: &App) -> Hsla {
+    let background = cx.theme().background;
+    if !background.is_transparent() {
+        background.alpha(1.)
+    } else if cx.theme().is_dark() {
+        gpui::black()
+    } else {
+        gpui::white()
+    }
+}
+
+/// Draws `child` at [`DISABLED_OPACITY`] without a layout node of its own, so the
+/// child is laid out as it is while enabled.
+pub(crate) struct Faded {
+    fade: Div,
+    child: AnyElement,
+}
+
+impl Faded {
+    pub(crate) fn new(child: impl IntoElement) -> Self {
+        Self {
+            fade: div().opacity(DISABLED_OPACITY),
+            child: child.into_any_element(),
+        }
+    }
+}
+
+impl Element for Faded {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let child = &mut self.child;
+        self.fade.interactivity().prepaint(
+            None,
+            None,
+            bounds,
+            bounds.size,
+            window,
+            cx,
+            |_, _, _, window, cx| {
+                child.prepaint(window, cx);
+            },
+        )
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let child = &mut self.child;
+        self.fade
+            .interactivity()
+            .paint(None, None, bounds, None, window, cx, |_, window, cx| {
+                child.paint(window, cx)
+            })
+    }
+}
 
 /// The colour of a popup surface's hairline ring in this theme.
 ///
@@ -74,16 +192,32 @@ pub(crate) fn popover_shadow(ring: Hsla, strength: f32) -> Vec<BoxShadow> {
     ]
 }
 
-/// shadcn/ui's `shadow-lg`, the elevation it lifts a toast to, at `strength` of
-/// its full ink.
+/// `shadows` at `strength` of their own ink, for a surface that fades in or out.
+///
+/// GPUI paints a drop shadow *under* the surface and has no group compositing,
+/// so a surface that is still translucent does not hide its own shadow. Fading
+/// the ink faster than the surface keeps it out of sight until then.
+pub(crate) fn faded_shadow(shadows: &[BoxShadow], strength: f32) -> Vec<BoxShadow> {
+    let strength = strength.clamp(0., 1.);
+    shadows
+        .iter()
+        .cloned()
+        .map(|mut shadow| {
+            shadow.color.a *= strength;
+            shadow
+        })
+        .collect()
+}
+
+/// shadcn/ui's `shadow-lg`, the elevation it lifts a toast to.
 ///
 /// A toast sits higher than a popover and is built differently: shadcn gives it
 /// a real 1px border rather than the translucent ring it puts on a popup, so
 /// there is no ring layer here. Its corner radius is left to the caller.
 ///
 /// The radii are Tailwind's halved, for the reason [`popover_shadow`] explains.
-pub(crate) fn toast_shadow(strength: f32) -> Vec<BoxShadow> {
-    let ink = hsla(0., 0., 0., SURFACE_SHADOW_INK * strength.clamp(0., 1.));
+pub(crate) fn toast_shadow() -> Vec<BoxShadow> {
+    let ink = hsla(0., 0., 0., SURFACE_SHADOW_INK);
     vec![
         BoxShadow::new(px(0.), px(10.), ink)
             .blur_radius(px(7.5))
@@ -245,20 +379,43 @@ pub(crate) enum FocusLine {
     Outside,
 }
 
+/// Whether a control that acts on a click should show that `focus_handle`
+/// holds focus: only when the last input was the keyboard, as CSS
+/// `:focus-visible` decides for buttons and checkboxes. A click, or the focus
+/// a dialog hands its first control when it opens, draws no ring.
+///
+/// Text fields don't use this. Their ring marks where typing goes, so they
+/// show it however they got focus.
+pub(crate) fn is_focus_visible(focus_handle: &FocusHandle, window: &Window) -> bool {
+    focus_handle.is_focused(window) && window.last_input_was_keyboard()
+}
+
 /// Style a focused element as [`ThemeStyled::focus_ring_style`] does, with
 /// `line` choosing where a borderless element draws its focus line.
 pub(crate) fn focus_style<T: Styled + ParentElement>(
+    element: T,
+    line: FocusLine,
+    window: &Window,
+    cx: &App,
+) -> T {
+    focus_style_in(element, line, None, window, cx)
+}
+
+/// As [`focus_style`], with the outside ring painted by `layer` when given.
+pub(crate) fn focus_style_in<T: Styled + ParentElement>(
     mut element: T,
     line: FocusLine,
+    layer: Option<&FocusRingLayer>,
     window: &Window,
     cx: &App,
 ) -> T {
     let theme = cx.theme();
     if theme.focus_ring {
-        return focus_ring(
+        return focus_ring_in(
             element.border_color(theme.ring),
             window,
             theme.ring.alpha(FOCUS_RING_OPACITY),
+            layer,
         );
     }
 
@@ -298,30 +455,480 @@ pub(crate) fn focus_style<T: Styled + ParentElement>(
 }
 
 /// Paint only the outside band, preserving translucent control backgrounds.
-pub(crate) fn focus_ring<T: Styled + ParentElement>(
+pub(crate) fn focus_ring<T: Styled + ParentElement>(element: T, window: &Window, color: Hsla) -> T {
+    focus_ring_in(element, window, color, None)
+}
+
+/// As [`focus_ring`], but when `layer` is given the band is painted by that
+/// layer's [`FocusRingLayer::overlay`] instead of in place.
+pub(crate) fn focus_ring_in<T: Styled + ParentElement>(
     mut element: T,
     window: &Window,
     color: Hsla,
+    layer: Option<&FocusRingLayer>,
 ) -> T {
     let rem_size = window.rem_size();
     let border_widths = border_widths(element.style(), rem_size);
     let radius = corner_radii(element.style(), rem_size).map(|value| *value + FOCUS_RING_WIDTH);
-    let ring_style = corner_radii_refinement(radius);
     let inset = FOCUS_RING_WIDTH;
+    let top = -(inset + border_widths.top);
+    let left = -(inset + border_widths.left);
+    let right = -(inset + border_widths.right);
+    let bottom = -(inset + border_widths.bottom);
+
+    if let Some(layer) = layer {
+        // Only mark where the band goes; the layer paints it later.
+        layer.0.borrow_mut().ring = Some((radius, color));
+        let slot = layer.0.clone();
+        return element.child(
+            canvas(
+                move |bounds, _, _| slot.borrow_mut().bounds = Some(bounds),
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top(top)
+            .left(left)
+            .right(right)
+            .bottom(bottom),
+        );
+    }
 
     element.child(
-        div()
-            .when(cfg!(test), |this| {
-                this.debug_selector(|| "focus-ring".into())
-            })
-            .flex_none()
-            .absolute()
-            .top(-(inset + border_widths.top))
-            .left(-(inset + border_widths.left))
-            .right(-(inset + border_widths.right))
-            .bottom(-(inset + border_widths.bottom))
-            .border(FOCUS_RING_WIDTH)
-            .border_color(color)
-            .refine_style(&ring_style),
+        focus_ring_band(radius, color)
+            .top(top)
+            .left(left)
+            .right(right)
+            .bottom(bottom),
     )
+}
+
+/// Draw the focus ring just inside the element's edge instead of outside it.
+///
+/// [`ThemeStyled::focus_ring_style`] paints the ring outside the element, so
+/// a clipping ancestor cuts it off. A control that lives in a container with
+/// no room to spare -- an accordion header inside its card -- draws the ring
+/// inward instead. Its width follows [`crate::Theme::focus_ring`]: the full
+/// band when it is on, the 1px edge line when it is off.
+pub(crate) fn focus_ring_inside<T: Styled + ParentElement>(
+    mut element: T,
+    window: &Window,
+    cx: &App,
+) -> T {
+    let theme = cx.theme();
+    let radius = corner_radii(element.style(), window.rem_size());
+    let (width, color) = if theme.focus_ring {
+        (FOCUS_RING_WIDTH, theme.ring.alpha(FOCUS_RING_OPACITY))
+    } else {
+        (px(1.), theme.ring)
+    };
+    element.child(
+        focus_ring_band(radius, color)
+            .border(width)
+            .top(px(0.))
+            .left(px(0.))
+            .right(px(0.))
+            .bottom(px(0.)),
+    )
+}
+
+fn focus_ring_band(radius: Corners<Pixels>, color: Hsla) -> gpui::Div {
+    div()
+        .when(cfg!(test), |this| {
+            this.debug_selector(|| "focus-ring".into())
+        })
+        .flex_none()
+        .absolute()
+        .border(FOCUS_RING_WIDTH)
+        .border_color(color)
+        .refine_style(&corner_radii_refinement(radius))
+}
+
+#[derive(Default)]
+struct FocusRingSlot {
+    ring: Option<(Corners<Pixels>, Hsla)>,
+    bounds: Option<Bounds<Pixels>>,
+}
+
+/// Paints a child's outside focus ring above that child's later siblings.
+///
+/// Elements paint in tree order, so where siblings touch -- the items of a
+/// segmented group -- the next item's fill covers the part of the ring that
+/// lies over it. A group hands one layer to its items and places
+/// [`overlay`](Self::overlay) after them; the focused item marks where its
+/// ring goes, and the overlay paints it there once every item is painted.
+#[derive(Clone, Default)]
+pub(crate) struct FocusRingLayer(Rc<RefCell<FocusRingSlot>>);
+
+impl FocusRingLayer {
+    /// The element that paints the ring; place it after the group's items.
+    pub(crate) fn overlay(&self) -> impl IntoElement {
+        let slot = self.0.clone();
+        canvas(
+            move |_, window, cx| {
+                let slot = slot.borrow();
+                let ((radius, color), bounds) = (slot.ring?, slot.bounds?);
+                let mut band = focus_ring_band(radius, color)
+                    .w(bounds.size.width)
+                    .h(bounds.size.height)
+                    .into_any_element();
+                band.prepaint_as_root(bounds.origin, bounds.size.into(), window, cx);
+                Some(band)
+            },
+            |_, band, window, cx| {
+                if let Some(mut band) = band {
+                    band.paint(window, cx);
+                }
+            },
+        )
+        .absolute()
+        .size_0()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    use gpui::{
+        AppContext as _, Background, Context, Entity, Quad, Render, TestAppContext,
+        VisualTestContext,
+    };
+
+    use super::*;
+    use crate::{
+        Theme, ThemeConfig,
+        button::{Button, ButtonVariants as _, Toggle, ToggleVariants as _},
+        checkbox::Checkbox,
+        input::{InputGroup, InputGroupAddon, InputGroupButton},
+        radio::Radio,
+        setting::{SettingField, SettingGroup, SettingItem, SettingPage, Settings},
+        slider::{Slider, SliderState},
+        stepper::{Stepper, StepperItem},
+        switch::Switch,
+        tab::{Tab, TabBar, TabVariant},
+    };
+
+    struct Harness {
+        slider: Entity<SliderState>,
+        disabled: bool,
+        build: fn(&Entity<SliderState>, bool) -> AnyElement,
+    }
+
+    impl Render for Harness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .w(px(600.))
+                .h(px(400.))
+                .child((self.build)(&self.slider, self.disabled))
+        }
+    }
+
+    /// The quads a control paints once it has settled.
+    fn painted(
+        cx: &mut TestAppContext,
+        disabled: bool,
+        build: fn(&Entity<SliderState>, bool) -> AnyElement,
+    ) -> Vec<Quad> {
+        cx.update(|cx| cx.set_reduce_motion(true));
+        let slider = cx.new(|_| SliderState::new().default_value(50.));
+        let (_, cx): (_, &mut VisualTestContext) = cx.add_window_view(|_, _| Harness {
+            slider,
+            disabled,
+            build,
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            // A tab bar places its indicator from the bounds of the last frame,
+            // and GPUI Fast does not render an unchanged view again.
+            window.refresh();
+            window.draw(cx).clear(cx);
+            window.painted_quads()
+        })
+    }
+
+    fn colors(quads: &[Quad]) -> Vec<(Background, Hsla)> {
+        quads
+            .iter()
+            .map(|quad| (quad.background, quad.border_color))
+            .collect()
+    }
+
+    fn use_gradient_primary(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            crate::init(cx);
+            let config = serde_json::from_value::<ThemeConfig>(serde_json::json!({
+                "name": "Gradient Primary",
+                "mode": "light",
+                "colors": { "primary.background": "linear-gradient(180deg, #111827, #020617)" }
+            }))
+            .unwrap();
+            Theme::update(cx, |theme| theme.apply_config(&Rc::new(config)));
+        });
+    }
+
+    #[gpui::test]
+    fn a_disabled_control_does_not_look_enabled(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let controls: [(&str, fn(&Entity<SliderState>, bool) -> AnyElement); 3] = [
+            ("slider", |state, disabled| {
+                Slider::new(state).disabled(disabled).into_any_element()
+            }),
+            ("toggle", |_, disabled| {
+                Toggle::new("toggle")
+                    .outline()
+                    .disabled(disabled)
+                    .into_any_element()
+            }),
+            ("stepper", |_, disabled| {
+                Stepper::new("stepper")
+                    .selected_index(1)
+                    .disabled(disabled)
+                    .items([StepperItem::new(), StepperItem::new(), StepperItem::new()])
+                    .into_any_element()
+            }),
+        ];
+        for (name, build) in controls {
+            let enabled = colors(&painted(cx, false, build));
+            let disabled = colors(&painted(cx, true, build));
+            assert!(!enabled.is_empty(), "{name} paints something");
+            assert_ne!(enabled, disabled, "{name}");
+        }
+    }
+
+    /// The fill is translucent, so a translucent border over it would come out
+    /// as a darker outline.
+    #[gpui::test]
+    fn a_disabled_selected_fill_keeps_a_gradient_and_has_no_outline(cx: &mut TestAppContext) {
+        use_gradient_primary(cx);
+        let primary: Background = cx.update(|cx| cx.theme().tokens.primary.into());
+        let controls: [(&str, fn(&Entity<SliderState>, bool) -> AnyElement); 4] = [
+            ("checkbox", |_, disabled| {
+                Checkbox::new("checkbox")
+                    .checked(true)
+                    .disabled(disabled)
+                    .into_any_element()
+            }),
+            ("radio", |_, disabled| {
+                Radio::new("radio")
+                    .checked(true)
+                    .disabled(disabled)
+                    .into_any_element()
+            }),
+            ("switch", |_, disabled| {
+                Switch::new("switch")
+                    .checked(true)
+                    .disabled(disabled)
+                    .into_any_element()
+            }),
+            // Without a bar, the tab paints its own fill.
+            ("pill tab", |_, disabled| {
+                Tab::new()
+                    .pill()
+                    .label("Tab")
+                    .selected(true)
+                    .disabled(disabled)
+                    .into_any_element()
+            }),
+        ];
+        for (name, build) in controls {
+            for disabled in [false, true] {
+                let quads = painted(cx, disabled, build);
+                let fill = quads
+                    .iter()
+                    .find(|quad| quad.background.as_solid().is_none())
+                    .unwrap_or_else(|| panic!("{name} lost the gradient, disabled: {disabled}"));
+                if disabled {
+                    assert_eq!(fill.background, primary.opacity(DISABLED_OPACITY), "{name}");
+                    assert!(fill.border_color.is_transparent(), "{name}");
+                }
+            }
+        }
+    }
+
+    /// The bar's sliding indicator marks the selected tab, so it has to dim with
+    /// it and must not vanish.
+    #[gpui::test]
+    fn a_disabled_selected_tab_keeps_a_dimmed_indicator(cx: &mut TestAppContext) {
+        use_gradient_primary(cx);
+        let bars: [(&str, fn(&Entity<SliderState>, bool) -> AnyElement); 2] = [
+            ("pill", |_, disabled| {
+                bar(TabVariant::Pill, disabled).into_any_element()
+            }),
+            ("underline", |_, disabled| {
+                bar(TabVariant::Underline, disabled).into_any_element()
+            }),
+        ];
+        fn bar(variant: TabVariant, disabled: bool) -> TabBar {
+            TabBar::new("tabs")
+                .with_variant(variant)
+                .selected_index(0)
+                .child(Tab::new().label("One").disabled(disabled))
+                .child(Tab::new().label("Two"))
+        }
+        let primary: Background = cx.update(|cx| cx.theme().tokens.primary.into());
+        for (name, build) in bars {
+            let indicator = |disabled, cx: &mut TestAppContext| {
+                let mut gradients: Vec<_> = painted(cx, disabled, build)
+                    .into_iter()
+                    .map(|quad| quad.background)
+                    .filter(|background| background.as_solid().is_none())
+                    .collect();
+                // A rounded fill is painted in several quads of one color.
+                gradients.dedup();
+                assert_eq!(gradients.len(), 1, "{name}, disabled: {disabled}");
+                gradients[0]
+            };
+            assert_eq!(indicator(false, cx), primary, "{name}");
+            assert_eq!(
+                indicator(true, cx),
+                primary.opacity(DISABLED_OPACITY),
+                "{name}"
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn a_caller_style_outranks_the_disabled_look(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let quads = painted(cx, true, |_, disabled| {
+            Toggle::new("toggle")
+                .outline()
+                .disabled(disabled)
+                .border_color(gpui::red())
+                .into_any_element()
+        });
+        assert!(quads.iter().any(|quad| quad.border_color == gpui::red()));
+    }
+
+    /// A field draws its own disabled look, so its row must not fade it again.
+    #[gpui::test]
+    fn a_disabled_setting_fades_its_field_once(cx: &mut TestAppContext) {
+        use_gradient_primary(cx);
+        let track = |quads: Vec<Quad>| {
+            quads
+                .into_iter()
+                .map(|quad| quad.background)
+                .find(|background| background.as_solid().is_none())
+                .expect("the switch paints its track")
+        };
+        let alone = painted(cx, true, |_, disabled| {
+            Switch::new("switch")
+                .checked(true)
+                .disabled(disabled)
+                .into_any_element()
+        });
+        let in_a_setting = painted(cx, true, |_, disabled| {
+            Settings::new("settings")
+                .page(
+                    SettingPage::new("General").group(
+                        SettingGroup::new().item(
+                            SettingItem::new(
+                                "Auto save",
+                                SettingField::switch(|_| true, |_, _| {}),
+                            )
+                            .disabled(disabled),
+                        ),
+                    ),
+                )
+                .into_any_element()
+        });
+        assert_eq!(track(in_a_setting), track(alone));
+    }
+
+    /// Only an [`InputGroupButton`] is told that its group is disabled.
+    #[gpui::test]
+    fn a_disabled_group_fades_each_addon_child_once(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let fills = |disabled, cx: &mut TestAppContext| {
+            painted(cx, disabled, |_, disabled| {
+                InputGroup::new("group")
+                    .disabled(disabled)
+                    .addon(
+                        InputGroupAddon::new("addon")
+                            .w(px(300.))
+                            .child(div().h_4().flex_1().bg(gpui::red()))
+                            .child(InputGroupButton::new("button").primary().label("Run"))
+                            .child(div().size_4().ml_auto().bg(gpui::blue())),
+                    )
+                    .into_any_element()
+            })
+        };
+        let enabled = fills(false, cx);
+        let disabled = fills(true, cx);
+        let primary: Background = cx.update(|cx| cx.theme().tokens.button_primary.into());
+        for color in [gpui::red().into(), gpui::blue().into(), primary] {
+            let find = |quads: &[Quad], color: Background| {
+                quads
+                    .iter()
+                    .find(|quad| quad.background == color)
+                    .unwrap_or_else(|| panic!("nothing is painted in {color:?}"))
+                    .bounds
+            };
+            assert_eq!(
+                find(&enabled, color),
+                find(&disabled, color.opacity(DISABLED_OPACITY)),
+                "being disabled moved a child"
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn a_mark_stays_visible_on_a_transparent_background(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            crate::init(cx);
+            for (background, alpha) in [(gpui::white(), 0.), (gpui::white(), 0.5)] {
+                Theme::global_mut(cx).background = background.opacity(alpha);
+                assert_eq!(disabled_on_fill(gpui::white(), cx), gpui::white());
+                assert_eq!(disabled_on_fill(gpui::black(), cx).a, 1.);
+            }
+        });
+        let thumb = painted(cx, true, |_, disabled| {
+            Switch::new("switch").disabled(disabled).into_any_element()
+        });
+        assert!(
+            thumb
+                .iter()
+                .any(|quad| quad.background == gpui::white().into()),
+            "the track shows through the thumb"
+        );
+    }
+
+    #[gpui::test]
+    fn a_disabled_button_on_its_own_fill_fades_its_text(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let color = |disabled, cx: &mut TestAppContext| {
+            let quads = painted(cx, disabled, |_, disabled| {
+                Button::new("button")
+                    .primary()
+                    .bg(gpui::green())
+                    .disabled(disabled)
+                    .child(TextColor)
+                    .into_any_element()
+            });
+            quads
+                .iter()
+                .find(|quad| quad.bounds.size == gpui::size(px(7.), px(7.)).scale(2.))
+                .expect("the text color is painted")
+                .background
+        };
+        assert_eq!(color(true, cx), color(false, cx).opacity(DISABLED_OPACITY));
+    }
+
+    /// A square in the color that text would have in its place.
+    #[derive(IntoElement)]
+    struct TextColor;
+
+    impl gpui::RenderOnce for TextColor {
+        fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+            canvas(
+                |_, _, _| {},
+                |bounds, _, window, _| {
+                    let color = window.text_style().color;
+                    window.paint_quad(gpui::fill(bounds, color));
+                },
+            )
+            .flex_none()
+            .size(px(7.))
+        }
+    }
 }

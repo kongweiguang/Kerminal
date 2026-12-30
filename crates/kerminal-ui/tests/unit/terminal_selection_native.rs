@@ -599,7 +599,10 @@ fn terminal_selection_native_acceptance() {
                 focus: false,
                 ..TitleBar::window_options()
             };
-            let result = gpui_kit::open_window(window_options, cx, |window, cx| {
+            let failure_for_window = Arc::clone(&failure_for_app);
+            let reports_for_window = Arc::clone(&reports_for_app);
+            let output_for_window = output_for_app.clone();
+            let result = gpui_kit::open_window(window_options, cx, move |window, cx| {
                 let installed = window.text_system().all_font_names();
                 let settings = TerminalSettings {
                     font_size: FONT_SIZE as u16,
@@ -619,9 +622,9 @@ fn terminal_selection_native_acceptance() {
                     facts: Arc::new(Mutex::new(SceneFacts::default())),
                 });
                 let window_handle = window.window_handle();
-                let task_failure = Arc::clone(&failure_for_app);
-                let task_reports = Arc::clone(&reports_for_app);
-                let output = output_for_app.clone();
+                let task_failure = Arc::clone(&failure_for_window);
+                let task_reports = Arc::clone(&reports_for_window);
+                let output = output_for_window.clone();
                 let task_harness = harness.clone();
                 cx.spawn(async move |cx| {
                     let result =
@@ -636,10 +639,13 @@ fn terminal_selection_native_acceptance() {
                 .detach();
                 harness
             });
-            if let Err(error) = result {
-                record_failure(&failure_for_app, error.to_string());
-                cx.quit();
-            }
+            cx.spawn(async move |cx| {
+                if let Err(error) = result.await {
+                    record_failure(&failure_for_app, error.to_string());
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
         });
 
     let error = failure

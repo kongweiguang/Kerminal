@@ -136,7 +136,7 @@ pub(super) async fn capture(
                             .any(|node| {
                                 node.visible()
                                     && node.label() == Some(terminal_label.as_str())
-                                    && node.role() == Some(gpui_pre::Role::Button)
+                                    && node.role() == Some(gpui::Role::Button)
                             })
                     })?
                 };
@@ -270,7 +270,7 @@ async fn wait_for_menu(
             draw_acceptance_frame(window, app);
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
-                .filter(|node| node.visible() && node.role() == Some(gpui_pre::Role::Menu))
+                .filter(|node| node.visible() && node.role() == Some(gpui::Role::Menu))
                 .count()
         })?;
         if count > 1 {
@@ -291,7 +291,7 @@ fn menu_labels(cx: &mut AsyncApp, handle: AnyWindowHandle) -> Result<Vec<String>
     Ok(handle.update(cx, |_, window, _| {
         gpui_kit::base::test_support::snapshots(window)
             .into_iter()
-            .filter(|node| node.visible() && node.role() == Some(gpui_pre::Role::MenuItem))
+            .filter(|node| node.visible() && node.role() == Some(gpui::Role::MenuItem))
             .filter_map(|node| node.label().map(str::to_owned))
             .collect()
     })?)
@@ -309,7 +309,7 @@ fn click_menu_label(
             .iter()
             .find(|node| {
                 node.visible()
-                    && node.role() == Some(gpui_pre::Role::MenuItem)
+                    && node.role() == Some(gpui::Role::MenuItem)
                     && node.label() == Some(label)
             })
             .ok_or_else(|| io::Error::other(format!("missing menu action {label}")))?;

@@ -44,7 +44,8 @@ pub(super) fn run_window(
                 focus: false,
                 ..TitleBar::window_options()
             };
-            let opened = gpui_kit::open_window(window_options, cx, |window, cx| {
+            let open_result = result_for_app.clone();
+            let open_task = gpui_kit::open_window(window_options, cx, move |window, cx| {
                 window.resize(size(px(options.width as f32), px(options.height as f32)));
                 let root = cx.new(|cx| RootView::new(services.clone(), window, cx));
                 cx.subscribe(&root, move |_, event: &RootViewEvent, _| {
@@ -84,12 +85,15 @@ pub(super) fn run_window(
                 .detach();
                 root
             });
-            if let Err(error) = opened {
-                *result_for_app
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner()) = Some(Err(error.to_string()));
-                cx.quit();
-            }
+            cx.spawn(async move |cx| {
+                if let Err(error) = open_task.await {
+                    *open_result
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner()) = Some(Err(error.to_string()));
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
         });
     let report = result
         .lock()

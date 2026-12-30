@@ -22,6 +22,7 @@ pub struct Clipboard {
     tooltip_text: Option<SharedString>,
     tooltip_show_delay: Option<Duration>,
     accessibility_label: Option<SharedString>,
+    accessibility_id: Option<SharedString>,
     size: Size,
 }
 
@@ -44,6 +45,7 @@ impl Clipboard {
             tooltip_text: None,
             tooltip_show_delay: None,
             accessibility_label: None,
+            accessibility_id: None,
             size: Size::XSmall,
         }
     }
@@ -74,6 +76,12 @@ impl Clipboard {
     /// read, and its tooltip is a hint rather than a name.
     pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
         self.accessibility_label = Some(label.into());
+        self
+    }
+
+    /// Sets the author-provided identifier exposed to accessibility clients (AXIdentifier on macOS, AutomationId on Windows, AT-SPI id on Linux).
+    pub fn accessibility_id(mut self, id: impl Into<SharedString>) -> Self {
+        self.accessibility_id = Some(id.into());
         self
     }
 
@@ -132,6 +140,7 @@ impl RenderOnce for Clipboard {
             .when_some(accessibility_label, |this, label| {
                 this.accessibility_label(label)
             })
+            .when_some(self.accessibility_id, |this, id| this.accessibility_id(id))
             .when(!copied, |this| {
                 this.on_click({
                     let state = state.clone();
@@ -184,6 +193,25 @@ mod tests {
             Some("Copy current value")
         );
         assert_eq!(clipboard.label.as_deref(), Some("Copy value"));
+    }
+
+    /// `Clipboard` names itself `t!("Copy")` when it has no visible label.
+    /// A missing catalog entry leaves the raw key as the name a screen reader
+    /// announces, so the key has to exist in every shipped locale.
+    #[test]
+    fn the_default_accessible_name_exists_in_every_locale() {
+        let backend = crate::_rust_i18n_backend();
+        let locales = backend.available_locales();
+        assert!(
+            locales.len() > 1,
+            "expected the shipped locales: {locales:?}"
+        );
+        for locale in locales {
+            assert!(
+                backend.translate(&locale, "Copy").is_some(),
+                "no Copy label for {locale}"
+            );
+        }
     }
 }
 

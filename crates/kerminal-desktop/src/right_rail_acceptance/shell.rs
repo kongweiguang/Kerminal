@@ -4,12 +4,12 @@
 
 use std::{error::Error, io, time::Instant};
 
+use gpui::size;
 use gpui_kit::{
     AnyWindowHandle, AsyncApp, Bounds, ElementId, Entity, InputEvent, KeyDownEvent, KeyUpEvent,
     Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollDelta,
     ScrollEvent, TouchPhase, point, px,
 };
-use gpui_pre::size;
 use kerminal_application::preferences::{ToolRailPanelPlacement, ToolRailSettings, ToolRailToolId};
 use kerminal_domain::identity::TabId;
 use kerminal_ui::RootView;

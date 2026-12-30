@@ -98,26 +98,37 @@ pub(super) fn ascii_ligatures_need_alignment(runs: &[ShapedRun], cell_width: Pix
 
 /// 只平移整个 cluster 并保留字形内偏移，避免连字后的普通字挤到已占用的格子。
 ///
+/// `gpui 0.3` 的 `ShapedGlyphs` 不直接暴露 `&mut [ShapedGlyph]` 以保护 `GlyphIndexOrder`
+/// 不变量；这里仅平移 `position.x`（不改 `index`）并按原序重建，保持零额外上游补丁。
+///
 /// @author kongweiguang
 pub(super) fn align_ascii_ligature_runs(runs: &mut [ShapedRun], cell_width: Pixels) {
     let width = cell_width.as_f32();
     let mut previous = None;
     let mut skipped = false;
     let mut shift = px(0.0);
-    for glyph in runs.iter_mut().flat_map(|run| &mut run.glyphs) {
-        if previous != Some(glyph.index) {
-            if let Some(index) = previous {
-                skipped |= glyph.index > index + 1;
-            } else {
-                skipped = glyph.index > 0;
-            }
-            previous = Some(glyph.index);
-            if skipped {
-                let actual_cell = (glyph.position.x.as_f32() / width).round();
-                shift = px((glyph.index as f32 - actual_cell) * width);
-            }
-        }
-        glyph.position.x += shift;
+    for run in runs.iter_mut() {
+        run.glyphs = run
+            .glyphs
+            .iter()
+            .cloned()
+            .map(|mut glyph| {
+                if previous != Some(glyph.index) {
+                    if let Some(index) = previous {
+                        skipped |= glyph.index > index + 1;
+                    } else {
+                        skipped = glyph.index > 0;
+                    }
+                    previous = Some(glyph.index);
+                    if skipped {
+                        let actual_cell = (glyph.position.x.as_f32() / width).round();
+                        shift = px((glyph.index as f32 - actual_cell) * width);
+                    }
+                }
+                glyph.position.x += shift;
+                glyph
+            })
+            .collect();
     }
 }
 

@@ -26,7 +26,13 @@ pub use header::*;
 pub use menu::*;
 
 const DEFAULT_WIDTH: Pixels = px(255.);
-const COLLAPSED_WIDTH: Pixels = px(48.);
+/// The width of a [`Sidebar`] that is collapsed to its icons
+/// ([`SidebarCollapsible::Icon`]).
+///
+/// The sidebar sets this width over the one its caller gave it, so a layout
+/// that needs the width before the sidebar is laid out, such as a window's
+/// minimum size, reads it here.
+pub const COLLAPSED_WIDTH: Pixels = px(48.);
 const SIDEBAR_TRANSITION_DURATION: Duration = Duration::from_millis(200);
 
 /// The way a [`Sidebar`] behaves when it is collapsed.
@@ -352,6 +358,12 @@ impl SidebarToggleButton {
         self
     }
 
+    /// Sets the author-provided identifier exposed to accessibility clients (AXIdentifier on macOS, AutomationId on Windows, AT-SPI id on Linux).
+    pub fn accessibility_id(mut self, id: impl Into<SharedString>) -> Self {
+        self.btn = self.btn.accessibility_id(id);
+        self
+    }
+
     /// Add a click handler to the toggle button.
     pub fn on_click(
         mut self,
@@ -383,6 +395,7 @@ impl RenderOnce for SidebarToggleButton {
         };
 
         self.btn
+            .aria_expanded(!collapsed)
             .when_some(on_click, |this, on_click| {
                 this.on_click(move |ev, window, cx| {
                     on_click(ev, window, cx);
@@ -416,6 +429,15 @@ impl<E: SidebarItem> RenderOnce for Sidebar<E> {
         if list_state.item_count() != content_len {
             list_state.reset(content_len);
         }
+        let keyboard = window
+            .use_keyed_state(
+                SharedString::from(format!("{}-keyboard", id)),
+                cx,
+                |_, _| Rc::new(SidebarKeyboard::default()),
+            )
+            .read(cx)
+            .clone();
+        keyboard.begin_frame(content_len, &list_state);
 
         // Determine effective expanded width from user's custom style or default.
         // Non-pixel widths still render correctly, but cannot use pixel width transitions.
@@ -478,12 +500,17 @@ impl<E: SidebarItem> RenderOnce for Sidebar<E> {
                                     div()
                                         .id(ix)
                                         .when_some(group, |this, group| {
-                                            this.child(
-                                                group
-                                                    .collapsed(layout.icon_collapsed)
-                                                    .render(ix, window, cx)
-                                                    .into_any_element(),
-                                            )
+                                            this.child(keyboard.draw_item(
+                                                ix,
+                                                window,
+                                                cx,
+                                                |window, cx| {
+                                                    group
+                                                        .collapsed(layout.icon_collapsed)
+                                                        .render(ix, window, cx)
+                                                        .into_any_element()
+                                                },
+                                            ))
                                         })
                                         .when(is_first, |this| this.pt_3())
                                         .when(is_last, |this| this.pb_3())
@@ -791,5 +818,143 @@ mod tests {
         assert!(!state.render_child);
         assert_eq!(state.from_width, px(0.));
         assert_eq!(state.target_width, px(0.));
+    }
+
+    /// The toggle is icon-only, so its state has to reach assistive
+    /// technology through the accessibility node, not the icon.
+    #[gpui::test]
+    fn the_toggle_button_exposes_whether_the_sidebar_is_expanded(cx: &mut gpui::TestAppContext) {
+        use gpui::{Context, Render};
+        use gpui_base::test_support::find;
+
+        struct ToggleHarness {
+            collapsed: bool,
+        }
+
+        impl Render for ToggleHarness {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                SidebarToggleButton::new().collapsed(self.collapsed)
+            }
+        }
+
+        cx.update(crate::init);
+        for collapsed in [false, true] {
+            let (_, cx) = cx.add_window_view(|_, _| ToggleHarness { collapsed });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+
+            let toggle = cx
+                .update(|window, _| find(window, &[], &"collapse".into()))
+                .expect("the toggle button is drawn");
+            assert_eq!(
+                toggle.expanded(),
+                Some(!collapsed),
+                "the toggle reports whether the sidebar is expanded (collapsed: {collapsed})"
+            );
+        }
+    }
+
+    /// The keyboard reaches rows in groups the sidebar has not drawn: End,
+    /// Home and the arrow keys scroll the target group in and focus its row
+    /// (#4988).
+    #[gpui::test]
+    fn the_keyboard_reaches_groups_scrolled_out_of_view(cx: &mut gpui::TestAppContext) {
+        use gpui::{Context, Render, VisualTestContext, point, size};
+        use std::cell::RefCell;
+
+        struct LongSidebar {
+            clicked: Rc<RefCell<Vec<String>>>,
+        }
+
+        impl Render for LongSidebar {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let clicked = self.clicked.clone();
+                Sidebar::new("long").children((1..=6).map(move |g| {
+                    let clicked = clicked.clone();
+                    SidebarGroup::new(format!("Group {g}")).child(SidebarMenu::new().children(
+                        (1..=12).map(move |i| {
+                            let clicked = clicked.clone();
+                            SidebarMenuItem::new(format!("Item {g}.{i}")).on_click(
+                                move |_, _, _| clicked.borrow_mut().push(format!("{g}.{i}")),
+                            )
+                        }),
+                    ))
+                }))
+            }
+        }
+
+        cx.update(crate::init);
+        let clicked = Rc::new(RefCell::new(Vec::new()));
+        let (_, cx) = cx.add_window_view({
+            let clicked = clicked.clone();
+            |_, _| LongSidebar { clicked }
+        });
+        // Groups 1 to 2 fit; the rest are below the bottom edge.
+        cx.simulate_resize(size(px(300.), px(600.)));
+        let draw = |cx: &mut VisualTestContext| {
+            for _ in 0..6 {
+                cx.run_until_parked();
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+            }
+        };
+        draw(cx);
+        let press = |keys: &str, cx: &mut VisualTestContext| {
+            for key in keys.split(' ') {
+                cx.simulate_keystrokes(key);
+                draw(cx);
+            }
+            cx.simulate_keystrokes("enter");
+            draw(cx);
+            clicked.borrow_mut().pop()
+        };
+
+        cx.simulate_click(point(px(60.), px(60.)), Default::default());
+        draw(cx);
+        let first = clicked.borrow_mut().pop();
+        assert_eq!(
+            first.as_deref(),
+            Some("1.1"),
+            "the click lands on the first row"
+        );
+        assert_eq!(
+            press("end", cx).as_deref(),
+            Some("6.12"),
+            "End reaches the last row"
+        );
+        assert_eq!(
+            press("up", cx).as_deref(),
+            Some("6.11"),
+            "the keyboard stays in the sidebar"
+        );
+        assert_eq!(
+            press("home", cx).as_deref(),
+            Some("1.1"),
+            "Home reaches the first row"
+        );
+        let down = vec!["down"; 12 * 4].join(" ");
+        assert_eq!(
+            press(&down, cx).as_deref(),
+            Some("5.1"),
+            "Down crosses into groups below the edge"
+        );
+        let up = vec!["up"; 12 * 3].join(" ");
+        assert_eq!(press(&up, cx).as_deref(), Some("2.1"), "Up crosses back");
+
+        // Groups taller than the sidebar: revealing the next group scrolls
+        // the one the move started in out of view.
+        cx.simulate_resize(size(px(300.), px(160.)));
+        draw(cx);
+        assert_eq!(press("home", cx).as_deref(), Some("1.1"));
+        let down = vec!["down"; 12 * 3].join(" ");
+        assert_eq!(
+            press(&down, cx).as_deref(),
+            Some("4.1"),
+            "Down crosses tall groups"
+        );
+        assert_eq!(
+            press("up", cx).as_deref(),
+            Some("3.12"),
+            "Up crosses back into a tall group"
+        );
+        assert_eq!(press("end", cx).as_deref(), Some("6.12"));
     }
 }

@@ -4,8 +4,8 @@
 
 use std::{error::Error, io};
 
+use gpui::{InputEvent, KeyDownEvent, KeyUpEvent, Keystroke};
 use gpui_kit::{AnyWindowHandle, AsyncApp, Entity};
-use gpui_pre::{InputEvent, KeyDownEvent, KeyUpEvent, Keystroke};
 use kerminal_domain::{
     identity::HostId,
     operations::{ComposeProjectTarget, ContainerStatus},

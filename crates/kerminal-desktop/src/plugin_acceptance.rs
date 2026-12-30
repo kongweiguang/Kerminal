@@ -13,6 +13,7 @@ use std::{
 };
 
 use async_trait::async_trait;
+use gpui::{Bounds, ElementId, Pixels, Point, WindowBounds, px, size};
 use gpui_kit::{
     AnyView, AnyWindowHandle, App, AppContext as _, AsyncApp, Context, Entity, Focusable,
     InputEvent, IntoElement, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
@@ -26,7 +27,6 @@ use gpui_kit::{
     div,
     prelude::*,
 };
-use gpui_pre::{Bounds, ElementId, Pixels, Point, WindowBounds, px, size};
 use kerminal_application::{
     AppError, AppResult,
     connections::host_types::{
@@ -866,7 +866,8 @@ fn run_hidden_window(
                 focus: false,
                 ..TitleBar::window_options()
             };
-            let result = gpui_kit::open_window(options, cx, |window, cx| {
+            let open_failure = failure_for_app.clone();
+            let open_task = gpui_kit::open_window(options, cx, move |window, cx| {
                 window.resize(size(px(width as f32), px(height as f32)));
                 let root = cx.new(|cx| RootView::new(services.clone(), window, cx));
                 cx.subscribe(&root, move |_, event: &RootViewEvent, _| {
@@ -904,12 +905,15 @@ fn run_hidden_window(
                 .detach();
                 root
             });
-            if let Err(error) = result {
-                *failure_for_app
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner()) = Some(error.to_string());
-                cx.quit();
-            }
+            cx.spawn(async move |cx| {
+                if let Err(error) = open_task.await {
+                    *open_failure
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner()) = Some(error.to_string());
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
         });
     let failure = failure
         .lock()
@@ -1536,7 +1540,7 @@ async fn wait_snapshot(
 /// 只接受已布局且在当前窗口可见视口内的控件，防止屏外坐标冒充真实操作。
 ///
 /// @author kongweiguang
-fn selector_bounds(window: &Window, selector: &str) -> Option<Bounds<gpui_pre::Pixels>> {
+fn selector_bounds(window: &Window, selector: &str) -> Option<Bounds<gpui::Pixels>> {
     let id: ElementId = selector.to_owned().into();
     let element = gpui_kit::base::test_support::find(window, &[], &id).or_else(|| {
         let matches: Vec<_> = gpui_kit::base::test_support::snapshots(window)

@@ -27,10 +27,15 @@ use gpui::{Div, Entity, Stateful, Window};
 use ropey::Rope;
 
 use super::decorations::DecorationCollections;
-use super::lsp::{ContextMenuContent, HoverDefinition, InlineCompletion};
+use super::line_decorations::LineDecorationProviders;
+use super::lsp::{
+    ActiveSnippet, ContextMenuContent, HoverDefinition, Inlay, InlineCompletion, RenameSession,
+    SignatureHelpSession,
+};
+use super::spacers::SpacerProvider;
 use crate::input::{
-    GutterDecoration, HighlightStyleResolver, InputEdit, InputHighlighter, OverviewRulerDecoration,
-    RangeDecoration, SyntaxContext, TextDecoration,
+    GutterDecoration, HighlightStyleResolver, InputEdit, InputHighlighter, LineDecoration,
+    OverviewRulerDecoration, RangeDecoration, SyntaxContext, TextDecoration,
 };
 use crate::input::{HoverPopoverState, Lsp};
 use gpui::Task;
@@ -46,13 +51,114 @@ pub struct TextareaMode;
 /// Source code, with language features: the mode of [`crate::input::EditorState`].
 pub struct EditorMode;
 
-mod sealed {
-    pub trait Sealed {}
+pub(crate) mod sealed {
+    use super::{Inlay, InputBaseState, InputModeKind, Rc, Window};
+    use crate::input::InlayHintProvider;
+
+    /// Also holds the hooks the shared code calls that are not public API, since
+    /// code outside the crate cannot name this trait.
+    pub trait Sealed {
+        /// Inlay hints to draw between the characters, sorted by offset, and
+        /// the provider to ask for their colors, if there is one.
+        fn inlay_hints(
+            _state: &InputBaseState<Self>,
+        ) -> (&[Inlay], Option<Rc<dyn InlayHintProvider>>)
+        where
+            Self: InputModeKind,
+        {
+            (&[], None)
+        }
+
+        /// Goes to the next or previous tab stop of an accepted snippet, when Tab
+        /// or Shift-Tab should.
+        fn move_to_snippet_stop(
+            _state: &mut InputBaseState<Self>,
+            _forward: bool,
+            _cx: &mut gpui::Context<InputBaseState<Self>>,
+        ) -> bool
+        where
+            Self: InputModeKind,
+        {
+            false
+        }
+
+        /// Ends the tab stops of an accepted snippet, when Escape should.
+        fn leave_snippets(
+            _state: &mut InputBaseState<Self>,
+            _cx: &mut gpui::Context<InputBaseState<Self>>,
+        ) -> bool
+        where
+            Self: InputModeKind,
+        {
+            false
+        }
+
+        /// Whether the cursor is in a tab stop that a snippet has in several places.
+        fn is_in_repeated_stop(_state: &mut InputBaseState<Self>) -> bool
+        where
+            Self: InputModeKind,
+        {
+            false
+        }
+
+        /// Gives the other places of the current tab stop the text of the one the
+        /// cursor is in, and puts a cursor in each of them.
+        fn repeat_snippet_stop(
+            _state: &mut InputBaseState<Self>,
+            _window: &mut Window,
+            _cx: &mut gpui::Context<InputBaseState<Self>>,
+        ) where
+            Self: InputModeKind,
+        {
+        }
+
+        /// Gives soft wrap the width of each inlay hint before layout.
+        fn sync_inlay_hint_widths(
+            _state: &mut InputBaseState<Self>,
+            _window: &mut Window,
+            _cx: &mut gpui::Context<InputBaseState<Self>>,
+        ) where
+            Self: InputModeKind,
+        {
+        }
+
+        /// The caret was placed somewhere, so what is selected from there is not
+        /// the word that a search for its matches selected.
+        fn forget_selected_words(_state: &mut InputBaseState<Self>)
+        where
+            Self: InputModeKind,
+        {
+        }
+
+        /// Asks for the uses of the name at the caret when it changed.
+        fn sync_document_highlights(
+            _state: &mut InputBaseState<Self>,
+            _window: &mut Window,
+            _cx: &mut gpui::Context<InputBaseState<Self>>,
+        ) where
+            Self: InputModeKind,
+        {
+        }
+
+        /// The uses of the name at the caret that reach the sorted, disjoint
+        /// `spans`, with the color of their fill. The spans are only computed
+        /// when there are any.
+        fn document_highlight_fills(
+            _state: &InputBaseState<Self>,
+            _spans: impl FnOnce() -> Vec<std::ops::Range<usize>>,
+            _window: &Window,
+            _cx: &gpui::App,
+        ) -> Vec<(std::ops::Range<usize>, gpui::Hsla)>
+        where
+            Self: InputModeKind,
+        {
+            Vec::new()
+        }
+    }
 }
 
 impl sealed::Sealed for InputMode {}
 impl sealed::Sealed for TextareaMode {}
-impl sealed::Sealed for EditorMode {}
 
 /// The modes whose layout spans more than one line: [`TextareaMode`] and
 /// [`EditorMode`].
@@ -83,6 +189,12 @@ pub trait InputExtras: Default + 'static {
         Vec::new()
     }
 
+    /// Changes whenever [`Self::decoration_layers`] are set again. Edits that only move
+    /// their ranges leave it as it is.
+    fn decorations_revision(&self) -> u64 {
+        0
+    }
+
     /// Geometric decorations intersecting visible, non-folded buffer spans.
     fn range_decorations(&self, _ranges: &[std::ops::Range<usize>]) -> Vec<&RangeDecoration> {
         Vec::new()
@@ -109,6 +221,30 @@ pub trait InputExtras: Default + 'static {
     /// replaced, extended, cleared or released.
     fn overview_ruler_revision(&self) -> u64 {
         0
+    }
+
+    /// Line decorations for the visible buffer rows, in collection order.
+    fn line_decorations(
+        &self,
+        _rows: std::ops::Range<usize>,
+        _cx: &gpui::App,
+    ) -> Vec<LineDecoration> {
+        Vec::new()
+    }
+
+    /// Whether any line decoration collection has a provider.
+    fn has_line_decorations(&self) -> bool {
+        false
+    }
+
+    /// Whether any line decoration collection's provider has gutter icons.
+    fn has_gutter_icons(&self) -> bool {
+        false
+    }
+
+    /// The provider of the spacers, if one is set.
+    fn spacer_provider(&self) -> Option<Rc<dyn SpacerProvider>> {
+        None
     }
 
     /// Semantic-token styles for a visible range, when an LSP supplies them.
@@ -243,12 +379,30 @@ pub trait InputModeKind: sealed::Sealed + Sized + 'static {
     ) {
     }
 
+    /// Slides decoration ranges along with a sorted, disjoint batch of
+    /// `(pre_edit_range, inserted_len)` edits.
+    fn adjust_annotations_batch(
+        _state: &mut InputBaseState<Self>,
+        _edits: &[(std::ops::Range<usize>, usize)],
+    ) {
+    }
+
     /// Refreshes language-server state after the text changed.
     fn refresh_language_features(
         _state: &mut InputBaseState<Self>,
         _window: &mut Window,
         _cx: &mut gpui::Context<InputBaseState<Self>>,
     ) {
+    }
+
+    /// Takes the item selected in an open completion menu, when Tab should
+    /// accept it.
+    fn accept_completion_menu(
+        _state: &mut InputBaseState<Self>,
+        _window: &mut Window,
+        _cx: &mut gpui::Context<InputBaseState<Self>>,
+    ) -> bool {
+        false
     }
 
     /// Takes the pending inline completion, when Tab should accept it.
@@ -357,11 +511,32 @@ pub trait InputModeKind: sealed::Sealed + Sized + 'static {
 impl InputModeKind for InputMode {
     const MULTI_LINE: bool = false;
 
-    /// A single-line field needs nothing beyond the shared engine. Masking,
+    /// A single-line field needs little beyond the shared engine. Masking,
     /// validation and number stepping live there: together they are ~120 bytes
     /// and their access sites sit inside the shared edit path, so separating
-    /// them would cost more in dispatch than it saves.
-    type Extras = ();
+    /// them would cost more in dispatch than it saves. It shares the
+    /// textarea's one layer of decorations its owner sets, such as a search
+    /// field colouring the terms it parsed.
+    type Extras = TextareaExtras;
+
+    fn reset_annotations(state: &mut InputBaseState<Self>) {
+        state.extras.decorations.clear();
+    }
+
+    fn adjust_annotations(
+        state: &mut InputBaseState<Self>,
+        range: &std::ops::Range<usize>,
+        new_len: usize,
+    ) {
+        state.extras.adjust_for_edit(range, new_len);
+    }
+
+    fn adjust_annotations_batch(
+        state: &mut InputBaseState<Self>,
+        edits: &[(std::ops::Range<usize>, usize)],
+    ) {
+        state.extras.adjust_for_edits(edits);
+    }
 }
 impl InputModeKind for TextareaMode {
     const MULTI_LINE: bool = true;
@@ -380,13 +555,22 @@ impl InputModeKind for TextareaMode {
     ) {
         state.extras.adjust_for_edit(range, new_len);
     }
+
+    fn adjust_annotations_batch(
+        state: &mut InputBaseState<Self>,
+        edits: &[(std::ops::Range<usize>, usize)],
+    ) {
+        state.extras.adjust_for_edits(edits);
+    }
 }
 
-/// What a textarea adds: one layer of text decorations, such as inline marks.
-/// Their ranges follow edits like an editor's decoration collections.
+/// What a textarea and a single-line input add: one layer of text
+/// decorations, such as inline marks. Their ranges follow edits like an
+/// editor's decoration collections.
 #[derive(Default)]
 pub struct TextareaExtras {
     pub(crate) decorations: Vec<TextDecoration>,
+    pub(crate) revision: u64,
 }
 
 impl InputExtras for TextareaExtras {
@@ -396,6 +580,10 @@ impl InputExtras for TextareaExtras {
         } else {
             vec![&self.decorations[..]]
         }
+    }
+
+    fn decorations_revision(&self) -> u64 {
+        self.revision
     }
 }
 // `EditorMode`'s implementation lives with the editor code, next to the
@@ -409,10 +597,19 @@ pub struct EditorExtras {
     pub(crate) gutter_decorations: DecorationCollections<GutterDecoration>,
     pub(crate) gutter_decorations_width: gpui::Pixels,
     pub(crate) overview_ruler_decorations: DecorationCollections<OverviewRulerDecoration>,
+    pub(crate) line_decorations: LineDecorationProviders,
+    pub(crate) spacer_provider: Option<Rc<dyn SpacerProvider>>,
     pub(crate) inline_completion: InlineCompletion,
     pub(crate) context_menu_content: ContextMenuContent,
     pub(crate) hover_popover: Option<HoverPopoverState>,
+    pub(crate) signature_help: SignatureHelpSession,
+    pub(crate) rename: Option<RenameSession>,
+    /// The snippets being filled in, each inside a stop of the one before it.
+    pub(crate) snippets: Vec<ActiveSnippet>,
     pub(crate) hover_definition: HoverDefinition,
+    /// The words that `SelectNextOccurrence` selected at the carets and their
+    /// matches. While these are the selections, it matches whole words.
+    pub(crate) selected_words: Vec<std::ops::Range<usize>>,
     pub(crate) context_menu_task: Task<anyhow::Result<()>>,
 }
 
@@ -425,10 +622,16 @@ impl Default for EditorExtras {
             gutter_decorations: DecorationCollections::default(),
             gutter_decorations_width: gpui::px(3.),
             overview_ruler_decorations: DecorationCollections::default(),
+            line_decorations: LineDecorationProviders::default(),
+            spacer_provider: None,
             inline_completion: InlineCompletion::default(),
             context_menu_content: ContextMenuContent::default(),
             hover_popover: None,
+            signature_help: SignatureHelpSession::default(),
+            rename: None,
+            snippets: Vec::new(),
             hover_definition: HoverDefinition::default(),
+            selected_words: Vec::new(),
             context_menu_task: Task::ready(Ok(())),
         }
     }

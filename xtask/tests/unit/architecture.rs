@@ -195,7 +195,7 @@ fn ui_rejects_actual_sftp_telnet_and_serial_package_names() {
 fn ui_rejects_direct_resource_sdks_but_keeps_gpui_and_pure_utilities() {
     let allowed = BTreeSet::from([
         "gpui-kit".to_owned(),
-        "gpui-pre".to_owned(),
+        "gpui".to_owned(),
         "tokio-util".to_owned(),
         "url".to_owned(),
     ]);
@@ -330,7 +330,7 @@ fn legacy_web_scan_is_recursive_and_keeps_non_product_assets() {
     let root = fixture_root("legacy-web");
     write_fixture(&root, "crates/kerminal-ui/src/nested/old.tsx", "export {};");
     write_fixture(&root, "tests/fixtures/package.json", "{}");
-    write_fixture(&root, "vendor/gpui-pre/src/example.ts", "export {};");
+    write_fixture(&root, "vendor/gpui/src/example.ts", "export {};");
     write_fixture(&root, "docs/assets/example.html", "<main />");
     write_fixture(&root, "licenses/THIRD_PARTY_DEPENDENCIES.html", "<main />");
     write_fixture(&root, "target/old/index.html", "<main />");
@@ -493,12 +493,12 @@ fn duplicate_same_version_lock_entries_are_rejected() {
         r#"
 [[package]]
 name = "gpui-kit"
-version = "0.11.0"
+version = "1.2.0"
 source = "registry+one"
 
 [[package]]
 name = "gpui-kit"
-version = "0.11.0"
+version = "1.2.0"
 source = "git+two"
 "#,
     )
@@ -509,7 +509,7 @@ source = "git+two"
         .expect("synthetic lockfile should have package entries");
     let mut violations = Vec::new();
 
-    validate_locked_version(packages, "gpui-kit", "0.11.0", &mut violations);
+    validate_locked_version(packages, "gpui-kit", "1.2.0", &mut violations);
 
     assert_eq!(violations.len(), 1);
 }

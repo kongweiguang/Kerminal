@@ -104,7 +104,10 @@ fn native_broadcast_component_acceptance() {
                 focus: false,
                 ..TitleBar::window_options()
             };
-            let result = gpui_kit::open_window(window_options, cx, |window, cx| {
+            let failure_for_window = Arc::clone(&failure_for_app);
+            let frames_for_window = Arc::clone(&frames_for_app);
+            let output_for_window = output.clone();
+            let result = gpui_kit::open_window(window_options, cx, move |window, cx| {
                 let bar = cx.new(|cx| WorkspaceBroadcastBar::new(window, cx));
                 let events = Arc::new(Mutex::new(Vec::new()));
                 let recorded_events = Arc::clone(&events);
@@ -119,18 +122,13 @@ fn native_broadcast_component_acceptance() {
                     _subscription: subscription,
                 });
                 let window_handle = window.window_handle();
-                let task_failure = Arc::clone(&failure_for_app);
-                let task_frames = Arc::clone(&frames_for_app);
+                let task_failure = Arc::clone(&failure_for_window);
+                let task_frames = Arc::clone(&frames_for_window);
+                let output = output_for_window.clone();
                 cx.spawn(async move |cx| {
-                    let result = run_native_acceptance(
-                        cx,
-                        window_handle,
-                        bar,
-                        events,
-                        task_frames,
-                        output.clone(),
-                    )
-                    .await;
+                    let result =
+                        run_native_acceptance(cx, window_handle, bar, events, task_frames, output)
+                            .await;
                     if let Err(error) = result {
                         record_failure(&task_failure, error.to_string());
                     }
@@ -140,10 +138,13 @@ fn native_broadcast_component_acceptance() {
                 .detach();
                 harness
             });
-            if let Err(error) = result {
-                record_failure(&failure_for_app, error.to_string());
-                cx.quit();
-            }
+            cx.spawn(async move |cx| {
+                if let Err(error) = result.await {
+                    record_failure(&failure_for_app, error.to_string());
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
         });
 
     if let Some(error) = failure

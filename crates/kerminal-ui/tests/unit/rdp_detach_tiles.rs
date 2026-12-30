@@ -52,6 +52,8 @@ fn rdp_window_transfer_rebuilds_tiles_and_rebinds_blur(app: &mut TestAppContext)
         view.update(app, |view, cx| {
             view.prepare_window_transfer(window, cx).unwrap()
         });
+        // gpui 0.3.0 通过 ImageAtlasCache::request_drop 延迟到下一帧不再绘制该图后才回收图集条目。
+        window.draw(app).clear(app);
         assert!(!window.has_image_atlas_entry(&old));
     });
     let moved = view.clone();

@@ -12,11 +12,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+use gpui::{Bounds, WindowBounds, px, size};
 use gpui_kit::{
     AnyWindowHandle, AppContext as _, AsyncApp, Entity, TitlebarOptions,
     WindowBackgroundAppearance, WindowOptions, component::TitleBar,
 };
-use gpui_pre::{Bounds, WindowBounds, px, size};
 use kerminal_application::preferences::ThemeMode;
 use kerminal_domain::identity::HostId;
 use kerminal_plugin_protocol::{Platform, PluginRuntime};
@@ -240,7 +240,8 @@ fn run_window(
                 focus: false,
                 ..TitleBar::window_options()
             };
-            let opened = gpui_kit::open_window(window_options, cx, |window, cx| {
+            let open_result = result_for_app.clone();
+            let open_task = gpui_kit::open_window(window_options, cx, move |window, cx| {
                 window.resize(size(px(1200.), px(800.)));
                 let root = cx.new(|cx| RootView::new(services.clone(), window, cx));
                 cx.subscribe(&root, move |_, event: &RootViewEvent, _| {
@@ -284,12 +285,15 @@ fn run_window(
                 .detach();
                 root
             });
-            if let Err(error) = opened {
-                *result_for_app
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner()) = Some(Err(error.to_string()));
-                cx.quit();
-            }
+            cx.spawn(async move |cx| {
+                if let Err(error) = open_task.await {
+                    *open_result
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner()) = Some(Err(error.to_string()));
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
         });
     let report = result
         .lock()

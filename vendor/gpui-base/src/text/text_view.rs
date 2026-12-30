@@ -1,19 +1,23 @@
-use std::{ops::Range, rc::Rc, sync::Arc};
+use std::{borrow::Cow, ops::Range, rc::Rc, sync::Arc};
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, AnyView, App, Bounds, ClickEvent, ContentMask, Element, ElementId, Entity, Global,
-    GlobalElementId, Hitbox, HitboxBehavior, Img, InspectorElementId, InteractiveElement,
-    IntoElement, LayoutId, MouseButton, ParentElement, Pixels, Refineable as _, SharedString,
-    Stateful, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div, point, px,
+    AnyElement, AnyView, App, Bounds, ClickEvent, ContentMask, Div, Element, ElementId, Entity,
+    Global, GlobalElementId, Hitbox, HitboxBehavior, Hsla, Img, InspectorElementId,
+    InteractiveElement, IntoElement, LayoutId, MouseButton, ParentElement, Pixels, Refineable as _,
+    SharedString, Size, Stateful, StatefulInteractiveElement as _, StyleRefinement, Styled, Window,
+    div, point, px,
 };
 
 use crate::StyledExt;
 use crate::input::a11y_text::A11yTextRuns;
 use crate::text::TextViewFormat;
+use crate::text::hit_test::PaintedMarker;
 use crate::text::markdown_ext::{MarkdownExtensions, MarkdownNode, MarkdownPlugin};
-use crate::text::node::{CodeBlock, TableData};
+use crate::text::measurement::{MeasurementConfig, measure_layout};
+use crate::text::node::{CodeBlock, DocumentRenderConfig, TableData};
 use crate::text::range_highlight::{PendingReveal, RevealProgress};
+use crate::text::selection_adapter::PaintedHitTest;
 use crate::text::state::{LineSpan, SelectionFormat, TextViewState};
 use crate::text::stream_fade::TextViewMotion;
 use crate::{GlobalState, TextSelection, text::TextViewStyle};
@@ -146,11 +150,57 @@ impl Link {
     }
 }
 
+/// The root a text view lays its document out in, shared by rendering and
+/// measurement so a style that reaches one reaches the other.
+pub(super) fn text_view_root(id: ElementId, foreground: Hsla, cx: &App) -> Stateful<Div> {
+    div()
+        .id(id)
+        .relative()
+        // Paragraphs start on the start edge; LTR keeps the inherited
+        // alignment, and the view's own style still overrides both.
+        .when(crate::LayoutDirection::global(cx).is_rtl(), |this| {
+            crate::LogicalStyledExt::text_start(this, cx)
+        })
+        .text_color(foreground)
+}
+
+/// `style` without the text cursor over the whole view: a view that asks
+/// for it shows it over its text, as a browser does (see `Inline`).
+fn text_cursor_over_text_only(style: &StyleRefinement) -> StyleRefinement {
+    let mut style = style.clone();
+    if style.mouse_cursor == Some(gpui::CursorStyle::IBeam) {
+        style.mouse_cursor = None;
+    }
+    style
+}
+
 pub(crate) type LinkClickHandlerFn =
     dyn Fn(&SharedString, &ClickEvent, &mut Window, &mut App) + Send + Sync;
 
+/// A selection a person finished making in a [`TextView`], as
+/// [`TextView::on_selection_change`] reports it.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct TextViewSelection {
+    /// The view's contribution to clipboard text, trimmed at both ends.
+    pub text: String,
+    /// The Markdown source byte range the selection came from, when the view
+    /// renders Markdown and the selection maps back to it.
+    pub source_range: Option<std::ops::Range<usize>>,
+    /// Where the selection ended, in window coordinates: where the pointer
+    /// was released, or the point of a double or triple click.
+    pub position: Option<gpui::Point<Pixels>>,
+}
+
+pub(crate) type SelectionChangeHandlerFn =
+    dyn Fn(Option<&TextViewSelection>, &mut Window, &mut App);
+
 pub(crate) type LinkTooltipFn =
     dyn Fn(&SharedString, &mut Window, &mut App) -> AnyView + Send + Sync;
+/// Lives while a [`TextView`] that reports link hovers is painted.
+pub(crate) struct LinkHoverMarker;
+
+pub(crate) type LinkHoverFn = dyn Fn(Option<&SharedString>, &mut Window, &mut App) + Send + Sync;
 pub(crate) type TaskToggleHandlerFn = dyn Fn(&TaskToggleEvent, &mut Window, &mut App) + Send + Sync;
 
 /// A click on the checkbox of a Markdown task list item, passed to the
@@ -274,11 +324,13 @@ pub struct TextView {
     link_click_handler: Option<Arc<LinkClickHandlerFn>>,
     link_hook: Option<Arc<LinkFn>>,
     link_tooltip: Option<Arc<LinkTooltipFn>>,
+    link_hover: Option<Arc<LinkHoverFn>>,
     task_toggle_handler: Option<Arc<TaskToggleHandlerFn>>,
     image_source: Option<Arc<ImageSourceFn>>,
     reveal_handler: Option<Rc<RevealHandlerFn>>,
     markdown_extensions: Arc<MarkdownExtensions>,
     motion: Option<TextViewMotion>,
+    selection_change_handler: Option<Rc<SelectionChangeHandlerFn>>,
 }
 
 /// A plugin that can configure a [`TextView`].
@@ -298,6 +350,23 @@ where
     }
 }
 
+/// Stands in for a view's code block actions during measurement: an actions
+/// corner hides the language label and keeps its top padding, and its wrapper
+/// is absolutely positioned, so drawing nothing keeps the measured layout equal
+/// to the rendered one without running the app's renderer.
+fn reserved_code_block_actions() -> Arc<CodeBlockActionsFn> {
+    Arc::new(|_: &CodeBlock, _: &mut Window, _: &mut App| gpui::Empty.into_any_element())
+}
+
+/// The presentation a [`TextView`] resolves for its document.
+///
+/// Layout uses this same snapshot so measurement and rendering cannot drift
+/// when defaults, inherited text color, or style refinements change.
+struct ResolvedTextViewPresentation<'a> {
+    style: Cow<'a, TextViewStyle>,
+    code_block_highlighter: Option<Arc<CodeBlockHighlighterFn>>,
+}
+
 impl Styled for TextView {
     fn style(&mut self) -> &mut StyleRefinement {
         &mut self.style
@@ -305,6 +374,116 @@ impl Styled for TextView {
 }
 
 impl TextView {
+    /// Resolves the TextView style shared by rendering and measurement.
+    fn resolve_presentation<'a>(
+        &'a self,
+        window: &Window,
+        cx: &'a App,
+    ) -> ResolvedTextViewPresentation<'a> {
+        let defaults = cx.try_global::<TextViewDefaults>();
+        let mut style = match (
+            &self.text_view_style,
+            defaults.and_then(|defaults| defaults.style.as_ref()),
+        ) {
+            (Some(style), _) | (None, Some(style)) => Cow::Borrowed(style),
+            (None, None) => Cow::Owned(TextViewStyle::from_theme(&crate::Theme::global(cx))),
+        };
+        // Follow the text color the container sets for its surface, so rich
+        // text stays readable in a filled bubble or a selected row.
+        let mut on_inverted_surface = false;
+        if self.text_view_style.is_none() && defaults.is_some_and(|d| d.inherit_text_color) {
+            let color = self
+                .style
+                .text
+                .color
+                .unwrap_or_else(|| window.text_style().color);
+            if color != style.foreground() {
+                on_inverted_surface = style.is_inverted_by(color);
+                style = Cow::Owned(style.on_text_color(color));
+            }
+        }
+        if self.inline_code_style.is_some()
+            || self.list_style.is_some()
+            || self.blockquote_style.is_some()
+        {
+            let mut refined = style.as_ref().clone();
+            if let Some(refinement) = &self.inline_code_style {
+                let mut inline = refined.inline_code_style().clone();
+                inline.refine(refinement);
+                refined = refined.with_inline_code_style(inline);
+            }
+            if let Some(refinement) = &self.list_style {
+                let mut marker = refined.list_style().clone();
+                marker.refine(refinement);
+                refined = refined.with_list_style(marker);
+            }
+            if let Some(refinement) = &self.blockquote_style {
+                let mut quote = refined.blockquote_style().clone();
+                quote.refine(refinement);
+                refined = refined.with_blockquote_style(quote);
+            }
+            style = Cow::Owned(refined);
+        }
+        let code_block_highlighter = self.code_block_highlighter.clone().or_else(|| {
+            defaults
+                .filter(|_| !on_inverted_surface)
+                .and_then(|defaults| defaults.code_block_highlighter.clone())
+        });
+        ResolvedTextViewPresentation {
+            style,
+            code_block_highlighter,
+        }
+    }
+
+    /// Lays out this view's document at `width` with unbounded height,
+    /// including the view's own padding and borders, without waiting for a
+    /// [`TextViewState`] parser. Call during render/prepaint where GPUI permits
+    /// root layout; each call parses the source synchronously, so avoid large
+    /// sources on interactive paths.
+    ///
+    /// Render hooks (custom blocks and inlines, table actions, `image_source`,
+    /// highlighters) run and must be pure, as they may run more than once per
+    /// layout. Code block actions are skipped but keep their corner reserved.
+    /// Height is unconstrained, so scrolling and `max_lines` clipping do not
+    /// shorten it. Returns the parse error when the source cannot be parsed.
+    pub fn measure(
+        &self,
+        width: Pixels,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<Size<Pixels>, SharedString> {
+        let (format, source) = match &self.state {
+            Some(state) => state.read(cx).measurement_source(),
+            None => (
+                self.format.unwrap_or(TextViewFormat::Markdown),
+                self.text.clone().unwrap_or_default(),
+            ),
+        };
+        let ResolvedTextViewPresentation {
+            style,
+            code_block_highlighter,
+        } = self.resolve_presentation(window, cx);
+        let config = MeasurementConfig {
+            id: self.id.clone(),
+            format,
+            source,
+            layout_style: self.style.clone(),
+            markdown_extensions: self.markdown_extensions.clone(),
+            node_config: DocumentRenderConfig {
+                style: Arc::new(style.into_owned()),
+                code_block_actions: self
+                    .code_block_actions
+                    .clone()
+                    .map(|_| reserved_code_block_actions()),
+                code_block_highlighter,
+                // Table actions determine row height, so measure them too.
+                table_actions: self.table_actions.clone(),
+                image_source: self.image_source.clone(),
+            },
+        };
+        measure_layout(config, width, window, cx)
+    }
+
     /// Create new TextView with managed state.
     pub fn new(state: &Entity<TextViewState>) -> Self {
         Self {
@@ -327,11 +506,13 @@ impl TextView {
             link_click_handler: None,
             link_hook: None,
             link_tooltip: None,
+            link_hover: None,
             task_toggle_handler: None,
             image_source: None,
             reveal_handler: None,
             markdown_extensions: Arc::default(),
             motion: None,
+            selection_change_handler: None,
         }
     }
 
@@ -357,11 +538,13 @@ impl TextView {
             link_click_handler: None,
             link_hook: None,
             link_tooltip: None,
+            link_hover: None,
             task_toggle_handler: None,
             image_source: None,
             reveal_handler: None,
             markdown_extensions: Arc::default(),
             motion: None,
+            selection_change_handler: None,
         }
     }
 
@@ -387,11 +570,13 @@ impl TextView {
             link_click_handler: None,
             link_hook: None,
             link_tooltip: None,
+            link_hover: None,
             task_toggle_handler: None,
             image_source: None,
             reveal_handler: None,
             markdown_extensions: Arc::default(),
             motion: None,
+            selection_change_handler: None,
         }
     }
 
@@ -399,7 +584,8 @@ impl TextView {
     ///
     /// Used for both rendering and intrinsic-size measurement. The returned source
     /// is authoritative: pending or failed loads never fall back to the document URL.
-    /// Without this override, images use Base's default URI and data URL handling.
+    /// Return the URL unchanged, `uri.clone().into()`, to keep Base's default URI and
+    /// data URL handling for that image.
     pub fn image_source<F>(mut self, resolver: F) -> Self
     where
         F: Fn(&gpui::SharedUri) -> gpui::ImageSource + Send + Sync + 'static,
@@ -455,6 +641,17 @@ impl TextView {
     /// `**bold**` (the Markdown source) rather than `bold`.
     pub fn selection_format(mut self, selection_format: SelectionFormat) -> Self {
         self.selection_format = selection_format;
+        self
+    }
+
+    /// Called when a selection settles (the pointer is released, or a
+    /// double or triple click selects a word or paragraph) with what was
+    /// selected, and with `None` when a reported selection is cleared.
+    pub fn on_selection_change<F>(mut self, handler: F) -> Self
+    where
+        F: Fn(Option<&TextViewSelection>, &mut Window, &mut App) + 'static,
+    {
+        self.selection_change_handler = Some(Rc::new(handler));
         self
     }
 
@@ -561,6 +758,10 @@ impl TextView {
     ///
     /// The handler receives the resolved URL and the original GPUI click event.
     /// Without a handler, links open through App::open_url.
+    ///
+    /// A primary click on a Markdown footnote reference, or on a `↩` link
+    /// back to one, scrolls the view to its target instead, and reaches
+    /// neither.
     pub fn on_link_click<F>(mut self, handler: F) -> Self
     where
         F: Fn(&SharedString, &ClickEvent, &mut Window, &mut App) + Send + Sync + 'static,
@@ -604,6 +805,20 @@ impl TextView {
         F: Fn(&SharedString, &mut Window, &mut App) -> AnyView + Send + Sync + 'static,
     {
         self.link_tooltip = Some(Arc::new(builder));
+        self
+    }
+
+    /// Call `f` with a link's URL when the pointer moves onto it, and with
+    /// `None` when it leaves the link, for an application that shows the
+    /// destination elsewhere, such as in a browser-style status line.
+    /// `None` also comes when the link goes away under the pointer: when its
+    /// text scrolls out, or the view stops being painted, as when it is
+    /// removed.
+    pub fn on_link_hover<F>(mut self, f: F) -> Self
+    where
+        F: Fn(Option<&SharedString>, &mut Window, &mut App) + Send + Sync + 'static,
+    {
+        self.link_hover = Some(Arc::new(f));
         self
     }
 
@@ -874,68 +1089,20 @@ impl Element for TextView {
 
         // Resolve the style by reference: this runs every frame, and the
         // style only reaches the state when it changed.
-        let defaults = cx.try_global::<TextViewDefaults>();
-        let theme_style;
-        let mut text_view_style = match (
-            &self.text_view_style,
-            defaults.and_then(|d| d.style.as_ref()),
-        ) {
-            (Some(style), _) | (None, Some(style)) => style,
-            (None, None) => {
-                theme_style = TextViewStyle::from_theme(&crate::Theme::global(cx));
-                &theme_style
-            }
+        let (foreground, resolved_style, code_block_highlighter) = {
+            let presentation = self.resolve_presentation(window, cx);
+            let style = presentation.style.as_ref();
+            let resolved_style =
+                (*state.read(cx).text_view_style != *style).then(|| Arc::new(style.clone()));
+            (
+                style.foreground(),
+                resolved_style,
+                presentation.code_block_highlighter,
+            )
         };
-        // Follow the text color the container sets for its surface, so rich
-        // text stays readable in a filled bubble or a selected row.
-        let surface_style;
-        let mut on_inverted_surface = false;
-        if self.text_view_style.is_none() && defaults.is_some_and(|d| d.inherit_text_color) {
-            let color = self
-                .style
-                .text
-                .color
-                .unwrap_or_else(|| window.text_style().color);
-            if color != text_view_style.foreground() {
-                on_inverted_surface = text_view_style.is_inverted_by(color);
-                surface_style = text_view_style.on_text_color(color);
-                text_view_style = &surface_style;
-            }
-        }
-        let inline_style;
-        if let Some(refinement) = &self.inline_code_style {
-            let mut style = text_view_style.inline_code_style().clone();
-            style.refine(refinement);
-            inline_style = text_view_style.clone().with_inline_code_style(style);
-            text_view_style = &inline_style;
-        }
-        let block_style;
-        if self.list_style.is_some() || self.blockquote_style.is_some() {
-            let mut style = text_view_style.clone();
-            if let Some(refinement) = &self.list_style {
-                let mut marker = style.list_style().clone();
-                marker.refine(refinement);
-                style = style.with_list_style(marker);
-            }
-            if let Some(refinement) = &self.blockquote_style {
-                let mut quote = style.blockquote_style().clone();
-                quote.refine(refinement);
-                style = style.with_blockquote_style(quote);
-            }
-            block_style = style;
-            text_view_style = &block_style;
-        }
-        let foreground = text_view_style.foreground();
-        let text_view_style = (*state.read(cx).text_view_style != *text_view_style)
-            .then(|| Arc::new(text_view_style.clone()));
-        let code_block_highlighter = self.code_block_highlighter.clone().or_else(|| {
-            defaults
-                .filter(|_| !on_inverted_surface)
-                .and_then(|d| d.code_block_highlighter.clone())
-        });
 
         state.update(cx, |state, cx| {
-            if text_view_style.is_some()
+            if resolved_style.is_some()
                 || match (&state.code_block_highlighter, &code_block_highlighter) {
                     (Some(previous), Some(next)) => !Arc::ptr_eq(previous, next),
                     (None, None) => false,
@@ -950,6 +1117,7 @@ impl Element for TextView {
             state.link_click_handler = self.link_click_handler.clone();
             state.link_hook = self.link_hook.clone();
             state.link_tooltip = self.link_tooltip.clone();
+            state.link_hover = self.link_hover.clone();
             state.task_toggle_handler = self.task_toggle_handler.clone();
             state.image_source = self.image_source.clone();
             state.set_markdown_extensions(self.markdown_extensions.clone(), cx);
@@ -957,12 +1125,14 @@ impl Element for TextView {
                 state.set_motion(motion.clone());
             }
             state.selectable = self.selectable;
+            // Only track reports while a selection handler is attached.
+            state.set_selection_reporting(self.selection_change_handler.is_some());
             state.hover_cursor = self.style.mouse_cursor;
             state.selection_format = self.selection_format;
             state.scrollable = self.scrollable;
             state.max_lines = max_lines;
-            if let Some(text_view_style) = text_view_style {
-                state.text_view_style = text_view_style;
+            if let Some(resolved_style) = resolved_style {
+                state.text_view_style = resolved_style;
             }
 
             if let Some(text) = &self.text {
@@ -981,52 +1151,48 @@ impl Element for TextView {
             text_style.line_height_in_pixels(window.rem_size()) * max_lines as f32
         });
 
-        let mut el = div()
-            .id(("text-view-scroll", state.entity_id()))
-            .key_context("TextView")
-            .track_focus(&focus_handle)
-            .when(self.scrollable, |this| this.size_full())
-            .when_some(max_lines_cap, |this, cap| this.max_h(cap).overflow_hidden())
-            .relative()
-            // Paragraphs start on the start edge; LTR keeps the inherited
-            // alignment, and the view's own style still overrides both.
-            .when(crate::LayoutDirection::global(cx).is_rtl(), |this| {
-                crate::LogicalStyledExt::text_start(this, cx)
-            })
-            .text_color(foreground)
-            .on_action(move |_: &crate::input::Copy, window, cx| {
-                let text = TextSelection::selected_text(window, cx).trim().to_string();
-                if text.is_empty() {
-                    cx.propagate();
-                    return;
-                }
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-            })
-            .on_action(window.listener_for(&state, TextViewState::on_action_select_all))
-            .map(|this| {
-                if self.scrollable {
-                    this.child(crate::ScrollBounce::new(
-                        ("text-view-bounce", state.entity_id()),
-                        &list_state,
-                        state.clone(),
-                    ))
-                } else {
-                    this.child(state.clone())
-                }
-            })
-            // Overlay controls must paint after the document, otherwise rich
-            // content and selection backgrounds cover the thumb and hitbox.
-            .when(self.scrollable, |this| {
-                this.child(
-                    div().absolute().inset_0().child(
-                        crate::Scrollbar::vertical(&list_state)
-                            .id(("text-view-scrollbar", state.entity_id()))
-                            .viewport_from_layout(),
-                    ),
-                )
-            })
-            .refine_style(&self.style)
-            .into_any_element();
+        let mut el = text_view_root(
+            ("text-view-scroll", state.entity_id()).into(),
+            foreground,
+            cx,
+        )
+        .key_context("TextView")
+        .track_focus(&focus_handle)
+        .when(self.scrollable, |this| this.size_full())
+        .when_some(max_lines_cap, |this, cap| this.max_h(cap).overflow_hidden())
+        .on_action(move |_: &crate::input::Copy, window, cx| {
+            let text = TextSelection::selected_text(window, cx).trim().to_string();
+            if text.is_empty() {
+                cx.propagate();
+                return;
+            }
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        })
+        .on_action(window.listener_for(&state, TextViewState::on_action_select_all))
+        .map(|this| {
+            if self.scrollable {
+                this.child(crate::ScrollBounce::new(
+                    ("text-view-bounce", state.entity_id()),
+                    &list_state,
+                    state.clone(),
+                ))
+            } else {
+                this.child(state.clone())
+            }
+        })
+        // Overlay controls must paint after the document, otherwise rich
+        // content and selection backgrounds cover the thumb and hitbox.
+        .when(self.scrollable, |this| {
+            this.child(
+                div().absolute().inset_0().child(
+                    crate::Scrollbar::vertical(&list_state)
+                        .id(("text-view-scrollbar", state.entity_id()))
+                        .viewport_from_layout(),
+                ),
+            )
+        })
+        .refine_style(&text_cursor_over_text_only(&self.style))
+        .into_any_element();
         let layout_id = el.request_layout(window, cx);
         (layout_id, TextViewLayoutState { state, element: el })
     }
@@ -1121,10 +1287,43 @@ impl Element for TextView {
         cx: &mut App,
     ) {
         let state = &request_layout.state;
-        if self.selectable {
-            state.read(cx).selection_adapter.begin_frame();
+        let hit_test = state.read(cx).hit_testable.then(|| {
+            let painted = window
+                .use_keyed_state(
+                    ElementId::NamedInteger(
+                        "text-view-hit-test".into(),
+                        state.entity_id().as_u64(),
+                    ),
+                    cx,
+                    |_, _| PaintedMarker,
+                )
+                .downgrade();
+            let mut shown = bounds.intersect(&window.content_mask().bounds);
+            if let Some(clip_bottom) = prepaint.clip_bottom {
+                shown.size.height = shown
+                    .size
+                    .height
+                    .min((clip_bottom - shown.top()).max(Pixels::ZERO));
+            }
+            PaintedHitTest::new(painted, shown, state.read(cx).committed_revision())
+        });
+        if self.selectable || hit_test.is_some() {
+            state.read(cx).selection_adapter.begin_frame(hit_test);
         }
 
+        // While this view reports link hovers, a marker lives as long as it
+        // is painted, and the link under the pointer must be painted under it.
+        if state.read(cx).link_hover.is_some() {
+            let marker = window.use_keyed_state(
+                ElementId::NamedInteger("text-view-link-hover".into(), state.entity_id().as_u64()),
+                cx,
+                |_, _| LinkHoverMarker,
+            );
+            state.update(cx, |state, _| {
+                state.link_hover_marker = Some(marker.downgrade());
+                state.link_hover_painted = false;
+            });
+        }
         GlobalState::global(cx).push_text_view_state(state.clone());
         if let Some(clip_bottom) = prepaint.clip_bottom {
             // Snap the `max_lines` clip to the last whole line that fits, so a
@@ -1139,6 +1338,37 @@ impl Element for TextView {
             request_layout.element.paint(window, cx);
         }
         GlobalState::global(cx).pop_text_view_state();
+
+        // The link under the pointer in this rendering of the view was not
+        // painted under it, as when its paragraph scrolled out: it is gone.
+        let lost = {
+            let state = state.read(cx);
+            state.link_hover.is_some()
+                && !state.link_hover_painted
+                && state
+                    .link_tooltip_target
+                    .as_ref()
+                    .is_some_and(|((_, owner), _)| bounds.intersects(owner))
+        };
+        if lost {
+            let window_handle = window.window_handle();
+            state.update(cx, |state, cx| {
+                state.link_hover_watch = None;
+                state.report_link_hover_gone(window_handle, cx);
+            });
+        }
+
+        // A multi-click becomes a range only as its text paints, so
+        // the selection is read after the document has painted.
+        if let Some(handler) = &self.selection_change_handler
+            && state.read(cx).selection_report_pending
+            && let Some(selection) = state.update(cx, |state, cx| state.take_selection_report(cx))
+        {
+            let handler = handler.clone();
+            window.defer(cx, move |window, cx| {
+                handler(selection.as_ref(), window, cx)
+            });
+        }
 
         // Every list has scrolled by now, so the line of a reveal is where
         // it ends up this frame.
@@ -1679,6 +1909,142 @@ mod tests {
             .to_string()
     }
 
+    /// The rows of `markdown` laid out 160px wide, top to bottom, one region
+    /// per row, and the window to click them in.
+    fn rows_of<'a>(
+        markdown: &'static str,
+        cx: &'a mut TestAppContext,
+    ) -> (
+        Entity<InlinePluginTestRoot>,
+        &'a mut VisualTestContext,
+        Vec<Bounds<Pixels>>,
+    ) {
+        cx.update(crate::init);
+        let (root, cx) = cx.add_window_view(|_, cx| InlinePluginTestRoot {
+            text_view: cx.new(|cx| TextViewState::markdown(markdown, cx)),
+            width: px(160.),
+            font_size: px(16.),
+            source_format: false,
+            prepared_size: None,
+        });
+        let cx: &mut VisualTestContext = cx;
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let mut rows: Vec<Bounds<Pixels>> = Vec::new();
+        for region in root.read_with(cx, |root, cx| {
+            root.text_view.read(cx).selection_adapter.text_bounds()
+        }) {
+            if rows
+                .iter()
+                .all(|row| (row.top() - region.top()).abs() > px(4.))
+            {
+                rows.push(region);
+            }
+        }
+        rows.sort_by(|a, b| a.top().partial_cmp(&b.top()).unwrap());
+        (root, cx, rows)
+    }
+
+    /// Clicks `times` in a row at `position`, as a reader's multi-click
+    /// arrives (click counts 1, 2, 3...), and returns what is selected.
+    fn click_times(
+        times: usize,
+        root: &Entity<InlinePluginTestRoot>,
+        position: gpui::Point<Pixels>,
+        cx: &mut VisualTestContext,
+    ) -> String {
+        for click_count in 1..=times {
+            cx.simulate_event(MouseDownEvent {
+                position,
+                modifiers: Modifiers::default(),
+                button: MouseButton::Left,
+                click_count,
+                first_mouse: false,
+            });
+            cx.simulate_event(MouseUpEvent {
+                position,
+                modifiers: Modifiers::default(),
+                button: MouseButton::Left,
+                click_count,
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        root.read_with(cx, |root, cx| root.text_view.read(cx).selected_text())
+            .trim()
+            .to_string()
+    }
+
+    const HARD_BREAKS: &str = "Short first line\\\nA second line that keeps going until it wraps onto rows.\\\nLast line.";
+
+    /// Three clicks in a paragraph with hard line breaks select the line
+    /// under the pointer, between its breaks and across the rows it wraps
+    /// to, not the paragraph, as a browser and a platform text view do.
+    #[gpui::test]
+    fn triple_click_selects_the_line_between_hard_breaks(cx: &mut TestAppContext) {
+        let (root, cx, rows) = rows_of(HARD_BREAKS, cx);
+        assert!(rows.len() >= 4, "the second line wraps: {rows:?}");
+        let second_line = "A second line that keeps going until it wraps onto rows.";
+        // Its first row, and a later row it wraps onto.
+        assert_eq!(click_times(3, &root, rows[1].center(), cx), second_line);
+        assert_eq!(click_times(3, &root, rows[2].center(), cx), second_line);
+        // A fourth click keeps the line.
+        assert_eq!(click_times(4, &root, rows[2].center(), cx), second_line);
+        assert_eq!(
+            click_times(3, &root, rows[0].center(), cx),
+            "Short first line"
+        );
+        let last = *rows.last().unwrap();
+        assert_eq!(click_times(3, &root, last.center(), cx), "Last line.");
+        // Past a line's end, beside it: that line.
+        let beside = point(last.right() + px(24.), last.center().y);
+        assert_eq!(click_times(3, &root, beside, cx), "Last line.");
+    }
+
+    /// A drag after three clicks extends the selection by whole lines.
+    #[gpui::test]
+    fn a_drag_after_three_clicks_extends_by_lines(cx: &mut TestAppContext) {
+        let (root, cx, rows) = rows_of(HARD_BREAKS, cx);
+        let first = rows[0].center();
+        for click_count in 1..=2 {
+            cx.simulate_event(MouseDownEvent {
+                position: first,
+                modifiers: Modifiers::default(),
+                button: MouseButton::Left,
+                click_count,
+                first_mouse: false,
+            });
+            cx.simulate_event(MouseUpEvent {
+                position: first,
+                modifiers: Modifiers::default(),
+                button: MouseButton::Left,
+                click_count,
+            });
+        }
+        cx.simulate_event(MouseDownEvent {
+            position: first,
+            modifiers: Modifiers::default(),
+            button: MouseButton::Left,
+            click_count: 3,
+            first_mouse: false,
+        });
+        // Into the middle of the second line's first row.
+        let into_second = point(rows[1].left() + px(20.), rows[1].center().y);
+        cx.simulate_mouse_move(into_second, MouseButton::Left, Modifiers::default());
+        cx.simulate_event(MouseUpEvent {
+            position: into_second,
+            modifiers: Modifiers::default(),
+            button: MouseButton::Left,
+            click_count: 3,
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let selected = root.read_with(cx, |root, cx| root.text_view.read(cx).selected_text());
+        assert_eq!(
+            selected.trim(),
+            "Short first line\nA second line that keeps going until it wraps onto rows."
+        );
+    }
+
     #[gpui::test]
     fn triple_click_selects_a_wrapped_paragraph_with_inline_code(cx: &mut TestAppContext) {
         assert_eq!(
@@ -1942,6 +2308,68 @@ mod tests {
         );
     }
 
+    /// An app that only governs remote images returns every other URL as it
+    /// came, and a `data:` image is then decoded as without a resolver (#4316).
+    #[gpui::test]
+    fn image_source_that_returns_a_data_url_unchanged_keeps_it_decoded(cx: &mut TestAppContext) {
+        use crate::test_support::sized_image_source;
+        use gpui::{Image, ImageFormat, ImageSource};
+        use std::sync::Mutex;
+
+        // A 1x1 blue PNG, unlike the test above, as the asset cache is keyed by
+        // the image bytes.
+        const PNG_BASE64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC";
+        let data_url = format!("data:image/png;base64,{PNG_BASE64}");
+        let bytes = data_url::DataUrl::process(&data_url)
+            .unwrap()
+            .decode_to_vec()
+            .unwrap()
+            .0;
+        // One image inside a text line, one alone in its paragraph.
+        let markdown = format!(
+            "Inline ![dot]({data_url}) and ![remote](https://example.com/a.png)\n\n![dot]({data_url})"
+        );
+
+        cx.update(crate::init);
+        let asked = Arc::new(Mutex::new(std::collections::BTreeSet::new()));
+        let declined = sized_image_source(8, 8);
+        let image_source = Arc::new({
+            let asked = asked.clone();
+            move |uri: &gpui::SharedUri| -> ImageSource {
+                asked.lock().unwrap().insert(uri.to_string());
+                if uri.starts_with("data:") {
+                    uri.clone().into()
+                } else {
+                    declined(uri)
+                }
+            }
+        });
+        let (_, cx) =
+            cx.add_window_view(|_, cx| ImageSourceTestRoot::new(&markdown, image_source, cx));
+        let cx: &mut VisualTestContext = cx;
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        assert_eq!(
+            *asked.lock().unwrap(),
+            [data_url.clone(), "https://example.com/a.png".to_string()].into(),
+            "the resolver still sees every image",
+        );
+        let decoded = ImageSource::Image(Arc::new(Image::from_bytes(ImageFormat::Png, bytes)));
+        cx.update(|_, cx| {
+            assert!(decoded.is_asset_cached(cx), "the data URL is decoded");
+            assert!(
+                !ImageSource::from(gpui::SharedUri::from(data_url)).is_asset_cached(cx),
+                "the data URL must not reach the HTTP loader",
+            );
+            assert!(
+                !ImageSource::from(gpui::SharedUri::from("https://example.com/a.png"))
+                    .is_asset_cached(cx),
+                "a declined remote image must not be requested",
+            );
+        });
+    }
+
     #[gpui::test]
     fn unstyled_text_view_uses_base_tokens_for_link_and_input_selection(cx: &mut TestAppContext) {
         cx.update(crate::init);
@@ -2187,6 +2615,128 @@ mod tests {
         assert_eq!(copied.trim(), "Cell A");
     }
 
+    /// An HTML cell is placed by its own `align`, whatever the cells above it
+    /// in the column have.
+    #[gpui::test]
+    fn html_table_cells_follow_their_own_align(cx: &mut TestAppContext) {
+        struct HtmlTableRoot {
+            text_view: Entity<TextViewState>,
+        }
+
+        impl Render for HtmlTableRoot {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                // The underline is painted under the glyphs, so it shows
+                // where the text is drawn.
+                div()
+                    .w(px(520.))
+                    .underline()
+                    .child(TextView::new(&self.text_view))
+            }
+        }
+
+        cx.update(crate::init);
+        let (_, cx) = cx.add_window_view(|_, cx| HtmlTableRoot {
+            text_view: cx.new(|cx| {
+                TextViewState::html(
+                    r#"<table>
+                        <tr><th>A wide header cell</th></tr>
+                        <tr><td align="center">ok</td></tr>
+                        <tr><td align="middle">ok</td></tr>
+                        <tr><td align="RIGHT">ok</td></tr>
+                        <tr><td align="left">ok</td></tr>
+                        <tr><td>ok</td></tr>
+                    </table>"#,
+                    cx,
+                )
+            }),
+        });
+        let cx: &mut VisualTestContext = cx;
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let mut underlines = cx.update(|window, _| {
+            let scale_factor = window.scale_factor();
+            window
+                .painted_underlines()
+                .into_iter()
+                .map(|underline| underline.bounds.map(|value| px(value.0 / scale_factor)))
+                .collect::<Vec<_>>()
+        });
+        underlines.sort_by(|a, b| a.top().partial_cmp(&b.top()).expect("finite bounds"));
+        let [head, center, middle, right, left, unset] = underlines[..] else {
+            panic!("expected one underline per cell, got {underlines:?}");
+        };
+        assert!((left.left() - head.left()).abs() < px(1.));
+        assert!((unset.left() - head.left()).abs() < px(1.));
+        assert!(center.left() > left.left() + px(1.));
+        assert!((middle.left() - center.left()).abs() < px(1.));
+        let (half, whole) = (center.left() - left.left(), right.left() - left.left());
+        assert!((whole - half * 2.).abs() < px(1.), "{half:?} {whole:?}");
+        assert!(right.right() > head.right());
+    }
+
+    /// A cell laid out as an inline flow has every line placed by the
+    /// alignment, and its text is selected where it is painted.
+    #[gpui::test]
+    fn aligned_inline_flow_cells_place_and_select_each_line(cx: &mut TestAppContext) {
+        struct FlowTableRoot {
+            text_view: Entity<TextViewState>,
+        }
+
+        impl Render for FlowTableRoot {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .w(px(520.))
+                    .underline()
+                    .child(crate::TextSelectionLayer)
+                    .child(TextView::new(&self.text_view))
+            }
+        }
+
+        cx.update(crate::init);
+        for (align, share) in [("center", 0.5), ("right", 1.)] {
+            let html = format!(
+                r#"<table><tr><td align="{align}"><code>ab</code><br>a longer line</td></tr></table>"#
+            );
+            let (root, cx) = cx.add_window_view(|_, cx| FlowTableRoot {
+                text_view: cx.new(|cx| TextViewState::html(&html, cx)),
+            });
+            let cx: &mut VisualTestContext = cx;
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+
+            let mut underlines = cx.update(|window, _| {
+                let scale_factor = window.scale_factor();
+                window
+                    .painted_underlines()
+                    .into_iter()
+                    .map(|underline| underline.bounds.map(|value| px(value.0 / scale_factor)))
+                    .collect::<Vec<_>>()
+            });
+            underlines.sort_by(|a, b| a.top().partial_cmp(&b.top()).expect("finite bounds"));
+            let [short, long] = underlines[..] else {
+                panic!("expected one underline per line, got {underlines:?}");
+            };
+            let slack = long.size.width - short.size.width;
+            assert!(slack > px(20.), "{underlines:?}");
+            // The code's padding is part of its line, not of its underline.
+            let offset = short.left() - long.left();
+            assert!((offset - slack * share).abs() < px(8.), "{underlines:?}");
+
+            let y = short.top() - px(4.);
+            let start = point(short.left() + px(0.1), y);
+            let end = point(short.right() - px(0.1), y);
+            cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let selected = root.read_with(cx, |root, cx| root.text_view.read(cx).selected_text());
+            assert_eq!(selected.trim(), "ab");
+        }
+    }
+
     /// Text in a right-aligned or centered column is selected where it is
     /// painted: a drag over it selects it, and the highlight covers it.
     #[gpui::test]
@@ -2283,6 +2833,79 @@ mod tests {
                 "the highlight {highlights:?} must cover the text above {underline:?}"
             );
         }
+    }
+
+    /// A cell shorter than its row is drawn in the middle of the row, as
+    /// browsers draw a table cell (`vertical-align: middle`).
+    #[gpui::test]
+    fn table_cell_content_is_vertically_centered_in_a_taller_row(cx: &mut TestAppContext) {
+        struct TallRowRoot {
+            text_view: Entity<TextViewState>,
+        }
+
+        impl Render for TallRowRoot {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .w(px(260.))
+                    .underline()
+                    .child(TextView::new(&self.text_view))
+            }
+        }
+
+        cx.update(crate::init);
+        let (_root, cx) = cx.add_window_view(|_, cx| TallRowRoot {
+            text_view: cx.new(|cx| {
+                TextViewState::markdown(
+                    "| Name | Notes |\n| --- | --- |\n| x | one two three four five six seven eight nine ten eleven twelve |",
+                    cx,
+                )
+            }),
+        });
+        let cx: &mut VisualTestContext = cx;
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let underlines = cx.update(|window, _| {
+            let scale_factor = window.scale_factor();
+            window
+                .painted_underlines()
+                .into_iter()
+                .map(|underline| underline.bounds.map(|value| px(value.0 / scale_factor)))
+                .collect::<Vec<_>>()
+        });
+        let header_bottom = underlines
+            .iter()
+            .map(|underline| underline.bottom())
+            .min()
+            .expect("the header is underlined");
+        let body = underlines
+            .iter()
+            .filter(|underline| underline.top() > header_bottom + px(4.))
+            .collect::<Vec<_>>();
+        let short = body
+            .iter()
+            .min_by(|a, b| a.left().partial_cmp(&b.left()).expect("finite bounds"))
+            .expect("the short cell is underlined");
+        let notes = body
+            .iter()
+            .filter(|underline| underline.left() > short.right())
+            .collect::<Vec<_>>();
+        let first = notes
+            .iter()
+            .map(|u| u.top())
+            .min()
+            .expect("notes are drawn");
+        let last = notes
+            .iter()
+            .map(|u| u.top())
+            .max()
+            .expect("notes are drawn");
+        assert!(last > first + px(10.), "the notes must wrap: {notes:?}");
+        let middle = (first + last) / 2.;
+        assert!(
+            (short.top() - middle).abs() < px(2.),
+            "the short cell {short:?} must be in the middle of the row's lines {notes:?}"
+        );
     }
 
     struct CellSelectionTestRoot {
@@ -2432,11 +3055,10 @@ mod tests {
 
     impl InlineImageTextViewTestRoot {
         fn new(cx: &mut Context<Self>) -> Self {
+            // No alt text: the test client cannot fetch the image, and a
+            // broken image with alt text is as wide as that text.
             let text_view = cx.new(|cx| {
-                TextViewState::markdown(
-                    "Build Status ![inline image](https://example.com/image.svg) after",
-                    cx,
-                )
+                TextViewState::markdown("Build Status ![](https://example.com/image.svg) after", cx)
             });
             Self { text_view }
         }
@@ -2544,6 +3166,46 @@ mod tests {
             gap > px(180.),
             "the image reserves its intrinsic width, not a line-height placeholder; gap {gap:?}"
         );
+    }
+
+    /// A paragraph that is only an image still lays the image on a line, as
+    /// a browser draws `<img>`: the line's room below the baseline is under
+    /// it, so the next paragraph starts where it would with a word beside
+    /// the image (#4787). The plain image path drew a bare image box, and
+    /// the next paragraph came up by that room.
+    #[gpui::test]
+    fn image_alone_in_a_paragraph_keeps_the_room_below_the_line(cx: &mut TestAppContext) {
+        use crate::test_support::sized_image_source;
+
+        fn next_paragraph_top(markdown: &str, cx: &mut TestAppContext) -> Pixels {
+            let image_source = Arc::new(sized_image_source(64, 64));
+            let markdown = markdown.to_string();
+            let (content, cx) = cx.add_window_view(move |_, cx| {
+                ImageSourceTestRoot::new(&markdown, image_source, cx)
+            });
+            let cx: &mut VisualTestContext = cx;
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let bounds = content.read_with(cx, |content, cx| {
+                content.text_view.read(cx).selection_adapter.text_bounds()
+            });
+            bounds.last().expect("the next paragraph is painted").top()
+        }
+
+        cx.update(crate::init);
+        for height in [40, 20] {
+            let img = format!("<img src=\"test://a\" height=\"{height}\">");
+            let alone = next_paragraph_top(&format!("{img}\n\nNext"), cx);
+            let with_word = next_paragraph_top(&format!("{img} a\n\nNext"), cx);
+            assert_eq!(
+                alone, with_word,
+                "a {height}px image alone has the same room below it as one beside a word"
+            );
+            assert!(
+                alone > px(height as f32),
+                "the next paragraph starts below the {height}px image: {alone:?}"
+            );
+        }
     }
 
     /// An image wider than the view is narrowed to the wrap width, so the
@@ -2811,6 +3473,130 @@ mod tests {
             wheel_at(cx, CODE_HEIGHT * 2.5);
             draw(cx);
             assert_ne!(edges(cx).1, paragraph_top, "actions: {actions}");
+        }
+    }
+
+    struct SidewaysCodeRoot {
+        text_view: Entity<TextViewState>,
+        actions: bool,
+    }
+
+    impl Render for SidewaysCodeRoot {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            // Long lines stay whole and scroll instead of wrapping.
+            let mut code_block = StyleRefinement::default()
+                .px(px(16.))
+                .border_1()
+                .whitespace_nowrap();
+            code_block.overflow.x = Some(Overflow::Scroll);
+
+            div().w(px(320.)).h(px(200.)).child(
+                TextView::new(&self.text_view)
+                    .style(TextViewStyle::default().with_code_block(code_block))
+                    .when(self.actions, |this| {
+                        this.code_block_actions(|_, _, _| {
+                            div().debug_selector(|| "code-action".into()).child("Copy")
+                        })
+                    })
+                    .scrollable(true),
+            )
+        }
+    }
+
+    /// A window with a code block of `code`, its `overflow.x` set to scroll,
+    /// first in a scrolling view with paragraphs below it.
+    fn sideways_code_block<'a>(
+        cx: &'a mut TestAppContext,
+        code: &str,
+        actions: bool,
+    ) -> (Entity<SidewaysCodeRoot>, &'a mut VisualTestContext) {
+        cx.update(crate::init);
+        let tail = "Paragraph after the code.\n\n".repeat(20);
+        let markdown = format!("```\n{code}\n```\n\n{tail}");
+        let (root, cx) = cx.add_window_view(|_, cx| SidewaysCodeRoot {
+            text_view: cx.new(|cx| TextViewState::markdown(&markdown, cx)),
+            actions,
+        });
+        let cx: &mut VisualTestContext = cx;
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        (root, cx)
+    }
+
+    /// Where the code's first character is painted, clipped or not.
+    fn first_char(
+        root: &Entity<SidewaysCodeRoot>,
+        cx: &mut VisualTestContext,
+    ) -> gpui::Point<Pixels> {
+        root.read_with(cx, |root, cx| {
+            root.text_view
+                .read(cx)
+                .selection_adapter
+                .first_text_position(0)
+        })
+    }
+
+    fn wheel_over_code(cx: &mut VisualTestContext, delta: gpui::Point<Pixels>) {
+        cx.simulate_event(gpui::ScrollEvent {
+            position: point(px(40.), px(20.)),
+            delta: gpui::ScrollDelta::Pixels(delta),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
+    #[gpui::test]
+    fn short_code_block_does_not_scroll_sideways(cx: &mut TestAppContext) {
+        // The actions sit in the block's padding; they must not count as
+        // content wider than the code.
+        for actions in [false, true] {
+            let (root, cx) = sideways_code_block(cx, "let x = 1;", actions);
+            let line = first_char(&root, cx);
+
+            wheel_over_code(cx, point(px(-40.), px(0.)));
+            assert_eq!(first_char(&root, cx).x, line.x, "actions: {actions}");
+        }
+    }
+
+    #[gpui::test]
+    fn vertical_wheel_over_a_code_block_scrolls_the_view(cx: &mut TestAppContext) {
+        let long = "x".repeat(200);
+        for (code, actions) in [
+            ("let x = 1;", false),
+            ("let x = 1;", true),
+            (long.as_str(), false),
+            (long.as_str(), true),
+        ] {
+            let (root, cx) = sideways_code_block(cx, code, actions);
+            let line = first_char(&root, cx);
+            let action = cx.debug_bounds("code-action");
+
+            // The view scrolls; the code doesn't move sideways.
+            wheel_over_code(cx, point(px(0.), px(-10.)));
+            let moved = first_char(&root, cx);
+            assert_eq!(moved.x, line.x, "{code:.10} actions: {actions}");
+            assert_eq!(moved.y, line.y - px(10.), "{code:.10} actions: {actions}");
+            assert_eq!(
+                cx.debug_bounds("code-action").map(|b| b.left()),
+                action.map(|b| b.left()),
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn horizontal_wheel_scrolls_a_wide_code_block(cx: &mut TestAppContext) {
+        for actions in [false, true] {
+            let (root, cx) = sideways_code_block(cx, &"x".repeat(200), actions);
+            let line = first_char(&root, cx);
+            let action = cx.debug_bounds("code-action");
+
+            wheel_over_code(cx, point(px(-40.), px(0.)));
+            let moved = first_char(&root, cx);
+            assert_eq!(moved.x, line.x - px(40.), "actions: {actions}");
+            assert_eq!(moved.y, line.y, "actions: {actions}");
+            // The actions hold their corner while the code moves.
+            assert_eq!(cx.debug_bounds("code-action"), action);
         }
     }
 
@@ -3562,6 +4348,16 @@ mod tests {
             ["3.", "4."]
         );
 
+        // An item without content keeps its number.
+        assert_eq!(
+            shaped_markers(Format::Markdown, "1. one\n2.\n3. three"),
+            ["1.", "2.", "3."]
+        );
+        assert_eq!(
+            shaped_markers(Format::Html, "<ol><li>one</li><li></li><li>three</li></ol>"),
+            ["1.", "2.", "3."]
+        );
+
         let nested_starts_at_four = "1. outer\n\n   4. nested\n   5. again";
         assert_eq!(
             shaped_markers(Format::Markdown, nested_starts_at_four),
@@ -3693,6 +4489,62 @@ mod tests {
         }
     }
 
+    /// `mc<sup>2</sup>` is a plain paragraph apart from the script mark. The
+    /// digit must paint smaller and higher than `mc`; the plain `Inline` path
+    /// draws both at the body size on the same baseline.
+    #[test]
+    fn superscript_digit_paints_smaller_and_higher_than_its_body() {
+        use crate::text::inline::test_fonts::WideMonoTextSystem;
+        use gpui::TestApp;
+
+        struct ScriptRoot {
+            text_view: Entity<TextViewState>,
+        }
+
+        impl Render for ScriptRoot {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().w(px(600.)).child(TextView::new(&self.text_view))
+            }
+        }
+
+        let mut app = TestApp::with_text_system(Arc::new(WideMonoTextSystem));
+        app.update(crate::init);
+        let mut window = app.open_window(|_, cx| ScriptRoot {
+            text_view: cx.new(|cx| TextViewState::markdown("mc<sup>2</sup>", cx)),
+        });
+        window.draw();
+        app.run_until_parked();
+        window.draw();
+        let (body, digit) = window.update(|_, window, _| {
+            let painted = crate::test_support::texts(window);
+            let find = |label: &str| {
+                painted
+                    .iter()
+                    .find(|text| text.text() == label)
+                    .map(|text| text.bounds())
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "no painted run {label:?}; painted {:?}",
+                            painted.iter().map(|text| text.text()).collect::<Vec<_>>()
+                        )
+                    })
+            };
+            (find("mc"), find("2"))
+        });
+        assert!(
+            digit.size.height < body.size.height,
+            "painted 2 height {:?} must be smaller than mc {:?}",
+            digit.size,
+            body.size,
+        );
+        assert!(
+            digit.origin.y < body.origin.y,
+            "painted 2 top {:?} must sit above mc {:?}",
+            digit.origin,
+            body.origin,
+        );
+    }
+
     #[test]
     fn inline_code_fragment_does_not_paint_past_its_reserved_row() {
         use crate::text::inline::test_fonts::{MONO, WideMonoTextSystem};
@@ -3755,6 +4607,74 @@ mod tests {
         );
     }
 
+    /// A paragraph with inline code is an `InlineFlow`, which lines its rows
+    /// up with the `align` of the HTML block around it as plain text does.
+    #[test]
+    fn inline_code_paragraph_follows_the_align_of_an_open_div() {
+        use crate::text::inline::test_fonts::{MONO, WideMonoTextSystem};
+        use gpui::TestApp;
+
+        const TEXT_BACKGROUND: u32 = 0x20f0b0;
+
+        struct MarkdownRoot {
+            text_view: Entity<TextViewState>,
+        }
+
+        impl Render for MarkdownRoot {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .w(px(640.))
+                    .text_bg(gpui::rgb(TEXT_BACKGROUND))
+                    .child(TextView::new(&self.text_view))
+            }
+        }
+
+        let mut app = TestApp::with_text_system(Arc::new(WideMonoTextSystem));
+        app.update(|cx| {
+            crate::init(cx);
+            crate::Theme::global_mut(cx).tokens.typography.mono = MONO.into();
+        });
+        for align in ["center", "right"] {
+            let source = format!(
+                "<div align=\"{align}\">\n\n**Markdown** inside an open `<div>` block\n\n</div>"
+            );
+            let mut window = app.open_window(|_, cx| MarkdownRoot {
+                text_view: cx.new(|cx| TextViewState::markdown(&source, cx)),
+            });
+            window.draw();
+            app.run_until_parked();
+            window.draw();
+
+            let (view_bounds, painted) = window.update(|root, window, cx| {
+                let view_bounds = root
+                    .text_view
+                    .read(cx)
+                    .bounds()
+                    .scale(window.scale_factor());
+                let text_background: gpui::Background = gpui::rgb(TEXT_BACKGROUND).into();
+                let painted = window
+                    .painted_quads()
+                    .into_iter()
+                    .filter(|quad| quad.background == text_background)
+                    .map(|quad| quad.bounds)
+                    .collect::<Vec<_>>();
+                (view_bounds, painted)
+            });
+
+            let left = painted.iter().map(|bounds| bounds.left()).min().unwrap();
+            let right = painted.iter().map(|bounds| bounds.right()).max().unwrap();
+            let (left_gap, right_gap) = (left - view_bounds.left(), view_bounds.right() - right);
+            let misalignment = match align {
+                "center" => left_gap - right_gap,
+                _ => right_gap,
+            };
+            assert!(
+                left_gap.0 > 100. && misalignment.0.abs() <= 1.,
+                "{align}: the text paints from {left:?} to {right:?} in {view_bounds:?}"
+            );
+        }
+    }
+
     #[test]
     fn table_row_backgrounds_follow_the_frame_corner_radius() {
         use gpui::TestApp;
@@ -3806,9 +4726,7 @@ mod tests {
                 let quad = window
                     .painted_quads()
                     .into_iter()
-                    .find(|quad| {
-                        quad.background == head && quad.corner_radii != Default::default()
-                    })
+                    .find(|quad| quad.background == head && quad.corner_radii != Default::default())
                     .unwrap_or_else(|| panic!("{mode}: the header background quad is painted"));
                 (quad, window.scale_factor())
             });
@@ -4209,10 +5127,168 @@ mod tests {
     }
 
     #[gpui::test]
+    fn link_hover_reports_entering_and_leaving_a_link(cx: &mut TestAppContext) {
+        type Seen = Arc<std::sync::Mutex<Vec<Option<String>>>>;
+        struct Root {
+            view: Entity<TextViewState>,
+            seen: Seen,
+        }
+        impl Render for Root {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let seen = self.seen.clone();
+                div().child(TextView::new(&self.view).w(px(400.)).on_link_hover(
+                    move |url, _, _| {
+                        seen.lock().unwrap().push(url.map(|url| url.to_string()));
+                    },
+                ))
+            }
+        }
+        cx.update(crate::init);
+        let seen: Seen = Arc::default();
+        let (root, cx) = cx.add_window_view({
+            let seen = seen.clone();
+            move |_, cx| Root {
+                seen,
+                view: cx.new(|cx| {
+                    TextViewState::markdown("[a link](https://example.com/a) and text", cx)
+                }),
+            }
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let rows = root.read_with(cx, |root, cx| {
+            root.view.read(cx).selection_adapter.text_bounds()
+        });
+        let row = rows[0];
+        let on_link = point(row.left() + px(4.), row.center().y);
+        cx.update(|window, cx| window.simulate_mouse_move(on_link, cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        assert_eq!(
+            seen.lock().unwrap().last(),
+            Some(&Some("https://example.com/a".to_string()))
+        );
+        cx.update(|window, cx| window.simulate_mouse_move(point(px(390.), px(300.)), cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        assert_eq!(seen.lock().unwrap().last(), Some(&None));
+    }
+
+    /// A view reporting link hovers in a 200px scrolling box, shown or not.
+    struct LinkHoverRoot {
+        view: Entity<TextViewState>,
+        seen: Arc<std::sync::Mutex<Vec<Option<String>>>>,
+        shown: bool,
+    }
+
+    impl Render for LinkHoverRoot {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let seen = self.seen.clone();
+            div().w(px(400.)).h(px(200.)).when(self.shown, |root| {
+                root.child(
+                    TextView::new(&self.view)
+                        .on_link_hover(move |url, _, _| {
+                            seen.lock().unwrap().push(url.map(|url| url.to_string()));
+                        })
+                        .scrollable(true),
+                )
+            })
+        }
+    }
+
+    /// The window and root of a [`LinkHoverRoot`] with the pointer on its
+    /// first link, which it has reported.
+    fn hover_first_link(
+        cx: &mut TestAppContext,
+    ) -> (Entity<LinkHoverRoot>, &mut VisualTestContext) {
+        cx.update(crate::init);
+        let tail = "Another paragraph to scroll past.\n\n".repeat(40);
+        let markdown = format!("[a link](https://example.com/a) and text\n\n{tail}");
+        let (root, cx) = cx.add_window_view(move |_, cx| LinkHoverRoot {
+            view: cx.new(|cx| TextViewState::markdown(&markdown, cx)),
+            seen: Arc::default(),
+            shown: true,
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let row = root.read_with(cx, |root, cx| {
+            root.view.read(cx).selection_adapter.text_bounds()
+        })[0];
+        let on_link = point(row.left() + px(4.), row.center().y);
+        cx.update(|window, cx| window.simulate_mouse_move(on_link, cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        let seen = root.read_with(cx, |root, _| root.seen.lock().unwrap().clone());
+        assert_eq!(
+            seen.last(),
+            Some(&Some("https://example.com/a".to_string()))
+        );
+        (root, cx)
+    }
+
+    /// A link that scrolls out from under the pointer reports `None`, though
+    /// the pointer never left it.
+    #[gpui::test]
+    fn link_hover_reports_none_when_the_link_scrolls_out(cx: &mut TestAppContext) {
+        let (root, cx) = hover_first_link(cx);
+        for _ in 0..10 {
+            cx.simulate_event(gpui::ScrollEvent {
+                position: point(px(20.), px(100.)),
+                delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-60.))),
+                ..Default::default()
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+        }
+        let seen = root.read_with(cx, |root, _| root.seen.lock().unwrap().clone());
+        assert_eq!(seen.last(), Some(&None), "{seen:?}");
+        assert_eq!(
+            seen.iter().filter(|url| url.is_none()).count(),
+            1,
+            "{seen:?}"
+        );
+    }
+
+    /// A view removed while a link of it is hovered reports `None`.
+    #[gpui::test]
+    fn link_hover_reports_none_when_the_view_is_removed(cx: &mut TestAppContext) {
+        let (root, cx) = hover_first_link(cx);
+        root.update(cx, |root, cx| {
+            root.shown = false;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        let seen = root.read_with(cx, |root, _| root.seen.lock().unwrap().clone());
+        assert_eq!(seen.last(), Some(&None), "{seen:?}");
+    }
+
+    #[gpui::test]
     fn markdown_link_opens_url_without_handler(cx: &mut TestAppContext) {
         cx.update(crate::init);
         let (_, cx) =
             cx.add_window_view(|_, cx| TextViewTestRoot::new("[example](https://example.com)", cx));
+        let cx: &mut VisualTestContext = cx;
+
+        cx.simulate_click(point(px(10.), px(10.)), Modifiers::default());
+
+        assert_eq!(cx.opened_url(), Some("https://example.com".to_string()));
+    }
+
+    /// A reference link opens the definition written anywhere in the document.
+    #[gpui::test]
+    fn markdown_reference_link_opens_its_definition(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let (_, cx) = cx.add_window_view(|_, cx| {
+            TextViewTestRoot::new("[example][ref]\n\n[ref]: https://example.com", cx)
+        });
         let cx: &mut VisualTestContext = cx;
 
         cx.simulate_click(point(px(10.), px(10.)), Modifiers::default());
@@ -4239,6 +5315,135 @@ mod tests {
         );
 
         assert_eq!(cx.opened_url(), None);
+    }
+
+    #[gpui::test]
+    fn links_are_tab_stops_activated_by_enter(cx: &mut TestAppContext) {
+        use std::sync::{Arc, Mutex};
+
+        struct LinkRoot {
+            text_view: Entity<TextViewState>,
+            clicks: Arc<Mutex<Vec<(SharedString, bool)>>>,
+        }
+
+        impl Render for LinkRoot {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut Context<Self>,
+            ) -> impl IntoElement {
+                let clicks = self.clicks.clone();
+                div()
+                    .w(px(400.))
+                    .child(
+                        TextView::new(&self.text_view).on_link_click(move |url, event, _, _| {
+                            clicks
+                                .lock()
+                                .unwrap()
+                                .push((url.clone(), event.is_keyboard()));
+                        }),
+                    )
+            }
+        }
+
+        fn press_enter(cx: &mut VisualTestContext) {
+            let keystroke = cx.update(|_, cx| {
+                gpui::Keystroke::parse_with_os("enter", cx.platform_info().os).unwrap()
+            });
+            cx.simulate_event(gpui::KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            });
+            cx.simulate_event(gpui::KeyUpEvent { keystroke });
+        }
+
+        cx.update(crate::init);
+        let clicks = Arc::new(Mutex::new(Vec::new()));
+        let captured = clicks.clone();
+        let (root, cx) = cx.add_window_view(move |_, cx| LinkRoot {
+            text_view: cx.new(|cx| {
+                TextViewState::markdown(
+                    "See [first](https://a.example) and [second](https://b.example).\n\nThen [third](https://c.example).",
+                    cx,
+                )
+            }),
+            clicks,
+        });
+        let cx: &mut VisualTestContext = cx;
+        cx.run_until_parked();
+
+        for expected in [
+            "https://a.example",
+            "https://b.example",
+            "https://c.example",
+        ] {
+            cx.update(|window, cx| window.focus_next(cx));
+            cx.run_until_parked();
+            press_enter(cx);
+            cx.run_until_parked();
+            assert_eq!(
+                captured.lock().unwrap().pop(),
+                Some((SharedString::from(expected), true))
+            );
+        }
+
+        // Shift-Tab walks back in reading order.
+        cx.update(|window, cx| window.focus_prev(cx));
+        cx.run_until_parked();
+        press_enter(cx);
+        assert_eq!(
+            captured.lock().unwrap().pop(),
+            Some((SharedString::from("https://b.example"), true))
+        );
+        // A mouse click on a link still opens it once.
+        captured.lock().unwrap().clear();
+        cx.simulate_click(point(px(40.), px(10.)), Modifiers::default());
+        assert_eq!(
+            captured.lock().unwrap().as_slice(),
+            &[(SharedString::from("https://a.example"), false)]
+        );
+        // The press keeps focus on the text, for selection and copy.
+        cx.update(|window, cx| {
+            let text_view = root.read(cx).text_view.read(cx).focus_handle.clone();
+            assert!(text_view.is_focused(window));
+        });
+    }
+
+    #[gpui::test]
+    fn link_starting_a_wrapped_row_is_a_tab_stop(cx: &mut TestAppContext) {
+        struct Root(Entity<TextViewState>, Pixels);
+        impl Render for Root {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().w(self.1).child(TextView::new(&self.0))
+            }
+        }
+
+        cx.update(crate::init);
+        // One of these widths wraps the text right before a link.
+        for width in (30..160).step_by(3) {
+            let (_, cx) = cx.add_window_view(move |_, cx| {
+                Root(
+                    cx.new(|cx| {
+                        TextViewState::markdown(
+                            "aa bbb [one](https://a.example) cc [two](https://b.example) d [three](https://c.example)",
+                            cx,
+                        )
+                    }),
+                    px(width as f32),
+                )
+            });
+            let cx: &mut VisualTestContext = cx;
+            cx.run_until_parked();
+            let mut focused = Vec::new();
+            for _ in 0..3 {
+                cx.update(|window, cx| window.focus_next(cx));
+                focused.push(cx.update(|window, cx| window.focused(cx)));
+            }
+            focused.dedup();
+            assert_eq!(focused.len(), 3, "a link is missing at width {width}");
+            assert!(focused.iter().all(Option::is_some), "at width {width}");
+        }
     }
 
     #[gpui::test]
@@ -4375,6 +5580,62 @@ mod tests {
         });
         cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
         assert_eq!(captured.lock().unwrap().len(), 3);
+    }
+
+    #[gpui::test]
+    fn inline_object_without_text_takes_no_part_in_selection(cx: &mut TestAppContext) {
+        struct Root {
+            state: Entity<TextViewState>,
+            text: &'static str,
+        }
+        impl Render for Root {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let text = self.text;
+                let extensions = crate::text::MarkdownExtensions::default().plugin(
+                    crate::text::markdown_ext::TestInlinePlugin::new("mark")
+                        .parse_with(move |node, _| {
+                            matches!(node, markdown::mdast::Node::InlineMath(_))
+                                .then(|| super::super::MarkdownNode::new("mark", ()).text(text))
+                        })
+                        .render_with(|_, _, _, _| {
+                            Some(super::super::InlineElement::new(
+                                div().w(px(40.)).child("mark"),
+                            ))
+                        }),
+                );
+                div().w(px(300.)).child(crate::TextSelectionLayer).child(
+                    TextView::new(&self.state)
+                        .selectable(true)
+                        .markdown_extensions(extensions),
+                )
+            }
+        }
+        cx.update(crate::init);
+        // A marker drawn beside the words, such as "edited", copies nothing:
+        // it is not text a press or the text cursor finds, and a selection
+        // over it neither highlights it nor copies it. An object with text
+        // stays a selection target between the words around it.
+        let regions = |text: &'static str, cx: &mut TestAppContext| {
+            let (root, cx) = cx.add_window_view(move |_, cx| Root {
+                state: cx.new(|cx| TextViewState::markdown("before $x$ after", cx)),
+                text,
+            });
+            let cx: &mut VisualTestContext = cx;
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            root.read_with(cx, |root, cx| {
+                root.state.read(cx).selection_adapter.text_bounds()
+            })
+        };
+        let with_text = regions("formula", cx);
+        assert_eq!(with_text.len(), 3, "{with_text:?}");
+        let object = with_text[1].center();
+        let without_text = regions("", cx);
+        assert_eq!(without_text.len(), 2, "{without_text:?}");
+        assert!(
+            without_text.iter().all(|bounds| !bounds.contains(&object)),
+            "{without_text:?} covers the object at {object:?}"
+        );
     }
 
     #[gpui::test]
@@ -4944,13 +6205,13 @@ mod tests {
             assert_eq!(selected(&state, cx), "first one\nsecond one");
         }
 
-        /// A hard break adds a line to a paragraph without ending that paragraph.
+        /// A hard break starts a line: three clicks select the line, and a
+        /// drag or Shift+click after them extends by lines, across a
+        /// paragraph's hard breaks as across its ends.
         #[gpui::test]
-        fn triple_click_drag_and_shift_click_keep_hard_break_paragraphs_whole(
+        fn triple_click_drag_and_shift_click_extend_by_lines_across_hard_breaks(
             cx: &mut TestAppContext,
         ) {
-            let first = "first top\nfirst bottom";
-            let last = "last top\nlast bottom";
             let (state, cx) = setup(
                 "first top  \nfirst bottom\n\nmiddle\n\nlast top  \nlast bottom",
                 cx,
@@ -4958,20 +6219,92 @@ mod tests {
 
             press(position(&state, "middle", 2, cx), 3, false, cx);
             assert_eq!(selected(&state, cx), "middle");
-            let after = position(&state, last, 2, cx);
+            let after = position(&state, "last top\nlast bottom", 2, cx);
             drag(after, cx);
-            assert_eq!(selected(&state, cx), format!("middle\n{last}"));
-            let before = position(&state, first, "first top\n".len() + 2, cx);
+            assert_eq!(selected(&state, cx), "middle\nlast top");
+            let before = position(
+                &state,
+                "first top\nfirst bottom",
+                "first top\n".len() + 2,
+                cx,
+            );
             drag(before, cx);
-            assert_eq!(selected(&state, cx), format!("{first}\nmiddle"));
+            assert_eq!(selected(&state, cx), "first bottom\nmiddle");
             release(before, 3, cx);
 
             press(after, 1, true, cx);
             release(after, 1, cx);
-            assert_eq!(selected(&state, cx), format!("middle\n{last}"));
+            assert_eq!(selected(&state, cx), "middle\nlast top");
             press(before, 1, true, cx);
             release(before, 1, cx);
-            assert_eq!(selected(&state, cx), format!("{first}\nmiddle"));
+            assert_eq!(selected(&state, cx), "first bottom\nmiddle");
+        }
+
+        /// Clicks once, twice and a third time at `position`, as a reader's
+        /// triple click arrives, holding the third press.
+        fn triple_press(position: gpui::Point<Pixels>, cx: &mut VisualTestContext) {
+            for click_count in 1..=2 {
+                press(position, click_count, false, cx);
+                release(position, click_count, cx);
+            }
+            press(position, 3, false, cx);
+        }
+
+        const FLOW_WITH_HARD_BREAKS: &str = "first `code` line  \nsecond **bold** and [link](https://example.com) words that keep going until the line wraps  \nthird line";
+        const FLOW_FIRST: &str = "first code line";
+        const FLOW_SECOND: &str = "second bold and link words that keep going until the line wraps";
+
+        /// Inline code lays a paragraph with hard breaks out in pieces, and
+        /// a long line wraps into more. A triple click on any piece selects
+        /// the line it is on, across the other pieces and every row the line
+        /// wraps to, and not the paragraph. Emphasis and a link are part of
+        /// the line too.
+        #[gpui::test]
+        fn triple_click_in_inline_code_and_hard_breaks_selects_the_line(cx: &mut TestAppContext) {
+            let (state, cx) = setup(FLOW_WITH_HARD_BREAKS, cx);
+            let second_first_row = "second bold and link words that keep ";
+            for (piece, index, line) in [
+                ("code", 1, FLOW_FIRST),
+                ("first ", 1, FLOW_FIRST),
+                (" line", 2, FLOW_FIRST),
+                // On "bold", on "link", and on the row the line wraps to.
+                (second_first_row, "second b".len(), FLOW_SECOND),
+                (second_first_row, "second bold and l".len(), FLOW_SECOND),
+                ("going until the line wraps", 1, FLOW_SECOND),
+                ("third line", 1, "third line"),
+            ] {
+                let at = position(&state, piece, index, cx);
+                triple_press(at, cx);
+                release(at, 3, cx);
+                assert_eq!(
+                    selected(&state, cx),
+                    line,
+                    "a triple click on {piece:?} at {index}"
+                );
+            }
+        }
+
+        /// A drag after a triple click in inline code extends by lines,
+        /// across the pieces and rows of the line it reaches.
+        #[gpui::test]
+        fn triple_click_drag_in_inline_code_and_hard_breaks_extends_by_lines(
+            cx: &mut TestAppContext,
+        ) {
+            let (state, cx) = setup(FLOW_WITH_HARD_BREAKS, cx);
+            let both = format!("{FLOW_FIRST}\n{FLOW_SECOND}");
+            triple_press(position(&state, "code", 1, cx), cx);
+            assert_eq!(selected(&state, cx), FLOW_FIRST);
+            // Into the second line's first row, then the row it wraps to.
+            drag(
+                position(&state, "second bold and link words that keep ", 3, cx),
+                cx,
+            );
+            assert_eq!(selected(&state, cx), both);
+            let end = position(&state, "going until the line wraps", 3, cx);
+            drag(end, cx);
+            assert_eq!(selected(&state, cx), both);
+            release(end, 3, cx);
+            assert_eq!(selected(&state, cx), both);
         }
 
         /// Inline code lays a paragraph out in pieces; the drag snaps the same.
@@ -5537,5 +6870,324 @@ mod tests {
             (max - min) < 2.0,
             "list content total jittered while scrolling: min={min} max={max} totals={totals:?}"
         );
+    }
+
+    struct NestedScrollableTextView(Entity<TextViewState>, gpui::ScrollHandle);
+
+    impl Render for NestedScrollableTextView {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .id("outer-viewport")
+                .w(px(240.))
+                .h(px(300.))
+                .overflow_y_scroll()
+                .track_scroll(&self.1)
+                .child(div().h(px(100.)))
+                .child(
+                    div()
+                        .h(px(150.))
+                        .child(TextView::new(&self.0).scrollable(true)),
+                )
+                .child(div().h(px(600.)))
+        }
+    }
+
+    #[gpui::test]
+    fn a_scrollable_text_view_at_its_end_lets_the_wheel_scroll_the_area_around_it(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(crate::init);
+        let markdown = "Paragraph line.\n\n".repeat(40);
+        let outer = gpui::ScrollHandle::new();
+        let (root, cx) = cx.add_window_view(|_, cx| {
+            NestedScrollableTextView(
+                cx.new(|cx| TextViewState::markdown(&markdown, cx)),
+                outer.clone(),
+            )
+        });
+        let draw = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        draw(cx);
+        let wheel = |cx: &mut VisualTestContext| {
+            cx.simulate_event(gpui::ScrollEvent {
+                position: point(px(20.), px(170.)),
+                delta: gpui::ScrollDelta::Lines(point(0., -3.)),
+                ..Default::default()
+            });
+            draw(cx);
+        };
+        let list_offset = |cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, cx| {
+                use crate::ScrollbarHandle as _;
+                root.0.read(cx).list_state.offset().y
+            })
+        };
+        let top = list_offset(cx);
+        wheel(cx);
+        assert!(list_offset(cx) < top, "the text view scrolls first");
+        assert_eq!(outer.offset().y, px(0.), "the area around it does not");
+        for _ in 0..80 {
+            wheel(cx);
+        }
+        assert!(
+            outer.offset().y < px(0.),
+            "at its end the area around it scrolls: {:?}",
+            outer.offset().y
+        );
+    }
+
+    #[gpui::test]
+    fn measure_matches_layout_and_includes_padding(cx: &mut TestAppContext) {
+        const SOURCE: &str =
+            "A paragraph with enough words to wrap across several lines at a narrow width.";
+
+        struct Measurements {
+            narrow: gpui::Size<Pixels>,
+            wide: gpui::Size<Pixels>,
+            plain: gpui::Size<Pixels>,
+            padded: gpui::Size<Pixels>,
+        }
+
+        struct Root {
+            state: Entity<TextViewState>,
+            measurements: Arc<std::sync::Mutex<Option<Measurements>>>,
+        }
+
+        impl Render for Root {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let measure = |id: &'static str,
+                               source: &'static str,
+                               width: Pixels,
+                               window: &mut Window,
+                               cx: &mut gpui::App| {
+                    TextView::markdown(id, source)
+                        .measure(width, window, cx)
+                        .expect("measurement")
+                };
+                let narrow = measure("measure-narrow", SOURCE, px(120.), window, cx);
+                let wide = measure("measure-wide", SOURCE, px(600.), window, cx);
+                let plain = measure("measure-plain", "hello", px(120.), window, cx);
+                let padded = TextView::markdown("measure-padded", "hello")
+                    .p(px(8.))
+                    .border_1()
+                    .measure(px(120.), window, cx)
+                    .expect("padded measurement");
+                *self.measurements.lock().unwrap() = Some(Measurements {
+                    narrow,
+                    wide,
+                    plain,
+                    padded,
+                });
+                div().w(px(120.)).child(TextView::new(&self.state))
+            }
+        }
+
+        cx.update(crate::init);
+        let measurements = Arc::new(std::sync::Mutex::new(None));
+        let (root, cx) = cx.add_window_view(|_, cx| Root {
+            state: cx.new(|cx| TextViewState::markdown(SOURCE, cx)),
+            measurements: measurements.clone(),
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let guard = measurements.lock().unwrap();
+        let measurements = guard.as_ref().expect("render measured the views");
+        let rendered_height =
+            root.read_with(cx, |root, cx| root.state.read(cx).bounds().size.height);
+        assert_eq!(measurements.narrow.width, px(120.));
+        assert_eq!(measurements.narrow.height, rendered_height);
+        assert!(measurements.narrow.height > measurements.wide.height);
+        assert_eq!(measurements.plain.width, px(120.));
+        let frame = px(8.) * 2. + px(1.) * 2.;
+        assert_eq!(
+            measurements.padded.height,
+            measurements.plain.height + frame,
+            "padding and borders are included"
+        );
+        assert_eq!(measurements.padded.width, px(120.));
+    }
+}
+
+#[cfg(test)]
+mod selection_change_tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use gpui::{
+        AppContext as _, Context, Entity, IntoElement, Modifiers, MouseButton, MouseDownEvent,
+        MouseUpEvent, ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext,
+        Window, div, px,
+    };
+
+    use super::{TextView, TextViewSelection};
+    use crate::text::TextViewState;
+
+    type Reports = Rc<RefCell<Vec<Option<TextViewSelection>>>>;
+
+    struct Root {
+        state: Entity<TextViewState>,
+        reports: Reports,
+    }
+
+    impl Render for Root {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let reports = self.reports.clone();
+            div().w(px(400.)).child(crate::TextSelectionLayer).child(
+                TextView::new(&self.state).on_selection_change(move |selection, _, _| {
+                    reports.borrow_mut().push(selection.cloned());
+                }),
+            )
+        }
+    }
+
+    fn open<'a>(
+        source: &'static str,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<TextViewState>, Reports, &'a mut VisualTestContext) {
+        cx.update(crate::init);
+        let reports = Reports::default();
+        let (root, cx) = cx.add_window_view({
+            let reports = reports.clone();
+            move |_, cx| Root {
+                state: cx.new(|cx| TextViewState::markdown(source, cx)),
+                reports,
+            }
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        let state = root.read_with(cx, |root, _| root.state.clone());
+        (state, reports, cx)
+    }
+
+    fn draw(cx: &mut VisualTestContext) {
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn drag_reports_once_the_pointer_is_released(cx: &mut TestAppContext) {
+        let (state, reports, cx) = open("hello world again", cx);
+        assert!(reports.borrow().is_empty(), "nothing selected yet");
+
+        let (start, end) = state.read_with(cx, |state, _| {
+            (
+                state.selection_adapter.first_text_position(0),
+                state.selection_adapter.first_text_position(11),
+            )
+        });
+        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
+        draw(cx);
+        assert!(
+            reports.borrow().is_empty(),
+            "a selection still being dragged is not reported"
+        );
+
+        cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+        draw(cx);
+        {
+            let reports = reports.borrow();
+            assert_eq!(reports.len(), 1, "{reports:?}");
+            let selection = reports[0].as_ref().expect("a settled selection");
+            assert_eq!(selection.text, "hello world");
+            assert_eq!(selection.source_range, Some(0..11));
+            assert_eq!(selection.position, Some(end));
+        }
+
+        // A click that selects nothing clears the reported selection.
+        let at = state.read_with(cx, |state, _| {
+            state.selection_adapter.first_text_position(14)
+        });
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+        draw(cx);
+        let reports = reports.borrow();
+        assert_eq!(reports.len(), 2, "{reports:?}");
+        assert_eq!(reports[1], None);
+    }
+
+    #[gpui::test]
+    fn plain_click_reports_nothing(cx: &mut TestAppContext) {
+        let (state, reports, cx) = open("hello world again", cx);
+        let at = state.read_with(cx, |state, _| {
+            state.selection_adapter.first_text_position(3)
+        });
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+        draw(cx);
+        assert!(reports.borrow().is_empty(), "{:?}", reports.borrow());
+    }
+
+    #[gpui::test]
+    fn double_click_reports_the_word_after_it_paints(cx: &mut TestAppContext) {
+        let (state, reports, cx) = open("hello world again", cx);
+        let at = state.read_with(cx, |state, _| {
+            state.selection_adapter.first_text_position(8)
+        });
+        for event in [true, false] {
+            if event {
+                cx.simulate_event(MouseDownEvent {
+                    position: at,
+                    modifiers: Modifiers::default(),
+                    button: MouseButton::Left,
+                    click_count: 2,
+                    first_mouse: false,
+                });
+            } else {
+                cx.simulate_event(MouseUpEvent {
+                    position: at,
+                    modifiers: Modifiers::default(),
+                    button: MouseButton::Left,
+                    click_count: 2,
+                });
+            }
+        }
+        draw(cx);
+        let reports = reports.borrow();
+        assert_eq!(reports.len(), 1, "{reports:?}");
+        let selection = reports[0].as_ref().expect("the double-clicked word");
+        assert_eq!(selection.text, "world");
+        assert_eq!(selection.source_range, Some(6..11));
+        assert!(selection.position.is_some());
+    }
+
+    #[gpui::test]
+    fn select_all_and_clear_are_reported(cx: &mut TestAppContext) {
+        let source = "hello **world**";
+        let (state, reports, cx) = open(source, cx);
+
+        cx.update(|_, cx| state.update(cx, |state, cx| state.select_all(cx)));
+        draw(cx);
+        {
+            let reports = reports.borrow();
+            assert_eq!(reports.len(), 1, "{reports:?}");
+            let selection = reports[0].as_ref().expect("select-all");
+            assert_eq!(selection.text, "hello world");
+            assert_eq!(selection.source_range, Some(0..source.len()));
+            assert_eq!(selection.position, None);
+        }
+
+        cx.update(|window, cx| crate::TextSelection::clear(window, cx));
+        draw(cx);
+        assert_eq!(reports.borrow().len(), 2);
+        assert_eq!(reports.borrow()[1], None, "clearing is reported");
+
+        // A clear with nothing reported stays quiet.
+        cx.update(|_, cx| state.update(cx, |state, cx| state.clear_selection(cx)));
+        draw(cx);
+        assert_eq!(reports.borrow().len(), 2);
+
+        // So does the state's own clear after a select-all.
+        cx.update(|_, cx| state.update(cx, |state, cx| state.select_all(cx)));
+        draw(cx);
+        cx.update(|_, cx| state.update(cx, |state, cx| state.clear_selection(cx)));
+        draw(cx);
+        let reports = reports.borrow();
+        assert_eq!(reports.len(), 4, "{reports:?}");
+        assert!(reports[2].is_some());
+        assert_eq!(reports[3], None);
     }
 }

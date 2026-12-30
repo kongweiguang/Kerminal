@@ -209,7 +209,7 @@ async fn verify_font(
             let key = character.to_string();
             window.dispatch_keystroke(
                 Keystroke {
-                    modifiers: gpui_pre::Modifiers::default(),
+                    modifiers: gpui::Modifiers::default(),
                     key: key.clone(),
                     key_char: Some(key),
                 },

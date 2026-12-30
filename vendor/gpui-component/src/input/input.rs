@@ -10,21 +10,24 @@ use gpui::{
 use crate::button::{Button, ButtonRounded, ButtonVariants as _};
 use crate::input::clear_button;
 use crate::list::{ListDelegate, ListState};
+use crate::menu::ShowContextMenu;
 use crate::native_menu::NativeMenu;
 use crate::spinner::Spinner;
 use crate::touch_selection::{EditMenuItem, TouchSelectionOverlay};
-use crate::{ActiveTheme, Colorize, v_flex};
+use crate::{ActiveTheme, v_flex};
 use crate::{IconName, Size};
 use crate::{RoleOverride, Selectable, StyledExt, h_flex};
 use crate::{Sizable, StyleSized};
 use gpui_base::InputBase as BaseInput;
 use gpui_base::input::Editor as BaseEditor;
+use gpui_base::input::InputContextMenuCapabilities;
 use gpui_base::{LayoutDirection, LogicalStyledExt as _};
 use rust_i18n::t;
 
 use super::state::{TextInputState, sync_focused_input_registry};
 use super::{GutterStyle, InputContentType, InputState, sync_native_content_type};
 use crate::ThemeStyled as _;
+use crate::styled::DISABLED_OPACITY;
 
 /// Set when the platform draws the touch selection UI of a focused input.
 #[derive(Default)]
@@ -118,16 +121,97 @@ fn exposes_accessibility_value(content_type: Option<InputContentType>) -> bool {
     )
 }
 
-/// Returns `(background, foreground)` colors for input-like components.
-pub(crate) fn input_style(disabled: bool, cx: &App) -> (Hsla, Hsla) {
-    if disabled {
-        (
-            cx.theme().input.mix_oklab(cx.theme().transparent, 0.8),
-            cx.theme().muted_foreground,
-        )
-    } else {
-        (cx.theme().input_background(), cx.theme().foreground)
+/// Append the input's built-in context menu items to `menu` and return it.
+///
+/// A custom context menu, which starts from an empty menu, uses this to keep
+/// the default items after its own; read `capabilities` from the state with
+/// `context_menu_capabilities()`.
+pub fn default_context_menu(
+    mut menu: NativeMenu,
+    capabilities: InputContextMenuCapabilities,
+) -> NativeMenu {
+    let enabled = !capabilities.is_disabled();
+    // A read-only input can still navigate the code, it only
+    // rejects the items that would change the text.
+    let editable = enabled && !capabilities.is_readonly();
+    if capabilities.is_code_editor() {
+        menu = menu
+            .menu_with_disabled(
+                t!("Input.Go to Definition"),
+                !(enabled && capabilities.has_definition()),
+                Box::new(gpui_base::input::GoToDefinition),
+            )
+            .menu_with_disabled(
+                t!("Input.Show Code Actions"),
+                !(editable && capabilities.has_code_actions()),
+                Box::new(gpui_base::input::ToggleCodeActions),
+            )
+            .separator();
     }
+    menu.menu_with_disabled(
+        t!("Input.Cut"),
+        !(editable && capabilities.is_copyable()),
+        Box::new(gpui_base::input::Cut),
+    )
+    .menu_with_disabled(
+        t!("Input.Copy"),
+        !capabilities.is_copyable(),
+        Box::new(gpui_base::input::Copy),
+    )
+    // Offered whenever the text can change, without peeking
+    // at the clipboard: the synchronous read is always empty
+    // on the web, and an empty clipboard pastes nothing.
+    .menu_with_disabled(
+        t!("Input.Paste"),
+        !editable,
+        Box::new(gpui_base::input::Paste),
+    )
+    .separator()
+    .menu(
+        t!("Input.Select All"),
+        Box::new(gpui_base::input::SelectAll),
+    )
+}
+
+/// Append what can be done about `misspelling` to `menu` and return it: each
+/// of the spell checker's guesses, which replaces the word, then Learn
+/// Spelling. With no misspelling, `menu` is returned as it was.
+///
+/// The built-in context menu begins with these; a custom one reads the word
+/// it was opened on with `context_menu_misspelling()`.
+pub fn spelling_context_menu(
+    mut menu: NativeMenu,
+    misspelling: Option<&gpui_base::input::Misspelling>,
+) -> NativeMenu {
+    let Some(misspelling) = misspelling else {
+        return menu;
+    };
+    if misspelling.guesses.is_empty() {
+        menu = menu.menu_with_disabled(
+            t!("Input.No Guesses Found"),
+            true,
+            Box::new(gpui_base::input::LearnSpelling),
+        );
+    }
+    for guess in &misspelling.guesses {
+        menu = menu.menu(
+            guess.clone(),
+            Box::new(gpui_base::input::CorrectSpelling {
+                replacement: guess.clone(),
+            }),
+        );
+    }
+    menu.separator()
+        .menu(
+            t!("Input.Learn Spelling"),
+            Box::new(gpui_base::input::LearnSpelling),
+        )
+        .separator()
+}
+
+/// Returns `(background, foreground)` colors for input-like components.
+pub(crate) fn input_style(cx: &App) -> (Hsla, Hsla) {
+    (cx.theme().input_background(), cx.theme().foreground)
 }
 
 /// A text input element bind to an [`InputState`].
@@ -255,7 +339,7 @@ impl Input {
     ///
     /// `Textarea` and `Editor` render through this. Application code uses
     /// [`Input::new`], [`super::Textarea`], or [`super::Editor`].
-    pub(crate) fn from_state(state: impl Into<TextInputState>) -> Self {
+    pub(super) fn from_state(state: impl Into<TextInputState>) -> Self {
         Self::with_state(state.into())
     }
 
@@ -300,7 +384,7 @@ impl Input {
     /// Set the developer-assigned identifier exposed to accessibility clients.
     /// The state this input renders; a compound control reads focus and
     /// presentation from it.
-    pub(crate) fn state(&self) -> &TextInputState {
+    pub(super) fn state(&self) -> &TextInputState {
         &self.state
     }
 
@@ -434,8 +518,9 @@ impl Input {
 
     /// Sets a custom context menu builder for the input, shown as a native OS menu.
     ///
-    /// If set, this overrides the built-in right-click context menu. It shows
-    /// only while the state's context menu is enabled, which is the default.
+    /// If set, this overrides the built-in right-click context menu; its items
+    /// can still be added with [`default_context_menu`]. It shows only while the
+    /// state's context menu is enabled, which is the default.
     pub fn context_menu(
         mut self,
         f: impl Fn(NativeMenu, &mut Window, &mut App) -> NativeMenu + 'static,
@@ -570,14 +655,24 @@ impl Input {
         search_panel: Option<AnyElement>,
         _: &Window,
     ) -> impl IntoElement {
-        v_flex().size_full().children(search_panel).child(
-            div().relative().flex_1().child(match input_state {
-                TextInputState::Editor(state) => BaseEditor::new(&state)
-                    .with_line_number_renderer(gutter_style)
-                    .into_any_element(),
-                state => state.into_any_element(),
-            }),
-        )
+        // Stretched, not `h_full`: a field limited by `max_h` has no definite
+        // height, and the text would keep its full height and be cut.
+        v_flex()
+            .w_full()
+            .self_stretch()
+            .children(search_panel)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(match input_state {
+                        TextInputState::Editor { state, .. } => BaseEditor::new(&state)
+                            .with_line_number_renderer(gutter_style)
+                            .into_any_element(),
+                        state => state.into_any_element(),
+                    }),
+            )
     }
 }
 
@@ -652,22 +747,36 @@ impl RenderOnce for Input {
                         .rounded(ButtonRounded::Small)
                         .size(px(14.))
                         .selected(is_folded)
+                        // Icon only: without a name a screen reader says
+                        // "button" for every foldable block in the gutter.
+                        .accessibility_label(if is_folded {
+                            t!("Input.Unfold")
+                        } else {
+                            t!("Input.Fold")
+                        })
                         .into_any_element()
                 })),
             },
             cx,
         );
+        let presentation = state.presentation(cx);
         state.set_editor_paddings(
-            if state.presentation(cx).is_multi_line() {
+            if presentation.is_multi_line() {
+                let gutter_padding = if presentation.is_code_editor() {
+                    self.size.input_px().min(px(6.))
+                } else {
+                    self.size.input_px()
+                };
+                let (left, right) = if presentation.gutter_side().is_left() {
+                    (gutter_padding, self.size.input_px())
+                } else {
+                    (self.size.input_px(), gutter_padding)
+                };
                 Edges {
                     top: self.size.input_py(),
-                    right: self.size.input_px(),
+                    right,
                     bottom: self.size.input_py(),
-                    left: if state.presentation(cx).is_code_editor() {
-                        self.size.input_px().min(px(6.))
-                    } else {
-                        self.size.input_px()
-                    },
+                    left,
                 }
             } else {
                 Edges::default()
@@ -678,53 +787,16 @@ impl RenderOnce for Input {
         state.set_readonly(self.readonly, cx);
         state.set_text_align(text_align, cx);
         let custom = self.context_menu_builder.clone();
+        let misspelling = state.context_menu_misspelling();
         state.on_context_menu(
             Rc::new(move |_, capabilities, position, window, cx| {
-                let menu = if let Some(custom) = custom.as_ref() {
-                    custom(NativeMenu::new(), window, cx)
-                } else {
-                    let enabled = !capabilities.is_disabled();
-                    // A read-only input can still navigate the code, it only
-                    // rejects the items that would change the text.
-                    let editable = enabled && !capabilities.is_readonly();
-                    let mut menu = NativeMenu::new();
-                    if capabilities.is_code_editor() {
-                        menu = menu
-                            .menu_with_disabled(
-                                t!("Input.Go to Definition"),
-                                !(enabled && capabilities.has_definition()),
-                                Box::new(gpui_base::input::GoToDefinition),
-                            )
-                            .menu_with_disabled(
-                                t!("Input.Show Code Actions"),
-                                !(editable && capabilities.has_code_actions()),
-                                Box::new(gpui_base::input::ToggleCodeActions),
-                            )
-                            .separator();
+                let menu = match custom.as_ref() {
+                    Some(custom) => custom(NativeMenu::new(), window, cx),
+                    None => {
+                        let misspelling = misspelling(cx);
+                        let menu = spelling_context_menu(NativeMenu::new(), misspelling.as_ref());
+                        default_context_menu(menu, capabilities)
                     }
-                    menu.menu_with_disabled(
-                        t!("Input.Cut"),
-                        !(editable && capabilities.is_copyable()),
-                        Box::new(gpui_base::input::Cut),
-                    )
-                    .menu_with_disabled(
-                        t!("Input.Copy"),
-                        !capabilities.is_copyable(),
-                        Box::new(gpui_base::input::Copy),
-                    )
-                    // Offered whenever the text can change, without peeking
-                    // at the clipboard: the synchronous read is always empty
-                    // on the web, and an empty clipboard pastes nothing.
-                    .menu_with_disabled(
-                        t!("Input.Paste"),
-                        !editable,
-                        Box::new(gpui_base::input::Paste),
-                    )
-                    .separator()
-                    .menu(
-                        t!("Input.Select All"),
-                        Box::new(gpui_base::input::SelectAll),
-                    )
                 };
                 menu.show(position, window, cx);
             }),
@@ -737,6 +809,7 @@ impl RenderOnce for Input {
             .clone()
             .filter(|_| state.presentation(cx).is_editable());
         let mut overlays = state.render_overlays(window, cx);
+        let search_open = overlays.search.is_some();
         overlays
             .floating
             .extend(Self::render_touch_selection(&state, window, cx));
@@ -760,13 +833,24 @@ impl RenderOnce for Input {
         let is_multi_line = presentation.is_multi_line();
         // Without a content type, a masked input is a password field to screen
         // readers, so they announce it as one.
-        let accessibility_role = accessibility_role(
-            is_multi_line,
-            content_type.or(presentation
-                .is_masked()
-                .then_some(InputContentType::Password)),
-            self.role,
-        );
+        // An input with a list is a combo box, which tells whether its popup
+        // is open, as an HTML `<input list>` is.
+        let list_expanded = list_popup.as_ref().map(|popup| popup.is_visible());
+        let accessibility_role = match (list_expanded, self.role) {
+            // The editor is the control for an editable field with a list, so
+            // assistive technology reaches its text and popup on one node.
+            (Some(_), RoleOverride::Implicit) if presentation.is_editable() => {
+                Some(Role::EditableComboBox)
+            }
+            (Some(_), RoleOverride::Implicit) => Some(Role::ComboBox),
+            _ => accessibility_role(
+                is_multi_line,
+                content_type.or(presentation
+                    .is_masked()
+                    .then_some(InputContentType::Password)),
+                self.role,
+            ),
+        };
         let input_focused =
             presentation.focus_handle().is_focused(window) && !presentation.is_disabled();
         if input_focused {
@@ -788,16 +872,19 @@ impl RenderOnce for Input {
             _ => px(6.),
         };
 
-        let (bg, _) = input_style(presentation.is_disabled(), cx);
         let bg = if presentation.is_code_editor() {
             cx.theme().editor_background()
         } else {
-            bg
+            cx.theme().input_background()
         };
-        let bg = if presentation.is_disabled() {
-            bg.opacity(0.5)
+        // The base fades its own text, so the frame fades part by part.
+        let (bg, border_color) = if presentation.is_disabled() {
+            (
+                bg.opacity(DISABLED_OPACITY),
+                cx.theme().input.opacity(DISABLED_OPACITY),
+            )
         } else {
-            bg
+            (bg, cx.theme().input)
         };
         let prefix = self.prefix;
         let suffix = self.suffix;
@@ -824,6 +911,7 @@ impl RenderOnce for Input {
                 .with_label(aria_label)
                 .with_placeholder(placeholder)
                 .with_accessibility_id(self.accessibility_id)
+                .with_expanded(list_expanded)
                 .with_value_exposed(exposes_accessibility_value(content_type)),
             cx,
         );
@@ -831,17 +919,23 @@ impl RenderOnce for Input {
             .id
             .unwrap_or_else(|| ("input", state.entity_id()).into());
         BaseInput::new(id)
+            // The editor owns text semantics. Delegating `semantic_owner` keeps
+            // this frame presentational while scoping addon controls, custom
+            // IDs and focus styling without registering the editor's
+            // FocusHandle a second time.
             .semantic_owner(state.entity_id())
             .focused(focused)
             .disabled(disabled)
             .track_focus(&frame_focus_handle)
+            .when(self.tab_index != 0, |this| {
+                this.tab_group().tab_index(self.tab_index)
+            })
             .when(!presentation.is_disabled(), |this| {
                 let state = state.clone();
                 this.on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    // 仅在没有可聚焦 prefix/suffix 子控件已消费本次点击时，将内边距点击转交给 InputState，
-                    // 并阻止 BaseInput 自身的 track_focus 把焦点抢回外框。
-                    // Upstream PR: longbridge/gpui-kit#4223 (approved)
-                    // @author kongweiguang
+                    // Forward frame-padding clicks to the inner text state when no
+                    // prefix/suffix control already consumed the press, and prevent
+                    // BaseInput::track_focus from reclaiming focus onto the outer frame.
                     if !window.default_prevented() {
                         if !state.presentation(cx).focus_handle().is_focused(window) {
                             state.focus(window, cx);
@@ -859,6 +953,17 @@ impl RenderOnce for Input {
                     sync_focused_input_registry(&state, window, cx);
                 }
             })
+            // Shift+F10 opens the same menu as a right click, at the caret.
+            // A focused prefix or suffix control leaves the key to its own.
+            .on_action({
+                let state = state.clone();
+                move |_: &ShowContextMenu, window, cx| {
+                    let focused = state.presentation(cx).focus_handle().is_focused(window);
+                    if !focused || !state.show_context_menu(window, cx) {
+                        cx.propagate();
+                    }
+                }
+            })
             .when(disabled, |this| {
                 this.capture_any_mouse_down(|_, _, cx| cx.stop_propagation())
             })
@@ -870,10 +975,6 @@ impl RenderOnce for Input {
                     )
                 })
             })
-            // The editor owns text semantics. The frame still scopes addon
-            // controls, custom IDs and focus styling without registering the
-            // editor's FocusHandle a second time.
-            .role(RoleOverride::Presentational)
             .flex_row_dir(cx)
             .size_full()
             .line_height(LINE_HEIGHT)
@@ -891,7 +992,7 @@ impl RenderOnce for Input {
                 this.bg(bg)
                     .rounded(cx.theme().radius)
                     .when(self.bordered, |this| {
-                        this.border_1().border_color(cx.theme().input)
+                        this.border_1().border_color(border_color)
                     })
             })
             .items_center()
@@ -909,7 +1010,9 @@ impl RenderOnce for Input {
             )
             .children(prefix.map(|p| {
                 div()
-                    .when(presentation.is_disabled(), |this| this.opacity(0.5))
+                    .when(presentation.is_disabled(), |this| {
+                        this.opacity(DISABLED_OPACITY)
+                    })
                     .child(p)
             }))
             .when(presentation.is_multi_line(), |this| {
@@ -931,7 +1034,9 @@ impl RenderOnce for Input {
                         .gap(gap_x)
                         .items_center()
                         .cursor_default()
-                        .when(presentation.is_disabled(), |this| this.opacity(0.5))
+                        .when(presentation.is_disabled(), |this| {
+                            this.opacity(DISABLED_OPACITY)
+                        })
                         .when(presentation.is_loading(), |this| {
                             this.child(Spinner::new().color(cx.theme().muted_foreground))
                         })
@@ -951,14 +1056,44 @@ impl RenderOnce for Input {
                 )
             })
             .relative()
-            .children(overlays.floating)
+            // Floating popovers place themselves from window geometry in
+            // their deferred prepaint. Keep them out of the row's flow so the
+            // row's gap does not narrow the text area while one is shown.
+            .when(!overlays.floating.is_empty(), |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_0()
+                        .children(overlays.floating),
+                )
+            })
             .when_some(list_popup, |this, popup| popup.attach(this, cx))
             .when_some(paste_handler, |this, handler| {
+                let state = state.clone();
                 this.capture_action(move |_: &gpui_base::input::Paste, window, cx| {
-                    if let Some(clipboard) = cx.read_from_clipboard() {
-                        if handler(&clipboard, window, cx) {
-                            cx.stop_propagation();
-                        }
+                    // The fields in its popovers and search panel paste for themselves.
+                    if state.presentation(cx).focus_handle().is_focused(window)
+                        && let Some(clipboard) = cx.read_from_clipboard()
+                        && handler(&clipboard, window, cx)
+                    {
+                        cx.stop_propagation();
+                    }
+                })
+            })
+            // The frame holds both the editor and its search panel, so these
+            // reach the panel from either one.
+            .when(search_open, |this| {
+                let replace_all = state.clone();
+                this.on_action(move |_: &super::ReplaceNext, window, cx| {
+                    if !state.replace_next(window, cx) {
+                        cx.propagate();
+                    }
+                })
+                .on_action(move |_: &super::ReplaceAll, window, cx| {
+                    if !replace_all.replace_all(window, cx) {
+                        cx.propagate();
                     }
                 })
             })
@@ -1122,6 +1257,61 @@ mod tests {
         });
     }
 
+    /// Tab visits an unindexed field first and keeps the suffix with its field.
+    #[gpui::test]
+    fn tab_visits_the_fields_by_their_tab_index(cx: &mut gpui::TestAppContext) {
+        use crate::input::{Editor, EditorState, Textarea, TextareaState};
+        use gpui::{AppContext as _, Entity, Focusable as _, Render};
+
+        struct Form {
+            unindexed: Entity<InputState>,
+            input: Entity<InputState>,
+            textarea: Entity<TextareaState>,
+            editor: Entity<EditorState>,
+            suffix: gpui::FocusHandle,
+        }
+        impl Render for Form {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+                    .size_full()
+                    .child(Editor::new(&self.editor).tab_index(3))
+                    .child(Textarea::new(&self.textarea).tab_index(2))
+                    .child(
+                        Input::new(&self.input)
+                            .tab_index(1)
+                            .suffix(div().id("suffix").track_focus(&self.suffix)),
+                    )
+                    .child(Input::new(&self.unindexed))
+            }
+        }
+
+        cx.update(crate::init);
+        let (form, cx) = cx.add_window_view(|window, cx| Form {
+            unindexed: cx.new(|cx| InputState::new(window, cx)),
+            input: cx.new(|cx| InputState::new(window, cx)),
+            textarea: cx.new(|cx| TextareaState::new(window, cx)),
+            editor: cx.new(|cx| EditorState::new(window, cx)),
+            suffix: cx.focus_handle().tab_stop(true),
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let handles = form.read_with(cx, |form, cx| {
+            [
+                form.unindexed.focus_handle(cx),
+                form.input.focus_handle(cx),
+                form.suffix.clone(),
+                form.textarea.focus_handle(cx),
+                form.editor.focus_handle(cx),
+            ]
+        });
+
+        cx.update(|window, cx| {
+            for (ix, handle) in handles.iter().enumerate() {
+                window.focus_next(cx);
+                assert!(handle.is_focused(window), "tab {} is out of order", ix + 1);
+            }
+        });
+    }
+
     #[gpui::test]
     fn test_on_paste_builder(cx: &mut gpui::TestAppContext) {
         use gpui::{AppContext as _, Render};
@@ -1142,6 +1332,177 @@ mod tests {
             assert!(input.paste_handler.is_some());
             Probe
         });
+    }
+
+    /// An editor for `language`, rendered in a window so it parses and folds.
+    #[cfg(any(feature = "tree-sitter-sql", feature = "tree-sitter-rust"))]
+    fn fold_test_editor(
+        language: &str,
+        cx: &mut gpui::TestAppContext,
+    ) -> (
+        gpui::Entity<crate::input::EditorState>,
+        gpui::VisualTestContext,
+    ) {
+        use gpui::{AppContext as _, Render};
+
+        struct Probe {
+            editor: gpui::Entity<crate::input::EditorState>,
+        }
+        impl Render for Probe {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                crate::input::Editor::new(&self.editor)
+            }
+        }
+
+        cx.update(crate::init);
+        let language = gpui::SharedString::from(language.to_owned());
+        let editor_slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let window = cx.update(|cx| {
+            cx.open_window(Default::default(), {
+                let editor_slot = editor_slot.clone();
+                move |window, cx| {
+                    let state =
+                        cx.new(|cx| crate::input::EditorState::new(window, cx).language(language));
+                    *editor_slot.borrow_mut() = Some(state.clone());
+                    let probe = cx.new(|_| Probe { editor: state });
+                    cx.new(|cx| crate::Root::new(probe, window, cx))
+                }
+            })
+        });
+        let window = cx.foreground_executor().block_test(window).unwrap();
+        let editor = editor_slot.take();
+        let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+        (editor.unwrap(), cx)
+    }
+
+    /// The candidates as edited, and those of the same text set at once.
+    #[cfg(any(feature = "tree-sitter-sql", feature = "tree-sitter-rust"))]
+    fn edited_and_reference_fold_candidates(
+        editor: &gpui::Entity<crate::input::EditorState>,
+        cx: &mut gpui::VisualTestContext,
+    ) -> (
+        Vec<gpui_base::input::FoldRange>,
+        Vec<gpui_base::input::FoldRange>,
+    ) {
+        // A parse over its synchronous budget finishes in the background after a
+        // debounce, so a loaded machine still compares settled candidates.
+        let settle = |cx: &mut gpui::VisualTestContext| {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_secs(1));
+            cx.run_until_parked();
+        };
+        settle(cx);
+        let edited = cx.update(|_, cx| editor.read(cx).fold_candidates().to_vec());
+        cx.update(|window, cx| {
+            let text = editor.read(cx).value();
+            editor.update(cx, |state, cx| state.set_value(text, window, cx));
+            let _ = window.draw(cx);
+        });
+        settle(cx);
+        let reference = cx.update(|_, cx| editor.read(cx).fold_candidates().to_vec());
+        (edited, reference)
+    }
+
+    #[cfg(feature = "tree-sitter-sql")]
+    #[gpui::test]
+    fn test_sql_fold_candidates_survive_typing(cx: &mut gpui::TestAppContext) {
+        const SQL: &str = "SELECT id, name\nFROM (\n  SELECT 1\n) t\nWHERE id > 0;\n";
+
+        let (editor, mut cx) = fold_test_editor("sql", cx);
+        // Type the text one character at a time, drawing after each key.
+        for ch in SQL.chars() {
+            cx.update(|window, cx| {
+                editor.update(cx, |state, cx| state.insert(ch.to_string(), window, cx));
+                let _ = window.draw(cx);
+            });
+        }
+        let (typed, reference) = edited_and_reference_fold_candidates(&editor, &mut cx);
+        assert!(!reference.is_empty());
+        assert_eq!(typed, reference);
+    }
+
+    /// A fold without a closing bracket hides its node's last row, so it ends on
+    /// the row after the node; typing on that row keeps the fold.
+    #[cfg(feature = "tree-sitter-sql")]
+    #[gpui::test]
+    fn test_fold_candidates_survive_typing_after_a_fold(cx: &mut gpui::TestAppContext) {
+        const SQL: &str = "SELECT id\nFROM t\nWHERE id = 1;\nSELECT 2;\n";
+        let next_statement = SQL.find("SELECT 2").unwrap();
+
+        let (editor, mut cx) = fold_test_editor("sql", cx);
+        cx.update(|window, cx| {
+            editor.update(cx, |state, cx| {
+                state.set_value(SQL, window, cx);
+                state.set_selected_range(next_statement..next_statement, cx);
+            });
+            let _ = window.draw(cx);
+        });
+        cx.update(|window, cx| {
+            editor.update(cx, |state, cx| state.insert(" ", window, cx));
+            let _ = window.draw(cx);
+        });
+        let (typed, reference) = edited_and_reference_fold_candidates(&editor, &mut cx);
+        assert!(!reference.is_empty());
+        assert_eq!(typed, reference);
+    }
+
+    /// Edits whose bytes lie outside a node on the lines it spans still keep
+    /// that node's fold candidate.
+    #[cfg(feature = "tree-sitter-rust")]
+    #[gpui::test]
+    fn test_fold_candidates_survive_edits_beside_a_node(cx: &mut gpui::TestAppContext) {
+        use gpui::EntityInputHandler as _;
+
+        const RUST: &str = "fn a() {\n    1;\n}\n\n\nfn b() {\n    2;\n}\n";
+        let fn_b = RUST.find("fn b").unwrap();
+        let after_a = RUST.find('}').unwrap() + 1;
+        let after_b = RUST.rfind('}').unwrap() + 1;
+
+        let (editor, mut cx) = fold_test_editor("rust", cx);
+        let set_text = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| {
+                editor.update(cx, |state, cx| state.set_value(RUST, window, cx));
+                let _ = window.draw(cx);
+            });
+        };
+        let edit = |cx: &mut gpui::VisualTestContext,
+                    selections: &[std::ops::Range<usize>],
+                    text: &str| {
+            cx.update(|window, cx| {
+                editor.update(cx, |state, cx| {
+                    state.set_selected_range(selections[0].clone(), cx);
+                    for range in &selections[1..] {
+                        state.add_selection(range.clone(), cx);
+                    }
+                    state.replace_text_in_range(None, text, window, cx);
+                });
+                let _ = window.draw(cx);
+            });
+        };
+
+        // A line inserted right before `fn b`.
+        set_text(&mut cx);
+        edit(&mut cx, &[fn_b..fn_b], "// b\n");
+        let (edited, reference) = edited_and_reference_fold_candidates(&editor, &mut cx);
+        assert_eq!(reference.len(), 2);
+        assert_eq!(edited, reference, "insert before a node");
+
+        // The blank lines right after `fn a` deleted.
+        set_text(&mut cx);
+        edit(&mut cx, &[after_a..fn_b - 1], "");
+        let (edited, reference) = edited_and_reference_fold_candidates(&editor, &mut cx);
+        assert_eq!(reference.len(), 2);
+        assert_eq!(edited, reference, "multi-line delete after a node");
+
+        // A space typed after each closing brace by two cursors at once.
+        set_text(&mut cx);
+        edit(&mut cx, &[after_a..after_a, after_b..after_b], " ");
+        let (edited, reference) = edited_and_reference_fold_candidates(&editor, &mut cx);
+        assert_eq!(reference.len(), 2);
+        assert_eq!(edited, reference, "multi-cursor typing after nodes");
     }
 
     #[gpui::test]
@@ -1336,35 +1697,47 @@ mod tests {
         }
 
         cx.update(crate::init);
-        let mut input = None;
-        let mut textarea = None;
-        let mut editor = None;
-        let mut other_focus = None;
-        let mut otp = None;
+        let editor_slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let input_slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let other_focus_slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let otp_slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let textarea_slot = std::rc::Rc::new(std::cell::RefCell::new(None));
         let window = cx.update(|cx| {
-            cx.open_window(Default::default(), |window, cx| {
-                let state = cx.new(|cx| InputState::new(window, cx));
-                let textarea_state = cx.new(|cx| crate::input::TextareaState::new(window, cx));
-                let editor_state =
-                    cx.new(|cx| crate::input::EditorState::new(window, cx).language("rust"));
-                let otp_state = cx.new(|cx| gpui_base::OtpState::new(6, window, cx));
-                input = Some(state.clone());
-                textarea = Some(textarea_state.clone());
-                editor = Some(editor_state.clone());
-                otp = Some(otp_state.clone());
-                let other = cx.focus_handle();
-                other_focus = Some(other.clone());
-                let probe = cx.new(|_| Probe {
-                    input: state,
-                    textarea: textarea_state,
-                    editor: editor_state,
-                    otp: otp_state,
-                    other,
-                });
-                cx.new(|cx| Root::new(probe, window, cx))
+            cx.open_window(Default::default(), {
+                let editor_slot = editor_slot.clone();
+                let input_slot = input_slot.clone();
+                let other_focus_slot = other_focus_slot.clone();
+                let otp_slot = otp_slot.clone();
+                let textarea_slot = textarea_slot.clone();
+                move |window, cx| {
+                    let state = cx.new(|cx| InputState::new(window, cx));
+                    let textarea_state = cx.new(|cx| crate::input::TextareaState::new(window, cx));
+                    let editor_state =
+                        cx.new(|cx| crate::input::EditorState::new(window, cx).language("rust"));
+                    let otp_state = cx.new(|cx| gpui_base::OtpState::new(6, window, cx));
+                    *input_slot.borrow_mut() = Some(state.clone());
+                    *textarea_slot.borrow_mut() = Some(textarea_state.clone());
+                    *editor_slot.borrow_mut() = Some(editor_state.clone());
+                    *otp_slot.borrow_mut() = Some(otp_state.clone());
+                    let other = cx.focus_handle();
+                    *other_focus_slot.borrow_mut() = Some(other.clone());
+                    let probe = cx.new(|_| Probe {
+                        input: state,
+                        textarea: textarea_state,
+                        editor: editor_state,
+                        otp: otp_state,
+                        other,
+                    });
+                    cx.new(|cx| Root::new(probe, window, cx))
+                }
             })
-            .unwrap()
         });
+        let window = cx.foreground_executor().block_test(window).unwrap();
+        let editor = editor_slot.take();
+        let input = input_slot.take();
+        let other_focus = other_focus_slot.take();
+        let otp = otp_slot.take();
+        let textarea = textarea_slot.take();
         let input = input.unwrap();
         let textarea = textarea.unwrap();
         let editor = editor.unwrap();
@@ -1420,25 +1793,33 @@ mod tests {
         }
 
         cx.update(crate::init);
-        let mut input = None;
-        let mut other_focus = None;
-        let mut probe_entity = None;
+        let input_slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let other_focus_slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let probe_entity_slot = std::rc::Rc::new(std::cell::RefCell::new(None));
         let window = cx.update(|cx| {
-            cx.open_window(Default::default(), |window, cx| {
-                let state = cx.new(|cx| InputState::new(window, cx));
-                input = Some(state.clone());
-                let other = cx.focus_handle();
-                other_focus = Some(other.clone());
-                let probe = cx.new(|_| Probe {
-                    input: state,
-                    show_input: true,
-                    other,
-                });
-                probe_entity = Some(probe.clone());
-                cx.new(|cx| Root::new(probe, window, cx))
+            cx.open_window(Default::default(), {
+                let input_slot = input_slot.clone();
+                let other_focus_slot = other_focus_slot.clone();
+                let probe_entity_slot = probe_entity_slot.clone();
+                move |window, cx| {
+                    let state = cx.new(|cx| InputState::new(window, cx));
+                    *input_slot.borrow_mut() = Some(state.clone());
+                    let other = cx.focus_handle();
+                    *other_focus_slot.borrow_mut() = Some(other.clone());
+                    let probe = cx.new(|_| Probe {
+                        input: state,
+                        show_input: true,
+                        other,
+                    });
+                    *probe_entity_slot.borrow_mut() = Some(probe.clone());
+                    cx.new(|cx| Root::new(probe, window, cx))
+                }
             })
-            .unwrap()
         });
+        let window = cx.foreground_executor().block_test(window).unwrap();
+        let input = input_slot.take();
+        let other_focus = other_focus_slot.take();
+        let probe_entity = probe_entity_slot.take();
         let input: AnyInputState = input.unwrap().into();
         let other_focus = other_focus.unwrap();
         let probe = probe_entity.unwrap();
@@ -1569,5 +1950,123 @@ mod tests {
             cx.update(|window, cx| window.draw(cx).clear(cx));
             assert_eq!(color.get(), Some(expected));
         }
+    }
+
+    #[gpui::test]
+    fn clicking_input_padding_focuses_text_state_without_blocking_addons(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::cell::Cell;
+
+        use crate::button::Button;
+        use gpui::{AppContext as _, FocusHandle, Focusable as _, Modifiers, Render, point};
+
+        struct PaddingClickHarness {
+            state: Entity<InputState>,
+            disabled: bool,
+            prefix_focus: FocusHandle,
+            suffix_clicks: Rc<Cell<usize>>,
+        }
+
+        impl Render for PaddingClickHarness {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let suffix_clicks = self.suffix_clicks.clone();
+                div().w(px(320.)).p_4().child(
+                    div()
+                        .w_full()
+                        .debug_selector(|| "padded-input".into())
+                        .child(
+                            Input::new(&self.state)
+                                .disabled(self.disabled)
+                                .px(px(24.))
+                                .prefix(
+                                    div()
+                                        .id("prefix-addon")
+                                        .debug_selector(|| "input-prefix-addon".into())
+                                        .w(px(20.))
+                                        .h(px(20.))
+                                        .track_focus(&self.prefix_focus),
+                                )
+                                .suffix(
+                                    Button::new("suffix-addon")
+                                        .label("Go")
+                                        .xsmall()
+                                        .debug_selector(|| "input-suffix-addon".into())
+                                        .on_click(move |_, _, _| {
+                                            suffix_clicks.set(suffix_clicks.get() + 1);
+                                        }),
+                                ),
+                        ),
+                )
+            }
+        }
+
+        cx.update(crate::init);
+        let prefix_focus = cx.update(|cx| cx.focus_handle());
+        let suffix_clicks = Rc::new(Cell::new(0usize));
+        let (view, cx) = cx.add_window_view({
+            let prefix_focus = prefix_focus.clone();
+            let suffix_clicks = suffix_clicks.clone();
+            move |window, cx| PaddingClickHarness {
+                state: cx.new(|cx| InputState::new(window, cx)),
+                disabled: false,
+                prefix_focus,
+                suffix_clicks,
+            }
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let input_state = view.read_with(cx, |v, _| v.state.clone());
+        let input_bounds = cx.debug_bounds("padded-input").expect("input bounds");
+        let prefix_bounds = cx
+            .debug_bounds("input-prefix-addon")
+            .expect("prefix addon bounds");
+        let suffix_bounds = cx
+            .debug_bounds("input-suffix-addon")
+            .expect("suffix addon bounds");
+
+        // Click inside the left horizontal padding, before the prefix addon.
+        let padding_point = point(input_bounds.left() + px(4.), input_bounds.center().y);
+        assert!(padding_point.x < prefix_bounds.left());
+        cx.simulate_click(padding_point, Modifiers::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        assert!(
+            cx.update(|window, cx| input_state.focus_handle(cx).is_focused(window)),
+            "clicking inside input padding must focus InputState, not the outer frame"
+        );
+
+        // Clicking a focusable prefix addon must still focus that addon.
+        cx.simulate_click(prefix_bounds.center(), Modifiers::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            cx.update(|window, _| prefix_focus.is_focused(window)),
+            "clicking a focusable prefix addon must focus the addon"
+        );
+        assert!(
+            !cx.update(|window, cx| input_state.focus_handle(cx).is_focused(window)),
+            "clicking a focusable prefix addon must not steal focus back to InputState"
+        );
+
+        // Clicking a suffix button must invoke its click handler normally.
+        cx.simulate_click(suffix_bounds.center(), Modifiers::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(suffix_clicks.get(), 1);
+
+        // Clicking padding on a disabled input must not focus InputState.
+        view.update(cx, |view, cx| {
+            view.disabled = true;
+            cx.notify();
+        });
+        cx.update(|window, cx| {
+            window.blur(cx);
+            window.draw(cx).clear(cx);
+        });
+        cx.simulate_click(padding_point, Modifiers::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            !cx.update(|window, cx| input_state.focus_handle(cx).is_focused(window)),
+            "clicking a disabled input must not focus InputState"
+        );
     }
 }

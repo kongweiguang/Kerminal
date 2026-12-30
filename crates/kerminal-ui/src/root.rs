@@ -725,6 +725,8 @@ pub struct RootView {
     rdp_fullscreen_generation: u64,
     /// 每个独立窗口仍由原内容实例拥有，标签身份是唯一索引。
     rdp_detached: std::collections::HashMap<TabId, rdp_detach::DetachedRdpState>,
+    /// 记录异步打开中的独立 RDP 窗口，防止连续触发拆出导致竞态重绑。
+    rdp_detaching: std::collections::HashSet<TabId>,
     services: AppServices,
     /// Close-to-tray is enabled only after the desktop confirms a real tray owner.
     tray_owner_installed: bool,
@@ -4634,6 +4636,7 @@ impl RootView {
             rdp_fullscreen: None,
             rdp_fullscreen_generation: 0,
             rdp_detached: std::collections::HashMap::new(),
+            rdp_detaching: std::collections::HashSet::new(),
             workspace_controller: initial_controller,
             workspace_runtime: WorkspaceRuntime::default(),
             workspace_files: workspace_files::WorkspaceFileRuntime::default(),

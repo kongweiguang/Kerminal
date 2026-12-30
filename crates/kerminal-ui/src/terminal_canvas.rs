@@ -3341,7 +3341,7 @@ fn single_shaped_glyph(line: &ShapedLine) -> Option<(FontId, GlyphId, Pixels, Po
     let [run] = line.runs.as_slice() else {
         return None;
     };
-    let [glyph] = run.glyphs.as_slice() else {
+    let [glyph] = &*run.glyphs else {
         return None;
     };
     (!glyph.is_emoji).then_some((run.font_id, glyph.id, line.font_size, glyph.position))

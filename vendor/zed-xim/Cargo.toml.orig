@@ -1,15 +1,10 @@
 [workspace]
-members = [
-    ".",
-    "xim-ctext",
-    "xim-gen",
-    "xim-parser",
-]
+members = ["xim-ctext", "xim-parser"]
 
 [package]
 name = "zed-xim"
 description = "XIM protocol parser, handler"
-version = "0.4.0-zed"
+version = "0.3.0"
 authors = ["Riey <creeper844@gmail.com>"]
 repository = "https://github.com/Riey/xim-rs"
 documentation = "https://docs.rs/xim"
@@ -19,6 +14,7 @@ keywords = ["x11", "xim", "x11rb", "no-std"]
 edition = "2018"
 license = "MIT"
 rust-version = "1.64"
+publish = true
 
 [features]
 default = ["std"]
@@ -39,8 +35,8 @@ client = []
 server = []
 
 [dependencies]
-xim-parser = { path = "./xim-parser", version = "0.2.0", default-features = false }
-xim-ctext = { path = "./xim-ctext", version = "0.3.0", default-features = false }
+xim-parser = { path = "./xim-parser", version = "=0.3.0", default-features = false , package = "zed-xim-parser" }
+xim-ctext = { path = "./xim-ctext", version = "=0.3.0", default-features = false , package = "zed-xim-ctext" }
 log = { version = "0.4", default-features = false }
 ahash = { version = "0.8", default-features = false, features = ["compile-time-rng"] }
 

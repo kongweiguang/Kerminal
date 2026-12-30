@@ -32,11 +32,14 @@ const DROPDOWN_ENTER_DURATION: Duration = Duration::from_millis(150);
 /// `2` is `0.5rem`, which is 8px at the default root size.
 const DROPDOWN_ENTER_OFFSET: Pixels = px(-8.);
 
+/// The gap between a dropdown and its trigger.
+pub(crate) const DROPDOWN_OFFSET: Pixels = px(6.);
+
 fn dropdown_positioner(bounds: Bounds<Pixels>) -> gpui_base::Positioner {
     gpui_base::Positioner::side(bounds)
         .placement(gpui_base::Placement::Bottom)
         .align(gpui_base::Align::Start)
-        .offset(px(6.))
+        .offset(DROPDOWN_OFFSET)
         .margin(px(8.))
 }
 
@@ -114,6 +117,7 @@ pub struct Popover {
     trigger_width: Option<(Pixels, Pixels)>,
     available_height: Option<(Pixels, Pixels)>,
     offset: Option<Pixels>,
+    boundary: Option<Bounds<Pixels>>,
     arrow: bool,
     default_open: bool,
     open: Option<bool>,
@@ -147,6 +151,7 @@ impl Popover {
             trigger_width: None,
             available_height: None,
             offset: None,
+            boundary: None,
             arrow: false,
             trigger: None,
             trigger_style: None,
@@ -177,6 +182,15 @@ impl Popover {
     /// Preserves the anchor and does not enable automatic flipping.
     pub fn offset(mut self, offset: impl Into<Pixels>) -> Self {
         self.offset = Some(offset.into());
+        self
+    }
+
+    /// Keep the popover inside `boundary`, in window coordinates, instead of
+    /// the whole window, such as the pane of a split view its trigger sits in.
+    /// It is clamped against the boundary's edges like it is against the
+    /// window's; the window's margin still applies where the two meet.
+    pub fn boundary(mut self, boundary: Bounds<Pixels>) -> Self {
+        self.boundary = Some(boundary);
         self
     }
 
@@ -389,6 +403,7 @@ impl RenderOnce for Popover {
         BasePopover::new(self.id)
             .anchor(self.anchor)
             .offset(offset)
+            .when_some(self.boundary, |this, boundary| this.boundary(boundary))
             .when(auto_flip, |this| this.auto_flip())
             .when_some(trigger_width, |this, (min, max)| {
                 this.trigger_width(min, max)
@@ -760,6 +775,9 @@ mod tests {
         cx.update(crate::init);
         let (view, window) = cx.add_window_view(|_, _| AnchorHarness {
             anchor: Anchor::TopLeft,
+            auto_flip: false,
+            trigger_width: None,
+            available_height: None,
             offset: None,
             origin: point(px(200.), px(200.)),
             arrow: false,
@@ -1104,6 +1122,75 @@ mod tests {
         cx.update(|window, cx| crate::test_redraw(window, cx));
         cx.update(|window, cx| crate::test_redraw(window, cx));
         assert!(cx.debug_bounds("default-open-content").is_some());
+    }
+
+    struct DefaultOpenNestedPopoverHarness;
+
+    impl Render for DefaultOpenNestedPopoverHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            Popover::new("default-open-outer")
+                .default_open(true)
+                .trigger(Button::new("default-open-outer-trigger").label("Outer"))
+                .content(|_, _, _| {
+                    div()
+                        .debug_selector(|| "default-open-outer-content".into())
+                        .size(px(40.))
+                        .child(
+                            Popover::new("default-open-inner")
+                                .trigger(
+                                    Button::new("default-open-inner-trigger")
+                                        .label("Inner")
+                                        .size(px(20.)),
+                                )
+                                .content(|_, _, _| {
+                                    div()
+                                        .debug_selector(|| "default-open-inner-content".into())
+                                        .size(px(200.))
+                                }),
+                        )
+                })
+        }
+    }
+
+    /// A popover that started open is still an open popup: a press inside a
+    /// popup opened from within it must not dismiss it, the same as for one
+    /// opened by its trigger.
+    #[gpui::test]
+    fn a_press_in_the_nested_popup_of_a_default_open_popover_keeps_it_open(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            gpui_base::GlobalState::init(cx);
+            cx.set_global(Theme::default());
+            init(cx);
+        });
+        let (_, cx) = cx.add_window_view(|_, _| DefaultOpenNestedPopoverHarness);
+        // One draw to capture the triggers, one to show the default-open content.
+        cx.update(|window, cx| crate::test_redraw(window, cx));
+        cx.update(|window, cx| crate::test_redraw(window, cx));
+
+        let outer = cx
+            .debug_bounds("default-open-outer-content")
+            .expect("the default-open outer popover shows");
+        // The inner trigger is the only child at the outer content origin.
+        cx.simulate_click(outer.origin + point(px(10.), px(10.)), Default::default());
+        cx.update(|window, cx| crate::test_redraw(window, cx));
+        let inner = cx
+            .debug_bounds("default-open-inner-content")
+            .expect("the inner popover opens");
+
+        let in_inner_only = point(inner.right() - px(2.), inner.top() + px(2.));
+        assert!(
+            !outer.contains(&in_inner_only),
+            "the press must land outside the outer popover: outer {outer:?}, inner {inner:?}"
+        );
+        cx.simulate_click(in_inner_only, Default::default());
+        cx.update(|window, cx| crate::test_redraw(window, cx));
+        assert!(cx.debug_bounds("default-open-inner-content").is_some());
+        assert!(
+            cx.debug_bounds("default-open-outer-content").is_some(),
+            "a press in the nested popup must not dismiss a default-open popover"
+        );
     }
 
     struct Harness {

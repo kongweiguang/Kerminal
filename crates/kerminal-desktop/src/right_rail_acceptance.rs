@@ -36,11 +36,11 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+use gpui::{App, Bounds, WindowBounds, point, px, size};
 use gpui_kit::{
     AnyWindowHandle, AppContext as _, AsyncApp, Context, Entity, Styled as _, TitlebarOptions,
     WindowBackgroundAppearance, WindowOptions, component::TitleBar,
 };
-use gpui_pre::{App, Bounds, WindowBounds, point, px, size};
 use kerminal_application::{
     AppResult,
     preferences::{ThemeMode, settings::ToolRailToolId},
@@ -1318,7 +1318,8 @@ fn run_hidden_window(
                 focus: false,
                 ..TitleBar::window_options()
             };
-            let result = gpui_kit::open_window(window_options, cx, |window, cx| {
+            let open_failure = Arc::clone(&failure_for_app);
+            let open_task = gpui_kit::open_window(window_options, cx, move |window, cx| {
                 window.set_background_appearance(WindowBackgroundAppearance::Transparent);
                 // 只放大窗口内 rem/字体，不修改系统 DPI 或显示设置；截图报告会标明这是
                 // window_rem_not_system_dpi，避免把逻辑像素尺寸当成 200% 系统缩放。
@@ -1396,13 +1397,13 @@ fn run_hidden_window(
                 .detach();
                 root
             });
-            if let Err(error) = result {
-                set_failure(
-                    &failure_for_app,
-                    format!("无法打开隐藏原生验收窗口：{error}"),
-                );
-                cx.quit();
-            }
+            cx.spawn(async move |cx| {
+                if let Err(error) = open_task.await {
+                    set_failure(&open_failure, format!("无法打开隐藏原生验收窗口：{error}"));
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
         });
     let message = failure
         .lock()
@@ -1431,10 +1432,10 @@ impl gpui_kit::Render for AcceptanceActivityWindow {
 /// 在主窗口同一 private desktop 上打开并聚焦辅助窗口；调用方必须在所有路径显式关闭。
 ///
 /// @author kongweiguang
-pub(super) fn open_acceptance_activity_window(
+pub(super) async fn open_acceptance_activity_window(
     cx: &mut AsyncApp,
 ) -> Result<AnyWindowHandle, Box<dyn Error>> {
-    let opened = cx.update(|cx| {
+    let open_task = cx.update(|cx| {
         gpui_kit::open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::new(
@@ -1449,8 +1450,9 @@ pub(super) fn open_acceptance_activity_window(
             |_window, cx| cx.new(|_| AcceptanceActivityWindow),
         )
     });
-    let (handle, _view) =
-        opened.map_err(|error| io::Error::other(format!("辅助原生窗口创建失败：{error}")))?;
+    let (handle, _view) = open_task
+        .await
+        .map_err(|error| io::Error::other(format!("辅助原生窗口创建失败：{error}")))?;
     Ok(handle)
 }
 
@@ -3201,7 +3203,7 @@ mod frame_stability_tests;
 /// 核对实际栅格与当前逻辑视口，避免离屏 GPU 初始 1×1 目标被当作有效的稳定帧。
 ///
 /// @author kongweiguang
-fn validate_capture_viewport(window: &gpui_pre::Window, width: u32, height: u32) -> io::Result<()> {
+fn validate_capture_viewport(window: &gpui::Window, width: u32, height: u32) -> io::Result<()> {
     let viewport = window.viewport_size();
     let scale = window.scale_factor();
     let expected_width = viewport.width.as_f32() * scale;

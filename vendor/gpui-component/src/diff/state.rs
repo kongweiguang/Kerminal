@@ -7,9 +7,9 @@ use std::{
 };
 
 use gpui::{
-    App, AppContext as _, Context, ElementId, EventEmitter, FocusHandle, Focusable, HighlightStyle,
-    ListAlignment, ListOffset, ListState, Pixels, ScrollHandle, SharedString, Size, Subscription,
-    Task, Window, WindowId, point, px,
+    App, Context, ElementId, EventEmitter, FocusHandle, Focusable, HighlightStyle, ListAlignment,
+    ListOffset, ListState, Pixels, ScrollHandle, SharedString, Size, Subscription, Task, Window,
+    WindowId, point, px,
 };
 use gpui_base::{TextSelection, TextSelectionContentKey, TextSelectionEvent, TextSelectionHandle};
 
@@ -92,6 +92,13 @@ pub enum DiffEvent {
     /// The user resolved a merge conflict, or undid its resolution; read it
     /// with [`DiffState::conflict_resolution`].
     ConflictResolved(SharedString, usize),
+    /// The viewport moved by a wheel scroll. The body's scroll-bounce
+    /// wrapper owns the wheel input and moves the list without the state
+    /// knowing, so observers that track which lines are visible
+    /// ([`DiffState::top_visible_line`]) are told here. Every other scroll
+    /// path (scrollbar, keyboard, `scroll_to_line`) notifies observers
+    /// already.
+    Scrolled,
 }
 
 /// Inputs that determine row heights and content width.
@@ -240,6 +247,16 @@ pub struct DiffState {
     layout: Option<LayoutKey>,
     content_width: Pixels,
     row_height: Option<Pixels>,
+    /// The pinned header bar's painted height; the header row's own height
+    /// also carries the file's annotation cards, which the bar does not.
+    pinned_bar: Option<Pixels>,
+    /// Where the pinned header overlay last placed, to re-render on a wheel
+    /// scroll only when the pin moves.
+    last_pin: (Option<usize>, Pixels),
+    /// The next frame that has a width lowers the row at the viewport top to
+    /// clear the pinned header bar: [`scroll_to_line`](Self::scroll_to_line)
+    /// put a line there, and nothing has scrolled to another place since.
+    lower_top: bool,
     /// The list width the row-height hint was last applied at.
     hinted_width: Option<Pixels>,
     annotations: HashSet<(Option<DiffLinePosition>, SharedString, ElementId)>,
@@ -340,6 +357,27 @@ impl DiffState {
             cx,
         );
         let files = files.into_iter().collect::<Vec<_>>();
+        // A wheel scroll moves the list without re-rendering the owner, but
+        // the pinned file header is placed from the scroll position at render
+        // time. Nudge observers once the wheel delta has been applied, and
+        // only when the pin would place differently: scrolling within a long
+        // file leaves the pin where it is and costs no render. The deferral
+        // also waits out the list's internal borrow. Every other scroll path
+        // (scrollbar, keyboard, scroll_to) notifies already.
+        let list = ListState::new(0, ListAlignment::Top, px(0.));
+        list.set_scroll_handler({
+            let weak = cx.entity().downgrade();
+            move |_, _, cx| {
+                let weak = weak.clone();
+                cx.defer(move |cx| {
+                    let _ = weak.update(cx, |state, cx| {
+                        if state.pin_placed_anew() {
+                            cx.notify();
+                        }
+                    });
+                });
+            }
+        });
         let mut state = Self {
             expanded: vec![Vec::new(); files.len()],
             presentations: vec![None; files.len()],
@@ -355,7 +393,7 @@ impl DiffState {
             header_rows: Vec::new(),
             rows: Rc::default(),
             change_rows: Vec::new(),
-            list: ListState::new(0, ListAlignment::Top, px(0.)),
+            list,
             horizontal_scroll: ScrollHandle::new(),
             focus,
             selection,
@@ -374,6 +412,9 @@ impl DiffState {
             layout: None,
             content_width: px(0.),
             row_height: None,
+            pinned_bar: None,
+            last_pin: (None, px(0.)),
+            lower_top: false,
             hinted_width: None,
             annotations: HashSet::new(),
             window: None,
@@ -571,6 +612,10 @@ impl DiffState {
     pub(crate) fn rows(&self) -> &Rc<Vec<DisplayRow>> {
         &self.rows
     }
+    /// Each file's header row index in [`Self::rows`].
+    pub(crate) fn header_rows(&self) -> &[usize] {
+        &self.header_rows
+    }
     pub(crate) fn list(&self) -> &ListState {
         &self.list
     }
@@ -598,7 +643,7 @@ impl DiffState {
         self.content_width = width;
     }
     /// Records the painted body size and widest painted row. Returns whether
-    /// either changed, so the frame must be laid out again.
+    /// a size changed, so the frame must be laid out again.
     pub(crate) fn record_paint(&mut self, viewport: Size<Pixels>, painted_width: Pixels) -> bool {
         let wider = painted_width > self.content_width;
         if wider {
@@ -607,6 +652,37 @@ impl DiffState {
         let resized = self.viewport != viewport;
         self.viewport = viewport;
         wider || resized
+    }
+
+    /// Records the pinned header bar's painted height.
+    pub(crate) fn record_pinned_bar(&mut self, height: Pixels) {
+        self.pinned_bar = Some(height);
+    }
+    pub(crate) fn pinned_bar_height(&self) -> Option<Pixels> {
+        self.pinned_bar
+    }
+
+    /// Whether the pinned header overlay would place differently than when
+    /// last checked: another file's bar, or a new slide position.
+    fn pin_placed_anew(&mut self) -> bool {
+        let file = super::pinned_file(
+            &self.rows,
+            &self.header_rows,
+            self.list.logical_scroll_top(),
+        );
+        let slide = file
+            .map(|file| {
+                super::pinned_slide(
+                    self.header_rows.get(file + 1).copied(),
+                    self.pinned_bar,
+                    &self.list,
+                )
+            })
+            .unwrap_or_default();
+        let placed = (file, slide);
+        let moved = self.last_pin != placed;
+        self.last_pin = placed;
+        moved
     }
 
     /// Replaces the files and resets expansion, selection and viewport.
@@ -646,18 +722,7 @@ impl DiffState {
             return;
         }
         self.mode = mode;
-        // A diff shown from its top stays there: the top row's anchor is the
-        // file's first line, and revealing it scrolls the header off when
-        // rows wrap to heights the list has not measured yet.
-        let top = self.list.logical_scroll_top();
-        let at_top = top.item_ix == 0 && top.offset_in_item <= px(0.);
         self.rebuild_at_anchor();
-        if at_top {
-            self.list.scroll_to(ListOffset {
-                item_ix: 0,
-                offset_in_item: px(0.),
-            });
-        }
         self.horizontal_scroll.set_offset(point(px(0.), px(0.)));
         cx.notify();
     }
@@ -865,7 +930,8 @@ impl DiffState {
     }
 
     /// Reveals and scrolls to a source line, expanding its file and hidden
-    /// context if needed.
+    /// context if needed. The line lands below the pinned file header, not
+    /// under it.
     pub fn scroll_to_line(&mut self, position: DiffLinePosition, cx: &mut Context<Self>) {
         if self.line_index(&position).is_none() {
             return;
@@ -875,6 +941,7 @@ impl DiffState {
         }
         if self.expand_line(&position).is_some() {
             self.reveal_line(&position);
+            self.lower_top = true;
             cx.notify();
         }
     }
@@ -886,6 +953,151 @@ impl DiffState {
         self.line_index(position).is_some()
     }
 
+    /// The source line on `side` the viewport is at: the line of the
+    /// topmost visible row that carries one or, when the viewport shows
+    /// no row of that side (it is inside the other side's added or
+    /// removed run), the last line of the side above the viewport.
+    ///
+    /// Rows that carry no line on that side — file headers, hunk
+    /// headings, folds, and the other side's changes — are skipped, so a
+    /// fold at the top reads as the first line below it. `None` before
+    /// the first layout, and at the very top of a patch whose first rows
+    /// carry no line of the side. Follow the viewport with
+    /// [`DiffEvent::Scrolled`]: the wheel input belongs to the body's
+    /// bounce wrapper, which moves the list without the state knowing.
+    pub fn top_visible_line(&self, side: DiffSide) -> Option<DiffLinePosition> {
+        // A stale offset can sit past the rows (a rebuild that shrank
+        // them before the list measured again); nothing is visible then,
+        // and the walk below reads every row there is.
+        let top = self.list.logical_scroll_top().item_ix.min(self.rows.len());
+        let viewport_bottom = self.list.viewport_bounds().bottom();
+        let carried = |row: &DisplayRow| -> Option<(usize, usize)> {
+            let DisplayRow::Code {
+                file,
+                original,
+                modified,
+                ..
+            } = row
+            else {
+                return None;
+            };
+            match side {
+                DiffSide::Original => original.map(|line| (*file, line)),
+                DiffSide::Modified => modified.map(|line| (*file, line)),
+            }
+        };
+        // Downward, through the rows the list has rendered inside the
+        // viewport: the first that carries a line on the side is the top
+        // line a reader sees on it. The walk stops at the first row past
+        // the viewport, so the other side's long runs are not skipped
+        // into.
+        for (ix, row) in self.rows.iter().enumerate().skip(top) {
+            let Some(bounds) = self.list.bounds_for_item(ix) else {
+                break;
+            };
+            if bounds.top() >= viewport_bottom {
+                break;
+            }
+            if let Some((file, line_ix)) = carried(row) {
+                return self.line_position(file, side, line_ix);
+            }
+        }
+        // The viewport shows no row of the side: the position is the
+        // last line of it above the viewport.
+        self.rows[..top]
+            .iter()
+            .rev()
+            .filter_map(|row| carried(row))
+            .find_map(|(file, line_ix)| self.line_position(file, side, line_ix))
+    }
+
+    /// The position of `line_ix` on `side` of the file at `file`.
+    fn line_position(
+        &self,
+        file: usize,
+        side: DiffSide,
+        line_ix: usize,
+    ) -> Option<DiffLinePosition> {
+        let file = self.files.get(file)?;
+        Some(DiffLinePosition::new(
+            file.path().clone(),
+            side,
+            file.line_number(side, line_ix),
+        ))
+    }
+
+    /// Scrolls to an exact place, which the next frame leaves as it is.
+    pub(crate) fn scroll_to(&mut self, offset: ListOffset) {
+        self.lower_top = false;
+        self.list.scroll_to(offset);
+    }
+
+    /// Lowers the line [`scroll_to_line`](Self::scroll_to_line) put at the
+    /// viewport top by the pinned header bar's height, so it is readable
+    /// rather than covered by the overlay. A painted bar gives the height;
+    /// before one was painted two code rows stand in, over-clearing a little
+    /// rather than leaving the line hidden.
+    ///
+    /// The rows above may not have been measured yet, and one that holds an
+    /// annotation is much taller than its hint. So the line keeps its place
+    /// with a negative offset, under which the list measures them, and
+    /// [`settle_lowered_top`](Self::settle_lowered_top) then scrolls to the
+    /// row that is there. Call this while rendering, right before the list
+    /// lays out: anything else that scrolls from a negative offset, or
+    /// remeasures under one, goes wrong.
+    ///
+    /// The first frame lays out without a width, so its row heights are not the
+    /// ones to settle on, and the line waits for the next frame. Its place is
+    /// returned to give to `settle_lowered_top`: the list moves a line near the
+    /// end of the patch into the last screen, which leaves another row at the
+    /// viewport top.
+    pub(crate) fn lower_revealed_top(&mut self, pinned: bool) -> Option<ListOffset> {
+        if !self.lower_top {
+            return None;
+        }
+        if self.viewport.width <= px(0.) {
+            return Some(self.list.logical_scroll_top());
+        }
+        self.lower_top = false;
+        let bar = self
+            .pinned_bar
+            .or_else(|| self.row_height.map(|height| height * 2.));
+        let mut top = self.list.logical_scroll_top();
+        // Past the last row the list is at its end, where it stays.
+        if let Some(bar) = bar.filter(|_| pinned && top.item_ix < self.rows.len()) {
+            // A layout change made the list keep its place as a share of the
+            // top row, which has none above it. This makes it a distance.
+            self.list.remeasure_items(top.item_ix..top.item_ix + 1);
+            top.offset_in_item -= bar;
+            self.list.scroll_to(top);
+        }
+        None
+    }
+
+    /// Fills the space [`lower_revealed_top`](Self::lower_revealed_top) left
+    /// above the line with the rows that belong there, now that the list's
+    /// layout has measured them. Returns whether it did, which needs another
+    /// frame. A line still `waiting` for a width goes back to its place.
+    pub(crate) fn settle_lowered_top(&self, waiting: Option<ListOffset>) -> bool {
+        if let Some(top) = waiting {
+            self.list.scroll_to(top);
+            return false;
+        }
+        let ListOffset {
+            item_ix,
+            offset_in_item,
+        } = self.list.logical_scroll_top();
+        if offset_in_item >= px(0.) {
+            return false;
+        }
+        self.list.scroll_to(ListOffset {
+            item_ix,
+            offset_in_item: px(0.),
+        });
+        self.list.scroll_by(offset_in_item);
+        true
+    }
+
     /// Scrolls to the header of the file at `path`, a [`DiffFile::path`].
     pub fn scroll_to_file(&mut self, path: &str, cx: &mut Context<Self>) {
         let Some(item_ix) = self
@@ -894,7 +1106,7 @@ impl DiffState {
         else {
             return;
         };
-        self.list.scroll_to(ListOffset {
+        self.scroll_to(ListOffset {
             item_ix,
             offset_in_item: px(0.),
         });
@@ -950,11 +1162,32 @@ impl DiffState {
         let path = self.files[file].path().clone();
         let collapsed = !self.collapsed.contains(&path);
         self.set_file_collapsed(&path, collapsed, cx);
+        if collapsed {
+            self.show_collapsed_header(file);
+        }
         cx.emit(if collapsed {
             DiffEvent::FileCollapsed(path)
         } else {
             DiffEvent::FileExpanded(path)
         });
+    }
+
+    /// A collapse from the pinned bar removes the rows the viewport showed,
+    /// leaving the collapsed file's header above the viewport and some other
+    /// file on screen. Scroll the header into view. A collapse from the
+    /// header row itself leaves the list where it is: the row sits at or
+    /// below the viewport top already.
+    fn show_collapsed_header(&mut self, file: usize) {
+        let Some(&header) = self.header_rows.get(file) else {
+            return;
+        };
+        let top = self.list.logical_scroll_top();
+        if top.item_ix > header || (top.item_ix == header && top.offset_in_item > px(0.)) {
+            self.scroll_to(ListOffset {
+                item_ix: header,
+                offset_in_item: px(0.),
+            });
+        }
     }
 
     /// Starts a line-number selection gesture, extending the current anchor in
@@ -1064,7 +1297,9 @@ impl DiffState {
         let range = self.select_user_range(anchor, position.clone(), cx);
         cx.emit(DiffEvent::SelectionEnded(range));
         if let Some(row) = self.expand_line(&position) {
+            let top = self.list.logical_scroll_top().item_ix;
             self.list.scroll_to_reveal_item(row);
+            self.lower_top &= self.list.logical_scroll_top().item_ix == top;
         }
     }
 
@@ -1307,7 +1542,7 @@ impl DiffState {
                 .or(groups.last().copied())
         };
         if let Some(ix) = target {
-            self.list.scroll_to(ListOffset {
+            self.scroll_to(ListOffset {
                 item_ix: ix,
                 offset_in_item: px(0.),
             });
@@ -1362,9 +1597,15 @@ impl DiffState {
     }
 
     /// Rebuilds rows and restores the source line at the top of the viewport.
+    /// While the top row is the same the list keeps its place by itself, also
+    /// at a file's header, which has no line of its own to restore.
     fn rebuild_at_anchor(&mut self) {
-        let anchor = self.row_position(self.list.logical_scroll_top().item_ix);
+        let top = self.list.logical_scroll_top().item_ix;
+        let (row, anchor) = (self.rows.get(top).cloned(), self.row_position(top));
         self.rebuild(false);
+        if self.rows.get(top) == row.as_ref() {
+            return;
+        }
         if let Some(anchor) = anchor {
             self.reveal_line(&anchor);
         }
@@ -1382,6 +1623,7 @@ impl DiffState {
             .filter_map(|(ix, row)| matches!(row, DisplayRow::File(_)).then_some(ix))
             .collect();
         if reset {
+            self.lower_top = false;
             self.list.reset(rows.len());
         } else {
             let old = &self.rows;
@@ -1506,17 +1748,20 @@ impl DiffState {
             for (ix, file) in pending {
                 let mut moved = highlighters.take();
                 let custom = custom.clone();
-                let (presentation, returned) = cx
-                    .background_spawn(async move {
-                        let presentation = FilePresentation::prepare(
-                            &file,
-                            options,
-                            moved.get_or_insert_default(),
-                            custom.as_ref(),
-                        );
-                        (presentation, moved)
-                    })
-                    .await;
+                let prepare = async move {
+                    let presentation = FilePresentation::prepare(
+                        &file,
+                        options,
+                        moved.get_or_insert_default(),
+                        custom.as_ref(),
+                    );
+                    (presentation, moved)
+                };
+                #[cfg(all(target_family = "wasm", feature = "tree-sitter"))]
+                let prepared = cx.foreground_executor().spawn(prepare);
+                #[cfg(not(all(target_family = "wasm", feature = "tree-sitter")))]
+                let prepared = cx.background_executor().spawn(prepare);
+                let (presentation, returned) = prepared.await;
                 highlighters = returned;
                 let current = this.update(cx, |state, cx| {
                     if state.presentation_generation != generation {

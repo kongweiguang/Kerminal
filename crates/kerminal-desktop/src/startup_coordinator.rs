@@ -11,12 +11,12 @@ use std::{
     sync::Arc,
 };
 
+#[cfg(target_os = "linux")]
+use gpui::WindowDecorations;
+use gpui::{WindowBackgroundAppearance, WindowBounds, WindowOptions, px, size};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Entity, Subscription, Window, component::TitleBar,
 };
-#[cfg(target_os = "linux")]
-use gpui_pre::WindowDecorations;
-use gpui_pre::{WindowBackgroundAppearance, WindowBounds, WindowOptions, px, size};
 use kerminal_application::{
     AppError,
     connections::host_types::HostConfigurationCatalog,
@@ -191,34 +191,38 @@ impl RecoveryWindow {
     }
 }
 
-/// 在当前 GPUI loop 中打开紧凑、可调整大小的恢复窗口，并把事件转交给桌面协调器。
+/// 在当前 GPUI loop 中异步打开紧凑、可调整大小的恢复窗口，并把事件转交给桌面协调器。
 ///
 /// @author kongweiguang
 pub(crate) fn open_recovery_window(
     cx: &mut App,
     presentation: StartupRecoveryPresentation,
     on_event: impl FnMut(StartupRecoveryEvent, &mut App) + 'static,
-) -> Result<RecoveryWindow, String> {
+) -> gpui_kit::Task<Result<RecoveryWindow, String>> {
     let options = recovery_window_options(cx);
     let handler = Rc::new(RefCell::new(on_event));
-    let (handle, view) = gpui_kit::open_window(options, cx, |window, cx| {
+    let open_task = gpui_kit::open_window(options, cx, move |window, cx| {
         cx.new(|cx| StartupRecoveryView::new(presentation, window, cx))
-    })
-    .map_err(|error| {
-        tracing::warn!(event = "RECOVERY_WINDOW_OPEN_FAILED", reason = %error);
-        localized_recovery_text(
-            "无法打开 Kerminal 数据恢复窗口，请重试。",
-            "Could not open the Kerminal data recovery window. Please retry.",
-            None,
-        )
-    })?;
-    let subscription = cx.subscribe(&view, move |_, event, cx| {
-        (handler.borrow_mut())(event.clone(), cx);
     });
-    Ok(RecoveryWindow {
-        handle,
-        view,
-        _subscription: Rc::new(subscription),
+    cx.spawn(async move |cx| {
+        let (handle, view) = open_task.await.map_err(|error| {
+            tracing::warn!(event = "RECOVERY_WINDOW_OPEN_FAILED", reason = %error);
+            localized_recovery_text(
+                "无法打开 Kerminal 数据恢复窗口，请重试。",
+                "Could not open the Kerminal data recovery window. Please retry.",
+                None,
+            )
+        })?;
+        let subscription = cx.update(|cx| {
+            cx.subscribe(&view, move |_, event, cx| {
+                (handler.borrow_mut())(event.clone(), cx);
+            })
+        });
+        Ok(RecoveryWindow {
+            handle,
+            view,
+            _subscription: Rc::new(subscription),
+        })
     })
 }
 

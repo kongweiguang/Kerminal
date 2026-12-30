@@ -732,9 +732,9 @@ impl Render for PreferencesPanel {
 fn settings_text_font<T: gpui_kit::Styled>(element: T) -> T {
     #[cfg(target_os = "windows")]
     {
-        let font = gpui_pre::font("Segoe UI");
-        element.font(gpui_pre::Font {
-            fallbacks: Some(gpui_pre::FontFallbacks::from_fonts(vec![
+        let font = gpui::font("Segoe UI");
+        element.font(gpui::Font {
+            fallbacks: Some(gpui::FontFallbacks::from_fonts(vec![
                 "Microsoft YaHei UI".to_owned(),
                 "Microsoft YaHei".to_owned(),
             ])),

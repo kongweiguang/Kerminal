@@ -7,8 +7,8 @@ use std::{
     time::Duration,
 };
 
+use gpui::{Bounds, Pixels, WindowBounds, point, px, size};
 use gpui_kit::{App, Context, Global, Subscription, Window};
-use gpui_pre::{Bounds, Pixels, WindowBounds, point, px, size};
 use kerminal_application::{
     AppError, AppResult, ApplicationTaskExecutor,
     platform::window_state::{

@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, App, Axis, Div, InteractiveElement as _, IntoElement, ParentElement, SharedString,
-    Stateful, Styled, Window, div, prelude::FluentBuilder as _,
+    AnyElement, App, Axis, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement,
+    SharedString, Stateful, Styled, Window, div, prelude::FluentBuilder as _,
 };
 use gpui_base::LogicalStyledExt as _;
 use std::{any::TypeId, ops::Deref, rc::Rc};
@@ -13,16 +13,49 @@ use crate::{
         fields::{
             BoolField, DropdownField, NumberField, ResetHandler, SettingFieldRender, StringField,
         },
+        reveal::ItemMark,
     },
+    styled::DISABLED_OPACITY,
     text::Text,
     v_flex,
 };
 
 /// Setting item.
+///
+/// Build one with [`SettingItem::new`] or [`SettingItem::render`]; the
+/// variants cannot be constructed outside this crate, so that a field can be
+/// added to them.
+///
+/// ```
+/// # mod gpui_kit { pub extern crate gpui_component as component; }
+/// use gpui_kit::component::setting::{SettingField, SettingItem};
+///
+/// let item = SettingItem::new("Auto save", SettingField::switch(|_| true, |_, _| {}))
+///     .id("auto-save");
+/// match &item {
+///     SettingItem::Item { title, .. } => assert_eq!(title.as_ref(), "Auto save"),
+///     SettingItem::Element { .. } => unreachable!(),
+/// }
+/// ```
+///
+/// ```compile_fail,E0639
+/// # mod gpui_kit { pub extern crate gpui_component as component; }
+/// use gpui_kit::component::setting::SettingItem;
+///
+/// let item = SettingItem::Element {
+///     id: None,
+///     disabled: false,
+///     keywords: Vec::new(),
+///     reset_handler: None,
+///     render: todo!(),
+/// };
+/// ```
 #[derive(Clone)]
 pub enum SettingItem {
     /// A normal setting item with a title, description, and field.
+    #[non_exhaustive]
     Item {
+        id: Option<ElementId>,
         title: SharedString,
         description: Option<Text>,
         keywords: Vec<SharedString>,
@@ -31,7 +64,9 @@ pub enum SettingItem {
         field: Rc<dyn AnySettingField>,
     },
     /// A full custom element to render.
+    #[non_exhaustive]
     Element {
+        id: Option<ElementId>,
         disabled: bool,
         keywords: Vec<SharedString>,
         /// Optional custom reset behavior. The first closure reports whether
@@ -49,6 +84,7 @@ impl SettingItem {
         F: AnySettingField + 'static,
     {
         SettingItem::Item {
+            id: None,
             title: title.into(),
             description: None,
             layout: Axis::Horizontal,
@@ -65,6 +101,7 @@ impl SettingItem {
         R: Fn(&RenderOptions, &mut Window, &mut App) -> E + 'static,
     {
         SettingItem::Element {
+            id: None,
             disabled: false,
             keywords: Vec::new(),
             reset_handler: None,
@@ -104,6 +141,36 @@ impl SettingItem {
         self
     }
 
+    /// Set a stable id for the item, to reveal it with
+    /// [`SettingsState::reveal_item`](crate::setting::SettingsState::reveal_item).
+    ///
+    /// Give the item an id that is unique among all the items of the
+    /// [`Settings`](crate::setting::Settings); debug builds assert this when
+    /// the id is revealed. The id also keys the item's element, so its hover
+    /// and focus state stay with it when an item before it is added or
+    /// removed. Without one, the item is keyed by its position in its group.
+    pub fn id(mut self, id: impl Into<ElementId>) -> Self {
+        let id = Some(id.into());
+        match &mut self {
+            SettingItem::Item { id: i, .. } => *i = id,
+            SettingItem::Element { id: i, .. } => *i = id,
+        }
+        self
+    }
+
+    pub(super) fn item_id(&self) -> Option<&ElementId> {
+        match self {
+            SettingItem::Item { id, .. } | SettingItem::Element { id, .. } => id.as_ref(),
+        }
+    }
+
+    pub(super) fn title(&self) -> Option<SharedString> {
+        match self {
+            SettingItem::Item { title, .. } => Some(title.clone()),
+            SettingItem::Element { .. } => None,
+        }
+    }
+
     /// Set additional keywords used only for search matching (not rendered).
     ///
     /// For example, an item titled "Enable Two-factor auth" can be made
@@ -124,11 +191,11 @@ impl SettingItem {
 
     /// Set whether the setting item is disabled, default is false.
     ///
-    /// A disabled item is rendered with reduced opacity. For
-    /// [`SettingItem::Item`] the underlying field is also rendered in a
-    /// non-interactive state. For [`SettingItem::Element`] the `disabled` flag
-    /// is forwarded via [`RenderOptions::disabled`] so the custom renderer can
-    /// disable its interactive controls.
+    /// For [`SettingItem::Item`] the title and description are dimmed and the
+    /// underlying field is rendered in its own disabled state. For
+    /// [`SettingItem::Element`] the whole element is dimmed and the `disabled`
+    /// flag is forwarded via [`RenderOptions::disabled`] so the custom renderer
+    /// can disable its interactive controls.
     pub fn disabled(mut self, disabled: bool) -> Self {
         match &mut self {
             SettingItem::Item { disabled: d, .. } => *d = disabled,
@@ -164,6 +231,9 @@ impl SettingItem {
     }
 
     pub(crate) fn is_match(&self, query: &str, cx: &App) -> bool {
+        // Spaces around the query are not part of what is searched for, as
+        // in the list and command searches.
+        let query = query.trim();
         match self {
             SettingItem::Item {
                 title,
@@ -253,12 +323,20 @@ impl SettingItem {
     pub(super) fn render_item(
         self,
         options: &RenderOptions,
+        mark: Option<&ItemMark>,
         window: &mut Window,
         cx: &mut App,
     ) -> Stateful<Div> {
+        let id = self
+            .item_id()
+            .cloned()
+            .unwrap_or_else(|| SharedString::from(format!("item-{}", options.item_ix())).into());
         div()
-            .id(SharedString::from(format!("item-{}", options.item_ix())))
+            .id(id)
             .w_full()
+            .when_some(mark, |this, mark| {
+                this.relative().child(mark.render(window, cx))
+            })
             .child(match self {
                 SettingItem::Item {
                     title,
@@ -274,9 +352,12 @@ impl SettingItem {
                         layout
                     };
 
+                    // A field of the kit draws its own disabled look, which
+                    // fading the row would fade again.
+                    let fades_field = disabled && field.field_type().is_element();
+
                     div()
                         .w_full()
-                        .when(disabled, |this| this.opacity(0.5))
                         .map(|this| {
                             if layout.is_horizontal() {
                                 this.h_flex()
@@ -297,6 +378,7 @@ impl SettingItem {
                                         this.w_full()
                                     }
                                 })
+                                .when(disabled, |this| this.opacity(DISABLED_OPACITY))
                                 .child(Label::new(title.clone()).text_sm())
                                 .when_some(description, |this, description| {
                                     this.child(
@@ -308,20 +390,25 @@ impl SettingItem {
                                     )
                                 }),
                         )
-                        .child(div().id("field").child(Self::render_field(
-                            title,
-                            field,
-                            options.with_layout(layout).with_disabled(disabled),
-                            window,
-                            cx,
-                        )))
+                        .child(
+                            div()
+                                .id("field")
+                                .when(fades_field, |this| this.opacity(DISABLED_OPACITY))
+                                .child(Self::render_field(
+                                    title,
+                                    field,
+                                    options.with_layout(layout).with_disabled(disabled),
+                                    window,
+                                    cx,
+                                )),
+                        )
                         .into_any_element()
                 }
                 SettingItem::Element {
                     disabled, render, ..
                 } => div()
                     .w_full()
-                    .when(disabled, |this| this.opacity(0.5))
+                    .when(disabled, |this| this.opacity(DISABLED_OPACITY))
                     .child((render)(&options.with_disabled(disabled), window, cx))
                     .into_any_element(),
             })

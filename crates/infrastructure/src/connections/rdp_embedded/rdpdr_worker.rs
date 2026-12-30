@@ -144,7 +144,7 @@ impl RdpdrBackend for BlockingFolderBackend {
     /// 重置推进代次，旧操作的迟到响应不能进入新 RDPDR 通道。
     fn reset(&mut self) -> PduResult<()> {
         self.generation
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |generation| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |generation| {
                 generation.checked_add(1)
             })
             .map_err(|_| pdu_other_err!("RDP 共享目录代次耗尽"))?;

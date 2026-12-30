@@ -117,7 +117,7 @@ impl RdpSessionHandle for Handle {
             self.closes.fetch_add(1, Ordering::SeqCst);
             if self
                 .failed_closes
-                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |count| {
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |count| {
                     count.checked_sub(1)
                 })
                 .is_ok()

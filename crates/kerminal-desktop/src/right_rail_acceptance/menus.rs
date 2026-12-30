@@ -4,7 +4,7 @@
 
 use std::{error::Error, fs, io, path::Path, time::Instant};
 
-use gpui_pre::{
+use gpui::{
     AnyWindowHandle, AsyncApp, Bounds, InputEvent, KeyDownEvent, KeyUpEvent, Keystroke,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
 };
@@ -228,7 +228,7 @@ pub(super) async fn assert_file_context_menu(
     let labels = window.update(cx, |_, window, _| {
         gpui_kit::base::test_support::snapshots(window)
             .into_iter()
-            .filter(|node| node.role() == Some(gpui_pre::Role::MenuItem))
+            .filter(|node| node.role() == Some(gpui::Role::MenuItem))
             .filter_map(|node| node.label().map(str::to_owned))
             .collect::<Vec<_>>()
     })?;
@@ -281,7 +281,7 @@ fn read_menu_frame_state(
 ///
 /// @author kongweiguang
 fn bounds_inside_viewport(bounds: Bounds<Pixels>, viewport: Bounds<Pixels>) -> bool {
-    let rounding = gpui_pre::px(0.01);
+    let rounding = gpui::px(0.01);
     !bounds.is_empty()
         && bounds.origin.x >= viewport.origin.x - rounding
         && bounds.origin.y >= viewport.origin.y - rounding
@@ -387,7 +387,7 @@ async fn dismiss_and_wait_for_popup_absent(
 /// 只读当前焦点、键盘上下文及菜单和抽屉边界，不改变 Escape 的分发路径或焦点。
 ///
 /// @author kongweiguang
-fn menu_focus_diagnostic(window: &gpui_pre::Window, app: &gpui_pre::App) -> serde_json::Value {
+fn menu_focus_diagnostic(window: &gpui::Window, app: &gpui::App) -> serde_json::Value {
     let contexts = window.context_stack();
     let popup = window.debug_selector_bounds(POPUP_MENU_SELECTOR);
     let drawer = window.debug_selector_bounds("workbench-compact-tool-drawer-surface");

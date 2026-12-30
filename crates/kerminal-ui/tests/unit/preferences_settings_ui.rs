@@ -1940,18 +1940,22 @@ fn app_color_scheme_keyboard_navigation_changes_selection(app: &mut TestAppConte
 
     // 独立面板夹具没有窗口级初始焦点；先点击真实输入，再从其 dispatch path 走 Tab。
     click(visual, "preferences-search");
-    // Radio 点击保留原焦点；只使用真实 Tab 路径进入目标单选项。
-    let mut reached_jetbrains = false;
+    // gpui-base 1.2.0 RadioGroup 采用 ARIA 单一 Tab 停靠点：Tab 直接落在当前选中项（Kerminal），组内改由方向键切换并提交。
+    let mut reached_kerminal = false;
     for _ in 0..128 {
-        if radio_focused(visual, "JetBrains") {
-            reached_jetbrains = true;
+        if radio_focused(visual, "Kerminal") {
+            reached_kerminal = true;
             break;
         }
         press(visual, "tab");
     }
-    assert!(reached_jetbrains, "Tab must reach the JetBrains radio");
-    press(visual, "space");
+    assert!(
+        reached_kerminal,
+        "Tab must reach the checked Kerminal radio"
+    );
+    press(visual, "right");
     draw(visual);
+    assert!(radio_focused(visual, "JetBrains"));
     assert_eq!(
         visual.update(|_, cx| panel.read(cx).settings_snapshot().unwrap().app_color_scheme),
         AppColorScheme::JetBrains
@@ -1990,15 +1994,19 @@ fn app_color_scheme_keyboard_navigation_changes_selection(app: &mut TestAppConte
         AppColorScheme::Kerminal
     );
 
-    press(visual, "tab");
+    press(visual, "left");
     draw(visual);
-    assert!(radio_focused(visual, "JetBrains"));
-    press(visual, "space");
-    draw(visual);
+    assert!(radio_focused(visual, "VS Code"));
     assert_eq!(
         visual.update(|_, cx| panel.read(cx).settings_snapshot().unwrap().app_color_scheme),
-        AppColorScheme::JetBrains
+        AppColorScheme::VsCode
     );
+
+    press(visual, "tab");
+    draw(visual);
+    assert!(!radio_focused(visual, "VS Code"));
+    assert!(!radio_focused(visual, "Kerminal"));
+    assert!(!radio_focused(visual, "JetBrains"));
 }
 
 /// 缩略卡随设置正文宽度均分为三列两行：不越过内容区两侧，且末列贴住整行控件右边界。

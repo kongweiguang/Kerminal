@@ -503,7 +503,7 @@ fn capture_close_focus(
 /// 仅在已注册快照中按身份查找焦点控件，缺失时明确标记而不推断控件身份。
 ///
 /// @author kongweiguang
-fn close_focus_diagnostic(window: &gpui_pre::Window, app: &App) -> String {
+fn close_focus_diagnostic(window: &gpui::Window, app: &App) -> String {
     let actual = window.focused(app);
     let actual_id = actual.as_ref().map(ElementId::from);
     let mut observed = actual_id

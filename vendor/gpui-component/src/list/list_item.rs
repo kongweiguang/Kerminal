@@ -4,8 +4,8 @@ use gpui::{
     MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, RenderOnce, SharedString, Stateful,
     StatefulInteractiveElement, StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _,
 };
-use gpui_base::LogicalStyledExt as _;
 use gpui_base::TestSupportExt as _;
+use gpui_base::{A11yDisabledExt as _, LogicalStyledExt as _};
 use smallvec::SmallVec;
 use std::collections::HashMap;
 
@@ -31,6 +31,8 @@ pub struct ListItem {
     disabled: bool,
     selected: bool,
     secondary_selected: bool,
+    previous_selected: bool,
+    next_selected: bool,
     confirmed: bool,
     check_icon: Option<Icon>,
     on_click: Option<Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>>,
@@ -52,6 +54,8 @@ impl ListItem {
             disabled: false,
             selected: false,
             secondary_selected: false,
+            previous_selected: false,
+            next_selected: false,
             confirmed: false,
             on_click: None,
             on_mouse_down: HashMap::new(),
@@ -160,6 +164,12 @@ impl Selectable for ListItem {
         self.secondary_selected = selected;
         self
     }
+
+    fn selected_neighbors(mut self, previous: bool, next: bool) -> Self {
+        self.previous_selected = previous;
+        self.next_selected = next;
+        self
+    }
 }
 
 impl Styled for ListItem {
@@ -265,6 +275,16 @@ impl RenderOnce for ListItem {
                         .text_color(cx.theme().accent_foreground)
                 }
             })
+            // A run of selected items draws as one block: square the corners
+            // where it meets the selected item before or after.
+            .when(
+                is_selectable && self.selected && self.previous_selected,
+                |this| this.rounded_t_none(),
+            )
+            .when(
+                is_selectable && self.selected && self.next_selected,
+                |this| this.rounded_b_none(),
+            )
             .when(is_selectable && self.secondary_selected, |this| {
                 this.child(
                     div()
@@ -275,13 +295,14 @@ impl RenderOnce for ListItem {
                         .refine_style(&outline_style),
                 )
             })
+            .a11y_disabled(self.disabled)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{AppContext as _, Context, Render};
+    use gpui::{AppContext as _, Context, Element as _, Render};
 
     struct DragPreview;
 
@@ -300,5 +321,48 @@ mod tests {
             .on_hover(|_, _, _| {});
 
         assert_eq!(item.interactivity().element_id, Some("item".into()));
+    }
+
+    struct AccessibilityProbe {
+        nodes: std::rc::Rc<std::cell::RefCell<Vec<(bool, gpui::accesskit::Node)>>>,
+    }
+
+    impl Render for AccessibilityProbe {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let nodes = self.nodes.clone();
+            gpui::canvas(
+                move |_, window, cx| {
+                    let mut nodes = nodes.borrow_mut();
+                    nodes.clear();
+                    for disabled in [false, true] {
+                        let element = ListItem::new("item")
+                            .disabled(disabled)
+                            .render(window, cx)
+                            .into_element();
+                        let mut node = gpui::accesskit::Node::new(gpui::Role::Unknown);
+                        element.write_a11y_info(&mut node);
+                        nodes.push((disabled, node));
+                    }
+                },
+                |_, _, _, _| {},
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn a_disabled_list_item_marks_its_node_disabled(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| crate::init(cx));
+        let nodes = std::rc::Rc::default();
+        let (_, cx) = cx.add_window_view({
+            let nodes = std::rc::Rc::clone(&nodes);
+            move |_, _| AccessibilityProbe { nodes }
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let nodes = nodes.borrow();
+        assert_eq!(nodes.len(), 2);
+        for (disabled, node) in nodes.iter() {
+            assert_eq!(node.is_disabled(), *disabled, "disabled {disabled}");
+        }
     }
 }

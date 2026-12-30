@@ -104,7 +104,8 @@ fn run_window(
                 focus: true,
                 ..TitleBar::window_options()
             };
-            let opened = gpui_kit::open_window(options, cx, |window, cx| {
+            let open_failure = Arc::clone(&failure_for_app);
+            let open_task = gpui_kit::open_window(options, cx, move |window, cx| {
                 let root = cx.new(|cx| {
                     let mut root = RootView::new(services.clone(), window, cx);
                     root.enable_right_rail_acceptance_activity(cx);
@@ -132,10 +133,13 @@ fn run_window(
                 .detach();
                 root
             });
-            if let Err(error) = opened {
-                set_failure(&failure_for_app, error.to_string());
-                cx.quit();
-            }
+            cx.spawn(async move |cx| {
+                if let Err(error) = open_task.await {
+                    set_failure(&open_failure, error.to_string());
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
         });
     let message = failure
         .lock()

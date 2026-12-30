@@ -74,7 +74,7 @@ pub struct ThemeConfig {
     /// The corner radius of client-decorated windows, default is 0.
     #[serde(rename = "window.radius")]
     pub window_radius: Option<usize>,
-    /// Set shadows in the theme, for example the Input and Button, default is true.
+    /// Draw the shadow of custom buttons that ask for one, default is true. Menus, notifications and other popups keep their own shadow.
     #[serde(rename = "shadow")]
     pub shadow: Option<bool>,
 
@@ -1040,7 +1040,7 @@ impl ThemeColor {
 
         // TODO: Apply default fallback colors to highlight.
 
-        // Ensure opacity for list_active, table_active, selection.
+        // Ensure opacity for list_active, table_active, and a derived selection.
         let clamp_alpha = |raw: Option<&str>, color: Hsla, background: Background, max: f32| {
             let base = color.a;
             let target = base.min(max);
@@ -1066,12 +1066,17 @@ impl ThemeColor {
             tokens.table_active.background,
             0.2,
         );
-        (self.selection, tokens.selection) = clamp_alpha(
-            colors.selection.as_deref(),
-            self.selection,
-            tokens.selection.background,
-            0.3,
-        );
+        // Selection is painted under the text, so a theme's own
+        // `selection.background` is used as given. Only the fallback, derived
+        // from `primary`, is kept translucent.
+        let has_selection = colors
+            .selection
+            .as_deref()
+            .is_some_and(|value| try_parse_theme_token(value).is_ok());
+        if !has_selection {
+            (self.selection, tokens.selection) =
+                clamp_alpha(None, self.selection, tokens.selection.background, 0.3);
+        }
 
         tokens
     }
@@ -1085,14 +1090,15 @@ impl Theme {
         } else {
             self.light_theme = config.clone();
         }
-        if let Some(style) = &config.highlight {
-            let highlight_theme = Arc::new(HighlightTheme {
+        self.highlight_theme = match &config.highlight {
+            Some(style) => Arc::new(HighlightTheme {
                 name: config.name.to_string(),
                 appearance: config.mode,
                 style: style.clone(),
-            });
-            self.highlight_theme = highlight_theme;
-        }
+            }),
+            None if config.mode.is_dark() => HighlightTheme::default_dark(),
+            None => HighlightTheme::default_light(),
+        };
 
         let default_colors = if config.mode.is_dark() {
             ThemeColor::dark()
@@ -1366,6 +1372,32 @@ mod tests {
     }
 
     #[test]
+    fn test_selection_alpha_is_kept_and_only_the_fallback_is_capped() {
+        let apply = |colors: serde_json::Value| {
+            let config = serde_json::from_value::<ThemeConfig>(serde_json::json!({
+                "name": "Selection",
+                "mode": "light",
+                "colors": colors
+            }))
+            .unwrap();
+            let mut theme = Theme::default();
+            theme.apply_config(&std::rc::Rc::new(config));
+            theme
+        };
+        let blue = try_parse_color("#b3d4ff").unwrap();
+
+        // An opaque theme selection is used as given.
+        let theme = apply(serde_json::json!({ "selection.background": "#b3d4ff" }));
+        assert_eq!(theme.selection, blue);
+        assert_eq!(theme.tokens.selection.background, blue.into());
+
+        // Without one, the selection derived from `primary` stays at 0.3.
+        let theme = apply(serde_json::json!({ "primary.background": "#b3d4ff" }));
+        assert_eq!(theme.selection, blue.alpha(0.3));
+        assert_eq!(theme.tokens.selection.background, blue.alpha(0.3).into());
+    }
+
+    #[test]
     fn test_apply_config_clamps_highlight_alpha_per_gradient_stop() {
         let config = serde_json::from_value::<ThemeConfig>(serde_json::json!({
             "name": "Highlight",
@@ -1376,9 +1408,8 @@ mod tests {
                 // Gradient with a faint `from` stop and an opaque `to` stop: the
                 // `to` stop must be clamped independently, not left at full alpha.
                 "table.active.background": "linear-gradient(#bfdbfe33, #3b82f6)",
-                // Gradient with a transparent `from` stop: the opaque `to` stop
-                // must still be clamped (the `base == 0` factor fallback used to
-                // leave it untouched).
+                // A theme's own selection is painted under the text and kept
+                // as given, gradient stops included.
                 "selection.background": "linear-gradient(#3b82f600, #3b82f6)",
             }
         }))
@@ -1403,15 +1434,14 @@ mod tests {
             )
         );
 
-        // Gradient: a transparent `from` stop stays transparent while the opaque
-        // `to` stop is still clamped to 0.3 (selection cap).
+        // Selection: not clamped, the opaque `to` stop stays opaque.
         let clear = try_parse_color("#3b82f600").unwrap();
         assert_eq!(
             theme.tokens.selection.background,
             linear_gradient(
                 180.,
-                linear_color_stop(clear.alpha(clear.a.min(0.3)), 0.),
-                linear_color_stop(blue.alpha(0.3), 1.),
+                linear_color_stop(clear, 0.),
+                linear_color_stop(blue, 1.),
             )
         );
     }

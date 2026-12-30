@@ -131,6 +131,8 @@ impl InputModeKind for EditorMode {
 
     fn reset_annotations(state: &mut InputBaseState<Self>) {
         state.extras.hover_popover = None;
+        state.reset_signature_help();
+        state.extras.snippets.clear();
         state.extras.decorations.clear();
         state.extras.range_decorations.clear();
         state.extras.gutter_decorations.clear();
@@ -159,6 +161,23 @@ impl InputModeKind for EditorMode {
             .extras
             .overview_ruler_decorations
             .adjust_for_edit(range, new_len);
+        state.extras.lsp.inlay_hints.adjust(range, new_len);
+        state.adjust_snippets(&[(range.clone(), new_len)]);
+    }
+
+    fn adjust_annotations_batch(
+        state: &mut InputBaseState<Self>,
+        edits: &[(std::ops::Range<usize>, usize)],
+    ) {
+        state.extras.decorations.adjust_for_edits(edits);
+        state.extras.range_decorations.adjust_for_edits(edits);
+        state.extras.gutter_decorations.adjust_for_edits(edits);
+        state
+            .extras
+            .overview_ruler_decorations
+            .adjust_for_edits(edits);
+        state.extras.lsp.inlay_hints.adjust_batch(edits);
+        state.adjust_snippets(edits);
     }
 
     fn refresh_language_features(
@@ -168,6 +187,15 @@ impl InputModeKind for EditorMode {
     ) {
         let text = state.text().clone();
         state.extras.lsp.update(&text, window, cx);
+        state.dismiss_rename(cx);
+    }
+
+    fn accept_completion_menu(
+        state: &mut InputBaseState<Self>,
+        window: &mut Window,
+        cx: &mut gpui::Context<InputBaseState<Self>>,
+    ) -> bool {
+        state.accept_completion_menu(window, cx)
     }
 
     fn accept_inline_completion(
@@ -207,6 +235,7 @@ impl InputModeKind for EditorMode {
         cx: &mut gpui::Context<InputBaseState<Self>>,
     ) {
         state.handle_completion_trigger(range, text, window, cx);
+        state.handle_signature_help_trigger(text, window, cx);
     }
 
     fn clear_inline_completion(
@@ -221,6 +250,16 @@ impl InputModeKind for EditorMode {
         cx: &mut gpui::Context<InputBaseState<Self>>,
     ) {
         state.hide_context_menu(cx);
+        // The popover belongs to the text and caret it was asked about, so the
+        // edits, caret moves and blur that close the menus close it too.
+        state.dismiss_hover_popover(cx);
+        // A caret move that leaves the current tab stop ends its snippet.
+        state.follow_snippets();
+        // Signature help belongs to the call being typed instead: it asks the
+        // provider again once the change is done, and closes when the answer
+        // is empty or the editor lost focus.
+        state.schedule_signature_help_refresh(cx);
+        state.dismiss_rename(cx);
     }
 
     fn is_context_menu_open(state: &InputBaseState<Self>, cx: &App) -> bool {
@@ -233,7 +272,21 @@ impl InputModeKind for EditorMode {
         window: &mut Window,
         cx: &mut gpui::Context<InputBaseState<Self>>,
     ) -> bool {
-        state.handle_action_for_context_menu(action, window, cx)
+        if state.handle_action_for_context_menu(action.boxed_clone(), window, cx) {
+            return true;
+        }
+        // With no menu to take it, Up/Down and the signature navigation actions
+        // switch overloads while the help offers more than one.
+        if action.partial_eq(&super::MoveUp) || action.partial_eq(&super::SignatureHelpPrevious) {
+            return state.signature_help_previous(cx);
+        }
+        if action.partial_eq(&super::MoveDown) || action.partial_eq(&super::SignatureHelpNext) {
+            return state.signature_help_next(cx);
+        }
+        // With no menu or overloads to take it, Escape closes signature help,
+        // or the message of a refused rename.
+        action.partial_eq(&super::Escape)
+            && (state.escape_signature_help(cx) || state.escape_rename(cx))
     }
 
     fn on_hover_definition(
@@ -292,8 +345,95 @@ impl InputModeKind for EditorMode {
         element
             .key_context("Input mode=editor")
             .on_action(window.listener_for(entity, InputBaseState::on_action_toggle_code_actions))
+            .on_action(window.listener_for(entity, InputBaseState::on_action_toggle_comments))
             .on_action(window.listener_for(entity, InputBaseState::on_action_show_completions))
+            .on_action(window.listener_for(entity, InputBaseState::on_action_show_hover))
+            .on_action(
+                window.listener_for(entity, InputBaseState::on_action_select_next_occurrence),
+            )
+            .on_action(
+                window.listener_for(entity, InputBaseState::on_action_select_all_occurrences),
+            )
+            .on_action(window.listener_for(entity, InputBaseState::on_action_show_signature_help))
+            .on_action(window.listener_for(entity, InputBaseState::on_action_signature_help_next))
+            .on_action(
+                window.listener_for(entity, InputBaseState::on_action_signature_help_previous),
+            )
             .on_action(window.listener_for(entity, InputBaseState::on_action_go_to_definition))
+            .on_action(window.listener_for(entity, InputBaseState::on_action_move_line_up))
+            .on_action(window.listener_for(entity, InputBaseState::on_action_move_line_down))
+            .on_action(window.listener_for(entity, InputBaseState::on_action_copy_line_up))
+            .on_action(window.listener_for(entity, InputBaseState::on_action_copy_line_down))
+            .on_action(window.listener_for(entity, InputBaseState::on_action_delete_line))
+            .on_action(window.listener_for(entity, InputBaseState::on_action_rename))
+    }
+}
+
+impl crate::input::kind::sealed::Sealed for EditorMode {
+    fn forget_selected_words(state: &mut InputBaseState<Self>) {
+        state.extras.selected_words.clear();
+    }
+
+    fn inlay_hints(
+        state: &InputBaseState<Self>,
+    ) -> (
+        &[super::lsp::Inlay],
+        Option<std::rc::Rc<dyn super::lsp::InlayHintProvider>>,
+    ) {
+        let lsp = &state.extras.lsp;
+        (&lsp.inlay_hints.inlays, lsp.inlay_color_provider())
+    }
+
+    fn sync_inlay_hint_widths(
+        state: &mut InputBaseState<Self>,
+        window: &mut Window,
+        cx: &mut gpui::Context<InputBaseState<Self>>,
+    ) {
+        state.sync_inlay_hint_widths(window, cx);
+    }
+
+    fn move_to_snippet_stop(
+        state: &mut InputBaseState<Self>,
+        forward: bool,
+        cx: &mut gpui::Context<InputBaseState<Self>>,
+    ) -> bool {
+        state.move_to_snippet_stop(forward, cx)
+    }
+
+    fn leave_snippets(
+        state: &mut InputBaseState<Self>,
+        cx: &mut gpui::Context<InputBaseState<Self>>,
+    ) -> bool {
+        state.leave_snippets(cx)
+    }
+
+    fn is_in_repeated_stop(state: &mut InputBaseState<Self>) -> bool {
+        state.is_in_repeated_stop()
+    }
+
+    fn repeat_snippet_stop(
+        state: &mut InputBaseState<Self>,
+        window: &mut Window,
+        cx: &mut gpui::Context<InputBaseState<Self>>,
+    ) {
+        state.repeat_snippet_stop(window, cx);
+    }
+
+    fn sync_document_highlights(
+        state: &mut InputBaseState<Self>,
+        window: &mut Window,
+        cx: &mut gpui::Context<InputBaseState<Self>>,
+    ) {
+        state.sync_document_highlights(window, cx);
+    }
+
+    fn document_highlight_fills(
+        state: &InputBaseState<Self>,
+        spans: impl FnOnce() -> Vec<std::ops::Range<usize>>,
+        window: &Window,
+        cx: &App,
+    ) -> Vec<(std::ops::Range<usize>, gpui::Hsla)> {
+        state.document_highlight_fills(spans, window, cx)
     }
 }
 
@@ -372,6 +512,10 @@ impl crate::input::InputExtras for super::EditorExtras {
         self.decorations.iter().collect()
     }
 
+    fn decorations_revision(&self) -> u64 {
+        self.decorations.revision()
+    }
+
     fn range_decorations(&self, ranges: &[std::ops::Range<usize>]) -> Vec<&super::RangeDecoration> {
         self.range_decorations.intersecting(ranges)
     }
@@ -392,6 +536,26 @@ impl crate::input::InputExtras for super::EditorExtras {
 
     fn overview_ruler_revision(&self) -> u64 {
         self.overview_ruler_decorations.revision()
+    }
+
+    fn line_decorations(
+        &self,
+        rows: std::ops::Range<usize>,
+        cx: &App,
+    ) -> Vec<super::LineDecoration> {
+        self.line_decorations.query(rows, cx)
+    }
+
+    fn has_line_decorations(&self) -> bool {
+        self.line_decorations.has_any_provider()
+    }
+
+    fn has_gutter_icons(&self) -> bool {
+        self.line_decorations.has_gutter_icons()
+    }
+
+    fn spacer_provider(&self) -> Option<std::rc::Rc<dyn super::SpacerProvider>> {
+        self.spacer_provider.clone()
     }
 
     fn semantic_token_styles(

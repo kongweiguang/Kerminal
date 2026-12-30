@@ -9,10 +9,10 @@ pub use compat::{
 };
 pub use frontmatter::FrontmatterPlugin;
 pub use gpui_base::text::{
-    InlineElement, InlineRenderContext, MarkdownBlockParserFn, MarkdownBlockRenderFn,
-    MarkdownExtensions, MarkdownNode, MarkdownParseContext, MarkdownPlugin, RangeHighlight,
-    RangeHighlightError, RenderedText, SelectionFormat, TableData, TaskToggleEvent, TextViewMotion,
-    TextViewState, markdown_ast,
+    CaretAffinity, InlineElement, InlineRenderContext, MarkdownBlockParserFn,
+    MarkdownBlockRenderFn, MarkdownExtensions, MarkdownNode, MarkdownParseContext, MarkdownPlugin,
+    RangeHighlight, RangeHighlightError, RenderedText, SelectionFormat, SourceHit, TableData,
+    TaskToggleEvent, TextViewMotion, TextViewState, markdown_ast,
 };
 pub use style::TextViewStyle;
 
@@ -51,6 +51,7 @@ pub(crate) fn base_text_view_style(theme: &crate::Theme) -> gpui_base::TextViewS
         .with_foreground(theme.foreground)
         .with_muted_foreground(theme.muted_foreground)
         .with_link(theme.link)
+        .with_link_hover(theme.link_hover)
         .with_selection(theme.selection)
         .with_code_background(theme.muted)
         .with_border(theme.border)

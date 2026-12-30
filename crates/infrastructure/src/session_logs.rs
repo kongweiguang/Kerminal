@@ -466,7 +466,7 @@ impl SessionLogStore {
     fn reserve_recording_id(&self) -> AppResult<u64> {
         self.inner
             .next_recording_id
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
                 current.checked_add(1)
             })
             .map_err(|_| AppError::infrastructure("终端日志录制标识已耗尽"))

@@ -3,8 +3,8 @@
 //! @author kongweiguang
 
 use super::*;
+use gpui::{InputEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent};
 use gpui_kit::Window;
-use gpui_pre::{InputEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]

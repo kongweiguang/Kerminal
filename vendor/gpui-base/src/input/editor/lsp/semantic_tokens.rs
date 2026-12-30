@@ -2,9 +2,9 @@ use std::ops::Range;
 
 use anyhow::Result;
 use gpui::{App, Context, HighlightStyle, SharedString, Task, Window};
-use instant::Duration;
 use lsp_types::{Position, SemanticTokens, SemanticTokensLegend};
 use ropey::Rope;
+use std::time::Duration;
 
 use crate::input::{EditorMode, HighlightStyleResolver, InputBaseState, Lsp, RopeExt};
 
@@ -112,6 +112,7 @@ impl Lsp {
         cx: &mut Context<InputBaseState<EditorMode>>,
     ) {
         let Some(provider) = self.semantic_tokens_provider.as_ref() else {
+            self._semantic_tokens_task = Task::ready(());
             return;
         };
 

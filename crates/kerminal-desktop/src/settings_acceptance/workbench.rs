@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use super::*;
-use gpui_pre::WindowBounds;
+use gpui::WindowBounds;
 use kerminal_application::{
     connections::management::{
         HostAuthenticationMode, HostDraft, HostGroupDraft, HostRouteSettings, HostSftpOptions,
@@ -602,7 +602,8 @@ fn run_hidden_window(
                 focus: false,
                 ..TitleBar::window_options()
             };
-            let result = gpui_kit::open_window(window_options, cx, |window, cx| {
+            let open_failure = Arc::clone(&failure_for_app);
+            let open_task = gpui_kit::open_window(window_options, cx, move |window, cx| {
                 window.set_background_appearance(WindowBackgroundAppearance::Transparent);
                 window.resize(size(px(context.width as f32), px(context.height as f32)));
                 let root = cx.new(|cx| RootView::new(services.clone(), window, cx));
@@ -640,10 +641,13 @@ fn run_hidden_window(
                 .detach();
                 root
             });
-            if let Err(error) = result {
-                set_failure(&failure_for_app, error.to_string());
-                cx.quit();
-            }
+            cx.spawn(async move |cx| {
+                if let Err(error) = open_task.await {
+                    set_failure(&open_failure, error.to_string());
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
         });
     if let Some(message) = failure
         .lock()

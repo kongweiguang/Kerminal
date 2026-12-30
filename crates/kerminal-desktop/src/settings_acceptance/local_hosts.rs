@@ -465,7 +465,7 @@ fn scroll_local_editor(
 /// 匹配 Kit 输入实际公开的占位符标签，并要求身份唯一。
 /// @author kongweiguang
 fn labeled_input(
-    window: &gpui_pre::Window,
+    window: &gpui::Window,
     zh: &str,
     en: &str,
 ) -> Option<gpui_kit::base::test_support::ElementSnapshot> {
@@ -535,7 +535,7 @@ async fn type_focused_input(
             let key = character.to_string();
             window.dispatch_keystroke(
                 Keystroke {
-                    modifiers: gpui_pre::Modifiers::default(),
+                    modifiers: gpui::Modifiers::default(),
                     key: key.clone(),
                     key_char: Some(key),
                 },
@@ -687,9 +687,9 @@ fn right_click_selector(
 /// 事件直接发送到隔离窗口，始终不触碰操作系统鼠标。
 /// @author kongweiguang
 fn dispatch_right_click(
-    window: &mut gpui_pre::Window,
+    window: &mut gpui::Window,
     app: &mut App,
-    position: gpui_pre::Point<gpui_pre::Pixels>,
+    position: gpui::Point<gpui::Pixels>,
 ) {
     for event in [
         MouseMoveEvent {
@@ -758,7 +758,7 @@ fn menu_label_visible(
                 .iter()
                 .filter(|item| {
                     item.visible()
-                        && item.role() == Some(gpui_pre::Role::MenuItem)
+                        && item.role() == Some(gpui::Role::MenuItem)
                         && item.label() == Some(label)
                 })
                 .count()
@@ -800,7 +800,7 @@ fn click_menu_label(
             .into_iter()
             .filter(|item| {
                 item.visible()
-                    && item.role() == Some(gpui_pre::Role::MenuItem)
+                    && item.role() == Some(gpui::Role::MenuItem)
                     && item.label() == Some(label)
             })
             .collect::<Vec<_>>();

@@ -26,7 +26,8 @@ impl HighlightStyleResolver for NoHighlightStyles {
 /// Parser-independent syntax highlighting seam consumed by the Base editor.
 ///
 /// Implementations own parsing, incremental state, and language-specific
-/// behavior. Base only asks for styled ranges and fold candidates.
+/// behavior. Base only asks for styled ranges, fold candidates and what is a
+/// string or a comment.
 pub trait InputHighlighter {
     fn language(&self) -> SharedString;
 
@@ -67,9 +68,29 @@ pub trait InputHighlighter {
 
     fn fold_ranges(&self, text: &Rope) -> Vec<FoldRange>;
 
+    /// Return the fold ranges that touch the lines of `range`, a byte range
+    /// of `text` just edited. The editor drops every candidate on those lines
+    /// before merging these in, so a range ending on them belongs here even
+    /// when its bytes lie outside `range`.
     fn fold_ranges_for_edit(&self, range: Range<usize>, text: &Rope) -> Vec<FoldRange> {
         let _ = range;
         self.fold_ranges(text)
+    }
+
+    /// Return the strings and comments in `range`, a byte range of the text last
+    /// handed over, as ordered, non-overlapping byte ranges of that text clipped
+    /// to `range`. The rest is code, also inside a string, as in an
+    /// interpolation, so an empty answer means only code. Character literals and
+    /// regular expressions count as strings.
+    ///
+    /// Answer from what is already parsed: the editor asks on the UI thread.
+    /// `None`, the default, leaves the answer to the language's
+    /// [`SyntaxContextProvider`]. After a parse in the background, call
+    /// [`EditorState::apply_highlighter_fold_candidates`], also without folds, to
+    /// be asked again.
+    fn syntax_contexts(&self, range: &Range<usize>) -> Option<Vec<(Range<usize>, SyntaxContext)>> {
+        let _ = range;
+        None
     }
 }
 
@@ -141,12 +162,10 @@ impl InputEditorStyle {
         let or = |value: Hsla, fallback: Hsla| if unset(value) { fallback } else { value };
 
         let foreground = or(self.foreground, colors.foreground);
-        let mut selection = self.selection;
-        if unset(selection) {
-            selection = colors.accent;
-            // A selection must not hide the glyphs it selects.
-            selection.a = 0.4;
-        }
+        // The palette's selection token, the same one text views and
+        // selectable text paint with. Not the accent: that is a hover wash,
+        // often the surface itself, so a selected range looked unselected.
+        let selection = or(self.selection, colors.selection);
 
         Self {
             foreground,
@@ -155,6 +174,12 @@ impl InputEditorStyle {
             border: or(self.border, colors.border),
             selection,
             caret: or(self.caret, foreground),
+            // A theme without an error colour still marks errors and
+            // misspelled words, in its destructive colour.
+            diagnostics: DiagnosticColors {
+                error: or(self.diagnostics.error, colors.destructive),
+                ..self.diagnostics
+            },
             ..self.clone()
         }
     }
@@ -192,7 +217,8 @@ mod tests {
         tokens.colors.muted_foreground = hsla(0., 0., 0.64, 1.0);
         tokens.colors.surface = hsla(0., 0., 0.04, 1.0);
         tokens.colors.border = hsla(0., 0., 0.15, 1.0);
-        tokens.colors.accent = hsla(0.6, 0.5, 0.5, 1.0);
+        tokens.colors.accent = hsla(0.1, 0.5, 0.5, 1.0);
+        tokens.colors.selection = hsla(0.6, 0.5, 0.5, 0.3);
         tokens
     }
 
@@ -206,6 +232,7 @@ mod tests {
         assert_eq!(resolved.muted_foreground, tokens.colors.muted_foreground);
         assert_eq!(resolved.background, tokens.colors.surface);
         assert_eq!(resolved.border, tokens.colors.border);
+        assert_eq!(resolved.selection, tokens.colors.selection);
         // The point of the change: every one of these was transparent, so an
         // input nothing projected onto painted its text in nothing at all.
         for colour in [
@@ -219,9 +246,10 @@ mod tests {
     }
 
     #[test]
-    fn a_selection_stays_translucent_enough_to_read_through() {
-        let resolved = InputEditorStyle::default().resolved(&dark());
-        assert_eq!(resolved.selection.a, 0.4);
+    fn a_selection_takes_the_palette_selection_token() {
+        let tokens = dark();
+        let resolved = InputEditorStyle::default().resolved(&tokens);
+        assert_eq!(resolved.selection, tokens.colors.selection);
     }
 
     #[test]

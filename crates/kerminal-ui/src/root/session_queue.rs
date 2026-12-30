@@ -36,7 +36,7 @@ impl PlainTextDispatch {
     /// @author kongweiguang
     pub(super) fn begin_next(&self) -> bool {
         self.0
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |next| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |next| {
                 (next < MAX_PLAIN_TEXT_BATCH).then_some(next + 1)
             })
             .is_ok()

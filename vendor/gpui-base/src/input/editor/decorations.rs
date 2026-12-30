@@ -1,4 +1,4 @@
-use crate::input::{EditorMode, TextareaExtras, TextareaMode};
+use crate::input::{EditorMode, InputModeKind, TextareaExtras};
 use std::{collections::BTreeMap, ops::Range};
 
 use gpui::{App, Context, HighlightStyle, Hsla, Pixels, WeakEntity};
@@ -705,20 +705,44 @@ impl<T: TrackedDecoration> DecorationCollections<T> {
     }
 
     pub(super) fn adjust_for_edit(&mut self, edited_range: &Range<usize>, inserted_len: usize) {
+        self.adjust_for_edits(&[(edited_range.clone(), inserted_len)]);
+    }
+
+    pub(super) fn adjust_for_edits(&mut self, edits: &[(Range<usize>, usize)]) {
+        if edits.is_empty() {
+            return;
+        }
+        let first_start = edits[0].0.start;
+        let prefix = if edits.len() > 1 {
+            Some(prefix_deltas(edits))
+        } else {
+            None
+        };
         for entry in self.entries.values_mut() {
             let len = entry.decorations.len();
-            if len == 0 || entry.index.max_ends[len / 2] <= edited_range.start {
+            if len == 0 || entry.index.max_ends[len / 2] <= first_start {
                 continue;
             }
             let mut remap = Vec::with_capacity(len);
             let mut retained = 0;
             entry.decorations.retain_mut(|decoration| {
                 let range = decoration.range();
-                *decoration.range_mut() = if T::KEEPS_EMPTY && range.is_empty() {
-                    let offset = adjust_point_for_edit(range.start, edited_range, inserted_len);
-                    offset..offset
+                *decoration.range_mut() = if let Some(prefix) = &prefix {
+                    if T::KEEPS_EMPTY && range.is_empty() {
+                        let offset = adjust_point_for_edits(range.start, edits, prefix);
+                        offset..offset
+                    } else {
+                        adjust_range_for_edits(range, edits, prefix)
+                    }
                 } else {
-                    adjust_range_for_edit(range, edited_range, inserted_len)
+                    let (edited_range, inserted_len) = &edits[0];
+                    if T::KEEPS_EMPTY && range.is_empty() {
+                        let offset =
+                            adjust_point_for_edit(range.start, edited_range, *inserted_len);
+                        offset..offset
+                    } else {
+                        adjust_range_for_edit(range, edited_range, *inserted_len)
+                    }
                 };
                 let keep = T::KEEPS_EMPTY || !decoration.range().is_empty();
                 remap.push(if keep { retained } else { usize::MAX });
@@ -787,7 +811,7 @@ impl<T: TrackedDecoration> DecorationCollections<T> {
     }
 }
 
-fn adjust_range_for_edit(
+pub(super) fn adjust_range_for_edit(
     range: &Range<usize>,
     edited_range: &Range<usize>,
     inserted_len: usize,
@@ -831,6 +855,72 @@ fn adjust_range_for_edit(
         inserted_end
     };
     start..end
+}
+
+/// Prefix byte deltas for a sorted, disjoint sequence of `(pre_edit_range, inserted_len)` edits.
+/// `deltas[i]` is the cumulative byte shift of all edits `0..i`.
+pub(crate) fn prefix_deltas(edits: &[(Range<usize>, usize)]) -> Vec<isize> {
+    let mut deltas = Vec::with_capacity(edits.len() + 1);
+    let mut acc: isize = 0;
+    deltas.push(0);
+    for (range, inserted_len) in edits {
+        acc += *inserted_len as isize - range.len() as isize;
+        deltas.push(acc);
+    }
+    deltas
+}
+
+/// Adjust `range` across a sorted, disjoint batch of `(pre_edit_range, inserted_len)` edits
+/// in `O(log K)` time, matching sequential application of [`adjust_range_for_edit`].
+pub(crate) fn adjust_range_for_edits(
+    range: &Range<usize>,
+    edits: &[(Range<usize>, usize)],
+    prefix_deltas: &[isize],
+) -> Range<usize> {
+    let mut start_ix = edits
+        .partition_point(|(r, _)| r.end < range.start || (!r.is_empty() && r.end == range.start));
+    while start_ix < edits.len()
+        && edits[start_ix].0.is_empty()
+        && edits[start_ix].0.start == range.start
+    {
+        start_ix += 1;
+    }
+    let start = if let Some((r, _)) = edits.get(start_ix)
+        && r.start < range.start
+    {
+        r.start.saturating_add_signed(prefix_deltas[start_ix])
+    } else {
+        range.start.saturating_add_signed(prefix_deltas[start_ix])
+    };
+
+    let end_ix =
+        edits.partition_point(|(r, _)| r.end < range.end || (!r.is_empty() && r.end == range.end));
+    let end = if let Some((r, inserted_len)) = edits.get(end_ix)
+        && r.start < range.end
+    {
+        (r.start + *inserted_len).saturating_add_signed(prefix_deltas[end_ix])
+    } else {
+        range.end.saturating_add_signed(prefix_deltas[end_ix])
+    };
+
+    start..end
+}
+
+/// Adjust a point offset across a sorted, disjoint batch of `(pre_edit_range, inserted_len)` edits
+/// in `O(log K)` time, matching sequential application of [`adjust_point_for_edit`].
+fn adjust_point_for_edits(
+    offset: usize,
+    edits: &[(Range<usize>, usize)],
+    prefix_deltas: &[isize],
+) -> usize {
+    let ix = edits.partition_point(|(r, _)| r.end < offset || (!r.is_empty() && r.end == offset));
+    if let Some((r, _)) = edits.get(ix)
+        && r.start < offset
+    {
+        r.start.saturating_add_signed(prefix_deltas[ix])
+    } else {
+        offset.saturating_add_signed(prefix_deltas[ix])
+    }
 }
 
 /// A point stays before text inserted at its offset, and a replacement that covers
@@ -882,20 +972,38 @@ impl TextareaExtras {
             !decoration.range.is_empty()
         });
     }
+
+    pub(crate) fn adjust_for_edits(&mut self, edits: &[(Range<usize>, usize)]) {
+        if edits.is_empty() || self.decorations.is_empty() {
+            return;
+        }
+        if edits.len() == 1 {
+            self.adjust_for_edit(&edits[0].0, edits[0].1);
+            return;
+        }
+        let prefix = prefix_deltas(edits);
+        self.decorations.retain_mut(|decoration| {
+            decoration.range = adjust_range_for_edits(&decoration.range, edits, &prefix);
+            !decoration.range.is_empty()
+        });
+    }
 }
 
-impl InputBaseState<TextareaMode> {
-    /// Replace the textarea's text decorations, as UTF-8 byte ranges into
+/// The one layer of decorations a textarea and a single-line input share.
+impl<M: InputModeKind<Extras = TextareaExtras>> InputBaseState<M> {
+    /// Replace the input's text decorations, as UTF-8 byte ranges into
     /// [`Self::value`]. Ranges follow later edits like an editor's decoration
-    /// collections, and one whose text is deleted is dropped.
+    /// collections, and one whose text is deleted is dropped. A masked input
+    /// draws none.
     pub fn set_decorations(&mut self, decorations: Vec<TextDecoration>, cx: &mut Context<Self>) {
         let decorations = normalize(&self.text, decorations);
         if self.extras.decorations != decorations {
             self.extras.decorations = decorations;
+            self.extras.revision = self.extras.revision.wrapping_add(1);
             cx.notify();
         }
     }
-    /// The textarea's text decorations, as last set and moved by edits since.
+    /// The input's text decorations, as last set and moved by edits since.
     pub fn decorations(&self) -> &[TextDecoration] {
         &self.extras.decorations
     }
@@ -1066,6 +1174,72 @@ mod tests {
                     TextDecoration::new(2..4, bold),
                     TextDecoration::new(7..12, bold),
                     TextDecoration::new(100..200, bold),
+                ],
+                cx,
+            );
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(ranges(cx), vec![1..4, 7..12]);
+
+        cx.update(|window, cx| {
+            state.update(cx, |state, cx| {
+                state.set_selected_range(0..0, cx);
+                state.insert("ab", window, cx);
+                state.set_selected_range(5..5, cx);
+                state.insert("x", window, cx);
+                state.set_selected_range(9..14, cx);
+                state.replace("", window, cx);
+            })
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(state.read_with(cx, |state, _| state.value()), "abhéxllod");
+        assert_eq!(ranges(cx), vec![3..7, 9..10]);
+
+        cx.update(|window, cx| {
+            state.update(cx, |state, cx| state.set_value("", window, cx));
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(ranges(cx).is_empty());
+        state.read_with(cx, |state, _| {
+            assert!(state.extras.decoration_layers().is_empty())
+        });
+    }
+
+    #[gpui::test]
+    fn input_decorations_follow_edits_and_render(cx: &mut gpui::TestAppContext) {
+        use crate::input::InputExtras as _;
+
+        cx.update(crate::init);
+        let (state, cx) = cx.add_window_view(|window, cx| {
+            crate::input::InputState::new(window, cx).default_value("héllo world")
+        });
+        let red = HighlightStyle {
+            color: Some(gpui::red()),
+            ..Default::default()
+        };
+        let wavy = HighlightStyle {
+            underline: Some(gpui::UnderlineStyle {
+                thickness: gpui::px(1.),
+                color: Some(gpui::red()),
+                wavy: true,
+            }),
+            ..Default::default()
+        };
+        let ranges = |cx: &mut gpui::VisualTestContext| {
+            state.read_with(cx, |state, _| {
+                state
+                    .decorations()
+                    .iter()
+                    .map(|decoration| decoration.range.clone())
+                    .collect::<Vec<_>>()
+            })
+        };
+        state.update(cx, |state, cx| {
+            state.set_decorations(
+                vec![
+                    TextDecoration::new(2..4, red),
+                    TextDecoration::new(7..12, wavy),
+                    TextDecoration::new(100..200, red),
                 ],
                 cx,
             );

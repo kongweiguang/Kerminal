@@ -271,6 +271,9 @@ impl RootView {
             self.reattach_rdp(&action.identity, window, cx);
             return;
         }
+        if self.rdp_detaching.contains(tab_id) {
+            return;
+        }
         let scope = ContentScope::Tab(tab_id.clone());
         if self.host_shutdown_requested
             || self.center_panel != CenterPanel::Contributed
@@ -328,9 +331,14 @@ impl RootView {
         };
         let weak_root = cx.entity().downgrade();
         let identity = action.identity.clone();
+        let action_identity = action.identity.clone();
+        let tab_id = tab_id.clone();
+        self.rdp_detaching.insert(tab_id.clone());
+        cx.notify();
+        let host_name = snapshot.host_name;
         let detached_view = view.clone();
         let main_window = window.window_handle();
-        match gpui_kit::open_window(options, cx, move |new_window, app| {
+        let open_task = gpui_kit::open_window(options, cx, move |new_window, app| {
             detached_view.update(app, |view, cx| {
                 view.rebind_window(new_window, true, cx);
                 if let Err(error) = view.visibility_changed(true, new_window.is_window_active(), cx) {
@@ -349,32 +357,58 @@ impl RootView {
                     cx,
                 )
             })
-        }) {
-            Ok((handle, _)) => {
-                self.rdp_detached.insert(
-                    tab_id.clone(),
-                    DetachedRdpState {
-                        identity: action.identity.clone(),
-                        view,
-                        window: handle,
-                        host_name: snapshot.host_name,
-                    },
-                );
-                cx.notify();
+        });
+        cx.spawn(async move |weak_self, cx| {
+            let result = open_task.await;
+            match result {
+                Ok((handle, _)) => {
+                    let should_close = weak_self
+                        .update(cx, |root, cx| {
+                            let still_pending = root.rdp_detaching.remove(&tab_id);
+                            if !still_pending
+                                || root.host_shutdown_requested
+                                || !root.content_host.matches_identity(&action_identity)
+                                || root.rdp_detached.contains_key(&tab_id)
+                            {
+                                return true;
+                            }
+                            root.rdp_detached.insert(
+                                tab_id.clone(),
+                                DetachedRdpState {
+                                    identity: action_identity.clone(),
+                                    view: view.clone(),
+                                    window: handle,
+                                    host_name,
+                                },
+                            );
+                            cx.notify();
+                            false
+                        })
+                        .unwrap_or(true);
+                    if should_close {
+                        let _ = handle.update(cx, |_, new_window, _| new_window.remove_window());
+                    }
+                }
+                Err(error) => {
+                    let _ = main_window.update(cx, |_, window, app| {
+                        view.update(app, |view, cx| {
+                            view.rebind_window(window, false, cx);
+                            let _ = view.visibility_changed(true, window.is_window_active(), cx);
+                        });
+                    });
+                    let _ = weak_self.update(cx, |root, cx| {
+                        root.rdp_detaching.remove(&tab_id);
+                        root.status = Some(crate::locale::text(
+                            "无法打开 RDP 独立窗口。",
+                            "Could not open the RDP window.",
+                        ));
+                        tracing::warn!(%error, "could not open RDP window");
+                        cx.notify();
+                    });
+                }
             }
-            Err(error) => {
-                view.update(cx, |view, cx| {
-                    view.rebind_window(window, false, cx);
-                    let _ = view.visibility_changed(true, window.is_window_active(), cx);
-                });
-                self.status = Some(crate::locale::text(
-                    "无法打开 RDP 独立窗口。",
-                    "Could not open the RDP window.",
-                ));
-                tracing::warn!(%error, "could not open RDP window");
-                cx.notify();
-            }
-        }
+        })
+        .detach();
     }
 
     /// 先释放独立窗口的 atlas，再把同一实体迁回主窗口并销毁独立窗口。
@@ -457,7 +491,40 @@ impl RootView {
         let ContentScope::Tab(tab_id) = self.active_content_scope.as_ref()? else {
             return None;
         };
-        let state = self.rdp_detached.get(tab_id)?;
+        let Some(state) = self.rdp_detached.get(tab_id) else {
+            if !self.rdp_detaching.contains(tab_id) {
+                return None;
+            }
+            return Some(
+                div()
+                    .id("rdp-detaching-placeholder")
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .p_4()
+                    .child(
+                        div()
+                            .w(rems(22.))
+                            .max_w_full()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .p_5()
+                            .rounded_lg()
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .bg(cx.theme().popover)
+                            .text_color(cx.theme().muted_foreground)
+                            .text_sm()
+                            .child(crate::locale::text(
+                                "正在独立窗口中打开…",
+                                "Opening in a standalone window…",
+                            )),
+                    )
+                    .into_any_element(),
+            );
+        };
         let name = state.host_name.clone();
         let focus_window = state.window;
         let identity = state.identity.clone();

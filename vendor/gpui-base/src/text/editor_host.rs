@@ -34,16 +34,17 @@ use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::{
     TextViewDefaults, TextViewStyle,
+    caret::{PaintedLines, whole_caret_at, whole_index_at, whole_position_for_caret},
     document::{NodeRenderOptions, PrevBlock, flow_position},
     editor_seam::{self, EditorSink},
     format::markdown,
     markdown_ext::MarkdownExtensions,
-    node::NodeContext,
+    node::{DocumentRenderConfig, NodeContext},
 };
 
 pub use super::node::{
     BlockNode, BlockState, CodeBlock, ColumnumnAlign as ColumnAlign, ImageNode, InlineNode,
-    LinkMark, Paragraph, Span, Table, TextMark,
+    LinkMark, Paragraph, Span, Table, TextMark, TextScript,
 };
 
 /// Parses Markdown with the parser [`TextView`](super::TextView) uses,
@@ -74,7 +75,10 @@ impl RenderContext {
     pub fn new(style: TextViewStyle) -> Self {
         Self {
             node: NodeContext {
-                style: Arc::new(style),
+                render: DocumentRenderConfig {
+                    style: Arc::new(style),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
         }
@@ -85,16 +89,18 @@ impl RenderContext {
     where
         F: Fn(&CodeBlock) -> Vec<(Range<usize>, HighlightStyle)> + Send + Sync + 'static,
     {
-        self.node.code_block_highlighter = Some(Arc::new(highlighter));
+        self.node.render.code_block_highlighter = Some(Arc::new(highlighter));
         self
     }
 
     /// Resolves document image URIs. The host owns resource access policy.
+    /// Return the URL unchanged, `uri.clone().into()`, to keep Base's default URI and
+    /// data URL handling for that image.
     pub fn with_image_source<F>(mut self, resolver: F) -> Self
     where
         F: Fn(&SharedUri) -> ImageSource + Send + Sync + 'static,
     {
-        self.node.image_source = Some(Arc::new(resolver));
+        self.node.render.image_source = Some(Arc::new(resolver));
         self
     }
 
@@ -114,7 +120,7 @@ impl RenderContext {
         identifier: impl Into<SharedString>,
         link: LinkMark,
     ) -> Self {
-        self.node.link_refs.insert(identifier.into(), link);
+        self.node.add_ref(identifier.into(), link);
         self
     }
 
@@ -128,8 +134,11 @@ impl RenderContext {
             .unwrap_or_else(|| TextViewStyle::from_theme(&theme));
         Self {
             node: NodeContext {
-                style: Arc::new(style),
-                code_block_highlighter: defaults.and_then(|d| d.code_block_highlighter()),
+                render: DocumentRenderConfig {
+                    style: Arc::new(style),
+                    code_block_highlighter: defaults.and_then(|d| d.code_block_highlighter()),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
         }
@@ -137,7 +146,7 @@ impl RenderContext {
 
     /// Replaces the text style.
     pub fn with_style(mut self, style: TextViewStyle) -> Self {
-        self.node.style = Arc::new(style);
+        self.node.render.style = Arc::new(style);
         self
     }
 
@@ -176,7 +185,7 @@ impl RenderContext {
 
     /// The text style blocks render with.
     pub fn style(&self) -> &TextViewStyle {
-        &self.node.style
+        &self.node.render.style
     }
 }
 
@@ -375,9 +384,6 @@ impl LayoutSnapshot {
     fn text(&self) -> &str {
         &self.text
     }
-    fn line_layouts(&self) -> &[Arc<WrappedLineLayout>] {
-        &self.lines
-    }
 
     fn position_for_index(&self, index: usize) -> Option<Point<Pixels>> {
         let mut origin = self.bounds.origin;
@@ -392,6 +398,21 @@ impl LayoutSnapshot {
             origin.y += line.size(self.line_height).height;
         }
         None
+    }
+}
+
+impl PaintedLines for LayoutSnapshot {
+    fn bounds(&self) -> Bounds<Pixels> {
+        self.bounds
+    }
+    fn line_height(&self) -> Pixels {
+        self.line_height
+    }
+    fn text_len(&self) -> usize {
+        self.len
+    }
+    fn lines(&self) -> &[Arc<WrappedLineLayout>] {
+        &self.lines
     }
 }
 
@@ -726,97 +747,6 @@ impl LeafGeometry {
             _ => None,
         })
     }
-}
-
-/// The closest index in a whole-leaf layout for a window point.
-fn whole_index_at(layout: &LayoutSnapshot, at: Point<Pixels>) -> usize {
-    let bounds = layout.bounds();
-    let line_height = layout.line_height();
-    let mut top = bounds.top();
-    let mut start = 0;
-    let lines = layout.line_layouts();
-    for (ix, line) in lines.iter().enumerate() {
-        let height = line.size(line_height).height.max(line_height);
-        let is_last = ix + 1 == lines.len();
-        if at.y < top + height || is_last {
-            let local = point(
-                (at.x - bounds.left()).max(px(0.)),
-                (at.y - top).clamp(px(0.), (height - px(1.)).max(px(0.))),
-            );
-            let index = match line.closest_index_for_position(local, line_height) {
-                Ok(ix) | Err(ix) => ix,
-            };
-            return start + index;
-        }
-        top += height;
-        start += line.len() + 1;
-    }
-    0
-}
-
-/// The byte offsets where each soft-wrapped row after the first starts.
-fn wrap_starts(line: &WrappedLineLayout) -> impl Iterator<Item = usize> + '_ {
-    line.wrap_boundaries
-        .iter()
-        .map(|b| line.unwrapped_layout.runs[b.run_ix].glyphs[b.glyph_ix].index)
-}
-
-/// [`whole_index_at`] plus the affinity of the visual row that was hit.
-fn whole_caret_at(layout: &LayoutSnapshot, at: Point<Pixels>) -> Caret {
-    let index = whole_index_at(layout, at);
-    let bounds = layout.bounds();
-    let line_height = layout.line_height();
-    let mut top = bounds.top();
-    let mut start = 0;
-    let lines = layout.line_layouts();
-    for (ix, line) in lines.iter().enumerate() {
-        let height = line.size(line_height).height.max(line_height);
-        if at.y < top + height || ix + 1 == lines.len() {
-            let row = ((at.y - top).max(px(0.)) / line_height) as usize;
-            // The hit row ends where the next row starts: an index there is
-            // the end of the hit row.
-            let row_end = wrap_starts(line).nth(row).map(|i| start + i);
-            return if row_end == Some(index) {
-                Caret::upstream(index)
-            } else {
-                Caret::new(index)
-            };
-        }
-        top += height;
-        start += line.len() + 1;
-    }
-    Caret::new(index)
-}
-
-/// The top of `caret` in a whole-leaf layout, on the row its affinity names.
-fn whole_position_for_caret(layout: &LayoutSnapshot, caret: Caret) -> Option<Point<Pixels>> {
-    let index = caret.index.min(layout.len());
-    let line_height = layout.line_height();
-    let mut origin = layout.bounds().origin;
-    let mut start = 0;
-    for line in layout.line_layouts() {
-        if index <= start + line.len() {
-            let local = index - start;
-            let unwrapped = &line.unwrapped_layout;
-            // Row starts: 0, then each wrap. Pick the last row starting at or
-            // before `local`; upstream steps back off a row that starts there.
-            let mut row = 0;
-            let mut row_start = 0;
-            for (ix, wrap) in wrap_starts(line).enumerate() {
-                if wrap < local || (wrap == local && caret.affinity == CaretAffinity::Downstream) {
-                    row = ix + 1;
-                    row_start = wrap;
-                } else {
-                    break;
-                }
-            }
-            let x = unwrapped.x_for_index(local) - unwrapped.x_for_index(row_start);
-            return Some(origin + point(x, line_height * row as f32));
-        }
-        start += line.len() + 1;
-        origin.y += line.size(line_height).height;
-    }
-    None
 }
 
 #[cfg(test)]

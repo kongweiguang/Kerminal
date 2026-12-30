@@ -13,9 +13,10 @@
 edition = "2018"
 rust-version = "1.64"
 name = "zed-xim"
-version = "0.4.0-zed"
+version = "0.3.0"
 authors = ["Riey <creeper844@gmail.com>"]
 build = false
+publish = true
 autolib = false
 autobins = false
 autoexamples = false
@@ -121,12 +122,14 @@ version = "0.13"
 optional = true
 
 [dependencies.xim-ctext]
-version = "0.3.0"
+version = "=0.3.0"
 default-features = false
+package = "zed-xim-ctext"
 
 [dependencies.xim-parser]
-version = "0.2.0"
+version = "=0.3.0"
 default-features = false
+package = "zed-xim-parser"
 
 [dev-dependencies.criterion]
 version = "0.5.1"
@@ -136,3 +139,7 @@ version = "0.5.0"
 
 # Keep the vendored crate independent from the enclosing Kerminal workspace.
 [workspace]
+
+[patch.crates-io]
+zed-xim-ctext = { path = "../zed-xim-ctext" }
+zed-xim-parser = { path = "../zed-xim-parser" }

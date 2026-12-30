@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-use gpui_pre::profiler::{ActiveTiming, GuardedTaskTimings, THREAD_TIMINGS};
+use gpui::profiler::{ActiveTiming, GuardedTaskTimings, THREAD_TIMINGS};
 
 const SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
 static MAIN_THREAD_TIMINGS: OnceLock<Arc<GuardedTaskTimings>> = OnceLock::new();

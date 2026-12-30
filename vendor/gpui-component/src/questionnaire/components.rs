@@ -14,6 +14,7 @@ use crate::{
     icon::IconNamed as _,
     input::Input,
     kbd::Kbd,
+    styled::{DISABLED_OPACITY, Faded, disabled_on_fill, is_focus_visible},
 };
 
 use gpui_base::questionnaire::{
@@ -778,7 +779,7 @@ fn style_choice_card<T>(
     selected: bool,
     disabled: bool,
     invalid: bool,
-    focused: bool,
+    focus_visible: bool,
     instance_style: &StyleRefinement,
     window: &Window,
     cx: &App,
@@ -787,6 +788,20 @@ where
     T: Styled + ParentElement + StatefulInteractiveElement + gpui::prelude::FluentBuilder,
 {
     let tokens = cx.theme().semantic_tokens();
+    let border_color = if invalid {
+        tokens.colors.destructive
+    } else if selected {
+        tokens.colors.primary.opacity(0.4)
+    } else {
+        tokens.colors.input
+    };
+    let bg = if selected {
+        tokens.colors.muted
+    } else if cx.theme().is_dark() {
+        tokens.colors.input.opacity(0.2)
+    } else {
+        tokens.colors.background.opacity(0.)
+    };
     base.flex()
         .items_start()
         .gap(metrics.choice_gap)
@@ -795,26 +810,17 @@ where
         .px(metrics.choice_padding_x)
         .py(metrics.choice_padding_y)
         .border_1()
-        .border_color(if invalid {
-            tokens.colors.destructive
-        } else if selected {
-            tokens.colors.primary.opacity(0.4)
-        } else {
-            tokens.colors.input
-        })
-        .bg(if selected {
-            tokens.colors.muted
-        } else if cx.theme().is_dark() {
-            tokens.colors.input.opacity(0.2)
-        } else {
-            tokens.colors.background.opacity(0.)
-        })
+        .border_color(border_color)
+        .bg(bg)
         .rounded(metrics.choice_radius)
         .when(!disabled, |this| {
             this.hover(|style| style.bg(tokens.colors.muted.opacity(0.5)))
         })
-        .when(focused, |this| this.focus_ring_style(window, cx))
-        .when(disabled, |this| this.opacity(0.5))
+        .when(focus_visible, |this| this.focus_ring_style(window, cx))
+        .when(disabled, |this| {
+            this.border_color(border_color.opacity(DISABLED_OPACITY))
+                .bg(bg.opacity(DISABLED_OPACITY))
+        })
         .refine_style(instance_style)
         .child(indicator)
         .child(content)
@@ -853,18 +859,34 @@ impl RenderOnce for QuestionnaireChoice {
         let focus_handle = state.choice_focus_handle(&self.item, &self.value).cloned();
         let colors = cx.theme().semantic_tokens().colors;
         let radius = cx.theme().semantic_tokens().radius;
-        let indicator_background = cx.theme().input_background();
         let mono_font = cx.theme().semantic_tokens().typography.mono;
         let size = resolve_size(self.size, &self.state, cx);
         let metrics = QuestionnaireMetrics::new(size, cx);
         let indicator_offset = center_on_answer_line(metrics.indicator_size, size, cx);
         let shortcut_offset = center_on_answer_line(metrics.shortcut_size, size, cx);
-        let focused = focus_handle
+        let focus_visible = focus_handle
             .as_ref()
-            .is_some_and(|focus_handle| focus_handle.is_focused(window));
+            .is_some_and(|focus_handle| is_focus_visible(focus_handle, window));
         let has_children = !self.children.is_empty();
         let check_path = crate::resolve_icon_path(IconName::Check.path(), cx);
 
+        let mark_color = if disabled {
+            disabled_on_fill(colors.primary_foreground, cx)
+        } else {
+            colors.primary_foreground
+        };
+        let (indicator_border, indicator_background) = match (selected, disabled) {
+            (true, false) => (colors.primary, colors.primary),
+            (true, true) => (
+                cx.theme().transparent,
+                colors.primary.opacity(DISABLED_OPACITY),
+            ),
+            (false, false) => (colors.input, cx.theme().input_background()),
+            (false, true) => (
+                colors.input.opacity(DISABLED_OPACITY),
+                cx.theme().input_background().opacity(DISABLED_OPACITY),
+            ),
+        };
         let default_indicator = || {
             div()
                 .relative()
@@ -874,16 +896,8 @@ impl RenderOnce for QuestionnaireChoice {
                 .flex_shrink_0()
                 .size(metrics.indicator_size)
                 .border_1()
-                .border_color(if selected {
-                    colors.primary
-                } else {
-                    colors.input
-                })
-                .bg(if selected {
-                    colors.primary
-                } else {
-                    indicator_background
-                })
+                .border_color(indicator_border)
+                .bg(indicator_background)
                 .when(multiple, |this| this.rounded(radius.sm))
                 .when(!multiple, |this| this.rounded(radius.full))
                 .refine_style(&self.indicator_style)
@@ -892,7 +906,7 @@ impl RenderOnce for QuestionnaireChoice {
                         svg()
                             .size(metrics.indicator_check_size)
                             .path(check_path.clone())
-                            .text_color(colors.primary_foreground),
+                            .text_color(mark_color),
                     )
                 })
                 .when(selected && !multiple, |this| {
@@ -900,7 +914,7 @@ impl RenderOnce for QuestionnaireChoice {
                         div()
                             .size(metrics.indicator_mark_size)
                             .rounded(radius.full)
-                            .bg(colors.primary_foreground),
+                            .bg(mark_color),
                     )
                 })
                 .into_any_element()
@@ -914,7 +928,14 @@ impl RenderOnce for QuestionnaireChoice {
             .child(
                 self.indicator_renderer
                     .as_ref()
-                    .map(|renderer| renderer(&choice_state, window, cx))
+                    .map(|renderer| {
+                        let indicator = renderer(&choice_state, window, cx);
+                        if disabled {
+                            Faded::new(indicator).into_any_element()
+                        } else {
+                            indicator
+                        }
+                    })
                     .unwrap_or_else(default_indicator),
             )
             .into_any_element();
@@ -924,6 +945,7 @@ impl RenderOnce for QuestionnaireChoice {
             .flex_1()
             .flex_col()
             .gap(metrics.content_gap)
+            .when(disabled, |this| this.opacity(DISABLED_OPACITY))
             .refine_style(&self.content_style)
             .when(!has_children, |this| {
                 this.child(text_style(
@@ -968,6 +990,7 @@ impl RenderOnce for QuestionnaireChoice {
         };
         let shortcut_element = div()
             .flex_shrink_0()
+            .when(disabled, |this| this.opacity(DISABLED_OPACITY))
             .mt(shortcut_offset)
             .child(
                 self.shortcut_renderer
@@ -997,7 +1020,7 @@ impl RenderOnce for QuestionnaireChoice {
                 selected,
                 disabled,
                 invalid,
-                focused,
+                focus_visible,
                 &instance_style,
                 window,
                 cx,
@@ -1012,7 +1035,7 @@ impl RenderOnce for QuestionnaireChoice {
                 selected,
                 disabled,
                 invalid,
-                focused,
+                focus_visible,
                 &instance_style,
                 window,
                 cx,
@@ -1581,6 +1604,27 @@ mod tests {
             is_held,
             prefer_character_input: false,
         });
+    }
+
+    #[gpui::test]
+    fn single_choice_group_reports_the_radio_total(cx: &mut TestAppContext) {
+        let (cx, _) = input_visual_harness(cx, false);
+        cx.simulate_accessibility_activation();
+        let json = cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.debug_a11y_tree_json().unwrap()
+        });
+        let tree: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let nodes = tree["nodes"].as_object().unwrap();
+        let group = nodes
+            .values()
+            .find(|node| node["aria"]["role"] == "RadioGroup")
+            .unwrap();
+        assert_eq!(group["aria"]["size_of_set"], 2);
+        assert_eq!(
+            nodes[group["children"][0].as_str().unwrap()]["aria"]["role"],
+            "RadioButton"
+        );
     }
 
     #[gpui::test]

@@ -31,8 +31,16 @@ impl Progress {
     }
 
     /// Sets the controlled percentage value, clamped to `0..=100`.
+    ///
+    /// `NaN` is treated as `0`, so a percentage computed from a zero total
+    /// (for example `done / total * 100.`) cannot leak into the accessibility
+    /// tree or poison the indicator.
     pub fn value(mut self, value: f32) -> Self {
-        self.value = value.clamp(0., 100.);
+        self.value = if value.is_nan() {
+            0.
+        } else {
+            value.clamp(0., 100.)
+        };
         self
     }
 
@@ -150,6 +158,31 @@ mod tests {
     }
 
     #[gpui::test]
+    fn non_finite_values_clamp_to_the_range(cx: &mut gpui::TestAppContext) {
+        let window = cx.add_empty_window();
+        window.update(|window, cx| {
+            for (value, expected) in [
+                (f32::NAN, 0.),
+                (f32::INFINITY, 100.),
+                (f32::NEG_INFINITY, 0.),
+            ] {
+                let mut node = accesskit::Node::new(Role::ProgressIndicator);
+                Progress::new("progress")
+                    .value(value)
+                    .render(window, cx)
+                    .into_element()
+                    .write_a11y_info(&mut node);
+
+                assert_eq!(
+                    node.numeric_value(),
+                    Some(expected),
+                    "value({value}) must clamp to the 0..=100 range"
+                );
+            }
+        });
+    }
+
+    #[gpui::test]
     fn indeterminate_progress_omits_numeric_value(cx: &mut gpui::TestAppContext) {
         let window = cx.add_empty_window();
         window.update(|window, cx| {
@@ -172,11 +205,13 @@ mod tests {
             let mut node = accesskit::Node::new(Role::ProgressIndicator);
             Progress::new("download")
                 .accessibility_label("Downloading release")
+                .accessibility_id("release.download")
                 .render(window, cx)
                 .into_element()
                 .write_a11y_info(&mut node);
 
             assert_eq!(node.label(), Some("Downloading release"));
+            assert_eq!(node.author_id(), Some("release.download"));
         });
     }
 }

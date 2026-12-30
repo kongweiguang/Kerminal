@@ -15,8 +15,12 @@ mod auto_close;
 mod base;
 #[path = "base/blink_cursor.rs"]
 pub(crate) mod blink_cursor;
+#[path = "editor/bracket_match.rs"]
+mod bracket_match;
 #[path = "base/change.rs"]
 mod change;
+#[path = "editor/comment.rs"]
+mod comment;
 #[path = "base/cursor.rs"]
 mod cursor;
 #[path = "editor/decorations.rs"]
@@ -32,6 +36,8 @@ mod element;
 mod highlighting;
 #[path = "editor/indent.rs"]
 mod indent;
+#[path = "editor/indent_guides.rs"]
+mod indent_guides;
 #[path = "base/inline_tokens.rs"]
 mod inline_tokens;
 mod input;
@@ -53,16 +59,26 @@ mod language;
 pub mod language_config;
 #[path = "base/layout.rs"]
 mod layout;
+#[path = "editor/line_commands.rs"]
+mod line_commands;
+#[path = "editor/line_decorations.rs"]
+mod line_decorations;
+#[path = "base/long_lines.rs"]
+mod long_lines;
 #[path = "editor/lsp/mod.rs"]
 mod lsp;
 #[path = "base/mask_pattern.rs"]
 mod mask_pattern;
 #[path = "base/mode.rs"]
 mod mode;
+mod task_window;
+pub(crate) use task_window::update_in_task_window;
 #[path = "base/movement.rs"]
 mod movement;
 #[path = "base/native.rs"]
 mod native;
+#[path = "editor/occurrences.rs"]
+mod occurrences;
 #[path = "base/rope_ext.rs"]
 mod rope_ext;
 mod scrollbar_presentation;
@@ -70,6 +86,10 @@ mod scrollbar_presentation;
 mod search;
 #[path = "base/selection.rs"]
 mod selection;
+#[path = "editor/spacers.rs"]
+mod spacers;
+#[path = "base/spelling.rs"]
+mod spelling;
 #[path = "base/state.rs"]
 mod state;
 #[path = "base/tab_stops.rs"]
@@ -115,12 +135,15 @@ pub(crate) use language::EditorLanguage;
 pub use language::{LanguageProvider, set_language_config, set_language_provider};
 pub(crate) use language_config::LanguageConfig;
 pub use language_config::{AutoClosingPair, BracketPair, IndentationRules};
+pub use layout::{GutterColumn, InputHit, InputHitArea};
+pub use line_decorations::{LineDecoration, LineDecorationCollection, LineDecorationProvider};
 pub use lsp::{
     CodeActionItem, CodeActionMenuState, CodeActionProvider, CompletionHighlighter,
     CompletionMenuOptions, CompletionMenuState, CompletionProvider, DefinitionProvider,
-    DocumentColorProvider, DocumentRangeSemanticTokensProvider, HoverPopoverState, HoverProvider,
-    InputOverlayKind, Lsp, ShowDocumentHandler, highlight_characters, highlight_contains,
-    highlight_prefix,
+    DocumentColorProvider, DocumentHighlightProvider, DocumentRangeSemanticTokensProvider,
+    HoverPopoverState, HoverProvider, InlayHintProvider, InputOverlayKind, Lsp, RenameError,
+    RenameProvider, RenameSession, ShowDocumentHandler, SignatureHelpProvider,
+    highlight_characters, highlight_contains, highlight_prefix,
 };
 pub use lsp_types::Position;
 pub use mask_pattern::MaskPattern;
@@ -131,5 +154,7 @@ pub use native::{NativeMenu, NativeMenuItem};
 pub use rope_ext::{InputEdit, Point, RopeExt, RopeLines};
 pub use ropey::Rope;
 pub use search::{SearchMatcher, SearchSession};
+pub use spacers::{Spacer, SpacerProvider};
+pub use spelling::{CorrectSpelling, LearnSpelling, Misspelling, SpellChecker};
 pub use state::*;
 pub use textarea::{Textarea, TextareaState};

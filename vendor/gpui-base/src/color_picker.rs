@@ -1,4 +1,4 @@
-use crate::input::InputState;
+use crate::{a11y_disabled::A11yDisabledExt as _, input::InputState};
 use std::rc::Rc;
 
 use gpui::{
@@ -106,23 +106,32 @@ pub struct HslaSliders {
     alpha: Entity<SliderState>,
 }
 
+/// Where the sliders stand while there is no color: opaque black, so that the
+/// first one to move gives a color that can be seen.
+const NO_COLOR: Hsla = Hsla {
+    h: 0.,
+    s: 0.,
+    l: 0.,
+    a: 1.,
+};
+
 impl HslaSliders {
     fn new(cx: &mut App) -> Self {
-        let component = |cx: &mut App| {
+        let component = |value: f32, cx: &mut App| {
             cx.new(|_| {
                 SliderState::new()
                     .min(0.)
                     .max(1.)
                     .step(0.01)
-                    .default_value(0.)
+                    .default_value(value)
             })
         };
 
         Self {
-            hue: component(cx),
-            saturation: component(cx),
-            lightness: component(cx),
-            alpha: component(cx),
+            hue: component(NO_COLOR.h, cx),
+            saturation: component(NO_COLOR.s, cx),
+            lightness: component(NO_COLOR.l, cx),
+            alpha: component(NO_COLOR.a, cx),
         }
     }
 
@@ -400,9 +409,7 @@ impl ColorPickerState {
         self.write_hex_input(value, window, cx);
         // Drive the sliders from the full-precision color rather than letting
         // the hex round-trip do it.
-        if let Some(value) = value {
-            self.sliders.write(value, window, cx);
-        }
+        self.sliders.write(value.unwrap_or(NO_COLOR), window, cx);
         if emit {
             cx.emit(ColorPickerEvent::Change(value));
         }
@@ -596,6 +603,7 @@ impl RenderOnce for ColorPicker {
             })
             .children(self.children)
             .refine_style(&self.style)
+            .a11y_disabled(disabled)
     }
 }
 
@@ -621,6 +629,7 @@ pub struct ColorSwatch {
     on_hover: Option<SwatchHoverHandler>,
     tab_index: isize,
     tab_stop: bool,
+    focus_handle: Option<FocusHandle>,
     role: RoleOverride,
 }
 
@@ -640,6 +649,7 @@ impl ColorSwatch {
             on_hover: None,
             tab_index: 0,
             tab_stop: true,
+            focus_handle: None,
             role: RoleOverride::Implicit,
         }
     }
@@ -702,6 +712,13 @@ impl ColorSwatch {
         self.tab_stop = tab_stop;
         self
     }
+
+    /// Supplies the focus handle for this swatch, in place of the one it keeps
+    /// by its id, so that a picker can move focus between its swatches.
+    pub fn track_focus(mut self, focus_handle: &FocusHandle) -> Self {
+        self.focus_handle = Some(focus_handle.clone());
+        self
+    }
 }
 
 impl Styled for ColorSwatch {
@@ -732,10 +749,12 @@ impl RenderOnce for ColorSwatch {
         let label = self
             .accessibility_label
             .unwrap_or_else(|| hex_string(color).into());
-        let focus_handle = window
-            .use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle())
-            .read(cx)
-            .clone();
+        let focus_handle = self.focus_handle.unwrap_or_else(|| {
+            window
+                .use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle())
+                .read(cx)
+                .clone()
+        });
 
         self.base
             .when_some(self.role.resolve(|| Role::RadioButton), |this, role| {
@@ -766,19 +785,117 @@ impl RenderOnce for ColorSwatch {
             .when_some(
                 (!disabled).then_some(self.on_click).flatten(),
                 |this, on_click| {
-                    this.on_click(move |event, window, cx| on_click(color, event, window, cx))
+                    this.on_key_down(crate::actions::claim_enter)
+                        .on_click(move |event, window, cx| on_click(color, event, window, cx))
                 },
             )
             .children(self.children)
             .refine_style(&self.style)
+            .a11y_disabled(disabled)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{TestAppContext, hsla, px};
+    use gpui::{Element as _, TestAppContext, accesskit, hsla, px};
     use std::{cell::RefCell, rc::Rc};
+
+    struct DisabledProbe {
+        nodes: Rc<RefCell<Vec<(bool, Role, accesskit::Node)>>>,
+    }
+
+    impl Render for DisabledProbe {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let nodes = self.nodes.clone();
+            gpui::canvas(
+                move |_, window, cx| {
+                    let mut nodes = nodes.borrow_mut();
+                    nodes.clear();
+                    for disabled in [false, true] {
+                        let picker = ColorPicker::new("picker")
+                            .accessibility_id("theme.accent")
+                            .disabled(disabled)
+                            .render(window, cx)
+                            .into_element();
+                        let mut node =
+                            accesskit::Node::new(picker.a11y_role().unwrap_or(Role::Unknown));
+                        picker.write_a11y_info(&mut node);
+                        nodes.push((disabled, Role::Button, node));
+
+                        let swatch = ColorSwatch::new("swatch", hsla(0., 1., 0.5, 1.))
+                            .accessibility_id("theme.red")
+                            .disabled(disabled)
+                            .render(window, cx)
+                            .into_element();
+                        let mut node =
+                            accesskit::Node::new(swatch.a11y_role().unwrap_or(Role::Unknown));
+                        swatch.write_a11y_info(&mut node);
+                        nodes.push((disabled, Role::RadioButton, node));
+                    }
+                },
+                |_, _, _, _| {},
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn disabled_controls_mark_their_nodes_disabled(cx: &mut TestAppContext) {
+        let nodes = Rc::default();
+        let (_, cx) = cx.add_window_view({
+            let nodes = Rc::clone(&nodes);
+            move |_, _| DisabledProbe { nodes }
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let nodes = nodes.borrow();
+        assert_eq!(nodes.len(), 4);
+        let states = nodes
+            .iter()
+            .map(|(disabled, _, node)| (*disabled, node.is_disabled()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            states,
+            [(false, false), (false, false), (true, true), (true, true)]
+        );
+        for (disabled, role, node) in nodes.iter() {
+            assert_eq!(node.role(), *role, "disabled {disabled}");
+            let id = if *role == Role::Button {
+                "theme.accent"
+            } else {
+                "theme.red"
+            };
+            assert_eq!(node.author_id(), Some(id), "disabled {disabled}");
+        }
+    }
+
+    struct SwatchRow {
+        red: FocusHandle,
+        blue: FocusHandle,
+    }
+
+    impl Render for SwatchRow {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .child(ColorSwatch::new("red", hsla(0., 1., 0.5, 1.)).track_focus(&self.red))
+                .child(ColorSwatch::new("blue", hsla(0.6, 1., 0.5, 1.)).track_focus(&self.blue))
+        }
+    }
+
+    #[gpui::test]
+    fn a_swatch_tracks_the_focus_handle_it_is_given(cx: &mut TestAppContext) {
+        let (row, cx) = cx.add_window_view(|_, cx| SwatchRow {
+            red: cx.focus_handle(),
+            blue: cx.focus_handle(),
+        });
+        cx.update(|window, cx| {
+            let red = row.read(cx).red.clone();
+            red.focus(window, cx);
+            window.draw(cx).clear(cx);
+            window.focus_next(cx);
+            assert!(row.read(cx).blue.is_focused(window));
+        });
+    }
 
     #[test]
     fn parses_every_supported_hex_width() {
@@ -888,6 +1005,31 @@ mod tests {
             assert_eq!(state.preview(), Some(color));
             assert_eq!(state.value(), Some(color));
         });
+    }
+
+    /// Without a color the sliders stand at opaque black, not at a transparent
+    /// one or at the color that was cleared.
+    #[gpui::test]
+    fn a_slider_of_an_empty_picker_starts_from_opaque_black(cx: &mut TestAppContext) {
+        let (state, cx) = state(cx);
+        let set_lightness = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| {
+                let lightness = state.read(cx).sliders().lightness().clone();
+                lightness.update(cx, |slider, cx| slider.step_thumb(false, 0.5, window, cx));
+            });
+            state.read_with(cx, |state, _| state.value())
+        };
+
+        assert_eq!(set_lightness(cx), Some(hsla(0., 0., 0.5, 1.)));
+
+        cx.update(|window, cx| {
+            state.update(cx, |state, cx| {
+                state.set_value(hsla(0.6, 0.7, 0.8, 0.2), window, cx);
+                state.clear_value(window, cx);
+                assert_eq!(state.value(), None);
+            });
+        });
+        assert_eq!(set_lightness(cx), Some(hsla(0., 0., 0.5, 1.)));
     }
 
     #[gpui::test]

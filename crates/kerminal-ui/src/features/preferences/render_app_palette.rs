@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Styled as _,
+    Context, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
     WindowAppearance,
     component::{
         FocusableExt as _,
@@ -45,8 +45,7 @@ pub(super) fn app_color_scheme_choices(
     };
     let radios = AppColorScheme::ALL
         .into_iter()
-        .enumerate()
-        .map(|(index, scheme)| {
+        .map(|scheme| {
             let name = color_scheme_name(scheme);
             let preview = ThemeTokens::for_scheme(appearance, mode, scheme);
             let selected_here = scheme == selected;
@@ -87,27 +86,6 @@ pub(super) fn app_color_scheme_choices(
                     format!("App color scheme: {name}"),
                 ))
                 .focus_ring(true)
-                .on_key_down(cx.listener(move |panel, event: &KeyDownEvent, window, cx| {
-                    if disabled || event.keystroke.modifiers.modified() {
-                        return;
-                    }
-                    let key = event.keystroke.key.to_ascii_lowercase();
-                    let Some((target, forward, steps)) = palette_key_target(index, &key) else {
-                        return;
-                    };
-                    // 单选项内没有其它 Tab stop；跨首尾时沿组内相反方向回到目标。
-                    for _ in 0..steps {
-                        if forward {
-                            window.focus_next(cx);
-                        } else {
-                            window.focus_prev(cx);
-                        }
-                    }
-                    if let Some(next) = AppColorScheme::ALL.get(target).copied() {
-                        panel.edit_settings(|settings| settings.app_color_scheme = next, cx);
-                    }
-                    cx.stop_propagation();
-                }))
                 .child(palette_preview(preview))
         })
         .collect::<Vec<_>>();
@@ -178,23 +156,6 @@ fn palette_preview(theme: ThemeTokens) -> impl IntoElement {
                 .child(div().w_8().h_1().rounded(theme.radius_sm).bg(theme.muted))
                 .child(div().w_4().h_1().rounded(theme.radius_sm).bg(theme.accent)),
         )
-}
-
-/// Kit 单选组保留原生 Space/Enter 行为；仅补方向键循环并计算有限焦点步数。
-///
-/// @author kongweiguang
-fn palette_key_target(index: usize, key: &str) -> Option<(usize, bool, usize)> {
-    let count = AppColorScheme::ALL.len();
-    if index >= count {
-        return None;
-    }
-    match key {
-        "left" | "up" if index == 0 => Some((count - 1, true, count - 1)),
-        "left" | "up" => Some((index - 1, false, 1)),
-        "right" | "down" if index + 1 == count => Some((0, false, count - 1)),
-        "right" | "down" => Some((index + 1, true, 1)),
-        _ => None,
-    }
 }
 
 #[cfg(test)]

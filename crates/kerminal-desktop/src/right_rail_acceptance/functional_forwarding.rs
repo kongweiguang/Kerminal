@@ -16,8 +16,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use gpui::{InputEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent};
 use gpui_kit::{AnyWindowHandle, AsyncApp, Bounds, ElementId, Entity, Pixels};
-use gpui_pre::{InputEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent};
 use kerminal_application::{
     preferences::ThemeMode,
     sessions::{
@@ -1455,7 +1455,7 @@ async fn click_proxy_menu_item(
         let result = window.update(cx, |_, window, app| {
             let items = gpui_kit::base::test_support::snapshots(window)
                 .into_iter()
-                .filter(|node| node.role() == Some(gpui_pre::Role::MenuItem))
+                .filter(|node| node.role() == Some(gpui::Role::MenuItem))
                 .collect::<Vec<_>>();
             if items
                 .iter()

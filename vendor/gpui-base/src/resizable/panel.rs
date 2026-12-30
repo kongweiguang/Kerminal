@@ -87,7 +87,8 @@ impl ResizablePanelGroup {
     where
         I: Into<ResizablePanel>,
     {
-        self.children = panels.into_iter().map(|panel| panel.into()).collect();
+        self.children
+            .extend(panels.into_iter().map(|panel| panel.into()));
         self
     }
 
@@ -146,6 +147,7 @@ impl RenderOnce for ResizablePanelGroup {
         let panels_count = self.children.len();
         state.update(cx, |state, cx| {
             state.sync_panels_count(self.axis, panels_count, cx);
+            state.adopt_initial_sizes(&self.children);
             state.sync_panel_visibility(self.children.iter().map(|panel| panel.visible), cx);
         });
 
@@ -246,11 +248,11 @@ pub struct ResizablePanel {
     panel_ix: usize,
     state: Option<Entity<ResizableState>>,
     /// Initial size is the size that the panel has when it is created.
-    initial_size: Option<Pixels>,
+    pub(super) initial_size: Option<Pixels>,
     /// size range limit of this panel.
-    size_range: Range<Pixels>,
+    pub(super) size_range: Range<Pixels>,
     children: Vec<AnyElement>,
-    visible: bool,
+    pub(super) visible: bool,
     style: StyleRefinement,
     handle_appearance: Option<ResizeHandleRenderer>,
     fixed: bool,
@@ -370,7 +372,7 @@ impl RenderOnce for ResizablePanel {
                 )
                 .flex_basis(initial_size)
             })
-            .map(|this| match panel_state.size {
+            .map(|this| match panel_state.layout_size() {
                 Some(size) => this.flex_basis(size.min(size_range.end).max(size_range.start)),
                 None => this,
             })
@@ -404,10 +406,8 @@ impl RenderOnce for ResizablePanel {
                         })
                         .on_drag(DragPanel, move |drag_panel, _, window, cx| {
                             cx.stop_propagation();
-                            // 阈值拖动触发器收到的首个 MouseMove 已是用户期望位置，启动时补应用该坐标。
-                            // Upstream PR: longbridge/gpui-kit#4227 (approved)
-                            // @author kongweiguang
-                            state.update(cx, |state, state_cx| {
+                            state.update(cx, |state, cx| {
+                                state.resizing_panel_ix = Some(ix);
                                 let Some(panel) = state.panels.get(ix) else {
                                     return;
                                 };
@@ -416,9 +416,7 @@ impl RenderOnce for ResizablePanel {
                                     Axis::Horizontal => pointer.x - panel.bounds.left(),
                                     Axis::Vertical => pointer.y - panel.bounds.top(),
                                 };
-
-                                state.resizing_panel_ix = Some(ix);
-                                state.resize_panel_at_handle(ix, requested_size, window, state_cx);
+                                state.resize_panel_at_handle(ix, requested_size, window, cx);
                             });
                             cx.new(|_| drag_panel.clone())
                         }),
@@ -506,7 +504,9 @@ impl Element for ResizePanelGroupElement {
                 };
 
                 state.update(cx, |state, cx| {
-                    let panel = state.panels.get(ix).expect("BUG: invalid panel index");
+                    let Some(panel) = state.panels.get(ix) else {
+                        return;
+                    };
 
                     match axis {
                         Axis::Horizontal => state.resize_panel_at_handle(

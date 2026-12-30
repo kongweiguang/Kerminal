@@ -237,6 +237,18 @@ fn settle(runtime: &Runtime, visual: &mut VisualTestContext) {
     visual.run_until_parked();
 }
 
+/// 发送完整按下与释放序列；gpui-component 1.2.0 聚焦的 AlertDialog 默认按钮在按键释放时激活。
+/// @author kongweiguang
+fn press_key(visual: &mut VisualTestContext, key: &'static str) {
+    let keystroke = gpui_kit::Keystroke::parse(key).unwrap();
+    visual.simulate_event(gpui_kit::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    visual.simulate_event(gpui_kit::KeyUpEvent { keystroke });
+}
+
 /// 复用只读主机目录与生产测试入口，可按场景省略信任仓储并检查真实弹窗。
 /// @author kongweiguang
 fn start_probe<'a>(
@@ -276,7 +288,7 @@ fn unknown_key_confirmation_verifies_before_a_single_retry(app: &mut TestAppCont
             start_probe(app, &ports, [Err(unknown_error()), retry], true);
         assert!(visual.update(|window, app| window.has_active_dialog(app)));
         assert_eq!(*ports.calls.lock().unwrap(), ["probe"]);
-        visual.simulate_keystrokes("enter");
+        press_key(visual, "enter");
         settle(&runtime, visual);
         visual.update(|window, app| {
             assert!(!window.has_active_dialog(app));
@@ -317,7 +329,7 @@ fn cancelled_changed_and_unrecordable_challenges_stop_the_probe(app: &mut TestAp
             decision.is_some()
         );
         if let Some(key) = decision {
-            visual.simulate_keystrokes(key);
+            press_key(visual, key);
         }
         settle(&runtime, visual);
         visual.update(|window, app| {
@@ -344,7 +356,7 @@ fn unverified_host_key_write_reports_failure_without_retry(app: &mut TestAppCont
             ..Default::default()
         });
         let (runtime, panel, visual) = start_probe(app, &ports, [Err(unknown_error())], true);
-        visual.simulate_keystrokes("enter");
+        press_key(visual, "enter");
         settle(&runtime, visual);
         visual.update(|_, app| {
             let panel = panel.read(app);
@@ -378,7 +390,7 @@ fn editing_invalidates_pending_dialog_and_verified_receipt(app: &mut TestAppCont
         let ports = Arc::new(ProbePorts::default());
         let (runtime, panel, visual) = start_probe(app, &ports, [Err(unknown_error())], true);
         if already_written {
-            visual.simulate_keystrokes("enter");
+            press_key(visual, "enter");
             runtime.block_on(tokio::task::yield_now());
             assert_eq!(*ports.calls.lock().unwrap(), ["probe", "record", "verify"]);
         }

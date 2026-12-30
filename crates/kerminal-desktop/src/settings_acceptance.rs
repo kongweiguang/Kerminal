@@ -12,13 +12,13 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+use gpui::{App, Bounds, ElementId, WindowBounds, px, size};
 use gpui_kit::{
     AnyWindowHandle, AppContext as _, AsyncApp, Entity, FocusHandle, InputEvent, Keystroke,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ScrollDelta, ScrollEvent,
     TitlebarOptions, TouchPhase, WindowBackgroundAppearance, WindowOptions, component::TitleBar,
     point,
 };
-use gpui_pre::{App, Bounds, ElementId, WindowBounds, px, size};
 use kerminal_application::preferences::{
     InterfaceDensity, TerminalKeywordHighlightMatchMode, TerminalKeywordHighlightRule, ThemeMode,
 };
@@ -449,7 +449,8 @@ fn run_hidden_window(
                 focus: false,
                 ..TitleBar::window_options()
             };
-            let result = gpui_kit::open_window(window_options, cx, |window, cx| {
+            let open_failure = Arc::clone(&failure_for_app);
+            let open_task = gpui_kit::open_window(window_options, cx, move |window, cx| {
                 window.set_background_appearance(WindowBackgroundAppearance::Transparent);
                 window.resize(size(px(context.width as f32), px(context.height as f32)));
                 let root = cx.new(|cx| RootView::new(services.clone(), window, cx));
@@ -496,10 +497,13 @@ fn run_hidden_window(
                 .detach();
                 root
             });
-            if let Err(error) = result {
-                set_failure(&failure_for_app, error.to_string());
-                cx.quit();
-            }
+            cx.spawn(async move |cx| {
+                if let Err(error) = open_task.await {
+                    set_failure(&open_failure, error.to_string());
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
         });
     if let Some(message) = failure
         .lock()
@@ -512,11 +516,7 @@ fn run_hidden_window(
 }
 
 /// Centers explicit logical bounds so hidden captures do not depend on the user's saved window layout.
-fn acceptance_bounds(
-    cx: &App,
-    width: u32,
-    height: u32,
-) -> Result<Bounds<gpui_pre::Pixels>, io::Error> {
+fn acceptance_bounds(cx: &App, width: u32, height: u32) -> Result<Bounds<gpui::Pixels>, io::Error> {
     let display = cx.primary_display().ok_or_else(|| {
         io::Error::new(io::ErrorKind::NotFound, "no primary display is available")
     })?;
@@ -2113,7 +2113,7 @@ fn root_state(
 /// 在隐藏验收窗口中显式执行 GPUI 下一帧回调，并在回调更新状态时补绘一帧。
 ///
 /// @author kongweiguang
-fn draw_acceptance_frame(window: &mut gpui_pre::Window, app: &mut App) {
+fn draw_acceptance_frame(window: &mut gpui::Window, app: &mut App) {
     let frame = window.draw(app);
     frame.clear(app);
     if window.simulate_next_frame(app) > 0 {
@@ -2223,9 +2223,9 @@ fn click_scoped_selector(
 ///
 /// @author kongweiguang
 fn click_bounds(
-    window: &mut gpui_pre::Window,
+    window: &mut gpui::Window,
     app: &mut App,
-    bounds: Bounds<gpui_pre::Pixels>,
+    bounds: Bounds<gpui::Pixels>,
     selector: &str,
 ) -> Result<(), io::Error> {
     if !bounds_inside_viewport(bounds, window.visual_viewport_bounds()) {
@@ -2292,9 +2292,9 @@ fn scroll_settings_content(
 ///
 /// @author kongweiguang
 fn selector_bounds(
-    window: &gpui_pre::Window,
+    window: &gpui::Window,
     selector: &str,
-) -> Result<Bounds<gpui_pre::Pixels>, io::Error> {
+) -> Result<Bounds<gpui::Pixels>, io::Error> {
     let selector_id: ElementId = selector.to_owned().into();
     let element = gpui_kit::base::test_support::find(window, &[], &selector_id).or_else(|| {
         let matches = gpui_kit::base::test_support::snapshots(window)
@@ -2356,29 +2356,27 @@ fn settings_scroll_root(page_id: &str) -> Option<&'static str> {
 ///
 /// @author kongweiguang
 fn observed_settings_scroll_position(
-    window: &gpui_pre::Window,
+    window: &gpui::Window,
     page_id: &str,
-    viewport: Bounds<gpui_pre::Pixels>,
-) -> Result<gpui_pre::Point<gpui_pre::Pixels>, io::Error> {
+    viewport: Bounds<gpui::Pixels>,
+) -> Result<gpui::Point<gpui::Pixels>, io::Error> {
     let root_name = settings_scroll_root(page_id)
         .ok_or_else(|| io::Error::other(format!("unknown settings scroll page {page_id:?}")))?;
-    let root_id: gpui_pre::ElementId = root_name.into();
+    let root_id: gpui::ElementId = root_name.into();
     let nested_scroll_roots: &[&str] = match page_id {
         "mcp" => &["mcp-json-preview", "mcp-stdio-config-preview"],
         "keywords" => &["keyword-rule-list-scroll", "keyword-rule-editor-content"],
         _ => &[],
     };
     let viewport_center = viewport.center();
-    let mut nearest: Option<(f32, gpui_pre::Point<gpui_pre::Pixels>)> = None;
+    let mut nearest: Option<(f32, gpui::Point<gpui::Pixels>)> = None;
 
     for element in gpui_kit::base::test_support::snapshots(window) {
         if !element.visible()
             || !element.path().contains(&root_id)
-            || nested_scroll_roots.iter().any(|nested_id| {
-                element
-                    .path()
-                    .contains(&gpui_pre::ElementId::from(*nested_id))
-            })
+            || nested_scroll_roots
+                .iter()
+                .any(|nested_id| element.path().contains(&gpui::ElementId::from(*nested_id)))
         {
             continue;
         }
@@ -2430,7 +2428,7 @@ fn click_and_type(
         for character in value.chars() {
             let key = character.to_string();
             let keystroke = Keystroke {
-                modifiers: gpui_pre::Modifiers::default(),
+                modifiers: gpui::Modifiers::default(),
                 key: key.clone(),
                 key_char: Some(key),
             };
@@ -2545,10 +2543,7 @@ fn save_frame(
 /// 定位滚轮另保留一个逻辑像素的最小步幅，避免无效微量滚动反复占用验收预算。
 ///
 /// @author kongweiguang
-fn bounds_inside_viewport(
-    bounds: Bounds<gpui_pre::Pixels>,
-    viewport: Bounds<gpui_pre::Pixels>,
-) -> bool {
+fn bounds_inside_viewport(bounds: Bounds<gpui::Pixels>, viewport: Bounds<gpui::Pixels>) -> bool {
     let rounding = px(0.001);
     !bounds.is_empty()
         && !viewport.is_empty()
@@ -2560,7 +2555,7 @@ fn bounds_inside_viewport(
 }
 
 /// Reuses the native isolation proof: visible windows always fail, while active windows pass only on a proven private desktop.
-fn ensure_hidden_window(window: &gpui_pre::Window) -> Result<(), io::Error> {
+fn ensure_hidden_window(window: &gpui::Window) -> Result<(), io::Error> {
     let evidence = crate::right_rail_acceptance::isolation::capture()?;
     ensure_hidden_state(&evidence, window.is_visible(), window.is_window_active())
 }

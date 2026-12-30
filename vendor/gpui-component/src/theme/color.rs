@@ -26,7 +26,8 @@ pub trait Colorize: Sized {
     ///
     /// The divisor in range of 0.0 .. 1.0
     fn divide(&self, divisor: f32) -> Self;
-    /// Return inverted color
+    /// Return the inverted color: each RGB channel subtracted from 1, so red
+    /// becomes cyan. The alpha is kept.
     fn invert(&self) -> Self;
     /// Return inverted lightness
     fn invert_l(&self) -> Self;
@@ -168,9 +169,11 @@ impl Colorize for Hsla {
     }
 
     fn invert(&self) -> Self {
+        // Inverting every RGB channel turns the hue half way round, keeps the
+        // saturation and mirrors the lightness.
         Self {
-            h: 1.0 - self.h,
-            s: 1.0 - self.s,
+            h: (self.h + 0.5).rem_euclid(1.0),
+            s: self.s,
             l: 1.0 - self.l,
             a: self.a,
         }
@@ -184,7 +187,7 @@ impl Colorize for Hsla {
     }
 
     fn lighten(&self, factor: f32) -> Self {
-        let l = self.l * (1.0 + factor.clamp(0.0, 1.0));
+        let l = (self.l * (1.0 + factor.clamp(0.0, 1.0))).min(1.0);
 
         Hsla { l, ..*self }
     }
@@ -218,9 +221,9 @@ impl Colorize for Hsla {
 
         Hsla {
             h: lerp_hue(self.h * 360., other.h * 360., factor) / 360.,
-            s: self.s * factor + other.s * inv,
-            l: self.l * factor + other.l * inv,
-            a: self.a * factor + other.a * inv,
+            s: self.s * inv + other.s * factor,
+            l: self.l * inv + other.l * factor,
+            a: self.a * inv + other.a * factor,
         }
     }
 
@@ -282,11 +285,6 @@ impl Colorize for Hsla {
         rgb.into()
     }
 
-    /// Round normalized channels to their nearest byte: HSL round trips can land just below
-    /// an integer, and truncation would silently change the color on every edit/save cycle.
-    /// Upstream PR: longbridge/gpui-kit#4224 (approved)
-    ///
-    /// @author kongweiguang
     fn to_hex(&self) -> String {
         let rgb = self.to_rgb();
 
@@ -579,7 +577,7 @@ fn from_hsl_channel<'de, D>(deserializer: D) -> Result<Hsla, D::Error>
 where
     D: Deserializer<'de>,
 {
-    let s: String = Deserialize::deserialize(deserializer).unwrap();
+    let s: String = Deserialize::deserialize(deserializer)?;
 
     let mut parts = s.split_whitespace();
     if parts.clone().count() != 3 {
@@ -588,19 +586,23 @@ where
         ));
     }
 
-    fn parse_number(s: &str) -> f32 {
+    fn parse_number(s: &str) -> Option<f32> {
         s.trim_end_matches('%')
-            .parse()
-            .expect("failed to parse number")
+            .parse::<f32>()
+            .ok()
+            .filter(|value| value.is_finite())
     }
 
-    let (h, s, l) = (
+    match (
         parse_number(parts.next().unwrap()),
         parse_number(parts.next().unwrap()),
         parse_number(parts.next().unwrap()),
-    );
-
-    Ok(hsl(h, s, l))
+    ) {
+        (Some(h), Some(s), Some(l)) => Ok(hsl(h, s, l)),
+        _ => Err(D::Error::custom(
+            "expected numeric hslChannel values, e.g: '210 40% 98%'",
+        )),
+    }
 }
 
 macro_rules! color_method {
@@ -683,6 +685,13 @@ color_methods!(fuchsia);
 color_methods!(pink);
 color_methods!(rose);
 
+/// The scale of a Tailwind color expression such as the `500` in `red-500`.
+fn parse_scale(scale: &str) -> Result<usize> {
+    scale
+        .parse::<usize>()
+        .map_err(|_| anyhow!("Invalid color scale"))
+}
+
 /// Try to parse the color, HEX or [Tailwind Color](https://tailwindcss.com/docs/colors) expression.
 ///
 /// # Parameter `color` should be one string value listed below:
@@ -720,7 +729,7 @@ pub fn try_parse_color(color: &str) -> Result<Hsla> {
                 if state == 0 {
                     name = std::mem::take(&mut part);
                 } else if state == 1 {
-                    scale = part.parse::<usize>().ok();
+                    scale = Some(parse_scale(&part)?);
                     part.clear();
                 }
                 state = 2;
@@ -731,8 +740,13 @@ pub fn try_parse_color(color: &str) -> Result<Hsla> {
 
     match state {
         0 => name = part,
-        1 => scale = part.parse::<usize>().ok(),
-        2 => opacity = part.parse::<f32>().ok(),
+        1 => scale = Some(parse_scale(&part)?),
+        2 => {
+            opacity = Some(
+                part.parse::<f32>()
+                    .map_err(|_| anyhow!("Invalid color opacity"))?,
+            )
+        }
         _ => {}
     }
 
@@ -743,6 +757,20 @@ pub fn try_parse_color(color: &str) -> Result<Hsla> {
     let mut hsla = match name.as_str() {
         "black" => Ok::<Hsla, Error>(crate::black()),
         "white" => Ok(crate::white()),
+        // Slate, zinc and stone have color functions but no `ColorName`, whose
+        // variants are frozen, so look up their scales here.
+        "slate" | "zinc" | "stone" => {
+            let scales = match name.as_str() {
+                "slate" => &DEFAULT_COLORS.slate,
+                "zinc" => &DEFAULT_COLORS.zinc,
+                _ => &DEFAULT_COLORS.stone,
+            };
+            let color = scales
+                .get(&scale.unwrap_or(500))
+                .or_else(|| scales.get(&500))
+                .unwrap();
+            Ok(color.hsla)
+        }
         _ => {
             let color_name = ColorName::try_from(name.as_str())?;
             if let Some(scale) = scale {
@@ -754,7 +782,7 @@ pub fn try_parse_color(color: &str) -> Result<Hsla> {
     }?;
 
     if let Some(opacity) = opacity {
-        if opacity > 100. {
+        if !(0. ..=100.).contains(&opacity) {
             return Err(anyhow!("Invalid color opacity"));
         }
         hsla = hsla.opacity(opacity / 100.);
@@ -867,7 +895,11 @@ fn parse_linear_gradient_angle(angle: &str) -> Result<f32> {
     let angle = angle.trim().to_ascii_lowercase();
 
     if let Some(degrees) = angle.strip_suffix("deg") {
-        return Ok(degrees.trim().parse::<f32>()?.rem_euclid(360.));
+        let degrees = degrees.trim().parse::<f32>()?;
+        if !degrees.is_finite() {
+            return Err(anyhow!("Expected a finite gradient angle"));
+        }
+        return Ok(degrees.rem_euclid(360.));
     }
 
     if let Some(direction) = angle.strip_prefix("to ") {
@@ -922,6 +954,9 @@ fn parse_linear_color_stop(stop: &str, default_percentage: f32) -> Result<Linear
         .transpose()?
         .unwrap_or(default_percentage);
 
+    if !percentage.is_finite() {
+        return Err(anyhow!("Expected a finite color stop position"));
+    }
     if stop.ends_with('%') {
         parts.pop();
     }
@@ -973,6 +1008,27 @@ mod tests {
     }
 
     #[test]
+    fn test_to_hex_round_trip_without_truncation_drift() {
+        for hex in [
+            "#000000",
+            "#FFFFFF",
+            "#FEFEFE",
+            "#010101",
+            "#1A2B3C",
+            "#7F7F7F",
+            "#8040C080",
+            "#FF8040CC",
+            "#12345678",
+            "#F8FAFC",
+            "#FEF2F2",
+            "#0413FCAA",
+        ] {
+            let parsed = Hsla::parse_hex(hex).unwrap();
+            assert_eq!(parsed.to_hex(), hex, "round-trip drift for {hex}");
+        }
+    }
+
+    #[test]
     fn test_from_hex_string() {
         let color: Hsla = Hsla::parse_hex("#F8FAFC").unwrap();
         assert_eq!(color, rgb(0xf8fafc).into());
@@ -985,12 +1041,30 @@ mod tests {
     }
 
     #[test]
+    fn hex_colors_have_at_most_one_prefix() {
+        assert!(Hsla::parse_hex("##0099ff").is_err());
+        assert!(Hsla::parse_hex("###0099ff80").is_err());
+        assert_eq!(
+            Hsla::parse_hex("0099ff").unwrap(),
+            Hsla::parse_hex("#0099ff").unwrap()
+        );
+    }
+
+    #[test]
     fn test_parse_hex_rejects_non_hex_digits() {
         assert!(Hsla::parse_hex("#+f+f+f").is_err());
         assert!(Hsla::parse_hex("#ff00+f").is_err());
         // Six bytes, but the second character is two bytes wide.
         assert!(Hsla::parse_hex("#a\u{e9}aaa").is_err());
         assert!(Hsla::parse_hex("#a\u{e9}aaaaa").is_err());
+    }
+
+    #[test]
+    fn lightening_a_pale_color_stops_at_white() {
+        let light = hsl(210., 50., 80.).opacity(0.4).lighten(0.5);
+        assert_eq!(light.l, 1.0);
+        assert_eq!(light.a, 0.4);
+        assert_eq!(light.darken(0.5).l, 0.5);
     }
 
     #[test]
@@ -1022,7 +1096,40 @@ mod tests {
 
         assert_eq!(red.mix(blue, 0.5).to_hex(), "#FF00FF");
         assert_eq!(green.mix(red, 0.5).to_hex(), "#FFFF00");
-        assert_eq!(blue.mix(yellow, 0.2).to_hex(), "#0098FF");
+        assert_eq!(blue.mix(yellow, 0.2).to_hex(), "#0099FF");
+    }
+
+    #[test]
+    fn invert_returns_the_rgb_complement() {
+        let invert = |hex: &str| Hsla::parse_hex(hex).unwrap().invert().to_hex();
+        assert_eq!(invert("#FF0000"), "#00FFFF");
+        assert_eq!(invert("#336699"), "#CC9966");
+        assert_eq!(invert("#000000"), "#FFFFFF");
+        assert_eq!(invert("#FFFFFF"), "#000000");
+
+        // Inverting twice gives the color back, alpha included.
+        let color = Hsla::parse_hex("#336699").unwrap().opacity(0.5);
+        let twice = color.invert().invert();
+        assert_eq!(twice.to_hex(), color.to_hex());
+        assert_eq!(twice.a, color.a);
+    }
+
+    #[test]
+    fn test_mix_uses_the_same_weight_for_every_channel() {
+        let green = Hsla::parse_hex("#00FF00").unwrap();
+        let gray = Hsla::parse_hex("#808080").unwrap();
+
+        // The factor is the weight of `other` for the hue and the other
+        // channels alike, so 0 is `self` and 1 is `other` for all of them.
+        // Weighting only some channels the other way returns a color that is
+        // neither endpoint: green mixed with gray used to give gray at 0 and
+        // red at 1.
+        assert_eq!(green.mix(gray, 0.0).to_hex(), green.to_hex());
+        assert_eq!(green.mix(gray, 1.0).to_hex(), gray.to_hex());
+
+        let transparent_gray = Hsla { a: 0.0, ..gray };
+        assert_eq!(green.mix(transparent_gray, 0.0).a, green.a);
+        assert_eq!(green.mix(transparent_gray, 1.0).a, transparent_gray.a);
     }
 
     #[test]
@@ -1083,8 +1190,8 @@ mod tests {
         assert_eq!(format!("{:?}", ColorName::Yellow), "Yellow");
 
         let color = ColorName::Green;
-        assert_eq!(color.scale(500).to_hex(), "#21C55E");
-        assert_eq!(color.scale(1500).to_hex(), "#21C55E");
+        assert_eq!(color.scale(500).to_hex(), "#22C55E");
+        assert_eq!(color.scale(1500).to_hex(), "#22C55E");
 
         for name in ColorName::all().iter() {
             let name1: ColorName = name.to_string().as_str().try_into().unwrap();
@@ -1122,6 +1229,44 @@ mod tests {
             try_parse_color("orange-300/66").ok(),
             Some(crate::orange_300().opacity(0.66))
         );
+        assert_eq!(try_parse_color("zinc-800").ok(), Some(crate::zinc_800()));
+        assert_eq!(try_parse_color("slate").ok(), Some(crate::slate_500()));
+        assert_eq!(
+            try_parse_color("stone-300/50").ok(),
+            Some(crate::stone_300().opacity(0.5))
+        );
+    }
+
+    #[test]
+    fn try_parse_color_rejects_a_scale_or_opacity_that_is_not_a_number() {
+        // A typo must not turn into an opaque 500 shade.
+        assert!(try_parse_color("red/abc").is_err());
+        assert!(try_parse_color("red-500/5O").is_err());
+        assert!(try_parse_color("red-5OO").is_err());
+        assert!(try_parse_color("red-5OO/50").is_err());
+        assert!(try_parse_color("red-").is_err());
+        assert!(try_parse_color("red/").is_err());
+        // Opacity runs from 0 to 100.
+        assert!(try_parse_color("red/-10").is_err());
+        assert!(try_parse_color("red/101").is_err());
+        assert_eq!(
+            try_parse_color("red/0").ok(),
+            Some(crate::red_500().opacity(0.))
+        );
+        assert_eq!(try_parse_color("red/100").ok(), Some(crate::red_500()));
+    }
+
+    #[test]
+    fn gradients_require_finite_angles_and_stops() {
+        for input in [
+            "linear-gradient(NaNdeg, black, white)",
+            "linear-gradient(1e99deg, black, white)",
+            "linear-gradient(black NaN%, white)",
+            "linear-gradient(black, white inf%)",
+        ] {
+            assert!(try_parse_background(input).is_err(), "{input}");
+        }
+        assert!(try_parse_background("linear-gradient(-45deg, black 10%, white)").is_ok());
     }
 
     #[test]
@@ -1149,5 +1294,25 @@ mod tests {
                 gpui::linear_color_stop(crate::blue_600(), 0.75)
             )
         );
+    }
+
+    #[test]
+    fn test_hsl_channel_deserialization_rejects_malformed_values() {
+        // A malformed channel used to panic inside the deserializer, or to
+        // produce a NaN color. Deserializing must report an error instead.
+        for value in [
+            r#"{"hsla": "not-a-number 40% 98%"}"#,
+            r#"{"hsla": "210 40%"}"#,
+            r#"{"hsla": "NaN 40% 98%"}"#,
+            r#"{"hsla": 210}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<ShadcnColor>(value).is_err(),
+                "{value} should not deserialize"
+            );
+        }
+
+        let color: ShadcnColor = serde_json::from_str(r#"{"hsla": "210 40% 98%"}"#).unwrap();
+        assert_eq!(color.hsla, hsl(210., 40., 98.));
     }
 }

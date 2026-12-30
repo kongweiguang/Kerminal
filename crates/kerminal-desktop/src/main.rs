@@ -70,13 +70,13 @@ use std::{
     time::Duration,
 };
 
-use gpui_kit::AppContext as _;
-use gpui_kit::component::TitleBar;
 #[cfg(target_os = "linux")]
-use gpui_pre::WindowDecorations;
-use gpui_pre::{
+use gpui::WindowDecorations;
+use gpui::{
     App, Bounds, TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowOptions, px, size,
 };
+use gpui_kit::AppContext as _;
+use gpui_kit::component::TitleBar;
 use kerminal_application::{
     AppError, AppResult,
     data_migration::{DataMigrationInspection, DataMigrationReport, RecoveryAction},
@@ -332,11 +332,11 @@ fn configure_macos_file_descriptor_limit() {
 /// 统一主副窗口标题栏配置；macOS 针对 Kerminal 36px 标题栏将 12pt 交通灯居中对齐至 `(12, 12)`。
 ///
 /// @author kongweiguang
-fn kerminal_title_bar_options(title: impl Into<gpui_pre::SharedString>) -> TitlebarOptions {
+fn kerminal_title_bar_options(title: impl Into<gpui::SharedString>) -> TitlebarOptions {
     TitlebarOptions {
         title: Some(title.into()),
         #[cfg(target_os = "macos")]
-        traffic_light_position: Some(gpui_pre::point(px(12.0), px(12.0))),
+        traffic_light_position: Some(gpui::point(px(12.0), px(12.0))),
         ..TitleBar::title_bar_options()
     }
 }
@@ -1526,7 +1526,7 @@ fn open_secondary_window(
     );
     let factory_windows = windows.clone();
     let factory_services = services.clone();
-    let result = gpui_kit::open_window(options, app, move |window, app| {
+    let open_task = gpui_kit::open_window(options, app, move |window, app| {
         let root = app.new(|cx| {
             RootView::new_for_window(
                 factory_services.clone(),
@@ -1562,69 +1562,77 @@ fn open_secondary_window(
         .detach();
         root
     });
-    let (handle, root) = match result {
-        Ok(opened) => opened,
-        Err(error) => {
-            coordinator.borrow_mut().remove_secondary(window_id);
-            tracing::warn!(%error, "could not open secondary window");
-            if let Some(transfer) = &transfer {
-                let restored =
-                    update_window_root(&source, source_handle, app, |root, window, cx| {
-                        root.rollback_window_transfer(transfer, window, cx)
-                    });
-                if !restored {
-                    source.update(app, |root, cx| {
-                        root.report_host_status(
-                            "窗口创建失败，终端恢复尚未完成，请保留当前窗口。",
-                            cx,
-                        )
-                    });
+    app.spawn(async move |cx| {
+        let result = open_task.await;
+        cx.update(|app| {
+            let (handle, root) = match result {
+                Ok(opened) => opened,
+                Err(error) => {
+                    coordinator.borrow_mut().remove_secondary(window_id);
+                    tracing::warn!(%error, "could not open secondary window");
+                    if let Some(transfer) = &transfer {
+                        let restored =
+                            update_window_root(&source, source_handle, app, |root, window, cx| {
+                                root.rollback_window_transfer(transfer, window, cx)
+                            });
+                        if !restored {
+                            source.update(app, |root, cx| {
+                                root.report_host_status(
+                                    "窗口创建失败，终端恢复尚未完成，请保留当前窗口。",
+                                    cx,
+                                )
+                            });
+                        }
+                    } else {
+                        source.update(app, |root, cx| {
+                            root.report_host_status("新窗口创建失败，请重试。", cx)
+                        });
+                    }
+                    return;
                 }
-            } else {
-                source.update(app, |root, cx| {
-                    root.report_host_status("新窗口创建失败，请重试。", cx)
+            };
+            windows
+                .borrow_mut()
+                .secondary
+                .insert(window_id, (root.downgrade(), handle));
+            if let Some(transfer) = transfer {
+                let accepted = update_window_root(&root, handle, app, |root, window, cx| {
+                    root.accept_window_transfer(&transfer, window, cx)
                 });
+                if accepted {
+                    let finalized =
+                        update_window_root(&source, source_handle, app, |root, window, cx| {
+                            root.finish_window_transfer(&transfer, window, cx)
+                        });
+                    if !finalized {
+                        source.update(app, |root, cx| {
+                            root.report_host_status(
+                                "终端已移至新窗口，源窗口的转移状态未能完成，请重试。",
+                                cx,
+                            )
+                        });
+                    }
+                } else {
+                    if !close_secondary_window(&windows, window_id, app) {
+                        root.update(app, |root, cx| {
+                            root.report_host_status("新窗口未能关闭，请手动关闭该窗口。", cx)
+                        });
+                    }
+                    let restored =
+                        update_window_root(&source, source_handle, app, |root, window, cx| {
+                            root.rollback_window_transfer(&transfer, window, cx)
+                        });
+                    if !restored {
+                        tracing::error!(event = "WINDOW_TRANSFER_ROLLBACK_FAILED");
+                        source.update(app, |root, cx| {
+                            root.report_host_status("终端恢复尚未完成，请保留当前窗口。", cx)
+                        });
+                    }
+                }
             }
-            return;
-        }
-    };
-    windows
-        .borrow_mut()
-        .secondary
-        .insert(window_id, (root.downgrade(), handle));
-    if let Some(transfer) = transfer {
-        let accepted = update_window_root(&root, handle, app, |root, window, cx| {
-            root.accept_window_transfer(&transfer, window, cx)
         });
-        if accepted {
-            let finalized = update_window_root(&source, source_handle, app, |root, window, cx| {
-                root.finish_window_transfer(&transfer, window, cx)
-            });
-            if !finalized {
-                source.update(app, |root, cx| {
-                    root.report_host_status(
-                        "终端已移至新窗口，源窗口的转移状态未能完成，请重试。",
-                        cx,
-                    )
-                });
-            }
-        } else {
-            if !close_secondary_window(&windows, window_id, app) {
-                root.update(app, |root, cx| {
-                    root.report_host_status("新窗口未能关闭，请手动关闭该窗口。", cx)
-                });
-            }
-            let restored = update_window_root(&source, source_handle, app, |root, window, cx| {
-                root.rollback_window_transfer(&transfer, window, cx)
-            });
-            if !restored {
-                tracing::error!(event = "WINDOW_TRANSFER_ROLLBACK_FAILED");
-                source.update(app, |root, cx| {
-                    root.report_host_status("终端恢复尚未完成，请保留当前窗口。", cx)
-                });
-            }
-        }
-    }
+    })
+    .detach();
 }
 
 /// 将副窗口事件路由到明确主窗口，不能借用当前活动窗口或停止全局服务。
@@ -1995,48 +2003,42 @@ fn run_native_ui(
                         let context = launch.context.clone();
                         let presentation = launch.presentation.clone();
                         set_startup_phase(&shared, DesktopStartupPhase::Composing);
-                        match open_workbench(launch, &shared, cx) {
-                            Ok(pending) => complete_workbench_open(pending, &shared, None, cx),
-                            Err(open_error) => {
-                                set_startup_phase(&shared, DesktopStartupPhase::Recovering);
-                                track_host_cleanup(&shared);
-                                let message =
-                                    open_error.localized_with(presentation.preferred_language);
-                                let error = AppError::infrastructure("工作台窗口打开失败");
-                                let presentation = presentation_with_error(&presentation, &error);
-                                match show_recovery_session(&shared, context, presentation, cx) {
-                                    Ok(session) => set_recovery_feedback(
-                                        &session,
-                                        StartupRecoveryFeedback::error(message),
+                        let open_task = open_workbench(launch, &shared, cx);
+                        let shared = shared.clone();
+                        cx.spawn(async move |cx| {
+                            let result = open_task.await;
+                            cx.update(|cx| match result {
+                                Ok(pending) => complete_workbench_open(pending, &shared, None, cx),
+                                Err(open_error) => {
+                                    set_startup_phase(&shared, DesktopStartupPhase::Recovering);
+                                    track_host_cleanup(&shared);
+                                    let message =
+                                        open_error.localized_with(presentation.preferred_language);
+                                    let error = AppError::infrastructure("工作台窗口打开失败");
+                                    let presentation =
+                                        presentation_with_error(&presentation, &error);
+                                    show_recovery_session(
+                                        &shared,
+                                        context,
+                                        presentation,
+                                        Some(StartupRecoveryFeedback::error(message)),
                                         cx,
-                                    ),
-                                    Err(error) => {
-                                        record_startup_error(&shared.startup_error, error);
-                                        cx.quit();
-                                    }
+                                    );
                                 }
-                            }
-                        }
+                            });
+                        })
+                        .detach();
                     }
                     Err(failure) => {
                         set_startup_phase(&shared, DesktopStartupPhase::Recovering);
                         let message = recovery_error_message(&failure.error, &failure.presentation);
-                        match show_recovery_session(
+                        show_recovery_session(
                             &shared,
                             failure.context,
                             failure.presentation,
+                            Some(StartupRecoveryFeedback::error(message)),
                             cx,
-                        ) {
-                            Ok(session) => set_recovery_feedback(
-                                &session,
-                                StartupRecoveryFeedback::error(message),
-                                cx,
-                            ),
-                            Err(error) => {
-                                record_startup_error(&shared.startup_error, error);
-                                cx.quit();
-                            }
-                        }
+                        );
                     }
                 }
             }
@@ -2046,22 +2048,11 @@ fn run_native_ui(
                     presentation,
                 } = *recovery;
                 set_startup_phase(&shared, DesktopStartupPhase::Recovering);
-                let feedback = presentation.headline_error.clone();
-                match show_recovery_session(&shared, context, presentation, cx) {
-                    Ok(session) => {
-                        if let Some(message) = feedback {
-                            set_recovery_feedback(
-                                &session,
-                                StartupRecoveryFeedback::error(message),
-                                cx,
-                            );
-                        }
-                    }
-                    Err(error) => {
-                        record_startup_error(&shared.startup_error, error);
-                        cx.quit();
-                    }
-                }
+                let feedback = presentation
+                    .headline_error
+                    .clone()
+                    .map(StartupRecoveryFeedback::error);
+                show_recovery_session(&shared, context, presentation, feedback, cx);
             }
         }
     });
@@ -2085,15 +2076,16 @@ fn set_startup_phase(shared: &UiShared, phase: DesktopStartupPhase) {
     shared.coordinator.borrow_mut().transition(phase);
 }
 
-/// 创建恢复会话；订阅句柄由 RecoveryWindow 持有，成功切换后 drops 订阅并打破会话引用环。
+/// 创建恢复会话并异步打开恢复窗口；订阅句柄由 RecoveryWindow 持有，成功切换后 drops 订阅并打破会话引用环。
 ///
 /// @author kongweiguang
 fn show_recovery_session(
     shared: &UiShared,
     context: StartupContext,
     presentation: StartupRecoveryPresentation,
+    initial_feedback: Option<StartupRecoveryFeedback>,
     cx: &mut App,
-) -> Result<Rc<RefCell<RecoverySession>>, String> {
+) {
     let session = Rc::new(RefCell::new(RecoverySession {
         shared: shared.clone(),
         context,
@@ -2102,11 +2094,26 @@ fn show_recovery_session(
         generation: 0,
     }));
     let event_session = session.clone();
-    let window = open_recovery_window(cx, presentation, move |event, cx| {
+    let open_task = open_recovery_window(cx, presentation, move |event, cx| {
         handle_recovery_event(&event_session, event, cx);
-    })?;
-    session.borrow_mut().window = Some(window);
-    Ok(session)
+    });
+    let shared = shared.clone();
+    cx.spawn(async move |cx| {
+        let result = open_task.await;
+        cx.update(|cx| match result {
+            Ok(window) => {
+                session.borrow_mut().window = Some(window);
+                if let Some(feedback) = initial_feedback {
+                    set_recovery_feedback(&session, feedback, cx);
+                }
+            }
+            Err(error) => {
+                record_startup_error(&shared.startup_error, error);
+                cx.quit();
+            }
+        });
+    })
+    .detach();
 }
 
 /// 恢复视图只发出意图；所有可能访问磁盘或启动服务的分支都在这里转入后台任务。
@@ -2703,37 +2710,49 @@ fn handle_recovery_result(
                     let context = launch.context.clone();
                     let presentation = launch.presentation.clone();
                     set_startup_phase(&shared, DesktopStartupPhase::Composing);
-                    match open_workbench(launch, &shared, cx) {
-                        Ok(pending) => {
-                            complete_workbench_open(pending, &shared, Some(session.clone()), cx);
-                        }
-                        Err(open_error) => {
-                            set_startup_phase(&shared, DesktopStartupPhase::Recovering);
-                            track_host_cleanup(&shared);
-                            let error = AppError::infrastructure("工作台窗口打开失败");
-                            if switch_instance {
-                                let message = open_error
-                                    .localized_with(previous_presentation.preferred_language);
-                                apply_recovery_failure(
-                                    session,
-                                    previous_context,
-                                    presentation_with_error(&previous_presentation, &error),
-                                    message,
-                                    cx,
-                                );
-                            } else {
-                                let message =
-                                    open_error.localized_with(presentation.preferred_language);
-                                apply_recovery_failure(
-                                    session,
-                                    context,
-                                    presentation_with_error(&presentation, &error),
-                                    message,
+                    let open_task = open_workbench(launch, &shared, cx);
+                    let shared = shared.clone();
+                    let session = session.clone();
+                    cx.spawn(async move |cx| {
+                        let result = open_task.await;
+                        cx.update(|cx| match result {
+                            Ok(pending) => {
+                                complete_workbench_open(
+                                    pending,
+                                    &shared,
+                                    Some(session.clone()),
                                     cx,
                                 );
                             }
-                        }
-                    }
+                            Err(open_error) => {
+                                set_startup_phase(&shared, DesktopStartupPhase::Recovering);
+                                track_host_cleanup(&shared);
+                                let error = AppError::infrastructure("工作台窗口打开失败");
+                                if switch_instance {
+                                    let message = open_error
+                                        .localized_with(previous_presentation.preferred_language);
+                                    apply_recovery_failure(
+                                        &session,
+                                        previous_context,
+                                        presentation_with_error(&previous_presentation, &error),
+                                        message,
+                                        cx,
+                                    );
+                                } else {
+                                    let message =
+                                        open_error.localized_with(presentation.preferred_language);
+                                    apply_recovery_failure(
+                                        &session,
+                                        context,
+                                        presentation_with_error(&presentation, &error),
+                                        message,
+                                        cx,
+                                    );
+                                }
+                            }
+                        });
+                    })
+                    .detach();
                 }
             }
         }
@@ -3088,14 +3107,14 @@ fn track_host_cleanup(shared: &UiShared) {
     shared.launch_state.borrow_mut().cleanup_tasks.push(task);
 }
 
-/// 在已经运行的 GPUI loop 中打开工作台；不创建 Application，也不执行迁移或阻塞性服务装配。
+/// 在已经运行的 GPUI loop 中异步打开工作台；不创建 Application，也不执行迁移或阻塞性服务装配。
 ///
 /// @author kongweiguang
 fn open_workbench(
     launch: WorkbenchLaunch,
     shared: &UiShared,
     cx: &mut App,
-) -> Result<PendingWorkbenchOpen, RecoveryOpenError> {
+) -> gpui_kit::Task<Result<PendingWorkbenchOpen, RecoveryOpenError>> {
     let WorkbenchLaunch {
         context,
         instance_id,
@@ -3142,7 +3161,8 @@ fn open_workbench(
     };
     let pending_context = context.clone();
     let pending_presentation = presentation.clone();
-    let opened = gpui_kit::open_window(window_options, cx, |window, cx| {
+    let shared_for_window = shared.clone();
+    let opened = gpui_kit::open_window(window_options, cx, move |window, cx| {
         let root = cx.new(|cx| RootView::new(services.clone(), window, cx));
         root.update(cx, |root, _| {
             root.set_window_coordinator(desktop_windows.borrow().coordinator.clone())
@@ -3296,7 +3316,7 @@ fn open_workbench(
         });
         let window_state_handle = window_state_binding.handle();
         cx.set_global(window_state_binding);
-        register_workbench_activation_target(shared, &root, window.window_handle(), cx);
+        register_workbench_activation_target(&shared_for_window, &root, window.window_handle(), cx);
         let completion_signal = host_sender.clone();
         let routing_windows = desktop_windows.clone();
         let routing_services = services.clone();
@@ -3430,27 +3450,25 @@ fn open_workbench(
         });
         root
     });
-    let (window, _) = match opened {
-        Ok(opened) => opened,
-        Err(_) => {
-            return Err(RecoveryOpenError::from_zh(
-                "无法打开 Kerminal 主窗口，请重试。".to_owned(),
-            ));
-        }
-    };
     let log_state = shared.logging.clone();
-    let root = pending_context.root.clone();
-    let logging_task = shared.runtime_handle.spawn_blocking(move || {
-        let tracing_ready = initialize_logging_once(root.as_path(), &log_state);
-        logging::report_migration(&report, tracing_ready);
-    });
-    Ok(PendingWorkbenchOpen {
-        _window: window,
-        context: pending_context,
-        presentation: pending_presentation,
-        instance_id,
-        switch_instance,
-        logging_task,
+    let runtime_handle = shared.runtime_handle.clone();
+    cx.spawn(async move |_| {
+        let (window, _) = opened.await.map_err(|_| {
+            RecoveryOpenError::from_zh("无法打开 Kerminal 主窗口，请重试。".to_owned())
+        })?;
+        let root = pending_context.root.clone();
+        let logging_task = runtime_handle.spawn_blocking(move || {
+            let tracing_ready = initialize_logging_once(root.as_path(), &log_state);
+            logging::report_migration(&report, tracing_ready);
+        });
+        Ok(PendingWorkbenchOpen {
+            _window: window,
+            context: pending_context,
+            presentation: pending_presentation,
+            instance_id,
+            switch_instance,
+            logging_task,
+        })
     })
 }
 
@@ -4007,7 +4025,7 @@ fn apply_host_response(
 /// 注册 macOS URL 打开回调；只把原生 URL 封装为参数，业务解析仍由 Root 的同一 service 执行。
 #[cfg(target_os = "macos")]
 fn install_open_url_listener(
-    application: &gpui_pre::Application,
+    application: &gpui::Application,
     sender: ActivationQueueSender,
     runtime: tokio::runtime::Handle,
 ) {

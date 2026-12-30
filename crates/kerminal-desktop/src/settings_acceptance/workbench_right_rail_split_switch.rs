@@ -14,11 +14,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+use gpui::{Bounds, Pixels, px};
 use gpui_kit::{
     AnyWindowHandle, AsyncApp, Entity, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent,
 };
-use gpui_pre::{Bounds, Pixels, px};
 use kerminal_application::preferences::{ProfileDraft, ToolRailToolId};
 use kerminal_domain::{
     commands::{CommandHistoryListRequest, CommandHistorySource, CommandHistoryTarget},
@@ -1461,8 +1461,8 @@ async fn wait_for_logs_data(
 ///
 /// @author kongweiguang
 fn render_logs_snapshot(
-    window: &mut gpui_pre::Window,
-    app: &mut gpui_pre::App,
+    window: &mut gpui::Window,
+    app: &mut gpui::App,
     root: &Entity<RootView>,
     entry_a: &str,
     entry_b: &str,
@@ -1960,7 +1960,7 @@ fn frame_row_present(frame: &FrameEvidence, row: &str) -> bool {
 /// 行不能当作目标数据已经显示。
 ///
 /// @author kongweiguang
-fn row_visible(window: &gpui_pre::Window, entry_id: &str, list_bounds: Bounds<Pixels>) -> bool {
+fn row_visible(window: &gpui::Window, entry_id: &str, list_bounds: Bounds<Pixels>) -> bool {
     selector_bounds(window, &format!("rr-logs-row-{entry_id}"))
         .ok()
         .is_some_and(|bounds| {
@@ -1973,7 +1973,7 @@ fn row_visible(window: &gpui_pre::Window, entry_id: &str, list_bounds: Bounds<Pi
 /// 不把它扩展成完整历史仓储或所有分页都缺失该行。
 ///
 /// @author kongweiguang
-fn row_present(window: &gpui_pre::Window, entry_id: &str) -> bool {
+fn row_present(window: &gpui::Window, entry_id: &str) -> bool {
     selector_bounds(window, &format!("rr-logs-row-{entry_id}")).is_ok()
 }
 
@@ -1998,7 +1998,7 @@ fn collect_regions(
     raw: &[u8],
     width: u32,
     height: u32,
-    window: &gpui_pre::Window,
+    window: &gpui::Window,
     scale: f32,
 ) -> Result<Vec<RegionEvidence>, io::Error> {
     let mut regions = Vec::with_capacity(FIXED_REGIONS.len());

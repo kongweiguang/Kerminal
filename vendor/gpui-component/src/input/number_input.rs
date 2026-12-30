@@ -10,8 +10,9 @@ use gpui::{
 
 use crate::{Disableable, Icon, IconName, Sizable, Size, StyleSized as _, StyledExt as _};
 
-use super::{Input, InputState, input::input_style};
+use super::{Input, InputState};
 use crate::ThemeStyled as _;
+use crate::styled::DISABLED_OPACITY;
 use gpui_base::NumberInput as BaseNumberInput;
 pub use gpui_base::{NumberInputEvent, NumberStep, StepAction};
 use rust_i18n::t;
@@ -28,6 +29,7 @@ pub struct NumberInput {
     focus_ring_enabled: bool,
     disabled: bool,
     accessibility_label: Option<SharedString>,
+    accessibility_id: Option<SharedString>,
     stepper: bool,
     style: StyleRefinement,
 }
@@ -45,6 +47,7 @@ impl NumberInput {
             focus_ring_enabled: true,
             disabled: false,
             accessibility_label: None,
+            accessibility_id: None,
             stepper: true,
             style: StyleRefinement::default(),
         }
@@ -84,10 +87,16 @@ impl NumberInput {
         self
     }
 
+    /// Sets the author-provided identifier exposed to accessibility clients (AXIdentifier on macOS, AutomationId on Windows, AT-SPI id on Linux).
+    pub fn accessibility_id(mut self, id: impl Into<SharedString>) -> Self {
+        self.accessibility_id = Some(id.into());
+        self
+    }
+
     /// Set whether the increment and decrement buttons are rendered.
     ///
-    /// The buttons are rendered by default. Up and Down keys continue to step the
-    /// value when the buttons are omitted.
+    /// The buttons are rendered by default. Up, Down, Page Up and Page Down keys
+    /// continue to step the value when the buttons are omitted.
     pub fn stepper(mut self, stepper: bool) -> Self {
         self.stepper = stepper;
         self
@@ -133,17 +142,32 @@ impl Styled for NumberInput {
 
 impl RenderOnce for NumberInput {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if !self.placeholder.is_empty()
+            && self.state.read(cx).presentation().placeholder() != &self.placeholder
+        {
+            self.state.update(cx, |state, cx| {
+                state.set_placeholder(self.placeholder.clone(), window, cx);
+            });
+        }
+
         let focused = self.state.read(cx).focus_handle(cx).is_focused(window) && !self.disabled;
-        let (bg, _) = input_style(self.disabled, cx);
-        let border_color = if self.disabled {
-            cx.theme().input.opacity(0.5)
+        let (bg, border_color) = (cx.theme().input_background(), cx.theme().input);
+        let (bg, border_color) = if self.disabled {
+            (
+                bg.opacity(DISABLED_OPACITY),
+                border_color.opacity(DISABLED_OPACITY),
+            )
         } else {
-            cx.theme().input
+            (bg, border_color)
         };
         // Transparent like a ghost button, but tinted to the frame on hover.
         let button_foreground = cx.theme().secondary_foreground;
         let button_hover = cx.theme().input.opacity(0.4);
         let button_active = cx.theme().input.opacity(0.6);
+        // A step button is disabled with the input, or on its own at the
+        // `min`/`max` bound.
+        let button_disabled_foreground = button_foreground.opacity(DISABLED_OPACITY);
+        let input_disabled = self.disabled;
         let button_size = self.size;
         // The buttons sit inside the 1px frame, so their corners are a pixel
         // tighter than the frame's, or they paint over its inner curve.
@@ -159,6 +183,7 @@ impl RenderOnce for NumberInput {
             .when_some(self.accessibility_label, |this, label| {
                 this.accessibility_label(label)
             })
+            .when_some(self.accessibility_id, |this, id| this.accessibility_id(id))
             .size_full()
             .when(self.stepper, |this| {
                 this.decrement_button(move |this| {
@@ -167,8 +192,13 @@ impl RenderOnce for NumberInput {
                         .items_center()
                         .justify_center()
                         .text_color(button_foreground)
-                        .hover(move |this| this.bg(button_hover))
-                        .active(move |this| this.bg(button_active))
+                        .when(!input_disabled, |this| {
+                            this.hover(move |this| this.bg(button_hover))
+                                .active(move |this| this.bg(button_active))
+                        })
+                        .styles(|styles| {
+                            styles.disabled(|style| style.text_color(button_disabled_foreground))
+                        })
                         // The frame owns the control height, so the buttons fill it
                         // rather than setting their own and outgrowing the border.
                         .h_full()
@@ -202,8 +232,13 @@ impl RenderOnce for NumberInput {
                         .items_center()
                         .justify_center()
                         .text_color(button_foreground)
-                        .hover(move |this| this.bg(button_hover))
-                        .active(move |this| this.bg(button_active))
+                        .when(!input_disabled, |this| {
+                            this.hover(move |this| this.bg(button_hover))
+                                .active(move |this| this.bg(button_active))
+                        })
+                        .styles(|styles| {
+                            styles.disabled(|style| style.text_color(button_disabled_foreground))
+                        })
                         .h_full()
                         .map(|this| match button_size {
                             Size::XSmall | Size::Small => this.min_w_6(),
@@ -232,7 +267,6 @@ impl RenderOnce for NumberInput {
                     })
             })
             .refine_style(&self.style)
-            .when(self.disabled, |this| this.opacity(0.5))
             .child(content)
             .when(
                 focused && self.appearance && self.focus_ring_enabled,
@@ -293,14 +327,24 @@ mod tests {
             some("2.25")
         );
 
-        // Step from empty value always steps into the range
+        // Incrementing an empty value steps into the range
         assert_eq!(
             step_value("", StepAction::Increment, 1., Some(10.), None),
             some("10")
         );
+        // With a `min`, an empty or intermediate value has nothing to
+        // decrement, so it stays as it is instead of being filled in
         assert_eq!(
             step_value("", StepAction::Decrement, 1., Some(10.), None),
-            some("10")
+            None
+        );
+        assert_eq!(
+            step_value("", StepAction::Decrement, 1., Some(-10.), None),
+            None
+        );
+        assert_eq!(
+            step_value("-", StepAction::Decrement, 1., Some(0.), None),
+            None
         );
         // Clamp to min/max
         assert_eq!(
@@ -411,6 +455,158 @@ mod interaction_tests {
         );
     }
 
+    /// A step button that cannot move the value is disabled, and follows the
+    /// value and the range as they change.
+    #[gpui::test]
+    fn step_buttons_disable_at_bounds(cx: &mut TestAppContext) {
+        use gpui::{AppContext as _, Modifiers, MouseButton};
+        use std::{cell::Cell, rc::Rc};
+
+        fn disabled(cx: &mut VisualTestContext, id: &'static str) -> bool {
+            button(cx, id).unwrap().disabled() == Some(true)
+        }
+        fn click(cx: &mut VisualTestContext, id: &'static str) {
+            let center = button(cx, id).unwrap().bounds().center();
+            cx.simulate_mouse_move(center, None, Modifiers::default());
+            cx.simulate_mouse_down(center, MouseButton::Left, Modifiers::default());
+            cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
+            draw(cx);
+        }
+
+        cx.update(crate::init);
+        let (probe, mut cx) = cx.add_window_view(|window, cx| Probe {
+            state: cx.new(|cx| {
+                InputState::new(window, cx)
+                    .default_value("10")
+                    .min(0.)
+                    .max(10.)
+            }),
+            show_stepper: true,
+        });
+        let state = probe.read_with(cx, |probe, _| probe.state.clone());
+        draw(&mut cx);
+
+        // At `max`, only the increment button is disabled, and pressing it
+        // does nothing.
+        assert!(disabled(&mut cx, "increment"));
+        assert!(!disabled(&mut cx, "decrement"));
+        click(&mut cx, "increment");
+        assert_eq!(
+            state.read_with(cx, |state, _| state.value().to_string()),
+            "10"
+        );
+
+        // Stepping down leaves the bound.
+        click(&mut cx, "decrement");
+        assert_eq!(
+            state.read_with(cx, |state, _| state.value().to_string()),
+            "9"
+        );
+        assert!(!disabled(&mut cx, "increment"));
+        assert!(!disabled(&mut cx, "decrement"));
+
+        // A value set from outside reaches `min`.
+        cx.update(|window, cx| {
+            state.update(cx, |state, cx| state.set_value("0", window, cx));
+        });
+        draw(&mut cx);
+        assert!(disabled(&mut cx, "decrement"));
+        assert!(!disabled(&mut cx, "increment"));
+
+        // Moving the bounds notifies, so the buttons re-render.
+        let notified = Rc::new(Cell::new(0));
+        let _subscription = cx.update(|_, cx| {
+            let notified = notified.clone();
+            cx.observe(&state, move |_, _| notified.set(notified.get() + 1))
+        });
+        cx.update(|window, cx| {
+            state.update(cx, |state, cx| {
+                state.set_min(Some(-5.), window, cx);
+                state.set_max(Some(0.), window, cx);
+            });
+        });
+        draw(&mut cx);
+        assert!(notified.get() > 0);
+        assert!(!disabled(&mut cx, "decrement"));
+        assert!(disabled(&mut cx, "increment"));
+
+        // Keyboard stepping updates them as well.
+        cx.update(|window, cx| {
+            state.update(cx, |state, cx| state.focus(window, cx));
+        });
+        cx.simulate_keystrokes("down down down down down");
+        draw(&mut cx);
+        assert_eq!(
+            state.read_with(cx, |state, _| state.value().to_string()),
+            "-5"
+        );
+        assert!(disabled(&mut cx, "decrement"));
+        assert!(!disabled(&mut cx, "increment"));
+    }
+
+    /// With a `min`, an empty value has nothing to decrement: the decrement
+    /// button is disabled and neither it nor the down arrow fills in a value.
+    /// Incrementing still starts the value, and without a `min` an empty value
+    /// steps down as before.
+    #[gpui::test]
+    fn empty_value_with_min_cannot_be_decremented(cx: &mut TestAppContext) {
+        use gpui::{AppContext as _, Modifiers, MouseButton};
+
+        fn disabled(cx: &mut VisualTestContext, id: &'static str) -> bool {
+            button(cx, id).unwrap().disabled() == Some(true)
+        }
+        fn click(cx: &mut VisualTestContext, id: &'static str) {
+            let center = button(cx, id).unwrap().bounds().center();
+            cx.simulate_mouse_move(center, None, Modifiers::default());
+            cx.simulate_mouse_down(center, MouseButton::Left, Modifiers::default());
+            cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
+            draw(cx);
+        }
+        fn value(cx: &mut VisualTestContext, state: &Entity<InputState>) -> String {
+            state.read_with(cx, |state, _| state.value().to_string())
+        }
+
+        cx.update(crate::init);
+        let (probe, mut cx) = cx.add_window_view(|window, cx| Probe {
+            state: cx.new(|cx| InputState::new(window, cx).min(0.)),
+            show_stepper: true,
+        });
+        let state = probe.read_with(cx, |probe, _| probe.state.clone());
+        draw(&mut cx);
+
+        assert!(disabled(&mut cx, "decrement"));
+        assert!(!disabled(&mut cx, "increment"));
+        click(&mut cx, "decrement");
+        assert_eq!(value(&mut cx, &state), "");
+
+        cx.update(|window, cx| {
+            state.update(cx, |state, cx| state.focus(window, cx));
+        });
+        cx.simulate_keystrokes("down");
+        draw(&mut cx);
+        assert_eq!(value(&mut cx, &state), "");
+
+        click(&mut cx, "increment");
+        assert_eq!(value(&mut cx, &state), "1");
+        assert!(!disabled(&mut cx, "decrement"));
+
+        // Clearing the value disables the decrement button again.
+        cx.update(|window, cx| {
+            state.update(cx, |state, cx| state.set_value("", window, cx));
+        });
+        draw(&mut cx);
+        assert!(disabled(&mut cx, "decrement"));
+
+        // Without a `min`, an empty value steps down as before.
+        cx.update(|window, cx| {
+            state.update(cx, |state, cx| state.set_min(None, window, cx));
+        });
+        draw(&mut cx);
+        assert!(!disabled(&mut cx, "decrement"));
+        click(&mut cx, "decrement");
+        assert_eq!(value(&mut cx, &state), "-1");
+    }
+
     /// The frame does not track the editor's focus handle (#3873: two painted
     /// elements tracking one focused handle both claim accessibility focus
     /// and abort debug builds), so a step button press must still leave the
@@ -452,5 +648,39 @@ mod interaction_tests {
             state.read_with(cx, |state, _| state.value().to_string()),
             "5"
         );
+    }
+
+    /// The placeholder of the element is the one the input shows, and leaving
+    /// it out keeps the one of the state.
+    #[gpui::test]
+    fn the_placeholder_reaches_the_input(cx: &mut TestAppContext) {
+        use gpui::AppContext as _;
+
+        struct Placeholders {
+            named: Entity<InputState>,
+            plain: Entity<InputState>,
+        }
+
+        impl Render for Placeholders {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .child(NumberInput::new(&self.named).placeholder("Enter a number"))
+                    .child(NumberInput::new(&self.plain))
+            }
+        }
+
+        cx.update(crate::init);
+        let (view, mut cx) = cx.add_window_view(|window, cx| Placeholders {
+            named: cx.new(|cx| InputState::new(window, cx)),
+            plain: cx.new(|cx| InputState::new(window, cx).placeholder("From the state")),
+        });
+        draw(&mut cx);
+        cx.update(|_, cx| {
+            let view = view.read(cx);
+            let placeholder =
+                |state: &Entity<InputState>| state.read(cx).presentation().placeholder().clone();
+            assert_eq!(placeholder(&view.named), "Enter a number");
+            assert_eq!(placeholder(&view.plain), "From the state");
+        });
     }
 }

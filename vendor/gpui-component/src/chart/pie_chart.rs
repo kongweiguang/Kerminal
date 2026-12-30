@@ -67,6 +67,7 @@ pub struct PieChart<T: 'static> {
     tooltip_name: Option<Rc<dyn Fn(&T) -> SharedString + 'static>>,
     tooltip_value: Option<Rc<dyn Fn(&T, f32, f32) -> SharedString + 'static>>,
     id: ElementId,
+    accessibility_label: Option<SharedString>,
     interactive: bool,
     appear: ChartAppear,
     name: Option<SharedString>,
@@ -95,6 +96,7 @@ impl<T> PieChart<T> {
             tooltip_name: None,
             tooltip_value: None,
             id: caller_id(),
+            accessibility_label: None,
             interactive: true,
             appear: ChartAppear::default(),
             name: None,
@@ -110,6 +112,18 @@ impl<T> PieChart<T> {
     /// state and one path cache. The id must be unique among those siblings.
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = id.into();
+        self
+    }
+
+    /// Name this chart for assistive technology, such as screen readers.
+    ///
+    /// A chart paints its data directly, so without a label it has no
+    /// accessibility node and a screen reader passes over it. With one, it is an
+    /// image named by `label`: say what it shows, such as
+    /// `"CPU usage, last 60 seconds"`. Leave it unset for a chart that only
+    /// decorates, or one whose value is already in text next to it.
+    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessibility_label = Some(label.into());
         self
     }
 
@@ -314,7 +328,10 @@ impl<T> PieChart<T> {
             return vec![];
         };
         Pie::<T>::new()
-            .value(move |d| Some(value_fn(d)))
+            .value(move |d| {
+                let value = value_fn(d);
+                value.is_finite().then_some(value)
+            })
             .pad_angle(self.pad_angle)
             .arcs(&self.data)
     }
@@ -489,6 +506,10 @@ impl<T> Plot for PieChart<T> {
         Some(self.id.clone())
     }
 
+    fn accessibility_label(&self) -> Option<SharedString> {
+        self.accessibility_label.clone()
+    }
+
     fn interactive(&self) -> bool {
         self.interactive
     }
@@ -563,7 +584,12 @@ impl<T> Plot for PieChart<T> {
         let value_fn = self.value.as_ref()?;
         let d = self.data.get(state.index)?;
         let value = value_fn(d);
-        let total: f32 = self.data.iter().map(|d| value_fn(d).max(0.)).sum();
+        let total: f32 = self
+            .data
+            .iter()
+            .map(|d| value_fn(d))
+            .filter(|v| v.is_finite() && *v > 0.)
+            .sum();
         let share = if total > 0. { value / total * 100. } else { 0. };
         let name = match self.tooltip_name.as_ref() {
             Some(tooltip_name) => tooltip_name(d),
@@ -618,6 +644,12 @@ fn spread_labels(items: &mut [LabelLayout], top: f32, bottom: f32) {
     // Sort by target position so neighbors in the slice are neighbors in y.
     items.sort_by(|a, b| a.y.total_cmp(&b.y));
 
+    // Keep the top-most label within bounds before enforcing the gaps:
+    // clamping it afterwards would push it back into its neighbor.
+    if items[0].y < top {
+        items[0].y = top;
+    }
+
     // Top-down: enforce the minimum gap by pushing labels down.
     for i in 1..n {
         let min_y = items[i - 1].y + TEXT_HEIGHT;
@@ -636,11 +668,6 @@ fn spread_labels(items: &mut [LabelLayout], top: f32, bottom: f32) {
             items[i].y = max_y;
         }
     }
-
-    // Keep the top-most label within bounds.
-    if items[0].y < top {
-        items[0].y = top;
-    }
 }
 
 #[cfg(test)]
@@ -648,6 +675,42 @@ mod tests {
     use gpui::size;
 
     use super::*;
+
+    /// A cluster above the top bound is clamped before the gaps are enforced.
+    /// Clamping the top-most label afterwards leaves it overlapping the next.
+    #[test]
+    fn labels_keep_their_gap_when_the_cluster_starts_above_the_top() {
+        let layout = |y: f32| LabelLayout {
+            arc_x: 0.,
+            arc_y: y,
+            label_x: 0.,
+            y,
+            text: "label".into(),
+            line_color: gpui::hsla(0., 0., 0., 1.),
+        };
+        let (top, bottom) = (-45., 45.);
+        let mut items = vec![layout(-50.), layout(-44.)];
+
+        spread_labels(&mut items, top, bottom);
+
+        assert_eq!(items[0].y, top);
+        assert!(
+            items[1].y - items[0].y >= TEXT_HEIGHT,
+            "gap {} is smaller than {}",
+            items[1].y - items[0].y,
+            TEXT_HEIGHT
+        );
+        assert!(items[1].y <= bottom);
+    }
+
+    #[test]
+    fn a_pie_keeps_finite_slices_and_their_indices() {
+        let chart = PieChart::new([1., f32::INFINITY, 3., f32::NAN]).value(|d| *d);
+        let arcs = chart.arcs();
+        assert_eq!(arcs.iter().map(|a| a.index).collect::<Vec<_>>(), [0, 2]);
+        assert!((arcs[0].end_angle - std::f32::consts::FRAC_PI_2).abs() < 1e-5);
+        assert!((arcs[1].end_angle - std::f32::consts::TAU).abs() < 1e-5);
+    }
 
     /// A chart left without an `outer_radius` lays its ring out at 40% of the
     /// height. Slices and hit-testing have to use that radius: reading the

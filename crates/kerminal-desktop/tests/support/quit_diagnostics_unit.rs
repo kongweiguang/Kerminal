@@ -25,7 +25,7 @@ fn source_basename_drops_both_build_path_families() {
 /// @author kongweiguang
 #[test]
 fn same_poll_requires_the_original_poll_start() {
-    let timing = gpui_pre::profiler::TaskTiming::placeholder();
+    let timing = gpui::profiler::TaskTiming::placeholder();
     let current = ActiveTiming {
         location: timing.location,
         spawned: timing.spawned,

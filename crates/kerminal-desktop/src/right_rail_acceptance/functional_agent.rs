@@ -4334,7 +4334,7 @@ async fn run_native_window_activity(
     operation: &'static str,
     outcome: &'static str,
 ) -> Result<(), Box<dyn Error>> {
-    let mut helper = Some(super::open_acceptance_activity_window(cx)?);
+    let mut helper = Some(super::open_acceptance_activity_window(cx).await?);
     let result = run_native_window_activity_steps(
         cx,
         root,

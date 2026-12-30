@@ -1,6 +1,6 @@
 use crate::input::InputModeKind;
 use aho_corasick::AhoCorasick;
-use gpui::{Context, Window};
+use gpui::{Context, SharedString, Window};
 use ropey::Rope;
 use std::{ops::Range, rc::Rc};
 
@@ -10,12 +10,25 @@ use super::{
 
 /// Stateful, presentation-independent search engine used by text inputs.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct SearchMatcher {
     text: Rope,
     pub query: Option<AhoCorasick>,
+    /// The query for a case-insensitive search that is not ASCII, which
+    /// `query` folds only for ASCII letters.
+    unicode_query: Option<regex::Regex>,
+    /// The query of a regular expression search, `None` while it is invalid.
+    /// `query` and `unicode_query` are only for a literal search.
+    pattern: Option<Rc<regex::Regex>>,
+    /// The query and case mode as they were set, to compile them again when
+    /// an option changes.
+    source: SharedString,
+    case_insensitive: bool,
     matched_ranges: Rc<Vec<Range<usize>>>,
     current_match_ix: usize,
     replacing: bool,
+    whole_word: bool,
+    regex: bool,
 }
 
 /// One search over an input: the query, how the built-in panel shows it, and
@@ -79,6 +92,18 @@ impl SearchSession {
         self.active
     }
 
+    /// Whether matches must be whole words. Set through the input state's
+    /// [`InputBaseState::set_search_whole_word`] or the panel's toggle.
+    pub fn is_whole_word(&self) -> bool {
+        self.matcher.is_whole_word()
+    }
+
+    /// Whether the query is a regular expression. Set through the input
+    /// state's [`InputBaseState::set_search_regex`] or the panel's toggle.
+    pub fn is_regex(&self) -> bool {
+        self.matcher.is_regex()
+    }
+
     pub(crate) fn update_query(&mut self, query: impl Into<String>, case_insensitive: bool) {
         let query = query.into();
         if self.query == query && self.case_insensitive == case_insensitive {
@@ -111,26 +136,17 @@ impl<M: InputModeKind> InputBaseState<M> {
         let selected = self.selected_text().to_string();
         let query = if selected.is_empty() {
             self.search_session.query.clone()
+        } else if self.search_session.is_regex() {
+            // The selection is the text to find, not a pattern. A one-line
+            // search field can show its line breaks and tabs only as escapes.
+            regex::escape(&selected)
+                .replace('\n', r"\n")
+                .replace('\r', r"\r")
+                .replace('\t', r"\t")
         } else {
             selected
         };
-        let query_changed = query != self.search_session.query;
-        // A retained query resumes its previous occurrence. Only a new query
-        // is anchored to the current viewport.
-        self.search_session.anchor_offset = if query_changed {
-            self.last_layout
-                .as_ref()
-                .map(|layout| layout.visible_range_offset.start)
-        } else {
-            None
-        };
-        let case_insensitive = self.search_session.case_insensitive;
-        self.search_session.update_query(query, case_insensitive);
-        self.search_session.matcher.update(&self.text);
-        if query_changed && let Some(anchor) = self.search_session.anchor_offset {
-            self.search_session.matcher.update_cursor_by_offset(anchor);
-        }
-        cx.notify();
+        self.set_search_query(query, self.search_session.case_insensitive, cx);
     }
 
     pub fn search_session(&self) -> &SearchSession {
@@ -179,22 +195,78 @@ impl<M: InputModeKind> InputBaseState<M> {
         cx: &mut Context<Self>,
     ) {
         let query = query.into();
-        let query_changed = query != self.search_session.query
-            || case_insensitive != self.search_session.case_insensitive;
-        self.search_session.anchor_offset = if query_changed {
-            self.last_layout
-                .as_ref()
-                .map(|layout| layout.visible_range_offset.start)
-        } else {
-            None
-        };
         self.search_session.activate();
-        self.search_session.update_query(query, case_insensitive);
-        self.search_session.matcher.update(&self.text);
-        if query_changed && let Some(anchor) = self.search_session.anchor_offset {
+        if query == self.search_session.query
+            && case_insensitive == self.search_session.case_insensitive
+        {
+            self.search_session.anchor_offset = None;
+            self.sync_search_matcher();
+            cx.notify();
+        } else {
+            self.change_search(|session| session.update_query(query, case_insensitive), cx);
+        }
+    }
+
+    /// Change the query or an option of the search and start at the current
+    /// viewport. The change recomputes the matches, over the current text: a
+    /// closed search still has the one it was closed with.
+    fn change_search(&mut self, change: impl FnOnce(&mut SearchSession), cx: &mut Context<Self>) {
+        let anchor = self
+            .last_layout
+            .as_ref()
+            .map(|layout| layout.visible_range_offset.start);
+        self.search_session.anchor_offset = anchor;
+        self.search_session.matcher.set_text(&self.text);
+        change(&mut self.search_session);
+        if let Some(anchor) = anchor {
             self.search_session.matcher.update_cursor_by_offset(anchor);
         }
         cx.notify();
+    }
+
+    /// Require search matches to be whole words.
+    ///
+    /// A match is a whole word when the character immediately before it and
+    /// the character immediately after it are not word characters
+    /// (`char::is_alphanumeric()` or `_`). The bounds are evaluated on whole
+    /// Unicode characters, so a match adjacent to an accented letter or a CJK
+    /// character is not a whole word. In a regular expression search the word
+    /// characters are the ones `\w` matches.
+    ///
+    /// The option is off by default and stays in effect across query and case
+    /// changes, like [`InputBaseState::set_search_query`]'s case mode. The
+    /// built-in search panel toggles it with
+    /// [`InputBaseState::search_session`]'s current value, and a custom search
+    /// UI can set it through this method.
+    pub fn set_search_whole_word(&mut self, whole_word: bool, cx: &mut Context<Self>) {
+        if self.search_session.is_whole_word() != whole_word {
+            self.change_search(|session| session.matcher.set_whole_word(whole_word), cx);
+        }
+    }
+
+    /// Treat the search query as a regular expression.
+    ///
+    /// The syntax is the one of the [`regex`] crate. Unless the pattern sets
+    /// other flags, `^` and `$` match at every line and `.` stops at the end of
+    /// one. A pattern that names a line break, as `\n` or `\s` does, can match
+    /// across lines. Matches of no characters, as `a*` finds between other
+    /// letters, are left out.
+    ///
+    /// A replacement can refer to the capture groups of the match, as
+    /// [`regex::Captures::expand`] describes: `$1` or `${1}`, `$name`, `$0` for
+    /// the whole match, and `$$` for a dollar sign. Unlike there, `$1` ends at
+    /// its last digit, so `$1_$2` is two groups with `_` between them.
+    ///
+    /// While a pattern is not valid there are no matches, and
+    /// [`SearchMatcher::is_invalid`] tells it from a query that finds nothing.
+    ///
+    /// The option is off by default, combines with the case mode and
+    /// [`InputBaseState::set_search_whole_word`], and stays in effect across
+    /// query changes like them.
+    pub fn set_search_regex(&mut self, regex: bool, cx: &mut Context<Self>) {
+        if self.search_session.is_regex() != regex {
+            self.change_search(|session| session.matcher.set_regex(regex), cx);
+        }
     }
 
     /// End the search: hide the built-in panel and the match highlights. The
@@ -224,6 +296,9 @@ impl<M: InputModeKind> InputBaseState<M> {
 
     /// Replace the current match and move on to the next one. Returns whether
     /// there was a match to replace.
+    ///
+    /// The `replacement` is inserted as it is, unless the query is a regular
+    /// expression: see [`InputBaseState::set_search_regex`].
     pub fn replace_current_search_match(
         &mut self,
         replacement: &str,
@@ -235,10 +310,11 @@ impl<M: InputModeKind> InputBaseState<M> {
         }
         self.sync_search_matcher();
         let matcher = &mut self.search_session.matcher;
-        let Some(range) = matcher
+        let current_ix = matcher.current_match_index();
+        let Some((range, replacement)) = matcher
             .matched_ranges()
-            .get(matcher.current_match_index())
-            .cloned()
+            .get(current_ix..=current_ix)
+            .and_then(|current| matcher.replacements(current, replacement).pop())
         else {
             return false;
         };
@@ -246,17 +322,23 @@ impl<M: InputModeKind> InputBaseState<M> {
         let direction = matcher
             .has_next_without_wrap()
             .then_some(MoveDirection::Down);
-        if direction.is_none() {
-            matcher.set_current_match_index(0);
-        }
         matcher.begin_replacement();
         let range_utf16 = self.range_to_utf16(&range);
         self.scroll_to(next.end, direction, cx);
-        self.replace_text_in_range_silent(Some(range_utf16), replacement, window, cx);
+        self.replace_text_in_range_silent(Some(range_utf16), &replacement, window, cx);
+        // The replacement can match the query itself, as `Foo` for `foo`
+        // does, and is not to be replaced again.
+        self.sync_search_matcher();
+        self.search_session
+            .matcher
+            .move_to_match_from(range.start + replacement.len());
         true
     }
 
     /// Replace every match. Returns how many were replaced.
+    ///
+    /// The `replacement` is inserted as it is, unless the query is a regular
+    /// expression: see [`InputBaseState::set_search_regex`].
     pub fn replace_all_search_matches(
         &mut self,
         replacement: &str,
@@ -271,13 +353,24 @@ impl<M: InputModeKind> InputBaseState<M> {
         if ranges.is_empty() {
             return 0;
         }
-        let mut text = self.text.clone();
-        for range in ranges.iter().rev() {
-            text.replace(range.clone(), replacement);
-        }
+        // Only the replacement is normalized, once: the text of a group is
+        // already in the input.
+        let edits = self
+            .search_session
+            .matcher
+            .replacements(&ranges, &self.normalize_input(replacement));
         self.search_session.matcher.begin_replacement();
-        let count = ranges.len();
-        self.replace_text_in_range_silent(Some(0..self.text.len()), &text.to_string(), window, cx);
+        let count = edits.len();
+        if self.is_multi_line() {
+            self.replace_ranges_in_place(edits, window, cx);
+        } else {
+            let mut text = self.text.clone();
+            for (range, replacement) in edits.into_iter().rev() {
+                text.replace(range, &replacement);
+            }
+            let text = text.to_string();
+            self.replace_text_in_range_silent(Some(0..self.text.len()), &text, window, cx);
+        }
         self.scroll_to(0, Some(MoveDirection::Down), cx);
         count
     }
@@ -332,10 +425,22 @@ impl SearchMatcher {
         Self {
             text: "".into(),
             query: None,
+            unicode_query: None,
+            pattern: None,
+            source: SharedString::default(),
+            case_insensitive: false,
             matched_ranges: Rc::new(Vec::new()),
             current_match_ix: 0,
             replacing: false,
+            whole_word: false,
+            regex: false,
         }
+    }
+
+    /// Set the source text right before a change that recomputes the matches.
+    fn set_text(&mut self, text: &Rope) {
+        self.text = text.clone();
+        self.replacing = false;
     }
 
     /// Update the source text and recompute matches.
@@ -349,13 +454,94 @@ impl SearchMatcher {
     }
 
     pub fn update_query(&mut self, query: &str, case_insensitive: bool) {
+        self.source = SharedString::new(query);
+        self.case_insensitive = case_insensitive;
+        self.compile_query();
+        self.update_matches();
+    }
+
+    fn compile_query(&mut self) {
+        let query: &str = &self.source;
+        let case_insensitive = self.case_insensitive;
+        self.pattern = None;
+        if self.regex {
+            self.query = None;
+            self.unicode_query = None;
+            if !query.is_empty() {
+                self.pattern =
+                    compile_pattern(query, case_insensitive, self.whole_word).map(Rc::new);
+            }
+            return;
+        }
         self.query = (!query.is_empty()).then(|| {
             AhoCorasick::builder()
                 .ascii_case_insensitive(case_insensitive)
                 .build([query])
                 .expect("failed to build input search query")
         });
+        // A query too long to compile within the regex size limit keeps the
+        // ASCII-folding matcher rather than failing the search.
+        self.unicode_query = (case_insensitive && !query.is_ascii())
+            .then(|| {
+                regex::RegexBuilder::new(&regex::escape(query))
+                    .case_insensitive(true)
+                    .build()
+                    .ok()
+            })
+            .flatten();
+    }
+
+    /// Require matches to be whole words, filtering the current text again.
+    ///
+    /// The setting is off by default and stays in effect when
+    /// [`SearchMatcher::update_query`] changes the query, so a search UI only
+    /// sets it when the user toggles the option. A match is kept when the
+    /// characters around it on both sides are not word characters
+    /// (`char::is_alphanumeric()` or `_`, and for a regular expression the ones
+    /// `\w` matches).
+    pub fn set_whole_word(&mut self, whole_word: bool) {
+        if self.whole_word == whole_word {
+            return;
+        }
+        self.whole_word = whole_word;
+        if self.regex {
+            self.compile_query();
+        }
         self.update_matches();
+    }
+
+    /// Whether matches must be whole words.
+    pub fn is_whole_word(&self) -> bool {
+        self.whole_word
+    }
+
+    /// Treat the query as a regular expression, matching the current text
+    /// again. See [`InputBaseState::set_search_regex`] for what a pattern
+    /// matches.
+    ///
+    /// The setting is off by default and stays in effect when
+    /// [`SearchMatcher::update_query`] changes the query. Changing it compiles
+    /// that query again, which replaces a matcher assigned to
+    /// [`SearchMatcher::query`].
+    pub fn set_regex(&mut self, regex: bool) {
+        if self.regex == regex {
+            return;
+        }
+        self.regex = regex;
+        self.compile_query();
+        self.update_matches();
+    }
+
+    /// Whether the query is a regular expression.
+    pub fn is_regex(&self) -> bool {
+        self.regex
+    }
+
+    /// Whether the query is not a valid regular expression, so nothing can
+    /// match it. A pattern that compiles to more than the [`regex`] crate's
+    /// size limit is invalid too; a literal or an empty query never is.
+    pub fn is_invalid(&self) -> bool {
+        self.regex && !self.source.is_empty() && self.pattern.is_none()
     }
 
     pub fn matched_ranges(&self) -> Rc<Vec<Range<usize>>> {
@@ -388,6 +574,37 @@ impl SearchMatcher {
         }
     }
 
+    /// Pair each of `ranges`, which are matches in the current text, with the
+    /// text that replaces it.
+    fn replacements(
+        &self,
+        ranges: &[Range<usize>],
+        replacement: &str,
+    ) -> Vec<(Range<usize>, String)> {
+        let template = self.pattern.as_ref().filter(|_| replacement.contains('$'));
+        let Some(pattern) = template else {
+            return ranges
+                .iter()
+                .map(|range| (range.clone(), replacement.to_string()))
+                .collect();
+        };
+        let replacement = delimit_group_numbers(replacement, pattern.captures_len());
+        let text = self.text.to_string();
+        ranges
+            .iter()
+            .map(|range| {
+                // Match in the whole text again: `^` or `\b` depends on what is
+                // around the match, and so can the groups.
+                let captures = pattern
+                    .captures_at(&text, range.start)
+                    .expect("input search match");
+                let mut expanded = String::new();
+                captures.expand(&replacement, &mut expanded);
+                (range.clone(), expanded)
+            })
+            .collect()
+    }
+
     fn peek(&self) -> Option<Range<usize>> {
         self.next_index()
             .and_then(|ix| self.matched_ranges.get(ix).cloned())
@@ -400,7 +617,9 @@ impl SearchMatcher {
     pub fn update_cursor_by_offset(&mut self, offset: usize) {
         for (ix, range) in self.matched_ranges.iter().enumerate() {
             self.current_match_ix = ix;
-            if range.contains(&offset) || range.end >= offset {
+            // A match that takes a line break with it can end right at `offset`,
+            // and is before it then.
+            if range.end > offset {
                 return;
             }
         }
@@ -411,8 +630,19 @@ impl SearchMatcher {
         self.replacing = true;
     }
 
+    #[cfg(test)]
     fn set_current_match_index(&mut self, index: usize) {
         self.current_match_ix = index.min(self.matched_ranges.len().saturating_sub(1));
+    }
+
+    /// Make the first match at or after `offset` the current one, wrapping to
+    /// the first match when there is none.
+    fn move_to_match_from(&mut self, offset: usize) {
+        self.current_match_ix = self
+            .matched_ranges
+            .iter()
+            .position(|range| range.start >= offset)
+            .unwrap_or(0);
     }
 
     fn next_index(&self) -> Option<usize> {
@@ -427,13 +657,50 @@ impl SearchMatcher {
 
     fn update_matches(&mut self) {
         let mut ranges = Vec::new();
-        if let Some(query) = &self.query {
+        if self.regex {
+            if let Some(pattern) = &self.pattern {
+                let text = self.text.to_string();
+                ranges.extend(
+                    pattern
+                        .find_iter(&text)
+                        .map(|found| found.range())
+                        // A match of no characters has nothing to highlight or replace.
+                        .filter(|range| !range.is_empty()),
+                );
+            }
+        } else if let Some(query) = &self.unicode_query {
             let text = self.text.to_string();
-            ranges.extend(
-                query
-                    .stream_find_iter(text.as_bytes())
-                    .map(|result| result.expect("input search match").range()),
-            );
+            let mut start = 0;
+            while let Some(found) = query.find_at(&text, start) {
+                let range = found.range();
+                if self.whole_word && !has_whole_word_boundaries(&text, &range) {
+                    // Look again from the next character, so this match does
+                    // not hide a later one that overlaps it.
+                    start =
+                        range.start + text[range.start..].chars().next().map_or(1, char::len_utf8);
+                    continue;
+                }
+                start = range.end.max(range.start + 1);
+                ranges.push(range);
+            }
+        } else if let Some(query) = &self.query {
+            let text = self.text.to_string();
+            if self.whole_word {
+                // Filter overlapping matches before enforcing non-overlap, so an
+                // earlier match that fails the boundary check cannot consume a
+                // later match that passes it.
+                let mut previous_end = 0;
+                for found in query.find_overlapping_iter(text.as_bytes()) {
+                    let range = found.range();
+                    if range.start < previous_end || !has_whole_word_boundaries(&text, &range) {
+                        continue;
+                    }
+                    previous_end = range.end;
+                    ranges.push(range);
+                }
+            } else {
+                ranges.extend(query.find_iter(&text).map(|found| found.range()));
+            }
         }
         self.matched_ranges = Rc::new(ranges);
         if !self.replacing || self.is_empty() {
@@ -443,6 +710,77 @@ impl SearchMatcher {
         }
         self.replacing = false;
     }
+}
+
+/// Compile a regular expression query, `None` when it is not a valid one.
+///
+/// The whole-word bounds are part of the pattern rather than a filter over its
+/// matches, so `cat|catalog` finds the whole word `catalog`.
+fn compile_pattern(query: &str, case_insensitive: bool, whole_word: bool) -> Option<regex::Regex> {
+    let compile = |pattern: &str| {
+        regex::RegexBuilder::new(pattern)
+            .case_insensitive(case_insensitive)
+            .multi_line(true)
+            .crlf(true)
+            .build()
+            .ok()
+    };
+    // The query has to be valid on its own: `a)(b` is not, but the group
+    // around it below would make it so.
+    let pattern = compile(query)?;
+    if whole_word {
+        // A `(?x)` query can end in a comment, which takes the rest of the
+        // pattern with it unless a line break ends it.
+        ["", "\n"]
+            .into_iter()
+            .find_map(|end| compile(&format!(r"\b{{start-half}}(?:{query}{end})\b{{end-half}}")))
+    } else {
+        Some(pattern)
+    }
+}
+
+pub(super) fn has_whole_word_boundaries(text: &str, range: &Range<usize>) -> bool {
+    let before = text[..range.start].chars().next_back();
+    let after = text[range.end..].chars().next();
+    !before.is_some_and(is_word_character) && !after.is_some_and(is_word_character)
+}
+
+/// Put braces around the group numbers in a replacement, `$1` as `${1}`, so that
+/// [`regex::Captures::expand`] does not read what follows as part of a name.
+///
+/// A number is as long as it still names one of the pattern's `groups`, which
+/// count the whole match: with two groups in it, `$12` is `${1}2`.
+fn delimit_group_numbers(replacement: &str, groups: usize) -> String {
+    let mut result = String::with_capacity(replacement.len());
+    let mut rest = replacement;
+    while let Some((before, after)) = rest.split_once('$') {
+        result.push_str(before);
+        result.push('$');
+        // The second dollar sign of `$$` does not start a group.
+        if let Some(after) = after.strip_prefix('$') {
+            result.push('$');
+            rest = after;
+            continue;
+        }
+        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+        let len = (1..=digits)
+            .rev()
+            .find(|&len| after[..len].parse().is_ok_and(|ix: usize| ix < groups))
+            .unwrap_or(digits);
+        let (number, after) = after.split_at(len);
+        if !number.is_empty() {
+            result.push('{');
+            result.push_str(number);
+            result.push('}');
+        }
+        rest = after;
+    }
+    result.push_str(rest);
+    result
+}
+
+fn is_word_character(character: char) -> bool {
+    character.is_alphanumeric() || character == '_'
 }
 
 impl Iterator for SearchMatcher {
@@ -569,5 +907,203 @@ mod tests {
         assert_eq!(matcher.len(), 2);
         assert_eq!(matcher.current_match_index(), 1);
         assert_eq!(matcher.label(), "2/2");
+    }
+
+    fn whole_word_ranges(text: &str, query: &str) -> Vec<Range<usize>> {
+        let mut matcher = SearchMatcher::new();
+        matcher.update(&Rope::from(text));
+        matcher.update_query(query, false);
+        matcher.set_whole_word(true);
+        matcher.matched_ranges().as_ref().clone()
+    }
+
+    #[test]
+    fn whole_word_filters_ascii_separators_digits_and_underscores() {
+        assert_eq!(whole_word_ranges("cat catalog", "cat"), vec![0..3]);
+        assert_eq!(whole_word_ranges("catalog cat", "cat"), vec![8..11]);
+        assert_eq!(whole_word_ranges("cat, cat.", "cat"), vec![0..3, 5..8]);
+        assert_eq!(whole_word_ranges("cat_2 cat2 cat", "cat"), vec![11..14]);
+        assert_eq!(whole_word_ranges("2cat cat3 cat", "cat"), vec![10..13]);
+    }
+
+    #[test]
+    fn whole_word_checks_whole_unicode_characters_on_both_sides() {
+        let text = "caté écat cat 猫cat cat猫 cat";
+        assert_eq!(whole_word_ranges(text, "cat"), vec![12..15, 30..33]);
+
+        // The same boundaries hold when the query itself is non-ASCII.
+        assert_eq!(whole_word_ranges("猫 猫猫 猫", "猫"), vec![0..3, 11..14]);
+    }
+
+    #[test]
+    fn case_insensitive_search_folds_non_ascii_letters() {
+        let mut matcher = SearchMatcher::new();
+        matcher.update(&Rope::from("Привет привет ÄPFEL äpfel"));
+        matcher.update_query("ПРИВЕТ", true);
+        assert_eq!(matcher.len(), 2);
+        matcher.update_query("äpfel", true);
+        assert_eq!(matcher.len(), 2);
+
+        // A case-sensitive search still tells the cases apart.
+        matcher.update_query("привет", false);
+        assert_eq!(matcher.len(), 1);
+
+        // Whole-word search applies to these matches too.
+        matcher.update(&Rope::from("Été été étés"));
+        matcher.update_query("été", true);
+        matcher.set_whole_word(true);
+        assert_eq!(matcher.matched_ranges().as_ref(), &vec![0..5, 6..11]);
+    }
+
+    #[test]
+    fn whole_word_keeps_later_valid_overlapping_match() {
+        // "a-a-" overlaps itself. The first occurrence ends before a word
+        // character, but the second is a whole word; filtering only the
+        // non-overlapping scan would miss it.
+        assert_eq!(whole_word_ranges("a-a-a-", "a-a-"), vec![2..6]);
+    }
+
+    #[test]
+    fn whole_word_persists_across_query_edits_and_combines_with_case_mode() {
+        let text = "Cat cat CAT catalog";
+        let mut matcher = SearchMatcher::new();
+        matcher.update(&Rope::from(text));
+        matcher.update_query("cat", true);
+        assert_eq!(matcher.len(), 4);
+        matcher.set_whole_word(true);
+        assert!(matcher.is_whole_word());
+        assert_eq!(matcher.matched_ranges().as_ref(), &[0..3, 4..7, 8..11]);
+
+        matcher.update_query("Cat", false);
+        assert!(matcher.is_whole_word());
+        assert_eq!(matcher.matched_ranges().as_ref(), &[0..3]);
+
+        matcher.update_query("cat", true);
+        assert_eq!(matcher.matched_ranges().as_ref(), &[0..3, 4..7, 8..11]);
+
+        matcher.set_whole_word(false);
+        assert_eq!(
+            matcher.matched_ranges().as_ref(),
+            &[0..3, 4..7, 8..11, 12..15]
+        );
+    }
+
+    fn regex_matcher(text: &str, query: &str, case_insensitive: bool) -> SearchMatcher {
+        let mut matcher = SearchMatcher::new();
+        matcher.update(&Rope::from(text));
+        matcher.update_query(query, case_insensitive);
+        matcher.set_regex(true);
+        matcher
+    }
+
+    #[test]
+    fn regex_anchors_to_lines_and_spans_them_only_when_asked() {
+        let text = "été\r\ntwo\nthree four\r\n";
+        for (query, ranges) in [
+            // The line break is in neither match, whichever one it is.
+            (r"^\w+$", vec![0..5, 7..10]),
+            ("^.+$", vec![0..5, 7..10, 11..21]),
+            // A line break in the query matches one in the text, as it does in
+            // a literal search.
+            ("two\nthree", vec![7..16]),
+            (r"two\sthree", vec![7..16]),
+            ("two.three", vec![]),
+        ] {
+            let matcher = regex_matcher(text, query, false);
+            assert_eq!(matcher.matched_ranges().as_ref(), &ranges, "{query}");
+        }
+    }
+
+    #[test]
+    fn regex_leaves_out_matches_of_no_characters() {
+        let mut matcher = regex_matcher("baac\n\na", "a*", false);
+        assert_eq!(matcher.matched_ranges().as_ref(), &[1..3, 6..7]);
+        assert_eq!(matcher.label(), "1/2");
+
+        for query in ["^", "$", r"\b", "x*", "a*?", "()"] {
+            matcher.update_query(query, false);
+            assert!(matcher.is_empty(), "{query}");
+            assert!(!matcher.is_invalid(), "{query}");
+            assert_eq!(matcher.label(), "0/0");
+            assert_eq!(matcher.next(), None);
+            assert_eq!(matcher.next_back(), None);
+        }
+    }
+
+    #[test]
+    fn a_match_that_ends_at_the_offset_is_before_it() {
+        let mut matcher = regex_matcher("a\nb\nc\n", r".\n", false);
+        for (offset, current) in [(0, 0), (1, 0), (2, 1), (4, 2), (6, 2)] {
+            matcher.update_cursor_by_offset(offset);
+            assert_eq!(matcher.current_match_index(), current, "{offset}");
+        }
+    }
+
+    #[test]
+    fn invalid_regex_matches_nothing_until_it_is_completed() {
+        let mut matcher = regex_matcher("f(x) [y]", "", true);
+        assert!(!matcher.is_invalid());
+        for (query, invalid, len) in [
+            ("[", true, 0),
+            ("[x", true, 0),
+            ("[xy]", false, 2),
+            ("*", true, 0),
+            // Valid syntax, refused for the memory it would take.
+            (r"((\w{100}){100}){100}", true, 0),
+            ("", false, 0),
+            ("[", true, 0),
+        ] {
+            matcher.update_query(query, true);
+            assert_eq!(matcher.is_invalid(), invalid, "{query}");
+            assert_eq!(matcher.len(), len, "{query}");
+        }
+
+        // A matcher assigned to the public field is for a literal search.
+        matcher.query = Some(AhoCorasick::new(["x"]).unwrap());
+        matcher.update(&Rope::from("f(x) [y] x"));
+        assert!(matcher.is_invalid());
+        assert!(matcher.is_empty());
+
+        // The same query is fine as literal text.
+        matcher.set_regex(false);
+        assert!(!matcher.is_invalid());
+        assert_eq!(matcher.matched_ranges().as_ref(), &[5..6]);
+    }
+
+    #[test]
+    fn regex_combines_with_case_mode_and_whole_word() {
+        let text = "Cat cat catalog CATALOG 猫cat";
+        let mut matcher = regex_matcher(text, "cat|catalog", false);
+        assert_eq!(matcher.matched_ranges().as_ref(), &[4..7, 8..11, 27..30]);
+
+        // The bounds choose the alternative, so the first one that matches
+        // does not hide the whole word.
+        matcher.set_whole_word(true);
+        assert_eq!(matcher.matched_ranges().as_ref(), &[4..7, 8..15]);
+        matcher.update_query("cat|catalog", true);
+        assert_eq!(
+            matcher.matched_ranges().as_ref(),
+            &[0..3, 4..7, 8..15, 16..23]
+        );
+
+        // The comment does not hide the bounds.
+        matcher.update_query("(?x)cat # animal", false);
+        assert!(!matcher.is_invalid());
+        assert_eq!(matcher.matched_ranges().as_ref(), &[4..7]);
+
+        // Unlike `\b`, the bounds need no word character at the ends of the match.
+        let mut symbols = regex_matcher("a+b + ", r"\+", false);
+        symbols.set_whole_word(true);
+        assert_eq!(symbols.matched_ranges().as_ref(), &[4..5]);
+
+        // Not a pattern on its own, even if a group around it makes it one.
+        matcher.update_query("cat)(dog", true);
+        assert!(matcher.is_invalid());
+
+        matcher.update_query("cat.*", true);
+        matcher.set_whole_word(false);
+        assert_eq!(matcher.matched_ranges().as_ref(), &[0..text.len()]);
+        matcher.update(&Rope::from("a xcat"));
+        assert_eq!(matcher.matched_ranges().as_ref(), &[3..6]);
     }
 }

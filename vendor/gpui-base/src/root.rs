@@ -4,7 +4,7 @@ use crate::{StyledExt, TextSelectionLayer};
 use gpui::{
     Action, AnyElement, AnyView, App, AppContext, ClipboardItem, Context, Div, Entity, Global,
     InteractiveElement, IntoElement, KeyBinding, ParentElement, Render, Stateful, StyleRefinement,
-    Styled, Subscription, Window, actions, div,
+    Styled, Subscription, Window, actions, div, prelude::FluentBuilder as _,
 };
 use std::{any::TypeId, rc::Rc};
 
@@ -100,12 +100,25 @@ pub trait RootPlugin: Render + Sized {
     ) -> impl IntoElement {
         surface
     }
+
+    /// Whether this plugin's overlay currently presents anything, such as an
+    /// open dialog or a visible toast.
+    ///
+    /// While the GPUI Inspector is picking, every element is pickable, so an
+    /// empty full-window overlay would cover the application content. Root
+    /// collapses the overlay container of a plugin that returns `false` during
+    /// picking only; normal rendering and hit testing are unaffected. The
+    /// default keeps the overlay in place.
+    fn has_open_layers(&self, _cx: &App) -> bool {
+        true
+    }
 }
 
 type PluginFactory = Rc<dyn Fn(&mut Window, &mut Context<Root>) -> Plugin>;
 type Prepare = Rc<dyn Fn(&mut Window, &mut App)>;
 type SurfaceStyle = Rc<dyn Fn(&mut Stateful<Div>, &mut Window, &mut App)>;
 type Decorate = Rc<dyn Fn(AnyElement, &Root, &mut Window, &mut App) -> AnyElement>;
+type HasOpenLayers = Rc<dyn Fn(&App) -> bool>;
 #[derive(Default)]
 struct PluginRegistry(Vec<(TypeId, PluginFactory)>);
 impl Global for PluginRegistry {}
@@ -114,6 +127,7 @@ struct Plugin {
     prepare: Prepare,
     style: SurfaceStyle,
     decorate: Decorate,
+    has_open_layers: HasOpenLayers,
 }
 
 /// The window's content and overlay host, independent of any styled component library.
@@ -125,7 +139,8 @@ pub struct Root {
     /// dispatches a keystroke from the focused element, or from the window's
     /// root element when nothing is focused, which is above the root's key
     /// context, so the bindings below match nothing there.
-    _unfocused_tab: Subscription,
+    _unfocused_keys: Subscription,
+    _keyboard_focus: Subscription,
 }
 
 impl Root {
@@ -154,6 +169,7 @@ impl Root {
             let prepare = entity.clone();
             let style = entity.clone();
             let decorate = entity.clone();
+            let has_open_layers = entity.clone();
             Plugin {
                 view: entity.into(),
                 prepare: Rc::new(move |window, cx| {
@@ -167,6 +183,7 @@ impl Root {
                         state.decorate(surface, root, window, cx).into_any_element()
                     })
                 }),
+                has_open_layers: Rc::new(move |cx| has_open_layers.read(cx).has_open_layers(cx)),
             }
         });
         let plugins = &mut cx.global_mut::<PluginRegistry>().0;
@@ -185,11 +202,16 @@ impl Root {
             .map(|e| e.0.clone())
             .unwrap_or_default();
         let window_handle = window.window_handle();
-        let unfocused_tab = cx.observe_keystrokes(move |_, event, window, cx| {
+        let unfocused_keys = cx.observe_keystrokes(move |_, event, window, cx| {
             // Only a key no binding took, in this window, with nothing focused.
+            // Focus left on an element that is no longer rendered counts as
+            // nothing: an app that keeps the handle keeps it focused.
+            let focused = window.focused(cx);
             if event.action.is_some()
                 || window.window_handle() != window_handle
-                || window.focused(cx).is_some()
+                || focused
+                    .as_ref()
+                    .is_some_and(|focus| focus.is_rendered(window))
             {
                 return;
             }
@@ -202,11 +224,24 @@ impl Root {
                             == Some(false)
                     })
             };
-            if bound_to(&Tab, cx) {
-                advance_focus(window, cx, Window::focus_next);
-            } else if bound_to(&TabPrev, cx) {
-                advance_focus(window, cx, Window::focus_prev);
+            // A list row focused by selecting its text may since have scrolled
+            // out of view; Copy still means the selection.
+            if bound_to(&Copy, cx) {
+                copy_selection(window, cx);
+                return;
             }
+            let advance: fn(&mut Window, &mut App) = if bound_to(&Tab, cx) {
+                Window::focus_next
+            } else if bound_to(&TabPrev, cx) {
+                Window::focus_prev
+            } else {
+                return;
+            };
+            // The tab order has no stop after an element it no longer holds.
+            if focused.is_some() {
+                window.blur(cx);
+            }
+            advance_focus(window, cx, advance);
         });
         Self {
             view: view.into(),
@@ -215,7 +250,8 @@ impl Root {
                 .into_iter()
                 .map(|(_, build)| build(window, cx))
                 .collect(),
-            _unfocused_tab: unfocused_tab,
+            _unfocused_keys: unfocused_keys,
+            _keyboard_focus: crate::reveal_tab_focus::observe_navigation(window, cx),
         }
     }
 
@@ -258,15 +294,21 @@ impl Root {
     }
 
     fn on_action_copy(&mut self, _: &Copy, window: &mut Window, cx: &mut Context<Self>) {
-        let text = crate::TextSelection::selected_text(window, cx)
-            .trim()
-            .to_string();
-        if text.is_empty() {
+        if !copy_selection(window, cx) {
             cx.propagate();
-            return;
         }
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
     }
+}
+
+/// Copies the window's text selection, if there is one.
+fn copy_selection(window: &mut Window, cx: &mut App) -> bool {
+    let text = crate::TextSelection::selected_text(window, cx);
+    let text = text.trim();
+    if text.is_empty() {
+        return false;
+    }
+    cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
+    true
 }
 impl Styled for Root {
     fn style(&mut self) -> &mut StyleRefinement {
@@ -280,6 +322,7 @@ impl Render for Root {
         for plugin in &self.plugins {
             (plugin.prepare)(window, cx);
         }
+        let picking = window.is_inspector_picking(cx);
         let mut content = div()
             .id("root")
             .key_context(CONTEXT)
@@ -290,12 +333,21 @@ impl Render for Root {
             .size_full()
             .child(TextSelectionLayer)
             .child(self.view.clone())
-            .child(
+            .children(self.plugins.iter().map(|plugin| {
+                // An idle overlay collapses while the Inspector picks, so the
+                // pick reaches application content rather than its container.
+                let collapse = picking && !(plugin.has_open_layers)(cx);
                 div()
                     .absolute()
-                    .inset_0()
-                    .children(self.plugins.iter().map(|plugin| plugin.view.clone())),
-            );
+                    .map(|this| {
+                        if collapse {
+                            this.size_0()
+                        } else {
+                            this.inset_0()
+                        }
+                    })
+                    .child(plugin.view.clone())
+            }));
         for plugin in &self.plugins {
             (plugin.style)(&mut content, window, cx);
         }

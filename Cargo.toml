@@ -16,23 +16,25 @@ members = [
 ]
 exclude = [
     "vendor/alacritty_terminal",
+    "vendor/gpui",
+    "vendor/gpui-base",
     "vendor/gpui-component",
-    "vendor/gpui-pre",
-    "vendor/gpui-pre-linux",
-    "vendor/gpui-pre-macos",
-    "vendor/gpui-pre-windows",
+    "vendor/gpui_platform_linux",
+    "vendor/gpui_platform_macos",
+    "vendor/gpui_platform_windows",
+    "vendor/gpui_renderer_d3d11",
     "vendor/portable-pty",
     "vendor/single-application",
     "vendor/cargo-packager-updater",
-    "vendor/xim-ctext",
-    "vendor/xim-parser",
     "vendor/zed-xim",
+    "vendor/zed-xim-ctext",
+    "vendor/zed-xim-parser",
 ]
 
 [workspace.package]
 version = "0.4.28"
 edition = "2024"
-rust-version = "1.98"
+rust-version = "1.100"
 authors = ["kongweiguang"]
 license = "GPL-3.0-or-later"
 repository = "https://github.com/kongweiguang/Kerminal.git"
@@ -49,7 +51,6 @@ kerminal-terminal = { path = "crates/terminal", version = "0.4.28" }
 kerminal-infrastructure = { path = "crates/infrastructure", version = "0.4.28" }
 kerminal-ui = { path = "crates/kerminal-ui", version = "0.4.28" }
 kerminal-mcp = { path = "crates/kerminal-mcp", version = "0.4.28" }
-kerminal-desktop = { path = "crates/kerminal-desktop", version = "0.4.28" }
 
 async-trait = "0.1"
 anyhow = "1"
@@ -91,11 +92,8 @@ notify_rust = { package = "notify-rust", version = "=4.19.0" }
 notify = "=8.2.2"
 minisign_verify = { package = "minisign-verify", version = "=0.3.0" }
 sys_locale = { package = "sys-locale", version = "=0.3.2" }
-gpui_kit = { package = "gpui-kit", version = "=0.11.0" }
-gpui_pre = { package = "gpui-pre", version = "=0.3.14" }
-gpui_pre_macos = { package = "gpui-pre-macos", version = "=0.3.14" }
-gpui_pre_macros = { package = "gpui-pre-macros", version = "=0.3.14" }
-gpui_pre_platform = { package = "gpui-pre-platform", version = "=0.3.14" }
+gpui_kit = { package = "gpui-kit", version = "=1.2.0" }
+gpui = { package = "gpui", version = "=0.3.0" }
 keyring = "=4.2.0"
 libc = "0.2"
 portable-pty = "=0.9.0"
@@ -157,7 +155,7 @@ opt-level = 3
 [profile.release.package.vte]
 opt-level = 3
 
-[profile.release.package.gpui-pre]
+[profile.release.package.gpui]
 opt-level = 3
 
 [profile.release.package.ironrdp-egfx]
@@ -219,17 +217,18 @@ opt-level = 2
 
 [patch.crates-io]
 alacritty_terminal = { path = "vendor/alacritty_terminal" }
+gpui = { path = "vendor/gpui" }
 gpui-base = { path = "vendor/gpui-base" }
 gpui-component = { path = "vendor/gpui-component" }
-gpui-pre = { path = "vendor/gpui-pre" }
-gpui-pre-linux = { path = "vendor/gpui-pre-linux" }
-gpui-pre-macos = { path = "vendor/gpui-pre-macos" }
-gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
+gpui_platform_linux = { path = "vendor/gpui_platform_linux" }
+gpui_platform_macos = { path = "vendor/gpui_platform_macos" }
+gpui_platform_windows = { path = "vendor/gpui_platform_windows" }
+gpui_renderer_d3d11 = { path = "vendor/gpui_renderer_d3d11" }
 cargo-packager-updater = { path = "vendor/cargo-packager-updater" }
 portable-pty = { path = "vendor/portable-pty" }
 russh = { path = "vendor/russh" }
 single-application = { path = "vendor/single-application" }
-xim-ctext = { path = "vendor/xim-ctext" }
-xim-parser = { path = "vendor/xim-parser" }
 zed-xim = { path = "vendor/zed-xim" }
+zed-xim-ctext = { path = "vendor/zed-xim-ctext" }
+zed-xim-parser = { path = "vendor/zed-xim-parser" }
 

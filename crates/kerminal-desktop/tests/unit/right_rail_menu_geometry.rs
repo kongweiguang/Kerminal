@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use super::*;
-use gpui_pre::{point, px, size};
+use gpui::{point, px, size};
 
 /// 真实 150% DPI 回执包含三分之一逻辑像素，不能因 intersect 舍入失败而永远等待。
 #[test]

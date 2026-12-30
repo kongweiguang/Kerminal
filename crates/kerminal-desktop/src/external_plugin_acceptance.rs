@@ -11,11 +11,11 @@ use crate::{
     plugins::{arguments::PluginStartupOptions, startup::StartupPlugins},
     runtime::ApplicationRuntime,
 };
+use gpui::{Bounds, WindowBounds, px, size};
 use gpui_kit::{
     AnyWindowHandle, AppContext as _, AsyncApp, Entity, Keystroke, TitlebarOptions,
     WindowBackgroundAppearance, WindowOptions, component::TitleBar,
 };
-use gpui_pre::{Bounds, WindowBounds, px, size};
 use kerminal_application::{
     external_contributions::PreparedPlugin,
     preferences::ThemeMode,

@@ -521,7 +521,7 @@ fn owned_motion_window(
 /// @author kongweiguang
 #[cfg(all(windows, feature = "acceptance-metrics"))]
 fn ensure_motion_window(
-    window: &gpui_pre::Window,
+    window: &gpui::Window,
     expected_hwnd: usize,
 ) -> Result<
     (
@@ -564,7 +564,7 @@ async fn show_private_motion_window(
 /// @author kongweiguang
 #[cfg(all(not(windows), feature = "acceptance-metrics"))]
 fn ensure_motion_window(
-    _window: &gpui_pre::Window,
+    _window: &gpui::Window,
     _expected_hwnd: usize,
 ) -> Result<
     (

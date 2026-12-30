@@ -5,7 +5,7 @@ use gpui::{
     AnyElement, App, Context, ElementId, Empty, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement, IntoElement, KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent,
     ParentElement, Render, RenderOnce, Role, SharedString, StatefulInteractiveElement,
-    StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _,
+    StyleRefinement, Styled, Subscription, Window, div, prelude::FluentBuilder as _,
 };
 use jiff::civil::Time;
 
@@ -246,8 +246,19 @@ impl SegmentEditor {
     }
 
     /// Step the selected segment by `delta`, wrapping within the segment.
+    ///
+    /// On a 12-hour clock the displayed hour wraps through 12 into the other
+    /// half of the day, so the hour of the day is stepped: 11 AM steps to
+    /// 12 PM, and 11 PM to 12 AM.
     fn step(&mut self, delta: i32) -> bool {
         self.pending_digit = None;
+        if self.segment == TimeSegment::Hour && self.hour_cycle == HourCycle::H12 {
+            let hour = (self.time.hour() as i32 + delta).rem_euclid(24) as i8;
+            let time = self.time.with().hour(hour).build().unwrap_or(self.time);
+            let changed = time != self.time;
+            self.time = time;
+            return changed;
+        }
         let (min, max) = self.bounds(self.segment);
         let span = (max - min + 1) as i32;
         let value = (self.value(self.segment) as i32 - min as i32 + delta).rem_euclid(span);
@@ -313,13 +324,20 @@ impl SegmentEditor {
 pub struct TimeFieldState {
     focus_handle: FocusHandle,
     editor: SegmentEditor,
+    _blur: Subscription,
 }
 
 impl TimeFieldState {
-    pub fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus_handle = cx.focus_handle().tab_stop(true);
+        // A digit typed after coming back starts a number of its own.
+        let blur = cx.on_blur(&focus_handle, window, |this, _, _| {
+            this.editor.pending_digit = None;
+        });
         Self {
-            focus_handle: cx.focus_handle().tab_stop(true),
+            focus_handle,
             editor: SegmentEditor::new(),
+            _blur: blur,
         }
     }
 
@@ -795,16 +813,30 @@ mod tests {
     }
 
     #[test]
-    fn twelve_hour_stepping_wraps_within_the_period() {
+    fn twelve_hour_stepping_crosses_the_period_at_twelve() {
         let mut editor = editor(TimePrecision::Minute, HourCycle::H12);
         editor.set_time(hms(11, 0, 0));
         editor.step(1);
-        assert_eq!(editor.time, hms(0, 0, 0), "11 AM steps to 12 AM");
+        assert_eq!(editor.time, hms(12, 0, 0), "11 AM steps to 12 PM");
+        editor.step(1);
+        assert_eq!(editor.time, hms(13, 0, 0), "12 PM steps to 1 PM");
+        editor.step(-1);
+        assert_eq!(editor.time, hms(12, 0, 0));
+        editor.step(-1);
+        assert_eq!(editor.time, hms(11, 0, 0), "12 PM steps back to 11 AM");
+
+        editor.set_time(hms(23, 0, 0));
+        editor.step(1);
+        assert_eq!(editor.time, hms(0, 0, 0), "11 PM steps to 12 AM");
+        editor.step(-1);
+        assert_eq!(editor.time, hms(23, 0, 0), "12 AM steps back to 11 PM");
+
+        editor.set_time(hms(12, 0, 0));
         editor.select_segment(TimeSegment::Period);
         editor.step(1);
-        assert_eq!(editor.time, hms(12, 0, 0));
-        editor.step(1);
         assert_eq!(editor.time, hms(0, 0, 0));
+        editor.step(1);
+        assert_eq!(editor.time, hms(12, 0, 0));
         assert!(!editor.input_digit(1), "digits do not edit the period");
     }
 
@@ -822,5 +854,53 @@ mod tests {
                 .as_ref(),
             "."
         );
+    }
+
+    struct Field {
+        state: Entity<TimeFieldState>,
+        other: FocusHandle,
+    }
+
+    impl Render for Field {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .child(TimeField::new("time", &self.state))
+                .child(div().track_focus(&self.other))
+        }
+    }
+
+    /// A digit waits for a second one only while the field keeps the focus.
+    #[gpui::test]
+    fn leaving_the_field_ends_a_half_typed_number(cx: &mut gpui::TestAppContext) {
+        use gpui::AppContext as _;
+
+        let (field, cx) = cx.add_window_view(|window, cx| Field {
+            state: cx.new(|cx| TimeFieldState::new(window, cx)),
+            other: cx.focus_handle(),
+        });
+        let (state, other) =
+            field.read_with(cx, |field, _| (field.state.clone(), field.other.clone()));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+        };
+
+        cx.update(|window, cx| {
+            window.activate_window();
+            state.update(cx, |state, cx| {
+                state.focus(window, cx);
+                state.select_segment(TimeSegment::Minute, cx);
+            });
+        });
+        draw(cx);
+        cx.simulate_keystrokes("1");
+        assert_eq!(state.read_with(cx, |state, _| state.time()), hms(0, 1, 0));
+
+        cx.update(|window, cx| other.focus(window, cx));
+        draw(cx);
+        cx.update(|window, cx| state.update(cx, |state, cx| state.focus(window, cx)));
+        draw(cx);
+        cx.simulate_keystrokes("5");
+        assert_eq!(state.read_with(cx, |state, _| state.time()), hms(0, 5, 0));
     }
 }

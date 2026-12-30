@@ -30,6 +30,7 @@ pub struct ElementSnapshot {
     selected: Option<bool>,
     expanded: Option<bool>,
     value: Option<SharedString>,
+    numeric_value: Option<f64>,
     bounds: Bounds<Pixels>,
     visible: bool,
     focused: Option<bool>,
@@ -40,6 +41,7 @@ pub struct ElementSnapshot {
     label: Option<SharedString>,
     description: Option<SharedString>,
     placeholder: Option<SharedString>,
+    author_id: Option<SharedString>,
 }
 impl fmt::Debug for ElementSnapshot {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -62,6 +64,7 @@ impl fmt::Debug for ElementSnapshot {
             .field("selected", &self.selected)
             .field("expanded", &self.expanded)
             .field("value", &self.value)
+            .field("numeric_value", &self.numeric_value)
             .field("bounds", &self.bounds)
             .field("visible", &self.visible)
             .field("focused", focused)
@@ -72,6 +75,7 @@ impl fmt::Debug for ElementSnapshot {
             .field("label", &self.label)
             .field("description", &self.description)
             .field("placeholder", &self.placeholder)
+            .field("author_id", &self.author_id)
             .finish()
     }
 }
@@ -99,6 +103,10 @@ impl ElementSnapshot {
     pub fn value(&self) -> Option<&str> {
         self.value.as_deref()
     }
+    /// The native numeric accessibility value, such as a slider's position.
+    pub fn numeric_value(&self) -> Option<f64> {
+        self.numeric_value
+    }
 
     pub fn bounds(&self) -> Bounds<Pixels> {
         self.bounds
@@ -113,12 +121,18 @@ impl ElementSnapshot {
     /// Panics if the native element advertises `Action::Focus` but its binding was missed.
     /// Custom elements omitting that action cannot be diagnosed and may return `None`.
     pub fn focused(&self) -> Option<bool> {
-        assert!(
-            self.focused.is_some() || !self.focus_action,
-            "focus binding was not observed for {:?}; use .test_support().track_focus(&handle). GPUI does not expose pre-existing or implicit focus handles",
-            self.path
-        );
-        self.focused
+        self.try_focused().unwrap_or_else(|error| panic!("{error}"))
+    }
+    /// [`Self::focused`], returning the missed-binding diagnosis as an error
+    /// instead of panicking.
+    pub fn try_focused(&self) -> Result<Option<bool>, String> {
+        if self.focused.is_none() && self.focus_action {
+            return Err(format!(
+                "focus binding was not observed for {:?}; use .test_support().track_focus(&handle). GPUI does not expose pre-existing or implicit focus handles",
+                self.path
+            ));
+        }
+        Ok(self.focused)
     }
     /// 返回绑定的焦点身份供诊断比较，不持有或改变窗口当前焦点。
     ///
@@ -140,6 +154,10 @@ impl ElementSnapshot {
     /// The accessibility label; it can intentionally differ from visible text.
     pub fn label(&self) -> Option<&str> {
         self.label.as_deref()
+    }
+    /// The author-provided accessibility identifier, such as AXIdentifier on macOS.
+    pub fn author_id(&self) -> Option<&str> {
+        self.author_id.as_deref()
     }
     /// The accessibility description, read after the label; it does not replace it.
     pub fn description(&self) -> Option<&str> {
@@ -213,20 +231,23 @@ impl Drop for Registration {
 }
 
 impl Registration {
-    fn snapshot(&self, entries: &HashMap<GlobalElementId, Weak<Registration>>) -> ElementSnapshot {
+    fn snapshot(
+        &self,
+        entries: &HashMap<GlobalElementId, Weak<Registration>>,
+    ) -> Result<ElementSnapshot, String> {
         let facts = self.facts.borrow();
         let owner = self.semantic_owner.borrow();
         let Some(owner_id) = owner.as_ref() else {
-            return facts.clone();
+            return Ok(facts.clone());
         };
         let owner = entries
             .get(owner_id)
             .and_then(Weak::upgrade)
-            .unwrap_or_else(|| panic!("semantic owner {owner_id:?} was not observed"));
+            .ok_or_else(|| format!("semantic owner {owner_id:?} was not observed"))?;
         let semantics = owner.facts.borrow();
         // Identity and pointer targeting belong to the frame; semantic facts
         // belong only to the explicitly named native editor.
-        ElementSnapshot {
+        Ok(ElementSnapshot {
             path: facts.path.clone(),
             bounds: facts.bounds,
             visible: facts.visible,
@@ -236,6 +257,7 @@ impl Registration {
             selected: semantics.selected,
             expanded: semantics.expanded,
             value: semantics.value.clone(),
+            numeric_value: semantics.numeric_value,
             focused: semantics.focused,
             tracked_focus_id: semantics.tracked_focus_id.clone(),
             focus_action: semantics.focus_action,
@@ -244,7 +266,8 @@ impl Registration {
             label: semantics.label.clone(),
             description: semantics.description.clone(),
             placeholder: semantics.placeholder.clone(),
-        }
+            author_id: semantics.author_id.clone(),
+        })
     }
 }
 
@@ -331,10 +354,21 @@ pub fn find(window: &Window, scope: &[ElementId], id: &ElementId) -> Option<Elem
 /// bounds origin. Includes invisible registrations; equal-origin order is unspecified.
 #[doc(hidden)]
 pub fn find_all(window: &Window, scope: &[ElementId], id: &ElementId) -> Vec<ElementSnapshot> {
-    let mut matches: Vec<_> = REGISTRY.with(|registry| {
+    try_find_all(window, scope, id).unwrap_or_else(|error| panic!("{error}"))
+}
+
+/// [`find_all`], returning an error instead of panicking when a match names a
+/// semantic owner that was not painted.
+#[doc(hidden)]
+pub fn try_find_all(
+    window: &Window,
+    scope: &[ElementId],
+    id: &ElementId,
+) -> Result<Vec<ElementSnapshot>, String> {
+    let mut matches = REGISTRY.with(|registry| {
         let registry = registry.borrow();
         let Some(entries) = registry.get(&window_key(window)) else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
         entries
             .values()
@@ -345,10 +379,10 @@ pub fn find_all(window: &Window, scope: &[ElementId], id: &ElementId) -> Vec<Ele
                     && entry.global_id.last() == Some(id)
             })
             .map(|entry| entry.snapshot(entries))
-            .collect()
-    });
+            .collect::<Result<Vec<_>, _>>()
+    })?;
     matches.sort_unstable_by_key(|entry| (entry.bounds.origin.y, entry.bounds.origin.x));
-    matches
+    Ok(matches)
 }
 
 #[doc(hidden)]
@@ -511,9 +545,16 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
             selected: node.is_selected(),
             expanded: node.is_expanded(),
             value: node.value().map(|value| value.to_owned().into()),
+            numeric_value: node.numeric_value(),
             bounds,
             visible: false,
-            focused: None,
+            // Read focus here as well as in `paint`: a hidden ancestor (for
+            // example a close button revealed on hover) skips painting its
+            // children, yet the element keeps its focus binding.
+            focused: self
+                .focus
+                .as_ref()
+                .map(|focus| focus.contains_focused(window, cx)),
             tracked_focus_id: self.focus.as_ref().map(ElementId::from),
             focus_action: node.supports_action(gpui::accesskit::Action::Focus),
             click_action: node.supports_action(gpui::accesskit::Action::Click),
@@ -521,6 +562,7 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
             label: node.label().map(|label| label.to_owned().into()),
             description: node.description().map(|text| text.to_owned().into()),
             placeholder: node.placeholder().map(|text| text.to_owned().into()),
+            author_id: node.author_id().map(|id| id.to_owned().into()),
         };
         let registration =
             window.with_element_state(global_id, |state: Option<Rc<Registration>>, window| {
@@ -780,3 +822,43 @@ pub fn sized_image_source(
 /// The color [`sized_image_source`] fills its frames with. The layout tests
 /// never assert on it; the value only has to stay opaque.
 const TEST_IMAGE_RGBA: [u8; 4] = [190, 40, 40, 255];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::TestSupportExt as _;
+    use gpui::{Context, IntoElement, ParentElement as _, Render, div};
+
+    struct MissingOwner;
+
+    impl Render for MissingOwner {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().child(
+                div()
+                    .id("frame")
+                    .test_support()
+                    .semantic_owner([ElementId::Name("never-painted".into())]),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn an_unpainted_semantic_owner_is_an_error_for_try_find_all(cx: &mut gpui::TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| MissingOwner);
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let error = try_find_all(window, &[], &"frame".into()).expect_err("owner is missing");
+            assert!(error.contains("was not observed"), "{error}");
+        });
+    }
+
+    #[gpui::test]
+    #[should_panic(expected = "was not observed")]
+    fn an_unpainted_semantic_owner_still_panics_for_find_all(cx: &mut gpui::TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| MissingOwner);
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            find_all(window, &[], &"frame".into());
+        });
+    }
+}

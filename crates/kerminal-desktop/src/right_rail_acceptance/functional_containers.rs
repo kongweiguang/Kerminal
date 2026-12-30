@@ -4,8 +4,8 @@
 
 use std::{error::Error, io};
 
+use gpui::{InputEvent, KeyDownEvent, KeyUpEvent, Keystroke};
 use gpui_kit::{AnyWindowHandle, AsyncApp, Entity};
-use gpui_pre::{InputEvent, KeyDownEvent, KeyUpEvent, Keystroke};
 use kerminal_domain::{
     files::RemotePath,
     identity::{HostId, TabId},
@@ -763,7 +763,7 @@ async fn wait_compose_popup(
                 return Ok(None);
             };
             let viewport = window.visual_viewport_bounds();
-            let rounding = gpui_pre::px(0.01);
+            let rounding = gpui::px(0.01);
             if bounds.is_empty()
                 || bounds.origin.x < viewport.origin.x - rounding
                 || bounds.origin.y < viewport.origin.y - rounding

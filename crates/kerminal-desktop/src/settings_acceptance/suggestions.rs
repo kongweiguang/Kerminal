@@ -314,7 +314,7 @@ fn type_text(
             let key = character.to_string();
             window.dispatch_keystroke(
                 Keystroke {
-                    modifiers: gpui_pre::Modifiers::default(),
+                    modifiers: gpui::Modifiers::default(),
                     key: key.clone(),
                     key_char: Some(key),
                 },
@@ -502,7 +502,7 @@ async fn capture_themes(
                 ThemeMode::Dark => true,
                 ThemeMode::System => matches!(
                     window.appearance(),
-                    gpui_pre::WindowAppearance::Dark | gpui_pre::WindowAppearance::VibrantDark
+                    gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
                 ),
             };
             let bounds = selector_bounds(window, &selector)?;

@@ -1,18 +1,29 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, Entity, EntityId, Global, IntoElement, WeakEntity, Window};
+use gpui::{AnyElement, App, Entity, EntityId, Global, IntoElement, Subscription, Window};
 use ropey::Rope;
 
 use super::{
     InputBaseState, InputModeKind,
-    popovers::{CodeActionMenu, CompletionMenu, DiagnosticPopover, HoverPopover},
+    popovers::{
+        CodeActionMenu, CompletionMenu, DiagnosticPopover, HoverPopover, RenamePopover,
+        SignatureHelpPopover,
+    },
     search::SearchPanel,
 };
 use gpui_base::input::CompletionHighlighter;
 
 struct InputOverlayRegistry<M: OverlayMode> {
-    hosts: HashMap<EntityId, (WeakEntity<InputBaseState<M>>, InputOverlayHost<M>)>,
+    hosts: HashMap<EntityId, InputOverlayHost<M>>,
+}
+
+impl<M: OverlayMode> InputOverlayRegistry<M> {
+    fn remove(id: EntityId, cx: &mut App) {
+        if cx.has_global::<Self>() {
+            cx.global_mut::<Self>().hosts.remove(&id);
+        }
+    }
 }
 
 impl<M: OverlayMode> Default for InputOverlayRegistry<M> {
@@ -26,6 +37,7 @@ impl<M: OverlayMode> Default for InputOverlayRegistry<M> {
 impl<M: OverlayMode> Global for InputOverlayRegistry<M> {}
 
 struct InputOverlayHost<M: OverlayMode> {
+    _subscriptions: [Subscription; 2],
     search: Entity<SearchPanel<M>>,
     search_signature: SearchSignature,
     /// The language-feature popovers. Only a code editor has them.
@@ -61,13 +73,14 @@ struct OverlaySignature {
     revision: u64,
 }
 
-/// The popovers driven by language features: completion, code actions, hover
-/// and diagnostics. They belong to a code editor, so they are built and synced
-/// by [`OverlayMode`], where the state's kind is concrete.
+/// The popovers driven by language features: completion, code actions, hover,
+/// signature help and diagnostics. They belong to a code editor, so they are
+/// built and synced by [`OverlayMode`], where the state's kind is concrete.
 pub(crate) struct LspOverlays {
     completion: Entity<CompletionMenu>,
     code_actions: Entity<CodeActionMenu>,
     hover: Option<Entity<HoverPopover>>,
+    signature_help: Option<Entity<SignatureHelpPopover>>,
     diagnostic: Option<Entity<DiagnosticPopover>>,
     completion_signature: OverlaySignature,
     code_action_signature: OverlaySignature,
@@ -90,6 +103,8 @@ pub(crate) struct LspSnapshot {
     completion_start: Option<usize>,
     code_action: OverlaySignature,
     hover: Option<std::ops::Range<usize>>,
+    signature_help: Option<Rc<lsp_types::SignatureHelp>>,
+    rename: bool,
     diagnostic: Option<std::rc::Rc<gpui_base::input::DiagnosticEntry>>,
     cursor: usize,
 }
@@ -99,6 +114,8 @@ impl LspSnapshot {
         self.completion.open
             || self.code_action.open
             || self.hover.is_some()
+            || self.signature_help.is_some()
+            || self.rename
             || self.diagnostic.is_some()
     }
 }
@@ -128,13 +145,15 @@ pub(crate) trait OverlayMode: InputModeKind + Sized {
         None
     }
 
+    /// Syncs the language-feature popovers and returns the visible elements.
     fn sync_lsp(
         _lsp: &mut LspOverlays,
         _state: &Entity<InputBaseState<Self>>,
         _snapshot: &LspSnapshot,
         _window: &mut Window,
         _cx: &mut App,
-    ) {
+    ) -> Vec<AnyElement> {
+        Vec::new()
     }
 }
 
@@ -149,7 +168,7 @@ impl OverlayMode for crate::input::EditorMode {
                 let menus = cx
                     .try_global::<InputOverlayRegistry<Self>>()
                     .and_then(|registry| registry.hosts.get(&id))
-                    .and_then(|(_, host)| host.lsp.as_ref())
+                    .and_then(|host| host.lsp.as_ref())
                     .map(|lsp| (lsp.completion.clone(), lsp.code_actions.clone()));
                 let Some((completion, code_actions)) = menus else {
                     return false;
@@ -182,6 +201,8 @@ impl OverlayMode for crate::input::EditorMode {
             hover: state
                 .hover_popover()
                 .map(|popover| popover.symbol_range.clone()),
+            signature_help: state.signature_help(),
+            rename: state.rename_session().is_some(),
             diagnostic: state.diagnostic_popover(),
             cursor: state.cursor(),
         })
@@ -196,6 +217,7 @@ impl OverlayMode for crate::input::EditorMode {
             completion: CompletionMenu::new(state.clone(), window, cx),
             code_actions: CodeActionMenu::new(state.clone(), window, cx),
             hover: None,
+            signature_help: None,
             diagnostic: None,
             completion_signature: OverlaySignature::default(),
             code_action_signature: OverlaySignature::default(),
@@ -211,7 +233,7 @@ impl OverlayMode for crate::input::EditorMode {
         snapshot: &LspSnapshot,
         window: &mut Window,
         cx: &mut App,
-    ) {
+    ) -> Vec<AnyElement> {
         let cursor = snapshot.cursor;
 
         let highlight = state.read(cx).lsp().completion_highlighter().clone();
@@ -276,6 +298,20 @@ impl OverlayMode for crate::input::EditorMode {
             });
         }
 
+        // Each signature help answer is a new `Rc`, so pointer identity tells
+        // a new answer from the one on screen.
+        let signature_help_changed = match (&snapshot.signature_help, &lsp.signature_help) {
+            (Some(new), Some(old)) => !Rc::ptr_eq(new, &old.read(cx).help),
+            (None, None) => false,
+            _ => true,
+        };
+        if signature_help_changed {
+            lsp.signature_help = snapshot
+                .signature_help
+                .clone()
+                .map(|help| SignatureHelpPopover::new(state, help, cx));
+        }
+
         // The engine hands out the diagnostic behind an `Rc`, so pointer
         // identity already answers "is this the same entry".
         let diagnostic_changed = match (&snapshot.diagnostic, &lsp.diagnostic_signature) {
@@ -290,6 +326,28 @@ impl OverlayMode for crate::input::EditorMode {
                 .as_deref()
                 .map(|entry| DiagnosticPopover::new(entry, state.clone(), cx));
         }
+
+        let mut floating = Vec::with_capacity(6);
+        // Signature help goes first, so a completion menu over it stays on top.
+        if let Some(signature_help) = lsp.signature_help.as_ref() {
+            floating.push(signature_help.clone().into_any_element());
+        }
+        if snapshot.completion.open {
+            floating.push(lsp.completion.clone().into_any_element());
+        }
+        if snapshot.code_action.open {
+            floating.push(lsp.code_actions.clone().into_any_element());
+        }
+        if let Some(hover) = lsp.hover.as_ref() {
+            floating.push(hover.clone().into_any_element());
+        }
+        if let Some(diagnostic) = lsp.diagnostic.as_ref() {
+            floating.push(diagnostic.clone().into_any_element());
+        }
+        if snapshot.rename {
+            floating.push(RenamePopover::new(state.clone()).into_any_element());
+        }
+        floating
     }
 }
 
@@ -312,8 +370,23 @@ impl InputOverlays {
 }
 
 impl<M: OverlayMode> InputOverlayHost<M> {
+    fn is_needed(state: &InputBaseState<M>, cx: &App) -> bool {
+        state.search_session().open
+            || M::lsp_snapshot(state, cx).is_some_and(|lsp| lsp.has_overlay())
+    }
+
     fn new(state: Entity<InputBaseState<M>>, window: &mut Window, cx: &mut App) -> Self {
+        let id = state.entity_id();
+        let dismissed = cx.observe(&state, move |state, cx| {
+            if !Self::is_needed(state.read(cx), cx) {
+                InputOverlayRegistry::<M>::remove(id, cx);
+            }
+        });
+        let released = cx.observe_release(&state, move |_, cx| {
+            InputOverlayRegistry::<M>::remove(id, cx);
+        });
         Self {
+            _subscriptions: [dismissed, released],
             search: SearchPanel::new(state.clone(), window, cx),
             search_signature: SearchSignature::default(),
             lsp: M::build_lsp(&state, window, cx),
@@ -360,6 +433,7 @@ impl<M: OverlayMode> InputOverlayHost<M> {
             // that as a new session selects the field, so the next character
             // replaces the one just typed.
             let was = &self.search_signature;
+            let was_open = was.open;
             let query_echo = search_open
                 && was.open
                 && (was.replace_mode == search_signature.replace_mode
@@ -380,33 +454,20 @@ impl<M: OverlayMode> InputOverlayHost<M> {
                             window,
                             cx,
                         );
-                    } else {
+                    } else if was_open {
+                        // A new host, made for another overlay, has no panel to
+                        // hide. Hiding focuses the editor, which ends a rename.
                         panel.hide_with_focus(!cfg!(test), window, cx);
                     }
                 });
             }
         }
 
-        if let (Some(lsp), Some(snapshot)) = (self.lsp.as_mut(), snapshot.as_ref()) {
-            M::sync_lsp(lsp, state, snapshot, window, cx);
-        }
-
+        let floating = match (self.lsp.as_mut(), snapshot.as_ref()) {
+            (Some(lsp), Some(snapshot)) => M::sync_lsp(lsp, state, snapshot, window, cx),
+            _ => Vec::new(),
+        };
         let search = search_open.then(|| self.search.clone().into_any_element());
-        let mut floating = Vec::with_capacity(4);
-        if let (Some(lsp), Some(snapshot)) = (self.lsp.as_ref(), snapshot.as_ref()) {
-            if snapshot.completion.open {
-                floating.push(lsp.completion.clone().into_any_element());
-            }
-            if snapshot.code_action.open {
-                floating.push(lsp.code_actions.clone().into_any_element());
-            }
-            if let Some(hover) = lsp.hover.as_ref() {
-                floating.push(hover.clone().into_any_element());
-            }
-            if let Some(diagnostic) = lsp.diagnostic.as_ref() {
-                floating.push(diagnostic.clone().into_any_element());
-            }
-        }
         InputOverlays { search, floating }
     }
 }
@@ -417,19 +478,8 @@ pub(super) fn render_overlays<M: OverlayMode>(
     cx: &mut App,
 ) -> InputOverlays {
     M::install_action_handler(state, cx);
-    let has_overlay = {
-        let state = state.read(cx);
-        state.search_session().open
-            || M::lsp_snapshot(state, cx).is_some_and(|lsp| lsp.has_overlay())
-    };
-    if !has_overlay {
-        if cx.has_global::<InputOverlayRegistry<M>>() {
-            let registry = cx.global_mut::<InputOverlayRegistry<M>>();
-            registry.hosts.remove(&state.entity_id());
-            registry
-                .hosts
-                .retain(|_, (owner, _)| owner.upgrade().is_some());
-        }
+    if !InputOverlayHost::<M>::is_needed(state.read(cx), cx) {
+        InputOverlayRegistry::<M>::remove(state.entity_id(), cx);
         return InputOverlays::default();
     }
 
@@ -442,13 +492,26 @@ pub(super) fn render_overlays<M: OverlayMode>(
         .global_mut::<InputOverlayRegistry<M>>()
         .hosts
         .remove(&id)
-        .map(|(_, host)| host)
         .unwrap_or_else(|| InputOverlayHost::new(state.clone(), window, cx));
     let overlays = host.sync(state, window, cx);
     cx.global_mut::<InputOverlayRegistry<M>>()
         .hosts
-        .insert(id, (state.downgrade(), host));
+        .insert(id, host);
     overlays
+}
+
+/// The search panel of this input, while it is open in replace mode.
+pub(super) fn replace_panel<M: OverlayMode>(
+    state: &Entity<InputBaseState<M>>,
+    cx: &App,
+) -> Option<Entity<SearchPanel<M>>> {
+    let session = state.read(cx).search_session();
+    if !session.open || !session.replace_mode {
+        return None;
+    }
+    let registry = cx.try_global::<InputOverlayRegistry<M>>()?;
+    let host = registry.hosts.get(&state.entity_id())?;
+    Some(host.search.clone())
 }
 
 #[cfg(test)]
@@ -525,6 +588,13 @@ mod tests {
                 0..3,
                 "re-invoking search must select the query again"
             );
+
+            // A query cleared from code clears the field, which must not put the
+            // old one back.
+            state.update(cx, |state, cx| state.set_search_query("", true, cx));
+            host.sync(&state, window, cx);
+            assert_eq!(search_input.read(cx).value(), "");
+            assert_eq!(state.read(cx).search_session().query, "");
         });
     }
 
@@ -625,6 +695,53 @@ mod tests {
                 "new items must be noticed"
             );
         });
+    }
+
+    #[gpui::test]
+    fn dropping_the_editor_overlay_host_releases_its_menus(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::init);
+        let window = cx.add_empty_window();
+        let editor =
+            window.update(|window, cx| cx.new(|cx| crate::input::EditorState::new(window, cx)));
+        let (completion, code_actions) = window.update(|window, cx| {
+            let host = InputOverlayHost::new(editor.clone(), window, cx);
+            let menus = host.lsp.as_ref().unwrap();
+            (menus.completion.downgrade(), menus.code_actions.downgrade())
+        });
+
+        cx.run_until_parked();
+        assert!(completion.upgrade().is_none());
+        assert!(code_actions.upgrade().is_none());
+    }
+
+    #[gpui::test]
+    fn editor_overlays_unregister_without_another_render(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::init);
+        let window = cx.add_empty_window();
+        let editor =
+            window.update(|window, cx| cx.new(|cx| crate::input::EditorState::new(window, cx)));
+        let id = editor.entity_id();
+        let registered = move |_: &mut Window, cx: &mut App| {
+            cx.global::<InputOverlayRegistry<crate::input::EditorMode>>()
+                .hosts
+                .contains_key(&id)
+        };
+        let show = |window: &mut Window, cx: &mut App| {
+            editor.update(cx, |state, cx| {
+                state.present_completion_items(0, "", vec![CompletionItem::default()], cx);
+            });
+            assert_eq!(render_overlays(&editor, window, cx).len(), 1);
+        };
+
+        window.update(show);
+        assert!(window.update(registered));
+        window.update(|_, cx| editor.update(cx, |state, cx| state.dismiss_completion_overlay(cx)));
+        assert!(!window.update(registered));
+
+        window.update(show);
+        assert!(window.update(registered));
+        window.update(|_, _| drop(editor));
+        assert!(!window.update(registered));
     }
 
     #[gpui::test]
@@ -759,29 +876,32 @@ mod tests {
         }
 
         cx.update(crate::init);
-        let mut editor = None;
-        let window = cx
-            .update(|cx| {
-                cx.open_window(
-                    WindowOptions {
-                        window_bounds: Some(WindowBounds::Windowed(Bounds {
-                            origin: Default::default(),
-                            size: size(px(800.), px(480.)),
-                        })),
-                        ..Default::default()
-                    },
-                    |window, cx| {
+        let editor_slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let window = cx.update(|cx| {
+            cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds {
+                        origin: Default::default(),
+                        size: size(px(800.), px(480.)),
+                    })),
+                    ..Default::default()
+                },
+                {
+                    let editor_slot = editor_slot.clone();
+                    move |window, cx| {
                         let state = cx.new(|cx| {
                             crate::input::EditorState::new(window, cx)
                                 .default_value("{\"host\": \"a.test\"}")
                         });
-                        editor = Some(state.clone());
+                        *editor_slot.borrow_mut() = Some(state.clone());
                         let probe = cx.new(|_| SearchProbe { state });
                         cx.new(|cx| crate::Root::new(probe, window, cx))
-                    },
-                )
-            })
-            .unwrap();
+                    }
+                },
+            )
+        });
+        let window = cx.foreground_executor().block_test(window).unwrap();
+        let editor = editor_slot.take();
         let state = editor.unwrap();
         let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);
 
@@ -800,7 +920,6 @@ mod tests {
                 .hosts
                 .get(&state.entity_id())
                 .expect("open search registers an overlay host")
-                .1
                 .search
                 .clone()
         });
@@ -833,5 +952,134 @@ mod tests {
         state.read_with(&cx, |state, _| {
             assert_eq!(state.search_session().query, "host");
         });
+    }
+
+    /// A completion that replaces a closed menu must insert over its own word.
+    ///
+    /// The keystroke that closes the old menu also starts the next request, and
+    /// a fast provider answers before the overlay observes the closed frame.
+    /// The menu then keeps the first word's trigger offset, so accepting the
+    /// new item replaces from the old word and deletes the text between them.
+    #[gpui::test]
+    fn a_reopened_completion_inserts_over_the_new_trigger(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::init);
+        let (probe, cx) = cx.add_window_view(|window, cx| OverlayProbe {
+            state: cx.new(|cx| crate::input::EditorState::new(window, cx).language("sql")),
+        });
+        let state = probe.read_with(cx, |probe, _| probe.state.clone());
+
+        cx.update(|window, cx| {
+            state.update(cx, |state, cx| {
+                state.set_value("foo bar", window, cx);
+                state.set_selected_range(3..3, cx);
+                state.present_completion_items(
+                    0,
+                    "foo",
+                    vec![CompletionItem {
+                        label: "first".into(),
+                        ..Default::default()
+                    }],
+                    cx,
+                );
+            });
+            assert_eq!(render_overlays(&state, window, cx).len(), 1);
+
+            // The old menu closes and the answer for the second word arrives in
+            // the same update, so the overlay never sees the closed frame.
+            state.update(cx, |state, cx| {
+                state.set_selected_range(7..7, cx);
+                state.dismiss_completion_overlay(cx);
+                state.present_completion_items(
+                    4,
+                    "bar",
+                    vec![CompletionItem {
+                        label: "second".into(),
+                        ..Default::default()
+                    }],
+                    cx,
+                );
+            });
+            assert_eq!(render_overlays(&state, window, cx).len(), 1);
+
+            state.update(cx, |state, cx| {
+                assert!(state.route_overlay_action(
+                    Box::new(super::super::Enter {
+                        secondary: false,
+                        shift: false,
+                    }),
+                    window,
+                    cx,
+                ));
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(state.read(cx).value().as_ref(), "foo second");
+        });
+    }
+
+    /// `ReplaceNext` and `ReplaceAll` replace with the replace field's text
+    /// while the panel is in replace mode, and propagate otherwise.
+    #[gpui::test]
+    fn replace_actions_use_the_replace_field(cx: &mut gpui::TestAppContext) {
+        use crate::input::{Editor, ReplaceAll, ReplaceNext};
+
+        struct EditorProbe(Entity<crate::input::EditorState>);
+        impl Render for EditorProbe {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                Editor::new(&self.0)
+            }
+        }
+
+        cx.update(crate::init);
+        let editor_slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let window = cx.update(|cx| {
+            cx.open_window(Default::default(), {
+                let editor_slot = editor_slot.clone();
+                move |window, cx| {
+                    let state =
+                        cx.new(|cx| crate::input::EditorState::new(window, cx).searchable(true));
+                    *editor_slot.borrow_mut() = Some(state.clone());
+                    let probe = cx.new(|_| EditorProbe(state));
+                    cx.new(|cx| crate::Root::new(probe, window, cx))
+                }
+            })
+        });
+        let window = cx.foreground_executor().block_test(window).unwrap();
+        let editor = editor_slot.take();
+        let state = editor.unwrap();
+        let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);
+        // Searches "foo" with the panel in `replace_mode`, or closed, and
+        // dispatches `action` from the editor body.
+        let mut run = |replace_mode: Option<bool>, action: Box<dyn gpui::Action>| {
+            cx.update(|window, cx| {
+                state.update(cx, |state, cx| {
+                    state.set_value("foo bar foo", window, cx);
+                    state.set_selected_range(0..3, cx);
+                    state.focus(window, cx);
+                    match replace_mode {
+                        Some(replace_mode) => state.open_search(replace_mode, cx),
+                        None => state.close_search(cx),
+                    }
+                });
+                window.draw(cx).clear(cx);
+                let panel = cx
+                    .try_global::<InputOverlayRegistry<crate::input::EditorMode>>()
+                    .and_then(|registry| registry.hosts.get(&state.entity_id()))
+                    .map(|host| host.search.clone());
+                if let Some(panel) = panel {
+                    let field = panel.read(cx).replace_input().clone();
+                    field.update(cx, |field, cx| field.set_value("baz", window, cx));
+                }
+                window.dispatch_action(action, cx);
+            });
+            // The action runs once that update returns.
+            state.read_with(&cx, |state, _| state.value().to_string())
+        };
+
+        assert_eq!(run(Some(false), Box::new(ReplaceNext)), "foo bar foo");
+        assert_eq!(run(None, Box::new(ReplaceNext)), "foo bar foo");
+        assert_eq!(run(Some(true), Box::new(ReplaceNext)), "baz bar foo");
+        assert_eq!(run(Some(true), Box::new(ReplaceAll)), "baz bar baz");
     }
 }

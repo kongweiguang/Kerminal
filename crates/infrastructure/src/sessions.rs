@@ -4747,7 +4747,7 @@ fn reset_resize_reader_diagnostic_budget(remaining: &AtomicU64) {
 /// @author kongweiguang
 fn claim_resize_reader_diagnostic_chunk(remaining: &AtomicU64) -> bool {
     remaining
-        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
             current.checked_sub(1)
         })
         .is_ok()

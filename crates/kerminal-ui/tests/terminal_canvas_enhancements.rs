@@ -127,7 +127,9 @@ fn ligature_clusters_do_not_shift_later_terminal_columns() {
     };
     let runs = vec![gpui_kit::ShapedRun {
         font_id: gpui_kit::FontId(0),
-        glyphs: vec![glyph(0, 0.0), glyph(2, 8.0), glyph(3, 16.0), glyph(3, 17.0)],
+        glyphs: [glyph(0, 0.0), glyph(2, 8.0), glyph(3, 16.0), glyph(3, 17.0)]
+            .into_iter()
+            .collect(),
     }];
     let mut line = gpui_kit::ShapedLine::default();
     *line = Arc::new(gpui_kit::LineLayout {
@@ -156,7 +158,7 @@ fn ligature_clusters_do_not_shift_later_terminal_columns() {
         gpui_kit::px(8.0)
     ));
     let mut unordered = line.runs.clone();
-    unordered[0].glyphs.reverse();
+    unordered[0].glyphs = unordered[0].glyphs.iter().rev().cloned().collect();
     assert!(!enhancements::ascii_ligatures_need_alignment(
         &unordered,
         gpui_kit::px(8.0)

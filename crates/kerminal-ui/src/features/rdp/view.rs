@@ -87,7 +87,7 @@ pub struct RdpSessionView {
     hosts: Option<HostManagementService>,
     executor: ApplicationTaskExecutor,
     pub(super) focus: FocusHandle,
-    owner_window: AnyWindowHandle,
+    pub(super) owner_window: AnyWindowHandle,
     workspace_window: AnyWindowHandle,
     pub(super) detached: bool,
     pub(super) hidden_toolbar_hovered: bool,

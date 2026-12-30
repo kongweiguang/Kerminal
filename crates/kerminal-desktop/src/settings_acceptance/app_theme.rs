@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use gpui_pre::WindowAppearance;
+use gpui::WindowAppearance;
 use kerminal_application::preferences::{
     AppColorScheme, ProfileDraft, ProfileRevision, TerminalColorScheme,
 };
@@ -243,7 +243,8 @@ fn run_hidden_window(
                 focus: false,
                 ..TitleBar::window_options()
             };
-            let result = gpui_kit::open_window(options, cx, |window, cx| {
+            let open_failure = Arc::clone(&failure_for_app);
+            let open_task = gpui_kit::open_window(options, cx, move |window, cx| {
                 window.set_background_appearance(WindowBackgroundAppearance::Transparent);
                 window.resize(size(px(context.width as f32), px(context.height as f32)));
                 let root = cx.new(|cx| RootView::new(services.clone(), window, cx));
@@ -275,10 +276,13 @@ fn run_hidden_window(
                 .detach();
                 root
             });
-            if let Err(error) = result {
-                set_failure(&failure_for_app, error.to_string());
-                cx.quit();
-            }
+            cx.spawn(async move |cx| {
+                if let Err(error) = open_task.await {
+                    set_failure(&open_failure, error.to_string());
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
         });
     if let Some(message) = failure
         .lock()
@@ -723,7 +727,7 @@ fn choice_observation(
                     .is_some_and(|label| label == chinese || label == english)
             })
             .ok_or_else(|| io::Error::other(format!("missing accessible app palette {name}")))?;
-        if item.role() != Some(gpui_pre::Role::RadioButton) {
+        if item.role() != Some(gpui::Role::RadioButton) {
             return Err(io::Error::other(format!(
                 "app palette {name} has the wrong accessibility role"
             )));
@@ -1041,7 +1045,7 @@ async fn verify_narrow_window(
 /// 仅将正面积交叠视为错误，共边或正常行间距不算碰撞。
 ///
 /// @author kongweiguang
-fn bounds_overlap(a: Bounds<gpui_pre::Pixels>, b: Bounds<gpui_pre::Pixels>) -> bool {
+fn bounds_overlap(a: Bounds<gpui::Pixels>, b: Bounds<gpui::Pixels>) -> bool {
     a.origin.x < b.origin.x + b.size.width
         && b.origin.x < a.origin.x + a.size.width
         && a.origin.y < b.origin.y + b.size.height
@@ -1064,7 +1068,7 @@ fn press_activation_key(
     window.update(cx, |_, window, app| {
         ensure_hidden_window(window)?;
         window.dispatch_keystroke(keystroke.clone(), app);
-        let _ = window.dispatch_event(gpui_pre::KeyUpEvent { keystroke }.to_platform_input(), app);
+        let _ = window.dispatch_event(gpui::KeyUpEvent { keystroke }.to_platform_input(), app);
         Ok::<_, io::Error>(())
     })??;
     Ok(())

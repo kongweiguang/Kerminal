@@ -1,9 +1,9 @@
 use anyhow::Result;
 use gpui::{App, Context, Hsla, Task, Window};
-use instant::Duration;
 use lsp_types::ColorInformation;
 use ropey::Rope;
 use std::ops::Range;
+use std::time::Duration;
 
 use crate::input::{EditorMode, InputBaseState, Lsp, RopeExt};
 
@@ -87,6 +87,7 @@ impl Lsp {
         cx: &mut Context<InputBaseState<EditorMode>>,
     ) {
         let Some(provider) = self.document_color_provider.as_ref() else {
+            self._document_color_task = Task::ready(());
             return;
         };
 

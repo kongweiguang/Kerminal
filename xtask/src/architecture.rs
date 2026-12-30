@@ -155,8 +155,8 @@ fn validate_packages(root: &Path, packages: &BTreeMap<String, Value>) -> Vec<Str
         if package.get("edition").and_then(Value::as_str) != Some("2024") {
             violations.push(format!("{name} must use Rust edition 2024"));
         }
-        if package.get("rust_version").and_then(Value::as_str) != Some("1.98") {
-            violations.push(format!("{name} must declare rust-version = 1.98"));
+        if package.get("rust_version").and_then(Value::as_str) != Some("1.100") {
+            violations.push(format!("{name} must declare rust-version = 1.100"));
         }
 
         let deps = dependency_names(package);
@@ -747,6 +747,8 @@ fn validate_internal_edges(name: &str, deps: &BTreeSet<String>, violations: &mut
             "async-trait",
             "tokio",
             "tokio-util",
+            "gpui",
+            "gpui_platform",
             "gpui-kit",
             "gpui-pre",
             "gpui-pre-platform",
@@ -766,6 +768,8 @@ fn validate_internal_edges(name: &str, deps: &BTreeSet<String>, violations: &mut
             "kerminal-ui",
             "kerminal-mcp",
             "kerminal-desktop",
+            "gpui",
+            "gpui_platform",
             "gpui-kit",
             "gpui-pre",
             "gpui-pre-platform",
@@ -789,6 +793,8 @@ fn validate_internal_edges(name: &str, deps: &BTreeSet<String>, violations: &mut
             "portable-pty",
             "tokio",
             "tokio-util",
+            "gpui",
+            "gpui_platform",
             "gpui-kit",
             "gpui-pre",
             "gpui-pre-platform",
@@ -806,6 +812,8 @@ fn validate_internal_edges(name: &str, deps: &BTreeSet<String>, violations: &mut
             "kerminal-ui",
             "kerminal-mcp",
             "kerminal-desktop",
+            "gpui",
+            "gpui_platform",
             "gpui-kit",
             "gpui-pre",
             "gpui-pre-platform",
@@ -834,6 +842,8 @@ fn validate_internal_edges(name: &str, deps: &BTreeSet<String>, violations: &mut
             "kerminal-ui",
             "kerminal-desktop",
             "kerminal-terminal",
+            "gpui",
+            "gpui_platform",
             "gpui-kit",
             "gpui-pre",
             "gpui-pre-platform",
@@ -914,13 +924,13 @@ fn validate_lock_graph(root: &Path, violations: &mut Vec<String>) {
 
     validate_forbidden_lock_packages(packages, violations);
     for (name, expected) in [
-        ("gpui-kit", "0.11.0"),
-        ("gpui-kit-assets", "0.11.0"),
-        ("gpui-base", "0.11.0"),
-        ("gpui-component", "0.11.0"),
-        ("gpui-pre", "0.3.14"),
-        ("gpui-pre-platform", "0.3.14"),
-        ("gpui-pre-macros", "0.3.14"),
+        ("gpui-kit", "1.2.0"),
+        ("gpui-kit-assets", "1.2.0"),
+        ("gpui-base", "1.2.0"),
+        ("gpui-component", "1.2.0"),
+        ("gpui", "0.3.0"),
+        ("gpui_platform", "0.3.0"),
+        ("gpui-macros", "0.3.0"),
     ] {
         validate_locked_version(packages, name, expected, violations);
     }
@@ -928,11 +938,16 @@ fn validate_lock_graph(root: &Path, violations: &mut Vec<String>) {
         let Some(name) = package.get("name").and_then(toml::Value::as_str) else {
             continue;
         };
-        if name.starts_with("gpui-pre-") && name != "gpui-pre-reqwest" {
+        if name == "gpui-pre" || (name.starts_with("gpui-pre-") && name != "gpui-pre-macros") {
+            violations.push(format!(
+                "Cargo.lock must not resolve retired gpui-pre package {name}"
+            ));
+        }
+        if name.starts_with("gpui_") {
             let version = package.get("version").and_then(toml::Value::as_str);
-            if version != Some("0.3.14") {
+            if version != Some("0.3.0") {
                 violations.push(format!(
-                    "Cargo.lock resolves {name} to {version:?}, expected GPUI snapshot 0.3.14"
+                    "Cargo.lock resolves {name} to {version:?}, expected official GPUI 0.3.0"
                 ));
             }
         }
@@ -993,11 +1008,11 @@ fn validate_locked_version(
 #[path = "../tests/unit/architecture.rs"]
 mod tests;
 
-/// GPUI Kit 和配对 GPUI snapshot 必须精确锁在兼容发布线上。
+/// GPUI Kit 和配对官方 GPUI 0.3.0 发布线必须精确锁定，防止小版本漂移。
 fn validate_version_pins(name: &str, package: &Value, violations: &mut Vec<String>) {
     if name == "kerminal-ui" || name == "kerminal-desktop" {
-        check_requirement(package, "gpui-kit", "=0.11.0", name, violations);
-        check_requirement(package, "gpui-pre", "=0.3.14", name, violations);
+        check_requirement(package, "gpui-kit", "=1.2.0", name, violations);
+        check_requirement(package, "gpui", "=0.3.0", name, violations);
     }
 }
 

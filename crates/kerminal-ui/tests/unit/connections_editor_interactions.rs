@@ -171,7 +171,8 @@ fn compact_section_pickers_support_pointer_and_keyboard(app: &mut TestAppContext
         .unwrap();
     visual.simulate_click(remote_picker.center(), Default::default());
     draw(visual);
-    visual.simulate_keystrokes("down down enter");
+    // gpui-component 1.2.0 打开下拉菜单时自动高亮已勾选首项，单次 down 即到达第二项。
+    visual.simulate_keystrokes("down enter");
     draw(visual);
     visual.update(|_, app| {
         assert_eq!(
@@ -190,7 +191,7 @@ fn compact_section_pickers_support_pointer_and_keyboard(app: &mut TestAppContext
     assert_eq!(local_picker, remote_picker);
     visual.simulate_click(local_picker.center(), Default::default());
     draw(visual);
-    visual.simulate_keystrokes("down down enter");
+    visual.simulate_keystrokes("down enter");
     draw(visual);
     visual.update(|window, app| {
         let local = panel.read(app).local_hosts.editor.as_ref().unwrap();

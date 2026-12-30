@@ -3750,7 +3750,7 @@ fn row_action_click_does_not_open_detail(app: &mut TestAppContext) {
     });
     // 元素注册表在绘制后才有行内按钮；先让上一步的更新完成自动重绘，再取真实布局。
     let bounds = visual.update(|window, _| {
-        let selector: gpui_pre::ElementId = format!("extension-action-{}", id.as_str()).into();
+        let selector: gpui::ElementId = format!("extension-action-{}", id.as_str()).into();
         gpui_kit::base::test_support::find(window, &[], &selector)
             .expect("行内安装按钮应已渲染")
             .bounds()

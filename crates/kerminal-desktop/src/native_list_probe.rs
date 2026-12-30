@@ -188,21 +188,22 @@ fn run_window(
                     ..Default::default()
                 };
                 let window_result = Arc::clone(&outcome_for_app);
-                let opened = gpui_kit::open_window(options, cx, move |window, cx| {
+                let open_result = Arc::clone(&outcome_for_app);
+                let open_task = gpui_kit::open_window(options, cx, move |window, cx| {
                     cx.new(|cx| {
                         NativeListProbe::new(cache, requests, responses, window_result, window, cx)
                     })
                 });
-                if let Err(error) = opened {
-                    record_failure(
-                        &outcome_for_app,
-                        format!("opening native window failed: {error}"),
-                    );
-                    cx.quit();
-                    return;
-                }
                 let timeout_result = Arc::clone(&outcome_for_app);
                 cx.spawn(async move |cx| {
+                    if let Err(error) = open_task.await {
+                        record_failure(
+                            &open_result,
+                            format!("opening native window failed: {error}"),
+                        );
+                        cx.update(|cx| cx.quit());
+                        return;
+                    }
                     cx.background_executor().timer(WINDOW_TIMEOUT).await;
                     record_failure(
                         &timeout_result,

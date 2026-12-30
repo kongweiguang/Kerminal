@@ -1,7 +1,10 @@
-use gpui::{AnyElement, App, Context, IntoElement, ParentElement as _, Styled as _, Task, Window};
+use gpui::{
+    AnyElement, App, Context, IntoElement, ParentElement as _, SharedString, Styled as _, Task,
+    Window,
+};
 
 use crate::{
-    ActiveTheme as _, Icon, IconName, IndexPath, Selectable, h_flex,
+    ActiveTheme as _, Icon, IconName, IndexPath, Selectable, SelectionKey, h_flex,
     list::{ListState, loading::Loading},
 };
 
@@ -38,13 +41,63 @@ pub trait ListDelegate: Sized + 'static {
     ///
     /// Return None will skip the item.
     ///
-    /// NOTE: Every item should have same height.
+    /// NOTE: Every item should have same height, unless
+    /// [`Self::variable_item_height`] returns true.
     fn render_item(
         &mut self,
         ix: IndexPath,
         window: &mut Window,
         cx: &mut Context<ListState<Self>>,
     ) -> Option<Self::Item>;
+
+    /// Return true to size each item to its own content instead of one item's
+    /// height, default is false.
+    ///
+    /// Items are measured at the list's width, so content that wraps makes its
+    /// item taller. Those in view are measured on every render and the others
+    /// over the next frames, again when one in view changed its height, so
+    /// [`Self::render_item`] is also called for items that are not drawn.
+    /// Section headers and footers keep one height each.
+    fn variable_item_height(&self, cx: &App) -> bool {
+        false
+    }
+
+    /// Return the accessible name of the item at the given index, default is None.
+    ///
+    /// The name goes on the row that carries the list item role, so assistive
+    /// technology reads it instead of an unnamed row.
+    fn item_accessibility_label(&self, ix: IndexPath, cx: &App) -> Option<SharedString> {
+        None
+    }
+
+    /// Return a stable identity for the item at the given index, such as a
+    /// database id, so a [multiple selection](ListState::multiple) follows
+    /// its items through a search. Items a search hides keep their
+    /// selection and show it again when a later search brings them back.
+    ///
+    /// Return a key for every item or for none: whether the first item has
+    /// one decides how the whole list is stored. Prefer `u64` ids; a key
+    /// built from a position can match another item's position.
+    ///
+    /// Called once per visible item while painting a multiple selection, so
+    /// it must be O(1) and must not allocate: never `format!` a key here.
+    /// Returns `None` by default, which keeps the selection on item
+    /// positions.
+    fn item_key(&self, ix: IndexPath, cx: &App) -> Option<SelectionKey> {
+        None
+    }
+
+    /// Return true if the item at the given index cannot be selected, default
+    /// is false.
+    ///
+    /// A disabled item ignores clicks, the arrow keys pass over it, and a
+    /// [multiple selection](ListState::multiple) never includes it, though a
+    /// Select All or Shift range spans it. Return the same value the item
+    /// gives `ListItem::disabled`. Called once per visible item while
+    /// painting, so it must be O(1).
+    fn is_item_disabled(&self, ix: IndexPath, cx: &App) -> bool {
+        false
+    }
 
     /// Render the section header at the given index, default is None.
     ///

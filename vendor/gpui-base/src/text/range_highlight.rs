@@ -32,6 +32,7 @@ use gpui::{Bounds, EntityId, Hsla, Pixels, SharedString};
 
 use super::{
     document::ParsedDocument,
+    inline::state_key,
     node::{BlockNode, Paragraph, SourceSegment},
     stream_fade::{TextLeaf, TextLeafKey, text_leaves},
 };
@@ -179,6 +180,7 @@ impl Eq for RenderedText {}
 pub struct RangeHighlight {
     range: Range<usize>,
     background: Hsla,
+    foreground: Option<Hsla>,
 }
 
 impl RangeHighlight {
@@ -187,7 +189,22 @@ impl RangeHighlight {
         Self {
             range,
             background: background.into(),
+            foreground: None,
         }
+    }
+
+    /// Also draw the text of the range in `color`, for a background the
+    /// text's own colour doesn't read on (a find bar's current match drawn
+    /// inverted, say). The text is laid out again in the new colour; its
+    /// width doesn't change. Where text colours overlap, the later one wins.
+    pub fn with_foreground(mut self, color: impl Into<Hsla>) -> Self {
+        self.foreground = Some(color.into());
+        self
+    }
+
+    /// The colour the range's text is drawn in, if the highlight sets one.
+    pub fn foreground(&self) -> Option<Hsla> {
+        self.foreground
     }
 
     pub fn range(&self) -> Range<usize> {
@@ -239,6 +256,31 @@ pub(super) struct RenderedIndex {
     /// offsets of `text`, in the order of `text`. Text the parser recorded no
     /// source position for is in none.
     source_map: Vec<SourceSegment>,
+    /// The text each inline state holds, which is what an `Inline` paints, in
+    /// the order of `text`. Hit testing reads painted text by its state.
+    runs: Vec<RunSpan>,
+    /// The objects drawn whole that the parser recorded a source for, in the
+    /// order of `text`.
+    atoms: Vec<AtomSpan>,
+}
+
+/// Where the text one inline state holds sits in the rendered text: a whole
+/// leaf, or the part of a paragraph before an inline object or an image, or
+/// after the last of them.
+#[derive(Debug)]
+pub(super) struct RunSpan {
+    /// The address of the state, as [`state_key`] gives it.
+    pub(super) state: usize,
+    pub(super) rendered: Range<usize>,
+}
+
+/// An object drawn whole, an inline object or a custom block, known by the
+/// address of the state its selection is kept in.
+#[derive(Debug)]
+pub(super) struct AtomSpan {
+    pub(super) state: usize,
+    pub(super) rendered: Range<usize>,
+    pub(super) source: Range<usize>,
 }
 
 #[derive(Debug)]
@@ -287,9 +329,23 @@ impl RenderedIndex {
             blocks,
             surface_customs: builder.surface_customs,
             source_map: builder.source_map,
+            runs: builder.runs,
+            atoms: builder.atoms,
         };
         debug_assert_eq!(index.text.as_ref(), document.text());
         index
+    }
+
+    pub(super) fn source_map(&self) -> &[SourceSegment] {
+        &self.source_map
+    }
+
+    pub(super) fn runs(&self) -> &[RunSpan] {
+        &self.runs
+    }
+
+    pub(super) fn atoms(&self) -> &[AtomSpan] {
+        &self.atoms
     }
 
     /// The leaf ranges `range` paints over, which are none when it covers no
@@ -419,6 +475,8 @@ struct IndexBuilder {
     source_map: Vec<SourceSegment>,
     in_surface: bool,
     surface_customs: Vec<(Range<usize>, TextLeafKey)>,
+    runs: Vec<RunSpan>,
+    atoms: Vec<AtomSpan>,
 }
 
 impl IndexBuilder {
@@ -473,15 +531,17 @@ impl IndexBuilder {
             }
             BlockNode::CodeBlock(code_block) => {
                 let code = code_block.code();
+                let key = code_block.span.map(|span| TextLeafKey::block(span.start));
                 self.push_source_segments(self.text.len(), &code, &code_block.source_segments);
-                self.push_leaf(
-                    &code,
-                    code_block.span.map(|span| TextLeafKey::block(span.start)),
-                    Vec::new(),
-                );
+                if key.is_some() {
+                    let start = self.text.len();
+                    self.push_run(code_block.state_key(), start..start + code.len());
+                }
+                self.push_leaf(&code, key, Vec::new());
             }
-            BlockNode::Custom { node, .. } => {
+            BlockNode::Custom { node, state } => {
                 self.push_object_source(self.text.len(), node.as_text(), node.source_range());
+                self.push_atom(state.key(), node.as_text(), node.source_range());
                 if self.in_surface
                     && let Some(source) = node.source_range()
                 {
@@ -506,17 +566,52 @@ impl IndexBuilder {
         let start = self.text.len();
         let mut text = String::new();
         let mut objects = Vec::new();
+        // Where the text the next state holds starts: an inline object or an
+        // image holds the text before it, and the paragraph the rest.
+        let mut run_start = start;
         for child in &paragraph.children {
             let offset = start + text.len();
+            if key.is_some() && (child.custom.is_some() || child.image.is_some()) {
+                self.push_run(state_key(&child.state), run_start..offset);
+                run_start = offset + child.text.len();
+            }
             if let Some(custom) = &child.custom {
                 objects.push(text.len()..text.len() + child.text.len());
                 self.push_object_source(offset, &child.text, custom.source_range());
+                self.atoms
+                    .extend(custom.source_range().map(|source| AtomSpan {
+                        state: child.custom_selection_key(),
+                        rendered: offset..offset + child.text.len(),
+                        source,
+                    }));
             } else {
                 self.push_source_segments(offset, &child.text, &child.source_segments);
             }
             text.push_str(&child.text);
         }
+        if key.is_some() {
+            self.push_run(state_key(&paragraph.state), run_start..start + text.len());
+        }
         self.push_leaf(&text, key, objects);
+    }
+
+    /// Records the text the state at `state` holds, unless it holds none,
+    /// which is not painted.
+    fn push_run(&mut self, state: usize, rendered: Range<usize>) {
+        if !rendered.is_empty() {
+            self.runs.push(RunSpan { state, rendered });
+        }
+    }
+
+    /// Records the custom block whose selection state is at `state`, and
+    /// whose `text` is about to be pushed.
+    fn push_atom(&mut self, state: usize, text: &str, source: Option<Range<usize>>) {
+        let start = self.text.len();
+        self.atoms.extend(source.map(|source| AtomSpan {
+            state,
+            rendered: start..start + text.len(),
+            source,
+        }));
     }
 
     /// Records `segments` of `text`, which is about to be pushed at `offset`.
@@ -630,7 +725,25 @@ fn paragraph_source_end(paragraph: &Paragraph) -> Option<usize> {
 pub(crate) struct RangeHighlightFrame {
     /// Sorted by key. A leaf's backgrounds keep the order the application
     /// gave them in, so a later one paints over an earlier one.
-    leaves: Vec<(TextLeafKey, Vec<(Range<usize>, Hsla)>)>,
+    leaves: Vec<(TextLeafKey, Vec<(Range<usize>, RangePaint)>)>,
+}
+
+/// What a range highlight paints over a range of a leaf: its background, and
+/// its text colour if it sets one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct RangePaint {
+    pub(crate) background: Hsla,
+    pub(crate) foreground: Option<Hsla>,
+}
+
+impl RangePaint {
+    /// Just a background, as an editor host's decorations are.
+    pub(crate) fn background(background: Hsla) -> Self {
+        Self {
+            background,
+            foreground: None,
+        }
+    }
 }
 
 impl RangeHighlightFrame {
@@ -645,27 +758,29 @@ impl RangeHighlightFrame {
                 .index()
                 .resolve(&highlight.range)
                 .ok_or(RangeHighlightError::InvalidRange(ix))?;
-            pieces.extend(
-                leaf_ranges
-                    .into_iter()
-                    .map(|(key, range)| (key, range, highlight.background)),
-            );
+            pieces.extend(leaf_ranges.into_iter().map(|(key, range)| {
+                let paint = RangePaint {
+                    background: highlight.background,
+                    foreground: highlight.foreground,
+                };
+                (key, range, paint)
+            }));
         }
 
         // Stable, so each leaf keeps the application's order.
         pieces.sort_by_key(|(key, _, _)| *key);
-        let mut leaves: Vec<(TextLeafKey, Vec<(Range<usize>, Hsla)>)> = Vec::new();
-        for (key, range, background) in pieces {
+        let mut leaves: Vec<(TextLeafKey, Vec<(Range<usize>, RangePaint)>)> = Vec::new();
+        for (key, range, paint) in pieces {
             match leaves.last_mut() {
-                Some((last, backgrounds)) if *last == key => backgrounds.push((range, background)),
-                _ => leaves.push((key, vec![(range, background)])),
+                Some((last, paints)) if *last == key => paints.push((range, paint)),
+                _ => leaves.push((key, vec![(range, paint)])),
             }
         }
         Ok((!leaves.is_empty()).then_some(Self { leaves }))
     }
 
-    /// The backgrounds of leaf `key`, in its rendered byte space.
-    pub(crate) fn backgrounds(&self, key: TextLeafKey) -> &[(Range<usize>, Hsla)] {
+    /// The backgrounds (and text colours) of leaf `key`, in its rendered byte space.
+    pub(crate) fn backgrounds(&self, key: TextLeafKey) -> &[(Range<usize>, RangePaint)] {
         self.leaves
             .binary_search_by_key(&key, |(leaf, _)| *leaf)
             .map_or(&[], |ix| self.leaves[ix].1.as_slice())
@@ -855,12 +970,24 @@ mod tests {
 
     use gpui::{EntityId, hsla};
 
-    use super::{LeafRemap, RangeHighlight, RangeHighlightFrame, RenderedText, TextLeafKey};
+    use super::{
+        LeafRemap, RangeHighlight, RangeHighlightFrame, RangePaint, RenderedText, TextLeafKey,
+    };
     use crate::text::{
         document::ParsedDocument,
         format,
         node::{BlockNode, CodeBlock, NodeContext, Paragraph},
     };
+
+    #[test]
+    fn range_highlight_builder() {
+        let highlight = RangeHighlight::new(1..3, gpui::white());
+        assert_eq!(highlight.range(), 1..3);
+        assert_eq!(highlight.background(), gpui::white());
+        assert_eq!(highlight.foreground(), None);
+        let highlight = highlight.with_foreground(gpui::red());
+        assert_eq!(highlight.foreground(), Some(gpui::red()));
+    }
 
     fn parse(markdown: &str) -> ParsedDocument {
         format::markdown::parse(markdown, &mut NodeContext::default()).expect("parse Markdown")
@@ -932,7 +1059,12 @@ mod tests {
                 leaves: remap
                     .old_leaves
                     .iter()
-                    .map(|(key, _)| (*key, vec![(0..1, hsla(0.15, 1., 0.5, 0.4))]))
+                    .map(|(key, _)| {
+                        (
+                            *key,
+                            vec![(0..1, RangePaint::background(hsla(0.15, 1., 0.5, 0.4)))],
+                        )
+                    })
                     .collect(),
             };
             assert_eq!(frame.leaves.len(), (rows + 1) * columns);
@@ -941,7 +1073,7 @@ mod tests {
             for column in 0..columns {
                 assert_eq!(
                     kept.backgrounds(TextLeafKey::table_cell(0, column)),
-                    &[(0..1, hsla(0.15, 1., 0.5, 0.4))],
+                    &[(0..1, RangePaint::background(hsla(0.15, 1., 0.5, 0.4)))],
                 );
             }
         }
@@ -1595,13 +1727,30 @@ impl PendingReveal {
     }
 
     /// The index of the top-level block of `document` the reveal starts in.
+    ///
+    /// Blocks with a span follow the source, so a line is in the last of them
+    /// that starts before it. A block without one can hold text written
+    /// anywhere, as the footnotes gathered at the end of a Markdown document
+    /// do, so it is looked into instead.
     pub(super) fn block_ix(&self, document: &ParsedDocument) -> Option<usize> {
         match self.target {
-            RevealTarget::Line { key, .. } => document.blocks.iter().rposition(|block| {
-                block
-                    .span()
-                    .is_some_and(|span| span.start <= key.block_start())
-            }),
+            RevealTarget::Line { key, .. } => document
+                .blocks
+                .iter()
+                .position(|block| {
+                    block.span().is_none() && {
+                        let mut leaves = Vec::new();
+                        text_leaves(block, &mut leaves);
+                        leaves.iter().any(|(leaf, _)| *leaf == key)
+                    }
+                })
+                .or_else(|| {
+                    document.blocks.iter().rposition(|block| {
+                        block
+                            .span()
+                            .is_some_and(|span| span.start <= key.block_start())
+                    })
+                }),
             RevealTarget::Block { ix } => (ix < document.blocks.len()).then_some(ix),
         }
     }

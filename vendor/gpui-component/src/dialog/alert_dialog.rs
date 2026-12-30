@@ -8,8 +8,8 @@ use crate::{
     StyledExt as _, WindowExt as _,
     button::ButtonVariant,
     dialog::{
-        Dialog, DialogButtonProps, DialogDescription, DialogEntrance, DialogFooter, DialogHeader,
-        DialogTitle,
+        DefaultButtonFocus, Dialog, DialogButtonProps, DialogDescription, DialogEntrance,
+        DialogFooter, DialogHeader, DialogTitle,
     },
     h_flex, v_flex,
 };
@@ -93,6 +93,10 @@ impl AlertDialog {
 
     /// Set to use confirm dialog, with OK and Cancel buttons.
     ///
+    /// Opened with [`crate::WindowExt::open_alert_dialog`], the dialog focuses
+    /// OK while [`Self::ok_variant`] is `Primary`, so Enter confirms. With any
+    /// other variant it focuses Cancel; use `Danger` for a destructive action.
+    ///
     /// The default of [`AlertDialog`] has OK button.
     pub fn confirm(mut self) -> Self {
         self.base.button_props.show_cancel = Some(true);
@@ -167,16 +171,24 @@ impl AlertDialog {
 
     /// Sets the title of the alert dialog.
     #[track_caller]
-    pub fn title(mut self, title: impl IntoElement) -> Self {
+    ///
+    /// A plain-text title (`&str`, `String` or `SharedString`) also names the
+    /// alert dialog for assistive technology.
+    pub fn title(mut self, title: impl IntoElement + 'static) -> Self {
         self.debug_assert_no_trigger();
+        self.base.accessible_title = super::dialog::plain_text(&title);
         self.title = Some(title.into_any_element());
         self
     }
 
     /// Sets the description of the alert dialog.
     #[track_caller]
-    pub fn description(mut self, description: impl IntoElement) -> Self {
+    ///
+    /// A plain-text description also describes the alert dialog for assistive
+    /// technology.
+    pub fn description(mut self, description: impl IntoElement + 'static) -> Self {
         self.debug_assert_no_trigger();
+        self.base.accessible_description = super::dialog::plain_text(&description);
         self.description = Some(description.into_any_element());
         self
     }
@@ -247,7 +259,7 @@ impl AlertDialog {
         self
     }
 
-    /// Sets the width of the alert dialog, defaults to 420px.
+    /// Sets the width of the alert dialog. Defaults to the [`Dialog`] width, 448px.
     pub fn width(mut self, width: impl Into<Pixels>) -> Self {
         self.base = self.base.width(width);
         self
@@ -336,12 +348,24 @@ impl AlertDialog {
         self
     }
 
+    /// Takes the focus handles the window dialog layer keeps for this dialog.
+    pub(crate) fn with_default_button_focus(mut self, focus: Option<DefaultButtonFocus>) -> Self {
+        self.base.default_button_focus = focus;
+        self
+    }
+
     /// Build the styled dialog surface around the Base alert-dialog host.
-    pub(crate) fn build_surface(self, window: &mut Window, cx: &mut App) -> Dialog {
+    pub(crate) fn build_surface(mut self, _: &mut Window, cx: &mut App) -> Dialog {
         let button_props = self.base.button_props.clone();
         let has_title = self.icon.is_some() || self.title.is_some();
         let has_header = has_title || self.description.is_some();
         let has_footer = self.base.footer.is_some();
+        // The buttons keep their handles whatever the variant, so changing it
+        // while the alert is open does not drop focus.
+        let focus = self.base.default_button_focus.clone();
+        if has_footer || !button_props.is_ok_default() {
+            self.base.default_button_focus = None;
+        }
 
         self.base
             .when(has_header, |this| {
@@ -373,9 +397,11 @@ impl AlertDialog {
                 this.footer(
                     DialogFooter::new()
                         .when(button_props.is_cancel_shown(), |this| {
-                            this.child(button_props.render_cancel(window, cx))
+                            this.child(
+                                button_props.render_cancel(focus.as_ref().map(|f| &f.cancel)),
+                            )
                         })
-                        .child(button_props.render_ok(window, cx)),
+                        .child(button_props.render_ok(focus.as_ref().map(|f| &f.ok))),
                 )
             })
     }
@@ -585,5 +611,29 @@ mod tests {
             (bounds.center().y - px(300.)).abs() <= px(0.5),
             "expected the surface centered on y=300, got {bounds:?}"
         );
+    }
+
+    /// An alert dialog keeps Dialog's 448px default width, the value its
+    /// documentation names; only `width` replaces it.
+    #[gpui::test]
+    fn default_width_is_the_dialog_default(cx: &mut TestAppContext) {
+        let cx = window(cx, size(px(800.), px(600.)));
+        cx.update(|window, cx| {
+            window.open_alert_dialog(cx, |alert, _, _| {
+                alert
+                    .title("Unsaved changes")
+                    .description("Discard the draft?")
+                    .confirm()
+            })
+        });
+        cx.run_until_parked();
+        // One frame mounts the layer, the next paints it at rest.
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let bounds = cx
+            .debug_bounds("dialog-0")
+            .expect("the alert dialog surface was not painted");
+        assert_eq!(bounds.size.width, px(448.));
     }
 }

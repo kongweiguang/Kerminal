@@ -60,6 +60,7 @@ pub struct ColorPicker {
     label: Option<SharedString>,
     /// The announced name, when the visible label is not it.
     accessibility_label: Option<SharedString>,
+    accessibility_id: Option<SharedString>,
     icon: Option<Icon>,
     size: Size,
     anchor: Anchor,
@@ -79,6 +80,7 @@ impl ColorPicker {
             size: Size::Medium,
             label: None,
             accessibility_label: None,
+            accessibility_id: None,
             icon: None,
             anchor: Anchor::TopLeft,
             field: false,
@@ -120,6 +122,12 @@ impl ColorPicker {
     /// label.
     pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
         self.accessibility_label = Some(label.into());
+        self
+    }
+
+    /// Sets the author-provided identifier exposed to accessibility clients (AXIdentifier on macOS, AutomationId on Windows, AT-SPI id on Linux).
+    pub fn accessibility_id(mut self, id: impl Into<SharedString>) -> Self {
+        self.accessibility_id = Some(id.into());
         self
     }
 
@@ -170,6 +178,9 @@ impl ColorPicker {
         let tab_state = self.state.clone();
 
         v_flex()
+            .when(cfg!(test), |this| {
+                this.debug_selector(|| "color-picker-panel".into())
+            })
             .p_0p5()
             .gap_3()
             .child(
@@ -226,12 +237,21 @@ impl ColorPicker {
         v_flex()
             .gap_3()
             .child(
-                h_flex().gap_1().children(
+                h_flex().gap_1().flex_wrap().children(
                     featured_colors
                         .iter()
                         // Featured slots may contain the same color more than once.
                         .enumerate()
-                        .map(|(ix, color)| self.render_item(("featured-color", ix), *color, cx)),
+                        .map(|(ix, color)| {
+                            let last = ix + 1 == featured_colors.len();
+                            self.render_item(("featured-color", ix), *color, cx)
+                                .when(cfg!(test) && ix == 0, |this| {
+                                    this.debug_selector(|| "featured-swatch-first".into())
+                                })
+                                .when(cfg!(test) && last, |this| {
+                                    this.debug_selector(|| "featured-swatch-last".into())
+                                })
+                        }),
                 ),
             )
             .child(Separator::horizontal())
@@ -297,6 +317,7 @@ impl ColorPicker {
                             .child(self.render_slider_track(hue_colors, cx))
                             .child(
                                 Slider::new(sliders.hue())
+                                    .accessibility_label(t!("ColorPicker.Hue"))
                                     .flex_1()
                                     .bg(cx.theme().transparent),
                             ),
@@ -335,6 +356,7 @@ impl ColorPicker {
                             ))
                             .child(
                                 Slider::new(sliders.saturation())
+                                    .accessibility_label(t!("ColorPicker.Saturation"))
                                     .flex_1()
                                     .bg(cx.theme().transparent),
                             ),
@@ -369,6 +391,7 @@ impl ColorPicker {
                             .child(self.render_slider_track(lightness_colors, cx))
                             .child(
                                 Slider::new(sliders.lightness())
+                                    .accessibility_label(t!("ColorPicker.Lightness"))
                                     .flex_1()
                                     .bg(cx.theme().transparent),
                             ),
@@ -403,6 +426,7 @@ impl ColorPicker {
                             .child(self.render_slider_track_gradient(alpha_start, alpha_end, cx))
                             .child(
                                 Slider::new(sliders.alpha())
+                                    .accessibility_label(t!("ColorPicker.Alpha"))
                                     .flex_1()
                                     .bg(cx.theme().transparent),
                             ),
@@ -494,11 +518,15 @@ impl RenderOnce for ColorPicker {
                     .or_else(|| self.label.clone()),
                 |this, label| this.accessibility_label(label),
             )
+            .when_some(self.accessibility_id.clone(), |this, id| {
+                this.accessibility_id(id)
+            })
             .on_open_change(move |open, _, cx| {
                 open_state.update(cx, |state, cx| state.set_open(open, cx));
             })
             .child(
                 Popover::new("popover")
+                    .anchor(self.anchor)
                     .open(open)
                     .w_72()
                     .on_open_change(move |open: &bool, _, cx| {
@@ -569,6 +597,12 @@ impl ColorSelect {
         self.picker = self.picker.accessibility_label(label);
         self
     }
+
+    /// Sets the author-provided identifier exposed to accessibility clients (AXIdentifier on macOS, AutomationId on Windows, AT-SPI id on Linux).
+    pub fn accessibility_id(mut self, id: impl Into<SharedString>) -> Self {
+        self.picker = self.picker.accessibility_id(id);
+        self
+    }
 }
 
 impl Sizable for ColorSelect {
@@ -598,7 +632,7 @@ impl RenderOnce for ColorSelect {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{AppContext as _, Context, Render, TestAppContext};
+    use gpui::{AppContext as _, Context, Render, TestAppContext, px};
 
     use super::*;
 
@@ -638,6 +672,98 @@ mod tests {
             window.focus_next(cx);
             assert_eq!(window.focused(cx), focused.first().cloned());
         });
+    }
+
+    struct OpenPickerHarness {
+        state: Entity<ColorPickerState>,
+    }
+
+    impl Render for OpenPickerHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(
+                div()
+                    .absolute()
+                    .left(px(400.))
+                    .top(px(200.))
+                    .child(ColorPicker::new(&self.state)),
+            )
+        }
+    }
+
+    /// The popover is 72 units wide, which fits the eleven swatches of a
+    /// palette row exactly. The twelve default featured colors are one
+    /// swatch wider than that, and with the row shrinking they came out as
+    /// 18x20 rectangles instead of 20x20 squares.
+    #[gpui::test]
+    fn featured_colors_keep_their_swatch_size_in_the_palette(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let (_view, cx) = cx.add_window_view(|window, cx| {
+            let state =
+                cx.new(|cx| ColorPickerState::new(window, cx).default_value(hsla(0., 1., 0.5, 1.)));
+            state.update(cx, |state, cx| state.set_open(true, cx));
+            OpenPickerHarness { state }
+        });
+        cx.update(|window, cx| crate::test_redraw(window, cx));
+        cx.update(|window, cx| crate::test_redraw(window, cx));
+
+        let first = cx
+            .debug_bounds("featured-swatch-first")
+            .expect("the featured row draws its first swatch");
+        let last = cx
+            .debug_bounds("featured-swatch-last")
+            .expect("the featured row draws its last swatch");
+        assert_eq!(
+            first.size,
+            gpui::size(px(20.), px(20.)),
+            "a featured swatch must keep its 20x20 square, got {first:?}"
+        );
+        assert_eq!(
+            last.size,
+            gpui::size(px(20.), px(20.)),
+            "a featured swatch must keep its 20x20 square, got {last:?}"
+        );
+    }
+
+    /// The labels beside the sliders are plain text, so each slider carries
+    /// its own name for assistive technology.
+    #[gpui::test]
+    fn every_slider_is_named(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let state =
+                cx.new(|cx| ColorPickerState::new(window, cx).default_value(hsla(0., 1., 0.5, 1.)));
+            state.update(cx, |state, cx| state.set_open(true, cx));
+            OpenPickerHarness { state }
+        });
+        let state = view.read_with(cx, |view, _| view.state.clone());
+        cx.update(|_, cx| state.update(cx, |state, cx| state.set_active_tab(1, cx)));
+        cx.simulate_accessibility_activation();
+        cx.update(|window, cx| crate::test_redraw(window, cx));
+        cx.update(|window, cx| crate::test_redraw(window, cx));
+
+        let json = cx
+            .update(|window, _| window.debug_a11y_tree_json())
+            .expect("accessibility tree");
+        let tree: serde_json::Value = serde_json::from_str(&json).expect("valid tree json");
+        let mut sliders = tree["nodes"]
+            .as_object()
+            .expect("nodes")
+            .values()
+            .map(|node| &node["aria"])
+            .filter(|aria| aria["role"] == "Slider")
+            .map(|aria| aria["label"].as_str().map(str::to_string))
+            .collect::<Vec<_>>();
+        sliders.sort();
+        let mut expected = [
+            t!("ColorPicker.Hue"),
+            t!("ColorPicker.Saturation"),
+            t!("ColorPicker.Lightness"),
+            t!("ColorPicker.Alpha"),
+        ]
+        .map(|label| Some(label.to_string()))
+        .to_vec();
+        expected.sort();
+        assert_eq!(sliders, expected);
     }
 
     #[gpui::test]
@@ -703,6 +829,61 @@ mod tests {
         }
     }
 
+    struct AnchorHarness {
+        state: Entity<ColorPickerState>,
+        anchor: Anchor,
+    }
+
+    impl Render for AnchorHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(
+                div()
+                    .absolute()
+                    .left(px(400.))
+                    .top(px(200.))
+                    .child(ColorPicker::new(&self.state).anchor(self.anchor)),
+            )
+        }
+    }
+
+    /// `anchor` is a public builder, so it must place the popover on the named
+    /// corner of the trigger instead of always using the default top-left.
+    #[gpui::test]
+    fn anchor_places_the_popover_on_the_named_corner(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let (view, window) = cx.add_window_view(|window, cx| {
+            let state = cx.new(|cx| ColorPickerState::new(window, cx));
+            state.update(cx, |state, cx| state.set_open(true, cx));
+            AnchorHarness {
+                state,
+                anchor: Anchor::TopLeft,
+            }
+        });
+        window.update(|window, cx| crate::test_redraw(window, cx));
+        window.update(|window, cx| crate::test_redraw(window, cx));
+        let top_left = window
+            .debug_bounds("color-picker-panel")
+            .expect("the open picker draws its panel");
+
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.anchor = Anchor::BottomRight;
+                cx.notify();
+            });
+            crate::test_redraw(window, cx);
+        });
+        window.update(|window, cx| crate::test_redraw(window, cx));
+        let bottom_right = window
+            .debug_bounds("color-picker-panel")
+            .expect("the open picker draws its panel");
+
+        assert!(
+            bottom_right.left() < top_left.left() - px(50.),
+            "BottomRight anchors the popover to the trigger's right edge while \
+             TopLeft anchors it to the left edge: {top_left:?} vs {bottom_right:?}"
+        );
+    }
+
     #[gpui::test]
     fn a_click_anywhere_on_the_color_select_opens_the_picker(cx: &mut TestAppContext) {
         cx.update(crate::init);
@@ -760,7 +941,7 @@ impl ColorPickerButton {
     /// The framed trigger of a [`ColorSelect`]: the swatch, the hex value and
     /// a caret, laid out like a [`Select`](crate::select::Select) trigger.
     fn render_field(self, window: &mut Window, cx: &mut App) -> AnyElement {
-        let (bg, fg) = input_style(false, cx);
+        let (bg, fg) = input_style(cx);
         let outline_visible = self.selected || self.focused;
 
         h_flex()

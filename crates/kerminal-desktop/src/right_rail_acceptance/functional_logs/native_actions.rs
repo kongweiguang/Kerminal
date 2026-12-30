@@ -4,10 +4,10 @@
 
 use std::{error::Error, io};
 
+use gpui::{MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent};
 use gpui_kit::{
     AnyWindowHandle, App, AsyncApp, ClipboardEntry, ClipboardItem, InputEvent as _, Window,
 };
-use gpui_pre::{MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent};
 
 /// 仅对可还原的文本或空剪贴板执行真实复制，并在同一个 UI 回调内回读和还原。
 /// 无法判断原生格式时返回 false，保留当前剪贴板并明确记录此项未验收。
@@ -282,7 +282,7 @@ fn click_current_frame_selector(
         .debug_selector_bounds(selector)
         .ok_or_else(|| io::Error::other(format!("缺少日志按钮 selector {selector:?}")))?;
     let viewport = window.visual_viewport_bounds();
-    let rounding = gpui_pre::px(0.01);
+    let rounding = gpui::px(0.01);
     if bounds.is_empty()
         || bounds.origin.x < viewport.origin.x - rounding
         || bounds.origin.y < viewport.origin.y - rounding

@@ -7,12 +7,12 @@ use crate::{
     plugins::{arguments::PluginStartupOptions, startup::StartupPlugins},
     runtime::ApplicationRuntime,
 };
+use gpui::{Bounds, WindowBounds, px, size};
 use gpui_kit::{
     AnyWindowHandle, AppContext as _, AsyncApp, Entity, WindowOptions,
     component::{ActiveTheme as _, TitleBar},
     profiler::{self, FrameEvent, FrameTimingCollector},
 };
-use gpui_pre::{Bounds, WindowBounds, px, size};
 use kerminal_application::preferences::ThemeMode;
 use kerminal_domain::identity::TabId;
 use kerminal_ui::{
@@ -406,7 +406,8 @@ fn run_window(
             let options = options.clone();
             let completed = outcome.clone();
             let closing = deadline.clone();
-            let result = gpui_kit::open_window(
+            let open_outcome = outcome.clone();
+            let open_task = gpui_kit::open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(Bounds {
                         origin: gpui_kit::point(px(40.), px(40.)),
@@ -438,11 +439,15 @@ fn run_window(
                     root
                 },
             );
-            if let Err(error) = result {
-                *outcome.lock().unwrap_or_else(|error| error.into_inner()) =
-                    Some(Err(error.to_string()));
-                cx.quit();
-            }
+            cx.spawn(async move |cx| {
+                if let Err(error) = open_task.await {
+                    *open_outcome
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner()) = Some(Err(error.to_string()));
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
         });
     let report = retained
         .lock()

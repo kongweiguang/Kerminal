@@ -1,3 +1,4 @@
+#[cfg(not(feature = "gpui-fast"))]
 use std::sync::Arc;
 
 use gpui::{
@@ -7,7 +8,7 @@ use gpui::{
 
 use crate::{
     ActiveTheme as _, Disableable, Sizable, Size, StyleSized as _, StyledExt as _,
-    ThemeStyled as _, input::input_style,
+    ThemeStyled as _, input::input_style, styled::DISABLED_OPACITY,
 };
 
 use gpui_base::TimeField as BaseTimeField;
@@ -16,7 +17,14 @@ pub use gpui_base::{HourCycle, TimeFieldEvent, TimeFieldState, TimePrecision, Ti
 /// Digits of equal width (OpenType `tnum`), so a value that changes while it
 /// is edited keeps its width instead of shifting with each digit.
 pub(crate) fn tabular_figures() -> FontFeatures {
-    FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
+    #[cfg(feature = "gpui-fast")]
+    {
+        FontFeatures::new([(gpui::FontFeatureTag::expect_valid(*b"tnum"), 1)])
+    }
+    #[cfg(not(feature = "gpui-fast"))]
+    {
+        FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
+    }
 }
 
 /// Both period labels stacked in one grid cell, the inactive one transparent,
@@ -96,7 +104,7 @@ impl Styled for TimeField {
 impl RenderOnce for TimeField {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let focused = self.state.read(cx).focus_handle(cx).is_focused(window);
-        let (bg, fg) = input_style(self.disabled, cx);
+        let (bg, fg) = input_style(cx);
         let segment_radius = cx.theme().radius / 2.;
 
         div()
@@ -111,7 +119,7 @@ impl RenderOnce for TimeField {
             .rounded(cx.theme().radius)
             .input_text_size(self.size)
             .input_h(self.size)
-            .when(self.disabled, |this| this.opacity(0.5))
+            .when(self.disabled, |this| this.opacity(DISABLED_OPACITY))
             .when(focused && !self.disabled, |this| {
                 this.focus_ring_style(window, cx)
             })

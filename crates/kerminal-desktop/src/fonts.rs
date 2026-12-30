@@ -4,7 +4,7 @@
 
 use std::borrow::Cow;
 
-use gpui_pre::{Result, TextSystem};
+use gpui::{Result, TextSystem};
 
 const NOTO_SANS_CJK_SC_REGULAR: &[u8] =
     include_bytes!("../../../resources/fonts/NotoSansCJKsc-Regular.otf");

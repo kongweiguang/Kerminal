@@ -16,13 +16,13 @@ use std::{
 };
 
 use async_trait::async_trait;
+use gpui::{
+    App, Bounds, InputEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    WindowBounds, px, size,
+};
 use gpui_kit::{
     AnyWindowHandle, AppContext as _, AsyncApp, Entity, TitlebarOptions,
     WindowBackgroundAppearance, WindowOptions, component::TitleBar,
-};
-use gpui_pre::{
-    App, Bounds, InputEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    WindowBounds, px, size,
 };
 use kerminal_application::{
     AppError, AppResult,
@@ -435,7 +435,8 @@ fn run_window(
                 focus: false,
                 ..TitleBar::window_options()
             };
-            let result = gpui_kit::open_window(window_options, cx, |window, cx| {
+            let open_failure = Arc::clone(&failure_for_app);
+            let open_task = gpui_kit::open_window(window_options, cx, move |window, cx| {
                 window.set_background_appearance(WindowBackgroundAppearance::Transparent);
                 window.resize(size(px(context.width as f32), px(context.height as f32)));
                 let state = cx.new(|cx| {
@@ -470,10 +471,13 @@ fn run_window(
                 .detach();
                 state
             });
-            if let Err(error) = result {
-                set_failure(&failure_for_app, error.to_string());
-                cx.quit();
-            }
+            cx.spawn(async move |cx| {
+                if let Err(error) = open_task.await {
+                    set_failure(&open_failure, error.to_string());
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
         });
     match failure.lock() {
         Ok(mut failure) => match failure.take() {
@@ -486,11 +490,7 @@ fn run_window(
 
 /// 将请求的逻辑视口置于隔离桌面的主显示器中心。
 /// @author kongweiguang
-fn acceptance_bounds(
-    cx: &App,
-    width: u32,
-    height: u32,
-) -> Result<Bounds<gpui_pre::Pixels>, io::Error> {
+fn acceptance_bounds(cx: &App, width: u32, height: u32) -> Result<Bounds<gpui::Pixels>, io::Error> {
     let display = cx.primary_display().ok_or_else(|| {
         io::Error::new(io::ErrorKind::NotFound, "no primary display is available")
     })?;
@@ -1397,7 +1397,7 @@ fn click_if_present(
         .update(cx, |_, window, app| {
             draw_acceptance_frame(window, app);
             let bounds = window.debug_selector_bounds(selector).or_else(|| {
-                let id = gpui_pre::ElementId::Name(selector.to_owned().into());
+                let id = gpui::ElementId::Name(selector.to_owned().into());
                 gpui_kit::base::test_support::find(window, &[], &id)
                     .filter(|element| element.visible())
                     .map(|element| element.bounds())
@@ -1422,7 +1422,7 @@ fn require_radio_option(
     window
         .update(cx, |_, window, app| {
             draw_acceptance_frame(window, app);
-            let group_id = gpui_pre::ElementId::Name(group.to_owned().into());
+            let group_id = gpui::ElementId::Name(group.to_owned().into());
             let scope = gpui_kit::base::test_support::scope(window, &[], &group_id);
             let bounds = gpui_kit::base::test_support::find(window, &scope, &option.into())
                 .filter(|element| element.visible())
@@ -1436,9 +1436,9 @@ fn require_radio_option(
 /// 原生点击只接受完全位于视口内的已绘制目标，避免对屏外坐标误派发并掩盖交互遗漏。
 /// @author kongweiguang
 fn dispatch_native_click(
-    window: &mut gpui_pre::Window,
+    window: &mut gpui::Window,
     app: &mut App,
-    bounds: Bounds<gpui_pre::Pixels>,
+    bounds: Bounds<gpui::Pixels>,
     description: &str,
 ) -> Result<(), String> {
     let viewport = window.visual_viewport_bounds();
@@ -1522,7 +1522,7 @@ async fn wait_for_fixture(
 /// 从本帧已绘制的正文与底栏控件读取几何，不能以系统窗口不变代替内容没有被挤压。
 /// @author kongweiguang
 fn capture_editor_geometry(
-    window: &gpui_pre::Window,
+    window: &gpui::Window,
     local: bool,
 ) -> Result<EditorGeometry, io::Error> {
     let prefix = if local {
@@ -1704,7 +1704,7 @@ fn outcome_id(outcome: &ConnectionProbeOutcome) -> String {
 
 /// 隐藏 HWND 没有普通帧循环；显式交付下一帧回调，避免生产焦点交接滞留到后续截图。
 /// @author kongweiguang
-fn draw_acceptance_frame(window: &mut gpui_pre::Window, app: &mut App) {
+fn draw_acceptance_frame(window: &mut gpui::Window, app: &mut App) {
     let frame = window.draw(app);
     frame.clear(app);
     if window.simulate_next_frame(app) > 0 {

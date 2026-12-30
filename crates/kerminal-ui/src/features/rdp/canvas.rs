@@ -154,15 +154,21 @@ pub(super) fn render(view: &mut RdpSessionView, cx: &mut Context<RdpSessionView>
     let drawing = canvas(
         move |bounds, window, app| {
             let scale_factor = window.scale_factor();
-            if let Some(entity) = measure_entity.upgrade()
-                && (entity.read(app).canvas_bounds != Some(bounds)
-                    || entity.read(app).scale_factor != scale_factor)
-            {
-                app.defer(move |app| {
-                    entity.update(app, |view, cx| {
-                        view.canvas_resized(bounds, scale_factor, cx)
-                    })
-                });
+            let window_handle = window.window_handle();
+            if let Some(entity) = measure_entity.upgrade() {
+                let view = entity.read(app);
+                // 跨窗口迁移期间，仅当前归属窗口可更新画布尺寸，避免新旧窗口互相触发重绘震荡。
+                if view.owner_window == window_handle
+                    && (view.canvas_bounds != Some(bounds) || view.scale_factor != scale_factor)
+                {
+                    app.defer(move |app| {
+                        entity.update(app, |view, cx| {
+                            if view.owner_window == window_handle {
+                                view.canvas_resized(bounds, scale_factor, cx);
+                            }
+                        })
+                    });
+                }
             }
         },
         move |bounds, (), window, app| {

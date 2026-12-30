@@ -47,12 +47,15 @@ impl SearchableListItem for &'static str {
 impl<T: SearchableListItem + 'static> SearchableListDelegate for Vec<T> {
     type Item = T;
 
-    fn items_count(&self, _: usize) -> usize {
-        self.len()
+    fn items_count(&self, section: usize) -> usize {
+        if section == 0 { self.len() } else { 0 }
     }
 
     fn item(&self, ix: IndexPath) -> Option<&Self::Item> {
-        self.as_slice().get(ix.row)
+        if ix.section != 0 {
+            return None;
+        }
+        self.get(ix.row)
     }
 
     fn position<V>(&self, value: &V) -> Option<IndexPath>
@@ -146,11 +149,14 @@ impl<T: SearchableListItem> From<Vec<T>> for SearchableVec<T> {
 impl<I: SearchableListItem + 'static> SearchableListDelegate for SearchableVec<I> {
     type Item = I;
 
-    fn items_count(&self, _: usize) -> usize {
-        self.matched.len()
+    fn items_count(&self, section: usize) -> usize {
+        if section == 0 { self.matched.len() } else { 0 }
     }
 
     fn item(&self, ix: IndexPath) -> Option<&Self::Item> {
+        if ix.section != 0 {
+            return None;
+        }
         self.matched_item(ix.row).map(|(_, item)| item)
     }
 
@@ -218,8 +224,18 @@ impl<I: SearchableListItem> SearchableGroup<I> {
             .map(|(ix, _)| ix)
             .collect();
 
-        (!rows.is_empty() || self.title.to_lowercase().contains(&query.to_lowercase()))
-            .then_some(rows)
+        let title_matches = self.title.to_lowercase().contains(&query.to_lowercase());
+        if rows.is_empty() && !title_matches {
+            return None;
+        }
+
+        // A section with no rows is not rendered at all, so a group kept only
+        // by its title would be invisible. Show its rows instead.
+        Some(if rows.is_empty() {
+            (0..self.items.len()).collect()
+        } else {
+            rows
+        })
     }
 }
 
@@ -289,6 +305,18 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn flat_delegates_have_no_second_section() {
+        fn check(list: &impl SearchableListDelegate<Item = &'static str>) {
+            assert_eq!(list.items_count(0), 1);
+            assert_eq!(list.items_count(1), 0);
+            assert_eq!(list.item(IndexPath::new(0).section(1)), None);
+            assert_eq!(list.item(IndexPath::new(0)), Some(&"first"));
+        }
+        check(&vec!["first"]);
+        check(&SearchableVec::new(vec!["first"]));
+    }
+
     #[gpui::test]
     fn test_searchable_vec_maps_matched_rows_to_items(cx: &mut TestAppContext) {
         let cx = cx.add_empty_window();
@@ -325,10 +353,11 @@ mod tests {
             assert_eq!(groups.position(&"Cranberry"), Some(IndexPath::new(0)));
             assert_eq!(groups.position(&"Blueberry"), None);
 
-            // A title match keeps the section, with only its matching rows.
+            // A title match keeps the section, and the section's rows are
+            // shown: a section with no rows is not rendered at all.
             _ = groups.perform_search("nuts", window, cx);
             assert_eq!(groups.sections_count(cx), 1);
-            assert_eq!(groups.items_count(0), 0);
+            assert_eq!(groups.items_count(0), 1);
 
             _ = groups.perform_search("b", window, cx);
             assert_eq!(groups.sections_count(cx), 2);
@@ -337,6 +366,25 @@ mod tests {
                 groups.position(&"Cranberry"),
                 Some(IndexPath::new(1).section(1))
             );
+        });
+    }
+
+    #[gpui::test]
+    fn test_searchable_group_title_match_shows_its_rows(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        cx.update(|window, cx| {
+            let mut groups = SearchableVec::new(vec![
+                SearchableGroup::new("Fruits").items(["Apple", "Banana"]),
+                SearchableGroup::new("Nuts").items(["Almond", "Walnut"]),
+            ]);
+
+            _ = groups.perform_search("nuts", window, cx);
+
+            assert_eq!(groups.sections_count(cx), 1);
+            assert_eq!(groups.items_count(0), 2);
+            assert_eq!(groups.item(IndexPath::new(0)), Some(&"Almond"));
+            assert_eq!(groups.item(IndexPath::new(1)), Some(&"Walnut"));
+            assert_eq!(groups.position(&"Walnut"), Some(IndexPath::new(1)));
         });
     }
 }

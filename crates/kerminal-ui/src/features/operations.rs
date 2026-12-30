@@ -1435,20 +1435,16 @@ impl OperationsView {
             target: target.clone(),
             terminal: terminal.clone(),
         };
-        if !self.tmux_target_available()
-            || self.busy
-            || (self.tmux_current_session_id.is_none() && self.tmux_current_session_name.is_none())
-            || target != &self.tmux_target()
-            || !self
+        self.tmux_target_available()
+            && !self.busy
+            && (self.tmux_current_session_id.is_some() || self.tmux_current_session_name.is_some())
+            && target == &self.tmux_target()
+            && self
                 .tmux_attach_binding
                 .as_ref()
                 .is_some_and(|current| tmux_detach_terminal_matches(terminal, current))
-            || pending != &current
-            || !tmux_detach_intent_matches_current(pending, target, terminal)
-        {
-            return false;
-        }
-        true
+            && pending == &current
+            && tmux_detach_intent_matches_current(pending, target, terminal)
     }
 
     /// 固定栏受理后不插入已发送提示；失败仍展示原因，受理不冒充服务端已分离。

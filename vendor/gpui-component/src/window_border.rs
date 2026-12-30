@@ -1,9 +1,9 @@
 // From:
 // https://github.com/zed-industries/zed/blob/56daba28d40301ee4c05546fadb691d070b7b2b6/crates/gpui/examples/window_shadow.rs
 use gpui::{
-    AnyElement, App, Corners, CursorStyle, Decorations, Edges, Hsla, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement, Pixels, Point, RenderOnce, ResizeEdge, Size,
-    Styled as _, Tiling, Window, div, point, prelude::FluentBuilder as _, px,
+    AnyElement, App, Bounds, BoxShadow, Corners, CursorStyle, Decorations, Edges, Hsla,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement, Pixels, Point, RenderOnce,
+    ResizeEdge, Size, Styled as _, Tiling, Window, div, point, prelude::FluentBuilder as _, px,
 };
 
 use crate::ActiveTheme;
@@ -105,13 +105,38 @@ fn client_frame_insets(shadow_size: Pixels, tiling: &Tiling) -> Edges<Pixels> {
     insets
 }
 
-/// Get the window paddings.
+/// The width of the window's shadow on each side: zero with server-side
+/// decorations and on a tiled side. The frame's 1px border is not included.
 pub fn window_paddings(window: &Window) -> Edges<Pixels> {
     let shadow_size = window.client_inset().unwrap_or(SHADOW_SIZE);
     match window.window_decorations() {
         Decorations::Server => Edges::all(px(0.0)),
         Decorations::Client { tiling } => client_frame_insets(shadow_size, &tiling),
     }
+}
+
+/// The visible frame, in window coordinates: the window without its shadow,
+/// which takes no pointer input, so nothing interactive may be placed there.
+pub(crate) fn window_frame_bounds(window: &Window) -> Bounds<Pixels> {
+    let paddings = window_paddings(window);
+    let viewport = window.viewport_size();
+    Bounds::from_corners(
+        point(paddings.left, paddings.top),
+        point(
+            viewport.width - paddings.right,
+            viewport.height - paddings.bottom,
+        ),
+    )
+}
+
+/// Whether a popup drawn in the window has to be kept off the window's shadow.
+///
+/// GPUI's `anchored` only moves a popup that crosses the window's outer edge.
+/// Where this is true, place it with [`gpui_base::Positioner`] instead. A layer
+/// that extends beyond the window has a surface of its own and stays `anchored`,
+/// which lets the platform place it.
+pub(crate) fn popup_must_avoid_shadow(extends_beyond_window: bool, window: &Window) -> bool {
+    !extends_beyond_window && window_paddings(window) != Edges::all(px(0.0))
 }
 
 /// Per-side inset from the window bounds to the visible frame's content area.
@@ -166,6 +191,22 @@ impl RenderOnce for WindowBorder {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let decorations = window.window_decorations();
         let children = self.children;
+        // The shadow is part of the window's surface. Without an input region the
+        // whole surface takes the pointer, so a click on the shadow would focus this
+        // window instead of reaching the one below it.
+        let region = match decorations {
+            Decorations::Client { tiling } => input_region(
+                window.window_bounds().get_bounds().size,
+                client_frame_insets(self.shadow_size, &tiling),
+                if window.is_resizable() {
+                    self.resize_hit_size
+                } else {
+                    px(0.0)
+                },
+            ),
+            Decorations::Server => None,
+        };
+        sync_input_region(region, window, cx);
         if !uses_client_border(decorations) {
             // Keep the same `window-backdrop` id as the client-decorated frame below. The
             // decorations can change at runtime (an app switching to server-side decorations,
@@ -239,6 +280,11 @@ impl RenderOnce for WindowBorder {
                 };
             })
             .size_full()
+            .when(!tiling.is_tiled(), |parent| {
+                let opacity = if is_window_active { 1.0 } else { 0.7 };
+                let insets = client_frame_insets(visual_shadow, &tiling);
+                parent.child(frame_shadow(window_size, insets, radii, opacity))
+            })
             .child(
                 div()
                     .cursor(CursorStyle::default())
@@ -255,42 +301,6 @@ impl RenderOnce for WindowBorder {
                     .when(!tiling.bottom, |div| div.border_b(BORDER_SIZE))
                     .when(!tiling.left, |div| div.border_l(BORDER_SIZE))
                     .when(!tiling.right, |div| div.border_r(BORDER_SIZE))
-                    .when(!tiling.is_tiled(), |div| {
-                        let opacity = if is_window_active { 1.0 } else { 0.7 };
-                        div.shadow(vec![
-                            // Keep the effective outer reach below SHADOW_SIZE. GPUI
-                            // does not grow the paint bounds for blur, so a larger blur
-                            // or offset would be visibly cut off by the window surface.
-                            gpui::BoxShadow {
-                                color: Hsla {
-                                    h: 0.,
-                                    s: 0.,
-                                    l: 0.,
-                                    a: 0.18 * opacity,
-                                },
-                                // GNOME-style ambient shadow: horizontally centered
-                                // with only a slight downward bias.
-                                blur_radius: px(10.),
-                                spread_radius: px(-1.),
-                                offset: point(px(0.0), px(2.0)),
-                                inset: false,
-                            },
-                            // The contact layer adds definition without increasing the
-                            // space between the content and the outer window bounds.
-                            gpui::BoxShadow {
-                                color: Hsla {
-                                    h: 0.,
-                                    s: 0.,
-                                    l: 0.,
-                                    a: 0.18 * opacity,
-                                },
-                                blur_radius: px(3.),
-                                spread_radius: px(0.),
-                                offset: point(px(0.0), px(1.0)),
-                                inset: false,
-                            },
-                        ])
-                    })
                     .on_mouse_move(|_e, _, cx| {
                         cx.stop_propagation();
                     })
@@ -307,6 +317,180 @@ impl RenderOnce for WindowBorder {
             })
             .into_any_element()
     }
+}
+
+/// The part of the window that takes pointer input: the visible frame, which
+/// sits `insets` in from the window's edges, grown by `hit_size` on each side
+/// that has a shadow so the resize band outside the frame still works. `None`,
+/// the whole window, when no side has a shadow.
+fn input_region(
+    window_size: Size<Pixels>,
+    insets: Edges<Pixels>,
+    hit_size: Pixels,
+) -> Option<Bounds<Pixels>> {
+    if insets == Edges::all(px(0.0)) {
+        return None;
+    }
+    let outer = |inset: Pixels| (inset - hit_size).max(px(0.0));
+    Some(Bounds::from_corners(
+        point(outer(insets.left), outer(insets.top)),
+        point(
+            window_size.width - outer(insets.right),
+            window_size.height - outer(insets.bottom),
+        ),
+    ))
+}
+
+/// Gives the platform the window's input `region` when it differs from the one
+/// last given. A window starts out taking input everywhere, so one that never
+/// has a shadow leaves the region to the application.
+fn sync_input_region(region: Option<Bounds<Pixels>>, window: &mut Window, cx: &mut App) {
+    let applied = window.use_keyed_state("window-input-region", cx, |_, _| None::<Bounds<Pixels>>);
+    if *applied.read(cx) == region {
+        return;
+    }
+    applied.update(cx, |applied, _| *applied = region);
+    // On Wayland this commits the surface, and with it a pending resize. Deferred
+    // effects run once the frame being drawn is presented, so the resize is
+    // committed with its own frame and not with the previous one.
+    window.defer(cx, move |window, _| {
+        window.set_input_region(region.as_ref().map(std::slice::from_ref));
+    });
+}
+
+/// The frame's drop shadow, cast only around the frame.
+///
+/// GPUI paints a box shadow under the whole box that casts it, so a shadow
+/// cast by the frame itself would show through a translucent window, darkening
+/// its content. A box the size of the frame casts the shadow instead, inside
+/// clips that cover only the space around the frame.
+fn frame_shadow(
+    window_size: Size<Pixels>,
+    insets: Edges<Pixels>,
+    radii: Corners<Pixels>,
+    opacity: f32,
+) -> AnyElement {
+    let frame = frame_bounds(window_size, insets);
+    // Laid out in the padded content box, like the resize hit zones.
+    let frame_origin = point(insets.left, insets.top);
+    let shadows = vec![
+        // Keep the effective outer reach below SHADOW_SIZE. GPUI
+        // does not grow the paint bounds for blur, so a larger blur
+        // or offset would be visibly cut off by the window surface.
+        BoxShadow {
+            color: Hsla {
+                h: 0.,
+                s: 0.,
+                l: 0.,
+                a: 0.18 * opacity,
+            },
+            // GNOME-style ambient shadow: horizontally centered
+            // with only a slight downward bias.
+            blur_radius: px(10.),
+            spread_radius: px(-1.),
+            offset: point(px(0.0), px(2.0)),
+            inset: false,
+        },
+        // The contact layer adds definition without increasing the
+        // space between the content and the outer window bounds.
+        BoxShadow {
+            color: Hsla {
+                h: 0.,
+                s: 0.,
+                l: 0.,
+                a: 0.18 * opacity,
+            },
+            blur_radius: px(3.),
+            spread_radius: px(0.),
+            offset: point(px(0.0), px(1.0)),
+            inset: false,
+        },
+    ];
+    div()
+        .absolute()
+        .size_full()
+        .children(
+            shadow_regions(window_size, insets, radii)
+                .into_iter()
+                .map(|region| {
+                    let origin = region.origin - frame_origin;
+                    let caster = frame.origin - region.origin;
+                    div()
+                        .absolute()
+                        .left(origin.x)
+                        .top(origin.y)
+                        .w(region.size.width)
+                        .h(region.size.height)
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .absolute()
+                                .left(caster.x)
+                                .top(caster.y)
+                                .w(frame.size.width)
+                                .h(frame.size.height)
+                                .rounded_tl(radii.top_left)
+                                .rounded_tr(radii.top_right)
+                                .rounded_bl(radii.bottom_left)
+                                .rounded_br(radii.bottom_right)
+                                .shadow(shadows.clone()),
+                        )
+                }),
+        )
+        .into_any_element()
+}
+
+fn frame_bounds(window_size: Size<Pixels>, insets: Edges<Pixels>) -> Bounds<Pixels> {
+    Bounds::from_corners(
+        point(insets.left, insets.top),
+        point(
+            window_size.width - insets.right,
+            window_size.height - insets.bottom,
+        ),
+    )
+}
+
+/// The parts of the window, in window coordinates, where the frame's shadow
+/// is painted: the bands around the frame, and a square at each rounded corner,
+/// which reaches outside the corner's curve. The frame's content covers the
+/// rest of each square.
+fn shadow_regions(
+    window_size: Size<Pixels>,
+    insets: Edges<Pixels>,
+    radii: Corners<Pixels>,
+) -> Vec<Bounds<Pixels>> {
+    let frame = frame_bounds(window_size, insets);
+    let (left, top, right, bottom) = (frame.left(), frame.top(), frame.right(), frame.bottom());
+    let (width, height) = (window_size.width, window_size.height);
+    let region = |x, y, w, h| Bounds::new(point(x, y), Size::new(w, h));
+    [
+        region(px(0.), px(0.), width, top),
+        region(px(0.), bottom, width, height - bottom),
+        region(px(0.), top, left, bottom - top),
+        region(right, top, width - right, bottom - top),
+        region(left, top, radii.top_left, radii.top_left),
+        region(
+            right - radii.top_right,
+            top,
+            radii.top_right,
+            radii.top_right,
+        ),
+        region(
+            left,
+            bottom - radii.bottom_left,
+            radii.bottom_left,
+            radii.bottom_left,
+        ),
+        region(
+            right - radii.bottom_right,
+            bottom - radii.bottom_right,
+            radii.bottom_right,
+            radii.bottom_right,
+        ),
+    ]
+    .into_iter()
+    .filter(|region| region.size.width > px(0.) && region.size.height > px(0.))
+    .collect()
 }
 
 fn uses_client_border(decorations: Decorations) -> bool {
@@ -359,6 +543,62 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn frame_shadow_stays_out_of_the_frame() {
+        // An untiled frame: the only kind that casts the shadow.
+        let window = Size::new(px(300.), px(200.));
+        let insets = Edges::all(px(20.));
+        let frame = frame_bounds(window, insets);
+        let area = |size: Size<Pixels>| f32::from(size.width) * f32::from(size.height);
+
+        // Square corners: the regions are exactly the window around the frame.
+        let regions = shadow_regions(window, insets, Corners::default());
+        assert!(regions.iter().all(|region| !region.intersects(&frame)));
+        let covered: f32 = regions.iter().map(|region| area(region.size)).sum();
+        assert_eq!(covered, area(window) - area(frame.size));
+
+        // Rounded corners: only the corner squares reach into the frame.
+        let radius = px(8.);
+        let rounded = shadow_regions(window, insets, Corners::all(radius));
+        let inside: Vec<_> = rounded
+            .iter()
+            .filter(|region| region.intersects(&frame))
+            .collect();
+        assert_eq!(inside.len(), 4);
+        assert!(inside.iter().all(|region| {
+            region.size == Size::new(radius, radius) && frame.intersect(region) == **region
+        }));
+    }
+
+    #[test]
+    fn input_region_leaves_out_the_shadow_but_not_the_resize_band() {
+        let window = Size::new(px(300.), px(200.));
+
+        let region = input_region(window, Edges::all(px(20.)), px(4.));
+        assert_eq!(
+            region,
+            Some(Bounds::from_corners(
+                point(px(16.), px(16.)),
+                point(px(284.), px(184.))
+            ))
+        );
+
+        // A side tiled against the screen has no shadow, so input reaches its edge.
+        let top_tiled = Edges {
+            top: px(0.),
+            ..Edges::all(px(20.))
+        };
+        let region = input_region(window, top_tiled, px(4.)).unwrap();
+        assert_eq!(region.origin, point(px(16.), px(0.)));
+
+        // A window that can't be resized takes input on the frame alone.
+        let region = input_region(window, Edges::all(px(20.)), px(0.)).unwrap();
+        assert_eq!(region.origin, point(px(20.), px(20.)));
+
+        // Without a shadow on any side the whole window takes input.
+        assert_eq!(input_region(window, Edges::all(px(0.)), px(4.)), None);
+    }
 
     #[test]
     fn only_client_decorated_windows_use_the_client_border() {
