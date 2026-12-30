@@ -3297,7 +3297,7 @@ extern "C" fn handle_view_event(this: &AnyObject, _: Sel, native_event: *mut Any
                     // The input method is told first so that anything it commits in response
                     // still replaces the marked range rather than landing next to it.
                     if !handled_by_input_method.as_bool()
-                        && with_input_handler(this, |input_handler| {
+                        && with_input_handler(this, InputHandlerOperation::Query, |input_handler| {
                             input_handler.marked_text_range().is_some()
                         })
                         .unwrap_or(false)
@@ -3305,7 +3305,11 @@ extern "C" fn handle_view_event(this: &AnyObject, _: Sel, native_event: *mut Any
                         unsafe {
                             let _: () = msg_send![input_context, discardMarkedText];
                         }
-                        with_input_handler(this, |input_handler| input_handler.unmark_text());
+                        with_input_handler(
+                            this,
+                            InputHandlerOperation::UnmarkText,
+                            |input_handler| input_handler.unmark_text(),
+                        );
                     }
                 }
                 lock = window_state.as_ref().lock();
