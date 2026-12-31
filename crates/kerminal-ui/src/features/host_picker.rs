@@ -1193,7 +1193,7 @@ impl<T: Clone + 'static> RenderOnce for HostPickerList<T> {
 pub(crate) struct HostPickerPopoverConfig<T, F, C> {
     pub(crate) id: ElementId,
     pub(crate) trigger: T,
-    pub(crate) mouse_button: Option<MouseButton>,
+    pub(crate) mouse_button: MouseButton,
     pub(crate) open: bool,
     pub(crate) trigger_style: StyleRefinement,
     pub(crate) focus_handle: Option<FocusHandle>,
@@ -1224,8 +1224,7 @@ where
     } = config;
     let popover = Popover::new(id)
         .trigger(trigger)
-        .trigger_on_mouse_down(mouse_button.is_some())
-        .when_some(mouse_button, |popover, button| popover.mouse_button(button))
+        .mouse_button(mouse_button)
         .open(open)
         .trigger_style(trigger_style)
         .overlay_closable(true)

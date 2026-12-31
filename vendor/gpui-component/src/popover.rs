@@ -134,7 +134,6 @@ pub struct Popover {
     /// and measured to anchor the popup.
     trigger_style: Option<StyleRefinement>,
     mouse_button: MouseButton,
-    trigger_on_mouse_down: bool,
     appearance: bool,
     overlay_closable: bool,
     on_open_change: Option<Rc<dyn Fn(&bool, &mut Window, &mut App)>>,
@@ -159,7 +158,6 @@ impl Popover {
             tracked_focus_handle: None,
             children: vec![],
             mouse_button: MouseButton::Left,
-            trigger_on_mouse_down: true,
             appearance: true,
             overlay_closable: true,
             default_open: false,
@@ -230,14 +228,6 @@ impl Popover {
     /// Set the mouse button to trigger the popover, default is `MouseButton::Left`.
     pub fn mouse_button(mut self, mouse_button: MouseButton) -> Self {
         self.mouse_button = mouse_button;
-        self
-    }
-
-    /// 受控输入锚点可保持光标定位与选择，避免默认点击切换打断编辑；其它入口保持原行为。
-    ///
-    /// @author kongweiguang
-    pub fn trigger_on_mouse_down(mut self, enabled: bool) -> Self {
-        self.trigger_on_mouse_down = enabled;
         self
     }
 
@@ -413,7 +403,6 @@ impl RenderOnce for Popover {
             })
             .on_position(move |position, trigger| resolved.set(Some((position, trigger))))
             .mouse_button(self.mouse_button)
-            .trigger_on_mouse_down(self.trigger_on_mouse_down)
             .default_open(self.default_open)
             .overlay_closable(self.overlay_closable)
             .content(move |state, window, cx| {
@@ -775,9 +764,6 @@ mod tests {
         cx.update(crate::init);
         let (view, window) = cx.add_window_view(|_, _| AnchorHarness {
             anchor: Anchor::TopLeft,
-            auto_flip: false,
-            trigger_width: None,
-            available_height: None,
             offset: None,
             origin: point(px(200.), px(200.)),
             arrow: false,

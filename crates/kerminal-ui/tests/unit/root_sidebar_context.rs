@@ -1343,6 +1343,48 @@ fn sidebar_add_menu_exposes_create_and_ssh_import_actions(app: &mut TestAppConte
         ]
     );
 
+    // 菜单已打开时再次完整按下并抬起 `+` 按钮，必须稳定收起而不因抬起 click 立刻重开。
+    let plus_center = visual
+        .update(|window, app| {
+            window.draw(app).clear(app);
+            window.debug_selector_bounds("workbench-create-host")
+        })
+        .expect("workbench-create-host bounds")
+        .center();
+    visual.simulate_mouse_down(
+        plus_center,
+        gpui_kit::MouseButton::Left,
+        gpui_kit::Modifiers::none(),
+    );
+    visual.simulate_mouse_up(
+        plus_center,
+        gpui_kit::MouseButton::Left,
+        gpui_kit::Modifiers::none(),
+    );
+    settle(&runtime, visual);
+    root.read_with(visual, |root, _| {
+        assert!(
+            !root.create_host_menu_open,
+            "再次点击已展开的 + 按钮应关闭新建/导入菜单"
+        );
+    });
+    assert!(
+        visible_menu_item_labels(visual).is_empty(),
+        "再次点击 + 按钮收起后菜单项应不可见"
+    );
+
+    // 第三次点击 `+` 重新打开菜单，后续项操作仍正常。
+    click_root_button(visual, "workbench-create-host");
+    assert_eq!(
+        visible_menu_item_labels(visual),
+        vec![
+            new_host.clone(),
+            new_local.clone(),
+            new_group.clone(),
+            import_ssh.clone(),
+        ]
+    );
+
     // 1. 新建主机… -> 打开主机编辑模态，Escape 关闭。
     click_visible_menu_item(visual, &new_host);
     settle(&runtime, visual);

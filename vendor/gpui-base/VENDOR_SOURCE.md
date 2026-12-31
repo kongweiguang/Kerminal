@@ -26,6 +26,11 @@ All 9 upstreamed `gpui-kit` PRs have been dropped during the `1.2.0` rebase:
 8. `gpui-base/src/input/base/state.rs`: `EntityInputHandler::unmark_text` calls `cx.notify()` when `ime_marked_range` is cleared (`longbridge/gpui-kit#4230`).
 9. `gpui-component/src/menu/popup_menu.rs`: long label truncation with `text_ellipsis()` (`longbridge/gpui-kit#4231`).
 
+## Eliminated local patches (replaced with native `1.2.0` primitives in `kerminal-ui`)
+
+1. `gpui-base/src/popover.rs` & `gpui-component/src/popover.rs`: `Popover::trigger_on_mouse_down(bool)` — replaced by `kerminal_ui::ui_popup::ControlledPopup` composed directly on native `gpui_base::Popup`.
+2. `gpui-component/src/root.rs`: `WindowStateHost::style` `window.background_appearance()` override — replaced by `WindowBackgroundRootPlugin` registered via `gpui_base::Root::register_plugin` in `kerminal_ui::init`.
+
 ## Retained minimal local patches
 
 ### `vendor/gpui-base`
@@ -40,8 +45,8 @@ All 9 upstreamed `gpui-kit` PRs have been dropped during the `1.2.0` rebase:
      explicit integration target `tooltip_source_lifecycle` declared in
      `Cargo.toml`).
 3. **`src/positioner.rs`, `src/popup.rs`, `src/popover.rs`**:
-   - Opt-in `auto_flip`, `trigger_width(min, max)`, `available_height(min_space, max_h)`,
-     and `trigger_on_mouse_down(bool)` layered cleanly alongside `1.2.0`
+   - Opt-in `auto_flip`, `trigger_width(min, max)`, and
+     `available_height(min_space, max_h)` layered cleanly alongside `1.2.0`
      `boundary` and `extend_beyond_window`.
 4. **`src/test_support.rs`**:
    - `ElementSnapshot::tracked_focus_id()` and `ElementSnapshot::supports_click()`.
@@ -58,15 +63,11 @@ All 9 upstreamed `gpui-kit` PRs have been dropped during the `1.2.0` rebase:
      `render_surface`, and `MenuItemElement::interactive_style` (preserving
      upstream `danger` styling).
 5. **`src/popover.rs` & `src/menu/dropdown_menu.rs`**:
-   - Forward `auto_flip`, `trigger_width`, `available_height`,
-     `trigger_on_mouse_down`, `offset`, flipped arrow targeting, and opaque
-     `dropdown_popup` animation.
+   - Forward `auto_flip`, `trigger_width`, `available_height`, `offset`,
+     flipped arrow targeting, and opaque `dropdown_popup` animation.
 6. **`src/dialog/{dialog.rs,alert_dialog.rs,entrance.rs}`**:
    - Opt-in `backdrop_blur` and `surface_backdrop_filter` using
      `Window::paint_backdrop_filter` from `gpui`.
-7. **`src/root.rs`**:
-   - Respect `window.background_appearance()` so transparent/blurred/mica
-     windows do not paint an opaque solid theme background on the root surface.
-8. **`src/title_bar.rs`**:
+7. **`src/title_bar.rs`**:
    - On macOS, skip the 80px traffic-light left padding while
      `window.is_fullscreen()` is true while preserving `fullscreen_inset`.

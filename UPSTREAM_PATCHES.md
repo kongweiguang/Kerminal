@@ -15,10 +15,11 @@
 - Upstream source revision: <https://github.com/longbridge/gpui-kit/tree/418ca9386eed10fc33e1d2bf778fb987180366b5/crates/base>.
 - Crate: `gpui-base` 1.2.0, Apache-2.0; upstream license files are kept in `vendor/gpui-base/`.
 - Merged upstream and dropped during `1.2.0` upgrade: `InputBaseState::is_composing` (`#4222`), `Resizable` capture-phase focus guard & first-frame drag (`#4227`), and `EntityInputHandler::unmark_text` `cx.notify()` (`#4230`).
+- Eliminated in app code after `1.2.0` upgrade: `Popover::trigger_on_mouse_down(bool)` (migrated controlled input/draggable-button popups in `kerminal-ui` onto native `gpui_base::Popup` via `ui_popup::ControlledPopup`).
 - Retained minimal local patches:
   - `InputBaseState::tab_indent` (default `true`) and multi-line builder/setter `tab_indent(bool)` / `set_tab_indent(bool, cx)` in `src/input/base/state.rs` and `src/input/editor/indent.rs`, so fixed-height form `Textarea` fields let inline `Tab` / `Shift-Tab` propagate for focus navigation while preserving explicit block-indent shortcuts (`Cmd/Ctrl + ]` / `[`).
   - `TooltipSourceGuard` in `src/tooltip.rs` (backed by `gpui`'s `managed_tooltip_trigger` / `managed_tooltip_source_is_live`), with integration test `tests/tooltip_source_lifecycle.rs`.
-  - Opt-in `auto_flip`, `trigger_width(min, max)`, `available_height(min_space, max_h)`, and `trigger_on_mouse_down(bool)` in `src/positioner.rs`, `src/popup.rs`, and `src/popover.rs` (layered alongside `1.2.0`'s `boundary` and `extend_beyond_window`).
+  - Opt-in `auto_flip`, `trigger_width(min, max)`, and `available_height(min_space, max_h)` in `src/positioner.rs`, `src/popup.rs`, and `src/popover.rs` (layered alongside `1.2.0`'s `boundary` and `extend_beyond_window`).
   - `ElementSnapshot::tracked_focus_id()` and `ElementSnapshot::supports_click()` in `src/test_support.rs`.
 - Regression command: `cargo test --locked -p kerminal-ui --lib -- textarea_fixed_height` (covered via workspace `kerminal-ui` suites; `vendor/gpui-base` is excluded from the workspace).
 
@@ -27,12 +28,12 @@
 - Upstream source revision: <https://github.com/longbridge/gpui-kit/tree/418ca9386eed10fc33e1d2bf778fb987180366b5/crates/component>.
 - Crate: `gpui-component` 1.2.0, Apache-2.0; upstream license files are kept in `vendor/gpui-component/`.
 - Merged upstream and dropped during `1.2.0` upgrade: `Input` frame-padding left-click focus (`#4223`), `Hsla::to_hex` channel rounding (`#4224`), `Switch::label_side` (`#4225`), `ButtonCustomVariant::hover_foreground` (`#4226`), `PopupMenuItem::danger()` (`#4228`), and `PopupMenu` long-label `text_ellipsis()` (`#4231`).
+- Eliminated in app code after `1.2.0` upgrade: `Popover::trigger_on_mouse_down(bool)` (replaced by `ui_popup::ControlledPopup` on native `gpui_base::Popup`) and `src/root.rs` `background_appearance()` patch (replaced by `WindowBackgroundRootPlugin` registered via `gpui_base::Root::register_plugin` in `kerminal_ui::init`).
 - Retained minimal local patches:
   - Menu presentation hooks in `src/menu/popup_menu.rs` and `src/menu/menu_item.rs`: `PopupMenu::surface_style`, `items_style`, `item_style`, `item_checked_style`, `separator_style`, `item_hover_style`, `render_surface`, and `MenuItemElement::interactive_style` (preserving upstream `danger` highlight styling).
   - Opt-in `Input::hover_style`, `Select::hover_style`, and `Switch::track_size(width, height)`.
-  - `Popover` / `DropdownMenu` forwarding for `auto_flip`, `trigger_width`, `available_height`, `trigger_on_mouse_down`, `offset`, flipped arrow targeting, and opaque `dropdown_popup` animation.
+  - `Popover` / `DropdownMenu` forwarding for `auto_flip`, `trigger_width`, `available_height`, `offset`, flipped arrow targeting, and opaque `dropdown_popup` animation.
   - `Dialog` / `AlertDialog` opt-in `backdrop_blur` and `surface_backdrop_filter` using `Window::paint_backdrop_filter`.
-  - `Root` surface background in `src/root.rs` respecting `window.background_appearance()` so transparent, blurred, and mica windows do not paint an opaque solid theme background.
   - macOS `TitleBar` in `src/title_bar.rs` skipping the 80px traffic-light left padding when `window.is_fullscreen()` is true while preserving `fullscreen_inset`.
 
 ## `gpui` 0.3.0

@@ -2,11 +2,14 @@
 //!
 //! @author kongweiguang
 
+use std::{cell::Cell, rc::Rc};
+
 use gpui_kit::{
-    Context, Entity, Hsla, Pixels, StyleRefinement, Window,
-    base::StyledExt as _,
+    Anchor, AnyElement, App, Bounds, Context, ElementId, Entity, FocusHandle, Hsla, IntoElement,
+    KeyDownEvent, Pixels, RenderOnce, Role, StyleRefinement, Styled, Window,
+    base::{DeferredPopover, GlobalState, Popup, StyledExt as _, actions::Cancel, v_flex},
     component::{
-        Side,
+        Side, ThemeStyled as _,
         menu::PopupMenu,
         searchable_list::{SearchableListItem, SearchableVec},
         select::{Select, SelectState},
@@ -357,4 +360,333 @@ fn separator_style(theme: ThemeTokens) -> StyleRefinement {
         .border_color(theme.border)
         .style()
         .clone()
+}
+
+type ControlledPopupDismiss = Rc<dyn Fn(&mut Window, &mut App)>;
+type ControlledPopupContent =
+    Box<dyn FnOnce(&Entity<ControlledPopupState>, &mut Window, &mut App) -> AnyElement>;
+
+/// 由业务方管理展开状态与触发交互的受控弹层状态；基于原生 `gpui_base::Popup` 组合，
+/// 持有 `DeferredPopover` 登记与前置焦点恢复，并在 element state 销毁时自动释放。
+///
+/// @author kongweiguang
+pub(crate) struct ControlledPopupState {
+    focus_handle: FocusHandle,
+    tracked_focus_handle: Option<FocusHandle>,
+    previous_focus_handle: Option<FocusHandle>,
+    open: bool,
+    on_dismiss: Option<ControlledPopupDismiss>,
+    deferred_context: Option<DeferredPopover>,
+}
+
+impl ControlledPopupState {
+    /// 初始化关闭态受控弹层，仅分配自身焦点容器而不提前登记全局 deferred context。
+    ///
+    /// @author kongweiguang
+    fn new(cx: &mut App) -> Self {
+        Self {
+            focus_handle: cx.focus_handle(),
+            tracked_focus_handle: None,
+            previous_focus_handle: None,
+            open: false,
+            on_dismiss: None,
+            deferred_context: None,
+        }
+    }
+
+    /// 事件回调（外部点击、Escape、`PopupMenu` DismissEvent）调用此方法同步收起弹层并归还前置焦点，
+    /// 保证后续 deferred 路由动作（如打开模态框）在焦点恢复之后再接管焦点。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.open {
+            self.transition_to(false, true, window, cx);
+        }
+    }
+
+    /// 在 render 期与外部受控 `open` 同步；焦点转移延后到帧尾执行，避免与本帧无障碍树上报冲突。
+    ///
+    /// @author kongweiguang
+    fn sync_open(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.transition_to(open, false, window, cx);
+    }
+
+    /// 统一处理展开/收起转换、`DeferredPopover` 生命周期及前置焦点恢复。
+    ///
+    /// @author kongweiguang
+    fn transition_to(
+        &mut self,
+        opening: bool,
+        announce: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.open == opening {
+            return;
+        }
+        if opening {
+            self.previous_focus_handle = window.focused(cx);
+        }
+        self.open = opening;
+        self.deferred_context = opening.then(|| GlobalState::register_deferred_popover(cx));
+
+        let restore = if self.open {
+            None
+        } else {
+            let previous = self.previous_focus_handle.take();
+            self.focus_handle
+                .contains_focused(window, cx)
+                .then_some(previous)
+        };
+
+        if announce {
+            self.move_focus(self.open, restore, window, cx);
+        } else {
+            let state = cx.entity().downgrade();
+            let opening = self.open;
+            window.defer(cx, move |window, cx| {
+                let _ = state.update(cx, |state, cx| {
+                    state.move_focus(opening, restore, window, cx);
+                });
+            });
+        }
+
+        if announce
+            && !opening
+            && let Some(callback) = self.on_dismiss.as_ref()
+        {
+            callback(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// 仅在业务方显式绑定目标句柄时于展开后移动焦点，避免抢走 `PopupMenu` 等自聚焦内容的键盘焦点。
+    ///
+    /// @author kongweiguang
+    fn move_focus(
+        &self,
+        opening: bool,
+        restore: Option<Option<FocusHandle>>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if self.open != opening {
+            return;
+        }
+        if opening {
+            if let Some(target) = self.tracked_focus_handle.as_ref() {
+                target.focus(window, cx);
+            }
+            return;
+        }
+        match restore {
+            Some(Some(previous)) if previous.is_rendered(window) => previous.focus(window, cx),
+            Some(_)
+                if self.focus_handle.contains_focused(window, cx)
+                    || window
+                        .focused(cx)
+                        .is_some_and(|focused| !focused.is_rendered(window)) =>
+            {
+                window.blur(cx);
+            }
+            Some(_) | None => {}
+        }
+    }
+
+    /// 内容区内按 Escape 时收起受控弹层。
+    ///
+    /// @author kongweiguang
+    fn on_action_cancel(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss(window, cx);
+    }
+}
+
+/// 基于原生 `gpui_base::Popup` 的受控锚定弹层：不向触发器注入 `on_mouse_down` 切换，
+/// 适用于输入框搜索锚点（点击输入框定位光标不关闭）与可拖拽工具栏按钮（按下拖动不误弹菜单）。
+///
+/// @author kongweiguang
+#[derive(IntoElement)]
+pub(crate) struct ControlledPopup {
+    id: ElementId,
+    style: StyleRefinement,
+    anchor: Anchor,
+    offset: Pixels,
+    auto_flip: bool,
+    open: bool,
+    appearance: bool,
+    overlay_closable: bool,
+    tracked_focus_handle: Option<FocusHandle>,
+    on_dismiss: Option<ControlledPopupDismiss>,
+    trigger: AnyElement,
+    content: Option<ControlledPopupContent>,
+}
+
+impl ControlledPopup {
+    /// 以原生触发元素创建受控锚定弹层；触发器完全保留自身的鼠标按下、点击、拖拽与输入焦点交互。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn new(id: impl Into<ElementId>, trigger: impl IntoElement) -> Self {
+        Self {
+            id: id.into(),
+            style: StyleRefinement::default(),
+            anchor: Anchor::TopLeft,
+            offset: px(0.),
+            auto_flip: false,
+            open: false,
+            appearance: true,
+            overlay_closable: true,
+            tracked_focus_handle: None,
+            on_dismiss: None,
+            trigger: trigger.into_any_element(),
+            content: None,
+        }
+    }
+
+    /// 设置弹层锚定角，默认 `Anchor::TopLeft`（位于触发器下方并左对齐）。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn anchor(mut self, anchor: Anchor) -> Self {
+        self.anchor = anchor;
+        self
+    }
+
+    /// 设置弹层与触发器之间的间距（像素）。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn offset(mut self, offset: Pixels) -> Self {
+        self.offset = offset;
+        self
+    }
+
+    /// 空间不足时允许沿锚定边翻转到触发器相反侧。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn auto_flip(mut self) -> Self {
+        self.auto_flip = true;
+        self
+    }
+
+    /// 绑定外部受控展开状态。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn open(mut self, open: bool) -> Self {
+        self.open = open;
+        self
+    }
+
+    /// 控制是否应用 `gpui-component` 标准 popover 表面与内边距；挂载自带表面的 `PopupMenu` 时设为 `false`。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn appearance(mut self, appearance: bool) -> Self {
+        self.appearance = appearance;
+        self
+    }
+
+    /// 控制是否在内容容器上监听外部点击收起；点击落在触发器自身区域内时自动放行，不打断输入光标定位。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn overlay_closable(mut self, closable: bool) -> Self {
+        self.overlay_closable = closable;
+        self
+    }
+
+    /// 指定展开后应聚焦的焦点句柄（如外置搜索输入框）；未设置时由内容组件自行管理焦点。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn track_focus(mut self, handle: &FocusHandle) -> Self {
+        self.tracked_focus_handle = Some(handle.clone());
+        self
+    }
+
+    /// 注册外部点击或 Escape 触发收起时的业务同步回调。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn on_dismiss(mut self, callback: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_dismiss = Some(Rc::new(callback));
+        self
+    }
+
+    /// 提供展开时渲染的内容构建器，仅在 `open == true` 时调用。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn content<F, E>(mut self, content: F) -> Self
+    where
+        E: IntoElement,
+        F: FnOnce(&Entity<ControlledPopupState>, &mut Window, &mut App) -> E + 'static,
+    {
+        self.content = Some(Box::new(move |state, window, cx| {
+            content(state, window, cx).into_any_element()
+        }));
+        self
+    }
+}
+
+impl Styled for ControlledPopup {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+impl RenderOnce for ControlledPopup {
+    /// 复用原生 `gpui_base::Popup` 完成触发器测量、延迟绘制与视口边界约束，并隔离触发器内部点击。
+    ///
+    /// @author kongweiguang
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state =
+            window.use_keyed_state(self.id.clone(), cx, |_, cx| ControlledPopupState::new(cx));
+        state.update(cx, |state, cx| {
+            state.tracked_focus_handle = self.tracked_focus_handle;
+            state.on_dismiss = self.on_dismiss;
+            state.sync_open(self.open, window, cx);
+        });
+
+        let open = state.read(cx).open;
+        let focus_handle = state.read(cx).focus_handle.clone();
+        let parent_view_id = window.current_view();
+        let trigger_bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::new(Cell::new(None));
+        let observed_trigger_bounds = trigger_bounds.clone();
+
+        let popup = Popup::new(self.id, self.trigger)
+            .refine_style(&self.style)
+            .anchor(self.anchor)
+            .offset(self.offset)
+            .when(self.auto_flip, |popup| popup.auto_flip())
+            .on_position(move |_, trigger| observed_trigger_bounds.set(Some(trigger)));
+
+        if !open {
+            return popup.into_any_element();
+        }
+
+        let body = self.content.map(|build| build(&state, window, cx));
+        let surface = v_flex()
+            .id("content")
+            .role(Role::Dialog)
+            .occlude()
+            .tab_group()
+            .track_focus(&focus_handle)
+            .key_context("PopoverContent")
+            .on_key_down(|event: &KeyDownEvent, window: &mut Window, _: &mut App| {
+                if event.keystroke.key == "enter" && !event.keystroke.modifiers.modified() {
+                    window.prevent_default();
+                }
+            })
+            .on_action(window.listener_for(&state, ControlledPopupState::on_action_cancel))
+            .when(self.appearance, |this| this.popover_style(cx).p_3())
+            .when_some(body, |this, body| this.child(body))
+            .when(self.overlay_closable, |this| {
+                let state = state.clone();
+                this.on_mouse_down_out(move |event, window, cx| {
+                    if trigger_bounds
+                        .get()
+                        .is_some_and(|bounds| bounds.contains(&event.position))
+                    {
+                        return;
+                    }
+                    state.update(cx, |state, cx| state.dismiss(window, cx));
+                    cx.notify(parent_view_id);
+                })
+            });
+
+        popup.content(surface).into_any_element()
+    }
 }

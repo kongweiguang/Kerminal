@@ -5,7 +5,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use gpui_kit::{
-    AnyElement, Context, Focusable as _, IntoElement, MouseButton, StyleRefinement, Window,
+    AnyElement, Context, Focusable as _, IntoElement, MouseButton, Window,
     assets::IconName,
     base::ElementExt as _,
     component::button::{Button, ButtonVariants as _},
@@ -20,12 +20,12 @@ use kerminal_domain::{files::FileEndpoint, identity::HostId};
 use crate::{
     features::host_picker::{
         HostPickerExternalKey, HostPickerGroup, HostPickerList, HostPickerListKeyboardState,
-        HostPickerListMessage, HostPickerOption, HostPickerPopoverConfig,
-        HostPickerSearchProjection, grouped_host_picker_options, handle_external_host_picker_key,
-        host_picker_popover,
+        HostPickerListMessage, HostPickerOption, HostPickerSearchProjection,
+        grouped_host_picker_options, handle_external_host_picker_key,
     },
     locale,
     theme::ThemeTokens,
+    ui_popup::ControlledPopup,
 };
 
 use super::super::{FilePaneSide, FilesPane};
@@ -196,25 +196,24 @@ pub(super) fn render_selector_header(
     let escape_input = trigger_input.clone();
     let expanded = pane.host_picker.expanded_side == Some(side);
     let owner = cx.entity().clone();
-    let picker_content =
-        move |_: &mut gpui_kit::component::popover::PopoverState,
-              _: &mut Window,
-              _: &mut Context<gpui_kit::component::popover::PopoverState>| {
-            sftp_host_picker_list(SftpHostPickerListProjection {
-                pane: owner.clone(),
-                side,
-                search_input: search_input.clone(),
-                keyboard_state: keyboard_state.clone(),
-                options: options.clone(),
-                groups: groups.clone(),
-                query: query.clone(),
-                loading,
-                show_loading_message,
-                error: error.clone(),
-                has_remote_options,
-                theme,
-            })
-        };
+    let picker_content = move |_: &gpui_kit::Entity<crate::ui_popup::ControlledPopupState>,
+                               _: &mut Window,
+                               _: &mut gpui_kit::App| {
+        sftp_host_picker_list(SftpHostPickerListProjection {
+            pane: owner.clone(),
+            side,
+            search_input: search_input.clone(),
+            keyboard_state: keyboard_state.clone(),
+            options: options.clone(),
+            groups: groups.clone(),
+            query: query.clone(),
+            loading,
+            show_loading_message,
+            error: error.clone(),
+            has_remote_options,
+            theme,
+        })
+    };
     let header_owner = cx.entity().clone();
     let pane_id = cx.entity_id().as_u64();
     let strip_state = window
@@ -572,30 +571,30 @@ pub(super) fn render_selector_header(
                         app.stop_propagation();
                     }
                 })
-                .child(host_picker_popover(HostPickerPopoverConfig {
-                    id: format!("files-sftp-host-picker-popover-{index}").into(),
-                    trigger: render_trigger(
-                        &trigger_input,
-                        side,
-                        pane.host_picker.target_pending[index],
-                        theme,
-                    ),
-                    // 输入框自行根据焦点和输入展开，鼠标定位光标不应切换弹层。
-                    mouse_button: None,
-                    open: pane.host_picker.expanded_side == Some(side),
-                    trigger_style: StyleRefinement::default()
-                        .w_full()
-                        .min_w(px(0.))
-                        .h(trigger_height),
-                    focus_handle: Some(focus_handle),
-                    on_open_change:
-                        move |open: &bool, window: &mut Window, app: &mut gpui_kit::App| {
-                            header_owner.update(app, |pane, cx| {
-                                pane.set_host_picker_open(side, *open, window, cx);
-                            });
-                        },
-                    content: picker_content,
-                })),
+                // 输入框自行根据焦点和输入展开，使用原生 Popup 组合的受控弹层，点击输入框定位光标不会关闭结果。
+                .child(
+                    ControlledPopup::new(
+                        format!("files-sftp-host-picker-popover-{index}"),
+                        render_trigger(
+                            &trigger_input,
+                            side,
+                            pane.host_picker.target_pending[index],
+                            theme,
+                        ),
+                    )
+                    .w_full()
+                    .min_w(px(0.))
+                    .h(trigger_height)
+                    .offset(px(6.))
+                    .open(expanded)
+                    .track_focus(&focus_handle)
+                    .on_dismiss(move |window, app| {
+                        header_owner.update(app, |pane, cx| {
+                            pane.set_host_picker_open(side, false, window, cx);
+                        });
+                    })
+                    .content(picker_content),
+                ),
         )
         .into_any_element()
 }

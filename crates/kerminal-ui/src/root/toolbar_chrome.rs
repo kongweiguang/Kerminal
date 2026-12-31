@@ -16,7 +16,6 @@ use gpui_kit::{
         Disableable as _, Icon, WindowExt as _,
         button::{Button, ButtonVariants as _},
         menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
-        popover::Popover,
     },
     div,
     prelude::*,
@@ -228,7 +227,7 @@ pub(super) fn render_toolbar_zone_elements(
 /// 按所在分区尺寸与变体渲染单个可拖拽工具栏按钮；工具缺少有效描述时返回 `None`。
 ///
 /// 所有按钮外层统一附加实景拖拽与目标投放监听，允许在同区直接换位或跨六区移动；
-/// `CreateHost` 使用 `trigger_on_mouse_down(false)` 的受控 `Popover`，避免按下拖动时误弹菜单；
+/// `CreateHost` 使用基于原生 `Popup` 的受控弹层，避免按下拖动时误弹菜单；
 /// `Settings` 与 `SftpWorkbench` 以 `selected` 反映对应标签页是否激活；`Tool` 复用统一抽屉/停靠激活路由。
 ///
 /// @author kongweiguang
@@ -891,9 +890,9 @@ fn trigger_command_palette(root: &mut RootView, window: &mut Window, cx: &mut Co
     );
 }
 
-/// 渲染新建/导入 `+` 工具栏按钮；使用点击触发的受控 `Popover` 兼容实景拖拽与下拉菜单。
+/// 渲染新建/导入 `+` 工具栏按钮；使用基于原生 `Popup` 的点击触发受控弹层兼容实景拖拽与下拉菜单。
 ///
-/// 只读恢复或连接服务不可用时直接禁用触发器避免展示空菜单；可用时改为 `trigger_on_mouse_down(false)`，
+/// 只读恢复或连接服务不可用时直接禁用触发器避免展示空菜单；可用时交由按钮 `on_click` 受控开关，
 /// 确保按下并拖动 `+` 按钮时平滑进入图标重排而不误弹菜单，单击则稳定切换新建/导入菜单。
 ///
 /// @author kongweiguang
@@ -935,53 +934,50 @@ fn render_create_host_button(
         return button.disabled(true).into_any_element();
     }
 
-    let button = button.on_click(cx.listener(|root, _: &ClickEvent, window, cx| {
-        cx.stop_propagation();
-        if root.workspace_modal_active(window, cx)
-            || root.quit_ready_intent.is_some()
-            || window.has_active_dialog(cx)
-            || window.has_active_prompt()
-        {
-            root.close_create_host_menu();
+    let button = button
+        .open(root.create_host_menu_open)
+        .on_click(cx.listener(|root, event: &ClickEvent, window, cx| {
+            cx.stop_propagation();
+            if root.workspace_modal_active(window, cx)
+                || root.quit_ready_intent.is_some()
+                || window.has_active_dialog(cx)
+                || window.has_active_prompt()
+            {
+                root.close_create_host_menu();
+                cx.notify();
+                return;
+            }
+            let suppressed = std::mem::take(&mut root.suppress_next_create_host_click);
+            if matches!(event, ClickEvent::Mouse(_)) && suppressed {
+                return;
+            }
+            if root.create_host_menu_open {
+                root.close_create_host_menu();
+            } else {
+                root.create_host_menu_open = true;
+            }
             cx.notify();
-            return;
-        }
-        if root.suppress_next_create_host_click {
-            root.suppress_next_create_host_click = false;
-            return;
-        }
-        if root.create_host_menu_open {
-            root.close_create_host_menu();
-        } else {
-            root.create_host_menu_open = true;
-        }
-        cx.notify();
-    }));
+        }));
 
     let root_entity = cx.entity();
-    let on_open_root = root_entity.clone();
+    let dismiss_root = root_entity.clone();
     let theme = ctx.theme;
-    Popover::new("workbench-create-host-popover")
+    crate::ui_popup::ControlledPopup::new("workbench-create-host-popover", button)
         .appearance(false)
         .overlay_closable(false)
         .anchor(toolbar_menu_anchor(zone))
+        .offset(px(4.))
         .auto_flip()
-        .trigger_on_mouse_down(false)
         .open(root.create_host_menu_open)
-        .on_open_change(move |open, _, app| {
-            on_open_root.update(app, |root, cx| {
-                if root.create_host_menu_open != *open {
-                    if *open {
-                        root.create_host_menu_open = true;
-                    } else {
-                        root.close_create_host_menu();
-                    }
+        .on_dismiss(move |_, app| {
+            dismiss_root.update(app, |root, cx| {
+                if root.create_host_menu_open || root.create_host_menu.is_some() {
+                    root.dismiss_create_host_menu();
                     cx.notify();
                 }
             });
         })
-        .trigger(button)
-        .content(move |_, window, cx| {
+        .content(move |popup_state, window, cx| {
             if let Some(menu) = root_entity.read(cx).create_host_menu.clone() {
                 return menu;
             }
@@ -994,18 +990,17 @@ fn render_create_host_button(
             });
             menu.focus_handle(cx).focus(window, cx);
 
-            let popover_state = cx.entity().downgrade();
+            let popup_state = popup_state.downgrade();
             let dismiss_root = root_entity.downgrade();
             window
                 .subscribe(&menu, cx, move |_, _: &DismissEvent, window, cx| {
-                    if let Some(popover_state) = popover_state.upgrade() {
-                        popover_state.update(cx, |state, cx| {
+                    if let Some(popup_state) = popup_state.upgrade() {
+                        popup_state.update(cx, |state, cx| {
                             state.dismiss(window, cx);
                         });
-                    }
-                    if let Some(root_entity) = dismiss_root.upgrade() {
+                    } else if let Some(root_entity) = dismiss_root.upgrade() {
                         root_entity.update(cx, |root, cx| {
-                            root.close_create_host_menu();
+                            root.dismiss_create_host_menu();
                             cx.notify();
                         });
                     }

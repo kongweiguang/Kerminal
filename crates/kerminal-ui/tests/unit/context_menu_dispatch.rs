@@ -147,3 +147,155 @@ fn nested_context_menu_opens_only_the_clicked_target(app: &mut TestAppContext) {
         });
     }
 }
+
+/// 受控原生 `Popup` 弹层：按下触发器不自动展开（兼容拖拽与输入框光标定位），点击触发器内保持打开，
+/// 点击外部或按 Escape 收起并归还前置焦点，卸载时自动释放全局 deferred context。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn controlled_popup_preserves_trigger_clicks_dismiss_and_focus_restore(app: &mut TestAppContext) {
+    use super::ControlledPopup;
+
+    struct ControlledPopupHarness {
+        open: bool,
+        opener_focus: FocusHandle,
+        inner_focus: FocusHandle,
+        dismisses: Rc<RefCell<usize>>,
+    }
+
+    impl Render for ControlledPopupHarness {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let view = cx.entity();
+            let dismisses = self.dismisses.clone();
+            let inner_focus = self.inner_focus.clone();
+            div().size_full().track_focus(&self.opener_focus).child(
+                ControlledPopup::new(
+                    "controlled-popup-test",
+                    div()
+                        .id("controlled-popup-trigger")
+                        .debug_selector(|| "controlled-popup-trigger".into())
+                        .size(px(80.)),
+                )
+                .size(px(80.))
+                .offset(px(6.))
+                .open(self.open)
+                .on_dismiss(move |_, cx| {
+                    *dismisses.borrow_mut() += 1;
+                    view.update(cx, |this, cx| {
+                        this.open = false;
+                        cx.notify();
+                    });
+                })
+                .content(move |_, _, _| {
+                    div()
+                        .id("controlled-popup-body")
+                        .debug_selector(|| "controlled-popup-body".into())
+                        .track_focus(&inner_focus)
+                        .size(px(60.))
+                }),
+            )
+        }
+    }
+
+    app.update(crate::init);
+    let dismisses = Rc::new(RefCell::new(0));
+    let (view, visual) = app.add_window_view({
+        let dismisses = dismisses.clone();
+        move |window, cx| {
+            let opener_focus = cx.focus_handle();
+            opener_focus.focus(window, cx);
+            ControlledPopupHarness {
+                open: false,
+                opener_focus,
+                inner_focus: cx.focus_handle(),
+                dismisses,
+            }
+        }
+    });
+    visual.run_until_parked();
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+
+    // Pressing the trigger directly must NOT open the popup (preserves drag/input behavior).
+    let trigger_center = visual
+        .debug_bounds("controlled-popup-trigger")
+        .expect("trigger rendered")
+        .center();
+    visual.simulate_mouse_down(trigger_center, MouseButton::Left, Default::default());
+    visual.simulate_mouse_up(trigger_center, MouseButton::Left, Default::default());
+    visual.run_until_parked();
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        visual.debug_bounds("controlled-popup-body").is_none(),
+        "mouse down on trigger must not auto-open a ControlledPopup"
+    );
+
+    // Controlled open mounts content and registers deferred context.
+    view.update(visual, |this, cx| {
+        this.open = true;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(visual.debug_bounds("controlled-popup-body").is_some());
+    visual.update(|_, cx| {
+        assert!(gpui_kit::base::GlobalState::is_in_deferred_context(cx));
+    });
+
+    // Clicking inside the trigger keeps the popup open (search Input caret repositioning).
+    visual.simulate_mouse_down(trigger_center, MouseButton::Left, Default::default());
+    visual.simulate_mouse_up(trigger_center, MouseButton::Left, Default::default());
+    visual.run_until_parked();
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        visual.debug_bounds("controlled-popup-body").is_some(),
+        "clicking inside trigger bounds must keep ControlledPopup open"
+    );
+    assert_eq!(*dismisses.borrow(), 0);
+
+    // Clicking outside dismisses and fires on_dismiss.
+    visual.simulate_mouse_down(
+        point(px(300.), px(300.)),
+        MouseButton::Left,
+        Default::default(),
+    );
+    visual.simulate_mouse_up(
+        point(px(300.), px(300.)),
+        MouseButton::Left,
+        Default::default(),
+    );
+    visual.run_until_parked();
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(visual.debug_bounds("controlled-popup-body").is_none());
+    assert_eq!(*dismisses.borrow(), 1);
+    visual.update(|_, cx| {
+        assert!(!gpui_kit::base::GlobalState::is_in_deferred_context(cx));
+    });
+
+    // Opening again, focusing content, and pressing Escape dismisses and restores opener focus.
+    visual.update(|window, cx| {
+        let opener_focus = view.read(cx).opener_focus.clone();
+        opener_focus.focus(window, cx);
+    });
+    view.update(visual, |this, cx| {
+        this.open = true;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    visual.update(|window, cx| {
+        let inner_focus = view.read(cx).inner_focus.clone();
+        inner_focus.focus(window, cx);
+        window.draw(cx).clear(cx);
+    });
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            view.read(cx).opener_focus.is_focused(window),
+            "Escape from popup content must restore previous focus"
+        );
+    });
+    assert!(visual.debug_bounds("controlled-popup-body").is_none());
+    assert_eq!(*dismisses.borrow(), 2);
+}

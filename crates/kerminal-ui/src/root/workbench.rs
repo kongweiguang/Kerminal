@@ -1080,6 +1080,15 @@ impl RootView {
         self.suppress_next_create_host_click = false;
         self.create_host_menu = None;
     }
+
+    /// 响应弹层外部点击或 Escape 收起新建/导入菜单：保留 `suppress_next_create_host_click`，
+    /// 让同一次指针按下落在 `+` 按钮上时，随后的鼠标抬起 `on_click` 消费该标记而不立刻重开菜单。
+    ///
+    /// @author kongweiguang
+    pub(super) fn dismiss_create_host_menu(&mut self) {
+        self.create_host_menu_open = false;
+        self.create_host_menu = None;
+    }
 }
 
 /// 工作台实景工具栏拖拽的活跃会话句柄：将源项绑定到预览实体生命周期，

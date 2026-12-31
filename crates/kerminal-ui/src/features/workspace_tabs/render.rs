@@ -1607,7 +1607,7 @@ impl Render for WorkspaceTabs {
                         cx.emit(WorkspaceTabsCreateEvent::Local);
                         cx.stop_propagation();
                     })),
-                mouse_button: Some(MouseButton::Right),
+                mouse_button: MouseButton::Right,
                 open: self.create_target_picker_open,
                 trigger_style: StyleRefinement::default()
                     .w(px(WORKSPACE_TAB_BUTTON_WIDTH))

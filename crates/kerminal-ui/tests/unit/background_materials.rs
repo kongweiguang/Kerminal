@@ -288,3 +288,74 @@ fn window_background_for_settings_matches_material_projection() {
         WindowBackgroundAppearance::Transparent
     );
 }
+
+/// `kerminal_ui::init` 注册的根表面插件在不修改 vendored `gpui-component` 的前提下，
+/// 保证非不透明窗口（透明/系统模糊）首帧及切换时根表面均为透明，不透明窗口保持主题实色。
+///
+/// @author kongweiguang
+#[gpui_kit::test]
+fn root_background_plugin_clears_surface_for_translucent_windows(
+    app: &mut gpui_kit::TestAppContext,
+) {
+    use gpui_kit::{
+        AppContext as _, Context, InteractiveElement as _, IntoElement, Render, Styled as _,
+        Window, base::RootPlugin as _, component::ActiveTheme as _, div, transparent_black,
+    };
+
+    struct EmptyView;
+    impl Render for EmptyView {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full()
+        }
+    }
+
+    app.update(crate::init);
+    let (root_entity, visual) = app.add_window_view(|window, cx| {
+        let view = cx.new(|_| EmptyView);
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    visual.update(|window, cx| {
+        let plugin = root_entity
+            .read(cx)
+            .plugin::<crate::WindowBackgroundRootPlugin>()
+            .expect("kerminal_ui::init must register WindowBackgroundRootPlugin");
+        assert!(
+            !plugin.read(cx).has_open_layers(cx),
+            "background plugin must not claim open layers during Inspector picking"
+        );
+
+        let theme_bg: gpui_kit::Fill = cx.theme().tokens.background.into();
+
+        // Opaque keeps gpui-component's solid theme background untouched.
+        let mut opaque_surface = div().id("root-opaque").bg(theme_bg.clone());
+        window.set_background_appearance(WindowBackgroundAppearance::Opaque);
+        plugin.update(cx, |plugin, cx| {
+            plugin.style(&mut opaque_surface, window, cx)
+        });
+        assert_eq!(opaque_surface.style().background, Some(theme_bg.clone()));
+
+        // Transparent & Blurred replace the solid theme background with transparent_black().
+        for appearance in [
+            WindowBackgroundAppearance::Transparent,
+            WindowBackgroundAppearance::Blurred,
+        ] {
+            let mut translucent_surface = div().id("root-translucent").bg(theme_bg.clone());
+            window.set_background_appearance(appearance);
+            plugin.update(cx, |plugin, cx| {
+                plugin.style(&mut translucent_surface, window, cx)
+            });
+            assert_eq!(
+                translucent_surface.style().background,
+                Some(transparent_black().into())
+            );
+        }
+
+        // Switching back to Opaque restores the solid theme background cleanly.
+        let mut restored_surface = div().id("root-restored").bg(theme_bg.clone());
+        window.set_background_appearance(WindowBackgroundAppearance::Opaque);
+        plugin.update(cx, |plugin, cx| {
+            plugin.style(&mut restored_surface, window, cx)
+        });
+        assert_eq!(restored_surface.style().background, Some(theme_bg));
+    });
+}
