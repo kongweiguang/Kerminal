@@ -252,13 +252,14 @@ impl ConfigurationStore {
         self.inner.index.set_hosts(catalog);
     }
 
-    /// 读取写穿内存索引中的主机分组快照；无活跃 watcher 时核对 `hosts/groups.toml` 元数据戳。
+    /// 读取写穿内存索引中的主机分组快照；始终核对单文件 `hosts/groups.toml` 元数据戳，
+    /// 避免活跃 watcher 120ms 防抖窗口内的外部改写或损坏返回陈旧快照。
     pub(crate) fn cached_groups(
         &self,
     ) -> Option<Arc<kerminal_application::connections::management::HostGroupSnapshot>> {
         let entry = self.inner.index.get_groups()?;
-        let fresh = (self.has_active_watcher() && entry.cached_with_watcher)
-            || index::EntryStamp::read(&self.inner.root.join("hosts/groups.toml")) == entry.stamp;
+        let fresh =
+            index::EntryStamp::read(&self.inner.root.join("hosts/groups.toml")) == entry.stamp;
         fresh.then(|| Arc::clone(&entry.value))
     }
 
@@ -882,15 +883,15 @@ impl ConfigurationChangeRepository for ConfigurationStore {
 #[async_trait::async_trait]
 impl SettingsRepository for ConfigurationStore {
     /// 把文件读取、revision 计算和 TOML 解码放在同一阻塞池任务中完成；命中内存索引时直接返回。
+    ///
+    /// 单文件 `settings.toml` 始终核对一次轻量 `EntryStamp`（len + mtime），防止活跃 watcher
+    /// 防抖窗口内的外部覆盖或损坏被陈旧缓存掩盖。
     async fn load_settings(&self) -> AppResult<VersionedSettings> {
         if self.ensure_transactions_absent_fast().is_ok()
             && let Some(entry) = self.inner.index.get_settings()
+            && index::EntryStamp::read(&self.inner.root.join("settings.toml")) == entry.stamp
         {
-            let fresh = (self.has_active_watcher() && entry.cached_with_watcher)
-                || index::EntryStamp::read(&self.inner.root.join("settings.toml")) == entry.stamp;
-            if fresh {
-                return Ok((*entry.value).clone());
-            }
+            return Ok((*entry.value).clone());
         }
         let store = self.clone();
         task::spawn_blocking(move || {
@@ -906,13 +907,20 @@ impl SettingsRepository for ConfigurationStore {
             );
             let stamp = index::EntryStamp::read(&store.inner.root.join("settings.toml"));
             let has_watcher = store.has_active_watcher();
-            let versioned = match toml_store.load(Path::new("settings.toml"))? {
+            let loaded = toml_store
+                .load(Path::new("settings.toml"))
+                .inspect_err(|_| {
+                    store.inner.index.invalidate_settings();
+                })?;
+            let versioned = match loaded {
                 None => VersionedSettings {
                     settings: SettingsSnapshot::default(),
                     revision: None,
                 },
                 Some(document) => VersionedSettings {
-                    settings: document.value.validated()?,
+                    settings: document.value.validated().inspect_err(|_| {
+                        store.inner.index.invalidate_settings();
+                    })?,
                     revision: Some(document.revision),
                 },
             };

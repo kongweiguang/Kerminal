@@ -241,6 +241,19 @@ async fn configuration_index_refreshes_on_external_watcher_invalidation() {
     assert_eq!(refreshed.len(), 1);
     assert_eq!(refreshed[0].id.as_str(), "ext-host");
 
+    // 活跃 watcher 防抖窗口内直接损坏 settings.toml，也必须立即被 EntryStamp 拦截并拒绝返回旧值。
+    let initial_settings = store.load_settings().await.expect("读取初始设置");
+    let saved_settings = store
+        .save_settings(initial_settings.settings, initial_settings.revision)
+        .await
+        .expect("写入合法 settings.toml");
+    assert!(saved_settings.revision.is_some());
+    fs::write(root.path().join("settings.toml"), b"[invalid =").expect("直接写入损坏设置");
+    assert!(
+        store.load_settings().await.is_err(),
+        "活跃 watcher 尚未触发失效时也必须检测 settings.toml 损坏"
+    );
+
     let deadline = Instant::now() + Duration::from_secs(5);
     watcher
         .shutdown_until(deadline)
