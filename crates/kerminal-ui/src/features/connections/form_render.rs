@@ -135,41 +135,325 @@ pub(super) fn render_editor(
     if panel.plugin_forms.has_active() || panel.plugin_forms.is_loading() {
         return render_plugin_host_editor(panel, theme, short, cx);
     }
-    match panel.active_editor_kind {
-        Some(ConnectionsEditorKind::Local) => {
-            if panel.local_hosts.editor.is_some() {
-                render_local_host_editor(panel, theme, compact, short, cx)
-            } else if panel.local_hosts.editor_load_intent.is_some() {
-                render_local_host_editor_load(panel, theme, compact, short, cx)
-            } else if panel.editor.is_some() {
-                render_remote_host_editor(panel, theme, compact, short, cx).into_any_element()
-            } else {
-                div().into_any_element()
-            }
+    let has_local = panel.local_hosts.editor.is_some();
+    let has_local_load = panel.local_hosts.editor_load_intent.is_some();
+    let has_remote = panel.editor.is_some();
+    if panel.active_editor_kind == Some(ConnectionsEditorKind::Local) {
+        if has_local {
+            return render_local_host_editor(panel, theme, compact, short, cx);
         }
-        Some(ConnectionsEditorKind::Remote) => {
-            if panel.editor.is_some() {
-                render_remote_host_editor(panel, theme, compact, short, cx).into_any_element()
-            } else if panel.local_hosts.editor.is_some() {
-                render_local_host_editor(panel, theme, compact, short, cx)
-            } else if panel.local_hosts.editor_load_intent.is_some() {
-                render_local_host_editor_load(panel, theme, compact, short, cx)
-            } else {
-                div().into_any_element()
-            }
+        if has_local_load {
+            return render_local_host_editor_load(panel, theme, compact, short, cx);
         }
-        None => {
-            if panel.editor.is_some() {
-                render_remote_host_editor(panel, theme, compact, short, cx).into_any_element()
-            } else if panel.local_hosts.editor.is_some() {
-                render_local_host_editor(panel, theme, compact, short, cx)
-            } else if panel.local_hosts.editor_load_intent.is_some() {
-                render_local_host_editor_load(panel, theme, compact, short, cx)
-            } else {
-                div().into_any_element()
-            }
+        if has_remote {
+            return render_remote_host_editor(panel, theme, compact, short, cx).into_any_element();
         }
+    } else if has_remote {
+        return render_remote_host_editor(panel, theme, compact, short, cx).into_any_element();
+    } else if has_local {
+        return render_local_host_editor(panel, theme, compact, short, cx);
+    } else if has_local_load {
+        return render_local_host_editor_load(panel, theme, compact, short, cx);
     }
+    div().into_any_element()
+}
+
+/// 三个编辑器底栏共用的单行消息槽容器，防止状态文案变化撑动操作按钮。
+/// @author kongweiguang
+fn editor_status_lane(
+    id: &'static str,
+    debug_selector: Option<&'static str>,
+    theme: ThemeTokens,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    div()
+        .id(id)
+        .when_some(debug_selector, |lane, sel| {
+            lane.debug_selector(move || sel.to_owned())
+        })
+        .flex_1()
+        .min_w(px(0.))
+        .h(theme.metrics.control_height)
+        .flex()
+        .items_center()
+}
+
+/// 远端与本地编辑器共用的可滚动正文视口外框，统一导航栏与内容区的收缩约束。
+/// @author kongweiguang
+fn editor_split_body(
+    wrapper_id: &'static str,
+    content_id: &'static str,
+    nav: gpui_kit::AnyElement,
+    page: impl IntoElement,
+    scroll: &gpui_kit::ScrollHandle,
+    compact: bool,
+) -> gpui_kit::AnyElement {
+    let editor_content = div()
+        .id(content_id)
+        .w_full()
+        .h_full()
+        .flex()
+        .flex_1()
+        .items_stretch()
+        .when(compact, |content| content.flex_col())
+        .min_h(px(0.))
+        .min_w(px(0.))
+        .overflow_hidden()
+        .child(nav)
+        .child(editor_scroll_viewport(page, scroll));
+    let content = div()
+        .id(wrapper_id)
+        .flex_1()
+        .min_h(px(0.))
+        .min_w(px(0.))
+        .overflow_hidden()
+        .flex()
+        .justify_center()
+        .items_stretch()
+        .child(editor_content);
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h(px(0.))
+        .overflow_hidden()
+        .child(content)
+        .into_any_element()
+}
+
+/// 统一创建编辑器详情气泡（探测结果、底栏消息与字段错误复用同一几何和滚动上限）。
+/// @author kongweiguang
+fn editor_detail_popover(
+    button_id: impl Into<String>,
+    icon: IconName,
+    a11y_label: gpui_kit::SharedString,
+    tooltip: gpui_kit::SharedString,
+    detail: gpui_kit::SharedString,
+    color: gpui_kit::Hsla,
+    theme: ThemeTokens,
+) -> Popover {
+    let button_id = button_id.into();
+    let popover_id = format!("{button_id}-popover");
+    Popover::new(popover_id)
+        .auto_flip()
+        .trigger(
+            Button::new(button_id)
+                .compact()
+                .size(theme.metrics.control_height)
+                .ghost()
+                .icon(icon)
+                .accessibility_label(a11y_label)
+                .tooltip(tooltip),
+        )
+        .content(move |_, _, _| {
+            div()
+                .w(rems(26.0))
+                .max_w(rems(26.0))
+                .max_h(rems(14.0))
+                .overflow_y_scrollbar()
+                .p_3()
+                .text_size(theme.text_xs)
+                .text_color(color)
+                .child(detail.clone())
+        })
+}
+
+/// 两个编辑器共用的只读/禁用协议标签，保持紧凑菜单与读回摘要显示一致。
+/// @author kongweiguang
+fn protocol_display_name(protocol: Option<RemoteProtocol>) -> &'static str {
+    match protocol {
+        Some(RemoteProtocol::Ssh) => "SSH",
+        Some(RemoteProtocol::Sftp) => "SFTP",
+        Some(RemoteProtocol::Rdp) => "RDP",
+        Some(RemoteProtocol::Telnet) => "Telnet",
+        Some(RemoteProtocol::Serial) => "Serial",
+        None => "Local",
+    }
+}
+
+/// 表单内只读或可交互下拉的统一尺寸与无障碍配置。
+/// @author kongweiguang
+fn editor_select_control<D>(
+    select: &gpui_kit::Entity<gpui_kit::component::select::SelectState<D>>,
+    a11y_label: gpui_kit::SharedString,
+    disabled: bool,
+    theme: ThemeTokens,
+) -> Select<D>
+where
+    D: gpui_kit::component::searchable_list::SearchableListDelegate + 'static,
+    <D::Item as gpui_kit::component::searchable_list::SearchableListItem>::Value: PartialEq + Clone,
+{
+    Select::new(select)
+        .w_full()
+        .h(theme.metrics.control_height)
+        .disabled(disabled)
+        .accessibility_label(a11y_label)
+}
+
+/// 统一表单下拉字段的高度、宽度与无障碍标签，避免各分组及串口线制重复装配。
+/// @author kongweiguang
+fn editor_select_field<D>(
+    label: gpui_kit::SharedString,
+    select: &gpui_kit::Entity<gpui_kit::component::select::SelectState<D>>,
+    a11y_label: gpui_kit::SharedString,
+    disabled: bool,
+    theme: ThemeTokens,
+    scope: &EditorFieldScope,
+) -> impl IntoElement
+where
+    D: gpui_kit::component::searchable_list::SearchableListDelegate + 'static,
+    <D::Item as gpui_kit::component::searchable_list::SearchableListItem>::Value: PartialEq + Clone,
+{
+    field(
+        label,
+        editor_select_control(select, a11y_label, disabled, theme),
+        theme,
+        scope,
+    )
+}
+
+/// 读取失败时共用的重试按钮壳，插件与本地配置加载页保持一致交互。
+/// @author kongweiguang
+fn editor_retry_load_button(
+    id: &'static str,
+    disabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
+) -> Button {
+    Button::new(id)
+        .compact()
+        .label(crate::locale::text("重试读取", "Retry loading"))
+        .disabled(disabled)
+        .on_click(on_click)
+}
+
+/// 统一未知保存态的“读回核对”与“采用读回配置”底栏按钮。
+/// @author kongweiguang
+fn editor_readback_button(
+    id: &'static str,
+    label: gpui_kit::SharedString,
+    disabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
+) -> Button {
+    Button::new(id)
+        .compact()
+        .label(label)
+        .disabled(disabled)
+        .on_click(on_click)
+}
+
+/// 统一插件、远端、本地编辑器主保存按钮的禁用与主色规则。
+/// @author kongweiguang
+fn editor_primary_save_button(
+    id: &'static str,
+    width: f32,
+    label: gpui_kit::SharedString,
+    disabled: bool,
+    theme: ThemeTokens,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
+) -> Button {
+    Button::new(id)
+        .debug_selector(move || id.to_owned())
+        .compact()
+        .w(rems(width))
+        .h(theme.metrics.control_height)
+        .flex_shrink_0()
+        .label(label)
+        .disabled(disabled)
+        .when(!disabled, Button::primary)
+        .on_click(on_click)
+}
+
+/// 侧栏与紧凑分类菜单共用的导航壳，统一尺寸、选中高亮、图标与标签轴线。
+/// @author kongweiguang
+fn section_nav_button(
+    id: String,
+    icon: AssetIconName,
+    label: gpui_kit::SharedString,
+    tooltip: Option<gpui_kit::SharedString>,
+    selected: bool,
+    disabled: bool,
+    theme: ThemeTokens,
+) -> Button {
+    let selector = id.clone();
+    Button::new(id)
+        .debug_selector(move || selector.clone())
+        .w_full()
+        .h(rems(2.5))
+        .compact()
+        .accessibility_label(label.clone())
+        .child(editor_navigation_content(icon, label, theme))
+        .when_some(tooltip, |button, tip| button.tooltip(tip))
+        .disabled(disabled)
+        .ghost()
+        .when(selected, |button| {
+            button
+                .secondary()
+                .selected(true)
+                .bg(theme.selected)
+                .text_color(theme.selected_foreground)
+        })
+}
+
+/// 窄窗下的分类下拉入口外框，本地与远端编辑器共用同一边框与调试选择器。
+/// @author kongweiguang
+fn compact_section_nav_container(
+    theme: ThemeTokens,
+    picker: impl IntoElement,
+) -> gpui_kit::AnyElement {
+    div()
+        .debug_selector(|| "connections-editor-section-heading".to_owned())
+        .px_4()
+        .py_1()
+        .border_b_1()
+        .border_color(theme.border)
+        .child(picker)
+        .into_any_element()
+}
+
+/// 常规窗口下的编辑器左侧分类栏外壳，统一宽度、背景与竖向滚动能力。
+/// @author kongweiguang
+fn editor_sidebar_nav<E: IntoElement>(
+    id: &'static str,
+    theme: ThemeTokens,
+    items: impl IntoIterator<Item = E>,
+) -> gpui_kit::AnyElement {
+    div()
+        .id(id)
+        .w(rems(10.0))
+        .max_h_full()
+        .overflow_y_scrollbar()
+        .flex_shrink_0()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .p_2()
+        .border_r_1()
+        .border_color(theme.border)
+        .bg(theme.sidebar)
+        .children(items)
+        .into_any_element()
+}
+
+/// 目标主机与跳板共享的认证方式选项表，避免中英文文案在两处漂移。
+/// @author kongweiguang
+fn auth_mode_options(
+    agent_label: gpui_kit::SharedString,
+) -> [(HostAuthenticationMode, gpui_kit::SharedString); 4] {
+    [
+        (HostAuthenticationMode::Agent, agent_label),
+        (
+            HostAuthenticationMode::Password,
+            crate::locale::text("密码", "Password"),
+        ),
+        (
+            HostAuthenticationMode::PrivateKey,
+            crate::locale::text("私钥", "Private key"),
+        ),
+        (
+            HostAuthenticationMode::NoAuth,
+            crate::locale::text("无认证", "No Auth"),
+        ),
+    ]
 }
 
 /// 四个编辑器入口共用的固定底栏容器，统一高度、内距与边界令牌。
@@ -274,32 +558,22 @@ fn render_plugin_host_editor(
         });
         page = page.child(status_strip(message, theme, load_error.is_some()));
         if load_error.is_some() {
-            page = page.child(
-                Button::new("connections-plugin-retry-load")
-                    .compact()
-                    .label(crate::locale::text("重试读取", "Retry loading"))
-                    .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
-                        panel.retry_plugin_host_load(cx);
-                    })),
-            );
+            page = page.child(editor_retry_load_button(
+                "connections-plugin-retry-load",
+                false,
+                cx.listener(|panel, _: &ClickEvent, _, cx| {
+                    panel.retry_plugin_host_load(cx);
+                }),
+            ));
         }
     } else if let Some(view) = panel.plugin_forms.view() {
         page = page.child(view);
     }
     let mut footer = editor_footer_bar(theme)
         .child(
-            div()
-                .id("connections-plugin-status-lane")
-                .flex_1()
-                .min_w(px(0.))
-                .h(theme.metrics.control_height)
-                .flex()
-                .items_center()
-                .children(render_editor_message_lane(
-                    panel.status.clone(),
-                    false,
-                    theme,
-                )),
+            editor_status_lane("connections-plugin-status-lane", None, theme).children(
+                render_editor_message_lane(panel.status.clone(), false, theme),
+            ),
         )
         .child(
             editor_cancel_button("connections-plugin-editor-cancel", blocked, cx)
@@ -309,32 +583,27 @@ fn render_plugin_host_editor(
                 .label(crate::locale::text("取消", "Cancel")),
         );
     if unknown {
-        footer = footer.child(
-            Button::new("connections-plugin-readback")
-                .compact()
-                .label(if reading {
-                    crate::locale::text("核对中…", "Reading back…")
-                } else {
-                    crate::locale::text("读回核对", "Read back")
-                })
-                .disabled(reading)
-                .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
-                    panel.readback_plugin_form(cx);
-                })),
-        );
+        footer = footer.child(editor_readback_button(
+            "connections-plugin-readback",
+            if reading {
+                crate::locale::text("核对中…", "Reading back…")
+            } else {
+                crate::locale::text("读回核对", "Read back")
+            },
+            reading,
+            cx.listener(|panel, _: &ClickEvent, _, cx| {
+                panel.readback_plugin_form(cx);
+            }),
+        ));
         if panel.plugin_forms.has_readback() {
-            footer = footer.child(
-                Button::new("connections-plugin-use-readback")
-                    .compact()
-                    .label(crate::locale::text(
-                        "采用读回配置",
-                        "Use stored configuration",
-                    ))
-                    .disabled(reading)
-                    .on_click(cx.listener(|panel, _: &ClickEvent, window, cx| {
-                        panel.use_plugin_readback(window, cx);
-                    })),
-            );
+            footer = footer.child(editor_readback_button(
+                "connections-plugin-use-readback",
+                crate::locale::text("采用读回配置", "Use stored configuration"),
+                reading,
+                cx.listener(|panel, _: &ClickEvent, window, cx| {
+                    panel.use_plugin_readback(window, cx);
+                }),
+            ));
         }
     }
     if !loading && panel.plugin_forms.supports_test() {
@@ -355,23 +624,20 @@ fn render_plugin_host_editor(
         );
     }
     if !loading {
-        footer = footer.child(
-            Button::new("connections-plugin-save")
-                .debug_selector(|| "connections-plugin-save".to_owned())
-                .compact()
-                .w(rems(10.0))
-                .h(theme.metrics.control_height)
-                .label(if panel.saving {
-                    crate::locale::text("保存中…", "Saving…")
-                } else {
-                    crate::locale::text("保存", "Save")
-                })
-                .disabled(readonly || busy)
-                .when(!readonly && !busy, Button::primary)
-                .on_click(cx.listener(|panel, _: &ClickEvent, window, cx| {
-                    panel.save_plugin_form(window, cx);
-                })),
-        );
+        footer = footer.child(editor_primary_save_button(
+            "connections-plugin-save",
+            10.0,
+            if panel.saving {
+                crate::locale::text("保存中…", "Saving…")
+            } else {
+                crate::locale::text("保存", "Save")
+            },
+            readonly || busy,
+            theme,
+            cx.listener(|panel, _: &ClickEvent, window, cx| {
+                panel.save_plugin_form(window, cx);
+            }),
+        ));
     }
     render_editor_frame(
         panel,
@@ -441,25 +707,7 @@ fn render_remote_host_editor(
         .map(|issue| issue.message.clone());
     let footer_message = panel.status.clone().or(validation_summary);
     let show_probe_status = footer_message.is_none();
-    let mut editor_content = div()
-        .id("connections-remote-editor-content")
-        .w_full()
-        .h_full()
-        .flex()
-        .flex_1()
-        .items_stretch()
-        .when(compact, |content| content.flex_col())
-        .min_h(px(0.))
-        .min_w(px(0.))
-        .overflow_hidden()
-        .child(render_editor_navigation(
-            editor,
-            active_section,
-            disabled,
-            theme,
-            compact,
-            cx,
-        ));
+    let nav = render_editor_navigation(editor, active_section, disabled, theme, compact, cx);
     let mut page = div()
         .id("connections-remote-editor-page")
         .debug_selector(|| "connections-editor-viewport".into())
@@ -470,55 +718,49 @@ fn render_remote_host_editor(
         .track_scroll(&editor.scroll_handle)
         .flex()
         .flex_col()
-        .gap_3();
-    page = page.p_5();
-    page = page.child(render_editor_section(
-        panel,
-        editor,
-        active_section,
-        disabled,
-        theme,
-        compact,
-        cx,
-    ));
+        .gap_3()
+        .p_5()
+        .child(render_editor_section(
+            panel,
+            editor,
+            active_section,
+            disabled,
+            theme,
+            compact,
+            cx,
+        ));
     if let Some(readback) = render_host_save_readback_summary(panel, theme) {
         page = page.child(readback);
     }
-    editor_content = editor_content.child(editor_scroll_viewport(page, &editor.scroll_handle));
-    let content = div()
-        .id("connections-editor-section-scroll")
-        .flex_1()
-        .min_h(px(0.))
-        .min_w(px(0.))
-        .overflow_hidden()
-        .flex()
-        .justify_center()
-        .items_stretch()
-        .child(editor_content);
+    let body = editor_split_body(
+        "connections-editor-section-scroll",
+        "connections-remote-editor-content",
+        nav,
+        page,
+        &editor.scroll_handle,
+        compact,
+    );
 
     let footer = editor_footer_bar(theme)
         .child(
-            div()
-                .id("connections-editor-status-lane")
-                .debug_selector(|| "connections-editor-status-lane".to_owned())
-                .flex_1()
-                .min_w(px(0.))
-                .h(theme.metrics.control_height)
-                .flex()
-                .items_center()
-                .children(render_editor_message_lane(
-                    footer_message,
-                    panel
-                        .editor
-                        .as_ref()
-                        .is_some_and(|editor| editor.validation_issue.is_some()),
-                    theme,
-                ))
-                .children(
-                    show_probe_status
-                        .then(|| render_probe_status(panel, theme))
-                        .flatten(),
-                ),
+            editor_status_lane(
+                "connections-editor-status-lane",
+                Some("connections-editor-status-lane"),
+                theme,
+            )
+            .children(render_editor_message_lane(
+                footer_message,
+                panel
+                    .editor
+                    .as_ref()
+                    .is_some_and(|editor| editor.validation_issue.is_some()),
+                theme,
+            ))
+            .children(
+                show_probe_status
+                    .then(|| render_probe_status(panel, theme))
+                    .flatten(),
+            ),
         )
         .child(
             editor_action_button(
@@ -529,33 +771,29 @@ fn render_remote_host_editor(
             .label(crate::locale::text("取消", "Cancel")),
         )
         .when(panel.save_outcome_unknown, |footer| {
+            let reviewing = panel.unknown_host_save_review_in_progress();
             footer
-                .child(
-                    Button::new("connections-editor-review-unknown-save")
-                        .compact()
-                        .label(if panel.unknown_host_save_review_in_progress() {
-                            crate::locale::text("核对中…", "Reading back…")
-                        } else {
-                            crate::locale::text("读回核对", "Read back")
-                        })
-                        .disabled(saving || panel.unknown_host_save_review_in_progress())
-                        .on_click(cx.listener(|panel, _: &ClickEvent, window, cx| {
-                            panel.review_unknown_host_save(window, cx);
-                        })),
-                )
+                .child(editor_readback_button(
+                    "connections-editor-review-unknown-save",
+                    if reviewing {
+                        crate::locale::text("核对中…", "Reading back…")
+                    } else {
+                        crate::locale::text("读回核对", "Read back")
+                    },
+                    saving || reviewing,
+                    cx.listener(|panel, _: &ClickEvent, window, cx| {
+                        panel.review_unknown_host_save(window, cx);
+                    }),
+                ))
                 .when(panel.unknown_host_save_readback_available(), |footer| {
-                    footer.child(
-                        Button::new("connections-editor-use-save-readback")
-                            .compact()
-                            .label(crate::locale::text(
-                                "采用读回配置",
-                                "Use stored configuration",
-                            ))
-                            .disabled(saving || panel.unknown_host_save_review_in_progress())
-                            .on_click(cx.listener(|panel, _: &ClickEvent, window, cx| {
-                                panel.use_host_save_readback(window, cx);
-                            })),
-                    )
+                    footer.child(editor_readback_button(
+                        "connections-editor-use-save-readback",
+                        crate::locale::text("采用读回配置", "Use stored configuration"),
+                        saving || reviewing,
+                        cx.listener(|panel, _: &ClickEvent, window, cx| {
+                            panel.use_host_save_readback(window, cx);
+                        }),
+                    ))
                 })
         })
         .children(render_conflict_reload_action(panel, cx))
@@ -566,37 +804,24 @@ fn render_remote_host_editor(
             theme,
             cx,
         ))
-        .child(
-            editor_action_button(Button::new("connections-editor-save"), theme)
-                .debug_selector(|| "connections-editor-save".to_owned())
-                .label(if saving {
-                    crate::locale::text("保存中…", "Saving…")
-                } else if panel.save_outcome_unknown {
-                    crate::locale::text("结果待核对", "Verify save result")
-                } else if panel.is_sftp_host_creation_flow() {
-                    crate::locale::text("保存并继续", "Save and continue")
-                } else {
-                    crate::locale::text("保存", "Save")
-                })
-                .disabled(
-                    readonly
-                        || saving
-                        || reloading
-                        || panel.probe_running
-                        || panel.save_outcome_unknown,
-                )
-                .when(
-                    !readonly
-                        && !saving
-                        && !reloading
-                        && !panel.probe_running
-                        && !panel.save_outcome_unknown,
-                    Button::primary,
-                )
-                .on_click(cx.listener(|panel, _: &ClickEvent, window, cx| {
-                    panel.save_editor(window, cx);
-                })),
-        );
+        .child(editor_primary_save_button(
+            "connections-editor-save",
+            EDITOR_ACTION_WIDTH_REM,
+            if saving {
+                crate::locale::text("保存中…", "Saving…")
+            } else if panel.save_outcome_unknown {
+                crate::locale::text("结果待核对", "Verify save result")
+            } else if panel.is_sftp_host_creation_flow() {
+                crate::locale::text("保存并继续", "Save and continue")
+            } else {
+                crate::locale::text("保存", "Save")
+            },
+            readonly || saving || reloading || panel.probe_running || panel.save_outcome_unknown,
+            theme,
+            cx.listener(|panel, _: &ClickEvent, window, cx| {
+                panel.save_editor(window, cx);
+            }),
+        ));
 
     render_editor_frame(
         panel,
@@ -613,15 +838,7 @@ fn render_remote_host_editor(
                 protocol_picker(panel, Some(protocol), disabled, theme, short, cx)
                     .into_any_element(),
             ),
-            body: div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h(px(0.))
-                .overflow_hidden()
-                .child(content)
-                .into_any_element(),
+            body,
             footer: footer.into_any_element(),
         },
         theme,
@@ -719,11 +936,12 @@ fn render_local_host_editor(
                 &field_scope,
             ))
             .child(group_field(
-                Select::new(&editor.group_select)
-                    .w_full()
-                    .h(theme.metrics.control_height)
-                    .disabled(disabled)
-                    .accessibility_label(crate::locale::text("主机分组", "Host group")),
+                editor_select_control(
+                    &editor.group_select,
+                    crate::locale::text("主机分组", "Host group"),
+                    disabled,
+                    theme,
+                ),
                 theme,
                 disabled,
                 &field_scope,
@@ -792,50 +1010,27 @@ fn render_local_host_editor(
     }
     page = page.child(properties);
 
-    let mut editor_content = div()
-        .id("connections-local-editor-content")
-        .w_full()
-        .h_full()
-        .flex()
-        .flex_1()
-        .items_stretch()
-        .when(compact, |content| content.flex_col())
-        .min_h(px(0.))
-        .min_w(px(0.))
-        .overflow_hidden()
-        .child(local_host_editor_navigation(
-            editor.section,
-            disabled,
-            theme,
-            compact,
-            cx,
-        ));
-    editor_content = editor_content.child(editor_scroll_viewport(page, &editor.scroll_handle));
-    let content = div()
-        .id("connections-local-editor-scroll")
-        .flex_1()
-        .min_h(px(0.))
-        .min_w(px(0.))
-        .overflow_hidden()
-        .flex()
-        .justify_center()
-        .items_stretch()
-        .child(editor_content);
+    let nav = local_host_editor_navigation(editor.section, disabled, theme, compact, cx);
+    let body = editor_split_body(
+        "connections-local-editor-scroll",
+        "connections-local-editor-content",
+        nav,
+        page,
+        &editor.scroll_handle,
+        compact,
+    );
     let footer = editor_footer_bar(theme)
         .child(
-            div()
-                .id("connections-local-editor-status-lane")
-                .debug_selector(|| "connections-local-editor-status-lane".to_owned())
-                .flex_1()
-                .min_w(px(0.))
-                .h(theme.metrics.control_height)
-                .flex()
-                .items_center()
-                .children(render_editor_message_lane(
-                    local_status,
-                    editor.validation_issue.is_some() || editor.external_conflict,
-                    theme,
-                )),
+            editor_status_lane(
+                "connections-local-editor-status-lane",
+                Some("connections-local-editor-status-lane"),
+                theme,
+            )
+            .children(render_editor_message_lane(
+                local_status,
+                editor.validation_issue.is_some() || editor.external_conflict,
+                theme,
+            )),
         )
         .child(
             editor_action_button(
@@ -846,22 +1041,22 @@ fn render_local_host_editor(
             .label(crate::locale::text("取消", "Cancel")),
         )
         .children(render_conflict_reload_action(panel, cx))
-        .child(
-            editor_action_button(Button::new("connections-local-editor-save"), theme)
-                .debug_selector(|| "connections-local-editor-save".to_owned())
-                .label(if saving {
-                    crate::locale::text("保存中…", "Saving…")
-                } else if panel.local_hosts.save_outcome_unknown {
-                    crate::locale::text("结果待核对", "Verify save result")
-                } else {
-                    crate::locale::text("保存", "Save")
-                })
-                .disabled(!can_save)
-                .when(can_save, Button::primary)
-                .on_click(cx.listener(|panel, _: &ClickEvent, window, cx| {
-                    panel.save_local_host(window, cx);
-                })),
-        );
+        .child(editor_primary_save_button(
+            "connections-local-editor-save",
+            EDITOR_ACTION_WIDTH_REM,
+            if saving {
+                crate::locale::text("保存中…", "Saving…")
+            } else if panel.local_hosts.save_outcome_unknown {
+                crate::locale::text("结果待核对", "Verify save result")
+            } else {
+                crate::locale::text("保存", "Save")
+            },
+            !can_save,
+            theme,
+            cx.listener(|panel, _: &ClickEvent, window, cx| {
+                panel.save_local_host(window, cx);
+            }),
+        ));
     render_editor_frame(
         panel,
         EditorFrame {
@@ -872,15 +1067,7 @@ fn render_local_host_editor(
             protocol_bar: Some(
                 protocol_picker(panel, None, disabled, theme, short, cx).into_any_element(),
             ),
-            body: div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h(px(0.))
-                .overflow_hidden()
-                .child(content)
-                .into_any_element(),
+            body,
             footer: footer.into_any_element(),
         },
         theme,
@@ -1102,7 +1289,7 @@ fn render_local_host_unknown_recovery(
         )
     };
 
-    let mut recovery = div()
+    let recovery = div()
         .id("connections-local-save-recovery")
         .w_full()
         .flex()
@@ -1110,6 +1297,8 @@ fn render_local_host_unknown_recovery(
         .gap_2()
         .child(status_strip(message.to_string(), theme, true));
     let mut actions = div().w_full().flex().flex_wrap().items_center().gap_2();
+    let readonly =
+        panel.recovery.mode == kerminal_domain::preferences::ConfigurationMode::ReadOnlyRecovery;
     if readback.is_some() {
         actions = actions
             .child(
@@ -1129,18 +1318,16 @@ fn render_local_host_unknown_recovery(
                     "unknown-keep-save-draft",
                     Button::new("connections-local-keep-save-draft")
                         .compact()
-                        .label(crate::locale::text("保留草稿并继续", "Keep draft and continue"))
-                        .disabled(
-                            in_flight
-                                || panel.recovery.mode
-                                    == kerminal_domain::preferences::ConfigurationMode::ReadOnlyRecovery,
-                        )
+                        .label(crate::locale::text(
+                            "保留草稿并继续",
+                            "Keep draft and continue",
+                        ))
+                        .disabled(in_flight || readonly)
                         .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
                             panel.continue_local_host_with_draft(cx);
                         })),
                 ),
             );
-        recovery = recovery.child(actions);
     } else if missing {
         actions = actions.child(
             scope.wrap(
@@ -1151,17 +1338,12 @@ fn render_local_host_unknown_recovery(
                         "保留草稿，重新比较保存",
                         "Keep draft for a fresh save",
                     ))
-                    .disabled(
-                        in_flight
-                            || panel.recovery.mode
-                                == kerminal_domain::preferences::ConfigurationMode::ReadOnlyRecovery,
-                    )
+                    .disabled(in_flight || readonly)
                     .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
                         panel.continue_local_host_with_draft(cx);
                     })),
             ),
         );
-        recovery = recovery.child(actions);
     } else {
         actions = actions.child(
             scope.wrap(
@@ -1179,9 +1361,8 @@ fn render_local_host_unknown_recovery(
                     })),
             ),
         );
-        recovery = recovery.child(actions);
     }
-    recovery.into_any_element()
+    recovery.child(actions).into_any_element()
 }
 
 /// 编辑或复制的数据正在按稳定 ID 读取时保留统一弹层，并提供取消或安全重试而不落空白表单。
@@ -1230,15 +1411,13 @@ fn render_local_host_editor_load(
         .gap_3()
         .child(status_strip(message, theme, !pending));
     if !pending {
-        page = page.child(
-            Button::new("connections-local-editor-retry-load")
-                .compact()
-                .label(crate::locale::text("重试读取", "Retry loading"))
-                .disabled(disabled)
-                .on_click(cx.listener(|panel, _: &ClickEvent, window, cx| {
-                    panel.retry_local_host_editor_load(window, cx);
-                })),
-        );
+        page = page.child(editor_retry_load_button(
+            "connections-local-editor-retry-load",
+            disabled,
+            cx.listener(|panel, _: &ClickEvent, window, cx| {
+                panel.retry_local_host_editor_load(window, cx);
+            }),
+        ));
     }
     let content = div()
         .id("connections-local-editor-load-content")
@@ -1299,78 +1478,52 @@ fn local_host_editor_navigation(
     ];
     if compact {
         let panel_entity = cx.entity().clone();
-        return div()
-            .debug_selector(|| "connections-editor-section-heading".to_owned())
-            .px_4()
-            .py_1()
-            .border_b_1()
-            .border_color(theme.border)
-            .child(
-                editor_section_picker(
-                    "connections-local-editor-section-picker",
-                    local_section_icon(selected),
-                    local_section_label(selected),
-                    disabled,
-                    theme,
-                )
-                .dropdown_menu(move |menu, _, _| {
-                    let mut menu = crate::ui_popup::dropdown_menu(menu, theme);
-                    for section in sections {
-                        let panel_entity = panel_entity.clone();
-                        menu = menu.item(
-                            PopupMenuItem::new(local_section_label(section))
-                                .icon(local_section_icon(section))
-                                .checked(section == selected)
-                                .on_click(move |_, window, app| {
-                                    panel_entity.update(app, |panel, cx| {
-                                        panel.select_local_host_section(section, window, cx)
-                                    });
-                                }),
-                        );
-                    }
-                    menu
-                }),
+        return compact_section_nav_container(
+            theme,
+            editor_section_picker(
+                "connections-local-editor-section-picker",
+                local_section_icon(selected),
+                local_section_label(selected),
+                disabled,
+                theme,
             )
-            .into_any_element();
+            .dropdown_menu(move |menu, _, _| {
+                let mut menu = crate::ui_popup::dropdown_menu(menu, theme);
+                for section in sections {
+                    let panel_entity = panel_entity.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(local_section_label(section))
+                            .icon(local_section_icon(section))
+                            .checked(section == selected)
+                            .on_click(move |_, window, app| {
+                                panel_entity.update(app, |panel, cx| {
+                                    panel.select_local_host_section(section, window, cx)
+                                });
+                            }),
+                    );
+                }
+                menu
+            }),
+        );
     }
-    div()
-        .id("connections-local-editor-navigation")
-        .w(rems(10.0))
-        .flex_shrink_0()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .p_2()
-        .border_r_1()
-        .border_color(theme.border)
-        .bg(theme.sidebar)
-        .children(sections.into_iter().map(|section| {
-            let label = local_section_label(section);
-            Button::new(format!("connections-local-editor-section-{section:?}"))
-                .debug_selector(move || format!("connections-local-editor-section-{section:?}"))
-                .w_full()
-                .h(rems(2.5))
-                .compact()
-                .accessibility_label(label.clone())
-                .child(editor_navigation_content(
-                    local_section_icon(section),
-                    label,
-                    theme,
-                ))
-                .disabled(disabled)
-                .ghost()
-                .when(section == selected, |button| {
-                    button
-                        .secondary()
-                        .selected(true)
-                        .bg(theme.selected)
-                        .text_color(theme.selected_foreground)
-                })
-                .on_click(cx.listener(move |panel, _: &ClickEvent, window, cx| {
-                    panel.select_local_host_section(section, window, cx)
-                }))
-        }))
-        .into_any_element()
+    editor_sidebar_nav(
+        "connections-local-editor-navigation",
+        theme,
+        sections.into_iter().map(|section| {
+            section_nav_button(
+                format!("connections-local-editor-section-{section:?}"),
+                local_section_icon(section),
+                local_section_label(section),
+                None,
+                section == selected,
+                disabled,
+                theme,
+            )
+            .on_click(cx.listener(move |panel, _: &ClickEvent, window, cx| {
+                panel.select_local_host_section(section, window, cx)
+            }))
+        }),
+    )
 }
 
 /// 分类标签集中管理，菜单与侧栏的可访问名称保持一致。
@@ -1756,83 +1909,53 @@ fn render_editor_navigation(
             return div().into_any_element();
         }
         let panel_entity = cx.entity().clone();
-        return div()
-            .debug_selector(|| "connections-editor-section-heading".to_owned())
-            .px_4()
-            .py_1()
-            .border_b_1()
-            .border_color(theme.border)
-            .child(
-                editor_section_picker(
-                    "connections-editor-section-picker",
-                    editor_section_icon(editor.protocol, selected),
-                    protocol_section_label(editor.protocol, selected),
-                    disabled,
-                    theme,
-                )
-                .dropdown_menu(move |menu, _, _| {
-                    let mut menu = crate::ui_popup::dropdown_menu(menu, theme);
-                    for section in sections.iter().copied() {
-                        let panel_entity = panel_entity.clone();
-                        menu = menu.item(
-                            PopupMenuItem::new(protocol_section_label(protocol, section))
-                                .icon(editor_section_icon(protocol, section))
-                                .checked(section == selected)
-                                .on_click(move |_, window, app| {
-                                    panel_entity.update(app, |panel, cx| {
-                                        panel.select_editor_section(section, window, cx);
-                                    });
-                                }),
-                        );
-                    }
-                    menu
-                }),
+        return compact_section_nav_container(
+            theme,
+            editor_section_picker(
+                "connections-editor-section-picker",
+                editor_section_icon(editor.protocol, selected),
+                protocol_section_label(editor.protocol, selected),
+                disabled,
+                theme,
             )
-            .into_any_element();
+            .dropdown_menu(move |menu, _, _| {
+                let mut menu = crate::ui_popup::dropdown_menu(menu, theme);
+                for section in sections.iter().copied() {
+                    let panel_entity = panel_entity.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(protocol_section_label(protocol, section))
+                            .icon(editor_section_icon(protocol, section))
+                            .checked(section == selected)
+                            .on_click(move |_, window, app| {
+                                panel_entity.update(app, |panel, cx| {
+                                    panel.select_editor_section(section, window, cx);
+                                });
+                            }),
+                    );
+                }
+                menu
+            }),
+        );
     }
-    div()
-        .id("connections-editor-navigation")
-        .w(rems(10.0))
-        .max_h_full()
-        .overflow_y_scrollbar()
-        .flex_shrink_0()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .p_2()
-        .border_r_1()
-        .border_color(theme.border)
-        .bg(theme.sidebar)
-        .children(sections.into_iter().map(|section| {
-            let label = protocol_section_label(protocol, section);
+    editor_sidebar_nav(
+        "connections-editor-navigation",
+        theme,
+        sections.into_iter().map(|section| {
             let (_, detail) = editor_section_label(section);
-            let button = Button::new(format!("connections-editor-section-{section:?}"))
-                .debug_selector(move || format!("connections-editor-section-{section:?}"))
-                .w_full()
-                .h(rems(2.5))
-                .compact()
-                .accessibility_label(label.clone())
-                .child(editor_navigation_content(
-                    editor_section_icon(protocol, section),
-                    label,
-                    theme,
-                ))
-                .tooltip(detail)
-                .disabled(disabled);
-            let button = if section == selected {
-                button
-                    .secondary()
-                    .selected(true)
-                    .bg(theme.selected)
-                    .text_color(theme.selected_foreground)
-            } else {
-                button.ghost()
-            };
-            button.on_click(cx.listener(move |panel, _: &ClickEvent, window, cx| {
+            section_nav_button(
+                format!("connections-editor-section-{section:?}"),
+                editor_section_icon(protocol, section),
+                protocol_section_label(protocol, section),
+                Some(detail),
+                section == selected,
+                disabled,
+                theme,
+            )
+            .on_click(cx.listener(move |panel, _: &ClickEvent, window, cx| {
                 panel.select_editor_section(section, window, cx);
             }))
-        }))
-        .into_any_element()
+        }),
+    )
 }
 
 /// 串口参数独立命名，分类仍复用原有状态枚举以保持校验定位与焦点路由一致。
@@ -2080,34 +2203,15 @@ fn render_probe_status(
     } else {
         theme.foreground
     };
-    let popover = Popover::new("connections-editor-probe-details-popover")
-        .auto_flip()
-        .trigger(
-            Button::new("connections-editor-probe-details")
-                .compact()
-                .size(theme.metrics.control_height)
-                .ghost()
-                .icon(IconName::Info)
-                .accessibility_label(crate::locale::text(
-                    "查看连接测试详情",
-                    "View connection test details",
-                ))
-                .tooltip(crate::locale::text("查看详情", "View details")),
-        )
-        .content(move |_, _, _| {
-            div()
-                .w(rems(26.0))
-                .max_w(rems(26.0))
-                .max_h(rems(14.0))
-                .overflow_y_scrollbar()
-                .p_3()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .text_size(theme.text_xs)
-                .text_color(detail_color)
-                .child(detail.clone())
-        });
+    let popover = editor_detail_popover(
+        "connections-editor-probe-details",
+        IconName::Info,
+        crate::locale::text("查看连接测试详情", "View connection test details"),
+        crate::locale::text("查看详情", "View details"),
+        detail,
+        detail_color,
+        theme,
+    );
     Some(
         div()
             .flex_1()
@@ -2336,14 +2440,9 @@ fn render_host_save_readback_summary(
             "Current stored configuration",
         ));
     if snapshot.exists {
-        let protocol = match snapshot.protocol {
-            Some(RemoteProtocol::Ssh) => "SSH",
-            Some(RemoteProtocol::Sftp) => "SFTP",
-            Some(RemoteProtocol::Rdp) => "RDP",
-            Some(RemoteProtocol::Telnet) => "Telnet",
-            Some(RemoteProtocol::Serial) => "Serial",
-            None => "",
-        };
+        let protocol = snapshot
+            .protocol
+            .map_or("", |p| protocol_display_name(Some(p)));
         card = card
             .child(format!(
                 "{} · {protocol}",
@@ -2402,30 +2501,16 @@ fn render_editor_message_lane(
     theme: ThemeTokens,
 ) -> Option<gpui_kit::AnyElement> {
     let message = message?;
-    let detail = message.clone();
     let color = if error { theme.error } else { theme.muted };
-    let details = Popover::new("connections-editor-message-details-popover")
-        .auto_flip()
-        .trigger(
-            Button::new("connections-editor-message-details")
-                .compact()
-                .size(theme.metrics.control_height)
-                .ghost()
-                .icon(IconName::Info)
-                .accessibility_label(crate::locale::text("查看状态详情", "View status details"))
-                .tooltip(crate::locale::text("查看详情", "View details")),
-        )
-        .content(move |_, _, _| {
-            div()
-                .w(rems(26.0))
-                .max_w(rems(26.0))
-                .max_h(rems(14.0))
-                .overflow_y_scrollbar()
-                .p_3()
-                .text_size(theme.text_xs)
-                .text_color(color)
-                .child(detail.clone())
-        });
+    let details = editor_detail_popover(
+        "connections-editor-message-details",
+        IconName::Info,
+        crate::locale::text("查看状态详情", "View status details"),
+        crate::locale::text("查看详情", "View details"),
+        message.clone().into(),
+        color,
+        theme,
+    );
     Some(
         div()
             .flex_1()
@@ -2606,14 +2691,7 @@ fn protocol_picker(
             .as_ref()
             .and_then(|active| plugin_options.iter().find(|(id, _)| id == active))
             .map(|(_, title)| title.clone())
-            .unwrap_or_else(|| match selected {
-                Some(RemoteProtocol::Ssh) => "SSH".into(),
-                Some(RemoteProtocol::Sftp) => "SFTP".into(),
-                Some(RemoteProtocol::Rdp) => "RDP".into(),
-                Some(RemoteProtocol::Telnet) => "Telnet".into(),
-                Some(RemoteProtocol::Serial) => "Serial".into(),
-                None => "Local".into(),
-            });
+            .unwrap_or_else(|| protocol_display_name(selected).into());
         return Button::new("connections-compact-protocol")
             .debug_selector(|| "connections-compact-protocol".to_owned())
             .compact()
@@ -2841,24 +2919,7 @@ fn render_ssh_auth(
     let field_scope = host_editor_scope(editor, "authentication");
     let mode = editor.authentication_mode;
     let panel_entity = cx.entity().clone();
-    let options = [
-        (
-            HostAuthenticationMode::Agent,
-            crate::locale::text("SSH Agent", "SSH Agent"),
-        ),
-        (
-            HostAuthenticationMode::Password,
-            crate::locale::text("密码", "Password"),
-        ),
-        (
-            HostAuthenticationMode::PrivateKey,
-            crate::locale::text("私钥", "Private key"),
-        ),
-        (
-            HostAuthenticationMode::NoAuth,
-            crate::locale::text("无认证", "No Auth"),
-        ),
-    ];
+    let options = auth_mode_options(crate::locale::text("SSH Agent", "SSH Agent"));
     let selected_label = options
         .iter()
         .find(|(candidate, _)| *candidate == mode)
@@ -3494,43 +3555,35 @@ fn render_serial_line_options(
         .flex()
         .flex_col()
         .gap_2()
-        .child(field(
+        .child(editor_select_field(
             crate::locale::text("数据位", "Data bits"),
-            Select::new(&editor.serial_data_bits_select)
-                .w_full()
-                .h(theme.metrics.control_height)
-                .disabled(disabled)
-                .accessibility_label(crate::locale::text("数据位", "Data bits")),
+            &editor.serial_data_bits_select,
+            crate::locale::text("数据位", "Data bits"),
+            disabled,
             theme,
             &field_scope,
         ))
-        .child(field(
+        .child(editor_select_field(
             crate::locale::text("停止位", "Stop bits"),
-            Select::new(&editor.serial_stop_bits_select)
-                .w_full()
-                .h(theme.metrics.control_height)
-                .disabled(disabled)
-                .accessibility_label(crate::locale::text("停止位", "Stop bits")),
+            &editor.serial_stop_bits_select,
+            crate::locale::text("停止位", "Stop bits"),
+            disabled,
             theme,
             &field_scope,
         ))
-        .child(field(
+        .child(editor_select_field(
             crate::locale::text("校验", "Parity"),
-            Select::new(&editor.serial_parity_select)
-                .w_full()
-                .h(theme.metrics.control_height)
-                .disabled(disabled)
-                .accessibility_label(crate::locale::text("校验方式", "Parity")),
+            &editor.serial_parity_select,
+            crate::locale::text("校验方式", "Parity"),
+            disabled,
             theme,
             &field_scope,
         ))
-        .child(field(
+        .child(editor_select_field(
             crate::locale::text("流控", "Flow control"),
-            Select::new(&editor.serial_flow_select)
-                .w_full()
-                .h(theme.metrics.control_height)
-                .disabled(disabled)
-                .accessibility_label(crate::locale::text("流控方式", "Flow control")),
+            &editor.serial_flow_select,
+            crate::locale::text("流控方式", "Flow control"),
+            disabled,
             theme,
             &field_scope,
         ))
@@ -3827,55 +3880,26 @@ fn render_jump(
                 ),
         )
         .child(
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(input_field(
-                    crate::locale::text("名称", "Name"),
-                    Input::new(&jump.name).disabled(disabled).w_full(),
-                    theme,
-                    &field_scope,
-                ))
-                .child(input_field(
-                    crate::locale::text("地址", "Address"),
-                    Input::new(&jump.host).disabled(disabled).w_full(),
-                    theme,
-                    &field_scope,
-                ))
-                .child(input_field(
-                    crate::locale::text("端口", "Port"),
-                    Input::new(&jump.port).disabled(disabled).w_full(),
-                    theme,
-                    &field_scope,
-                ))
-                .child(input_field(
-                    crate::locale::text("用户名", "Username"),
-                    Input::new(&jump.username).disabled(disabled).w_full(),
-                    theme,
-                    &field_scope,
-                )),
+            div().w_full().flex().flex_col().gap_3().children(
+                [
+                    (crate::locale::text("名称", "Name"), &jump.name),
+                    (crate::locale::text("地址", "Address"), &jump.host),
+                    (crate::locale::text("端口", "Port"), &jump.port),
+                    (crate::locale::text("用户名", "Username"), &jump.username),
+                ]
+                .into_iter()
+                .map(|(label, input)| {
+                    input_field(
+                        label,
+                        Input::new(input).disabled(disabled).w_full(),
+                        theme,
+                        &field_scope,
+                    )
+                }),
+            ),
         );
     let mode = jump.authentication_mode;
-    let options = [
-        (
-            HostAuthenticationMode::Agent,
-            crate::locale::text("Agent", "Agent"),
-        ),
-        (
-            HostAuthenticationMode::Password,
-            crate::locale::text("密码", "Password"),
-        ),
-        (
-            HostAuthenticationMode::PrivateKey,
-            crate::locale::text("私钥", "Private key"),
-        ),
-        (
-            HostAuthenticationMode::NoAuth,
-            crate::locale::text("无认证", "No Auth"),
-        ),
-    ];
+    let options = auth_mode_options(crate::locale::text("Agent", "Agent"));
     card = card.child(
         field_scope.wrap(
             "authentication-mode",
@@ -3998,33 +4022,16 @@ fn with_validation_issue(
     };
     let mut row = row.id(("connections-validation-field", field as usize));
     if let Some(issue) = issue {
-        let detail = issue.message.clone();
         let id = field as usize;
-        let details = Popover::new(format!("connections-validation-{id}-details-popover"))
-            .auto_flip()
-            .trigger(
-                Button::new(format!("connections-validation-{id}-details"))
-                    .compact()
-                    .size(theme.metrics.control_height)
-                    .ghost()
-                    .icon(IconName::CircleAlert)
-                    .accessibility_label(crate::locale::text(
-                        "查看字段错误详情",
-                        "View field error details",
-                    ))
-                    .tooltip(crate::locale::text("查看错误详情", "View error details")),
-            )
-            .content(move |_, _, _| {
-                div()
-                    .w(rems(26.0))
-                    .max_w(rems(26.0))
-                    .max_h(rems(14.0))
-                    .overflow_y_scrollbar()
-                    .p_3()
-                    .text_size(theme.text_xs)
-                    .text_color(theme.error)
-                    .child(detail.clone())
-            });
+        let details = editor_detail_popover(
+            format!("connections-validation-{id}-details"),
+            IconName::CircleAlert,
+            crate::locale::text("查看字段错误详情", "View field error details"),
+            crate::locale::text("查看错误详情", "View error details"),
+            issue.message.clone().into(),
+            theme.error,
+            theme,
+        );
         row = row.anchor_scroll(Some(editor.validation_anchor.clone()));
         detail_slot = detail_slot.child(details);
     }

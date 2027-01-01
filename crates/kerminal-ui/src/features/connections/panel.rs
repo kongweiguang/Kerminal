@@ -3849,6 +3849,24 @@ impl ConnectionsPanel {
         cx.notify();
     }
 
+    /// 分组删除与级联删除共用的冲突/未知结果收尾，清理待确认状态并触发双列表刷新。
+    /// @author kongweiguang
+    fn complete_group_deletion_refresh(
+        &mut self,
+        message: String,
+        clear_conflict: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.pending_group_deletion = None;
+        self.status_after_reload = Some(message.clone());
+        if clear_conflict {
+            self.external_conflict = false;
+        }
+        self.reload(cx);
+        self.reload_local_hosts(cx);
+        cx.emit(ConnectionsEvent::GroupDeletionFinished { message });
+    }
+
     /// 事务回执只更新分组快照和未分组提示；结果未知时由上层读取恢复，不补发事务。
     ///
     /// @author kongweiguang
@@ -3875,13 +3893,9 @@ impl ConnectionsPanel {
                     )
                     .to_string()
                 };
-                self.pending_group_deletion = None;
                 self.groups = receipt.groups.groups;
                 self.group_revision = receipt.groups.revision;
-                self.status_after_reload = Some(message.clone());
-                self.reload(cx);
-                self.reload_local_hosts(cx);
-                cx.emit(ConnectionsEvent::GroupDeletionFinished { message });
+                self.complete_group_deletion_refresh(message, false, cx);
             }
             Err(error)
                 if matches!(
@@ -3894,12 +3908,7 @@ impl ConnectionsPanel {
                 } else {
                     crate::locale::text("分组或主机配置已变化；列表已刷新，请重新确认操作。", "Group or host configuration changed. The lists were refreshed; confirm the operation again if needed.").to_string()
                 };
-                self.pending_group_deletion = None;
-                self.status_after_reload = Some(message.clone());
-                self.external_conflict = false;
-                self.reload(cx);
-                self.reload_local_hosts(cx);
-                cx.emit(ConnectionsEvent::GroupDeletionFinished { message });
+                self.complete_group_deletion_refresh(message, true, cx);
             }
             Err(error) => {
                 let message = localized_error(&error);
@@ -3941,10 +3950,7 @@ impl ConnectionsPanel {
                 }
                 self.groups = receipt.groups.groups;
                 self.group_revision = receipt.groups.revision;
-                self.status_after_reload = Some(message.clone());
-                self.reload(cx);
-                self.reload_local_hosts(cx);
-                cx.emit(ConnectionsEvent::GroupDeletionFinished { message });
+                self.complete_group_deletion_refresh(message, false, cx);
             }
             Err(error)
                 if matches!(
@@ -3965,12 +3971,7 @@ impl ConnectionsPanel {
                     )
                     .to_string()
                 };
-                self.pending_group_deletion = None;
-                self.status_after_reload = Some(message.clone());
-                self.external_conflict = false;
-                self.reload(cx);
-                self.reload_local_hosts(cx);
-                cx.emit(ConnectionsEvent::GroupDeletionFinished { message });
+                self.complete_group_deletion_refresh(message, true, cx);
             }
             Err(error) => {
                 let message = localized_error(&error);
@@ -6696,15 +6697,10 @@ fn group_cascade_deletion_notice(receipt: &HostGroupCascadeDeletionReceipt) -> S
             format!(
                 "分组及组内 {deleted} 台主机已删除；{remaining} 项凭据仍被其他主机引用或尚未确认清理。"
             ),
-            if deleted == 1 {
-                format!(
-                    "Group and 1 host were deleted; {remaining} credential references remain in use or could not be confirmed as cleaned."
-                )
-            } else {
-                format!(
-                    "Group and {deleted} hosts were deleted; {remaining} credential references remain in use or could not be confirmed as cleaned."
-                )
-            },
+            format!(
+                "Group and {deleted} {} were deleted; {remaining} credential references remain in use or could not be confirmed as cleaned.",
+                if deleted == 1 { "host" } else { "hosts" }
+            ),
         )
         .to_string(),
     }

@@ -491,7 +491,10 @@ impl PreferencesPanel {
                                 Button::new("sync-pick-folder")
                                     .compact()
                                     .outline()
-                                    .icon(Icon::new(IconName::FolderOpen).size(px(14.)))
+                                    .icon(
+                                        Icon::new(IconName::FolderOpen)
+                                            .size(theme.metrics.icon_size),
+                                    )
                                     .label(crate::locale::text("选择文件夹…", "Browse…"))
                                     .disabled(busy || service_missing)
                                     .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
@@ -561,7 +564,7 @@ impl PreferencesPanel {
                                         .custom(super::render_settings::settings_ghost_variant(
                                             theme, cx,
                                         ))
-                                        .icon(Icon::new(IconName::KeyRound).size(px(14.)))
+                                        .icon(Icon::new(IconName::KeyRound).size(theme.metrics.icon_size))
                                         .label(crate::locale::text("生成恢复码", "Generate code"))
                                         .disabled(busy || service_missing)
                                         .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
@@ -626,7 +629,7 @@ impl PreferencesPanel {
                                             } else {
                                                 IconName::Copy
                                             })
-                                            .size(px(14.)),
+                                            .size(theme.metrics.icon_size),
                                         )
                                         .label(if copied_code {
                                             crate::locale::text("已复制", "Copied")
@@ -670,7 +673,7 @@ impl PreferencesPanel {
                         Button::new("sync-probe-connection")
                             .compact()
                             .outline()
-                            .icon(Icon::new(IconName::Activity).size(px(14.)))
+                            .icon(Icon::new(IconName::Activity).size(theme.metrics.icon_size))
                             .label(if probing {
                                 crate::locale::text("测试中…", "Testing…")
                             } else {
@@ -702,7 +705,7 @@ impl PreferencesPanel {
                                 Button::new("sync-setup-submit")
                                     .compact()
                                     .primary()
-                                    .icon(Icon::new(IconName::RefreshCw).size(px(14.)))
+                                    .icon(Icon::new(IconName::RefreshCw).size(theme.metrics.icon_size))
                                     .label(if busy {
                                         crate::locale::text("同步中…", "Syncing…")
                                     } else if configured_enabled {

@@ -594,76 +594,59 @@ impl PreferencesPanel {
             .collect::<Vec<_>>();
         let has_issues = !issue_rows.is_empty() || !remaining_input_errors.is_empty();
 
-        let notification_card = settings_group(theme)
+        type PolicySpec = (
+            &'static str,
+            IconName,
+            SharedString,
+            bool,
+            fn(&mut kerminal_application::preferences::SettingsSnapshot, bool),
+        );
+        let policy_specs: [PolicySpec; 3] = [
+            (
+                "desktop-notifications-enabled",
+                IconName::Bell,
+                crate::locale::text("启用桌面通知", "Enable desktop notifications"),
+                notifications.enabled,
+                |s, v| s.desktop_notifications.enabled = v,
+            ),
+            (
+                "desktop-notifications-background-only",
+                IconName::Clock,
+                crate::locale::text("仅在后台通知", "Notify only in the background"),
+                notifications.background_only,
+                |s, v| s.desktop_notifications.background_only = v,
+            ),
+            (
+                "desktop-notifications-important-only",
+                IconName::ShieldAlert,
+                crate::locale::text("只通知重要事件", "Notify important events only"),
+                notifications.important_only,
+                |s, v| s.desktop_notifications.important_only = v,
+            ),
+        ];
+        let mut notification_card = settings_group(theme)
             .id("settings-desktop-notifications")
-            .overflow_hidden()
-            .child(policy_toggle(
+            .overflow_hidden();
+        for (idx, (id, icon, label, checked, apply)) in policy_specs.into_iter().enumerate() {
+            notification_card = notification_card.child(policy_toggle(
                 PolicyToggleConfig {
-                    id: "desktop-notifications-enabled".into(),
-                    icon: IconName::Bell,
-                    label: crate::locale::text("启用桌面通知", "Enable desktop notifications"),
-                    checked: notifications.enabled,
+                    id: id.into(),
+                    icon,
+                    label,
+                    checked,
                     disabled: controls_locked,
-                    divider: false,
-                    first: true,
-                    last: false,
+                    divider: idx > 0,
+                    first: idx == 0,
+                    last: idx == 2,
                 },
                 theme,
                 cx,
-                |panel, value, cx| {
-                    panel.edit_settings(
-                        |settings| settings.desktop_notifications.enabled = value,
-                        cx,
-                    )
-                },
-            ))
-            .child(policy_toggle(
-                PolicyToggleConfig {
-                    id: "desktop-notifications-background-only".into(),
-                    icon: IconName::Clock,
-                    label: crate::locale::text("仅在后台通知", "Notify only in the background"),
-                    checked: notifications.background_only,
-                    disabled: controls_locked,
-                    divider: true,
-                    first: false,
-                    last: false,
-                },
-                theme,
-                cx,
-                |panel, value, cx| {
-                    panel.edit_settings(
-                        |settings| settings.desktop_notifications.background_only = value,
-                        cx,
-                    )
-                },
-            ))
-            .child(policy_toggle(
-                PolicyToggleConfig {
-                    id: "desktop-notifications-important-only".into(),
-                    icon: IconName::ShieldAlert,
-                    label: crate::locale::text("只通知重要事件", "Notify important events only"),
-                    checked: notifications.important_only,
-                    disabled: controls_locked,
-                    divider: true,
-                    first: false,
-                    last: true,
-                },
-                theme,
-                cx,
-                |panel, value, cx| {
-                    panel.edit_settings(
-                        |settings| settings.desktop_notifications.important_only = value,
-                        cx,
-                    )
-                },
+                move |panel, value, cx| panel.edit_settings(|settings| apply(settings, value), cx),
             ));
+        }
 
-        let advanced_body = div()
-            .w_full()
-            .flex()
-            .flex_wrap()
-            .gap(theme.metrics.gap * 1.5)
-            .child(notification_number_field(NotificationNumberFieldConfig {
+        let number_specs = [
+            NotificationNumberFieldConfig {
                 id: "desktop-duration-threshold",
                 label: crate::locale::text("耗时阈值", "Duration threshold"),
                 help: crate::locale::text(
@@ -675,8 +658,8 @@ impl PreferencesPanel {
                 error: min_duration_error,
                 disabled: controls_locked,
                 theme,
-            }))
-            .child(notification_number_field(NotificationNumberFieldConfig {
+            },
+            NotificationNumberFieldConfig {
                 id: "desktop-event-throttle",
                 label: crate::locale::text("同类事件节流", "Same-event throttling"),
                 help: crate::locale::text(
@@ -688,7 +671,14 @@ impl PreferencesPanel {
                 error: throttle_error,
                 disabled: controls_locked,
                 theme,
-            }));
+            },
+        ];
+        let advanced_body = div()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .gap(theme.metrics.gap * 1.5)
+            .children(number_specs.into_iter().map(notification_number_field));
 
         let advanced = settings_disclosure(
             super::layout::SettingsDisclosureSpec {
@@ -774,7 +764,7 @@ impl PreferencesPanel {
             .outline()
             .disabled(github_url.is_none())
             .label(crate::locale::text("打开", "Open"))
-            .child(Icon::new(IconName::ExternalLink).size(px(14.)))
+            .child(Icon::new(IconName::ExternalLink).size(theme.metrics.icon_size))
             .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                 if let Some(url) = github_url {
                     cx.open_url(url);

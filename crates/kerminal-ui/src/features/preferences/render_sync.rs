@@ -447,7 +447,7 @@ impl PreferencesPanel {
                             Button::new("workspace-sync-cancel")
                                 .compact()
                                 .outline()
-                                .icon(Icon::new(IconName::X).size(px(14.)))
+                                .icon(Icon::new(IconName::X).size(theme.metrics.icon_size))
                                 .label(crate::locale::text("取消", "Cancel"))
                                 .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
                                     panel.cancel_workspace_sync(cx);
@@ -456,7 +456,7 @@ impl PreferencesPanel {
                             Button::new("workspace-sync-run")
                                 .compact()
                                 .primary()
-                                .icon(Icon::new(IconName::RefreshCw).size(px(14.)))
+                                .icon(Icon::new(IconName::RefreshCw).size(theme.metrics.icon_size))
                                 .label(if self.sync_outcome_unknown {
                                     crate::locale::text("核对状态", "Verify status")
                                 } else {
@@ -988,7 +988,7 @@ impl PreferencesPanel {
                                                 } else {
                                                     IconName::Copy
                                                 })
-                                                .size(px(14.)),
+                                                .size(theme.metrics.icon_size),
                                             )
                                             .label(if copied_new_code {
                                                 crate::locale::text("已复制", "Copied")
@@ -1015,7 +1015,7 @@ impl PreferencesPanel {
                                         .custom(super::render_settings::settings_ghost_variant(
                                             theme, cx,
                                         ))
-                                        .icon(Icon::new(IconName::KeyRound).size(px(14.)))
+                                        .icon(Icon::new(IconName::KeyRound).size(theme.metrics.icon_size))
                                         .label(crate::locale::text("生成恢复码", "Generate code"))
                                         .disabled(busy)
                                         .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
@@ -1160,7 +1160,7 @@ impl PreferencesPanel {
                                 Button::new("workspace-sync-open-directory")
                                     .compact()
                                     .outline()
-                                    .icon(Icon::new(IconName::FolderOpen).size(px(14.)))
+                                    .icon(Icon::new(IconName::FolderOpen).size(theme.metrics.icon_size))
                                     .label(crate::locale::text(
                                         "打开配置文件夹",
                                         "Open config folder",
@@ -1184,7 +1184,7 @@ impl PreferencesPanel {
                                         } else {
                                             IconName::ChevronRight
                                         })
-                                        .size(px(14.)),
+                                        .size(theme.metrics.icon_size),
                                     )
                                     .label(if expanded {
                                         crate::locale::text("收起", "Hide")
@@ -1293,7 +1293,7 @@ impl PreferencesPanel {
                                     Button::new("workspace-sync-key-save")
                                         .compact()
                                         .outline()
-                                        .icon(Icon::new(IconName::Save).size(px(14.)))
+                                        .icon(Icon::new(IconName::Save).size(theme.metrics.icon_size))
                                         .label(if self.connectivity.key_saving {
                                             crate::locale::text("保存中…", "Saving…")
                                         } else {
@@ -1340,7 +1340,7 @@ fn render_sync_initial_loading(theme: ThemeTokens) -> impl IntoElement {
             .text_color(theme.muted)
             .child(
                 Icon::new(IconName::RefreshCw)
-                    .size(px(14.))
+                    .size(theme.metrics.icon_size)
                     .text_color(theme.muted),
             )
             .child(crate::locale::text(

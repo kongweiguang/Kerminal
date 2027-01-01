@@ -104,36 +104,34 @@ impl PreferencesPanel {
                 }
             }));
 
+        let select_specs = [
+            (
+                "suggestion-presentation",
+                crate::locale::text("展示方式", "Display mode"),
+                crate::locale::text("命令建议展示方式", "Command suggestion display mode"),
+                &self.suggestion_selects.presentation,
+            ),
+            (
+                "suggestion-accept-key",
+                crate::locale::text("接受按键", "Accept key"),
+                crate::locale::text("灰色提示接受按键", "Command suggestion accept key"),
+                &self.suggestion_selects.accept_key,
+            ),
+            (
+                "suggestion-remote-refresh",
+                crate::locale::text("远端刷新", "Remote refresh"),
+                crate::locale::text("命令建议远端刷新", "Command suggestion remote refresh"),
+                &self.suggestion_selects.remote_refresh,
+            ),
+        ];
         let select_grid = settings_grid_rows(
-            vec![
-                suggestion_select_field(
-                    crate::locale::text("展示方式", "Display mode"),
-                    crate::locale::text("命令建议展示方式", "Command suggestion display mode"),
-                    "suggestion-presentation",
-                    &self.suggestion_selects.presentation,
-                    locked,
-                    theme,
-                )
-                .into_any_element(),
-                suggestion_select_field(
-                    crate::locale::text("接受按键", "Accept key"),
-                    crate::locale::text("灰色提示接受按键", "Command suggestion accept key"),
-                    "suggestion-accept-key",
-                    &self.suggestion_selects.accept_key,
-                    locked,
-                    theme,
-                )
-                .into_any_element(),
-                suggestion_select_field(
-                    crate::locale::text("远端刷新", "Remote refresh"),
-                    crate::locale::text("命令建议远端刷新", "Command suggestion remote refresh"),
-                    "suggestion-remote-refresh",
-                    &self.suggestion_selects.remote_refresh,
-                    locked,
-                    theme,
-                )
-                .into_any_element(),
-            ],
+            select_specs
+                .into_iter()
+                .map(|(id, label, a11y, state)| {
+                    suggestion_select_field(label, a11y, id, state, locked, theme)
+                        .into_any_element()
+                })
+                .collect(),
             select_columns,
             SettingsGridGap::Standard,
             false,

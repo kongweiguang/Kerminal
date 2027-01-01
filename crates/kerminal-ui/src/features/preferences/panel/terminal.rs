@@ -1323,22 +1323,18 @@ impl PreferencesPanel {
 
     /// 输入变更只修改当前草稿，长度按 Unicode 字符计数并在界面上立即反馈。
     fn update_keyword_editor_pattern(&mut self, value: String, cx: &mut Context<Self>) {
-        if let Some(session) = self.keyword_editor.session.as_mut() {
-            session.draft.pattern = truncate_chars(value, KEYWORD_PATTERN_LIMIT);
-            self.keyword_editor.error = None;
-            self.keyword_editor.preset_notice = None;
-            cx.notify();
-        }
+        self.update_keyword_rule_draft(
+            |draft| draft.pattern = truncate_chars(value, KEYWORD_PATTERN_LIMIT),
+            cx,
+        );
     }
 
     /// 备注只保存在当前草稿，限制与 application 校验保持一致。
     fn update_keyword_editor_note(&mut self, value: String, cx: &mut Context<Self>) {
-        if let Some(session) = self.keyword_editor.session.as_mut() {
-            session.draft.note = truncate_chars(value, KEYWORD_NOTE_LIMIT);
-            self.keyword_editor.error = None;
-            self.keyword_editor.preset_notice = None;
-            cx.notify();
-        }
+        self.update_keyword_rule_draft(
+            |draft| draft.note = truncate_chars(value, KEYWORD_NOTE_LIMIT),
+            cx,
+        );
     }
 
     /// HEX 字段接受编辑中的部分文本；仅合法颜色同步到色盘，其余留在草稿供校验。
@@ -1392,18 +1388,15 @@ impl PreferencesPanel {
         value: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        if let Some(session) = self.keyword_editor.session.as_mut() {
-            target.update(
-                session
-                    .draft
-                    .custom_colors
-                    .get_or_insert_with(Default::default),
-                value,
-            );
-            self.keyword_editor.error = None;
-            self.keyword_editor.preset_notice = None;
-            cx.notify();
-        }
+        self.update_keyword_rule_draft(
+            |draft| {
+                target.update(
+                    draft.custom_colors.get_or_insert_with(Default::default),
+                    value,
+                );
+            },
+            cx,
+        );
     }
 
     /// 自定义色板切换时复制当前预设的双主题颜色；再次进入时保留用户已有颜色。

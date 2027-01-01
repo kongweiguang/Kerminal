@@ -1069,16 +1069,16 @@ impl TerminalToolsView {
         let generation = self.selection_drag_generation;
         let token = TerminalSelectionGestureToken::for_canvas_gesture(binding.clone(), generation);
         self.selection_drag = Some(
-            ViewportSelectionDrag::for_canvas_gesture(
-                binding.clone(),
+            ViewportSelectionDrag::for_canvas_gesture(super::selection::CanvasGestureStart {
+                binding: binding.clone(),
                 generation,
-                token.gesture_id(),
+                gesture_id: token.gesture_id(),
                 start,
                 cell,
                 selection_kind,
                 open_link_on_click,
                 clear_selection_on_click,
-            )
+            })
             .with_start_viewport(&viewport),
         );
         cx.emit(TerminalToolsEvent::SetSelection {

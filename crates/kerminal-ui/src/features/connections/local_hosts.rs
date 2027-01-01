@@ -334,30 +334,35 @@ struct LocalHostDefaultProjection {
     baseline: LocalHostInputBaseline,
 }
 
-/// Shell 与 argv 必须成对投影，避免手动选择程序后混入迟到的其它 Shell 参数；目录和环境独立保护。
+/// 统一逐字段投影本地默认/显式 Profile 值：Shell 与 argv 成对保护，cwd 与 env 独立比较。
+/// `advance_baseline` 为真时将已投影字段写入返回的新基线（自动预填），否则保留原基线（显式套用）。
 /// @author kongweiguang
-fn project_untouched_local_defaults(
-    baseline: &LocalHostInputBaseline,
+fn project_local_defaults(
+    expected: &LocalHostInputBaseline,
     current: &LocalHostInputBaseline,
     defaults: LocalHostDefaultValues,
+    baseline: &LocalHostInputBaseline,
+    advance_baseline: bool,
 ) -> LocalHostDefaultProjection {
-    let mut next_baseline = baseline.clone();
-    let command_untouched = current.shell == baseline.shell && current.args == baseline.args;
+    let command_untouched = current.shell == expected.shell && current.args == expected.args;
     let shell = command_untouched.then_some(defaults.shell);
-    let cwd = (current.cwd == baseline.cwd).then_some(defaults.cwd);
+    let cwd = (current.cwd == expected.cwd).then_some(defaults.cwd);
     let args = command_untouched.then_some(defaults.args);
-    let env = (current.env == baseline.env).then_some(defaults.env);
-    if let Some(value) = &shell {
-        next_baseline.shell = value.clone();
-    }
-    if let Some(value) = &cwd {
-        next_baseline.cwd = value.clone();
-    }
-    if let Some(value) = &args {
-        next_baseline.args = value.clone();
-    }
-    if let Some(value) = &env {
-        next_baseline.env = value.clone();
+    let env = (current.env == expected.env).then_some(defaults.env);
+    let mut next_baseline = baseline.clone();
+    if advance_baseline {
+        if let Some(value) = &shell {
+            next_baseline.shell = value.clone();
+        }
+        if let Some(value) = &cwd {
+            next_baseline.cwd = value.clone();
+        }
+        if let Some(value) = &args {
+            next_baseline.args = value.clone();
+        }
+        if let Some(value) = &env {
+            next_baseline.env = value.clone();
+        }
     }
     LocalHostDefaultProjection {
         shell,
@@ -368,6 +373,16 @@ fn project_untouched_local_defaults(
     }
 }
 
+/// Shell 与 argv 必须成对投影，避免手动选择程序后混入迟到的其它 Shell 参数；目录和环境独立保护。
+/// @author kongweiguang
+fn project_untouched_local_defaults(
+    baseline: &LocalHostInputBaseline,
+    current: &LocalHostInputBaseline,
+    defaults: LocalHostDefaultValues,
+) -> LocalHostDefaultProjection {
+    project_local_defaults(baseline, current, defaults, baseline, true)
+}
+
 /// 主动恢复 Profile 也把 Shell 与 argv 作为整体，异步期间修改任一项都保留当前命令。
 /// @author kongweiguang
 fn project_explicit_local_defaults(
@@ -376,14 +391,7 @@ fn project_explicit_local_defaults(
     defaults: LocalHostDefaultValues,
     baseline: &LocalHostInputBaseline,
 ) -> LocalHostDefaultProjection {
-    let command_untouched = current.shell == expected.shell && current.args == expected.args;
-    LocalHostDefaultProjection {
-        shell: command_untouched.then_some(defaults.shell),
-        cwd: (current.cwd == expected.cwd).then_some(defaults.cwd),
-        args: command_untouched.then_some(defaults.args),
-        env: (current.env == expected.env).then_some(defaults.env),
-        baseline: baseline.clone(),
-    }
+    project_local_defaults(expected, current, defaults, baseline, false)
 }
 
 impl LocalHostEditor {
@@ -688,6 +696,56 @@ impl LocalHostState {
 }
 
 impl ConnectionsPanel {
+    /// 同步写入面板与本地主机状态槽，避免两处提示漂移。
+    /// @author kongweiguang
+    fn sync_local_save_status(&mut self, message: String) {
+        self.local_hosts.status = Some(message.clone());
+        self.status = Some(message);
+    }
+
+    /// 记录本地删除阻断或错误提示，并同步发出 `DeletionNotice` 事件。
+    /// @author kongweiguang
+    fn emit_local_deletion_notice(&mut self, message: String, cx: &mut Context<Self>) {
+        self.status = Some(message.clone());
+        cx.emit(ConnectionsEvent::DeletionNotice { message });
+        cx.notify();
+    }
+
+    /// 进入未知持久化结果封锁态，清空陈旧读回快照并写入恢复提示。
+    /// @author kongweiguang
+    fn enter_local_unknown_mutation(
+        &mut self,
+        mutation: LocalHostUnknownMutation,
+        message: String,
+    ) {
+        self.local_hosts.save_outcome_unknown = true;
+        self.local_hosts.unknown_mutation = Some(mutation);
+        self.local_hosts.unknown_readback = None;
+        self.local_hosts.unknown_target_missing = false;
+        self.local_hosts.status = Some(message);
+    }
+
+    /// 统一写入成功回执和待清理旧凭据提示，避免保存与删除文案各自维护。
+    /// @author kongweiguang
+    fn local_cleanup_notice(
+        complete_zh: &'static str,
+        complete_en: &'static str,
+        deferred_zh: &'static str,
+        deferred_en: &'static str,
+        cleanup: CredentialCleanupStatus,
+    ) -> String {
+        match cleanup {
+            CredentialCleanupStatus::Complete => {
+                crate::locale::text(complete_zh, complete_en).to_string()
+            }
+            CredentialCleanupStatus::Deferred { remaining } => crate::locale::text(
+                format!("{deferred_zh}{remaining} 个旧凭据待清理。"),
+                format!("{deferred_en}{remaining} old credentials await cleanup."),
+            )
+            .to_string(),
+        }
+    }
+
     /// 分区切换保留草稿并交接可见字段焦点，避免隐藏输入使 Esc 与 Tab 失去表单路径。
     /// @author kongweiguang
     pub(super) fn select_local_host_section(
@@ -835,50 +893,44 @@ impl ConnectionsPanel {
                         Ok((shell, args, cwd, env)) => {
                             if let Some(editor) = panel.local_hosts.editor.as_mut() {
                                 let current = read_editor_baseline(editor, cx);
-                                let projection = if let Some(expected) = explicit_override.as_ref()
-                                {
-                                    project_explicit_local_defaults(
+                                let defaults = LocalHostDefaultValues {
+                                    shell,
+                                    cwd: cwd.unwrap_or_default(),
+                                    args: format_list(&args, ListSeparator::Lines),
+                                    env: format_environment(&env),
+                                };
+                                let projection = match explicit_override.as_ref() {
+                                    Some(expected) => project_explicit_local_defaults(
                                         expected,
                                         &current,
-                                        LocalHostDefaultValues {
-                                            shell,
-                                            cwd: cwd.unwrap_or_default(),
-                                            args: format_list(&args, ListSeparator::Lines),
-                                            env: format_environment(&env),
-                                        },
+                                        defaults,
                                         &editor.baseline,
-                                    )
-                                } else {
-                                    project_untouched_local_defaults(
+                                    ),
+                                    None => project_untouched_local_defaults(
                                         &editor.baseline,
                                         &current,
-                                        LocalHostDefaultValues {
-                                            shell,
-                                            cwd: cwd.unwrap_or_default(),
-                                            args: format_list(&args, ListSeparator::Lines),
-                                            env: format_environment(&env),
-                                        },
-                                    )
+                                        defaults,
+                                    ),
                                 };
-                                if let Some(value) = projection.shell {
-                                    editor
-                                        .shell
-                                        .update(cx, |state, cx| state.set_value(value, window, cx));
+                                for (input, value) in [
+                                    (&editor.shell, projection.shell),
+                                    (&editor.cwd, projection.cwd),
+                                ] {
+                                    if let Some(value) = value {
+                                        input.update(cx, |state, cx| {
+                                            state.set_value(value, window, cx)
+                                        });
+                                    }
                                 }
-                                if let Some(value) = projection.cwd {
-                                    editor
-                                        .cwd
-                                        .update(cx, |state, cx| state.set_value(value, window, cx));
-                                }
-                                if let Some(value) = projection.args {
-                                    editor
-                                        .args
-                                        .update(cx, |state, cx| state.set_value(value, window, cx));
-                                }
-                                if let Some(value) = projection.env {
-                                    editor
-                                        .env
-                                        .update(cx, |state, cx| state.set_value(value, window, cx));
+                                for (textarea, value) in [
+                                    (&editor.args, projection.args),
+                                    (&editor.env, projection.env),
+                                ] {
+                                    if let Some(value) = value {
+                                        textarea.update(cx, |state, cx| {
+                                            state.set_value(value, window, cx)
+                                        });
+                                    }
                                 }
                                 editor.baseline = projection.baseline;
                                 editor.dirty = editor.is_dirty(cx);
@@ -1449,9 +1501,9 @@ impl ConnectionsPanel {
         let id = profile_id.clone();
         self.local_hosts.invalidate_default_target_resolution();
         self.local_hosts.saving = true;
-        self.local_hosts.status =
-            Some(crate::locale::text("正在保存本地主机…", "Saving local host…").to_string());
-        self.status = self.local_hosts.status.clone();
+        self.sync_local_save_status(
+            crate::locale::text("正在保存本地主机…", "Saving local host…").to_string(),
+        );
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = executor
@@ -1504,18 +1556,14 @@ impl ConnectionsPanel {
                 self.close_unified_editor(window, cx);
                 self.local_hosts.cleanup_pending =
                     matches!(credential_cleanup, CredentialCleanupStatus::Deferred { .. });
-                let success_status = match credential_cleanup {
-                    CredentialCleanupStatus::Complete => {
-                        crate::locale::text("本地主机已保存。", "Local host saved.").to_string()
-                    }
-                    CredentialCleanupStatus::Deferred { remaining } => crate::locale::text(
-                        format!("本地主机已保存；{remaining} 个旧凭据待清理。"),
-                        format!("Local host saved; {remaining} old credentials await cleanup."),
-                    )
-                    .to_string(),
-                };
-                self.local_hosts.status = Some(success_status.clone());
-                self.status = Some(success_status);
+                let success_status = Self::local_cleanup_notice(
+                    "本地主机已保存。",
+                    "Local host saved.",
+                    "本地主机已保存；",
+                    "Local host saved; ",
+                    credential_cleanup,
+                );
+                self.sync_local_save_status(success_status);
                 self.reload_local_hosts(cx);
             }
             Err(error) => {
@@ -1525,15 +1573,14 @@ impl ConnectionsPanel {
                     editor.validation_field = None;
                 }
                 if unknown_receipt || error.public_code() == PublicErrorCode::OutcomeUnknown {
-                    self.local_hosts.save_outcome_unknown = true;
-                    self.local_hosts.unknown_mutation =
-                        Some(LocalHostUnknownMutation::Save { profile_id });
-                    self.local_hosts.unknown_readback = None;
-                    self.local_hosts.unknown_target_missing = false;
-                    self.local_hosts.status = Some(crate::locale::text(
-                        "保存结果未知；草稿已保留。请先读回核对，不要直接重试。",
-                        "The save result is unknown and the draft is preserved. Read it back before any retry.",
-                    ).to_string());
+                    self.enter_local_unknown_mutation(
+                        LocalHostUnknownMutation::Save { profile_id },
+                        crate::locale::text(
+                            "保存结果未知；草稿已保留。请先读回核对，不要直接重试。",
+                            "The save result is unknown and the draft is preserved. Read it back before any retry.",
+                        )
+                        .to_string(),
+                    );
                 } else {
                     let message = super::panel::localized_error(&error);
                     let arguments_text = self
@@ -1663,22 +1710,20 @@ impl ConnectionsPanel {
                     )
                     .to_string()
                 };
-            self.status = Some(message.clone());
-            cx.emit(ConnectionsEvent::DeletionNotice { message });
-            cx.notify();
+            self.emit_local_deletion_notice(message, cx);
             return;
         }
         if self.local_host_is_dirty(cx) {
             self.local_hosts.pending_action = Some(LocalHostPendingAction::Delete(profile_id));
             self.begin_editor_discard_confirmation(window, cx);
-            let message = crate::locale::text(
-                "请先处理本地编辑草稿，再确认删除。",
-                "Resolve the local editor draft before confirming deletion.",
-            )
-            .to_string();
-            self.status = Some(message.clone());
-            cx.emit(ConnectionsEvent::DeletionNotice { message });
-            cx.notify();
+            self.emit_local_deletion_notice(
+                crate::locale::text(
+                    "请先处理本地编辑草稿，再确认删除。",
+                    "Resolve the local editor draft before confirming deletion.",
+                )
+                .to_string(),
+                cx,
+            );
             return;
         }
         let service = self.hosts.clone();
@@ -1727,19 +1772,18 @@ impl ConnectionsPanel {
                         panel.status = None;
                     }
                     Ok(None) => {
-                        let message = crate::locale::text(
-                            "本地主机已不存在，列表正在刷新。",
-                            "The local host no longer exists. Refreshing the list.",
-                        )
-                        .to_string();
-                        panel.status = Some(message.clone());
-                        cx.emit(ConnectionsEvent::DeletionNotice { message });
+                        panel.emit_local_deletion_notice(
+                            crate::locale::text(
+                                "本地主机已不存在，列表正在刷新。",
+                                "The local host no longer exists. Refreshing the list.",
+                            )
+                            .to_string(),
+                            cx,
+                        );
                         panel.reload_local_hosts(cx);
                     }
                     Err(error) => {
-                        let message = super::panel::localized_error(&error);
-                        panel.status = Some(message.clone());
-                        cx.emit(ConnectionsEvent::DeletionNotice { message });
+                        panel.emit_local_deletion_notice(super::panel::localized_error(&error), cx);
                     }
                 }
                 cx.notify();
@@ -1825,36 +1869,32 @@ impl ConnectionsPanel {
                     receipt.credential_cleanup,
                     CredentialCleanupStatus::Deferred { .. }
                 );
-                let message = match receipt.credential_cleanup {
-                    CredentialCleanupStatus::Complete => {
-                        crate::locale::text("本地主机已删除。", "Local host deleted.").to_string()
-                    }
-                    CredentialCleanupStatus::Deferred { remaining } => crate::locale::text(
-                        format!("本地主机已删除；{remaining} 个旧凭据待清理。"),
-                        format!("Local host deleted; {remaining} old credentials await cleanup."),
-                    )
-                    .to_string(),
-                };
+                let message = Self::local_cleanup_notice(
+                    "本地主机已删除。",
+                    "Local host deleted.",
+                    "本地主机已删除；",
+                    "Local host deleted; ",
+                    receipt.credential_cleanup,
+                );
                 self.status = Some(message.clone());
                 self.reload(cx);
                 self.reload_local_hosts(cx);
                 cx.emit(ConnectionsEvent::LocalHostDeletionFinished { message });
             }
             Err(error) if error.public_code() == PublicErrorCode::OutcomeUnknown => {
-                self.local_hosts.save_outcome_unknown = true;
-                self.local_hosts.unknown_mutation = Some(LocalHostUnknownMutation::Delete {
-                    profile_id,
-                    revision,
-                });
-                self.local_hosts.unknown_readback = None;
-                self.local_hosts.unknown_target_missing = false;
-                self.status = Some(
-                    crate::locale::text(
-                        "删除结果未知；请读回列表核对，不要重复确认。",
-                        "The delete result is unknown. Read the list back; do not confirm again.",
-                    )
-                    .to_string(),
+                let message = crate::locale::text(
+                    "删除结果未知；请读回列表核对，不要重复确认。",
+                    "The delete result is unknown. Read the list back; do not confirm again.",
+                )
+                .to_string();
+                self.enter_local_unknown_mutation(
+                    LocalHostUnknownMutation::Delete {
+                        profile_id,
+                        revision,
+                    },
+                    message.clone(),
                 );
+                self.status = Some(message);
             }
             Err(error) if error.public_code() == PublicErrorCode::NotFound => {
                 self.local_hosts.pending_delete = None;
@@ -1927,35 +1967,21 @@ impl ConnectionsPanel {
                                 }
                                 None => hosts.recover_pending_local_host_save().await?,
                             };
-                            if matches!(cleanup, CredentialCleanupStatus::Deferred { .. }) {
-                                return Err(AppError::infrastructure(
-                                    "本地主机恢复凭据清理尚未完成，请重新核对",
-                                ));
-                            }
+                            ensure_local_cleanup_complete(cleanup)?;
                             Some(current)
                         }
                         Some(LocalHostUnknownMutation::Delete { profile_id, .. }) => {
                             let id = local_host_id(&profile_id)?;
                             let _ = hosts.load_local_host(&id).await?;
-                            if matches!(
+                            ensure_local_cleanup_complete(
                                 hosts.recover_pending_local_host_save().await?,
-                                CredentialCleanupStatus::Deferred { .. }
-                            ) {
-                                return Err(AppError::infrastructure(
-                                    "本地主机恢复凭据清理尚未完成，请重新核对",
-                                ));
-                            }
+                            )?;
                             None
                         }
                         None if cleanup_pending => {
-                            if matches!(
+                            ensure_local_cleanup_complete(
                                 hosts.recover_pending_local_host_save().await?,
-                                CredentialCleanupStatus::Deferred { .. }
-                            ) {
-                                return Err(AppError::infrastructure(
-                                    "本地主机恢复凭据清理尚未完成，请重新核对",
-                                ));
-                            }
+                            )?;
                             None
                         }
                         None => None,
@@ -2555,27 +2581,18 @@ impl ConnectionsPanel {
             draft.cwd.as_deref().unwrap_or_default(),
             false,
         );
-        let args = cx.new(|cx| {
-            // 固定高度表单字段保留 Tab / Shift-Tab 焦点导航，避免切换 PlainText 后吞掉 Tab。
-            TextareaState::new(window, cx)
-                .placeholder(crate::locale::text("每行一个参数", "One argument per line"))
-                .tab_indent(false)
-        });
-        args.update(cx, |state, cx| {
-            state.set_value(baseline.args.clone(), window, cx)
-        });
-        let env = cx.new(|cx| {
-            // 固定高度表单字段保留 Tab / Shift-Tab 焦点导航，避免切换 PlainText 后吞掉 Tab。
-            TextareaState::new(window, cx)
-                .placeholder(crate::locale::text(
-                    "每行一个 KEY=VALUE",
-                    "One KEY=VALUE per line",
-                ))
-                .tab_indent(false)
-        });
-        env.update(cx, |state, cx| {
-            state.set_value(baseline.env.clone(), window, cx)
-        });
+        let args = create_local_textarea(
+            window,
+            cx,
+            crate::locale::text("每行一个参数", "One argument per line"),
+            &baseline.args,
+        );
+        let env = create_local_textarea(
+            window,
+            cx,
+            crate::locale::text("每行一个 KEY=VALUE", "One KEY=VALUE per line"),
+            &baseline.env,
+        );
         let group_select = cx.new(|cx| {
             SelectState::new(
                 local_host_group_options(&self.groups, draft.sidebar_group_id.as_deref()),
@@ -2603,11 +2620,11 @@ impl ConnectionsPanel {
             },
         );
         let input_subscriptions = vec![
-            subscribe_local_host_input(&name, generation, LocalHostInputField::Name, cx),
-            subscribe_local_host_input(&shell, generation, LocalHostInputField::Shell, cx),
-            subscribe_local_host_input(&cwd, generation, LocalHostInputField::Cwd, cx),
-            subscribe_local_host_textarea(&args, generation, LocalHostInputField::Args, cx),
-            subscribe_local_host_textarea(&env, generation, LocalHostInputField::Env, cx),
+            subscribe_local_host_input(&name, generation, cx),
+            subscribe_local_host_input(&shell, generation, cx),
+            subscribe_local_host_input(&cwd, generation, cx),
+            subscribe_local_host_textarea(&args, generation, cx),
+            subscribe_local_host_textarea(&env, generation, cx),
         ];
         LocalHostEditor {
             profile_id,
@@ -2650,20 +2667,41 @@ impl ConnectionsPanel {
     }
 }
 
-#[derive(Clone, Copy)]
-enum LocalHostInputField {
-    Name,
-    Shell,
-    Cwd,
-    Args,
-    Env,
+/// 确认后台凭据清理已完成；若仍有延后清理项则拒绝解除未知恢复门禁。
+/// @author kongweiguang
+fn ensure_local_cleanup_complete(status: CredentialCleanupStatus) -> Result<(), AppError> {
+    if matches!(status, CredentialCleanupStatus::Deferred { .. }) {
+        return Err(AppError::infrastructure(
+            "本地主机恢复凭据清理尚未完成，请重新核对",
+        ));
+    }
+    Ok(())
+}
+
+/// 统一构造保留 Tab 导航的多行输入实体并回填初始值。
+/// @author kongweiguang
+fn create_local_textarea(
+    window: &mut Window,
+    cx: &mut Context<ConnectionsPanel>,
+    placeholder: SharedString,
+    value: &str,
+) -> Entity<TextareaState> {
+    let textarea = cx.new(|cx| {
+        // 固定高度表单字段保留 Tab / Shift-Tab 焦点导航，避免切换 PlainText 后吞掉 Tab。
+        TextareaState::new(window, cx)
+            .placeholder(placeholder)
+            .tab_indent(false)
+    });
+    textarea.update(cx, |state, cx| {
+        state.set_value(value.to_owned(), window, cx)
+    });
+    textarea
 }
 
 /// 单行字段只触发草稿 dirty 计算；保存逻辑始终从当前 Entity 构造完整 typed DTO。
 fn subscribe_local_host_input(
     input: &Entity<InputState>,
     generation: u64,
-    _field: LocalHostInputField,
     cx: &mut Context<ConnectionsPanel>,
 ) -> Subscription {
     cx.subscribe(input, move |panel, _, event: &InputEvent, cx| {
@@ -2680,7 +2718,6 @@ fn subscribe_local_host_input(
 fn subscribe_local_host_textarea(
     input: &Entity<TextareaState>,
     generation: u64,
-    _field: LocalHostInputField,
     cx: &mut Context<ConnectionsPanel>,
 ) -> Subscription {
     cx.subscribe(input, move |panel, _, event: &InputEvent, cx| {

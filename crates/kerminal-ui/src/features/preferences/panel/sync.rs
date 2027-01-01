@@ -180,6 +180,26 @@ impl SyncPanelState {
         }
     }
 
+    /// 登记新的单飞请求代次并记录可取消令牌，统一探测、同步、裁决与改密六处入口。
+    ///
+    /// @author kongweiguang
+    fn begin_ticket(&mut self) -> RequestTicket {
+        let ticket = self.request_gate.begin();
+        self.active_ticket = Some(ticket.clone());
+        ticket
+    }
+
+    /// 仅当回执代次仍为当前请求时清理活跃令牌，防止过期异步任务误清后续请求状态。
+    ///
+    /// @author kongweiguang
+    fn take_if_current(&mut self, generation: u64) -> bool {
+        if !self.request_gate.matches(generation) {
+            return false;
+        }
+        self.active_ticket = None;
+        true
+    }
+
     /// 首次从持久化快照回填表单，不覆盖用户正在编辑中的输入。
     fn hydrate_from_status(
         &mut self,
@@ -280,13 +300,8 @@ impl PreferencesPanel {
         }
         let Some(service) = self.configuration_sync.clone() else {
             if clear_error || self.sync_error.is_none() {
-                self.sync_error = Some(
-                    crate::locale::text(
-                        "数据同步服务未由应用装配。",
-                        "The data sync service is unavailable.",
-                    )
-                    .to_string(),
-                );
+                self.sync_error =
+                    Some(super::super::render_sync::sync_service_unavailable_text().to_string());
                 cx.notify();
             }
             return;
@@ -453,9 +468,8 @@ impl PreferencesPanel {
             return;
         };
         let (backend, credentials) = self.sync_panel.build_backend_and_credentials(cx);
-        let ticket = self.sync_panel.request_gate.begin();
+        let ticket = self.sync_panel.begin_ticket();
         let cancel = ticket.clone_token();
-        self.sync_panel.active_ticket = Some(ticket.clone());
         self.sync_panel.probing = true;
         self.sync_panel.probe_result = None;
         self.sync_panel.probe_error = None;
@@ -479,11 +493,10 @@ impl PreferencesPanel {
                 })
                 .await;
             let _ = this.update(cx, |panel, cx| {
-                if !panel.sync_panel.request_gate.matches(ticket.generation()) {
+                if !panel.sync_panel.take_if_current(ticket.generation()) {
                     return;
                 }
                 panel.sync_panel.probing = false;
-                panel.sync_panel.active_ticket = None;
                 match result {
                     Ok(probe) => {
                         panel.sync_panel.probe_result = Some(probe);
@@ -633,9 +646,8 @@ impl PreferencesPanel {
             .map(|s| s.preferences.clone())
             .unwrap_or_default();
 
-        let ticket = self.sync_panel.request_gate.begin();
+        let ticket = self.sync_panel.begin_ticket();
         let cancel = ticket.clone_token();
-        self.sync_panel.active_ticket = Some(ticket.clone());
         self.connectivity.sync_running = true;
         self.connectivity.sync_run_result = None;
         // 提交时保留 `probe_result` 以维持 `remote_initialized` 口令提示语义，仅清掉过期错误。
@@ -660,39 +672,33 @@ impl PreferencesPanel {
                 })
                 .await;
             let _ = this.update_in(cx, |panel, window, cx| {
-                if !panel.sync_panel.request_gate.matches(ticket.generation()) {
+                if !panel.sync_panel.take_if_current(ticket.generation()) {
                     return;
                 }
-                panel.connectivity.sync_running = false;
-                panel.sync_panel.active_ticket = None;
-                match result {
-                    Ok(report) => {
-                        panel.sync_outcome_unknown = report.outcome == SyncOutcome::OutcomeUnknown;
-                        if matches!(
+                let mut clear_form = false;
+                panel.apply_sync_report_result(
+                    result,
+                    |panel, msg| panel.sync_error = Some(msg),
+                    |_, report| {
+                        clear_form = matches!(
                             report.outcome,
                             SyncOutcome::Succeeded | SyncOutcome::NoChanges | SyncOutcome::Conflict
-                        ) {
-                            panel.sync_panel.editing_config = false;
-                            panel.sync_panel.probe_result = None;
-                            panel.sync_panel.probe_error = None;
-                            panel.sync_panel.generated_recovery_code = None;
-                            panel.sync_panel.copied_recovery_code = false;
-                            set_input(&panel.sync_panel.passphrase, String::new(), window, cx);
-                            panel
-                                .sync_panel
-                                .passphrase
-                                .update(cx, |state, cx| state.set_masked(true, window, cx));
-                            set_input(&panel.sync_panel.webdav_password, String::new(), window, cx);
-                            set_input(&panel.sync_panel.s3_secret_key, String::new(), window, cx);
-                        }
-                        panel.connectivity.sync_run_result = Some(report);
-                    }
-                    Err(error) => {
-                        if error.public_code() == PublicErrorCode::OutcomeUnknown {
-                            panel.sync_outcome_unknown = true;
-                        }
-                        panel.sync_error = Some(super::localized_error(&error));
-                    }
+                        );
+                    },
+                );
+                if clear_form {
+                    panel.sync_panel.editing_config = false;
+                    panel.sync_panel.probe_result = None;
+                    panel.sync_panel.probe_error = None;
+                    panel.sync_panel.generated_recovery_code = None;
+                    panel.sync_panel.copied_recovery_code = false;
+                    set_input(&panel.sync_panel.passphrase, String::new(), window, cx);
+                    panel
+                        .sync_panel
+                        .passphrase
+                        .update(cx, |state, cx| state.set_masked(true, window, cx));
+                    set_input(&panel.sync_panel.webdav_password, String::new(), window, cx);
+                    set_input(&panel.sync_panel.s3_secret_key, String::new(), window, cx);
                 }
                 cx.notify();
                 // 失败后保留刚写入的 `sync_error`；结果未知时不回读覆盖内存保护态。
@@ -746,20 +752,14 @@ impl PreferencesPanel {
             return;
         }
         let Some(service) = self.configuration_sync.clone() else {
-            self.sync_error = Some(
-                crate::locale::text(
-                    "数据同步服务未由应用装配。",
-                    "The data sync service is unavailable.",
-                )
-                .to_string(),
-            );
+            self.sync_error =
+                Some(super::super::render_sync::sync_service_unavailable_text().to_string());
             cx.notify();
             return;
         };
 
-        let ticket = self.sync_panel.request_gate.begin();
+        let ticket = self.sync_panel.begin_ticket();
         let cancel = ticket.clone_token();
-        self.sync_panel.active_ticket = Some(ticket.clone());
         self.connectivity.sync_running = true;
         self.connectivity.sync_run_result = None;
         self.sync_error = None;
@@ -772,7 +772,7 @@ impl PreferencesPanel {
                 })
                 .await;
             let _ = this.update(cx, |panel, cx| {
-                if !panel.sync_panel.request_gate.matches(ticket.generation()) {
+                if !panel.sync_panel.take_if_current(ticket.generation()) {
                     return;
                 }
                 panel.apply_sync_report_result(
@@ -812,9 +812,8 @@ impl PreferencesPanel {
         let Some(service) = self.configuration_sync.clone() else {
             return;
         };
-        let ticket = self.sync_panel.request_gate.begin();
+        let ticket = self.sync_panel.begin_ticket();
         let cancel = ticket.clone_token();
-        self.sync_panel.active_ticket = Some(ticket.clone());
         self.connectivity.sync_running = true;
         self.sync_error = None;
         let executor = self.executor.clone();
@@ -826,11 +825,10 @@ impl PreferencesPanel {
                 })
                 .await;
             let _ = this.update(cx, |panel, cx| {
-                if !panel.sync_panel.request_gate.matches(ticket.generation()) {
+                if !panel.sync_panel.take_if_current(ticket.generation()) {
                     return;
                 }
                 panel.connectivity.sync_running = false;
-                panel.sync_panel.active_ticket = None;
                 match result {
                     Ok(status) => {
                         panel.sync_outcome_unknown = status.outcome_unknown;
@@ -873,9 +871,8 @@ impl PreferencesPanel {
         let Some(service) = self.configuration_sync.clone() else {
             return;
         };
-        let ticket = self.sync_panel.request_gate.begin();
+        let ticket = self.sync_panel.begin_ticket();
         let cancel = ticket.clone_token();
-        self.sync_panel.active_ticket = Some(ticket.clone());
         self.sync_panel.resolving_conflict_id = Some(entity_id.clone());
         self.connectivity.sync_running = true;
         self.sync_error = None;
@@ -890,7 +887,7 @@ impl PreferencesPanel {
                 })
                 .await;
             let _ = this.update(cx, |panel, cx| {
-                if !panel.sync_panel.request_gate.matches(ticket.generation()) {
+                if !panel.sync_panel.take_if_current(ticket.generation()) {
                     return;
                 }
                 panel.sync_panel.resolving_conflict_id = None;
@@ -983,9 +980,8 @@ impl PreferencesPanel {
             cx.notify();
             return;
         }
-        let ticket = self.sync_panel.request_gate.begin();
+        let ticket = self.sync_panel.begin_ticket();
         let cancel = ticket.clone_token();
-        self.sync_panel.active_ticket = Some(ticket.clone());
         self.sync_panel.passphrase_changing = true;
         self.sync_panel.passphrase_error = None;
         self.sync_panel.passphrase_message = None;
@@ -999,52 +995,48 @@ impl PreferencesPanel {
                 })
                 .await;
             let _ = this.update_in(cx, |panel, window, cx| {
-                if !panel.sync_panel.request_gate.matches(ticket.generation()) {
+                if !panel.sync_panel.take_if_current(ticket.generation()) {
                     return;
                 }
                 panel.sync_panel.passphrase_changing = false;
-                panel.connectivity.sync_running = false;
-                panel.sync_panel.active_ticket = None;
-                match result {
-                    Ok(report) => {
-                        panel.sync_outcome_unknown = report.outcome == SyncOutcome::OutcomeUnknown;
+                let mut succeeded = false;
+                panel.apply_sync_report_result(
+                    result,
+                    |panel, msg| panel.sync_panel.passphrase_error = Some(msg),
+                    |panel, report| {
                         if report.outcome == SyncOutcome::Succeeded {
                             panel.sync_panel.passphrase_message = Some(report.summary.clone());
                             panel.sync_panel.show_passphrase_change = false;
                             panel.sync_panel.generated_new_recovery_code = None;
                             panel.sync_panel.copied_new_recovery_code = false;
-                            set_input(
-                                &panel.sync_panel.current_passphrase,
-                                String::new(),
-                                window,
-                                cx,
-                            );
-                            set_input(&panel.sync_panel.new_passphrase, String::new(), window, cx);
-                            set_input(
-                                &panel.sync_panel.confirm_new_passphrase,
-                                String::new(),
-                                window,
-                                cx,
-                            );
-                            panel
-                                .sync_panel
-                                .new_passphrase
-                                .update(cx, |state, cx| state.set_masked(true, window, cx));
-                            panel
-                                .sync_panel
-                                .confirm_new_passphrase
-                                .update(cx, |state, cx| state.set_masked(true, window, cx));
+                            succeeded = true;
                         } else {
                             panel.sync_panel.passphrase_error = Some(report.summary.clone());
                         }
-                        panel.connectivity.sync_run_result = Some(report);
-                    }
-                    Err(error) => {
-                        if error.public_code() == PublicErrorCode::OutcomeUnknown {
-                            panel.sync_outcome_unknown = true;
-                        }
-                        panel.sync_panel.passphrase_error = Some(super::localized_error(&error));
-                    }
+                    },
+                );
+                if succeeded {
+                    set_input(
+                        &panel.sync_panel.current_passphrase,
+                        String::new(),
+                        window,
+                        cx,
+                    );
+                    set_input(&panel.sync_panel.new_passphrase, String::new(), window, cx);
+                    set_input(
+                        &panel.sync_panel.confirm_new_passphrase,
+                        String::new(),
+                        window,
+                        cx,
+                    );
+                    panel
+                        .sync_panel
+                        .new_passphrase
+                        .update(cx, |state, cx| state.set_masked(true, window, cx));
+                    panel
+                        .sync_panel
+                        .confirm_new_passphrase
+                        .update(cx, |state, cx| state.set_masked(true, window, cx));
                 }
                 cx.notify();
                 // 失败后保留刚写入的 `passphrase_error` / `sync_error`；结果未知时不回读覆盖内存保护态。

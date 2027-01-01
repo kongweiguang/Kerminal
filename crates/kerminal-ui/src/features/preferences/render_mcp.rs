@@ -573,7 +573,7 @@ impl PreferencesPanel {
                                         .selected(!lan_target)
                                         .toggled(!lan_target)
                                         .when(!lan_target, |button| {
-                                            button.icon(Icon::new(IconName::Check).size(px(12.)))
+                                            button.icon(Icon::new(IconName::Check).size(theme.text_xs))
                                         })
                                         .label(crate::locale::text("本机", "Local"))
                                         .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
@@ -595,7 +595,7 @@ impl PreferencesPanel {
                                             .toggled(selected)
                                             .when(selected, |button| {
                                                 button.icon(
-                                                    Icon::new(IconName::Check).size(px(12.)),
+                                                    Icon::new(IconName::Check).size(theme.text_xs),
                                                 )
                                             })
                                             .label(address.to_string())

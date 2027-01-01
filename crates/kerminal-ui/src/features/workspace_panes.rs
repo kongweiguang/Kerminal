@@ -854,11 +854,13 @@ impl WorkspacePanes {
             let zoomed = self.zoomed_pane.as_ref() == Some(pane_id);
             header = header.child(pane_more_actions_button(
                 pane_id.clone(),
-                pane_count,
-                zoomed,
-                preview_locked,
-                reconnect_enabled,
-                recording.available,
+                PaneMoreMenuState {
+                    pane_count,
+                    zoomed,
+                    preview_locked,
+                    reconnect_enabled,
+                    recording_available: recording.available,
+                },
                 theme,
                 cx,
             ));
@@ -1273,29 +1275,35 @@ fn pane_recording_button(
         })
 }
 
-/// 分屏页头右侧唯一 22×22 `···` 渐进展开菜单，不新增工具栏行也不挤占标题空间；
-/// 点击项发射固定 `PaneId` 的类型化动作事件，由宿主先聚焦确认再复用统一分发入口。
+/// 分屏页头“更多终端操作”菜单的状态快照，消除 `pane_more_actions_button` 多参抑制。
 ///
 /// @author kongweiguang
-#[allow(clippy::too_many_arguments)]
-fn pane_more_actions_button(
-    pane_id: PaneId,
+struct PaneMoreMenuState {
     pane_count: usize,
     zoomed: bool,
     preview_locked: bool,
     reconnect_enabled: bool,
     recording_available: bool,
+}
+
+/// 分屏页头右侧唯一 22×22 `···` 渐进展开菜单，不新增工具栏行也不挤占标题空间；
+/// 点击项发射固定 `PaneId` 的类型化动作事件，由宿主先聚焦确认再复用统一分发入口。
+///
+/// @author kongweiguang
+fn pane_more_actions_button(
+    pane_id: PaneId,
+    state: PaneMoreMenuState,
     theme: ThemeTokens,
     cx: &mut Context<WorkspacePanes>,
 ) -> impl IntoElement {
     let label = crate::locale::text("更多终端操作", "More terminal actions");
     let panes_weak = cx.weak_entity();
     let groups = pane_more_menu_groups(
-        pane_count,
-        zoomed,
-        preview_locked,
-        reconnect_enabled,
-        recording_available,
+        state.pane_count,
+        state.zoomed,
+        state.preview_locked,
+        state.reconnect_enabled,
+        state.recording_available,
     );
     let menu_pane_id = pane_id.clone();
     let trigger = Button::new(format!("pane-more-actions-{}", pane_id.as_str()))

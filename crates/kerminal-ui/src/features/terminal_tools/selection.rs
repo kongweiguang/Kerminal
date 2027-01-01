@@ -139,6 +139,20 @@ pub(crate) struct PendingSelectionRelease {
     pub click_count: usize,
 }
 
+/// Canvas 手势启动参数包，收敛 owner、坐标、几何类型与点击策略，避免多参误序。
+///
+/// @author kongweiguang
+pub(crate) struct CanvasGestureStart {
+    pub(crate) binding: UiSessionBinding,
+    pub(crate) generation: u64,
+    pub(crate) gesture_id: u64,
+    pub(crate) start: TerminalPoint,
+    pub(crate) cell: ViewportCell,
+    pub(crate) selection_kind: TerminalSelectionKind,
+    pub(crate) open_link_on_click: bool,
+    pub(crate) clear_selection_on_click: bool,
+}
+
 impl ViewportSelectionDrag {
     /// 保留原有拖动 API；未显式请求时绝不产生点击清理意图。
     ///
@@ -180,40 +194,29 @@ impl ViewportSelectionDrag {
     }
 
     /// Canvas 手势冻结完整 owner、起点、几何类型和点击策略；generation 在取消后拒绝迟到帧。
-    /// 局部保留这组按下事件参数，避免扩散单一构造点的包装类型，也防止坐标与语义错配。
     ///
     /// @author kongweiguang
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn for_canvas_gesture(
-        binding: UiSessionBinding,
-        generation: u64,
-        gesture_id: u64,
-        start: TerminalPoint,
-        cell: ViewportCell,
-        selection_kind: TerminalSelectionKind,
-        open_link_on_click: bool,
-        clear_selection_on_click: bool,
-    ) -> Self {
+    pub(crate) fn for_canvas_gesture(params: CanvasGestureStart) -> Self {
         Self {
-            session_id: binding.session_id.clone(),
-            binding: Some(binding),
-            generation,
-            gesture_id,
+            session_id: params.binding.session_id.clone(),
+            binding: Some(params.binding),
+            generation: params.generation,
+            gesture_id: params.gesture_id,
             next_scroll_request_id: 1,
-            start,
+            start: params.start,
             start_side: None,
             start_scroll_origin: None,
             start_grid_epoch: None,
-            last_end: start,
+            last_end: params.start,
             last_viewport: None,
-            selection_kind,
-            last_cell: Some(cell),
+            selection_kind: params.selection_kind,
+            last_cell: Some(params.cell),
             last_side: None,
             edge_direction: 0,
             pending_scroll: None,
             pending_release: None,
-            open_link_on_click,
-            clear_selection_on_click,
+            open_link_on_click: params.open_link_on_click,
+            clear_selection_on_click: params.clear_selection_on_click,
         }
     }
 

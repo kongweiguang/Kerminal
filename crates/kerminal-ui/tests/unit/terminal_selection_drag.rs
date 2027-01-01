@@ -250,16 +250,16 @@ fn semantic_click_and_rectangular_gestures_keep_their_selection_kind() {
         TerminalSelectionKind::Line,
         TerminalSelectionKind::Block,
     ] {
-        let mut drag = ViewportSelectionDrag::for_canvas_gesture(
-            binding.clone(),
-            1,
-            101,
-            point,
+        let mut drag = ViewportSelectionDrag::for_canvas_gesture(CanvasGestureStart {
+            binding: binding.clone(),
+            generation: 1,
+            gesture_id: 101,
+            start: point,
             cell,
-            kind,
-            false,
-            false,
-        );
+            selection_kind: kind,
+            open_link_on_click: false,
+            clear_selection_on_click: false,
+        });
         let viewport = fixture_selection_viewport(0, 1, 1, "semantic");
         // 首次观察当前投影建立去重基线；后续同点同 viewport 不重复发事件。
         assert!(drag.update(point, cell, 0, &viewport).is_some());
@@ -286,16 +286,16 @@ fn live_gesture_tracks_absolute_endpoint_and_edge_direction() {
         column: 2,
     };
     let cell = ViewportCell { row: 0, column: 3 };
-    let mut drag = ViewportSelectionDrag::for_canvas_gesture(
-        binding.clone(),
-        11,
-        211,
+    let mut drag = ViewportSelectionDrag::for_canvas_gesture(CanvasGestureStart {
+        binding: binding.clone(),
+        generation: 11,
+        gesture_id: 211,
         start,
         cell,
-        TerminalSelectionKind::Character,
-        false,
-        false,
-    );
+        selection_kind: TerminalSelectionKind::Character,
+        open_link_on_click: false,
+        clear_selection_on_click: false,
+    });
     let end = TerminalPoint {
         line: 99,
         column: 3,
@@ -333,16 +333,16 @@ fn same_cell_continuous_output_refreshes_projection_without_repeating_stable_fra
         column: 4,
     };
     let cell = ViewportCell { row: 2, column: 4 };
-    let mut drag = ViewportSelectionDrag::for_canvas_gesture(
+    let mut drag = ViewportSelectionDrag::for_canvas_gesture(CanvasGestureStart {
         binding,
-        9,
-        901,
-        point,
+        generation: 9,
+        gesture_id: 901,
+        start: point,
         cell,
-        TerminalSelectionKind::Character,
-        false,
-        false,
-    );
+        selection_kind: TerminalSelectionKind::Character,
+        open_link_on_click: false,
+        clear_selection_on_click: false,
+    });
     let initial = fixture_selection_viewport(3, 30, 5, "prompt$");
     assert!(drag.update(point, cell, 0, &initial).is_some());
     assert!(drag.update(point, cell, 0, &initial).is_none());
@@ -430,16 +430,16 @@ fn pending_scroll_keeps_latest_pointer_without_rewriting_absolute_anchor() {
         column: 4,
     };
     let initial_cell = ViewportCell { row: 7, column: 4 };
-    let mut drag = ViewportSelectionDrag::for_canvas_gesture(
-        binding.clone(),
-        21,
-        501,
+    let mut drag = ViewportSelectionDrag::for_canvas_gesture(CanvasGestureStart {
+        binding: binding.clone(),
+        generation: 21,
+        gesture_id: 501,
         start,
-        initial_cell,
-        TerminalSelectionKind::Character,
-        false,
-        false,
-    );
+        cell: initial_cell,
+        selection_kind: TerminalSelectionKind::Character,
+        open_link_on_click: false,
+        clear_selection_on_click: false,
+    });
     let requested_at = Instant::now();
     // 同 session/pane 的旧 generation 才是应被拒绝的异步回调；原 fixture 参数完全相同。
     let stale_generation_binding = fixture_binding(binding.session_id.clone(), 20);
@@ -532,16 +532,16 @@ fn subcell_side_release_supports_single_char_filters_jitter_and_tracks_scroll_or
     };
 
     // 1) 单字符 Left -> Right 形成有效选区，不触发点击清除。
-    let single_char_drag = ViewportSelectionDrag::for_canvas_gesture(
-        binding.clone(),
-        1,
-        1001,
-        col0,
+    let single_char_drag = ViewportSelectionDrag::for_canvas_gesture(CanvasGestureStart {
+        binding: binding.clone(),
+        generation: 1,
+        gesture_id: 1001,
+        start: col0,
         cell,
-        TerminalSelectionKind::Character,
-        false,
-        true,
-    )
+        selection_kind: TerminalSelectionKind::Character,
+        open_link_on_click: false,
+        clear_selection_on_click: true,
+    })
     .with_start_viewport(&viewport_with_side(10, TerminalSelectionSide::Left));
     let completed = single_char_drag
         .finish_after_release_in_viewport(
@@ -555,16 +555,16 @@ fn subcell_side_release_supports_single_char_filters_jitter_and_tracks_scroll_or
     assert!(!completed.clear_selection);
 
     // 2) 相邻格边 1px 抖动（col 0 Right -> col 1 Left）判空，普通单击触发清理。
-    let jitter_click = ViewportSelectionDrag::for_canvas_gesture(
-        binding.clone(),
-        2,
-        1002,
-        col0,
+    let jitter_click = ViewportSelectionDrag::for_canvas_gesture(CanvasGestureStart {
+        binding: binding.clone(),
+        generation: 2,
+        gesture_id: 1002,
+        start: col0,
         cell,
-        TerminalSelectionKind::Character,
-        false,
-        true,
-    )
+        selection_kind: TerminalSelectionKind::Character,
+        open_link_on_click: false,
+        clear_selection_on_click: true,
+    })
     .with_start_viewport(&viewport_with_side(10, TerminalSelectionSide::Right));
     let jitter_completed = jitter_click
         .finish_after_release_in_viewport(
@@ -578,16 +578,16 @@ fn subcell_side_release_supports_single_char_filters_jitter_and_tracks_scroll_or
     assert!(jitter_completed.clear_selection);
 
     // 3) 持续输出推进 scroll_origin 后，即便停在同一视口格同侧释放也代表已跨行选中。
-    let output_scrolled = ViewportSelectionDrag::for_canvas_gesture(
-        binding.clone(),
-        3,
-        1003,
-        col0,
+    let output_scrolled = ViewportSelectionDrag::for_canvas_gesture(CanvasGestureStart {
+        binding: binding.clone(),
+        generation: 3,
+        gesture_id: 1003,
+        start: col0,
         cell,
-        TerminalSelectionKind::Character,
-        false,
-        true,
-    )
+        selection_kind: TerminalSelectionKind::Character,
+        open_link_on_click: false,
+        clear_selection_on_click: true,
+    })
     .with_start_viewport(&viewport_with_side(10, TerminalSelectionSide::Left));
     let scrolled_completed = output_scrolled
         .finish_after_release_in_viewport(
@@ -601,16 +601,16 @@ fn subcell_side_release_supports_single_char_filters_jitter_and_tracks_scroll_or
     assert!(!scrolled_completed.clear_selection);
 
     // 4) Block 模式同列同侧为零宽点击，同列 Left -> Right 为有效单列块选区。
-    let empty_block = ViewportSelectionDrag::for_canvas_gesture(
-        binding.clone(),
-        4,
-        1004,
-        col0,
+    let empty_block = ViewportSelectionDrag::for_canvas_gesture(CanvasGestureStart {
+        binding: binding.clone(),
+        generation: 4,
+        gesture_id: 1004,
+        start: col0,
         cell,
-        TerminalSelectionKind::Block,
-        false,
-        true,
-    )
+        selection_kind: TerminalSelectionKind::Block,
+        open_link_on_click: false,
+        clear_selection_on_click: true,
+    })
     .with_start_viewport(&viewport_with_side(10, TerminalSelectionSide::Left));
     assert!(
         empty_block
@@ -625,16 +625,16 @@ fn subcell_side_release_supports_single_char_filters_jitter_and_tracks_scroll_or
             .is_none()
     );
 
-    let single_col_block = ViewportSelectionDrag::for_canvas_gesture(
+    let single_col_block = ViewportSelectionDrag::for_canvas_gesture(CanvasGestureStart {
         binding,
-        5,
-        1005,
-        col0,
+        generation: 5,
+        gesture_id: 1005,
+        start: col0,
         cell,
-        TerminalSelectionKind::Block,
-        false,
-        true,
-    )
+        selection_kind: TerminalSelectionKind::Block,
+        open_link_on_click: false,
+        clear_selection_on_click: true,
+    })
     .with_start_viewport(&viewport_with_side(10, TerminalSelectionSide::Left));
     assert!(
         single_col_block

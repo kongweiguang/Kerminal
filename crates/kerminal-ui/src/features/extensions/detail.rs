@@ -34,6 +34,15 @@ use gpui_kit::{
 use kerminal_application::extensions::{CatalogPlugin, InstalledPluginView};
 use kerminal_domain::plugins::{PluginId, PluginInstallStatus};
 
+/// 本地扩展详情页的三段布局槽位，消除多参抑制并保持签名清晰。
+///
+/// @author kongweiguang
+struct LocalDetailSlots {
+    detail: gpui_kit::Stateful<Div>,
+    fixed: Div,
+    scroll: gpui_kit::Stateful<Div>,
+}
+
 impl ExtensionsPage {
     /// 详情标题与主操作区固定在上方，权限、元信息与 README 在下方独立滚动。
     ///
@@ -117,7 +126,17 @@ impl ExtensionsPage {
                 .get(id)
                 .map(|entry| (id.clone(), entry.clone()))
         }) {
-            return self.render_local_detail(detail, fixed, scroll, id, installed, theme, cx);
+            return self.render_local_detail(
+                LocalDetailSlots {
+                    detail,
+                    fixed,
+                    scroll,
+                },
+                id,
+                installed,
+                theme,
+                cx,
+            );
         }
         if let Some(id) = self.selected.as_ref().and_then(|entry| {
             let SelectedEntry::Plugin(id) = entry;
@@ -317,12 +336,14 @@ impl ExtensionsPage {
                 div()
                     .debug_selector(|| "extension-manage".into())
                     .child(self.installed_manage_button(
-                        plugin.id.clone(),
-                        "extension-manage",
-                        "extension-toggle",
+                        super::detail_sections::ExtensionButtonTarget::new(
+                            plugin.id.clone(),
+                            "extension-manage",
+                            "extension-toggle",
+                            pending_change,
+                            theme,
+                        ),
                         installed.enabled,
-                        pending_change,
-                        theme,
                         cx,
                     ))
                     .into_any_element()
@@ -332,12 +353,14 @@ impl ExtensionsPage {
                 div()
                     .debug_selector(|| "extension-confirm-drop-in".into())
                     .child(self.confirm_drop_in_button(
-                        plugin.id.clone(),
+                        super::detail_sections::ExtensionButtonTarget::new(
+                            plugin.id.clone(),
+                            "extension-confirm-drop-in-menu",
+                            "extension-confirm-drop-in",
+                            pending_change,
+                            theme,
+                        ),
                         inspection,
-                        "extension-confirm-drop-in-menu",
-                        "extension-confirm-drop-in",
-                        pending_change,
-                        theme,
                         cx,
                     ))
                     .into_any_element()
@@ -345,11 +368,13 @@ impl ExtensionsPage {
                 div()
                     .debug_selector(|| "extension-uninstall-unavailable".into())
                     .child(self.installed_unavailable_button(
-                        plugin.id.clone(),
-                        "extension-uninstall-menu",
-                        "extension-uninstall",
-                        pending_change,
-                        theme,
+                        super::detail_sections::ExtensionButtonTarget::new(
+                            plugin.id.clone(),
+                            "extension-uninstall-menu",
+                            "extension-uninstall",
+                            pending_change,
+                            theme,
+                        ),
                         cx,
                     ))
                     .into_any_element()
@@ -543,17 +568,19 @@ impl ExtensionsPage {
     /// 本地安装或手动放入（drop-in）扩展详情：保留显式确认启用、卸载与清除数据闭环。
     ///
     /// @author kongweiguang
-    #[allow(clippy::too_many_arguments)]
     fn render_local_detail(
         &self,
-        detail: gpui_kit::Stateful<Div>,
-        mut fixed: Div,
-        mut scroll: gpui_kit::Stateful<Div>,
+        slots: LocalDetailSlots,
         id: PluginId,
         installed: InstalledPluginView,
         theme: ThemeTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let LocalDetailSlots {
+            detail,
+            mut fixed,
+            mut scroll,
+        } = slots;
         let pending_change = self
             .overview
             .as_ref()
@@ -590,33 +617,39 @@ impl ExtensionsPage {
             .gap(theme.metrics.gap * 1.5);
         if policy == StoredActionsPolicy::Manage {
             action_row = action_row.child(self.installed_manage_button(
-                id.clone(),
-                "extension-manage-local",
-                "extension-toggle-local",
+                super::detail_sections::ExtensionButtonTarget::new(
+                    id.clone(),
+                    "extension-manage-local",
+                    "extension-toggle-local",
+                    pending_change,
+                    theme,
+                ),
                 enabled,
-                pending_change,
-                theme,
                 cx,
             ));
         } else if policy == StoredActionsPolicy::ConfirmDropIn
             && let Some(inspection) = inspection.cloned()
         {
             action_row = action_row.child(self.confirm_drop_in_button(
-                id.clone(),
+                super::detail_sections::ExtensionButtonTarget::new(
+                    id.clone(),
+                    "extension-confirm-drop-in-menu",
+                    "extension-confirm-drop-in",
+                    pending_change,
+                    theme,
+                ),
                 inspection,
-                "extension-confirm-drop-in-menu",
-                "extension-confirm-drop-in",
-                pending_change,
-                theme,
                 cx,
             ));
         } else {
             action_row = action_row.child(self.installed_unavailable_button(
-                id.clone(),
-                "extension-uninstall-local-menu",
-                "extension-uninstall-local",
-                pending_change,
-                theme,
+                super::detail_sections::ExtensionButtonTarget::new(
+                    id.clone(),
+                    "extension-uninstall-local-menu",
+                    "extension-uninstall-local",
+                    pending_change,
+                    theme,
+                ),
                 cx,
             ));
         }

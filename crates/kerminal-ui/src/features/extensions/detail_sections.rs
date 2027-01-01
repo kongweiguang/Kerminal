@@ -30,38 +30,104 @@ use kerminal_application::extensions::{
 };
 use kerminal_domain::plugins::PluginId;
 
-impl ExtensionsPage {
-    /// 已安装扩展的统一管理分段按钮：左侧执行启用/禁用，右侧下拉菜单收纳卸载与受保护的数据清理项。
+/// 扩展分体管理按钮的元素 ID 与待处理状态，避免多参函数散落重复保护逻辑。
+///
+/// @author kongweiguang
+pub(super) struct ExtensionButtonTarget {
+    pub(super) id: PluginId,
+    pub(super) menu_id: &'static str,
+    pub(super) button_id: &'static str,
+    pub(super) pending_change: bool,
+    pub(super) theme: ThemeTokens,
+}
+
+impl ExtensionButtonTarget {
+    /// 组装目标扩展与按钮标识，保持调用点简洁可读。
     ///
     /// @author kongweiguang
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn installed_manage_button(
-        &self,
+    pub(super) fn new(
         id: PluginId,
+        menu_id: &'static str,
         button_id: &'static str,
-        toggle_id: &'static str,
-        enabled: bool,
         pending_change: bool,
         theme: ThemeTokens,
+    ) -> Self {
+        Self {
+            id,
+            menu_id,
+            button_id,
+            pending_change,
+            theme,
+        }
+    }
+}
+
+impl ExtensionsPage {
+    /// 统一构建扩展管理分体按钮与受保护数据清理菜单，消除三处重复的禁用门禁与下拉装配。
+    ///
+    /// @author kongweiguang
+    fn build_manage_dropdown(
+        &self,
+        target: &ExtensionButtonTarget,
+        primary_style: bool,
+        include_uninstall: bool,
+        button: Button,
         cx: &mut Context<Self>,
     ) -> DropdownButton {
-        let toggle_target = id.clone();
-        let uninstall_target = id.clone();
-        let delete_target = id.clone();
         let menu_disabled = self.busy || self.state_error.is_some();
-        let toggle_disabled = self.busy || pending_change || self.state_error.is_some();
-        let uninstall_disabled = self.busy || pending_change || self.state_error.is_some();
+        let uninstall_disabled = self.busy || target.pending_change || self.state_error.is_some();
         let pending_remove = self.overview.as_ref().is_some_and(|overview| {
             matches!(
-                overview.pending.get(&id),
+                overview.pending.get(&target.id),
                 Some(PendingPluginOperation::Remove)
             )
         });
         let (delete_disabled, delete_reason) =
             delete_data_protection(self.busy, self.state_error.is_some(), true, pending_remove);
+        let uninstall = include_uninstall.then(|| (target.id.clone(), uninstall_disabled));
+        let delete_target = target.id.clone();
+        let theme = target.theme;
+        let page_entity = cx.entity();
+        let dropdown = DropdownButton::new(target.menu_id).small();
+        let dropdown = if primary_style {
+            dropdown.primary()
+        } else {
+            dropdown.outline()
+        };
+        dropdown
+            .disabled(menu_disabled)
+            .menu_accessibility_label(crate::locale::text(
+                "更多管理操作",
+                "More extension actions",
+            ))
+            .button(button)
+            .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
+                manage_dropdown_menu(
+                    menu,
+                    page_entity.clone(),
+                    uninstall.clone(),
+                    delete_target.clone(),
+                    delete_disabled,
+                    delete_reason.clone(),
+                    theme,
+                )
+            })
+    }
+
+    /// 已安装扩展的统一管理分段按钮：左侧执行启用/禁用，右侧下拉菜单收纳卸载与受保护的数据清理项。
+    ///
+    /// @author kongweiguang
+    pub(super) fn installed_manage_button(
+        &self,
+        target: ExtensionButtonTarget,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> DropdownButton {
+        let toggle_target = target.id.clone();
+        let toggle_disabled = self.busy || target.pending_change || self.state_error.is_some();
         let toggle_label = match self.active_write.as_ref() {
             Some(active)
-                if active.id == id
+                if active.id == target.id
                     && matches!(active.stage, WriteStage::Enabling | WriteStage::Disabling) =>
             {
                 active.stage.label()
@@ -69,177 +135,81 @@ impl ExtensionsPage {
             _ if enabled => crate::locale::text("禁用", "Disable"),
             _ => crate::locale::text("启用", "Enable"),
         };
-        let page_entity = cx.entity();
-        DropdownButton::new(button_id)
-            .small()
-            .outline()
-            .disabled(menu_disabled)
-            .menu_accessibility_label(crate::locale::text(
-                "更多管理操作",
-                "More extension actions",
-            ))
-            .button(
-                Button::new(toggle_id)
-                    .label(toggle_label)
-                    .disabled(toggle_disabled)
-                    .on_click(cx.listener(move |page, _, _, cx| {
-                        page.run_operation(
-                            Operation::Change(if enabled {
-                                ExtensionChange::Disable(toggle_target.clone())
-                            } else {
-                                ExtensionChange::Enable(toggle_target.clone())
-                            }),
-                            cx,
-                        )
-                    })),
-            )
-            .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
-                manage_dropdown_menu(
-                    menu,
-                    page_entity.clone(),
-                    Some((uninstall_target.clone(), uninstall_disabled)),
-                    delete_target.clone(),
-                    delete_disabled,
-                    delete_reason.clone(),
-                    theme,
+        let button = Button::new(target.button_id)
+            .label(toggle_label)
+            .disabled(toggle_disabled)
+            .on_click(cx.listener(move |page, _, _, cx| {
+                page.run_operation(
+                    Operation::Change(if enabled {
+                        ExtensionChange::Disable(toggle_target.clone())
+                    } else {
+                        ExtensionChange::Enable(toggle_target.clone())
+                    }),
+                    cx,
                 )
-            })
+            }));
+        self.build_manage_dropdown(&target, false, true, button, cx)
     }
 
     /// 未确认 drop-in 扩展的分体按钮：左侧执行显式确认并启用，右侧下拉菜单保留卸载与受保护数据清理。
     /// 目录详情与本地详情共用同一实现，避免两边操作门禁漂移。
     ///
     /// @author kongweiguang
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn confirm_drop_in_button(
         &self,
-        id: PluginId,
+        target: ExtensionButtonTarget,
         inspection: DropInInspection,
-        menu_id: &'static str,
-        button_id: &'static str,
-        pending_change: bool,
-        theme: ThemeTokens,
         cx: &mut Context<Self>,
     ) -> DropdownButton {
-        let uninstall_id = id.clone();
-        let delete_id = id.clone();
-        let menu_disabled = self.busy || self.state_error.is_some();
-        let uninstall_disabled = self.busy || pending_change || self.state_error.is_some();
-        let pending_remove = self.overview.as_ref().is_some_and(|overview| {
-            matches!(
-                overview.pending.get(&id),
-                Some(PendingPluginOperation::Remove)
-            )
-        });
-        let (delete_disabled, delete_reason) =
-            delete_data_protection(self.busy, self.state_error.is_some(), true, pending_remove);
         let confirming = self.writing
             && self.active_write.as_ref().is_some_and(|active| {
-                active.id == id && active.stage == WriteStage::ConfirmingDropIn
+                active.id == target.id && active.stage == WriteStage::ConfirmingDropIn
             });
-        let page_entity = cx.entity();
-        DropdownButton::new(menu_id)
-            .small()
-            .primary()
-            .disabled(menu_disabled)
-            .menu_accessibility_label(crate::locale::text(
-                "更多管理操作",
-                "More extension actions",
-            ))
-            .button(
-                Button::new(button_id)
-                    .label(if confirming {
-                        WriteStage::ConfirmingDropIn.label()
-                    } else {
-                        crate::locale::text("确认并启用", "Confirm and enable")
-                    })
-                    .disabled(
-                        self.busy
-                            || pending_change
-                            || self.state_error.is_some()
-                            || drop_in_confirmation_operation(&inspection).is_none(),
-                    )
-                    .on_click(cx.listener(move |page, _, _, cx| {
-                        page.open_confirmation(Confirmation::DropIn(inspection.clone()), cx);
-                    })),
-            )
-            .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
-                manage_dropdown_menu(
-                    menu,
-                    page_entity.clone(),
-                    Some((uninstall_id.clone(), uninstall_disabled)),
-                    delete_id.clone(),
-                    delete_disabled,
-                    delete_reason.clone(),
-                    theme,
-                )
+        let button = Button::new(target.button_id)
+            .label(if confirming {
+                WriteStage::ConfirmingDropIn.label()
+            } else {
+                crate::locale::text("确认并启用", "Confirm and enable")
             })
+            .disabled(
+                self.busy
+                    || target.pending_change
+                    || self.state_error.is_some()
+                    || drop_in_confirmation_operation(&inspection).is_none(),
+            )
+            .on_click(cx.listener(move |page, _, _, cx| {
+                page.open_confirmation(Confirmation::DropIn(inspection.clone()), cx);
+            }));
+        self.build_manage_dropdown(&target, true, true, button, cx)
     }
 
     /// 磁盘缺失、损坏或不受支持扩展的统一管理按钮：隐藏无效的启停入口，只保留卸载与受保护数据清理。
     ///
     /// @author kongweiguang
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn installed_unavailable_button(
         &self,
-        id: PluginId,
-        menu_id: &'static str,
-        button_id: &'static str,
-        pending_change: bool,
-        theme: ThemeTokens,
+        target: ExtensionButtonTarget,
         cx: &mut Context<Self>,
     ) -> DropdownButton {
-        let target = id.clone();
-        let delete_target = id.clone();
-        let menu_disabled = self.busy || self.state_error.is_some();
-        let pending_remove = self.overview.as_ref().is_some_and(|overview| {
-            matches!(
-                overview.pending.get(&id),
-                Some(PendingPluginOperation::Remove)
-            )
-        });
-        let (delete_disabled, delete_reason) =
-            delete_data_protection(self.busy, self.state_error.is_some(), true, pending_remove);
+        let uninstall_target = target.id.clone();
         let uninstalling = self.writing
-            && self
-                .active_write
-                .as_ref()
-                .is_some_and(|active| active.id == id && active.stage == WriteStage::Uninstalling);
-        let page_entity = cx.entity();
-        DropdownButton::new(menu_id)
-            .small()
-            .outline()
-            .disabled(menu_disabled)
-            .menu_accessibility_label(crate::locale::text(
-                "更多管理操作",
-                "More extension actions",
-            ))
-            .button(
-                Button::new(button_id)
-                    .label(if uninstalling {
-                        WriteStage::Uninstalling.label()
-                    } else {
-                        crate::locale::text("卸载", "Uninstall")
-                    })
-                    .disabled(self.busy || pending_change || self.state_error.is_some())
-                    .on_click(cx.listener(move |page, _, _, cx| {
-                        page.run_operation(
-                            Operation::Change(ExtensionChange::Uninstall(target.clone())),
-                            cx,
-                        )
-                    })),
-            )
-            .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
-                manage_dropdown_menu(
-                    menu,
-                    page_entity.clone(),
-                    None,
-                    delete_target.clone(),
-                    delete_disabled,
-                    delete_reason.clone(),
-                    theme,
-                )
+            && self.active_write.as_ref().is_some_and(|active| {
+                active.id == target.id && active.stage == WriteStage::Uninstalling
+            });
+        let button = Button::new(target.button_id)
+            .label(if uninstalling {
+                WriteStage::Uninstalling.label()
+            } else {
+                crate::locale::text("卸载", "Uninstall")
             })
+            .disabled(self.busy || target.pending_change || self.state_error.is_some())
+            .on_click(cx.listener(move |page, _, _, cx| {
+                page.run_operation(
+                    Operation::Change(ExtensionChange::Uninstall(uninstall_target.clone())),
+                    cx,
+                )
+            }));
+        self.build_manage_dropdown(&target, false, false, button, cx)
     }
 
     /// 对象级反馈只在反馈来源与当前详情完全一致时出现；没有归属的状态由页头弹层承载。

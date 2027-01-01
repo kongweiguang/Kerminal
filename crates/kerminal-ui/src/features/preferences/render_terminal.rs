@@ -1075,7 +1075,7 @@ fn scheme_picker(
                                     .when(selected, |row| {
                                         row.child(
                                             Icon::new(IconName::Check)
-                                                .size(px(14.))
+                                                .size(theme.metrics.icon_size)
                                                 .text_color(theme.accent)
                                                 .flex_shrink_0(),
                                         )
@@ -1175,7 +1175,7 @@ fn custom_scheme_picker(
                                 .when(selected, |row| {
                                     row.child(
                                         Icon::new(IconName::Check)
-                                            .size(px(14.))
+                                            .size(theme.metrics.icon_size)
                                             .text_color(theme.accent)
                                             .flex_shrink_0(),
                                     )
@@ -1705,7 +1705,7 @@ fn cursor_section(
                         .when(selected, |row| {
                             row.child(
                                 Icon::new(IconName::Check)
-                                    .size(px(14.))
+                                    .size(theme.metrics.icon_size)
                                     .text_color(theme.accent)
                                     .flex_shrink_0(),
                             )

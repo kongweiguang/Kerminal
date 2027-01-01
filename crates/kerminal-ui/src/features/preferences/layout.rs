@@ -534,7 +534,7 @@ pub(super) fn settings_choice_tile(
                         .when(selected, |row| {
                             row.child(
                                 Icon::new(IconName::Check)
-                                    .size(px(14.))
+                                    .size(theme.metrics.icon_size)
                                     .text_color(theme.accent)
                                     .flex_shrink_0(),
                             )

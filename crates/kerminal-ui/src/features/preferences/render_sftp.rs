@@ -60,60 +60,53 @@ impl PreferencesPanel {
         let timeout_summary = format_idle_timeout_summary(sftp.idle_timeout_seconds);
         let has_issues = !self.settings_issues.is_empty() || !self.settings_input_errors.is_empty();
 
-        let advanced_body = div()
-            .w_full()
-            .min_w(px(0.))
-            .grid()
-            .grid_cols(advanced_cols)
-            .gap(theme.metrics.gap * 1.5)
-            .child(
-                div()
-                    .id("sftp-pipeline-depth")
-                    .min_w(px(0.))
-                    .child(sftp_number_setting(
-                        crate::locale::text("流水线深度", "Pipeline depth"),
-                        &self.settings_inputs.sftp_pipeline_depth,
-                        None,
-                        Some(crate::locale::text(
-                            "提高吞吐，也增加压力。",
-                            "Higher throughput increases load.",
-                        )),
-                        locked,
-                        theme,
-                    )),
-            )
-            .child(
-                div()
-                    .id("sftp-packet-bytes")
-                    .min_w(px(0.))
-                    .child(sftp_number_setting(
-                        crate::locale::text("最大包大小", "Maximum packet size"),
-                        &self.settings_inputs.sftp_packet_bytes,
-                        Some("M".into()),
-                        Some(crate::locale::text(
-                            "单位 M；0.25 = 256K。",
-                            "Unit M; 0.25 = 256K.",
-                        )),
-                        locked,
-                        theme,
-                    )),
-            )
-            .child(
-                div()
-                    .id("sftp-idle-timeout")
-                    .min_w(px(0.))
-                    .child(sftp_number_setting(
-                        crate::locale::text("无进度超时", "No-progress timeout"),
-                        &self.settings_inputs.sftp_idle_timeout,
-                        Some(crate::locale::text("秒", "sec")),
-                        Some(crate::locale::text(
-                            "仅在连续无数据时停止，不限制文件大小或总时长。",
-                            "Stops only after a period without data; file size and total duration are unlimited.",
-                        )),
-                        locked,
-                        theme,
-                    )),
-            )
+        let concurrency_fields = [
+            SftpNumberFieldSpec {
+                id: "sftp-global-transfers",
+                label: crate::locale::text("全局传输并发", "Global transfers"),
+                input: &self.settings_inputs.sftp_global_transfers,
+                suffix: None,
+                help: crate::locale::text("所有任务共享。", "Shared by all transfers."),
+            },
+            SftpNumberFieldSpec {
+                id: "sftp-host-transfers",
+                label: crate::locale::text("单主机并发", "Per-host transfers"),
+                input: &self.settings_inputs.sftp_host_transfers,
+                suffix: None,
+                help: crate::locale::text("限制单机压力。", "Limits load on one host."),
+            },
+        ];
+        let advanced_fields = [
+            SftpNumberFieldSpec {
+                id: "sftp-pipeline-depth",
+                label: crate::locale::text("流水线深度", "Pipeline depth"),
+                input: &self.settings_inputs.sftp_pipeline_depth,
+                suffix: None,
+                help: crate::locale::text(
+                    "提高吞吐，也增加压力。",
+                    "Higher throughput increases load.",
+                ),
+            },
+            SftpNumberFieldSpec {
+                id: "sftp-packet-bytes",
+                label: crate::locale::text("最大包大小", "Maximum packet size"),
+                input: &self.settings_inputs.sftp_packet_bytes,
+                suffix: Some("M".into()),
+                help: crate::locale::text("单位 M；0.25 = 256K。", "Unit M; 0.25 = 256K."),
+            },
+            SftpNumberFieldSpec {
+                id: "sftp-idle-timeout",
+                label: crate::locale::text("无进度超时", "No-progress timeout"),
+                input: &self.settings_inputs.sftp_idle_timeout,
+                suffix: Some(crate::locale::text("秒", "sec")),
+                help: crate::locale::text(
+                    "仅在连续无数据时停止，不限制文件大小或总时长。",
+                    "Stops only after a period without data; file size and total duration are unlimited.",
+                ),
+            },
+        ];
+
+        let advanced_body = render_sftp_field_grid(advanced_fields, advanced_cols, locked, theme)
             .into_any_element();
 
         settings_scroll_page("preferences-sftp", &self.content_scroll, theme)
@@ -141,56 +134,14 @@ impl PreferencesPanel {
                                 None,
                                 theme,
                             ))
-                            .child(
-                                settings_group(theme).child(
-                                    settings_group_body(theme).child(
-                                        div()
-                                            .w_full()
-                                            .min_w(px(0.))
-                                            .grid()
-                                            .grid_cols(concurrency_cols)
-                                            .gap(theme.metrics.gap * 1.5)
-                                            .child(
-                                                div()
-                                                    .id("sftp-global-transfers")
-                                                    .min_w(px(0.))
-                                                    .child(sftp_number_setting(
-                                                        crate::locale::text(
-                                                            "全局传输并发",
-                                                            "Global transfers",
-                                                        ),
-                                                        &self.settings_inputs.sftp_global_transfers,
-                                                        None,
-                                                        Some(crate::locale::text(
-                                                            "所有任务共享。",
-                                                            "Shared by all transfers.",
-                                                        )),
-                                                        locked,
-                                                        theme,
-                                                    )),
-                                            )
-                                            .child(
-                                                div()
-                                                    .id("sftp-host-transfers")
-                                                    .min_w(px(0.))
-                                                    .child(sftp_number_setting(
-                                                        crate::locale::text(
-                                                            "单主机并发",
-                                                            "Per-host transfers",
-                                                        ),
-                                                        &self.settings_inputs.sftp_host_transfers,
-                                                        None,
-                                                        Some(crate::locale::text(
-                                                            "限制单机压力。",
-                                                            "Limits load on one host.",
-                                                        )),
-                                                        locked,
-                                                        theme,
-                                                    )),
-                                            ),
-                                    ),
+                            .child(settings_group(theme).child(settings_group_body(theme).child(
+                                render_sftp_field_grid(
+                                    concurrency_fields,
+                                    concurrency_cols,
+                                    locked,
+                                    theme,
                                 ),
-                            ),
+                            ))),
                     ),
             )
             .child(settings_block().child(settings_disclosure(
@@ -228,6 +179,44 @@ impl PreferencesPanel {
             .child(settings_block().child(self.render_save_notice(theme)))
             .into_any_element()
     }
+}
+
+/// SFTP 数值设置项的声明式规格，统一网格容器 ID、标签、后缀与辅助说明。
+///
+/// @author kongweiguang
+struct SftpNumberFieldSpec<'a> {
+    id: &'static str,
+    label: SharedString,
+    input: &'a Entity<InputState>,
+    suffix: Option<SharedString>,
+    help: SharedString,
+}
+
+/// 将 SFTP 数值规格切片渲染为等宽响应式网格，消除基础并发与高级参数的重复拼装。
+///
+/// @author kongweiguang
+fn render_sftp_field_grid<'a>(
+    fields: impl IntoIterator<Item = SftpNumberFieldSpec<'a>>,
+    columns: u16,
+    disabled: bool,
+    theme: ThemeTokens,
+) -> impl IntoElement {
+    div()
+        .w_full()
+        .min_w(px(0.))
+        .grid()
+        .grid_cols(columns)
+        .gap(theme.metrics.gap * 1.5)
+        .children(fields.into_iter().map(|spec| {
+            div().id(spec.id).min_w(px(0.)).child(sftp_number_setting(
+                spec.label,
+                spec.input,
+                spec.suffix,
+                Some(spec.help),
+                disabled,
+                theme,
+            ))
+        }))
 }
 
 /// 普通单行 Input 复用既有 InputState 订阅与统一控件高度，保留原始文本、校验和自动保存边界。

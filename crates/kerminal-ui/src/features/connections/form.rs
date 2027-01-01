@@ -540,6 +540,307 @@ pub(super) struct JumpInputs {
     original_authentication: Option<SshAuthentication>,
 }
 
+/// 构造默认/编辑共用的表单输入集合，避免新建与协议切换维护两套占位文案与默认值。
+/// @author kongweiguang
+fn create_host_editor_inputs(
+    protocol: RemoteProtocol,
+    shared: Option<(Entity<InputState>, Entity<InputState>)>,
+    host: Option<&ManagedHost>,
+    window: &mut Window,
+    cx: &mut Context<ConnectionsPanel>,
+) -> HostEditorInputs {
+    let endpoint = host.map(|value| &value.endpoint);
+    let serial = host.and_then(|value| value.serial.as_ref());
+    let serial_device = serial.map(|value| value.device.to_string_lossy().into_owned());
+    let proxy = host.and_then(|value| value.route.proxy.as_ref());
+    let private_key_path = host
+        .and_then(|value| value.authentication.as_ref())
+        .and_then(|auth| match auth {
+            SshAuthentication::PrivateKey { path, .. } => path.as_ref(),
+            _ => None,
+        })
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let keepalive_default = kerminal_domain::connections::DEFAULT_SSH_KEEPALIVE_SECONDS;
+    let opt_num = |value: Option<u16>| value.map(|v| v.to_string()).unwrap_or_default();
+    let is_protocol_switch = shared.is_some();
+    let (name, tags) = match shared {
+        Some((name, tags)) => (name, tags),
+        None => (
+            create_input(
+                window,
+                cx,
+                crate::locale::text("主机名称", "Host name"),
+                host.map_or("", |value| &value.name),
+                false,
+            ),
+            create_input(
+                window,
+                cx,
+                crate::locale::text(
+                    "逗号分隔；含逗号的标签用双引号包裹",
+                    "Comma separated; quote tags containing commas",
+                ),
+                &host.map_or_else(String::new, |value| {
+                    format_list(&value.tags, ListSeparator::Commas)
+                }),
+                false,
+            ),
+        ),
+    };
+    let private_key = create_textarea(
+        window,
+        cx,
+        crate::locale::text(
+            "粘贴私钥正文（与文件路径二选一）",
+            "Paste private key text (choose this or a key file)",
+        ),
+        "",
+    );
+    let note = create_textarea(
+        window,
+        cx,
+        crate::locale::text("主机备注（可选）", "Host note (optional)"),
+        host.and_then(|value| value.note.as_deref())
+            .unwrap_or_default(),
+    );
+    HostEditorInputs {
+        name,
+        host: create_input(
+            window,
+            cx,
+            host_input_placeholder(protocol),
+            serial_device
+                .as_deref()
+                .or_else(|| endpoint.map(|value| value.host.as_str()))
+                .unwrap_or_default(),
+            false,
+        ),
+        port: create_input(
+            window,
+            cx,
+            crate::locale::text("端口", "Port"),
+            &endpoint.map_or_else(|| default_port(protocol), |value| value.port.to_string()),
+            false,
+        ),
+        username: create_input(
+            window,
+            cx,
+            username_input_placeholder(protocol),
+            endpoint.map_or("", |value| value.username.as_str()),
+            false,
+        ),
+        tags,
+        secret: create_input(
+            window,
+            cx,
+            crate::locale::text("输入密码", "Enter password"),
+            "",
+            true,
+        ),
+        key_path: create_input(
+            window,
+            cx,
+            crate::locale::text("私钥文件路径", "Private key file path"),
+            &private_key_path,
+            false,
+        ),
+        private_key,
+        note,
+        passphrase: create_input(
+            window,
+            cx,
+            crate::locale::text("私钥口令（可选）", "Key passphrase (optional)"),
+            "",
+            true,
+        ),
+        serial_baud: create_input(
+            window,
+            cx,
+            crate::locale::text("波特率 300–4000000", "Baud rate 300–4000000"),
+            &serial.map_or_else(|| "9600".to_owned(), |value| value.baud_rate.to_string()),
+            false,
+        ),
+        proxy_host: create_input(
+            window,
+            cx,
+            crate::locale::text("代理地址", "Proxy address"),
+            proxy.map_or("", |value| value.endpoint.host.as_str()),
+            false,
+        ),
+        proxy_port: create_input(
+            window,
+            cx,
+            crate::locale::text("代理端口", "Proxy port"),
+            &proxy.map_or_else(
+                || "1080".to_owned(),
+                |value| value.endpoint.port.to_string(),
+            ),
+            false,
+        ),
+        proxy_username: create_input(
+            window,
+            cx,
+            crate::locale::text("代理用户名（可选）", "Proxy username (optional)"),
+            proxy.map_or("", |value| value.endpoint.username.as_str()),
+            false,
+        ),
+        proxy_password: create_input(
+            window,
+            cx,
+            crate::locale::text("输入代理密码", "Enter proxy password"),
+            "",
+            true,
+        ),
+        connect_timeout: create_input(
+            window,
+            cx,
+            "30",
+            &host
+                .map_or(30, |value| value.connect_timeout_ms / 1000)
+                .to_string(),
+            false,
+        ),
+        keepalive: create_input(
+            window,
+            cx,
+            keepalive_default.to_string(),
+            &host
+                .map_or(u64::from(keepalive_default), |value| {
+                    value.keepalive_interval_ms.unwrap_or(0) / 1000
+                })
+                .to_string(),
+            false,
+        ),
+        term: create_input(
+            window,
+            cx,
+            "xterm-256color",
+            host.and_then(|value| value.terminal_options.term.as_deref())
+                .unwrap_or(if is_protocol_switch {
+                    "xterm-256color"
+                } else {
+                    ""
+                }),
+            false,
+        ),
+        working_directory: create_input(
+            window,
+            cx,
+            "/home/user",
+            host.and_then(|value| value.terminal_options.initial_working_directory.as_deref())
+                .unwrap_or_default(),
+            false,
+        ),
+        sftp_local_directory: create_input(
+            window,
+            cx,
+            "",
+            &host
+                .and_then(|value| value.sftp_options.local_start_directory.as_ref())
+                .map(|value| value.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            false,
+        ),
+        sftp_remote_directory: create_input(
+            window,
+            cx,
+            "/",
+            host.and_then(|value| value.sftp_options.remote_start_directory.as_deref())
+                .unwrap_or(if is_protocol_switch { "/" } else { "" }),
+            false,
+        ),
+        sftp_concurrency: create_input(
+            window,
+            cx,
+            "",
+            &opt_num(host.and_then(|value| value.sftp_options.concurrency)),
+            false,
+        ),
+        rdp_width: create_input(
+            window,
+            cx,
+            "1920",
+            &opt_num(host.and_then(|value| value.rdp_display.width)),
+            false,
+        ),
+        rdp_height: create_input(
+            window,
+            cx,
+            "1080",
+            &opt_num(host.and_then(|value| value.rdp_display.height)),
+            false,
+        ),
+    }
+}
+
+/// 统一构造保留 Tab 导航的多行输入实体。
+/// @author kongweiguang
+fn create_textarea(
+    window: &mut Window,
+    cx: &mut Context<ConnectionsPanel>,
+    placeholder: impl Into<SharedString>,
+    value: &str,
+) -> Entity<TextareaState> {
+    let placeholder = placeholder.into();
+    let textarea = cx.new(|cx| {
+        // 固定高度表单字段保留 Tab / Shift-Tab 焦点导航，避免切换 PlainText 后吞掉 Tab。
+        TextareaState::new(window, cx)
+            .placeholder(placeholder)
+            .tab_indent(false)
+    });
+    if !value.is_empty() {
+        textarea.update(cx, |state, cx| {
+            state.set_value(value.to_owned(), window, cx)
+        });
+    }
+    textarea
+}
+
+/// 四个串口下拉共享创建、初值回填与变更失效订阅逻辑。
+/// @author kongweiguang
+fn create_serial_select<T: Copy + PartialEq + 'static>(
+    items: Vec<SerialSelectOption<T>>,
+    selected: T,
+    assign: fn(&mut HostEditor, T),
+    window: &mut Window,
+    cx: &mut Context<ConnectionsPanel>,
+) -> (
+    Entity<SelectState<Vec<SerialSelectOption<T>>>>,
+    Subscription,
+) {
+    let select = cx.new(|cx| SelectState::new(items, None, window, cx));
+    select.update(cx, |state, cx| {
+        state.set_selected_value(&selected, window, cx);
+    });
+    let subscription = cx.subscribe(
+        &select,
+        move |panel, _, event: &SelectEvent<Vec<SerialSelectOption<T>>>, cx| {
+            if let SelectEvent::Confirm(Some(value)) = event {
+                if let Some(editor) = panel.editor.as_mut() {
+                    assign(editor, *value);
+                }
+                panel.reset_connection_probe();
+                cx.notify();
+            }
+        },
+    );
+    (select, subscription)
+}
+
+/// 清空一组主机输入控件中暂存的密码、私钥正文与口令。
+/// @author kongweiguang
+fn clear_input_secrets(
+    inputs: &HostEditorInputs,
+    window: &mut Window,
+    cx: &mut Context<ConnectionsPanel>,
+) {
+    clear_input(&inputs.secret, window, cx);
+    clear_textarea(&inputs.private_key, window, cx);
+    clear_input(&inputs.passphrase, window, cx);
+    clear_input(&inputs.proxy_password, window, cx);
+}
+
 /// 将已保存主机映射成可编辑输入；已保存密码、私钥和口令通过异步 Vault 解密回填到对应控件。
 impl HostEditor {
     /// 创建新或已保存主机表单；空的新建表单折叠低频元信息，有保存值时展开以便核对和编辑。
@@ -574,7 +875,6 @@ impl HostEditor {
             || default_authentication(protocol),
             |value| value.authentication_mode,
         );
-        let endpoint = host.as_ref().map(|value| &value.endpoint);
         let selected_group = host
             .as_ref()
             .and_then(|value| value.group_id.clone())
@@ -593,320 +893,42 @@ impl HostEditor {
             },
         );
         let serial = host.as_ref().and_then(|value| value.serial.as_ref());
-        let serial_device = serial.map(|value| value.device.to_string_lossy().into_owned());
         let serial_data_bits = serial.map_or(SerialDataBits::Eight, |value| value.data_bits);
         let serial_stop_bits = serial.map_or(SerialStopBits::One, |value| value.stop_bits);
         let serial_parity = serial.map_or(SerialParity::None, |value| value.parity);
         let serial_flow_control =
             serial.map_or(SerialFlowControl::None, |value| value.flow_control);
-        let serial_data_bits_select =
-            cx.new(|cx| SelectState::new(serial_data_bits_options(), None, window, cx));
-        serial_data_bits_select.update(cx, |select, cx| {
-            select.set_selected_value(&serial_data_bits, window, cx);
-        });
-        let serial_stop_bits_select =
-            cx.new(|cx| SelectState::new(serial_stop_bits_options(), None, window, cx));
-        serial_stop_bits_select.update(cx, |select, cx| {
-            select.set_selected_value(&serial_stop_bits, window, cx);
-        });
-        let serial_parity_select =
-            cx.new(|cx| SelectState::new(serial_parity_options(), None, window, cx));
-        serial_parity_select.update(cx, |select, cx| {
-            select.set_selected_value(&serial_parity, window, cx);
-        });
-        let serial_flow_select =
-            cx.new(|cx| SelectState::new(serial_flow_options(), None, window, cx));
-        serial_flow_select.update(cx, |select, cx| {
-            select.set_selected_value(&serial_flow_control, window, cx);
-        });
-        let serial_select_subscriptions = vec![
-            cx.subscribe(
-                &serial_data_bits_select,
-                |panel, _, event: &SelectEvent<Vec<SerialSelectOption<SerialDataBits>>>, cx| {
-                    if let SelectEvent::Confirm(Some(value)) = event {
-                        if let Some(editor) = panel.editor.as_mut() {
-                            editor.serial_data_bits = *value;
-                        }
-                        panel.reset_connection_probe();
-                        cx.notify();
-                    }
-                },
-            ),
-            cx.subscribe(
-                &serial_stop_bits_select,
-                |panel, _, event: &SelectEvent<Vec<SerialSelectOption<SerialStopBits>>>, cx| {
-                    if let SelectEvent::Confirm(Some(value)) = event {
-                        if let Some(editor) = panel.editor.as_mut() {
-                            editor.serial_stop_bits = *value;
-                        }
-                        panel.reset_connection_probe();
-                        cx.notify();
-                    }
-                },
-            ),
-            cx.subscribe(
-                &serial_parity_select,
-                |panel, _, event: &SelectEvent<Vec<SerialSelectOption<SerialParity>>>, cx| {
-                    if let SelectEvent::Confirm(Some(value)) = event {
-                        if let Some(editor) = panel.editor.as_mut() {
-                            editor.serial_parity = *value;
-                        }
-                        panel.reset_connection_probe();
-                        cx.notify();
-                    }
-                },
-            ),
-            cx.subscribe(
-                &serial_flow_select,
-                |panel, _, event: &SelectEvent<Vec<SerialSelectOption<SerialFlowControl>>>, cx| {
-                    if let SelectEvent::Confirm(Some(value)) = event {
-                        if let Some(editor) = panel.editor.as_mut() {
-                            editor.serial_flow_control = *value;
-                        }
-                        panel.reset_connection_probe();
-                        cx.notify();
-                    }
-                },
-            ),
-        ];
+        let (serial_data_bits_select, data_bits_sub) = create_serial_select(
+            serial_data_bits_options(),
+            serial_data_bits,
+            |editor, value| editor.serial_data_bits = value,
+            window,
+            cx,
+        );
+        let (serial_stop_bits_select, stop_bits_sub) = create_serial_select(
+            serial_stop_bits_options(),
+            serial_stop_bits,
+            |editor, value| editor.serial_stop_bits = value,
+            window,
+            cx,
+        );
+        let (serial_parity_select, parity_sub) = create_serial_select(
+            serial_parity_options(),
+            serial_parity,
+            |editor, value| editor.serial_parity = value,
+            window,
+            cx,
+        );
+        let (serial_flow_select, flow_sub) = create_serial_select(
+            serial_flow_options(),
+            serial_flow_control,
+            |editor, value| editor.serial_flow_control = value,
+            window,
+            cx,
+        );
+        let serial_select_subscriptions = vec![data_bits_sub, stop_bits_sub, parity_sub, flow_sub];
         let proxy = host.as_ref().and_then(|value| value.route.proxy.as_ref());
-        let private_key_path = host
-            .as_ref()
-            .and_then(|value| value.authentication.as_ref())
-            .and_then(|auth| match auth {
-                SshAuthentication::PrivateKey { path, .. } => path.as_ref(),
-                _ => None,
-            })
-            .map(|path| path.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let private_key = cx.new(|cx| {
-            // 固定高度表单字段保留 Tab / Shift-Tab 焦点导航，避免切换 PlainText 后吞掉 Tab。
-            TextareaState::new(window, cx)
-                .placeholder(crate::locale::text(
-                    "粘贴私钥正文（与文件路径二选一）",
-                    "Paste private key text (choose this or a key file)",
-                ))
-                .tab_indent(false)
-        });
-        let note = cx.new(|cx| {
-            // 固定高度表单字段保留 Tab / Shift-Tab 焦点导航，避免切换 PlainText 后吞掉 Tab。
-            TextareaState::new(window, cx)
-                .placeholder(crate::locale::text(
-                    "主机备注（可选）",
-                    "Host note (optional)",
-                ))
-                .tab_indent(false)
-        });
-        note.update(cx, |state, cx| {
-            state.set_value(
-                host.as_ref()
-                    .and_then(|value| value.note.as_deref())
-                    .unwrap_or_default()
-                    .to_owned(),
-                window,
-                cx,
-            )
-        });
-        let inputs = HostEditorInputs {
-            connect_timeout: create_input(
-                window,
-                cx,
-                "30",
-                &host
-                    .as_ref()
-                    .map_or(30, |value| value.connect_timeout_ms / 1000)
-                    .to_string(),
-                false,
-            ),
-            keepalive: create_input(
-                window,
-                cx,
-                kerminal_domain::connections::DEFAULT_SSH_KEEPALIVE_SECONDS.to_string(),
-                &host
-                    .as_ref()
-                    .map_or(
-                        u64::from(kerminal_domain::connections::DEFAULT_SSH_KEEPALIVE_SECONDS),
-                        |value| value.keepalive_interval_ms.unwrap_or(0) / 1000,
-                    )
-                    .to_string(),
-                false,
-            ),
-            term: create_input(
-                window,
-                cx,
-                "xterm-256color",
-                host.as_ref()
-                    .and_then(|value| value.terminal_options.term.as_deref())
-                    .unwrap_or_default(),
-                false,
-            ),
-            working_directory: create_input(
-                window,
-                cx,
-                "/home/user",
-                host.as_ref()
-                    .and_then(|value| value.terminal_options.initial_working_directory.as_deref())
-                    .unwrap_or_default(),
-                false,
-            ),
-            sftp_local_directory: create_input(
-                window,
-                cx,
-                "",
-                &host
-                    .as_ref()
-                    .and_then(|value| value.sftp_options.local_start_directory.as_ref())
-                    .map(|value| value.to_string_lossy().into_owned())
-                    .unwrap_or_default(),
-                false,
-            ),
-            sftp_remote_directory: create_input(
-                window,
-                cx,
-                "/",
-                host.as_ref()
-                    .and_then(|value| value.sftp_options.remote_start_directory.as_deref())
-                    .unwrap_or_default(),
-                false,
-            ),
-            sftp_concurrency: create_input(
-                window,
-                cx,
-                "",
-                &host
-                    .as_ref()
-                    .and_then(|value| value.sftp_options.concurrency)
-                    .map(|value| value.to_string())
-                    .unwrap_or_default(),
-                false,
-            ),
-            rdp_width: create_input(
-                window,
-                cx,
-                "1920",
-                &host
-                    .as_ref()
-                    .and_then(|value| value.rdp_display.width)
-                    .map(|value| value.to_string())
-                    .unwrap_or_default(),
-                false,
-            ),
-            rdp_height: create_input(
-                window,
-                cx,
-                "1080",
-                &host
-                    .as_ref()
-                    .and_then(|value| value.rdp_display.height)
-                    .map(|value| value.to_string())
-                    .unwrap_or_default(),
-                false,
-            ),
-            name: create_input(
-                window,
-                cx,
-                crate::locale::text("主机名称", "Host name"),
-                host.as_ref().map_or("", |value| &value.name),
-                false,
-            ),
-            host: create_input(
-                window,
-                cx,
-                host_input_placeholder(protocol),
-                serial_device
-                    .as_deref()
-                    .or_else(|| endpoint.map(|value| value.host.as_str()))
-                    .unwrap_or_default(),
-                false,
-            ),
-            port: create_input(
-                window,
-                cx,
-                crate::locale::text("端口", "Port"),
-                &endpoint.map_or_else(|| default_port(protocol), |value| value.port.to_string()),
-                false,
-            ),
-            username: create_input(
-                window,
-                cx,
-                username_input_placeholder(protocol),
-                endpoint.map_or("", |value| value.username.as_str()),
-                false,
-            ),
-            tags: create_input(
-                window,
-                cx,
-                crate::locale::text(
-                    "逗号分隔；含逗号的标签用双引号包裹",
-                    "Comma separated; quote tags containing commas",
-                ),
-                &host.as_ref().map_or_else(String::new, |value| {
-                    format_list(&value.tags, ListSeparator::Commas)
-                }),
-                false,
-            ),
-            secret: create_input(
-                window,
-                cx,
-                crate::locale::text("输入密码", "Enter password"),
-                "",
-                true,
-            ),
-            key_path: create_input(
-                window,
-                cx,
-                crate::locale::text("私钥文件路径", "Private key file path"),
-                &private_key_path,
-                false,
-            ),
-            private_key,
-            note,
-            passphrase: create_input(
-                window,
-                cx,
-                crate::locale::text("私钥口令（可选）", "Key passphrase (optional)"),
-                "",
-                true,
-            ),
-            serial_baud: create_input(
-                window,
-                cx,
-                crate::locale::text("波特率 300–4000000", "Baud rate 300–4000000"),
-                &serial.map_or_else(|| "9600".to_owned(), |value| value.baud_rate.to_string()),
-                false,
-            ),
-            proxy_host: create_input(
-                window,
-                cx,
-                crate::locale::text("代理地址", "Proxy address"),
-                proxy.map_or("", |value| value.endpoint.host.as_str()),
-                false,
-            ),
-            proxy_port: create_input(
-                window,
-                cx,
-                crate::locale::text("代理端口", "Proxy port"),
-                &proxy.map_or_else(
-                    || "1080".to_owned(),
-                    |value| value.endpoint.port.to_string(),
-                ),
-                false,
-            ),
-            proxy_username: create_input(
-                window,
-                cx,
-                crate::locale::text("代理用户名（可选）", "Proxy username (optional)"),
-                proxy.map_or("", |value| value.endpoint.username.as_str()),
-                false,
-            ),
-            proxy_password: create_input(
-                window,
-                cx,
-                crate::locale::text("输入代理密码", "Enter proxy password"),
-                "",
-                true,
-            ),
-        };
+        let inputs = create_host_editor_inputs(protocol, None, host.as_ref(), window, cx);
         let jumps = host
             .as_ref()
             .map(|value| value.route.jump_hosts.iter().enumerate())
@@ -2032,11 +2054,7 @@ impl HostEditor {
                         .map(String::as_str)
                         != Some(key.as_str())
                     {
-                        push_replace_textarea(
-                            &mut changes,
-                            HostCredentialSlot::TargetPrivateKey,
-                            key,
-                        );
+                        push_replace(&mut changes, HostCredentialSlot::TargetPrivateKey, key);
                     }
                     append_secret_credential_change(
                         &mut changes,
@@ -2166,18 +2184,12 @@ impl HostEditor {
         self.loaded_rdp_password = None;
         self.loaded_proxy_password = None;
         self.touched_secret_inputs.clear();
-        clear_input(&self.inputs.secret, window, cx);
-        clear_textarea(&self.inputs.private_key, window, cx);
-        clear_input(&self.inputs.passphrase, window, cx);
-        clear_input(&self.inputs.proxy_password, window, cx);
+        clear_input_secrets(&self.inputs, window, cx);
         for jump in &mut self.jumps {
             jump.clear_secrets(window, cx);
         }
         for (_, draft) in &mut self.protocol_drafts {
-            clear_input(&draft.inputs.secret, window, cx);
-            clear_textarea(&draft.inputs.private_key, window, cx);
-            clear_input(&draft.inputs.passphrase, window, cx);
-            clear_input(&draft.inputs.proxy_password, window, cx);
+            clear_input_secrets(&draft.inputs, window, cx);
             for jump in &mut draft.jumps {
                 jump.clear_secrets(window, cx);
             }
@@ -2251,112 +2263,13 @@ impl HostEditor {
         window: &mut Window,
         cx: &mut Context<ConnectionsPanel>,
     ) -> HostEditorInputs {
-        let name = self.inputs.name.clone();
-        let tags = self.inputs.tags.clone();
-        let private_key = cx.new(|cx| {
-            // 固定高度表单字段保留 Tab / Shift-Tab 焦点导航，避免切换 PlainText 后吞掉 Tab。
-            TextareaState::new(window, cx)
-                .placeholder(crate::locale::text(
-                    "粘贴私钥正文（与文件路径二选一）",
-                    "Paste private key text (choose this or a key file)",
-                ))
-                .tab_indent(false)
-        });
-        let note = cx.new(|cx| {
-            // 固定高度表单字段保留 Tab / Shift-Tab 焦点导航，避免切换 PlainText 后吞掉 Tab。
-            TextareaState::new(window, cx)
-                .placeholder(crate::locale::text(
-                    "主机备注（可选）",
-                    "Host note (optional)",
-                ))
-                .tab_indent(false)
-        });
-        HostEditorInputs {
-            name,
-            host: create_input(window, cx, host_input_placeholder(protocol), "", false),
-            port: create_input(
-                window,
-                cx,
-                crate::locale::text("端口", "Port"),
-                &default_port(protocol).to_string(),
-                false,
-            ),
-            username: create_input(window, cx, username_input_placeholder(protocol), "", false),
-            tags,
-            secret: create_input(
-                window,
-                cx,
-                crate::locale::text("输入密码", "Enter password"),
-                "",
-                true,
-            ),
-            key_path: create_input(
-                window,
-                cx,
-                crate::locale::text("私钥文件路径", "Private key file path"),
-                "",
-                false,
-            ),
-            private_key,
-            note,
-            passphrase: create_input(
-                window,
-                cx,
-                crate::locale::text("私钥口令（可选）", "Key passphrase (optional)"),
-                "",
-                true,
-            ),
-            serial_baud: create_input(
-                window,
-                cx,
-                crate::locale::text("波特率 300–4000000", "Baud rate 300–4000000"),
-                "9600",
-                false,
-            ),
-            proxy_host: create_input(
-                window,
-                cx,
-                crate::locale::text("代理地址", "Proxy address"),
-                "",
-                false,
-            ),
-            proxy_port: create_input(
-                window,
-                cx,
-                crate::locale::text("代理端口", "Proxy port"),
-                "1080",
-                false,
-            ),
-            proxy_username: create_input(
-                window,
-                cx,
-                crate::locale::text("代理用户名（可选）", "Proxy username (optional)"),
-                "",
-                false,
-            ),
-            proxy_password: create_input(
-                window,
-                cx,
-                crate::locale::text("输入代理密码", "Enter proxy password"),
-                "",
-                true,
-            ),
-            connect_timeout: create_input(window, cx, "30", "30", false),
-            keepalive: create_input(
-                window,
-                cx,
-                kerminal_domain::connections::DEFAULT_SSH_KEEPALIVE_SECONDS.to_string(),
-                &kerminal_domain::connections::DEFAULT_SSH_KEEPALIVE_SECONDS.to_string(),
-                false,
-            ),
-            term: create_input(window, cx, "xterm-256color", "xterm-256color", false),
-            working_directory: create_input(window, cx, "/home/user", "", false),
-            sftp_local_directory: create_input(window, cx, "", "", false),
-            sftp_remote_directory: create_input(window, cx, "/", "/", false),
-            sftp_concurrency: create_input(window, cx, "", "", false),
-            rdp_width: create_input(window, cx, "1920", "", false),
-            rdp_height: create_input(window, cx, "1080", "", false),
-        }
+        create_host_editor_inputs(
+            protocol,
+            Some((self.inputs.name.clone(), self.inputs.tags.clone())),
+            None,
+            window,
+            cx,
+        )
     }
 
     /// 只报告已保存私钥正文的 opaque vault 引用，供私钥来源切换与无 Vault 夹具保持既有引用。
@@ -2529,102 +2442,90 @@ impl JumpInputs {
         window: &mut Window,
         cx: &mut Context<ConnectionsPanel>,
     ) -> Self {
-        let path = jump
-            .authentication
-            .as_ref()
-            .and_then(|auth| match auth {
-                SshAuthentication::PrivateKey { path, .. } => path.as_ref(),
-                _ => None,
-            })
-            .map(|path| path.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        Self {
-            name: create_input(
-                window,
-                cx,
-                crate::locale::text("跳板名称", "Jump host name"),
-                &jump.name,
-                false,
-            ),
-            host: create_input(
-                window,
-                cx,
-                crate::locale::text("跳板地址", "Jump host address"),
-                &jump.endpoint.host,
-                false,
-            ),
-            port: create_input(
-                window,
-                cx,
-                crate::locale::text("SSH 端口", "SSH port"),
-                &jump.endpoint.port.to_string(),
-                false,
-            ),
-            username: create_input(
-                window,
-                cx,
-                crate::locale::text("SSH 用户名", "SSH username"),
-                &jump.endpoint.username,
-                false,
-            ),
-            secret: create_input(
-                window,
-                cx,
-                crate::locale::text("输入跳板密码", "Enter jump host password"),
-                "",
-                true,
-            ),
-            key_path: create_input(
-                window,
-                cx,
-                crate::locale::text("跳板私钥路径", "Jump host private key path"),
-                &path,
-                false,
-            ),
-            passphrase: create_input(
-                window,
-                cx,
-                crate::locale::text("私钥口令（可选）", "Key passphrase (optional)"),
-                "",
-                true,
-            ),
-            authentication_mode: jump.authentication_mode,
-            original_index: Some(index),
-            loaded_secret: None,
-            loaded_passphrase: None,
-            original_authentication: jump.authentication.clone(),
-        }
+        Self::build(Some((index, jump)), window, cx)
     }
 
     /// 新跳板从 Agent 和空凭据开始，认证方式切换时不会显示已有密码的提示。
     pub(super) fn empty(window: &mut Window, cx: &mut Context<ConnectionsPanel>) -> Self {
+        Self::build(None, window, cx)
+    }
+
+    /// 统一装配跳板输入控件，避免新建与回显路径的占位提示漂移。
+    /// @author kongweiguang
+    fn build(
+        model: Option<(usize, &ManagedJumpHost)>,
+        window: &mut Window,
+        cx: &mut Context<ConnectionsPanel>,
+    ) -> Self {
+        let (
+            name,
+            host,
+            port,
+            username,
+            key_path,
+            authentication_mode,
+            original_index,
+            original_authentication,
+        ) = match model {
+            Some((index, jump)) => {
+                let path = jump
+                    .authentication
+                    .as_ref()
+                    .and_then(|auth| match auth {
+                        SshAuthentication::PrivateKey { path, .. } => path.as_ref(),
+                        _ => None,
+                    })
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                (
+                    jump.name.as_str(),
+                    jump.endpoint.host.as_str(),
+                    jump.endpoint.port.to_string(),
+                    jump.endpoint.username.as_str(),
+                    path,
+                    jump.authentication_mode,
+                    Some(index),
+                    jump.authentication.clone(),
+                )
+            }
+            None => (
+                "Jump",
+                "",
+                "22".to_owned(),
+                "",
+                String::new(),
+                HostAuthenticationMode::Agent,
+                None,
+                Some(SshAuthentication::Agent),
+            ),
+        };
         Self {
             name: create_input(
                 window,
                 cx,
                 crate::locale::text("跳板名称", "Jump host name"),
-                "Jump",
+                name,
                 false,
             ),
             host: create_input(
                 window,
                 cx,
                 crate::locale::text("跳板地址", "Jump host address"),
-                "",
+                host,
                 false,
             ),
             port: create_input(
                 window,
                 cx,
                 crate::locale::text("SSH 端口", "SSH port"),
-                "22",
+                &port,
                 false,
             ),
             username: create_input(
                 window,
                 cx,
                 crate::locale::text("SSH 用户名", "SSH username"),
-                "",
+                username,
                 false,
             ),
             secret: create_input(
@@ -2638,7 +2539,7 @@ impl JumpInputs {
                 window,
                 cx,
                 crate::locale::text("跳板私钥路径", "Jump host private key path"),
-                "",
+                &key_path,
                 false,
             ),
             passphrase: create_input(
@@ -2648,11 +2549,11 @@ impl JumpInputs {
                 "",
                 true,
             ),
-            authentication_mode: HostAuthenticationMode::Agent,
-            original_index: None,
+            authentication_mode,
+            original_index,
             loaded_secret: None,
             loaded_passphrase: None,
-            original_authentication: Some(SshAuthentication::Agent),
+            original_authentication,
         }
     }
 
@@ -2806,6 +2707,15 @@ pub(super) fn read_input(input: &Entity<InputState>, cx: &gpui_kit::App) -> Stri
     input.read(cx).value().to_string()
 }
 
+/// 比较秘密文本与已回显基线，避免未改动的回填值被误判为脏态。
+/// @author kongweiguang
+fn secret_value_is_dirty(value: &str, loaded: Option<&Zeroizing<String>>) -> bool {
+    match loaded {
+        Some(saved) => value != saved.as_str(),
+        None => !value.is_empty(),
+    }
+}
+
 /// 按已回显基线比较单行秘密输入是否发生变化，未改动的回显密码不触发脏态。
 /// @author kongweiguang
 fn secret_input_is_dirty(
@@ -2813,11 +2723,7 @@ fn secret_input_is_dirty(
     loaded: Option<&Zeroizing<String>>,
     cx: &gpui_kit::App,
 ) -> bool {
-    let value = input.read(cx).value();
-    match loaded {
-        Some(saved) => value.as_ref() != saved.as_str(),
-        None => !value.is_empty(),
-    }
+    secret_value_is_dirty(input.read(cx).value().as_ref(), loaded)
 }
 
 /// 按已回显基线比较私钥多行输入是否发生变化，避免回填私钥后误判为未保存修改。
@@ -2827,11 +2733,7 @@ fn secret_textarea_is_dirty(
     loaded: Option<&Zeroizing<String>>,
     cx: &gpui_kit::App,
 ) -> bool {
-    let value = input.read(cx).value();
-    match loaded {
-        Some(saved) => value.as_ref() != saved.as_str(),
-        None => !value.is_empty(),
-    }
+    secret_value_is_dirty(input.read(cx).value().as_ref(), loaded)
 }
 
 /// 保存完成或表单取消后清空输入组件内仍持有的秘密文本。
@@ -2857,21 +2759,6 @@ pub(super) fn clear_textarea(
 /// 忽略空白占位，只有新输入的秘密才会触发 unique-scope vault 写入。
 /// @author kongweiguang
 fn push_replace(changes: &mut Vec<HostCredentialChange>, slot: HostCredentialSlot, secret: String) {
-    if !secret.is_empty() {
-        changes.push(HostCredentialChange::Replace {
-            slot,
-            secret: kerminal_application::connections::credentials::SecretValue::new(secret),
-        });
-    }
-}
-
-/// 将私钥正文包装成 vault 输入，空输入表示保留原引用而不生成空凭据写入。
-/// @author kongweiguang
-fn push_replace_textarea(
-    changes: &mut Vec<HostCredentialChange>,
-    slot: HostCredentialSlot,
-    secret: String,
-) {
     if !secret.is_empty() {
         changes.push(HostCredentialChange::Replace {
             slot,

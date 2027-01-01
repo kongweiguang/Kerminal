@@ -618,7 +618,7 @@ impl PreferencesPanel {
                                 gpui_kit::component::Icon::new(
                                     gpui_kit::assets::IconName::Highlighter,
                                 )
-                                .size(px(20.))
+                                .size(theme.metrics.icon_size * 1.25)
                                 .text_color(theme.muted),
                             ),
                     )
