@@ -72,15 +72,38 @@ impl PaneImeProjection {
     fn allows_candidate_position(&self) -> bool {
         self.scrollback_offset == 0
     }
+}
 
-    /// Returns whether the anchor-relevant projection fields changed relative to another snapshot.
+/// Snapshot of the last cursor/viewport geometry pushed to the platform IME layer.
+/// Used to detect idle and composing anchor changes (including window resizes) without
+/// redundant `invalidate_character_coordinates` calls on steady-state frames.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct SyncedImeAnchor {
+    row: u16,
+    column: u16,
+    scrollback_offset: usize,
+    columns: u16,
+    origin_x_bits: u32,
+    origin_y_bits: u32,
+    width_bits: u32,
+    height_bits: u32,
+}
+
+impl SyncedImeAnchor {
+    /// Captures all geometry inputs that affect `bounds_for_range` output.
     ///
     /// @author kongweiguang
-    fn anchor_differs(&self, cursor: TerminalCursor, scrollback_offset: usize, columns: u16) -> bool {
-        self.cursor.row != cursor.row
-            || self.cursor.column != cursor.column
-            || self.scrollback_offset != scrollback_offset
-            || self.columns != columns
+    fn from_projection(projection: &PaneImeProjection, element_bounds: Bounds<Pixels>) -> Self {
+        Self {
+            row: projection.cursor.row,
+            column: projection.cursor.column,
+            scrollback_offset: projection.scrollback_offset,
+            columns: projection.columns,
+            origin_x_bits: element_bounds.origin.x.as_f32().to_bits(),
+            origin_y_bits: element_bounds.origin.y.as_f32().to_bits(),
+            width_bits: element_bounds.size.width.as_f32().to_bits(),
+            height_bits: element_bounds.size.height.as_f32().to_bits(),
+        }
     }
 }
 
@@ -121,6 +144,13 @@ impl PaneInputState {
         selected_range_utf16: Option<Range<usize>>,
     ) -> Option<u64> {
         if !self.active {
+            return None;
+        }
+        // Empty preedit means composition ended or was cleared (e.g. Windows
+        // `GCS_RESULTSTR | GCS_COMPSTR("")`, macOS `setMarkedText("")`, or Backspace to empty);
+        // never leave a phantom active composition token while `marked_text_range` reports None.
+        if text.is_empty() {
+            self.cancel_composition();
             return None;
         }
 
@@ -247,9 +277,9 @@ pub struct PaneTerminalInputHandler {
     state: PaneInputState,
     focus_handle: FocusHandle,
     projection: Option<PaneImeProjection>,
-    /// Tracks whether cursor/viewport projection changed during an active composition so
-    /// `TerminalCanvasElement::paint` can request a coordinate refresh via read-only borrow.
-    ime_position_dirty: Cell<bool>,
+    /// Tracks the last IME anchor geometry pushed to the OS while focused so idle cursor
+    /// moves, focus switches, and pane resizes pre-sync before composition begins.
+    synced_ime_anchor: Cell<Option<SyncedImeAnchor>>,
 }
 
 impl PaneTerminalInputHandler {
@@ -259,7 +289,7 @@ impl PaneTerminalInputHandler {
             state: PaneInputState::new(binding),
             focus_handle,
             projection: None,
-            ime_position_dirty: Cell::new(false),
+            synced_ime_anchor: Cell::new(None),
         }
     }
 
@@ -319,15 +349,38 @@ impl PaneTerminalInputHandler {
     /// @author kongweiguang
     pub fn cancel_for_focus_loss(&mut self, cx: &mut Context<Self>) {
         self.state.lose_focus();
-        self.ime_position_dirty.set(false);
+        self.synced_ime_anchor.set(None);
         cx.notify();
     }
 
-    /// Consumes the pending IME coordinate refresh flag for read-only paint callers.
+    /// Records the live IME anchor for a focused pane and reports whether the platform
+    /// candidate geometry needs refreshing (including while idle before composition starts,
+    /// as required by Linux X11 XIM and Wayland text-input-v3).
     ///
     /// @author kongweiguang
-    pub fn take_ime_position_dirty(&self) -> bool {
-        self.is_composing() && self.ime_position_dirty.replace(false)
+    pub fn check_and_update_ime_anchor(
+        &self,
+        element_bounds: Bounds<Pixels>,
+        is_focused: bool,
+    ) -> bool {
+        if !is_focused || !self.state.active {
+            self.synced_ime_anchor.set(None);
+            return false;
+        }
+        let Some(projection) = self.projection.as_ref() else {
+            self.synced_ime_anchor.set(None);
+            return false;
+        };
+        if !projection.allows_candidate_position() {
+            self.synced_ime_anchor.set(None);
+            return false;
+        }
+        let current = SyncedImeAnchor::from_projection(projection, element_bounds);
+        if self.synced_ime_anchor.get() == Some(current) {
+            return false;
+        }
+        self.synced_ime_anchor.set(Some(current));
+        true
     }
 
     /// 仅接受匹配 binding 与 SessionId 的快照投影，并保存 offset 与列宽供 IME 拒绝历史页坐标和右缘夹紧。
@@ -349,29 +402,22 @@ impl PaneTerminalInputHandler {
             self.state.active,
         ) {
             self.projection = None;
-            self.ime_position_dirty.set(false);
+            self.synced_ime_anchor.set(None);
             return false;
         }
 
         let Some(cursor) = cursor else {
             self.projection = None;
-            self.ime_position_dirty.set(false);
+            self.synced_ime_anchor.set(None);
             return true;
         };
 
-        let anchor_changed = self
-            .projection
-            .as_ref()
-            .is_none_or(|previous| previous.anchor_differs(cursor, scrollback_offset, columns));
         self.projection = Some(PaneImeProjection {
             cursor,
             scrollback_offset,
             columns,
             metrics,
         });
-        if anchor_changed && self.is_composing() {
-            self.ime_position_dirty.set(true);
-        }
         true
     }
 
@@ -379,7 +425,7 @@ impl PaneTerminalInputHandler {
     pub fn invalidate(&mut self, cx: &mut Context<Self>) {
         self.state.invalidate();
         self.projection = None;
-        self.ime_position_dirty.set(false);
+        self.synced_ime_anchor.set(None);
         cx.notify();
     }
 
@@ -417,11 +463,10 @@ impl PaneTerminalInputHandler {
                 );
             }
             self.state.lose_focus();
-            self.ime_position_dirty.set(false);
+            self.synced_ime_anchor.set(None);
             cx.notify();
             return;
         }
-        self.ime_position_dirty.set(false);
         let committed = self.state.commit_text(text);
         if ime_diagnostics_enabled() {
             tracing::info!(
@@ -509,7 +554,6 @@ impl EntityInputHandler for PaneTerminalInputHandler {
             );
         }
         self.state.cancel_composition();
-        self.ime_position_dirty.set(false);
         cx.notify();
     }
 
@@ -550,24 +594,27 @@ impl EntityInputHandler for PaneTerminalInputHandler {
             cx.notify();
             return;
         }
-        let composition_started = self.state.composition.is_none();
+        let had_composition = self.state.composition.is_some();
         if self
             .state
             .update_composition(new_text, new_selected_range)
             .is_some()
         {
-            if composition_started {
+            if !had_composition {
                 cx.emit(PaneTerminalViewportEvent {
                     binding: self.state.binding.clone(),
                 });
             }
             window.invalidate_character_coordinates();
             cx.notify();
+        } else if had_composition {
+            window.invalidate_character_coordinates();
+            cx.notify();
         }
     }
 
     /// 按该 pane 最新且处于底部的 cursor projection 定位候选窗；历史页缺少正确锚点时返回 None，
-    /// 并与 `prepare_ime_preview` 共享同一水平夹紧规则以防窄面板右侧裁切。
+    /// 并与 `prepare_ime_preview` 共享同一水平布局与窄栏滚动规则。
     ///
     /// @author kongweiguang
     fn bounds_for_range(
@@ -588,34 +635,16 @@ impl EntityInputHandler for PaneTerminalInputHandler {
         let font_size = px(projection.metrics.font_size);
 
         let byte_end = utf16_range_to_bytes(&self.state.buffer, 0..range_utf16.start).end;
-        let prefix = self.state.buffer.get(..byte_end)?;
-        let full_width = if self.state.buffer.is_empty() {
-            px(0.0)
+        let (full_width, caret_offset) = if self.state.buffer.is_empty() {
+            (px(0.0), px(0.0))
         } else {
-            window
-                .text_system()
-                .shape_line(
-                    self.state.buffer.clone().into(),
-                    font_size,
-                    &[style.to_run(self.state.buffer.len())],
-                    None,
-                )
-                .width()
-        };
-        let prefix_width = if prefix.is_empty() {
-            px(0.0)
-        } else if byte_end == self.state.buffer.len() {
-            full_width
-        } else {
-            window
-                .text_system()
-                .shape_line(
-                    prefix.into(),
-                    font_size,
-                    &[style.to_run(prefix.len())],
-                    None,
-                )
-                .width()
+            let shaped = window.text_system().shape_line(
+                self.state.buffer.clone().into(),
+                font_size,
+                &[style.to_run(self.state.buffer.len())],
+                None,
+            );
+            (shaped.width(), shaped.x_for_index(byte_end))
         };
         let cell_width = projection.metrics.cell_width(window);
         let cell_origin = projection.metrics.cell_origin(
@@ -635,13 +664,14 @@ impl EntityInputHandler for PaneTerminalInputHandler {
             .clamp(0.0, f32::from(u16::MAX)) as u16;
         let visible_columns = projection.columns.min(column_limit);
         let row_right = row_left + cell_width * usize::from(visible_columns);
-        let base_x = crate::terminal_metrics::clamp_ime_preedit_origin_x(
+        let (_, caret_x) = crate::terminal_metrics::layout_ime_preedit_x(
             cell_origin.x,
             full_width,
+            caret_offset,
+            px(crate::terminal_metrics::IME_PREEDIT_CARET_WIDTH_PX),
             row_left,
             row_right,
         );
-        let caret_x = (base_x + prefix_width).clamp(row_left, (row_right - cell_width).max(row_left));
         Some(bounds(
             point(caret_x, cell_origin.y),
             size(cell_width, px(projection.metrics.line_height)),

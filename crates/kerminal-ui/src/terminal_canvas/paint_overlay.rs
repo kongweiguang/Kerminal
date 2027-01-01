@@ -78,16 +78,18 @@ pub(crate) fn prepare_ime_preview(
     if text.is_empty() || snapshot.cursor.row >= row_limit {
         return;
     }
-    let default_background = snapshot.palette.resolve(TerminalColor::DefaultBackground);
-    let background = terminal_rgb(default_background);
+    let cell_background_rgb = snapshot
+        .palette
+        .resolve(ime_preview_cell_background(snapshot));
+    let background = terminal_rgb(cell_background_rgb);
     let foreground = terminal_rgb(enforce_minimum_contrast(
         snapshot.palette.resolve(TerminalColor::DefaultForeground),
-        default_background,
+        cell_background_rgb,
         grid.metrics.minimum_contrast,
     ));
     let selected_background = terminal_rgb(snapshot.palette.resolve(TerminalColor::Cursor));
     let selected_foreground = terminal_rgb(enforce_minimum_contrast(
-        default_background,
+        cell_background_rgb,
         snapshot.palette.resolve(TerminalColor::Cursor),
         grid.metrics.minimum_contrast,
     ));
@@ -138,18 +140,19 @@ pub(crate) fn prepare_ime_preview(
         )
         .x;
     let row_right = row_left + grid.cell_width * usize::from(visible_columns);
-    let origin = point(
-        crate::terminal_metrics::clamp_ime_preedit_origin_x(
-            raw_origin.x,
-            line.width(),
-            row_left,
-            row_right,
-        ),
-        raw_origin.y,
+    let beam_width = px(crate::terminal_metrics::IME_PREEDIT_CARET_WIDTH_PX);
+    let caret_offset = line.x_for_index(selection_start);
+    let (origin_x, caret_x) = crate::terminal_metrics::layout_ime_preedit_x(
+        raw_origin.x,
+        line.width(),
+        caret_offset,
+        beam_width,
+        row_left,
+        row_right,
     );
     if let Some(clip) = cell_clip(grid, snapshot.cursor.row, 0..visible_columns) {
         state.volatile.ime_runs.push(PaintedRun {
-            origin,
+            origin: point(origin_x, raw_origin.y),
             clip,
             line_height: grid.line_height,
             line,
@@ -157,6 +160,35 @@ pub(crate) fn prepare_ime_preview(
             echo_target: None,
         });
     }
+    if selection_start == selection_end && visible_columns > 0 {
+        let available_width = (row_right - row_left).max(px(0.0));
+        state.volatile.cursor_marks.push((
+            gpui_kit::bounds(
+                point(caret_x, raw_origin.y),
+                size(beam_width.min(available_width), grid.line_height),
+            ),
+            selected_background,
+        ));
+    }
+}
+
+/// Resolves the non-inverted cell background under the cursor so IME preedit blends into tinted
+/// TUI input boxes while still masking fake reverse-video cursors on non-Windows terminals.
+///
+/// @author kongweiguang
+fn ime_preview_cell_background(snapshot: &RenderSnapshot) -> TerminalColor {
+    snapshot
+        .rows
+        .iter()
+        .find(|row| row.viewport_row == snapshot.cursor.row)
+        .and_then(|row| {
+            row.runs.iter().find(|run| {
+                snapshot.cursor.column >= run.start_column
+                    && snapshot.cursor.column < run.end_column
+            })
+        })
+        .map(|run| run.style.background)
+        .unwrap_or(TerminalColor::DefaultBackground)
 }
 
 /// 准备快捷选择标签覆盖层，并复用字形缓存避免静止帧重复塑形相同徽标。

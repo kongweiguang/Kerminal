@@ -363,17 +363,43 @@ fn platform_monospace_fallbacks() -> &'static [&'static str] {
     }
 }
 
-/// Clamps the IME preedit anchor horizontally inside the visible terminal row so
-/// composition text near the right edge of narrow panes stays visible instead of clipping.
+/// Width of the insertion caret beam rendered inside an empty IME preedit selection.
+/// Shared with `bounds_for_range` so painted text, caret, and OS candidate anchor match exactly.
+pub const IME_PREEDIT_CARET_WIDTH_PX: f32 = 1.5;
+
+/// Computes the horizontal origin and active caret x-coordinate for IME preedit text so that:
+/// - when the preedit fits in the visible row, it starts at `cursor_x` (shifting left only when
+///   it would overflow `row_right`);
+/// - when the preedit is wider than the visible row (e.g. a long clause in a narrow sidebar),
+///   it scrolls horizontally to keep the active caret and its trailing beam inside `[row_left, row_right]`.
+///
+/// Both `prepare_ime_preview` and `PaneTerminalInputHandler::bounds_for_range` share this single
+/// layout rule so painted composition text, the preedit caret, and the OS candidate window stay aligned.
 ///
 /// @author kongweiguang
-pub fn clamp_ime_preedit_origin_x(
+pub fn layout_ime_preedit_x(
     cursor_x: Pixels,
     preedit_width: Pixels,
+    caret_offset: Pixels,
+    caret_width: Pixels,
     row_left: Pixels,
     row_right: Pixels,
-) -> Pixels {
+) -> (Pixels, Pixels) {
     let available_right = row_right.max(row_left);
-    let max_origin_x = (available_right - preedit_width.max(px(0.0))).max(row_left);
-    cursor_x.clamp(row_left, max_origin_x)
+    let available_width = (available_right - row_left).max(px(0.0));
+    let preedit_width = preedit_width.max(px(0.0));
+    let caret_width = caret_width.max(px(0.0)).min(available_width);
+    let caret_offset = caret_offset.clamp(px(0.0), preedit_width);
+
+    let origin_x = if preedit_width <= available_width {
+        let max_origin_x = (available_right - preedit_width).max(row_left);
+        cursor_x.clamp(row_left, max_origin_x)
+    } else {
+        let min_origin_x = available_right - caret_width - preedit_width;
+        let ideal_origin_x = available_right - caret_width - caret_offset;
+        ideal_origin_x.clamp(min_origin_x, row_left)
+    };
+    let caret_x =
+        (origin_x + caret_offset).clamp(row_left, (available_right - caret_width).max(row_left));
+    (origin_x, caret_x)
 }

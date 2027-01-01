@@ -271,7 +271,11 @@ impl Element for TerminalCanvasElement {
                 ),
                 cx,
             );
-            if input_handler.read(cx).take_ime_position_dirty() {
+            let is_focused = self.focus_handle.is_focused(window);
+            if input_handler
+                .read(cx)
+                .check_and_update_ime_anchor(bounds, is_focused)
+            {
                 window.invalidate_character_coordinates();
             }
         }

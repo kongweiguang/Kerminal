@@ -242,3 +242,37 @@ fn blur_without_composition_preserves_direct_text_commit_on_refocus() {
         Some(("，".to_owned(), ImeTextSource::Plain))
     );
 }
+
+/// Empty preedit must cancel any active composition instead of leaving a phantom token
+/// that swallows keys or disables Kitty associated text while `marked_text_range` is None.
+///
+/// @author kongweiguang
+#[test]
+fn empty_preedit_cancels_composition_without_leaving_phantom_state() {
+    let target = ui_binding("session-a", "tab-a", "pane-a", 7);
+    let mut state = PaneInputState::new(target);
+
+    assert!(state.update_composition("ni", None).is_some());
+    assert!(state.composition.is_some());
+    assert!(!state.can_send_kitty_associated_text());
+
+    assert!(state.update_composition("", None).is_none());
+    assert!(state.composition.is_none());
+    assert!(state.buffer.is_empty());
+    assert!(state.can_send_kitty_associated_text());
+    assert_eq!(
+        state.commit_text("a"),
+        Some(("a".to_owned(), ImeTextSource::Plain))
+    );
+
+    // Windows may emit GCS_RESULTSTR followed by GCS_COMPSTR("") in the same message;
+    // the trailing empty preedit must not re-enter composition mode.
+    assert!(state.update_composition("nihao", None).is_some());
+    assert_eq!(
+        state.commit_text("你好").map(|(text, _)| text),
+        Some("你好".to_owned())
+    );
+    assert!(state.update_composition("", None).is_none());
+    assert!(state.composition.is_none());
+    assert!(state.can_send_kitty_associated_text());
+}
