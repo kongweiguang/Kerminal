@@ -4,12 +4,7 @@
 //!
 //! @author kongweiguang
 
-use std::{
-    cell::RefCell,
-    path::{Path, PathBuf},
-    rc::Rc,
-    sync::Arc,
-};
+use std::{cell::RefCell, path::Path, rc::Rc, sync::Arc};
 
 #[cfg(target_os = "linux")]
 use gpui::WindowDecorations;
@@ -103,7 +98,6 @@ impl Default for DesktopStartupCoordinator {
 pub(crate) struct StartupContext {
     pub root: ConfigRoot,
     pub migration: DataMigrationService,
-    pub legacy_window_state: Option<PathBuf>,
     pub host_types: Arc<HostConfigurationCatalog>,
     pub recovery_state: RecoveryContextState,
 }
@@ -115,13 +109,11 @@ impl StartupContext {
     pub fn new(
         root: ConfigRoot,
         migration: DataMigrationService,
-        legacy_window_state: Option<PathBuf>,
         host_types: Arc<HostConfigurationCatalog>,
     ) -> Self {
         Self {
             root,
             migration,
-            legacy_window_state,
             host_types,
             recovery_state: RecoveryContextState::default(),
         }

@@ -67,13 +67,6 @@ impl ConfigRoot {
         Self(path)
     }
 
-    /// 显式路径也可能经由 junction 或符号链接指向正式根；身份检查只解析现存路径，不创建目录。
-    ///
-    /// @author kongweiguang
-    pub(crate) fn points_to_formal_default(path: &Path) -> bool {
-        points_to_formal_default_from_inputs(path, dirs::home_dir(), env::current_dir().ok())
-    }
-
     /// 备份策略使用严格身份匹配：无法解析或无法证明相等时返回 false，不为任意外部目录开放整根改名。
     /// 正式与开发默认根都认可，且整个过程只读取现存路径元数据。
     ///
@@ -121,6 +114,7 @@ fn resolve_from_inputs(
 /// 使用与 0.3 相同的系统主目录拼接规则，不受 Windows `USERPROFILE` 自定义值影响。
 ///
 /// @author kongweiguang
+#[cfg_attr(not(test), allow(dead_code))] // 仅由 `points_to_formal_default_from_inputs` 与单元测试调用。
 fn formal_default_root(home_dir: Option<PathBuf>) -> Result<PathBuf, ConfigRootError> {
     home_dir
         .map(|home| home.join(".kerminal"))
@@ -130,6 +124,7 @@ fn formal_default_root(home_dir: Option<PathBuf>) -> Result<PathBuf, ConfigRootE
 /// 只有能证明为不同目录才略过旧实例检查；home、cwd 或平台路径身份不明时保守启用检查。
 ///
 /// @author kongweiguang
+#[cfg_attr(not(test), allow(dead_code))] // 仅由单元测试调用，保留正式根路径身份边界回归。
 fn points_to_formal_default_from_inputs(
     path: &Path,
     home_dir: Option<PathBuf>,

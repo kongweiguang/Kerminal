@@ -344,7 +344,7 @@ pub(super) fn perform_recovery_action(
             action_instance_id = new_instance_id;
             switch_instance = true;
             let prepared_migration =
-                match bootstrap::prepare_migration_service(&isolated.isolated_root, None) {
+                match bootstrap::prepare_migration_service(&isolated.isolated_root) {
                     Ok(prepared) => prepared,
                     Err(error) => {
                         return Err(recovery_action_failure(
@@ -359,7 +359,6 @@ pub(super) fn perform_recovery_action(
             let next_context = StartupContext::new(
                 ConfigRoot::from_path(isolated.isolated_root.clone()),
                 prepared_migration.service,
-                None,
                 prepared_migration.host_types,
             );
             (next_context, isolated.migration_report)
@@ -378,18 +377,11 @@ pub(super) fn perform_recovery_action(
                     ));
                 }
             };
-            // 整根改名后重新绑定同一路径的仓储，保留旧窗口来源与主机 codec 的显式策略。
-            let migration = bootstrap::migration_service(
-                context.root.as_path(),
-                context.legacy_window_state.as_deref(),
-                context.host_types.clone(),
-            );
-            let mut next_context = StartupContext::new(
-                context.root.clone(),
-                migration,
-                context.legacy_window_state.clone(),
-                context.host_types.clone(),
-            );
+            // 整根备份改名后重新绑定同一路径的仓储与已冻结主机 codec。
+            let migration =
+                bootstrap::migration_service(context.root.as_path(), context.host_types.clone());
+            let mut next_context =
+                StartupContext::new(context.root.clone(), migration, context.host_types.clone());
             next_context.recovery_state = context.recovery_state.clone();
             next_context.recovery_state.previous_root_backup_name =
                 Some(backup.backup_directory_name.clone());

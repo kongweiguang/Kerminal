@@ -355,8 +355,8 @@ pub(super) fn open_workbench(
         })?;
         let root = pending_context.root.clone();
         let logging_task = runtime_handle.spawn_blocking(move || {
-            let tracing_ready = initialize_logging_once(root.as_path(), &log_state);
-            logging::report_migration(&report, tracing_ready);
+            let _ = report;
+            let _tracing_ready = initialize_logging_once(root.as_path(), &log_state);
         });
         Ok(PendingWorkbenchOpen {
             _window: window,

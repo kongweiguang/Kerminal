@@ -163,7 +163,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let plugin_hash = plugin_tree_digest(&options.plugin)?;
     let catalogs = startup.catalogs("en")?;
     bootstrap::run_after_migration(
-        &bootstrap::migration_service(&config, None, catalogs.1.clone()),
+        &bootstrap::migration_service(&config, catalogs.1.clone()),
         false,
         |_| (),
     )?;

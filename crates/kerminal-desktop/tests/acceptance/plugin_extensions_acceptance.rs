@@ -86,7 +86,7 @@ migration_contract = 5
     )?);
     let catalogs = startup.catalogs("zh-CN")?;
     bootstrap::run_after_migration(
-        &bootstrap::migration_service(&config, None, catalogs.1.clone()),
+        &bootstrap::migration_service(&config, catalogs.1.clone()),
         false,
         |_| (),
     )?;

@@ -148,7 +148,6 @@ fn run_stdio_server(explicit_root: Option<PathBuf>) -> AppResult<()> {
         eprintln!("kerminal-mcp 无法初始化日志：{error}");
     }
 
-    let explicit = explicit_root.is_some();
     let raw_root = match explicit_root {
         Some(path) => path,
         None => ConfigRoot::resolve()
@@ -165,9 +164,8 @@ fn run_stdio_server(explicit_root: Option<PathBuf>) -> AppResult<()> {
         config_root::normalize_path(&current_dir.join(raw_root))
     };
 
-    // 迁移屏障必须先于任何普通读写服务和运行态资源装配执行。
-    let legacy = bootstrap::legacy_window_state_path(explicit);
-    let prepared = bootstrap::prepare_migration_service(&root, legacy.as_deref())?;
+    // 根格式门禁必须先于任何普通读写服务和运行态资源装配执行。
+    let prepared = bootstrap::prepare_migration_service(&root)?;
     let migration_service = prepared.service;
     bootstrap::ensure_headless_ready(&migration_service)?;
 

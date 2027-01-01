@@ -95,7 +95,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     let prepared = startup.enabled[0].clone();
     let plugin_hash = plugin_digest(&prepared)?;
     let catalogs = startup.catalogs("zh-CN")?;
-    let migration = bootstrap::migration_service(&config, None, catalogs.1.clone());
+    let migration = bootstrap::migration_service(&config, catalogs.1.clone());
     bootstrap::run_after_migration(&migration, false, |_| ())
         .inspect_err(report_migration_io_error)?;
     let mut composition = runtime.block_on(DesktopComposition::build_with_plugin_catalogs(

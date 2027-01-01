@@ -15,11 +15,6 @@ use tracing_subscriber::{
     fmt::format::{FormatFields, Writer},
 };
 
-#[path = "logging/migration.rs"]
-mod migration;
-#[allow(unused_imports)]
-pub(crate) use migration::report_migration;
-
 const LOG_DIRECTORY: &str = "logs";
 const LOG_FILE_PREFIX: &str = "kerminal";
 const LOG_FILE_SUFFIX: &str = "log";
@@ -343,8 +338,6 @@ impl Visit for RedactedFieldVisitor<'_> {
             "event" if SAFE_EVENTS.contains(&value) => value,
             "code" if SAFE_ERROR_CODES.contains(&value) => value,
             "shutdown_resource" if SAFE_SHUTDOWN_RESOURCES.contains(&value) => value,
-            "subsystem" if migration::is_safe_subsystem(value) => value,
-            "reason_code" if migration::is_safe_reason_code(value) => value,
             "task_source" if is_rust_source_basename(value) => value,
             _ => "<redacted>",
         };

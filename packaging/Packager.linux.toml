@@ -20,8 +20,6 @@ resources = [
   { src = "../licenses/THIRD_PARTY_DEPENDENCIES.html", target = "licenses/THIRD_PARTY_DEPENDENCIES.html" },
   { src = "../licenses/GPUI_KIT_LUCIDE_LICENSE.txt", target = "licenses/GPUI_KIT_LUCIDE_LICENSE.txt" },
   { src = "../licenses/NOTO-CJK-SIL-OFL-1.1.txt", target = "licenses/NOTO-CJK-SIL-OFL-1.1.txt" },
-  { src = "kerminal-migrate.ps1", target = "migration/kerminal-migrate.ps1" },
-  { src = "kerminal-migrate.sh", target = "migration/kerminal-migrate.sh" },
 ]
 
 [deb]

@@ -74,7 +74,7 @@ pub(crate) fn catalogs_for_plugins_inner(
         &mut builder,
         active.iter().map(Arc::as_ref),
         // 目录装配与启动校验必须用同一宿主契约版本；引用 application 权威常量
-        // 而非本地字面量，本文件同时被主程序和 kerminal-migrate 两个编译入口引入，
+        // 而非本地字面量，桌面主程序和无头 MCP 两个编译入口共用同一源码，
         // 单一来源才能保证迁移入口与桌面看到的插件兼容判定一致。
         HOST_API_VERSION,
         locale,

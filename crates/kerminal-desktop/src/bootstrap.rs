@@ -2,12 +2,7 @@
 //!
 //! @author kongweiguang
 
-use std::{
-    error::Error,
-    fmt,
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{error::Error, fmt, path::Path, sync::Arc};
 
 use kerminal_application::{
     AppError, AppResult,
@@ -21,24 +16,14 @@ use kerminal_infrastructure::data_migration::FileDataMigrationRepository;
 
 use crate::config_root::ConfigRoot;
 
-/// 两入口注入已冻结的 codec 目录；旧窗口读取权限与旧实例检查仍分别判断。
+/// 注入已冻结的 host codec 目录；仅对当前格式根执行初始化、只读预检与隔离恢复。
 ///
 /// @author kongweiguang
 pub(crate) fn migration_service(
     root: &Path,
-    legacy_window_state: Option<&Path>,
     host_types: Arc<HostConfigurationCatalog>,
 ) -> DataMigrationService {
     let repository = FileDataMigrationRepository::new(root).with_host_types(host_types);
-    let repository = match legacy_window_state {
-        Some(path) => repository.with_legacy_window_state(path),
-        None => repository,
-    };
-    let repository = if ConfigRoot::points_to_formal_default(root) {
-        repository.with_legacy_instance_check()
-    } else {
-        repository
-    };
     DataMigrationService::new(Arc::new(repository))
 }
 
@@ -56,12 +41,9 @@ pub(crate) struct PreparedMigrationService {
 /// 让后续正式迁移屏障返回原始、丰富的错误而不是插件枚举错误掩盖根原因。
 ///
 /// @author kongweiguang
-pub(crate) fn prepare_migration_service(
-    root: &Path,
-    legacy_window_state: Option<&Path>,
-) -> AppResult<PreparedMigrationService> {
+pub(crate) fn prepare_migration_service(root: &Path) -> AppResult<PreparedMigrationService> {
     let (_, builtin_host_types) = crate::plugin_catalogs::builtin_catalogs()?;
-    let probe = migration_service(root, legacy_window_state, builtin_host_types.clone());
+    let probe = migration_service(root, builtin_host_types.clone());
     let (inspection, inspection_error) = match probe.inspect() {
         Ok(inspection) => (Some(inspection), None),
         Err(error) => (None, Some(error)),
@@ -74,7 +56,7 @@ pub(crate) fn prepare_migration_service(
                 matches!(
                     blocker,
                     DataMigrationBlocker::FutureDataFormat { .. }
-                        | DataMigrationBlocker::FutureMigrationContract { .. }
+                        | DataMigrationBlocker::UnsupportedDataFormat { .. }
                         | DataMigrationBlocker::MarkerCorrupt
                         | DataMigrationBlocker::UnknownNonEmptyRoot
                 )
@@ -85,7 +67,7 @@ pub(crate) fn prepare_migration_service(
     } else {
         crate::plugin_catalogs::migration_catalogs(root)?.1
     };
-    let service = migration_service(root, legacy_window_state, host_types.clone());
+    let service = migration_service(root, host_types.clone());
     Ok(PreparedMigrationService {
         service,
         host_types,
@@ -105,14 +87,6 @@ pub(crate) struct StartupMigrationError {
 }
 
 impl StartupMigrationError {
-    /// 保留稳定错误码与安全文案，让 CLI 和桌面入口共用同一份失败契约。
-    ///
-    /// @author kongweiguang
-    #[allow(dead_code)] // 仅供 kerminal-migrate CLI 与单元测试读取错误码，主程序直接读取 error 字段。
-    pub fn public_code(&self) -> kerminal_application::PublicErrorCode {
-        self.error.public_code()
-    }
-
     /// 返回可直接展示的脱敏错误，不展开可能包含路径或凭据的底层 source。
     ///
     /// @author kongweiguang
@@ -219,16 +193,8 @@ fn ensure_headless_inspection(
             let report = service.migrate()?;
             match report.outcome {
                 DataMigrationOutcome::Initialized | DataMigrationOutcome::AlreadyCurrent => Ok(()),
-                DataMigrationOutcome::Migrated | DataMigrationOutcome::Resumed => {
-                    Err(AppError::conflict(
-                        "数据目录在初始化前发生变化，请先运行 kerminal-migrate --dry-run 核对后再处理",
-                    ))
-                }
             }
         }
-        DataMigrationReadiness::Legacy => Err(AppError::conflict(
-            "检测到旧版数据格式，请先启动 Kerminal 桌面或运行 kerminal-migrate --apply 完成迁移",
-        )),
         DataMigrationReadiness::Blocked => Err(headless_recovery_conflict()),
     }
 }
@@ -241,10 +207,7 @@ fn ensure_headless_inspection(
 fn headless_inspection_is_readable(inspection: &DataMigrationInspection) -> bool {
     if inspection.effective_disposition() == StartupDisposition::RecoveryRequired
         || headless_pending_lacks_maintenance_evidence(inspection)
-        || matches!(
-            inspection.readiness,
-            DataMigrationReadiness::Legacy | DataMigrationReadiness::Blocked
-        )
+        || matches!(inspection.readiness, DataMigrationReadiness::Blocked)
     {
         return false;
     }
@@ -272,13 +235,7 @@ fn headless_blocker_requires_recovery(blocker: &DataMigrationBlocker) -> bool {
         DataMigrationBlocker::MarkerCorrupt
             | DataMigrationBlocker::FutureDataFormat { .. }
             | DataMigrationBlocker::UnsupportedDataFormat { .. }
-            | DataMigrationBlocker::FutureMigrationContract { .. }
-            | DataMigrationBlocker::UnsupportedMigrationContract { .. }
             | DataMigrationBlocker::UnknownNonEmptyRoot
-            | DataMigrationBlocker::PendingLegacyTransaction { .. }
-            | DataMigrationBlocker::CorruptLegacyTransaction { .. }
-            | DataMigrationBlocker::CorruptMigrationJournal
-            | DataMigrationBlocker::OrphanedMigrationData
     )
 }
 
@@ -288,7 +245,7 @@ fn headless_blocker_requires_recovery(blocker: &DataMigrationBlocker) -> bool {
 #[allow(dead_code)] // 仅供 kerminal-mcp 无头门禁使用。
 fn headless_recovery_conflict() -> AppError {
     AppError::conflict(
-        "数据目录存在受保护、未来格式或无法确认的活动事务，请先启动 Kerminal 桌面，或运行 kerminal-migrate --dry-run 核对、--apply 显式迁移",
+        "数据目录存在受保护、未来格式或无法确认的活动事务，请启动 Kerminal 桌面并通过恢复窗口处理（备份到 .kerminal-recovery/ 后初始化或使用隔离工作区）",
     )
 }
 
@@ -343,40 +300,6 @@ fn has_kerminal_ownership_evidence(root: &Path) -> bool {
         std::fs::symlink_metadata(root.join(relative))
             .is_ok_and(|metadata| metadata.is_file() && !metadata.file_type().is_symlink())
     })
-}
-
-/// GPUI 默认测试根不读取旧 Tauri 窗口资料，避免旧版仍在运行时共享其状态文件。
-/// 正式根的原有来源限制保留，显式 CLI 根和环境隔离根也不查询该来源。
-///
-/// @author kongweiguang
-pub(crate) fn legacy_window_state_path(explicit_root: bool) -> Option<PathBuf> {
-    if !legacy_window_state_enabled(
-        ConfigRoot::uses_formal_default(),
-        explicit_root,
-        std::env::var_os("KERMINAL_CONFIG_ROOT").is_some(),
-        ConfigRoot::resolve()
-            .ok()
-            .is_some_and(|root| ConfigRoot::points_to_formal_default(root.as_path())),
-    ) {
-        return None;
-    }
-    dirs::config_dir().map(|directory| {
-        directory
-            .join("io.github.kongweiguang.kerminal")
-            .join(".window-state.json")
-    })
-}
-
-/// 只有正式默认启动可读旧系统窗口资料；即使显式试验根指回正式目录也不隐式选取外部来源。
-///
-/// @author kongweiguang
-fn legacy_window_state_enabled(
-    formal_build: bool,
-    explicit_root: bool,
-    environment_override: bool,
-    formal_root: bool,
-) -> bool {
-    formal_build && formal_root && !explicit_root && !environment_override
 }
 
 #[cfg(test)]

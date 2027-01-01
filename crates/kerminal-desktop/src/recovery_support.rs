@@ -45,12 +45,7 @@ impl RecoveryContextState {
     pub fn observe_report(&mut self, report: &DataMigrationReport) {
         self.backup_attempted = false;
         let mut mutated = report.changed_file_count > 0
-            || matches!(
-                report.outcome,
-                DataMigrationOutcome::Initialized
-                    | DataMigrationOutcome::Migrated
-                    | DataMigrationOutcome::Resumed
-            )
+            || matches!(report.outcome, DataMigrationOutcome::Initialized)
             || report.resumed
             || report.backup_relative_path.is_some()
             || !report.backup_relative_paths.is_empty();

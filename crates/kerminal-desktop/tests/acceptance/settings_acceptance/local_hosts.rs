@@ -1080,7 +1080,8 @@ async fn read_hosts(
     Ok(services
         .executor
         .run(move |_| async move { hosts.list_local_hosts().await })
-        .await?)
+        .await?
+        .to_vec())
 }
 
 /// 读取稳定主机 ID 的最新版本，以便区分模板改动与主机自己的快照。

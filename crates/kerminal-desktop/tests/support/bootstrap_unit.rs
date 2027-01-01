@@ -21,8 +21,7 @@ use kerminal_application::{
 };
 
 use super::{
-    allow_backup_and_initialize, ensure_headless_ready, legacy_window_state_enabled,
-    migration_service, run_startup_migration,
+    allow_backup_and_initialize, ensure_headless_ready, migration_service, run_startup_migration,
 };
 
 /// 构造完整的预检 DTO，避免测试缺字段时意外依赖 serde 默认值。
@@ -55,7 +54,7 @@ fn report(outcome: DataMigrationOutcome) -> DataMigrationReport {
     DataMigrationReport {
         outcome,
         changed_file_count: usize::from(outcome != DataMigrationOutcome::AlreadyCurrent),
-        resumed: outcome == DataMigrationOutcome::Resumed,
+        resumed: false,
         backup_relative_path: None,
         backup_relative_paths: Vec::new(),
         plugin_layout: None,
@@ -86,53 +85,29 @@ impl DataMigrationRepository for RejectingMigration {
     }
 }
 
-struct ContractThreeMigration {
+struct CurrentRootMigration {
     called: Arc<AtomicBool>,
 }
 
-impl DataMigrationRepository for ContractThreeMigration {
-    /// 契约 3 是已知 PreviousSupported，预检应明确属于 Legacy。
+impl DataMigrationRepository for CurrentRootMigration {
+    /// 空根在纯当前格式门禁下属于 Fresh，初始化后返回 Initialized。
     ///
     /// @author kongweiguang
     fn inspect(&self) -> AppResult<DataMigrationInspection> {
         Ok(inspection(
-            DataMigrationReadiness::Legacy,
-            Some(3),
+            DataMigrationReadiness::Fresh,
+            None,
             false,
             StartupDisposition::MaintenanceRequired,
         ))
     }
 
-    /// 真实仓储执行升级；启动层不得再合成无变更回执。
+    /// 真实仓储执行初始化；启动层不得合成无变更回执。
     ///
     /// @author kongweiguang
     fn migrate(&self) -> AppResult<DataMigrationReport> {
         self.called.store(true, Ordering::SeqCst);
-        Ok(report(DataMigrationOutcome::Migrated))
-    }
-}
-
-/// 任一隔离条件都禁止查询旧 Tauri 来源，不需要修改进程环境或接触真实用户目录来测试。
-///
-/// @author kongweiguang
-#[test]
-fn legacy_source_is_only_enabled_for_the_formal_default_root() {
-    for formal_build in [false, true] {
-        for explicit_root in [false, true] {
-            for environment_override in [false, true] {
-                for formal_root in [false, true] {
-                    assert_eq!(
-                        legacy_window_state_enabled(
-                            formal_build,
-                            explicit_root,
-                            environment_override,
-                            formal_root
-                        ),
-                        formal_root && formal_build && !explicit_root && !environment_override,
-                    );
-                }
-            }
-        }
+        Ok(report(DataMigrationOutcome::Initialized))
     }
 }
 
@@ -163,7 +138,7 @@ fn failed_or_unknown_migration_never_starts_desktop_resources() {
         let failure =
             run_startup_migration(&service).expect_err("migration failure must stop startup");
         assert!(called.load(Ordering::SeqCst));
-        assert_eq!(failure.public_code(), expected_code);
+        assert_eq!(failure.error.public_code(), expected_code);
         assert_eq!(failure.public_message(), expected_message);
         assert_eq!(
             failure
@@ -176,19 +151,18 @@ fn failed_or_unknown_migration_never_starts_desktop_resources() {
     }
 }
 
-/// 契约 3 必须走真实迁移，旧的 beta 豁免不能把失败或升级伪装成 AlreadyCurrent。
+/// 新根初始化必须走真实仓储，不得被启动层伪装成 AlreadyCurrent。
 ///
 /// @author kongweiguang
 #[test]
-fn contract_three_migrates_cleanly_without_an_exemption() {
+fn fresh_root_initializes_cleanly_without_an_exemption() {
     let called = Arc::new(AtomicBool::new(false));
-    let service = DataMigrationService::new(Arc::new(ContractThreeMigration {
+    let service = DataMigrationService::new(Arc::new(CurrentRootMigration {
         called: Arc::clone(&called),
     }));
-    let report =
-        run_startup_migration(&service).expect("contract 3 is a supported previous format");
+    let report = run_startup_migration(&service).expect("fresh root initializes cleanly");
     assert!(called.load(Ordering::SeqCst));
-    assert_eq!(report.outcome, DataMigrationOutcome::Migrated);
+    assert_eq!(report.outcome, DataMigrationOutcome::Initialized);
     assert_eq!(report.changed_file_count, 1);
 }
 
@@ -209,7 +183,10 @@ fn pending_recovery_and_transient_errors_are_never_swallowed() {
         ),
     }));
     let failure = run_startup_migration(&service).expect_err("pending recovery must block");
-    assert_eq!(failure.public_code(), AppError::conflict("x").public_code());
+    assert_eq!(
+        failure.error.public_code(),
+        AppError::conflict("x").public_code()
+    );
     assert!(
         failure
             .inspection
@@ -225,7 +202,7 @@ fn successful_migration_commits_before_the_start_callback() {
     let fixture = tempfile::tempdir().expect("isolated bootstrap fixture");
     let root = fixture.path().join("new-current-root");
     let (_, host_types) = crate::plugin_catalogs::builtin_catalogs().expect("冻结内置目录");
-    let service = migration_service(&root, None, host_types);
+    let service = migration_service(&root, host_types);
     let report = run_startup_migration(&service).expect("migration succeeded");
     assert_eq!(report.outcome, DataMigrationOutcome::Initialized);
     assert_eq!(
@@ -237,12 +214,15 @@ fn successful_migration_commits_before_the_start_callback() {
     );
 }
 
-/// 已安装提供方的 codec 必须进入迁移预检；缺失提供方时保留同一份原文。
+/// 纯当前格式根门禁下，缺乏 `.kerminal-format.toml` 的非空目录无论传入何种 codec
+/// 都必须保守判定为 `Blocked([UnknownNonEmptyRoot])`，且绝不读取改写原文件。
 ///
 /// @author kongweiguang
 #[test]
-fn migration_service_uses_the_supplied_host_catalog() {
-    use kerminal_application::connections::host_types::HostConfigurationType;
+fn root_guard_blocks_unmarked_host_directory_without_modifying_files() {
+    use kerminal_application::{
+        connections::host_types::HostConfigurationType, data_migration::DataMigrationBlocker,
+    };
     use kerminal_infrastructure::configuration::host_configuration_catalog;
 
     let fixture = tempfile::tempdir().expect("隔离配置根");
@@ -261,16 +241,22 @@ fn migration_service_uses_the_supplied_host_catalog() {
         HostConfigurationType::new("example.plugin", "example-host", codec).expect("扩展类型");
     let known = host_configuration_catalog(vec![extension]).expect("扩展目录");
 
-    let known_inspection = migration_service(fixture.path(), None, known)
-        .inspect()
-        .expect("已安装预检");
-    let unknown_inspection = migration_service(fixture.path(), None, unknown)
-        .inspect()
-        .expect("缺失提供方预检");
-    assert_ne!(
-        known_inspection, unknown_inspection,
-        "the supplied codec must change migration planning"
-    );
+    for inspection in [
+        migration_service(fixture.path(), known)
+            .inspect()
+            .expect("已安装预检"),
+        migration_service(fixture.path(), unknown)
+            .inspect()
+            .expect("缺失提供方预检"),
+    ] {
+        assert_eq!(inspection.readiness, DataMigrationReadiness::Blocked);
+        assert!(
+            inspection
+                .blockers
+                .contains(&DataMigrationBlocker::UnknownNonEmptyRoot),
+            "unmarked non-empty root must report UnknownNonEmptyRoot: {inspection:?}"
+        );
+    }
     assert_eq!(std::fs::read_to_string(path).expect("原文未改写"), raw);
 }
 
@@ -291,20 +277,20 @@ impl DataMigrationRepository for SequenceMigration {
             .ok_or_else(|| AppError::infrastructure("missing test inspection"))
     }
 
-    /// 重检发现 Legacy 后不应调用此方法。
+    /// 重检发现 Blocked 后不应调用此方法。
     ///
     /// @author kongweiguang
     fn migrate(&self) -> AppResult<DataMigrationReport> {
         self.migrate_called.store(true, Ordering::SeqCst);
-        Ok(report(DataMigrationOutcome::Migrated))
+        Ok(report(DataMigrationOutcome::Initialized))
     }
 }
 
-/// Fresh 必须重检；并发出现的旧数据不能被无头入口静默当成全新根迁移。
+/// Fresh 必须重检；并发出现的受保护/不兼容数据不能被无头入口静默当成全新根初始化。
 ///
 /// @author kongweiguang
 #[test]
-fn headless_fresh_recheck_rejects_concurrent_legacy_mutation() {
+fn headless_fresh_recheck_rejects_concurrent_blocked_mutation() {
     let migrate_called = Arc::new(AtomicBool::new(false));
     let service = DataMigrationService::new(Arc::new(SequenceMigration {
         inspections: Mutex::new(VecDeque::from([
@@ -315,15 +301,15 @@ fn headless_fresh_recheck_rejects_concurrent_legacy_mutation() {
                 StartupDisposition::MaintenanceRequired,
             ),
             inspection(
-                DataMigrationReadiness::Legacy,
+                DataMigrationReadiness::Blocked,
                 Some(3),
                 false,
-                StartupDisposition::MaintenanceRequired,
+                StartupDisposition::RecoveryRequired,
             ),
         ])),
         migrate_called: Arc::clone(&migrate_called),
     }));
-    let error = ensure_headless_ready(&service).expect_err("legacy recheck must be rejected");
+    let error = ensure_headless_ready(&service).expect_err("blocked recheck must be rejected");
     assert_eq!(error.public_code(), AppError::conflict("x").public_code());
     assert!(!migrate_called.load(Ordering::SeqCst));
 }

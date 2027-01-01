@@ -578,8 +578,8 @@ fn stdio_binary_rejects_corrupt_or_unmigrated_root_without_modifying_files() {
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("kerminal-migrate") || stderr.contains("受保护"),
-        "stderr should provide actionable migration guidance: {stderr}"
+        stderr.contains("恢复窗口") || stderr.contains("受保护"),
+        "stderr should provide actionable recovery guidance: {stderr}"
     );
     assert_eq!(
         fs::read_to_string(&sentinel).expect("sentinel file preserved"),
@@ -606,7 +606,7 @@ fn stdio_binary_rejects_legacy_contract_without_migrating() {
         .expect("run kerminal-mcp on legacy root");
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("kerminal-migrate"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("恢复窗口"));
     assert_eq!(fs::read(&marker).expect("legacy marker preserved"), before);
 }
 

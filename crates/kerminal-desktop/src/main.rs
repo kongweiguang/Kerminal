@@ -66,7 +66,6 @@ mod plugin_performance_acceptance;
 #[path = "../tests/acceptance/plugin_restart_acceptance.rs"]
 mod plugin_restart_acceptance;
 mod plugins;
-mod profile_import;
 mod recovery_directory;
 mod recovery_support;
 mod recovery_text;
@@ -437,18 +436,13 @@ fn run_application(
             Ok(())
         }
         SingleApplication::PrimaryInstance(primary) => {
-            // 根与 marker 门禁先于外部插件枚举；内置模式不能绕过迁移或变成系统致命弹窗。
-            let legacy_window_state = bootstrap::legacy_window_state_path(false);
-            let prepared_migration = bootstrap::prepare_migration_service(
-                config_root.as_path(),
-                legacy_window_state.as_deref(),
-            )?;
+            // 根与 marker 门禁先于外部插件枚举；内置模式不能绕过门禁或变成系统致命弹窗。
+            let prepared_migration = bootstrap::prepare_migration_service(config_root.as_path())?;
             let initial_inspection = prepared_migration.inspection.clone();
             let initial_inspection_error = prepared_migration.inspection_error.clone();
             let mut context = StartupContext::new(
                 config_root,
                 prepared_migration.service,
-                legacy_window_state,
                 prepared_migration.host_types,
             );
             if let Some(inspection) = initial_inspection.as_ref() {

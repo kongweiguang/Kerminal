@@ -216,7 +216,6 @@ fn previous_backup_name_survives_retry_for_recovery_presentation() {
     let mut context = StartupContext::new(
         ConfigRoot::from_path(root),
         DataMigrationService::new(Arc::new(StubMigration)),
-        None,
         Arc::new(HostConfigurationCatalog::default()),
     );
     let error = AppError::infrastructure_with_detail(
@@ -260,7 +259,6 @@ fn already_current_report_preserves_untouched_healthy_context() {
     let mut context = StartupContext::new(
         ConfigRoot::from_path(fixture.path().to_path_buf()),
         DataMigrationService::new(Arc::new(StubMigration)),
-        None,
         Arc::new(HostConfigurationCatalog::default()),
     );
     context.observe_report(&empty_report());

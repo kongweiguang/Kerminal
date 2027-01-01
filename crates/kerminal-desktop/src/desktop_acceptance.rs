@@ -46,14 +46,10 @@ pub(crate) fn try_run_acceptance_from_args() -> Option<i32> {
             return Some(0);
         }
     }
-    // 离线校验必须早于配置迁移和桌面初始化；脚本只能读取显式指定的根目录。
+    // 离线校验必须早于配置根门禁和桌面初始化；脚本只能读取显式指定的根目录。
     if let Some(exit_code) =
         crate::configuration_validation::run_from_args(std::env::args_os().skip(1))
     {
-        return Some(exit_code);
-    }
-    // 导入只接收显式来源、目标与执行模式，不能让普通启动触及旧版真实数据。
-    if let Some(exit_code) = crate::profile_import::run_from_args(std::env::args_os().skip(1)) {
         return Some(exit_code);
     }
     // 扩展页验收只使用显式测试目录与隔离根，不改变普通发行版的固定市场来源。

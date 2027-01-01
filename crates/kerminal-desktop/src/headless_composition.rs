@@ -344,11 +344,10 @@ impl HeadlessCoreComposition {
         );
         let spec_suggestions: Arc<dyn CommandSuggestionProvider> =
             Arc::new(StaticSpecSuggestionProvider::new()?);
-        let suggestions: Arc<dyn CommandSuggestionProvider> =
-            Arc::new(CompositeCommandSuggestionProvider::new(vec![
-                history_suggestions,
-                spec_suggestions,
-            ])?);
+        let suggestions: Arc<dyn CommandSuggestionProvider> = Arc::new(
+            CompositeCommandSuggestionProvider::new(vec![history_suggestions, spec_suggestions])?
+                .with_feedback(suggestion_feedback_repository.clone()),
+        );
         let commands = Arc::new(
             CommandsService::new(
                 history_repository,

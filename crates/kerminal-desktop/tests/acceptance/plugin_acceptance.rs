@@ -623,7 +623,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
     };
 
     let (plugins, hosts) = catalogs()?;
-    let migration = bootstrap::migration_service(&config, None, hosts.clone());
+    let migration = bootstrap::migration_service(&config, hosts.clone());
     bootstrap::run_after_migration(&migration, false, |_| ())?;
     let runtime = ApplicationRuntime::new()?;
     let observation = FixtureObservation::default();
@@ -1306,16 +1306,18 @@ async fn wait_fixture_host(
     let deadline = Instant::now() + READY_TIMEOUT;
     loop {
         let service = hosts.clone();
-        let matches: Vec<_> = services
+        let plugin_hosts = services
             .executor
             .run(move |_| async move { service.list_plugin_hosts().await })
-            .await?
-            .into_iter()
+            .await?;
+        let matches: Vec<PluginHost> = plugin_hosts
+            .iter()
             .filter(|host| {
                 host.provider_id == PROVIDER_ID
                     && host.type_id == HOST_TYPE_ID
                     && host.name == HOST_NAME
             })
+            .cloned()
             .collect();
         if matches.len() > 1 {
             return Err(io::Error::other("验收主机出现重复记录").into());

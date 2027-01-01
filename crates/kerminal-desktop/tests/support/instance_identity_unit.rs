@@ -994,7 +994,6 @@ fn retry_duplicate_primary_is_rejected_before_repository_mutation() {
     let context = StartupContext::new(
         ConfigRoot::from_path(root.clone()),
         service,
-        None,
         Arc::new(HostConfigurationCatalog::default()),
     );
     let failure = perform_recovery_action(

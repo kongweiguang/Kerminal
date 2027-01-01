@@ -590,13 +590,15 @@ impl DesktopComposition {
             Arc::new(LocalCommandSuggestionProvider::new());
         let remote_suggestions: Arc<dyn CommandSuggestionProvider> =
             remote_command_suggestions.clone();
-        let suggestions: Arc<dyn CommandSuggestionProvider> =
-            Arc::new(CompositeCommandSuggestionProvider::new(vec![
+        let suggestions: Arc<dyn CommandSuggestionProvider> = Arc::new(
+            CompositeCommandSuggestionProvider::new(vec![
                 history_suggestions,
                 spec_suggestions,
                 local_suggestions,
                 remote_suggestions,
-            ])?);
+            ])?
+            .with_feedback(suggestion_feedback_repository.clone()),
+        );
         let commands = Arc::new(
             CommandsService::new(
                 history_repository,
